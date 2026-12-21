@@ -21,14 +21,15 @@ let origin_post_surface (channel : Keeper_continuation_channel.t) =
   | Keeper_continuation_channel.Keeper _ | Keeper_continuation_channel.Unrouted _ -> None
 ;;
 
-(* A wake whose work came from Slack may post back there, so it hears what
-   Slack draws, as a Slack channel turn does
-   (Gate_keeper_backend.surface_paragraphs). *)
+(* A wake can post to its origin. Its instructions must not imply that the
+   operator-view response itself goes to the channel. *)
 let origin_drawing (channel : Keeper_continuation_channel.t) =
   match channel with
   | Keeper_continuation_channel.Slack _ ->
     [ render_fragment Prompt_names.keeper_context_wake_slack_drawing [] ]
-  | Keeper_continuation_channel.Discord _ | Keeper_continuation_channel.Telegram _
+  | Keeper_continuation_channel.Discord _ ->
+    [ render_fragment Prompt_names.keeper_context_discord_drawing [] ]
+  | Keeper_continuation_channel.Telegram _
   | Keeper_continuation_channel.Imessage _ | Keeper_continuation_channel.Dashboard _
   | Keeper_continuation_channel.Gate _ | Keeper_continuation_channel.Keeper _
   | Keeper_continuation_channel.Unrouted _ -> []

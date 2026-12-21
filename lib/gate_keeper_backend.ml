@@ -75,16 +75,14 @@ let context_paragraph key =
 let reply_delivery_paragraph () =
   context_paragraph Prompt_names.keeper_context_reply_delivery
 
-(* What the surface draws beyond text. Only Slack has a paragraph: it names
-   the Block Kit blocks and the slack-keeper Skill, and a Keeper that answered
-   Slack without them sent section lists until a person asked for a table
-   twice (docs/rfc/RFC-a-keeper-uses-slack-to-the-full.md §3.9). *)
+(* Keep channel-specific controls and media instructions on their own route. *)
 let surface_paragraphs ~channel =
   match Keeper_continuation_channel.kind_of_channel_word channel with
   | Keeper_continuation_channel.Kind_slack ->
     [ ""; context_paragraph Prompt_names.keeper_context_slack_drawing ]
+  | Keeper_continuation_channel.Kind_discord ->
+    [ ""; context_paragraph Prompt_names.keeper_context_discord_drawing ]
   | Keeper_continuation_channel.Kind_dashboard
-  | Keeper_continuation_channel.Kind_discord
   | Keeper_continuation_channel.Kind_telegram
   | Keeper_continuation_channel.Kind_imessage
   | Keeper_continuation_channel.Kind_keeper

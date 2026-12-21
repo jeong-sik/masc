@@ -908,6 +908,67 @@ let test_rich_attempt_boundary () =
           reply_finished])
 ;;
 
+let chart_answer kind =
+  Printf.sprintf
+    "결과\n\n```chart\n{\"type\":\"%s\",\"title\":\"월별 주문\",\"labels\":[\"1월\",\"2월\"],\"series\":[{\"label\":\"완료\",\"values\":[12,34]}]}\n```\n\n끝" kind
+;;
+
+let test_discord_figures () =
+  let module Figures = Masc.Keeper_chat_discord_visuals in
+  let module Plot = Masc.Keeper_chat_plot in
+  let module Rest = Discord_rest_client in
+  let project ?(filenames = []) ?(available_bytes = Attachment_store.max_video_bytes ()) answer =
+    Figures.project ~filenames ~available_bytes answer
+  in
+  List.iter (fun kind ->
+    let answer = chart_answer kind in
+    match Masc.Keeper_chat_blocks.parse_text_to_blocks answer with
+    | [ Text _; Chart chart; Text _ ] ->
+      (match Plot.draw chart with
+       | Error detail -> fail detail
+       | Ok plot ->
+         check bool "complete image" true (Rgb_png.has_complete_chunks plot.png);
+         check bool "point labels remain readable" true (contains plot.summary "2월");
+         check bool "exact values remain readable" true (contains plot.summary "34"))
+    | _ -> fail "expected typed chart")
+    [ "bar"; "area"; "line"; "pie" ];
+  let answer = chart_answer "bar" in
+  let shown = project ~filenames:["chart-1.png"] answer in
+  check (list string) "avoid explicit file names" [ "chart-2.png" ]
+    (List.map Rest.upload_filename shown.files);
+  check bool "chart JSON replaced with source values" true
+    (not (contains shown.content "```") && contains shown.content "월별 주문" &&
+     String.starts_with ~prefix:"결과" shown.content && String.ends_with ~suffix:"끝" shown.content);
+  let exhausted = List.init Rest.max_files_per_message string_of_int in
+  check string "no free file slot" answer (project ~filenames:exhausted answer).content;
+  check string "no byte budget" answer (project ~available_bytes:0 answer).content;
+  check string "open fence holds JSON" "before\n\n" (Figures.preview "before\n\n```chart\n{\"title\": ");
+  let table = "| 제품 | 코드 |\n| --- | --- |\n| A | 005 |\n| 커피 | 7 |" in
+  let small = project table in
+  check bool "aligned code without numeric coercion" true
+    (contains small.content "A    │ 005" && contains small.content "커피 │ 7");
+  let large = project (table ^ "\n| " ^ String.make Rest.message_content_limit 'z' ^ " | 7 |") in
+  check (list string) "retain large tables as readable files" ["text/plain"]
+    (List.map Rest.upload_media_type large.files)
+;;
+
+let test_chart_delivery_uses_the_settled_answer () =
+  let module Rest = Discord_rest_client in
+  let sent = ref [] in
+  let outcome =
+    run_adapter ~post_message:(fun ~nonce:_ ~content:_ -> fail "no draft")
+      ~edit_message:(fun ~message_id:_ ~content:_ -> fail "no edit")
+      ~send_message:(fun ~content ->
+        check bool "no source JSON" false (contains content "\"series\"");
+        sent := "text" :: !sent; Ok ())
+      ~send_files:(fun ~reply_to_message_id:_ ~files:(first, rest) ->
+        sent := List.map Rest.upload_media_type (first::rest) @ !sent; Ok ())
+      [ reply_started; reply_details (chart_answer "area"); reply_finished ]
+  in
+  check_single_ok "chart posted" outcome;
+  check (list string) "text first, a single image at settlement" ["text";"image/png"] (List.rev !sent)
+;;
+
 let test_final_derived_embed_affects_settlement () =
   let seen = ref [] in
   let outcomes =
@@ -1677,6 +1738,8 @@ let () =
         ; test_case "one-shot POST keeps the reply target" `Quick
             test_single_post_preserves_the_reply_target
         ; test_case "media waits for the selected attempt" `Quick test_rich_attempt_boundary
+        ; test_case "tables, chart images and bounded fallback" `Quick test_discord_figures
+        ; test_case "settled chart uploads exactly once" `Quick test_chart_delivery_uses_the_settled_answer
         ; test_case "derived embed failure settles with the text receipt" `Quick
             test_final_derived_embed_affects_settlement
         ; test_case "generated files stay scoped to the Keeper" `Quick

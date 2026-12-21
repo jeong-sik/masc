@@ -724,11 +724,7 @@ let rest_chunk ~authorize ?clock ~token ~channel_id ?reply_to_message_id
 
 let no_chunk_error () =
   Rest_error
-    (Discord_rest_client.Other
-       { request_id = ""
-       ; reason = "Discord message chunker produced no output"
-       ; body_bytes = 0
-       })
+    (Discord_rest_client.Request_refused "Discord message chunker produced no output")
 
 let send_question ~authorize ?clock ~channel_id ?reply_to_message_id question =
   match bot_token_opt () with

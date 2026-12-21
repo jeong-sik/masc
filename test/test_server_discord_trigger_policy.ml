@@ -2106,9 +2106,12 @@ let test_discord_documents_sound_video_and_replay_scope () =
       [ "803", Payload.Supported_file ] in
   check bool "the binding must remain live" true
     (held.files = [] && held.failures = ["803", Media.Binding_changed]);
-  let ids = Payload.discord_files ["803"; "bad"; "801"; "803"; "0"] in
+  let max_id = "18446744073709551615" in
+  let ids = Payload.discord_files
+      ["803"; "bad"; max_id; "18446744073709551616"; "801"; "803"; "0"; "01"] in
+  let file attachment_id = Payload.Discord_file { attachment_id; scope = Supported_file } in
   check bool "IDs are validated and deduplicated in upload order" true
-    (ids = Payload.discord_files [ "803"; "801" ])
+    (ids = [file "803"; file max_id; file "801"])
 ;;
 
 let test_discord_component_media_read () =

@@ -256,15 +256,33 @@ type media_disposition =
 | Include_media
 | Omit_media
 
-(** val media_for : turn_outcome -> media_disposition **)
+type 'a reply_body =
+| Answer_text of 'a
+| Show_checkpoint
+| Show_approval
+| No_body
 
-let media_for = function
-| Visible_reply -> Include_media
-| Continuation_checkpoint -> Omit_media
-| Input_restart -> Omit_media
-| Terminal_effect_settled -> Omit_media
-| Awaiting_gate_approval -> Omit_media
-| No_visible_reply -> Include_media
+(** val reply_plan :
+    turn_outcome -> 'a1 option -> 'a1 reply_body * media_disposition **)
+
+let reply_plan outcome text =
+  match outcome with
+  | Visible_reply ->
+    ((match text with
+      | Some value -> Answer_text value
+      | None -> No_body), Include_media)
+  | Continuation_checkpoint -> (Show_checkpoint, Omit_media)
+  | Input_restart -> (No_body, Omit_media)
+  | Terminal_effect_settled -> (No_body, Omit_media)
+  | Awaiting_gate_approval -> (Show_approval, Omit_media)
+  | No_visible_reply -> (No_body, Include_media)
+
+(** val retire_settlement :
+    ('a1 * media_disposition) option -> ('a1 * media_disposition) option **)
+
+let retire_settlement = function
+| Some p -> let (body, _) = p in Some (body, Omit_media)
+| None -> None
 
 type reply_receipt =
 | No_receipt

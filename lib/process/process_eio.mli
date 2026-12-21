@@ -31,6 +31,19 @@ val should_retry_unix_fallback : exn -> bool
 
 (** {1 Exit reason} *)
 
+type completion =
+  | Child_status of Unix.process_status
+      (** The child returned this status, including an ordinary exit 124. *)
+  | Deadline_expired of Timeout_origin.t
+      (** The runner observed its own deadline expire in this phase. *)
+  | Runner_failed
+      (** No authoritative child status was obtained. See the diagnostic
+          stream. A known refusal before launch is returned separately. *)
+
+val status_of_completion : completion -> Unix.process_status
+(** Projection for status-only callers. It folds a deadline into exit 124
+    and a runner failure into 127. The reverse mapping is ambiguous. *)
+
 type exit_reason =
   | Completed of int
       (** The program ran and returned this code. Never [124] — see
@@ -46,7 +59,8 @@ type exit_reason =
   | Stopped of int
 
 val exit_reason_of_status : Unix.process_status -> exit_reason
-(** Classify a status this module produced.
+(** Classify a status-only result by convention. Use {!run_argv_observed}
+    for new decisions that must distinguish a deadline from a child status.
 
     Three modules outside this one had come to read [Unix.WEXITED 124]
     directly (repo_git, voice_bridge_core, exec_dispatch), which made the
@@ -419,6 +433,22 @@ val with_stdio :
     With [context], manager, cwd and clock all come from that capture; without
     it, this call captures the currently initialized runtime. Either form
     refuses outside an active Eio fiber and never falls back to Unix. *)
+
+val run_argv_observed :
+  ?timeout_sec:float ->
+  ?env:string array ->
+  ?cwd:string ->
+  ?stdin_content:string ->
+  ?fallback_policy:fallback_policy ->
+  ?output_capture:Process_output_capture.t ->
+  ?on_stdout_chunk:(string -> unit) ->
+  ?on_stderr_chunk:(string -> unit) ->
+  string list ->
+  (completion * string * string, spawn_refusal) result
+(** Return the observed completion, stdout preview and stderr. The runtime
+    and Unix fallback use the same evidence. Neither a child exit code nor
+    the content of a stream is evidence of a deadline. Cancellation still
+    propagates to the caller. *)
 
 val run_argv_with_status_split_or_refusal :
   ?timeout_sec:float ->

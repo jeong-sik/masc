@@ -26,13 +26,16 @@ type open_fence =
 
 type split =
   { text : string
-        (** The text with each chart Slack draws taken out, and a note line
+        (** The text with each chart and table Slack draws taken out, and a note line
             under each chart fence Slack cannot draw. *)
-  ; charts : Yojson.Safe.t list  (** The [data_visualization] blocks, in order. *)
+  ; visuals : Yojson.Safe.t list  (** [data_visualization] and [data_table] in source order. *)
   }
 
-val split : open_fence:open_fence -> string -> split
-(** One message takes two charts; a third and later stay code with a note.
+val split : ?block_budget:int -> open_fence:open_fence -> string -> split
+(** Rectangular tables that meet Slack's data table limits become sortable
+    [data_table] blocks. Other tables retain their Markdown. See
+    https://docs.slack.dev/reference/block-kit/blocks/data-table-block/.
+    One message takes two charts; a third and later stay code with a note.
     A chart fence whose JSON is not a chart stays code without a note, as
     the server parser keeps it. [split] reads only the text. A stream splits
     each prefix it sends, cut where a word ends, with [Hold], which also
@@ -42,6 +45,6 @@ val split : open_fence:open_fence -> string -> split
 
 val fallback_text : string -> string
 (** The text Slack shows for a message in notifications and wherever it
-    cannot draw blocks: the text without its drawn charts, or their titles,
+    cannot draw blocks. It keeps all table data and omits drawn charts, or their titles,
     one a line, when nothing else is left. A chart's JSON never shows
     there. *)

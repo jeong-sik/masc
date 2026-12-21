@@ -28,7 +28,7 @@ let test_a_bar_chart_becomes_a_slack_chart () =
   check (list string) "the chart Slack draws"
     [ {|{"type":"data_visualization","title":"Sales","chart":{"type":"bar","series":[{"name":"A","data":[{"label":"Q1","value":1.0},{"label":"Q2","value":2.0}]},{"name":"B","data":[{"label":"Q1","value":3.0},{"label":"Q2","value":4.0}]}],"axis_config":{"categories":["Q1","Q2"],"x_label":"quarter"}}}|}
     ]
-    (json_list split.charts)
+    (json_list split.visuals)
 
 (* No type is a line, and a missing point label is #n, as the dashboard
    draws a stored chart. *)
@@ -37,7 +37,7 @@ let test_no_type_is_a_line_with_numbered_points () =
   check (list string) "a line over #1 and #2"
     [ {|{"type":"data_visualization","title":"T","chart":{"type":"line","series":[{"name":"a","data":[{"label":"#1","value":1.0},{"label":"#2","value":2.0}]}],"axis_config":{"categories":["#1","#2"]}}}|}
     ]
-    (json_list split.charts)
+    (json_list split.visuals)
 
 let test_a_pie_reads_both_dashboard_shapes () =
   let one_series =
@@ -47,7 +47,7 @@ let test_a_pie_reads_both_dashboard_shapes () =
   check (list string) "one series: a slice per value above zero"
     [ {|{"type":"data_visualization","title":"Share","chart":{"type":"pie","segments":[{"label":"x","value":5.0},{"label":"z","value":3.0}]}}|}
     ]
-    (json_list one_series.charts);
+    (json_list one_series.visuals);
   let per_series =
     split_keep
       (fence {|{"type":"pie","title":"Share","series":[{"label":"a","values":[1,2]},{"label":"b","values":[-1]}]}|})
@@ -55,13 +55,13 @@ let test_a_pie_reads_both_dashboard_shapes () =
   check (list string) "several series: a slice per series, summed"
     [ {|{"type":"data_visualization","title":"Share","chart":{"type":"pie","segments":[{"label":"a","value":3.0}]}}|}
     ]
-    (json_list per_series.charts)
+    (json_list per_series.visuals)
 
 let test_a_chart_past_a_slack_limit_stays_code_with_a_note () =
   let long_title = String.make 51 't' in
   let text = fence (Printf.sprintf {|{"title":"%s","series":[{"label":"a","values":[1]}]}|} long_title) in
   let split = split_keep text in
-  check int "no chart" 0 (List.length split.charts);
+  check int "no chart" 0 (List.length split.visuals);
   check string "the code and the reason"
     (text ^ "\n\n_Slack did not draw this chart: the title is 51 characters; Slack takes 50._")
     split.text;
@@ -70,11 +70,11 @@ let test_a_chart_past_a_slack_limit_stays_code_with_a_note () =
       (fence {|{"title":"T","labels":["a","b"],"series":[{"label":"s","values":[1]}]}|})
   in
   check bool "a series without a value per label stays code" true
-    (short_values.charts = [] && contains short_values.text "one value per label")
+    (short_values.visuals = [] && contains short_values.text "one value per label")
 
 let test_a_third_chart_stays_code () =
   let split = split_keep (String.concat "\n\n" [ fence bar; fence bar; fence bar ]) in
-  check int "two charts" 2 (List.length split.charts);
+  check int "two charts" 2 (List.length split.visuals);
   check bool "the third says why" true
     (contains split.text "a Slack message takes 2 charts")
 
@@ -83,7 +83,7 @@ let test_a_fence_that_is_no_chart_stays_code () =
   let text = fence {|{"title":"no series"}|} in
   let split = split_keep text in
   check string "unchanged" text split.text;
-  check int "no chart" 0 (List.length split.charts)
+  check int "no chart" 0 (List.length split.visuals)
 
 let test_an_open_fence_is_held_or_kept () =
   let text = "Intro\n\n```chart\n{\"title\":" in
@@ -98,7 +98,7 @@ let test_an_open_fence_is_held_or_kept () =
 let test_a_chart_slack_would_refuse_stays_code () =
   let reason_of json =
     let split = split_keep (fence json) in
-    check (list string) "no block" [] (json_list split.charts);
+    check (list string) "no block" [] (json_list split.visuals);
     split.text
   in
   check bool "a blank series name" true
@@ -133,9 +133,39 @@ let test_a_blank_axis_title_is_left_out () =
   check (list string) "no x_label"
     [ {|{"type":"data_visualization","title":"T","chart":{"type":"line","series":[{"name":"a","data":[{"label":"#1","value":1.0}]}],"axis_config":{"categories":["#1"]}}}|}
     ]
-    (json_list split.charts)
+    (json_list split.visuals)
 
 (* The notification text never carries a chart's JSON. *)
+let test_tables_follow_slack_limits_and_keep_notification_data () =
+  let table = "| 이름 | 코드 |\n| --- | --- |\n| 한글 | 001 |" in
+  let answer = "📊\n\n" ^ fence bar ^ "\n\n" ^ table ^ "\n\n" ^ fence bar ^ "\n\n끝" in
+  let split = split_keep answer in
+  let field name value = Yojson.Safe.Util.member name value in
+  check (list string) "chart count is independent of tables"
+    [ "data_visualization"; "data_table"; "data_visualization" ]
+    (List.map (fun v -> field "type" v |> Yojson.Safe.Util.to_string) split.visuals);
+  let data = List.nth split.visuals 1 in
+  check string "caption names the columns" "이름 · 코드"
+    (field "caption" data |> Yojson.Safe.Util.to_string);
+  check string "no inferred number"
+    {|{"type":"raw_text","text":"001"}|}
+    (field "rows" data |> Yojson.Safe.Util.index 1 |> Yojson.Safe.Util.index 1 |> Yojson.Safe.to_string);
+  check string "surrounding prose exactly once" "📊\n\n끝" split.text;
+  check string "all values exposed to notification readers" table (Chart.fallback_text table);
+  check string "a full message keeps the table" table
+    (Chart.split ~block_budget:0 ~open_fence:Keep table).text;
+  let body value = "| A |\n| - |\n| " ^ value ^ " |" in
+  let a = body (String.make 9999 'x') in
+  let b = body (String.make 10000 'y') in
+  check int "all tables use one budget" 2
+    (List.length (split_keep (a ^ "\n\n" ^ a)).visuals);
+  check string "overflow retains source" b (split_keep (a ^ "\n\n" ^ b)).text;
+  let blank = "| A | B |\n| - | - |\n| A | |" in
+  check string "Slack rejects empty raw_text" blank (split_keep blank).text;
+  check string "hold the table until it is complete" "before\n\n"
+    (Chart.split ~open_fence:Hold ("before\n\n" ^ table)).text
+;;
+
 let test_the_fallback_text_has_no_chart_json () =
   check string "an answer that is only a chart: its title" "Sales"
     (Chart.fallback_text (fence bar));
@@ -149,8 +179,8 @@ let test_a_closing_line_without_a_line_break_is_held () =
   check string "held while the line may go on" "Up.\n\n"
     (Chart.split ~open_fence:Hold text).text;
   check int "drawn once a line break follows" 1
-    (List.length (Chart.split ~open_fence:Hold (text ^ "\n")).charts);
-  check int "drawn at the end of the turn" 1 (List.length (split_keep text).charts)
+    (List.length (Chart.split ~open_fence:Hold (text ^ "\n")).visuals);
+  check int "drawn at the end of the turn" 1 (List.length (split_keep text).visuals)
 
 let test_every_streamed_prefix_is_a_prefix_of_the_answer () =
   let word_end_prefixes text =
@@ -189,6 +219,8 @@ let () =
         ; test_case "a pie reads both dashboard shapes" `Quick test_a_pie_reads_both_dashboard_shapes
         ; test_case "a chart past a Slack limit stays code with a note" `Quick
             test_a_chart_past_a_slack_limit_stays_code_with_a_note
+        ; test_case "table budgets, source order and notification data" `Quick
+            test_tables_follow_slack_limits_and_keep_notification_data
         ; test_case "a third chart stays code" `Quick test_a_third_chart_stays_code
         ; test_case "a fence that is no chart stays code" `Quick
             test_a_fence_that_is_no_chart_stays_code

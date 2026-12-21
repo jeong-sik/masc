@@ -1496,8 +1496,8 @@ let attempt_runtime_candidates
            turn only. Held as ordering evidence it would stay until the head
            itself answered, which it never gets to do while a sibling
            answers, so every new turn starts again from the head. The moment
-           is kept for the runtime list only, where it stays until a call on
-           the same credential is answered. *)
+           goes to [Runtime_credential_refusal], which says who reads it and
+           what ends it. *)
         | Keeper_runtime_failure_route.Rotate_now
             { rotate = Keeper_runtime_failure_route.Auth_failed } ->
           observe_standing

@@ -180,6 +180,14 @@ module For_testing : sig
     -> Runtime_setup_login_client.client
     -> (Runtime_setup_login_client.account, string) result
 
+  val note_signed_in
+    :  owner
+    -> Runtime_schema.config
+    -> integration_id:string
+    -> asked_at:float
+    -> Runtime_setup_login_client.observation
+    -> unit
+
   val initial_account_for_login
     :  owner
     -> Runtime_setup_login_client.client

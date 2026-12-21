@@ -127,7 +127,7 @@ related: ["one-slot-fault-judgment-for-every-walk", "provider-path-rest", "quota
 - `Runtime_credential_refusal`(`lib/runtime/runtime_credential_refusal.mli`)은 자격증명 범위마다 마지막 거절을 메모리에 둔다.
   - 401 이나 로그인이 풀린 공식 클라이언트는 `Credential_rejected` 다.
   - 이유 없는 400 은 `Refused_without_reason` 이다. 다음 시도는 가장 작은 요청을 먼저 보낸다(`Keeper_scope_probe`). 그것도 거절되면 `Every_request_refused` 다. 사용 한도 400 이 이 길로 간다.
-  - 같은 범위에 답이 오면 지운다(`note_answered`, `:54`).
+  - 같은 범위에 답이 오면 지운다(`note_answered`, `:54`). 운영자가 그 계정에 다시 로그인하고 클라이언트가 확인하면 그 전의 401 도 지운다.
 - runtime standing 은 이 표와 결제·한도 거절, 키 없음을 읽어 계정을 `Blocked_account` 로 막는다.
   원인은 하나만 붙인다. 키 없음, 자격증명, 결제, 한도 창, 요청 순으로 고른다(`account_cause`, `lib/runtime_standing_laws/runtime_standing_laws.ml:125`).
   Usage 화면이 이것을 보여 준다.
@@ -250,7 +250,7 @@ walk 주인을 인자로 받아, `Fleet_keeper_turn` 일 때만 붙인다.
   표시는 그 거절의 시각을 든다. 그런 거절이 여럿이면 가장 늦은 것을 따른다.
   이유 없는 400 만으로는 켜지지 않는다. 이미 켜졌다면 마지막 거절이 그 400 으로 바뀌어도 켜진 채로 둔다.
   표시는 마지막 거절을 따르지 않는다. 더 새 400 뒤에 늦게 도착한 401 도 표시를 켠다. 그래서 보고가 어떤 순서로 와도 표시는 같은 상태로 끝난다.
-- 표시는 자기 거절의 시각 이후에 관측된 답(`note_answered_at`, `note_answered`)이 오면 꺼진다. 최소 요청의 답(`probe_answered`)도 표시를 끈다. 최소 요청의 결과는 관찰했던 거절이 여전히 같을 때만 반영한다(`lib/runtime/runtime_credential_refusal.ml`의 `resolve_probe`).
+- 표시는 자기 거절의 시각 이후에 관측된 답(`note_answered_at`, `note_answered`)이 오면 꺼진다. 최소 요청의 답(`probe_answered`)도 표시를 끈다. 운영자의 확인된 로그인은 확인을 묻기 전까지의 거절에 답이 온 것과 같다. 최소 요청의 결과는 관찰했던 거절이 여전히 같을 때만 반영한다(`lib/runtime/runtime_credential_refusal.ml`의 `resolve_probe`).
   표시의 시각은 마지막 거절의 시각보다 늦지 않다. 그래서 거절 기록을 지우는 답은 표시도 지운다. 401 과 더 새 400 사이에 온 답은 표시만 지운다.
   이 표시는 알림에만 쓴다. 요청의 재시도와 최소 요청 여부는 계속 기존 거절 기록으로 정한다.
   fiber 가 깰 때까지 변경 여럿이 한 번으로 묶인다(`server_provider_rest_broadcast.ml:99-104`). 마지막 거절만 보면 401 뒤 바로 온 400 과 답이 온 뒤 다시 생긴 400 을 구별할 수 없다.

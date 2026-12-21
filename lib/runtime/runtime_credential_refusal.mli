@@ -30,9 +30,11 @@
     - the operator alert reads {!held_for_person}, a second record kept
       beside the last refusal under the same lock.
 
-    An entry stays until a call on the same scope gets an answer; the moment
-    it was noted is returned with it, so a reader sees how old the
-    observation is. The table lives in process memory. *)
+    An entry stays until a call on the same scope gets an answer, or until an
+    operator signs in there again and the client confirms the account: the
+    refused credential is then replaced. The moment it was noted is returned
+    with it, so a reader sees how old the observation is. The table lives in
+    process memory. *)
 
 type refusal =
   | Credential_rejected
@@ -59,8 +61,9 @@ val note_answered : scope:Runtime_quota_window.scope -> unit
     refusal. *)
 
 val note_answered_at : answered_at:float -> scope:Runtime_quota_window.scope -> unit
-(** Clear only refusals observed by the time the call answered. Keep the
-    latest finite answer for this live scope to ignore delayed refusals. *)
+(** Clear only refusals observed by the time the call answered, or by the
+    time the client was asked after an operator's login. Keep the latest
+    finite answer for this live scope to ignore delayed refusals. *)
 
 val refused : scope:Runtime_quota_window.scope -> (refusal * float) option
 (** [scope]'s last refusal with no answer since, and when it was noted. *)

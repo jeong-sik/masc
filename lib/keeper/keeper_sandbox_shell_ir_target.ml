@@ -94,7 +94,7 @@ let docker_runners ?capture_dir ~runtime ~timeout_sec ~cwd () =
          Masc_exec.Sandbox_target.Transport_failed
            { failure = Masc_exec.Sandbox_target.Lane_unavailable; reason = err; stdout = ""; stderr = err; output_files = None }
    in
-  let pipeline_runner ~on_stdout_chunk ~on_stderr_chunk ~stages =
+  let pipeline_runner ~on_stdout_chunk ~on_stderr_chunk ~stdin_content ~stages =
     match
       List.find_opt
         (fun stage -> Array.length stage.Masc_exec.Sandbox_target.env > 0)
@@ -118,6 +118,7 @@ let docker_runners ?capture_dir ~runtime ~timeout_sec ~cwd () =
        in
        match
         Keeper_turn_sandbox_runtime.run_exec_pipeline_with_status
+          ?stdin_content
           ?on_stdout_chunk
           ?on_stderr_chunk
           ~timeout_sec

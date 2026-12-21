@@ -90,7 +90,7 @@ let test_docker_pipeline_runner_callback_is_live () =
     Masc_exec.Sandbox_target.Ran
       { output_files = None; status = Unix.WEXITED 9; stdout = ""; stderr = "simple runner should not be used" }
   in
-  let pipeline_runner ~on_stdout_chunk ~on_stderr_chunk:_ ~stages =
+  let pipeline_runner ~on_stdout_chunk ~on_stderr_chunk:_ ~stdin_content:_ ~stages =
     assert (List.length stages = 2);
     Option.iter (fun f -> f "pipe-first") on_stdout_chunk;
     sleep 0.30;
@@ -394,7 +394,7 @@ let test_docker_pipeline_runner_captured_output_is_streamed () =
     Masc_exec.Sandbox_target.Ran
       { output_files = None; status = Unix.WEXITED 9; stdout = ""; stderr = "simple runner should not be used" }
   in
-  let pipeline_runner ~on_stdout_chunk:_ ~on_stderr_chunk:_ ~stages:_ =
+  let pipeline_runner ~on_stdout_chunk:_ ~on_stderr_chunk:_ ~stdin_content:_ ~stages:_ =
     Masc_exec.Sandbox_target.Ran
       { output_files = None; status = Unix.WEXITED 0; stdout = "buffered-out"; stderr = "buffered-err" }
   in
@@ -476,7 +476,7 @@ let test_raising_pipeline_is_not_retried_as_separate_commands () =
     incr individual_calls;
     fail "unexpected command replay"
   in
-  let pipeline_runner ~on_stdout_chunk:_ ~on_stderr_chunk:_ ~stages:_ =
+  let pipeline_runner ~on_stdout_chunk:_ ~on_stderr_chunk:_ ~stdin_content:_ ~stages:_ =
     incr attempts;
     fail "unable to deliver pipeline"
   in

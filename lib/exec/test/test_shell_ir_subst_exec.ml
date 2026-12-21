@@ -377,7 +377,7 @@ let test_substitution_callback_spends_the_budget () =
     if argv = ["child"] then answer "diagnostic"
     else (submitted := true; answer "")
   in
-  let pipeline_runner ~on_stdout_chunk:_ ~on_stderr_chunk:_ ~stages:_ =
+  let pipeline_runner ~on_stdout_chunk:_ ~on_stderr_chunk:_ ~stdin_content:_ ~stages:_ =
     submitted := true; answer ""
   in
   let sandbox = Sandbox_target.docker ~image:"fixture" ~runner ~pipeline_runner () in

@@ -190,8 +190,8 @@ let () =
     Masc_exec.Sandbox_target.Ran
       { output_files = None; status = Unix.WEXITED 3; stdout = ""; stderr = "simple runner should not be used" }
   in
-  let pipeline_runner ~on_stdout_chunk:_ ~on_stderr_chunk:_ ~stages =
-    pipeline_runner_calls := stages :: !pipeline_runner_calls;
+  let pipeline_runner ~on_stdout_chunk:_ ~on_stderr_chunk:_ ~stdin_content ~stages =
+    pipeline_runner_calls := (stdin_content, stages) :: !pipeline_runner_calls;
     Masc_exec.Sandbox_target.Ran
       { output_files = None; status = Unix.WEXITED 0; stdout = "5\n"; stderr = "pipeline-stderr" }
   in
@@ -203,7 +203,7 @@ let () =
       ()
   in
   let result =
-    Masc_exec.Exec_dispatch.dispatch_pipeline
+    Masc_exec.Exec_dispatch.dispatch_pipeline ~stdin_content:"a\000b"
       [ simple_stage printf_bin [ "typed" ] ~sandbox:ssh_sandbox
       ; simple_stage wc_bin [ "-c" ] ~sandbox:ssh_sandbox
       ]
@@ -213,7 +213,7 @@ let () =
   assert (String.trim result.stdout = "5");
   assert (result.stderr = "pipeline-stderr");
   match !pipeline_runner_calls with
-  | [ [ first; second ] ] ->
+  | [ Some "a\000b", [ first; second ] ] ->
       assert (first.Masc_exec.Sandbox_target.argv = [ "printf"; "typed" ]);
       assert (second.Masc_exec.Sandbox_target.argv = [ "wc"; "-c" ])
   | _ -> assert false

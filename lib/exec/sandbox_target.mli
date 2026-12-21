@@ -76,9 +76,12 @@ type pipeline_stage = {
   cwd : string option;
 }
 
+(** [stdin_content] supplies the first stage only. [Some ""] supplies EOF.
+    Later stages read the pipe from their predecessor. *)
 type pipeline_runner =
   on_stdout_chunk:(string -> unit) option ->
   on_stderr_chunk:(string -> unit) option ->
+  stdin_content:string option ->
   stages:pipeline_stage list ->
   run_outcome
 

@@ -888,7 +888,7 @@ and dispatch_pipeline_with_timeout ?base_host_env ?stdin_content
              match sandbox_pipeline_specs stages with
              | Some (runner, specs) ->
                  let on_stdout_chunk, on_stderr_chunk = channels on_output_chunk in
-                 (match runner ~on_stdout_chunk ~on_stderr_chunk ~stages:specs with
+                 (match runner ~on_stdout_chunk ~on_stderr_chunk ~stdin_content ~stages:specs with
                   | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
                   | exception exn -> invalid_pipeline (Printexc.to_string exn)
                   | Sandbox_target.Ran { status; stdout; stderr; output_files = _ } ->

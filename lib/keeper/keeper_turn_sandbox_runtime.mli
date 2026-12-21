@@ -429,6 +429,7 @@ type exec_pipeline_stage = {
 }
 
 val run_exec_pipeline_with_status :
+  ?stdin_content:string ->
   ?on_stdout_chunk:(string -> unit) ->
   ?on_stderr_chunk:(string -> unit) ->
   ?timeout_sec:float ->
@@ -438,7 +439,8 @@ val run_exec_pipeline_with_status :
   (Unix.process_status * string * string, string) result
 (** Execute [stages] as a streaming argv pipeline inside the turn-scoped
     container. Each stage is a separate [docker exec -i] process and adjacent
-    stages are connected by host-side process pipes. The runtime checks one
+    stages are connected by host-side process pipes. Only the first stage
+    receives the optional [stdin_content]. The runtime checks one
     container before launch. No stage is replayed on a later status. *)
 
 val teardown_keeper_sandbox_by_name :

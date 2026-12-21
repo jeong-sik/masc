@@ -135,8 +135,35 @@ let test_aggregating_reset () =
   check int "empty after reset" 0 (List.length snap)
 ;;
 
+let test_aggregating_qualified_names () =
+  let agg = Agg.create () in
+  let hooks = Agg.to_hooks agg in
+  let report ~provider ~model_id count =
+    hooks.on_tool_calls ~provider ~model_id ~count;
+    hooks.on_retry ~provider ~model_id ~attempt:1
+  in
+  let worker = Domain.spawn (fun () -> report ~provider:"team/openai" ~model_id:"same" 2) in
+  report ~provider:"team" ~model_id:"openai/same" 3;
+  Domain.join worker;
+  let rows =
+    Agg.snapshot agg
+    |> List.map (fun (s : M.provider_snapshot) ->
+      (s.provider, s.model_id), (s.tool_call_total, s.retry_total))
+    |> List.sort compare
+  in
+  check
+    (list (pair (pair string string) (pair int int)))
+    "same spelling across a label boundary keeps distinct counters"
+    [ ("team", "openai/same"), (3, 1); ("team/openai", "same"), (2, 1) ]
+    rows
+;;
+
 let test_aggregating_key () =
-  check string "key format" "prov/model" (Agg.key ~provider:"prov" ~model_id:"model")
+  check
+    (pair string string)
+    "provider and model"
+    ("prov", "model")
+    (Agg.key ~provider:"prov" ~model_id:"model")
 ;;
 
 let test_aggregating_multiple_providers () =
@@ -351,6 +378,7 @@ let () =
         ] )
     ; ( "lifecycle"
       , [ test_case "reset clears all" `Quick test_aggregating_reset
+        ; test_case "qualified names" `Quick test_aggregating_qualified_names
         ; test_case "key format" `Quick test_aggregating_key
         ; test_case "multiple providers" `Quick test_aggregating_multiple_providers
         ; test_case "snapshot to JSON" `Quick test_provider_snapshot_to_yojson

@@ -268,6 +268,36 @@ let apply_redirect_plan plan result =
 let unsupported_redirect_result message =
   { output_files = None; status = Dispatch_failure 1; stdout = ""; stderr = message }
 
+let target_result = function
+  | Sandbox_target.Ran { status; stdout; stderr; output_files } ->
+    { status = Target_status status; stdout; stderr; output_files }
+  | Sandbox_target.Transport_failed { failure; reason = _; stdout; stderr; output_files } ->
+    { status = Transport_failure failure; stdout; stderr; output_files }
+;;
+
+let redirect_target_output plan attachments outcome =
+  let result = target_result outcome in
+  let write =
+    match outcome with
+    | Sandbox_target.Ran _
+    | Transport_failed { failure = Runner_deadline _; _ } -> true
+    | Transport_failed { failure = (Lane_unavailable | Payload_timed_out); _ } -> false
+  in
+  if not write || not (holds_a_sink attachments.stdout_to || holds_a_sink attachments.stderr_to)
+  then apply_redirect_plan plan result
+  else
+    match
+      deliver_capture attachments.stdout_to result.stdout,
+      deliver_capture attachments.stderr_to result.stderr
+    with
+    | Error message, _ | _, Error message ->
+      if timed_out result.status then
+        { result with stderr = result.stderr ^ "\n" ^ message; output_files = None }
+      else unsupported_redirect_result message
+    | Ok stdout, Ok stderr ->
+      apply_redirect_plan plan { result with output_files = None; stdout; stderr }
+;;
+
 (* Stream completed substitutions before their parent can write. Only
    chunks from the parent can suppress its own captured-output fallback.
    Combining diagnostics also invalidates file references to just the
@@ -654,24 +684,7 @@ let rec dispatch_simple_with_timeout ?base_host_env ?stdin_content ?on_output_ch
             | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
             | exception exn ->
               { output_files = None; status = Dispatch_failure 1; stdout = ""; stderr = Printexc.to_string exn }
-            | Sandbox_target.Transport_failed { failure; reason = _; stdout; stderr; output_files = _ } ->
-              (* The lane never delivered a command result; surface it with the
-                 error already in stderr, so a boxed command is not read as a
-                 clean run. A timeout keeps the timeout status. *)
-              { output_files = None
-              ; status = Transport_failure failure
-              ; stdout
-              ; stderr
-              }
-            | Sandbox_target.Ran { status; stdout; stderr; output_files = _ } ->
-              (match
-                 ( deliver_capture attachments.stdout_to stdout
-                 , deliver_capture attachments.stderr_to stderr )
-               with
-               | Error message, _ | _, Error message ->
-                 unsupported_redirect_result message
-               | Ok stdout, Ok stderr ->
-                 apply_redirect_plan redirect_plan { output_files = None; status = Target_status status; stdout; stderr }))
+            | outcome -> redirect_target_output redirect_plan attachments outcome)
          | Host ->
         let host_env = resolve_host_env ?base_host_env s.env in
         let stdin_from = input_origin ~stdin_content attachments.stdin_from in
@@ -724,15 +737,7 @@ let rec dispatch_simple_with_timeout ?base_host_env ?stdin_content ?on_output_ch
              ; stdout = ""
              ; stderr = Printexc.to_string exn
              }
-         | Sandbox_target.Ran { status; stdout; stderr; output_files } ->
-             apply_redirect_plan redirect_plan { status = Target_status status; stdout; stderr; output_files }
-         | Sandbox_target.Transport_failed { failure; reason = _; stdout; stderr; output_files } ->
-             apply_redirect_plan redirect_plan
-               { status = Transport_failure failure
-               ; stdout
-               ; stderr
-               ; output_files
-               })))
+         | outcome -> apply_redirect_plan redirect_plan (target_result outcome))))
   in
   finish result
 
@@ -890,10 +895,7 @@ and dispatch_pipeline_with_timeout ?base_host_env ?stdin_content
                  (match runner ~on_stdout_chunk ~on_stderr_chunk ~stdin_content ~stages:specs with
                   | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
                   | exception exn -> invalid_pipeline (Printexc.to_string exn)
-                  | Sandbox_target.Ran { status; stdout; stderr; output_files = _ } ->
-                    { output_files = None; status = Target_status status; stdout; stderr }
-                  | Sandbox_target.Transport_failed { failure; reason = _; stdout; stderr; output_files = _ } ->
-                    { output_files = None; status = Transport_failure failure; stdout; stderr })
+                  | outcome -> target_result outcome)
              | None ->
                  (* A decomposed stage consumes either caller input or
                     the preceding stage's stdout. Its stderr is accumulated

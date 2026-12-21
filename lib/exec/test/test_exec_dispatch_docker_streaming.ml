@@ -488,6 +488,31 @@ let test_raising_pipeline_is_not_retried_as_separate_commands () =
   assert (result.status = Exec_dispatch.Dispatch_failure 1);
   assert (result.stderr <> "")
 
+let test_runner_deadline_follows_output_redirects_with_or_without_input () =
+  let open Masc_exec in
+  let failure = Sandbox_target.Runner_deadline Timeout_origin.Command in
+  let output_files =
+    Some Process_output_capture.
+      { stdout = Incomplete_file { path = "out"; byte_length = 3 }
+      ; stderr = Incomplete_file { path = "err"; byte_length = 3 } }
+  in
+  let runner ~on_stdout_chunk:_ ~on_stderr_chunk:_ ~stdin_content:_ ~argv:_ ~env:_ ~cwd:_ =
+    Sandbox_target.Transport_failed
+      { failure; reason = "deadline"; stdout = "out"; stderr = "err"; output_files }
+  in
+  let sandbox = Sandbox_target.docker ~image:"fixture" ~runner () in
+  let input = Redirect_scope.Literal {bytes = ""} in
+  let attached = Exec_dispatch.dispatch_simple (simple ~sandbox ~redirects:[input] "cat" []) in
+  assert (attached.output_files == output_files);
+  let merge = Redirect_scope.Fd_to_fd { src = 2; dst = 1 } in
+  List.iter (fun redirects ->
+    let ir = Shell_ir.Simple (simple ~sandbox ~redirects "cat" []) in
+    let result = Exec_dispatch.dispatch_observed ir in
+    assert (result.status = Exec_dispatch.Transport_failure failure);
+    assert (result.output_files = None);
+    assert (result.stdout = "outerr" && result.stderr = ""))
+    [[merge]; [input; merge]]
+
 let test_file_sources_follow_the_returned_streams () =
   (* Synthetic producer receipts test dispatch provenance. The Keeper suite
      separately writes real process output and reads its durable artifacts. *)
@@ -509,6 +534,11 @@ let test_file_sources_follow_the_returned_streams () =
   assert (result.status = Unix.WEXITED 17);
   assert (result.output_files == output_files);
   assert (!calls = 1);
+  let input_only =
+    Masc_exec.Exec_dispatch.dispatch_simple
+      { stage with redirects = [ Masc_exec.Redirect_scope.Literal { bytes = "" } ] }
+  in
+  assert (input_only.output_files == output_files);
   let redirected =
     Masc_exec.Exec_dispatch.dispatch_simple
       { stage with redirects = [ Masc_exec.Redirect_scope.Fd_to_fd { src = 2; dst = 1 } ] }
@@ -526,9 +556,10 @@ let test_file_sources_follow_the_returned_streams () =
   assert (combined.stdout = "outout");
   assert (combined.stderr = "errerr");
   assert (combined.output_files = None);
-  assert (!calls = 4)
+  assert (!calls = 5)
 
 let () =
+  test_runner_deadline_follows_output_redirects_with_or_without_input ();
   test_file_sources_follow_the_returned_streams ();
   test_docker_simple_runner_callback_is_live ();
   test_docker_pipeline_runner_callback_is_live ();

@@ -573,6 +573,7 @@ val plumbed_stage :
 
 val run_pipeline_observed :
   ?timeout_sec:float ->
+  ?report_silent_timeout:bool ->
   ?on_stdout_chunk:(string -> unit) ->
   ?on_stderr_chunk:(string -> unit) ->
   first:pipeline_stage ->
@@ -582,7 +583,11 @@ val run_pipeline_observed :
     rightmost failing status, or exit zero when all stages succeeded.
     [Deadline_expired] concerns the pipeline as a whole, including pipe
     setup and any switch to Unix. [Timeout_origin.Spawn] lasts until
-    every stage has a process handle. *)
+    every stage has a process handle.
+
+    By default a silent timeout produces a diagnostic on captured stderr.
+    A caller reporting the [completion] itself can pass
+    [~report_silent_timeout:false] to receive just the captured bytes. *)
 
 val run_argv_pipeline_with_status_split :
   ?timeout_sec:float ->

@@ -657,13 +657,15 @@ let test_partial_substitution_diagnostic () =
       result.stderr in
     let one = run [Subst (stage "partial")] in
     let earlier = stage "earlier" and partial = stage "partial" in
-    let pipeline_runner ~on_stdout_chunk:_ ~on_stderr_chunk:_ ~stdin_content:_ ~stages:_ =
-      Sandbox_target.Transport_failed
-        { failure; reason = "fixture"; stdout = "hidden"; stderr = "earlier\n"; output_files = None }
-    in
-    let streaming = Sandbox_target.docker ~image:"fixture" ~runner ~pipeline_runner () in
-    let combined = run ~sandbox:streaming [Subst (Pipeline [earlier; partial])] in
-    assert (combined = "earlier\n" ^ one);
+    List.iter (fun stdout ->
+      let pipeline_runner ~on_stdout_chunk:_ ~on_stderr_chunk:_ ~stdin_content:_ ~stages:_ =
+        Sandbox_target.Transport_failed
+          { failure; reason = "fixture"; stdout; stderr = "earlier\n"; output_files = None }
+      in
+      let streaming = Sandbox_target.docker ~image:"fixture" ~runner ~pipeline_runner () in
+      let combined = run ~sandbox:streaming [Subst (Pipeline [earlier; partial])] in
+      assert (combined = "earlier\n" ^ one))
+      [""; "hidden"];
     List.iter (fun args ->
       submitted := [];
       let diagnostics = run args in

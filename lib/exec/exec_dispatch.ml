@@ -617,9 +617,9 @@ let explain_interruption ?(pipeline = false) use result =
   | Visible -> result
   | Substitution ->
     (* A native pipeline has only a combined error stream. Its earlier
-       stages can have written all of it. When hiding a partial pipeline
-       result, retain the interruption independently of those bytes. *)
-    if result.stderr <> "" && not (pipeline && result.stdout <> "") then result
+       stages can have written all of it, even if the last stage never
+       wrote a byte. Report the typed interruption once for that stream. *)
+    if not pipeline && result.stderr <> "" then result
     else
       match command_status result.status with
       | Ok _ -> result
@@ -915,7 +915,7 @@ and run_pipeline ?base_host_env ?stdin_content ~use ~timeout ~on_output_chunk st
          let on_stdout_chunk, on_stderr_chunk = channels on_output_chunk in
          explain_interruption ~pipeline:true use @@
          (match Process_eio.run_pipeline_observed ?timeout_sec:remaining
-                  ?on_stdout_chunk ?on_stderr_chunk ~first rest with
+                  ~report_silent_timeout:(use = Visible) ?on_stdout_chunk ?on_stderr_chunk ~first rest with
           | Ok (completion, stdout, stderr) ->
             { output_files = None; status = Host_process completion; stdout; stderr }
           | Error message -> unsupported_redirect_result message)

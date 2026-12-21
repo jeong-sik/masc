@@ -2376,9 +2376,12 @@ let internal_descriptors : t list =
       ~policy:(write_in_process_policy ())
       ~handler:Tool_music_render
       ()
-    (* ── voice cluster (3 tools) ──────────────────────────────── *)
+    (* ── voice cluster (4 tools) ──────────────────────────────── *)
   ; voice_descriptor
       "keeper_voice_speak"
+      ~readonly:false
+  ; voice_descriptor
+      "keeper_voice_clip"
       ~readonly:false
   ; voice_descriptor
       "keeper_voice_listen"

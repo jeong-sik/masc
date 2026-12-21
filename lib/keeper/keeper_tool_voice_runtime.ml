@@ -12,6 +12,7 @@ open Keeper_tool_shared_runtime
 
 type voice_command =
   | Speak
+  | Clip
   | Listen
   | Agent
 
@@ -21,10 +22,11 @@ type voice_command =
     [test_voice_command_descriptor_parity], which compares this list
     against the registered [keeper_voice_*] descriptors. *)
 let all_commands : voice_command list =
-  [ Speak; Listen; Agent ]
+  [ Speak; Clip; Listen; Agent ]
 
 let command_to_string = function
   | Speak -> "keeper_voice_speak"
+  | Clip -> "keeper_voice_clip"
   | Listen -> "keeper_voice_listen"
   | Agent -> "keeper_voice_agent"
 
@@ -290,7 +292,8 @@ let append_assoc_fields json fields =
 
 (* How a voice turn travels. Operator speech is transcribed into a normal
    keeper text turn; keeper speech leaves through keeper_voice_speak as a TTS
-   clip the dashboard fetches by token. *)
+   clip the dashboard fetches by token. A voice message to send elsewhere is
+   made by keeper_voice_clip and posted by keeper_surface_post. *)
 let voice_loop_json =
   `Assoc
     [ ( "operator_input"
@@ -305,6 +308,12 @@ let voice_loop_json =
           ; "delivery", `String "tts_audio_clip"
           ; ( "browser_route"
             , `String ("GET " ^ Voice_bridge_core.voice_audio_path "<token>") )
+          ] )
+    ; ( "voice_message"
+      , `Assoc
+          [ "tool", `String "keeper_voice_clip"
+          ; "delivery", `String "attachment_id"
+          ; "send_with", `String "keeper_surface_post as_voice_message"
           ] )
     ]
 
@@ -330,6 +339,83 @@ let handle_agent_with_outcome ~(meta : keeper_meta) =
          ; "message", `String err
          ])
 
+let clip_render_failure ~(meta : keeper_meta) (error : Voice_render_error.t) =
+  let failure class_ message =
+    Keeper_tool_execution.failure
+      ~class_
+      (Tool_args.error_response_with
+         [ "agent_id", `String meta.name; "message", `String message ])
+  in
+  match error with
+  | Voice_render_error.Empty_message ->
+    failure Tool_result.Workflow_rejection "message is blank"
+  | Voice_render_error.No_tts_configured ->
+    (* The render chain is the HTTP speech endpoints only: a command endpoint
+       such as macos_say speaks on this host and leaves no clip to send. *)
+    failure
+      Tool_result.Dependency_unavailable
+      "no HTTP speech endpoint (openai_compat or elevenlabs_direct) is \
+       configured, so there is no clip to make. Send the message as text, or \
+       use keeper_voice_speak if the operator is at this host."
+  | Voice_render_error.Invalid_configuration ->
+    failure Tool_result.Runtime_failure "the voice config does not load"
+  | (Voice_render_error.Clip_unavailable | Voice_render_error.Provider _) as error ->
+    failure
+      Tool_result.Runtime_failure
+      ("TTS made no clip: " ^ Voice_render_error.code error)
+
+(* A clip is made to be sent, not heard here: no host playback and no line in
+   the Keeper's chat. The attachment is the whole result, so a clip the store
+   cannot keep fails the call. The rendered file is the caller's to remove
+   once its bytes are in the store. *)
+let handle_clip_with_outcome
+      ~(config : Workspace.config)
+      ~(meta : keeper_meta)
+      ~(args : Yojson.Safe.t)
+  =
+  match speak_message_of_args args with
+  | Error reason ->
+    Keeper_tool_execution.failure
+      ~class_:Tool_result.Workflow_rejection
+      (error_json (reason ^ ". Good: message='Good morning.'. Bad: message=''."))
+  | Ok message ->
+    (match
+       Voice_bridge.render_audio
+         ~account_request:
+           (Runtime_account_access.keeper_tool_request ~keeper_name:meta.name)
+         ~agent_id:meta.name
+         ~message
+     with
+     | Error error -> clip_render_failure ~meta error
+     | Ok audio_file ->
+       let json, stored =
+         Fun.protect
+           ~finally:(fun () -> try Sys.remove audio_file with Sys_error _ -> ())
+           (fun () ->
+             with_clip_attachment
+               ~base_dir:config.Workspace.base_path
+               ~keeper:meta.name
+               ~audio_file
+               [ "status", `String "synthesized"; "agent_id", `String meta.name ])
+       in
+       (match stored with
+        | [] ->
+          (* Not "synthesized": the model reads that word as "a clip exists". *)
+          let reason =
+            Option.value
+              (Json_util.get_string json "attachment_error")
+              ~default:"the attachment store kept no clip"
+          in
+          Keeper_tool_execution.failure
+            ~class_:Tool_result.Runtime_failure
+            (Tool_args.error_response_with
+               [ "agent_id", `String meta.name
+               ; "message", `String ("the clip was made but not kept: " ^ reason)
+               ])
+        | _ :: _ ->
+          Keeper_tool_execution.success (Yojson.Safe.to_string json)
+          |> Keeper_tool_execution.with_made_attachments stored))
+
 let handle_with_outcome
       ~(config : Workspace.config)
       ~(meta : keeper_meta)
@@ -341,6 +427,7 @@ let handle_with_outcome
   match command with
   | Speak ->
     handle_speak_with_outcome ~config ~meta ~authorize_external_effect ~args
+  | Clip -> handle_clip_with_outcome ~config ~meta ~args
   | Listen -> handle_listen_with_outcome ~meta ~args ()
   | Agent -> handle_agent_with_outcome ~meta
 

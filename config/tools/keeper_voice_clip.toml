@@ -1,0 +1,22 @@
+name = "keeper_voice_clip"
+domain = "messaging"
+description = """
+Make a voice clip of a short text in your own voice, to send. Nothing plays \
+on this host: use keeper_voice_speak only when the operator should hear you \
+out loud here, such as a wake-up call.
+
+Returns status='synthesized' and attachment_id, the clip in the attachment \
+store. To send it as a Discord voice message, call keeper_surface_post with \
+attachment_ids=[that id] and as_voice_message=true; on Slack, attach it as a \
+file. A TTS failure is an error (ok=false), and so is a clip the store could \
+not keep."""
+
+# Held back from the request until the model asks for it by name, like
+# keeper_voice_speak.
+defer_loading = true
+
+[[params]]
+name = "message"
+type = "string"
+required = true
+description = "Text to say in the clip"

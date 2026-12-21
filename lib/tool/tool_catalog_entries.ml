@@ -489,6 +489,7 @@ let catalog_rows : (string * Keeper_access_scope.column * metadata) list =
     ("keeper_surface_slack_session", Own_keepers, keeper_shard_write);
     ("keeper_ide_annotate", Own_keepers, keeper_shard_write);
     ("keeper_voice_speak", Own_keepers, keeper_shard_write);
+    ("keeper_voice_clip", Own_keepers, keeper_shard_write);
     ("keeper_voice_listen", Own_keepers, keeper_shard_write);
     ("keeper_voice_agent", Own_keepers, keeper_shard_read);
     ("keeper_tasks_audit", No_keeper, keeper_shard_read);

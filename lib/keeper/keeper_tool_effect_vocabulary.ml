@@ -201,6 +201,9 @@ let local_runtime =
 let voice =
   of_name Keeper_tool_voice_runtime.command_of_string (function
     | Keeper_tool_voice_runtime.Speak -> known L.Posts_elsewhere nothing
+    (* Sends the text to the TTS account and keeps the clip as an attachment,
+       as keeper_generate_image keeps its pictures; sending it is a post. *)
+    | Keeper_tool_voice_runtime.Clip -> known L.Persists nothing
     (* Records the host's microphone and sends it to a speech-to-text account:
        whoever spoke near it. *)
     | Keeper_tool_voice_runtime.Listen -> known L.Writes_outside unknown

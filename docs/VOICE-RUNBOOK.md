@@ -265,6 +265,23 @@ long before every sentence. A keeper mapped
 to a missing voice still speaks, in another voice, with nothing logged, until
 `voice-verify --agent` is run for it.
 
+### Speaking here or sending a clip
+
+A Keeper has two ways to use its voice, and they differ in where the sound
+goes.
+
+| Tool | What happens | Use it for |
+|---|---|---|
+| `keeper_voice_speak` | The clip plays on this host when `[voice.local_playback]` allows the Keeper, and is also attached to the chat | a wake-up call, a spoken reply to the operator at the desk |
+| `keeper_voice_clip` | The clip is made and kept as the Keeper's attachment; nothing plays on this host | a voice message for Discord or Slack |
+
+`keeper_voice_clip` renders through the HTTP speech endpoints in order, the
+same chain as the dashboard's render route. It returns `attachment_id`;
+`keeper_surface_post` with `attachment_ids=[that id]` and
+`as_voice_message=true` sends it to Discord as a voice message. A clip the
+attachment store could not keep is an error, because the attachment is the
+whole result.
+
 ### The whole loop, measured
 
 A fresh workspace, run from another directory with only `HOME` and `PATH` set,

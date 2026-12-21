@@ -1,7 +1,10 @@
 name = "keeper_voice_speak"
 domain = "messaging"
 description = """
-Speak a short utterance via the voice bridge.
+Speak a short utterance out loud on this host, for the operator near it \
+(a wake-up call, a spoken reply at the desk). To send a voice message \
+somewhere instead, use keeper_voice_clip: it makes the clip without playing \
+it here.
 
 status='spoken' with played_seconds: this host played it and the user has \
 heard it — do NOT repeat or rephrase the same content. status='synthesized': \

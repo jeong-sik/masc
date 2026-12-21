@@ -191,12 +191,23 @@ val usage_query : usage_observation -> string
 (** The document text it holds. Requests with the same text share the
     validation cache's copy while the document stays cached. *)
 
-val install_usage_sink : (usage_observation -> unit) -> unit
+val usage_weight : usage_observation -> int
+(** What the usage buffer counts it as: the document text's length and the
+    client's name and version. *)
+
+val install_usage_sink : client_max_bytes:int -> (usage_observation -> unit) -> unit
 (** From now on every request that passes parsing and validation hands one
     observation to the sink. The sink must only queue it. Without a sink no
-    request does usage work. *)
+    request does usage work. [client_max_bytes] bounds the client
+    {!usage_client_of_headers} reads. *)
 
 val remove_usage_sink : unit -> unit
+
+val usage_client_of_headers :
+  (string -> string option) -> Graphql_hive_usage_report.client option
+(** The client a request's headers name
+    ({!Graphql_hive_usage_report.client_of_headers}), bounded by the sink's
+    [client_max_bytes]. [None] while no sink is installed. *)
 
 val usage_entries : unit -> Graphql_hive_usage_entries.t
 (** A map entry cache with the document validation cache's bounds, over
@@ -312,8 +323,8 @@ val handle_query_http :
     together with precomputed [has_data] and [has_errors] flags so HTTP
     handlers can serialize, hash, and compress in a single CPU-pool job without
     re-parsing the encoded JSON string. [usage_client] is the client the
-    request's headers name ({!Graphql_hive_usage_report.client_of_headers});
-    the usage record carries it when layer 3 is on. *)
+    request's headers name ({!usage_client_of_headers}); the usage record
+    carries it when layer 3 is on. *)
 
 val handle_request_http :
   config:Workspace.config ->

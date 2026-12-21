@@ -709,6 +709,7 @@ let check_message_coordinates ~keeper_name ~message_id ~author_id ~channel_id ~g
 ;;
 
 type original_error = Unavailable of string | Incompatible of string
+
 let original_error_detail = function Unavailable detail | Incompatible detail -> detail
 
 let original_attention ~base_dir ~keeper_name ~conversation ~guild_id ~channel_id
@@ -1005,6 +1006,8 @@ type model_routing =
 
 type reply_purpose = Ordinary_turn | Model_control of (string -> unit)
 
+type model_control = Plain | Claimed | Reserved of model_routing
+
 let post_reply ~channel_id ~reply_to_message_id ~content =
   State.send_message ?clock:(Eio_context.get_clock_opt ()) ~channel_id
     ~content ~reply_to_message_id ()
@@ -1023,7 +1026,7 @@ let post_reply ~channel_id ~reply_to_message_id ~content =
    said, and splitting them here would hide half of it. *)
 let accept_message_create
       ~(resolution : State.keeper_binding_resolution)
-      ~dispatch_for_delivery ~models
+      ~dispatch_for_delivery ~control ~post
       ~(channel_id : string) ~(message_id : string)
       ~(guild_id : string option)
       ~base_dir
@@ -1149,36 +1152,40 @@ let accept_message_create
                  turn_stats = None; message_request = None }, Model_control posted)
     in
     let validation = Channel_gate.validate msg in
-    let reserved = Option.exists (fun { menu; _ } ->
-        Model_menu.reserved menu ~bot:bot_user_id
-          ~reply_message:message_reference_message_id raw_content) models in
+    let reject error =
+      match control with
+      | Claimed -> None
+      | Reserved { menu; _ } when author_is_user_message && Option.is_some bot_user_id ->
+        if Model_menu.first_delivery menu ~message_id then
+          Some (Error error, Model_control (Model_menu.notice_posted menu))
+        else None
+      | Plain | Reserved _ -> Some (Error error, Ordinary_turn)
+    in
     (* Ordinary inputs are looked up and admitted atomically. Check earlier
        identity separately only if this payload would bypass admission. *)
     let previous =
-      if reserved || Result.is_error validation then
+      match control, validation with
+      | Plain, Ok () -> Ok None
+      | Plain, Error _ | (Claimed | Reserved _), _ ->
         original_attention ~base_dir ~keeper_name ~conversation ~guild_id ~channel_id
           ~message_id ~author_id ~route:triggered
-      else Ok None
     in
     let outcome =
       match previous with
-      | Error detail -> Some (Error (Channel_gate.Internal (original_error_detail detail)), Ordinary_turn)
+      | Error (Unavailable detail) when Result.is_ok validation ->
+        reject (Channel_gate.Internal detail)
+      | Error error ->
+        Some (Error (Channel_gate.Internal (original_error_detail error)), Ordinary_turn)
       | Ok (Some admission) ->
         (* A retry may have lost every file, or now look like a command.
            Validate the admitted question in [handle_inbound] instead. *)
         dispatch_original Ordinary_turn ~dispatch:dispatch_for_delivery admission
       | Ok None ->
-        match validation, models with
-        | Error err, Some { menu; _ }
-          when author_is_user_message && Option.is_some bot_user_id && reserved ->
-          if Model_menu.first_delivery menu ~message_id then
-            Some (Error (Channel_gate.Validation err), Model_control (Model_menu.notice_posted menu))
-          else None
-        | Error err, (Some _ | None) ->
-          Some (Error (Channel_gate.Validation err), Ordinary_turn)
-        | Ok (), None -> ordinary ()
-        | Ok (), Some _ when not reserved -> ordinary ()
-        | Ok (), Some { menu; select; post = _ } ->
+        match validation, control with
+        | Error err, (Plain | Claimed | Reserved _) -> reject (Channel_gate.Validation err)
+        | Ok (), Claimed -> None
+        | Ok (), Plain -> ordinary ()
+        | Ok (), Reserved { menu; select; post = _ } ->
           let origin : Model_menu.origin =
             { guild = guild_id; channel = channel_id; keeper = keeper_name
             ; author = author_id; bot = bot_user_id; binding = resolution.bound }
@@ -1202,7 +1209,6 @@ let accept_message_create
               ~dispatch:(fun delivery -> select ~model_choice ~delivery)
               ~content:question ~text:question ~rich_omitted:false ~authored_text:question
     in
-    let post = match models with Some routing -> routing.post | None -> post_reply in
     match outcome with
     | None -> None
     | Some (outcome, purpose) -> Some (fun () ->
@@ -1213,7 +1219,7 @@ let accept_message_create
      match outcome with
      | Error gate_err ->
        let notify content =
-         match post ~channel_id ~content ~reply_to_message_id:message_id with
+         match post ~channel_id ~reply_to_message_id:message_id ~content with
          | Ok id ->
            posted id;
            Discord_observability.record_reply Discord_observability.Reply_send_ok
@@ -1258,7 +1264,7 @@ let accept_message_create
        end
        else
          (match
-            post ~channel_id ~content:out.content ~reply_to_message_id:message_id
+            post ~channel_id ~reply_to_message_id:message_id ~content:out.content
           with
           | Ok id ->
             posted id;
@@ -1311,6 +1317,7 @@ type unmentioned_message =
   ; thread_id : string option
   ; display_name : string option
   ; admit : content:string -> (Keeper_external_attention.item, string) result
+  ; confirm : unit -> (unit, string) result
   }
 
 let read_unmentioned_message ~(resolution : State.keeper_binding_resolution)
@@ -1327,6 +1334,19 @@ let read_unmentioned_message ~(resolution : State.keeper_binding_resolution)
   let check admission =
     let* item, _ = check_author ~author_id ~author_is_user_message admission in
     Ok item
+  in
+  let recover () =
+    let* existing = original_attention ~base_dir ~keeper_name ~conversation ~guild_id
+        ~channel_id ~message_id ~author_id ~route |> Result.map_error original_error_detail in
+    match existing with
+    | None -> Ok None
+    | Some admission -> check admission |> Result.map Option.some
+  in
+  let confirm () =
+    let* existing = recover () in
+    match existing with
+    | Some _ -> Ok ()
+    | None -> Error "Discord passive receipt has no original attention"
   in
   let validate (message : unmentioned_message) =
     (* Check the whole admitted body, including the lines of a captionless
@@ -1362,21 +1382,14 @@ let read_unmentioned_message ~(resolution : State.keeper_binding_resolution)
       in
       check admission
     in
-    validate { content; conversation; thread_id; display_name; admit }
+    validate { content; conversation; thread_id; display_name; admit; confirm }
   in
   match incoming () with
   | Ok message -> Ok message
   | Error drop ->
     (* A retry missing its sole file cannot create a new row. It can
        finish a prior admission, with that row's author and routing. *)
-    let recovered =
-      let* existing = original_attention ~base_dir ~keeper_name ~conversation ~guild_id
-          ~channel_id ~message_id ~author_id ~route |> Result.map_error original_error_detail in
-      match existing with
-      | None -> Ok None
-      | Some admission -> check admission |> Result.map Option.some
-    in
-    match recovered with
+    match recover () with
     | Error detail ->
       Log.Server.error "discord ambient lookup failed (channel=%s keeper=%s): %s"
         channel_id keeper_name detail;
@@ -1385,7 +1398,7 @@ let read_unmentioned_message ~(resolution : State.keeper_binding_resolution)
     | Ok (Some item) ->
       validate
         { content = item.content_preview; conversation = item.conversation; thread_id
-        ; display_name = item.actor.display_name; admit = (fun ~content:_ -> Ok item) }
+        ; display_name = item.actor.display_name; admit = (fun ~content:_ -> Ok item); confirm }
 ;;
 
 let external_speaker ~author_id ~display_name =
@@ -1492,7 +1505,7 @@ let retain_passive ~(resolution : State.keeper_binding_resolution) ~base_dir ~re
     | Error outcome ->
       Discord_observability.record_ambient outcome;
       None
-    | Ok { content; conversation; thread_id = _; display_name; admit } ->
+    | Ok { content; conversation; thread_id = _; display_name; admit; confirm } ->
       let record_attention (candidate : Keeper_discord_passive_inbox.message) =
         let open Result.Syntax in
         let* original = admit ~content:candidate.content in
@@ -1501,7 +1514,7 @@ let retain_passive ~(resolution : State.keeper_binding_resolution) ~base_dir ~re
       in
       (match
          Keeper_discord_passive_inbox.retain ~base_path:base_dir ~keeper_name ~current_owner
-           ~record_attention ~conversation_id:conversation.conversation_id ~message_id
+           ~record_attention ~confirm_attention:confirm ~conversation_id:conversation.conversation_id ~message_id
            ~surface:conversation.surface ~author_id ~display_name ~content
        with
        | Error detail ->
@@ -1618,13 +1631,24 @@ let submit_message ?deliver ~models ingress ~dispatch_for_delivery ~passive_owne
        let lane =
          Connector_ingress_lane.Keeper_lane resolution.State.keeper_name
        in
+       (* A draft or rejected command has no attention row. Keep its ID
+          reserved across edits, but still allow an earlier ordinary
+          admission to recover if the first lookup was unavailable. *)
+       let control =
+         match models with
+         | Some { menu; _ } when Model_menu.claimed menu ~message_id -> Claimed
+         | Some routing when Model_menu.reserved routing.menu ~bot:bot_user_id
+             ~reply_message:message_reference_message_id raw_content -> Reserved routing
+         | None | Some _ -> Plain
+       in
        if
          message_starts_turn ~resolution ~passed_connector_policy ~channel_id
            ~guild_id ~author_id ~author_is_bot ~author_is_user_message
            ~explicit_mentions_bot ~replies_to_bot_with_ping
        then (
+         let post = match models with Some routing -> routing.post | None -> post_reply in
          match
-           accept_message_create ~resolution ~dispatch_for_delivery ~models ~channel_id
+           accept_message_create ~resolution ~dispatch_for_delivery ~control ~post ~channel_id
              ~message_id ~author_id ~guild_id ~base_dir ~author_name
              ~guild_nickname ~rich_content ~raw_content ~resolved_mentions ~bot_user_id
              ~attachments ~mentions_bot ~explicit_mentions_bot
@@ -1641,9 +1665,7 @@ let submit_message ?deliver ~models ingress ~dispatch_for_delivery ~passive_owne
                 admission — deterministic, not an unknown-input default. *)
              (Option.value deliver ~default:accepted_delivery))
        else (
-         let reserved = Option.exists (fun { menu; _ } ->
-             Model_menu.reserved menu ~bot:bot_user_id
-               ~reply_message:message_reference_message_id raw_content) models in
+         let reserved = match control with Plain -> false | Claimed | Reserved _ -> true in
          match resolution.stance.Channel_gate_discord_binding.unmentioned with
          | Channel_gate_discord_binding.Ignore ->
            Discord_observability.record_ambient
@@ -1800,7 +1822,9 @@ let replay_deferred ~base_dir ~keeper_name ~current_owner held =
         let* original = admit_locked Passive_route in
         let current_owner () = Result.is_ok (authorize ()) in
         let* _ = Keeper_discord_passive_inbox.retain ~base_path ~keeper_name ~current_owner
+            ~confirm_attention:still_current
             ~record_attention:(fun _ ->
+              let* () = still_current () in
               Ok { Keeper_discord_passive_inbox.surface = original.conversation.surface
                  ; content = original.content_preview; display_name = original.actor.display_name })
             ~conversation_id:conversation.conversation_id ~message_id ~author_id

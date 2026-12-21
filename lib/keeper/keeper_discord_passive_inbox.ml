@@ -554,7 +554,7 @@ let store_or_remember
   outcome
 ;;
 
-let retain_payload ~base_path ~keeper_name ~current_owner ~record_attention
+let retain_payload ~base_path ~keeper_name ~current_owner ~attention
       ~conversation_id ~message_id payload =
   let* () = check_keeper keeper_name in
   let* () = check_coordinates ~conversation_id ~message_id payload.surface in
@@ -571,7 +571,15 @@ let retain_payload ~base_path ~keeper_name ~current_owner ~record_attention
         else
           let key = base_path, keeper_name, conversation_id, message_id, identity in
           match waiting key with
-          | Some encoded -> store_or_remember key encoded
+          | Some encoded ->
+            (* A message key omits its speaker and thread parent. A delivery
+               with different coordinates cannot settle the first receipt. *)
+            let* () =
+              match attention with
+              | None -> Ok ()
+              | Some (_, confirm) -> confirm ()
+            in
+            store_or_remember key encoded
           | None ->
             let redact =
               Keeper_chat_store_redaction.redaction_for ~base_dir:base_path ~keeper_name
@@ -584,9 +592,9 @@ let retain_payload ~base_path ~keeper_name ~current_owner ~record_attention
               ; content = payload.content }
             in
             let* original =
-              match record_attention with
+              match attention with
               | None -> Ok candidate
-              | Some record -> record { candidate with content = redact candidate.content }
+              | Some (record, _) -> record { candidate with content = redact candidate.content }
             in
             let* () = check_coordinates ~conversation_id ~message_id original.surface in
             (* An older original can predate the current redaction policy. *)
@@ -597,15 +605,16 @@ let retain_payload ~base_path ~keeper_name ~current_owner ~record_attention
             store_or_remember key (Yojson.Safe.to_string (payload_to_json payload))))
 ;;
 
-let retain ~base_path ~keeper_name ~current_owner ~record_attention ~conversation_id ~message_id
-      ~surface ~author_id ~display_name ~content =
-  retain_payload ~base_path ~keeper_name ~current_owner ~record_attention:(Some record_attention) ~conversation_id
+let retain ~base_path ~keeper_name ~current_owner ~record_attention ~confirm_attention
+      ~conversation_id ~message_id ~surface ~author_id ~display_name ~content =
+  retain_payload ~base_path ~keeper_name ~current_owner
+    ~attention:(Some (record_attention, confirm_attention)) ~conversation_id
     ~message_id { surface; author_id; display_name; content; reaction_emoji = None }
 ;;
 
 let retain_reaction ~base_path ~keeper_name ~current_owner ~conversation_id ~message_id
       ~surface ~user_id ~display_name ~emoji ~content =
-  retain_payload ~base_path ~keeper_name ~current_owner ~record_attention:None
+  retain_payload ~base_path ~keeper_name ~current_owner ~attention:None
     ~conversation_id ~message_id
     { surface; author_id = user_id; display_name; content; reaction_emoji = Some emoji }
 ;;

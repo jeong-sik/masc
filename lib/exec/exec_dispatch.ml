@@ -607,9 +607,27 @@ let read_sandbox_stdin_file ~path =
     | Sys_error msg -> Error (Printf.sprintf "cannot open stdin redirect %s: %s" path msg)
 ;;
 
-let run_simple ?base_host_env ?stdin_content ~on_output_chunk ~timeout (s : Shell_ir.simple) =
+type output_use = Visible | Substitution
+
+(* Only a substitution hides the partial stdout that might otherwise explain
+   the interruption. Decide on the interrupted run's own stderr before mixing
+   in diagnostics from earlier stages, siblings or nested substitutions. *)
+let explain_interruption use result =
+  match use with
+  | Visible -> result
+  | Substitution ->
+    if result.stderr <> "" then result
+    else
+      match command_status result.status with
+      | Ok _ -> result
+      | Error reason ->
+        { result with stderr = "command substitution: " ^ reason ^ "\n"; output_files = None }
+;;
+
+let run_simple ?base_host_env ?stdin_content ~use ~on_output_chunk ~timeout (s : Shell_ir.simple) =
   let argv, env, cwd = process_spec_of_simple s in
   let timeout_sec = remaining_timeout timeout in
+  explain_interruption use @@
   match timeout_sec with
   | Some remaining
     when (not (Float.is_finite remaining)) || remaining <= 0.0 ->
@@ -747,9 +765,9 @@ let after_substitutions on_output_chunk prepare run =
     result
   | Ok value -> run_prepared on_output_chunk ~child_stderr run value
 
-let rec dispatch_simple_with_timeout ?base_host_env ?stdin_content ?on_output_chunk
+let rec dispatch_simple_with_timeout ~use ?base_host_env ?stdin_content ?on_output_chunk
     ~(timeout : Invocation_timeout.t) (s : Shell_ir.simple) =
-  let run = run_simple ?base_host_env ?stdin_content ~timeout in
+  let run = run_simple ?base_host_env ?stdin_content ~use ~timeout in
   if Shell_ir.has_command_substitution (Shell_ir.Simple s) then
     after_substitutions on_output_chunk
       (fun diagnostics -> eval_substitutions ?base_host_env ?stdin_content ~timeout ~diagnostics s)
@@ -800,6 +818,7 @@ and eval_substitutions ?base_host_env ?stdin_content
               ?base_host_env
               ?stdin_content
               ?on_output_chunk:None
+              ~use:Substitution
               ~timeout
               child
       in
@@ -808,14 +827,7 @@ and eval_substitutions ?base_host_env ?stdin_content
          supply a value, even when a prefix arrived before the failure. *)
       (match command_status result.status with
        | Ok _ -> Ok (Shell_ir.Lit (strip_trailing_newlines result.stdout, Shell_ir.default_meta))
-       | Error reason ->
-         (* Only this child's own stderr explains its interruption. An
-            earlier substitution may have written unrelated diagnostics. *)
-         if result.stderr = "" then (
-           let n = Buffer.length diagnostics in
-           if n > 0 && Buffer.nth diagnostics (n - 1) <> '\n' then Buffer.add_char diagnostics '\n';
-           Buffer.add_string diagnostics ("command substitution: " ^ reason ^ "\n"));
-         Error result.status)
+       | Error _ -> Error result.status)
     | Shell_ir.Concat parts ->
       let* parts = map_until_interrupted eval_arg parts in
       Ok (Shell_ir.Concat parts)
@@ -834,7 +846,7 @@ and eval_substitutions ?base_host_env ?stdin_content
 (* TEL-OK: this lower-level Shell IR dispatcher is wrapped by Execute/keeper
    telemetry at the action boundary; it preserves output delivery but does not
    record action-level telemetry directly. *)
-and dispatch_pipeline_with_timeout ?base_host_env ?stdin_content
+and dispatch_pipeline_with_timeout ~use ?base_host_env ?stdin_content
     ?on_output_chunk ~(timeout : Invocation_timeout.t) stages =
   (* Check the shape before evaluating even one substitution. Every runner
      receives simple stages with evaluated arguments, including a streaming
@@ -855,7 +867,7 @@ and dispatch_pipeline_with_timeout ?base_host_env ?stdin_content
     emit_captured_result on_output_chunk result;
     result
   | Ok simples ->
-    let run = run_pipeline ?base_host_env ?stdin_content ~timeout in
+    let run = run_pipeline ?base_host_env ?stdin_content ~use ~timeout in
     if not (List.exists Shell_ir.has_command_substitution stages)
     then run_prepared on_output_chunk ~child_stderr:"" run simples
     else
@@ -864,7 +876,7 @@ and dispatch_pipeline_with_timeout ?base_host_env ?stdin_content
             (eval_substitutions ?base_host_env ?stdin_content ~timeout ~diagnostics) simples)
         run
 
-and run_pipeline ?base_host_env ?stdin_content ~timeout ~on_output_chunk stages =
+and run_pipeline ?base_host_env ?stdin_content ~use ~timeout ~on_output_chunk stages =
   (* Calling the diagnostics consumer can itself use the last of
      the budget. Read the clock only after control returns. *)
   let remaining = remaining_timeout timeout in
@@ -886,6 +898,7 @@ and run_pipeline ?base_host_env ?stdin_content ~timeout ~on_output_chunk stages 
               if is_final then on_chunk (`Stdout chunk)
           | `Stderr chunk -> on_chunk (`Stderr chunk))
   in
+  explain_interruption use @@
   match budget_refusal with
   | Some refusal -> refusal
   | None ->
@@ -920,7 +933,7 @@ and run_pipeline ?base_host_env ?stdin_content ~timeout ~on_output_chunk stages 
                  let stream = decomposed_stage_callback ~is_final simple on_output_chunk in
                  let result =
                    run_prepared stream ~child_stderr:""
-                     (run_simple ?base_host_env ?stdin_content:input ~timeout) simple
+                     (run_simple ?base_host_env ?stdin_content:input ~use ~timeout) simple
                  in
                  Buffer.add_string errors result.stderr;
                  let status =
@@ -947,10 +960,10 @@ and run_pipeline ?base_host_env ?stdin_content ~timeout ~on_output_chunk stages 
    first interruption ends the sequence across every connector.
    Keep a single run's file references intact. If more ran, concatenate
    once per stream in submission order. *)
-and dispatch_sequence_with_timeout ?base_host_env ?stdin_content ?on_output_chunk
+and dispatch_sequence_with_timeout ~use ?base_host_env ?stdin_content ?on_output_chunk
     ~(timeout : Invocation_timeout.t) ~head ~tail () =
   let run ir =
-    dispatch_with_timeout ?base_host_env ?stdin_content ?on_output_chunk ~timeout ir
+    dispatch_with_timeout ?base_host_env ?stdin_content ?on_output_chunk ~use ~timeout ir
   in
   let take connector status =
     match connector, status with
@@ -977,18 +990,18 @@ and dispatch_sequence_with_timeout ?base_host_env ?stdin_content ?on_output_chun
   in
   step [] [] (run head) tail
 
-and dispatch_with_timeout ?base_host_env ?stdin_content ?on_output_chunk
+and dispatch_with_timeout ~use ?base_host_env ?stdin_content ?on_output_chunk
     ~(timeout : Invocation_timeout.t) (ir : Shell_ir.t) =
   match ir with
   | Shell_ir.Simple s ->
     dispatch_simple_with_timeout
-      ?base_host_env ?stdin_content ?on_output_chunk ~timeout s
+      ?base_host_env ?stdin_content ?on_output_chunk ~use ~timeout s
   | Pipeline stages ->
     dispatch_pipeline_with_timeout
-      ?base_host_env ?stdin_content ?on_output_chunk ~timeout stages
+      ?base_host_env ?stdin_content ?on_output_chunk ~use ~timeout stages
   | Sequence { head; tail } ->
     dispatch_sequence_with_timeout
-      ?base_host_env ?stdin_content ?on_output_chunk ~timeout ~head ~tail ()
+      ?base_host_env ?stdin_content ?on_output_chunk ~use ~timeout ~head ~tail ()
 
 (* The public optional arguments are decoded once. Direct simple/pipeline calls
    retain their default epoch capture before variable rejection; general dispatch
@@ -999,7 +1012,7 @@ let dispatch_simple ?base_host_env ?timeout_sec ?stdin_content ?on_output_chunk
   (if Shell_ir.has_variable_expansion (Shell_ir.Simple s)
    then unsupported_expansion_result ()
    else dispatch_simple_with_timeout
-       ?base_host_env ?stdin_content ?on_output_chunk ~timeout s)
+       ?base_host_env ?stdin_content ?on_output_chunk ~use:Visible ~timeout s)
   |> with_process_status
 
 let dispatch_pipeline ?base_host_env ?timeout_sec ?stdin_content ?on_output_chunk
@@ -1008,7 +1021,7 @@ let dispatch_pipeline ?base_host_env ?timeout_sec ?stdin_content ?on_output_chun
   (if List.exists Shell_ir.has_variable_expansion stages
    then unsupported_expansion_result ()
    else dispatch_pipeline_with_timeout
-       ?base_host_env ?stdin_content ?on_output_chunk ~timeout stages)
+       ?base_host_env ?stdin_content ?on_output_chunk ~use:Visible ~timeout stages)
   |> with_process_status
 
 let dispatch_observed ?base_host_env ?timeout_sec ?stdin_content ?on_output_chunk ?started
@@ -1017,7 +1030,7 @@ let dispatch_observed ?base_host_env ?timeout_sec ?stdin_content ?on_output_chun
   else
     let started = match started with Some value -> value | None -> monotonic_now () in
     let timeout = Invocation_timeout.create ~timeout_sec ~started in
-    dispatch_with_timeout ?base_host_env ?stdin_content ?on_output_chunk ~timeout ir
+    dispatch_with_timeout ?base_host_env ?stdin_content ?on_output_chunk ~use:Visible ~timeout ir
 
 let dispatch ?base_host_env ?timeout_sec ?stdin_content ?on_output_chunk ?started ir =
   dispatch_observed ?base_host_env ?timeout_sec ?stdin_content ?on_output_chunk ?started ir

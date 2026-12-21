@@ -637,7 +637,7 @@ let test_partial_substitution_diagnostic () =
       match argv with
       | [ "earlier" ] ->
         Sandbox_target.Ran
-          { status = Unix.WEXITED 124; stdout = ""; stderr = "earlier"; output_files = None }
+          { status = Unix.WEXITED 124; stdout = ""; stderr = "earlier\n"; output_files = None }
       | [ "partial" ] ->
         Sandbox_target.Transport_failed
           { failure; reason = "fixture"; stdout = "discarded"; stderr = ""; output_files = None }
@@ -656,9 +656,15 @@ let test_partial_substitution_diagnostic () =
       assert (Buffer.contents chunks = result.stderr);
       result.stderr in
     let one = run [Subst (stage "partial")] in
-    let both = run [Subst (stage "earlier"); Subst (stage "partial")] in
-    assert (both = "earlier\n" ^ one);
-    assert (List.rev !submitted = [["partial"]; ["earlier"]; ["partial"]])
+    let earlier = stage "earlier" and partial = stage "partial" in
+    List.iter (fun args ->
+      submitted := [];
+      let diagnostics = run args in
+      assert (diagnostics = "earlier\n" ^ one);
+      assert (List.rev !submitted = [["earlier"]; ["partial"]]))
+      [[Subst earlier; Subst partial];
+       [Subst (Sequence {head = earlier; tail = [Seq, partial]})];
+       [Subst (Pipeline [earlier; partial])]]
   in
   List.iter check Sandbox_target.[Runner_deadline Timeout_origin.Command; Payload_timed_out; Lane_unavailable]
 

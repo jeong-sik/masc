@@ -1346,7 +1346,7 @@ let load_exact_output_resolver_snapshot catalog =
     ()
 ;;
 
-let exact_output_runtime_observations ~origin runtimes =
+let binding_observations ~include_http runtimes =
   let previous = (Atomic.get loaded_state_ref).runtimes in
   List.filter_map (fun (runtime : t) ->
     let observe window =
@@ -1354,9 +1354,9 @@ let exact_output_runtime_observations ~origin runtimes =
       Some (runtime.id, Runtime_exact_output_registry.{
         candidate = runtime.candidate_backpressure; quota_scope = runtime.quota_scope; window })
     in
-    match runtime.execution, origin with
-    | Runtime_execution.Agent_core _, Replacement_catalog_targets _ -> None
-    | Runtime_execution.Agent_core sealed, Runtime_binding_targets ->
+    match runtime.execution with
+    | Runtime_execution.Agent_core _ when not include_http -> None
+    | Runtime_execution.Agent_core sealed ->
       (* An HTTP slot uses the input budget of its admitted target. *)
       let window =
         match
@@ -1367,11 +1367,18 @@ let exact_output_runtime_observations ~origin runtimes =
         | Error (_ : Llm_provider.Input_budget.error) -> None
       in
       observe window
-    | (Codex_app_server _ | Claude_code _ | Acp _), _ ->
+    | Codex_app_server _ | Claude_code _ | Acp _ ->
       (* A CLI slot always names a materialized runtime, including when
          an external catalog replaces the HTTP targets. *)
       observe (Option.map fst (Runtime_instance.resolve_max_context_of_runtime runtime)))
     runtimes
+;;
+
+let exact_output_runtime_observations ~origin runtimes =
+  let include_http =
+    match origin with Runtime_binding_targets -> true | Replacement_catalog_targets _ -> false
+  in
+  binding_observations ~include_http runtimes
 ;;
 
 let publish_exact_output_registry ?runtime_observations ?required_lane_ids ?excused_lane_ids ~cli_runtime_ids ~lanes resolver_snapshot =
@@ -3199,7 +3206,8 @@ let plan_exact_output_commit ~config_path ~runtimes ~turned_off_ids ~lanes =
         ("exact-output registry replacement rejected: "
          ^ Runtime_exact_output_registry.publication_error_to_string reason)
     else (
-      match Runtime_exact_output_registry.prepare_retention () with
+      let cli_observations = binding_observations ~include_http:false runtimes in
+      match Runtime_exact_output_registry.prepare_retention ~cli_observations () with
       | None -> Ok Commit_without_registry
       | Some prepared ->
         Ok (Commit_with_registry

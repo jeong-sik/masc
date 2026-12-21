@@ -601,6 +601,75 @@ let test_save_that_breaks_the_registry_is_refused () =
   | Ok () -> fail "the preview promised a save the commit refuses"
   | Error _ -> ()
 
+let test_kept_registry_follows_committed_cli () =
+  let module Usage = Runtime_provider_usage_window in
+  with_runtime_fixture @@ fun ~path ~boot ~save ->
+  let cli = "official.custom" in
+  let oauth = Filename.concat (Filename.dirname path) "official.json" in
+  Fs_compat.save_file oauth (Masc_test_deps.antigravity_oauth_fixture "retained");
+  let text ~broken pool =
+    let declaration = Printf.sprintf {|
+[providers.official]
+protocol = "acp"
+driver = "antigravity"
+command = "/usr/bin/true"
+credentials = {type = "file", path = %S}
+[models.custom]
+api-name = "operator-model"
+max-context = 8192
+[official.custom]
+max-concurrent = 1
+antigravity-quota-pool = %S
+|} oauth pool in
+    let bindings, extra =
+      if broken then ["other"], uncatalogued "probe" ^ declaration
+      else ["probe"; "other"], declaration
+    in
+    runtime_toml ~bindings ~extra ~default:"other" ~librarian_slots:[cli]
+      ~connect:None ~body:(Some 91.5) ()
+  in
+  boot (text ~broken:false "3p");
+  let before = Registry.current () |> require_ok "published registry" in
+  let wakes = ref 0 in
+  let stop = Registry.subscribe_lane_changes ~lane_id (fun () -> incr wakes) in
+  Fun.protect ~finally:stop @@ fun () ->
+  Fs_compat.save_file path (text ~broken:true "3p");
+  let commit () =
+    match save (text ~broken:true "gemini") with
+    | Ok { Runtime.exact_output_registry = Exact_output_registry_kept _; _ } -> ()
+    | Ok _ -> fail "the existing HTTP catalogue must remain in service"
+    | Error detail -> fail detail
+  in
+  commit ();
+  let after = Registry.current () |> require_ok "retained registry" in
+  check bool "the admitted HTTP catalogue is unchanged" true (before == after);
+  check int "changing the live CLI wakes its retained slot" 1 !wakes;
+  commit ();
+  check int "the same edit is silent" 1 !wakes;
+  let current () =
+    Option.get (Runtime.get_runtime_by_id cli) |> Runtime_instance.quota_scope_of_runtime
+  in
+  let scope = current () in
+  let now = Float.ceil (Unix.gettimeofday ()) in
+  let usage ~gemini ~other =
+    let data = Printf.sprintf
+      {|{"status":"SUCCESS","num_turns":0,"command":{"name":"usage","data":{"groups":[
+         {"name":"gemini","buckets":[{"id":"gemini-5h","window":"5h","remaining_fraction":%d}]},
+         {"name":"third","buckets":[{"id":"3p-weekly","window":"weekly","remaining_fraction":%d}]}
+       ]}}}|} gemini other in
+    let report = Usage.decode_antigravity_usage (Yojson.Safe.from_string data)
+      |> require_ok "usage" in
+    { report with windows = List.map (fun (w : Usage.window) ->
+        { w with resets_at = Some (int_of_float now + 3600) }) report.windows }
+  in
+  Usage.record ~scope ~observed_at:now (usage ~gemini:1 ~other:0);
+  check int "an old model report cannot wake the rebound slot" 1 !wakes;
+  Usage.record ~scope ~observed_at:(now +. 1.) (usage ~gemini:0 ~other:1);
+  check int "the current pool can hold the CLI" 2 !wakes;
+  Usage.restore ~scope ~now:(now +. 2.) [now +. 2., usage ~gemini:1 ~other:1];
+  check int "the recovered CLI wakes exactly once" 3 !wakes
+;;
+
 (* When the file on disk does not rebuild the registry either, the fault is
    not the new text's: the save goes through, the published registry stays,
    and the receipt says it was kept. Refusing would block every keeper
@@ -883,6 +952,8 @@ let () =
           test_save_that_breaks_the_registry_is_refused;
         test_case "a save over a file that already breaks the registry keeps it" `Quick
           test_save_over_a_file_that_already_breaks_the_registry_keeps_it;
+        test_case "kept HTTP registry observes current CLI bindings" `Quick
+          test_kept_registry_follows_committed_cli;
         test_case "saving the key restores an emptied mandatory lane" `Quick
           test_saving_the_key_restores_an_emptied_mandatory_lane;
         test_case "listing and refusal share the gap predicate" `Quick

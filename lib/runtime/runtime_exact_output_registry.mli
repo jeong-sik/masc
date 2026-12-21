@@ -232,12 +232,17 @@ val prepare_replacement
     reaches the candidate. This performs no global mutation or publication
     fence. When no registry exists, only an empty lane set can be prepared. *)
 
-val prepare_retention : unit -> prepared_replacement option
+val prepare_retention :
+  ?cli_observations:(string * runtime_observation) list ->
+  unit -> prepared_replacement option
 (** A candidate that is the published registry itself. Committing it keeps
     that registry, under the same reservation a replacement takes, for a
     config commit whose text the registry cannot be rebuilt from when the
-    file on disk could not be rebuilt either. [None] when nothing is
-    published. *)
+    file on disk could not be rebuilt either. CLI slots dispatch via the
+    live runtime table. Pass that table's [cli_observations] to update
+    their subscriptions on the same commit, including an empty list if
+    the last CLI was removed. Omitting it retains both snapshots. [None]
+    when nothing is published. *)
 
 val replacement_outcome : prepared_replacement -> replacement_outcome
 

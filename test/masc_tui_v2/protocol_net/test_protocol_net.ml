@@ -2004,7 +2004,7 @@ let test_wire_runtime () =
                 "role": "GATES_MODEL_CALLS", "source": "CODEX_ACCOUNT_RATE_LIMITS_READ",
                 "utilization": { "__typename": "UsageUtilizationPercent", "percent": 34 },
                 "resetsAt": 1795260000.0, "observedAt": 1795252000.0 } ] },
-            "standing": null
+            "standing": null, "accountFactNotedAt": null
           },
           {
             "label": "account", "scopeId": "openrouter-empty",
@@ -2016,7 +2016,7 @@ let test_wire_runtime () =
                 "role": "GATES_MODEL_CALLS", "source": "OPENROUTER_CREDITS_READ",
                 "utilization": { "__typename": "UsageUtilizationCreditBalance", "currency": "USD", "total": 50.0, "remaining": 0.0 },
                 "resetsAt": null, "observedAt": 1795252000.0 } ] },
-            "standing": null
+            "standing": null, "accountFactNotedAt": null
           },
           {
             "label": "account", "scopeId": "local-ollama",
@@ -2024,7 +2024,7 @@ let test_wire_runtime () =
             "runtimeIds": [], "credentialState": "NOT_REQUIRED",
             "providers": [ { "providerId": "ollama", "displayName": "Ollama" } ],
             "usage": { "__typename": "RuntimeAccountUsageNotReported", "since": 1795200000.0 },
-            "standing": null
+            "standing": null, "accountFactNotedAt": null
           }
         ] } }|}
   in
@@ -4078,6 +4078,7 @@ let test_v25_data_pipeline_decoders () =
       state = Wire_runtime.Account_not_reported_since_start;
       cost_state = Format_val.Unreported;
       standing = None;
+      account_fact_noted_at = None;
     }
   in
   let located source scope_id =
@@ -6711,7 +6712,8 @@ let test_account_cost_state_credit_and_quota () =
                   "credentialState": "CONFIGURED",
                   "providers": [{ "providerId": "openai", "displayName": "OpenAI" }],
                   "usage": { "__typename": "RuntimeAccountUsageNotReported", "since": 1700000000.0 },
-                  "standing": { "state": "VERIFIED", "cause": null, "until": null }
+                  "standing": { "state": "VERIFIED", "cause": null, "until": null },
+                  "accountFactNotedAt": null
                 },
                 {
                   "label": "provider:xai",
@@ -6721,7 +6723,8 @@ let test_account_cost_state_credit_and_quota () =
                   "credentialState": "MISSING",
                   "providers": [{ "providerId": "xai", "displayName": "xAI" }],
                   "usage": { "__typename": "RuntimeAccountUsageNotReported", "since": 1700000000.0 },
-                  "standing": null
+                  "standing": null,
+                  "accountFactNotedAt": null
                 },
                 {
                   "label": "provider:claude_code",
@@ -6749,7 +6752,8 @@ let test_account_cost_state_credit_and_quota () =
                       "resetsAt": null,
                       "observedAt": 1700000100.0
                     } ] },
-                  "standing": { "state": "DEFERRED", "cause": "WINDOW", "until": { "at": 1700018000.0, "by": "PROVIDER" } }
+                  "standing": { "state": "DEFERRED", "cause": "WINDOW", "until": { "at": 1700018000.0, "by": "PROVIDER" } },
+                  "accountFactNotedAt": null
                 }
               ] } }|}))
   in
@@ -6783,7 +6787,7 @@ let test_account_cost_state_credit_and_quota () =
           { "label": "account:1", "scopeId": "x", %s "runtimeIds": [], %s
             "providers": [],
             "usage": { "__typename": "RuntimeAccountUsageNotReported", "since": 1.0 },
-            "standing": null } ] } }|}
+            "standing": null, "accountFactNotedAt": null } ] } }|}
       credential_source credential_state
   in
   let env_source =

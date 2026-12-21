@@ -3207,7 +3207,7 @@ let test_record_with_room_settles_a_spent_report () =
     (Q.read ~scope ~now:observed_at).Q.unanswered
   in
   check bool "a spent balance stays on the account" true
-    (read ~observed_at:room_now spent = [ Q.Usage_read ]);
+    (read ~observed_at:room_now spent = [ Q.Usage_read, room_now ]);
   let refilled = room_now +. 1. in
   check bool "a refilled balance takes it back" true (read ~observed_at:refilled open_ = []);
   check bool "the rest keeps its end" true (Q.is_exhausted ~scope ~now:refilled);
@@ -3222,12 +3222,12 @@ let test_record_with_room_settles_a_spent_report () =
     (Q.read ~scope ~now:observed_at).Q.unanswered
   in
   check bool "every model group spent stays on the account" true
-    (read ~observed_at:room_now [ group 0; group 1 ] = [ Q.Usage_read ]);
+    (read ~observed_at:room_now [ group 0; group 1 ] = [ Q.Usage_read, room_now ]);
   check bool "a read that leaves a group out finds no room" true
-    (read ~observed_at:refilled [ group 0 ] = [ Q.Usage_read ]);
+    (read ~observed_at:refilled [ group 0 ] = [ Q.Usage_read, room_now ]);
   check bool "nor in the group it lists" true
     (read ~observed_at:(refilled +. 1.) [ { (group 0) with Usage.utilization = open_ } ]
-     = [ Q.Usage_read ])
+     = [ Q.Usage_read, room_now ])
 ;;
 
 let test_record_leaves_sparse_sources_to_their_refusals () =

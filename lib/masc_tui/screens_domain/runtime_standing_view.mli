@@ -36,12 +36,14 @@ val detail_label :
   lang:Say.lang ->
   now_unix:float ->
   clock:(float -> string option) ->
+  account_fact_noted_at:float option ->
   Wire_runtime_standing.t ->
   string
-(** The state and what it says after it, as the dashboard's [standingLine]
-    words it: the cause, and when a held-back account is looked at again or
-    stops being deferred, with who set that time. [clock] writes an instant
-    as the local clock, [None] when it cannot. *)
+(** The state and what it says after it, as the dashboard's
+    [standingSentence] words it: the cause, when a blocked account last said
+    it, and when a held-back account is looked at again or stops being
+    deferred, with who set that time. [clock] writes an instant as the local
+    clock, [None] when it cannot. *)
 
 val tone : Wire_runtime_standing.t -> Theme.status_token * Glyph.t
 (** A block waits on a fix; a deferral ends on its own. *)

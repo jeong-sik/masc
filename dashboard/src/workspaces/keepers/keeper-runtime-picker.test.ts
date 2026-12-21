@@ -50,6 +50,7 @@ function runtime(id: string, providerId: string, standing: RuntimeStanding) {
     is_local: false,
     is_default: false,
     quota_rest: null,
+    account_fact_noted_at: null,
     standing,
     last_success: null,
   }

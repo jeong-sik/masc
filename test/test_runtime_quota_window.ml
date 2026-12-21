@@ -300,7 +300,7 @@ let test_what_an_account_left_unanswered_outlives_its_rest () =
       steps ();
       let reading = Q.read ~scope ~now:ended in
       Alcotest.(check (list string)) label expected
-        (List.map Q.cause_to_wire_name reading.Q.unanswered);
+        (List.map (fun (cause, (_ : float)) -> Q.cause_to_wire_name cause) reading.Q.unanswered);
       Alcotest.(check bool) (label ^ ": the rest is over") false
         (Option.is_some reading.Q.spent || Q.is_exhausted ~scope ~now:ended))
     [ "a refusal", (fun () -> refuse noted), [ payment ]

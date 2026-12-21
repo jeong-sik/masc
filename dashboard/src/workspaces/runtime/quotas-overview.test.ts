@@ -39,6 +39,7 @@ const runtimeRow = (id: string, providerId: string, model: string): RuntimeResol
   is_local: false,
   is_default: false,
   quota_rest: null,
+  account_fact_noted_at: null,
   standing: UNVERIFIED,
   last_success: null,
 })
@@ -68,6 +69,7 @@ describe('Quotas overview tabs', () => {
         providers: [{ id: 'claude_code_f2458adc', display_name: 'claude_code_f2458adc' }],
         // The usage read found the 7d window spent: the server defers the account until its reset.
         standing: standingOf('deferred', 'window', NOW + 5 * HOUR),
+        account_fact_noted_at: null,
         state: 'reported',
         windows: [{
           limit_id: null,
@@ -87,6 +89,7 @@ describe('Quotas overview tabs', () => {
         credential_state: 'client_managed',
         providers: [{ id: 'claude_code_ac22c1f2', display_name: 'claude_code_ac22c1f2' }],
         standing: UNVERIFIED,
+        account_fact_noted_at: null,
         state: 'reported',
         windows: [{
           limit_id: null,
@@ -221,7 +224,7 @@ describe('Quotas overview tabs', () => {
       credential_source: { kind: 'official_client_home', client: 'antigravity', home: '/example' },
       runtime_ids: ['ag.model'], credential_state: 'client_managed',
       providers: [{ id: 'ag', display_name: 'Antigravity' }],
-      state: 'reported', standing: standingOf('verified'),
+      state: 'reported', standing: standingOf('verified'), account_fact_noted_at: null,
       windows: [limit(0, 'Short', 1), limit(0, 'Weekly', 0.2), limit(1, 'Open', 0.998)],
     }
     const show = (scopes: ProviderUsageScope[]) => {
@@ -271,6 +274,7 @@ describe('Quotas overview tabs', () => {
         credential_state: 'configured',
         providers: [{ id: 'openrouter', display_name: 'OpenRouter' }],
         standing: UNVERIFIED,
+        account_fact_noted_at: null,
         state: 'reported',
         windows: [{
           limit_id: null,
@@ -369,6 +373,7 @@ describe('Quotas limit row for windows whose blocking is unknown', () => {
       credential_state: 'configured',
       providers: [{ id: 'opencode_go', display_name: 'OpenCode Go' }],
       standing,
+      account_fact_noted_at: null,
       state: 'reported',
       windows,
     }]
@@ -470,6 +475,7 @@ describe('Quotas limit row for windows whose blocking is unknown', () => {
       credential_state: 'configured',
       providers: [{ id: 'note', display_name: 'Note Provider' }],
       standing: UNVERIFIED,
+      account_fact_noted_at: null,
       state: 'reported',
       windows: [{
         limit_id: null,
@@ -488,6 +494,7 @@ describe('Quotas limit row for windows whose blocking is unknown', () => {
       credential_state: 'configured',
       providers: [{ id: 'note', display_name: 'Note Provider' }],
       standing: UNVERIFIED,
+      account_fact_noted_at: null,
       state: 'reported',
       windows: [{
         limit_id: null,
@@ -541,6 +548,7 @@ describe('Quotas limit row for windows whose blocking is unknown', () => {
         credential_state: 'configured',
         providers: [{ id: 'sn', display_name: 'Silent Note' }],
         standing: UNVERIFIED,
+        account_fact_noted_at: null,
         state: 'reported',
         windows: [{
           limit_id: null,
@@ -587,6 +595,7 @@ describe('Quotas limit row for windows whose blocking is unknown', () => {
         credential_state: 'client_managed',
         providers: [{ id: 'claude_code_a', display_name: 'claude_code_a' }],
         standing: UNVERIFIED,
+        account_fact_noted_at: null,
         state: 'reported',
         windows: [
           {
@@ -626,6 +635,7 @@ describe('Quotas limit row for windows whose blocking is unknown', () => {
         credential_state: 'client_managed',
         providers: [{ id: 'claude_code_b', display_name: 'claude_code_b' }],
         standing: UNVERIFIED,
+        account_fact_noted_at: null,
         state: 'reported',
         windows: [
           {
@@ -766,6 +776,7 @@ describe('Quotas limit row for windows whose blocking is unknown', () => {
       credential_state: 'configured',
       providers: [{ id: 'no_rt', display_name: 'Orphan Provider' }],
       standing: null,
+      account_fact_noted_at: null,
       state: 'not_reported_since_start',
       windows: [],
     }]

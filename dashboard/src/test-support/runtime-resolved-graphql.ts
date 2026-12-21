@@ -143,6 +143,7 @@ function toGqlRuntime(
       cause: standingRaw.cause ? upperEnum(standingRaw.cause, 'PROVIDER') : null,
       until: standingUntil,
     },
+    accountFactNotedAt: r.accountFactNotedAt ?? r.account_fact_noted_at ?? null,
     admission,
   }
 }

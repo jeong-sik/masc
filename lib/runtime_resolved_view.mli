@@ -45,7 +45,7 @@ type runtime =
   ; max_output_tokens : int option
   ; is_default : bool
   ; quota_rest : Runtime_quota_window.spent option
-  ; credential_refused_at : float option
+  ; account_fact_noted_at : float option
   ; rate_limit : Runtime_candidate_backpressure.rate_limit option
   ; failed_attempt : Runtime_candidate_backpressure.failed_attempt option
   }

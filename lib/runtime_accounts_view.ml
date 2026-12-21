@@ -15,6 +15,7 @@ type account =
   ; providers : provider_ref list
   ; usage : Usage.scope_state
   ; standing : Runtime_standing.standing option
+  ; account_fact_noted_at : float option
   }
 
 type t =
@@ -124,13 +125,13 @@ let standing_of ~now (group : group) =
               rt.candidate_backpressure))
       group.runtimes
   in
-  Runtime_standing.account ~now reading standings, Runtime_standing.usage reading
+  reading, Runtime_standing.account ~now reading standings
 ;;
 
 (* A model's standing and the usage rows it is derived from belong to
    the same provider report, even when a fresh read arrives mid-response. *)
 let account_of ~now index (group : group) : account =
-  let standing, usage = standing_of ~now group in
+  let reading, standing = standing_of ~now group in
   { label = Printf.sprintf "account:%d" (index + 1)
   ; scope_id = Runtime_quota_window.scope_id group.scope
   ; scope = group.scope
@@ -138,8 +139,9 @@ let account_of ~now index (group : group) : account =
   ; runtime_ids = List.map (fun (rt : Runtime_instance.t) -> rt.id) group.runtimes
   ; credential_state = group.credential_state
   ; providers = providers_of group.runtimes
-  ; usage
+  ; usage = Runtime_standing.usage reading
   ; standing
+  ; account_fact_noted_at = Runtime_standing.account_fact_noted_at reading
   }
 ;;
 

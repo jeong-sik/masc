@@ -198,6 +198,7 @@ let one_account : Wire_runtime.provider_usage_windows =
           state = Wire_runtime.Account_not_reported_since_start;
           cost_state = Format_val.Unreported;
           standing = None;
+          account_fact_noted_at = None;
         };
       ];
   }

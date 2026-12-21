@@ -41,7 +41,8 @@ val build_accounts : generated_at_iso:string -> Yojson.Safe.t
 
 val standing : now:float -> config:Workspace.config -> Yojson.Safe.t
 (** Project comparable standing, excluding read timestamps, admission
-    counters and the last answer's time. *)
+    counters, the last answer's time and the time the account last said what
+    blocks it. *)
 
 val next_standing_change_at : now:float -> float option
 (** The earliest future time a runtime's standing in {!standing} can change

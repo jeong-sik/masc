@@ -39,6 +39,7 @@ const runtimeRow = (id: string, providerId: string): RuntimeResolution => ({
   is_local: false,
   is_default: false,
   quota_rest: null,
+  account_fact_noted_at: null,
   standing: UNVERIFIED,
   last_success: null,
 })
@@ -75,6 +76,7 @@ describe('the OpenCode Go table on the limits tab', () => {
       credential_state: 'configured',
       providers: [{ id: 'p', display_name: 'Provider' }],
       standing: UNVERIFIED,
+      account_fact_noted_at: null,
       state: 'reported',
       windows: [{
         limit_id: null,

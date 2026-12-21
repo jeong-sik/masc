@@ -1759,6 +1759,7 @@ let draw_credit_balances ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~bp
               | `Unusable (Some standing) ->
                   Runtime_standing_view.detail_label ~lang ~now_unix
                     ~clock:(format_local_release_clock ~tz_offset_sec ~now_unix)
+                    ~account_fact_noted_at:acct.account_fact_noted_at
                     standing
               | `Unusable None -> Runtime_standing_view.no_runtime_label ~lang
               | `Credit -> (

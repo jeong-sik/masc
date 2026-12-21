@@ -1,7 +1,12 @@
 import { describe, expect, it } from 'vitest'
 import { standingOf, UNVERIFIED } from './runtime-standing.test-fixture'
-import { exactLanesWithoutVerifiedAccount, groupAccountsByStanding, keepersWithoutVerifiedAccount } from './standing-view'
-import type { ProviderUsageScope, RuntimeAssignment, RuntimeLaneSnapshot, RuntimeStanding } from './types'
+import {
+  exactLanesWithoutVerifiedAccount,
+  groupAccountsByStanding,
+  keepersWithoutVerifiedAccount,
+  latestFailureAt,
+} from './standing-view'
+import type { ProviderUsageScope, RuntimeAssignment, RuntimeLaneSnapshot, RuntimeStanding, StandingCause } from './types'
 
 function account(scopeId: string, runtimeIds: readonly string[], standing: RuntimeStanding | null): ProviderUsageScope {
   return {
@@ -14,6 +19,7 @@ function account(scopeId: string, runtimeIds: readonly string[], standing: Runti
     state: 'not_reported_since_start',
     windows: [],
     standing,
+    account_fact_noted_at: null,
   }
 }
 
@@ -58,6 +64,21 @@ describe('groupAccountsByStanding', () => {
   it('names no earliest end when no deferred account states one', () => {
     expect(groupAccountsByStanding([row('later', standingOf('deferred', 'window'))], (r) => r).deferredSoonestUntil)
       .toBeNull()
+  })
+})
+
+describe('latestFailureAt', () => {
+  it('dates a block by the cause it names, not by a newer failure of another kind', () => {
+    const failed = (cause: StandingCause, noted_at: number) =>
+      ({ standing: standingOf('blocked', cause), failed_attempt: { noted_at } })
+    const runtimes = [failed('connection', 100), failed('provider', 300), failed('connection', 200)]
+    expect(latestFailureAt('connection', runtimes)).toBe(200)
+    expect(latestFailureAt('provider', runtimes)).toBe(300)
+    // A runtime that a rest holds is not held by its older failure.
+    expect(latestFailureAt('connection', [
+      ...runtimes,
+      { standing: standingOf('deferred', 'rate', 1_000), failed_attempt: { noted_at: 400 } },
+    ])).toBe(200)
   })
 })
 

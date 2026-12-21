@@ -41,6 +41,7 @@ function rt(id: string, overrides: Partial<RuntimeResolution> = {}): RuntimeReso
     is_local: false,
     is_default: false,
     quota_rest: null,
+    account_fact_noted_at: null,
     standing: standingOf('verified'),
     last_success: { started_at: NOW - 60, at: NOW - 30 },
     ...overrides,

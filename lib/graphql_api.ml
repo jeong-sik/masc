@@ -11158,6 +11158,11 @@ let runtime_resolved_runtime_typ =
           ~typ:(Schema.non_null runtime_standing_typ)
           ~args:Arg.[]
           ~resolve:(fun _ (r : Runtime_resolved_view.runtime) -> r.standing)
+      ; Schema.field "accountFactNotedAt"
+          ~typ:Schema.float
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : Runtime_resolved_view.runtime) ->
+            r.account_fact_noted_at)
       ; Schema.field "admission"
           ~typ:runtime_admission_typ
           ~args:Arg.[]
@@ -12090,6 +12095,9 @@ let runtime_account_typ =
       ; Schema.field "standing" ~typ:runtime_standing_typ ~args:Arg.[]
           ~resolve:(fun _ (row : runtime_account_row) ->
             row.ra_account.Runtime_accounts_view.standing)
+      ; Schema.field "accountFactNotedAt" ~typ:Schema.float ~args:Arg.[]
+          ~resolve:(fun _ (row : runtime_account_row) ->
+            row.ra_account.Runtime_accounts_view.account_fact_noted_at)
       ]
 
 (* ------------------------------------------------------------------------- *)

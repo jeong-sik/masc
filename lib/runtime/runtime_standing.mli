@@ -30,13 +30,19 @@ val read_scope :
 val usage : scope_reading -> Runtime_provider_usage_window.scope_state
 (** The usage snapshot used for all model pool decisions in this reading. *)
 
+val account_fact_noted_at : scope_reading -> float option
+(** When the account last said the cause its [blocked_account] standing names:
+    the refusal, or the usage read that found the window spent. It dates the
+    cause the law chose, not the newest of several. [None] when no account
+    fact blocks it, and for a missing key, which no call notes. *)
+
 type runtime_reading =
   { standing : standing
   ; last_answered : Runtime_candidate_backpressure.answered option
   ; rate_limit : Runtime_candidate_backpressure.rate_limit option
   ; failed_attempt : Runtime_candidate_backpressure.failed_attempt option
   ; quota_rest : Runtime_quota_window.spent option
-  ; credential_refused_at : float option
+  ; account_fact_noted_at : float option  (** {!account_fact_noted_at} *)
   }
 
 val reader :

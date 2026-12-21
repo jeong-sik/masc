@@ -167,6 +167,7 @@ const operatorAccountsReadRuntimeAccountsQuery = graphql`
           by
         }
       }
+      accountFactNotedAt
     }
   }
 `
@@ -502,6 +503,10 @@ export function mapRuntimeAccountsData(
     }
     const standing = mapStanding(row.standing)
     if (!standing.ok) return standing
+    const accountFactNotedAt = row.accountFactNotedAt ?? null
+    if (accountFactNotedAt !== null && !Number.isFinite(accountFactNotedAt)) {
+      return err(runtimeAccountsDecodeError('accountFactNotedAt 이 숫자가 아닙니다.'))
+    }
     if (!Array.isArray(row.runtimeIds) || !Array.isArray(row.providers)) {
       return err(runtimeAccountsDecodeError(`runtimeAccounts[${idx}] runtimeIds 또는 providers 가 배열이 아닙니다.`))
     }
@@ -527,6 +532,7 @@ export function mapRuntimeAccountsData(
           state: 'not_reported_since_start',
           windows: [],
           standing: standing.value,
+          account_fact_noted_at: accountFactNotedAt,
         })
         break
       }
@@ -547,6 +553,7 @@ export function mapRuntimeAccountsData(
           source: mappedSource,
           windows: [],
           standing: standing.value,
+          account_fact_noted_at: accountFactNotedAt,
         })
         break
       }
@@ -570,6 +577,7 @@ export function mapRuntimeAccountsData(
           state: 'reported',
           windows,
           standing: standing.value,
+          account_fact_noted_at: accountFactNotedAt,
         })
         break
       }

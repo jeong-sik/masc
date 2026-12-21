@@ -31,6 +31,7 @@ function runtime(id: string, standing: RuntimeStanding): RuntimeResolution {
     is_local: false,
     is_default: false,
     quota_rest: null,
+    account_fact_noted_at: null,
     standing,
     last_success: null,
   }
@@ -42,7 +43,12 @@ interface Row {
 }
 
 /** One account whose one runtime has the account's own standing. */
-function account(id: string, standing: RuntimeStanding, runtimeExtra: Partial<RuntimeResolution> = {}): Row {
+function account(
+  id: string,
+  standing: RuntimeStanding,
+  runtimeExtra: Partial<RuntimeResolution> = {},
+  accountFactNotedAt: number | null = null,
+): Row {
   return {
     scope: {
       scope: `account:${id}`,
@@ -52,6 +58,7 @@ function account(id: string, standing: RuntimeStanding, runtimeExtra: Partial<Ru
       credential_state: 'configured',
       providers: [{ id, display_name: id }],
       standing,
+      account_fact_noted_at: accountFactNotedAt,
       state: 'not_reported_since_start',
       windows: [],
     },
@@ -274,6 +281,25 @@ describe('the now tab accounts by standing', () => {
     draw(propsFor(rows, [declaredLane(rows)]))
     const line = host.querySelector('[data-testid="qo-now-account-down"] [data-testid="qo-now-account-standing"]')!
     expect(line.textContent).toContain(formatPastInstant(failedAt, NOW))
+  })
+
+  it('says when a refusing account last refused, in its own line and in the line of its runtime', () => {
+    // The two reads behind the lines can be a moment apart, so each line
+    // draws its own row's time.
+    const runtimeSaid = NOW - 720
+    const accountSaid = NOW - 120
+    const rows = [
+      account('unpaid', standingOf('blocked_account', 'payment', NOW + 180, 'masc'), { account_fact_noted_at: runtimeSaid }, accountSaid),
+      account('nokey', standingOf('blocked_account', 'key_missing')),
+    ]
+    draw(propsFor(rows, [declaredLane(rows)]))
+    const lineOf = (id: string) =>
+      host.querySelector(`[data-testid="qo-now-account-${id}"] [data-testid="qo-now-account-standing"]`)!.textContent!.trim()
+    const refused = (at: number) => `결제 · ${formatPastInstant(at, NOW)} · 다시 확인 ${formatQuotaInstant(NOW + 180, NOW)}`
+    expect(lineOf('unpaid')).toBe(refused(accountSaid))
+    expect(host.querySelector('[data-testid="qo-now-account-unpaid"] .rt-status-label')!.textContent!.trim())
+      .toBe(`막힘 (계정) · ${refused(runtimeSaid)}`)
+    expect(lineOf('nokey')).toBe('키 없음')
   })
 
   it('draws neither the Keeper line nor the accounts for a member, who reads no accounts', () => {

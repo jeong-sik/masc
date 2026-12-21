@@ -710,6 +710,7 @@ let populated_model ?(cols = 140) ?(rows = 40) ?(lang = Say.Lang_en)
                 ];
             cost_state = Format_val.Subscription_zero;
             standing = verified_standing;
+            account_fact_noted_at = None;
           };
           {
             scope = "openai";
@@ -735,6 +736,7 @@ let populated_model ?(cols = 140) ?(rows = 40) ?(lang = Say.Lang_en)
                 ];
             cost_state = Format_val.Amount 42.0;
             standing = verified_standing;
+            account_fact_noted_at = None;
           };
         ];
     }
@@ -2381,6 +2383,7 @@ let test_journeys_tab_multipane_dives_safety () =
                     ];
                 cost_state = Format_val.Subscription_zero;
                 standing = verified_standing;
+                account_fact_noted_at = None;
               });
       }
     in
@@ -4940,6 +4943,7 @@ let test_pillar2_scroll_bounds_all_surfaces () =
               ];
           cost_state = Format_val.Subscription_zero;
           standing = verified_standing;
+          account_fact_noted_at = None;
         })
   in
   let m_quotas0 =

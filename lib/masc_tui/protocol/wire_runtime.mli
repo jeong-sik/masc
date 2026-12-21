@@ -204,6 +204,9 @@ type account_usage = {
       (** The account's standing from its runtimes' standings, as the server
           decides it (D4). [None] when no runtime uses the account: the
           server sends [null] for it. *)
+  account_fact_noted_at : float option;
+      (** When the account last said the cause that blocks it; [None] when
+          nothing it said does, and for a missing key. *)
 }
 
 type provider_usage_windows = { accounts : account_usage list }

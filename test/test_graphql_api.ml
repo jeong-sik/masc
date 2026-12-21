@@ -2655,6 +2655,9 @@ let test_runtime_resolved_query () =
   Fun.protect
     ~finally:(fun () ->
       Runtime_quota_window.reset_for_testing ();
+      Option.iter
+        (fun scope -> Runtime_credential_refusal.note_answered ~scope)
+        (Runtime.quota_scope_of_runtime_id "rr_claude.sonnet");
       Runtime.For_testing.restore saved)
     (fun () ->
       let config_path = Filename.concat base_path "runtime.toml" in
@@ -2662,11 +2665,15 @@ let test_runtime_resolved_query () =
       (match Runtime.init_default ~config_path with
        | Ok () -> ()
        | Error detail -> Alcotest.failf "fixture runtime.toml should load: %s" detail);
-      let resets_at = Unix.gettimeofday () +. 3600. in
+      let refused_at = Unix.gettimeofday () in
+      let resets_at = refused_at +. 3600. in
       (match Runtime.get_runtime_by_id "rr_claude.sonnet" with
        | Some rt ->
            Runtime_candidate_backpressure.note_unstarted_answer
-             ~candidate:rt.candidate_backpressure
+             ~candidate:rt.candidate_backpressure;
+           Runtime_credential_refusal.note_refused
+             ~scope:(Runtime_instance.quota_scope_of_runtime rt)
+             ~at:refused_at Runtime_credential_refusal.Credential_rejected
        | None -> Alcotest.fail "rr_claude.sonnet should be loaded");
       (match Runtime.get_runtime_by_id "rr_codex.sol" with
        | Some rt ->
@@ -2707,6 +2714,7 @@ let test_runtime_resolved_query () =
                 maxOutputTokens
                 isDefault
                 lastAnsweredAt
+                accountFactNotedAt
                 quotaRest { cause resetStated until }
                 failedAttempt { notedAt failure recordedBy }
               }
@@ -2803,6 +2811,10 @@ let test_runtime_resolved_query () =
         (claude_row |> member "isDefault" |> to_bool);
       Alcotest.(check bool) "rr_claude.sonnet records lastAnsweredAt" true
         (Option.is_some (claude_row |> member "lastAnsweredAt" |> to_float_option));
+      Alcotest.(check (option (float 0.001)))
+        "rr_claude.sonnet accountFactNotedAt is when its account refused"
+        (Some refused_at)
+        (claude_row |> member "accountFactNotedAt" |> to_float_option);
       Alcotest.(check bool) "rr_claude.sonnet has no quotaRest" true
         (member "quotaRest" claude_row = `Null);
       Alcotest.(check bool) "rr_claude.sonnet has no failedAttempt" true

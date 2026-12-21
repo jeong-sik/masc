@@ -325,17 +325,66 @@ let test_consistent_evidence () =
   R.note_answered_at ~scope ~answered_at:15.;
   let sibling = B.create_candidate ~binding:B.Official_client_binding in
   let second = read ~scope ~key_missing:true sibling in
-  check bool "shared quota and credential evidence" true
-    (Option.is_some first.quota_rest && first.quota_rest = second.quota_rest
-     && first.credential_refused_at = Some 14. && second.credential_refused_at = Some 14.);
-  check bool "per-runtime key state" true
-    (first.standing.st_cause = Some L.Cause_credential
-     && second.standing.st_cause = Some L.Cause_key_missing);
+  check bool "shared quota evidence" true
+    (Option.is_some first.quota_rest && first.quota_rest = second.quota_rest);
+  check bool "per-runtime key state, and no call dates a missing key" true
+    (first.standing.st_cause = Some L.Cause_credential && first.account_fact_noted_at = Some 14.
+     && second.standing.st_cause = Some L.Cause_key_missing && second.account_fact_noted_at = None);
   R.note_refused ~scope ~at:16. R.Every_request_refused;
   let current = Runtime_standing.reader ~now:16. ~rest_sec ~scope ~key_missing:false sibling in
   check bool "a new response sees a refused request without claiming a credential failure" true
-    (current.quota_rest = None && current.credential_refused_at = None
+    (current.quota_rest = None && current.account_fact_noted_at = Some 16.
      && current.standing.st_cause = Some L.Cause_request)
+
+(* An account can hold several facts, each noted at its own time. The date
+   shown beside a cause is that cause's own, so a later fact of another kind
+   does not make an older one read as new. *)
+let test_a_blocked_account_is_dated_by_the_cause_it_names () =
+  let module Q = Runtime_quota_window in
+  let module R = Runtime_credential_refusal in
+  let scope = Q.scope_of_provider_row ~provider_id:"dated-fact" in
+  let refuse source now () = Q.note_observed_exhausted_at ~now ~scope ~source in
+  let read_spent now () = Q.note_read_without_reset_at ~now ~scope in
+  let refused refusal at () = R.note_refused ~scope ~at refusal in
+  List.iter
+    (fun (label, notes, cause, noted_at) ->
+       Q.reset_for_testing ();
+       R.note_answered ~scope;
+       List.iter (fun note -> note ()) notes;
+       let reading = Runtime_standing.read_scope ~now:20. ~key_missing:false ~scope in
+       let unseen = { L.st_state = L.Unverified; st_cause = None; st_until = None } in
+       let standing = Runtime_standing.account ~now:20. reading [ unseen ] in
+       check bool (label ^ ": cause") true
+         (Option.bind standing (fun standing -> standing.L.st_cause) = cause);
+       check (option (float 0.)) (label ^ ": date") noted_at
+         (Runtime_standing.account_fact_noted_at reading))
+    [ "nothing noted", [], None, None
+    ; "a payment refusal", [ refuse Q.Payment_refused 14. ], Some L.Cause_payment, Some 14.
+    ; ( "a payment refusal, then a spent usage read"
+      , [ refuse Q.Payment_refused 14.; read_spent 15. ]
+      , Some L.Cause_payment
+      , Some 14. )
+    ; ( "a quota refusal, then a spent usage read"
+      , [ refuse Q.Provider_quota_refused 14.; read_spent 15. ]
+      , Some L.Cause_window
+      , Some 15. )
+    ; ( "a spent usage read, then a quota refusal"
+      , [ read_spent 14.; refuse Q.Provider_quota_refused 15. ]
+      , Some L.Cause_window
+      , Some 15. )
+    ; ( "a refused credential, then a payment refusal"
+      , [ refused R.Credential_rejected 14.; refuse Q.Payment_refused 15. ]
+      , Some L.Cause_credential
+      , Some 14. )
+    ; ( "a refused smallest request"
+      , [ refused R.Every_request_refused 14. ]
+      , Some L.Cause_request
+      , Some 14. )
+    ; ( "a request refused without a reason"
+      , [ refused R.Refused_without_reason 14. ]
+      , None
+      , None )
+    ]
 
 let test_split_reads_once () =
   let c = B.create_candidate ~binding:(B.Http_binding_unavailable "snapshot") in
@@ -541,6 +590,8 @@ let () =
         ; test_case "path release and intermediate expiries" `Quick test_path_release_and_changes
         ; test_case "one response uses consistent candidate and scope evidence" `Quick
             test_consistent_evidence
+        ; test_case "a blocked account is dated by the cause it names" `Quick
+            test_a_blocked_account_is_dated_by_the_cause_it_names
         ; test_case "one read per exact candidate" `Quick test_split_reads_once
         ; test_case "a read cannot revive delayed rate evidence" `Quick test_read_cannot_reopen_an_older_floor
         ; test_case "ignore unusable observation times" `Quick test_bad_stamp_cannot_block

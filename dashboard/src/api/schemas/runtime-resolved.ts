@@ -144,16 +144,17 @@ const RuntimeResolutionSchema = object({
   is_default: boolean(),
   credential_state: optional(RuntimeCredentialStateSchema),
   quota_rest: nullable(RuntimeQuotaRestSchema),
+  // When the account last said the cause that blocks it.
+  account_fact_noted_at: nullable(number()),
   capabilities: optional(nullable(RuntimeCapabilitiesSchema)),
   supports_image_input: optional(boolean()),
   supports_image_output: optional(boolean()),
   vision_input: optional(boolean()),
   image_output: optional(boolean()),
-  // Facts kept apart from quota_rest by the server: a refused credential
-  // (since when), this process's own 429 observation (until when, when the
-  // provider stated a wait), and the last failed attempt. An absent field is
-  // an unknown fact and stays absent; it is never read as "healthy".
-  credential_refused_at: optional(nullable(number())),
+  // Facts kept apart from quota_rest by the server: this process's own 429
+  // observation (until when, when the provider stated a wait), and the last
+  // failed attempt. An absent field is an unknown fact and stays absent; it is
+  // never read as "healthy".
   rate_limited: optional(boolean()),
   rate_limit_resets_at: optional(nullable(number())),
   failed_attempt: optional(nullable(RuntimeFailedAttemptSchema)),

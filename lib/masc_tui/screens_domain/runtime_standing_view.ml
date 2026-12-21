@@ -57,7 +57,8 @@ let until_by_label ~lang = function
       say lang ~ko:"제공사가 밝힌 시각" ~en:"time the provider stated"
   | S.Until_by_masc -> say lang ~ko:"MASC 가 정한 시각" ~en:"time MASC set"
 
-let detail_label ~lang ~now_unix ~clock ({ S.state; cause; until } : S.t) =
+let detail_label ~lang ~now_unix ~clock ~account_fact_noted_at
+    ({ S.state; cause; until } : S.t) =
   let cause_or_unknown =
     match cause with
     | Some c -> cause_label ~lang state c
@@ -71,17 +72,18 @@ let detail_label ~lang ~now_unix ~clock ({ S.state; cause; until } : S.t) =
   in
   let held parts = String.concat " · " (state_label ~lang state :: parts) in
   match state with
-  | S.Blocked_account -> (
-      match until with
-      | None -> held [ cause_or_unknown ]
-      | Some (at, _) ->
-          held
-            [
-              cause_or_unknown;
-              say lang
-                ~ko:("다시 확인 " ^ instant at)
-                ~en:("Checked again " ^ instant at);
-            ])
+  | S.Blocked_account ->
+      let again (at, _) =
+        say lang
+          ~ko:("다시 확인 " ^ instant at)
+          ~en:("Checked again " ^ instant at)
+      in
+      held
+        (cause_or_unknown
+        :: List.filter_map Fun.id
+             [
+               Option.bind account_fact_noted_at clock; Option.map again until;
+             ])
   | S.Deferred -> (
       match until with
       | None -> held [ cause_or_unknown ]

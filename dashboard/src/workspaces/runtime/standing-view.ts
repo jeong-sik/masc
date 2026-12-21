@@ -126,12 +126,21 @@ export function standingBadge(standing: RuntimeStanding): StandingBadge | null {
 /** An account no runtime uses: the server sends it no standing (D4). */
 export const NO_RUNTIME_LABEL = '런타임 없음'
 
-/** The latest failed attempt among runtimes, or null when none is noted. */
+/** The latest failed attempt among the runtimes `cause` holds, or null when
+ *  none is noted. An account blocked through its runtimes names one of their
+ *  causes, and a newer failure of another kind does not date it. Those causes,
+ *  `connection` and `provider`, come only from a runtime's own failure and
+ *  never from a rest, so comparing the cause is enough. */
 export function latestFailureAt(
-  runtimes: readonly { readonly failed_attempt?: { readonly noted_at: number } | null }[],
+  cause: StandingCause | null,
+  runtimes: readonly {
+    readonly standing: RuntimeStanding
+    readonly failed_attempt?: { readonly noted_at: number } | null
+  }[],
 ): number | null {
   let latest: number | null = null
   for (const rt of runtimes) {
+    if (rt.standing.cause !== cause) continue
     const at = rt.failed_attempt?.noted_at
     if (at !== undefined && (latest === null || at > latest)) latest = at
   }
@@ -147,10 +156,21 @@ export function latestSuccessAt(runtimes: readonly { readonly last_success: Runt
   return latest
 }
 
+/** The moments kept beside a standing. Each is null when the server did not
+ *  say. */
+export interface StandingTimes {
+  /** When the runtime, or the latest of the account's runtimes, last answered. */
+  readonly lastSuccessAt: number | null
+  /** When the failure that blocks a runtime was noted. */
+  readonly failedAt: number | null
+  /** When the account last said the cause that blocks it. */
+  readonly accountFactAt: number | null
+}
+
 /** A standing as one sentence: its state, then what follows it. */
 export function standingSentence(
   standing: RuntimeStanding,
-  times: { readonly lastSuccessAt: number | null; readonly failedAt: number | null },
+  times: StandingTimes,
   nowUnix: number,
 ): string {
   const detail = standingDetail(standing, times, nowUnix)
@@ -165,19 +185,17 @@ export function standingSentence(
   }
 }
 
-/** What a standing says after its state (D4, the screen column).
- *  `lastSuccessAt` is when the runtime, or the latest of the account's
- *  runtimes, last answered; `failedAt` is when the failure that blocks a
- *  runtime was noted. Each is null when the server did not say. */
+/** What a standing says after its state (D4, the screen column). */
 export function standingDetail(
   standing: RuntimeStanding,
-  times: { readonly lastSuccessAt: number | null; readonly failedAt: number | null },
+  times: StandingTimes,
   nowUnix: number,
 ): string {
   const cause = standing.cause === null ? null : standingCauseLabel(standing.cause, standing.state)
   switch (standing.state) {
     case 'blocked_account': {
       const parts = [cause ?? '원인 모름']
+      if (times.accountFactAt !== null) parts.push(formatPastInstant(times.accountFactAt, nowUnix))
       if (standing.until !== null) parts.push(`다시 확인 ${formatQuotaInstant(standing.until, nowUnix)}`)
       return parts.join(' · ')
     }

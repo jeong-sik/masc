@@ -770,6 +770,12 @@ let runtimes_of_config cfg =
 (* ---- Lazy default runtime singleton ---- *)
 
 module Admission_accounts = Map.Make (String)
+module Index = Runtime_declaration_index
+
+let index_runtimes runtimes = Index.make ~key:(fun (runtime : t) -> runtime.id) runtimes
+let index_lanes lanes = Index.make ~key:Runtime_lane.id lanes
+let index_assignments assignments = Index.make ~key:fst assignments
+let assigned assignments name = Option.map snd (Index.find assignments name)
 
 let host_admission_capacities runtimes =
   (* Materialization has already checked agreement between all capped
@@ -801,11 +807,11 @@ type loaded_state =
         (* [\[runtime\].spare] as the file writes it, checked to name a
            declared lane. It is read through [lanes], so the spare walks the
            lane as it is loaded. *)
-  ; runtimes : t list
+  ; runtimes : t Index.t
   ; host_admission_caps : int Admission_accounts.t
-  ; keeper_assignments : (string * string) list
+  ; keeper_assignments : (string * string) Index.t
   ; media : Runtime_schema.media_overrides
-  ; lanes : Runtime_lane.t list
+  ; lanes : Runtime_lane.t Index.t
   ; browser : Browser_configuration.t option
   ; machines : Machine_configuration.t option
   ; media_readers : Runtime_schema.media_reader_decl list option
@@ -827,11 +833,11 @@ let empty_loaded_state : loaded_state =
   { default_runtime = None
   ; default_route = None
   ; spare_lane_id = None
-  ; runtimes = []
+  ; runtimes = index_runtimes []
   ; host_admission_caps = Admission_accounts.empty
-  ; keeper_assignments = []
+  ; keeper_assignments = index_assignments []
   ; media = Runtime_schema.empty_media_overrides
-  ; lanes = []
+  ; lanes = index_lanes []
   ; browser = None
   ; machines = None
   ; media_readers = None
@@ -909,6 +915,10 @@ let preserve_candidate previous (runtime : t) =
         ~previous:old.candidate_backpressure ~current:runtime.candidate_backpressure
     in
     { runtime with candidate_backpressure }
+;;
+
+let preserve_indexed previous (runtime : t) =
+  preserve_candidate (Index.matching previous runtime.id) runtime
 ;;
 
 type person_runtime_entry =
@@ -1131,9 +1141,9 @@ let set_loaded
      credentials/catalog facts after a reload. Removed/rebound rows retain no
      global registry entry; in-flight snapshots alone keep their old cells. *)
   let previous = (Atomic.get loaded_state_ref).runtimes in
-  let preserve_candidate = preserve_candidate previous in
-  let runtimes = List.map preserve_candidate loaded.runtimes in
-  let rt = preserve_candidate loaded.default_runtime in
+  let preserve = preserve_indexed previous in
+  let runtimes = List.map preserve loaded.runtimes in
+  let rt = preserve loaded.default_runtime in
   (* Before the runtimes are published, so a request on a new runtime is
      admitted under the account allowance it was configured with. *)
   Llm_provider.Provider_admission.publish loaded.admission_allowances;
@@ -1144,11 +1154,11 @@ let set_loaded
     { default_runtime = Some rt
     ; default_route = Some loaded.default_route
     ; spare_lane_id = loaded.spare_lane_id
-    ; runtimes
+    ; runtimes = index_runtimes runtimes
     ; host_admission_caps = host_admission_capacities runtimes
-    ; keeper_assignments = loaded.keeper_assignments
+    ; keeper_assignments = index_assignments loaded.keeper_assignments
     ; media = loaded.media
-    ; lanes = loaded.lanes
+    ; lanes = index_lanes loaded.lanes
     ; browser = Some loaded.browser
     ; machines = Some loaded.machines
     ; media_readers = Some loaded.media_readers
@@ -1350,7 +1360,7 @@ let binding_observations ~include_http runtimes =
   let previous = (Atomic.get loaded_state_ref).runtimes in
   List.filter_map (fun (runtime : t) ->
     let observe window =
-      let runtime = preserve_candidate previous runtime in
+      let runtime = preserve_indexed previous runtime in
       Some (runtime.id, Runtime_exact_output_registry.{
         candidate = runtime.candidate_backpressure; quota_scope = runtime.quota_scope; window })
     in
@@ -1490,7 +1500,7 @@ let turned_off_ids () = (runtime_state ()).turned_off_ids
 
 let exact_slot_kind_of_id id =
   let state = runtime_state () in
-  match List.find_opt (fun (runtime : t) -> String.equal runtime.id id) state.runtimes with
+  match Index.find state.runtimes id with
   | Some runtime -> exact_slot_kind_of_runtime runtime
   | None ->
     let declared_kind (config : Runtime_schema.config) =
@@ -1519,7 +1529,7 @@ let operator_keeper_readers () =
 
 let get_default_runtime () = (runtime_state ()).default_runtime
 
-let get_runtimes () = (runtime_state ()).runtimes
+let get_runtimes () = Index.rows (runtime_state ()).runtimes
 
 let host_admission_capacity account =
   Admission_accounts.find_opt
@@ -1533,10 +1543,10 @@ let get_default_route_and_runtimes () =
     | Some _ as route -> route
     | None -> Option.map (fun (runtime : t) -> runtime.id) state.default_runtime
   in
-  route, state.default_runtime, state.runtimes
+  route, state.default_runtime, Index.rows state.runtimes
 ;;
 
-let get_runtime_ids () = runtime_ids (runtime_state ()).runtimes
+let get_runtime_ids () = runtime_ids (get_runtimes ())
 let startup_degradation () = (runtime_state ()).startup_degradation
 let startup_degraded () = Option.is_some (startup_degradation ())
 let exact_slot_degradation () = (runtime_state ()).exact_slots
@@ -1573,7 +1583,7 @@ let get_default_route () =
 
 let runtimes_and_media () =
   let state = runtime_state () in
-  state.runtimes, state.media
+  Index.rows state.runtimes, state.media
 ;;
 
 (* Keeper-to-runtime assignment is sourced per-keeper in Multi_account (#55931):
@@ -1595,13 +1605,13 @@ let runtime_id_for_keeper (keeper_name : string) : string option =
              Option.map Authz_types.Runtime_id.to_string keeper.Authz_keeper_state.runtime
            | None -> None)
         | Some Authz_keeper_state.Operator ->
-          List.assoc_opt keeper_name (runtime_state ()).keeper_assignments
+          assigned (runtime_state ()).keeper_assignments keeper_name
         | None -> None))
   | Some (Runtime_account_access.Host_tool _) | None ->
-    List.assoc_opt keeper_name (runtime_state ()).keeper_assignments
+    assigned (runtime_state ()).keeper_assignments keeper_name
 ;;
 
-let keeper_assignments () = (runtime_state ()).keeper_assignments
+let keeper_assignments () = Index.rows (runtime_state ()).keeper_assignments
 
 type dashboard_runtime_defaults_snapshot =
   { default_runtime : t option
@@ -1613,7 +1623,7 @@ type dashboard_runtime_defaults_snapshot =
 let dashboard_runtime_defaults_snapshot () =
   let state = runtime_state () in
   { default_runtime = state.default_runtime
-  ; runtimes = state.runtimes
+  ; runtimes = Index.rows state.runtimes
   ; media = state.media
   ; config_path = state.config_path
   }
@@ -1657,33 +1667,33 @@ let verifier_runtime_admission (runtime : t) =
     Error (runtime.id ^ ": completion verifier requires native-tool suppression, which this client does not support")
 ;;
 
-(* The one answer to "can this id judge as a [verifier_exact] cli slot?", over
-   an explicit runtime table. The runtime-file writer reads the table it just
-   parsed, dispatch and readiness read the loaded one; both must reach the same
-   verdict, because a slot admitted by one spelling and refused by the other is
-   what #37179 was. *)
-let verifier_cli_slot_admission_in ~runtimes ~lane_ids ~runtime_id =
-  (* Verifier slots name direct bindings even when ordinary Keeper routing
-     declares a same-named failover lane. Never resolve that lane here. *)
-  match List.find_opt (fun (runtime : t) -> String.equal runtime.id runtime_id) runtimes with
-  | None when List.exists (String.equal runtime_id) lane_ids ->
+(* Apply the same CLI-only constraint to a materialized setup selection
+   and to the published binding. A same-named lane cannot judge a slot. *)
+let verifier_cli_runtime_admission (runtime : t) =
+  match runtime.execution with
+  | Runtime_execution.Agent_core _ ->
+    Error (runtime.id ^ ": verifier CLI slot must name an official client")
+  | Runtime_execution.Claude_code _ | Runtime_execution.Codex_app_server _
+  | Runtime_execution.Acp _ ->
+    verifier_runtime_admission runtime
+;;
+
+let admit_cli_slot ~runtime_id ~is_lane = function
+  | Some runtime -> verifier_cli_runtime_admission runtime
+  | None when is_lane runtime_id ->
     Error (runtime_id ^ ": verifier CLI slot must be a direct runtime, not a lane")
   | None -> Error (runtime_id ^ ": verifier CLI runtime is not configured")
-  | Some runtime ->
-    (match runtime.execution with
-     | Runtime_execution.Agent_core _ ->
-       Error (runtime_id ^ ": verifier CLI slot must name an official client")
-     | Runtime_execution.Claude_code _ | Runtime_execution.Codex_app_server _
-     | Runtime_execution.Acp _ ->
-       verifier_runtime_admission runtime)
+;;
+
+let verifier_cli_slot_admission_in ~runtimes ~lane_ids ~runtime_id =
+  admit_cli_slot ~runtime_id ~is_lane:(fun id -> List.mem id lane_ids)
+    (List.find_opt (fun (runtime : t) -> String.equal runtime.id runtime_id) runtimes)
 ;;
 
 let verifier_cli_slot_admission ~runtime_id =
   let state = runtime_state () in
-  verifier_cli_slot_admission_in
-    ~runtimes:state.runtimes
-    ~lane_ids:(List.map (fun (lane : Runtime_lane.t) -> lane.id) state.lanes)
-    ~runtime_id
+  admit_cli_slot ~runtime_id ~is_lane:(fun id -> Option.is_some (Index.find state.lanes id))
+    (Index.find state.runtimes runtime_id)
 ;;
 
 (* One declared [verifier_exact] slot the lane cannot judge through.
@@ -1714,11 +1724,7 @@ let verifier_slot_rejection_to_string (rejection : verifier_slot_rejection) =
    additionally be an official client, which is why the two entry points differ
    while the verdict behind them does not. *)
 let verifier_catalog_slot_admission ~runtime_id =
-  match
-    List.find_opt
-      (fun (runtime : t) -> String.equal runtime.id runtime_id)
-      (runtime_state ()).runtimes
-  with
+  match Index.find (runtime_state ()).runtimes runtime_id with
   | None -> Error (runtime_id ^ ": verifier slot names no configured runtime")
   | Some runtime -> verifier_runtime_admission runtime
 ;;
@@ -1842,7 +1848,7 @@ let media_overrides () = (runtime_state ()).media
 
 (* [runtime.lanes.<id>] ordered failover candidate lists. Reads the Atomic ref
    set by [init_default]. *)
-let lanes () = (runtime_state ()).lanes
+let lanes () = Index.rows (runtime_state ()).lanes
 
 (* [lsp.servers] per language: the operator's command where one was written,
    the client's own table otherwise. Reads the Atomic ref set by
@@ -1870,9 +1876,9 @@ let get_runtime_by_id (id : string) : t option =
        let authz = (trusted :> Authz_zone.snapshot).Authz_zone.state in
        if is_registered_person_runtime authz id
        then lookup_person_runtime_in_trusted ~base_path state trusted id
-       else List.find_opt (fun (rt : t) -> String.equal rt.id id) state.runtimes)
+       else Index.find state.runtimes id)
   | Some (Runtime_account_access.Host_tool _) | None ->
-    List.find_opt (fun (rt : t) -> String.equal rt.id id) state.runtimes
+    Index.find state.runtimes id
 ;;
 
 let verifier_exact_slot_admission ~candidate_kind ~runtime_id =
@@ -1885,10 +1891,10 @@ let verifier_exact_slot_admission ~candidate_kind ~runtime_id =
 ;;
 
 let resolve_host_assignment (state : loaded_state) (assigned_id : string) =
-  match find_declared_lane state.lanes assigned_id with
+  match Index.find state.lanes assigned_id with
   | Some lane -> `Lane lane
   | None ->
-    (match List.find_opt (fun (runtime : t) -> String.equal runtime.id assigned_id) state.runtimes with
+    (match Index.find state.runtimes assigned_id with
      | Some runtime -> `Lane (Runtime_lane.make ~id:runtime.id [ runtime.id ])
      | None ->
        (match
@@ -1990,13 +1996,13 @@ let person_runtime_test () =
    raw window is compared, so Keepers with different context overrides get the
    same spare candidates. *)
 let lane_walk_in (state : loaded_state) ~person_runtime ?keeper_name ~spill lane =
-  match spill, Option.bind state.spare_lane_id (find_declared_lane state.lanes) with
+  match spill, Option.bind state.spare_lane_id (Index.find state.lanes) with
   | Own_assignment_only, (Some _ | None) | Operator_keeper_spill, None ->
     Runtime_lane.own_walk ?keeper_name lane
   | Operator_keeper_spill, Some spare ->
     let window runtime_id =
       Option.bind
-        (List.find_opt (fun (runtime : t) -> String.equal runtime.id runtime_id) state.runtimes)
+        (Index.find state.runtimes runtime_id)
         (fun runtime -> Option.map fst (Runtime_instance.resolve_max_context_of_runtime runtime))
     in
     let own_floor =
@@ -2039,11 +2045,11 @@ type dashboard_runtime_resolved_snapshot =
 let dashboard_runtime_resolved_snapshot () =
   let state = runtime_state () in
   { rs_default_route = state.default_route
-  ; rs_spare_lane = Option.bind state.spare_lane_id (find_declared_lane state.lanes)
+  ; rs_spare_lane = Option.bind state.spare_lane_id (Index.find state.lanes)
   ; rs_default_runtime = state.default_runtime
-  ; rs_runtimes = state.runtimes
-  ; rs_assignments = state.keeper_assignments
-  ; rs_lanes = state.lanes
+  ; rs_runtimes = Index.rows state.runtimes
+  ; rs_assignments = Index.rows state.keeper_assignments
+  ; rs_lanes = Index.rows state.lanes
   ; rs_media = state.media
   ; rs_config_path = state.config_path
   ; rs_resolve_assignment = resolve_assignment_in state
@@ -2060,7 +2066,7 @@ type keeper_dispatch_snapshot =
    changes the snapshot and wakes a Keeper waiting on it. *)
 let host_keeper_dispatch_snapshot (state : loaded_state) ~keeper_name ~spill ~person_runtime =
   let route =
-    match List.assoc_opt keeper_name state.keeper_assignments with
+    match assigned state.keeper_assignments keeper_name with
     | Some route -> Some route
     | None -> state.default_route
   in
@@ -2072,7 +2078,7 @@ let host_keeper_dispatch_snapshot (state : loaded_state) ~keeper_name ~spill ~pe
         ( id
         , Option.map
             (fun (runtime : t) -> runtime.candidate_backpressure)
-            (List.find_opt (fun (runtime : t) -> String.equal runtime.id id) state.runtimes) ))
+            (Index.find state.runtimes id) ))
     | Some (`Unavailable _ | `Missing) | None -> []
   in
   { route; candidates }
@@ -4173,7 +4179,8 @@ let set_runtime_spare ?runtime_config_path ~lane_id () =
    running server (RFC-0482 §3.2) makes the same edit to the server's text. *)
 let first_run_runtime_text ?(fallback_runtime_ids = []) ?(bind_imp = false) ~runtime_id content =
   let runtime_id = String.trim runtime_id in
-  let candidate_ids = runtime_id :: List.map String.trim fallback_runtime_ids in
+  let fallback_ids = List.map String.trim fallback_runtime_ids in
+  let candidate_ids = runtime_id :: fallback_ids in
   if String.equal runtime_id "" || contains_newline runtime_id
   then Error "runtime_id must be non-empty and must not contain newlines"
   else if List.exists (fun id -> String.equal id "" || contains_newline id) candidate_ids
@@ -4186,19 +4193,18 @@ let first_run_runtime_text ?(fallback_runtime_ids = []) ?(bind_imp = false) ~run
       |> Result.map_error runtime_parse_errors_to_string
     in
     let runtimes, _ = partition_bindings config config.bindings in
-    let* runtime =
-      match List.find_opt (fun (runtime : t) -> String.equal runtime.id runtime_id) runtimes with
+    let bindings = index_runtimes runtimes in
+    let require id =
+      match Index.find bindings id with
       | Some runtime -> Ok runtime
-      | None -> Error (Printf.sprintf "runtime %S is not an enabled, materialized runtime" runtime_id)
+      | None -> Error (Printf.sprintf "runtime %S is not an enabled, materialized runtime" id)
     in
+    let* runtime = require runtime_id in
     let* () =
-      List.fold_left
-        (fun result id ->
-          let* () = result in
-          if List.exists (fun (runtime : t) -> String.equal runtime.id id) runtimes
-          then Ok ()
-          else Error (Printf.sprintf "runtime %S is not an enabled, materialized runtime" id))
-        (Ok ()) candidate_ids
+      List.fold_left (fun result id ->
+        let* () = result in
+        let* _ = require id in
+        Ok ()) (Ok ()) fallback_ids
     in
     let slots =
       match exact_slot_kind_of_runtime runtime with
@@ -4270,31 +4276,19 @@ let first_run_runtime_text ?(fallback_runtime_ids = []) ?(bind_imp = false) ~run
            Runtime_schema.equal_exact_lane_owner lane.owner (Runtime_schema.Builtin Verifier))
         config.exact_output_lane_decls
     in
-    let declared_lane_ids =
-      List.map (fun (lane : Runtime_schema.lane_decl) -> lane.id) config.lane_decls
-    in
     let judgeable_declared_verifier_slots =
       match declared_verifier_lane with
       | None -> []
       | Some lane ->
         List.filter
           (fun slot_id ->
-             match
-               List.find_opt
-                 (fun (candidate : t) -> String.equal candidate.id slot_id)
-                 runtimes
-             with
+             match Index.find bindings slot_id with
              | None -> false
              | Some candidate ->
-               (match exact_slot_kind_of_runtime candidate with
-                | Runtime_schema.Exact_http ->
-                  Result.is_ok (verifier_runtime_admission candidate)
-                | Runtime_schema.Exact_cli ->
-                  Result.is_ok
-                    (verifier_cli_slot_admission_in
-                       ~runtimes
-                       ~lane_ids:declared_lane_ids
-                       ~runtime_id:slot_id)))
+               Result.is_ok
+                 (match exact_slot_kind_of_runtime candidate with
+                  | Runtime_schema.Exact_http -> verifier_runtime_admission candidate
+                  | Runtime_schema.Exact_cli -> verifier_cli_runtime_admission candidate))
           lane.slot_ids
     in
     let lane_slot_values lane =

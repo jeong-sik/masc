@@ -87,6 +87,19 @@ let test_sparse_days_and_replacements () =
     check (list string) "removed file dropped" [ "3"; "90" ]
       (rows (refresh store ~days changed)))
 
+let test_nonfinite_times () =
+  List.iter
+    (fun time ->
+      let rejects f =
+        match f () with
+        | exception Invalid_argument _ -> ()
+        | _ -> fail "nonfinite time accepted"
+      in
+      rejects (fun () -> Kept.day_of time);
+      rejects (fun () -> Kept.days_between ~since:time ~until:fixed_now);
+      rejects (fun () -> Kept.days_between ~since:fixed_now ~until:time))
+    [ Float.nan; Float.infinity; Float.neg_infinity ]
+
 let test_days_between () =
   let today = Kept.day_of fixed_now in
   let yesterday = Kept.day_of (fixed_now -. Kept.seconds_per_day) in
@@ -139,12 +152,18 @@ let test_a_rotated_file_is_not_counted_twice () =
       [ {|{"n":1}|}; {|{"n":2}|} ]
       (List.sort String.compare (rows second)))
 
-let test_rotation_while_folding_an_earlier_file () =
+let check_rotation_while_folding ~warm () =
   with_store (fun location store ->
     let earlier = fixed_now -. Kept.seconds_per_day in
-    write_line location ~ts:earlier "1";
     write_line location ~ts:fixed_now "2";
     let days = Kept.days_between ~since:earlier ~until:fixed_now in
+    let previous =
+      if warm then (
+        write_line location ~ts:earlier "0";
+        refresh store ~days Kept.empty)
+      else Kept.empty
+    in
+    write_line location ~ts:earlier "1";
     let current = Dated_jsonl.Store.dated_path location ~ts:fixed_now in
     let day_prefix = Dated_jsonl.Layout.day_number_of_day_file_name current.day_file in
     let segment = Dated_jsonl.Layout.rotated_segment_name ~day_prefix ~sequence:1 in
@@ -159,14 +178,16 @@ let test_rotation_while_folding_an_earlier_file () =
         write_line location ~ts:fixed_now "3");
       collect rows entry
     in
-    let complete = [ "1"; "2"; "3" ] in
-    (match Kept.refresh store ~days ~init:[] ~f:rotate Kept.empty with
+    let complete = if warm then [ "0"; "1"; "2"; "3" ] else [ "1"; "2"; "3" ] in
+    (match Kept.refresh store ~days ~init:[] ~f:rotate previous with
      | Ok _ -> fail "the read must detect the changed list of day files"
      | Error (Dated_jsonl.Io_error { operation = Dated_jsonl.Check_selection; _ }) -> ()
      | Error err -> fail (Dated_jsonl.read_error_to_string err));
     check int "the fold is not replayed on failure" 1 !folded_first;
+    check (list string) "earlier result stays immutable"
+      (if warm then [ "0"; "2" ] else []) (rows previous);
     check (list string) "a new read sees the complete sequence" complete
-      (rows (refresh store ~days Kept.empty)))
+      (rows (refresh store ~days previous)))
 
 let test_earlier_file_replaced_during_fold () =
   with_store (fun location store ->
@@ -231,12 +252,14 @@ let () =
     [ ( "kept days"
       , [ test_case "UTC midnight and negative fractions" `Quick test_sides_of_midnight
         ; test_case "sparse days and replacements" `Quick test_sparse_days_and_replacements
+        ; test_case "reject nonfinite times before walking days" `Quick test_nonfinite_times
         ; test_case "days between" `Quick test_days_between
         ; test_case "a file is read whole once, then only what it gained" `Quick
             test_a_file_is_read_whole_once_then_only_what_it_gained
         ; test_case "a rotated file is not counted twice" `Quick
             test_a_rotated_file_is_not_counted_twice
-        ; test_case "rotation between two days" `Quick test_rotation_while_folding_an_earlier_file
+        ; test_case "rotation between two days" `Quick (check_rotation_while_folding ~warm:false)
+        ; test_case "rotation with retained days" `Quick (check_rotation_while_folding ~warm:true)
         ; test_case "distinguish a moved selection from path and kind errors" `Quick
             test_selected_and_direct_errors
         ; test_case "a later fold replaces an earlier file" `Quick test_earlier_file_replaced_during_fold

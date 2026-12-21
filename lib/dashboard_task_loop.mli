@@ -70,4 +70,7 @@ val read
 (** {!of_events} of the task event log's rows for the UTC days the window
     touches, in the order the log holds them. Only those day files are
     opened. A log that is not there yet is an empty one. A day file that
-    cannot be listed or read is an [Error], not a count of zero. *)
+    cannot be listed or read returns [Error]. A reversed window, nonfinite
+    endpoint or date outside the store calendar gives [Invalid_date_range].
+    Matching file cursors and event positions permit sharing the previous
+    measurement. The requested start and end remain specific to the call. *)

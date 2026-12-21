@@ -7,7 +7,12 @@ let seconds_per_day = 86_400.0
 
 (* [Float.rem] takes the sign of the dividend. Before the epoch, a
    nonzero remainder puts midnight one day below the truncated multiple. *)
+let require_time ts =
+  if not (Float.is_finite ts) then invalid_arg "Dated_jsonl_kept_days: nonfinite time"
+;;
+
 let day_of ts =
+  require_time ts;
   let remainder = Float.rem ts seconds_per_day in
   let multiple = ts -. remainder in
   let starts_at = if remainder < 0. then multiple -. seconds_per_day else multiple in
@@ -15,6 +20,8 @@ let day_of ts =
 ;;
 
 let days_between ~since ~until =
+  require_time since;
+  require_time until;
   if since > until
   then []
   else (
@@ -35,13 +42,22 @@ type 'a file =
   }
 
 (* Oldest day first; a day's files in the order the store lists them. *)
-type 'a t = 'a file list
+type selection =
+  { base_dir : string
+  ; days : day list
+  ; directories : Dated_jsonl.directory_listing list
+  }
 
-let empty = []
+type 'a t =
+  { selection : selection option
+  ; files : 'a file array
+  }
+
+let empty = { selection = None; files = [||] }
 
 (* [Cursor_invalidated] answers only a cursor that was passed, so the read
    from the start below cannot be invalidated again. *)
-let read_file ~init ~f ~(previous : 'a file option) path =
+let read_file ~init ~f ~on_reset ~(previous : 'a file option) path =
   let read cursor value =
     Dated_jsonl.fold_selected_file_appended_entries_result path ~cursor ~init:value ~f
   in
@@ -63,19 +79,18 @@ let read_file ~init ~f ~(previous : 'a file option) path =
     (match read (Some file.cursor) file.value with
      | Error _ as error -> error
      | Ok (Dated_jsonl.Appended (value, cursor)) -> Ok (cursor, value)
-     | Ok Dated_jsonl.Cursor_invalidated -> from_start ())
+     | Ok Dated_jsonl.Cursor_invalidated -> on_reset (); from_start ())
 ;;
 
-let same_kept_files left right =
-  List.equal
-    (fun (a : 'a file) (b : 'a file) ->
-       a.cursor == b.cursor
-       && a.value == b.value
-       && String.equal a.path b.path
-       && String.equal a.day.date b.day.date
-       && Float.equal a.day.starts_at b.day.starts_at)
-    left
-    right
+let names_unchanged selection =
+  List.for_all Dated_jsonl.directory_listing_unchanged selection.directories
+;;
+
+let same_request store days selection =
+  String.equal selection.base_dir (Dated_jsonl.base_dir store)
+  && List.equal
+       (fun a b -> String.equal a.date b.date && Float.equal a.starts_at b.starts_at)
+       selection.days days
 ;;
 
 module Months = Map.Make (String)
@@ -83,7 +98,7 @@ module Months = Map.Make (String)
 (* Request each selected month once. A sparse list of dates must not
    inspect directories for the intervening months. Layout owns all day
    and rotation syntax, including the order of numbered segments. *)
-let paths_by_date store ~refresh days =
+let paths_by_date list_paths days =
   let open Result.Syntax in
   let rec group months = function
     | [] -> Ok months
@@ -104,7 +119,7 @@ let paths_by_date store ~refresh days =
   let rec list_months = function
     | [] -> Ok by_date
     | (month, (since, until)) :: rest ->
-      let* paths = Dated_jsonl.range_day_file_paths_result ~refresh store ~since ~until in
+      let* paths = list_paths ~since ~until in
       (* Prepend from the newest file so that each day keeps store order. *)
       List.iter
         (fun path ->
@@ -118,73 +133,129 @@ let paths_by_date store ~refresh days =
   list_months (Months.bindings months)
 ;;
 
-let selected_files store ~refresh days =
+let selected_files list_paths days =
   let open Result.Syntax in
   match days with
   | [] -> Ok []
   | [ day ] ->
     let* paths =
-      Dated_jsonl.range_day_file_paths_result ~refresh store ~since:day.date ~until:day.date
+      list_paths ~since:day.date ~until:day.date
     in
     Ok [ day, paths ]
   | _ :: _ :: _ ->
-    let* by_date = paths_by_date store ~refresh days in
+    let* by_date = paths_by_date list_paths days in
     Ok
       (List.map (fun day ->
          day, Option.value (Hashtbl.find_opt by_date day.date) ~default:[]) days)
 ;;
 
 let previous_files = function
-  | [] -> (fun _ -> None)
-  | [ file ] -> (fun path -> if String.equal path file.path then Some file else None)
+  | [||] -> (fun _ -> None)
+  | [| file |] -> (fun path -> if String.equal path file.path then Some file else None)
   | kept ->
-    let index = Hashtbl.create (List.length kept) in
-    List.iter (fun file -> Hashtbl.replace index file.path file) kept;
+    let index = Hashtbl.create (Array.length kept) in
+    Array.iter (fun file -> Hashtbl.replace index file.path file) kept;
     Hashtbl.find_opt index
 ;;
 
-let refresh store ~days ~init ~f kept =
+let read_selection store ~days ~init ~f kept =
   let open Result.Syntax in
-  let previous = previous_files kept in
+  let previous = previous_files kept.files in
   let rec over_files (day : day) acc = function
     | [] -> Ok acc
     | path :: rest ->
-      (match read_file ~init ~f ~previous:(previous path) path with
-       | Error _ as error -> error
-       | Ok (cursor, value) -> over_files day ({ path; day; cursor; value } :: acc) rest)
+      let* cursor, value = read_file ~init ~f ~on_reset:ignore ~previous:(previous path) path in
+      over_files day ({ path; day; cursor; value } :: acc) rest
   in
   let rec over_days acc = function
-    | [] -> Ok (List.rev acc)
+    | [] -> Ok (Array.of_list (List.rev acc))
     | (day, paths) :: rest ->
       let* acc = over_files day acc paths in
       over_days acc rest
   in
-  let* selected = selected_files store ~refresh:false days in
-  let* next = over_days [] selected in
-  if same_kept_files next kept then Ok kept
-  else (
-    (* A rotation between two reads can change which rows a current
-       filename holds. Check the ordered membership independently before
-       publishing any new cursors. Never replay [f] on a failed read. *)
-    let* after = selected_files store ~refresh:true days in
-    if List.equal (fun (_, a) (_, b) -> List.equal String.equal a b) selected after
-    then (
-      let rec check = function
-        | [] -> Ok next
-        | file :: rest ->
-          let* () = Dated_jsonl.check_append_cursor file.cursor in
-          check rest
-      in
-      check next)
+  let* selected = selected_files (Dated_jsonl.range_day_file_paths_result store) days in
+  over_days [] selected
+;;
+
+let capture_selection store ~days files =
+  let open Result.Syntax in
+  let directories = ref [] in
+  let observe ~since ~until =
+    let* paths, listing = Dated_jsonl.observe_day_file_paths ~refresh:true store ~since ~until in
+    directories := listing :: !directories;
+    Ok paths
+  in
+  let* after = selected_files observe days in
+  let base_dir = Dated_jsonl.base_dir store in
+  let rec matches index = function
+    | [] -> index = Array.length files
+    | path :: rest ->
+      index < Array.length files
+      && String.equal files.(index).path path
+      && matches (index + 1) rest
+  in
+  if matches 0 (List.concat_map snd after)
+  then Ok { base_dir; days; directories = !directories }
+  else
+    Error
+      (Dated_jsonl.Io_error
+         { operation = Dated_jsonl.Check_selection
+         ; path = base_dir
+         ; detail = "selected day files changed during incremental read"
+         })
+;;
+
+(* Verify names and file identities before publishing any new cursors.
+   A failed observation never retries a callback. *)
+let publish store ~days selection files =
+  let open Result.Syntax in
+  let* current =
+    match selection with
+    | Some known when names_unchanged known -> Ok known
+    | Some _ | None -> capture_selection store ~days files
+  in
+  let rec check i =
+    if i = Array.length files then Ok { selection = Some current; files }
     else
-      Error
-        (Dated_jsonl.Io_error
-           { operation = Dated_jsonl.Check_selection
-           ; path = Dated_jsonl.base_dir store
-           ; detail = "selected day files changed during incremental read"
-           }))
+      let* () = Dated_jsonl.check_append_cursor files.(i).cursor in
+      check (i + 1)
+  in
+  check 0
+;;
+
+(* Scan each prior cursor once. Only copy the index on the first changed
+   file, keeping earlier snapshots intact even if a later callback fails.
+   A reset can be a rotation, so it forces a new membership check. *)
+let extend store ~days ~init ~f kept selection =
+  let open Result.Syntax in
+  let reusable = ref (Some selection) in
+  let on_reset () = reusable := None in
+  let rec loop i files =
+    if i = Array.length files then
+      if files == kept.files then Ok kept
+      else publish store ~days !reusable files
+    else
+      let file = files.(i) in
+      if Dated_jsonl.append_cursor_unchanged file.cursor then loop (i + 1) files
+      else
+        let* cursor, value = read_file ~init ~f ~on_reset ~previous:(Some file) file.path in
+        let next = if files == kept.files then Array.copy files else files in
+        next.(i) <- { file with cursor; value };
+        loop (i + 1) next
+  in
+  loop 0 kept.files
+;;
+
+let refresh store ~days ~init ~f kept =
+  let open Result.Syntax in
+  match kept.selection with
+  | Some selection when same_request store days selection && names_unchanged selection ->
+    extend store ~days ~init ~f kept selection
+  | Some _ | None ->
+    let* files = read_selection store ~days ~init ~f kept in
+    publish store ~days None files
 ;;
 
 let fold kept ~init ~f =
-  List.fold_left (fun acc (file : _ file) -> f acc file.day file.value) init kept
+  Array.fold_left (fun acc (file : _ file) -> f acc file.day file.value) init kept.files
 ;;

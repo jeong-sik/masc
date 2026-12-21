@@ -193,144 +193,6 @@ type reading =
   ; unreadable_rows : int
   }
 
-type dir_stamp =
-  { ds_dev : int
-  ; ds_ino : int
-  ; ds_mtime : float
-  ; ds_ctime : float
-  ; ds_perm : int
-  ; ds_uid : int
-  ; ds_gid : int
-  }
-
-type dir_observation =
-  | Dir_missing
-  | Dir_present of dir_stamp
-  | Dir_unusable
-
-type file_stamp =
-  { fs_dev : int
-  ; fs_ino : int
-  ; fs_size : int
-  ; fs_mtime : float
-  ; fs_ctime : float
-  ; fs_perm : int
-  ; fs_uid : int
-  ; fs_gid : int
-  }
-
-let settle_window_s = 0.05
-
-let is_settled ~now ~mtime ~ctime =
-  now -. mtime >= settle_window_s && now -. ctime >= settle_window_s
-;;
-
-let observe_dir path =
-  match Unix.lstat path with
-  | { Unix.st_kind = Unix.S_DIR
-    ; st_dev
-    ; st_ino
-    ; st_mtime
-    ; st_ctime
-    ; st_perm
-    ; st_uid
-    ; st_gid
-    ; _
-    } ->
-    Dir_present
-      { ds_dev = st_dev
-      ; ds_ino = st_ino
-      ; ds_mtime = st_mtime
-      ; ds_ctime = st_ctime
-      ; ds_perm = st_perm
-      ; ds_uid = st_uid
-      ; ds_gid = st_gid
-      }
-  | { Unix.st_kind =
-        Unix.S_REG | Unix.S_CHR | Unix.S_BLK | Unix.S_LNK | Unix.S_FIFO | Unix.S_SOCK
-    ; _
-    } -> Dir_unusable
-  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Dir_missing
-  | exception Unix.Unix_error _ -> Dir_unusable
-;;
-
-let dir_stamp_equal (a : dir_stamp) (b : dir_stamp) =
-  a.ds_dev = b.ds_dev
-  && a.ds_ino = b.ds_ino
-  && Float.equal a.ds_mtime b.ds_mtime
-  && Float.equal a.ds_ctime b.ds_ctime
-  && a.ds_perm = b.ds_perm
-  && a.ds_uid = b.ds_uid
-  && a.ds_gid = b.ds_gid
-;;
-
-let dir_obs_settled_equal ~now a b =
-  match a, b with
-  | Dir_missing, Dir_missing -> true
-  | Dir_present sa, Dir_present sb ->
-    dir_stamp_equal sa sb && is_settled ~now ~mtime:sb.ds_mtime ~ctime:sb.ds_ctime
-  | Dir_unusable, (Dir_missing | Dir_present _ | Dir_unusable)
-  | (Dir_missing | Dir_present _), Dir_unusable
-  | Dir_missing, Dir_present _
-  | Dir_present _, Dir_missing -> false
-;;
-
-let lstat_regular_file path =
-  match Unix.lstat path with
-  | { Unix.st_kind = Unix.S_REG
-    ; st_dev
-    ; st_ino
-    ; st_size
-    ; st_mtime
-    ; st_ctime
-    ; st_perm
-    ; st_uid
-    ; st_gid
-    ; _
-    } ->
-    Some
-      { fs_dev = st_dev
-      ; fs_ino = st_ino
-      ; fs_size = st_size
-      ; fs_mtime = st_mtime
-      ; fs_ctime = st_ctime
-      ; fs_perm = st_perm
-      ; fs_uid = st_uid
-      ; fs_gid = st_gid
-      }
-  | { Unix.st_kind =
-        Unix.S_DIR | Unix.S_CHR | Unix.S_BLK | Unix.S_LNK | Unix.S_FIFO | Unix.S_SOCK
-    ; _
-    } -> None
-  | exception Unix.Unix_error _ -> None
-;;
-
-let file_stamp_equal (a : file_stamp) (b : file_stamp) =
-  a.fs_dev = b.fs_dev
-  && a.fs_ino = b.fs_ino
-  && a.fs_size = b.fs_size
-  && Float.equal a.fs_mtime b.fs_mtime
-  && Float.equal a.fs_ctime b.fs_ctime
-  && a.fs_perm = b.fs_perm
-  && a.fs_uid = b.fs_uid
-  && a.fs_gid = b.fs_gid
-;;
-
-let month_dirs_for ~base_dir (days : Dated_jsonl_kept_days.day list) =
-  let rec collect seen acc = function
-    | [] -> List.rev acc
-    | (day : Dated_jsonl_kept_days.day) :: rest ->
-      if String.length day.date >= 7
-      then (
-        let month = String.sub day.date 0 7 in
-        if List.exists (String.equal month) seen
-        then collect seen acc rest
-        else collect (month :: seen) (Filename.concat base_dir month :: acc) rest)
-      else collect seen acc rest
-  in
-  collect [] [] days
-;;
-
 type day_loop_data =
   { events_rev : Workspace_task_loop_event.t list
   ; unreadable_rows : int
@@ -359,253 +221,105 @@ let collect_kept_data kept =
   unreadable_rows
 ;;
 
-type store_stamps =
-  { root_obs : dir_observation
-  ; month_obs : (string * dir_observation) list
-  ; file_stamps : (string * file_stamp) list
-  }
+module Days = Dated_jsonl_kept_days
 
-type cached_reading =
-  { bounds : bounds
+type cached_store =
+  { kept : day_loop_data Days.t
+  ; events : Workspace_task_loop_event.t array
+  ; bounds : bounds
   ; reading : reading
   }
 
-type cached_store =
-  { days_dates : string list
-  ; kept : day_loop_data Dated_jsonl_kept_days.t
-  ; events : Workspace_task_loop_event.t array
-  ; unreadable_rows : int
-  ; stamps : store_stamps option
-  ; last_reading : cached_reading
-  }
+(* The lifetime of a workspace key bounds the lifetime of its projection.
+   Only the lookup and compare-and-publish take the lock. A slower reader
+   cannot overwrite a result another reader has already published. *)
+module Cache = struct
+  module Table = Ephemeron.K1.Make (String)
+  let entries : cached_store Table.t = Table.create 0
+  let mutex = Stdlib.Mutex.create ()
 
-let task_loop_cache_max_stores = 16
-let task_loop_cache_mu = Stdlib.Mutex.create ()
-let task_loop_cache : (string, cached_store) Hashtbl.t = Hashtbl.create 4
+  let find key = Stdlib.Mutex.protect mutex (fun () -> Table.find_opt entries key)
 
-let stamps_match_live ~now ~base_dir (stamps : store_stamps) =
-  dir_obs_settled_equal ~now stamps.root_obs (observe_dir base_dir)
-  && List.for_all
-       (fun (dir_path, expected) ->
-         dir_obs_settled_equal ~now expected (observe_dir dir_path))
-       stamps.month_obs
-  && List.for_all
-       (fun (file_path, expected) ->
-         match lstat_regular_file file_path with
-         | Some observed ->
-           file_stamp_equal expected observed
-           && is_settled ~now ~mtime:observed.fs_mtime ~ctime:observed.fs_ctime
-         | None -> false)
-       stamps.file_stamps
-;;
+  let publish key ~expected next =
+    Stdlib.Mutex.protect mutex (fun () ->
+      let matches =
+        match expected, Table.find_opt entries key with
+        | None, None -> true
+        | Some a, Some b -> a == b
+        | Some _, None | None, Some _ -> false
+      in
+      if matches then
+        match next with
+        | Some entry -> Table.replace entries key entry
+        | None -> Table.remove entries key)
+  ;;
+end
 
-let capture_file_stamps ~now paths =
-  let rec loop acc = function
-    | [] -> Some (List.rev acc)
-    | path :: rest ->
-      (match lstat_regular_file path with
-       | Some st when is_settled ~now ~mtime:st.fs_mtime ~ctime:st.fs_ctime ->
-         loop ((path, st) :: acc) rest
-       | Some _ | None -> None)
+(* An incomplete trailing row has no committed append cursor. The ordinary
+   reader can still report the row as malformed. Never retain that reading. *)
+let read_uncached store ~since ~until ~window_start ~window_end =
+  let data = ref empty_day_data in
+  let open Result.Syntax in
+  let* () =
+    Dated_jsonl.iter_committed_range_entries_result store ~since ~until
+      (fun row -> data := fold_day_entry !data row)
   in
-  loop [] paths
+  Ok
+    { loop = of_events ~window_start ~window_end (List.rev !data.events_rev)
+    ; unreadable_rows = !data.unreadable_rows
+    }
 ;;
 
-let capture_dir_observations ~now paths =
-  let rec loop acc = function
-    | [] -> Some (List.rev acc)
-    | path :: rest ->
-      (match observe_dir path with
-       | Dir_missing -> loop ((path, Dir_missing) :: acc) rest
-       | Dir_present st when is_settled ~now ~mtime:st.ds_mtime ~ctime:st.ds_ctime ->
-         loop ((path, Dir_present st) :: acc) rest
-       | Dir_present _ | Dir_unusable -> None)
-  in
-  loop [] paths
-;;
-
-let reading_for events ~unreadable_rows ~window_start ~window_end bounds =
-  let loop = measure ~window_start ~window_end events bounds in
-  { bounds; reading = { loop; unreadable_rows } }
-;;
-
-let store_cached_entry base_dir entry =
-  Stdlib.Mutex.protect task_loop_cache_mu (fun () ->
-    if not (Hashtbl.mem task_loop_cache base_dir)
-       && Hashtbl.length task_loop_cache >= task_loop_cache_max_stores
-    then Hashtbl.clear task_loop_cache;
-    Hashtbl.replace task_loop_cache base_dir entry)
-;;
-
-let update_cached_reading base_dir ~expected last_reading =
-  Stdlib.Mutex.protect task_loop_cache_mu (fun () ->
-    match Hashtbl.find_opt task_loop_cache base_dir with
-    | Some current when current == expected ->
-      Hashtbl.replace task_loop_cache base_dir { current with last_reading }
-    | Some _ | None -> ())
-;;
-
-let read_uncached store ~window_start ~window_end =
-  let events = ref [] in
-  let unreadable_rows = ref 0 in
-  let read =
-    Dated_jsonl.iter_committed_range_entries_result
-      store
-      ~since:(Jsonl_writer.day_key ~ts:window_start)
-      ~until:(Jsonl_writer.day_key ~ts:window_end)
-      (function
-        | Dated_jsonl.Parsed row ->
-          (match Workspace_task_loop_event.of_json row with
-           | Event event -> events := event :: !events
-           | Unreadable_loop_row -> incr unreadable_rows
-           | Not_a_loop_row -> ())
-        | Dated_jsonl.Malformed_json _ -> incr unreadable_rows)
-  in
-  (* Rows were collected newest first. The log's own order is handed on: it
-     is what orders two rows stamped with the same second. *)
-  Result.map
-    (fun () ->
-       { loop = of_events ~window_start ~window_end (List.rev !events)
-       ; unreadable_rows = !unreadable_rows
-       })
-    read
-;;
-
-let read config ~window_start ~window_end =
-  (* The handle only names where the store is. It is not closed:
-     [Dated_jsonl.close] drops the shared append writer of today's file, which
-     belongs to whoever is writing the log. *)
+let read_window config ~window_start ~window_end ~since ~until =
+  (* Closing this name-only handle would drop today's shared append writer. *)
   let store =
     Dated_jsonl.open_store
       (Dated_jsonl.Store.at (Workspace.dated_store_root config) Dated_jsonl.Store.Root.Events)
   in
+  let key = config.Workspace.base_path in
+  let prior = Cache.find key in
+  let previous = match prior with None -> Days.empty | Some c -> c.kept in
+  let days = Days.days_between ~since:window_start ~until:window_end in
+  match Days.refresh store ~days ~init:empty_day_data ~f:fold_day_entry previous with
+  | Error error ->
+    Cache.publish key ~expected:prior None;
+    if Dated_jsonl.needs_fresh_window error then
+      read_uncached store ~since ~until ~window_start ~window_end
+    else Error error
+  | Ok kept ->
+    let project events unreadable_rows bounds =
+      let loop = measure ~window_start ~window_end events bounds in
+      let reading = { loop; unreadable_rows } in
+      Cache.publish key ~expected:prior (Some { kept; events; bounds; reading });
+      Ok reading
+    in
+    match prior with
+    | Some cached when cached.kept == kept ->
+      let current = bounds cached.events ~window_start ~window_end in
+      if current = cached.bounds then
+        let reading = cached.reading in
+        Ok { reading with loop = { reading.loop with window_start; window_end } }
+      else project cached.events cached.reading.unreadable_rows current
+    | None | Some _ ->
+      let events, unreadable_rows = collect_kept_data kept in
+      project events unreadable_rows (bounds events ~window_start ~window_end)
+;;
+
+let read config ~window_start ~window_end =
+  let invalid () =
+    Error
+      (Dated_jsonl.Invalid_date_range
+         { since = Float.to_string window_start; until = Float.to_string window_end })
+  in
   if not (Float.is_finite window_start && Float.is_finite window_end)
-     || window_start < 0.0
-     || window_end < 0.0
-  then read_uncached store ~window_start ~window_end
-  else (
-    let since_day = Jsonl_writer.day_key ~ts:window_start in
-    let until_day = Jsonl_writer.day_key ~ts:window_end in
-    if String.compare since_day until_day > 0
-    then Error (Dated_jsonl.Invalid_date_range { since = since_day; until = until_day })
-    else (
-      let base_dir = Dated_jsonl.base_dir store in
-      let days =
-        Dated_jsonl_kept_days.days_between
-          ~since:(Float.min window_start window_end)
-          ~until:(Float.max window_start window_end)
-      in
-      let days_dates = List.map (fun (day : Dated_jsonl_kept_days.day) -> day.date) days in
-      let prior =
-        Stdlib.Mutex.protect task_loop_cache_mu (fun () ->
-          Hashtbl.find_opt task_loop_cache base_dir)
-      in
-      let now_before = Unix.gettimeofday () in
-      let warm_hit =
-        match prior with
-        | Some cached
-          when List.equal String.equal cached.days_dates days_dates ->
-          (match cached.stamps with
-           | Some stamps when stamps_match_live ~now:now_before ~base_dir stamps ->
-             Some cached
-           | Some _ | None -> None)
-        | Some _ | None -> None
-      in
-      match warm_hit with
-      | Some cached ->
-        let current = bounds cached.events ~window_start ~window_end in
-        if cached.last_reading.bounds = current then (
-          let reading = cached.last_reading.reading in
-          Ok { reading with loop = { reading.loop with window_start; window_end } })
-        else (
-          let last_reading =
-            reading_for cached.events ~unreadable_rows:cached.unreadable_rows
-              ~window_start ~window_end current
-          in
-          update_cached_reading base_dir ~expected:cached last_reading;
-          Ok last_reading.reading)
-      | None ->
-        let month_dirs = month_dirs_for ~base_dir days in
-        let root_before = observe_dir base_dir in
-        let months_before = capture_dir_observations ~now:now_before month_dirs in
-        let previous_kept =
-          match prior with
-          | Some cached -> cached.kept
-          | None -> Dated_jsonl_kept_days.empty
-        in
-        (match
-           Dated_jsonl_kept_days.refresh
-             store
-             ~days
-             ~init:empty_day_data
-             ~f:fold_day_entry
-             previous_kept
-         with
-         | Ok kept ->
-           let events, unreadable_rows = collect_kept_data kept in
-           let last_reading =
-             reading_for events ~unreadable_rows ~window_start ~window_end
-               (bounds events ~window_start ~window_end)
-           in
-           let now_after = Unix.gettimeofday () in
-           let stamps =
-             match root_before, months_before with
-             | Dir_unusable, (None | Some _)
-             | (Dir_missing | Dir_present _), None -> None
-             | (Dir_missing | Dir_present _) as root_before, Some months_before ->
-               let root_after = observe_dir base_dir in
-               let root_ok =
-                 dir_obs_settled_equal ~now:now_before root_before root_after
-                 && dir_obs_settled_equal ~now:now_after root_before root_after
-               in
-               if not root_ok
-               then None
-               else (
-                 match
-                   Dated_jsonl.range_day_file_paths_result
-                     store
-                     ~since:since_day
-                     ~until:until_day
-                 with
-                 | Error _ -> None
-                 | Ok paths ->
-                   let months_ok =
-                     List.for_all
-                       (fun (dir_path, expected) ->
-                         let after = observe_dir dir_path in
-                         dir_obs_settled_equal ~now:now_before expected after
-                         && dir_obs_settled_equal ~now:now_after expected after)
-                       months_before
-                   in
-                   if not months_ok
-                   then None
-                   else (
-                     match capture_file_stamps ~now:now_after paths with
-                     | None -> None
-                     | Some file_stamps ->
-                       let files_settled_before =
-                         List.for_all
-                           (fun (_, st) ->
-                             is_settled ~now:now_before ~mtime:st.fs_mtime ~ctime:st.fs_ctime)
-                           file_stamps
-                       in
-                       if files_settled_before
-                       then
-                         Some
-                           { root_obs = root_after
-                           ; month_obs = months_before
-                           ; file_stamps
-                           }
-                       else None))
-           in
-           store_cached_entry
-             base_dir
-             { days_dates; kept; events; unreadable_rows; stamps; last_reading };
-           Ok last_reading.reading
-         | Error error ->
-           Stdlib.Mutex.protect task_loop_cache_mu (fun () ->
-             Hashtbl.remove task_loop_cache base_dir);
-           if Dated_jsonl.needs_fresh_window error then
-             read_uncached store ~window_start ~window_end
-           else Error error)))
+     || window_start > window_end
+  then invalid ()
+  else
+    match Jsonl_writer.day_key ~ts:window_start, Jsonl_writer.day_key ~ts:window_end with
+    | exception Unix.Unix_error _ -> invalid ()
+    | since, until ->
+      if Option.is_none (Dated_jsonl.Layout.parse_date since)
+         || Option.is_none (Dated_jsonl.Layout.parse_date until)
+      then Error (Dated_jsonl.Invalid_date_range { since; until })
+      else read_window config ~window_start ~window_end ~since ~until
 ;;

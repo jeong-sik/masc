@@ -1820,7 +1820,18 @@ let iter_all_entries_result t f =
     ~f:(fun () path -> iter_json_file_entries_result path f)
 ;;
 
-let fold_range_file_paths_result ?(refresh = false) t ~since ~until ~init ~f =
+type directory_listing = (string * bool * string list) list
+
+let directory_listing_unchanged directories =
+  List.for_all
+    (fun (path, missing_is_empty, previous) ->
+      match list_directory_result ~missing_is_empty path with
+      | Ok names -> names == previous || List.equal String.equal names previous
+      | Error _ -> false)
+    directories
+;;
+
+let fold_range_file_paths_result ?(refresh = false) ?observe t ~since ~until ~init ~f =
   let open Result.Syntax in
   match parse_date since, parse_date until with
   | None, _ | _, None -> Error (Invalid_date_range { since; until })
@@ -1828,6 +1839,13 @@ let fold_range_file_paths_result ?(refresh = false) t ~since ~until ~init ~f =
     when String.compare (since_month ^ since_day) (until_month ^ until_day) > 0 ->
     Error (Invalid_date_range { since; until })
   | Some (since_month, since_day), Some (until_month, until_day) ->
+    let list ~missing_is_empty path =
+      let* entries = list_directory_result ~refresh ~missing_is_empty path in
+      (match observe with
+       | None -> ()
+       | Some save -> save (path, missing_is_empty, entries));
+      Ok entries
+    in
     let month_in_range month =
       String.compare month since_month >= 0
       && String.compare month until_month <= 0
@@ -1850,7 +1868,7 @@ let fold_range_file_paths_result ?(refresh = false) t ~since ~until ~init ~f =
       | (month, year, month_number) :: rest ->
         let month_path = Filename.concat t.base_dir month in
         let* days =
-          list_directory_result ~refresh ~missing_is_empty:false month_path
+          list ~missing_is_empty:false month_path
         in
         let selected_days =
           selected_day_files ~year ~month:month_number ~include_day:(day_in_range month) days
@@ -1859,7 +1877,7 @@ let fold_range_file_paths_result ?(refresh = false) t ~since ~until ~init ~f =
         iter_months acc rest
     in
     let* entries =
-      list_directory_result ~refresh ~missing_is_empty:true t.base_dir
+      list ~missing_is_empty:true t.base_dir
     in
     entries
     |> List.filter_map (fun month ->
@@ -1871,10 +1889,22 @@ let fold_range_file_paths_result ?(refresh = false) t ~since ~until ~init ~f =
     |> iter_months init
 ;;
 
-let range_day_file_paths_result ?refresh t ~since ~until =
-  fold_range_file_paths_result ?refresh t ~since ~until ~init:[]
+let range_paths ?refresh ?observe t ~since ~until =
+  fold_range_file_paths_result ?refresh ?observe t ~since ~until ~init:[]
     ~f:(fun paths path -> Ok (path :: paths))
   |> Result.map List.rev
+;;
+
+let range_day_file_paths_result ?refresh t ~since ~until =
+  range_paths ?refresh t ~since ~until
+;;
+
+let observe_day_file_paths ?refresh t ~since ~until =
+  let open Result.Syntax in
+  let directories = ref [] in
+  let observe entry = directories := entry :: !directories in
+  let* paths = range_paths ?refresh ~observe t ~since ~until in
+  Ok (paths, !directories)
 ;;
 
 let iter_range t ~since ~until f =
@@ -2442,6 +2472,24 @@ let fold_range_appended t ~since ~until ~cursors ~init ~f =
 
 type append_cursor = (string * Unix.stats * int) list
 
+let file_unchanged prior boundary inspected =
+  boundary = inspected.Unix.st_size
+  && Fs_compat.jsonl_append_only_successor prior inspected
+  && prior.Unix.st_perm = inspected.Unix.st_perm
+  && prior.Unix.st_uid = inspected.Unix.st_uid
+  && prior.Unix.st_gid = inspected.Unix.st_gid
+;;
+
+let append_cursor_unchanged cursor =
+  List.for_all
+    (fun (path, prior, boundary) ->
+      match inspect_path_result path with
+      | Ok inspected ->
+        inspected.Unix.st_kind = Unix.S_REG && file_unchanged prior boundary inspected
+      | Error _ -> false)
+    cursor
+;;
+
 let rec check_append_cursor = function
   | [] -> Ok ()
   | (path, captured, _) :: rest ->
@@ -2770,11 +2818,7 @@ let fold_file_appended source path ~incomplete_tail ~cursor ~init ~f =
     match previous with
     | [(prior_path, prior, boundary)] ->
       String.equal prior_path path
-      && boundary = inspected.Unix.st_size
-      && Fs_compat.jsonl_append_only_successor prior inspected
-      && prior.Unix.st_perm = inspected.Unix.st_perm
-      && prior.Unix.st_uid = inspected.Unix.st_uid
-      && prior.Unix.st_gid = inspected.Unix.st_gid
+      && file_unchanged prior boundary inspected
     | [] | _ :: _ :: _ -> false
   in
   if already_read then

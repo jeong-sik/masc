@@ -474,6 +474,20 @@ val read_recent_lines_result :
     JSON is not parsed: a caller can compare exact already-validated source
     bytes before decoding them again. Malformed JSON still occupies a row. *)
 
+type directory_listing
+(** The directory names inspected by a range traversal. *)
+
+val directory_listing_unchanged : directory_listing -> bool
+(** All directories still enumerate the same names under the strict
+    listing rules. A failed inspection returns [false]. This says nothing
+    about the contents of a named file. *)
+
+val observe_day_file_paths :
+  ?refresh:bool -> t -> since:string -> until:string ->
+  (string list * directory_listing, read_error) result
+(** As {!range_day_file_paths_result}, retaining the listing used to
+    compute the paths. *)
+
 val range_day_file_paths_result :
   ?refresh:bool -> t -> since:string -> until:string -> (string list, read_error) result
 (** Enumerate the complete selected dated paths, oldest first. A missing
@@ -525,6 +539,10 @@ val fold_range_appended
 type append_cursor
 (** File identities, observed sizes and complete-line boundaries from one
     successful strict incremental read. Owned by this module. *)
+
+val append_cursor_unchanged : append_cursor -> bool
+(** All captured files end at their last complete row and their identity,
+    metadata and permissions still match. Appended bytes return [false]. *)
 
 val check_append_cursor : append_cursor -> (unit, read_error) result
 (** Reinspect the paths behind a completed read before publishing a group

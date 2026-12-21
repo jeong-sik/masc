@@ -39,29 +39,34 @@ type result =
   ; failure : failure option
   }
 
-let failure_code = function
-  | Unavailable (Missing_credential _) -> "missing_credential"
-  | Unavailable (Invalid_credential _) -> "invalid_credential"
-  | Unavailable Unsupported_runtime -> "unsupported_runtime"
-  | Unavailable Tools_not_declared -> "tools_not_declared"
-  | Unavailable (Invalid_configuration _) -> "invalid_configuration"
-  | Unavailable (Client_not_authenticated _) -> "client_not_authenticated"
-  | Unavailable (Client_not_started _) -> "client_not_started"
-  | Unavailable (Account_not_authorized _) -> "account_not_authorized"
-  | Rate_limited _ -> "rate_limited"
-  | Quota_exhausted _ -> "quota_exhausted"
-  | Provider_overloaded _ -> "provider_overloaded"
-  | Provider_auth_refused _ -> "provider_auth_refused"
-  | Key_refused _ -> "key_refused"
-  | Provider_unreachable _ -> "provider_unreachable"
-  | Model_not_found _ -> "model_not_found"
-  | Provider_rejected _ -> "provider_rejected"
-  | Timed_out -> "timed_out"
-  | Tool_not_called -> "tool_not_called"
-  | Tool_result_not_consumed -> "tool_result_not_consumed"
-  | Empty_response -> "empty_response"
-  | Model_unreported -> "model_unreported"
+module Contract = Runtime_verification_contract
+module Laws = Runtime_verification_laws
+
+let failure_tag = function
+  | Unavailable (Missing_credential _) -> Contract.Missing_credential
+  | Unavailable (Invalid_credential _) -> Contract.Invalid_credential
+  | Unavailable Unsupported_runtime -> Contract.Unsupported_runtime
+  | Unavailable Tools_not_declared -> Contract.Tools_not_declared
+  | Unavailable (Invalid_configuration _) -> Contract.Invalid_configuration
+  | Unavailable (Client_not_authenticated _) -> Contract.Client_not_authenticated
+  | Unavailable (Client_not_started _) -> Contract.Client_not_started
+  | Unavailable (Account_not_authorized _) -> Contract.Account_not_authorized
+  | Rate_limited _ -> Contract.Rate_limited
+  | Quota_exhausted _ -> Contract.Quota_exhausted
+  | Provider_overloaded _ -> Contract.Provider_overloaded
+  | Provider_auth_refused _ -> Contract.Provider_auth_refused
+  | Key_refused _ -> Contract.Key_refused
+  | Provider_unreachable _ -> Contract.Provider_unreachable
+  | Model_not_found _ -> Contract.Model_not_found
+  | Provider_rejected _ -> Contract.Provider_rejected
+  | Timed_out -> Contract.Timed_out
+  | Tool_not_called -> Contract.Tool_not_called
+  | Tool_result_not_consumed -> Contract.Tool_result_not_consumed
+  | Empty_response -> Contract.Empty_response
+  | Model_unreported -> Contract.Model_unreported
 ;;
+
+let failure_code failure = Contract.code_name (failure_tag failure)
 
 let failure_message = function
   | Unavailable (Missing_credential _) ->
@@ -156,18 +161,9 @@ let unfinished_run_reason (stop_reason : Runtime_agent.stop_reason) =
       request.Agent_core.Error.question
 ;;
 
-let schema = "masc.runtime_verification.v1"
-let unavailable_status = "unavailable"
-
-let status_of_failure = function
-  | None -> "verified"
-  | Some (Unavailable _) -> unavailable_status
-  | Some
-      ( Rate_limited _ | Quota_exhausted _ | Provider_overloaded _ | Provider_auth_refused _
-      | Key_refused _
-      | Provider_unreachable _ | Model_not_found _ | Provider_rejected _ | Timed_out | Tool_not_called | Tool_result_not_consumed
-      | Empty_response | Model_unreported ) -> "failed"
-;;
+let schema = Contract.schema
+let unavailable_status = Contract.status_name Contract.Unavailable
+let status_of_failure failure = Contract.status (Option.map failure_tag failure)
 
 let json ~with_detail result =
   `Assoc
@@ -178,7 +174,7 @@ let json ~with_detail result =
       , match result.observed_model with
         | None -> `Null
         | Some model -> `String model )
-    ; "status", `String (status_of_failure result.failure)
+    ; "status", `String (Contract.status_name (status_of_failure result.failure))
     ; ( "checks"
       , `Assoc
           [ "response", `Bool result.response
@@ -214,7 +210,7 @@ type report =
   | Measured of result
   | Unmeasured of unmeasured
 
-let unavailable_exit_code = 2
+let unavailable_exit_code = Contract.exit_code Contract.Unavailable
 
 let unavailable_to_json { runtime_id; code; message; detail } =
   `Assoc
@@ -241,16 +237,7 @@ let unavailable_to_json { runtime_id; code; message; detail } =
     ]
 ;;
 
-let exit_code result =
-  match result.failure with
-  | None -> 0
-  | Some (Unavailable _) -> unavailable_exit_code
-  | Some (Rate_limited _) | Some (Quota_exhausted _) | Some (Provider_overloaded _)
-  | Some (Provider_auth_refused _) | Some (Key_refused _) | Some (Provider_unreachable _)
-  | Some (Model_not_found _)
-  | Some (Provider_rejected _) | Some (Timed_out) | Some (Tool_not_called)
-  | Some (Tool_result_not_consumed) | Some (Empty_response) | Some (Model_unreported) -> 1
-;;
+let exit_code result = Contract.exit_code (status_of_failure result.failure)
 
 let report_to_json = function
   | Measured result -> to_json result
@@ -266,38 +253,38 @@ let report_exit_code = function
    account must arrive with one, and a code that carries none must arrive
    without, so a document cannot claim a detail the producer never wrote. *)
 let failure_of_code ~code ~detail =
-  match code, detail with
-  | "missing_credential", Some detail -> Ok (Unavailable (Missing_credential detail))
-  | "invalid_credential", Some detail -> Ok (Unavailable (Invalid_credential detail))
-  | "unsupported_runtime", None -> Ok (Unavailable Unsupported_runtime)
-  | "tools_not_declared", None -> Ok (Unavailable Tools_not_declared)
-  | "invalid_configuration", Some detail -> Ok (Unavailable (Invalid_configuration detail))
-  | "client_not_authenticated", Some detail ->
+  match Contract.find_code code, detail with
+  | Some Contract.Missing_credential, Some detail -> Ok (Unavailable (Missing_credential detail))
+  | Some Contract.Invalid_credential, Some detail -> Ok (Unavailable (Invalid_credential detail))
+  | Some Contract.Unsupported_runtime, None -> Ok (Unavailable Unsupported_runtime)
+  | Some Contract.Tools_not_declared, None -> Ok (Unavailable Tools_not_declared)
+  | Some Contract.Invalid_configuration, Some detail -> Ok (Unavailable (Invalid_configuration detail))
+  | Some Contract.Client_not_authenticated, Some detail ->
     Ok (Unavailable (Client_not_authenticated detail))
-  | "client_not_started", Some detail -> Ok (Unavailable (Client_not_started detail))
-  | "account_not_authorized", Some detail -> Ok (Unavailable (Account_not_authorized detail))
-  | "rate_limited", Some detail -> Ok (Rate_limited detail)
-  | "quota_exhausted", Some detail -> Ok (Quota_exhausted detail)
-  | "provider_overloaded", Some detail -> Ok (Provider_overloaded detail)
-  | "provider_auth_refused", Some detail -> Ok (Provider_auth_refused detail)
-  | "key_refused", Some detail -> Ok (Key_refused detail)
-  | "provider_unreachable", Some detail -> Ok (Provider_unreachable detail)
-  | "model_not_found", Some detail -> Ok (Model_not_found detail)
-  | "provider_rejected", Some detail -> Ok (Provider_rejected detail)
-  | "timed_out", None -> Ok Timed_out
-  | "tool_not_called", None -> Ok Tool_not_called
-  | "tool_result_not_consumed", None -> Ok Tool_result_not_consumed
-  | "empty_response", None -> Ok Empty_response
-  | "model_unreported", None -> Ok Model_unreported
-  | ( ( "missing_credential" | "invalid_credential" | "invalid_configuration"
-      | "client_not_authenticated" | "client_not_started" | "rate_limited"
-      | "quota_exhausted" | "provider_overloaded" | "provider_auth_refused" | "key_refused"
-      | "provider_unreachable" | "model_not_found" | "provider_rejected" )
-    , None ) -> Error (Printf.sprintf "failure code %S arrived without its detail" code)
-  | ( ( "unsupported_runtime" | "tools_not_declared" | "timed_out" | "tool_not_called"
-      | "tool_result_not_consumed" | "empty_response" | "model_unreported" )
-    , Some _ ) -> Error (Printf.sprintf "failure code %S carries no detail" code)
-  | code, (None | Some _) -> Error (Printf.sprintf "unknown failure code %S" code)
+  | Some Contract.Client_not_started, Some detail -> Ok (Unavailable (Client_not_started detail))
+  | Some Contract.Account_not_authorized, Some detail -> Ok (Unavailable (Account_not_authorized detail))
+  | Some Contract.Rate_limited, Some detail -> Ok (Rate_limited detail)
+  | Some Contract.Quota_exhausted, Some detail -> Ok (Quota_exhausted detail)
+  | Some Contract.Provider_overloaded, Some detail -> Ok (Provider_overloaded detail)
+  | Some Contract.Provider_auth_refused, Some detail -> Ok (Provider_auth_refused detail)
+  | Some Contract.Key_refused, Some detail -> Ok (Key_refused detail)
+  | Some Contract.Provider_unreachable, Some detail -> Ok (Provider_unreachable detail)
+  | Some Contract.Model_not_found, Some detail -> Ok (Model_not_found detail)
+  | Some Contract.Provider_rejected, Some detail -> Ok (Provider_rejected detail)
+  | Some Contract.Timed_out, None -> Ok Timed_out
+  | Some Contract.Tool_not_called, None -> Ok Tool_not_called
+  | Some Contract.Tool_result_not_consumed, None -> Ok Tool_result_not_consumed
+  | Some Contract.Empty_response, None -> Ok Empty_response
+  | Some Contract.Model_unreported, None -> Ok Model_unreported
+  | Some (Missing_credential | Invalid_credential | Invalid_configuration
+         | Client_not_authenticated | Client_not_started | Account_not_authorized
+         | Rate_limited | Quota_exhausted | Provider_overloaded | Provider_auth_refused
+         | Key_refused | Provider_unreachable | Model_not_found | Provider_rejected), None ->
+    Error (Printf.sprintf "failure code %S arrived without its detail" code)
+  | Some (Unsupported_runtime | Tools_not_declared | Timed_out | Tool_not_called
+         | Tool_result_not_consumed | Empty_response | Model_unreported), Some _ ->
+    Error (Printf.sprintf "failure code %S carries no detail" code)
+  | None, (None | Some _) -> Error (Printf.sprintf "unknown failure code %S" code)
 ;;
 
 open Result.Syntax
@@ -356,6 +343,7 @@ let of_json json =
     else Error (Printf.sprintf "schema %S is not %S" found_schema schema)
   in
   let* runtime_id = string ~name:"runtime_id" (field "runtime_id") in
+  let* () = if String.trim runtime_id = "" then Error "runtime_id is empty" else Ok () in
   let* selected_model = string_or_null ~name:"model" (field "model") in
   let* observed_model = string_or_null ~name:"observed_model" (field "observed_model") in
   let* status = string ~name:"status" (field "status") in
@@ -387,16 +375,18 @@ let of_json json =
         let* failure = failure_of_code ~code ~detail in
         Ok (Some failure)
     in
-    let derived = status_of_failure failure in
+    let tag = Option.map failure_tag failure in
+    let derived = Contract.status_name (Contract.status tag) in
     let* () =
       if String.equal status derived
       then Ok ()
       else Error (Printf.sprintf "status %S disagrees with the failure (%s)" status derived)
     in
     let* () =
-      if tool_roundtrip = (failure = None)
+      if String.trim selected_model = "" then Error "the selected model is empty"
+      else if Contract.agrees tag ~response ~observed_model ~tool_called ~tool_roundtrip
       then Ok ()
-      else Error "checks.tool_roundtrip disagrees with the failure"
+      else Error "the model observation and checks disagree with the verdict"
     in
     Ok
       (Measured
@@ -488,20 +478,17 @@ let measure ~runtime_id ~selected_model ~challenge ~run =
         with
         | Yojson.Json_error _ -> false
       in
+      let observed_model =
+        if String.trim observation.model = "" then None else Some observation.model in
       let failure =
-        if not response
-        then Some Empty_response
-        else if String.trim observation.model = ""
-        then Some Model_unreported
-        else if not !called
-        then Some Tool_not_called
-        else if not consumed
-        then Some Tool_result_not_consumed
-        else None
+        match Laws.judge response (Option.is_some observed_model) !called consumed with
+        | Laws.Passed -> None
+        | Laws.Empty -> Some Empty_response
+        | Laws.Unidentified -> Some Model_unreported
+        | Laws.No_call -> Some Tool_not_called
+        | Laws.Unconsumed -> Some Tool_result_not_consumed
       in
-      ( (if String.trim observation.model = "" then None else Some observation.model)
-      , response
-      , failure )
+      observed_model, response, failure
   in
   { runtime_id
   ; selected_model

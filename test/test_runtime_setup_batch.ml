@@ -41,7 +41,7 @@ base=pathlib.Path(%s)
 def report(runtime_id,status='verified',failure=None,model='fixture-model'):
     ok=failure is None
     return json.dumps({'schema':'masc.runtime_verification.v1','runtime_id':runtime_id,'model':model,
-      'observed_model':model,'status':status,'checks':{'response':ok,'tool_called':ok,'tool_roundtrip':ok},'failure':failure})
+      'observed_model':model if ok else None,'status':status,'checks':{'response':ok,'tool_called':ok,'tool_roundtrip':ok},'failure':failure})
 a=sys.argv[1:]
 assert a[1]=='--base-path'
 stage=pathlib.Path(a[2]); config=stage/'.masc/config'
@@ -375,6 +375,13 @@ let test_contradictory_probe () = fixture (fun base runtime binary spec original
     | Error other -> Alcotest.fail (Batch.error_message other) in
   let limited =
     "print(report(a[3],status='failed',failure={'code':'quota_exhausted','message':'m','detail':'fixture'}),flush=True); " in
+  let success patch =
+    check ("d=json.loads(report(a[3])); " ^ patch ^ "; print(json.dumps(d))") in
+  success "d['checks']['response']=False";
+  success "d['checks']['tool_called']=False";
+  success "d['observed_model']=None";
+  success "d['observed_model']='  '";
+  check "d=json.loads(report(a[3],status='failed',failure={'code':'quota_exhausted','message':'m','detail':'fixture'})); d['observed_model']='extra'; print(json.dumps(d)); sys.exit(1)";
   check (limited ^ "sys.exit(124)");
   check (limited ^ "sys.exit(0)");
   check (limited ^ "import os,signal; os.kill(os.getpid(),signal.SIGTERM)");

@@ -50,6 +50,53 @@ let test_roundtrip () =
   check string "exact selected runtime remains" "chosen.model" result.runtime_id
 ;;
 
+(* Round-trip the evidence the real challenge produces, then try all the
+   other check combinations against each verdict. A provider may stop
+   responding after the tool ran, and model names may be aliases. *)
+let test_readiness_evidence () =
+  let flags = [false; true] in
+  let answers =
+    List.concat_map (fun model ->
+      List.map (fun text -> Ok { Verify.model; text }) [""; "unrelated"; reply])
+      [""; "observed-model"]
+    @ [Error (Verify.Quota_exhausted "quota"); Error Verify.Timed_out;
+       Error (Verify.Unavailable Verify.Unsupported_runtime)] in
+  let produced = List.concat_map (fun called ->
+      List.map (fun answer ->
+        measure (fun tool ~prompt:_ ->
+          if called then ignore (tool.Runtime_official_client_tool.call
+                                     ~call_id:"evidence" (`Assoc []));
+          answer)) answers) flags in
+  let check_variant (result : Verify.result) observed_model response tool_called tool_roundtrip =
+    let evidence = `Assoc [
+        "response", `Bool response; "tool_called", `Bool tool_called;
+        "tool_roundtrip", `Bool tool_roundtrip] in
+    let fields = Yojson.Safe.Util.to_assoc (Verify.to_json result) in
+    let wire = `Assoc (List.map (function
+        | "checks", _ -> "checks", evidence
+        | "observed_model", _ -> "observed_model", (match observed_model with
+            | Some name -> `String name | None -> `Null)
+        | pair -> pair) fields) in
+    let expected = List.exists (fun (candidate : Verify.result) ->
+        candidate.failure = result.failure && candidate.observed_model = observed_model
+        && candidate.response = response && candidate.tool_called = tool_called
+        && candidate.tool_roundtrip = tool_roundtrip) produced in
+    check bool (Yojson.Safe.to_string wire) expected (Result.is_ok (Verify.of_json wire))
+  in
+  List.iter (fun result ->
+    let actual = Verify.of_json (Verify.report_to_json (Verify.Measured result)) in
+    check bool "a real challenge report reads back exactly" true
+      (actual = Ok (Verify.Measured result))) produced;
+  let verdicts = List.sort_uniq (fun (left : Verify.result) (right : Verify.result) ->
+      Stdlib.compare left.failure right.failure) produced in
+  List.iter (fun result ->
+    List.iter (fun observed ->
+      List.iter (fun response ->
+        List.iter (fun called ->
+          List.iter (check_variant result observed response called) flags) flags) flags)
+      [None; Some "observed-model"; Some " "]) verdicts
+;;
+
 let test_no_tool_cannot_claim_success () =
   let result = measure (fun _ ~prompt:_ -> Ok (observation reply)) in
   check int "even correct-looking reply without call fails" 1 (Verify.exit_code result);
@@ -1555,6 +1602,7 @@ let () =
         ; test_case "a spent Claude Code window is a quota, a 429 alone a throttle" `Quick
             test_claude_verification_tells_a_spent_window_from_a_throttle
         ; test_case "default lane selects initial target" `Quick test_default_lane_selects_initial_target
+        ; test_case "reports accept only evidence the verifier produces" `Quick test_readiness_evidence
         ; test_case "actual tool-result roundtrip" `Quick test_roundtrip
         ; test_case "no tool cannot claim ready" `Quick test_no_tool_cannot_claim_success
         ; test_case "tool result must be consumed" `Quick test_result_must_be_consumed

@@ -292,9 +292,9 @@ Ollama는 선택한 모델만 필요에 따라 로드하고 실제 설정·실�
 같은 바이너리가 임시 설정을 검증하고 선택한 모델 모두의 응답·도구 호출을
 확인한 후 반영합니다. 검증 실패 시 기존 파일은 보존됩니다. 인증값은 shell이나
 CLI 인증 저장소에 남으며, 마법사는 CLI·모델 가중치·Docker를 설치하거나 로그인하지
-않습니다. **Configure later**로 미룰 수 있고 imp는 자동으로 시작하지 않습니다.
+않습니다. **Configure later**로 미룰 수 있고, 모델을 설정하기 전에는 Keeper가 시작하지 않습니다.
 
-## `imp`와 첫 대화
+## setup에서 패치베이까지
 
 `masc`를 실행하세요. 저장된 작업 공간이 없으면 제안되는 `~/MASC` 디렉터리를
 Enter로 선택하거나 다른 위치를 고르세요. 디렉터리는 선택한 뒤에 만들어집니다.
@@ -357,7 +357,23 @@ setup 여정을 나가도 준비된 서버는 계속 실행됩니다. 다른 작
 로그인·재시도를 거쳐도 유지됩니다. "Finish later"를 고르면 이미 저장된 설정은
 유지되며, 검사를 통과하지 못한 선택은 저장되지 않았습니다.
 
-TUI에서 `4`로 **키퍼(Keepers)**를 열고 `↑`/`↓`(`j`/`k`)로 `imp`를 선택한 뒤
+## 패치베이에서 첫 Keeper 만들기
+
+새 작업 공간에는 Keeper가 없어서, 패치베이의 **그룹 · Keeper** 선반에 빈 칸이 보입니다.
+빈 칸은 작업 공간을 관리할 수 있는 운영자에게만 보입니다.
+빈 칸의 **+ Keeper 만들기**를 누르고 창을 채우세요.
+
+- 이름
+- **실행 환경**: 명령이 도는 곳입니다. Docker면 `docker`입니다.
+  Apple Container, nerdctl/Kata, microsandbox면 `microvm`을 고르고 **microVM 런타임**에서 그 백엔드를 고릅니다.
+  `remote_ssh`면 **원격 SSH 연결**에 연결할 곳을 적습니다.
+- **샌드박스 이미지**: `docker`와 `microvm`일 때 묻습니다. setup이 고른 백엔드에 만든 이미지는 `base`입니다.
+- **런타임**: 모델 연결입니다. 아직 모델을 설정하지 않았으면 창이 나중에 고르라고 알려 줍니다.
+
+나머지 설정은 만든 뒤 Keeper의 **Config** 탭에서 바꿉니다.
+
+새 Keeper의 대화는 대시보드의 **Keepers**에서 엽니다.
+TUI(`masc-tui --base-path "$HOME/masc-workspace"`)에서는 `4`로 **키퍼(Keepers)**를 열고 `↑`/`↓`(`j`/`k`)로 Keeper를 선택한 뒤
 `c`를 눌러 바로 대화 입력으로 들어가세요(또는 `Enter`로 상세에 들어간 뒤 `i`로 입력창에
 포커스합니다. `Esc`는 종료하지 않고 포커스를 해제하며 `Ctrl+Q`로 종료합니다).
 다음 요청을 하나씩 보내 보세요.
@@ -376,12 +392,15 @@ Task 완료는 별도 절차입니다. Web fetch는 검색 API 키가 필요 없
 하단 승인 스트립(`Y`/`N`, 입력 중에는 `Alt+Y`/`Alt+N`)에서 해당 요청을 확인하세요.
 승인 대기나 HTTP 서버 응답만으로 모델 응답·도구 실행 성공을 판단하지 마세요.
 
+대화 없이도 Keeper에게 일이 닿게 하려면, 패치베이에서 이벤트 출력을 Keeper의 입력에 케이블로 잇고 패치를 저장하세요.
+제출된 Task가 그런 출력의 예입니다. [README의 패치베이 절](../README.ko.md#패치베이)에서 연습 예시를 볼 수 있습니다.
+
 같은 컴퓨터의 브라우저로 대시보드를 열려면
 `masc dashboard --base-path "$HOME/masc-workspace"`를 실행하세요. 로그인된
 대시보드가 열립니다. 다른 로그인 방법과 자주 보는 오류는
 [로그인하기](guides/sign-in.ko.md)에 있습니다.
 
-### 목소리로 `imp`와 대화하기 (macOS)
+### 목소리로 Keeper와 대화하기 (macOS)
 
 setup은 목소리를 묻지 않습니다. 말하기는 모든 Mac에 있는 `say`를 사용합니다.
 듣기는 별도 선택이며 `whisper-cli`, 1.6GB 모델 파일, 마이크 녹음용 `sox`가 필요합니다.
@@ -393,25 +412,25 @@ setup은 목소리를 묻지 않습니다. 말하기는 모든 Mac에 있는 `sa
 masc voice-local-setup --base-path "$HOME/masc-workspace" --list-voices
 masc voice-local-setup --base-path "$HOME/masc-workspace" --voice "Yuna" \
   --model ~/.cache/whisper/ggml-large-v3-turbo.bin
-masc voice-verify --base-path "$HOME/masc-workspace" --agent imp --audio utterance.wav
+masc voice-verify --base-path "$HOME/masc-workspace" --agent <name> --audio utterance.wav
 ```
 
 `voice-verify`는 문장 하나를 합성하고 오디오 파일을 받아써서, 엔드포인트마다
 `answered`나 `refused`와 그 이유를 알려 줍니다.
 
-TUI에서 `imp` 채팅을 여세요(`4 키퍼` → `imp` 선택 → `Enter`, 또는 `Ctrl+G`).
+TUI에서 Keeper 채팅을 여세요(`4 키퍼` → Keeper 선택 → `Enter`. `Ctrl+G`는 Keeper를 바꿉니다).
 동적 단축키 도움말은 `?`로 확인할 수 있습니다.
 
 | 키 | 하는 일 |
 |---|---|
 | `V`(비포커스) · `Ctrl+B` · `Alt+V` · `F8` · `/voice` | 음성 입력(PTT) 시작/중지. 받아쓴 텍스트가 컴포저 초안에 들어감 |
-| `Enter` (컴포저 포커스) | 초안을 `imp`에게 전송 |
+| `Enter` (컴포저 포커스) | 초안을 Keeper에게 전송 |
 | `Esc` | 입력 포커스 해제/뒤로 가기(종료 안 함; 변환 취소는 `Ctrl+B` 또는 `V`) |
 
 받아쓴 음성은 포커스된 컴포저 초안에 들어가므로 내용을 확인·수정한 뒤 `Enter`로
 전송합니다(`[voice.stt] send_on_stop`은 현재 TUI v2.6에서 자동 전송에 연결되어 있지 않습니다).
 
-imp는 글로 답합니다. 음성 도구를 부를 때만 말하고, 그 클립은 채팅 줄에 붙습니다.
+Keeper는 글로 답합니다. 음성 도구를 부를 때만 말하고, 그 클립은 채팅 줄에 붙습니다.
 대시보드는 직접 누르는 플레이어로 보여 주고, TUI는 재생하지 않습니다.
 `[voice.local_playback]`이 없으면 이 컴퓨터에서 소리가 나지 않습니다.
 

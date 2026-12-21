@@ -382,7 +382,7 @@ the save receipt lists those runtimes under `unverified` with their code:
 `readiness: "usage_limited"` when every selected runtime was called, and
 `"partly_checked"` (with `not_rechecked`) when some were not. Any other verification failure refuses the
 save and publishes nothing. `masc setup` applies the same rule when it checks
-imp's runtime: a usage limit is reported and the step succeeds. Antigravity reauthentication publishes a new
+the workspace's default runtime: a usage limit is reported and the step succeeds. Antigravity reauthentication publishes a new
 reference, preserving the previous configured reference until an explicit save.
 
 Cancellation and connection loss preserve already-written credentials and the

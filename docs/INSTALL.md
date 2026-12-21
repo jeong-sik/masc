@@ -318,9 +318,9 @@ connection before publishing. Validation or verification failure preserves the
 existing files. Credentials use the selected shell, CLI account or private credential
 store. Offered installation and sign-in actions run only when selected; model
 weights are not downloaded automatically. **Configure later** defers model setup;
-imp does not start automatically.
+a Keeper does not start until a model is configured.
 
-## First conversation with `imp`
+## From setup to the Patchbay
 
 Run `masc`. With no saved workspace, select the suggested `~/MASC` directory
 with Enter, or choose another location. The directory is created only after you
@@ -385,10 +385,28 @@ workspace occupies the port, choose a free one with `--port 8936`. Model choices
 survive sign-in/retry within the current wizard session. Choosing “Finish later”
 preserves committed configuration; unverified selections have not been saved.
 
-In the TUI, press `4` to open **Keepers**, select `imp` with `↑`/`↓` (`j`/`k`),
-and press `c` to jump straight into chat (or `Enter` to dive and `i` to focus
-the composer; `Esc` blurs the composer without quitting, and `Ctrl+Q` exits).
-Send these requests one at a time:
+## Your first Keeper on the Patchbay
+
+A new workspace has no Keeper, so the Patchbay's **그룹 · Keeper** shelf shows
+an empty slot. Only an operator who can administer the workspace sees it. Press
+**+ Keeper 만들기** in it and fill in the dialog:
+
+- a name;
+- **실행 환경**, where its commands run: `docker` for Docker; `microvm` for Apple
+  Container, nerdctl/Kata or microsandbox, with that backend chosen in
+  **microVM 런타임**; `remote_ssh`, with the endpoint in **원격 SSH 연결**;
+- **샌드박스 이미지** for `docker` and `microvm`: `base` is the image setup built
+  in the backend you chose;
+- **런타임**, the model connection. With no model configured yet, the dialog
+  says to choose it later.
+
+Other settings change later in the Keeper's **Config** tab.
+
+Open the new Keeper's chat from **Keepers** in the dashboard. In the TUI
+(`masc-tui --base-path "$HOME/masc-workspace"`), press `4` to open **Keepers**, select the Keeper with `↑`/`↓` (`j`/`k`), and press `c`
+to jump straight into chat (or `Enter` to dive and `i` to focus the composer;
+`Esc` blurs the composer without quitting, and `Ctrl+Q` exits). Send these
+requests one at a time:
 
 - “Hello. Please reply so I can check our conversation.”
 - “Create a Board post titled First conversation and show its id.”
@@ -406,12 +424,17 @@ missing. If a tool is waiting for approval, inspect its pending request in
 `Alt+N` while typing). Do not interpret a pending request or a listening HTTP
 server as successful model inference or tool execution.
 
+To let work reach the Keeper without a chat message, connect a cable on the
+Patchbay from an event output, such as a submitted Task, to the Keeper's input,
+and save the patch. The [Patchbay section of the README](../README.md#patchbay) walks through the
+practice examples.
+
 To open the browser dashboard on the same computer, run
 `masc dashboard --base-path "$HOME/masc-workspace"`. It opens the dashboard
 already signed in. Other ways in, and the errors people meet, are in
 [Signing in](guides/sign-in.md).
 
-### Talking to `imp` by voice (macOS)
+### Talking to a Keeper by voice (macOS)
 
 Setup does not ask about voice. Speaking uses `say`, which every Mac has.
 Hearing is a separate choice and needs `whisper-cli`, a 1.6GB model file, and
@@ -424,26 +447,26 @@ refused and nothing is written:
 masc voice-local-setup --base-path "$HOME/masc-workspace" --list-voices
 masc voice-local-setup --base-path "$HOME/masc-workspace" --voice "Yuna" \
   --model ~/.cache/whisper/ggml-large-v3-turbo.bin
-masc voice-verify --base-path "$HOME/masc-workspace" --agent imp --audio utterance.wav
+masc voice-verify --base-path "$HOME/masc-workspace" --agent <name> --audio utterance.wav
 ```
 
 `voice-verify` synthesizes one sentence and transcribes the audio file, and says
 `answered` or `refused` with the reason for each endpoint.
 
-In the TUI, open `imp`'s chat (`4 Keepers` → select `imp` → `Enter`, or `Ctrl+G`).
+In the TUI, open the Keeper's chat (`4 Keepers` → select it → `Enter`; `Ctrl+G` switches Keepers).
 Press `?` to view the dynamic keymap help:
 
 | Key | What it does |
 |---|---|
 | `V` (unfocused) · `Ctrl+B` · `Alt+V` · `F8` · `/voice` | start/stop Push-to-Talk recording; transcribed text lands in the composer draft |
-| `Enter` (composer focused) | send the draft to `imp` |
+| `Enter` (composer focused) | send the draft to the Keeper |
 | `Esc` | blur composer / step back (never quits; press `Ctrl+B` or `V` to cancel active transcription) |
 
 Transcribed speech lands in the focused composer draft so you can review or edit
 it before pressing `Enter` to send (`[voice.stt] send_on_stop` is not currently
 wired to auto-submit in TUI v2.6).
 
-imp answers in text. It speaks only when it calls its voice tool, and the clip
+The Keeper answers in text. It speaks only when it calls its voice tool, and the clip
 is then attached to the chat line: the dashboard shows it as a player that you
 start, and the TUI does not play it. Nothing plays on this computer while
 `[voice.local_playback]` is absent.

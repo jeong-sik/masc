@@ -5,10 +5,10 @@
 let operation_name = "TuiPublishedArtifactsQuery"
 
 let query =
-  "query TuiPublishedArtifactsQuery {\n  publishedArtifacts {\n    __typename\n    ... on PublishedArtifactsListing {\n      artifacts {\n        artifactId\n        revision\n        title\n        summary\n        author\n        createdAt\n        body {\n          sha256\n          bytes\n          mime\n        }\n      }\n    }\n    ... on PublishedArtifactsUnavailable {\n      message\n    }\n  }\n}\n"
+  "query TuiPublishedArtifactsQuery {\n  publishedArtifacts {\n    __typename\n    ... on PublishedArtifactsListing {\n      publishedArtifacts {\n        artifactId\n        latestRevision {\n          revision\n          title\n          summary\n          author\n          createdAt\n          body {\n            sha256\n            bytes\n            mime\n          }\n        }\n      }\n    }\n    ... on PublishedArtifactsUnavailable {\n      message\n    }\n  }\n}\n"
 
 let compact_query =
-  "query TuiPublishedArtifactsQuery{publishedArtifacts{__typename ... on PublishedArtifactsListing{artifacts{artifactId revision title summary author createdAt body{sha256 bytes mime}}}... on PublishedArtifactsUnavailable{message}}}"
+  "query TuiPublishedArtifactsQuery{publishedArtifacts{__typename ... on PublishedArtifactsListing{publishedArtifacts{artifactId latestRevision{revision title summary author createdAt body{sha256 bytes mime}}}}... on PublishedArtifactsUnavailable{message}}}"
 
 let get_path =
-  "/graphql?query=query%20TuiPublishedArtifactsQuery%7BpublishedArtifacts%7B__typename%20...%20on%20PublishedArtifactsListing%7Bartifacts%7BartifactId%20revision%20title%20summary%20author%20createdAt%20body%7Bsha256%20bytes%20mime%7D%7D%7D...%20on%20PublishedArtifactsUnavailable%7Bmessage%7D%7D%7D"
+  "/graphql?query=query%20TuiPublishedArtifactsQuery%7BpublishedArtifacts%7B__typename%20...%20on%20PublishedArtifactsListing%7BpublishedArtifacts%7BartifactId%20latestRevision%7Brevision%20title%20summary%20author%20createdAt%20body%7Bsha256%20bytes%20mime%7D%7D%7D%7D...%20on%20PublishedArtifactsUnavailable%7Bmessage%7D%7D%7D"

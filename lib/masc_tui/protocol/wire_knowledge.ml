@@ -1821,18 +1821,23 @@ let decode_gql_artifact_summary ~id ~revision ~title ~summary ~author
       : artifact_entry)
 
 let decode_gql_artifacts_list_item
-    (row : Published_artifacts_graphql_t.published_artifact_summary) =
-  decode_gql_artifact_summary ~id:row.artifact_id ~revision:row.revision
-    ~title:row.title ~summary:row.summary ~author:row.author
-    ~created_at:row.created_at ~sha256:row.body.sha256 ~bytes:row.body.bytes
-    ~mime:row.body.mime
+    (row : Published_artifacts_graphql_t.published_artifact) =
+  let latest = row.latest_revision in
+  decode_gql_artifact_summary ~id:row.artifact_id ~revision:latest.revision
+    ~title:latest.title ~summary:latest.summary ~author:latest.author
+    ~created_at:latest.created_at ~sha256:latest.body.sha256
+    ~bytes:latest.body.bytes ~mime:latest.body.mime
 
+(* The document's artifact row: the artifact's id with the values of the
+   revision the request selected. *)
 let decode_gql_artifact_detail_summary
-    (row : Published_artifact_graphql_t.published_artifact_summary) =
-  decode_gql_artifact_summary ~id:row.artifact_id ~revision:row.sum_revision
-    ~title:row.sum_title ~summary:row.sum_summary ~author:row.sum_author
-    ~created_at:row.sum_created_at ~sha256:row.sum_body.sum_sha256
-    ~bytes:row.sum_body.sum_bytes ~mime:row.sum_body.sum_mime
+    (artifact : Published_artifact_graphql_t.published_artifact_ref)
+    (selected : Published_artifact_graphql_t.published_artifact_selected_revision) =
+  decode_gql_artifact_summary ~id:artifact.artifact_id
+    ~revision:selected.sel_revision ~title:selected.sel_title
+    ~summary:selected.sel_summary ~author:selected.sel_author
+    ~created_at:selected.sel_created_at ~sha256:selected.sel_body.sel_sha256
+    ~bytes:selected.sel_body.sel_bytes ~mime:selected.sel_body.sel_mime
 
 let decode_gql_artifact_revision
     (row : Published_artifact_graphql_t.published_artifact_revision) =
@@ -1926,7 +1931,7 @@ let decode_published_artifact_detail_read json =
   in
   match root.Published_artifact_graphql_t.published_artifact with
   | Published_artifact_graphql_t.PublishedArtifactDocument doc ->
-      let* artifact = decode_gql_artifact_detail_summary doc.artifact in
+      let* artifact = decode_gql_artifact_detail_summary doc.artifact doc.selected in
       let* revisions =
         decode_list "publishedArtifact.revisions" decode_gql_artifact_revision
           doc.revisions

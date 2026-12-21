@@ -2648,9 +2648,9 @@ let test_artifact_list_respects_invalidation_during_read () =
     | _ -> Alcotest.fail "unexpected additional artifact list read");
     200, Yojson.Safe.from_string (Printf.sprintf
       {|{"data":{"publishedArtifacts":{"__typename":"PublishedArtifactsListing",
-         "artifacts":[{"artifactId":"report","revision":%d,"title":"Report","summary":"Draft",
+         "publishedArtifacts":[{"artifactId":"report","latestRevision":{"revision":%d,"title":"Report","summary":"Draft",
          "author":"test","createdAt":"1970-01-01T00:00:01Z",
-         "body":{"sha256":"abc","bytes":3,"mime":"text/plain"}}]}}}|}
+         "body":{"sha256":"abc","bytes":3,"mime":"text/plain"}}}]}}}|}
       revision)
   in
   with_loopback_executor ~respond @@ fun clock bus exec ->

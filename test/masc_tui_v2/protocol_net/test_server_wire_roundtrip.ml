@@ -1575,23 +1575,27 @@ let test_published_artifact_roundtrip () =
                 `Assoc
                   [
                     ("__typename", `String "PublishedArtifactsListing");
-                    ( "artifacts",
+                    ( "publishedArtifacts",
                       `List
                         [
                           `Assoc
                             [
                               ("artifactId", `String id);
-                              ("revision", `Int revision.revision);
-                              ("title", `String revision.title);
-                              ("summary", `String revision.summary);
-                              ("author", `String revision.author);
-                              ("createdAt", `String revision.created_at);
-                              ( "body",
+                              ( "latestRevision",
                                 `Assoc
                                   [
-                                    ("sha256", `String revision.body.sha256);
-                                    ("bytes", `Int revision.body.bytes);
-                                    ("mime", `String revision.body.mime);
+                                    ("revision", `Int revision.revision);
+                                    ("title", `String revision.title);
+                                    ("summary", `String revision.summary);
+                                    ("author", `String revision.author);
+                                    ("createdAt", `String revision.created_at);
+                                    ( "body",
+                                      `Assoc
+                                        [
+                                          ("sha256", `String revision.body.sha256);
+                                          ("bytes", `Int revision.body.bytes);
+                                          ("mime", `String revision.body.mime);
+                                        ] );
                                   ] );
                             ];
                         ] );

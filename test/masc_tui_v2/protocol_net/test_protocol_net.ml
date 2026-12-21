@@ -6837,31 +6837,35 @@ let test_feature_wave1_wire_decoders () =
               "data": {
                 "publishedArtifacts": {
                   "__typename": "PublishedArtifactsListing",
-                  "artifacts": [
+                  "publishedArtifacts": [
                     {
                       "artifactId": "artifact-0123456789abcdef0123456789abcdef",
-                      "revision": 3,
-                      "title": "Weekly HTML Brief",
-                      "summary": "Executive summary",
-                      "author": "alpha-leader",
-                      "createdAt": "2026-11-21T09:40:00Z",
-                      "body": {
-                        "sha256": "abc123def456",
-                        "bytes": 2048,
-                        "mime": "text/html"
+                      "latestRevision": {
+                        "revision": 3,
+                        "title": "Weekly HTML Brief",
+                        "summary": "Executive summary",
+                        "author": "alpha-leader",
+                        "createdAt": "2026-11-21T09:40:00Z",
+                        "body": {
+                          "sha256": "abc123def456",
+                          "bytes": 2048,
+                          "mime": "text/html"
+                        }
                       }
                     },
                     {
                       "artifactId": "art-direct-body",
-                      "revision": 1,
-                      "title": "Direct Body Note",
-                      "summary": "Direct summary",
-                      "author": "artifact-author",
-                      "createdAt": "2026-11-21T09:40:01Z",
-                      "body": {
-                        "sha256": "direct777",
-                        "bytes": 128,
-                        "mime": "text/markdown"
+                      "latestRevision": {
+                        "revision": 1,
+                        "title": "Direct Body Note",
+                        "summary": "Direct summary",
+                        "author": "artifact-author",
+                        "createdAt": "2026-11-21T09:40:01Z",
+                        "body": {
+                          "sha256": "direct777",
+                          "bytes": 128,
+                          "mime": "text/markdown"
+                        }
                       }
                     }
                   ]
@@ -6894,8 +6898,10 @@ let test_feature_wave1_wire_decoders () =
               "data": {
                 "publishedArtifact": {
                   "__typename": "PublishedArtifactDocument",
-                  "artifact": {
-                    "artifactId": "artifact-0123456789abcdef0123456789abcdef",
+                  "publishedArtifact": {
+                    "artifactId": "artifact-0123456789abcdef0123456789abcdef"
+                  },
+                  "selectedRevision": {
                     "revision": 3,
                     "title": "Weekly HTML Brief",
                     "summary": "Executive summary",

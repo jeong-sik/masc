@@ -82,8 +82,9 @@ val local_runtime : string -> t
 
 val voice : string -> t
 (** [Tool_voice_dispatch]: {!Keeper_tool_voice_runtime.voice_command}. Speaking
-    reaches whoever hears the host or the dashboard: [Posts_elsewhere].
-    Listening records the host's microphone: [Writes_outside]. *)
+    reaches whoever hears the host or the dashboard: [Posts_elsewhere]. A clip
+    keeps an attachment to send later: [Persists]. Listening records the
+    host's microphone: [Writes_outside]. *)
 
 val misc : Keeper_tool_descriptor.t -> Yojson.Safe.t -> t
 (** [Tool_masc_misc_dispatch]: {!Tool_schemas_misc.misc_operation}, and for

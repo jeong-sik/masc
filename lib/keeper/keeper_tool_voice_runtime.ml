@@ -400,9 +400,18 @@ let handle_clip_with_outcome
        in
        (match stored with
         | [] ->
+          (* Not "synthesized": the model reads that word as "a clip exists". *)
+          let reason =
+            Option.value
+              (Json_util.get_string json "attachment_error")
+              ~default:"the attachment store kept no clip"
+          in
           Keeper_tool_execution.failure
             ~class_:Tool_result.Runtime_failure
-            (Yojson.Safe.to_string json)
+            (Tool_args.error_response_with
+               [ "agent_id", `String meta.name
+               ; "message", `String ("the clip was made but not kept: " ^ reason)
+               ])
         | _ :: _ ->
           Keeper_tool_execution.success (Yojson.Safe.to_string json)
           |> Keeper_tool_execution.with_made_attachments stored))

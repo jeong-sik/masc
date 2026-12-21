@@ -19,9 +19,11 @@ val command_to_string : voice_command -> string
 val command_of_string : string -> voice_command option
 
 (** Caller-owned authorization boundary around one concrete voice effect. The
-    voice runtime invokes it only at the TTS/playback leaf; the microphone
+    voice runtime invokes it only at a speak's TTS/playback leaf; the microphone
     window is wall-clock bound, so listening stays ungated, and the local
-    capability read does not become a Gate request either.
+    capability read does not become a Gate request either. A clip plays
+    nothing and only keeps an attachment, so it does not ask either; sending
+    it is keeper_surface_post's effect.
     [call_summary] is the speak's declared one-line statement
     ({!speak_call_summary}); the authorizer forwards it to the Gate request
     without reading it. *)

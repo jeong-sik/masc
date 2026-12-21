@@ -1393,6 +1393,36 @@ let test_uncertain_attention_cannot_dispatch () =
       (List.length (Keeper_chat_store.load_all ~base_dir ~keeper_name:"luna"))
 ;;
 
+(* The log cannot say whether the message is new, so no turn starts. Its
+   writer would otherwise see nothing at all. *)
+let test_an_unrecorded_question_is_answered () =
+  with_env "DISCORD_BOT_TOKEN" "" @@ fun () ->
+  with_bound_luna ~rows:wake_rows @@ fun ~base_dir ingress ->
+  let _, _, _, menu = model_control_fixture () in
+  let replies = ref [] in
+  let post ~authorize:_ ~channel_id:_ ~reply_to_message_id ~content =
+    check bool "the reply has a body" true (String.trim content <> "");
+    replies := reply_to_message_id :: !replies;
+    Ok ("8" ^ reply_to_message_id)
+  in
+  let select ~model_choice:_ ~delivery:_ = fail "an ordinary question selected a model" in
+  let models : G.model_routing = { menu; select; post } in
+  let submit = G.For_testing.submit_triggered_event ~models ingress ~base_dir
+      ~dispatch_for_delivery:no_turn in
+  let path = Keeper_external_attention.attention_path ~base_path:base_dir ~keeper_name:"luna" in
+  Fs_compat.mkdir_p (Filename.dirname path);
+  write_file path "{invalid-record}\n";
+  submit (plain_message ~channel_id:"8123" ~message_id:"9300" ~content:"@luna" ());
+  (match plain_message ~channel_id:"8123" ~message_id:"9301" ~content:"@luna" () with
+   | Discord_gateway_client.Message_create created ->
+     submit (Discord_gateway_client.Message_create { created with author_is_user_message = false })
+   | _ -> fail "expected a Discord message");
+  drain_luna ingress;
+  fun () ->
+    check (list string) "a person learns it, another bot is not answered" ["9300"] !replies;
+    check int "no durable stimulus" 0 (queued_for_luna ~base_dir)
+;;
+
 let test_rich_mentions_stay_display_only () =
   let message = Yojson.Safe.from_string {|{
     "id":"9301","type":0,"channel_id":"8123","guild_id":"G123",
@@ -2352,6 +2382,8 @@ let () =
         ; test_case "an unstored passive receipt requires its original sender and parent" `Quick
             test_unstored_passive_requires_original_sender_and_parent
         ; test_case "unknown attention cannot dispatch" `Quick test_uncertain_attention_cannot_dispatch
+        ; test_case "an unrecorded question is answered" `Quick
+            test_an_unrecorded_question_is_answered
         ; test_case "the row's stance decides an unmentioned message" `Quick
             test_row_stance_decides_an_unmentioned_message
         ; test_case "Discord menu controls never wake a Keeper" `Quick

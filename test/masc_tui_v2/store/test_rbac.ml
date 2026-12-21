@@ -1329,18 +1329,19 @@ let test_provider_verification_lifetime () =
           (body = Wire_account.encode_account_verify ~provider_account_id:"mine" ~model:"model");
         request, sent
   in
-  let answer =
-    let json = Yojson.Safe.from_string {|
+  let answer record =
+    let json = Yojson.Safe.from_string (Printf.sprintf {|
       {"verification":{"schema":"masc.runtime_verification.v1","runtime_id":"mine.model",
        "model":"model","observed_model":"served","status":"verified",
        "checks":{"response":true,"tool_called":true,"tool_roundtrip":true},"failure":null},
-       "runtime":{"runtime_id":"mine.model","record":"existing"}}
-    |} in
+       "runtime":{"runtime_id":"mine.model","record":%S}}
+    |} record) in
     match Wire_account.decode_account_verify_response ~provider_account_id:"mine" ~model:"model" json with
     | Ok answer -> answer
     | Error detail -> fail detail
   in
-  let success request = Msg.Reply_setup_account_verify { request; result = Ok answer } in
+  let success request = Msg.Reply_setup_account_verify { request; result = Ok (answer "existing") } in
+  let made request = Msg.Reply_setup_account_verify { request; result = Ok (answer "made") } in
   let denied = Msg.Http_error { status = 403; body = "denied"; api_error = None } in
   let rotation provider_account_id = Msg.Reply_ma_setup_account_key_replace
       { provider_account_id; result = Ok { provider_account_id; old_keys_removed = false } } in
@@ -1350,9 +1351,10 @@ let test_provider_verification_lifetime () =
     Option.is_some (Account_store.last_verification m.account) in
   let ignored (before : Model.t) result =
     let after, commands = reply before result in
-    check bool "obsolete receipt changes no state" true
-      (after.account == before.account && after.toast == before.toast
-       && after.incidents == before.incidents && commands = [])
+    check bool "obsolete receipt cannot replace displayed data" true
+      (Account_store.last_verification after.account = Account_store.last_verification before.account
+       && after.account.own_provider_forbidden = before.account.own_provider_forbidden
+       && after.toast == before.toast && after.incidents == before.incidents && commands = [])
   in
   let first, pending = submit base in
   let checked, _ = reply pending (success first) in
@@ -1366,12 +1368,31 @@ let test_provider_verification_lifetime () =
       let cleared, _ = reply checked change in
       check bool "account no longer the same" false (has_result cleared);
       let invalidated, _ = reply pending change in
-      ignored invalidated (success first))
+      ignored invalidated (made first))
     [ rotation "mine"; removal; Msg.Reply_auth_provider_accounts (Error denied);
       roster []; roster [{own with integration_id = "other"}];
       roster [{own with blocked = Some Replacement_start_given_up}];
       roster [{own with kind = Provider_key Key_missing}] ];
   let later, current = submit pending in
+  let busy = Msg.Http_error { status = 409; body = "account_call_running"; api_error = None } in
+  let collision = Msg.Reply_setup_account_verify { request = later; result = Error busy } in
+  let refresh_only (m : Model.t) =
+    let after, commands = reply m (made first) in
+    check bool "the older call created a Runtime, keep the latest notice" true
+      (after.toast == m.toast && not (has_result after)
+       && has_get_req (function Cmd.Get_auth_provider_accounts -> true | _ -> false) commands
+       && has_get_req (function Cmd.Get_runtime_resolved -> true | _ -> false) commands);
+    ignored after (made first);
+    after
+  in
+  ignore (refresh_only (fst (reply current collision)));
+  let updating = refresh_only current in
+  let conflicted, _ = reply updating collision in
+  check bool "the collision creates no receipt" false (has_result conflicted);
+  let rotating = { pending with account =
+      Account_store.dismiss_verification ~provider_account_id:"mine" pending.account } in
+  ignore (refresh_only (fst (reply rotating (Msg.Reply_ma_setup_account_key_replace
+      { provider_account_id = "mine"; result = Error busy }))));
   ignored current (success first);
   let settled, _ = reply current (success later) in
   check bool "only the current request settles" true (has_result settled);

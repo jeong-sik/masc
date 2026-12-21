@@ -2075,7 +2075,7 @@ let submit_inline_modal ~now (m : Model.t) =
                          ~ko:("개인 API 키 교체 중: " ^ provider_account_id)
                          ~en:("Rotating personal API key for " ^ provider_account_id))
                     { m with account =
-                        Account_store.invalidate_verification ~provider_account_id m.account }
+                        Account_store.dismiss_verification ~provider_account_id m.account }
                 , [
                     Cmd.Http_put
                       {
@@ -2101,7 +2101,7 @@ let submit_inline_modal ~now (m : Model.t) =
                          ~ko:("개인 API 키 계정 삭제 중: " ^ provider_account_id)
                          ~en:("Removing personal key account: " ^ provider_account_id))
                     { m with account =
-                        Account_store.invalidate_verification ~provider_account_id m.account }
+                        Account_store.dismiss_verification ~provider_account_id m.account }
                 , [
                     Cmd.Http_delete
                       {

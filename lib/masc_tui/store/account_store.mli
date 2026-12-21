@@ -61,8 +61,7 @@ type t = {
   provider_accounts : Wire_account.provider_accounts_snapshot Observed.t;
   integrations : Wire_account.person_integrations_snapshot Observed.t;
   own_provider_forbidden : string option;
-  verification : verification option;
-  verification_sequence : int;
+  verification : verification;
   cursor : cursor option;
       (** [None] is the first visible row. A row that is gone from the list
           also reads as the first visible row. *)
@@ -110,11 +109,17 @@ val begin_verification :
 (** Start only for the account on which the form opened. The request
     generation stays local and travels back with the HTTP reply. *)
 
+type verification_effect = Present | Refresh | Ignore
+
 val finish_verification :
   verification_request -> Wire_account.account_verify_response option ->
-  t -> t option
-(** Consume the current reply once. A failed exchange clears the pending
-    request. An obsolete reply returns [None] and must not update the UI. *)
+  t -> t * verification_effect
+(** Consume an outstanding check once. Only the most recent may change
+    the notice. An older check that made a Runtime still needs a read. *)
+
+val dismiss_verification : provider_account_id:string -> t -> t
+(** A key change has started. Hide the result but remember pending checks
+    until the server decides which call took the lock. *)
 
 val invalidate_verification : provider_account_id:string -> t -> t
 val last_verification :

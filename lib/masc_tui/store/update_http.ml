@@ -570,10 +570,17 @@ let apply_http_reply ~now (m : Model.t) reply =
         ~source:(Health.Source_runtime "integrations")
         ~ko:"연동 목록 조회" ~en:"Integrations fetch" err
   | Msg.Reply_setup_account_verify { request; result } -> (
-      match Account_store.finish_verification request (Result.to_option result) m.account with
-      | None -> m, []
-      | Some account ->
-        let m = { m with account } in
+      let account, decision =
+        Account_store.finish_verification request (Result.to_option result) m.account in
+      let m = if account == m.account then m else { m with account } in
+      let refresh () =
+        [ Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_auth_provider_accounts };
+          Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_runtime_resolved } ]
+      in
+      match decision with
+      | Account_store.Ignore -> m, []
+      | Account_store.Refresh -> m, refresh ()
+      | Account_store.Present ->
         let provider_account_id = request.subject.provider_account_id in
         match result with
         | Ok resp ->
@@ -593,11 +600,7 @@ let apply_http_reply ~now (m : Model.t) reply =
                       ~ko:(Printf.sprintf "%s 검증 실패 · %s (%s)" provider_account_id reason code)
                       ~en:(Printf.sprintf "Check failed for %s · %s (%s)" provider_account_id reason code) )
             in
-            ( Model.with_toast ~now ~level toast m
-            , [
-                Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_auth_provider_accounts };
-                Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_runtime_resolved };
-              ] )
+            Model.with_toast ~now ~level toast m, refresh ()
         | Error (Msg.Http_error { status = 403; _ } as err) ->
             handle_ma_own_provider_forbidden ~now
               ~source:(Health.Source_runtime "provider_verify")

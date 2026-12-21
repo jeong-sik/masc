@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<d16e74887a3435d5f4668fae8a1c90cc>>
+ * @generated SignedSource<<660ff86448396496882a1a0178a9f53c>>
  * @relayHash 7c7946428b2edd05ae03529d666da91e
  * @lightSyntaxTransform
  */
@@ -122,11 +122,12 @@ return {
     "selections": (v1/*:: as any*/)
   },
   "params": {
+    "cacheID": "7c7946428b2edd05ae03529d666da91e",
     "id": "bae9d399b50b7ea8ad1e610c64cb3658aa954c8014ad7a9320f21a9f0900d241",
     "metadata": {},
     "name": "KeeperIdentityConnectionsQuery",
     "operationKind": "query",
-    "text": null
+    "text": "query KeeperIdentityConnectionsQuery(\n  $keepers: [String!]!\n) {\n  keeperIdentityConnections(keepers: $keepers) {\n    keeper\n    connections {\n      providerId\n      providerLabel\n      state\n      detail\n    }\n  }\n}\n"
   }
 };
 })();

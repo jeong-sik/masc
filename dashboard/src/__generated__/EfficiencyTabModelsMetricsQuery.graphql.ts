@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<3e123a7e1602cd86cf364b7baf695473>>
+ * @generated SignedSource<<1e7da61c4d401f4d1069d5028a2ab584>>
  * @relayHash 75766caf21056156851439d97eac7f75
  * @lightSyntaxTransform
  */
@@ -342,11 +342,12 @@ return {
     "selections": (v10/*:: as any*/)
   },
   "params": {
+    "cacheID": "75766caf21056156851439d97eac7f75",
     "id": "b52aa3b27985e885f947ccb0772fce58a258e2880379fb28ce05d74576872916",
     "metadata": {},
     "name": "EfficiencyTabModelsMetricsQuery",
     "operationKind": "query",
-    "text": null
+    "text": "query EfficiencyTabModelsMetricsQuery(\n  $windowMinutes: Int!\n  $bucketMinutes: Int\n) {\n  modelsMetrics(windowMinutes: $windowMinutes, bucketMinutes: $bucketMinutes) {\n    windowMinutes\n    bucketMinutes\n    totalEntries\n    totalErrorEntries\n    models {\n      modelId\n      entryCount\n      successCount\n      errorCount\n      avgTokPerSec\n      p50LatencyMs\n      p95LatencyMs\n      totalInputTokens\n      totalOutputTokens\n      totalCacheReadTokens\n      totalCacheCreationTokens\n      cachedInput {\n        inputTokens\n        cacheReadTokens\n        sampleCount\n      }\n      totalCostUsd\n      totalToolCalls\n      buckets {\n        tsStart\n        entryCount\n        successCount\n        errorCount\n        p50LatencyMs\n        p95LatencyMs\n        errorRate\n        totalCostUsd\n        cacheHitRatio\n        cachedInput {\n          inputTokens\n          cacheReadTokens\n          sampleCount\n        }\n        inputTokens\n        outputTokens\n      }\n    }\n  }\n}\n"
   }
 };
 })();

@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<7397c14c70c53b0223d01ae54917aa5a>>
+ * @generated SignedSource<<a85c1782e7031886df0f7e63dff30096>>
  * @relayHash 406fe57621aeccb30efe46bef70bc9dc
  * @lightSyntaxTransform
  */
@@ -98,11 +98,12 @@ return {
     "selections": (v1/*:: as any*/)
   },
   "params": {
+    "cacheID": "406fe57621aeccb30efe46bef70bc9dc",
     "id": "ef5f31ff5dc97876ea6a9fd782b00b9f94250d3322194931081ae0c6442cdbf9",
     "metadata": {},
     "name": "WebPushDeviceSaveMutation",
     "operationKind": "mutation",
-    "text": null
+    "text": "mutation WebPushDeviceSaveMutation(\n  $auth: String!\n  $endpoint: String!\n  $p256dh: String!\n) {\n  saveWebPushSubscription(auth: $auth, endpoint: $endpoint, p256dh: $p256dh) {\n    id\n  }\n}\n"
   }
 };
 })();

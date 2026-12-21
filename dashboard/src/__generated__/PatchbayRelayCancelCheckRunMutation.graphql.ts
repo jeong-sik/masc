@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<a30affbccf380400e44ea80ac4687251>>
+ * @generated SignedSource<<0a8a2cc748a091bffb44c53fc5f86383>>
  * @relayHash d7c2562b4adb323076803e534da359fb
  * @lightSyntaxTransform
  */
@@ -64,11 +64,12 @@ return {
     "selections": (v1/*:: as any*/)
   },
   "params": {
+    "cacheID": "d7c2562b4adb323076803e534da359fb",
     "id": "d23466f8b929e08ba2186e0eb8dc54278db3f0e421f43b17935a497b733055d8",
     "metadata": {},
     "name": "PatchbayRelayCancelCheckRunMutation",
     "operationKind": "mutation",
-    "text": null
+    "text": "mutation PatchbayRelayCancelCheckRunMutation(\n  $runId: String!\n) {\n  cancelCheckRun(runId: $runId)\n}\n"
   }
 };
 })();

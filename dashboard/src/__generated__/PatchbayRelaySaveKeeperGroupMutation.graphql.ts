@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<0d35a7121018b6d1acad143b925f9ed9>>
+ * @generated SignedSource<<20fb64a74be38670efd0a9ca5c7ee020>>
  * @relayHash a50e9ce85ffd63943ca42a1f645270a5
  * @lightSyntaxTransform
  */
@@ -556,11 +556,12 @@ return {
     ]
   },
   "params": {
+    "cacheID": "a50e9ce85ffd63943ca42a1f645270a5",
     "id": "ef72339a14a9cae89a6f6d37dc44bdab18da8f57558d3bad9d11ef6ba80e88ed",
     "metadata": {},
     "name": "PatchbayRelaySaveKeeperGroupMutation",
     "operationKind": "mutation",
-    "text": null
+    "text": "mutation PatchbayRelaySaveKeeperGroupMutation(\n  $id: String!\n  $createOnly: Boolean!\n  $name: String!\n  $description: String!\n  $instructions: String!\n  $goals: [String!]!\n  $requiredIdentities: [String!]\n  $checks: [PatchbayGroupCheckInput!]\n) {\n  saveKeeperGroup(id: $id, createOnly: $createOnly, name: $name, description: $description, instructions: $instructions, goals: $goals, requiredIdentities: $requiredIdentities, checks: $checks) {\n    __typename\n    ... on SaveKeeperGroupSuccess {\n      group {\n        ...PatchbayRelayGroup_group\n      }\n    }\n    ... on KeeperGroupValidationFailure {\n      reason\n    }\n  }\n}\n\nfragment PatchbayRelayGroup_group on PatchbayGroup {\n  id\n  name\n  description\n  instructions\n  goals\n  requiredIdentities\n  members {\n    name\n    status\n  }\n  outJacks {\n    jack\n    produced\n  }\n  checks {\n    name\n    runner\n    harnessSha256\n    timeoutSec\n    argv\n    steps\n  }\n  checkRuns {\n    __typename\n    ... on PatchbayCheckRunsListing {\n      unreadableRows\n      endVerified\n      runs {\n        id\n        check\n        keeper\n        task\n        runner\n        artifacts\n        startedAt\n        timeoutSec\n        status {\n          __typename\n          ... on PatchbayCheckRunRunning {\n            stopRequestedBy\n          }\n          ... on PatchbayCheckRunEnded {\n            endedAt\n            ending\n            failedSteps\n            progress\n            sentence\n          }\n        }\n      }\n    }\n    ... on PatchbayCheckRunsUnavailable {\n      reason\n    }\n  }\n}\n"
   }
 };
 })();

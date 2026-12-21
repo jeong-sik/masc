@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<d685713787a51bb3f874bb6ea14f0c40>>
+ * @generated SignedSource<<91f8a9ebc4dad05f2e3313ec4d919a75>>
  * @relayHash c5bbe0bce24460bbfe7c5550726ee051
  * @lightSyntaxTransform
  */
@@ -308,11 +308,12 @@ return {
     "selections": (v5/*:: as any*/)
   },
   "params": {
+    "cacheID": "c5bbe0bce24460bbfe7c5550726ee051",
     "id": "371db445d33f0bd4dbd2cc9f6dde1132881e56f88a20fb996bdc1cb808fdbc52",
     "metadata": {},
     "name": "PulseDataRuntimeMetricsQuery",
     "operationKind": "query",
-    "text": null
+    "text": "query PulseDataRuntimeMetricsQuery {\n  runtimeMetrics {\n    __typename\n    ... on RuntimeMetricsReady {\n      observedAt\n      windowMinutes\n      bucketMinutes\n      attributedEntries\n      attributedReadings\n      unattributedEntries\n      runtimes {\n        runtimeId\n        entryCount\n        readingCount\n        errorCount\n        totalInputTokens\n        totalOutputTokens\n        cachedInput {\n          inputTokens\n          cacheReadTokens\n          sampleCount\n        }\n        totalCostUsd\n        p50LatencyMs\n        p95LatencyMs\n        buckets {\n          tsStart\n          entryCount\n          errorCount\n          inputTokens\n          outputTokens\n          cacheReadTokens\n          cachedInput {\n            inputTokens\n            cacheReadTokens\n            sampleCount\n          }\n        }\n      }\n    }\n    ... on RuntimeMetricsUnavailable {\n      cause\n    }\n  }\n}\n"
   }
 };
 })();

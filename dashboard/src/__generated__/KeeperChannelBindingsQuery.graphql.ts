@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<96a5303fe56e5580c0b7e7c8b617cc0d>>
+ * @generated SignedSource<<dc6c87b54c7ba8677b2079b859ff2718>>
  * @relayHash 452f17dddb6810b52d6cf2c9afd1235d
  * @lightSyntaxTransform
  */
@@ -216,11 +216,12 @@ return {
     "selections": (v1/*:: as any*/)
   },
   "params": {
+    "cacheID": "452f17dddb6810b52d6cf2c9afd1235d",
     "id": "746ceb19377044ab32ea8e231f52dbc3ec1455c5f8304e9cab9fd193c455aae3",
     "metadata": {},
     "name": "KeeperChannelBindingsQuery",
     "operationKind": "query",
-    "text": null
+    "text": "query KeeperChannelBindingsQuery {\n  gateConnectors {\n    connectorId\n    displayName\n    connection\n    bindings {\n      __typename\n      ... on GateConnectorBindingsRead {\n        targets {\n          kind\n          keeperName\n        }\n      }\n      ... on GateConnectorBindingsUnreadable {\n        reason\n      }\n    }\n    gateway {\n      slackApps {\n        apps {\n          keeperName\n          phase\n          connected\n        }\n      }\n    }\n  }\n}\n"
   }
 };
 })();

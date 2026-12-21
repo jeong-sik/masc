@@ -4,10 +4,12 @@ import goalCandleObservationQuery from '../__generated__/GoalCandleObservationQu
 import keeperCandleLedgerQuery from '../__generated__/KeeperCandleLedgerQuery.graphql'
 import pulseCandleLedgerQuery from '../__generated__/PulseCandleLedgerQuery.graphql'
 import { authSession, resetAuthStateForTests } from '../core/auth'
-import { GRAPHQL_GET_URL_LIMIT, buildGraphqlGetPath } from '../core/graphql-request'
-import { resetRelayEnvironmentForTest } from '../core/relay-environment'
+import {
+  GRAPHQL_GET_URL_LIMIT,
+  buildGraphqlGetPath,
+  resetRelayEnvironmentForTest,
+} from '../core/relay-environment'
 import { makeSignedInSession } from '../test-support/auth-session'
-import { persistedText } from '../test-support/persisted-documents'
 import {
   gqlCandleLedgerReady,
   gqlCandleLedgerUnavailable,
@@ -71,10 +73,10 @@ describe('Candle Relay GraphQL readers (Query.candleLedger + Query.goalCandle)',
     ] as const
 
     for (const { artifact, vars } of cases) {
-      const text = persistedText(artifact)
+      const text = artifact.params.text ?? ''
       expect(text.length).toBeGreaterThan(0)
       expect(text).not.toMatch(/(?<![A-Za-z0-9_])id(?![A-Za-z0-9_])/)
-      const getPath = buildGraphqlGetPath({ kind: 'text', text }, vars, artifact.params.name)
+      const getPath = buildGraphqlGetPath(text, vars, artifact.params.name)
       expect(getPath.length).toBeLessThanOrEqual(GRAPHQL_GET_URL_LIMIT)
     }
   })

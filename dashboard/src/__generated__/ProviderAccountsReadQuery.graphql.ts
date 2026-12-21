@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<0628484d6d8a8c08c59037e24877351e>>
+ * @generated SignedSource<<177c4cd07ce0843380bfab2a85a8d089>>
  * @relayHash b97d7397262f9982735936b634440de4
  * @lightSyntaxTransform
  */
@@ -124,11 +124,12 @@ return {
     "selections": (v1/*:: as any*/)
   },
   "params": {
+    "cacheID": "b97d7397262f9982735936b634440de4",
     "id": "ba4576e57c45f6b20598dbb42091ede5aab1b5f347d03ed4e1548e5f78620d53",
     "metadata": {},
     "name": "ProviderAccountsReadQuery",
     "operationKind": "query",
-    "text": null
+    "text": "query ProviderAccountsReadQuery {\n  providerAccounts {\n    accounts {\n      providerAccountId\n      integrationId\n      kind\n      blocked\n    }\n    runtimes {\n      runtimeId\n      providerAccountId\n    }\n  }\n}\n"
   }
 };
 })();

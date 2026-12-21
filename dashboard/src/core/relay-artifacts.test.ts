@@ -8,8 +8,10 @@ import { readCacheMode } from '../api/core'
 import { fetchConfiguredKeeperGroups } from '../api/dashboard-shell-groups'
 import { GoalSourceUnavailableError } from '../api/dashboard-goals'
 import { bumpSessionEpoch, resetAuthStateForTests } from './auth'
-import { GRAPHQL_GET_URL_LIMIT, buildGraphqlGetPath, compactGraphqlQuery } from './graphql-request'
 import {
+  GRAPHQL_GET_URL_LIMIT,
+  buildGraphqlGetPath,
+  compactGraphqlQuery,
   fetchRelayQuery,
   getRelayEnvironment,
   resetRelayEnvironmentForTest,
@@ -209,14 +211,14 @@ describe('Relay schema, artifacts, and transport contract', () => {
   })
 
   it('builds GET URLs with encoded variables and respects GRAPHQL_GET_URL_LIMIT', () => {
-    const shortUrl = buildGraphqlGetPath({ kind: 'text', text: '{ __typename }' }, { id: 'g-1' }, 'Ping')
+    const shortUrl = buildGraphqlGetPath('{ __typename }', { id: 'g-1' }, 'Ping')
     expect(shortUrl).toContain('/graphql?query=')
     expect(shortUrl).toContain('variables=')
     expect(shortUrl).toContain('operationName=Ping')
     expect(shortUrl.length).toBeLessThan(GRAPHQL_GET_URL_LIMIT)
 
     const hugeQuery = `{ ${'a '.repeat(GRAPHQL_GET_URL_LIMIT)} }`
-    const hugeUrl = buildGraphqlGetPath({ kind: 'text', text: hugeQuery }, {})
+    const hugeUrl = buildGraphqlGetPath(hugeQuery, {})
     expect(hugeUrl.length).toBeGreaterThan(GRAPHQL_GET_URL_LIMIT)
   })
 
@@ -310,19 +312,29 @@ describe('Relay schema, artifacts, and transport contract', () => {
         body: typeof init?.body === 'string' ? JSON.parse(init.body) : null,
         headers: new Headers(init?.headers),
       })
-      return jsonResponse({ data: { keepers: null } })
+      return jsonResponse({ data: { planning: { __typename: 'PlanningSnapshot', goals: [] } } })
     })
-    // A variable long enough to carry the GET path past the limit.
-    const res = await fetchRelayQuery<KeepersApiRosterQuery>(
-      rosterQuery,
-      { name: 'x'.repeat(GRAPHQL_GET_URL_LIMIT) },
+    const oversizedArtifact = {
+      ...testPlanningQuery,
+      params: {
+        cacheID: 'oversized-planning-query-test',
+        id: null,
+        metadata: testPlanningQuery.params.metadata,
+        name: 'OversizedPlanningQuery',
+        operationKind: 'query' as const,
+        text: `${testPlanningQuery.params.text ?? ''} ${'"x" '.repeat(2_000)}`,
+      },
+    }
+    const res = await fetchRelayQuery<ShellPlanningAwaitingGoalsQuery>(
+      oversizedArtifact,
+      {},
       { fetchImpl: fetchMock as typeof fetch },
     )
     expect(res.ok).toBe(true)
     expect(calls).toHaveLength(1)
     expect(calls[0]?.method).toBe('POST')
     expect(calls[0]?.url).toBe('/graphql')
-    expect((calls[0]?.body as { operationName?: string })?.operationName).toBe('KeepersApiRosterQuery')
+    expect((calls[0]?.body as { operationName?: string })?.operationName).toBe('OversizedPlanningQuery')
     // A POST names the client too (graphql-client.ts); tests build with no version.
     expect(calls[0]?.headers.get('x-graphql-client-name')).toBe('masc-dashboard')
     expect(calls[0]?.headers.has('x-graphql-client-version')).toBe(false)

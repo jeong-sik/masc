@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<ccdbe42453dbc3f461dea256d3110328>>
+ * @generated SignedSource<<29b8cbc886a398d7816e6a90770e5f74>>
  * @relayHash 6454851bcab9831417e26d8595ea1574
  * @lightSyntaxTransform
  */
@@ -303,11 +303,12 @@ return {
     "selections": (v3/*:: as any*/)
   },
   "params": {
+    "cacheID": "6454851bcab9831417e26d8595ea1574",
     "id": "95496a0caee59950ca8513be4d29f5f7e137f926bf4e57cdde7b1bbc18daa919",
     "metadata": {},
     "name": "KeepersApiLinkedTasksQuery",
     "operationKind": "query",
-    "text": null
+    "text": "query KeepersApiLinkedTasksQuery {\n  tasks {\n    __typename\n    ... on TasksSnapshot {\n      backlog {\n        todo\n        claimed\n        inProgress\n        awaitingVerification\n        done\n        cancelled\n      }\n      currentTasks {\n        id\n        taskId\n        title\n        priority\n        goalId\n        lastTransitionAt\n        lifecycle {\n          __typename\n          ... on TaskTodo {\n            todo\n          }\n          ... on TaskClaimed {\n            assignee\n          }\n          ... on TaskInProgress {\n            assignee\n          }\n          ... on TaskAwaitingVerification {\n            assignee\n          }\n          ... on TaskDone {\n            assignee\n          }\n          ... on TaskCancelled {\n            cancelledBy\n          }\n        }\n      }\n    }\n    ... on TasksBacklogUnavailable {\n      detail\n    }\n  }\n}\n"
   }
 };
 })();

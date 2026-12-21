@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<64ed2d9b575c2832d199b08a34897ff0>>
+ * @generated SignedSource<<ada46d5050c8977d935d496f846c62c5>>
  * @relayHash a91b7f99629ae9ff8a16796ae3777c8d
  * @lightSyntaxTransform
  */
@@ -118,11 +118,12 @@ return {
     "selections": (v0/*:: as any*/)
   },
   "params": {
+    "cacheID": "a91b7f99629ae9ff8a16796ae3777c8d",
     "id": "2a0411d06d0d52cc4f746c088a81849664bad5f91ea3431218adb820f4f4f934",
     "metadata": {},
     "name": "ReposReadsRepositoriesQuery",
     "operationKind": "query",
-    "text": null
+    "text": "query ReposReadsRepositoriesQuery {\n  repositories {\n    repoId: id\n    name\n    resolvedLocalPath\n    status\n    errorMessage\n    autoSync\n    syncInterval\n    updatedAt\n  }\n}\n"
   }
 };
 })();

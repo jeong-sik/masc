@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<0bc047531c28e651f673ac0a4d8944ab>>
+ * @generated SignedSource<<ef07699e673f8c0dbd0343633fa41670>>
  * @relayHash e11182efa88cf52a52e08fb0eb724071
  * @lightSyntaxTransform
  */
@@ -264,11 +264,12 @@ return {
     ]
   },
   "params": {
+    "cacheID": "e11182efa88cf52a52e08fb0eb724071",
     "id": "2aeeac90cc771b0762b68b84a28af209032b311c4a73467fb703360a300653c2",
     "metadata": {},
     "name": "ShellPlanningAwaitingGoalsQuery",
     "operationKind": "query",
-    "text": null
+    "text": "query ShellPlanningAwaitingGoalsQuery {\n  planning {\n    __typename\n    ... on PlanningSnapshot {\n      goals {\n        ...ShellAwaitingGoal_goal\n        id\n      }\n    }\n    ... on GoalStoreUnavailable {\n      reason\n      field\n      file\n      mirror {\n        status\n        goalCount\n      }\n      resetStep\n    }\n  }\n}\n\nfragment ShellAwaitingGoal_goal on Goal {\n  goalId\n  title\n  updatedAt\n  pushedToOperator\n  phase {\n    kind\n  }\n}\n"
   }
 };
 })();

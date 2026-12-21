@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<de87ed3b15af8600851e90a75020a618>>
+ * @generated SignedSource<<10b9d5f880c464b43966e312b052378f>>
  * @relayHash e901e78aef9ddfe7360da9412b8de04c
  * @lightSyntaxTransform
  */
@@ -266,11 +266,12 @@ return {
     "selections": (v1/*:: as any*/)
   },
   "params": {
+    "cacheID": "e901e78aef9ddfe7360da9412b8de04c",
     "id": "1de6f1479b508b3dfff0a4b4ca6737f3aa19844b14fca58e71dcf16ba18c53e3",
     "metadata": {},
     "name": "EfficiencyTabKeeperEfficiencyQuery",
     "operationKind": "query",
-    "text": null
+    "text": "query EfficiencyTabKeeperEfficiencyQuery {\n  keeperEfficiency {\n    month\n    generatedAt\n    daysCovered\n    fleet {\n      turnsTotal\n      callsPerTurn\n      toolSPerTurn\n      outputTokensPerTurn\n      inputTokensPerTurn\n      costUsdPerTurn\n      costComplete\n    }\n    keepers {\n      keeper\n      turns\n      inputTokens\n      outputTokens\n      cacheReadTokens\n      cachePairedReadTokens\n      cachePairedInputTokens\n      cacheHitPct\n      costUsd\n      costComplete\n      calls\n      failed\n      deferred\n      toolMs\n    }\n  }\n}\n"
   }
 };
 })();

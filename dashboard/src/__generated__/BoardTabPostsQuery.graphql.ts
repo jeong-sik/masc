@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<f7ae6be4ae510c4287fe57c626ed7c84>>
+ * @generated SignedSource<<50746023a41f99753067d65ba9da2bd7>>
  * @relayHash b3f05a5e28be1d352648650b5e6b1983
  * @lightSyntaxTransform
  */
@@ -604,11 +604,12 @@ return {
     "selections": (v5/*:: as any*/)
   },
   "params": {
+    "cacheID": "b3f05a5e28be1d352648650b5e6b1983",
     "id": "7a7e96733497ebef0023dd59fe477ffad7e17a50a52ad918eedc2034374c17ac",
     "metadata": {},
     "name": "BoardTabPostsQuery",
     "operationKind": "query",
-    "text": null
+    "text": "query BoardTabPostsQuery(\n  $sortBy: BoardSortOrder\n  $limit: Int\n  $signalOnly: Boolean\n  $excludeSystem: Boolean\n  $hearth: String\n) {\n  boardPosts(sortBy: $sortBy, limit: $limit, signalOnly: $signalOnly, excludeSystem: $excludeSystem, hearth: $hearth) {\n    hasMore\n    filteredOutCount\n    signalScanTruncated\n    posts {\n      postId\n      author\n      title\n      body\n      origin {\n        turnRef\n        source\n      }\n      hearth\n      postKind\n      visibility\n      audience {\n        __typename\n        ... on BoardAudienceTargets {\n          targets\n        }\n        ... on BoardAudienceBroadcast {\n          broadcast\n        }\n        ... on BoardAudienceThreadParticipants {\n          threadParticipants\n        }\n        ... on BoardAudienceDiscoverable {\n          discoverable\n        }\n      }\n      pinned\n      votes\n      currentVote\n      replyCount\n      createdAtIso\n      updatedAtIso\n      reactions {\n        emoji\n        count\n        reacted\n      }\n      supportedReactionEmojis\n      attachments {\n        attachmentId\n        sha256\n        url\n        mimeType\n        kind\n        bytes\n        width\n        height\n        filename\n        origin\n        createdAtUnix\n        retention\n      }\n      metaJson\n      closed {\n        closedBy\n        closedAtIso\n        successorId\n        summary\n      }\n      isSignal\n    }\n  }\n}\n"
   }
 };
 })();

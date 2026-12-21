@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<d3bdf61fdf4d993ab0818b41e4bfe461>>
+ * @generated SignedSource<<50c32c8d5c194497d4fa3d3413500f61>>
  * @relayHash 4be0ddabbe714319b335a4d27b8a78aa
  * @lightSyntaxTransform
  */
@@ -353,11 +353,12 @@ return {
     "selections": (v1/*:: as any*/)
   },
   "params": {
+    "cacheID": "4be0ddabbe714319b335a4d27b8a78aa",
     "id": "3b38fe2b4ef33b39da5b72a35eff0f7a95418ab8d6774b26d210ee054a5b4cf2",
     "metadata": {},
     "name": "ConnectorQuestionsQuery",
     "operationKind": "query",
-    "text": null
+    "text": "query ConnectorQuestionsQuery {\n  keeperAsks(includeResolved: true) {\n    __typename\n    ... on KeeperAsksList {\n      returned\n      asks {\n        askId\n        keeper\n        askedAt\n        taskId\n        goalId\n        context\n        returnsTo\n        questions {\n          questionId\n          header\n          prompt\n          mode\n          freeText {\n            allowed\n            hint\n          }\n          choices {\n            choiceId\n            label\n            description\n          }\n        }\n        resolution {\n          __typename\n          ... on KeeperAskOpen {\n            open\n          }\n          ... on KeeperAskAnswered {\n            answeredAt\n            answeredQuestionIds\n          }\n          ... on KeeperAskWithdrawn {\n            withdrawnAt\n            reason\n          }\n        }\n      }\n    }\n  }\n}\n"
   }
 };
 })();

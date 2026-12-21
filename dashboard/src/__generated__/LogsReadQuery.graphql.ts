@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<fa7f9bf31826c9bca3bed7b021e0f477>>
+ * @generated SignedSource<<47f98bccc5d0cf9afd2b25bc6cfaf3e3>>
  * @relayHash bbe317397a5bb3f883d4abbf7dc3aa50
  * @lightSyntaxTransform
  */
@@ -161,11 +161,12 @@ return {
     "selections": (v2/*:: as any*/)
   },
   "params": {
+    "cacheID": "bbe317397a5bb3f883d4abbf7dc3aa50",
     "id": "53609c254f316451814e8da8b31a1bb1825ce4d4dc8434f404ba0d6fc815e764",
     "metadata": {},
     "name": "LogsReadQuery",
     "operationKind": "query",
-    "text": null
+    "text": "query LogsReadQuery(\n  $limit: Int!\n  $installation: String\n) {\n  dashboardLogs(limit: $limit, installation: $installation) {\n    entries {\n      seq\n      ts\n      level\n      source\n      module\n      keeperName\n      message\n      detailsJson\n    }\n  }\n}\n"
   }
 };
 })();

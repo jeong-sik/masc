@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<6e1b299708666cda5d8553e8b6fff8e9>>
+ * @generated SignedSource<<dc0d718cf636834187a0d01674c8e6f2>>
  * @relayHash d973f267fa0f9c1e1bc0b46e4dc78274
  * @lightSyntaxTransform
  */
@@ -235,11 +235,12 @@ return {
     ]
   },
   "params": {
+    "cacheID": "d973f267fa0f9c1e1bc0b46e4dc78274",
     "id": "f1439f5872f740c2392ad28536980984895752ba7f172a51617813ceb078ff4b",
     "metadata": {},
     "name": "EfficiencyTabCacheStatsQuery",
     "operationKind": "query",
-    "text": null
+    "text": "query EfficiencyTabCacheStatsQuery {\n  cacheStats {\n    ...EfficiencyTabCacheStats_stats\n  }\n}\n\nfragment EfficiencyTabCacheEntryRow_entry on DashboardCacheEntry {\n  __isDashboardCacheEntry: __typename\n  __typename\n  ... on DashboardCacheReadyEntry {\n    key\n    state\n    ttlRemainingMs\n    staleRemainingMs\n  }\n  ... on DashboardCacheComputingEntry {\n    key\n    computingForMs\n    hasStaleFallback\n  }\n}\n\nfragment EfficiencyTabCacheStats_stats on DashboardCacheStats {\n  entries\n  fresh\n  stale\n  expired\n  computing\n  maxEntries\n  hitsTotal\n  missesTotal\n  hitRatio\n  timeoutCircuitOpen\n  timeoutCircuitTracked\n  entriesTruncatedTo\n  entryDetails {\n    __typename\n    ... on DashboardCacheReadyEntry {\n      key\n    }\n    ... on DashboardCacheComputingEntry {\n      key\n    }\n    ...EfficiencyTabCacheEntryRow_entry\n  }\n}\n"
   }
 };
 })();

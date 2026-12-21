@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<e8b881cc71bb448f2820d1bb9f53265a>>
+ * @generated SignedSource<<5c14daf59736695b4e8ce41565fab672>>
  * @relayHash d1ff0e8695ffbc4fdfdec53cefff9e9c
  * @lightSyntaxTransform
  */
@@ -111,11 +111,12 @@ return {
     "selections": (v1/*:: as any*/)
   },
   "params": {
+    "cacheID": "d1ff0e8695ffbc4fdfdec53cefff9e9c",
     "id": "b9c63b0bd391c5f256c5efbdb96303a221608bec32b7b5212db1dbeb34257419",
     "metadata": {},
     "name": "AddonWebhookReceiptsQuery",
     "operationKind": "query",
-    "text": null
+    "text": "query AddonWebhookReceiptsQuery(\n  $installationId: String!\n  $runId: String!\n) {\n  laneAddonWebhookReceipts(installationId: $installationId, runId: $runId) {\n    observedAt\n    direction\n    status\n    httpStatus\n  }\n}\n"
   }
 };
 })();

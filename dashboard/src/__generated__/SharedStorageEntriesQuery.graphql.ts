@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<58217b706049b22abdd1236ed1e15952>>
+ * @generated SignedSource<<8a00837ac01092a9f2ee2c3342fa7bab>>
  * @relayHash c53eacbe58bf6e8b5aabc68ce83b4a9c
  * @lightSyntaxTransform
  */
@@ -151,11 +151,12 @@ return {
     "selections": (v1/*:: as any*/)
   },
   "params": {
+    "cacheID": "c53eacbe58bf6e8b5aabc68ce83b4a9c",
     "id": "c1100917d8bb9bd32a9b639bf6624fde7782d7893d4d8ce34461be28ffd52251",
     "metadata": {},
     "name": "SharedStorageEntriesQuery",
     "operationKind": "query",
-    "text": null
+    "text": "query SharedStorageEntriesQuery(\n  $directory: [String!]\n  $keeperName: String!\n  $storage: String!\n) {\n  sharedStorageEntries(directory: $directory, keeperName: $keeperName, storage: $storage) {\n    storage\n    directory\n    directories\n    files {\n      name\n      bytes\n    }\n    unavailable\n  }\n}\n"
   }
 };
 })();

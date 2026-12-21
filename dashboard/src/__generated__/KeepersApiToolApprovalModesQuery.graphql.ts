@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<dafaf51d1dfce532be891a93a457f653>>
+ * @generated SignedSource<<1eed72d6414c08d45a31441f64591f13>>
  * @relayHash 14c61708cf80af85a5b26c41e8630eab
  * @lightSyntaxTransform
  */
@@ -99,11 +99,12 @@ return {
     "selections": (v0/*:: as any*/)
   },
   "params": {
+    "cacheID": "14c61708cf80af85a5b26c41e8630eab",
     "id": "d6a45d092efc244b8f218795c3c959009670bed3c50e4f2e209e6dbdf0c83025",
     "metadata": {},
     "name": "KeepersApiToolApprovalModesQuery",
     "operationKind": "query",
-    "text": null
+    "text": "query KeepersApiToolApprovalModesQuery {\n  keeperToolApprovalModes {\n    defaultMode\n    overrides {\n      keeper\n      mode\n    }\n    restoreError\n  }\n}\n"
   }
 };
 })();

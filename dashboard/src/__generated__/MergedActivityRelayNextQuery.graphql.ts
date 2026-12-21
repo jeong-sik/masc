@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<709438de32c7ee414f003c276ec75d51>>
+ * @generated SignedSource<<76844a1ec775637f04ed8f943a438eee>>
  * @relayHash eae34c5f816af13c45dd6fdc9226fa06
  * @lightSyntaxTransform
  */
@@ -304,11 +304,12 @@ return {
     ]
   },
   "params": {
+    "cacheID": "eae34c5f816af13c45dd6fdc9226fa06",
     "id": "c21717b269f38504510b9178405432ceee51dc63733b47ebb1d600176ed742df",
     "metadata": {},
     "name": "MergedActivityRelayNextQuery",
     "operationKind": "query",
-    "text": null
+    "text": "query MergedActivityRelayNextQuery(\n  $after: String\n  $first: Int!\n  $keeper: String\n  $search: String\n  $sources: [MergedActivitySource!]\n) {\n  ...MergedActivityRelay_query_2cQShU\n}\n\nfragment MergedActivityRelay_query_2cQShU on Query {\n  mergedActivityConnection(first: $first, after: $after, sources: $sources, keeper: $keeper, search: $search) {\n    generatedAt\n    totalLoaded\n    edges {\n      cursor\n      node {\n        entryId\n        source\n        severity\n        observedAt\n        keeper\n        title\n        detailCode\n        correlationId\n        routeHref\n        fieldsJson\n        __typename\n      }\n    }\n    pageInfo {\n      hasNextPage\n      endCursor\n    }\n    sourceCounts {\n      source\n      count\n    }\n    degradedSources\n  }\n}\n"
   }
 };
 })();

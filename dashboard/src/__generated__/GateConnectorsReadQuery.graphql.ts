@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<be48f863a30a857c4b74a5288e4e9c36>>
+ * @generated SignedSource<<67fe9c27802c07c321459ba1fc2f3551>>
  * @relayHash f9a0a90a26fa84fd2aa952d51e4042f7
  * @lightSyntaxTransform
  */
@@ -585,11 +585,12 @@ return {
     "selections": (v9/*:: as any*/)
   },
   "params": {
+    "cacheID": "f9a0a90a26fa84fd2aa952d51e4042f7",
     "id": "93f41a851d2f737915b218b25daa2dc79b642bf96d2ff129c1adb53c09c3ecbd",
     "metadata": {},
     "name": "GateConnectorsReadQuery",
     "operationKind": "query",
-    "text": null
+    "text": "query GateConnectorsReadQuery {\n  gateConnectors {\n    connectorId\n    displayName\n    channel\n    connection\n    enabled\n    configState {\n      state\n      reason\n    }\n    error\n    botTokenPresent\n    credentialSource\n    bindingShape\n    bindings {\n      __typename\n      ... on GateConnectorBindingsRead {\n        targets {\n          kind\n          targetId: id\n          keeperName\n          stance {\n            trigger\n            unmentioned\n          }\n        }\n      }\n      ... on GateConnectorBindingsUnreadable {\n        reason\n      }\n    }\n    gateway {\n      enabled\n      state\n      botTokenPresent\n      triggerPolicy\n      lastReadyAt\n      directory {\n        phase\n        botUserName\n        guildCount\n        authenticationFailed\n        permissionDenied\n        errors\n      }\n      slackApps {\n        apps {\n          keeperName\n          phase\n          connected\n          gatewayState\n          botUserId\n          botName\n          workspaceId\n          workspaceName\n          error\n          grantedScopes\n        }\n        strayFiles\n        folderError\n      }\n    }\n    imessageConfig {\n      replyMode\n      pollIntervalSec\n      chatDbPath\n      selfChatGuid\n      selfChatGuidConfigured\n      cursorPath\n    }\n    imessage {\n      pollState\n      replyMode\n      selfChatGuid\n      cursorRowid\n      chatDbReadable\n    }\n  }\n}\n"
   }
 };
 })();

@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<dbe0915a018e7a79a8e9727575a8f04e>>
+ * @generated SignedSource<<0f6b0b19920a2a8ba9ed99ba1edf9bcb>>
  * @relayHash 07b9a3d258c8dbc00fe1ba8bca1bf0e4
  * @lightSyntaxTransform
  */
@@ -136,11 +136,12 @@ return {
     "selections": (v0/*:: as any*/)
   },
   "params": {
+    "cacheID": "07b9a3d258c8dbc00fe1ba8bca1bf0e4",
     "id": "4de5a377a95bb63d59c658527ad20d1107c5b22f9262e268f431cc532ae78671",
     "metadata": {},
     "name": "ShellStateHostDiskQuery",
     "operationKind": "query",
-    "text": null
+    "text": "query ShellStateHostDiskQuery {\n  hostDisk {\n    status\n    healthStatus\n    exhaustionTotal\n    filesystem {\n      __typename\n      ... on DashboardShellDiskFilesystemMeasured {\n        capacityPercent\n      }\n      ... on DashboardShellDiskFilesystemProbeError {\n        error\n      }\n    }\n  }\n}\n"
   }
 };
 })();

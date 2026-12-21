@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<9723c318bda5bd24e7bb01458ec85c2d>>
+ * @generated SignedSource<<c8ffe6f715514936f49f58466055f841>>
  * @relayHash afa0feddddd354748061a3957e4e83fa
  * @lightSyntaxTransform
  */
@@ -151,11 +151,12 @@ return {
     "selections": (v0/*:: as any*/)
   },
   "params": {
+    "cacheID": "afa0feddddd354748061a3957e4e83fa",
     "id": "3284997babedeac997dd63bf89cb53cadc433d77da25003cbb1f880ac4792bd9",
     "metadata": {},
     "name": "BoardTabSubBoardsQuery",
     "operationKind": "query",
-    "text": null
+    "text": "query BoardTabSubBoardsQuery {\n  boardSubBoards {\n    __typename\n    ... on BoardSubBoardsReady {\n      subBoards {\n        subBoardId\n        slug\n        name\n        description\n        access\n        postCount\n      }\n    }\n    ... on BoardSubBoardsUnavailable {\n      detail\n    }\n  }\n}\n"
   }
 };
 })();

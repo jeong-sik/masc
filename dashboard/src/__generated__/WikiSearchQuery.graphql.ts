@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<c8f586e3e5b91e08b0aed7f1a767a4a6>>
+ * @generated SignedSource<<5976d798f1c32082f9c6b631a150de6f>>
  * @relayHash 172fe40f6ca8c733d311bbd7efead3b5
  * @lightSyntaxTransform
  */
@@ -233,11 +233,12 @@ return {
     ]
   },
   "params": {
+    "cacheID": "172fe40f6ca8c733d311bbd7efead3b5",
     "id": "357bf67439d5911b82c822bf23600afc24cd1972bbefd50668b900724cfbca10",
     "metadata": {},
     "name": "WikiSearchQuery",
     "operationKind": "query",
-    "text": null
+    "text": "query WikiSearchQuery(\n  $query: String!\n  $limit: Int = 30\n) {\n  wikiSearch(query: $query, limit: $limit) {\n    ...WikiSearchResults_search\n  }\n}\n\nfragment WikiSearchResult_hit on WikiSearchHit {\n  page {\n    id\n    slug\n    title\n    summary\n    source\n    updated\n    revision\n    tags\n  }\n  score\n  matchTier\n  snippets {\n    line\n    text\n  }\n}\n\nfragment WikiSearchResults_search on WikiSearch {\n  query\n  limit\n  results {\n    ...WikiSearchResult_hit\n  }\n}\n"
   }
 };
 })();

@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<265fb658745df18d81ebe639438ab414>>
+ * @generated SignedSource<<e1565ed7c2bdfe7ef5c753fed6baf7d3>>
  * @relayHash d273c9a54b1d7f2cda6fea6c4eefb1ff
  * @lightSyntaxTransform
  */
@@ -187,11 +187,12 @@ return {
     "selections": (v4/*:: as any*/)
   },
   "params": {
+    "cacheID": "d273c9a54b1d7f2cda6fea6c4eefb1ff",
     "id": "838eaadc73e287d693a3e0d0901541e3bbfc5d0f20d3251d31356889ac988ca2",
     "metadata": {},
     "name": "GateConnectorNamesReadQuery",
     "operationKind": "query",
-    "text": null
+    "text": "query GateConnectorNamesReadQuery(\n  $connector: String!\n  $scope: GateConnectorNameScope!\n  $afterId: String\n  $limit: Int\n) {\n  gateConnectorNames(connector: $connector, scope: $scope, afterId: $afterId, limit: $limit) {\n    connectorId\n    scope\n    total\n    hasMore\n    afterId\n    nextAfterId\n    mappings {\n      mappingId: id\n      name\n    }\n  }\n}\n"
   }
 };
 })();

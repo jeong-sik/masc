@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<b62f988ba53e52bcdd8c5a3382f5fb36>>
+ * @generated SignedSource<<a58332c8b8f460e4b4d92ba34d2f41d3>>
  * @relayHash 3e99cf5014727e8d120cdc6f5ffc9de3
  * @lightSyntaxTransform
  */
@@ -69,11 +69,12 @@ return {
     "selections": (v0/*:: as any*/)
   },
   "params": {
+    "cacheID": "3e99cf5014727e8d120cdc6f5ffc9de3",
     "id": "80c1c88d585d2c8b4a10e6395000e5d1521c5ad326caeb5085bef7b063a0ac55",
     "metadata": {},
     "name": "StorageGrantsCandidatesQuery",
     "operationKind": "query",
-    "text": null
+    "text": "query StorageGrantsCandidatesQuery {\n  sharedStorageCandidates {\n    keeperName\n    keeperRevision\n  }\n}\n"
   }
 };
 })();

@@ -2742,5 +2742,62 @@ class ExpectedStackGuard(unittest.TestCase):
                 MERGE.prepare(REPO, 102, expected_stack=901)
 
 
+class MergedParentStackGuard(unittest.TestCase):
+    """#60574: refuse a native stack whose non-main base has no open parent PR."""
+
+    DEAD_BASE = 'rfc/slack-channel-names-and-scopes'
+
+    def _orphaned_stack(self, github):
+        assert github.stack is not None
+        github.stack['base'] = {'ref': self.DEAD_BASE, 'sha': sha(540)}
+        github.pulls[101]['base'] = {'ref': self.DEAD_BASE, 'sha': sha(540), 'repo': HOME}
+        github.stack['pull_requests'][0]['base'] = {
+            'ref': self.DEAD_BASE,
+            'sha': sha(540),
+            'repo': {'id': 1, 'name': 'r', 'url': 'https://api.github.test/r'},
+        }
+        for number in (101, 102):
+            github.pulls[number]['stack']['base'] = {'ref': self.DEAD_BASE, 'sha': sha(540)}
+        # Parent PR #100 squash-merged earlier, leaving DEAD_BASE undeleted.
+        github.pulls[100] = {
+            'number': 100, 'user': {'id': 100, 'login': 'author'},
+            'state': 'closed', 'draft': False, 'merged': True, 'auto_merge': None,
+            'base': {'ref': 'main', 'sha': sha(99), 'repo': HOME},
+            'head': {'ref': self.DEAD_BASE, 'sha': sha(540), 'repo': HOME},
+            'stack': None,
+        }
+
+    def test_stack_targeting_already_merged_parent_branch_stops_without_merging(self):
+        with FakeGitHub(['open', 'open']) as github:
+            self._orphaned_stack(github)
+            with self.assertRaisesRegex(ValueError, f'targets {self.DEAD_BASE}.*no open parent'):
+                MERGE.STACKS.read_scope(REPO, 102, sha(102), get=MERGE.read,
+                                        opened=lambda: [r for r in github.pulls.values()
+                                                        if r['state'] == 'open'])
+            with self.assertRaisesRegex(ValueError, f'targets {self.DEAD_BASE}.*no open parent'):
+                MERGE.prepare(REPO, 102)
+            with self.assertRaisesRegex(ValueError, f'targets {self.DEAD_BASE}.*no open parent'):
+                MERGE.auto_merge_default(REPO, 102)
+            self.assertEqual(github.mutations, [])
+
+    def test_stack_targeting_already_merged_parent_disarms_stale_reservation(self):
+        with FakeGitHub(['open', 'open']) as github:
+            self._orphaned_stack(github)
+            github.pulls[102]['auto_merge'] = {'merge_method': 'squash'}
+            with self.assertRaisesRegex(ValueError, f'targets {self.DEAD_BASE}.*no open parent'):
+                MERGE.auto_merge_default(REPO, 102)
+            self.assertEqual(github.mutations, [
+                ['gh', 'pr', 'merge', '102', '--repo', REPO, '--disable-auto']])
+
+    def test_stack_targeting_still_open_parent_holds_for_parent_first(self):
+        with FakeGitHub(['open', 'open']) as github:
+            self._orphaned_stack(github)
+            github.pulls[100]['state'] = 'open'
+            github.pulls[100]['merged'] = False
+            with self.assertRaisesRegex(MERGE.Hold, 'only scopes targeting main are automatic'):
+                MERGE.prepare(REPO, 102)
+            self.assertEqual(github.mutations, [])
+
+
 if __name__ == '__main__':
     unittest.main()

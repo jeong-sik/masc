@@ -119,6 +119,24 @@ def membership(repo, row, *, get, opened, armed=None):
             if n in active:
                 require(rows[n]['stack'] == dict(stack, position=position) and
                         same_pull(member, rows[n]), f'#{n} changed while reading stack')
+        destination = stack['base']['ref']
+        if destination != 'main' and not destination.startswith('release/'):
+            bottom_repo = bottom['base'].get('repo')
+            row_repo = row['base'].get('repo')
+            bottom_repo_id = (bottom_repo.get('id') if bottom_repo is not None else
+                              row_repo.get('id') if row_repo is not None else None)
+            member_set = set(members)
+            has_open_parent = any(
+                entry['number'] not in member_set
+                and entry['head']['ref'] == destination
+                and (entry['head'].get('repo') or {}).get('id') == bottom_repo_id
+                for entry in rows.values()
+            )
+            require(
+                has_open_parent,
+                f"native stack #{number} targets {destination}, which has no open parent "
+                f"pull request (it may already be merged or closed); rebase onto main before merging",
+            )
     return stack, live, rows
 
 

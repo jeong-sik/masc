@@ -264,6 +264,13 @@ Receipts without quota metadata keep their existing behavior.
 
 ### Manual integration
 
+Before submitting a native stack, confirm `stack.base.ref` is `main` (or an open,
+unmerged parent PR's branch when intentionally targeting another open PR).
+In a squash-only repository, if a parent PR was already squash-merged with its
+head branch left undeleted, merging a stack rooted on that dead branch marks
+every layer `MERGED` without the commits ever reaching `main` (#60574);
+`scripts/review/stack-scope.py` refuses such stacks.
+
 For native stacks the API operation is:
 
 ```bash

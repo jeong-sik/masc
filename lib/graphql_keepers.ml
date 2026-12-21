@@ -333,103 +333,6 @@ type turns_snapshot =
   ; ts_waiting_errors : Waiting.waiting_row list
   }
 
-(* ------------------------------------------------------------------------- *)
-(* Strict JSON extraction helpers for Keeper_tool_surface.observer_list      *)
-(* ------------------------------------------------------------------------- *)
-
-let assoc_opt key (fields : (string * Yojson.Safe.t) list) =
-  List.assoc_opt key fields
-
-let string_opt key fields =
-  match assoc_opt key fields with
-  | Some (`String s) -> Some s
-  | Some
-      ( `Null
-      | `Bool _
-      | `Int _
-      | `Intlit _
-      | `Float _
-      | `Assoc _
-      | `List _ )
-  | None ->
-      None
-
-let string_or ~default key fields =
-  Option.value ~default (string_opt key fields)
-
-let bool_or ~default key fields =
-  match assoc_opt key fields with
-  | Some (`Bool b) -> b
-  | Some
-      ( `Null
-      | `Int _
-      | `Intlit _
-      | `Float _
-      | `String _
-      | `Assoc _
-      | `List _ )
-  | None ->
-      default
-
-let int_opt key fields =
-  match assoc_opt key fields with
-  | Some (`Int i) -> Some i
-  | Some
-      ( `Null
-      | `Bool _
-      | `Intlit _
-      | `Float _
-      | `String _
-      | `Assoc _
-      | `List _ )
-  | None ->
-      None
-
-let int_or ~default key fields = Option.value ~default (int_opt key fields)
-
-let float_opt key fields =
-  match assoc_opt key fields with
-  | Some (`Float f) when Float.is_finite f -> Some f
-  | Some (`Int i) -> Some (Float.of_int i)
-  | Some
-      ( `Null
-      | `Bool _
-      | `Intlit _
-      | `Float _
-      | `String _
-      | `Assoc _
-      | `List _ )
-  | None ->
-      None
-
-let obj_opt key fields =
-  match assoc_opt key fields with
-  | Some (`Assoc sub) -> Some sub
-  | Some
-      ( `Null
-      | `Bool _
-      | `Int _
-      | `Intlit _
-      | `Float _
-      | `String _
-      | `List _ )
-  | None ->
-      None
-
-let list_or_empty key fields =
-  match assoc_opt key fields with
-  | Some (`List items) -> items
-  | Some
-      ( `Null
-      | `Bool _
-      | `Int _
-      | `Intlit _
-      | `Float _
-      | `String _
-      | `Assoc _ )
-  | None ->
-      []
-
 let ownership_of_name authz_state name =
   match
     Option.bind authz_state (fun (state : Authz_state.t) ->
@@ -447,152 +350,6 @@ let portrait_slot_id equipment slot =
   match Portrait_item.in_slot equipment slot with
   | Some item -> Portrait_item.id item
   | None -> Portrait_item.empty_id slot
-
-let portrait_of_fields fields =
-  match assoc_opt "portrait" fields with
-  | None -> Portrait_unavailable "portrait observation missing"
-  | Some json -> (
-      match Portrait_eq.reading_of_json json with
-      | Ok (Portrait_eq.Ready eq) ->
-          Portrait_ready
-            { pe_face = portrait_slot_id eq Portrait_item.Face
-            ; pe_neck = portrait_slot_id eq Portrait_item.Neck
-            ; pe_head = portrait_slot_id eq Portrait_item.Head
-            ; pe_hand = portrait_slot_id eq Portrait_item.Hand
-            ; pe_base = portrait_slot_id eq Portrait_item.Base
-            ; pe_back = portrait_slot_id eq Portrait_item.Back
-            }
-      | Ok (Portrait_eq.Unavailable reason) -> Portrait_unavailable reason
-      | Error detail -> Portrait_unavailable detail)
-
-let brief_meta_of_fields fields =
-  { bm_name = string_or ~default:"" "name" fields
-  ; bm_trace_id = string_or ~default:"" "trace_id" fields
-  ; bm_created_at = string_or ~default:"" "created_at" fields
-  ; bm_updated_at = string_or ~default:"" "updated_at" fields
-  ; bm_sandbox_profile = string_or ~default:"" "sandbox_profile" fields
-  }
-
-let attention_of_fields fields =
-  match obj_opt "attention" fields with
-  | None -> { att_state = Attention_clear; att_summary = None }
-  | Some sub ->
-      let att_state =
-        match string_opt "state" sub with
-        | Some "retrying" -> Attention_retrying
-        | Some "blocked" -> Attention_blocked
-        | Some _ | None -> Attention_clear
-      in
-      { att_state; att_summary = string_opt "summary" sub }
-
-let path_rest_of_fields fields =
-  match obj_opt "runtime_path_rest" fields with
-  | None ->
-      { pr_status = Path_serving
-      ; pr_runtime_id = ""
-      ; pr_release_at = None
-      ; pr_release_basis = None
-      }
-  | Some sub ->
-      let pr_status =
-        match string_opt "status" sub with
-        | Some "resting" -> Path_resting
-        | Some _ | None -> Path_serving
-      in
-      { pr_status
-      ; pr_runtime_id = string_or ~default:"" "runtime_id" sub
-      ; pr_release_at = float_opt "release_at" sub
-      ; pr_release_basis = string_opt "release_basis" sub
-      }
-
-let last_failure_of_fields fields =
-  Option.bind (obj_opt "last_failure" fields) (fun sub ->
-    Option.map
-      (fun cause ->
-        { lf_cause = cause; lf_at_unix = float_opt "at_unix" sub })
-      (string_opt "cause" sub))
-
-let turn_failure_streak_of_fields fields =
-  Option.bind (obj_opt "turn_failure_streak" fields) (fun sub ->
-    Option.map
-      (fun count ->
-        { tfs_count = count; tfs_since = float_opt "since" sub })
-      (int_opt "count" sub))
-
-let recent_turn_slot_of_json (json : Yojson.Safe.t) =
-  match json with
-  | `Assoc sub ->
-      Option.map
-        (fun starts_at ->
-          { rts_starts_at = starts_at
-          ; rts_ok = int_or ~default:0 "ok" sub
-          ; rts_rested = int_or ~default:0 "rested" sub
-          ; rts_failed = int_or ~default:0 "failed" sub
-          ; rts_scheduled = int_or ~default:0 "scheduled" sub
-          ; rts_reacted = int_or ~default:0 "reacted" sub
-          ; rts_chat = int_or ~default:0 "chat" sub
-          ; rts_own = int_or ~default:0 "own" sub
-          ; rts_unknown = int_or ~default:0 "unknown" sub
-          })
-        (int_opt "starts_at" sub)
-  | `Null
-  | `Bool _
-  | `Int _
-  | `Intlit _
-  | `Float _
-  | `String _
-  | `List _ ->
-      None
-
-let recent_turns_of_fields fields =
-  Option.bind (obj_opt "recent_turns" fields) (fun sub ->
-    Option.map
-      (fun known_since ->
-        { rt_known_since = known_since
-        ; rt_slots =
-            List.filter_map recent_turn_slot_of_json (list_or_empty "slots" sub)
-        })
-      (float_opt "known_since" sub))
-
-let context_observation_of_fields fields =
-  let ctx_provenance =
-    match string_opt "context_provenance" fields with
-    | Some "measured" -> Ctx_measured
-    | Some "estimated" -> Ctx_estimated
-    | Some _ | None -> Ctx_unavailable
-  in
-  let nested_ctx = obj_opt "context" fields in
-  let ctx_observed_at = Option.bind nested_ctx (string_opt "observed_at") in
-  let ctx_absolute_turn = Option.bind nested_ctx (int_opt "absolute_turn") in
-  { ctx_ratio = float_opt "context_ratio" fields
-  ; ctx_tokens = int_opt "context_tokens" fields
-  ; ctx_max = int_opt "context_max" fields
-  ; ctx_source = string_opt "context_source" fields
-  ; ctx_provenance
-  ; ctx_estimated_ratio = float_opt "estimated_context_ratio" fields
-  ; ctx_unavailable_reason =
-      string_opt "context_metrics_unavailable_reason" fields
-  ; ctx_observed_at
-  ; ctx_absolute_turn
-  }
-
-let requirement_of_json (json : Yojson.Safe.t) =
-  match json with
-  | `String "runtime_check_required" ->
-      Some Keeper_declared_roster.Runtime_check_required
-  | `String "sandbox_check_required" ->
-      Some Keeper_declared_roster.Sandbox_check_required
-  | `String "declaration_invalid" ->
-      Some Keeper_declared_roster.Declaration_invalid
-  | `String _
-  | `Null
-  | `Bool _
-  | `Int _
-  | `Intlit _
-  | `Float _
-  | `Assoc _
-  | `List _ ->
-      None
 
 let candle_decay_of_observation candle =
   match Candle_observe.decay_basis candle with
@@ -629,143 +386,196 @@ let candle_decay_of_observation candle =
         ; cdb_keepers = keepers
         }
 
-let roster_row_of_json ~authz_state ~candle_balance ~candle_revision = function
-  | `Assoc fields ->
-      let name = string_or ~default:"" "name" fields in
-      if String.equal name "" then None
-      else
-        let ownership = ownership_of_name authz_state name in
-        let portrait = portrait_of_fields fields in
-        let balance = candle_balance ~keeper:name in
-        let revision = candle_revision ~keeper:name in
-        let group = string_opt "group" fields in
-        let runtime_class = string_or ~default:"keeper" "runtime_class" fields in
-        let keepalive_running = bool_or ~default:false "keepalive_running" fields in
-        if bool_or ~default:false "declaration_only" fields then
-          Some
-            (Row_declared
-               { rd_name = name
-               ; rd_runtime_class = runtime_class
-               ; rd_group = group
-               ; rd_ownership = ownership
-               ; rd_status = string_or ~default:"unbooted" "status" fields
-               ; rd_phase = string_or ~default:"offline" "phase" fields
-               ; rd_keepalive_running = keepalive_running
-               ; rd_attention = attention_of_fields fields
-               ; rd_preparation_requirements =
-                   List.filter_map requirement_of_json
-                     (list_or_empty "preparation_requirements" fields)
-               ; rd_portrait = portrait
-               ; rd_candle_balance_milli = balance
-               ; rd_candle_account_revision = revision
-               })
-        else
-          (match obj_opt "effective_meta_error" fields with
-           | Some err_fields ->
-               let eme =
-                 { eme_keeper = string_or ~default:name "keeper" err_fields
-                 ; eme_message = string_or ~default:"" "message" err_fields
-                 ; eme_terminal_reason =
-                     string_or ~default:"effective_meta_read_failed"
-                       "terminal_reason" err_fields
-                 ; eme_severity = string_or ~default:"error" "severity" err_fields
-                 ; eme_operator_action_required =
-                     bool_or ~default:true "operator_action_required" err_fields
-                 ; eme_next_action =
-                     string_or ~default:"fix_keeper_toml_or_keeper_instructions"
-                       "next_action" err_fields
-                 }
-               in
-               Some
-                 (Row_unreadable
-                    { ru_name = name
-                    ; ru_runtime_class = runtime_class
-                    ; ru_group = group
-                    ; ru_ownership = ownership
-                    ; ru_keepalive_running = keepalive_running
-                    ; ru_effective_meta_error = eme
-                    ; ru_persisted_meta =
-                        Option.map brief_meta_of_fields (obj_opt "meta" fields)
-                    ; ru_persisted_created_at = string_opt "created_at" fields
-                    ; ru_persisted_updated_at = string_opt "updated_at" fields
-                    ; ru_persisted_activation_mode =
-                        string_opt "activation_mode" fields
-                    ; ru_portrait = portrait
-                    ; ru_candle_balance_milli = balance
-                    ; ru_candle_account_revision = revision
-                    })
-           | None ->
-               let meta =
-                 match obj_opt "meta" fields with
-                 | Some m -> brief_meta_of_fields m
-                 | None ->
-                     { bm_name = name
-                     ; bm_trace_id = ""
-                     ; bm_created_at = string_or ~default:"" "created_at" fields
-                     ; bm_updated_at = string_or ~default:"" "updated_at" fields
-                     ; bm_sandbox_profile = ""
-                     }
-               in
-               let lane_obs_json =
-                 match assoc_opt "runtime_lane_observation" fields with
-                 | None | Some `Null -> None
-                 | Some
-                     (( `Assoc _
-                      | `Bool _
-                      | `Float _
-                      | `Int _
-                      | `Intlit _
-                      | `List _
-                      | `String _ ) as v) ->
-                     Some (Yojson.Safe.to_string v)
-               in
-               Some
-                 (Row_ready
-                    { rr_name = name
-                    ; rr_runtime_class = runtime_class
-                    ; rr_group = group
-                    ; rr_ownership = ownership
-                    ; rr_meta = meta
-                    ; rr_status = string_or ~default:"unknown" "status" fields
-                    ; rr_phase = string_or ~default:"offline" "phase" fields
-                    ; rr_health = string_or ~default:"unknown" "health" fields
-                    ; rr_paused = bool_or ~default:false "paused" fields
-                    ; rr_next_action = string_opt "next_action" fields
-                    ; rr_last_failure = last_failure_of_fields fields
-                    ; rr_runtime_blocker_summary =
-                        string_opt "runtime_blocker_summary" fields
-                    ; rr_runtime_blocker_signature =
-                        string_opt "runtime_blocker_signature" fields
-                    ; rr_attention = attention_of_fields fields
-                    ; rr_runtime_lane_observation_json = lane_obs_json
-                    ; rr_runtime_path_rest = path_rest_of_fields fields
-                    ; rr_operator_disposition =
-                        string_opt "operator_disposition" fields
-                    ; rr_operator_disposition_reason =
-                        string_opt "operator_disposition_reason" fields
-                    ; rr_failing_since = float_opt "failing_since" fields
-                    ; rr_turn_failure_streak =
-                        turn_failure_streak_of_fields fields
-                    ; rr_recent_turns = recent_turns_of_fields fields
-                    ; rr_keepalive_running = keepalive_running
-                    ; rr_activation_mode =
-                        string_or ~default:"manual" "activation_mode" fields
-                    ; rr_runtime_id = string_or ~default:"" "runtime_id" fields
-                    ; rr_created_at = string_or ~default:"" "created_at" fields
-                    ; rr_updated_at = string_or ~default:"" "updated_at" fields
-                    ; rr_context = context_observation_of_fields fields
-                    ; rr_portrait = portrait
-                    ; rr_candle_balance_milli = balance
-                    ; rr_candle_account_revision = revision
-                    }))
-  | `Null
-  | `Bool _
-  | `Int _
-  | `Intlit _
-  | `Float _
-  | `String _
-  | `List _ ->
-      None
+let portrait_of_reading = function
+  | Portrait_eq.Ready eq ->
+      Portrait_ready
+        { pe_face = portrait_slot_id eq Portrait_item.Face
+        ; pe_neck = portrait_slot_id eq Portrait_item.Neck
+        ; pe_head = portrait_slot_id eq Portrait_item.Head
+        ; pe_hand = portrait_slot_id eq Portrait_item.Hand
+        ; pe_base = portrait_slot_id eq Portrait_item.Base
+        ; pe_back = portrait_slot_id eq Portrait_item.Back
+        }
+  | Portrait_eq.Unavailable reason -> Portrait_unavailable reason
+
+let brief_meta_of_meta (meta : Keeper_meta_contract.keeper_meta) =
+  { bm_name = meta.name
+  ; bm_trace_id = Keeper_id.Trace_id.to_string meta.runtime.trace_id
+  ; bm_created_at = meta.created_at
+  ; bm_updated_at = meta.updated_at
+  ; bm_sandbox_profile =
+      Keeper_types_profile_sandbox.sandbox_profile_to_string meta.sandbox_profile
+  }
+
+let attention_of_reading = function
+  | Keeper_status_bridge_blocker.Attention_clear ->
+      { att_state = Attention_clear; att_summary = None }
+  | Keeper_status_bridge_blocker.Attention_retrying ->
+      { att_state = Attention_retrying; att_summary = None }
+  | Keeper_status_bridge_blocker.Attention_blocked summary ->
+      { att_state = Attention_blocked; att_summary = Some (Lazy.force summary) }
+
+let path_rest_of_walk = function
+  | Keeper_turn_driver.Walk_head_serving { runtime_id } ->
+      { pr_status = Path_serving
+      ; pr_runtime_id = runtime_id
+      ; pr_release_at = None
+      ; pr_release_basis = None
+      }
+  | Keeper_turn_driver.Walk_waits_until { release_at; release_basis; resting_runtime_id } ->
+      { pr_status = Path_resting
+      ; pr_runtime_id = resting_runtime_id
+      ; pr_release_at = Some release_at
+      ; pr_release_basis =
+          Some (Keeper_turn_driver.release_basis_to_wire release_basis)
+      }
+
+let recent_turns_of_pulse (pulse : Keeper_turn_pulse.pulse) =
+  { rt_known_since = pulse.known_since
+  ; rt_slots =
+      List.map
+        (fun ({ starts_at; tally; causes } : Keeper_turn_pulse.slot) ->
+          { rts_starts_at = starts_at
+          ; rts_ok = tally.ok
+          ; rts_rested = tally.rested
+          ; rts_failed = tally.failed
+          ; rts_scheduled = causes.scheduled
+          ; rts_reacted = causes.reacted
+          ; rts_chat = causes.chat
+          ; rts_own = causes.own
+          ; rts_unknown = causes.unknown
+          })
+        pulse.slots
+  }
+
+let context_of_reading reading =
+  let view = Keeper_context_observation_projection.view reading in
+  { ctx_ratio = view.ratio
+  ; ctx_tokens = view.tokens
+  ; ctx_max = view.maximum
+  ; ctx_source = view.source
+  ; ctx_provenance =
+      (match view.view_provenance with
+       | Keeper_context_observation_projection.Provenance_measured -> Ctx_measured
+       | Keeper_context_observation_projection.Provenance_estimated -> Ctx_estimated
+       | Keeper_context_observation_projection.Provenance_unavailable -> Ctx_unavailable)
+  ; ctx_estimated_ratio = view.view_estimated_ratio
+  ; ctx_unavailable_reason = view.unavailable_reason
+  ; ctx_observed_at = view.observed_at
+  ; ctx_absolute_turn = view.absolute_turn
+  }
+
+let group_of_declaration = function
+  | Keeper_declared_roster.Group_unread -> None
+  | Keeper_declared_roster.Group_declared group -> group
+
+let roster_row_of_reading ~authz_state ~portrait ~candle_balance ~candle_revision
+    (row : Keeper_roster_row.row) =
+  let name = Keeper_roster_row.row_name row in
+  let ownership = ownership_of_name authz_state name in
+  let portrait = portrait_of_reading (portrait name) in
+  let balance = candle_balance ~keeper:name in
+  let revision = candle_revision ~keeper:name in
+  match row with
+  | Declared declared ->
+      Row_declared
+        { rd_name = name
+        ; rd_runtime_class = Keeper_declared_roster.runtime_class
+        ; rd_group = group_of_declaration declared.group
+        ; rd_ownership = ownership
+        ; rd_status = Keeper_declared_roster.status
+        ; rd_phase = Keeper_state_machine.phase_to_string Keeper_declared_roster.phase
+        ; rd_keepalive_running = false
+        ; rd_attention = attention_of_reading Keeper_declared_roster.attention
+        ; rd_preparation_requirements = declared.requirements
+        ; rd_portrait = portrait
+        ; rd_candle_balance_milli = balance
+        ; rd_candle_account_revision = revision
+        }
+  | Unreadable unreadable ->
+      let persisted = unreadable.persisted in
+      Row_unreadable
+        { ru_name = name
+        ; ru_runtime_class = unreadable.runtime_class
+        ; ru_group = group_of_declaration unreadable.group
+        ; ru_ownership = ownership
+        ; ru_keepalive_running = unreadable.keepalive_running
+        ; ru_effective_meta_error =
+            { eme_keeper = name
+            ; eme_message = unreadable.error
+            ; eme_terminal_reason = Keeper_roster_row.unreadable_terminal_reason
+            ; eme_severity = Keeper_roster_row.unreadable_severity
+            ; eme_operator_action_required = true
+            ; eme_next_action = Keeper_roster_row.unreadable_next_action
+            }
+        ; ru_persisted_meta = Option.map brief_meta_of_meta persisted
+        ; ru_persisted_created_at =
+            Option.map (fun (meta : Keeper_meta_contract.keeper_meta) -> meta.created_at) persisted
+        ; ru_persisted_updated_at =
+            Option.map (fun (meta : Keeper_meta_contract.keeper_meta) -> meta.updated_at) persisted
+        ; ru_persisted_activation_mode =
+            Option.map
+              (fun (meta : Keeper_meta_contract.keeper_meta) ->
+                Keeper_activation_mode.to_string meta.activation_mode)
+              persisted
+        ; ru_portrait = portrait
+        ; ru_candle_balance_milli = balance
+        ; ru_candle_account_revision = revision
+        }
+  | Ready ready ->
+      let meta = ready.meta in
+      Row_ready
+        { rr_name = name
+        ; rr_runtime_class = ready.runtime_class
+        ; rr_group = ready.group
+        ; rr_ownership = ownership
+        ; rr_meta = brief_meta_of_meta meta
+        ; rr_status = ready.status
+        ; rr_phase = ready.phase
+        ; rr_health = ready.health
+        ; rr_paused = meta.paused
+        ; rr_next_action = ready.next_action
+        ; rr_last_failure =
+            Option.map
+              (fun ({ cause; at_unix } : Keeper_roster_row.last_failure) ->
+                { lf_cause = cause; lf_at_unix = at_unix })
+              ready.last_failure
+        ; rr_runtime_blocker_summary = ready.runtime_blocker_summary
+        ; rr_runtime_blocker_signature = ready.runtime_blocker_signature
+        ; rr_attention = attention_of_reading ready.attention
+        ; rr_runtime_lane_observation_json =
+            Option.map
+              (fun observation ->
+                Yojson.Safe.to_string
+                  (Keeper_execution_receipt.runtime_lane_observation_to_yojson observation))
+              ready.runtime_lane
+        ; rr_runtime_path_rest = path_rest_of_walk ready.path_rest
+        ; rr_operator_disposition =
+            Option.map
+              (fun (kind, _) -> Keeper_execution_receipt.operator_disposition_kind_to_string kind)
+              ready.disposition
+        ; rr_operator_disposition_reason =
+            Option.map
+              (fun (_, reason) ->
+                Keeper_execution_receipt.operator_disposition_reason_to_string reason)
+              ready.disposition
+        ; rr_failing_since = ready.failing_since
+        ; rr_turn_failure_streak =
+            Option.map
+              (fun ({ count; since } : Keeper_roster_row.failure_streak) ->
+                { tfs_count = count; tfs_since = since })
+              ready.turn_failure_streak
+        ; rr_recent_turns = Option.map recent_turns_of_pulse ready.recent_turns
+        ; rr_keepalive_running = ready.keepalive_running
+        ; rr_activation_mode = Keeper_activation_mode.to_string meta.activation_mode
+        ; rr_runtime_id = ready.runtime_id
+        ; rr_created_at = meta.created_at
+        ; rr_updated_at = meta.updated_at
+        ; rr_context = context_of_reading ready.context
+        ; rr_portrait = portrait
+        ; rr_candle_balance_milli = balance
+        ; rr_candle_account_revision = revision
+        }
 
 let current_authz_head authz_state =
   match authz_state with
@@ -828,67 +638,62 @@ let read_keepers_page ~(auth : authorized) ~fresh ~limit ~name ~offset =
       else None
     in
     let candle_lazy = Option.map Lazy.from_val candle_obs in
-    let result =
-      Keeper_tool_surface.observer_list ?candle:candle_lazy ?offset:parsed_offset
+    match
+      Keeper_tool_surface.observer_page ?candle:candle_lazy ?offset:parsed_offset
         ~instance ~config:auth.config args
-    in
-    if not (Tool_result.is_success result) then
-      let message = Tool_result.message result in
-      match Tool_result.failure_class result with
-      | Some Tool_result.Runtime_failure ->
-          Error (Gql_field_error.Keeper_roster_unavailable message)
-      | Some (Dependency_unavailable | Policy_rejection | Workflow_rejection | Operator_cancelled)
-      | None -> Error (Gql_field_error.Failed message)
-    else
-      match Tool_result.data result with
-      | `Assoc fields ->
-          let fields =
-            Keeper_roster_page.bind_projection ~instance ~admin:is_admin
-              ~authz_head:(current_authz_head auth.authz_state) fields
-          in
-          let candle_balance =
-            match candle_obs with
-            | None -> fun ~keeper:_ -> None
-            | Some obs -> Candle_observe.balance obs
-          in
-          let candle_revision =
-            match candle_obs with
-            | None -> fun ~keeper:_ -> None
-            | Some obs -> Candle_observe.account_revision_reader obs
-          in
-          let keepers =
-            List.filter_map
-              (roster_row_of_json ~authz_state:auth.authz_state ~candle_balance
-                 ~candle_revision)
-              (list_or_empty "keepers" fields)
-          in
-          let count = int_or ~default:(List.length keepers) "count" fields in
-          let total = int_or ~default:count "total" fields in
-          Ok
-            { rp_observer_instance_id = instance
-            ; rp_keepers = keepers
-            ; rp_count = count
-            ; rp_total = total
-            ; rp_limit = int_or ~default:limit "limit" fields
-            ; rp_truncated = bool_or ~default:false "truncated" fields
-            ; rp_offset = int_opt "offset" fields
-            ; rp_next_offset = int_opt "next_offset" fields
-            ; rp_roster_revision = string_opt "roster_revision" fields
-            ; rp_name = string_opt "name" fields
-            ; rp_projection_cache_bypassed =
-                bool_or ~default:false "projection_cache_bypassed" fields
-            ; rp_candle = Option.map Candle_observe.summary candle_obs
-            ; rp_candle_decay =
-                Option.bind candle_obs candle_decay_of_observation
-            }
-      | `Null
-      | `Bool _
-      | `Int _
-      | `Intlit _
-      | `Float _
-      | `String _
-      | `List _ ->
-          Error (Gql_field_error.Failed "keeper roster returned non-object payload"))
+    with
+    | Error (Keeper_tool_surface.Roster_unavailable message) ->
+        Error (Gql_field_error.Keeper_roster_unavailable message)
+    | Error (Keeper_tool_surface.List_rejected message) ->
+        Error (Gql_field_error.Failed message)
+    | Ok { page; portrait; cache_bypassed } -> (
+        match page.body with
+        | Keeper_roster_row.Short_roster _ | Keeper_roster_row.Named_detail _ ->
+            Error
+              (Gql_field_error.Failed
+                 "keeper roster answered a names page to a detailed read")
+        | Keeper_roster_row.Detailed rows ->
+            let candle_balance =
+              match candle_obs with
+              | None -> fun ~keeper:_ -> None
+              | Some obs -> Candle_observe.balance obs
+            in
+            let candle_revision =
+              match candle_obs with
+              | None -> fun ~keeper:_ -> None
+              | Some obs -> Candle_observe.account_revision_reader obs
+            in
+            let window = page.window in
+            Ok
+              { rp_observer_instance_id = instance
+              ; rp_keepers =
+                  List.map
+                    (roster_row_of_reading ~authz_state:auth.authz_state ~portrait
+                       ~candle_balance ~candle_revision)
+                    rows
+              ; rp_count = List.length rows
+              ; rp_total = page.total
+              ; rp_limit = page.limit
+              ; rp_truncated = page.truncated
+              ; rp_offset =
+                  Option.map
+                    (fun (window : Keeper_roster_page.window) -> window.offset)
+                    window
+              ; rp_next_offset =
+                  Option.bind window
+                    (fun (window : Keeper_roster_page.window) -> window.next_offset)
+              ; rp_roster_revision =
+                  Option.map
+                    (fun (window : Keeper_roster_page.window) ->
+                      Keeper_roster_page.scoped_revision ~instance ~admin:is_admin
+                        ~authz_head:(current_authz_head auth.authz_state)
+                        window.roster_revision)
+                    window
+              ; rp_name = Option.map Keeper_id.Keeper_name.to_string page.name
+              ; rp_projection_cache_bypassed = cache_bypassed
+              ; rp_candle = Option.map Candle_observe.summary candle_obs
+              ; rp_candle_decay = Option.bind candle_obs candle_decay_of_observation
+              }))
 
 (* ------------------------------------------------------------------------- *)
 (* Projection helpers for Query.keeperTurns                                  *)

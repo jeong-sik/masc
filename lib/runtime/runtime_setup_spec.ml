@@ -627,10 +627,9 @@ let matches_existing_selection spec (config:Runtime_schema.config) =
           in
           let catalog_context =
             Option.bind catalog_model (fun (catalog, model_id) ->
-                match Llm_provider.Model_catalog.lookup_model_for_provider catalog
-                        ~provider:catalog_provider ~model_id with
-                | Some {max_context_tokens = Some cap; _} when cap > 0 -> Some cap
-                | Some _ | None -> None)
+                let entry = Llm_provider.Model_catalog.lookup_model_for_provider catalog
+                    ~provider:catalog_provider ~model_id in
+                Option.bind entry (fun row -> row.Llm_provider.Model_catalog.max_context_tokens))
           in
           let matches_image_input =
             match spec.supports_image_input with
@@ -649,18 +648,11 @@ let matches_existing_selection spec (config:Runtime_schema.config) =
               in
               effective_image_input = requested
           in
-          let declared_context =
-            match binding.max_context, Option.bind provider (fun p -> p.Runtime_schema.max_context), model.max_context with
-            | Some tokens, _, _ | None, Some tokens, _ | None, None, Some tokens -> Some tokens
-            | None, None, None -> None
+          let selected =
+            Runtime_context_laws.declared binding.max_context
+              (Option.bind provider (fun p -> p.Runtime_schema.max_context)) model.max_context
           in
-          let effective_context =
-            match declared_context, catalog_context with
-            | Some tokens, Some cap when tokens > cap -> Some cap
-            | Some tokens, _ -> Some tokens
-            | None, Some cap -> Some cap
-            | None, None -> None
-          in
+          let effective_context = Runtime_context_laws.effective selected catalog_context |> Option.map fst in
           binding.enabled && binding.provider_id=provider_id spec
           && effective_context=Some spec.context
           && (spec.choice<>Ollama || binding.num_ctx=Some spec.context)

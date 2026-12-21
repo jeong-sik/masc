@@ -103,6 +103,7 @@ the product.
 | [`turn_reader`](turn_reader/) | `lib/keeper/keeper_unread_turn_bundles.ml`, `lib/librarian/librarian_unread.ml` |
 | [`librarian_width`](librarian_width/) | `lib/librarian/librarian_width.ml` and `librarian_unread.ml` |
 | [`writer_progress`](writer_progress/) | `lib/librarian/librarian_level.ml`, `librarian_machine.ml`, `librarian_writer.ml`, `pending_molt_lattice.ml` |
+| [`runtime_context`](runtime_context/) | Scoped windows in `lib/runtime/runtime_instance.ml`, `runtime_adapter.ml`, `runtime_config_models.ml`, `runtime_setup_spec.ml`, `runtime_wizard_inventory.ml` and `lib/keeper/keeper_context_runtime.ml` |
 | [`runtime_standing`](runtime_standing/) | `lib/runtime/runtime_standing.ml`, `lib/runtime/runtime_candidate_backpressure_state.ml`, `lib/runtime/runtime_candidate_standing.ml`, `lib/graphql_api.ml`, `lib/exact_lane_walk.ml`, `lib/keeper/keeper_turn_driver.ml` |
 | [`writer_budget`](writer_budget/) | `lib/keeper/keeper_memory_os_render.ml`, `keeper_memory_source_current.ml`, `keeper_memory_commit_notifications.ml`, `keeper_compaction.ml`, `keeper_tool_memory_validation.ml`, `keeper_memory_writers.ml`, `lib/librarian/librarian_machine.ml` |
 | [`memory_balance`](memory_balance/) | `lib/masc_tui/ui/memory_flow.ml`, `lib/server/server_memory_balance.ml`, `server_world_balance.ml`, `lib/keeper/keeper_memory_journal_trend.ml` and `lib/librarian/librarian_history_effects.ml`, `lib/librarian/librarian_snapshot_change.ml` |

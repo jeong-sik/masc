@@ -414,11 +414,10 @@ let to_json ?(include_credential_references=false) (config : Runtime_schema.conf
              in
              (* Setup edits declarations, not a credential-probing runtime.
                 Preserve the most specific configured window in its form. *)
-             let declared_context = match binding.max_context, provider.max_context, model.max_context with
-               | Some tokens, _, _ -> Some (tokens, Runtime_instance.Binding_override)
-               | None, Some tokens, _ -> Some (tokens, Runtime_instance.Provider_override)
-               | None, None, Some tokens -> Some (tokens, Runtime_instance.Override)
-               | None, None, None -> None in
+             let declared_context =
+               Runtime_context_window.declared ~binding ~provider ~model
+               |> Option.map (fun (scope, tokens) -> tokens, Runtime_context_laws.origin scope false)
+             in
              let credential = credential_fields ~include_credential_references provider.credentials in
              let choice = Runtime_setup_spec.choice_of_provider provider in
              let official_login, _ = login_options ~declared:(Some provider) choice in
@@ -438,7 +437,7 @@ let to_json ?(include_credential_references=false) (config : Runtime_schema.conf
                     ; ( "max_context_source"
                       , match declared_context with
                         | None -> `Null
-                        | Some (_, source) -> `String (Runtime_instance.max_context_source_to_string source) )
+                        | Some (_, source) -> `String (Runtime_context_window.source_name source) )
                     ; "tools", `Bool model.tools_support
                     ; "streaming", `Bool model.streaming
                     ]

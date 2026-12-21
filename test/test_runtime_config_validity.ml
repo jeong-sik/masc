@@ -7269,15 +7269,20 @@ default = "scoped.shared"
     provider_context model_context binding_context
 ;;
 
-let scoped_context_runtime text =
-  let config = match Runtime_toml.parse_string text with
-    | Ok config -> config
-    | Error errors -> failf "scoped context parse: %s" (render_parse_errors errors) in
+let parse_scoped_context text =
+  match Runtime_toml.parse_string text with
+  | Ok config -> config
+  | Error errors -> failf "scoped context parse: %s" (render_parse_errors errors)
+;;
+
+let materialize_scoped_context (config : Runtime_schema.config) =
   match Runtime_instance.of_binding config (List.hd config.bindings) with
   | Ok runtime -> runtime
   | Error reason -> failf "scoped context binding must materialize: %s"
       (Runtime_config_error.string_of_drop_reason reason)
 ;;
+
+let scoped_context_runtime text = materialize_scoped_context (parse_scoped_context text)
 
 let test_context_declaration_precedence_and_http_agreement () =
   List.iter (fun http ->
@@ -7350,17 +7355,31 @@ let test_context_scopes_preserve_genuine_catalog_cap () =
   with_model_catalog_content
     "[[models]]\nmodel_id = \"scoped-context-fixture\"\nprovider_name = \"scoped\"\nbase = \"openai_chat\"\nmax_context_tokens = 500000\n"
     (fun () ->
-      List.iter (fun (provider_context, binding_context, provenance) ->
-        let runtime = scoped_context_runtime
+      List.iter (fun (provider_context, binding_context, scope, declared, effective, provenance) ->
+        let config = parse_scoped_context
           (scoped_context_config ~http:true ~provider_context ~binding_context ()) in
-        check (option (pair int string)) "real catalog limit still clamps"
-          (Some (500000, provenance))
+        let runtime = materialize_scoped_context config in
+        let projection = match Runtime_config_models.of_config config with
+          | Ok {bindings = [row]; _} -> row
+          | Ok _ -> fail "expected one binding"
+          | Error message -> fail message in
+        check bool "config projection retains the winning declaration" true
+          (projection.context = Some (scope, declared));
+        let row = Yojson.Safe.Util.(Runtime_wizard_inventory.to_json config
+          |> member "runtimes" |> index 0) in
+        check int "the editing form keeps the declared value" declared
+          Yojson.Safe.Util.(row |> member "max_context" |> to_int);
+        check (option (pair int string)) "the runtime reports the effective value and its source"
+          (Some (effective, provenance))
           (Runtime_instance.resolve_max_context_of_runtime runtime
            |> Option.map (fun (tokens, source) -> tokens, Runtime_instance.max_context_source_to_string source));
-        check (option int) "HTTP adapter applies the real cap" (Some 500000)
+        check (option int) "HTTP admission agrees with runtime resolution" (Some effective)
           (agent_core_provider_config runtime).max_context)
-        ["max-context = 1000000", "", "provider_override_clamped_by_capability";
-         "max-context = 400000", "max-context = 1000000", "binding_override_clamped_by_capability"])
+        [ "", "", Model, 272000, 272000, "override"
+        ; "max-context = 1000000", "", Provider, 1000000, 500000, "provider_override_clamped_by_capability"
+        ; "max-context = 400000", "max-context = 1000000", Binding, 1000000, 500000, "binding_override_clamped_by_capability"
+        ; "max-context = 400000", "max-context = 500000", Binding, 500000, 500000, "binding_override"
+        ; "max-context = 1000000", "max-context = 128000", Binding, 128000, 128000, "binding_override" ])
 ;;
 
 let test_context_scope_survives_config_edit () =

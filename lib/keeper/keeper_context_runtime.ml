@@ -175,12 +175,9 @@ let resolve_max_context_resolution_for_runtime
      | None ->
        Error (Runtime_context_window_unavailable { runtime_id = runtime.id })
      | Some (runtime_budget, runtime_budget_source) ->
-       let requested_context_window =
-         match requested_override with
-         | None -> runtime_budget
-         | Some requested -> requested
+       let requested_context_window, effective_budget =
+         Runtime_context_laws.requested runtime_budget requested_override
        in
-       let effective_budget = min requested_context_window runtime_budget in
        Ok
          { requested_override
          ; primary_budget = runtime_budget

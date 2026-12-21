@@ -1,4 +1,4 @@
-type context_source = Binding | Provider | Model
+type context_source = Runtime_context_laws.scope = Binding | Provider | Model
 
 type binding = {
   model : string;
@@ -72,11 +72,7 @@ let of_config (config : Runtime_schema.config) =
   let* bindings = map_result (fun (b : Runtime_schema.binding) ->
     match Names.find_opt b.provider_id providers, Names.find_opt b.model_id models with
     | Some provider, Some model ->
-        let context = match b.max_context, provider.max_context, model.max_context with
-          | Some n, _, _ -> Some (Binding, n)
-          | None, Some n, _ -> Some (Provider, n)
-          | None, None, Some n -> Some (Model, n)
-          | None, None, None -> None in
+        let context = Runtime_context_window.declared ~binding:b ~provider ~model in
         Ok {model=model.id; provider=provider.id; api_name=model.api_name;
             reasoning_effort=model.reasoning_effort; temperature=model.temperature;
             context; model_context=model.max_context; max_tokens=b.max_tokens}

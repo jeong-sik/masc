@@ -326,10 +326,12 @@ let connector_post_replay_of_gate_input input =
              Keeper_surface_post.slack_file_message_blocks_fit blocks)
           |> Result.map_error (fun detail -> "approved connector_post " ^ detail)
         in
-        let reserved = List.exists (fun b -> Option.is_some (Slack_ask_choice.first_action_id b)) blocks in
+        let* () =
+          Keeper_surface_post.validate_slack_blocks ~question:(Option.is_some ask_id) blocks
+          |> Result.map_error (fun detail -> "approved connector_post " ^ detail)
+        in
         let* () =
           match ask_id, files, mention_user_ids with
-          | None, _, _ when reserved -> Error "question controls require an approved question post"
           | None, _, _ | Some _, Keeper_surface_post.Slack_text_only, [] -> Ok ()
           | Some _, (Slack_files _ | Slack_text_only), _ ->
             Error "a question post cannot mention people or carry files"

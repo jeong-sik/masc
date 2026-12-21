@@ -7,5 +7,7 @@ val document : Yojson.Safe.t list -> string
 (** Markdown with pipe tables and MASC chart fences. *)
 
 val figures : Yojson.Safe.t -> string list
-(** Markdown for native tables and charts. Keep it separate from the wire
-    text used for mentions and control messages. *)
+(** Visible attachments and native blocks. If authored text is absent,
+    recover the body from the blocks. Ignore interactive controls and
+    keep the result separate from the wire text used for mentions and
+    control messages. *)

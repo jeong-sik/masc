@@ -2104,7 +2104,7 @@ let test_save_trajectory_cache_merges_untouched_disk_rows_and_prunes_deleted () 
   Alcotest.(check int) "cache version stays 2" 2 version;
   Alcotest.(check (list string))
     "untouched live disk row preserved, deleted row pruned, memory row included"
-    [ alice_trace; bob_trace ]
+    (List.sort String.compare [ alice_trace; bob_trace ])
     (List.sort String.compare saved_paths);
   let rows_by_path = trajectory_cache_rows_by_path cache_file in
   let alice_row = List.assoc alice_trace rows_by_path in

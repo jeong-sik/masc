@@ -49,6 +49,23 @@ class DiagnosticsTest(unittest.TestCase):
                 self.assertNotIn(private, reply.stderr)
                 self.assertFalse(self.root.exists())
 
+    def test_cli_rejects_nonfinite_json_constants(self):
+        for token in ("NaN", "Infinity", "-Infinity"):
+            raw = (
+                '{"surface":"dashboard","event":"cpr_open","outcome":"error",'
+                f'"reason":"invalid_container","extra":{token}}}'
+            )
+            with self.subTest(token=token):
+                reply = subprocess.run(
+                    [sys.executable, "-B", str(MODULE), str(self.root)],
+                    input=raw,
+                    text=True,
+                    capture_output=True,
+                    timeout=10,
+                )
+                self.assertEqual(reply.returncode, 2)
+                self.assertFalse(self.root.exists())
+
     def test_accepts_each_partial_cpr_open_reason_from_both_surfaces(self):
         for surface in ("dashboard", "tui"):
             for reason in ("partial_tracks", "partial_timeline"):
@@ -388,6 +405,47 @@ class MusicStudioHardeningTest(unittest.TestCase):
                     self.protocol.decode_json(raw)
                 with self.assertRaises(json.JSONDecodeError):
                     self.server.decode_json(raw)
+
+    def test_arrangement_calls_handle_nonfinite_and_invalid_input_documents(self):
+        arr_store = self.arrangement_requests.ArrangementRequests(
+            self.root, 262144, lambda _: {"status": "confirmed", "result": {}}
+        )
+        arr_store.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        with closing(sqlite3.connect(arr_store.path)) as conn, conn:
+            conn.execute("""CREATE TABLE requests (
+                seq INTEGER PRIMARY KEY, project TEXT NOT NULL, id TEXT NOT NULL,
+                draft_part_id TEXT NOT NULL, document TEXT NOT NULL, UNIQUE(project, id))""")
+            conn.execute(
+                "INSERT INTO requests(project, id, draft_part_id, document) VALUES (?, ?, ?, ?)",
+                ("song-1", "req-nan", "draft-1", '{"state":"requested","bad":NaN}'),
+            )
+            conn.execute(
+                "INSERT INTO requests(project, id, draft_part_id, document) VALUES (?, ?, ?, ?)",
+                ("song-1", "req-ok", "draft-2", '{"state":"requested"}'),
+            )
+        got = arr_store.call("get_arrangement", {"project_id": "song-1", "request_id": "req-nan"})
+        self.assertEqual(got["status"], "failed_before_effect")
+        self.assertEqual(got["result"]["code"], "unavailable")
+        discarded = arr_store.call("discard_arrangement", {"project_id": "song-1", "request_id": "req-nan"})
+        self.assertEqual(discarded["status"], "outcome_unknown")
+        self.assertEqual(discarded["result"]["code"], "unavailable")
+        listed = arr_store.call("list_arrangements", {"project_id": "song-1"})
+        self.assertEqual(listed["status"], "failed_before_effect")
+        self.assertEqual(listed["result"]["code"], "unavailable")
+        with patch.object(
+            self.arrangement_requests,
+            "decode_json",
+            side_effect=self.protocol.InvalidInput("JSON nesting exceeds the decoder limit"),
+        ):
+            got_invalid = arr_store.call("get_arrangement", {"project_id": "song-1", "request_id": "req-ok"})
+            self.assertEqual(got_invalid["status"], "failed_before_effect")
+            self.assertEqual(got_invalid["result"]["code"], "unavailable")
+            discarded_invalid = arr_store.call("discard_arrangement", {"project_id": "song-1", "request_id": "req-ok"})
+            self.assertEqual(discarded_invalid["status"], "outcome_unknown")
+            self.assertEqual(discarded_invalid["result"]["code"], "unavailable")
+            listed_invalid = arr_store.call("list_arrangements", {"project_id": "song-1"})
+            self.assertEqual(listed_invalid["status"], "failed_before_effect")
+            self.assertEqual(listed_invalid["result"]["code"], "unavailable")
 
     def test_worker_close_kills_hung_child_and_ignores_stream_oserror(self):
         options = SimpleNamespace(

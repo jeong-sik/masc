@@ -148,7 +148,7 @@ type sample =
   ; caller : string option
   }
 
-module Durations = Tool_duration_samples
+module Durations = Measured_samples
 
 type failure_class_counts =
   { dependency_unavailable : int

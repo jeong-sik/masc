@@ -67,3 +67,14 @@ let effective selected capability =
 let requested runtime = function
 | Some n -> (n, (Stdlib.Int.min n runtime))
 | None -> (runtime, runtime)
+
+(** val tighter : ('a1 -> int) -> 'a1 -> 'a1 -> 'a1 **)
+
+let tighter size current next =
+  if (<) (size next) (size current) then next else current
+
+(** val admits_spare : int -> int option -> bool **)
+
+let admits_spare floor = function
+| Some n -> (<=) floor n
+| None -> false

@@ -273,12 +273,29 @@ let test_person_side_table () =
               "host get_runtime_by_id finds the operator runtime"
               true
               (Option.is_some (Runtime.get_runtime_by_id "operator_cli.first"));
+            (* A personal account home is created on first use and can
+               yield across publication. Neither version has a cached row. *)
+            let first_route = Runtime.Routing.capture () in
+            (match Runtime.init_default_strict ~config_path:toml_path with
+             | Ok () -> ()
+             | Error msg -> Alcotest.failf "initial concurrent reload failed: %s" msg);
+            let delayed =
+              Option.get (Runtime.Routing.get_runtime_by_id first_route runtime_id_str)
+            in
+            Runtime_candidate_backpressure.note_rate_limit
+              ~candidate:delayed.candidate_backpressure ~retry_after:(Some 42.0);
             let rt1 =
               match Runtime.get_runtime_by_id runtime_id_str with
               | Some rt -> rt
               | None -> Alcotest.fail "person runtime not resolved by get_runtime_by_id"
             in
             Alcotest.(check string) "person runtime id" runtime_id_str rt1.Runtime_instance.id;
+            Alcotest.(check bool) "first materialization across a reload shares the observation"
+              true (rt1.candidate_backpressure == delayed.candidate_backpressure);
+            Alcotest.(check bool) "first delayed rate limit reaches the current candidate"
+              true (Option.is_some
+                (Runtime_candidate_backpressure.candidate_backpressure
+                  ~now:(Float.of_int start_ms /. 1000.) ~candidate:rt1.candidate_backpressure));
             Alcotest.(check bool)
               "execution marks person account"
               true
@@ -350,6 +367,7 @@ let test_person_side_table () =
               "keeper_dispatch_snapshot preserves candidate across unchanged reload"
               true
               (Runtime.same_keeper_dispatch snap1 snap2);
+            let old_lookup = Runtime.Routing.get_runtime_by_id (Runtime.Routing.capture ()) in
             (* Rebinding model max-context issues a fresh candidate_backpressure cell. *)
             write_runtime_toml toml_path ~operator_home ~max_context:500000;
             (match Runtime.init_default_strict ~config_path:toml_path with
@@ -369,6 +387,28 @@ let test_person_side_table () =
               "keeper_dispatch_snapshot detects rebound candidate cell"
               false
               (Runtime.same_keeper_dispatch snap2 snap3);
+            (* The previous turn still owns a route snapshot. A lookup
+               through it must not replace the active generation's cell. *)
+            Runtime_candidate_backpressure.note_rate_limit
+              ~candidate:rt3.candidate_backpressure ~retry_after:(Some 42.0);
+            let again = Option.get (Runtime.Routing.get_runtime_by_id first_route runtime_id_str) in
+            Alcotest.(check bool) "a snapshot initially empty retains its first binding" true
+              (again == delayed);
+            let old_runtime = Option.get (old_lookup runtime_id_str) in
+            Alcotest.(check bool) "previous turn keeps its materialized binding" true
+              (old_runtime == rt2);
+            (match Runtime.init_default_strict ~config_path:toml_path with
+             | Ok () -> ()
+             | Error msg -> Alcotest.failf "same binding reload failed: %s" msg);
+            let rt4 = Option.get (Runtime.get_runtime_by_id runtime_id_str) in
+            Alcotest.(check bool)
+              "late lookup cannot replace current personal backpressure" true
+              (rt3.candidate_backpressure == rt4.candidate_backpressure);
+            Alcotest.(check bool) "the current observation still applies" true
+              (Option.is_some
+                 (Runtime_candidate_backpressure.candidate_backpressure
+                    ~now:(Float.of_int start_ms /. 1000.)
+                    ~candidate:rt4.candidate_backpressure));
             (* #55931: host runtime table stays readable for Operator Keepers while
                Person Keepers and unregistered keepers NEVER fall back to operator defaults. *)
             Alcotest.(check bool)
@@ -592,6 +632,8 @@ default = "metered.selected"
               "uncertain zone get_runtime_by_id fails closed"
               true
               (Option.is_none (Runtime.get_runtime_by_id runtime_id_str));
+            Alcotest.(check bool) "old publication still consults the current account zone" true
+              (Option.is_none (old_lookup runtime_id_str));
             (match Runtime.resolve_assignment runtime_id_str with
              | `Missing -> ()
              | `Lane _ | `Unavailable _ ->

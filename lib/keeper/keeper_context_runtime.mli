@@ -49,9 +49,10 @@ type post_turn_lifecycle =
   ; message_count : int option
   }
 
-type max_context_resolution =
+type max_context_resolution = private
   { requested_override : int option
-  ; primary_budget : int
+  ; budget_runtime_id : string
+    (** The concrete binding whose window was used, including on failover. *)
   ; runtime_budget : int
   ; runtime_budget_source : Runtime_instance.max_context_source
     (** Where [runtime_budget] came from (capability catalog, runtime.toml
@@ -114,6 +115,32 @@ val resolve_max_context_resolution_for_runtime_id
   -> runtime_id:string
   -> (max_context_resolution, max_context_resolution_error) result
 
+type lane_budget = private
+  { entry_runtime : Runtime_instance.t
+  ; entry : max_context_resolution
+  ; limiting : max_context_resolution
+  ; unresolved_candidates : string list
+  }
+
+val resolve_lane_budget
+  :  lookup:(string -> Runtime_instance.t option)
+  -> requested_override:int option
+  -> entry_runtime_id:string
+  -> remaining_ids:string list
+  -> (lane_budget, max_context_resolution_error) result
+(** A turn shares one prompt across the entire walk. The entry is required.
+    Keep the earliest smallest effective budget and report every unresolved
+    sibling once, in walk order. *)
+
+val context_budget_for_keeper_route
+  :  keeper_name:string
+  -> requested_override:int option
+  -> route:string
+  -> (Yojson.Safe.t, max_context_resolution_error) result
+(** The selected entry plus the limit of a fresh walk on this route.
+    Per-turn model choices and deferred walks use {!resolve_lane_budget}
+    with their actual candidates. *)
+
 val resolve_max_context_resolution_for_route
   :  requested_override:int option
   -> route:string
@@ -140,6 +167,5 @@ val context_budget_source_of_resolution
 val context_budget_source_to_string : context_budget_source -> string
 
 val context_budget_json_of_resolution
-  :  runtime_id:string
-  -> max_context_resolution
+  :  max_context_resolution
   -> Yojson.Safe.t

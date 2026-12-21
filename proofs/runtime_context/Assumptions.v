@@ -13,8 +13,17 @@ Print Assumptions request_cannot_expand.
 Print Assumptions request_ceiling.
 Print Assumptions declared_ceiling.
 
+Print Assumptions tied_keeps_first.
+Print Assumptions lowest_is_present.
+Print Assumptions lowest_is_bound.
+Print Assumptions spare_exactly.
+Print Assumptions request_monotone.
+
 From MascRuntimeContext Require Import Composition.
 
 Print Assumptions budgets_travel_with_candidates.
 Print Assumptions first_candidate_ceiling.
 Print Assumptions resting_primary.
+Print Assumptions witness_preserved.
+Print Assumptions fits_every_candidate.
+Print Assumptions budget_unchanged.

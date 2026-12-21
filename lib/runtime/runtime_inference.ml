@@ -7,10 +7,13 @@
    A model whose endpoint fixes the value is not declared here: its AGENT_CORE
    catalog row lists [ignored_sampling_parameters] and the request leaves the
    field out, whatever this resolves to. *)
-let resolve_temperature ~runtime_id ~fallback =
-  match Runtime.temperature_of_runtime_id runtime_id with
+let temperature ~declared ~fallback =
+  match declared with
   | Some temperature -> temperature
   | None -> fallback ()
+
+let resolve_temperature ~runtime_id ~fallback =
+  temperature ~declared:(Runtime.temperature_of_runtime_id runtime_id) ~fallback
 
 (* Explicit live-ID reasoning lookup for callers that still request it.
    Snapshot-driven native boundaries carry the selected model declaration

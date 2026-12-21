@@ -3176,9 +3176,7 @@ let test_runtime_budget_source_survives_to_status_json () =
            "expected the runtime.toml override source, got %s"
            (Runtime_instance.max_context_source_to_string other));
       let json =
-        Keeper_context_runtime.context_budget_json_of_resolution
-          ~runtime_id:"openai.gpt"
-          resolution
+        Keeper_context_runtime.context_budget_json_of_resolution resolution
       in
       (match json with
        | `Assoc fields ->

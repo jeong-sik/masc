@@ -132,3 +132,70 @@ Proof.
   intros E. pose proof (respects_declaration s n c v why E) as [[_ L] _].
   exact (Nat.le_trans _ _ _ (request_cannot_expand v limit) L).
 Qed.
+
+(** Size the shared prompt once. Keep the first witness on a tie, so a
+    repeated equal bound does not attribute the decision to a later row. *)
+From Stdlib Require Import List.
+Import ListNotations.
+
+Section Walk.
+Context {A : Type}.
+Variable size : A -> nat.
+
+Definition tighter (current next : A) :=
+  if size next <? size current then next else current.
+
+Definition lowest first rest := fold_left tighter rest first.
+
+Theorem tied_keeps_first a b :
+  size b = size a -> tighter a b = a.
+Proof. intros E. unfold tighter. now rewrite E, Nat.ltb_irrefl. Qed.
+
+Theorem lowest_is_present rest first :
+  In (lowest first rest) (first :: rest).
+Proof.
+  unfold lowest. revert first. induction rest as [|x xs IH]; intros first.
+  - now left.
+  - cbn [fold_left]. specialize (IH (tighter first x)).
+    destruct IH as [E|InTail].
+    + assert (C : tighter first x = first \/ tighter first x = x).
+      { unfold tighter. destruct (size x <? size first); auto. }
+      destruct C; [left|right;left]; congruence.
+    + right. now right.
+Qed.
+
+Theorem lowest_is_bound rest first x :
+  In x (first :: rest) -> size (lowest first rest) <= size x.
+Proof.
+  unfold lowest. revert first x.
+  induction rest as [|b rest IH]; intros a x H.
+  - destruct H as [<-|H]; [apply Nat.le_refl|contradiction].
+  - cbn [fold_left].
+    assert (B : size (tighter a b) <= size a /\ size (tighter a b) <= size b).
+    { unfold tighter. destruct (size b <? size a) eqn:E.
+      - apply Nat.ltb_lt in E. lia.
+      - apply Nat.ltb_ge in E. lia. }
+    pose proof (IH (tighter a b) (tighter a b) (or_introl eq_refl)) as M.
+    destruct H as [<-|[<-|InTail]]; [lia|lia|].
+    apply IH. now right.
+Qed.
+
+End Walk.
+
+(** Spill checks the runtime window before a Keeper's own narrowing. *)
+Definition admits_spare (floor : nat) (capacity : option nat) :=
+  match capacity with Some n => floor <=? n | None => false end.
+
+Theorem spare_exactly floor capacity :
+  admits_spare floor capacity = true <->
+  exists n, capacity = Some n /\ floor <= n.
+Proof.
+  destruct capacity as [n|]; cbn [admits_spare].
+  - rewrite Nat.leb_le. split; [intros; now exists n|].
+    intros [m [H L]]. now injection H as <-.
+  - split; [discriminate|intros [m [H _]]; discriminate].
+Qed.
+
+Theorem request_monotone n m limit :
+  n <= m -> snd (requested n limit) <= snd (requested m limit).
+Proof. destruct limit; cbn; lia. Qed.

@@ -6479,6 +6479,32 @@ let test_lane_budget_is_bound_by_smallest_candidate_window () =
                "stored resolution is the binding candidate's"
                203000
                execution.max_context_resolution.effective_budget;
+             check string "budget identifies the limiting binding"
+               "ollama_cloud.smallwin" execution.max_context_resolution.budget_runtime_id;
+             let visited = ref [] in
+             let lookup id =
+               visited := id :: !visited;
+               Runtime.get_runtime_by_id id
+             in
+             let narrowed =
+               Keeper_context_runtime.resolve_lane_budget
+                 ~lookup ~entry_runtime_id:"ollama_cloud.bigwin"
+                 ~remaining_ids:
+                   [ "gone.a"; "ollama_cloud.smallwin"; "gone.a"
+                   ; "ollama_cloud.bigwin"; "gone.b"; "ollama_cloud.smallwin" ]
+                 ~requested_override:(Some 120000)
+             in
+             (match narrowed with
+              | Error err -> fail (Keeper_context_runtime.max_context_resolution_error_to_string err)
+              | Ok budget ->
+                check (list string) "overlapping deferred and entry walks read each binding once"
+                  [ "ollama_cloud.bigwin"; "gone.a"; "ollama_cloud.smallwin"; "gone.b" ]
+                  (List.rev !visited);
+                check (list string) "missing siblings retain first-seen order"
+                  [ "gone.a"; "gone.b" ] budget.unresolved_candidates;
+                check int "operator request bounds both windows" 120000 budget.limiting.effective_budget;
+                check string "on equal effective budgets the entry remains the witness"
+                  "ollama_cloud.bigwin" budget.limiting.budget_runtime_id);
              check string
                "execution keeps the entry-point runtime id"
                "ollama_cloud.bigwin"
@@ -6517,16 +6543,21 @@ let test_deferred_budget_is_bound_by_a_later_candidate_window () =
      max-context = 1048576\n\
      \n\
      [models.midwin]\n\
+     temperature = 0.35\n\
      api-name = \"deferred-mid\"\n\
      max-context = 300000\n\
      \n\
      [models.smallwin]\n\
+     temperature = 0.15\n\
      api-name = \"deferred-small\"\n\
      max-context = 203000\n\
      \n\
      [ollama_cloud.bigwin]\n\
      [ollama_cloud.midwin]\n\
      [ollama_cloud.smallwin]\n\
+     \n\
+     [runtime.lanes.\"ollama_cloud.midwin\"]\n\
+     candidates = [\"ollama_cloud.smallwin\"]\n\
      \n\
      [runtime]\n\
      default = \"ollama_cloud.bigwin\"\n"
@@ -6582,8 +6613,8 @@ let test_deferred_budget_is_bound_by_a_later_candidate_window () =
              | Ok execution -> execution.max_context
            in
            check int
-             "the next candidate's own window with no hint"
-             300000
+             "a fresh request uses the same-named lane"
+             203000
              (max_context ~runtime_id:"ollama_cloud.midwin" ~deferred_runtime_lane:None);
            check int
              "the budget is the smallest window of the resumed suffix"
@@ -6591,6 +6622,19 @@ let test_deferred_budget_is_bound_by_a_later_candidate_window () =
              (max_context
                 ~runtime_id:"ollama_cloud.midwin"
                 ~deferred_runtime_lane:(Some hint));
+           (match execution ~runtime_id:"ollama_cloud.midwin"
+                    ~deferred_runtime_lane:(Some hint_with_unknown_later) with
+            | Error error -> fail (Agent_core.Error.to_string error)
+            | Ok execution ->
+              check string "a resumed binding is never reinterpreted as a lane"
+                "ollama_cloud.midwin" execution.max_context_resolution.budget_runtime_id;
+              check (float 0.) "the resumed head sets temperature"
+                0.35 execution.temperature);
+           (match execution ~runtime_id:"ollama_cloud.midwin" ~deferred_runtime_lane:(Some hint) with
+            | Error error -> fail (Agent_core.Error.to_string error)
+            | Ok execution ->
+              check string "resumed suffix shares its limit and witness"
+                "ollama_cloud.smallwin" execution.max_context_resolution.budget_runtime_id);
            check int
              "a later candidate with no resolvable window does not bound the turn"
              300000
@@ -6656,6 +6700,10 @@ reviewer = "primary"
        | Ok () -> () | Error message -> fail message);
       let saved = Runtime.For_testing.snapshot () in
       let before = Runtime.dashboard_runtime_resolved_snapshot () in
+      let routing = Runtime.Routing.capture () in
+      let assignment = Runtime.Routing.resolve_assignment routing "primary" in
+      let lookup = Runtime.Routing.get_runtime_by_id routing in
+      let initial_binding = Option.get (lookup "local.a") in
       let check_published snapshot =
         let rows = snapshot.Runtime.rs_runtimes in
         check (list string) "declaration order survives indexed lookup"
@@ -6681,6 +6729,16 @@ reviewer = "primary"
          | Ok () -> () | Error message -> fail message);
         let after = Runtime.dashboard_runtime_resolved_snapshot () in
         check_published after;
+        let first =
+          match assignment with
+          | `Lane lane -> List.hd (Runtime_lane.ordered_candidates lane)
+          | `Missing | `Unavailable _ -> fail "initial route did not resolve"
+        in
+        check string "the budget starts from the captured lane" "local.a" first;
+        check bool "concurrent reload cannot substitute a different binding" true
+          (Option.get (lookup first) == initial_binding);
+        check bool "the new publication really changed" true
+          (Option.get (Runtime.get_runtime_by_id first) != initial_binding);
         Runtime.For_testing.restore saved;
         check_published before;
         let candidates snapshot = match snapshot.Runtime.rs_resolve_assignment "primary" with

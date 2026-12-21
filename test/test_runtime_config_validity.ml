@@ -6654,11 +6654,35 @@ reviewer = "primary"
     with_temp_runtime_toml (config "\"local.a\", \"local.b\"") (fun before_path ->
       (match Runtime.init_default ~config_path:before_path with
        | Ok () -> () | Error message -> fail message);
+      let saved = Runtime.For_testing.snapshot () in
       let before = Runtime.dashboard_runtime_resolved_snapshot () in
+      let check_published snapshot =
+        let rows = snapshot.Runtime.rs_runtimes in
+        check (list string) "declaration order survives indexed lookup"
+          (List.map (fun (runtime : Runtime_instance.t) -> runtime.id) rows) (Runtime.get_runtime_ids ());
+        List.iter (fun (runtime : Runtime_instance.t) ->
+          check bool "lookup and ordered view share the published binding" true
+            (match Runtime.get_runtime_by_id runtime.id with
+             | Some selected -> selected == runtime
+             | None -> false);
+          check bool "explicit and loaded verifier tables agree" true
+            (Runtime.verifier_cli_slot_admission ~runtime_id:runtime.id =
+             Runtime.verifier_cli_slot_admission_in ~runtimes:rows
+               ~lane_ids:(List.map Runtime_lane.id snapshot.rs_lanes) ~runtime_id:runtime.id)) rows;
+        check (option string) "assignment uses the same publication"
+          (List.assoc_opt "reviewer" snapshot.rs_assignments)
+          (Runtime.runtime_id_for_keeper "reviewer");
+        check bool "an unknown binding is still missing" true
+          (Option.is_none (Runtime.get_runtime_by_id "local.absent"))
+      in
+      check_published before;
       with_temp_runtime_toml (config "\"local.b\", \"local.a\"") (fun after_path ->
         (match Runtime.init_default ~config_path:after_path with
          | Ok () -> () | Error message -> fail message);
         let after = Runtime.dashboard_runtime_resolved_snapshot () in
+        check_published after;
+        Runtime.For_testing.restore saved;
+        check_published before;
         let candidates snapshot = match snapshot.Runtime.rs_resolve_assignment "primary" with
           | `Lane lane -> Runtime_lane.ordered_candidates lane
           | `Missing | `Unavailable _ -> fail "declared primary lane did not resolve" in

@@ -1740,6 +1740,22 @@ let test_slack_post_replay_revalidates_route_after_approval () =
         with
         | Ok () -> ()
         | Error _ -> fail "claim_keeper_hello for alice failed");
+       (* One Markdown block and a picture per paragraph exceed Slack's
+          limit. The gate must pin exactly the list the live sender uses. *)
+       let module Slack = Masc.Keeper_chat_slack in
+       let content =
+         List.init SP.max_rich_blocks (fun i -> Printf.sprintf "![plot](https://example.org/%d.png)" i)
+         |> String.concat "\n\n"
+       in
+       let generated = Slack.message_blocks_of_text ~mention_user_ids:[] content in
+       check bool "the full image list overflows the file-message limit" true
+         (Result.is_error (SP.slack_file_message_blocks_fit generated));
+       check bool "explicit blocks cannot use the generated-content allowance" true
+         (Result.is_error (SP.blocks_of_args ~surface:"slack" (`Assoc ["blocks", `List generated])));
+       let expected =
+         Slack.For_testing.build_message_body ~channel:"COTHER99" ~content ~blocks:generated ()
+         |> Yojson.Safe.from_string |> Yojson.Safe.Util.member "blocks" |> Yojson.Safe.Util.to_list
+       in
        let queued_result =
          Masc.Keeper_tool_in_process_runtime.handle_surface_post_with_outcome
            ~config
@@ -1748,7 +1764,7 @@ let test_slack_post_replay_revalidates_route_after_approval () =
              (`Assoc
                 [ "surface", `String "slack"
                 ; "channel_id", `String "COTHER99"
-                ; "content", `String "hello from own app"
+                ; "content", `String content
                 ])
            ()
        in
@@ -1784,8 +1800,10 @@ let test_slack_post_replay_revalidates_route_after_approval () =
            ~config
            ~meta
            ~slack_send:
-             (fun ~thread_ts:_ ~channel ~content:_ ~blocks:_ ~mention_user_ids:_ ->
+             (fun ~thread_ts:_ ~channel ~content:_ ~blocks ~mention_user_ids:_ ->
                check string "own-app replay targets COTHER99" "COTHER99" channel;
+               check bool "replay preserves the wire blocks and omission notice" true
+                 (List.equal Yojson.Safe.equal expected blocks);
                sent_while_own_app := true;
                Ok None)
            replay
@@ -1793,6 +1811,11 @@ let test_slack_post_replay_revalidates_route_after_approval () =
        check bool "own-app replay completed" true
          (own_app_result.disposition = Tool_result.Completed ());
        check bool "own-app replay invoked sender" true !sent_while_own_app;
+       let expected_chat = Slack.posted_document expected |> Masc.Keeper_chat_blocks.parse_text_to_blocks in
+       check bool "history matches the approved document" true
+         (Store.load ~base_dir:base_path ~keeper_name:meta.name
+          |> List.exists (fun (row : Store.chat_message) ->
+            String.equal row.content content && row.blocks = Some expected_chat));
        check_slack_post_receipts ~base_path ~config ~meta;
        (* Before replay, alice's app file is gone. Replaying COTHER99 must
           fail closed before any Slack HTTP call. *)
@@ -2795,6 +2818,15 @@ let test_nested_block_limits_and_replay () =
     check bool (name ^ " approval replay") expected (Result.is_ok (replay blocks)) in
   same "exact fit" true full;
   same "nested overflow" false over;
+  let layout fallback =
+    [`Assoc ["type", `String "layout"; "label", `String "results"; "fallback", fallback;
+             "rows", `List [`Assoc ["items", `List [`Assoc ["block", divider]]]]]] in
+  same "stable fallback" true (layout (`List [divider]));
+  same "malformed fallback" false (layout (`String "summary"));
+  same "unsupported fallback" false (layout (`List [container [divider]]));
+  same "invalid container title" false
+    [`Assoc ["type", `String "container"; "title", `Assoc ["type", `String "mrkdwn"; "text", `String "title"];
+             "child_blocks", `List [divider]]];
   let controls id =
     let button = `Assoc ["type", `String "button"; "action_id", `String id] in
     [container [`Assoc ["type", `String "actions"; "elements", `List [button]]]] in

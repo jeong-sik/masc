@@ -127,6 +127,7 @@ the product.
 | [`trpg_campaigns`](trpg_campaigns/) | [TRPG campaigns](#trpg-campaigns) compares the Python campaign engine with both the rule and campaign extractions. |
 | [`keeper_fork_effects`](keeper_fork_effects/) | The [branch tools proposal](../docs/rfc/RFC-a-keeper-branch-uses-tools-and-joins-back.md#27-층) describes future consumers. The [single-reply comparison](keeper_fork_effects/Composition.v) uses the existing send transition. The new journal has no OCaml caller yet. |
 | [`slack_turn_admission`](slack_turn_admission/) | RFC `a-slack-guest-speaks-in-the-keepers-chat-queue` §3.4: whether a direct chat turn runs, and as whom, judged per Keeper kind from the writer the access judgment reads when the turn starts, extracted to `lib/keeper/slack_turn_admission_laws.{ml,mli}`. The suite also writes down the tables it replaces and proves which cells change. |
+| [`keeper_knowledge`](keeper_knowledge/) | No OCaml caller yet. The [knowledge RFC](../docs/rfc/RFC-a-keeper-keeps-knowledge-until-its-source-ends.md#7-단계와-확인) moves the extraction under `lib/` in layer 2 and compares the new store with it. |
 
 ### Keeper fork
 
@@ -321,6 +322,68 @@ keep them:
 The suite proves safety, not progress. A claim of an old lifetime stays
 until its branch is done, so a current main turn can wait for it. Taking
 each row to `J` is the runner's job.
+
+### Keeper knowledge
+
+`proofs/keeper_knowledge` models what a Keeper keeps in long-term memory,
+when an item stops applying, and what a turn receives
+([knowledge RFC](../docs/rfc/RFC-a-keeper-keeps-knowledge-until-its-source-ends.md)).
+The extraction stays beside the suite until a caller exists. The theorems
+rest on facts the extracted functions cannot check:
+
+- `src` reports what the store that owns each source says now. A Task in
+  Done or Cancelled, a Goal in Completed or Dropped, and a deleted source
+  read as `Ended`. A failed read reads as `Unreadable`.
+- The question builder marks each evidence unit with the one actor it was
+  private to, or none, and lists each row once. A question holds one
+  actor's private material at most: `writes_within_question` says a write
+  from such a question is scoped to that actor, `shared_turn_unchanged`
+  says the answer changes nothing a turn heard by anyone else receives,
+  and `two_actors_write_nothing` says a question with two actors'
+  material writes nothing. The writer copies each mark onto the
+  item's evidence, so the stored item carries its own privacy and the
+  reader asks nothing else.
+- `heard_by` is `Alone_with a` only when `a` is the one person who can see
+  the turn.
+- The host renders an item to `kbytes` bytes and gives each new item the
+  store's `next_id`. Ids are not reused.
+- One writer applies one answer at a time, and a commit is durable before
+  the next question is built. The theorems hold for the states this serial
+  run reaches. An answer commits whole or not at all
+  (`answer_all_or_nothing`); a refused answer leaves the read position, so
+  the host asks again.
+- `ranked` comes from a search engine and may name any id, in any order,
+  any number of times. `recall` keeps the first occurrence of each id and
+  drops unknown ids and items that are not in effect. The search engine
+  decides which non-core items are offered and in what order, never the
+  core.
+- The question builder decides what goes into `shown` and `units`.
+  `only_shown_changes` and `evidence_from_question` say the writer uses
+  nothing outside them, not that the model was shown enough.
+- A question's units are every row after the read position up to `upto`.
+  Nothing in the writer checks that a question skipped no row.
+- Callers pass nonnegative integers; nothing in the extraction checks it.
+  `apply_op`, `run` and `resolve` skip the strict checks when called
+  directly, so callers use `commit_answer`, `recall`, `valid` and
+  `in_effect`.
+
+Each writer check is needed. `shown_guard_needed`, `evidence_guard_needed`,
+`active_guard_needed`, `source_guard_needed`, `privacy_guard_needed` and
+`capacity_guard_needed` each turn one check off and break a theorem the
+strict writer keeps.
+
+Only `Retract` ignores the state of an item's source. `Merge` needs every
+item it replaces to have an open source (`merge_targets_open`), so a merge
+cannot carry knowledge past the end of its source.
+
+Capacity is not part of `valid`, so lowering a capacity never stops a store
+from opening. `core_step` says no step grows a core past both its capacity
+and its size before the step, and `retract_not_full` says a retraction is
+never refused for capacity. `recall_bounded` assumes the core already fits
+its capacities.
+
+The suite proves safety, not quality. Whether the model proposes the right
+operations is measured by the RFC's evaluation contract.
 
 ### Verification reports
 

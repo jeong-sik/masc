@@ -10,6 +10,13 @@ val prepare :
     attachment that is absent, unreadable, refused as an upload, or, for a voice
     message, not audio MASC can transcode. Nothing is sent. *)
 
+val with_figures :
+  content:string ->
+  Channel_gate_discord_state.post_attachments option ->
+  string * Channel_gate_discord_state.post_attachments option
+(** Resolve the same figures as on streamed replies, taking account of the
+    explicit file selection. A Discord voice message must stand alone. *)
+
 val sent_files :
   Channel_gate_discord_state.post_attachments -> Discord_rest_client.upload list
 (** The files the post uploads, in order, as Discord receives them: a voice

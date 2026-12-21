@@ -15,12 +15,13 @@ module Seen = Set.Make (String)
 type t =
   { destination : destination option
   ; base_url : string option
+  ; mutable figures : Discord.upload list
   ; mutable files : Media.batch
   ; mutable seen : Seen.t
   ; mutable writes_rev : write list }
 
 let create ?destination ?base_url () =
-  { destination; base_url; files = Media.empty; seen = Seen.empty; writes_rev = [] }
+  { destination; base_url; files = Media.empty; figures = []; seen = Seen.empty; writes_rev = [] }
 
 let refuse reason = Refused (Discord.Other { request_id = "discord-reply-media"; reason; body_bytes = 0 })
 let queue t write = t.writes_rev <- write :: t.writes_rev
@@ -109,6 +110,18 @@ let upload (item : Media.item) =
   in
   Discord.upload ~filename:item.filename ~media_type:item.content_type ?description item.bytes
 
+let project t text =
+  let items = Media.items t.files in
+  let filenames = List.map (fun (file : Media.item) -> file.filename) items in
+  let available_bytes =
+    List.fold_left (fun n (file : Media.item) -> n - String.length file.bytes)
+      (Attachment_store.max_video_bytes ()) items
+  in
+  let answer = Keeper_chat_discord_visuals.project ~filenames ~available_bytes
+    (Observability_redact.redact_text text) in
+  t.figures <- answer.files;
+  answer.content
+
 let finish t =
   let uploads, errors =
     List.partition_map (fun item ->
@@ -117,5 +130,5 @@ let finish t =
       | Error detail -> Either.Right (refuse detail))
       (Media.items t.files)
   in
-  let files = match uploads with [] -> [] | first :: rest -> [ Upload (first, rest) ] in
+  let files = match uploads @ t.figures with [] -> [] | first :: rest -> [ Upload (first, rest) ] in
   List.rev_append t.writes_rev (files @ errors)

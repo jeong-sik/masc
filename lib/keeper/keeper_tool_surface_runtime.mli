@@ -190,7 +190,8 @@ module Make (_ : GATE) : sig
       ?continuation_channel:Keeper_continuation_channel.t ->
       ?gate_grant:Keeper_gate.cycle_grant ->
       ?discord_document_send:
-        (Discord_rest_client.document -> (string, Channel_gate_discord_state.send_error) result) ->
+        (on_file_post:(string Connector_laws.upload_status -> unit) ->
+         Discord_rest_client.document -> (string, Channel_gate_discord_state.send_error) result) ->
       ?discord_send:
         (channel_id:string ->
          content:string ->
@@ -198,6 +199,7 @@ module Make (_ : GATE) : sig
          mention_user_ids:string list ->
          attachments:Channel_gate_discord_state.post_attachments option ->
          on_posted:(string -> unit) ->
+         on_file_post:(string Connector_laws.upload_status -> unit) ->
          (string, Channel_gate_discord_state.post_error) result) ->
       ?slack_send:
         (thread_ts:string option ->
@@ -214,6 +216,9 @@ module Make (_ : GATE) : sig
          (string list, Keeper_chat_slack.error) result) ->
       connector_post_replay ->
       Keeper_tool_execution.t
+    (** Discord senders report text chunks via [on_posted]. Only the final
+        document request calls [on_file_post], following the attempt and
+        response callbacks of {!Discord_rest_client.post_document}. *)
 
     val replay_connector_reaction_with_sender :
       config:Workspace.config ->

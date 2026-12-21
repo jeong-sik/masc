@@ -1333,7 +1333,14 @@ module Make (Gate : GATE) = struct
         ~call_summary:(connector_post_call_summary replay)
       @@ fun () ->
       let planned = Keeper_post_uploads.discord_ids files in
-      let uploads = ref (Connector_upload.before_post Discord ~files:planned) in
+      (* A voice post requires one upload even if transcoding fails. Its
+         source ID counts here but cannot link the outgoing clip in chat. *)
+      let pending =
+        match files with
+        | Keeper_surface_post.Voice_message id -> [id]
+        | Text_only | Files _ -> planned
+      in
+      let uploads = ref (Connector_upload.before_post Discord ~files:pending) in
       let observe = post ~uploads:(fun () -> !uploads)
           (External_activity_capture.post_channel `Discord ~channel_id continuation_channel) in
       match still_wanted () with
@@ -1368,8 +1375,14 @@ module Make (Gate : GATE) = struct
           let files = Option.fold ~none:[] ~some:Keeper_discord_post_files.sent_files attachments in
           Connector_upload.discord_reports ~required ~files
       in
-      let on_file_post status = uploads := report status in
-      on_file_post Connector_laws.Unshared;
+      (* Until the final request starts, a text prefix may be in flight.
+         Only a response from that request can rule out the whole post. *)
+      let final_request = ref None in
+      uploads := report Connector_laws.Unshared;
+      let on_file_post status =
+        final_request := Some status;
+        uploads := report status
+      in
       (* The text in the channel goes into the Keeper's conversation, with the
          files when the whole message went out. *)
       let record_posted_text ?blocks content =
@@ -1397,9 +1410,14 @@ module Make (Gate : GATE) = struct
         record_unfinished ~observe ~between:"\n" ~append:(fun text -> record_posted_text text)
           !parts
       in
+      let stopped () =
+        match !parts, !final_request with
+        | [], Some Connector_laws.Unshared -> observe Not_sent
+        | [], (None | Some (Share_unknown | Shared _)) | _ :: _, _ ->
+          ignore (record_unfinished () : (unit, string) result)
+      in
       let send_result =
-        sending ~stopped:(fun () -> ignore (record_unfinished () : (unit, string) result))
-        @@ fun () ->
+        sending ~stopped @@ fun () ->
         let authorize =
           match replay with
           | Replay_discord_post _ ->
@@ -1412,28 +1430,14 @@ module Make (Gate : GATE) = struct
         let module Channel = Channel_gate_discord_state in
         let clock = Eio_context.get_clock_opt () in
         let single result = Result.map_error (fun e -> Channel.Send_failed e) result in
-        let send_direct post =
-          on_file_post Connector_laws.Share_unknown;
-          let result = post () in
-          let status =
-            match result with
-            | Ok id -> Connector_laws.Shared id
-            | Error (Channel.Send_failed reason | Voice_failed_after_text { error = reason; _ }) ->
-              match reason with
-              | Missing_token -> Connector_laws.Unshared
-              | Rest_error e | Partially_posted { error = e; _ } -> Discord_rest_client.post_status (Error e)
-          in
-          on_file_post status;
-          result
-        in
         match delivery, discord_send with
         | Presentation (request, _), _ ->
           (match discord_document_send with
-           | Some send -> send_direct (fun () -> single (send request))
+           | Some send -> single (send ~on_file_post request)
            | None -> single (Channel.send_document ~on_file_post ~authorize ?clock request))
         | Ordinary (content, attachments), Some send ->
-          send_direct (fun () ->
-            send ~channel_id ~content ~reply_to_message_id ~mention_user_ids ~attachments ~on_posted)
+          send ~channel_id ~content ~reply_to_message_id ~mention_user_ids ~attachments
+            ~on_posted ~on_file_post
         | Ordinary (content, None), None ->
           single (match question with
             | Some (_, question) ->

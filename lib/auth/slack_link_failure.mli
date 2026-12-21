@@ -6,6 +6,8 @@
     the flow and of the zone maps to one of them, by an exhaustive match. *)
 type t =
   | Bad_request
+  | Keeper_app_unavailable
+  | Workspace_differs
   | Not_finished
       (** The transaction, Slack, or the code did not prove an account. *)
   | Signed_out  (** The session that started the link does not act any more. *)

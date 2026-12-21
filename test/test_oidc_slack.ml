@@ -254,7 +254,9 @@ let session =
 let return_label = function
   | T.Slack_link.Page -> "page"
   | T.Slack_link.Dashboard -> "dashboard"
-  | T.Slack_link.Keeper engine -> "keeper/" ^ Authz_types.Engine_name.to_string engine
+  | T.Slack_link.Keeper (engine, app) ->
+    String.concat "/" [ "keeper"; Authz_types.Engine_name.to_string engine;
+                        app.app_id; Authz_types.Slack_team_id.to_string app.team_id ]
 ;;
 
 let open_label = function
@@ -273,6 +275,11 @@ let started ?(return_to = T.Slack_link.Page) key ~now_ms =
 
 let a_link_opens_for_the_person_and_session_that_started_it () =
   let key = T.create () in
+  let keeper name app_id team =
+    T.Slack_link.Keeper
+      (Result.get_ok (Authz_types.Engine_name.of_string name),
+       { app_id; team_id = Result.get_ok (Authz_types.Slack_team_id.of_string team) })
+  in
   List.iter
     (fun return_to ->
       let started = started ~return_to key ~now_ms:0 in
@@ -284,8 +291,8 @@ let a_link_opens_for_the_person_and_session_that_started_it () =
         Alcotest.(check string) "session" "session-a" (Authz_types.Session_id.to_string taken.session);
         Alcotest.(check string) "return" (return_label return_to) (return_label taken.return_to))
     [ T.Slack_link.Page; T.Slack_link.Dashboard
-    ; T.Slack_link.Keeper (Result.get_ok (Authz_types.Engine_name.of_string "alpha"))
-    ; T.Slack_link.Keeper (Result.get_ok (Authz_types.Engine_name.of_string "beta"))
+    ; keeper "alpha" "A1" "T1"
+    ; keeper "beta" "A2" "T2"
     ]
 ;;
 

@@ -55,6 +55,8 @@ type answer =
 
 type callback_error =
   | Refused_at_slack
+  | Installation_changed
+  | Workspace_differs
   | Zone_uncertain of Authz_zone.uncertain
   | Not_bound of unbound
   | Exchange_failed of Oidc_slack_exchange.error
@@ -70,7 +72,9 @@ type opened =
   ; linked : (unit, callback_error) result
   }
 
-(** Opens the transaction with [state] first. For a code, it then checks on
+(** The Keeper registration is valid only if the same verified app
+    still serves the Keeper and the Slack identity belongs to its workspace.
+    Opens the transaction with [state] first. For a code, it then checks on
     a trusted snapshot of the zone that the sealed session still acts for
     the sealed person, with the checks a browser session passes
     ({!Authz_browser_session.authenticate}) except the secret, which the
@@ -82,9 +86,10 @@ type opened =
     The first check comes before the exchange, so a session that ended
     spends no code. The second comes after it, because the zone checks the
     person when it writes the link and not the session: a session that ended
-    during the exchange writes no link. A Slack account with a live link,
-    the person's own included, is refused by the state and nothing is
-    written.
+    during the exchange writes no link. An ordinary link refuses a
+    duplicate. A Keeper registration may reuse this person's own live
+    link after the dedicated sign-in. The zone checks the manager and
+    first-owner constraints again while committing the record.
 
     [browser] is the person whose session cookie came with the callback, if
     one came and acts; another person is {!Browser_of_another}. Slack sends
@@ -92,7 +97,8 @@ type opened =
     [SameSite=Strict] cookie, so this is [None] in every browser that keeps
     that rule. *)
 val callback
-  :  get:Login_transport.get
+  :  installation:(Authz_types.Engine_name.t -> Oidc_login_transaction.Slack_link.installation option)
+  -> get:Login_transport.get
   -> post:Login_transport.post
   -> Oidc_slack_exchange.cache
   -> Oidc_login_transaction.t

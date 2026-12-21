@@ -75,7 +75,7 @@ JWT_RE = re.compile(r"[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}")
 _EDITION_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("live", re.compile(r"(?i)(?:\blive\b|\bunplugged\b|라이브)")),
     ("cover", re.compile(r"(?i)(?:\bcover\b|커버)")),
-    ("karaoke", re.compile(r"(?i)(?:\bkaraoke\b|\bmr\b(?!\.)|노래방)")),
+    ("karaoke", re.compile(r"(?i)(?:\bkaraoke\b|\bmr\s*(?:[\)\]\}/\-–—,]|\b(?:ver|version|track|only|inst|instrumental)\b|제거|버전|반주|포함|$)|노래방)")),
     ("remix", re.compile(r"(?i)(?:\bremix\b|리믹스)")),
     ("acoustic", re.compile(r"(?i)(?:\bacoustic\b|어쿠스틱)")),
     ("instrumental", re.compile(r"(?i)(?:\binstrumental\b|\binst\.?\b|반주)")),
@@ -123,9 +123,8 @@ _DASH_QUALIFIER_RE = re.compile(
 _LIVE_DASH_TAIL_RE = re.compile(
     r"(?i)(^|\S)\s+[-–—]\s+(?:live(?:\s+acoustic)?|acoustic|unplugged|mtv\s+unplugged)(?:\s+(?:at|in)\s+.+)?$"
 )
-_TRAILING_PAREN_RE = re.compile(r"[\(\[\{][^\)\]\}]*[\)\]\}]\s*$")
 _FEAT_TAIL_RE = re.compile(r"(?i)(^|\S)\s+(?:feat|ft)\.?\s+.+$")
-_ARTIST_SPLIT_RE = re.compile(r"(?i)(?:[,&/]|\b(?:feat|ft)\b\.?|(?<=\s)x(?=\s))")
+_ARTIST_SEP_RE = re.compile(r"(?i)(?:[,&/]|\b(?:feat|ft)\b\.?)")
 _NON_WORD_RE = re.compile(r"[^\w\s]+", re.UNICODE)
 _YEAR_RE = re.compile(r"(\d{4})")
 
@@ -276,6 +275,44 @@ def _strip_title_noise(text: str) -> str:
     return _norm_key(cleaned)
 
 
+def _find_trailing_bracket_start(text: str) -> int:
+    end = len(text)
+    while end > 0 and text[end - 1].isspace():
+        end -= 1
+    if end == 0 or text[end - 1] not in ")]}":
+        return -1
+    for i in range(end - 2, -1, -1):
+        ch = text[i]
+        if ch in ")]}":
+            return -1
+        if ch in "([{":
+            return i
+    return -1
+
+
+def _strip_trailing_bracket(text: str) -> str:
+    start = _find_trailing_bracket_start(text)
+    return text[:start].strip() if start >= 0 else text.strip()
+
+
+def _split_artist_tokens(text: str) -> list[str]:
+    out: list[str] = []
+    for chunk in _ARTIST_SEP_RE.split(text or ""):
+        words = chunk.split()
+        if not words:
+            continue
+        buf: list[str] = []
+        for idx, word in enumerate(words):
+            if buf and idx + 1 < len(words) and word.casefold() == "x":
+                out.append(" ".join(buf))
+                buf = []
+                continue
+            buf.append(word)
+        if buf:
+            out.append(" ".join(buf))
+    return out
+
+
 def _core_title_key(text: str, *, strip_live_tags: bool = False) -> str:
     cleaned = _NOISE_BRACKET_RE.sub(" ", text or "")
     cleaned = _DASH_QUALIFIER_RE.sub(r"\1", cleaned)
@@ -283,13 +320,13 @@ def _core_title_key(text: str, *, strip_live_tags: bool = False) -> str:
     if strip_live_tags:
         cleaned = _LIVE_DASH_TAIL_RE.sub(r"\1", cleaned).strip()
     while True:
-        match = _TRAILING_PAREN_RE.search(cleaned)
-        if not match:
+        start = _find_trailing_bracket_start(cleaned)
+        if start < 0:
             break
-        markers = _edition_markers(match.group(0))
+        markers = _edition_markers(cleaned[start:])
         if markers and not (strip_live_tags and markers <= _LIVE_ACOUSTIC_EDITIONS):
             break
-        cleaned = cleaned[: match.start()].strip()
+        cleaned = cleaned[:start].strip()
     return _norm_key(cleaned)
 
 
@@ -335,7 +372,7 @@ def _clean_artist_label(text: str) -> str:
                 continue
             if word == "channel" and prev is not None and prev[0] == "artist":
                 prev2 = _prev_word_token(raw, prev[1])
-                if prev2 is not None and prev2[0] == "official":
+                if prev2 is not None and prev2[0] in ("official", "oficial"):
                     end = prev2[1]
                     continue
         break
@@ -467,7 +504,7 @@ def _strip_leading_artist(artist: str, title: str) -> str:
             if key and key not in seen_prefix_keys:
                 seen_prefix_keys.add(key)
                 prefixes.append(cleaned_cand)
-        for chunk in _ARTIST_SPLIT_RE.split(cleaned_cand):
+        for chunk in _split_artist_tokens(cleaned_cand):
             part = _clean_artist_label(chunk)
             pkey = _norm_key(part)
             if len(pkey) >= 2 and pkey not in seen_prefix_keys:
@@ -543,7 +580,7 @@ def _extract_bilingual_inner_title(text: str) -> str | None:
         inner = _NOISE_BRACKET_RE.sub(" ", inner)
         inner = _FEAT_TAIL_RE.sub(r"\1", inner).strip()
         while True:
-            nxt = _TRAILING_PAREN_RE.sub("", inner).strip()
+            nxt = _strip_trailing_bracket(inner)
             if nxt == inner:
                 nxt = _strip_trailing_balanced_parens(inner)
             if nxt == inner:
@@ -577,7 +614,7 @@ def _strip_trailing_balanced_parens(text: str) -> str:
 def _clean_fallback_title(text: str) -> str:
     cleaned = _DASH_QUALIFIER_RE.sub(r"\1", _NOISE_BRACKET_RE.sub(" ", text or "")).strip()
     while True:
-        nxt = _TRAILING_PAREN_RE.sub("", cleaned).strip()
+        nxt = _strip_trailing_bracket(cleaned)
         if nxt == cleaned:
             nxt = _strip_trailing_balanced_parens(cleaned)
         if nxt == cleaned:
@@ -590,7 +627,7 @@ def _artist_parts(text: str) -> set[str]:
     without_brackets, aliases = _split_artist_brackets(text)
     parts: set[str] = set()
     for cand in (_clean_artist_label(without_brackets), *aliases):
-        for chunk in _ARTIST_SPLIT_RE.split(cand):
+        for chunk in _split_artist_tokens(cand):
             norm = _norm_key(_clean_artist_label(chunk))
             if norm:
                 parts.add(norm)
@@ -2000,7 +2037,7 @@ class TrackSearcher:
             raw_channel_artist = _clean_artist_label(channel_label) if (channel_label and not is_topic) else ""
             channel_artist = (
                 raw_channel_artist
-                if (raw_channel_artist and _norm_key(raw_channel_artist) != "unknown artist")
+                if (raw_channel_artist and _norm_key(raw_channel_artist) not in ("unknown artist", "spotify", "soundcloud"))
                 else ""
             )
             artist_q = _clean_artist_label(channel_label) if is_topic else track["artist"]
@@ -2037,7 +2074,7 @@ class TrackSearcher:
                 raw_fallbacks.append(f"{alias_or_artist} {effective_title}".strip())
             if channel_alias:
                 raw_fallbacks.append(f"{channel_alias} {clean_title or effective_title or raw_title}".strip())
-            parts = [p.strip() for p in _ARTIST_SPLIT_RE.split(clean_artist_base) if p.strip()]
+            parts = _split_artist_tokens(clean_artist_base)
             if len(parts) >= 2:
                 base_t = clean_title or effective_title or raw_title
                 raw_fallbacks.append(f"{parts[-1]} {base_t}".strip())
@@ -2170,7 +2207,9 @@ class TrackSearcher:
                 us_q = f"{alias_or_artist} {clean_title or effective_title or raw_title}".strip()
                 if us_q:
                     try:
-                        us_rows = await asyncio.to_thread(self._search_apple_catalog_sync, us_q, 5, "US")
+                        us_rows = await asyncio.to_thread(
+                            self._search_apple_catalog_sync, us_q, 5, "US", exact_storefront=True
+                        )
                         us_hit = _match_primary(us_rows) if isinstance(us_rows, list) else None
                         if us_hit is None and isinstance(us_rows, list) and not is_topic and swapped_artist and swapped_title:
                             us_hit = self._pick_swapped_catalog_match(
@@ -2180,10 +2219,12 @@ class TrackSearcher:
                             by_isrc = await asyncio.to_thread(
                                 self._lookup_apple_by_isrc_sync, us_hit["isrc"], country, exact_storefront=True
                             )
-                            if by_isrc and _duration_close(
-                                track["seconds"], by_isrc[0].get("seconds"), max_delta=YOUTUBE_CATALOG_MAX_DELTA_SECONDS
-                            ):
-                                apple_match = by_isrc[0]
+                            for cand in by_isrc:
+                                if _duration_close(
+                                    track["seconds"], cand.get("seconds"), max_delta=ISRC_MAX_DELTA_SECONDS
+                                ):
+                                    apple_match = cand
+                                    break
                     except Exception:
                         had_error = True
 

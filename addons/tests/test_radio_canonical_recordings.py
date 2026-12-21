@@ -40,6 +40,7 @@ from search import (
     _is_pure_title_noise,
     _matches_cross_service,
     _split_artist_title,
+    _split_artist_tokens,
     _strip_leading_artist,
     _strip_title_noise,
     _unwrap_leading_quoted_title,
@@ -962,14 +963,54 @@ class ProviderResolutionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(_clean_artist_label("Tom Jobim Oficial Music"), "Tom Jobim")
         self.assertEqual(_clean_artist_label("Tom Jobim Oficial Channel"), "Tom Jobim")
         self.assertEqual(_clean_artist_label("Tom Jobim Oficial YouTube"), "Tom Jobim")
+        self.assertEqual(_clean_artist_label("Tom Jobim Oficial Artist Channel"), "Tom Jobim")
         self.assertEqual(_clean_artist_label("Oficial"), "")
         self.assertTrue(_artist_matches("Tom Jobim Oficial", "Tom Jobim"))
 
         # 2. (Single Version / Mono) / (Album Version / Stereo) noise (wdHYbyik-p4)
-        # Also guards against "\bmr\b" false-matching "Mr." as karaoke.
-        self.assertFalse(
-            _matches_cross_service("IU", "Palette", 217, "IU", "Palette (MR)", 217)
+        # Also guards against false-matching "Mr." or period-less "Mr" (sKmGWPb5N3I) as karaoke.
+        for karaoke_title in (
+            "(MR)",
+            "[MR]",
+            "{MR}",
+            "Palette (MR)",
+            "Palette [MR]",
+            "Palette {MR}",
+            "Palette MR",
+            "Palette - MR",
+            "Palette (MR Version)",
+            "Palette (MR Ver.)",
+            "Palette (Live MR)",
+            "Palette (mr/inst)",
+            "Palette (MR 반주)",
+            "Palette (MR제거)",
+            "Palette MR 제거",
+            "Palette MR 포함",
+        ):
+            with self.subTest(karaoke_title=karaoke_title):
+                self.assertFalse(
+                    _matches_cross_service("IU", "Palette", 217, "IU", karaoke_title, 217)
+                )
+        for non_karaoke_title in (
+            "Me & Mr Jones",
+            "Amy Winehouse - Me & Mr Jones",
+            "AMY WINEHOUSE - ME & MR JONES",
+            "Mr Jones",
+            "Mr Blue Sky",
+            "Mr. Brightside",
+            "Mr. Tambourine Man",
+            "MR. BIG",
+        ):
+            with self.subTest(non_karaoke_title=non_karaoke_title):
+                self.assertTrue(
+                    _matches_cross_service("Artist", non_karaoke_title, 210, "Artist", non_karaoke_title, 210)
+                )
+        self.assertEqual(
+            _split_artist_tokens("Nile Rodgers x CHIC & Friends, Foo / Bar feat. Baz ft. Qux"),
+            ["Nile Rodgers", "CHIC", "Friends", "Foo", "Bar", "Baz", "Qux"],
         )
+        self.assertEqual(_split_artist_tokens("Malcolm X"), ["Malcolm X"])
+        self.assertEqual(_split_artist_tokens("X Ambassadors"), ["X Ambassadors"])
         self.assertTrue(
             _matches_cross_service(
                 "The Marvelettes", "Please Mr. Postman (Remastered)", 149,
@@ -1270,6 +1311,7 @@ class ProviderResolutionTests(unittest.IsolatedAsyncioTestCase):
             ("dash_qual_spaces", lambda: _strip_title_noise("Song - Single Version" + " " * 5000 + "/ mono")),
             ("artist_split_spaces", lambda: _artist_matches("a" + " " * 5000 + "x", "b")),
             ("trailing_spaces_x", lambda: _strip_title_noise("a" + " " * 5000 + "x")),
+            ("core_unclosed_parens_10k", lambda: _core_title_key("(" * 10000 + "a")),
         ]
         for label, fn in adv_cases:
             t0 = time.perf_counter()

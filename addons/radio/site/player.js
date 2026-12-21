@@ -148,14 +148,14 @@
   const EDITION_PATTERNS = [
     /(?:\blive\b|\bunplugged\b|라이브)/i,
     /(?:\bcover\b|커버)/i,
-    /(?:\bkaraoke\b|\bmr\b(?!\.)|노래방)/i,
+    /(?:\bkaraoke\b|\bmr\s*(?:[\)\]\}/\-–—,]|\b(?:ver|version|track|only|inst|instrumental)\b|제거|버전|반주|포함|$)|노래방)/i,
     /(?:\bremix\b|리믹스)/i,
     /(?:\bacoustic\b|어쿠스틱)/i,
     /(?:\binstrumental\b|\binst\.?\b|반주)/i,
     /(?:\bsped\s+up\b|\bnightcore\b|\bslowed\b)/i,
   ];
   const UNPLUGGED_RE = /\bunplugged\b/i;
-  const DERIVATIVE_ONLY_RE = /(?:\bcover\b|커버|\bkaraoke\b|\bmr\b(?!\.)|노래방|\bsped\s+up\b|\bnightcore\b|\bslowed\b)/i;
+  const DERIVATIVE_ONLY_RE = /(?:\bcover\b|커버|\bkaraoke\b|\bmr\s*(?:[\)\]\}/\-–—,]|\b(?:ver|version|track|only|inst|instrumental)\b|제거|버전|반주|포함|$)|노래방|\bsped\s+up\b|\bnightcore\b|\bslowed\b)/i;
   const NOISE_BRACKET_RE = /[\(\[\{]\s*(?:official(?:\s+(?:music\s+)?video|\s+audio|\s+lyric(?:\s+video)?|\s+visualizer|\s+m\/?v)?|m\/?v|audio|lyrics?|lyric\s+video|visualizer|hd|hq|4k|(?:feat|ft)\.?\s+[^\)\]\}]+|(?:\d{4}\s+)?remaster(?:ed)?(?:\s+\d{4})?|(?:theme\s+)?from\s+[^\)\]\}]+|original(?:\s+12["”']?|\s+album|\s+single)?\s+(?:mix|version)|(?:album|single|radio)\s+version(?:\s*\/\s*(?:mono|stereo))?|mtv\s+unplugged(?:\s+in\s+[^\)\]\}]*)?|mixed)\s*[\)\]\}]/gi;
   const ARTIST_BRACKET_PAIRS = { "(": ")", "[": "]", "{": "}" };
   const ARTIST_SINGLE_NOISE_WORDS = new Set(["official", "oficial", "vevo"]);
@@ -167,9 +167,8 @@
   const OUTER_QUOTE_PAIRS = [['"', '"'], ["\u201c", "\u201d"], ["'", "'"], ["\u300c", "\u300d"], ["\u300e", "\u300f"]];
   const DASH_QUALIFIER_RE = /(^|\S)\s+[-–—]\s+(?:(?:\d{4}\s+)?remaster(?:ed)?(?:\s+\d{4})?|(?:theme\s+)?from\s+.+|original(?:\s+12["”']?|\s+album|\s+single)?\s+(?:mix|version)|(?:album|single|radio)\s+version(?:\s*\/\s*(?:mono|stereo))?|mtv\s+unplugged(?:\s+in\s+.+)?)$/i;
   const LIVE_DASH_TAIL_RE = /(^|\S)\s+[-–—]\s+(?:live(?:\s+acoustic)?|acoustic|unplugged|mtv\s+unplugged)(?:\s+(?:at|in)\s+.+)?$/i;
-  const TRAILING_PAREN_RE = /[\(\[\{][^\)\]\}]*[\)\]\}]\s*$/;
   const FEAT_TAIL_RE = /(^|\S)\s+(?:feat|ft)\.?\s+.+$/i;
-  const ARTIST_SPLIT_RE = /(?:[,&/]|\b(?:feat|ft)\b\.?|(?<=\s)x(?=\s))/i;
+  const ARTIST_SEP_RE = /(?:[,&/]|\b(?:feat|ft)\b\.?)/i;
   const NON_WORD_RE = /[^\p{L}\p{N}\s]+/gu;
 
   let scApiPromise = null;
@@ -341,6 +340,42 @@
     return false;
   }
 
+  function findTrailingBracketStart(text) {
+    let end = text.length;
+    while (end > 0 && /\s/.test(text[end - 1])) end -= 1;
+    if (end === 0 || !")]}".includes(text[end - 1])) return -1;
+    for (let i = end - 2; i >= 0; i -= 1) {
+      const ch = text[i];
+      if (")]}".includes(ch)) return -1;
+      if ("([{".includes(ch)) return i;
+    }
+    return -1;
+  }
+
+  function stripTrailingBracket(text) {
+    const start = findTrailingBracketStart(text);
+    return start >= 0 ? text.slice(0, start).trim() : text.trim();
+  }
+
+  function splitArtistTokens(text) {
+    const out = [];
+    for (const chunk of String(text || "").split(ARTIST_SEP_RE)) {
+      const words = chunk.trim().split(/\s+/).filter(Boolean);
+      if (!words.length) continue;
+      let buf = [];
+      for (let i = 0; i < words.length; i += 1) {
+        if (buf.length && i + 1 < words.length && words[i].toLowerCase() === "x") {
+          out.push(buf.join(" "));
+          buf = [];
+          continue;
+        }
+        buf.push(words[i]);
+      }
+      if (buf.length) out.push(buf.join(" "));
+    }
+    return out;
+  }
+
   function coreTitleKey(text, stripLiveTags = false) {
     if (typeof text !== "string") return "";
     let cleaned = text
@@ -350,13 +385,13 @@
       .trim();
     if (stripLiveTags) cleaned = cleaned.replace(LIVE_DASH_TAIL_RE, "$1").trim();
     for (;;) {
-      const m = cleaned.match(TRAILING_PAREN_RE);
-      if (!m) break;
-      const marks = editionMarkerSet(m[0]);
+      const start = findTrailingBracketStart(cleaned);
+      if (start < 0) break;
+      const marks = editionMarkerSet(cleaned.slice(start));
       const canStrip = marks.size === 0
         || (stripLiveTags && [...marks].every(i => i === 0 || i === 4));
       if (!canStrip) break;
-      cleaned = cleaned.slice(0, m.index).trim();
+      cleaned = cleaned.slice(0, start).trim();
     }
     return normKey(cleaned);
   }
@@ -399,7 +434,7 @@
         }
         if (word === "channel" && prev && prev[0] === "artist") {
           const prev2 = prevWordToken(raw, prev[1]);
-          if (prev2 && prev2[0] === "official") {
+          if (prev2 && (prev2[0] === "official" || prev2[0] === "oficial")) {
             end = prev2[1];
             continue;
           }
@@ -537,7 +572,7 @@
           prefixes.push(cleanedCand);
         }
       }
-      for (const chunk of cleanedCand.split(ARTIST_SPLIT_RE)) {
+      for (const chunk of splitArtistTokens(cleanedCand)) {
         const part = cleanArtistLabel(chunk);
         const pkey = normKey(part);
         if (pkey.length >= 2 && !seenPrefixKeys.has(pkey)) {
@@ -603,7 +638,7 @@
       let inner = stripTrailingBalancedParens(innerRaw);
       inner = inner.replace(NOISE_BRACKET_RE, " ").replace(FEAT_TAIL_RE, "$1").trim();
       for (;;) {
-        let next = inner.replace(TRAILING_PAREN_RE, "").trim();
+        let next = stripTrailingBracket(inner);
         if (next === inner) next = stripTrailingBalancedParens(inner);
         if (next === inner) break;
         inner = next;
@@ -637,7 +672,7 @@
       .replace(DASH_QUALIFIER_RE, "$1")
       .trim();
     for (;;) {
-      let next = cleaned.replace(TRAILING_PAREN_RE, "").trim();
+      let next = stripTrailingBracket(cleaned);
       if (next === cleaned) next = stripTrailingBalancedParens(cleaned);
       if (next === cleaned) break;
       cleaned = next;
@@ -649,7 +684,7 @@
     const [withoutBrackets, aliases] = splitArtistBrackets(text);
     const parts = [];
     for (const cand of [cleanArtistLabel(withoutBrackets), ...aliases]) {
-      for (const chunk of cand.split(ARTIST_SPLIT_RE)) {
+      for (const chunk of splitArtistTokens(cand)) {
         const norm = normKey(cleanArtistLabel(chunk));
         if (norm) parts.push(norm);
       }
@@ -737,7 +772,8 @@
         const isTopic = / - Topic$/i.test(channelLabel);
         const isYouTube = seg.track.source === "youtube";
         const rawChannelArtist = (isYouTube && channelLabel && !isTopic) ? cleanArtistLabel(channelLabel) : "";
-        const channelArtist = (rawChannelArtist && normKey(rawChannelArtist) !== "unknown artist") ? rawChannelArtist : "";
+        const rawChanKey = rawChannelArtist ? normKey(rawChannelArtist) : "";
+        const channelArtist = (rawChannelArtist && rawChanKey !== "unknown artist" && rawChanKey !== "spotify" && rawChanKey !== "soundcloud") ? rawChannelArtist : "";
         if (isYouTube && !isTopic && refArtist && refTitle && isPureTitleNoise(refTitle) && stripTitleNoise(refArtist)) {
           const featArtist = extractFeatArtist(refArtist);
           if (channelArtist || featArtist) {
@@ -757,7 +793,7 @@
           const swappedTitle = (isYouTube && !isTopic) ? cleanArtistLabel(refArtist) : "";
           const cleanBaseTitle = cleanFallbackTitle(effectiveTitle);
           const innerTitle = extractBilingualInnerTitle(refTitle) || extractBilingualInnerTitle(effectiveTitle);
-          const artistSplitParts = cleanArtistBase.split(ARTIST_SPLIT_RE).map(p => p.trim()).filter(Boolean);
+          const artistSplitParts = splitArtistTokens(cleanArtistBase);
           const rawTerms = [`${refArtist} ${refTitle}`];
           if (cleanBaseTitle) rawTerms.push(`${aliasOrArtist} ${cleanBaseTitle}`);
           if (innerTitle) rawTerms.push(`${aliasOrArtist} ${innerTitle}`);
@@ -900,7 +936,7 @@
                     const attrs = item?.attributes;
                     if (!APPLE_SONG_RE.test(sid) || sid === excludeSongId || !attrs?.playParams) continue;
                     const itemIsrc = typeof attrs.isrc === "string" ? attrs.isrc.replace(/-/g, "").trim().toUpperCase() : "";
-                    if (itemIsrc && itemIsrc !== usIsrc) continue;
+                    if (itemIsrc !== usIsrc) continue;
                     if (segSeconds !== null && Number.isFinite(attrs.durationInMillis)
                         && Math.abs(attrs.durationInMillis / 1000 - segSeconds) > ISRC_MAX_DELTA_SECONDS) continue;
                     resolved = sid;

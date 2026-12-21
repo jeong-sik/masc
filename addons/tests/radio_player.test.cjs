@@ -12467,6 +12467,28 @@ test("browser resolveBrowserAppleSong v3: oficial, Single Version / Mono, 『』
               { id: "9001", attributes: { name: "Samba de Uma Nota Só", artistName: "Tom Jobim", durationInMillis: 150000, playParams: { id: "9001" } } },
             ] } } } };
           }
+          if (term === "Amy Winehouse Me & Mr Jones") {
+            return { data: { results: { songs: { data: [
+              { id: "9008", attributes: { name: "Me & Mr Jones", artistName: "Amy Winehouse", durationInMillis: 153000, playParams: { id: "9008" } } },
+            ] } } } };
+          }
+          if (term === "Electric Light Orchestra Mr Blue Sky") {
+            return { data: { results: { songs: { data: [
+              { id: "9009", attributes: { name: "Mr Blue Sky", artistName: "Electric Light Orchestra", durationInMillis: 303000, playParams: { id: "9009" } } },
+            ] } } } };
+          }
+          if (term === "MissingIsrcArtist MissingIsrcSong") {
+            if (path === "/v1/catalog/us/search") {
+              return { data: { results: { songs: { data: [
+                { id: "999000333", attributes: { name: "MissingIsrcSong", artistName: "MissingIsrcArtist", durationInMillis: 180000, isrc: "USMIS9900333", playParams: { id: "999000333" } } },
+              ] } } } };
+            }
+          }
+          if (path === "/v1/catalog/kr/songs" && isrc === "USMIS9900333") {
+            return { data: { data: [
+              { id: "999000334", attributes: { name: "MissingIsrcSong", artistName: "MissingIsrcArtist", durationInMillis: 180000, playParams: { id: "999000334" } } },
+            ] } };
+          }
           if (term === "The Marvelettes Please Mr. Postman") {
             return { data: { results: { songs: { data: [
               { id: "9002", attributes: { name: "Please Mr. Postman (Single Version / Mono)", artistName: "The Marvelettes", durationInMillis: 149000, playParams: { id: "9002" } } },
@@ -12527,56 +12549,76 @@ test("browser resolveBrowserAppleSong v3: oficial, Single Version / Mono, 『』
   r.radio.setCapabilities({ apple_music: true });
   await flush(); await flush();
 
-  // 1. Portuguese/Spanish "oficial" artist noise
-  r.radio.sync(track("oficial-seg", { source: "youtube", video: "1".repeat(11), artist: "Tom Jobim Oficial", title: "Samba de Uma Nota Só", seconds: 150, channel: "Tom Jobim Oficial" }));
+  // 1. Portuguese/Spanish "oficial" artist noise (including "Oficial Artist Channel")
+  r.radio.sync(track("oficial-seg", { source: "youtube", video: "1".repeat(11), artist: "Tom Jobim Oficial Artist Channel", title: "Samba de Uma Nota Só", seconds: 150, channel: "Tom Jobim Oficial" }));
   await flush(); await flush(); await flush(); await flush();
   assert.deepEqual(played, ["9001"]);
 
-  // 2. (Single Version / Mono) noise (also guards "\bmr\b" against matching "Mr.")
+  // 2. (Single Version / Mono) noise (also guards against "Mr." and period-less "Mr" matching karaoke)
   r.radio.sync(track("mono-seg", { source: "youtube", video: "2".repeat(11), artist: "The Marvelettes", title: "Please Mr. Postman (Remastered)", seconds: 149 }));
   await flush(); await flush(); await flush(); await flush();
   assert.deepEqual(played, ["9001", "9002"]);
 
-  // 2b. True karaoke (MR) tag still skips resolution
-  const beforeMr = calls.length;
-  r.radio.sync(track("mr-karaoke-seg", { source: "youtube", video: "K".repeat(11), artist: "IU", title: "Palette (MR)", seconds: 217 }));
+  // 2a. Period-less "Me & Mr Jones" (sKmGWPb5N3I) and "Mr Blue Sky" must NOT be skipped as karaoke
+  r.radio.sync(track("mr-jones-seg", { source: "youtube", video: "J".repeat(11), artist: "Amy Winehouse", title: "Me & Mr Jones", seconds: 153 }));
   await flush(); await flush(); await flush(); await flush();
+  assert.deepEqual(played, ["9001", "9002", "9008"]);
+  r.radio.sync(track("mr-blue-seg", { source: "youtube", video: "B".repeat(11), artist: "Electric Light Orchestra", title: "Mr Blue Sky", seconds: 303 }));
+  await flush(); await flush(); await flush(); await flush();
+  assert.deepEqual(played, ["9001", "9002", "9008", "9009"]);
+
+  // 2b. True karaoke MR tags still skip resolution
+  const beforeMr = calls.length;
+  for (const [vid, tTitle] of [
+    ["K", "(MR)"], ["L", "[MR]"], ["M", "{MR}"], ["N", "Palette MR"],
+    ["O", "Palette - MR"], ["P", "Palette (MR Version)"], ["Q", "Palette (MR Ver.)"],
+    ["R", "Palette (Live MR)"], ["S", "Palette (mr/inst)"], ["T", "Palette (MR 반주)"],
+    ["U", "Palette (MR제거)"], ["V", "Palette MR 포함"],
+  ]) {
+    r.radio.sync(track(`mr-karaoke-${vid}`, { source: "youtube", video: vid.repeat(11), artist: "IU", title: tTitle, seconds: 217 }));
+    await flush(); await flush(); await flush(); await flush();
+  }
   assert.equal(calls.length, beforeMr);
 
   // 3. Iterative artist-part leading-prefix strip + 『...』 quotes
   r.radio.sync(track("okdal-seg", { source: "youtube", video: "3".repeat(11), artist: "옥상달빛 / Okdal", title: "옥상달빛/OKDAL『수고했어, 오늘도』", seconds: 215 }));
   await flush(); await flush(); await flush(); await flush();
-  assert.deepEqual(played, ["9001", "9002", "9003"]);
+  assert.deepEqual(played, ["9001", "9002", "9008", "9009", "9003"]);
 
   // 4. Pure-noise right-hand title recovery (etSbOs3aUqI)
   r.radio.sync(track("mad-seg", { source: "youtube", video: "4".repeat(11), artist: '"Mad World" (feat. Gary Jules)', title: "Official Music Video", seconds: 190, channel: "Gary Jules Official" }));
   await flush(); await flush(); await flush(); await flush();
-  assert.deepEqual(played, ["9001", "9002", "9003", "208118932"]);
+  assert.deepEqual(played, ["9001", "9002", "9008", "9009", "9003", "208118932"]);
 
   // 5. channel artist alias (5cvg1qPoOXM)
   r.radio.sync(track("nerd-seg", { source: "youtube", video: "5".repeat(11), artist: "너드커넥션", title: "좋은 밤 좋은 꿈", seconds: 258, channel: "NERD CONNECTION" }));
   await flush(); await flush(); await flush(); await flush();
-  assert.deepEqual(played, ["9001", "9002", "9003", "208118932", "1738889871"]);
+  assert.deepEqual(played, ["9001", "9002", "9008", "9009", "9003", "208118932", "1738889871"]);
 
   // 5b. Negative guard: channel alias MUST NOT match Tier-2 (delta 32s > 15s, <= 45s)
   r.radio.sync(track("chan-t2-seg", { source: "youtube", video: "6".repeat(11), artist: "GhostArtist", title: "Far Song", seconds: 258, channel: "ThirdPartyChannel" }));
   await flush(); await flush(); await flush(); await flush();
-  assert.deepEqual(played, ["9001", "9002", "9003", "208118932", "1738889871"]);
+  assert.deepEqual(played, ["9001", "9002", "9008", "9009", "9003", "208118932", "1738889871"]);
 
   // 6. US -> target storefront ISRC bridge
   r.radio.sync(track("bridge-seg", { source: "youtube", video: "7".repeat(11), artist: "BridgeArtist", title: "BridgeSong", seconds: 164, channel: "BridgeArtist Official" }));
   await flush(); await flush(); await flush(); await flush();
-  assert.deepEqual(played, ["9001", "9002", "9003", "208118932", "1738889871", "306677750"]);
+  assert.deepEqual(played, ["9001", "9002", "9008", "9009", "9003", "208118932", "1738889871", "306677750"]);
 
   // 6b. Negative guard: US hit absent in target storefront must NOT commit US song ID
   r.radio.sync(track("usonly-seg", { source: "youtube", video: "8".repeat(11), artist: "USOnlyArtist", title: "USOnlySong", seconds: 180, channel: "USOnlyArtist Official" }));
   await flush(); await flush(); await flush(); await flush();
-  assert.deepEqual(played, ["9001", "9002", "9003", "208118932", "1738889871", "306677750"]);
+  assert.deepEqual(played, ["9001", "9002", "9008", "9009", "9003", "208118932", "1738889871", "306677750"]);
+
+  // 6c. Negative guard: target filter[isrc] item missing attrs.isrc must be rejected (matches search.py)
+  r.radio.sync(track("misisrc-seg", { source: "youtube", video: "P".repeat(11), artist: "MissingIsrcArtist", title: "MissingIsrcSong", seconds: 180, channel: "MissingIsrcArtist Official" }));
+  await flush(); await flush(); await flush(); await flush();
+  assert.deepEqual(played, ["9001", "9002", "9008", "9009", "9003", "208118932", "1738889871", "306677750"]);
 
   // 4b. Negative guard: "From Me to You" must NOT be treated as pure noise
   r.radio.sync(track("from-seg", { source: "youtube", video: "9".repeat(11), artist: "The Beatles", title: "From Me to You", seconds: 118, channel: "ClassicRock" }));
   await flush(); await flush(); await flush(); await flush();
-  assert.deepEqual(played, ["9001", "9002", "9003", "208118932", "1738889871", "306677750", "9007"]);
+  assert.deepEqual(played, ["9001", "9002", "9008", "9009", "9003", "208118932", "1738889871", "306677750", "9007"]);
 
   // 4c. Negative guard: repaired derivative-only title (Cover) must skip resolution
   const beforeCov = calls.length;
@@ -12584,9 +12626,9 @@ test("browser resolveBrowserAppleSong v3: oficial, Single Version / Mono, 『』
   await flush(); await flush(); await flush(); await flush();
   assert.equal(calls.length, beforeCov);
 
-  // Adversarial O(n) linear-time guard (< 50ms)
+  // Adversarial O(n) linear-time guard (< 50ms), including unclosed opening parens
   const advArtist = Array.from({ length: 400 }, (_, i) => `p${i}`).join("/");
-  const advTitle = Array.from({ length: 20 }, (_, i) => `p${i}`).join(" ") + " Single Version" + " ".repeat(5000) + "x";
+  const advTitle = "(".repeat(10000) + Array.from({ length: 20 }, (_, i) => `p${i}`).join(" ") + " Single Version" + " ".repeat(5000) + "x";
   const t0 = performance.now();
   r.radio.sync(track("adv-seg", { source: "youtube", video: "Z".repeat(11), artist: advArtist, title: advTitle, seconds: 180, channel: "a" + " Oficial".repeat(2000) }));
   await flush(); await flush(); await flush(); await flush();

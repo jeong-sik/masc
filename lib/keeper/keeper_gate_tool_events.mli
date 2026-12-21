@@ -6,9 +6,8 @@
       [record_tool_skipped] (the [Keeper_keepalive_signal] callback).
     - Workspace-scoped durable approval queue reads.
 
-    The ring buffer, rejection event record, and supporting helpers
-    (snapshot, percentile) are intentionally hidden: callers consume the
-    top-level {!t} value only. *)
+    The ring buffer, rejection event record, and its snapshot are
+    intentionally hidden: callers consume the top-level {!t} value only. *)
 
 (** Approval queue snapshot computed from the live pending set.
     [depth] is the count of pending approvals; the percentile fields

@@ -17,6 +17,7 @@
  (wrapped false)
  (libraries
   masc.cost_ledger
+  masc.sample_rank
   dated_jsonl
   dated_jsonl_kept_days
   eio

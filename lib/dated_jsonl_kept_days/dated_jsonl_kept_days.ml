@@ -5,12 +5,12 @@ type day =
 
 let seconds_per_day = 86_400.0
 
-(* [Float.rem] takes the sign of the dividend. Before the epoch, a
-   nonzero remainder puts midnight one day below the truncated multiple. *)
 let require_time ts =
   if not (Float.is_finite ts) then invalid_arg "Dated_jsonl_kept_days: nonfinite time"
 ;;
 
+(* [Float.rem] takes the sign of the dividend. Before the epoch, a
+   nonzero remainder puts midnight one day below the truncated multiple. *)
 let day_of ts =
   require_time ts;
   let remainder = Float.rem ts seconds_per_day in
@@ -41,7 +41,6 @@ type 'a file =
   ; value : 'a
   }
 
-(* Oldest day first; a day's files in the order the store lists them. *)
 type selection =
   { base_dir : string
   ; days : day list
@@ -51,6 +50,7 @@ type selection =
 type 'a t =
   { selection : selection option
   ; files : 'a file array
+      (* Oldest day first; a day's files in the order the store lists them. *)
   }
 
 let empty = { selection = None; files = [||] }
@@ -140,6 +140,8 @@ let capture_selection store ~days files =
   if matches 0 (List.concat after)
   then Ok { base_dir; days; directories }
   else
+    (* The listing itself worked; the files moved under the read. That is the
+       [Read_file] error a caller reads again on, not a store it cannot list. *)
     Error
       (Dated_jsonl.Io_error
          { operation = Dated_jsonl.Check_selection

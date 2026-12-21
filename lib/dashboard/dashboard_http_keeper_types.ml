@@ -67,14 +67,4 @@ let nonempty_string_opt value =
   let trimmed = String.trim value in
   if trimmed = "" then None else Some trimmed
 
-let percentile_sorted_float (sorted : float array) (p : float) : float =
-  let n = Array.length sorted in
-  if n = 0 then 0.0
-  else
-    let rank = p /. 100.0 *. Float.of_int (n - 1) in
-    let lo = int_of_float (floor rank) in
-    let hi = min (lo + 1) (n - 1) in
-    let frac = rank -. Float.of_int lo in
-    sorted.(lo) *. (1.0 -. frac) +. sorted.(hi) *. frac
-
 let decision_tail_max_bytes = 500_000

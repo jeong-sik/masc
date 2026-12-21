@@ -296,25 +296,17 @@ let parse_error_is_schema_violation = function
 
 (* ── Percentile / list helpers ──────────────────────────── *)
 
-let percentile (sorted : float array) (p : float) : float =
-  let n = Array.length sorted in
-  if n = 0
-  then 0.0
-  else (
-    let rank = p /. 100.0 *. Float.of_int (n - 1) in
-    let lo = int_of_float (floor rank) in
-    let hi = min (lo + 1) (n - 1) in
-    let frac = rank -. Float.of_int lo in
-    (sorted.(lo) *. (1.0 -. frac)) +. (sorted.(hi) *. frac))
-;;
-
 let average_opt (arr : float array) =
   let len = Array.length arr in
   if len = 0 then None else Some (Array.fold_left ( +. ) 0.0 arr /. Float.of_int len)
 ;;
 
-let percentile_opt (arr : float array) p =
-  if Array.length arr = 0 then None else Some (percentile arr p)
+let median_and_p95 (arr : float array) =
+  let samples = Measured_samples.create ~capacity:(Array.length arr) () in
+  Array.iter (Measured_samples.add samples) arr;
+  match Measured_samples.summary_in_place Linear ~tail:P95 samples with
+  | None -> None, None
+  | Some { median; tail; maximum = _ } -> Some median, Some tail
 ;;
 
 (* Single-pass [List.length (List.filter pred xs)] equivalent — drops

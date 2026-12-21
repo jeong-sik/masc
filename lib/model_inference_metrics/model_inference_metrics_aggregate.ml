@@ -112,16 +112,13 @@ let aggregate_counted (counted : counted list) : model_stats list =
        let tok_vals =
          List.filter_map (fun e -> e.tok_per_sec) success_entries |> Array.of_list
        in
-       Array.sort Float.compare tok_vals;
        let prompt_vals =
          List.filter_map (fun e -> e.prompt_tok_per_sec) success_entries |> Array.of_list
        in
-       Array.sort Float.compare prompt_vals;
        let hw_vals =
          List.filter_map (fun e -> e.hw_decode_tok_per_sec) success_entries
          |> Array.of_list
        in
-       Array.sort Float.compare hw_vals;
        let peak_vals =
          List.filter_map (fun e -> e.peak_memory_gb) success_entries |> Array.of_list
        in
@@ -129,7 +126,6 @@ let aggregate_counted (counted : counted list) : model_stats list =
        let lat_vals =
          List.filter_map (fun e -> e.latency_ms) success_entries |> Array.of_list
        in
-       Array.sort Float.compare lat_vals;
        let success_count = List.length success_entries in
        let error_count = count_if is_error_entry entries in
        let total_tool_calls =
@@ -181,26 +177,30 @@ let aggregate_counted (counted : counted list) : model_stats list =
            let on_count = count_if (fun x -> x) xs in
            Some (float_of_int on_count /. float_of_int total)
        in
+       let p50_tok_per_sec, p95_tok_per_sec = median_and_p95 tok_vals in
+       let prompt_p50_tok_per_sec, prompt_p95_tok_per_sec = median_and_p95 prompt_vals in
+       let hw_decode_p50_tok_per_sec, hw_decode_p95_tok_per_sec = median_and_p95 hw_vals in
+       let p50_latency_ms, p95_latency_ms = median_and_p95 lat_vals in
        let stats =
          { model_id
          ; entry_count = n
          ; avg_tok_per_sec = average_opt tok_vals
-         ; p50_tok_per_sec = percentile_opt tok_vals 50.0
-         ; p95_tok_per_sec = percentile_opt tok_vals 95.0
+         ; p50_tok_per_sec
+         ; p95_tok_per_sec
          ; prompt_avg_tok_per_sec = average_opt prompt_vals
-         ; prompt_p50_tok_per_sec = percentile_opt prompt_vals 50.0
-         ; prompt_p95_tok_per_sec = percentile_opt prompt_vals 95.0
+         ; prompt_p50_tok_per_sec
+         ; prompt_p95_tok_per_sec
          ; hw_decode_avg_tok_per_sec = average_opt hw_vals
-         ; hw_decode_p50_tok_per_sec = percentile_opt hw_vals 50.0
-         ; hw_decode_p95_tok_per_sec = percentile_opt hw_vals 95.0
+         ; hw_decode_p50_tok_per_sec
+         ; hw_decode_p95_tok_per_sec
          ; max_peak_memory_gb =
              (if Array.length peak_vals = 0
               then None
               else Some peak_vals.(Array.length peak_vals - 1))
          ; thinking_fraction
          ; avg_latency_ms = average_opt lat_vals
-         ; p50_latency_ms = percentile_opt lat_vals 50.0
-         ; p95_latency_ms = percentile_opt lat_vals 95.0
+         ; p50_latency_ms
+         ; p95_latency_ms
          ; total_input_tokens =
              sum_int_opt (List.filter_map (fun e -> e.input_tokens) spend_entries)
          ; total_output_tokens =
@@ -337,7 +337,6 @@ let bucket_counted (counted : counted list) ~(bucket_sec : int) : bucket_metric 
        let lat_vals =
          List.filter_map (fun e -> e.latency_ms) bucket_entries |> Array.of_list
        in
-       Array.sort Float.compare lat_vals;
        let success_count = count_if (fun e -> is_success_entry e) bucket_entries in
        let error_count = count_if is_error_entry bucket_entries in
        let cached_input = cached_input_of_entries spend_entries in
@@ -349,13 +348,14 @@ let bucket_counted (counted : counted list) ~(bucket_sec : int) : bucket_metric 
        let error_rate =
          if n = 0 then 0.0 else Float.of_int error_count /. Float.of_int n
        in
+       let b_p50_latency_ms, b_p95_latency_ms = median_and_p95 lat_vals in
        let bucket =
          { b_ts_start = Float.of_int key *. bsec_f
          ; b_entry_count = n
          ; b_success_count = success_count
          ; b_error_count = error_count
-         ; b_p50_latency_ms = percentile_opt lat_vals 50.0
-         ; b_p95_latency_ms = percentile_opt lat_vals 95.0
+         ; b_p50_latency_ms
+         ; b_p95_latency_ms
          ; b_error_rate = error_rate
          ; b_total_cost_usd = turn_cost_total bucket_entries
          ; b_cache_hit_ratio = cache_hit_ratio

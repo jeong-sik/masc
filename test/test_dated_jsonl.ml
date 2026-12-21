@@ -1298,9 +1298,6 @@ let test_fold_range_appended_sees_only_new_rows () =
   check (list int) "a range with no files reads nothing" [] outside
 ;;
 
-(* [range_day_file_paths] names files without opening them, and it must name
-   exactly the files [iter_range] would read -- a path it omits is a row an
-   incremental caller would never see again. *)
 let test_observed_paths_follow_requested_dates () =
   Eio_main.run @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
@@ -1356,6 +1353,9 @@ let test_range_selects_valid_segments_in_numeric_order () =
     ; "29.001.jsonl"; "29.002.jsonl"; "29.jsonl" ] selected
 ;;
 
+(* [range_day_file_paths] names files without opening them, and it must name
+   exactly the files [iter_range] would read -- a path it omits is a row an
+   incremental caller would never see again. *)
 let test_range_day_file_paths_matches_iter_range () =
   Eio_main.run @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);

@@ -585,7 +585,7 @@ let keeper_cost_row ~window_minutes ~now ~keeper_name reading =
   let paired_cache_samples = ref 0 in
   let zero_cost_reported_samples = ref 0 in
   let sample_count = ref 0 in
-  let latencies_rev = ref [] in
+  let latencies = Measured_samples.create () in
   let metrics_read =
     match reading with
     | Error reason -> Keeper_cost_view.Failed { reason }
@@ -603,7 +603,7 @@ let keeper_cost_row ~window_minutes ~now ~keeper_name reading =
                   | Unread_turn _ -> incr unread_turn_rows
                   | Turn_sample sample ->
                       incr sample_count;
-                      latencies_rev := sample.latency_ms :: !latencies_rev;
+                      Measured_samples.add latencies sample.latency_ms;
                       add_reading cost ~add:( +. ) sample.cost;
                       (match sample.cost with
                        | Reported v when Float.compare v 0.0 = 0 ->
@@ -633,15 +633,7 @@ let keeper_cost_row ~window_minutes ~now ~keeper_name reading =
           ; unread_turn_rows = !unread_turn_rows
           }
   in
-  let latency_arr =
-    let arr = Array.of_list !latencies_rev in
-    Array.sort Float.compare arr;
-    arr
-  in
-  let percentile p =
-    if Array.length latency_arr = 0 then None
-    else Some (percentile_sorted_float latency_arr p)
-  in
+  let latency = Measured_samples.summary_in_place Linear ~tail:P95 latencies in
   let cache_hit_pct =
     if !paired_cache_samples = 0 || !paired_cache_input <= 0
     then None
@@ -664,8 +656,8 @@ let keeper_cost_row ~window_minutes ~now ~keeper_name reading =
     ; cache_creation_tokens = reported_sum cache_creation Fun.id
     ; cache_hit_pct
     ; tokens_samples = sample_counts tokens
-    ; p50_latency_ms = percentile 50.0
-    ; p95_latency_ms = percentile 95.0
+    ; p50_latency_ms = Option.map (fun (s : Measured_samples.summary) -> s.median) latency
+    ; p95_latency_ms = Option.map (fun (s : Measured_samples.summary) -> s.tail) latency
     ; sample_count = !sample_count
     ; metrics_read
     }

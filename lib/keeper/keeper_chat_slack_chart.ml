@@ -247,7 +247,7 @@ let table_pages ~fallback_chars ~fallback_limit ~source (table : Blocks.table_bl
       let text_left = fallback_limit - fallback_chars heading in
       let page rev = String.concat "\n" (heading :: List.rev rev) in
       let rec pack pages rev count cells text = function
-        | [] -> Some (if pages = [] then [source] else List.rev (page rev :: pages))
+        | [] -> Some (List.rev (page rev :: pages))
         | (line, row) :: rest as pending ->
           let cell_cost = row_chars row and text_cost = 1 + fallback_chars line in
           if count < max_body_rows && cell_cost <= cells && text_cost <= text then
@@ -305,6 +305,11 @@ let drawn ~audience ~block_budget ~open_fence source =
         else Option.bind table (data_table ~remaining)
       in
       (match block with
+       | None when open_fence = Hold && Option.fold ~none:false ~some:valid_table table ->
+         (* A table spanning messages ends this message's preview. Sending
+            its source now would require deleting the stream at settlement. *)
+         copy cursor first;
+         List.rev rev
        | None -> walk cursor slots remaining charts rev rest
        | Some (remaining, block) ->
          copy cursor first;

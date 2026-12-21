@@ -1598,15 +1598,15 @@ let adapter_loop_with_transport
         let () = refresh_mentionable_if_idle () in
         (* A chart fence streams only once it is whole, and then as a chart
            at the end, not as code. *)
-        let preview =
-          without_trailing_space (Keeper_chat_slack_chart.split ~open_fence:Hold flushable).text
-        in
+        let drawn = Keeper_chat_slack_chart.split ~open_fence:Hold flushable in
+        let preview = without_trailing_space drawn.text in
         let candidate_wire =
           markdown_of_text ~allow_subteam:true ~mentionable:!stream_mentionable preview
         in
         (* The limit as [reply_pieces] counts it, every mention escaped: text
            past the answer's first piece would not be its prefix. *)
         if String.equal candidate_wire ""
+           || fallback_chars preview + fallback_chars drawn.visual_fallback > slack_post_text_limit
            || utf8_codepoint_count
                 (markdown_of_text ~allow_subteam:false ~mentionable:[] preview)
               > Slack_limits.markdown_text_chars

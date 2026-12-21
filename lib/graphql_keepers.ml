@@ -415,23 +415,25 @@ let attention_of_reading = function
   | Keeper_status_bridge_blocker.Attention_blocked summary ->
       { att_state = Attention_blocked; att_summary = Some (Lazy.force summary) }
 
-let path_rest_of_walk = function
-  | Keeper_turn_driver.Walk_head_serving { runtime_id } ->
+let finite (value : Keeper_roster_row.Finite.t) = (value :> float)
+
+let path_rest_of_reading = function
+  | Keeper_roster_row.Path_serving { runtime_id } ->
       { pr_status = Path_serving
       ; pr_runtime_id = runtime_id
       ; pr_release_at = None
       ; pr_release_basis = None
       }
-  | Keeper_turn_driver.Walk_waits_until { release_at; release_basis; resting_runtime_id } ->
+  | Keeper_roster_row.Path_resting { runtime_id; release_at; release_basis } ->
       { pr_status = Path_resting
-      ; pr_runtime_id = resting_runtime_id
-      ; pr_release_at = Some release_at
+      ; pr_runtime_id = runtime_id
+      ; pr_release_at = Option.map finite release_at
       ; pr_release_basis =
           Some (Keeper_turn_driver.release_basis_to_wire release_basis)
       }
 
-let recent_turns_of_pulse (pulse : Keeper_turn_pulse.pulse) =
-  { rt_known_since = pulse.known_since
+let recent_turns_of_pulse (pulse : Keeper_roster_row.turn_pulse) =
+  { rt_known_since = finite pulse.known_since
   ; rt_slots =
       List.map
         (fun ({ starts_at; tally; causes } : Keeper_turn_pulse.slot) ->
@@ -538,7 +540,7 @@ let roster_row_of_reading ~authz_state ~portrait ~candle_balance ~candle_revisio
         ; rr_last_failure =
             Option.map
               (fun ({ cause; at_unix } : Keeper_roster_row.last_failure) ->
-                { lf_cause = cause; lf_at_unix = at_unix })
+                { lf_cause = cause; lf_at_unix = Option.map finite at_unix })
               ready.last_failure
         ; rr_runtime_blocker_summary = ready.runtime_blocker_summary
         ; rr_runtime_blocker_signature = ready.runtime_blocker_signature
@@ -549,7 +551,7 @@ let roster_row_of_reading ~authz_state ~portrait ~candle_balance ~candle_revisio
                 Yojson.Safe.to_string
                   (Keeper_execution_receipt.runtime_lane_observation_to_yojson observation))
               ready.runtime_lane
-        ; rr_runtime_path_rest = path_rest_of_walk ready.path_rest
+        ; rr_runtime_path_rest = path_rest_of_reading ready.path_rest
         ; rr_operator_disposition =
             Option.map
               (fun (kind, _) -> Keeper_execution_receipt.operator_disposition_kind_to_string kind)
@@ -559,11 +561,11 @@ let roster_row_of_reading ~authz_state ~portrait ~candle_balance ~candle_revisio
               (fun (_, reason) ->
                 Keeper_execution_receipt.operator_disposition_reason_to_string reason)
               ready.disposition
-        ; rr_failing_since = ready.failing_since
+        ; rr_failing_since = Option.map finite ready.failing_since
         ; rr_turn_failure_streak =
             Option.map
               (fun ({ count; since } : Keeper_roster_row.failure_streak) ->
-                { tfs_count = count; tfs_since = since })
+                { tfs_count = count; tfs_since = Option.map finite since })
               ready.turn_failure_streak
         ; rr_recent_turns = Option.map recent_turns_of_pulse ready.recent_turns
         ; rr_keepalive_running = ready.keepalive_running
@@ -621,14 +623,7 @@ let read_keepers_page ~(auth : authorized) ~fresh ~limit ~name ~offset =
   let fresh = Option.value ~default:false fresh in
   let is_admin = Keeper_access.is_admin_session auth.caller in
   let instance = auth.observer_instance_id in
-  let args =
-    `Assoc
-      ([ ("limit", `Int limit); ("detailed", `Bool true); ("fresh", `Bool fresh) ]
-       @
-       match named with
-       | None -> []
-       | Some n -> [ ("name", `String (Keeper_id.Keeper_name.to_string n)) ])
-  in
+  let request : Keeper_tool_surface.list_request = { fresh; named; limit } in
   Domain_pool_ref.submit_io_or_inline ~name:"Graphql_keepers.keepers" (fun () ->
     let candle_obs =
       if is_admin then
@@ -639,61 +634,54 @@ let read_keepers_page ~(auth : authorized) ~fresh ~limit ~name ~offset =
     in
     let candle_lazy = Option.map Lazy.from_val candle_obs in
     match
-      Keeper_tool_surface.observer_page ?candle:candle_lazy ?offset:parsed_offset
-        ~instance ~config:auth.config args
+      Keeper_tool_surface.observer_detailed_page ?candle:candle_lazy
+        ?offset:parsed_offset ~instance ~config:auth.config request
     with
-    | Error (Keeper_tool_surface.Roster_unavailable message) ->
-        Error (Gql_field_error.Keeper_roster_unavailable message)
-    | Error (Keeper_tool_surface.List_rejected message) ->
-        Error (Gql_field_error.Failed message)
-    | Ok { page; portrait; cache_bypassed } -> (
-        match page.body with
-        | Keeper_roster_row.Short_roster _ | Keeper_roster_row.Named_detail _ ->
-            Error
-              (Gql_field_error.Failed
-                 "keeper roster answered a names page to a detailed read")
-        | Keeper_roster_row.Detailed rows ->
-            let candle_balance =
-              match candle_obs with
-              | None -> fun ~keeper:_ -> None
-              | Some obs -> Candle_observe.balance obs
-            in
-            let candle_revision =
-              match candle_obs with
-              | None -> fun ~keeper:_ -> None
-              | Some obs -> Candle_observe.account_revision_reader obs
-            in
-            let window = page.window in
-            Ok
-              { rp_observer_instance_id = instance
-              ; rp_keepers =
-                  List.map
-                    (roster_row_of_reading ~authz_state:auth.authz_state ~portrait
-                       ~candle_balance ~candle_revision)
-                    rows
-              ; rp_count = List.length rows
-              ; rp_total = page.total
-              ; rp_limit = page.limit
-              ; rp_truncated = page.truncated
-              ; rp_offset =
-                  Option.map
-                    (fun (window : Keeper_roster_page.window) -> window.offset)
-                    window
-              ; rp_next_offset =
-                  Option.bind window
-                    (fun (window : Keeper_roster_page.window) -> window.next_offset)
-              ; rp_roster_revision =
-                  Option.map
-                    (fun (window : Keeper_roster_page.window) ->
-                      Keeper_roster_page.scoped_revision ~instance ~admin:is_admin
-                        ~authz_head:(current_authz_head auth.authz_state)
-                        window.roster_revision)
-                    window
-              ; rp_name = Option.map Keeper_id.Keeper_name.to_string page.name
-              ; rp_projection_cache_bypassed = cache_bypassed
-              ; rp_candle = Option.map Candle_observe.summary candle_obs
-              ; rp_candle_decay = Option.bind candle_obs candle_decay_of_observation
-              }))
+    | Error message -> Error (Gql_field_error.Keeper_roster_unavailable message)
+    | Ok { page = detailed; portrait; cache_bypassed } ->
+        let page = Keeper_roster_row.page_of_detailed detailed in
+        let rows = page.body in
+        let candle_balance =
+          match candle_obs with
+          | None -> fun ~keeper:_ -> None
+          | Some obs -> Candle_observe.balance obs
+        in
+        let candle_revision =
+          match candle_obs with
+          | None -> fun ~keeper:_ -> None
+          | Some obs -> Candle_observe.account_revision_reader obs
+        in
+        let window = page.window in
+        Ok
+          { rp_observer_instance_id = instance
+          ; rp_keepers =
+              List.map
+                (roster_row_of_reading ~authz_state:auth.authz_state ~portrait
+                   ~candle_balance ~candle_revision)
+                rows
+          ; rp_count = List.length rows
+          ; rp_total = page.total
+          ; rp_limit = page.limit
+          ; rp_truncated = page.truncated
+          ; rp_offset =
+              Option.map
+                (fun (window : Keeper_roster_page.window) -> window.offset)
+                window
+          ; rp_next_offset =
+              Option.bind window
+                (fun (window : Keeper_roster_page.window) -> window.next_offset)
+          ; rp_roster_revision =
+              Option.map
+                (fun (window : Keeper_roster_page.window) ->
+                  Keeper_roster_page.scoped_revision ~instance ~admin:is_admin
+                    ~authz_head:(current_authz_head auth.authz_state)
+                    window.roster_revision)
+                window
+          ; rp_name = Option.map Keeper_id.Keeper_name.to_string page.name
+          ; rp_projection_cache_bypassed = cache_bypassed
+          ; rp_candle = Option.map Candle_observe.summary candle_obs
+          ; rp_candle_decay = Option.bind candle_obs candle_decay_of_observation
+          })
 
 (* ------------------------------------------------------------------------- *)
 (* Projection helpers for Query.keeperTurns                                  *)

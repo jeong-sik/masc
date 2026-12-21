@@ -492,6 +492,17 @@ type provider_rest =
   ; basis : wait_basis
   }
 
+val stated_walk_rest :
+  ?model_waits:Runtime_candidate_standing.model_wait list ->
+  now:float ->
+  waiting_on:string ->
+  release_at:float ->
+  deferred_runtime_lane option ->
+  provider_rest
+(** The release of a walk that made no provider call. A report during
+    finalization can change the releasing path. An already released walk
+    names that path with [release_at = now] for turn accounting. *)
+
 val provider_rest_of_failure :
   ?model_waits:Runtime_candidate_standing.model_wait list ->
   ?failure_release_at:float ->

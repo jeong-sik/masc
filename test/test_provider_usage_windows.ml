@@ -2998,6 +2998,16 @@ pool-wait = "pool_lane"
       | Ok Keep_retry_wait | Error _ -> fail "the earlier host release was lost")
   in
   check bool "wake the heartbeat on recovery" true (interrupt ~now:release);
+  List.iter
+    (fun deferred ->
+       match Failure.rest_of_turn_failure ~model_waits:(Option.get !terminal).model_waits
+               ~keeper_name ~now:release ~assignment_id ~route:(Failure.failure_route err)
+               ~err deferred with
+       | Quota_rest { release_at; waiting_on; _ } ->
+         check (float 0.) "no time remains" release release_at;
+         check string "the recovered path owns the zero-duration rest" other waiting_on
+       | Seat_contention_rest _ | Not_a_rest -> fail "a zero-call walk is never a crash")
+    [None; Some lane];
   (match decision release with
    | Some (Driver.Dispatch_now { runtime_id }) ->
      check string "dispatch the released path" other runtime_id

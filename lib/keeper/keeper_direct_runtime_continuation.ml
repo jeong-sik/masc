@@ -129,8 +129,8 @@ let rec retry_wait ~keeper_name ~dispatch_snapshot ~lane ~now ~observed =
        A change to the walk alone cannot retire that deadline. *)
     Ok Keeper_owner.Keep_retry_wait
   | Some (waiting_on, release_at) ->
-    let _, revised =
-      Runtime_candidate_standing.earlier_model_release ~now ~waiting_on ~release_at lane.model_waits
+    let { Keeper_turn_driver.release_at = revised; _ } =
+      Keeper_turn_driver.stated_walk_rest ~now ~waiting_on ~release_at (Some lane)
     in
     if Float.compare revised now <= 0 then update_wait ~not_before:None
     else if Option.equal Float.equal retry.not_before (Some revised) then Ok Keeper_owner.Keep_retry_wait

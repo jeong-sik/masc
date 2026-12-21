@@ -751,6 +751,25 @@ let failure_deadline ~observed_at ~quota_reset_at = function
   | Wait_for_stated_release _ | Rotate_now _ | Exhausted_visible_alive _ -> None
 ;;
 
+type provider_rest =
+  { release_at : float
+  ; waiting_on : string
+  ; basis : wait_basis
+  }
+
+let stated_walk_rest ?model_waits ~now ~waiting_on ~release_at deferred =
+  let waits =
+    match model_waits, deferred with
+    | Some waits, _ -> waits
+    | None, Some (lane : deferred_runtime_lane) -> lane.model_waits
+    | None, None -> []
+  in
+  let waiting_on, release_at =
+    Runtime_candidate_standing.earlier_model_release ~now ~waiting_on ~release_at waits
+  in
+  { waiting_on; release_at = Float.max now release_at; basis = Stated_walk_wait waits }
+;;
+
 (* The next dispatch after a failed turn, shared by the heartbeat cycle and
    the chat lane's deferred retry so both answer one failure the same way
    (RFC-provider-path-rest §3.1).
@@ -775,17 +794,11 @@ let next_dispatch_after_failure ?model_waits ?keeper_name ?failure_release_at ~s
   in
   match route, deferred with
   | Route.Wait_for_stated_release { release_at; waiting_on }, _ ->
-    let waits =
-      match model_waits, deferred with
-      | Some waits, _ -> waits
-      | None, Some (lane : deferred_runtime_lane) -> lane.model_waits
-      | None, None -> []
-    in
-    let waiting_on, release_at =
-      Runtime_candidate_standing.earlier_model_release ~now ~waiting_on ~release_at waits
+    let { waiting_on; release_at; basis } =
+      stated_walk_rest ?model_waits ~now ~waiting_on ~release_at deferred
     in
     if Float.compare now release_at < 0 then
-      Some (Wait_until { release_at; waiting_on; basis = Stated_walk_wait waits })
+      Some (Wait_until { release_at; waiting_on; basis })
     else
       Option.map (fun _ -> Dispatch_now { runtime_id = waiting_on }) deferred
   | ( ( Route.Retry_after_observed
@@ -857,12 +870,6 @@ let next_dispatch_after_failure ?model_waits ?keeper_name ?failure_release_at ~s
     , None ) ->
     observed_walk_rest ()
 ;;
-
-type provider_rest =
-  { release_at : float
-  ; waiting_on : string
-  ; basis : wait_basis
-  }
 
 (* The route carries every fact the rest needs. [Hard_quota] comes only from
    the typed [PaymentRequired] and [HardQuota] constructors. An attempt whose

@@ -5,11 +5,13 @@ type day =
 
 let seconds_per_day = 86_400.0
 
-(* Unix time has no leap seconds, so a UTC day starts on a multiple of
-   [seconds_per_day]; [Float.rem] is exact, and so is the subtraction. *)
+(* [Float.rem] takes the sign of the dividend. Before the epoch, a
+   nonzero remainder puts midnight one day below the truncated multiple. *)
 let day_of ts =
-  let starts_at = ts -. Float.rem ts seconds_per_day in
-  { date = Log.format_utc_date_of starts_at; starts_at }
+  let remainder = Float.rem ts seconds_per_day in
+  let multiple = ts -. remainder in
+  let starts_at = if remainder < 0. then multiple -. seconds_per_day else multiple in
+  { date = Jsonl_writer.day_key ~ts:starts_at; starts_at }
 ;;
 
 let days_between ~since ~until =
@@ -76,8 +78,58 @@ let same_kept_files left right =
     right
 ;;
 
+module Months = Map.Make (String)
+
+(* Request each selected month once. A sparse list of dates must not
+   inspect directories for the intervening months. Layout owns all day
+   and rotation syntax, including the order of numbered segments. *)
+let paths_by_date store days =
+  let open Result.Syntax in
+  let rec group months = function
+    | [] -> Ok months
+    | { date; _ } :: rest ->
+      (match Dated_jsonl.Layout.parse_date date with
+       | None -> Error (Dated_jsonl.Invalid_date_range { since = date; until = date })
+       | Some (month, _) ->
+         let extend = function
+           | None -> Some (date, date)
+           | Some (first, last) ->
+             Some ((if String.compare date first < 0 then date else first),
+                   (if String.compare date last > 0 then date else last))
+         in
+         group (Months.update month extend months) rest)
+  in
+  let* months = group Months.empty days in
+  let by_date = Hashtbl.create (List.length days) in
+  let rec list_months = function
+    | [] -> Ok by_date
+    | (month, (since, until)) :: rest ->
+      let* paths = Dated_jsonl.range_day_file_paths_result store ~since ~until in
+      (* Prepend from the newest file so that each day keeps store order. *)
+      List.iter
+        (fun path ->
+          let day = Dated_jsonl.Layout.day_number_of_day_file_name (Filename.basename path) in
+          let date = month ^ "-" ^ day in
+          let others = Option.value (Hashtbl.find_opt by_date date) ~default:[] in
+          Hashtbl.replace by_date date (path :: others))
+        (List.rev paths);
+      list_months rest
+  in
+  list_months (Months.bindings months)
+;;
+
+let previous_files = function
+  | [] -> (fun _ -> None)
+  | [ file ] -> (fun path -> if String.equal path file.path then Some file else None)
+  | kept ->
+    let index = Hashtbl.create (List.length kept) in
+    List.iter (fun file -> Hashtbl.replace index file.path file) kept;
+    Hashtbl.find_opt index
+;;
+
 let refresh store ~days ~init ~f kept =
-  let previous path = List.find_opt (fun (file : _ file) -> String.equal file.path path) kept in
+  let open Result.Syntax in
+  let previous = previous_files kept in
   let rec over_files (day : day) acc = function
     | [] -> Ok acc
     | path :: rest ->
@@ -85,19 +137,28 @@ let refresh store ~days ~init ~f kept =
        | Error _ as error -> error
        | Ok (cursor, value) -> over_files day ({ path; day; cursor; value } :: acc) rest)
   in
-  let rec over_days acc = function
-    | [] ->
-      let next = List.rev acc in
-      if same_kept_files next kept then Ok kept else Ok next
-    | (day : day) :: rest ->
-      (match Dated_jsonl.range_day_file_paths_result store ~since:day.date ~until:day.date with
-       | Error _ as error -> error
-       | Ok paths ->
-         (match over_files day acc paths with
-          | Error _ as error -> error
-          | Ok acc -> over_days acc rest))
+  let* files_rev =
+    match days with
+    | [] -> Ok []
+    | [ day ] ->
+      (* No regrouping by date is necessary for a single day. *)
+      let* paths =
+        Dated_jsonl.range_day_file_paths_result store ~since:day.date ~until:day.date
+      in
+      over_files day [] paths
+    | _ :: _ :: _ ->
+      let* by_date = paths_by_date store days in
+      let rec over_days acc = function
+        | [] -> Ok acc
+        | (day : day) :: rest ->
+          let paths = Option.value (Hashtbl.find_opt by_date day.date) ~default:[] in
+          let* acc = over_files day acc paths in
+          over_days acc rest
+      in
+      over_days [] days
   in
-  over_days [] days
+  let next = List.rev files_rev in
+  if same_kept_files next kept then Ok kept else Ok next
 ;;
 
 let fold kept ~init ~f =

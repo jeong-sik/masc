@@ -1301,6 +1301,29 @@ let test_fold_range_appended_sees_only_new_rows () =
 (* [range_day_file_paths] names files without opening them, and it must name
    exactly the files [iter_range] would read -- a path it omits is a row an
    incremental caller would never see again. *)
+let test_range_selects_valid_segments_in_numeric_order () =
+  Eio_main.run @@ fun env ->
+  Fs_compat.set_fs (Eio.Stdenv.fs env);
+  let store = Dated_jsonl.open_store (temp_store "dated_jsonl_range_rotation") in
+  let directory = Filename.concat (Dated_jsonl.base_dir store) "2024-02" in
+  Fs_compat.mkdir_p directory;
+  let names =
+    [ "29.jsonl"; "28.1000.jsonl"; "29.002.jsonl"; "29.001.jsonl"
+    ; "28.999.jsonl"; "28.jsonl"; "28.0001.jsonl"; "27.jsonl"
+    ; "29.000.jsonl"; "30.jsonl"; "other"; "29.1.jsonl" ]
+  in
+  List.iter (fun name ->
+    Out_channel.with_open_bin (Filename.concat directory name) (fun _ -> ())) names;
+  let selected =
+    Dated_jsonl.range_day_file_paths_result store
+      ~since:"2024-02-28" ~until:"2024-02-29"
+    |> Result.get_ok |> List.map Filename.basename
+  in
+  check (list string) "valid segments then current file on each day"
+    [ "28.999.jsonl"; "28.1000.jsonl"; "28.jsonl"
+    ; "29.001.jsonl"; "29.002.jsonl"; "29.jsonl" ] selected
+;;
+
 let test_range_day_file_paths_matches_iter_range () =
   Eio_main.run @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
@@ -2385,6 +2408,8 @@ let () =
           test_case "today range non-empty" `Quick test_read_range;
           test_case "fold_range_appended sees only new rows" `Quick
             test_fold_range_appended_sees_only_new_rows;
+          test_case "numeric segment selection across leap day" `Quick
+            test_range_selects_valid_segments_in_numeric_order;
           test_case "range_day_file_paths matches iter_range" `Quick
             test_range_day_file_paths_matches_iter_range;
           test_case "malformed dates safe" `Quick test_read_range_malformed;

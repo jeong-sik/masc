@@ -1788,23 +1788,18 @@ let fold_range_file_paths_result ?(refresh = false) t ~since ~until ~init ~f =
       String.compare month since_month >= 0
       && String.compare month until_month <= 0
     in
-    let day_in_range month day =
-      let day_number = day_number_of_day_file_name day in
+    let day_in_range month day_number =
       not
         ((String.equal month since_month
           && String.compare day_number since_day < 0)
          || (String.equal month until_month
              && String.compare day_number until_day > 0))
     in
-    let rec iter_days acc month month_path = function
+    let rec iter_days acc month_path = function
       | [] -> Ok acc
       | day :: rest ->
-        let* acc =
-          if day_in_range month day
-          then f acc (Filename.concat month_path day)
-          else Ok acc
-        in
-        iter_days acc month month_path rest
+        let* acc = f acc (Filename.concat month_path day) in
+        iter_days acc month_path rest
     in
     let rec iter_months acc = function
       | [] -> Ok acc
@@ -1814,12 +1809,9 @@ let fold_range_file_paths_result ?(refresh = false) t ~since ~until ~init ~f =
           list_directory_result ~refresh ~missing_is_empty:false month_path
         in
         let selected_days =
-          days
-          |> List.filter (day_file_name_is_valid ~year ~month:month_number)
-          |> List.filter (day_in_range month)
-          |> List.sort compare_day_files
+          selected_day_files ~year ~month:month_number ~include_day:(day_in_range month) days
         in
-        let* acc = iter_days acc month month_path selected_days in
+        let* acc = iter_days acc month_path selected_days in
         iter_months acc rest
     in
     let* entries =

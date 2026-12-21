@@ -46,6 +46,47 @@ let refresh store ~days kept =
 
 let rows kept = Kept.fold kept ~init:[] ~f:(fun acc _day rows -> acc @ List.rev rows)
 
+let test_sides_of_midnight () =
+  with_store (fun location store ->
+    let since = -86_400.5 in
+    let until = 0. in
+    let days = Kept.days_between ~since ~until in
+    check (list string) "same UTC days on both sides of the epoch"
+      [ "1969-12-30"; "1969-12-31"; "1970-01-01" ]
+      (List.map (fun (d : Kept.day) -> d.date) days);
+    List.iteri (fun i ts ->
+      let d = Kept.day_of ts in
+      check bool "day contains instant" true
+        (d.starts_at <= ts && ts < d.starts_at +. Kept.seconds_per_day);
+      write_line location ~ts (string_of_int i))
+      [ since; -86_400.; -1.; -0.1; 0. ];
+    check (list string) "writer and kept rows agree" [ "0"; "1"; "2"; "3"; "4" ]
+      (rows (refresh store ~days Kept.empty)))
+
+let test_sparse_days_and_replacements () =
+  with_store (fun location store ->
+    let day = Kept.seconds_per_day in
+    let t = fixed_now in
+    let at n = t +. Float.of_int n *. day in
+    let path n = (Dated_jsonl.Store.dated_path location ~ts:(at n)).path in
+    let days = List.map (fun n -> Kept.day_of (at n)) [ 0; 2; 90 ] in
+    List.iter (fun n -> write_line location ~ts:(at n) (string_of_int n)) [ 0; 2; 90 ];
+    (* The omitted day and month are not readable logs. *)
+    Unix.mkdir (path 1) 0o755;
+    Out_channel.with_open_bin (Filename.dirname (path 45)) (fun _ -> ());
+    let first = refresh store ~days Kept.empty in
+    check (list string) "selected files only" [ "0"; "2"; "90" ] (rows first);
+    let again = refresh store ~days first in
+    check bool "unchanged cursors reuse the kept value" true (again == first);
+    let replacement = path 2 ^ ".new" in
+    Out_channel.with_open_bin replacement (fun oc -> output_string oc "3\n");
+    Unix.rename replacement (path 2);
+    let changed = refresh store ~days again in
+    check (list string) "same-length replacement" [ "0"; "3"; "90" ] (rows changed);
+    Sys.remove (path 0);
+    check (list string) "removed file dropped" [ "3"; "90" ]
+      (rows (refresh store ~days changed)))
+
 let test_days_between () =
   let today = Kept.day_of fixed_now in
   let yesterday = Kept.day_of (fixed_now -. Kept.seconds_per_day) in
@@ -114,7 +155,9 @@ let test_days_left_out_are_dropped () =
 let () =
   run "dated_jsonl_kept_days"
     [ ( "kept days"
-      , [ test_case "days between" `Quick test_days_between
+      , [ test_case "UTC midnight and negative fractions" `Quick test_sides_of_midnight
+        ; test_case "sparse days and replacements" `Quick test_sparse_days_and_replacements
+        ; test_case "days between" `Quick test_days_between
         ; test_case "a file is read whole once, then only what it gained" `Quick
             test_a_file_is_read_whole_once_then_only_what_it_gained
         ; test_case "a rotated file is not counted twice" `Quick

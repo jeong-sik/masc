@@ -23,5 +23,10 @@ val compare_month_entries : string -> string -> int
 
 val month_directory_name_is_valid : string -> bool
 val day_file_name_is_valid : year:int -> month:int -> string -> bool
+val selected_day_files :
+  year:int -> month:int -> include_day:(string -> bool) -> string list -> string list
+(** Valid files for the selected two-digit days, in {!compare_day_files}
+    order. Foreign or invalid names are ignored. *)
+
 val entry_is_foreign_to_layout : string -> bool
 val rotated_segment_name : day_prefix:string -> sequence:int -> string

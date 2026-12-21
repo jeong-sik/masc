@@ -1355,7 +1355,7 @@ def refresh_codex_models(binary, source, base_path=None):
         raise SetupError('Codex refresh returned invalid metadata; using cached or bundled metadata.')
 
 
-def release_metadata(source, model_id):
+def releases_by_id(source):
     # Transport compatibility does not establish model publisher identity.
     publisher = None
     if source.get('provider_kind') == 'glm':
@@ -1363,11 +1363,18 @@ def release_metadata(source, model_id):
     elif not source.get('endpoint') and not source.get('provider_kind'):
         publisher = {'codex': 'openai', 'claude_code': 'anthropic'}.get(source.get('choice'))
     catalog = source.get('model_release_catalog')
-    if not publisher or not isinstance(catalog, dict) or catalog.get('schema') != 'masc.model_release_catalog.v1':
-        return None
-    matches = [row.get('release') for row in catalog.get('models', [])
-               if isinstance(row, dict) and row.get('publisher') == publisher and row.get('model_id') == model_id]
-    return matches[0] if len(matches) == 1 else None
+    if (not publisher or not isinstance(catalog, dict) or catalog.get('schema') != 'masc.model_release_catalog.v1'
+            or not isinstance(catalog.get('models'), list)):
+        return {}
+    releases = {}
+    for row in catalog['models']:
+        if not isinstance(row, dict) or row.get('publisher') != publisher:
+            continue
+        model_id = row.get('model_id')
+        if isinstance(model_id, str):
+            # Two claims for the same ID are ambiguous even if they agree.
+            releases[model_id] = None if model_id in releases else row.get('release')
+    return releases
 
 
 def recently_released(model):
@@ -1394,6 +1401,7 @@ def source_models(binary, source, timeout, refresh=False, base_path=None):
     """One source's model list: discovery belongs to the native runtime;
     curated catalog rows lead, workspace bindings are matched onto the rest."""
     choice = source.get('choice')
+    provider_rows = None
     if refresh and choice == 'codex':
         try:
             observed, origin = refresh_codex_models(binary, source, base_path)
@@ -1406,8 +1414,9 @@ def source_models(binary, source, timeout, refresh=False, base_path=None):
         gemini_rows = []
         if binary:
             if source.get('provider_id'):
-                gemini_rows = provider_catalog_models(binary, source['provider_id'])
-            if not gemini_rows:
+                provider_rows = provider_catalog_models(binary, source['provider_id'])
+                gemini_rows = provider_rows
+            if not gemini_rows and source.get('provider_id') != 'gemini':
                 gemini_rows = provider_catalog_models(binary, 'gemini')
         observed = [dict(id=row['id'], label=row.get('label') or row['id'],
                          context=row.get('max_context'),
@@ -1420,59 +1429,78 @@ def source_models(binary, source, timeout, refresh=False, base_path=None):
         can_discover = choice and (source.get('credential_kind', 'none') in ('none', 'env') or source.get('credential_file'))
         observed, origin = native_discover_models(binary, source, timeout) if can_discover else ([], 'Configured models')
 
+    curated = []
+    if source.get('catalog_provider') and source.get('provider_id'):
+        curated = (provider_rows if provider_rows is not None
+                   else provider_catalog_models(binary, source['provider_id']))
+    return merge_model_suggestions(source, observed, curated), origin
+
+
+def merge_model_suggestions(source, observed, curated):
+    """Keep catalog and declaration order within each display group."""
     rows = []
-    curated = provider_catalog_models(binary, source['provider_id']) if source.get('catalog_provider') and source.get('provider_id') else []
-    curated_ids = set()
+    curated_ids = {row['id'] for row in curated}
     if curated:
-        # A named catalog source leads with its curated rows: they carry the
-        # context, efforts and capabilities the runtime entry needs. Served
-        # ids the catalog does not curate still list below, uncurated.
-        curated_ids = {row['id'] for row in curated}
+        first_observation = {}
+        for item in observed:
+            first_observation.setdefault(item['id'], item)
         for row in curated:
-            discovered = next((item for item in observed if item['id'] == row['id']), None)
+            discovered = first_observation.get(row['id'])
             context = (discovered['context'] if discovered and positive_integer(discovered.get('context'))
                        else row.get('max_context'))
-            curated_model = dict(id=row['id'], label=row.get('label') or row['id'],
-                                 context=context, existing=None, catalog=row)
+            model = dict(id=row['id'], label=row.get('label') or row['id'],
+                         context=context, existing=None, catalog=row)
             if discovered is not None:
                 for key in ('supported_reasoning_efforts', 'default_reasoning_effort', 'supports_image_input'):
                     if key in discovered:
-                        curated_model[key] = discovered[key]
-            rows.append(curated_model)
+                        model[key] = discovered[key]
+            rows.append(model)
+
     # An account switch invalidates both membership and effective CLI context.
-    declared_rows = [] if choice in OFFICIAL_CLIENTS and source.get('credential_replaced') else source['rows']
+    choice = source.get('choice')
+    replaced = source.get('credential_replaced')
+    declared = [] if replaced and choice in OFFICIAL_CLIENTS else source['rows']
+    acp = is_acp(choice)
+    matches = {}
+    counts = {}
+    for row in declared:
+        name = row['model']
+        key = (row.get('wire_model', name), row['max_context']) if acp else name
+        matches.setdefault(key, []).append(row)
+        counts[name] = counts.get(name, 0) + 1
+
+    reused = set()
     for model in observed:
         if model['id'] in curated_ids:
             continue
-        if is_acp(choice):
-            existing_rows = [row for row in declared_rows if row.get('wire_model', row['model']) == model['api_name']
-                             and row['max_context'] == model['context']]
-        else:
-            existing_rows = [row for row in declared_rows if row['model'] == model['id']]
-        # A workspace declaration is relevant only in this exact connection.
-        if existing_rows:
-            for existing in existing_rows:
-                context = model['context'] or existing['max_context']
-                label = model['label'] + (' — ' + existing['id'] if len(existing_rows) > 1 else '')
-                rows.append(dict(model, label=label, context=context,
-                                 existing=None if source.get('credential_replaced') else existing))
-        else:
+        key = (model['api_name'], model['context']) if acp else model['id']
+        bindings = matches.get(key)
+        if not bindings:
             rows.append(dict(model, existing=None))
-    for row in declared_rows:
-        if source.get('credential_replaced') and any(item['id'] == row['model'] for item in rows):
             continue
-        if not any(item.get('existing', {}).get('id') == row['id'] for item in rows if item.get('existing')):
-            duplicates = sum(other['model'] == row['model'] for other in declared_rows) > 1
-            label = row['model'] + (' — ' + row['id'] if duplicates else '')
-            rows.append(dict(id=row['model'], label=label,
-                             context=row['max_context'],
-                             existing=None if source.get('credential_replaced') else row))
+        for binding in bindings:
+            label = model['label'] + (' — ' + binding['id'] if len(bindings) > 1 else '')
+            rows.append(dict(model, label=label, context=model.get('context') or binding['max_context'],
+                             existing=None if replaced else binding))
+            reused.add(binding['id'])
+
+    offered = {row['id'] for row in rows} if replaced else set()
+    for row in declared:
+        name = row['model']
+        if row['id'] in reused or name in offered:
+            continue
+        label = name + (' — ' + row['id'] if counts[name] > 1 else '')
+        rows.append(dict(id=name, label=label, context=row['max_context'], existing=None if replaced else row))
+        if replaced:
+            offered.add(name)
+
+    releases = releases_by_id(source)
     for row in rows:
-        # Rejoin even catalog suggestions through this connection's publisher;
-        # never retain evidence from an unrelated transport-compatible source.
-        row['release'] = release_metadata(source, row.get('api_name') or row['id'])
+        # Release evidence belongs to this connection's publisher only.
+        name = row.get('api_name') or row['id']
+        row['release'] = releases.get(name) if isinstance(name, str) else None
     rows.sort(key=lambda row: (not bool(row.get('existing')), not row.get('wizard_default'), not recently_released(row)))
-    return rows, origin
+    return rows
 
 
 def resolve_model_spec(source, model, timeout, binary=None, base_path=None):

@@ -34,6 +34,7 @@ import {
   resolveWorkspaceUrl,
   scheduleForbiddenRoleRecheck,
 } from './auth'
+import { GRAPHQL_CLIENT_HEADERS } from './graphql-client'
 import { apiGet, apiMutate, type ApiError } from './transport'
 
 /**
@@ -297,6 +298,7 @@ function executeGraphqlOperation(
     const request = useGet
       ? apiGet<unknown>(getPath, {
           cache: noStore ? 'no-store' : 'no-cache',
+          headers: GRAPHQL_CLIENT_HEADERS,
           signal: controller.signal,
           timeoutMs,
           fetchImpl,
@@ -309,7 +311,7 @@ function executeGraphqlOperation(
             variables,
             ...(operationName ? { operationName } : {}),
           },
-          { signal: controller.signal, timeoutMs, fetchImpl },
+          { headers: GRAPHQL_CLIENT_HEADERS, signal: controller.signal, timeoutMs, fetchImpl },
         )
 
     void request.then(

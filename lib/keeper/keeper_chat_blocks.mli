@@ -140,6 +140,13 @@ type connector_projection =
   | Connector_status of status_block
   | Connector_no_visible_reply
 
+val connector_delivery :
+  turn_outcome:Keeper_turn_outcome.t ->
+  reply:string option ->
+  connector_projection * Connector_laws.media_disposition
+(** The reply and its media permission are one decision. Only the text of
+    a visible answer can pass through, with its whitespace intact. *)
+
 val connector_projection :
   turn_outcome:Keeper_turn_outcome.t ->
   reply:string option ->

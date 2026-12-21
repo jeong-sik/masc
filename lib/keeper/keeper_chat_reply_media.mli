@@ -2,11 +2,6 @@
     Inbound files, user uploads and tool captures require a separate,
     authorized post. Loading never fetches an external URL. *)
 
-type disposition = Connector_laws.media_disposition = Include_media | Omit_media
-val disposition : Keeper_turn_outcome.t -> disposition
-(** Only a settled answer or a media-only turn may carry files. A restart,
-    a status and a delivery already made elsewhere carry none. *)
-
 type item =
   { dedup_key : string
   ; filename : string

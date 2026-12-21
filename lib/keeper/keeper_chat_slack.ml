@@ -1196,8 +1196,6 @@ let adapter_loop_with_transport
      that carried it failed. The next call on their message carries them. *)
   let unsent = ref [] in
   let draft = ref Keeper_chat_reply_draft.empty in
-  (* The turn Reply_details names: the feedback buttons rate it. *)
-  let answer_turn = ref None in
   let acc_blocks = ref [] in
   let acc_media = ref Reply_media.empty in
   let media_error = ref None in
@@ -1269,7 +1267,6 @@ let adapter_loop_with_transport
         false items
   in
   let ownership = ref (Keeper_chat_response_ownership.create ()) in
-  let media_disposition = ref Reply_media.Omit_media in
   let awaiting_approval = ref false in
   let open_approvals = ref [] in
   let approval_messages : posted_approval String_map.t ref =
@@ -2337,33 +2334,30 @@ let adapter_loop_with_transport
         (* The reply is settled once, at Run_finished, from Reply_details. *)
         loop ()
     | Reply_details details ->
-        media_disposition := Reply_media.disposition details.turn_outcome;
-        (awaiting_approval :=
-           match details.turn_outcome with
-           | Keeper_turn_outcome.Awaiting_gate_approval -> true
-           | Keeper_turn_outcome.Terminal_effect_settled
-           | Keeper_turn_outcome.Visible_reply
-           | Keeper_turn_outcome.No_visible_reply
-           | Keeper_turn_outcome.Continuation_checkpoint
-           | Keeper_turn_outcome.Input_restart -> false);
         draft := Keeper_chat_reply_draft.settle !draft details;
-        answer_turn := Some details.turn_ref;
+        (* Approval waits can also end on cancellation or a closed bus. *)
+        awaiting_approval :=
+          (match Keeper_chat_reply_draft.final !draft with
+           | Some (Keeper_chat_blocks.Connector_status { kind = Awaiting_gate_approval }) -> true
+           | None | Some (Connector_text _ | Connector_no_visible_reply
+                        | Connector_status { kind = Continuation_checkpoint }) -> false);
         loop ()
     | Run_finished { run_id = _ } ->
         settle_open_approval_messages ~outcome_label:"실행 종료로 취소됨" ();
+        let final = Keeper_chat_reply_draft.delivery !draft in
         let event_blocks, uploaded_media =
-          match !media_disposition with
-          | Reply_media.Omit_media ->
+          match final.media with
+          | Connector_laws.Omit_media ->
             drop_pending_media ~because:"this outcome carries no reply media";
             [], false
           | Include_media -> List.rev !acc_blocks, flush_pending_media ()
         in
         let result, visible =
-          match Keeper_chat_reply_draft.final !draft with
+          match final.projection with
           | Some (Keeper_chat_blocks.Connector_text reply) ->
             (* The answer, and only the answer, can be rated. *)
             let feedback =
-              match !answer_turn with
+              match final.answer_turn with
               | None -> []
               | Some turn ->
                 (match Slack_feedback.buttons_block ~keeper_name ~turn with
@@ -2416,7 +2410,7 @@ let adapter_loop_with_transport
         (if visible then
            let answer =
              match result with
-             | Ok () -> Keeper_chat_reply_draft.answer_turn !draft
+             | Ok () -> final.answer_turn
              | Error _ -> None
            in
            on_visible_reply ~answer result);
@@ -2445,13 +2439,11 @@ let adapter_loop_with_transport
         unsent := [];
         recarry_card_ids := [];
         Pacing.restart pacing;
-        media_disposition := Reply_media.Omit_media;
         update_activity Session_processing;
         (* A new run's work is its own. *)
         tool_trail := Keeper_chat_tool_trail.for_channel ();
         cards := Keeper_chat_slack_cards.create ();
         draft := Keeper_chat_reply_draft.empty;
-        answer_turn := None;
         acc_blocks := [];
         drop_pending_media ~because:"a new run started before this one finished";
         ownership := Keeper_chat_response_ownership.create ();
@@ -2463,7 +2455,6 @@ let adapter_loop_with_transport
         (match !last_activity_status with
          | Some Session_suspended -> update_activity Session_processing
          | Some (Session_processing | Session_active | Session_closed) | None -> ());
-        media_disposition := Reply_media.Omit_media;
         Pacing.restart pacing;
         ownership := Keeper_chat_response_ownership.retire_attempt !ownership;
         draft := Keeper_chat_reply_draft.attempt_restarted !draft;

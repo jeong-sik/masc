@@ -151,7 +151,17 @@ type media_disposition =
 | Include_media
 | Omit_media
 
-val media_for : turn_outcome -> media_disposition
+type 'a reply_body =
+| Answer_text of 'a
+| Show_checkpoint
+| Show_approval
+| No_body
+
+val reply_plan :
+  turn_outcome -> 'a1 option -> 'a1 reply_body * media_disposition
+
+val retire_settlement :
+  ('a1 * media_disposition) option -> ('a1 * media_disposition) option
 
 type reply_receipt =
 | No_receipt

@@ -1043,7 +1043,8 @@ let test_assign_tool_refuses_an_unknown_runtime_with_the_choices () =
 ;;
 
 (* [openai.small] is declared in runtime.toml, but this catalog has no row for
-   its model: the runtime is degraded, and the tool refuses it. *)
+   its model. Loaded the way the server boots, the runtime leaves the active
+   set and resolves as Unavailable, and the tool refuses it. *)
 let catalog_without_small =
   {|
 [[models]]
@@ -1066,6 +1067,11 @@ supports_structured_output = true
 
 let test_assign_tool_refuses_a_runtime_whose_model_is_not_in_the_catalog () =
   with_runtime_file ~catalog:catalog_without_small (fun path ->
+    (match Runtime.init_default_degraded_report ~config_path:path with
+     | Ok (Runtime.Initialized_degraded _) -> ()
+     | Ok Runtime.Initialized -> Alcotest.fail "openai.small should leave the active set"
+     | Error error ->
+       Alcotest.failf "degraded boot failed: %s" (Runtime.strict_init_error_to_string error));
     let before = Fs_compat.load_file path in
     (match Assign.assign ~runtime_config_path:path ~keeper_name:"routingtest" ~runtime_id:"openai.small" with
      | Assign.Runtime_unavailable { previous; runtime_id } ->

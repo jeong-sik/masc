@@ -768,6 +768,27 @@ let test_slack_fallback_needs_the_current_owner_and_workspace () =
   List.iter run [ `Unchanged; `Unlinked; `Moved ]
 ;;
 
+let test_post_history_survives_a_missing_receipt () =
+  with_slack_owner @@ fun _clock config _fixture _link ->
+  let base_path = config.Workspace.base_path and keeper_name = "alpha" in
+  let ask_id = ask_in_turn ~config ~keeper_name ~continuation_channel:(slack_thread ())
+    ~turn_kind:Turn_record.Direct () in
+  let blocked = Filename.concat (Common.masc_dir_from_base_path ~base_path) "keeper_ask/delivery" in
+  Fs_compat.save_file blocked "a regular file, not a directory";
+  let posted = ref None in
+  let result = replay_held_question ~config
+    ~slack_send:(fun ~thread_ts:_ ~channel:_ ~content ~blocks:_ ~mention_user_ids:_ ->
+      posted := Some content;
+      Ok (Some "1765960001.000400")) in
+  check bool "delivery cannot be retried" true
+    (result.failure_effect_disposition = Tool_result.Proven_post_effect);
+  let rows = Keeper_chat_store.load ~base_dir:base_path ~keeper_name in
+  check bool "the posted row remains in the timeline" true
+    (List.exists (fun (r : Keeper_chat_store.chat_message) -> !posted = Some r.content) rows);
+  check bool "dashboard can still answer" true
+    (Keeper_ask_store.settled ~base_path ~keeper_name ~ask_id = Some Open)
+;;
+
 let test_slack_owner_submission_uses_the_posted_message () =
   with_slack_owner @@ fun clock config _fixture _link ->
   let module Gateway = Server_slack_in_process_gateway in
@@ -1742,6 +1763,8 @@ let () =
             test_slack_fallback_needs_the_current_owner_and_workspace
         ; test_case "Slack owner receives private refusals and answers the original post" `Quick
             test_slack_owner_submission_uses_the_posted_message
+        ; test_case "post history survives a receipt failure" `Quick
+            test_post_history_survives_a_missing_receipt
         ; test_case "a question Slack cannot show is still recorded" `Quick
             test_a_question_slack_cannot_show_is_still_recorded
         ; test_case "a question asked elsewhere is not posted" `Quick

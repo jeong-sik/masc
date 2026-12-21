@@ -138,7 +138,19 @@ let allows_none = function
 let account_error ~limit ~none_supported ~declaration refusal =
   match limit with
   | None | Some Workspace ->
-    config_error ~field:"keeper.tools.native" (Runtime_account_access.native_refusal_to_string refusal)
+    (* A read probe establishes the workspace restriction for both read
+       and full. Report the operator's request even when the probe or
+       approval mode checked only the lower client floor. *)
+    let open Runtime_account_access in
+    let refusal =
+      match declaration, refusal with
+      | Profile (Some ((Native_read | Native_full) as requested)), Native_tools_reach_person_homes _ ->
+        Native_tools_reach_person_homes requested
+      | (Profile (None | Some Native_none) | Required _), Native_tools_reach_person_homes _
+      | (Profile _ | Required _), (Native_unpublished | Native_tools_reach_other_homes _ | Person_homes_unread _) ->
+        refusal
+    in
+    config_error ~field:"keeper.tools.native" (native_refusal_to_string refusal)
   | Some (Operator | Person) ->
     let reason =
       match declaration with

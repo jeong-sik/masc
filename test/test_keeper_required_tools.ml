@@ -501,6 +501,31 @@ explicit-full-keeper = "native_fallback_fixture"
        | Some { Required.reason = Required.Native_tools_cannot_be_disabled; _ } -> true
        | Some _ | None -> false) !explicit_errors);
   check bool "codex fixture never launched on explicit native=read" false (Sys.file_exists codex_marker);
+  let keeper_name = "explicit-full-keeper" in
+  let modes = Keeper_tool_approval_mode.shared () in
+  let previous = Keeper_tool_approval_mode.resolve modes ~keeper_name in
+  let set mode =
+    match Keeper_tool_approval_mode.set modes ~base_path:root ~actor:"test" ~keeper_name mode with
+    | Ok _ -> ()
+    | Error detail -> fail detail
+  in
+  Fun.protect ~finally:(fun () -> set previous) (fun () ->
+    List.iter (fun mode ->
+      set mode;
+      let projected =
+        match surface keeper_name with
+        | Unavailable missing -> missing.detail
+        | Available result -> failf "unexpected surface on %s" result.runtime_id
+      in
+      match run_for ~errors:(ref []) keeper_name with
+      | Error (Agent_core.Error.Config (InvalidConfig { field = "keeper.tools.native"; detail }) as error) ->
+        check string "refusal identifies the requested posture"
+          (Runtime_account_access.native_refusal_to_string (Native_tools_reach_person_homes Native_full)) detail;
+        check string "the refusal explains the same request on both paths"
+          (Agent_core.Error.to_string error) projected
+      | Error error -> fail (Agent_core.Error.to_string error)
+      | Ok result -> failf "dispatched native full on %s" result.selected_runtime_id)
+      [Keeper_tool_approval_mode.Yolo; Auto]);
   let accounts = Filename.concat (Common.masc_dir_from_base_path ~base_path:root) "accounts/fixture" in
   let expect_refusal name =
     (match run_for ~errors:(ref []) name with

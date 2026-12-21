@@ -297,6 +297,25 @@ val handle_query :
     ([Server_observer_scope.instance_id]); it defaults to
     {!Build_identity.runtime_instance_id} when omitted. *)
 
+(** RFC the-registry-knows-who-reads-each-field §3.5 「받기」: the document a
+    request names, by its text or by a persisted document id. *)
+type request_document = Query_text of string | Document_id of string
+
+val request_document :
+  query:string option ->
+  document_id:string option ->
+  (request_document, http_response) result option
+(** [None] when the request names neither; a 400 when it names both. *)
+
+val document_query :
+  find_document:(string -> (string, Dashboard_graphql_documents.lookup_error) result) ->
+  request_document ->
+  (string, http_response) result
+(** The text to run. An id [find_document] does not answer is a 400 whose
+    error has [extensions.code] [UNKNOWN_DOCUMENT], or
+    [DOCUMENTS_UNAVAILABLE] when the server has no usable document file;
+    nothing runs. *)
+
 val handle_query_http :
   config:Workspace.config ->
   caller:Auth_gate.authenticated ->
@@ -356,6 +375,7 @@ val handle_request_http :
   ?authz_state:Authz_state.t ->
   ?observer_instance_id:string ->
   ?usage_client:Graphql_hive_usage_report.client ->
+  find_document:(string -> (string, Dashboard_graphql_documents.lookup_error) result) ->
   string ->
   http_response
 (** Like {!handle_request}, returning {!http_response} for HTTP handlers.
@@ -383,10 +403,14 @@ val handle_request :
   ?reads_attachment:(Attachment_store.t -> Attachment_store.meta -> bool) ->
   ?authz_state:Authz_state.t ->
   ?observer_instance_id:string ->
+  find_document:(string -> (string, Dashboard_graphql_documents.lookup_error) result) ->
   string ->
   response
-(** Parse a JSON HTTP POST body ([\{ "query": ..., "variables"?, "operationName"? \}])
-    and dispatch to {!handle_query}. Rejects non-object [variables]. *)
+(** Parse a JSON HTTP POST body ([\{ "query": ..., "variables"?, "operationName"? \}]
+    or [\{ "documentId": ..., ... \}]) and dispatch to {!handle_query}. A
+    [documentId] is looked up with [find_document] ({!document_query});
+    both fields together are refused ({!request_document}). Rejects
+    non-object [variables]. *)
 
 module For_testing : sig
   val with_memo_load_observer : (string -> unit) -> (unit -> 'a) -> 'a

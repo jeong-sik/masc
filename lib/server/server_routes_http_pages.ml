@@ -1131,9 +1131,17 @@ let graphql_usage_client request =
   Graphql_api.usage_client_of_headers
     (Httpun.Headers.get request.Httpun.Request.headers)
 
+(* RFC the-registry-knows-who-reads-each-field §3.5 「찾기」 2: the Dashboard
+   bundle this server serves answers a document id. *)
+let find_graphql_document = Dashboard_graphql_documents.find
+
 let handle_get_graphql state request reqd =
   let prefers_graphql_response = prefers_graphql_response_json request in
-  match Server_utils.query_param request "query" with
+  match
+    Graphql_api.request_document
+      ~query:(Server_utils.query_param request "query")
+      ~document_id:(Server_utils.query_param request "documentId")
+  with
   | None ->
       if get_without_query_wants_json_error request then
         let body =
@@ -1150,9 +1158,18 @@ let handle_get_graphql state request reqd =
         respond_graphql_no_store ~prefers_graphql_response request reqd
           `Bad_request body
       else handle_get_graphql_playground request reqd
-  | Some query ->
-      with_graphql_caller reqd
-      @@ fun caller reads_keeper board_reader reads_attachment authz_state ->
+  | Some (Error response) ->
+      respond_graphql_no_store_payload ~prefers_graphql_response request reqd
+        `Bad_request response.Graphql_api.http_payload
+  | Some (Ok document) ->
+      with_graphql_caller reqd @@ fun caller reads_keeper board_reader reads_attachment authz_state ->
+      match Graphql_api.document_query ~find_document:find_graphql_document document with
+      | Error response ->
+          respond_graphql_no_store_payload ~prefers_graphql_response request reqd
+            (graphql_effective_status ~prefers_graphql_response response
+              :> Httpun.Status.t)
+            response.Graphql_api.http_payload
+      | Ok query ->
       let operation_name =
         match Server_utils.query_param request "operationName" with
         | None | Some "" -> None
@@ -1233,7 +1250,8 @@ let handle_post_graphql state request reqd =
         ~tool_series:(read_tool_series ~config)
         ~models_metrics:(read_models_metrics ~config) ~reads_keeper
         ~board_reader ~reads_attachment ~authz_state ~observer_instance_id
-        ?usage_client:(graphql_usage_client request) body_str
+        ?usage_client:(graphql_usage_client request)
+        ~find_document:find_graphql_document body_str
     in
     let status =
       (graphql_effective_status ~prefers_graphql_response response

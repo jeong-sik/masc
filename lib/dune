@@ -186,6 +186,7 @@
   graphql
   graphql_parser
   masc.graphql_hive_usage
+  masc.graphql_persisted_documents
   bigstringaf
   unix
   threads

@@ -148,6 +148,7 @@ let test_which_requests_count () =
             ~query:"{ __typename }" ());
        ignore
          (Graphql_api.handle_request_http ~config ~caller ~usage_client:client
+            ~find_document:(fun id -> Alcotest.failf "this request names no document id: %s" id)
             {|{"query":"{ __typename }"}|});
        ask "{ __typename }";
        let clients =

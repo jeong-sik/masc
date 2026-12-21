@@ -442,6 +442,7 @@ let start_graphql_hive_publish ~sw ~clock ~base_path =
         }) ->
     (match Build_identity.embedded_commit with
      | None ->
+       Graphql_hive_publisher.install_running Graphql_hive_publisher.No_stamped_commit;
        Log.Server.warn "graphql_hive: schema publish off: the server binary has no stamped commit"
      | Some commit ->
        let post ~headers ~body =
@@ -475,6 +476,8 @@ let start_graphql_hive_publish ~sw ~clock ~base_path =
            ~post
            ~now:(fun () -> Eio.Time.now clock)
        in
+       Graphql_hive_publisher.install_running
+         (Graphql_hive_publisher.Started (fun () -> Graphql_hive_publisher.status publisher));
        Eio.Fiber.fork_daemon ~sw (fun () ->
          (try
             Graphql_hive_publisher.run

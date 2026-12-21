@@ -93,6 +93,17 @@ val run : sleep:(float -> unit) -> on_status:(status -> unit) -> 'stamp t -> uni
     status once; a stopped publisher that keeps its status calls it no
     more. *)
 
+(** Where the server's publish stands, for the operator's Hive status read
+    (RFC §5 stage 1c). The server installs it once; the status itself stays
+    in the publisher. *)
+type running =
+  | Not_started  (** the engine is not ready yet, or publish is off *)
+  | No_stamped_commit  (** the binary carries no commit, so layer 1 is off *)
+  | Started of (unit -> status option)
+
+val install_running : running -> unit
+val running : unit -> running
+
 val dirname : string
 (** ["graphql-hive"]: the folder under [<base-path>/.masc] for the pair. *)
 

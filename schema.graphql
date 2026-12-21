@@ -2426,6 +2426,81 @@ type GoalsSnapshot {
   rollup: GoalRollup!
 }
 
+union GraphqlHivePublish = GraphqlHivePublishOff | GraphqlHivePublishPublished | GraphqlHivePublishRetrying | GraphqlHivePublishSkipped | GraphqlHivePublishStopped | GraphqlHivePublishWaiting
+
+type GraphqlHivePublishOff {
+  offReason: GraphqlHivePublishOffReason!
+}
+
+enum GraphqlHivePublishOffReason {
+  SETTINGS
+  NO_STAMPED_COMMIT
+  NOT_STARTED
+}
+
+type GraphqlHivePublishPublished {
+  at: Float!
+  initial: Boolean!
+  valid: Boolean!
+  link: String
+  pairWriteError: String
+}
+
+type GraphqlHivePublishRetrying {
+  at: Float!
+  retryReason: GraphqlHiveRetryReason!
+  httpStatus: Int
+  nextInSeconds: Float!
+  detail: String!
+}
+
+type GraphqlHivePublishSkipped {
+  sdlSha256: String!
+}
+
+type GraphqlHivePublishStopped {
+  at: Float!
+  stopReason: GraphqlHiveStopReason!
+  httpStatus: Int
+  detail: String!
+}
+
+type GraphqlHivePublishWaiting {
+  at: Float!
+  detail: String!
+}
+
+enum GraphqlHiveRetryReason {
+  NO_RESPONSE
+  SERVER_ERROR
+  RATE_LIMITED
+  PUBLISH_BUSY
+}
+
+enum GraphqlHiveSettingsState {
+  NOT_READ
+  ABSENT
+  REFUSED
+  CONFIGURED
+}
+
+type GraphqlHiveStatus {
+  settings: GraphqlHiveSettingsState!
+  target: String
+  settingsProblems: [String!]!
+  publish: GraphqlHivePublish!
+}
+
+enum GraphqlHiveStopReason {
+  REFUSED_STATUS
+  ERRORS_IN_BODY
+  REJECTED
+  UNKNOWN_TYPENAME
+  UNREADABLE_BODY
+  ANSWER_TOO_LARGE
+  NOT_SENT
+}
+
 type GroupHasMembers {
   id: String!
   members: [String!]!
@@ -6442,6 +6517,7 @@ type Query {
   goals: GoalsResult!
   keeperGroups: KeeperGroupsResult!
   verificationRuns: VerificationRunsResult!
+  graphqlHiveStatus: GraphqlHiveStatus!
   verificationRocq: VerificationRocqSnapshot!
   verificationEvidence(taskId: String!, verificationId: String!): VerificationEvidence!
   verificationSummary: VerificationSummaryResult!

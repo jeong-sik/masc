@@ -20,12 +20,14 @@ val resolve_server_default_base_path : string -> string
 val is_temp_scratch_dir : string -> bool
 (** [is_temp_scratch_dir p] is true when [p] is (or is under) a scratch/temp
     directory such as the OS temp dir, [/tmp], [/var/tmp] or [/dev/shm]. *)
+
 val resolved_base_escapes_temp_request : string -> string -> bool
 (** [resolved_base_escapes_temp_request requested resolved] is true when
     [requested] is a scratch/temp directory but [resolved] is not — i.e. a
     temp-dir base request resolved outside temp. task-351 guard: such a
     resolution must never be honoured, or a test harness can rewrite a live
     workspace (2026-08-25 04:38:30Z incident). *)
+
 type base_path_source =
   | Explicit of string
       (** A [--base] or [--base-path] value that the adopted workspace must
@@ -36,8 +38,9 @@ type base_path_source =
 
 val runtime_base_path : base_path_source -> string
 (** Resolve the workspace path used for runtime state. Linked worktrees share
-    the main checkout's state, while the temp-directory escape guard keeps a
-    scratch request inside its requested directory. *)
+    the main checkout's state. A temporary request stays under a temporary
+    root, which may be a different directory. *)
+
 val sanitize_namespace_segment : string -> string
 (** A bounded filesystem path segment for a logical name.
 
@@ -51,10 +54,25 @@ val sanitize_namespace_segment : string -> string
 val namespace_segment_max_length : int
 (** Longest canonical segment kept verbatim. Beyond it the segment is the
     truncated fold plus a digest, which stays inside a filesystem component. *)
+
 val backend_config_for : string -> Backend_types.config
 val memory_backend_fallback : Backend_types.config -> storage_backend
 val create_backend : Backend_types.config -> (storage_backend, Backend_types.error) result
+
+val with_scratch_config :
+  ?temp_dir:string -> fs:Eio.Fs.dir_ty Eio.Path.t -> (config -> 'a) -> 'a
+(** Allocate a fresh directory below [temp_dir] (the OS temporary directory
+    by default) and give the callback a filesystem config rooted exactly there.
+    This never adopts a workspace, looks up the default, resolves a Git root
+    or caches a backend. Close any dependent switches inside the callback.
+    Cleanup runs on return, exception or Eio cancellation. If a different
+    directory now occupies the path, cleanup refuses to remove it.
+    Code that takes an implicit workspace still uses the process selection. *)
+
 val reset_default_config_cache : unit -> unit
 val default_config : string -> config
+(** Resolve an ambient request. The process workspace can replace the supplied
+    path. Use {!with_scratch_config} for temporary writers and benchmarks. *)
+
 val default_config_uncached :
   ?on_backend_ready:(storage_backend -> unit) -> string -> config

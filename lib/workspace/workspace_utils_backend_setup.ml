@@ -385,38 +385,55 @@ let reset_default_config_cache () =
   with_default_config_cache_lock (fun () ->
     Hashtbl.clear default_config_cache)
 
-let build_default_config base_path =
-  (* Resolve to git root for worktree support - all worktrees share same .masc/ *)
-  let resolved_path = runtime_base_path (Ambient base_path) in
-  adopt_for_test_executable resolved_path;
-  let backend_config = backend_config_for resolved_path in
-  (* #10919: this factory is invoked per tool dispatch (callers include
-     mcp_server_eio_call_tool and mcp_tool_runtime_workspace) — 1745 inits /
-     2 days = 3490 INFO events for what is conceptually a static config.
-     Demote the success
-     path to DEBUG; the failure / fallback paths below stay at
-     WARN so operators still see degraded backend selection.  A
-     per-base_path memoization patch (root fix for the per-call
-     factory pattern itself) is left for a follow-up since it needs
-     concurrency-safe state and broader test coverage. *)
-  Log.Backend.debug "MASC Backend: filesystem";
-  let backend =
-    match create_backend backend_config with
+let config_for ~workspace_path ~base_path ~make_backend =
+  let backend_config = backend_config_for base_path in
+  let backend = make_backend backend_config in
+  { base_path; workspace_path; lock_expiry_minutes = 2; backend_config; backend }
+
+let with_scratch_config ?temp_dir ~fs f =
+  let parent =
+    match temp_dir with
+    | Some path -> path
+    | None -> Filename.get_temp_dir_name ()
+  in
+  (* Resolve the parent before allocating its child so a later change to the
+     working directory or to a parent alias cannot redirect cleanup. *)
+  let temp_dir = Unix.realpath parent |> Env_config_core.base_path_prod_guard in
+  let base_path = Filename.temp_dir ~temp_dir "masc-scratch-" "" in
+  let owned = Unix.lstat base_path in
+  let cleanup () =
+    match Unix.lstat base_path with
+    | exception Unix.Unix_error (Unix.ENOENT, _, _) -> ()
+    | now when now.st_kind = Unix.S_DIR
+               && now.st_dev = owned.st_dev && now.st_ino = owned.st_ino ->
+        Fs_compat.remove_tree base_path
+    | _ -> failwith ("scratch directory replaced before cleanup: " ^ base_path)
+  in
+  Fun.protect ~finally:(fun () -> Eio.Cancel.protect cleanup)
+    (fun () ->
+      let make_backend (cfg : Backend_types.config) =
+        (* A benchmark that cannot open its own store must fail here.
+           Never fall back to the process-wide Memory table. *)
+        Eio.Path.mkdir ~perm:0o700 Eio.Path.(fs / cfg.base_path);
+        FileSystem (Backend.FileSystem.create ~fs cfg)
+      in
+      f (config_for ~workspace_path:base_path ~base_path ~make_backend))
+
+let build_default_config ?(on_backend_ready = fun _ -> ()) workspace_path =
+  let base_path = runtime_base_path (Ambient workspace_path) in
+  adopt_for_test_executable base_path;
+  let make_backend cfg =
+    match create_backend cfg with
     | Ok backend ->
         Log.Backend.debug "Backend initialized: %s" (backend_name_of_storage backend);
+        on_backend_ready backend;
         backend
     | Error e ->
         Log.Backend.warn "Backend init failed (%s). Falling back to Memory."
           (Backend_types.show_error e);
-        memory_backend_fallback backend_config
+        memory_backend_fallback cfg
   in
-  {
-    base_path = resolved_path;  (* Use resolved path (git root for worktrees) *)
-    workspace_path = base_path;
-    lock_expiry_minutes = 2;
-    backend_config;
-    backend;
-  }
+  config_for ~workspace_path ~base_path ~make_backend
 
 let default_config base_path =
   with_default_config_cache_lock (fun () ->
@@ -437,31 +454,7 @@ let default_config base_path =
     adopts the resolved path.
     [on_backend_ready] is called after backend creation, allowing callers
     to initialize dependent systems (e.g., Board) without Workspace depending on them. *)
-let default_config_uncached ?(on_backend_ready = fun _backend -> ()) base_path =
-  let resolved_path = runtime_base_path (Ambient base_path) in
-  adopt_for_test_executable resolved_path;
-  let backend_config = backend_config_for resolved_path in
-  (* #10919: same noise pattern as [default_config]; demote success
-     path to DEBUG.  Failure / fallback paths below stay at WARN. *)
-  Log.Backend.debug "MASC Backend: filesystem";
-  let backend =
-    match create_backend backend_config with
-    | Ok backend ->
-        Log.Backend.debug "Backend initialized: %s" (backend_name_of_storage backend);
-        on_backend_ready backend;
-        backend
-    | Error e ->
-        Log.Backend.warn "Backend init failed (%s). Falling back to Memory."
-          (Backend_types.show_error e);
-        memory_backend_fallback backend_config
-  in
-  {
-    base_path = resolved_path;
-    workspace_path = base_path;
-    lock_expiry_minutes = 2;
-    backend_config;
-    backend;
-  }
+let default_config_uncached = build_default_config
 
 (* ============================================ *)
 (* Path utilities                               *)

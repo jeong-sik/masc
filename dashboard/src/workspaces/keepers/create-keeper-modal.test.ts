@@ -147,3 +147,106 @@ describe('Keeper creation asks for a name and a runtime', () => {
     expect(postConfigPatchApi).not.toHaveBeenCalled()
   })
 })
+
+describe('Keeper creation asks where its commands run', () => {
+  const profile = field('keeper', 'sandbox_profile', { type: 'enum', values: ['docker', 'microvm', 'remote_ssh'] }, 'docker')
+  const image = field('keeper', 'sandbox_image', { type: 'enum', values: ['base', 'ocaml'] }, null)
+  const endpoint = field('keeper', 'remote_endpoint', { type: 'string' }, null)
+  const backend = field('keeper', 'microvm_backend', { type: 'enum', values: ['apple_container', 'microsandbox', 'nerdctl_kata'] }, null)
+  const set = (f: ConfigFieldSpec, value: string) =>
+    ({ op: 'set_string', table: f.table, key: f.key, full_key: f.full_key, value })
+
+  beforeEach(() => {
+    vi.resetAllMocks()
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({}, { status: 503 })))
+    vi.mocked(postConfigPatchApi).mockResolvedValue(ok({
+      applied: true, dry_run: false, target: 'keeper_create', changed: true,
+      before_sha256: 'before', new_sha256: 'after', snapshot_id: 'snapshot',
+      reload_scope: 'next_turn', unified_diff: '', diff_hunks: [], validation_warnings: [],
+    }))
+  })
+
+  afterEach(() => {
+    cleanup()
+    vi.unstubAllGlobals()
+  })
+
+  it('picks nothing for the operator and asks for an image only for a container profile', async () => {
+    schema([runtime, profile, image])
+    const { view, create, onCreated } = form()
+    const picker = await view.findByRole('combobox', { name: '실행 환경' }) as HTMLSelectElement
+    expect(picker.value).toBe('')
+    expect(view.queryByRole('combobox', { name: '샌드박스 이미지' })).toBeNull()
+
+    create()
+    expect((await view.findByRole('alert')).textContent).toBe('실행 환경을 골라 주세요.')
+    expect(postConfigPatchApi).not.toHaveBeenCalled()
+
+    fireEvent.change(picker, { target: { value: 'docker' } })
+    const imagePicker = view.getByRole('combobox', { name: '샌드박스 이미지' }) as HTMLSelectElement
+    expect(imagePicker.value).toBe('')
+    create()
+    expect((await view.findByRole('alert')).textContent).toBe('Docker와 microVM으로 시작하려면 샌드박스 이미지가 필요해요.')
+    expect(postConfigPatchApi).not.toHaveBeenCalled()
+
+    fireEvent.change(imagePicker, { target: { value: 'ocaml' } })
+    create()
+    await waitFor(() => expect(onCreated).toHaveBeenCalledWith('keeper-alpha'))
+    expect(postConfigPatchApi).toHaveBeenLastCalledWith({
+      target: 'keeper_create', keeperName: 'keeper-alpha', dryRun: false,
+      changes: [set(profile, 'docker'), set(image, 'ocaml')],
+    })
+  })
+
+  it('asks remote SSH for its endpoint and sends no image', async () => {
+    schema([profile, image, endpoint, backend])
+    const { view, create, onCreated } = form()
+    const picker = await view.findByRole('combobox', { name: '실행 환경' })
+    fireEvent.change(picker, { target: { value: 'docker' } })
+    fireEvent.change(view.getByRole('combobox', { name: '샌드박스 이미지' }), { target: { value: 'base' } })
+    fireEvent.change(picker, { target: { value: 'remote_ssh' } })
+    expect(view.queryByRole('combobox', { name: '샌드박스 이미지' })).toBeNull()
+    create()
+    expect((await view.findByRole('alert')).textContent).toBe('원격 SSH로 시작하려면 등록된 연결 이름이 필요해요.')
+    expect(postConfigPatchApi).not.toHaveBeenCalled()
+    fireEvent.input(view.getByLabelText('원격 SSH 연결'), { target: { value: 'lab' } })
+    create()
+    await waitFor(() => expect(onCreated).toHaveBeenCalledTimes(1))
+    expect(postConfigPatchApi).toHaveBeenLastCalledWith(expect.objectContaining({
+      changes: [set(profile, 'remote_ssh'), set(endpoint, 'lab')],
+    }))
+  })
+
+  it('lets microVM leave its runtime to the host and sends one only when picked', async () => {
+    schema([profile, image, endpoint, backend])
+    const { view, create, onCreated } = form()
+    fireEvent.change(await view.findByRole('combobox', { name: '실행 환경' }), { target: { value: 'microvm' } })
+    fireEvent.change(view.getByRole('combobox', { name: '샌드박스 이미지' }), { target: { value: 'base' } })
+    const runtimePicker = view.getByRole('combobox', { name: 'microVM 런타임' }) as HTMLSelectElement
+    expect(runtimePicker.value).toBe('')
+    create()
+    await waitFor(() => expect(onCreated).toHaveBeenCalledTimes(1))
+    expect(postConfigPatchApi).toHaveBeenLastCalledWith(expect.objectContaining({
+      changes: [set(profile, 'microvm'), set(image, 'base')],
+    }))
+    fireEvent.change(runtimePicker, { target: { value: 'nerdctl_kata' } })
+    create()
+    await waitFor(() => expect(onCreated).toHaveBeenCalledTimes(2))
+    expect(postConfigPatchApi).toHaveBeenLastCalledWith(expect.objectContaining({
+      changes: [set(profile, 'microvm'), set(image, 'base'), set(backend, 'nerdctl_kata')],
+    }))
+  })
+
+  it('takes a typed image name when the server sends a line instead of its list', async () => {
+    const line = field('keeper', 'sandbox_image', { type: 'string' }, null)
+    schema([profile, line])
+    const { view, create, onCreated } = form()
+    fireEvent.change(await view.findByRole('combobox', { name: '실행 환경' }), { target: { value: 'docker' } })
+    fireEvent.input(view.getByLabelText('샌드박스 이미지'), { target: { value: ' base ' } })
+    create()
+    await waitFor(() => expect(onCreated).toHaveBeenCalledTimes(1))
+    expect(postConfigPatchApi).toHaveBeenLastCalledWith(expect.objectContaining({
+      changes: [set(profile, 'docker'), set(line, 'base')],
+    }))
+  })
+})

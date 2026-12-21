@@ -1605,7 +1605,7 @@ let read_keeper_runtime_assignment_context ~base_path ~keeper_name_opt =
       assigned_runtime_opt, runtime_choices)
 ;;
 
-let keeper_schema_fields ~doc ~is_create ~assigned_runtime_opt ~runtime_choices =
+let keeper_schema_fields ~doc ~is_create ~assigned_runtime_opt ~runtime_choices ~sandbox_image_kind =
   let lookup full_key = List.assoc_opt full_key doc in
   let prov_of full_key =
     if is_create
@@ -1715,7 +1715,12 @@ let keeper_schema_fields ~doc ~is_create ~assigned_runtime_opt ~runtime_choices 
   ; field ~cat:Cat_sandbox_infra ~table:"keeper" ~key:"sandbox_profile"
       ~kind:(Config_field_kind.enum_of_choices_or_invalid "sandbox_profile" sandbox_enums)
       ~default_value:
-        (Val_string (Sandbox_profile.sandbox_profile_to_string Sandbox_profile.Docker))
+        (* A new Keeper has no profile until the operator picks one: boot
+           refuses one without, so showing docker there would show a value
+           nothing writes. *)
+        (if is_create
+         then Val_null
+         else Val_string (Sandbox_profile.sandbox_profile_to_string Sandbox_profile.Docker))
       ~reload:Next_turn ~secret:false
       ~description:"Execution isolation backend (docker | microvm | remote_ssh)" ()
   ; field ~cat:Cat_sandbox_infra ~table:"keeper" ~key:"network_mode"
@@ -1725,7 +1730,7 @@ let keeper_schema_fields ~doc ~is_create ~assigned_runtime_opt ~runtime_choices 
       ~reload:Next_turn ~secret:false
       ~description:"Sandbox outbound network boundary (none | inherit | policy)" ()
   ; field ~cat:Cat_sandbox_infra ~table:"keeper" ~key:"sandbox_image"
-      ~kind:Config_field_kind.Line ~default_value:Val_null ~reload:Next_turn ~secret:false
+      ~kind:sandbox_image_kind ~default_value:Val_null ~reload:Next_turn ~secret:false
       ~description:"Container or microVM image reference" ()
   ; field ~cat:Cat_sandbox_infra ~table:"keeper" ~key:"microvm_backend"
       ~kind:(Config_field_kind.enum_of_choices_or_invalid "microvm_backend" microvm_enums)
@@ -1811,6 +1816,23 @@ let keeper_schema ~base_path ~is_create ~keeper_name_opt =
     let assigned_runtime_opt, runtime_choices =
       read_keeper_runtime_assignment_context ~base_path ~keeper_name_opt
     in
+    (* A new Keeper picks its image from the names this binary ships, the
+       names boot resolves against the host's builds. An existing Keeper keeps
+       a free line: its file may name an image this binary no longer ships,
+       and the Config tab has to show that name as it is. An unreadable
+       shipped catalog leaves the line too, like an empty runtime list; boot
+       names the catalog fault when the Keeper starts. *)
+    let sandbox_image_kind =
+      if not is_create
+      then Config_field_kind.Line
+      else
+        match Keeper_sandbox_image_resolver.shipped_layouts () with
+        | Error _ -> Config_field_kind.Line
+        | Ok layouts ->
+          (match Config_field_kind.enum_of_choices (List.map fst layouts) with
+           | Some kind -> kind
+           | None -> Config_field_kind.Line)
+    in
     List.iter
       (fun (cat, spec) ->
          let prev =
@@ -1819,7 +1841,8 @@ let keeper_schema ~base_path ~is_create ~keeper_name_opt =
            | None -> []
          in
          Hashtbl.replace by_cat cat (spec :: prev))
-      (keeper_schema_fields ~doc ~is_create ~assigned_runtime_opt ~runtime_choices);
+      (keeper_schema_fields ~doc ~is_create ~assigned_runtime_opt ~runtime_choices
+         ~sandbox_image_kind);
     let categories =
       List.map
         (fun category ->

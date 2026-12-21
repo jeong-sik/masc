@@ -42,7 +42,19 @@ let owner_label fx name =
   | Some (Authz_keeper_state.Person _) -> "person"
 ;;
 
-let create ~config ~caller ~dry_run name =
+let set_keeper key value =
+  `Assoc
+    [ "op", `String "set_string"
+    ; "table", `String "keeper"
+    ; "key", `String key
+    ; "value", `String value
+    ]
+;;
+
+(* What the dashboard's create dialog sends for a Keeper that boots. *)
+let bootable = [ set_keeper "sandbox_profile" "docker"; set_keeper "sandbox_image" "base" ]
+
+let create ?(changes = bootable) ~config ~caller ~dry_run name =
   Patch.config_patch_json
     ~config
     ~actor:"dashboard-test"
@@ -53,7 +65,7 @@ let create ~config ~caller ~dry_run name =
              [ "target", `String "keeper_create"
              ; "keeper_name", `String name
              ; "dry_run", `Bool dry_run
-             ; "changes", `List []
+             ; "changes", `List changes
              ]))
     ()
 ;;
@@ -149,6 +161,80 @@ let test_a_refused_create_records_no_owner () =
     Alcotest.(check string) "the refused create records no owner" "none" (owner_label fx name))
 ;;
 
+(* A Keeper made from the dashboard starts on its first boot. A create boot
+   would refuse is refused before it records an owner or writes a file: no
+   profile, a container profile without an image, remote_ssh without its
+   endpoint. remote_ssh starts no container, so it needs no image. A microvm
+   without an image is refused on every host: where the host has no microvm
+   runtime, for that first. *)
+let test_a_create_boot_would_refuse_is_refused () =
+  with_fixture (fun ~config fx ->
+    let caller = Some (admin_caller fx) in
+    let refused name changes =
+      Alcotest.(check int)
+        (name ^ ": refused as invalid")
+        422
+        (status_of (create ~changes ~config ~caller ~dry_run:false name));
+      Alcotest.(check string) (name ^ ": no owner") "none" (owner_label fx name);
+      Alcotest.(check bool) (name ^ ": no file") false (definition_exists ~config name)
+    in
+    refused "no-profile" [];
+    refused "docker-no-image" [ set_keeper "sandbox_profile" "docker" ];
+    refused "microvm-no-image" [ set_keeper "sandbox_profile" "microvm" ];
+    refused
+      "docker-blank-image"
+      [ set_keeper "sandbox_profile" "docker"; set_keeper "sandbox_image" " " ];
+    refused "remote-no-endpoint" [ set_keeper "sandbox_profile" "remote_ssh" ];
+    let name = "remote-made" in
+    Alcotest.(check int)
+      "remote_ssh is created with its endpoint and no image"
+      200
+      (status_of
+         (create
+            ~changes:
+              [ set_keeper "sandbox_profile" "remote_ssh"
+              ; set_keeper "remote_endpoint" "lab"
+              ]
+            ~config
+            ~caller
+            ~dry_run:false
+            name));
+    Alcotest.(check bool) "its definition is written" true (definition_exists ~config name))
+;;
+
+let sandbox_image_kind ~config target =
+  match
+    Config_schema_projection.read ~base_path:config.Workspace.base_path ~target ()
+  with
+  | Error _ -> Alcotest.fail "the schema does not read"
+  | Ok schema ->
+    (match
+       List.concat_map
+         (fun (category : Config_schema_projection.category_spec) -> category.fields)
+         schema.Config_schema_projection.categories
+       |> List.find_opt (fun (field : Config_schema_projection.field_spec) ->
+         String.equal field.full_key "keeper.sandbox_image")
+     with
+     | Some field -> field.kind
+     | None -> Alcotest.fail "the schema has no keeper.sandbox_image")
+;;
+
+(* The create dialog picks from the names this binary ships. An existing
+   Keeper's file may name one it no longer ships, so its field stays a line. *)
+let test_a_new_keeper_picks_a_shipped_image () =
+  with_fixture (fun ~config fx ->
+    (match sandbox_image_kind ~config Config_schema_projection.Target_keeper_create with
+     | Shared_types.Config_field_kind.Enum { first; rest } ->
+       Alcotest.(check bool) "base is offered" true (List.mem "base" (first :: rest))
+     | _ -> Alcotest.fail "the create field is not a list of shipped names");
+    let name = "existing-image" in
+    Alcotest.(check int) "a Keeper is created" 200
+      (status_of (create ~config ~caller:(Some (admin_caller fx)) ~dry_run:false name));
+    match sandbox_image_kind ~config (Config_schema_projection.Target_keeper name) with
+    | Shared_types.Config_field_kind.Line -> ()
+    | _ -> Alcotest.fail "an existing Keeper's image field is not a line")
+;;
+
 let path_exists path =
   try
     ignore (Unix.lstat path : Unix.stats);
@@ -236,6 +322,14 @@ let () =
             "a refused create records no owner"
             `Quick
             test_a_refused_create_records_no_owner
+        ; Alcotest.test_case
+            "a create boot would refuse is refused"
+            `Quick
+            test_a_create_boot_would_refuse_is_refused
+        ; Alcotest.test_case
+            "a new Keeper picks a shipped image"
+            `Quick
+            test_a_new_keeper_picks_a_shipped_image
         ] )
     ; ( "snapshots"
       , [ Alcotest.test_case

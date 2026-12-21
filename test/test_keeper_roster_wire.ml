@@ -1,0 +1,378 @@
+(* The Keeper roster's wire bytes, held still while the server moves from
+   writing rows as JSON to writing them from typed rows.
+
+   One workspace holds the three observations: [alpha] has started
+   (registered, Running, a recorded turn), [beta] has a snapshot and no
+   registry entry, [gamma] is only declared, [delta] has a snapshot its
+   profile cannot read. Each surface reads it once and its answer is compared
+   byte for byte with a file under fixtures/keeper_roster_wire:
+
+   - REST [GET /api/v1/gate/keepers], the short roster and the detailed one,
+     and a detailed page cut by [limit];
+   - MCP [masc_keeper_list], the text the tool answers, short and detailed;
+   - GraphQL [keepers], every field of the page and the three row types.
+
+   The clock is the global Eio clock [Time_compat] reads, set to a mock clock
+   at [fixed_now]. The workspace directory and the observer instance differ
+   per run, so the comparison writes them as [<base>] and [<instance>], and
+   the instance-scoped roster revision as [<revision>]. A mismatch writes the
+   answer next to the temp dir and names that file. *)
+
+open Alcotest
+open Masc
+
+module Http = Http_server_eio
+
+let () = Mirage_crypto_rng_unix.use_default ()
+let () = Server_startup_state.mark_state_ready () |> Result.get_ok
+
+let fixtures = "fixtures/keeper_roster_wire"
+let fixed_now = 1_782_000_000.0
+
+let require_ok error = function Ok value -> value | Error value -> fail (error value)
+
+(* [keeper_row_json] resolves each row's default runtime id, which fails
+   closed without a runtime catalog. *)
+let runtime_toml =
+  {|
+[runtime]
+default = "test_provider.test_model"
+
+[providers.test_provider]
+display-name = "Test Provider"
+protocol = "openai-compatible-http"
+endpoint = "http://127.0.0.1:1"
+
+[models.test_model]
+api-name = "test-model"
+max-context = 8192
+tools-support = true
+streaming = true
+
+[test_provider.test_model]
+is-default = true
+max-concurrent = 1
+|}
+
+let ensure_runtime () =
+  let path = Filename.temp_file "test-keeper-roster-wire-runtime-" ".toml" in
+  Fun.protect
+    ~finally:(fun () -> try Sys.remove path with Sys_error _ -> ())
+    (fun () ->
+      Out_channel.with_open_bin path (fun oc -> output_string oc runtime_toml);
+      require_ok Fun.id (Runtime.init_default ~config_path:path))
+
+let rec remove_tree path =
+  match Sys.is_directory path with
+  | true ->
+    Array.iter (fun name -> remove_tree (Filename.concat path name)) (Sys.readdir path);
+    Sys.rmdir path
+  | false -> Sys.remove path
+  | exception Sys_error _ -> ()
+
+let write_file path content =
+  Fs_compat.mkdir_p (Filename.dirname path);
+  Out_channel.with_open_bin path (fun oc -> output_string oc content)
+
+let seed_declaration ~base_path ?group name =
+  let group_line = match group with Some g -> Printf.sprintf "group = %S\n" g | None -> "" in
+  write_file (Config_dir_resolver.keeper_toml_path_for_base_path ~base_path name)
+    (Printf.sprintf
+       "[keeper]\nactivation_mode = \"manual\"\nsandbox_profile = \"docker\"\n\
+        sandbox_image = \"base\"\ninstructions = \"Test keeper.\"\n%s"
+       group_line)
+
+let seed_snapshot ~config name =
+  let meta = require_ok Fun.id
+    (Masc_test_deps.meta_of_json_fixture (`Assoc [ "name", `String name ])) in
+  require_ok Fun.id (Keeper_meta_store.replace_snapshot config meta);
+  meta
+
+(* --- HTTP harness (one request through the router, no socket) --------- *)
+
+type reply = { status : int; body : string }
+
+let request ~router ~headers path =
+  let output = Buffer.create 4096 in
+  let trust_policy = require_ok Server_request_authority.trust_policy_error_to_string
+    (Server_request_authority.make_trust_policy
+       ~bind_host:"127.0.0.1" ~bind_port:8935 ~https_port:None ~explicit_base_url:None) in
+  let connection = Httpun.Server_connection.create (fun reqd ->
+    let request = Httpun.Reqd.request reqd in
+    let reqd = Http_reqd.of_httpun reqd in
+    match Server_request_authority.classify_http1_request ~trust_policy request with
+    | Server_request_authority.Single authority ->
+      Server_request_authority.with_current authority (fun () ->
+        Http.Router.dispatch router request reqd)
+    | Server_request_authority.Missing | Server_request_authority.Multiple
+    | Server_request_authority.Malformed | Server_request_authority.Untrusted ->
+      fail "fixture request did not pass HTTP authority admission") in
+  let extra_headers =
+    String.concat "" (List.map (fun (k, v) -> Printf.sprintf "%s: %s\r\n" k v) headers) in
+  let raw_request =
+    Printf.sprintf "GET %s HTTP/1.1\r\nHost: 127.0.0.1:8935\r\n%sContent-Length: 0\r\n\r\n"
+      path extra_headers in
+  let input = Bigstringaf.of_string ~off:0 ~len:(String.length raw_request) raw_request in
+  ignore (Httpun.Server_connection.read_eof connection input ~off:0 ~len:(Bigstringaf.length input));
+  let rec drain () = match Httpun.Server_connection.next_write_operation connection with
+    | `Write iovecs ->
+      let bytes = List.fold_left (fun total (iov : Bigstringaf.t Httpun.IOVec.t) ->
+        Buffer.add_string output (Bigstringaf.substring iov.buffer ~off:iov.off ~len:iov.len);
+        total + iov.len) 0 iovecs in
+      Httpun.Server_connection.report_write_result connection (`Ok bytes); drain ()
+    | `Yield | `Close _ -> () in
+  drain ();
+  let raw = Buffer.contents output in
+  let rec head_end index =
+    if index + 4 > String.length raw then fail ("no end of headers: " ^ raw)
+    else if String.sub raw index 4 = "\r\n\r\n" then index
+    else head_end (index + 1) in
+  let stop = head_end 0 in
+  let status_line = List.hd (String.split_on_char '\n' (String.sub raw 0 stop)) in
+  { status = int_of_string (List.nth (String.split_on_char ' ' status_line) 1)
+  ; body = String.sub raw (stop + 4) (String.length raw - stop - 4) }
+
+(* --- Golden comparison ------------------------------------------------- *)
+
+let replace_all ~sub ~by text =
+  if String.equal sub "" then text
+  else
+    let buf = Buffer.create (String.length text) in
+    let n = String.length sub in
+    let rec go i =
+      if i > String.length text - n then
+        Buffer.add_string buf (String.sub text i (String.length text - i))
+      else if String.sub text i n = sub then (Buffer.add_string buf by; go (i + n))
+      else (Buffer.add_char buf text.[i]; go (i + 1))
+    in
+    go 0;
+    Buffer.contents buf
+
+(* The string value of [key] becomes <revision>. *)
+let mask_string_value ~key text =
+  let marker = Printf.sprintf "%S:\"" key in
+  let m = String.length marker in
+  let buf = Buffer.create (String.length text) in
+  let rec go i =
+    if i > String.length text - m then
+      Buffer.add_string buf (String.sub text i (String.length text - i))
+    else if String.sub text i m = marker then (
+      Buffer.add_string buf marker;
+      Buffer.add_string buf "<revision>";
+      let close = String.index_from text (i + m) '"' in
+      go close)
+    else (Buffer.add_char buf text.[i]; go (i + 1))
+  in
+  go 0;
+  Buffer.contents buf
+
+let normalize ~base_path ~instance text =
+  text
+  |> replace_all ~sub:base_path ~by:"<base>"
+  |> replace_all ~sub:instance ~by:"<instance>"
+  |> mask_string_value ~key:"roster_revision"
+  |> mask_string_value ~key:"rosterRevision"
+
+let first_difference a b =
+  let n = min (String.length a) (String.length b) in
+  let rec go i = if i < n && a.[i] = b.[i] then go (i + 1) else i in
+  go 0
+
+(* Every case is compared before the test fails, so one run writes every
+   differing answer. *)
+let mismatches = ref []
+
+let check_golden ~base_path ~instance case actual =
+  let actual = normalize ~base_path ~instance actual in
+  let path = Filename.concat fixtures (case ^ ".json") in
+  let expected =
+    if Sys.file_exists path then Some (In_channel.with_open_bin path In_channel.input_all)
+    else None
+  in
+  match expected with
+  | Some expected when String.equal expected actual -> ()
+  | Some _ | None ->
+    let out = Filename.concat (Filename.get_temp_dir_name ())
+        ("keeper_roster_wire." ^ case ^ ".actual.json") in
+    Out_channel.with_open_bin out (fun oc -> output_string oc actual);
+    let at = match expected with
+      | Some expected -> string_of_int (first_difference expected actual)
+      | None -> "missing golden" in
+    mismatches :=
+      Printf.sprintf "%s differs from %s at byte %s; the answer is in %s" case path at out
+      :: !mismatches
+
+(* --- Workspace ----------------------------------------------------------- *)
+
+let with_workspace f =
+  let base_path = Filename.temp_dir "keeper-roster-wire" "" in
+  let previous_state = Server_auth.For_testing.snapshot_server_state () in
+  Fun.protect
+    ~finally:(fun () ->
+      Server_auth.For_testing.restore_server_state previous_state;
+      Keeper_registry.For_testing.clear ();
+      Keeper_tool_surface.For_testing.reset_keeper_list_cache ();
+      Time_compat.clear_clock ();
+      Config_dir_resolver.reset ();
+      Fs_compat.clear_fs ();
+      remove_tree base_path)
+    (fun () -> Eio_main.run @@ fun env ->
+      Fs_compat.set_fs (Eio.Stdenv.fs env);
+      let clock = Eio_mock.Clock.make () in
+      Eio_mock.Clock.set_time clock fixed_now;
+      Time_compat.set_clock (clock :> float Eio.Time.clock_ty Eio.Resource.t);
+      Config_dir_resolver.reset ();
+      Keeper_tool_surface.For_testing.reset_keeper_list_cache ();
+      ensure_runtime ();
+      Masc_test_rbac_fixture.with_fixture ~base_path ~operator_keepers:[ "alpha" ] @@ fun fx ->
+      Eio.Switch.run @@ fun sw ->
+      let state = Mcp_server.For_testing.create_state ~base_path in
+      let config = Mcp_server.workspace_config state in
+      ignore (Workspace.init config ~agent_name:None);
+      Server_auth.For_testing.restore_server_state (Some state);
+      seed_declaration ~base_path ~group:"ops" "alpha";
+      let alpha = seed_snapshot ~config "alpha" in
+      ignore (Keeper_registry.For_testing.register ~base_path:config.base_path "alpha" alpha);
+      Keeper_turn_pulse.record ~base_path:config.base_path ~keeper_name:"alpha"
+        ~at:(fixed_now -. 600.0) ~cause:Keeper_turn_pulse.Chat Keeper_turn_pulse.Turn_ok;
+      seed_declaration ~base_path "beta";
+      ignore (seed_snapshot ~config "beta");
+      seed_declaration ~base_path ~group:"lab" "gamma";
+      write_file (Config_dir_resolver.keeper_toml_path_for_base_path ~base_path "delta")
+        "[keeper]\ninstructions = \"Missing sandbox profile\"\n";
+      ignore (seed_snapshot ~config "delta");
+      let instance =
+        Server_observer_scope.instance_id (Mcp_server.workspace_scope state) in
+      let router = Server_routes_http_routes_channel_gate.add_routes ~sw
+          ~clock:(Eio.Stdenv.clock env) (Http.Router.create ()) in
+      f ~env ~sw ~config ~fx ~instance ~router)
+
+(* --- Cases --------------------------------------------------------------- *)
+
+let rest_cases =
+  [ "rest_short", "/api/v1/gate/keepers?detailed=false&fresh=true"
+  ; "rest_detailed", "/api/v1/gate/keepers?detailed=true&fresh=true"
+  ; "rest_detailed_page", "/api/v1/gate/keepers?detailed=true&fresh=true&limit=2"
+  ]
+
+let mcp_cases =
+  [ "mcp_short", `Assoc [ "detailed", `Bool false; "fresh", `Bool true ]
+  ; "mcp_detailed", `Assoc [ "detailed", `Bool true; "fresh", `Bool true ]
+  ]
+
+let graphql_query =
+  {|query Keepers {
+  keepers(fresh: true) {
+    observerInstanceId count total limit truncated offset nextOffset
+    rosterRevision name projectionCacheBypassed
+    candle {
+      __typename
+      ... on KeeperCandleOff { status }
+      ... on KeeperCandleDisabled { status reason }
+      ... on KeeperCandleReady { status issuedMilli burnedMilli circulatingMilli }
+    }
+    candleDecay { issuedMilli burnedMilli halfLifeHours keepers { keeper since amountMilli } }
+    keepers {
+      __typename
+      ... on KeeperRosterReady {
+        name runtimeClass group
+        ownership { kind ownerAccountId }
+        meta { name traceId createdAt updatedAt sandboxProfile }
+        status phase health paused nextAction
+        lastFailure { cause atUnix }
+        runtimeBlockerSummary runtimeBlockerSignature
+        attention { state summary }
+        runtimeLaneObservationJson
+        runtimePathRest { status runtimeId releaseAt releaseBasis }
+        operatorDisposition operatorDispositionReason failingSince
+        turnFailureStreak { count since }
+        recentTurns { knownSince slots { startsAt ok rested failed scheduled reacted chat own unknown } }
+        keepaliveRunning activationMode runtimeId createdAt updatedAt
+        context {
+          contextRatio contextTokens contextMax contextSource provenance
+          estimatedContextRatio metricsUnavailableReason observedAt absoluteTurn
+        }
+        portrait {
+          __typename
+          ... on KeeperPortraitReady { equipment { face neck head hand base back } }
+          ... on KeeperPortraitUnavailable { reason }
+        }
+        candleBalanceMilli candleAccountRevision
+      }
+      ... on KeeperRosterDeclared {
+        name runtimeClass group
+        ownership { kind ownerAccountId }
+        status phase keepaliveRunning
+        attention { state summary }
+        preparationRequirements
+        portrait {
+          __typename
+          ... on KeeperPortraitReady { equipment { face neck head hand base back } }
+          ... on KeeperPortraitUnavailable { reason }
+        }
+        candleBalanceMilli candleAccountRevision
+      }
+      ... on KeeperRosterUnreadable {
+        name runtimeClass group
+        ownership { kind ownerAccountId }
+        keepaliveRunning
+        effectiveMetaError { keeper message terminalReason severity operatorActionRequired nextAction }
+        persistedMeta { name traceId createdAt updatedAt sandboxProfile }
+        persistedCreatedAt persistedUpdatedAt persistedActivationMode
+        portrait {
+          __typename
+          ... on KeeperPortraitReady { equipment { face neck head hand base back } }
+          ... on KeeperPortraitUnavailable { reason }
+        }
+        candleBalanceMilli candleAccountRevision
+      }
+    }
+  }
+}|}
+
+let test_wire_bytes () =
+  with_workspace @@ fun ~env ~sw ~config ~fx ~instance ~router ->
+  let base_path = config.Workspace.base_path in
+  let admin = Masc_test_rbac_fixture.admin_headers fx in
+  List.iter (fun (case, path) ->
+    let reply = request ~router ~headers:admin path in
+    check int (case ^ " status") 200 reply.status;
+    check_golden ~base_path ~instance case reply.body)
+    rest_cases;
+  let ctx : _ Keeper_tool_surface.context =
+    { config
+    ; agent_name = "roster-wire-test"
+    ; sw
+    ; clock = Eio.Stdenv.clock env
+    ; proc_mgr = None
+    ; net = None
+    ; publication_recovery_provider =
+        Masc_test_deps.non_runtime_publication_recovery_provider
+    }
+  in
+  List.iter (fun (case, args) ->
+    match Keeper_tool_surface.dispatch ctx ~name:"masc_keeper_list" ~args with
+    | None -> failf "%s: masc_keeper_list is not a Keeper tool" case
+    | Some result ->
+      check bool (case ^ " succeeded") true (Tool_result.is_success result);
+      check_golden ~base_path ~instance case (Tool_result.message result))
+    mcp_cases;
+  let authz_state =
+    match Authz_zone.read fx.zone with
+    | Ok snapshot -> (snapshot :> Authz_zone.snapshot).Authz_zone.state
+    | Error _ -> fail "Authz_zone.read failed"
+  in
+  let resp =
+    Graphql_api.handle_query ~config ~caller:(Masc_test_deps.operator_caller ())
+      ~authz_state ~observer_instance_id:instance ~allow_mutations:false
+      ~query:graphql_query ()
+  in
+  (match resp.status with
+   | `OK -> ()
+   | `Bad_request -> failf "graphql keepers answered 400: %s" resp.body);
+  check_golden ~base_path ~instance "graphql_keepers" resp.body;
+  check (list string) "every surface answers its golden bytes" [] (List.rev !mismatches)
+
+let () =
+  run "keeper_roster_wire"
+    [ "wire", [ test_case "REST, MCP and GraphQL roster bytes" `Quick test_wire_bytes ] ]

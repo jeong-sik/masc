@@ -36,6 +36,7 @@ from media_vault import HEX64_RE
 from listener_tally import Admission, parse_report, reports_per_address_minute
 from listening import IntervalChecks, ListenerFallback, LocalMaster, MusicSlot
 from models import (
+    APPLE_SONG_RE,
     LiveConfig,
     PlaybackMode,
     ReactionKind,
@@ -44,6 +45,7 @@ from models import (
     TrackSource,
     apple_song_id,
     identity,
+    normalize_isrc,
     plain,
     public_track,
     read_private_file,
@@ -405,6 +407,7 @@ def build_app(
     discover_limiter = RateLimiter(limit=20, window_seconds=60.0)
     agent_ip_limiter = RateLimiter(limit=60, window_seconds=60.0)
     apple_token_limiter = RateLimiter(limit=30, window_seconds=60.0)
+    apple_resolve_limiter = RateLimiter(limit=30, window_seconds=60.0)
     # Sized from listener_tab_limit on each report, so a reload takes effect.
     listening_limiter = RateLimiter(limit=0, window_seconds=60.0)
     sse_connect_limiter = RateLimiter(limit=30, window_seconds=60.0)
@@ -640,6 +643,7 @@ def build_app(
                 "one_play_per_day": st.one_play_per_day,
                 "song_cooldown_hours": st.song_cooldown_hours,
                 "language": st.language,
+                "country": st.country,
                 "outlet": st.outlet,
                 "mode": mode_val,
             },
@@ -1265,6 +1269,96 @@ def build_app(
             raise web.HTTPNotFound()
         return web.json_response({"token": tok})
 
+    async def handle_on_air_apple_song(request: web.Request) -> web.Response:
+        if not apple_resolve_limiter.allow(client_ip(request)):
+            return web.json_response({"error": "rate_limited"}, status=429)
+        cid = resolve_channel_id(request.query.get("ch"), require_enabled=True)
+        segment = (request.query.get("segment") or "").strip()
+        if not segment or len(segment) > 128:
+            return web.json_response({"error": "Invalid segment"}, status=400)
+        raw_sf = request.query.get("storefront")
+        if raw_sf is None or raw_sf == "":
+            sf = config.station.country
+        else:
+            sf = raw_sf.strip()
+            if not (len(sf) == 2 and sf.isascii() and sf.isalpha()):
+                return web.json_response({"error": "Invalid storefront"}, status=400)
+        sf_upper = sf.upper()
+        sf_lower = sf.lower()
+        raw_exclude = request.query.get("exclude")
+        if raw_exclude is not None and raw_exclude != "":
+            if not APPLE_SONG_RE.fullmatch(raw_exclude):
+                return web.json_response({"error": "Invalid exclude"}, status=400)
+            exclude: str | None = raw_exclude
+        else:
+            exclude = None
+
+        _, slot, segment_id = await snapshot(cid)
+        if not slot or not slot.get("track") or slot.get("id") != segment:
+            return web.json_response({
+                "apple_song": None,
+                "seconds": None,
+                "storefront": sf_lower,
+                "active": False,
+            })
+
+        track_id = slot["track"].get("id")
+        full_track = (
+            store.get_track(track_id) if isinstance(track_id, str) and track_id else None
+        ) or slot["track"]
+        isrc_hint = normalize_isrc(full_track.get("isrc"))
+        station_cc = config.station.country.upper()
+        if sf_upper == station_cc and full_track.get("source") == TrackSource.APPLE_MUSIC:
+            own_aid = full_track.get("apple_song") or (
+                full_track["id"].removeprefix("apple:")
+                if isinstance(full_track.get("id"), str) and full_track["id"].startswith("apple:")
+                else None
+            )
+            if isinstance(own_aid, str) and APPLE_SONG_RE.fullmatch(own_aid) and own_aid != exclude:
+                return web.json_response({
+                    "apple_song": own_aid,
+                    "seconds": full_track.get("seconds"),
+                    "storefront": sf_lower,
+                    "active": True,
+                })
+        for alt, _ in store.other_recordings(full_track, config.recording_access, segment_id=segment_id):
+            if not isrc_hint:
+                isrc_hint = normalize_isrc(alt.get("isrc"))
+            if sf_upper == station_cc and alt.get("source") == TrackSource.APPLE_MUSIC:
+                aid = alt.get("apple_song") or (
+                    alt["id"].removeprefix("apple:")
+                    if isinstance(alt.get("id"), str) and alt["id"].startswith("apple:")
+                    else None
+                )
+                if isinstance(aid, str) and APPLE_SONG_RE.fullmatch(aid) and aid != exclude:
+                    return web.json_response({
+                        "apple_song": aid,
+                        "seconds": alt.get("seconds"),
+                        "storefront": sf_lower,
+                        "active": True,
+                    })
+
+        resolved = await search.resolve_apple_song_for_storefront_async(
+            full_track,
+            country=sf_upper,
+            isrc_hint=isrc_hint,
+            exclude_song_id=exclude,
+        )
+        schedule_resolution(cid, full_track.get("id"))
+        if resolved is not None:
+            return web.json_response({
+                "apple_song": resolved["apple_song"],
+                "seconds": resolved.get("seconds"),
+                "storefront": sf_lower,
+                "active": True,
+            })
+        return web.json_response({
+            "apple_song": None,
+            "seconds": None,
+            "storefront": sf_lower,
+            "active": True,
+        })
+
     async def handle_spotify_sync(request: web.Request) -> web.Response:
         if not spotify_active or spotify is None:
             raise web.HTTPNotFound()
@@ -1756,6 +1850,7 @@ def build_app(
     app.router.add_get("/station", handle_station)
     app.router.add_get("/channels/{channel_id}/schedule", handle_channel_schedule)
     app.router.add_get("/on-air", handle_on_air)
+    app.router.add_get("/on-air/apple-song", handle_on_air_apple_song)
     app.router.add_get("/stage", handle_stage)
     app.router.add_get("/health", handle_health)
     app.router.add_get("/events", handle_events, allow_head=False)

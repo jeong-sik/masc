@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+from collections import OrderedDict
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 from http.client import HTTPException
@@ -35,6 +36,7 @@ import urllib.request
 from audio_files import LOCAL_TRACK_ID_RE, LOCAL_TRACK_MIME, read_local_track_slice_safe
 from listening import LocalMaster
 from media_vault import MediaVault
+from recording_decider import RecordingDecider, Tier
 from models import (
     APPLE_SONG_RE,
     VIDEO_RE,
@@ -70,6 +72,9 @@ YOUTUBE_EXTENDED_TAIL_MAX_DELTA_SECONDS = 45
 RESOLUTION_OK_TTL = 86400.0
 RESOLUTION_SINGLE_SOURCE_TTL = 3600.0
 RESOLUTION_RETRY_TTL = 900.0
+STOREFRONT_APPLE_CACHE_MAX = 256
+STOREFRONT_APPLE_HIT_TTL = 3600.0
+STOREFRONT_APPLE_MISS_TTL = 900.0
 JWT_RE = re.compile(r"[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}")
 
 _EDITION_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
@@ -889,6 +894,8 @@ class TrackSearcher:
         spotify_toml: Path | None = None,
         apple_token_file: Path | None = None,
         apple_origin: str | None = None,
+        recording_decider: RecordingDecider | None = None,
+        recording_bin: str | None = None,
     ):
         self.store = store
         self.music_dir = music_dir.resolve() if music_dir and music_dir.exists() else None
@@ -913,6 +920,13 @@ class TrackSearcher:
         self._unmeasured_ids: set[str] = set()
         self._inflight_bundles: dict[str, asyncio.Task[list[dict]]] = {}
         self._bg_tasks: set[asyncio.Task[object]] = set()
+        self._storefront_apple_cache: OrderedDict[tuple[str, str, str], tuple[float, dict | None]] = OrderedDict()
+        self._storefront_apple_inflight: dict[tuple[str, str, str], asyncio.Future[dict | None]] = {}
+        if recording_decider is not None:
+            self._recording_decider: RecordingDecider | None = recording_decider
+        else:
+            bin_path = recording_bin or shutil.which("masc-radio-recording")
+            self._recording_decider = RecordingDecider(bin_path) if bin_path else None
 
     def _prune_cache(self, cache: dict[str, tuple[float, _Cached]], ttl: float, now: float):
         expired = [k for k, (ts, _) in cache.items() if now - ts > ttl]
@@ -1425,18 +1439,20 @@ class TrackSearcher:
                     return parsed
         return None
 
-    def _lookup_apple_by_isrc_sync(
+    def _lookup_apple_by_isrc_checked_sync(
         self, isrc: str, country: str = "KR", *, exact_storefront: bool = False
-    ) -> list[dict]:
+    ) -> list[dict] | None:
         clean_isrc = normalize_isrc(isrc)
         if not clean_isrc or not self.has_apple_credentials():
             return []
+        saw_ok = False
         storefronts = (_safe_country(country).lower(),) if exact_storefront else _apple_storefronts(country)
         for cc in storefronts:
             params = urllib.parse.urlencode({"filter[isrc]": clean_isrc})
             data = self._apple_get_json_sync(f"https://api.music.apple.com/v1/catalog/{cc}/songs?{params}")
             if data is None:
                 continue
+            saw_ok = True
             out = [
                 parsed
                 for item in data.get("data") or []
@@ -1445,7 +1461,12 @@ class TrackSearcher:
             ]
             if out:
                 return out
-        return []
+        return [] if saw_ok else None
+
+    def _lookup_apple_by_isrc_sync(
+        self, isrc: str, country: str = "KR", *, exact_storefront: bool = False
+    ) -> list[dict]:
+        return self._lookup_apple_by_isrc_checked_sync(isrc, country, exact_storefront=exact_storefront) or []
 
     def _search_apple_music_sync(self, query: str, limit: int, country: str = "KR") -> list[dict]:
         if self.has_apple_credentials():
@@ -1632,7 +1653,7 @@ class TrackSearcher:
                     "album": clean_album,
                     "release_year": _parse_year(item.get("releaseDate")),
                     "isrc": None,
-                    "url": f"https://music.apple.com/us/song/{aid}",
+                    "url": f"https://music.apple.com/{cc.lower()}/song/{aid}",
                     "duration_measured": True,
                 }
         return None
@@ -1694,8 +1715,11 @@ class TrackSearcher:
                     continue
         return out
 
-    def _commit_apple_candidates(self, candidates: list[dict], actor: str | None) -> list[dict]:
+    def _commit_apple_candidates(
+        self, candidates: list[dict], actor: str | None, *, country: str = "US"
+    ) -> list[dict]:
         out: list[dict] = []
+        safe_cc_lower = _safe_country(country).lower()
         with self.store.transaction():
             for cand in candidates:
                 sid = cand.get("apple_song") or (cand.get("id", "").removeprefix("apple:") if isinstance(cand.get("id"), str) else None)
@@ -1708,7 +1732,7 @@ class TrackSearcher:
                         artist=cand["artist"],
                         title=cand["title"],
                         seconds=int(cand["seconds"]),
-                        url=cand.get("url") or f"https://music.apple.com/us/song/{sid}",
+                        url=cand.get("url") or f"https://music.apple.com/{safe_cc_lower}/song/{sid}",
                         isrc=cand.get("isrc"),
                         album=cand.get("album") or "",
                         release_year=cand.get("release_year"),
@@ -1731,6 +1755,8 @@ class TrackSearcher:
             task.cancel()
         if tasks:
             await asyncio.gather(*tasks, return_exceptions=True)
+        if self._recording_decider is not None:
+            await self._recording_decider.close()
 
     def _is_measured(self, track: dict) -> bool:
         return track["id"] not in self._unmeasured_ids and type(track.get("seconds")) is int and track["seconds"] > 0
@@ -1892,6 +1918,395 @@ class TrackSearcher:
         best.sort(key=lambda item: (item[0], item[1]))
         return best[0][2]
 
+    @staticmethod
+    def _plan_catalog_search(track: dict) -> dict | None:
+        raw_title = str(track.get("title") or "").strip()
+        artist_q = str(track.get("artist") or "").strip()
+        if not artist_q or not raw_title:
+            return None
+        if _edition_markers(raw_title) & _DERIVATIVE_ONLY_EDITIONS:
+            return None
+        is_youtube = track.get("source") == TrackSource.YOUTUBE
+        channel_label = str(track.get("channel") or "").strip()
+        is_topic = is_youtube and channel_label.endswith(" - Topic")
+        raw_channel_artist = _clean_artist_label(channel_label) if (is_youtube and channel_label and not is_topic) else ""
+        channel_artist = (
+            raw_channel_artist
+            if (raw_channel_artist and _norm_key(raw_channel_artist) not in ("unknown artist", "spotify", "soundcloud"))
+            else ""
+        )
+        if is_topic:
+            artist_q = _clean_artist_label(channel_label)
+        if is_youtube and not is_topic and _is_pure_title_noise(raw_title) and _strip_title_noise(artist_q):
+            feat_artist = _extract_feat_artist(artist_q)
+            if channel_artist or feat_artist:
+                repaired_title = _unwrap_leading_quoted_title(artist_q)
+                if _edition_markers(repaired_title) & _DERIVATIVE_ONLY_EDITIONS:
+                    return None
+                raw_title = repaired_title
+                artist_q = feat_artist or channel_artist
+        channel_alias = (
+            channel_artist
+            if (channel_artist and _is_cross_script_alias(artist_q, channel_artist))
+            else ""
+        )
+        effective_title = _strip_leading_artist(artist_q, raw_title)
+        artist_without_brackets, aliases = _split_artist_brackets(artist_q)
+        clean_artist_base = _clean_artist_label(artist_without_brackets) or _clean_artist_label(artist_q)
+        alias_or_artist = aliases[0] if aliases else clean_artist_base or artist_q
+        swapped_artist = _clean_artist_label(_NOISE_BRACKET_RE.sub(" ", raw_title)) if (is_youtube and not is_topic) else ""
+        swapped_title = _clean_artist_label(artist_q) if (is_youtube and not is_topic) else ""
+        query = f"{artist_q} {raw_title}".strip()
+        clean_title = _clean_fallback_title(effective_title)
+        inner_title = _extract_bilingual_inner_title(raw_title) or _extract_bilingual_inner_title(effective_title)
+        raw_fallbacks: list[str] = []
+        if clean_title:
+            raw_fallbacks.append(f"{alias_or_artist} {clean_title}".strip())
+        if inner_title:
+            raw_fallbacks.append(f"{alias_or_artist} {inner_title}".strip())
+        if effective_title and effective_title != raw_title:
+            raw_fallbacks.append(f"{alias_or_artist} {effective_title}".strip())
+        if channel_alias:
+            raw_fallbacks.append(f"{channel_alias} {clean_title or effective_title or raw_title}".strip())
+        parts = _split_artist_tokens(clean_artist_base)
+        if len(parts) >= 2:
+            base_t = clean_title or effective_title or raw_title
+            raw_fallbacks.append(f"{parts[-1]} {base_t}".strip())
+            raw_fallbacks.append(f"{parts[0]} {base_t}".strip())
+        if (is_youtube and not is_topic and swapped_artist and swapped_title
+                and _norm_key(swapped_artist) != _norm_key(swapped_title)):
+            raw_fallbacks.append(f"{swapped_artist} {swapped_title}".strip())
+        seen_queries = {" ".join(query.casefold().split())}
+        fallback_queries: list[str] = []
+        for fq in raw_fallbacks:
+            key = " ".join(fq.casefold().split())
+            if key and key not in seen_queries:
+                seen_queries.add(key)
+                fallback_queries.append(fq)
+            if len(fallback_queries) >= 4:
+                break
+        us_bridge_query = f"{alias_or_artist} {clean_title or effective_title or raw_title}".strip()
+        return {
+            "is_topic": is_topic,
+            "artist_q": artist_q,
+            "raw_title": raw_title,
+            "effective_title": effective_title,
+            "channel_alias": channel_alias,
+            "swapped_artist": swapped_artist,
+            "swapped_title": swapped_title,
+            "queries": [query, *fallback_queries],
+            "us_bridge_query": us_bridge_query,
+        }
+
+    def _put_storefront_apple_cache(self, key: tuple[str, str, str], value: dict | None, now: float) -> None:
+        if key in self._storefront_apple_cache:
+            self._storefront_apple_cache.move_to_end(key)
+        self._storefront_apple_cache[key] = (now, dict(value) if value is not None else None)
+        while len(self._storefront_apple_cache) > STOREFRONT_APPLE_CACHE_MAX:
+            self._storefront_apple_cache.popitem(last=False)
+
+    async def resolve_apple_song_for_storefront_async(
+        self,
+        track: dict,
+        *,
+        country: str,
+        isrc_hint: str | None = None,
+        exclude_song_id: str | None = None,
+    ) -> dict | None:
+        """Resolve an Apple Music song ID for one exact storefront without mutating SQLite."""
+        if not isinstance(track, dict) or not self.allow_live_network or not self.has_apple_credentials():
+            return None
+        safe_cc = _safe_country(country)
+        safe_cc_lower = safe_cc.lower()
+        excl = exclude_song_id if (isinstance(exclude_song_id, str) and APPLE_SONG_RE.fullmatch(exclude_song_id)) else None
+        tid = str(track.get("id") or "")
+        cache_key = (tid, safe_cc, excl or "")
+        use_cache = bool(tid)
+        if use_cache:
+            now = time.monotonic()
+            cached = self._storefront_apple_cache.get(cache_key)
+            if cached is not None:
+                ts, val = cached
+                ttl = STOREFRONT_APPLE_HIT_TTL if val is not None else STOREFRONT_APPLE_MISS_TTL
+                if now - ts < ttl:
+                    self._storefront_apple_cache.move_to_end(cache_key)
+                    return dict(val) if val is not None else None
+                self._storefront_apple_cache.pop(cache_key, None)
+            inflight = self._storefront_apple_inflight.get(cache_key)
+            if inflight is not None:
+                res = await asyncio.shield(inflight)
+                return dict(res) if res is not None else None
+            fut: asyncio.Future[dict | None] = asyncio.get_running_loop().create_future()
+            self._storefront_apple_inflight[cache_key] = fut
+        else:
+            fut = None
+
+        try:
+            result, cacheable = await self._resolve_apple_storefront_impl(
+                track,
+                safe_cc=safe_cc,
+                safe_cc_lower=safe_cc_lower,
+                isrc_hint=isrc_hint,
+                excl=excl,
+            )
+            if use_cache and cacheable:
+                self._put_storefront_apple_cache(cache_key, result, time.monotonic())
+            if fut is not None and not fut.done():
+                fut.set_result(dict(result) if result is not None else None)
+            return dict(result) if result is not None else None
+        except asyncio.CancelledError:
+            if fut is not None and not fut.done():
+                fut.cancel()
+            raise
+        except Exception:
+            LOG.debug("Storefront Apple resolution failed for %s (%s)", tid, safe_cc, exc_info=True)
+            if fut is not None and not fut.done():
+                fut.set_result(None)
+            return None
+        finally:
+            if use_cache and self._storefront_apple_inflight.get(cache_key) is fut:
+                self._storefront_apple_inflight.pop(cache_key, None)
+
+    async def _resolve_apple_storefront_impl(
+        self,
+        track: dict,
+        *,
+        safe_cc: str,
+        safe_cc_lower: str,
+        isrc_hint: str | None,
+        excl: str | None,
+    ) -> tuple[dict | None, bool]:
+        if track.get("id") in self._unmeasured_ids:
+            return None, True
+        raw_sec = track.get("seconds")
+        ref_sec: int | None = (
+            int(round(float(raw_sec)))
+            if type(raw_sec) in (int, float) and math.isfinite(raw_sec) and raw_sec > 0
+            else None
+        )
+        saw_network_error = False
+        isrc = normalize_isrc(track.get("isrc")) or normalize_isrc(isrc_hint)
+        if track.get("source") == TrackSource.APPLE_MUSIC and not isrc:
+            aid = str(track.get("apple_song") or str(track.get("id") or "").removeprefix("apple:"))
+            if APPLE_SONG_RE.fullmatch(aid):
+                meta = await asyncio.to_thread(self._lookup_apple_song_sync, aid, "US")
+                if meta:
+                    isrc = normalize_isrc(meta.get("isrc"))
+                    if ref_sec is None and type(meta.get("seconds")) is int and meta["seconds"] > 0:
+                        ref_sec = meta["seconds"]
+
+        def _isrc_pick(rows: list[dict], expected_isrc: str) -> dict | None:
+            for cand in rows:
+                sid = cand.get("apple_song")
+                if not isinstance(sid, str) or not APPLE_SONG_RE.fullmatch(sid) or sid == excl:
+                    continue
+                if normalize_isrc(cand.get("isrc")) != expected_isrc:
+                    continue
+                if ref_sec is not None and not _duration_close(
+                    ref_sec, cand.get("seconds"), max_delta=ISRC_MAX_DELTA_SECONDS
+                ):
+                    continue
+                return {"apple_song": sid, "seconds": cand.get("seconds"), "storefront": safe_cc_lower}
+            return None
+
+        # Step 1: Direct ISRC resolution in exact storefront.
+        if isrc:
+            rows = await asyncio.to_thread(self._lookup_apple_by_isrc_checked_sync, isrc, safe_cc, exact_storefront=True)
+            if rows is None:
+                saw_network_error = True
+            else:
+                hit = _isrc_pick(rows, isrc)
+                if hit is not None:
+                    return hit, True
+
+        if ref_sec is None:
+            return None, not saw_network_error
+
+        src_raw = track.get("source")
+        src_val = src_raw.value if isinstance(src_raw, TrackSource) else str(src_raw or "youtube")
+        ref_payload = {
+            "source": src_val,
+            "artist": str(track.get("artist") or ""),
+            "title": str(track.get("title") or ""),
+            "channel": str(track.get("channel") or "").strip() or None,
+            "duration_s": ref_sec,
+            "isrc": isrc,
+        }
+
+        def _cand_payload(cand: dict) -> dict:
+            sec = cand.get("seconds")
+            return {
+                "id": str(cand["apple_song"]),
+                "artist": str(cand.get("artist") or ""),
+                "title": str(cand.get("title") or ""),
+                "duration_s": int(round(float(sec))) if type(sec) in (int, float) and math.isfinite(sec) else 0,
+                "isrc": normalize_isrc(cand.get("isrc")),
+                "playable": cand.get("duration_measured") is not False,
+            }
+
+        def _pack(cand: dict | None) -> dict | None:
+            if cand is None:
+                return None
+            sid = cand.get("apple_song")
+            if not isinstance(sid, str) or not APPLE_SONG_RE.fullmatch(sid) or sid == excl:
+                return None
+            return {"apple_song": sid, "seconds": cand.get("seconds"), "storefront": safe_cc_lower}
+
+        py_plan = self._plan_catalog_search(track)
+
+        def _py_select_primary(candidates: list[dict], *, preferred_isrc: str | None = None) -> dict | None:
+            if py_plan is None:
+                return None
+            found = self._pick_catalog_match(
+                py_plan["artist_q"], py_plan["raw_title"], ref_sec, candidates,
+                ref_raw_title=py_plan["raw_title"], preferred_isrc=preferred_isrc,
+                alt_artist=py_plan["channel_alias"],
+            )
+            if found is None and py_plan["effective_title"] and py_plan["effective_title"] != py_plan["raw_title"]:
+                found = self._pick_catalog_match(
+                    py_plan["artist_q"], py_plan["effective_title"], ref_sec, candidates,
+                    ref_raw_title=py_plan["raw_title"], preferred_isrc=preferred_isrc,
+                    alt_artist=py_plan["channel_alias"],
+                )
+            return found
+
+        def _py_select_any(candidates: list[dict]) -> dict | None:
+            if py_plan is None:
+                return None
+            found = _py_select_primary(candidates, preferred_isrc=isrc)
+            if (found is None and not py_plan["is_topic"]
+                    and py_plan["swapped_artist"] and py_plan["swapped_title"]):
+                found = self._pick_swapped_catalog_match(
+                    py_plan["swapped_artist"], py_plan["swapped_title"], ref_sec, candidates,
+                    ref_raw_title=py_plan["raw_title"],
+                )
+            return found
+
+        # Decide query plan via RecordingDecider when available; fall back cleanly on None.
+        decider = self._recording_decider
+        decider_active = False
+        queries: list[str]
+        us_bridge_query: str | None
+        if decider is not None:
+            plan_resp = await decider.plan(ref_payload)
+            if plan_resp is not None:
+                if "rejected" in plan_resp:
+                    return None, True
+                plan_data = plan_resp["plan"]
+                decider_active = True
+                queries = plan_data["queries"]
+                us_bridge_query = plan_data["us_bridge_query"]
+            elif py_plan is None:
+                return None, True
+            else:
+                queries = py_plan["queries"]
+                us_bridge_query = py_plan["us_bridge_query"]
+        else:
+            if py_plan is None:
+                return None, True
+            queries = py_plan["queries"]
+            us_bridge_query = py_plan["us_bridge_query"]
+
+        # Step 2: Exact storefront search in safe_cc (filtering excl BEFORE selection).
+        pool: list[dict] = []
+        pool_by_id: dict[str, dict] = {}
+        excluded_list = [excl] if excl else []
+        for q_term in queries:
+            rows = await asyncio.to_thread(self._search_apple_catalog_sync, q_term, 5, safe_cc, exact_storefront=True)
+            if rows is None:
+                saw_network_error = True
+                continue
+            eligible = [c for c in rows if c.get("apple_song") != excl]
+            for c in eligible:
+                sid = c.get("apple_song")
+                if isinstance(sid, str) and sid not in pool_by_id:
+                    pool_by_id[sid] = c
+                    pool.append(c)
+            if not eligible:
+                continue
+            if decider_active and decider is not None:
+                sel = await decider.select(
+                    ref_payload,
+                    [_cand_payload(c) for c in eligible],
+                    excluded_ids=excluded_list,
+                    preferred_isrc=isrc,
+                )
+                if sel is not None:
+                    winner = sel["winner"]
+                    if winner is not None and winner["tier"] in (Tier.TIER_ISRC.value, Tier.TIER_1.value):
+                        picked = _pack(next((c for c in eligible if c.get("apple_song") == winner["id"]), None))
+                        if picked is not None:
+                            return picked, True
+                    continue
+                decider_active = False
+            found = _py_select_primary(eligible, preferred_isrc=isrc)
+            if found is not None:
+                picked = _pack(found)
+                if picked is not None:
+                    return picked, True
+
+        if pool:
+            if decider_active and decider is not None:
+                sel = await decider.select(
+                    ref_payload,
+                    [_cand_payload(c) for c in pool],
+                    excluded_ids=excluded_list,
+                    preferred_isrc=isrc,
+                )
+                if sel is not None:
+                    winner = sel["winner"]
+                    if winner is not None:
+                        picked = _pack(pool_by_id.get(winner["id"]))
+                        if picked is not None:
+                            return picked, True
+                else:
+                    decider_active = False
+                    picked = _pack(_py_select_any(pool))
+                    if picked is not None:
+                        return picked, True
+            else:
+                picked = _pack(_py_select_any(pool))
+                if picked is not None:
+                    return picked, True
+
+        # Step 3: US -> safe_cc ISRC bridge when safe_cc != US.
+        if safe_cc != "US" and us_bridge_query:
+            us_rows = await asyncio.to_thread(
+                self._search_apple_catalog_sync, us_bridge_query, 5, "US", exact_storefront=True
+            )
+            if us_rows is None:
+                saw_network_error = True
+            elif us_rows:
+                us_hit: dict | None = None
+                if decider_active and decider is not None:
+                    sel = await decider.select(
+                        ref_payload,
+                        [_cand_payload(c) for c in us_rows],
+                        excluded_ids=[],
+                        preferred_isrc=isrc,
+                    )
+                    if sel is not None:
+                        winner = sel["winner"]
+                        if winner is not None:
+                            us_hit = next((c for c in us_rows if c.get("apple_song") == winner["id"]), None)
+                    else:
+                        us_hit = _py_select_any(us_rows)
+                else:
+                    us_hit = _py_select_any(us_rows)
+                us_isrc = normalize_isrc(us_hit.get("isrc")) if us_hit else None
+                if us_isrc:
+                    by_isrc = await asyncio.to_thread(
+                        self._lookup_apple_by_isrc_checked_sync, us_isrc, safe_cc, exact_storefront=True
+                    )
+                    if by_isrc is None:
+                        saw_network_error = True
+                    else:
+                        hit = _isrc_pick(by_isrc, us_isrc)
+                        if hit is not None:
+                            return hit, True
+
+        return None, not saw_network_error
+
     async def resolve_track_bundle_async(
         self,
         track_id: str,
@@ -2044,64 +2459,21 @@ class TrackSearcher:
             if not self._is_measured(track):
                 self.store.record_resolution(track_id, "single_source")
                 return [track]
-            channel_label = str(track.get("channel") or "").strip()
-            is_topic = channel_label.endswith(" - Topic")
-            raw_channel_artist = _clean_artist_label(channel_label) if (channel_label and not is_topic) else ""
-            channel_artist = (
-                raw_channel_artist
-                if (raw_channel_artist and _norm_key(raw_channel_artist) not in ("unknown artist", "spotify", "soundcloud"))
-                else ""
-            )
-            artist_q = _clean_artist_label(channel_label) if is_topic else track["artist"]
-            raw_title = str(track.get("title") or "")
-            if not is_topic and _is_pure_title_noise(raw_title) and _strip_title_noise(artist_q):
-                feat_artist = _extract_feat_artist(artist_q)
-                if channel_artist or feat_artist:
-                    repaired_title = _unwrap_leading_quoted_title(artist_q)
-                    if _edition_markers(repaired_title) & _DERIVATIVE_ONLY_EDITIONS:
-                        self.store.record_resolution(track_id, "single_source")
-                        return [track]
-                    raw_title = repaired_title
-                    artist_q = feat_artist or channel_artist
-            channel_alias = (
-                channel_artist
-                if (channel_artist and _is_cross_script_alias(artist_q, channel_artist))
-                else ""
-            )
-            effective_title = _strip_leading_artist(artist_q, raw_title)
-            artist_without_brackets, aliases = _split_artist_brackets(artist_q)
-            clean_artist_base = _clean_artist_label(artist_without_brackets) or _clean_artist_label(artist_q)
-            alias_or_artist = aliases[0] if aliases else clean_artist_base or artist_q
-            swapped_artist = _clean_artist_label(_NOISE_BRACKET_RE.sub(" ", raw_title)) if not is_topic else ""
-            swapped_title = _clean_artist_label(artist_q) if not is_topic else ""
-            query = f"{artist_q} {raw_title}".strip()
-            clean_title = _clean_fallback_title(effective_title)
-            inner_title = _extract_bilingual_inner_title(raw_title) or _extract_bilingual_inner_title(effective_title)
-            raw_fallbacks: list[str] = []
-            if clean_title:
-                raw_fallbacks.append(f"{alias_or_artist} {clean_title}".strip())
-            if inner_title:
-                raw_fallbacks.append(f"{alias_or_artist} {inner_title}".strip())
-            if effective_title and effective_title != raw_title:
-                raw_fallbacks.append(f"{alias_or_artist} {effective_title}".strip())
-            if channel_alias:
-                raw_fallbacks.append(f"{channel_alias} {clean_title or effective_title or raw_title}".strip())
-            parts = _split_artist_tokens(clean_artist_base)
-            if len(parts) >= 2:
-                base_t = clean_title or effective_title or raw_title
-                raw_fallbacks.append(f"{parts[-1]} {base_t}".strip())
-                raw_fallbacks.append(f"{parts[0]} {base_t}".strip())
-            if not is_topic and swapped_artist and swapped_title and _norm_key(swapped_artist) != _norm_key(swapped_title):
-                raw_fallbacks.append(f"{swapped_artist} {swapped_title}".strip())
+            py_plan = self._plan_catalog_search(track)
+            if py_plan is None:
+                self.store.record_resolution(track_id, "single_source")
+                return [track]
+            is_topic = py_plan["is_topic"]
+            artist_q = py_plan["artist_q"]
+            raw_title = py_plan["raw_title"]
+            effective_title = py_plan["effective_title"]
+            channel_alias = py_plan["channel_alias"]
+            swapped_artist = py_plan["swapped_artist"]
+            swapped_title = py_plan["swapped_title"]
+            query, *fallback_queries = py_plan["queries"]
             seen_queries = {" ".join(query.casefold().split())}
-            fallback_queries: list[str] = []
-            for fq in raw_fallbacks:
-                key = " ".join(fq.casefold().split())
-                if key and key not in seen_queries:
-                    seen_queries.add(key)
-                    fallback_queries.append(fq)
-                if len(fallback_queries) >= 4:
-                    break
+            for fq in fallback_queries:
+                seen_queries.add(" ".join(fq.casefold().split()))
 
             def _match_primary(candidates: list[dict], *, preferred_isrc: str | None = None) -> dict | None:
                 found = self._pick_catalog_match(
@@ -2216,7 +2588,7 @@ class TrackSearcher:
                     and _safe_country(country) != "US"
                     and TrackSource.APPLE_MUSIC not in seen_sources
                     and self.has_apple_credentials()):
-                us_q = f"{alias_or_artist} {clean_title or effective_title or raw_title}".strip()
+                us_q = py_plan["us_bridge_query"]
                 if us_q:
                     try:
                         us_rows = await asyncio.to_thread(
@@ -2689,7 +3061,7 @@ class TrackSearcher:
                     "album": clean_album,
                     "release_year": _parse_year(item.get("releaseDate")),
                     "channel": "",
-                    "url": f"https://music.apple.com/us/song/{apple_sid}" if apple_sid else "",
+                    "url": f"https://music.apple.com/{cc.lower()}/song/{apple_sid}" if apple_sid else "",
                     "store": "Apple Music" if apple_sid else "iTunes",
                     "ref": f"{clean_artist} - {clean_title}",
                     "duration_measured": True,

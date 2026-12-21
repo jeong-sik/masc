@@ -15,7 +15,17 @@ type settlement =
   ; selected : Keeper_chat_events.text_response option
   }
 
-type t = { preview : preview; settled : settlement option }
+type t =
+  { preview : preview
+  ; settled : (settlement * Connector_laws.media_disposition) option
+  }
+
+type delivery =
+  { projection : Keeper_chat_blocks.connector_projection option
+  ; selected_response : Keeper_chat_events.text_response option
+  ; answer_turn : Ids.Turn_ref.t option
+  ; media : Connector_laws.media_disposition
+  }
 
 let empty = { preview = Nothing_open; settled = None }
 
@@ -58,7 +68,8 @@ let append_text t ~response delta =
 
 let tool_call_started t = { t with preview = Nothing_open }
 
-let attempt_restarted t = { t with preview = Nothing_open }
+let attempt_restarted t =
+  { preview = Nothing_open; settled = Connector_laws.retire_settlement t.settled }
 
 (* A token extends the draft in constant time. Only materialize the
    response when the connector can publish a preview or a final reply. *)
@@ -83,8 +94,8 @@ let preview_response t =
   | Writing { response; _ } -> Some response
 
 let settle t (details : Keeper_chat_events.reply_details) =
-  let projection =
-    Keeper_chat_blocks.connector_projection
+  let projection, media =
+    Keeper_chat_blocks.connector_delivery
       ~turn_outcome:details.turn_outcome ~reply:(Some details.reply)
   in
   let selected =
@@ -99,31 +110,35 @@ let settle t (details : Keeper_chat_events.reply_details) =
       | Some Server_text, None when String.equal (preview t) text -> Some Server_text
       | (Some (Observed_response _ | Server_text) | None), (Some _ | None) -> None
   in
-  { t with settled = Some { projection; turn = details.turn_ref; selected } }
+  { t with settled = Some ({ projection; turn = details.turn_ref; selected }, media) }
 
-let selected_response t =
+let delivery t =
   match t.settled, t.preview with
-  | Some { selected; _ }, (Nothing_open | Writing _) -> selected
-  | None, Writing { response = Server_text; _ } -> Some Server_text
-  | None, (Nothing_open | Writing { response = Observed_response _; _ }) -> None
+  | Some ({ projection; turn; selected }, media), (Nothing_open | Writing _) ->
+    let answer_turn =
+      match projection with
+      | Keeper_chat_blocks.Connector_text _ -> Some turn
+      | Connector_status _ | Connector_no_visible_reply -> None
+    in
+    { projection = Some projection; selected_response = selected; answer_turn; media }
+  | None, preview ->
+    (* A server-written reconciliation can be terminal without a provider
+       settlement. Never select an empty server stream. Materialize it only
+       once, even when the adapter also needs its response identity. *)
+    let projection, selected_response =
+      match preview with
+      | Writing { response = Keeper_chat_events.Server_text; parts_rev; _ } ->
+        let text = text_of_parts parts_rev in
+        if String.equal (String.trim text) "" then None, None
+        else Some (Keeper_chat_blocks.Connector_text text), Some Keeper_chat_events.Server_text
+      | Writing { response = Keeper_chat_events.Observed_response _; _ } | Nothing_open ->
+        None, None
+    in
+    { projection; selected_response; answer_turn = None; media = Connector_laws.Omit_media }
 
-let final t =
-  match t.settled, t.preview with
-  | Some { projection; _ }, (Nothing_open | Writing _) -> Some projection
-  | None, Writing { response = Keeper_chat_events.Server_text; parts_rev; _ } ->
-      let text = text_of_parts parts_rev in
-      if String.equal (String.trim text) "" then None
-      else Some (Keeper_chat_blocks.Connector_text text)
-  | None, Writing { response = Keeper_chat_events.Observed_response _; _ }
-  | None, Nothing_open ->
-      None
-
-let answer_turn t =
-  match t.settled with
-  | Some { projection = Keeper_chat_blocks.Connector_text _; turn; _ } -> Some turn
-  | Some { projection = (Connector_status _ | Connector_no_visible_reply); _ }
-  | None ->
-      None
+let selected_response t = (delivery t).selected_response
+let final t = (delivery t).projection
+let answer_turn t = (delivery t).answer_turn
 
 module Pacing = struct
   type t =

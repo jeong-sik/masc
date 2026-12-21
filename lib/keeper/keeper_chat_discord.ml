@@ -121,7 +121,6 @@ let edit_message ?clock ~token ~channel_id ~message_id ~content () =
 (* Reserve the closing fence in Discord's unit even for long non-ASCII
    sources. Neither the language nor the source bypasses redaction. *)
 module Rich = Keeper_chat_discord_media
-module Reply_media = Keeper_chat_reply_media
 module Rest = Discord_rest_client
 
 let fenced_embed ~title ~language ~color source =
@@ -327,11 +326,7 @@ let adapter_loop_with_transport ?reply_to_message_id ~events ~post_message
   in
   let fresh_payload () = Rich.create ?destination ?base_url () in
   let payload = ref (fresh_payload ()) in
-  let media_disposition = ref Reply_media.Omit_media in
-  let reset_payload () =
-    payload := fresh_payload ();
-    media_disposition := Reply_media.Omit_media
-  in
+  let reset_payload () = payload := fresh_payload () in
   let flush_payload ~media_only =
     let write item =
       let required = match item with
@@ -536,16 +531,17 @@ let adapter_loop_with_transport ?reply_to_message_id ~events ~post_message
         (* The reply is settled once, at Run_finished, from Reply_details. *)
         continue ()
     | Run_finished { run_id = _ } ->
+        let delivery = Keeper_chat_reply_draft.delivery draft in
         let trail = Keeper_chat_tool_trail.fenced !tool_trail in
         let deliver text =
-          deliver ~message ~nonce ~selected:(Keeper_chat_reply_draft.selected_response draft)
+          deliver ~message ~nonce ~selected:delivery.selected_response
             ~text ~trail
         in
         let text_result, reply_text, media_only =
-          match Keeper_chat_reply_draft.final draft with
+          match delivery.projection with
           | Some (Keeper_chat_blocks.Connector_text text) ->
-            let content = match !media_disposition with
-              | Reply_media.Omit_media -> text
+            let content = match delivery.media with
+              | Connector_laws.Omit_media -> text
               | Include_media -> Rich.project !payload text
             in
             deliver content, Some text, false
@@ -561,8 +557,8 @@ let adapter_loop_with_transport ?reply_to_message_id ~events ~post_message
             cleanup, None, true
         in
         let rich_delivery =
-          match !media_disposition with
-          | Reply_media.Omit_media -> Ok ()
+          match delivery.media with
+          | Connector_laws.Omit_media -> Ok ()
           | Include_media when not media_only && !receipt <> Reply_complete -> Ok ()
           | Include_media ->
             Option.iter (fun text ->
@@ -570,7 +566,7 @@ let adapter_loop_with_transport ?reply_to_message_id ~events ~post_message
             flush_payload ~media_only
         in
         on_send_result (combine_delivery_results text_result rich_delivery);
-        finish_receipt ~answer:(Keeper_chat_reply_draft.answer_turn draft);
+        finish_receipt ~answer:delivery.answer_turn;
         Keeper_chat_events.reader_gone events
     | External_effect_completed _ ->
         (* Reply_details names what the run delivers. A settled effect left
@@ -602,7 +598,6 @@ let adapter_loop_with_transport ?reply_to_message_id ~events ~post_message
         show ~wait_for_turn:held_narration ~ownership
           ~draft:(Keeper_chat_reply_draft.attempt_restarted draft) ()
     | Reply_details details ->
-        media_disposition := Reply_media.disposition details.turn_outcome;
         continue ~draft:(Keeper_chat_reply_draft.settle draft details) ()
     | Provider_retry_observed _ -> continue ()
     | Text_message_start _ -> continue ()

@@ -90,17 +90,29 @@ let component_buckets (r : Turn_record.t) =
       in
       (pb, 0, 0)
 
-let format_message_list_change (ch : Message_list_change.t) =
+let format_message_list_change ~lang (ch : Message_list_change.t) =
   match ch with
   | Message_list_change.Appended { kept; added } ->
-      ( Printf.sprintf "Appended (kept %d, +%d)" kept added
+      ( Say.resolve lang
+          (Say.make
+             ~ko:(Printf.sprintf "추가 (유지 %d, +%d)" kept added)
+             ~en:(Printf.sprintf "Appended (kept %d, +%d)" kept added))
       , Theme.Status_ok )
   | Message_list_change.Tail_removed { kept; removed } ->
-      ( Printf.sprintf "Tail_removed (kept %d, -%d)" kept removed
+      ( Say.resolve lang
+          (Say.make
+             ~ko:(Printf.sprintf "후미 제거 (유지 %d, -%d)" kept removed)
+             ~en:(Printf.sprintf "Tail_removed (kept %d, -%d)" kept removed))
       , Theme.Status_attention )
   | Message_list_change.Block_dropped { at; dropped; kept_after; added } ->
-      ( Printf.sprintf "Block_dropped @%d (-%d, kept_after %d, +%d)" at dropped
-          kept_after added
+      ( Say.resolve lang
+          (Say.make
+             ~ko:
+               (Printf.sprintf "블록 제거 @%d (-%d, 이후 유지 %d, +%d)" at
+                  dropped kept_after added)
+             ~en:
+               (Printf.sprintf "Block_dropped @%d (-%d, kept_after %d, +%d)" at
+                  dropped kept_after added))
       , Theme.Status_critical )
   | Message_list_change.Rewritten_in_place
       {
@@ -113,11 +125,18 @@ let format_message_list_change (ch : Message_list_change.t) =
         first_current_role;
         added;
       } ->
-      ( Printf.sprintf "Rewritten [%d..%d] (%d, %s->%s, %dB->%dB, +%d)"
-          first_index last_index rewritten
-          (Llm_provider.Types.role_to_string first_previous_role)
-          (Llm_provider.Types.role_to_string first_current_role)
-          previous_bytes current_bytes added
+      let prev_role = Llm_provider.Types.role_to_string first_previous_role in
+      let cur_role = Llm_provider.Types.role_to_string first_current_role in
+      ( Say.resolve lang
+          (Say.make
+             ~ko:
+               (Printf.sprintf "재작성 [%d..%d] (%d, %s→%s, %dB→%dB, +%d)"
+                  first_index last_index rewritten prev_role cur_role
+                  previous_bytes current_bytes added)
+             ~en:
+               (Printf.sprintf "Rewritten [%d..%d] (%d, %s->%s, %dB->%dB, +%d)"
+                  first_index last_index rewritten prev_role cur_role
+                  previous_bytes current_bytes added))
       , Theme.Status_critical )
   | Message_list_change.Diverged_at
       {
@@ -129,11 +148,18 @@ let format_message_list_change (ch : Message_list_change.t) =
         previous_count;
         current_count;
       } ->
-      ( Printf.sprintf "Diverged @%d (%s %dB vs %s %dB; %d->%d msgs)" index
-          (Llm_provider.Types.role_to_string previous_role)
-          previous_bytes
-          (Llm_provider.Types.role_to_string current_role)
-          current_bytes previous_count current_count
+      let prev_role = Llm_provider.Types.role_to_string previous_role in
+      let cur_role = Llm_provider.Types.role_to_string current_role in
+      ( Say.resolve lang
+          (Say.make
+             ~ko:
+               (Printf.sprintf "분기 @%d (%s %dB 대 %s %dB; %d→%d 메시지)"
+                  index prev_role previous_bytes cur_role current_bytes
+                  previous_count current_count)
+             ~en:
+               (Printf.sprintf "Diverged @%d (%s %dB vs %s %dB; %d->%d msgs)"
+                  index prev_role previous_bytes cur_role current_bytes
+                  previous_count current_count))
       , Theme.Status_critical )
 
 let cache_outcome_lines ~(model : Model.t)
@@ -149,12 +175,19 @@ let cache_outcome_lines ~(model : Model.t)
   | Keeper_cache_outcome_reading.Ledger_row_unreadable reason ->
       [ (Theme.Status_critical, "Ledger unreadable: " ^ reason) ]
   | Keeper_cache_outcome_reading.Not_per_request req ->
+      let read_s = format_tokens_opt ~lang:model.lang req.cache_read_tokens in
+      let write_s =
+        format_tokens_opt ~lang:model.lang req.cache_creation_tokens
+      in
       [
         ( Theme.Status_active
-        , Printf.sprintf "Session/turn-scoped (%s) · cache read=%s write=%s"
-            req.runtime_id
-            (format_tokens_opt ~lang:model.lang req.cache_read_tokens)
-            (format_tokens_opt ~lang:model.lang req.cache_creation_tokens) );
+        , Ops_common.say model
+            ~ko:
+              (Printf.sprintf "세션/턴 범위 (%s) · 캐시 읽기=%s 쓰기=%s"
+                 req.runtime_id read_s write_s)
+            ~en:
+              (Printf.sprintf "Session/turn-scoped (%s) · cache read=%s write=%s"
+                 req.runtime_id read_s write_s) );
       ]
   | Keeper_cache_outcome_reading.First_request
       { request; other_runtime_since; earlier } ->
@@ -175,31 +208,54 @@ let cache_outcome_lines ~(model : Model.t)
         | Keeper_cache_outcome_reading.No_earlier_request { horizon_s } ->
             [
               ( Theme.Status_historical
-              , Printf.sprintf "No earlier request within %.0fs horizon"
-                  horizon_s );
+              , Ops_common.say model
+                  ~ko:(Printf.sprintf "%.0fs 범위 내 이전 요청 없음" horizon_s)
+                  ~en:
+                    (Printf.sprintf "No earlier request within %.0fs horizon"
+                       horizon_s) );
             ]
         | Keeper_cache_outcome_reading.Earlier { request = prev; idle; prefix }
           ->
             let ttl_line =
               match idle with
               | Keeper_cache_outcome_reading.Start_unrecorded ->
+                  let prev_ref = Ids.Turn_ref.to_string prev.turn_ref in
                   ( Theme.Status_historical
-                  , Printf.sprintf "Prev %s · TTL idle unknown (no latency)"
-                      (Ids.Turn_ref.to_string prev.turn_ref) )
+                  , Ops_common.say model
+                      ~ko:
+                        (Printf.sprintf "이전 %s · TTL 유휴 미확인 (지연 정보 없음)"
+                           prev_ref)
+                      ~en:
+                        (Printf.sprintf "Prev %s · TTL idle unknown (no latency)"
+                           prev_ref) )
               | Keeper_cache_outcome_reading.Idle { idle_s; lifetime } -> (
                   match lifetime with
                   | Keeper_cache_outcome_reading.Lifetime_unrecorded ->
                       ( Theme.Status_historical
-                      , Printf.sprintf "Idle %.1fs · TTL unrecorded" idle_s )
+                      , Ops_common.say model
+                          ~ko:(Printf.sprintf "유휴 %.1fs · TTL 미기록" idle_s)
+                          ~en:
+                            (Printf.sprintf "Idle %.1fs · TTL unrecorded" idle_s)
+                      )
                   | Keeper_cache_outcome_reading.Provider_default_unknown
                       Keeper_cache_outcome_reading.Default_undeclared ->
                       ( Theme.Status_historical
-                      , Printf.sprintf "Idle %.1fs · provider default TTL undeclared"
-                          idle_s )
+                      , Ops_common.say model
+                          ~ko:
+                            (Printf.sprintf "유휴 %.1fs · 제공자 기본 TTL 미선언"
+                               idle_s)
+                          ~en:
+                            (Printf.sprintf
+                               "Idle %.1fs · provider default TTL undeclared"
+                               idle_s) )
                   | Keeper_cache_outcome_reading.Provider_default_unknown
                       Keeper_cache_outcome_reading.Runtime_inactive ->
                       ( Theme.Status_attention
-                      , Printf.sprintf "Idle %.1fs · runtime inactive" idle_s )
+                      , Ops_common.say model
+                          ~ko:(Printf.sprintf "유휴 %.1fs · 런타임 비활성" idle_s)
+                          ~en:
+                            (Printf.sprintf "Idle %.1fs · runtime inactive"
+                               idle_s) )
                   | Keeper_cache_outcome_reading.Lifetime_declared
                       { lifetime_s; check } ->
                       let tok, tag =
@@ -231,17 +287,28 @@ let cache_outcome_lines ~(model : Model.t)
                   , "Prefix: snapshot from other runtime " ^ runtime_profile )
               | Keeper_cache_outcome_reading.Compared
                   { system_changed; tools_changed; messages } ->
-                  let msg_txt, msg_tok = format_message_list_change messages in
+                  let msg_txt, msg_tok =
+                    format_message_list_change ~lang:model.lang messages
+                  in
+                  let changed_lbl b =
+                    if b then Ops_common.say model ~ko:"변경됨" ~en:"CHANGED"
+                    else Ops_common.say model ~ko:"동일" ~en:"same"
+                  in
+                  let sys_s = changed_lbl system_changed in
+                  let tools_s = changed_lbl tools_changed in
                   let flags =
-                    Printf.sprintf "sys=%s tools=%s"
-                      (if system_changed then "CHANGED" else "same")
-                      (if tools_changed then "CHANGED" else "same")
+                    Ops_common.say model
+                      ~ko:(Printf.sprintf "시스템=%s 도구=%s" sys_s tools_s)
+                      ~en:(Printf.sprintf "sys=%s tools=%s" sys_s tools_s)
                   in
                   let tok =
                     if system_changed || tools_changed then Theme.Status_critical
                     else msg_tok
                   in
-                  (tok, Printf.sprintf "Prefix: %s · %s" flags msg_txt)
+                  ( tok
+                  , Ops_common.say model
+                      ~ko:(Printf.sprintf "접두부: %s · %s" flags msg_txt)
+                      ~en:(Printf.sprintf "Prefix: %s · %s" flags msg_txt) )
             in
             [ ttl_line; prefix_line ]
       in
@@ -384,7 +451,13 @@ let draw_composition_subtab grid ~(rect : Rect.t) ~(theme : Theme.t)
               | Model_input_front.Stored.At_atom { message; digest = _ } ->
                   Printf.sprintf "%d atoms from msg %d" win.transmitted_atoms message
               | Model_input_front.Stored.From_first_atom { message; digest = _ } ->
-                  Printf.sprintf "all %d atoms from msg %d" win.transmitted_atoms message
+                  Ops_common.say model
+                    ~ko:
+                      (Printf.sprintf "메시지 %d부터 전체 %d개 원자" message
+                         win.transmitted_atoms)
+                    ~en:
+                      (Printf.sprintf "all %d atoms from msg %d"
+                         win.transmitted_atoms message)
               | Model_input_front.Stored.After_history { message; digest = _ } ->
                   Printf.sprintf "0 atoms, after msg %d" message
               | Model_input_front.Stored.Empty_history -> "0 atoms, empty history"
@@ -415,7 +488,10 @@ let draw_composition_subtab grid ~(rect : Rect.t) ~(theme : Theme.t)
           let wire_lbl =
             match r.request_wire_observation with
             | Some wo ->
-                Printf.sprintf "wire %s" (format_bytes wo.body_bytes)
+                let sz = format_bytes wo.body_bytes in
+                Ops_common.say model
+                  ~ko:(Printf.sprintf "전송 %s" sz)
+                  ~en:(Printf.sprintf "wire %s" sz)
             | None ->
                 format_bytes (prompt_b + tools_b + msgs_b)
           in
@@ -497,10 +573,14 @@ let draw_composition_subtab grid ~(rect : Rect.t) ~(theme : Theme.t)
                 let walk_s =
                   match fc.walk with
                   | Wire_keeper_context.Walk_order { lane_id; declared } ->
-                      Printf.sprintf "Lane %s [%s]"
-                        lane_id (String.concat " → " declared)
+                      let order = String.concat " → " declared in
+                      Ops_common.say model
+                        ~ko:(Printf.sprintf "레인 %s [%s]" lane_id order)
+                        ~en:(Printf.sprintf "Lane %s [%s]" lane_id order)
                   | Wire_keeper_context.Walk_refused reason ->
-                      Printf.sprintf "Walk refused: %s" reason
+                      Ops_common.say model
+                        ~ko:(Printf.sprintf "탐색 거부됨: %s" reason)
+                        ~en:(Printf.sprintf "Walk refused: %s" reason)
                 in
                 push (Typography.structure ~bg ~bold:true theme) walk_s;
                 List.iter
@@ -516,7 +596,9 @@ let draw_composition_subtab grid ~(rect : Rect.t) ~(theme : Theme.t)
                               ~now_unix:model.freshness.last_wall_unix
                               release_at_unix ~lang:model.lang
                           in
-                          ( Printf.sprintf "resting:%s (%s)" release_basis eta
+                          ( Ops_common.say model
+                              ~ko:(Printf.sprintf "휴식:%s (%s)" release_basis eta)
+                              ~en:(Printf.sprintf "resting:%s (%s)" release_basis eta)
                           , Theme.Status_attention )
                     in
                     let parts_err =
@@ -603,12 +685,17 @@ let draw_flow_subtab grid ~(rect : Rect.t) ~(theme : Theme.t)
         sec_hdr ~ko:"턴 지연 워터폴 · 샘플링 · 비용"
           ~en:"Turn Latency Waterfall · Sampling · Cost";
         let lat_s =
-          Printf.sprintf "Total %s · TTFRC %s · Profile %s · Model %s · Kind %s"
-            (format_ms_opt r.request_latency_ms)
-            (format_ms_float_opt r.ttfrc_ms)
-            r.runtime_profile
-            (Option.value ~default:"—" r.selected_model)
-            (Turn_record.turn_kind_to_string r.turn_kind)
+          let total_s = format_ms_opt r.request_latency_ms in
+          let ttfrc_s = format_ms_float_opt r.ttfrc_ms in
+          let model_s = Option.value ~default:"—" r.selected_model in
+          let kind_s = Turn_record.turn_kind_to_string r.turn_kind in
+          Ops_common.say model
+            ~ko:
+              (Printf.sprintf "전체 %s · TTFRC %s · 프로필 %s · 모델 %s · 종류 %s"
+                 total_s ttfrc_s r.runtime_profile model_s kind_s)
+            ~en:
+              (Printf.sprintf "Total %s · TTFRC %s · Profile %s · Model %s · Kind %s"
+                 total_s ttfrc_s r.runtime_profile model_s kind_s)
         in
         push (Typography.structure ~bg theme) ("  " ^ lat_s);
         let samp = r.sampling in
@@ -624,17 +711,27 @@ let draw_flow_subtab grid ~(rect : Rect.t) ~(theme : Theme.t)
         let cost_s =
           match (r.price_input_per_million, r.price_output_per_million) with
           | Some pin, Some pout -> (
+              let rates =
+                Ops_common.say model
+                  ~ko:(Printf.sprintf "입력 $%.2f/M · 출력 $%.2f/M" pin pout)
+                  ~en:(Printf.sprintf "in $%.2f/M · out $%.2f/M" pin pout)
+              in
               match Keeper_context_usage.plain_rate_counts r.usage with
               | Some (tin, tout) ->
                   let usd =
                     (float_of_int tin *. pin +. float_of_int tout *. pout)
                     /. 1_000_000.0
                   in
-                  Printf.sprintf "$%.5f (in $%.2f/M · out $%.2f/M)" usd pin pout
-              | None ->
-                  Printf.sprintf "in $%.2f/M · out $%.2f/M" pin pout)
-          | Some pin, None -> Printf.sprintf "in $%.2f/M" pin
-          | None, Some pout -> Printf.sprintf "out $%.2f/M" pout
+                  Printf.sprintf "$%.5f (%s)" usd rates
+              | None -> rates)
+          | Some pin, None ->
+              Ops_common.say model
+                ~ko:(Printf.sprintf "입력 $%.2f/M" pin)
+                ~en:(Printf.sprintf "in $%.2f/M" pin)
+          | None, Some pout ->
+              Ops_common.say model
+                ~ko:(Printf.sprintf "출력 $%.2f/M" pout)
+                ~en:(Printf.sprintf "out $%.2f/M" pout)
           | None, None -> "—"
         in
         push (Typography.whisper ~bg theme)

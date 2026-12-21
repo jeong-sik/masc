@@ -102,8 +102,14 @@ let render_system_gate grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
           let exp_obs =
             match model.freshness.observer with
             | Health.Workspace_mismatch { expected_instance; observed_instance } ->
-                Printf.sprintf "Expected: %s · Observed: %s" expected_instance
-                  observed_instance
+                Say.resolve lang
+                  (Say.make
+                     ~ko:
+                       (Printf.sprintf "기대값: %s · 관측값: %s"
+                          expected_instance observed_instance)
+                     ~en:
+                       (Printf.sprintf "Expected: %s · Observed: %s"
+                          expected_instance observed_instance))
             | Health.Connecting
             | Health.Live _
             | Health.Reconnecting _
@@ -242,11 +248,24 @@ let render_system_gate grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
         let scope_info =
           match model.server_identity.health with
           | Some { scope = Wire_common.Public_health; version; _ } ->
-              Printf.sprintf "Server %s (%s)" version mode_str
+              Say.resolve lang
+                (Say.make
+                   ~ko:(Printf.sprintf "서버 %s (%s)" version mode_str)
+                   ~en:(Printf.sprintf "Server %s (%s)" version mode_str))
           | Some { scope = Wire_common.Full_health ws; version; _ } ->
-              Printf.sprintf "Server %s (%s) · %s" version mode_str ws.base_path
+              Say.resolve lang
+                (Say.make
+                   ~ko:
+                     (Printf.sprintf "서버 %s (%s) · %s" version mode_str
+                        ws.base_path)
+                   ~en:
+                     (Printf.sprintf "Server %s (%s) · %s" version mode_str
+                        ws.base_path))
           | None ->
-              Printf.sprintf "Mode: %s" mode_str
+              Say.resolve lang
+                (Say.make
+                   ~ko:(Printf.sprintf "모드: %s" mode_str)
+                   ~en:(Printf.sprintf "Mode: %s" mode_str))
         in
         let detail_line =
           match model.server_starting with
@@ -719,15 +738,32 @@ let render_system_gate grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
         in
         let gcols = Cell_grid.cols grid in
         let grows = Cell_grid.rows grid in
+        let g_warn = Glyph.to_utf8 Glyph.Warning_triangle in
+        let g_act = Glyph.to_utf8 Glyph.Action_required in
+        let attn_n = Attention.count model.attention in
         draw_lines inner ~rail_tone:(Some Theme.Status_attention)
           [
             ( attn_st,
-              Printf.sprintf "%s Viewport %dx%d (< 80x24)"
-                (Glyph.to_utf8 Glyph.Warning_triangle) gcols grows );
+              Say.resolve lang
+                (Say.make
+                   ~ko:
+                     (Printf.sprintf "%s 화면 크기 %dx%d (< 80x24)" g_warn gcols
+                        grows)
+                   ~en:
+                     (Printf.sprintf "%s Viewport %dx%d (< 80x24)" g_warn gcols
+                        grows)) );
             ( pri_st,
-              Printf.sprintf "%s Action Queue: %d"
-                (Glyph.to_utf8 Glyph.Action_required)
-                (Attention.count model.attention) );
+              Say.resolve lang
+                (Say.make
+                   ~ko:(Printf.sprintf "%s 조치 대기열: %d건" g_act attn_n)
+                   ~en:(Printf.sprintf "%s Action Queue: %d" g_act attn_n)) );
             ( whisper_st,
-              Printf.sprintf "Protected drafts: %d · Resize >= 80x24" draft_n );
+              Say.resolve lang
+                (Say.make
+                   ~ko:
+                     (Printf.sprintf "보호된 초안: %d건 · 화면 80x24 이상 필요"
+                        draft_n)
+                   ~en:
+                     (Printf.sprintf "Protected drafts: %d · Resize >= 80x24"
+                        draft_n)) );
           ]

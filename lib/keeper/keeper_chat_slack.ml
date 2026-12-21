@@ -1213,11 +1213,9 @@ let adapter_loop_with_transport
     if Option.is_none !media_error then media_error := Some error
   in
   let drop_pending_media ~because =
-    List.iter
-      (fun (item : Reply_media.item) ->
-         Log.Keeper.info "keeper_chat_slack: %s reply drops %s: %s" keeper_name
-           item.filename because)
-      (Reply_media.items !acc_media);
+    let count = Reply_media.count !acc_media in
+    if count > 0 then
+      Log.Keeper.info "keeper_chat_slack: %s drops %d reply files: %s" keeper_name count because;
     acc_media := Reply_media.empty;
     media_error := None
   in
@@ -1253,7 +1251,11 @@ let adapter_loop_with_transport
         (external_block ())
   in
   let flush_pending_media () =
-    let items = Reply_media.items !acc_media in
+    let items =
+      match base_path with
+      | None -> []
+      | Some base_path -> Reply_media.items ~base_path ~keeper_name !acc_media
+    in
     acc_media := Reply_media.empty;
     match upload_file, items with
     | _, [] -> false
@@ -1270,8 +1272,8 @@ let adapter_loop_with_transport
           | Error err ->
             (* Even a definite refusal cannot make a private attachment
                URL readable by Slack. An unanswered share may have landed. *)
-            Log.Keeper.warn "keeper_chat_slack: file upload failed for %s (%s)"
-              item.filename (Format.asprintf "%a" pp_error err);
+            Log.Keeper.warn "keeper_chat_slack: file upload failed (%s)"
+              (Format.asprintf "%a" pp_error err);
             remember_media_error err;
             uploaded)
         false items
@@ -2650,10 +2652,10 @@ let adapter_loop_with_transport
          | Keeper_chat_events.Attachment_user -> ()
          | Keeper_chat_events.Attachment_tool
          | Keeper_chat_events.Attachment_assistant ->
-           attachment ~title:(Option.map redact caption) attachment_id);
+           attachment ~title:caption attachment_id);
         loop ()
     | Image_block { url; caption } ->
-        queue_media_url ~url ~title:(Option.map redact caption)
+        queue_media_url ~url ~title:caption
           ~external_block:(fun () -> external_image_block ~url ~caption);
         loop ()
     | Status_block { kind = _ } ->

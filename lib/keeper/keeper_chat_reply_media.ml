@@ -1,8 +1,12 @@
-let redact = Observability_redact.redact_text
-
 type item =
+  { filename : string
+  ; title : string option
+  ; content_type : string
+  ; bytes : string }
+
+type pending =
   { dedup_key : string
-  ; filename : string
+  ; filename : string option
   ; title : string option
   ; content_type : string
   ; bytes : string
@@ -11,7 +15,7 @@ type item =
 module By_id = Map.Make (String)
 
 type batch =
-  { entries : item By_id.t
+  { entries : pending By_id.t
   ; order_rev : string list
   ; total_bytes : int
   }
@@ -20,7 +24,27 @@ type limit = File_count | Total_bytes
 
 let empty = { entries = By_id.empty; order_rev = []; total_bytes = 0 }
 
-let items batch = List.rev_map (fun key -> By_id.find key batch.entries) batch.order_rev
+let count batch = By_id.cardinal batch.entries
+
+let items ~base_path ~keeper_name batch =
+  match batch.order_rev with
+  | [] -> []
+  | _ :: _ ->
+    Systhread_host.run ~label:__FUNCTION__ (fun () ->
+      let redact =
+        Keeper_secret_redaction.snapshot ~base_path ~keeper_name
+        |> Keeper_secret_redaction.redact_text
+      in
+      List.rev batch.order_rev
+      |> List.mapi (fun i key ->
+        let file = By_id.find key batch.entries in
+        let filename =
+          Keeper_upload_name.resolve ~redact ~index:(i + 1)
+            ~mime_type:file.content_type file.filename
+        in
+        ({ filename; title = Option.map redact file.title
+         ; content_type = file.content_type; bytes = file.bytes } : item)))
+;;
 
 let add ?max_files batch incoming =
   let id = incoming.dedup_key in
@@ -43,42 +67,34 @@ let add ?max_files batch incoming =
 
 let local_media_url_prefix = "/api/v1/media/"
 
-type resolution = Ready of item | Excluded | Unavailable of string
+type resolution = Ready of pending | Excluded | Unavailable of string
 
 (* Why a file the reply could carry stays behind. *)
 type withheld =
-  | Not_an_attachment of string
+  | Not_an_attachment
   | Kept_for_explicit_post of Attachment_store.origin
   | Empty_file
   | Too_large of { bytes : int; limit : int }
   | Not_readable_by_keeper
-  | Store_failed of string
+  | Store_failed
   | Not_stored
 
-let log_withheld ~keeper_name ~token = function
+(* The reference can be a playback token or a path. Keep it, filenames and
+   backing-store error details out of logs and public delivery failures. *)
+let explain ~keeper_name = function
   | Kept_for_explicit_post origin ->
-    (* Tool captures, uploads and inbound files leave only through an
-       explicit keeper_surface_post. *)
-    Log.Keeper.info
-      "keeper_chat_reply_media: %s reply keeps %s behind: a %s file is sent only by keeper_surface_post"
-      keeper_name token (Attachment_store.origin_to_string origin)
-  | Not_an_attachment detail ->
-    Log.Keeper.warn "keeper_chat_reply_media: %s reply skips %s: not an attachment id: %s"
-      keeper_name token detail
-  | Empty_file ->
-    Log.Keeper.warn "keeper_chat_reply_media: %s reply skips %s: the file is empty" keeper_name token
+    Log.Keeper.info "keeper_chat_reply_media: %s withheld %s file for explicit post"
+      keeper_name (Attachment_store.origin_to_string origin);
+    Excluded
+  | Not_readable_by_keeper -> Excluded
+  | Not_an_attachment -> Unavailable "invalid reply attachment id"
+  | Empty_file -> Unavailable "empty reply attachment"
   | Too_large { bytes; limit } ->
-    Log.Keeper.warn
-      "keeper_chat_reply_media: %s reply skips %s: %d bytes is over the %d byte reply limit"
-      keeper_name token bytes limit
-  | Not_readable_by_keeper ->
-    Log.Keeper.warn "keeper_chat_reply_media: %s reply skips %s: the Keeper may not read it"
-      keeper_name token
-  | Store_failed detail ->
-    Log.Keeper.warn "keeper_chat_reply_media: %s reply skips %s: %s" keeper_name token detail
-  | Not_stored ->
-    Log.Keeper.warn "keeper_chat_reply_media: %s reply skips %s: the file is no longer stored"
-      keeper_name token
+    Log.Keeper.warn "keeper_chat_reply_media: %s skipped %d bytes over the %d byte reply limit"
+      keeper_name bytes limit;
+    Unavailable "reply attachment exceeds the local byte limit"
+  | Store_failed -> Unavailable "failed to read reply attachment"
+  | Not_stored -> Unavailable "reply attachment is no longer stored"
 
 let load_bounded_regular_file ~max_bytes path =
   let rec stat_fd fd =
@@ -200,7 +216,7 @@ let extract_local_media_token_from_url ?base_url raw_url =
 
 let load_local_attachment ~base_path ~keeper_name ~title token =
   match Attachment_store.parse_id_or_sha256 (String.trim token) with
-  | Error detail -> Error (Not_an_attachment detail)
+  | Error _ -> Error Not_an_attachment
   | Ok sha256 ->
     let store = Attachment_store.create ~base_path in
     (match Attachment_store.get_meta_by_sha256 store ~sha256 with
@@ -220,14 +236,15 @@ let load_local_attachment ~base_path ~keeper_name ~title token =
             | Attachment_store.Video -> Attachment_store.max_video_bytes ()
             | Image | Audio | Document -> Attachment_store.max_bytes ()
           in
-          if meta.bytes <= 0 then Error Empty_file
+          if not (Attachment_store.is_canonical_mime meta.mime_type) then Error Store_failed
+          else if meta.bytes <= 0 then Error Empty_file
           else if meta.bytes > limit then Error (Too_large { bytes = meta.bytes; limit })
           else
             (match
                Attachment_store.can_keeper_read store ~keeper:keeper_name
                  ~id_or_sha256:meta.sha256
              with
-             | Error error -> Error (Store_failed (Attachment_store.get_error_to_string error))
+             | Error _ -> Error Store_failed
              | Ok false ->
                (* A durable file can only have disappeared between reads.
                   On an ephemeral file, distinguish a missing permission
@@ -237,15 +254,15 @@ let load_local_attachment ~base_path ~keeper_name ~title token =
                 | Ephemeral _ ->
                   match Attachment_store.check_ephemeral_pin store
                           ~keeper:keeper_name ~sha256:meta.sha256 with
-                  | Error detail -> Error (Store_failed detail)
+                  | Error _ -> Error Store_failed
                   | Ok false -> Error Not_readable_by_keeper
-                  | Ok true -> Error (Store_failed "attachment access changed during read"))
+                  | Ok true -> Error Store_failed)
              | Ok true ->
                (match Attachment_store.get_bytes_by_sha256 store ~sha256:meta.sha256 with
-                | Error error ->
-                  Error (Store_failed (Attachment_store.get_error_to_string error))
+                | Error _ -> Error Store_failed
                 | Ok None -> Error Not_stored
                 | Ok (Some bytes) when String.length bytes = 0 -> Error Empty_file
+                | Ok (Some bytes) when String.length bytes <> meta.bytes -> Error Store_failed
                 | Ok (Some bytes) ->
                   let filename =
                     match meta.filename with
@@ -254,13 +271,9 @@ let load_local_attachment ~base_path ~keeper_name ~title token =
                          may still name a playable clip on the server. *)
                       (match Voice_bridge_core.clip_of_path name with
                        | Some (token, format) when Voice_bridge_core.is_audio_token token ->
-                         Voice_bridge_core.clip_attachment_filename format
-                       | Some _ | None -> name)
-                    | Some _ | None ->
-                      meta.sha256
-                      ^ (match Attachment_store.mime_of_string meta.mime_type with
-                         | Some mime -> Attachment_store.extension_of_mime mime
-                         | None -> "")
+                         Some (Voice_bridge_core.clip_attachment_filename format)
+                       | Some _ | None -> Some name)
+                    | Some _ | None -> None
                   in
                   Ok
                     { dedup_key = meta.sha256
@@ -269,7 +282,7 @@ let load_local_attachment ~base_path ~keeper_name ~title token =
                     ; content_type = meta.mime_type
                     ; bytes
                     })))
-     | Error error -> Error (Store_failed (Attachment_store.get_error_to_string error))
+     | Error _ -> Error Store_failed
      | Ok None -> Error Not_stored)
 
 (* Never copy a store path or a playback token into the delivery error. *)
@@ -277,15 +290,7 @@ let read_attachment ~base_path ~keeper_name ~title token =
   match Systhread_host.run ~label:__FUNCTION__ (fun () ->
     load_local_attachment ~base_path ~keeper_name ~title token) with
   | Ok item -> Ready item
-  | Error withheld ->
-    log_withheld ~keeper_name ~token withheld;
-    (match withheld with
-     | Kept_for_explicit_post _ | Not_readable_by_keeper -> Excluded
-     | Not_an_attachment _ -> Unavailable "invalid reply attachment id"
-     | Empty_file -> Unavailable "empty reply attachment"
-     | Too_large _ -> Unavailable "reply attachment exceeds the local byte limit"
-     | Store_failed _ -> Unavailable "failed to read reply attachment"
-     | Not_stored -> Unavailable "reply attachment is no longer stored")
+  | Error withheld -> explain ~keeper_name withheld
 
 (* A provider can emit a media delta, a typed attachment and an image
    block for the same file. Reuse this attempt's authorized bytes. *)
@@ -303,7 +308,7 @@ let load_local_audio_clip ~batch ~base_path ~keeper_name ~message_text token =
   let token = String.trim token in
   let title =
     let trimmed = String.trim message_text in
-    if String.equal trimmed "" then None else Some (redact trimmed)
+    if String.equal trimmed "" then None else Some trimmed
   in
   if not (Voice_bridge_core.is_audio_token token) then
     match Attachment_store.parse_id_or_sha256 token with
@@ -327,7 +332,7 @@ let load_local_audio_clip ~batch ~base_path ~keeper_name ~message_text token =
           let dedup_key = Agent_core_sha256.(to_hex (digest_string bytes)) in
           Ready
             { dedup_key
-            ; filename = Voice_bridge_core.clip_attachment_filename format
+            ; filename = Some (Voice_bridge_core.clip_attachment_filename format)
             ; title
             ; content_type = Voice_bridge_core.clip_content_type format
             ; bytes })

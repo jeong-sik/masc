@@ -11,7 +11,16 @@
  */
 
 import { html } from '../../lib/html'
-import { useCallback, useEffect, useMemo, useRef, useState, type SyntheticEvent } from 'react'
+import {
+  Fragment,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type SyntheticEvent,
+} from 'react'
 import type uPlot from 'uplot'
 import {
   fetchCandleTabLedger,
@@ -30,6 +39,9 @@ import { noticeNamesFor } from '../../core/observer-notice'
 import { observedAbsent, observedValue, resourceCache } from '../../core/resource-cache'
 import { apiMutate } from '../../core/transport'
 import { formatRelativeTime } from '../../lib/format-time'
+import { isEditableTarget, isImeComposing } from '../../lib/keyboard'
+import { useShortcutSearchTarget } from '../../lib/shortcut-search'
+import { keeperPath } from '../../routes/paths'
 import { KeeperBadge } from '../../components/keeper-badge'
 import { DataTable, type DataTableColumn } from '../../components/primitives/data-table'
 import { RefreshButton } from '../../components/primitives/refresh-button'
@@ -47,6 +59,83 @@ import {
   type ExpectedWorkspace,
   type WorkspaceViewProps,
 } from './types'
+
+const KBD_INTERACTIVE_ENTER_SELECTOR =
+  'button, a, input, select, textarea, summary, [role="button"], [role="tab"], [role="radio"], [role="menuitem"], [role="option"]'
+const KBD_NAV_CONTAINER_SELECTOR =
+  '[role="tablist"], [role="menu"], [role="listbox"], [role="radiogroup"], [role="dialog"], dialog[open], [aria-modal="true"]'
+
+function listNavDelta(event: KeyboardEvent): -1 | 1 | 'enter' | null {
+  if (event.defaultPrevented || isImeComposing(event)) return null
+  if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return null
+  if (isEditableTarget(event.target)) return null
+  if (typeof document !== 'undefined' && document.querySelector('[role="dialog"][aria-modal="true"], dialog[open]')) {
+    return null
+  }
+  if (event.target instanceof Element && event.target.closest(KBD_NAV_CONTAINER_SELECTOR)) return null
+  if (event.code === 'KeyJ' || event.key === 'j' || event.key === 'ArrowDown') return 1
+  if (event.code === 'KeyK' || event.key === 'k' || event.key === 'ArrowUp') return -1
+  if (event.key === 'Enter') {
+    if (event.target instanceof Element && event.target.closest(KBD_INTERACTIVE_ENTER_SELECTOR)) return null
+    return 'enter'
+  }
+  return null
+}
+
+export function humanPolicyConfigLabel(cfg: string): string {
+  switch (cfg) {
+    case 'enabled': return '활성'
+    case 'disabled': return '비활성'
+    case 'off': return '꺼짐'
+    default: return cfg
+  }
+}
+
+export function humanPricingModeLabel(mode: string): string {
+  switch (mode) {
+    case 'dynamic': return '동적 가격'
+    case 'supply_scaled': return '공급 연동'
+    case 'fixed':
+    case 'static': return '고정 가격'
+    case 'disabled': return '비활성'
+    case 'off': return '꺼짐'
+    default: return mode
+  }
+}
+
+export function humanHalfLifeModeLabel(mode: string): string {
+  switch (mode) {
+    case 'exponential':
+    case 'decay': return '지수 감쇠'
+    case 'linear': return '선형 감쇠'
+    case 'none':
+    case 'disabled':
+    case 'off': return '감쇠 없음'
+    default: return mode
+  }
+}
+
+export function humanDiagnosticKindLabel(kind: string): string {
+  switch (kind) {
+    case 'candidate_window_held': return '지급 보류'
+    case 'unattributed':
+    case 'unattributed_window': return '귀속 미상'
+    case 'backlog_fenced': return '백로그 격리'
+    default: return kind
+  }
+}
+
+export function humanSlotLabel(slot: string): string {
+  switch (slot) {
+    case 'face': return '얼굴'
+    case 'neck': return '목'
+    case 'head': return '머리'
+    case 'hand': return '손'
+    case 'base': return '기본'
+    case 'back': return '배경'
+    default: return slot
+  }
+}
 
 const CANDLE_SERIES: readonly UPlotSeriesSpec[] = [
   { label: '누적 발행 (Issued)', colorToken: '--info-fg', width: 1.75, unit: 'C' },
@@ -79,6 +168,15 @@ export function CandleTab(props: WorkspaceViewProps) {
   const [ledger, setLedger] = useState<CandleLedgerData | null>(null)
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState<string | null>(null)
+  const [query, setQuery] = useState('')
+  const [selectedKeeper, setSelectedKeeper] = useState<string | null>(null)
+
+  const rootRef = useRef<HTMLDivElement>(null)
+  useShortcutSearchTarget(rootRef)
+  const tableWrapRef = useRef<HTMLDivElement>(null)
+  const focusRowAfterNavRef = useRef<string | null>(null)
+  const onNavigateRef = useRef(props.onNavigate)
+  onNavigateRef.current = props.onNavigate
 
   const [inspectGoalId, setInspectGoalId] = useState(props.entityId ?? '')
   const [observation, setObservation] = useState<GoalCandleObservation | null>(null)
@@ -223,6 +321,77 @@ export function CandleTab(props: WorkspaceViewProps) {
     return Math.max(0, Math.min(100, Math.round((circ / issued) * 100)))
   }, [ledger])
 
+  const filteredBalances = useMemo(() => {
+    const balances = ledger?.balances ?? []
+    const needle = query.trim().toLowerCase()
+    if (needle === '') return balances
+    return balances.filter((row) => {
+      if (row.keeper.toLowerCase().includes(needle)) return true
+      if (row.ownedItems.some((item) => item.toLowerCase().includes(needle))) return true
+      return Object.entries(row.equipped).some(([slot, item]) => {
+        if (item === null) return false
+        return (
+          slot.toLowerCase().includes(needle)
+          || humanSlotLabel(slot).toLowerCase().includes(needle)
+          || item.toLowerCase().includes(needle)
+        )
+      })
+    })
+  }, [ledger, query])
+
+  const effectiveSelectedKeeper = useMemo(() => {
+    if (selectedKeeper === null) return null
+    return filteredBalances.some((row) => row.keeper === selectedKeeper) ? selectedKeeper : null
+  }, [filteredBalances, selectedKeeper])
+
+  useEffect(() => {
+    if (selectedKeeper !== null && effectiveSelectedKeeper === null) {
+      setSelectedKeeper(null)
+    }
+  }, [selectedKeeper, effectiveSelectedKeeper])
+
+  useEffect(() => {
+    if (effectiveSelectedKeeper === null || focusRowAfterNavRef.current !== effectiveSelectedKeeper) return
+    focusRowAfterNavRef.current = null
+    const rowEl = tableWrapRef.current?.querySelector<HTMLTableRowElement>('tbody tr[data-selected="true"]')
+    if (rowEl) {
+      rowEl.scrollIntoView?.({ block: 'nearest' })
+      rowEl.focus()
+    }
+  }, [effectiveSelectedKeeper])
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return
+    const onKeyDown = (event: KeyboardEvent) => {
+      const action = listNavDelta(event)
+      if (action === null || filteredBalances.length === 0) return
+      if (action === 'enter') {
+        if (effectiveSelectedKeeper === null) return
+        event.preventDefault()
+        onNavigateRef.current(keeperPath(effectiveSelectedKeeper, 'portrait-candle'))
+        return
+      }
+      const currentIdx = effectiveSelectedKeeper === null
+        ? -1
+        : filteredBalances.findIndex((row) => row.keeper === effectiveSelectedKeeper)
+      const nextIdx = currentIdx < 0
+        ? 0
+        : Math.max(0, Math.min(filteredBalances.length - 1, currentIdx + action))
+      const nextRow = filteredBalances[nextIdx]
+      if (!nextRow) return
+      event.preventDefault()
+      focusRowAfterNavRef.current = nextRow.keeper
+      setSelectedKeeper(nextRow.keeper)
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [filteredBalances, effectiveSelectedKeeper])
+
+  const handleRowClick = useCallback((row: CandleBalanceRow) => {
+    setSelectedKeeper(row.keeper)
+    onNavigateRef.current(keeperPath(row.keeper, 'portrait-candle'))
+  }, [])
+
   const leaderboardColumns = useMemo<readonly DataTableColumn<CandleBalanceRow>[]>(() => [
     {
       id: 'keeper',
@@ -262,10 +431,11 @@ export function CandleTab(props: WorkspaceViewProps) {
       header: '장착 슬롯',
       cell: (r) => {
         const activeSlots = Object.entries(r.equipped)
-          .filter(([, v]) => v !== null)
-          .map(([k, v]) => `${k}:${v}`)
+          .filter((entry): entry is [string, string] => entry[1] !== null)
         return activeSlots.length > 0
-          ? html`<span className="mono wk-sub-id">${activeSlots.join(', ')}</span>`
+          ? html`<span className="mono wk-sub-id">
+              ${activeSlots.map(([k, v], idx) => html`<${Fragment} key=${k}>${idx > 0 ? ', ' : ''}<span title=${`${k}:${v}`}>${humanSlotLabel(k)}: ${v}</span></${Fragment}>`)}
+            </span>`
           : html`<span className="dtable-absent">없음</span>`
       },
     },
@@ -279,7 +449,7 @@ export function CandleTab(props: WorkspaceViewProps) {
   const isMissingLedger = ledger?.ledgerState === 'missing'
 
   return html`
-    <div className="wk-scroll-body">
+    <div ref=${rootRef} className="wk-scroll-body" data-testid="work-candle-tab">
       <div className="wk-toolbar">
         <div>
           <span className="wk-badge wk-badge--brass">Candle Economy</span>
@@ -321,8 +491,8 @@ export function CandleTab(props: WorkspaceViewProps) {
         <div className="wk-2col">
           <${UPlotChart}
             id="candle-supply-trend"
-            title="Decayed Supply vs Cumulative Issuance"
-            subtitle=${html`<span className="mono wk-sub-id">events: ${ledger.recentEvents.length}</span>`}
+            title="감쇠 유통량 vs 누적 발행 (Supply Trend)"
+            subtitle=${html`<span className="mono wk-sub-id">이벤트 ${ledger.recentEvents.length}건</span>`}
             data=${chartData}
             series=${CANDLE_SERIES}
             height=${210}
@@ -331,9 +501,12 @@ export function CandleTab(props: WorkspaceViewProps) {
 
           <section className="wk-section" aria-label="반감기 감쇠 정책">
             <div className="wk-section-head">
-              <h3 className="wk-section-title">Half-Life Decay Policy</h3>
-              <span className=${`wk-badge ${ledger.policy.configuration === 'enabled' ? 'wk-badge--brass' : 'wk-badge--idle'}`}>
-                ${ledger.policy.configuration} · ${ledger.policy.pricingMode}
+              <h3 className="wk-section-title">반감기 감쇠 정책</h3>
+              <span
+                className=${`wk-badge ${ledger.policy.configuration === 'enabled' ? 'wk-badge--brass' : 'wk-badge--idle'}`}
+                title=${`${ledger.policy.configuration} · ${ledger.policy.pricingMode}`}
+              >
+                ${humanPolicyConfigLabel(ledger.policy.configuration)} · ${humanPricingModeLabel(ledger.policy.pricingMode)}
               </span>
             </div>
             ${ledger.policy.disabledReason && html`
@@ -342,7 +515,9 @@ export function CandleTab(props: WorkspaceViewProps) {
             <div className="wk-kv-grid">
               <div className="wk-kv">
                 <span className="wk-kv-k">감쇠 모드</span>
-                <span className="wk-kv-v">${ledger.policy.halfLifeMode}</span>
+                <span className="wk-kv-v" title=${ledger.policy.halfLifeMode}>
+                  ${humanHalfLifeModeLabel(ledger.policy.halfLifeMode)}
+                </span>
               </div>
               <div className="wk-kv">
                 <span className="wk-kv-k">반감기</span>
@@ -370,15 +545,43 @@ export function CandleTab(props: WorkspaceViewProps) {
 
         <section className="wk-section" aria-label="Keeper Candle 리더보드">
           <div className="wk-section-head">
-            <h3 className="wk-section-title">Keeper Candle Leaderboard (<span className="tnum">${ledger.balances.length}</span>)</h3>
+            <h3 className="wk-section-title">Keeper Candle 리더보드 (<span className="tnum">${ledger.balances.length}</span>)</h3>
           </div>
-          <${DataTable}
-            data=${ledger.balances}
-            columns=${leaderboardColumns}
-            getRowId=${(r: CandleBalanceRow) => r.keeper}
-            caption="Keeper별 Candle 원장 잔액 및 감쇠 잔액"
-            emptyLabel="잔액이 기록된 Keeper가 없습니다."
-          />
+          <div className="wk-row-wrap">
+            <input
+              type="search"
+              className="wk-input"
+              data-shortcut-search="true"
+              aria-label="Keeper 리더보드 검색"
+              placeholder="Keeper 이름 또는 장착 장신구 검색…"
+              value=${query}
+              onInput=${(e: SyntheticEvent) => {
+                setQuery((e.currentTarget as HTMLInputElement).value)
+              }}
+              onKeyDown=${(e: ReactKeyboardEvent<HTMLInputElement>) => {
+                if (e.key === 'Escape' && !isImeComposing(e) && query !== '') {
+                  e.preventDefault()
+                  e.stopPropagation()
+                  setQuery('')
+                }
+              }}
+              style=${{ flex: '0 1 20rem', minWidth: 0 }}
+            />
+            ${query.trim() !== '' && html`
+              <span className="wk-sub-id tnum">${filteredBalances.length} / ${ledger.balances.length}</span>
+            `}
+          </div>
+          <div ref=${tableWrapRef}>
+            <${DataTable}
+              data=${filteredBalances}
+              columns=${leaderboardColumns}
+              getRowId=${(r: CandleBalanceRow) => r.keeper}
+              selectedRowId=${effectiveSelectedKeeper}
+              onRowClick=${handleRowClick}
+              caption="Keeper별 Candle 원장 잔액 및 감쇠 잔액"
+              emptyLabel=${query.trim() !== '' ? '검색 조건에 맞는 Keeper가 없습니다.' : '잔액이 기록된 Keeper가 없습니다.'}
+            />
+          </div>
         </section>
 
         <details
@@ -396,17 +599,25 @@ export function CandleTab(props: WorkspaceViewProps) {
           ) || undefined}
         >
           <summary className="ap-disclosure-trigger">
-            <span>Unattributed / Backlog-Fenced Diagnostics & Hold Release</span>
+            <span>미귀속 · 백로그 격리 진단 및 보류 해제</span>
             <span className="wk-sub-id tnum">
-              Held ${ledger.diagnostics.heldWindowsCount} · Unattributed ${ledger.diagnostics.unattributedCount} ▸
+              보류 ${ledger.diagnostics.heldWindowsCount} · 미귀속 ${ledger.diagnostics.unattributedCount} ▸
             </span>
           </summary>
           <div className="ap-disclosure-body">
             <div className="wk-chips">
-              <span className="wk-badge wk-badge--warn tnum">Held Windows: ${ledger.diagnostics.heldWindowsCount}</span>
-              <span className="wk-badge wk-badge--err tnum">Unattributed: ${ledger.diagnostics.unattributedCount}</span>
-              <span className="wk-badge wk-badge--idle tnum">Backlog Fenced: ${ledger.diagnostics.backlogFencedCount}</span>
-              <span className="wk-badge wk-badge--idle tnum">0-Task Goals: ${ledger.diagnostics.zeroLinkedTasksGoals}</span>
+              <span className=${`wk-badge ${ledger.diagnostics.heldWindowsCount > 0 ? 'wk-badge--warn' : 'wk-badge--idle'} tnum`}>
+                보류 창: ${ledger.diagnostics.heldWindowsCount}
+              </span>
+              <span className=${`wk-badge ${ledger.diagnostics.unattributedCount > 0 ? 'wk-badge--err' : 'wk-badge--idle'} tnum`}>
+                미귀속: ${ledger.diagnostics.unattributedCount}
+              </span>
+              <span className=${`wk-badge ${ledger.diagnostics.backlogFencedCount > 0 ? 'wk-badge--warn' : 'wk-badge--idle'} tnum`}>
+                백로그 격리: ${ledger.diagnostics.backlogFencedCount}
+              </span>
+              <span className="wk-badge wk-badge--idle tnum">
+                무작업 Goal: ${ledger.diagnostics.zeroLinkedTasksGoals}
+              </span>
             </div>
 
             ${releaseFeedback && html`
@@ -430,6 +641,18 @@ export function CandleTab(props: WorkspaceViewProps) {
                         setObservation(null)
                         setGoalCandleLoading(false)
                         setGoalCandleError(null)
+                      }}
+                      onKeyDown=${(e: ReactKeyboardEvent<HTMLInputElement>) => {
+                        if (
+                          e.key === 'Enter'
+                          && !isImeComposing(e)
+                          && inspectGoalId.trim() !== ''
+                          && !goalCandleLoading
+                          && releaseBusy === null
+                        ) {
+                          e.preventDefault()
+                          void inspectGoalCandle(inspectGoalId)
+                        }
                       }}
                       aria-label="Goal Candle 조회 ID"
                     />
@@ -498,8 +721,11 @@ export function CandleTab(props: WorkspaceViewProps) {
                       <div key=${`${item.goalId}-${item.kind}-${item.atUnix}`} className="wk-diag-row">
                         <div className="wk-diag-main">
                           <div className="wk-diag-title">
-                            <span className=${`wk-badge ${item.kind === 'candidate_window_held' ? 'wk-badge--warn' : 'wk-badge--err'}`}>
-                              ${item.kind}
+                            <span
+                              className=${`wk-badge ${item.kind === 'candidate_window_held' ? 'wk-badge--warn' : 'wk-badge--err'}`}
+                              title=${item.kind}
+                            >
+                              ${humanDiagnosticKindLabel(item.kind)}
                             </span>
                             <strong>${item.title ?? item.goalId}</strong>
                             <span className="mono wk-sub-id">${item.goalId}</span>

@@ -56,15 +56,18 @@ let suggestions ~client config =
 
 let acp_model_rows ~client config = `List (suggestions ~client config)
 
-let installed_acp_model_rows ~client =
+let installed () =
   let open Result.Syntax in
   let* document = Shipped_runtime_toml.document () in
-  let* config =
-    Runtime_toml.parse_toml document
-    |> Result.map_error (fun errors ->
-      String.concat "\n" (List.map (fun (e : Runtime_toml.parse_error) ->
-        Printf.sprintf "Installed runtime.toml (%s): %s" e.path e.message) errors))
-  in
+  Runtime_toml.parse_toml document
+  |> Result.map_error (fun errors ->
+    String.concat "\n" (List.map (fun (e : Runtime_toml.parse_error) ->
+      Printf.sprintf "Installed runtime.toml (%s): %s" e.path e.message) errors))
+;;
+
+let installed_acp_model_rows ~client =
+  let open Result.Syntax in
+  let* config = installed () in
   match suggestions ~client config with
   | [] -> Error "No ACP setup models are declared for this client."
   | _ :: _ as rows -> Ok (`List rows)

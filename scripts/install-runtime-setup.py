@@ -1299,7 +1299,17 @@ def recently_released(model):
 
 def model_choice_label(model):
     evidence = model.get('release')
-    label = model['label'] + (' — existing connection' if model.get('existing') else '')
+    label = model['label']
+    if model.get('catalog'):
+        if positive_integer(model.get('context')):
+            label += ' · {:,} tokens'.format(model['context'])
+        effort = model['catalog'].get('default_reasoning_effort')
+        if model_text(effort):
+            label += ' · effort ' + effort
+        if model.get('tools') is False or model['catalog'].get('supports_tools') is False:
+            label += ' · no tool support'
+    if model.get('existing'):
+        label += ' — existing connection'
     if not isinstance(evidence, dict) or evidence.get('status') != 'official_release':
         return label + ' — release date unknown'
     released = evidence.get('released_on')

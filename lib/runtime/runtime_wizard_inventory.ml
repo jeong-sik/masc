@@ -189,27 +189,7 @@ let catalog_api_key_http_binding provider_id =
     else None
 ;;
 
-let declared_provider_matches_catalog_http (provider : Runtime_schema.provider)
-    (binding : Catalog_binding.t) =
-  if (not provider.enabled) || not (Runtime_setup_credentials.accepts_api_key provider)
-  then false
-  else (
-    match Runtime_adapter.http_protocol_metadata provider with
-    | Error _ -> false
-    | Ok (configured_kind, configured_path) ->
-      let endpoint =
-        match provider.transport with
-        | Runtime_schema.Http url -> url
-        | Runtime_schema.Cli _ -> binding.base_url
-      in
-      let expected_path =
-        Runtime_adapter.normalize_http_request_path
-          ~kind:binding.kind
-          ~base_url:endpoint
-          ~request_path:binding.request_path
-      in
-      configured_kind = binding.kind && String.equal configured_path expected_path)
-;;
+let declared_provider_matches_catalog_http = Runtime_setup_catalog.matches_http
 
 let credential_detail_fields ~include_credential_references = function
   | Some (Runtime_schema.Env name) -> [ "api_key_env", `String name ]
@@ -533,109 +513,9 @@ let binding_for_provider (cfg : Runtime_schema.config)
                 provider.id))
 ;;
 
-(* Rows the setup wizard can offer for one named catalog provider. The entries
-   come from the provider's scoped rows and its permitted bare rows; capabilities are
-   resolved against the provider's own wire kind, so a row that only inherits
-   from the provider base still reports the capabilities it will actually run
-   with. A row without a positive declared context is not wizard-offerable —
-   the wizard writes a runtime entry that needs a context — and stays out of
-   the list. Entries and capabilities use the same explicitly admitted
-   embedded snapshot; a concurrent global replacement cannot mix their facts. *)
-let provider_model_rows (provider_id : string) : (Yojson.Safe.t, string) result =
-  let open Result.Syntax in
-  let* catalog = Llm_provider.Model_catalog.load_default () in
-  let* snapshot = Llm_provider.Catalog_snapshot.of_catalogs
-      ~models:(Some catalog) ~providers:None
-    |> Result.map_error Llm_provider.Catalog_snapshot.error_to_string in
-    let providers = Catalog_binding.all_from_declarations snapshot in
-    let provider =
-      providers
-      |> List.find_opt (fun (entry : Catalog_binding.t) -> String.equal entry.id provider_id)
-    in
-    (match provider with
-     | None ->
-       let available =
-         providers
-         |> List.map (fun (entry : Catalog_binding.t) -> entry.id)
-         |> List.sort_uniq String.compare
-       in
-       Error
-         (Printf.sprintf "unknown provider %S; installed catalog providers: %s"
-            provider_id (String.concat ", " available))
-     | Some provider ->
-       let rows =
-         Llm_provider.Model_catalog.model_entries_for_provider catalog
-           ~provider:(Llm_provider.Model_catalog.Declared_provider provider.id)
-         |> List.filter_map (fun (entry : Llm_provider.Model_catalog.model_entry) ->
-              match entry.max_context_tokens with
-              | Some context when context > 0 ->
-                let id = Llm_provider.Model_identifiers.Model_id.to_string entry.model_id in
-                (match
-                   Llm_provider.Capabilities.resolve_snapshot_request_policy
-                     ~snapshot ~wire:provider.kind ~provider_id:provider.id
-                     ~model_id:id
-                   |> Llm_provider.Capabilities.request_policy_capabilities
-                 with
-                 | None -> None
-                 | Some capabilities ->
-                   (* "high" is the effort the seed rows pin. When a row's
-                      accepted ladder does not carry it, take the strongest
-                      rung that still reasons -- "none" is the disable, not a
-                      default -- and a ladder of only "none" takes "none",
-                      because that is all the row can encode. *)
-                   let default_effort =
-                     match entry.accepted_reasoning_efforts with
-                     | None | Some [] -> `Null
-                     | Some rungs ->
-                       (* An always-on thinking row ([Reasoning_effort_default_on])
-                          whose only ladder rung is "none" cannot encode an effort:
-                          thinking stays on and no effort is sent. The wizard default
-                          is then null so setup omits the thinking-support /
-                          reasoning-effort lines instead of silently writing "none". *)
-                       let always_on =
-                         entry.thinking_control_format
-                         = Some Llm_provider.Capability_vocab.Reasoning_effort_default_on
-                       in
-                       if always_on && List.for_all (String.equal "none") rungs then `Null
-                       else (
-                         let chosen =
-                           if List.exists (String.equal "high") rungs
-                           then "high"
-                           else
-                             (match
-                                List.rev (List.filter (fun rung -> not (String.equal "none" rung)) rungs)
-                              with
-                              | top :: _ -> top
-                              | [] -> "none")
-                         in
-                         `String chosen)
-                   in
-                   Some
-                     (`Assoc
-                        [ "id", `String id
-                        ; "model_key", `String (Runtime_setup_bindings.model_slug id)
-                        ; "label", `String (match entry.base_label with
-                            | Some preset -> Llm_provider.Capability_preset.to_string preset
-                            | None -> id)
-                        ; ("max_context", `Int context)
-                        ; ( "accepted_reasoning_efforts"
-                          , (match entry.accepted_reasoning_efforts with
-                             | None -> `Null
-                             | Some rungs -> `List (List.map (fun rung -> `String rung) rungs)) )
-                        ; ("default_reasoning_effort", default_effort)
-                        ; ("supports_tools", `Bool capabilities.supports_tools)
-                        ; ( "supports_image_input"
-                          , (match Llm_provider.Capabilities.declared_image_input_for_provider_model
-                              ~catalog ~wire:(Some provider.kind)
-                              ~provider:(Llm_provider.Model_catalog.Declared_provider provider.id)
-                              ~model_id:entry.model_id with
-                             | Some declared -> `Bool declared
-                             | None -> `Null) )
-                        ; ("supports_streaming", `Bool capabilities.supports_native_streaming)
-                        ]))
-              | _ -> None)
-       in
-       Ok (`List rows))
+let provider_model_rows ?defaults provider_id =
+  Runtime_setup_catalog.rows ?defaults provider_id
+  |> Result.map (fun rows -> `List (List.map Runtime_setup_catalog.to_json rows))
 ;;
 
 let acp_model_rows = Runtime_setup_bindings.acp_model_rows

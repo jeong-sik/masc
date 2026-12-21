@@ -446,6 +446,38 @@ max-context = 8192
     (Some "mistral_vibe") (find "integrations" "id" "vibe_acp")
 ;;
 
+let test_catalog_effort_comes_from_matching_declarations () =
+  let open Yojson.Safe.Util in
+  let effort ?(url="https://openrouter.ai/api/v1") declarations =
+    let text = Printf.sprintf {|
+[providers.openrouter]
+protocol = "openai-compatible-http"
+endpoint = "%s"
+[models.first]
+api-name = "deepseek/deepseek-v4-flash"
+reasoning-effort = "high"
+[models.second]
+api-name = "deepseek/deepseek-v4-flash"
+%s
+|} url declarations in
+    let defaults = Runtime_toml.parse_string text |> Result.get_ok in
+    let rows = Runtime_wizard_inventory.provider_model_rows ~defaults "openrouter" |> Result.get_ok in
+    rows |> to_list |> List.find (fun row ->
+      row |> member "id" |> to_string = "deepseek/deepseek-v4-flash")
+    |> member "default_reasoning_effort" |> to_string_option
+  in
+  let check = Alcotest.(check (option string)) in
+  check "no binding means no preferred effort" None (effort "");
+  check "accepted override" (Some "low") (effort "[openrouter.first]\neffort = \"low\"");
+  check "unsupported override" None (effort "[openrouter.first]\neffort = \"ultra\"");
+  check "different endpoint" None (effort ~url:"https://other.invalid/v1" "[openrouter.first]");
+  check "disabled row has no vote" (Some "high")
+    (effort "[openrouter.first]\n[openrouter.second]\nenabled = false");
+  List.iter (fun pair -> check "disagreement in either order" None (effort pair))
+    ["[openrouter.first]\n[openrouter.second]\neffort = \"low\"";
+     "[openrouter.second]\neffort = \"low\"\n[openrouter.first]"]
+;;
+
 let test_acp_setup_models () =
   let config =
     match Runtime_toml.parse_string {|
@@ -851,6 +883,7 @@ let () = Alcotest.run "native runtime setup spec" ["contract",[
   Alcotest.test_case "HTTP request surface survives setup" `Quick test_http_request_surface;
   Alcotest.test_case "existing and disabled account identity" `Quick test_configured_account_resolution;
   Alcotest.test_case "a declared driver owns setup and login" `Quick test_inventory_identifies_clients_from_their_driver;
+  Alcotest.test_case "only agreed, accepted defaults suggest an effort" `Quick test_catalog_effort_comes_from_matching_declarations;
   Alcotest.test_case "ACP setup models preserve binding identity and capability evidence" `Quick test_acp_setup_models;
   Alcotest.test_case "inventory groups existing account providers without renaming" `Quick test_inventory_groups_existing_account_providers;
   Alcotest.test_case "image declaration survives native save" `Quick test_image_declaration_survives_native_save;

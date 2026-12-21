@@ -15,6 +15,9 @@ val acp_wire_model : Runtime_schema.model_spec -> string option
 val acp_model_rows :
   client:Runtime_official_cli_install.client -> Runtime_schema.config -> Yojson.Safe.t
 
+val installed : unit -> (Runtime_schema.config, string) result
+(** The binary's own runtime.toml interpreted by the native parser. *)
+
 val installed_acp_model_rows :
   client:Runtime_official_cli_install.client -> (Yojson.Safe.t, string) result
 

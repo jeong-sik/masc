@@ -117,66 +117,22 @@ let lookup_api_key_binding provider_id =
      | None -> Error (Provider_takes_no_api_key provider_id))
 ;;
 
-let decode_model_row = function
-  | `Assoc fields ->
-    let ( let+? ) = Option.bind in
-    let+? id =
-      match List.assoc_opt "id" fields with
-      | Some (`String value) -> Some value
-      | Some _ | None -> None
-    in
-    let+? label =
-      match List.assoc_opt "label" fields with
-      | Some (`String value) -> Some value
-      | Some _ | None -> None
-    in
-    let+? max_context =
-      match List.assoc_opt "max_context" fields with
-      | Some (`Int value) when value > 0 -> Some value
-      | Some _ | None -> None
-    in
-    let+? supports_tools =
-      match List.assoc_opt "supports_tools" fields with
-      | Some (`Bool true) -> Some true
-      | Some _ | None -> None
-    in
-    let+? supports_streaming =
-      match List.assoc_opt "supports_streaming" fields with
-      | Some (`Bool value) -> Some value
-      | Some _ | None -> None
-    in
-    let default_reasoning_effort =
-      match List.assoc_opt "default_reasoning_effort" fields with
-      | Some (`String effort) when String.trim effort <> "" -> Some effort
-      | Some _ | None -> None
-    in
-    let supports_image_input =
-      match List.assoc_opt "supports_image_input" fields with
-      | Some (`Bool value) -> Some value
-      | Some _ | None -> None
-    in
-    Some
-      { id
-      ; label
-      ; max_context
-      ; default_reasoning_effort
-      ; supports_tools
-      ; supports_image_input
-      ; supports_streaming
-      }
-  | _ -> None
-;;
-
 let catalog_models ~provider_id =
   let* binding = lookup_api_key_binding provider_id in
-  let* json =
-    Runtime_wizard_inventory.provider_model_rows binding.id
+  let* rows =
+    Runtime_setup_catalog.rows binding.id
     |> Result.map_error (fun detail -> Catalog_unavailable detail)
   in
-  match json with
-  | `List rows ->
-    Ok (display_name_of_catalog_id binding.id, List.filter_map decode_model_row rows)
-  | _ -> Error (Catalog_unavailable "provider model rows did not return a list")
+  let tool_model (row : Runtime_setup_catalog.row) =
+    if not row.supports_tools then None
+    else Some
+      { id = row.id; label = row.id; max_context = row.max_context
+      ; default_reasoning_effort = Option.map Llm_provider.Reasoning_effort.to_string row.default_effort
+      ; supports_tools = row.supports_tools
+      ; supports_image_input = row.supports_image_input
+      ; supports_streaming = row.supports_streaming }
+  in
+  Ok (display_name_of_catalog_id binding.id, List.filter_map tool_model rows)
 ;;
 
 let declared_model_api_names (config : Runtime_schema.config) ~provider_id =

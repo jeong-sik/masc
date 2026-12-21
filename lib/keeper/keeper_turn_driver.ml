@@ -641,18 +641,34 @@ let assignment_refusal_to_string = function
     "capability catalog entry unavailable: " ^ Runtime.missing_catalog_model_to_string missing
 ;;
 
+let ordered_visits ~now ~walk ~spill lane =
+  let keeper_name = keeper_name_of_walk_start walk in
+  Runtime.lane_walk ?keeper_name ~spill lane
+  |> Runtime_lane.walk_ids
+  |> quota_ordered_runtime_ids ~now ~walk
+;;
+
 let assignment_walk_order ~now ~walk ~spill assignment_id =
   match Runtime.resolve_assignment assignment_id with
   | `Lane lane ->
     let lane_id = Runtime_lane.id lane in
     let declared = Runtime_lane.walk_ids (Runtime.lane_walk ~spill lane) in
-    let starting_order =
-      Runtime_lane.walk_ids
-        (Runtime.lane_walk ?keeper_name:(keeper_name_of_walk_start walk) ~spill lane)
-    in
-    Ok { lane_id; declared; order = quota_ordered_runtime_ids ~now ~walk starting_order }
+    Ok { lane_id; declared; order = ordered_visits ~now ~walk ~spill lane }
   | `Unavailable missing -> Error (Catalog_unavailable missing)
   | `Missing -> Error Assignment_missing
+;;
+
+let first_request_head ~now ~walk ~spill ~model_choice assignment_id =
+  match Runtime.resolve_assignment assignment_id with
+  | `Missing | `Unavailable _ -> None
+  | `Lane lane ->
+    let keeper_name = keeper_name_of_walk_start walk in
+    match Keeper_model_choice.for_request ~keeper_name model_choice lane with
+    | Error _ -> None
+    | Ok lane ->
+      match ordered_visits ~now ~walk ~spill lane with
+      | [] -> None
+      | head :: _ -> Some head
 ;;
 
 let resolved_lane_walk_rest ?keeper_name ~spill ~now lane =

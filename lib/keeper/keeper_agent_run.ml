@@ -863,6 +863,7 @@ let run_turn
       ~profile_defaults
       ~base_dir
       ~runtime_id
+      ?model_choice
       ?temperature
       ?shared_context
       ?checkpoint:direct_resume_checkpoint

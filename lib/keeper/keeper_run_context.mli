@@ -84,6 +84,7 @@ val prepare_run_context :
   -> profile_defaults:Keeper_types_profile.keeper_profile_defaults
   -> base_dir:string
   -> runtime_id:string
+  -> ?model_choice:Keeper_model_choice.t
   -> ?temperature:float
   -> ?shared_context:Agent_core.Context.t
   -> ?checkpoint:Agent_core.Checkpoint.t

@@ -78,7 +78,7 @@ let build_base_system_prompt
    runtime is the head of the walk a fresh turn takes, as the turn driver
    orders it; the range is the one the driver composes over [history] before
    the turn's input is appended, read the way the forecast reads it. *)
-let first_request_lane ~config ~(meta : keeper_meta) ~runtime_id ~first_message history =
+let first_request_lane ~config ~(meta : keeper_meta) ~runtime_id ~model_choice ~first_message history =
   (* NDT-OK: one wall-clock read at the boundary, compared with stored expiries. *)
   let now = Unix.gettimeofday () in
   let walk =
@@ -94,10 +94,9 @@ let first_request_lane ~config ~(meta : keeper_meta) ~runtime_id ~first_message 
       Runtime.spill_of_keeper ~keeper_name:meta.name
     | Some _ | None -> Runtime.Own_assignment_only
   in
-  match Keeper_turn_driver.assignment_walk_order ~now ~walk ~spill runtime_id with
-  | Error (Keeper_turn_driver.Assignment_missing | Keeper_turn_driver.Catalog_unavailable _)
-  | Ok { Keeper_turn_driver.order = []; _ } -> Keeper_turn_system.Without_basis
-  | Ok { Keeper_turn_driver.order = head :: _; _ } ->
+  match Keeper_turn_driver.first_request_head ~now ~walk ~spill ~model_choice runtime_id with
+  | None -> Keeper_turn_system.Without_basis
+  | Some head ->
     (match Keeper_carried_front.composer_of_runtime (Runtime.get_runtime_by_id head) with
      | Keeper_carried_front.Hands_over_its_own_list | Keeper_carried_front.Not_materialized ->
        Keeper_turn_system.Without_basis
@@ -125,7 +124,7 @@ let first_request_lane ~config ~(meta : keeper_meta) ~runtime_id ~first_message 
    decides, or a native continuation's recorded bytes as
    {!Keeper_turn_system.resend} gives them. [held] is what the loaded
    checkpoint's session context recorded. *)
-let issue_system ~config ~profile_defaults ~(meta : keeper_meta) ~runtime_id ~held
+let issue_system ~config ~profile_defaults ~(meta : keeper_meta) ~runtime_id ~model_choice ~held
       ?recorded_system ~first_message history =
   let open Result.Syntax in
   let* workspace_root =
@@ -154,7 +153,7 @@ let issue_system ~config ~profile_defaults ~(meta : keeper_meta) ~runtime_id ~he
          Keeper_turn_system.with_current_norms current system, held)
      | None ->
        Keeper_turn_system.issue ~held
-         ~lane:(first_request_lane ~config ~meta ~runtime_id ~first_message history)
+         ~lane:(first_request_lane ~config ~meta ~runtime_id ~model_choice ~first_message history)
          ~render:
            (Keeper_unified_prompt.render_system_prompt ~workspace_root ~meta ~profile_defaults
               ~group:(Keeper_unified_prompt.member_group ~config ~profile_defaults ()))
@@ -170,6 +169,7 @@ let prepare_run_context
       ~(profile_defaults : Keeper_types_profile.keeper_profile_defaults)
       ~(base_dir : string)
       ~(runtime_id : string)
+      ?model_choice
       ?temperature
       ?shared_context
       ?checkpoint
@@ -305,7 +305,7 @@ let prepare_run_context
     (* Prompt rendering raises [Invalid_argument] when a slot is missing or
        fails to render; that is a typed refusal here, not a crashed cycle. *)
     (try
-       issue_system ~config ~profile_defaults ~meta ~runtime_id ~held ?recorded_system
+       issue_system ~config ~profile_defaults ~meta ~runtime_id ~model_choice ~held ?recorded_system
          ~first_message:(Option.fold ~none:0 ~some:Keeper_turn_history.first_message loaded_history)
          (match bridged_messages with
           | [] -> existing_history_messages

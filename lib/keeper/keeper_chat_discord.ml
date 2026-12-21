@@ -64,17 +64,19 @@ let prefix_within text ~limit =
 let live_stable ~preview ~trail =
   let text = Observability_redact.redact_text preview in
   match trail with
-  | None -> prefix_within text ~limit:content_limit
+  | None ->
+      let text = prefix_within text ~limit:content_limit in
+      text, not (String.equal (String.trim text) "")
   | Some block ->
       let block = Observability_redact.redact_text block in
       let room = content_limit - String_util.utf8_length block - 1 in
       (match prefix_within text ~limit:room with
-       | "" -> block
-       | text -> text ^ "\n" ^ block)
+       | "" -> block, false
+       | text -> text ^ "\n" ^ block, not (String.equal (String.trim text) ""))
 
 let live_content ~preview ~trail =
   let preview = Keeper_chat_discord_visuals.preview (stable_stream_prefix preview) in
-  live_stable ~preview ~trail
+  fst (live_stable ~preview ~trail)
 
 (* A trail carried separately is supplementary. Losing it should surface
    in diagnostics without retracting a receipt for the entire answer. *)
@@ -189,22 +191,24 @@ let rich_embeds_of_text text =
    created, and a repeat after it creates a second message. A long tool call
    between a failed POST and the next request can outlast the window. *)
 type create_retry =
-  | Retry_available of string
-  | Retry_spent of string * string
+  | Retry_available of Keeper_chat_events.text_response
+  | Retry_spent of Keeper_chat_events.text_response * Keeper_chat_events.text_response option
 
 type reply_message =
   | Not_requested
     (* No create-message request has been sent for this reply. *)
+  | Preview_refused
+    (* No preview can have landed. Only the terminal write remains. *)
   | Unanswered of create_retry
-    (* A create-message request failed without an id. It may still have
-       landed, holding the text that request carried. *)
-  | Created of string
-    (* Discord answered with this message id. *)
-
-let attempted_content retry content =
-  match retry with
-  | Retry_available first -> String.equal first content
-  | Retry_spent (first, second) -> String.equal first content || String.equal second content
+    (* Keep the owners of POSTs that may have landed. A refused retry
+       leaves only the first owner eligible for nonce recovery. *)
+  | Created of
+      { id : string
+      ; confirmed : string option
+      ; held_response : Keeper_chat_events.text_response option
+      }
+    (* A lost PATCH makes the body unknown. Keep the owner of text that
+       may still be present, separately from the trail or progress notice. *)
 
 let combine_delivery_results primary overflow =
   match primary with
@@ -282,22 +286,18 @@ let adapter_loop_with_transport ?reply_to_message_id ~events ~post_message
     | Reply_complete -> on_visible_reply ~answer (Ok ())
     | Reply_failed failure -> on_visible_reply ~answer:None (Error failure)
   in
-  let deliver ~message ~nonce ~last_edited_text ~text ~trail =
+  let deliver ~message ~nonce ~selected ~text ~trail =
     let body, activity = final_parts ~text ~trail in
+    let from_selected response = Some response = selected in
     let head content =
       let patch mid =
         finally_write (fun () -> edit_message ~message_id:mid ~content)
       in
       match message with
-      | Not_requested -> observe (send_reply ~content)
-      | Created mid ->
-        (* A refused PATCH cannot disprove a surviving identical draft.
-           After a lost PATCH acknowledgement the current draft is unknown. *)
-        let may_exist = match last_edited_text with
-          | Some draft -> String.equal draft content
-          | None -> true
-        in
-        observe ~may_exist (patch mid)
+      | Not_requested | Preview_refused -> observe (send_reply ~content)
+      | Created { id; held_response; _ } ->
+        observe ~may_exist:(Option.fold ~none:false ~some:from_selected held_response)
+          (patch id)
       | Unanswered retry ->
         (* The nonce can return a shorter draft or a new message containing
            the full text. Only a successful PATCH confirms the head. *)
@@ -306,7 +306,12 @@ let adapter_loop_with_transport ?reply_to_message_id ~events ~post_message
         | Error error ->
           Log.Keeper.warn "keeper_chat_discord: final POST failed: %s"
             (Format.asprintf "%a" Rest.pp_error error);
-          observe ~may_exist:(attempted_content retry content) (Error error)
+          let may_exist = match retry with
+            | Retry_available first -> from_selected first
+            | Retry_spent (first, second) ->
+              from_selected first || Option.fold ~none:false ~some:from_selected second
+          in
+          observe ~may_exist (Error error)
     in
     let rec send_rest = function
       | [] ->
@@ -373,26 +378,28 @@ let adapter_loop_with_transport ?reply_to_message_id ~events ~post_message
                (Format.asprintf "%a" Discord_rest_client.pp_error err)
          | Error _ -> ())
   in
-  (* [held_narration] includes text a timed-out PATCH may have published.
-     Only a confirmed write makes [last_edited_text] known again. *)
-  let rec loop ~draft ~message ~nonce ~last_edited_text
-      ~held_narration ~ownership =
+  let rec loop ~draft ~message ~nonce ~ownership =
+    let held_narration =
+      match message with
+      | Created { held_response; _ } -> Option.is_some held_response
+      | Not_requested | Preview_refused | Unanswered _ -> false
+    in
     let continue ?(draft = draft) ?(message = message)
-        ?(last_edited_text = last_edited_text)
-        ?(held_narration = held_narration)
         ?(ownership = ownership) () =
-      loop ~draft ~message ~nonce ~last_edited_text
-        ~held_narration ~ownership
+      loop ~draft ~message ~nonce ~ownership
     in
     (* Only render a growing preview once a write is possible. A tool or
        failover retires any visible narration even with no trail to show. *)
     let show ?(wait_for_turn = false) ~ownership ~draft () =
       let intent = if wait_for_turn then Connector_laws.Retire else Preview in
       let delay =
-        match Pacing.plan pacing intent with
-        | Merge -> None
-        | Send -> limited := None; Some 0.
-        | Wait seconds -> Some seconds
+        match message with
+        | Preview_refused | Unanswered (Retry_spent _) -> None
+        | Not_requested | Unanswered (Retry_available _) | Created _ ->
+          match Pacing.plan pacing intent with
+          | Merge -> None
+          | Send -> limited := None; Some 0.
+          | Wait seconds -> Some seconds
       in
       match delay with
       | None -> continue ~ownership ~draft ()
@@ -400,39 +407,44 @@ let adapter_loop_with_transport ?reply_to_message_id ~events ~post_message
         let preview = Keeper_chat_reply_draft.stable_preview draft
           |> Keeper_chat_discord_visuals.preview in
         let trail = Keeper_chat_tool_trail.fenced !tool_trail in
-        let content =
+        let content, visible =
           match Connector_laws.retire wait_for_turn (Option.is_some trail) with
-          | Clear_text -> "응답을 준비하고 있습니다."
+          | Clear_text -> "응답을 준비하고 있습니다.", false
           | Replace_trail | No_change -> live_stable ~preview ~trail
         in
-        let visible = String.length preview > 0 in
-        let created mid =
+        let response = if visible then Keeper_chat_reply_draft.preview_response draft else None in
+        let created id =
           Pacing.sent pacing;
-          continue ~ownership ~draft ~message:(Created mid)
-            ~last_edited_text:(Some content) ~held_narration:visible ()
+          continue ~ownership ~draft
+            ~message:(Created { id; confirmed = Some content; held_response = response }) ()
         in
-        let post_failed error ~next =
+        let post_failed error ~refused ~uncertain =
           remember_limit error;
           Log.Keeper.warn "keeper_chat_discord: streaming POST failed: %s"
             (Format.asprintf "%a" Discord_rest_client.pp_error error);
-          (* A definite rejection creates nothing. For an uncertain send, keep
-             the same nonce and cap speculative retries at one. *)
+          (* Only a provider pause leaves this preview slot available. *)
           let message =
-            if Rest.rejected_before_effect error then (Pacing.sent pacing; message)
-            else Unanswered next
+            match error with
+            | Rest.Rate_limited _ -> Pacing.sent pacing; message
+            | Network _ | Http_status _ | Discord_api _ | Other _ ->
+              if Rest.rejected_before_effect error then refused else Unanswered uncertain
           in
           continue ~ownership ~draft ~message ()
         in
-        match message with
-        | (Not_requested | Unanswered _) when not visible ->
+        match message, response with
+        | (Preview_refused | Unanswered (Retry_spent _)), (None | Some _)
+        | (Not_requested | Unanswered (Retry_available _)), None ->
           continue ~ownership ~draft ()
-        | Not_requested ->
+        | Not_requested, Some owner ->
           (match post_reply ~nonce ~content with
            | Ok mid -> created mid
-           | Error err -> post_failed err ~next:(Retry_available content))
-        | Unanswered (Retry_available first) ->
+           | Error err ->
+             post_failed err ~refused:Preview_refused ~uncertain:(Retry_available owner))
+        | Unanswered (Retry_available first), Some owner ->
           (match post_reply ~nonce ~content with
-           | Error err -> post_failed err ~next:(Retry_spent (first, content))
+           | Error err ->
+             post_failed err ~refused:(Unanswered (Retry_spent (first, None)))
+               ~uncertain:(Retry_spent (first, Some owner))
            | Ok mid ->
              (* A nonce can return the previously landed, shorter draft. *)
              (match edit_message ~message_id:mid ~content with
@@ -442,10 +454,10 @@ let adapter_loop_with_transport ?reply_to_message_id ~events ~post_message
                 Pacing.sent pacing;
                 Log.Keeper.warn "keeper_chat_discord: retried POST PATCH failed: %s"
                   (Format.asprintf "%a" Discord_rest_client.pp_error error);
-                continue ~ownership ~draft ~message:(Created mid) ~held_narration:true ()))
-        | Unanswered (Retry_spent _) -> continue ~ownership ~draft ()
-        | Created mid ->
-          if String.length content = 0 || last_edited_text = Some content then
+                continue ~ownership ~draft
+                  ~message:(Created { id = mid; confirmed = None; held_response = response }) ()))
+        | Created { id = mid; confirmed; held_response }, (None | Some _) ->
+          if String.length content = 0 || (confirmed = Some content && held_response = response) then
             continue ~ownership ~draft ()
           else
             let edit () =
@@ -471,8 +483,12 @@ let adapter_loop_with_transport ?reply_to_message_id ~events ~post_message
               if Discord_rest_client.rejected_before_effect error then
                 continue ~ownership ~draft ()
               else
-                continue ~ownership ~draft ~last_edited_text:None
-                  ~held_narration:(held_narration || visible) ()
+                let held_response = match response with
+                  | Some _ -> response
+                  | None -> held_response
+                in
+                continue ~ownership ~draft
+                  ~message:(Created { id = mid; confirmed = None; held_response }) ()
     in
     match Keeper_chat_events.subscribe events with
     | Keeper_chat_events.Closed ->
@@ -482,7 +498,7 @@ let adapter_loop_with_transport ?reply_to_message_id ~events ~post_message
            missing terminal whatever the cleanup returns; a failed cleanup is
            logged. *)
         (match message with
-         | Created mid ->
+         | Created { id = mid; _ } ->
              (match finally_write (fun () -> delete_message ~message_id:mid) with
               | Ok () -> ()
               | Error err ->
@@ -491,7 +507,7 @@ let adapter_loop_with_transport ?reply_to_message_id ~events ~post_message
                      failed (msg=%s): %s"
                     mid
                     (Format.asprintf "%a" Discord_rest_client.pp_error err))
-         | Not_requested | Unanswered _ -> ());
+         | Not_requested | Preview_refused | Unanswered _ -> ());
         on_send_result
           (Error
              (Discord_rest_client.Other
@@ -521,7 +537,10 @@ let adapter_loop_with_transport ?reply_to_message_id ~events ~post_message
         continue ()
     | Run_finished { run_id = _ } ->
         let trail = Keeper_chat_tool_trail.fenced !tool_trail in
-        let deliver text = deliver ~message ~nonce ~last_edited_text ~text ~trail in
+        let deliver text =
+          deliver ~message ~nonce ~selected:(Keeper_chat_reply_draft.selected_response draft)
+            ~text ~trail
+        in
         let text_result, reply_text, media_only =
           match Keeper_chat_reply_draft.final draft with
           | Some (Keeper_chat_blocks.Connector_text text) ->
@@ -536,8 +555,8 @@ let adapter_loop_with_transport ?reply_to_message_id ~events ~post_message
             (* Cleanup is operator evidence only. Never reissue a lost
                preview just to delete it after the nonce may have expired. *)
             let cleanup = match message with
-              | Created mid -> finally_write (fun () -> delete_message ~message_id:mid)
-              | Not_requested | Unanswered _ -> Ok ()
+              | Created { id; _ } -> finally_write (fun () -> delete_message ~message_id:id)
+              | Not_requested | Preview_refused | Unanswered _ -> Ok ()
             in
             cleanup, None, true
         in
@@ -560,7 +579,7 @@ let adapter_loop_with_transport ?reply_to_message_id ~events ~post_message
         continue ()
     | Event_error { issue; _ } ->
         let text = Keeper_chat_run_signal.failure_notice issue in
-        let result = deliver ~message ~nonce ~last_edited_text ~text ~trail:None in
+        let result = deliver ~message ~nonce ~selected:None ~text ~trail:None in
         on_send_result result;
         finish_receipt ~answer:None;
         Keeper_chat_events.reader_gone events
@@ -572,8 +591,7 @@ let adapter_loop_with_transport ?reply_to_message_id ~events ~post_message
            with the previous run's reply. *)
         tool_trail := Keeper_chat_tool_trail.for_channel ();
         loop ~draft:Keeper_chat_reply_draft.empty ~message:Not_requested
-          ~nonce:(fresh_nonce ()) ~last_edited_text:None
-          ~held_narration:false
+          ~nonce:(fresh_nonce ())
           ~ownership:(Keeper_chat_response_ownership.create ())
     | Agent_core_runtime_attempt_started _ ->
         reset_payload ();
@@ -663,8 +681,7 @@ let adapter_loop_with_transport ?reply_to_message_id ~events ~post_message
   in
   let run () =
     loop ~draft:Keeper_chat_reply_draft.empty ~message:Not_requested
-      ~nonce:(fresh_nonce ()) ~last_edited_text:None
-      ~held_narration:false
+      ~nonce:(fresh_nonce ())
       ~ownership:(Keeper_chat_response_ownership.create ())
   in
   match clock, show_activity with

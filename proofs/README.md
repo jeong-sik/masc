@@ -328,8 +328,12 @@ each row to `J` is the runner's job.
 `proofs/keeper_knowledge` models what a Keeper keeps in long-term memory,
 when an item stops applying, and what a turn receives
 ([knowledge RFC](../docs/rfc/RFC-a-keeper-keeps-knowledge-until-its-source-ends.md)).
-The extraction stays beside the suite until a caller exists. The theorems
-rest on facts the extracted functions cannot check:
+The extraction stays beside the suite until a caller exists.
+[Lifecycle composition](keeper_knowledge/Composition.v) connects recall to
+the decisions that complete, return or cancel a Task and reopen a Goal.
+It assumes the host uses the resulting state for the right source. A
+reopened Goal still needs an active item, an admitted audience and enough
+room for its bound items. The following inputs come from the host.
 
 - `src` reports what the store that owns each source says now. A Task in
   Done or Cancelled, a Goal in Completed or Dropped, and a deleted source

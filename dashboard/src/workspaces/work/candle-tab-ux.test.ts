@@ -469,4 +469,120 @@ describe('CandleTab UX & keyboard navigation', () => {
     await flushUi()
     expect(goalInspectCalls).toEqual(['goal-enter-1'])
   })
+
+  it('follows visual DataTable sort order for j/k/ArrowDown/ArrowUp and Enter across ascending and descending sorts', async () => {
+    const onNavigate = vi.fn()
+    const { container } = mountCandleTab({ ledgerOverrides: { balances: SAMPLE_BALANCES }, onNavigate })
+    await flushUi()
+
+    const table = () => container.querySelector('[aria-label="Keeper Candle 리더보드"]')!
+    const sortButton = (label: string) =>
+      [...table().querySelectorAll<HTMLButtonElement>('thead th button.dtable-sort-btn')]
+        .find((btn) => btn.textContent?.includes(label))!
+    const headerAriaSort = (label: string) =>
+      sortButton(label).closest('th')?.getAttribute('aria-sort')
+    const rows = () => [...table().querySelectorAll<HTMLTableRowElement>('tbody tr')]
+    const rowKeepers = () => rows().map((tr) => tr.querySelector('td')?.textContent?.match(/sangsu|alpha|beta/)?.[0] ?? '')
+    const selectedIndex = () => rows().findIndex((tr) => tr.getAttribute('data-selected') === 'true')
+    const pressWindowKey = async (key: string, code?: string) => {
+      act(() => {
+        window.dispatchEvent(new KeyboardEvent('keydown', { key, code, bubbles: true, cancelable: true }))
+      })
+      await flushUi()
+    }
+
+    const expectedOrderFor = (column: 'decayed' | 'keeper', ariaSort: string | null | undefined) => {
+      if (column === 'decayed') {
+        return ariaSort === 'ascending' ? ['beta', 'alpha', 'sangsu'] : ['sangsu', 'alpha', 'beta']
+      }
+      return ariaSort === 'ascending' ? ['alpha', 'beta', 'sangsu'] : ['sangsu', 'beta', 'alpha']
+    }
+
+    // 1. Sort by 감쇠 잔액 (Candle) — first direction
+    const decayedBtn = sortButton('감쇠 잔액 (Candle)')
+    expect(decayedBtn).toBeDefined()
+    fireEvent.click(decayedBtn)
+    await flushUi()
+    const decayedSort1 = headerAriaSort('감쇠 잔액 (Candle)')
+    expect(decayedSort1 === 'ascending' || decayedSort1 === 'descending').toBe(true)
+    const decayedOrder1 = expectedOrderFor('decayed', decayedSort1)
+    expect(rowKeepers()).toEqual(decayedOrder1)
+
+    await pressWindowKey('j', 'KeyJ')
+    expect(selectedIndex()).toBe(0)
+    await pressWindowKey('ArrowDown')
+    expect(selectedIndex()).toBe(1)
+    await pressWindowKey('ArrowDown')
+    expect(selectedIndex()).toBe(2)
+    await pressWindowKey('k', 'KeyK')
+    expect(selectedIndex()).toBe(1)
+    await pressWindowKey('ArrowUp')
+    expect(selectedIndex()).toBe(0)
+    await pressWindowKey('Enter')
+    expect(onNavigate).toHaveBeenLastCalledWith(keeperPath(decayedOrder1[0]!, 'portrait-candle'))
+
+    // 2. Toggle 감쇠 잔액 (Candle) — opposite direction
+    fireEvent.click(decayedBtn)
+    await flushUi()
+    const decayedSort2 = headerAriaSort('감쇠 잔액 (Candle)')
+    expect(decayedSort2).toBe(decayedSort1 === 'ascending' ? 'descending' : 'ascending')
+    const decayedOrder2 = expectedOrderFor('decayed', decayedSort2)
+    expect(rowKeepers()).toEqual(decayedOrder2)
+
+    // Previously selected row (decayedOrder1[0]) is now at the end (index 2).
+    expect(selectedIndex()).toBe(2)
+    await pressWindowKey('k', 'KeyK')
+    expect(selectedIndex()).toBe(1)
+    await pressWindowKey('ArrowUp')
+    expect(selectedIndex()).toBe(0)
+    await pressWindowKey('j', 'KeyJ')
+    expect(selectedIndex()).toBe(1)
+    await pressWindowKey('ArrowDown')
+    expect(selectedIndex()).toBe(2)
+    await pressWindowKey('Enter')
+    expect(onNavigate).toHaveBeenLastCalledWith(keeperPath(decayedOrder2[2]!, 'portrait-candle'))
+
+    // 3. Sort by Keeper — first direction
+    const keeperBtn = sortButton('Keeper')
+    expect(keeperBtn).toBeDefined()
+    fireEvent.click(keeperBtn)
+    await flushUi()
+    const keeperSort1 = headerAriaSort('Keeper')
+    expect(keeperSort1 === 'ascending' || keeperSort1 === 'descending').toBe(true)
+    const keeperOrder1 = expectedOrderFor('keeper', keeperSort1)
+    expect(rowKeepers()).toEqual(keeperOrder1)
+
+    const prevKeeper = decayedOrder2[2]!
+    const prevIdxInKeeper1 = keeperOrder1.indexOf(prevKeeper)
+    expect(selectedIndex()).toBe(prevIdxInKeeper1)
+    // Move to index 0, then step down to 1 via j
+    for (let i = prevIdxInKeeper1; i > 0; i--) {
+      await pressWindowKey('ArrowUp')
+      expect(selectedIndex()).toBe(i - 1)
+    }
+    expect(selectedIndex()).toBe(0)
+    await pressWindowKey('j', 'KeyJ')
+    expect(selectedIndex()).toBe(1)
+    await pressWindowKey('Enter')
+    expect(onNavigate).toHaveBeenLastCalledWith(keeperPath(keeperOrder1[1]!, 'portrait-candle'))
+
+    // 4. Toggle Keeper — opposite direction
+    fireEvent.click(keeperBtn)
+    await flushUi()
+    const keeperSort2 = headerAriaSort('Keeper')
+    expect(keeperSort2).toBe(keeperSort1 === 'ascending' ? 'descending' : 'ascending')
+    const keeperOrder2 = expectedOrderFor('keeper', keeperSort2)
+    expect(rowKeepers()).toEqual(keeperOrder2)
+
+    // 'beta' stays at index 1 when reversing ['alpha', 'beta', 'sangsu'] <-> ['sangsu', 'beta', 'alpha']
+    expect(selectedIndex()).toBe(1)
+    await pressWindowKey('ArrowDown')
+    expect(selectedIndex()).toBe(2)
+    await pressWindowKey('k', 'KeyK')
+    expect(selectedIndex()).toBe(1)
+    await pressWindowKey('ArrowUp')
+    expect(selectedIndex()).toBe(0)
+    await pressWindowKey('Enter')
+    expect(onNavigate).toHaveBeenLastCalledWith(keeperPath(keeperOrder2[0]!, 'portrait-candle'))
+  })
 })

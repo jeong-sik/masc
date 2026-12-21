@@ -174,9 +174,14 @@ export function CandleTab(props: WorkspaceViewProps) {
   const rootRef = useRef<HTMLDivElement>(null)
   useShortcutSearchTarget(rootRef)
   const tableWrapRef = useRef<HTMLDivElement>(null)
+  const sortedBalancesRef = useRef<readonly CandleBalanceRow[]>([])
   const focusRowAfterNavRef = useRef<string | null>(null)
   const onNavigateRef = useRef(props.onNavigate)
   onNavigateRef.current = props.onNavigate
+
+  const handleSortedRowsChange = useCallback((rows: readonly CandleBalanceRow[]) => {
+    sortedBalancesRef.current = rows
+  }, [])
 
   const [inspectGoalId, setInspectGoalId] = useState(props.entityId ?? '')
   const [observation, setObservation] = useState<GoalCandleObservation | null>(null)
@@ -339,6 +344,12 @@ export function CandleTab(props: WorkspaceViewProps) {
     })
   }, [ledger, query])
 
+  useEffect(() => {
+    if (!ledger || filteredBalances.length === 0) {
+      sortedBalancesRef.current = []
+    }
+  }, [ledger, filteredBalances.length])
+
   const effectiveSelectedKeeper = useMemo(() => {
     if (selectedKeeper === null) return null
     return filteredBalances.some((row) => row.keeper === selectedKeeper) ? selectedKeeper : null
@@ -371,13 +382,16 @@ export function CandleTab(props: WorkspaceViewProps) {
         onNavigateRef.current(keeperPath(effectiveSelectedKeeper, 'portrait-candle'))
         return
       }
+      const activeRows = sortedBalancesRef.current.length === filteredBalances.length
+        ? sortedBalancesRef.current
+        : filteredBalances
       const currentIdx = effectiveSelectedKeeper === null
         ? -1
-        : filteredBalances.findIndex((row) => row.keeper === effectiveSelectedKeeper)
+        : activeRows.findIndex((row) => row.keeper === effectiveSelectedKeeper)
       const nextIdx = currentIdx < 0
         ? 0
-        : Math.max(0, Math.min(filteredBalances.length - 1, currentIdx + action))
-      const nextRow = filteredBalances[nextIdx]
+        : Math.max(0, Math.min(activeRows.length - 1, currentIdx + action))
+      const nextRow = activeRows[nextIdx]
       if (!nextRow) return
       event.preventDefault()
       focusRowAfterNavRef.current = nextRow.keeper
@@ -578,6 +592,7 @@ export function CandleTab(props: WorkspaceViewProps) {
               getRowId=${(r: CandleBalanceRow) => r.keeper}
               selectedRowId=${effectiveSelectedKeeper}
               onRowClick=${handleRowClick}
+              onSortedRowsChange=${handleSortedRowsChange}
               caption="Keeper별 Candle 원장 잔액 및 감쇠 잔액"
               emptyLabel=${query.trim() !== '' ? '검색 조건에 맞는 Keeper가 없습니다.' : '잔액이 기록된 Keeper가 없습니다.'}
             />

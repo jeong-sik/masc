@@ -853,16 +853,23 @@ let test_slack_native_figures_use_the_chat_codec () =
     {|{"type":"table","rows":[[{"type":"raw_text","text":"출처"}],
          [{"type":"rich_text","elements":[{"type":"rich_text_section",
             "elements":[{"type":"text","text":"A|B"}]}]}]]}|} in
+  let captioned = Yojson.Safe.from_string
+    {|{"type":"data_table","caption":"합계","rows":[[{"type":"raw_text","text":"수량"}],
+         [{"type":"raw_number","text":"3,000","value":3000}]]}|} in
   let hidden = Yojson.Safe.from_string
     {|{"type":"actions","elements":[{"type":"button","action_id":"do-it","value":"secret",
        "text":{"type":"plain_text","text":"보기"}}]}|} in
-  let source = Slack_block_text.document [chart;table;hidden] in
+  let source = Slack_block_text.document [chart;table;captioned;hidden] in
   match B.parse_text_to_blocks source with
   | [ B.Chart { labels = Some ["Jan"; "Feb"]; series = [{values=[first; second];_}];
                 y_label = Some "orders";_};
-      Table { rows = [[cell]];_ }; Text {html} ] ->
+      Table { rows = [[cell]];_ }; Text {html = caption};
+      Table { head = [heading]; rows = [[number]] }; Text {html} ] ->
     Alcotest.(check (pair (float 0.) (float 0.))) "order follows axis" (5.,7.) (first,second);
     Alcotest.(check string) "escaped column separator" "A|B" (B.table_cell_text cell);
+    Alcotest.(check string) "caption is separate prose" "합계" caption;
+    Alcotest.(check string) "captioned table header" "수량" (B.table_cell_text heading);
+    Alcotest.(check string) "formatted number" "3,000" (B.table_cell_text number);
     Alcotest.(check string) "only the public label survives" "보기" html
   | _ -> Alcotest.failf "unusable block content %s" source
 ;;

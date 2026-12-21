@@ -490,7 +490,9 @@ let test_thread_control_messages_stay_private () =
       {|{"ok":true,"messages":[
         {"ts":"1700000000.000100","user":"U1","text":"<@U3> masc-link-%s",
          "reactions":[{"name":"eyes","count":1,"users":["U4"]}]},
-        {"ts":"1700000001.000200","user":"U2","text":"here is masc-guest-%s for <@U5>"}
+        {"ts":"1700000001.000200","user":"U2","text":"here is masc-guest-%s for <@U5>",
+         "blocks":[{"type":"data_table","rows":[[{"type":"raw_text","text":"A"}],
+           [{"type":"raw_text","text":"<@U6>"}]]}]}
       ],"has_more":true,"response_metadata":{"next_cursor":"next"}}|}
       (String.make 32 'a') (String.make 32 'b')
   in
@@ -508,6 +510,26 @@ let test_thread_control_messages_stay_private () =
       `Assoc (TR.channel_result_fields ~channel_id:"C123" ~writer ~channel:(fun ~channel_id:_ -> None) page)
     in
     check bool "channel reads also omit both rows" true (to_list (member "data" channel) = [])
+
+let test_thread_renders_only_wire_text () =
+  let body =
+    {|{"ok":true,"messages":[{"ts":"1700000000.000100","user":"U1","text":"&lt;summary&gt;",
+      "blocks":[{"type":"data_table","caption":"<@U2>","rows":[[{"type":"raw_text","text":"A"}],
+        [{"type":"raw_text","text":"<test>"}]]},
+        {"type":"table","rows":[[{"type":"raw_text","text":"private"}],
+         [{"type":"raw_text","text":"masc-guest-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}]]}]}],"has_more":false}|} in
+  match to_list (member "data" (thread_result_json ~body)) with
+  | [row] ->
+    check string "literal table text after wire rendering"
+      {|<summary>
+
+<@U2>
+
+| A |
+| --- |
+| \<test\> |} (to_string_j (member "text" row));
+    check bool "no caption mentions" true (member "mentioned_user_ids" row = `Null)
+  | _ -> fail "missing table message"
 
 let test_thread_keeps_ordinary_prefixes () =
   let body =
@@ -939,6 +961,7 @@ let () =
             test_thread_result_keeps_authors_and_cursor;
           test_case "control messages stay private on history reads" `Quick
             test_thread_control_messages_stay_private;
+          test_case "native table text stays literal" `Quick test_thread_renders_only_wire_text;
           test_case "prefixes alone remain ordinary conversation" `Quick
             test_thread_keeps_ordinary_prefixes;
           test_case "a message lists its files and reactions" `Quick

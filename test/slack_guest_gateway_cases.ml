@@ -194,7 +194,7 @@ let a_guest_s_message_is_written_once () =
        (rig.submit
           (Gw.App_mention
              { channel_id = Rig.channel; thread_ts = None; user_id = guest
-             ; text = "wake the keeper"; ts; bot_id = None; files = []; team_id = Some Rig.host_team
+             ; text = "wake the keeper"; figures = []; ts; bot_id = None; files = []; team_id = Some Rig.host_team
              ; sender_team_id = Some Rig.team })));
   rig.drain ();
   check (list string) "one row"

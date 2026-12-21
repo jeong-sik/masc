@@ -445,9 +445,7 @@ val parse_usergroups_list_response :
 (** Non-2xx HTTP status is [Http_status]; Slack's [ok=false] is [Slack_api].
     A group without an id is left out. *)
 
-(** One message from [conversations.history] or [conversations.replies]. Who
-    wrote it and where it sits are typed; text carries the body as Slack
-    rendered it. *)
+(** One message from [conversations.history] or [conversations.replies]. *)
 type history_message = {
   ts : string;
   user_id : string option;   (** Absent when the author is an app/bot. *)
@@ -457,8 +455,8 @@ type history_message = {
   bot_id : string option;    (** Present for app/bot authors. *)
   subtype : string option;   (** Present for message_changed, joins, … *)
   thread_ts : string option; (** Present when this is a thread reply. *)
-  (** Authored text plus the labelled values from any native table or chart. *)
-  text : string;
+  text : string;             (** Original wire text for codes and mentions. *)
+  figures : string list;     (** Native tables and charts as display Markdown. *)
 }
 
 type 'message messages_page = {

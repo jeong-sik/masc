@@ -196,15 +196,15 @@ val adapter_loop :
     coordinates are retained for {!Keeper_late_approval.ttl_sec} so a racing
     late click can still be verified and remembered once.
 
-    Rich events ([Link_block], [Image_block], [Audio_block]) are rendered as
-    Slack Block Kit sections under the answer. They go out on their own when
-    the turn has no answer, unless an external effect settled the turn. A
-    status outcome is a block in place of the text. [Tool_context_block]
-    stays out of the conversation entirely: its summaries are the tool's own
-    account of itself, not the call's identity.
+    The selected attempt can carry external links and images as blocks
+    and Keeper-generated attachments and voice as file uploads. A media-only
+    reply sends them on their own. A restart or terminal external post
+    sends none. A status outcome sends only its status block.
+    [Tool_context_block] stays out of the conversation.
 
-    [base_url] is used to build public voice-audio URLs; when omitted the
-    configured {!Env_config_core.masc_http_base_url} is used.
+    [base_url] identifies the local server for attachment URLs. The default
+    is {!Env_config_core.masc_http_base_url}. Failed uploads and missing
+    files fail delivery without posting a local URL.
 
     [on_visible_reply] observes the transport result of an answer, status,
     rich message or terminal error notice. Intermediate diagnostics, discarded
@@ -234,17 +234,10 @@ module For_testing : sig
 
   val limit_blocks_for_slack : Yojson.Safe.t list -> Yojson.Safe.t list
 
-  val public_voice_audio_url : ?base_url:string -> string -> string
-  (** [public_voice_audio_url ?base_url token] returns the public URL for
-      an audio clip. *)
-
   val link_block_json :
     url:string -> title:string -> description:string option -> Yojson.Safe.t
 
   val image_block_json : url:string -> caption:string option -> Yojson.Safe.t
-
-  val audio_block_json :
-    base_url:string option -> token:string -> message_text:string -> Yojson.Safe.t
 
   val content_blocks_of_text :
     ?allow_subteam:bool -> ?mentionable:string list -> string -> Yojson.Safe.t list

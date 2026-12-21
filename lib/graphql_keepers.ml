@@ -140,6 +140,7 @@ type candle_decay_basis =
 
 type roster_ready_row =
   { rr_name : string
+  ; rr_keeper_id : string option
   ; rr_runtime_class : string
   ; rr_group : string option
   ; rr_ownership : ownership
@@ -207,9 +208,16 @@ type roster_row =
   | Row_declared of roster_declared_row
   | Row_unreadable of roster_unreadable_row
 
+(* A Keeper Node (RFC every-entity-is-a-node §3.5): the Keeper's name and
+   what the roster observed of it. *)
+type keeper =
+  { keeper_name : Keeper_id.Keeper_name.t
+  ; observation : roster_row
+  }
+
 type roster_page =
   { rp_observer_instance_id : string
-  ; rp_keepers : roster_row list
+  ; rp_keepers : keeper list
   ; rp_count : int
   ; rp_total : int
   ; rp_limit : int
@@ -528,6 +536,7 @@ let roster_row_of_reading ~authz_state ~portrait ~candle_balance ~candle_revisio
       let meta = ready.meta in
       Row_ready
         { rr_name = name
+        ; rr_keeper_id = Option.map Keeper_id.Uid.to_string meta.keeper_id
         ; rr_runtime_class = ready.runtime_class
         ; rr_group = ready.group
         ; rr_ownership = ownership
@@ -579,6 +588,14 @@ let roster_row_of_reading ~authz_state ~portrait ~candle_balance ~candle_revisio
         ; rr_candle_account_revision = revision
         }
 
+(* Every roster row is listed under a Keeper name (Keeper_roster_row.row_name),
+   so every row is a Keeper. *)
+let keeper_of_row ~authz_state ~portrait ~candle_balance ~candle_revision row =
+  { keeper_name = Keeper_roster_row.row_name row
+  ; observation =
+      roster_row_of_reading ~authz_state ~portrait ~candle_balance ~candle_revision row
+  }
+
 let current_authz_head authz_state =
   match authz_state with
   | None -> None
@@ -591,6 +608,35 @@ let current_authz_head authz_state =
               let snap = (trusted :> Authz_zone.snapshot) in
               Some (Authz_record.next_seq snap.Authz_zone.head)
           | Error (_ : Authz_zone.uncertain) -> None))
+
+(* Candle wallet observations go to active Admin browser sessions only. *)
+let candle_observation ~(auth : authorized) =
+  if Keeper_access.is_admin_session auth.caller then
+    Some (Candle_observe.read ~now:Time_compat.now ~base_path:auth.config.base_path)
+  else None
+
+let candle_readers = function
+  | None -> ((fun ~keeper:_ -> None), fun ~keeper:_ -> None)
+  | Some obs -> (Candle_observe.balance obs, Candle_observe.account_revision_reader obs)
+
+let read_keeper ~(auth : authorized) keeper_name =
+  Domain_pool_ref.submit_io_or_inline ~name:"Graphql_keepers.keeper" (fun () ->
+    let candle_obs = candle_observation ~auth in
+    let candle_balance, candle_revision = candle_readers candle_obs in
+    match
+      Keeper_tool_surface.observer_keeper
+        ?candle:(Option.map Lazy.from_val candle_obs)
+        ~config:auth.config keeper_name
+    with
+    (* The failure [Query.keepers] answers, with its message and its
+       KEEPER_ROSTER_UNAVAILABLE code. *)
+    | Error message ->
+        Graphql_node_ref.Failed (Gql_field_error.Keeper_roster_unavailable message)
+    | Ok None -> Graphql_node_ref.Hidden
+    | Ok (Some { keeper_row; keeper_portrait }) ->
+        Graphql_node_ref.Found
+          (keeper_of_row ~authz_state:auth.authz_state ~portrait:keeper_portrait
+             ~candle_balance ~candle_revision keeper_row))
 
 let read_keepers_page ~(auth : authorized) ~fresh ~limit ~name ~offset =
   let* named =
@@ -625,13 +671,7 @@ let read_keepers_page ~(auth : authorized) ~fresh ~limit ~name ~offset =
   let instance = auth.observer_instance_id in
   let request : Keeper_tool_surface.list_request = { fresh; named; limit } in
   Domain_pool_ref.submit_io_or_inline ~name:"Graphql_keepers.keepers" (fun () ->
-    let candle_obs =
-      if is_admin then
-        Some
-          (Candle_observe.read ~now:Time_compat.now
-             ~base_path:auth.config.base_path)
-      else None
-    in
+    let candle_obs = candle_observation ~auth in
     let candle_lazy = Option.map Lazy.from_val candle_obs in
     match
       Keeper_tool_surface.observer_detailed_page ?candle:candle_lazy
@@ -646,21 +686,12 @@ let read_keepers_page ~(auth : authorized) ~fresh ~limit ~name ~offset =
           | Keeper_roster_row.Detailed_named name -> None, Some name
           | Detailed_listed window -> window, None
         in
-        let candle_balance =
-          match candle_obs with
-          | None -> fun ~keeper:_ -> None
-          | Some obs -> Candle_observe.balance obs
-        in
-        let candle_revision =
-          match candle_obs with
-          | None -> fun ~keeper:_ -> None
-          | Some obs -> Candle_observe.account_revision_reader obs
-        in
+        let candle_balance, candle_revision = candle_readers candle_obs in
         Ok
           { rp_observer_instance_id = instance
           ; rp_keepers =
               List.map
-                (roster_row_of_reading ~authz_state:auth.authz_state ~portrait
+                (keeper_of_row ~authz_state:auth.authz_state ~portrait
                    ~candle_balance ~candle_revision)
                 rows
           ; rp_count = List.length rows
@@ -885,9 +916,16 @@ let read_keeper_turns ~(auth : authorized) ~preparation_details_for =
 (* GraphQL schema builders (polymorphic in ['ctx])                           *)
 (* ------------------------------------------------------------------------- *)
 
-type 'ctx roster_page_typ = ('ctx, roster_page option) Schema.typ
+type 'ctx roster_page_typ =
+  { page_typ : ('ctx, roster_page option) Schema.typ
+  ; keeper_typ : ('ctx, keeper option) Schema.typ
+  ; keeper_as_node : keeper -> ('ctx, [ `Node ]) Schema.abstract_value
+  }
 
-let make_roster_page_typ () =
+let keeper_typ types = types.keeper_typ
+let keeper_as_node types = types.keeper_as_node
+
+let make_roster_page_typ ~node_typ () =
   let ownership_kind_enum =
     Schema.enum "KeeperOwnershipKind"
       ~values:
@@ -1573,6 +1611,36 @@ let make_roster_page_typ () =
     | Row_declared r -> row_as_declared r
     | Row_unreadable r -> row_as_unreadable r
   in
+  let keeper_typ =
+    Schema.obj (Graphql_node_ref.type_name Graphql_node_ref.Keeper_node)
+      ~fields:
+        [ Schema.field "id"
+            ~typ:(Schema.non_null Schema.guid)
+            ~args:Arg.[]
+            ~resolve:(fun _ (k : keeper) ->
+              Graphql_node_ref.encode (Graphql_node_ref.Keeper k.keeper_name))
+        ; Schema.field "name"
+            ~typ:(Schema.non_null Schema.string)
+            ~args:Arg.[]
+            ~resolve:(fun _ (k : keeper) ->
+              Keeper_id.Keeper_name.to_string k.keeper_name)
+        ; Schema.field "keeperId"
+            ~typ:Schema.string
+            ~args:Arg.[]
+            ~resolve:(fun _ (k : keeper) ->
+              (* Only a started Keeper has a uid. An unreadable row's stored
+                 metadata may be another Keeper's, so its uid is not this
+                 Keeper's. *)
+              match k.observation with
+              | Row_ready r -> r.rr_keeper_id
+              | Row_declared _ | Row_unreadable _ -> None)
+        ; Schema.field "observation"
+            ~typ:(Schema.non_null roster_row_union)
+            ~args:Arg.[]
+            ~resolve:(fun _ (k : keeper) -> inject_roster_row k.observation)
+        ]
+  in
+  let keeper_as_node = Schema.add_type node_typ keeper_typ in
   let roster_page_typ =
     Schema.obj "KeeperRosterPage"
       ~fields:
@@ -1584,7 +1652,12 @@ let make_roster_page_typ () =
             ~typ:(Schema.non_null (Schema.list (Schema.non_null roster_row_union)))
             ~args:Arg.[]
             ~resolve:(fun _ (p : roster_page) ->
-              List.map inject_roster_row p.rp_keepers)
+              List.map (fun (k : keeper) -> inject_roster_row k.observation) p.rp_keepers)
+        ; Schema.field "members"
+            ~typ:(Schema.non_null (Schema.list (Schema.non_null keeper_typ)))
+            ~args:Arg.[]
+            ~resolve:(fun _ (p : roster_page) ->
+              p.rp_keepers)
         ; Schema.field "count"
             ~typ:(Schema.non_null Schema.int)
             ~args:Arg.[]
@@ -1632,7 +1705,7 @@ let make_roster_page_typ () =
             ~resolve:(fun _ (p : roster_page) -> p.rp_candle_decay)
         ]
   in
-  roster_page_typ
+  { page_typ = roster_page_typ; keeper_typ; keeper_as_node }
 
 let make_fields ~roster_page_typ ~authorize =
   (* -- Query.keeperTurns types -- *)
@@ -2152,7 +2225,7 @@ let make_fields ~roster_page_typ ~authorize =
         ]
   in
   [ Schema.io_field "keepers"
-      ~typ:(Schema.non_null roster_page_typ)
+      ~typ:(Schema.non_null roster_page_typ.page_typ)
       ~args:
         Arg.
           [ Arg.arg "limit" ~typ:Arg.int

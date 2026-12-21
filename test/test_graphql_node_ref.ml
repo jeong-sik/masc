@@ -18,6 +18,11 @@ let sub_board_id = board_id Board_types.Sub_board_id.of_string
 (* The one shape the store gives a comment id. *)
 let a_comment_id = "c-0123456789abcdef0123456789abcdef"
 
+let keeper_name text =
+  match Keeper_id.Keeper_name.of_string text with
+  | Ok name -> name
+  | Error reason -> Alcotest.failf "fixture Keeper name %S: %s" text reason
+
 let describe (node_ref : Graphql_node_ref.node_ref) =
   let open Graphql_node_ref in
   let field =
@@ -39,6 +44,7 @@ let describe (node_ref : Graphql_node_ref.node_ref) =
     | Keeper_ask { keeper_name; ask_id } -> keeper_name ^ " | " ^ ask_id
     | Lane_addon (Ask { declaration_id; ask_id }) ->
         declaration_id ^ " | " ^ ask_id
+    | Keeper name -> Keeper_id.Keeper_name.to_string name
   in
   Printf.sprintf "%s %S" (type_name (type_of_ref node_ref)) field
 
@@ -74,6 +80,7 @@ let written_ids : (Graphql_node_ref.node_ref * string) list =
       , "KeeperAsk:alpha/ask_01" )
     ; ( Lane_addon (Ask { declaration_id = "radio"; ask_id = "req-1" })
       , "LaneAddonAsk:radio/req-1" )
+    ; (Keeper (keeper_name "alpha"), "Keeper:alpha")
     ]
 
 let test_samples_cover_every_node_type () =
@@ -149,6 +156,9 @@ let test_decode_reads_back_every_constructor () =
                 ])
             columns)
         columns
+    @ List.map
+        (fun name -> Graphql_node_ref.Keeper (keeper_name name))
+        [ "plain"; "a.b-c_d"; "0" ]
   in
   List.iter
     (fun r ->
@@ -235,6 +245,10 @@ let test_decode_refuses_other_text () =
     ; ( "KeeperAsk with a space that is not escaped"
       , Base64.encode_string "KeeperAsk:a/b c" )
     ; ("LaneAddonAsk with one column", Base64.encode_string "LaneAddonAsk:radio")
+    ; ("Keeper with a capital letter", Base64.encode_string "Keeper:Foo")
+    ; ("Keeper named ..", Base64.encode_string "Keeper:..")
+    ; ("Keeper with an empty name", Base64.encode_string "Keeper:")
+    ; ("Keeper with a slash", Base64.encode_string "Keeper:a/b")
     ]
 
 let test_keeper_group_field_is_the_group_id () =
@@ -267,7 +281,10 @@ let test_answer_one_maps_each_case () =
     [ ("Found is the object", Found 7, "Ok 7")
     ; ("Hidden is null", Hidden, "Ok null")
     ; ("Forbidden is a Forbidden error", Forbidden "no", "Forbidden no")
-    ; ("Failed is a Failed error", Failed "down", "Failed down")
+    ; ("Failed is its own error", Failed (Gql_field_error.Failed "down"), "Failed down")
+    ; ( "a roster failure keeps its kind"
+      , Failed (Gql_field_error.Keeper_roster_unavailable "down")
+      , "Keeper_roster_unavailable down" )
     ]
 
 let test_answer_each_keeps_found_and_stops_at_failed () =
@@ -276,7 +293,7 @@ let test_answer_each_keeps_found_and_stops_at_failed () =
   let loaded_of = function
     | 0 -> Hidden
     | n when n < 0 -> Forbidden "no"
-    | n when n >= 100 -> Failed (Printf.sprintf "item %d" n)
+    | n when n >= 100 -> Failed (Gql_field_error.Failed (Printf.sprintf "item %d" n))
     | n -> Found (n * 10)
   in
   let loads = ref [] in

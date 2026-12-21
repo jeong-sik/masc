@@ -2048,7 +2048,7 @@ let ask_row_view ~declaration_id ask_id
 let load_ask auth
     ({ declaration_id; ask_id } : Graphql_node_ref.lane_addon_ask) =
   match read_installation_questions auth with
-  | Error detail -> Graphql_node_ref.Failed detail
+  | Error detail -> Graphql_node_ref.Failed (Gql_field_error.Failed detail)
   | Ok grouped -> (
       match
         Option.bind

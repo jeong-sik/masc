@@ -25,6 +25,7 @@ type node_type =
   | Attachment_node
   | Repository_node
   | Published_artifact_node
+  | Keeper_node
 [@@deriving enumerate]
 
 val type_name : node_type -> string
@@ -85,6 +86,8 @@ type node_ref =
   | Repository of string  (** The key of a [repositories.toml] entry. *)
   | Published_artifact of string
       (** An id {!Published_artifact.valid_id} accepts. *)
+  | Keeper of Keeper_id.Keeper_name.t
+      (** A Keeper is named by its name (RFC every-entity-is-a-node §3.5). *)
 
 val type_of_ref : node_ref -> node_type
 
@@ -104,7 +107,8 @@ val decode : string -> node_ref option
     is refused. The field of a Board object is an id the parser of its type
     accepts ({!Board_types.Post_id}, {!Board_types.Comment_id},
     {!Board_types.Sub_board_id}). The field of an [Attachment] is an id
-    {!Attachment_store.parse_id} accepts. The field of a [KeeperAsk] or a
+    {!Attachment_store.parse_id} accepts. The field of a [Keeper] is a name
+    {!Keeper_id.Keeper_name.of_string} accepts. The field of a [KeeperAsk] or a
     [LaneAddonAsk] is two columns that are not empty: the Keeper name or the
     declaration id, then the question's id. An id {!encode} does not write is
     refused, such as one with unused Base64 padding bits set, or one that
@@ -134,18 +138,23 @@ type 'a loaded =
   | Forbidden of string
       (** The root refuses this object with a [Forbidden] error carrying the
           message. *)
-  | Failed of string
-      (** The store could not be read. The message names what failed. *)
+  | Failed of Gql_field_error.t
+      (** The store could not be read. The error is the one the root gives
+          for the same failure, so its message and [extensions.code] are the
+          root's. A root that answers the failure as a value instead, such as
+          [tasks] with [TasksBacklogUnavailable] or [mcpClients] with
+          [readFailures], gives no error to repeat: the error here carries the
+          reason as its message and no code. *)
 
 (** What [node(id:)] or an edge that points at one object answers: [Found] is
-    the object, [Hidden] is [None], [Forbidden] and [Failed] are field errors
-    with their message. *)
+    the object, [Hidden] is [None], [Forbidden] is a [Forbidden] field error
+    with its message, and [Failed] is its own field error. *)
 val answer_one : 'a loaded -> ('a option, Gql_field_error.t) result
 
 (** What a list or connection edge answers: [load] runs on each item in
     order. [Found] objects stay in that order. [Hidden] and [Forbidden] items
     are left out, as the root's list leaves them out. The first [Failed] item
-    fails the field with its message, and [load] runs on no later item: an
+    fails the field with its error, and [load] runs on no later item: an
     object the store could not read is not dropped without a word. *)
 val answer_each :
   ('item -> 'a loaded) -> 'item list -> ('a list, Gql_field_error.t) result

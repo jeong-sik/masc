@@ -4730,6 +4730,42 @@ let test_tui_memory_os_and_runtime_setup_codecs () =
     (Some "ollama_cloud.qwen3-high") (List.assoc_opt "alpha" meta.assignments);
   Alcotest.(check (option string)) "assignment beta-1"
     (Some "primary") (List.assoc_opt "beta-1" meta.assignments);
+  (* TOML edge cases parsed via Otoml: inline table, dotted keys, # inside strings,
+     fake [runtime.assignments] inside multiline strings, non-strings, malformed TOML. *)
+  let decode_assignments source_text =
+    let json =
+      `Assoc
+        [
+          ( "data",
+            `Assoc
+              [
+                ( "runtimeConfigRaw",
+                  `Assoc
+                    [
+                      ("path", `String "/p/runtime.toml");
+                      ("sourceRevision", `String "rev-edge");
+                      ("sourceText", `String source_text);
+                    ] );
+              ] );
+        ]
+    in
+    (expect_ok "decode_runtime_config_raw_meta edge case"
+       (Wire_runtime.decode_runtime_config_raw_meta json))
+      .assignments
+  in
+  Alcotest.(check (list (pair string string)))
+    "inline table and hash inside string parsed by Otoml"
+    [ ("alpha", "prov.model#1") ]
+    (decode_assignments
+       "[runtime]\nassignments = { alpha = \"prov.model#1\", bad = 42 } # trailing\n");
+  Alcotest.(check (list (pair string string)))
+    "dotted key and multiline string distraction parsed by Otoml"
+    [ ("gamma", "prov.v2") ]
+    (decode_assignments
+       "note = \"\"\"\n[runtime.assignments]\nfake = \"should-not-parse\"\n\"\"\"\nruntime.assignments.gamma = \"prov.v2\"\n");
+  Alcotest.(check (list (pair string string)))
+    "malformed TOML fails empty" []
+    (decode_assignments "[runtime.assignments\nbroken = \"x\"\n");
   let assign_body =
     Wire_runtime.encode_runtime_assignment ~keeper_name:"alpha"
       ~runtime_id:(Some "primary") ~source_revision:(Some "sha-rev-99")

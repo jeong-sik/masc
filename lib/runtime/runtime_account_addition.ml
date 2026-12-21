@@ -24,15 +24,17 @@ let error_message = function
     Printf.sprintf "The provider %s declares this account already." provider_id
   | Model_declared model_key ->
     Printf.sprintf
-      "runtime.toml declares the model %s of this account already. Remove that model table, \
-       then add the account."
+      "runtime.toml already declares [models.%s] with settings that differ from \
+       this account's catalog defaults. Align or rename that model table before \
+       adding this account."
       model_key
 
 type t =
   { choice : Runtime_setup_spec.choice
   ; account_home : string
   ; provider_id : string
-  ; rendered : Runtime_setup_spec.rendered list
+  ; specs : Runtime_setup_spec.t list
+  ; runtime_ids : string list
   }
 
 let choice_of_client = function
@@ -88,19 +90,19 @@ let make ~client ~account_home ~catalog requested =
   let* specs = all (List.map (spec ~client ~account_home) models) in
   match specs with
   | [] -> Error No_models
-  | first :: rest ->
-    (* The first model brings the provider and is its wizard default; the
-       others are models of the same connection. *)
-    let rendered =
-      Runtime_setup_spec.render ~include_provider:true ~wizard_default:true first
-      :: List.map (Runtime_setup_spec.render ~include_provider:false ~wizard_default:false) rest in
+  | first :: _ ->
+    let runtime_ids =
+      List.map
+        (fun s ->
+           (Runtime_setup_spec.render ~include_provider:false ~include_model:false s).runtime_id)
+        specs
+    in
     Ok { choice = choice_of_client client; account_home;
-         provider_id = Runtime_setup_spec.provider_id first; rendered }
+         provider_id = Runtime_setup_spec.provider_id first; specs; runtime_ids }
 
 let provider_id t = t.provider_id
 
-let runtime_ids t =
-  List.map (fun (rendered : Runtime_setup_spec.rendered) -> rendered.runtime_id) t.rendered
+let runtime_ids t = t.runtime_ids
 
 let append t text =
   let* config = Runtime_toml.parse_string text
@@ -110,18 +112,43 @@ let append t text =
     || (Runtime_setup_spec.choice_of_provider provider = Some t.choice
         && Runtime_setup_spec.account_home_matches t.choice
              (Some t.account_home) provider.account_home) in
-  (* A model table keyed by this account's hash outlives the account's
-     removal; writing it again would repeat a table, which runtime.toml
-     refuses. *)
-  let own_model (model : Runtime_schema.model_spec) =
-    List.exists (fun (rendered : Runtime_setup_spec.rendered) -> String.equal rendered.model_key model.id)
-      t.rendered in
-  match List.find_opt declares config.providers, List.find_opt own_model config.models with
-  | Some provider, (_ : Runtime_schema.model_spec option) -> Error (Already_declared provider.id)
-  | None, Some model -> Error (Model_declared model.id)
-  | None, None ->
+  match List.find_opt declares config.providers with
+  | Some provider -> Error (Already_declared provider.id)
+  | None ->
+    (* Reuse an existing [models.<model_key>] table when another account already
+       declared the exact same model specification; refuse only when an existing
+       table under that key carries differing/hand-edited fields. *)
+    let rec render_rows ~is_first ~seen_models acc = function
+      | [] -> Ok (List.rev acc)
+      | spec :: rest ->
+        let preview = Runtime_setup_spec.render ~include_provider:false ~include_model:false spec in
+        let existing_model =
+          List.find_opt
+            (fun (m : Runtime_schema.model_spec) -> String.equal m.id preview.model_key)
+            config.models
+        in
+        let* include_model =
+          match existing_model with
+          | None -> Ok (not (String_set.mem preview.model_key seen_models))
+          | Some model when Runtime_setup_spec.model_matches_spec spec model -> Ok false
+          | Some model -> Error (Model_declared model.id)
+        in
+        let row =
+          Runtime_setup_spec.render
+            ~include_provider:is_first
+            ~include_model
+            ~wizard_default:is_first
+            spec
+        in
+        render_rows
+          ~is_first:false
+          ~seen_models:(String_set.add row.model_key seen_models)
+          (row :: acc)
+          rest
+    in
+    let* rows = render_rows ~is_first:true ~seen_models:String_set.empty [] t.specs in
     let separator = if String.equal text "" || String.ends_with ~suffix:"\n" text then "\n" else "\n\n" in
     Ok (text ^ separator
         ^ String.concat "\n"
             (List.map (fun (rendered : Runtime_setup_spec.rendered) -> rendered.runtime_toml)
-               t.rendered))
+               rows))

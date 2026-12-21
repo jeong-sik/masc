@@ -190,62 +190,114 @@ type open_fence =
 
 type split =
   { text : string
-  ; charts : Yojson.Safe.t list
+  ; visuals : Yojson.Safe.t list
   }
 
 let note reason = Printf.sprintf "\n\n_Slack did not draw this chart: %s._" reason
 
-(* The text with its charts taken out, and each drawn chart's title. *)
-let drawn ~open_fence source =
-  let piece first stop = String.sub source first (stop - first) in
-  (* A drawn chart takes its fence and the line breaks under it, so the
-     blank lines around it do not pile up. A stream cut at a word's end
-     never sees half of those breaks. *)
+(* https://docs.slack.dev/reference/block-kit/blocks/data-table-block/
+   The text budget applies across all tables in a message. Keep numeric
+   strings as supplied. A pipe table has no author-provided numeric type. *)
+let table_chars = 20_000
+let max_columns = 20
+let max_body_rows = 200
+
+let data_table ~remaining (table : Blocks.table_block) =
+  let columns = List.length table.head in
+  let valid_row row =
+    List.length row = columns &&
+    List.for_all (fun cell -> String.trim (Blocks.table_cell_text cell) <> "") row
+  in
+  let rows = table.head :: table.rows in
+  if columns = 0 || columns > max_columns || table.rows = []
+     || List.compare_length_with table.rows max_body_rows > 0
+     || not (List.for_all valid_row rows) then None
+  else
+    let chars =
+      List.fold_left (List.fold_left (fun count cell ->
+        count + utf_16_units (Blocks.table_cell_text cell))) 0 rows
+    in
+    if chars > remaining then None
+    else
+      let cell value =
+        `Assoc [ "type", `String "raw_text"; "text", `String (Blocks.table_cell_text value) ]
+      in
+      let caption = List.map Blocks.table_cell_text table.head |> String.concat " · " in
+      Some (remaining - chars,
+        `Assoc [ "type", `String "data_table"
+               ; "caption", `String caption
+               ; "rows", `List (List.map (fun row -> `List (List.map cell row)) rows) ])
+;;
+
+type audience = Message | Notification
+
+let drawn ~audience ~block_budget ~open_fence source =
+  let text = Buffer.create (String.length source) in
+  let copy first stop = Buffer.add_substring text source first (stop - first) in
   let rec past_line_breaks pos =
     if pos < String.length source && (source.[pos] = '\n' || source.[pos] = '\r')
     then past_line_breaks (pos + 1)
     else pos
   in
-  let rec walk ~cursor ~kept ~charts = function
-    | [] -> kept @ [ piece cursor (String.length source) ], charts
+  let rec walk cursor slots remaining charts rev = function
+    | [] ->
+      copy cursor (String.length source);
+      List.rev rev
     | Blocks.Open_chart { first } :: _ ->
-      (match open_fence with
-       | Hold -> kept @ [ piece cursor first ], charts
-       | Keep -> kept @ [ piece cursor (String.length source) ], charts)
-    (* A stream sees "```" at its end before it knows whether the line goes
-       on ("``` x" does not close a fence), so a fence closes for it only
-       once a line break follows. *)
-    | Blocks.Closed_chart { first; stop; chart = _ } :: _
+      copy cursor (match open_fence with Hold -> first | Keep -> String.length source);
+      List.rev rev
+    | Blocks.Pipe_table { first; _ } :: _ when open_fence = Hold ->
+      (* A new row can change a table's shape. An append-only stream
+         cannot take back a header that later becomes part of a table. *)
+      copy cursor first;
+      List.rev rev
+    | Blocks.Pipe_table { first; stop; table } :: rest ->
+      let block =
+        if slots <= 0 || audience = Notification then None
+        else Option.bind table (data_table ~remaining)
+      in
+      (match block with
+       | None -> walk cursor slots remaining charts rev rest
+       | Some (remaining, block) ->
+         copy cursor first;
+         walk (past_line_breaks stop) (slots - 1) remaining charts (("", block) :: rev) rest)
+    | Blocks.Closed_chart { first; stop; _ } :: _
       when open_fence = Hold && stop >= String.length source ->
-      kept @ [ piece cursor first ], charts
-    | Blocks.Closed_chart { first = _; stop; chart = None } :: rest ->
-      walk ~cursor:stop ~kept:(kept @ [ piece cursor stop ]) ~charts rest
+      copy cursor first;
+      List.rev rev
+    | Blocks.Closed_chart { chart = None; _ } :: rest ->
+      walk cursor slots remaining charts rev rest
     | Blocks.Closed_chart { first; stop; chart = Some chart } :: rest ->
       let block =
-        if List.length charts >= charts_per_message
-        then
-          Error
-            (Printf.sprintf "a Slack message takes %d charts, and this is one more" charts_per_message)
+        if charts >= charts_per_message
+        then Error (Printf.sprintf "a Slack message takes %d charts, and this is one more" charts_per_message)
+        else if slots <= 0 then Error "there is no room for another block"
         else data_visualization chart
       in
       (match block with
        | Ok block ->
-         walk ~cursor:(past_line_breaks stop) ~kept:(kept @ [ piece cursor first ])
-           ~charts:(charts @ [ chart.title, block ]) rest
+         copy cursor first;
+         walk (past_line_breaks stop) (slots - 1) remaining (charts + 1)
+           ((chart.title, block) :: rev) rest
        | Error reason ->
-         walk ~cursor:stop ~kept:(kept @ [ piece cursor stop; note reason ]) ~charts rest)
+         copy cursor stop;
+         Buffer.add_string text (note reason);
+         walk stop slots remaining charts rev rest)
   in
-  let kept, charts = walk ~cursor:0 ~kept:[] ~charts:[] (Blocks.chart_fences source) in
-  String.concat "" kept, charts
+  let visuals =
+    walk 0 block_budget table_chars 0 [] (Blocks.visual_spans source)
+  in
+  Buffer.contents text, visuals
 ;;
 
-let split ~open_fence source =
-  let text, charts = drawn ~open_fence source in
-  { text; charts = List.map snd charts }
+let split ?(block_budget = Tool_shard_types.max_rich_blocks) ~open_fence source =
+  let text, visuals = drawn ~audience:Message ~block_budget ~open_fence source in
+  { text; visuals = List.map snd visuals }
 ;;
 
 let fallback_text source =
-  match drawn ~open_fence:Keep source with
+  match drawn ~audience:Notification ~block_budget:Tool_shard_types.max_rich_blocks
+          ~open_fence:Keep source with
   | text, _ when String.trim text <> "" -> text
   | text, [] -> text
   | _, charts -> String.concat "\n" (List.map fst charts)

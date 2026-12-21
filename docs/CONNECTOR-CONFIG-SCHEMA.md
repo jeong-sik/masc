@@ -404,12 +404,19 @@ workspace id and name, `error`, `granted_scopes`), with `stray_files` and
   app. It answers `503` while app discovery runs at startup, after a startup
   error, or while `[slack]` is off or invalid. It answers `400` for an unknown
   field or a token without its prefix (`xapp-` / `xoxb-`), `404` for an
-  unknown Keeper and `409` when another Keeper's app uses either token. Then
-  it asks Slack about both tokens (`auth.test`, then
-  `apps.connections.open`): a refusal answers `400` and no answer answers
-  `503`, and nothing is changed. Otherwise it writes the `0o600` file
-  atomically, stops the Keeper's previous Socket Mode fiber, opens the app
-  again and answers `200` with the token-free Slack status JSON.
+  unknown Keeper and `409` (`slack_app_already_assigned` with `keeper_name`)
+  for a duplicate token or a known ID of another Keeper's app. The save
+  checks [auth.test](https://docs.slack.dev/reference/methods/auth.test/),
+  [bots.info](https://docs.slack.dev/reference/methods/bots.info/) and
+  [apps.connections.open](https://docs.slack.dev/reference/methods/apps.connections.open/)
+  in that order. A refusal returns `400`. No answer, a rate limit or
+  unusable metadata returns `503`. These preflight errors leave the previous
+  app in place. A successful save writes the private file atomically and
+  reloads the gateway. Its first connection consumes the URL obtained at
+  save time once. Each reconnect requests a new URL. `200` acknowledges the
+  reload. A matching Socket Mode `hello` still has to open the app. If the
+  supervisor has stopped after a save, `503` reports that the file was
+  written but the live gateway could not start.
 - `DELETE /api/v1/gate/connector/slack/apps` with the strict JSON body
   `{ "keeper_name" }` (or the query `?keeper=<name>`) removes the file, stops
   the Keeper's Socket Mode fiber and drops its app; the Keeper no longer

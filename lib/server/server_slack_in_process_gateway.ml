@@ -2493,25 +2493,14 @@ let reconnect_waits () : Gw.reconnect_waits =
 let keeper_bot_identity ~clock ~keeper_name ~bot_token =
   let sleep = Eio.Time.sleep clock in
   let waits = reconnect_waits () in
-  let* auth =
-    Server_slack_open_call.until_settled ~what:"auth.test" ~waits ~sleep ~call:(fun () ->
-      Slack_rest_client.auth_test ~clock ~token:bot_token ())
-  in
-  Slack_apps.set_granted_scopes ~keeper_name auth.granted_scopes;
-  let missing field = Slack_app.Malformed_response ("auth.test named no " ^ field) in
-  let* team_id = Option.to_result ~none:(missing "team_id") auth.team_id in
-  let* bot_id = Option.to_result ~none:(missing "bot_id") auth.bot_id in
-  let* bot =
-    Server_slack_open_call.until_settled ~what:"bots.info" ~waits ~sleep ~call:(fun () ->
-      Slack_rest_client.bots_info ~clock ~token:bot_token ~bot_id ())
-  in
-  Ok
-    { Slack_app.bot_user_id = auth.user_id
-    ; team_id
-    ; bot_app_id = bot.Slack_rest_client.app_id
-    ; bot_name = bot.Slack_rest_client.name
-    ; team_name = auth.team_name
-    }
+  Server_slack_open_call.identify
+    ~on_scopes:(Slack_apps.set_granted_scopes ~keeper_name)
+    ~auth_test:(fun () ->
+      Server_slack_open_call.until_settled ~what:"auth.test" ~waits ~sleep ~call:(fun () ->
+        Slack_rest_client.auth_test ~clock ~token:bot_token ()))
+    ~bots_info:(fun ~bot_id ->
+      Server_slack_open_call.until_settled ~what:"bots.info" ~waits ~sleep ~call:(fun () ->
+        Slack_rest_client.bots_info ~clock ~token:bot_token ~bot_id ()))
 
 module For_testing = struct
   let wake_guest_inbox = wake_guest_inbox
@@ -2539,7 +2528,7 @@ let workspace_moved =
 (* One app's socket. Its events reach the receiving sites with this app's
    Keeper, bot and token (RFC a-keeper-has-its-own-slack-app §3.3). *)
 let run_gateway ~sw ~env ~state ~ingress ~clock ~gateway_base_path ~context_cache
-    ~app ~(identity : Slack_socket_client.identity) ~app_token ?team_id ?user_directory () =
+    ~app ~(identity : Slack_socket_client.identity) ~app_token ?initial ?team_id ?user_directory () =
   let bot_user_id = Some identity.bot.Slack_app.bot_user_id in
   let with_config submit ev =
     let config = Mcp_server.workspace_config state in
@@ -2552,7 +2541,7 @@ let run_gateway ~sw ~env ~state ~ingress ~clock ~gateway_base_path ~context_cach
           Gate_keeper_backend.accept_connector ~delivery ~clock ~config)
         ~base_dir:config.base_path ev
   in
-  Slack_socket_client.run ~sw ~env ~identity ~app_token
+  Slack_socket_client.run ~sw ~env ~identity ~app_token ?initial
     ~ping_every_s:(Env_config_slack.ping_interval_sec ())
     ~reconnect_waits:(reconnect_waits ())
     ~trigger_policy:current_trigger_policy
@@ -2670,12 +2659,27 @@ let stop_keeper_controller ~keeper_name =
        Eio.Promise.await ctrl.done_p)
     previous
 
+type launch =
+  | From_file of (string * Server_slack_keeper_apps.tokens)
+  | From_save of Server_slack_app_token_check.checked
+
+let assignment = function
+  | From_file pair -> pair
+  | From_save checked -> checked.keeper_name, checked.tokens
+
 let run_keeper_gateway_on_switch ~is_stopped ~sw ~env ~state ~ingress ~clock
-    ~gateway_base_path ~context_cache
-    (keeper_name, (tokens : Server_slack_keeper_apps.tokens)) =
+    ~gateway_base_path ~context_cache launch =
+  let keeper_name, tokens = assignment launch in
   Log.Server.info "starting the Slack app of keeper=%s" keeper_name;
   try
-    match keeper_bot_identity ~clock ~keeper_name ~bot_token:tokens.bot_token with
+    let checked =
+      match launch with
+      | From_file _ ->
+        Result.map (fun bot -> bot.Server_slack_open_call.identity, None)
+          (keeper_bot_identity ~clock ~keeper_name ~bot_token:tokens.bot_token)
+      | From_save checked -> Ok (checked.bot.identity, Some checked.opening)
+    in
+    match checked with
     | Error error ->
       if not (is_stopped ()) then begin
         (* RFC §3.3: a failure that does not pass closes the app. *)
@@ -2683,7 +2687,7 @@ let run_keeper_gateway_on_switch ~is_stopped ~sw ~env ~state ~ingress ~clock
         Log.Server.error "Slack app of keeper=%s closed before opening: %s" keeper_name
           (Slack_app.call_error_to_string error)
       end
-    | Ok bot ->
+    | Ok (bot, initial) ->
       if not (is_stopped ()) then begin
         Slack_apps.set_workspace_id ~keeper_name (Some bot.team_id);
         learn_channel_names ~sw ~clock ~keeper_name ~bot_token:tokens.bot_token;
@@ -2692,7 +2696,7 @@ let run_keeper_gateway_on_switch ~is_stopped ~sw ~env ~state ~ingress ~clock
         run_gateway ~sw ~env ~state ~ingress ~clock ~gateway_base_path ~context_cache
           ~app:{ keeper_name; team_id = bot.team_id; bot_token = tokens.bot_token }
           ~identity:{ Slack_socket_client.keeper_name; bot }
-          ~app_token:tokens.app_token ~team_id:bot.team_id
+          ~app_token:tokens.app_token ?initial ~team_id:bot.team_id
           ~user_directory:(user_directory_of ~clock ~bot_token:tokens.bot_token) ()
       end
   with
@@ -2705,8 +2709,8 @@ let run_keeper_gateway_on_switch ~is_stopped ~sw ~env ~state ~ingress ~clock
         (Printexc.to_string exn)
     end
 
-let start_supervised_keeper_gateway (sup : supervisor)
-    (keeper_name, (tokens : Server_slack_keeper_apps.tokens)) =
+let start_supervised_keeper_gateway (sup : supervisor) launch =
+  let keeper_name, _ = assignment launch in
   if Option.is_some (Eio.Switch.get_error sup.sw) then ()
   else begin
     stop_keeper_controller ~keeper_name;
@@ -2764,7 +2768,7 @@ let start_supervised_keeper_gateway (sup : supervisor)
                     run_keeper_gateway_on_switch ~is_stopped ~sw:child_sw ~env:sup.env
                       ~state:sup.state ~ingress:sup.ingress ~clock:sup.clock
                       ~gateway_base_path:sup.gateway_base_path
-                      ~context_cache:sup.context_cache (keeper_name, tokens))
+                      ~context_cache:sup.context_cache launch)
                 with
                 | Keeper_app_stopped ->
                   Log.Server.info "stopped the Slack app of keeper=%s" keeper_name
@@ -2787,30 +2791,30 @@ let start_supervised_keeper_gateway (sup : supervisor)
     end
   end
 
-let reload_keeper_app_locked ~state ~keeper_name ~app_token ~bot_token =
+let reload_keeper_app_locked ~state (checked : Server_slack_app_token_check.checked) =
+  let keeper_name = checked.keeper_name in
   match Env_config_slack.unavailable_reason () with
   | Some reason ->
     stop_keeper_controller ~keeper_name;
     Error reason
   | None ->
     stop_keeper_controller ~keeper_name;
+    Slack_apps.upsert_keeper_app ~keeper_name
+      (Slack_apps.Bot_checked { bot_token = checked.tokens.bot_token; bot = checked.bot.identity });
+    Slack_apps.set_granted_scopes ~keeper_name checked.bot.granted_scopes;
     let current = Stdlib.Mutex.protect controller_mu (fun () -> !supervisor_state) in
     match current with
     | Running sup when Option.is_none (Eio.Switch.get_error sup.sw) ->
-      Slack_apps.upsert_keeper_app ~keeper_name (Slack_apps.Starting { bot_token });
       let gateway_base_path = (Mcp_server.workspace_config state).Workspace.base_path in
-      start_supervised_keeper_gateway { sup with state; gateway_base_path }
-        (keeper_name, { Server_slack_keeper_apps.app_token; bot_token });
+      start_supervised_keeper_gateway { sup with state; gateway_base_path } (From_save checked);
       wake_guest_inbox ~base_path:gateway_base_path ~keeper_name;
       Ok ()
     | Never_started ->
-      Slack_apps.upsert_keeper_app ~keeper_name (Slack_apps.Starting { bot_token });
       Log.Server.info
         "Slack app of keeper=%s updated in state without an active gateway supervisor"
         keeper_name;
       Ok ()
     | Running _ | Stopped ->
-      Slack_apps.upsert_keeper_app ~keeper_name (Slack_apps.Starting { bot_token });
       Slack_apps.set_connection ~keeper_name (Gw.Failed Slack_app.Gateway_unavailable);
       Log.Server.error
         "Slack app of keeper=%s saved, but gateway supervisor is stopped or unavailable"
@@ -2819,14 +2823,14 @@ let reload_keeper_app_locked ~state ~keeper_name ~app_token ~bot_token =
         "Slack gateway supervisor is unavailable; app configuration was saved \
          but its live socket could not be started"
 
-let reload_keeper_app ~state ~keeper_name ~app_token ~bot_token =
+let reload_keeper_app ~state checked =
   (* [sup.sw] and each Keeper's [child_sw] belong to the owner domain, while
      HTTP routes may execute on the isolated serving domain. Dispatch switch
      operations onto the owner domain and await prior fiber teardown before
      updating [Slack_apps] and spawning the replacement fiber. *)
   Eio_context.run_on_owner_domain (fun () ->
     with_lifecycle_lock (fun () ->
-      reload_keeper_app_locked ~state ~keeper_name ~app_token ~bot_token))
+      reload_keeper_app_locked ~state checked))
 
 let stop_keeper_app ~keeper_name =
   Eio_context.run_on_owner_domain (fun () ->
@@ -2910,7 +2914,7 @@ let start_supervisor_for_host ~resuming (host : host_runtime) =
     }
   in
   Stdlib.Mutex.protect controller_mu (fun () -> supervisor_state := Running sup);
-  List.iter (start_supervised_keeper_gateway sup) keeper_apps;
+  List.iter (fun pair -> start_supervised_keeper_gateway sup (From_file pair)) keeper_apps;
   if resuming then
     List.iter (fun (keeper_name, _) ->
       wake_guest_inbox ~base_path:gateway_base_path ~keeper_name) keeper_apps

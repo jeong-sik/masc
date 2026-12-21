@@ -494,14 +494,19 @@ let slack_answers : Server_slack_app_token_check.slack =
       (fun ~bot_token ->
         if String.equal bot_token refused_bot_token
         then Error (Slack_app.Slack_api (Slack_app.slack_api_error_of_string "invalid_auth"))
-        else Ok ())
+        else Ok
+          { Server_slack_open_call.identity =
+              { Slack_app.bot_user_id = "USOL"; team_id = "T1"; bot_app_id = "ASOL"
+              ; bot_name = None; team_name = None }
+          ; granted_scopes = Some [ "users:read" ]
+          })
   ; ask_app =
       (fun ~app_token ->
         if String.equal app_token unanswered_app_token
         then Error (Slack_app.Network "connection refused")
         else if String.equal app_token garbled_app_token
         then Error (Slack_app.Malformed_response garbled_answer_text)
-        else Ok ())
+        else Ok "wss://example.invalid/checked")
   }
 
 let test_slack_apps_crud_validation_conflicts_and_no_token_echo () =
@@ -662,6 +667,22 @@ let test_slack_apps_crud_validation_conflicts_and_no_token_echo () =
                   check int "duplicate another keeper app_token returns 409" 409 status;
                   check bool "409 never echoes other keeper token" false
                     (contains ~needle:app_tok_1 raw);
+
+                  (* Distinct token strings can still be the same Slack app.
+                     The first save is waiting for hello. *)
+                  let other_body =
+                    Printf.sprintf {|{"keeper_name":"luna","app_token":%S,"bot_token":%S}|}
+                      "xapp-another-pair" ("xoxb-" ^ "another-pair")
+                  in
+                  let status, json, raw = request ~meth:"POST" ~body:other_body path in
+                  check int "duplicate verified ID" 409 status;
+                  check string "reason" "slack_app_already_assigned" (U.member "code" json |> U.to_string);
+                  check string "other Keeper" "sol" (U.member "keeper_name" json |> U.to_string);
+                  check bool "does not disclose token" false (contains ~needle:"another-pair" raw);
+                  check bool "second file was never written" false
+                    (Sys.file_exists (Slack_apps.app_file ~base_path:dir ~keeper_name:"luna"));
+                  check bool "incumbent keeps waiting for hello" true
+                    (Slack_apps.keeper_app ~keeper_name:"sol" = Some (Slack_app.Started Verifying));
 
                   (* 7b. Rotating to a token Slack refuses leaves the working app as it was. *)
                   let refused_rotation =
@@ -853,11 +874,13 @@ let test_slack_enabled_route_persists_bool_and_hot_toggles () =
                     (Channel_gate_slack_state.status_json () |> U.member "enabled" |> U.to_bool);
                   (* Concurrent reload_keeper_app while disabled must fail without reviving
                      a phantom Closed Gateway_unavailable entry in Slack_apps. *)
+                  let checked =
+                    Server_slack_app_token_check.check slack_answers ~keeper_name:"sol"
+                      { app_token = "xapp-1-disabled-race"; bot_token = "xoxb-" ^ "disabled-race" }
+                    |> Result.get_ok
+                  in
                   check bool "reload_keeper_app rejected while Slack is disabled" true
-                    (Result.is_error
-                       (Server_slack_in_process_gateway.reload_keeper_app ~state
-                          ~keeper_name:"sol" ~app_token:"xapp-1-disabled-race"
-                          ~bot_token:("xoxb-" ^ "disabled-race")));
+                    (Result.is_error (Server_slack_in_process_gateway.reload_keeper_app ~state checked));
                   check bool "disabled reload_keeper_app leaves no phantom Slack_apps entry" true
                     (Option.is_none (Slack_apps.keeper_app ~keeper_name:"sol"));
                   (* config/patch hot-syncs slack.trigger_policy and discord.trigger_policy *)

@@ -1219,8 +1219,14 @@ let parse_slack_app_delete_request ~query_keeper ~body_str =
     | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ ->
       Error "request body must be a JSON object"
 
-let duplicate_token_error_message keeper_name =
-  Printf.sprintf "token duplicates the Slack app of keeper %s" keeper_name
+let duplicate_slack_app_response keeper_name =
+  ( `Conflict
+  , `Assoc
+      [ "ok", `Bool false
+      ; "code", `String "slack_app_already_assigned"
+      ; "keeper_name", `String keeper_name
+      ; "error", `String (Printf.sprintf "Slack app already assigned to Keeper %s" keeper_name)
+      ] )
 
 (* A token Slack did not accept stops the save before anything is changed.
    A refusal is the caller's input; no answer is Slack's or the network's
@@ -1286,9 +1292,10 @@ let handle_gate_connector_slack_app_upsert
                        | Error detail ->
                          (`Service_unavailable, Channel_gate.error_json detail)
                        | Ok (Some owner) ->
-                         (`Conflict, Channel_gate.error_json (duplicate_token_error_message owner))
+                         duplicate_slack_app_response owner
                        | Ok None ->
-                         let write_and_reload () =
+                         let write_and_reload (checked : Server_slack_app_token_check.checked) =
+                           let { Server_slack_keeper_apps.app_token; bot_token } = checked.tokens in
                            match
                              Server_slack_keeper_apps.write_app_file
                                ~base_path:config.base_path ~keeper_name ~app_token ~bot_token
@@ -1300,14 +1307,12 @@ let handle_gate_connector_slack_app_upsert
                                 converge live in-memory and gateway state
                                 before surfacing the parent-sync failure. *)
                              ignore
-                               (Server_slack_in_process_gateway.reload_keeper_app
-                                  ~state ~keeper_name ~app_token ~bot_token
+                               (Server_slack_in_process_gateway.reload_keeper_app ~state checked
                                 : (unit, string) result);
                              (`Internal_server_error, Channel_gate.error_json detail)
                            | Ok () ->
                              (match
-                                Server_slack_in_process_gateway.reload_keeper_app
-                                  ~state ~keeper_name ~app_token ~bot_token
+                                Server_slack_in_process_gateway.reload_keeper_app ~state checked
                               with
                               | Ok () -> (`OK, Channel_gate_slack_state.status_json ())
                               | Error detail ->
@@ -1319,10 +1324,12 @@ let handle_gate_connector_slack_app_upsert
                             slip between the answer and the write; each call ends
                             at its request timeout. *)
                          (match
-                            Server_slack_app_token_check.check slack ~app_token ~bot_token
+                            Server_slack_app_token_check.check slack ~keeper_name
+                              { Server_slack_keeper_apps.app_token; bot_token }
                           with
-                          | Ok () -> write_and_reload ()
-                          | Error failure -> slack_token_check_response failure)))))
+                          | Ok checked -> write_and_reload checked
+                          | Error (Token failure) -> slack_token_check_response failure
+                          | Error (Already_assigned other) -> duplicate_slack_app_response other)))))
          in
          respond_json_value_with_cors ~status request reqd response_json))
 

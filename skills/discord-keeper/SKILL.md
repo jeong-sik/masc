@@ -50,7 +50,7 @@ description: "Answer on Discord with Keeper choices, buttons, selection menus, f
 }
 ```
 
-갤러리 안에 이미지를 배치할 때는 `attachment_ids`와 `media.url` 양쪽의 `<image_id>`를 같은 실제 ID로 바꾼다. 설명에는 그림의 요점을 넣는다.
+갤러리 안에 이미지를 배치할 때는 `attachment_ids`와 `media.url` 양쪽의 `<image_id>`를 같은 실제 ID로 바꾼다. 파일은 순서에 따라 `file-1.png`와 같은 이름으로 올라간다. 원래 이름으로 설명을 대신하지 않으므로 그림의 요점을 `description`에 적는다.
 
 ```json
 {

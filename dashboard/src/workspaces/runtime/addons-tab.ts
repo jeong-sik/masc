@@ -816,7 +816,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
     try {
       const res = await apiMutate<unknown>('POST', '/api/v1/lane-addons/attach', {
         manifest_path: manifestPath,
-        expected_package: { id: target.package.id, revision: target.package.revision },
+        expected_execution_revision: target.execution_revision,
         run_id: attachRunId.trim() || 'default',
         binding: parsed.binding,
       })

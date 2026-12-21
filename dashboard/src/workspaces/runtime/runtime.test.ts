@@ -4330,6 +4330,7 @@ describe('workspaces/runtime', () => {
         const path = new URL(url, 'http://masc.test').searchParams.get('manifest_path')
         return jsonResponse({
           manifest_path: path,
+          execution_revision: 'previewed-curator',
           package: { id: 'workspace-curator', revision: '0.1.7', title: path === otherManifestPath ? 'Alternate curator' : 'Workspace curator', binding_schema: { type: 'object', required: ['sources'] } },
           execution: {
             kind: 'container',
@@ -4395,10 +4396,10 @@ describe('workspaces/runtime', () => {
     ;(await button('미리보기')).click()
     ;(await button('등록 없이 실행')).click()
     await vi.waitFor(() => expect(attachBodies).toHaveLength(2))
-    const expected_package = { id: 'workspace-curator', revision: '0.1.7' }
+    const expectedPackage = { id: 'workspace-curator', revision: '0.1.7' }
     expect(attachBodies).toEqual([
-      { manifest_path: manifestPath, expected_package, run_id: 'default', binding: { sources: [], language: 'ko' } },
-      { manifest_path: manifestPath, expected_package, run_id: 'default', binding: { sources: [] } },
+      { manifest_path: manifestPath, expected_execution_revision: 'previewed-curator', run_id: 'default', binding: { sources: [], language: 'ko' } },
+      { manifest_path: manifestPath, expected_execution_revision: 'previewed-curator', run_id: 'default', binding: { sources: [] } },
     ])
     await vi.waitFor(() => expect(container.querySelector('[data-testid="addon-attach-binding"]')).toBeNull())
 
@@ -4441,7 +4442,8 @@ describe('workspaces/runtime', () => {
     expect(container.querySelector('[data-testid="addon-preview-create-declaration"]')).toBeNull()
     finishPreview(jsonResponse({
       manifest_path: otherManifestPath,
-      package: { ...expected_package, title: 'Alternate curator', binding_schema: null },
+      execution_revision: 'another-path',
+      package: { ...expectedPackage, title: 'Alternate curator', binding_schema: null },
       execution: { kind: 'container', image: { state: 'available', digest: 'sha256:fixture' } },
     }))
     await vi.waitFor(() => expect(container.textContent).toContain('선택한 패키지와 미리보기가 다릅니다'))
@@ -4450,7 +4452,8 @@ describe('workspaces/runtime', () => {
 
     delayedPreview = Promise.resolve(jsonResponse({
       manifest_path: manifestPath,
-      package: { ...expected_package, revision: '0.1.8', title: 'Updated curator', binding_schema: null },
+      execution_revision: 'updated-curator',
+      package: { ...expectedPackage, revision: '0.1.8', title: 'Updated curator', binding_schema: null },
       execution: { kind: 'container', image: { state: 'available', digest: 'sha256:fixture' } },
     }))
     ;(await button('미리보기')).click()
@@ -4501,6 +4504,7 @@ describe('workspaces/runtime', () => {
         const path = new URL(url, 'http://masc.test').searchParams.get('manifest_path')
         return jsonResponse({
           manifest_path: path,
+          execution_revision: 'image-preview',
           package: { id: path === pinnedPath ? 'output-statistics' : 'ready-curator', revision: '0.1.0',
             title: path === pinnedPath ? 'Output statistics' : 'Ready curator', binding_schema: null },
           execution: {

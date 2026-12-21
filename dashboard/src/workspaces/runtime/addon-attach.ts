@@ -16,6 +16,7 @@ export const EMPTY_BINDING_TEXT = '{\n  "sources": []\n}'
 
 export interface PackagePreview {
   readonly manifest_path: string
+  readonly execution_revision: string
   readonly package: {
     readonly id: string
     readonly revision: string
@@ -42,6 +43,7 @@ export function decodePackagePreview(raw: unknown): PackagePreview {
     : null
   return {
     manifest_path: expectRequiredStringField(record, 'manifest_path', PREVIEW_CONTEXT),
+    execution_revision: expectRequiredStringField(record, 'execution_revision', PREVIEW_CONTEXT),
     package: {
       id: expectRequiredStringField(pkg, 'id', `${PREVIEW_CONTEXT} package`),
       revision: expectRequiredStringField(pkg, 'revision', `${PREVIEW_CONTEXT} package`),

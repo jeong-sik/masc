@@ -18,6 +18,8 @@ import {
   useMemo,
   useRef,
   useState,
+  type FocusEvent as ReactFocusEvent,
+  type KeyboardEvent as ReactKeyboardEvent,
   type SyntheticEvent,
 } from 'react'
 import './wiki-editor.css'
@@ -62,8 +64,9 @@ import {
   readDashboardStyleNonce,
 } from '../../lib/artifact-html-foundation'
 import { formatRelativeTime } from '../../lib/format-time'
-import { isEditableTarget, isImeComposing } from '../../lib/keyboard'
+import { isDismissEscape, isEditableTarget, isImeComposing } from '../../lib/keyboard'
 import { useShortcutSearchTarget } from '../../lib/shortcut-search'
+import { scrollVlistIndexIntoView } from '../../lib/vlist-scroll'
 import { containsWorkspaceMediaRef } from '../../lib/keeper-media'
 
 const KBD_INTERACTIVE_ENTER_SELECTOR =
@@ -71,7 +74,7 @@ const KBD_INTERACTIVE_ENTER_SELECTOR =
 const KBD_NAV_CONTAINER_SELECTOR =
   '[role="tablist"], [role="menu"], [role="listbox"], [role="radiogroup"], [role="dialog"], dialog[open], [aria-modal="true"]'
 
-function listNavDelta(event: KeyboardEvent): -1 | 1 | 'enter' | null {
+function listNavDelta(event: KeyboardEvent): -1 | 1 | 'home' | 'end' | 'enter' | null {
   if (event.defaultPrevented || isImeComposing(event)) return null
   if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return null
   if (isEditableTarget(event.target)) return null
@@ -79,8 +82,11 @@ function listNavDelta(event: KeyboardEvent): -1 | 1 | 'enter' | null {
     return null
   }
   if (event.target instanceof Element && event.target.closest(KBD_NAV_CONTAINER_SELECTOR)) return null
-  if (event.code === 'KeyJ' || event.key === 'ArrowDown') return 1
-  if (event.code === 'KeyK' || event.key === 'ArrowUp') return -1
+  const inVlist = event.target instanceof Element && Boolean(event.target.closest('.vlist'))
+  if (event.code === 'KeyJ' || event.key === 'j' || (!inVlist && event.key === 'ArrowDown')) return 1
+  if (event.code === 'KeyK' || event.key === 'k' || (!inVlist && event.key === 'ArrowUp')) return -1
+  if (!inVlist && event.key === 'Home') return 'home'
+  if (!inVlist && event.key === 'End') return 'end'
   if (event.key === 'Enter') {
     if (event.target instanceof Element && event.target.closest(KBD_INTERACTIVE_ENTER_SELECTOR)) return null
     return 'enter'
@@ -566,11 +572,16 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
         openArtifactTab(item.id)
         return
       }
-      const nextIdx = currentIdx < 0
+      const nextIdx = action === 'home'
         ? 0
-        : Math.max(0, Math.min(items.length - 1, currentIdx + action))
+        : action === 'end'
+          ? items.length - 1
+          : currentIdx < 0
+            ? 0
+            : Math.max(0, Math.min(items.length - 1, currentIdx + action))
       event.preventDefault()
       setKbdCursorIndex(nextIdx)
+      scrollVlistIndexIntoView(artifactsMasterRef.current?.querySelector<HTMLElement>('.vlist'), nextIdx, items.length, 76, 480)
       artifactsListRef.current?.focusIndex(nextIdx)
     }
     window.addEventListener('keydown', onKeyDown)
@@ -810,6 +821,16 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
       placeholder=${mobile ? '아티팩트 검색' : '아티팩트 제목, 요약, ID 검색…'}
       value=${query}
       onInput=${(e: SyntheticEvent) => setQuery((e.target as HTMLInputElement).value)}
+      onKeyDown=${(e: ReactKeyboardEvent<HTMLInputElement>) => {
+        if (!isDismissEscape(e)) return
+        if (query !== '') {
+          e.preventDefault()
+          e.stopPropagation()
+          setQuery('')
+        } else {
+          e.currentTarget.blur()
+        }
+      }}
       aria-label="아티팩트 검색"
     />
   `
@@ -963,6 +984,7 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
         : html`
             <${VirtualList}
               navRef=${artifactsListRef}
+              selectedKey=${selectedId}
               scrollParent=${isPhoneOnItsSide.value}
               items=${filtered}
               estimateSize=${76}
@@ -980,7 +1002,11 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
                     className="kn-row-btn"
                     data-selected=${selectedId === a.id ? 'true' : 'false'}
                     data-kbd-cursor=${index === kbdCursorIndex ? 'true' : undefined}
-                    onFocus=${() => setKbdCursorIndex(index)}
+                    onFocus=${(e: ReactFocusEvent<HTMLButtonElement>) => {
+                      if (e.relatedTarget instanceof HTMLElement && e.currentTarget.closest('.vlist')?.contains(e.relatedTarget)) {
+                        setKbdCursorIndex(index)
+                      }
+                    }}
                     onClick=${() => {
                       setKbdCursorIndex(index)
                       openArtifactTab(a.id)

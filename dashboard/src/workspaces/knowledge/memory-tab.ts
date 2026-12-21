@@ -19,6 +19,7 @@ import type {
 } from '../../__generated__/MemoryTabWorldMemoryQuery.graphql'
 import { html } from '../../lib/html'
 import { useShortcutSearchTarget } from '../../lib/shortcut-search'
+import { isDismissEscape } from '../../lib/keyboard'
 import { err, ok, type Result } from '../../lib/result'
 import { useManualTabs } from '../../components/primitives/use-manual-tabs'
 import {
@@ -28,6 +29,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type KeyboardEvent as ReactKeyboardEvent,
   type SyntheticEvent,
 } from 'react'
 import { MarkdownContent } from '../../components/common/markdown-renderer'
@@ -1688,6 +1690,16 @@ export function MemoryTab(props: WorkspaceViewProps) {
               placeholder="Claim / 카테고리 / ID 검색…"
               value=${claimQuery}
               onInput=${(e: SyntheticEvent) => setClaimQuery((e.currentTarget as HTMLInputElement).value)}
+              onKeyDown=${(e: ReactKeyboardEvent<HTMLInputElement>) => {
+                if (!isDismissEscape(e)) return
+                if (claimQuery !== '') {
+                  e.preventDefault()
+                  e.stopPropagation()
+                  setClaimQuery('')
+                } else {
+                  e.currentTarget.blur()
+                }
+              }}
               style=${{ flex: '0 1 20rem', minWidth: 0 }}
             />
             ${claimQuery.trim() !== '' && html`

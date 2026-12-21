@@ -8,7 +8,7 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
   type SyntheticEvent,
 } from 'react'
-import { isImeComposing } from '../../lib/keyboard'
+import { isDismissEscape, isImeComposing } from '../../lib/keyboard'
 import { KeeperBadge } from '../../components/keeper-badge'
 import type { WorldMemoryTopology } from './memory-graph-model'
 import { GraphPageControls } from './memory-graph-relations'
@@ -186,6 +186,14 @@ function WorldMemoryScopeOptions({ group, id, label, options, selection, onToggl
               placeholder=${`${label} 검색`} value=${query} onInput=${(event: SyntheticEvent) => {
                 setQuery((event.currentTarget as HTMLInputElement).value)
                 setPage(0)
+              }} onKeyDown=${(event: ReactKeyboardEvent<HTMLInputElement>) => {
+                if (!isDismissEscape(event)) return
+                if (query !== '') {
+                  event.preventDefault()
+                  event.stopPropagation()
+                  setQuery('')
+                  setPage(0)
+                }
               }} />
           `}
           ${showSelected && html`

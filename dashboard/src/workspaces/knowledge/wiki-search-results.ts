@@ -1,5 +1,6 @@
 import { html } from '../../lib/html'
-import { Suspense, useEffect, useState, type SyntheticEvent } from 'react'
+import { Suspense, useEffect, useState, type KeyboardEvent as ReactKeyboardEvent, type SyntheticEvent } from 'react'
+import { isDismissEscape } from '../../lib/keyboard'
 import { graphql } from 'relay-runtime'
 import { useFragment, usePreloadedQuery, useQueryLoader, type PreloadedQuery } from 'react-relay'
 import type { WikiSearchQuery } from '../../__generated__/WikiSearchQuery.graphql'
@@ -164,6 +165,17 @@ export function WikiSearchResults(props: {
             const value = (event.target as HTMLInputElement).value
             setQuery(value)
             if (!value.trim()) close()
+          }}
+          onKeyDown=${(e: ReactKeyboardEvent<HTMLInputElement>) => {
+            if (!isDismissEscape(e)) return
+            if (query !== '' || submitted !== null) {
+              e.preventDefault()
+              e.stopPropagation()
+              setQuery('')
+              close()
+            } else {
+              e.currentTarget.blur()
+            }
           }}
           aria-label="Wiki 검색"
         />

@@ -263,6 +263,21 @@ class RocqAnswer(unittest.TestCase):
         stack = json.dumps({"number": 1, "position": 1, "size": 2})
         self.assertEqual(self.answer(merge, stack, answer="graphql-schema"), "false")
 
+    def test_deleting_the_schema_answers_true_for_graphql_schema(self) -> None:
+        self.commit("schema.graphql", "type Query { ping: String }\n")
+        self.run_git("rm", "-q", "schema.graphql")
+        self.run_git("commit", "-q", "-m", "rm schema.graphql")
+        merge = self.run_git("rev-parse", "HEAD")
+        self.assertEqual(self.answer(merge, answer="graphql-schema"), "true")
+
+    def test_moving_the_schema_answers_true_for_graphql_schema(self) -> None:
+        # The script lists a move under both names (--no-renames).
+        self.commit("schema.graphql", "type Query { ping: String }\n")
+        self.run_git("mv", "schema.graphql", "api.graphql")
+        self.run_git("commit", "-q", "-m", "mv schema.graphql")
+        merge = self.run_git("rev-parse", "HEAD")
+        self.assertEqual(self.answer(merge, answer="graphql-schema"), "true")
+
     def test_a_top_stack_layer_reads_the_schema_change_of_a_lower_layer(self) -> None:
         self.run_git("remote", "add", "origin", self.git)
         base = self.run_git("rev-parse", "HEAD")

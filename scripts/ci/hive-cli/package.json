@@ -1,0 +1,8 @@
+{
+  "name": "masc-ci-hive-cli",
+  "private": true,
+  "description": "The Hive CLI that .github/workflows/pr-type-check.yml runs for graphql-schema-check",
+  "dependencies": {
+    "@graphql-hive/cli": "0.70.2"
+  }
+}

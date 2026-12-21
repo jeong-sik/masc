@@ -488,17 +488,19 @@ jobs:
     timeout-minutes: 5
     permissions:
       contents: read
-    env:
-      # The one place the CLI version is named. Read on 2026-12-21: 0.70.2 is
-      # the latest release, npm shasum 31e1a18af30dff4d69f2c87d05935ece3998c00c.
-      HIVE_CLI_VERSION: 0.70.2
     steps:
-      # The pull_request checkout is the merge commit; the check needs one
-      # file of it.
+      # The pull_request checkout is the merge commit. The check needs its
+      # schema and the CLI's package files. A pull request that deletes or
+      # moves schema.graphql answers true too (the decision script lists a
+      # move under both names), and the CLI then stops before any request
+      # with SchemaFileNotFoundError, exit 3 (dist/helpers/schema.js:185,
+      # dist/helpers/errors.js:397-405).
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          sparse-checkout: schema.graphql
+          sparse-checkout: |
+            schema.graphql
+            scripts/ci/hive-cli
           sparse-checkout-cone-mode: false
 
       # The CLI asks for node >=22.23.5 (package.json:18).
@@ -507,14 +509,20 @@ jobs:
         with:
           node-version: '24'
 
-      # No package in the 0.70.2 tree has an install script (checked on
-      # 2026-12-21, 307 packages), so none runs here.
+      # scripts/ci/hive-cli/package.json names the CLI version, and its
+      # package-lock.json pins every package of the tree by integrity hash, as
+      # the dashboard's lockfile and the radio tests' --require-hashes do: the
+      # CLI's own dependencies are ranges and it ships no shrinkwrap, so
+      # without the lock about 300 packages would resolve fresh on each run
+      # and then run with the check token in the environment. To move the
+      # version, edit package.json there and run
+      # `npm install --package-lock-only --ignore-scripts`. No package in the
+      # 0.70.2 tree has an install script (checked on 2026-12-21, 307
+      # packages), so none runs here.
       - name: Install the Hive CLI
+        working-directory: scripts/ci/hive-cli
         shell: bash
-        run: |
-          set -euo pipefail
-          npm install --prefix "$RUNNER_TEMP/hive-cli" --no-save --ignore-scripts --no-audit --no-fund \
-            "@graphql-hive/cli@${HIVE_CLI_VERSION}"
+        run: npm ci --ignore-scripts --no-audit --no-fund
 
       # Flags, read in @graphql-hive/cli 0.70.2 dist/commands/schema/check.js:
       # - the token comes from the HIVE_TOKEN environment variable when no
@@ -525,14 +533,26 @@ jobs:
       #   in Hive carries to its next push (:266, :443-445);
       # - --commit and --author are sent only together (:205, :254, :260-264,
       #   :432-436);
+      # - --experimentalJsonFile writes the registry's answer before the CLI
+      #   judges it (:322-323, :416-419);
       # - the endpoint is the CLI's default, https://app.graphql-hive.com/graphql
       #   (dist/helpers/config.js:28);
       # - an invalid check exits non-zero (SchemaCheckFailedError, :293).
+      # A target with no published schema answers `initial`, and the CLI
+      # then exits 0 with "Schema registry is empty" (:328-329): the job is
+      # green and compared nothing. That holds until the server publishes
+      # its schema (the RFC's stage 1b), and the step warns when it happens.
+      # HIVE_DISABLE_AUTOUPDATE keeps @oclif/plugin-update's init hook from
+      # spawning a detached `hive update` that inherits this environment,
+      # token included (@oclif/plugin-update dist/hooks/init.js:18, :26-30,
+      # :80; the key is the bin name plus DISABLE_AUTOUPDATE,
+      # @oclif/core lib/config/config.js:538-546).
       # GitHub masks both secret values wherever they appear in the log.
       - name: Compare schema.graphql with the published schema
         env:
           HIVE_TOKEN: ${{ secrets.HIVE_CHECK_TOKEN }}
           HIVE_CHECK_TARGET: ${{ secrets.HIVE_CHECK_TARGET }}
+          HIVE_DISABLE_AUTOUPDATE: '1'
           PR_NUMBER: ${{ github.event.pull_request.number }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           PR_AUTHOR: ${{ github.event.pull_request.user.login }}
@@ -543,11 +563,17 @@ jobs:
             echo "HIVE_CHECK_TOKEN or HIVE_CHECK_TARGET is not set; the operator adds both (RFC the-registry-knows-who-reads-each-field, stage 0)" >&2
             exit 1
           fi
-          "$RUNNER_TEMP/hive-cli/node_modules/.bin/hive" schema:check schema.graphql \
+          answer="$RUNNER_TEMP/hive-schema-check.json"
+          scripts/ci/hive-cli/node_modules/.bin/hive schema:check schema.graphql \
             --target "$HIVE_CHECK_TARGET" \
             --contextId "pr-$PR_NUMBER" \
             --commit "$HEAD_SHA" \
-            --author "$PR_AUTHOR"
+            --author "$PR_AUTHOR" \
+            --experimentalJsonFile "$answer"
+          initial="$(jq -r '.schemaCheck.__typename == "SchemaCheckSuccess" and .schemaCheck.initial == true' "$answer")"
+          if [ "$initial" = true ]; then
+            echo "::warning title=Hive schema check compared nothing::The Hive target has no published schema yet, so this check passed without a comparison."
+          fi
 
   dashboard:
     needs: [changes]

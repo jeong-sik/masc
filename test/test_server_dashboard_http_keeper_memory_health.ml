@@ -867,8 +867,11 @@ let test_curator_inventory_canonical_owner_discovery () =
     write_keeper_config ~name:"actual" ~keepers_dir ~keeper_id:"alias" ();
     ignore (write_snapshot ~keepers_dir ~keeper_id:"actual" [fact "Keep canonical attribution"]);
     Fs_compat.save_file (Filename.concat keepers_dir "broken.toml") "[keeper\n";
+    (* [Foo] is not a Keeper name, so this file declares no Keeper. *)
+    write_keeper_config ~name:"foo" ~keepers_dir ~keeper_id:"Foo" ();
     let inventory = Inventory.collect ~base_path:base |> require_ok |> Inventory.keepers in
-    Alcotest.(check (list string)) "canonical owner is not duplicated under filename alias"
+    Alcotest.(check (list string))
+      "a filename alias is not a second owner, and a file not named as a Keeper is none"
       ["actual"; "broken"] (List.map (fun (row : Inventory.keeper) -> row.keeper_id) inventory);
     Alcotest.(check (list string)) "invalid config basename remains visible in missing-store gaps"
       ["broken"] (inventory |> List.filter_map (fun (row : Inventory.keeper) ->

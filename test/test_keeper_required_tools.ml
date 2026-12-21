@@ -362,6 +362,7 @@ let test_unclosed_native_candidate_skipped_when_accounts_present () =
       "[keeper]\nsandbox_profile = \"docker\"\nsandbox_image = \"base\"\ninstructions = %S\n%s"
       (name ^ " fixture instructions") native_section) in
   write_profile ~name:"unset-native-keeper" ();
+  write_profile ~name:"sole-codex-keeper" ();
   write_profile ~name:"explicit-none-keeper" ~native:"none" ();
   write_profile ~name:"explicit-read-keeper" ~native:"read" ();
   write_profile ~name:"explicit-full-keeper" ~native:"full" ();
@@ -403,17 +404,29 @@ endpoint = %S
 api-name = "codex-fixture"
 max-context = 400000
 tools-support = true
+[models.codex_second]
+api-name = "codex-fixture"
+max-context = 400000
+tools-support = true
 [models.sample]
 api-name = "tool-fixture"
 max-context = 200000
 tools-support = true
 streaming = false
 [codex.codex_sample]
+[codex.codex_second]
 [good.sample]
 %s[runtime.lanes.native_fallback_fixture]
 candidates = ["codex.codex_sample", %s"good.sample"]
+[runtime.lanes.sole_codex_fixture]
+candidates = ["codex.codex_sample"]
+[runtime.lanes.all_unclosed_fixture]
+candidates = ["codex.codex_sample", "codex.codex_second"]
+[runtime.lanes.deferred_native_fallback_fixture]
+candidates = ["good.sample", "codex.codex_sample"]
 [runtime.assignments]
 unset-native-keeper = "native_fallback_fixture"
+sole-codex-keeper = "sole_codex_fixture"
 explicit-none-keeper = "native_fallback_fixture"
 explicit-read-keeper = "native_fallback_fixture"
 explicit-full-keeper = "native_fallback_fixture"
@@ -550,7 +563,125 @@ explicit-full-keeper = "native_fallback_fixture"
   install ~claude_home "";
   List.iter expect_refusal ["unset-native-keeper"; "explicit-none-keeper"];
   check bool "no rejected candidate launched" false (Sys.file_exists codex_marker);
-  check int "fallback provider received no extra request" 1 (Exact_output_fixture.post_count supported)
+  check int "fallback provider received no extra request" 1 (Exact_output_fixture.post_count supported);
+  install "";
+  (match surface "sole-codex-keeper" with
+   | Unavailable missing ->
+     check string "sole codex surface rejects with native_posture_rejected" "native_posture_rejected" missing.reason;
+     check bool "sole codex surface preserves .masc/accounts diagnosis" true
+       (String_util.contains_substring missing.detail ".masc/accounts")
+   | Available result -> failf "sole codex surface unexpectedly exposed %s" result.runtime_id);
+  let sole_errors = ref [] in
+  (match
+     Keeper_turn_driver.run_named
+       ~input_source:(Keeper_request_source.Keeper_history { trace_id = "sole-codex-keeper" })
+       ~raw_trace:None ~walk_owner:Keeper_turn_driver.One_shot_walk
+       ~runtime_id:"sole_codex_fixture" ~keeper_name:"sole-codex-keeper"
+       ~base_path:root ~media_store:(Tool_blob_media_store.of_base_path ~base_path:root)
+       ~system_prompt:"Native posture failover fixture."
+       ~goal:"Answer the request." ~tools:[tool] ~agent_core_tools:[tool]
+       ~on_runtime_attempt_error:(fun ~runtime_id ~attempt:_ ~dispatch error ->
+         sole_errors := (runtime_id, dispatch, error) :: !sole_errors)
+       ~sw ~net:env#net ()
+   with
+   | Error
+       (Agent_core.Error.Config
+          (Agent_core.Error.InvalidConfig { field = "keeper.tools.native"; detail })) ->
+     check bool "sole unclosed candidate preserves .masc/accounts diagnosis" true
+       (String_util.contains_substring detail ".masc/accounts")
+   | Error e -> fail (Agent_core.Error.to_string e)
+   | Ok result -> failf "sole codex lane unexpectedly ran on %s" result.selected_runtime_id);
+  check int "sole unclosed candidate records one error" 1 (List.length !sole_errors);
+  check bool "sole unclosed candidate is not skipped as Native_tools_cannot_be_disabled" false
+    (List.exists (fun (_, _, error) ->
+       match Required.of_core_error error with
+       | Some { Required.reason = Required.Native_tools_cannot_be_disabled; _ } -> true
+       | Some _ | None -> false) !sole_errors);
+  check bool "codex fixture never launched as sole candidate" false (Sys.file_exists codex_marker);
+  let all_unclosed_errors = ref [] in
+  (match
+     Keeper_turn_driver.run_named
+       ~input_source:(Keeper_request_source.Keeper_history { trace_id = "unset-native-all-unclosed" })
+       ~raw_trace:None ~walk_owner:Keeper_turn_driver.One_shot_walk
+       ~runtime_id:"all_unclosed_fixture" ~keeper_name:"unset-native-keeper"
+       ~base_path:root ~media_store:(Tool_blob_media_store.of_base_path ~base_path:root)
+       ~system_prompt:"Native posture failover fixture."
+       ~goal:"Answer the request." ~tools:[tool] ~agent_core_tools:[tool]
+       ~on_runtime_attempt_error:(fun ~runtime_id ~attempt:_ ~dispatch error ->
+         all_unclosed_errors := (runtime_id, dispatch, error) :: !all_unclosed_errors)
+       ~sw ~net:env#net ()
+   with
+   | Error
+       (Agent_core.Error.Config
+          (Agent_core.Error.InvalidConfig { field = "keeper.tools.native"; detail })) ->
+     check bool "final unclosed candidate preserves .masc/accounts diagnosis" true
+       (String_util.contains_substring detail ".masc/accounts")
+   | Error e -> fail (Agent_core.Error.to_string e)
+   | Ok result -> failf "all-unclosed lane unexpectedly ran on %s" result.selected_runtime_id);
+  (match List.rev !all_unclosed_errors with
+   | [ (first_id, first_dispatch, first_error); (second_id, second_dispatch, second_error) ] ->
+     check string "first unclosed candidate skipped" "codex.codex_sample" first_id;
+     check bool "first skip before dispatch" true
+       (first_dispatch = Keeper_attempt_dispatch.Rejected_before_dispatch);
+     check bool "first skip reason is Native_tools_cannot_be_disabled" true
+       (match Required.of_core_error first_error with
+        | Some { Required.reason = Required.Native_tools_cannot_be_disabled; _ } -> true
+        | Some _ | None -> false);
+     check string "second unclosed candidate terminal" "codex.codex_second" second_id;
+     check bool "second refusal before dispatch" true
+       (second_dispatch = Keeper_attempt_dispatch.Rejected_before_dispatch);
+     check bool "second refusal is keeper.tools.native InvalidConfig" true
+       (match second_error with
+        | Agent_core.Error.Config
+            (Agent_core.Error.InvalidConfig { field = "keeper.tools.native"; detail }) ->
+          String_util.contains_substring detail ".masc/accounts"
+        | _ -> false)
+   | errors -> failf "expected two errors for all-unclosed lane, got %d" (List.length errors));
+  check bool "codex fixture never launched on all-unclosed lane" false (Sys.file_exists codex_marker);
+  let resumed_hint =
+    Keeper_turn_driver.For_testing.make_deferred_runtime_lane
+      ~assignment_id:"deferred_native_fallback_fixture"
+      ~failed_runtime_id:"good.sample"
+      ~next_runtime_id:"codex.codex_sample"
+      ~later_runtime_ids:[]
+      ~failure:(Agent_core.Error.Internal "prior transient failure")
+    |> Keeper_turn_driver.resumed_runtime_lane
+         ~keeper_name:"unset-native-keeper"
+         ~spill:Runtime.Own_assignment_only
+         ~now:1000.0
+  in
+  let deferred_errors = ref [] in
+  (match
+     Keeper_turn_driver.run_named
+       ~input_source:(Keeper_request_source.Keeper_history { trace_id = "unset-native-deferred" })
+       ~raw_trace:None ~walk_owner:Keeper_turn_driver.One_shot_walk
+       ~deferred_runtime_lane:resumed_hint
+       ~runtime_id:(Keeper_turn_driver.resumed_head resumed_hint)
+       ~keeper_name:"unset-native-keeper"
+       ~base_path:root ~media_store:(Tool_blob_media_store.of_base_path ~base_path:root)
+       ~system_prompt:"Native posture failover fixture."
+       ~goal:"Answer the request." ~tools:[tool] ~agent_core_tools:[tool]
+       ~on_runtime_attempt_error:(fun ~runtime_id ~attempt:_ ~dispatch error ->
+         deferred_errors := (runtime_id, dispatch, error) :: !deferred_errors)
+       ~sw ~net:env#net ()
+   with
+   | Ok result ->
+     check string "deferred resumed walk skips untried codex for Failed_last good.sample"
+       "good.sample" result.selected_runtime_id
+   | Error e -> fail (Agent_core.Error.to_string e));
+  (match List.rev !deferred_errors with
+   | [ (runtime_id, dispatch, error) ] ->
+     check string "deferred skipped runtime id" "codex.codex_sample" runtime_id;
+     check bool "deferred skip before dispatch" true
+       (dispatch = Keeper_attempt_dispatch.Rejected_before_dispatch);
+     check bool "deferred skip reason is Native_tools_cannot_be_disabled" true
+       (match Required.of_core_error error with
+        | Some { Required.reason = Required.Native_tools_cannot_be_disabled; _ } -> true
+        | Some _ | None -> false)
+   | errors -> failf "expected one skip on deferred resumed walk, got %d" (List.length errors));
+  check bool "codex fixture never launched on deferred resumed walk" false (Sys.file_exists codex_marker);
+  check int "fallback provider received second request from deferred walk" 2
+    (Exact_output_fixture.post_count supported)
 
 let () = Alcotest.run "Required tool delivery across runtime candidates"
   ["actual-dispatch",[

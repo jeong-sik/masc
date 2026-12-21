@@ -1095,6 +1095,7 @@ let attempt_runtime_candidates
     ?read_usage_after_account_refusal
     ?(member_of = fun _ -> Untried)
     ?(on_attempt_context = fun ~has_remaining_candidates:_ -> ())
+    ?(on_callable_fallback = fun ~has_callable_fallback:_ -> ())
     ~walk_owner
     ~runtime_id ~runtime_id_of
     ~(emit_runtime_manifest :
@@ -1229,8 +1230,8 @@ let attempt_runtime_candidates
     (* A candidate inside a stated wait is not one the walk can go on to
        (K2): counted as remaining, it would make this attempt give up a busy
        account at once for a sibling the walk then does not call. *)
+    let callable_rest, (_ : (_ * float) list) = split_by_stated_wait rest in
     let has_remaining_candidates =
-      let callable_rest, (_ : (_ * float) list) = split_by_stated_wait rest in
       List.exists
         (fun remaining ->
            candidate_dispatchable remaining
@@ -1240,7 +1241,11 @@ let attempt_runtime_candidates
            | Retry_of_tried | Failed_last -> false)
         callable_rest
     in
+    let has_callable_fallback =
+      List.exists candidate_dispatchable callable_rest
+    in
     on_attempt_context ~has_remaining_candidates;
+    on_callable_fallback ~has_callable_fallback;
     let mark_attempted untried candidate =
       match untried, member_of candidate with
       | Untried_attempted, (Untried | Retry_of_tried | Failed_last)
@@ -3115,6 +3120,7 @@ let run_named
         (fun (readers : Keeper_media_reading.source_readers) -> readers.read) media_readers)
       ~input_source media_projector in
   let current_has_remaining_candidates = ref false in
+  let current_has_callable_fallback = ref false in
   (* Each walk attempt's last Keeper composition, by walk attempt index: the
      lane's terminal error names the request its candidate composed last
      (RFC-0521 §4.3). Only the Agent Core attempt below writes it. *)
@@ -3134,6 +3140,8 @@ let run_named
       Option.value (Hashtbl.find_opt composition_by_attempt attempt) ~default:Not_composed)
     ~on_attempt_context:(fun ~has_remaining_candidates ->
       current_has_remaining_candidates := has_remaining_candidates)
+    ~on_callable_fallback:(fun ~has_callable_fallback ->
+      current_has_callable_fallback := has_callable_fallback)
     ~allow_retry:(fun ~runtime_id:attempt_runtime_id ~attempt error ->
       let allowed =
         Keeper_checkpoint_progress.same_run_retry_allowed
@@ -3351,7 +3359,9 @@ let run_named
         else
           let open Result.Syntax in
           let* () =
-            Keeper_native_posture.check_candidate ~base_path ~keeper_name
+            Keeper_native_posture.check_candidate
+              ~allow_fallback:!current_has_callable_fallback
+              ~base_path ~keeper_name
               ~request:(account_request walk_owner ~runtime_id:attempt_runtime_id)
               ~required:required_native_posture ~runtime_id:attempt_runtime_id runtime.execution
           in
@@ -4689,9 +4699,11 @@ module For_testing = struct
 
 	  let attempt_inference_policy = attempt_inference_policy
   let attempt_runtime_candidates ~run_attempt =
-    attempt_runtime_candidates ~run_attempt:(fun ~on_model_retry:_ ~idx ~runtime_id candidate ->
-      let result = run_attempt ~idx ~runtime_id candidate in
-      result, Unix.gettimeofday (), None)
+    attempt_runtime_candidates
+      ~on_callable_fallback:(fun ~has_callable_fallback:_ -> ())
+      ~run_attempt:(fun ~on_model_retry:_ ~idx ~runtime_id candidate ->
+        let result = run_attempt ~idx ~runtime_id candidate in
+        result, Unix.gettimeofday (), None)
 
   let accept_no_progress_should_try_next =
     Keeper_turn_driver_try_runtime.accept_no_progress_should_try_next

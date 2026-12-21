@@ -84,6 +84,8 @@ val resolve : config:Workspace.config -> keeper_name:string -> outcome
 val to_yojson : outcome -> Yojson.Safe.t
 
 module For_testing : sig
+  val candidate_ids : keeper_name:string -> string -> string list
+
   val project :
     keeper_name:string ->
     runtime_id:string ->

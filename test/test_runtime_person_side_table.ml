@@ -399,6 +399,33 @@ let test_person_side_table () =
               (match Runtime.resolve_assignment_for_keeper ~keeper_name:"op-side-table" runtime_id_str with
                | `Missing -> true
                | `Lane _ | `Unavailable _ -> false);
+            let ordered_ids =
+              Masc.Keeper_effective_tool_surface.For_testing.candidate_ids
+            in
+            Alcotest.(check (list string))
+              "operator keeper surface candidates cannot resolve a person runtime"
+              []
+              (ordered_ids ~keeper_name:"op-side-table" runtime_id_str);
+            Alcotest.(check (list string))
+              "person keeper surface candidates cannot resolve host default route"
+              []
+              (ordered_ids ~keeper_name:"kp-alice" (Runtime.get_default_route ()));
+            Alcotest.(check (list string))
+              "unregistered keeper surface candidates cannot resolve host default route"
+              []
+              (ordered_ids ~keeper_name:"kp-ghost" (Runtime.get_default_route ()));
+            Alcotest.(check (list string))
+              "unregistered keeper surface candidates cannot resolve a person runtime"
+              []
+              (ordered_ids ~keeper_name:"kp-ghost" runtime_id_str);
+            Alcotest.(check (list string))
+              "person keeper surface candidates resolve its own person runtime"
+              [ runtime_id_str ]
+              (ordered_ids ~keeper_name:"kp-alice" runtime_id_str);
+            Alcotest.(check bool)
+              "operator keeper surface candidates resolve host default route"
+              true
+              (ordered_ids ~keeper_name:"op-side-table" (Runtime.get_default_route ()) <> []);
             Alcotest.(check (option string))
               "Keeper_meta_contract.runtime_route_of_keeper_name returns None for unassigned"
               None

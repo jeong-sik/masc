@@ -354,7 +354,10 @@ let resolve_runtime_and_posture ~keeper_name ~declared =
         match Runtime.get_runtime_by_id id with
         | None -> (match first_error with None -> missing () | Some _ -> select first_error rest)
         | Some runtime ->
-          match Native.surface ~keeper_name ~runtime_id:id ~declared runtime.execution with
+          let allow_fallback =
+            List.exists (fun next_id -> Option.is_some (Runtime.get_runtime_by_id next_id)) rest
+          in
+          match Native.surface ~allow_fallback ~keeper_name ~runtime_id:id ~declared runtime.execution with
           | Ok posture -> Ok (id, runtime, posture)
           | Error error when Native.can_try_another error ->
             let first = match first_error with None -> Some error | Some _ -> first_error in
@@ -577,6 +580,8 @@ let to_yojson = function
 ;;
 
 module For_testing = struct
+  let candidate_ids = candidate_ids
+
   let project_with_masc_enabled ~masc_enabled =
     project ~masc_enabled ~lane_addon_conflicts:[] ~lane_addon_unready:[] ~lane_addon_exports:[]
 

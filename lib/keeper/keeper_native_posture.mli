@@ -9,7 +9,8 @@ val acp : Runtime_execution.acp_client -> client
 val label : client -> string
 
 val check_candidate
-  :  base_path:string
+  :  ?allow_fallback:bool
+  -> base_path:string
   -> keeper_name:string
   -> required:Runtime_native_tools.posture option
   -> request:Runtime_account_access.request
@@ -18,9 +19,12 @@ val check_candidate
   -> (unit, Agent_core.Error.t) result
 (** Reject an incompatible client before binding the request owner. The
     candidate account must pass its own check before its tool floor can
-    qualify as a reason to try another candidate. A host workspace reports
-    the required-tools failure. A known Keeper owner has a typed account
-    refusal. Neither case admits a replacement or authorizes a launch. *)
+    qualify as a reason to try another candidate. When [allow_fallback] is
+    [true] (the default), a host workspace reports the required-tools failure;
+    when [false] (sole or final callable candidate), it preserves the
+    actionable [keeper.tools.native] account refusal. A known Keeper owner
+    always has a typed account refusal. Neither case admits a replacement or
+    authorizes a launch. *)
 
 type t = private
   { posture : Runtime_native_tools.posture
@@ -41,7 +45,8 @@ val resolve
     is a configuration error. *)
 
 val surface
-  :  keeper_name:string
+  :  ?allow_fallback:bool
+  -> keeper_name:string
   -> runtime_id:string
   -> declared:Runtime_native_tools.posture option
   -> Runtime_execution.t
@@ -50,6 +55,8 @@ val surface
     the rest of the tool surface. Check each operator or host account before
     selecting a binding. A personal binding must still be assigned and
     needs its own live turn grant. Agent Core has no client-native surface.
+    When [allow_fallback] is [false], a host workspace preserves the
+    [keeper.tools.native] refusal instead of downgrading to a skip reason.
     Reading a projection never emits or re-arms turn notifications. *)
 
 val can_try_another : Agent_core.Error.t -> bool

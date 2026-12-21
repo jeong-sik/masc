@@ -292,4 +292,8 @@ val vision_store_suffix : string
 
 module For_testing : sig
   val official_failure_can_advance : Fusion_official_client.failure -> bool
+  val execution_of_vision_outcome :
+    ?handle:Multimodal.Vision_artifact_store.handle ->
+    vision_outcome ->
+    Keeper_tool_execution.t
 end

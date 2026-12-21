@@ -3060,7 +3060,24 @@ let test_acp_failure_advances_timeout_standing_and_exception_handling () =
   let can_advance = Vt.For_testing.official_failure_can_advance in
   (* P1 #9a: retryable ACP failures advance to the next vision candidate *)
   assert (can_advance (F.Acp_failure (Acp.Spawn_refused (Process_eio.Executable_not_found "kimi"))));
-  assert (can_advance (F.Acp_failure (Acp.Invalid_config "image_input_unsupported")));
+  let invalid_config_failures =
+    [ F.Acp_failure (Acp.Invalid_config "image_input_unsupported")
+    ; F.Codex_failure (Runtime_codex_app_server.Invalid_config "native posture refused")
+    ; F.Claude_admission_failure (Runtime_claude_code.Invalid_config "native posture refused")
+    ; F.Claude_failure (Runtime_claude_code.Invalid_config "native posture refused")
+    ]
+  in
+  List.iter
+    (fun failure ->
+       assert (can_advance failure);
+       let json =
+         json_of_output
+           (Vt.For_testing.execution_of_vision_outcome
+              (Vt.Vo_official_failure { runtime_id = "rt"; failure })).raw_output
+       in
+       assert (String.equal (assoc_string "failure_class" json) "runtime_failure");
+       assert (String.equal (assoc_string "error" json) "provider_error"))
+    invalid_config_failures;
   assert (can_advance (F.Acp_failure (Acp.Protocol_error { stage = "prompt"; detail = "eof" })));
   assert
     (can_advance

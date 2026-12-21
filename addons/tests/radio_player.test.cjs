@@ -12447,6 +12447,235 @@ test("browser resolveBrowserAppleSong handles Official/(Mixed), leading artist q
   assert.ok(terms.includes("Beach House Space Song"));
 });
 
+test("browser resolveBrowserAppleSong v3: oficial, Single Version / Mono, 『』 iterative strip, pure-noise recovery, channel alias, US->storefront ISRC bridge", async t => {
+  const calls = [];
+  const played = [];
+  const r = viewReceiver(t, { timers: {
+    fetch: async () => ({ ok: true, json: async () => ({ token: "fixture" }) }),
+    MusicKit: { configure: async () => ({
+      isAuthorized: true,
+      storefrontId: "kr",
+      addEventListener() {},
+      authorize() {},
+      api: {
+        async music(path, params) {
+          calls.push({ path, params });
+          const term = params?.term;
+          const isrc = params?.["filter[isrc]"];
+          if (term === "Tom Jobim Samba de Uma Nota Só") {
+            return { data: { results: { songs: { data: [
+              { id: "9001", attributes: { name: "Samba de Uma Nota Só", artistName: "Tom Jobim", durationInMillis: 150000, playParams: { id: "9001" } } },
+            ] } } } };
+          }
+          if (term === "Amy Winehouse Me & Mr Jones") {
+            return { data: { results: { songs: { data: [
+              { id: "9008", attributes: { name: "Me & Mr Jones", artistName: "Amy Winehouse", durationInMillis: 153000, playParams: { id: "9008" } } },
+            ] } } } };
+          }
+          if (term === "Electric Light Orchestra Mr Blue Sky") {
+            return { data: { results: { songs: { data: [
+              { id: "9009", attributes: { name: "Mr Blue Sky", artistName: "Electric Light Orchestra", durationInMillis: 303000, playParams: { id: "9009" } } },
+            ] } } } };
+          }
+          if (term === "MissingIsrcArtist MissingIsrcSong") {
+            if (path === "/v1/catalog/us/search") {
+              return { data: { results: { songs: { data: [
+                { id: "999000333", attributes: { name: "MissingIsrcSong", artistName: "MissingIsrcArtist", durationInMillis: 180000, isrc: "USMIS9900333", playParams: { id: "999000333" } } },
+              ] } } } };
+            }
+          }
+          if (path === "/v1/catalog/kr/songs" && isrc === "USMIS9900333") {
+            return { data: { data: [
+              { id: "999000334", attributes: { name: "MissingIsrcSong", artistName: "MissingIsrcArtist", durationInMillis: 180000, playParams: { id: "999000334" } } },
+            ] } };
+          }
+          if (term === "The Marvelettes Please Mr. Postman") {
+            return { data: { results: { songs: { data: [
+              { id: "9002", attributes: { name: "Please Mr. Postman (Single Version / Mono)", artistName: "The Marvelettes", durationInMillis: 149000, playParams: { id: "9002" } } },
+            ] } } } };
+          }
+          if (term === "옥상달빛 / Okdal 수고했어, 오늘도") {
+            return { data: { results: { songs: { data: [
+              { id: "9003", attributes: { name: "수고했어, 오늘도", artistName: "옥상달빛", durationInMillis: 215000, playParams: { id: "9003" } } },
+            ] } } } };
+          }
+          if (term === "Gary Jules Mad World") {
+            return { data: { results: { songs: { data: [
+              { id: "208118932", attributes: { name: "Mad World", artistName: "Michael Andrews & Gary Jules", durationInMillis: 189500, playParams: { id: "208118932" } } },
+            ] } } } };
+          }
+          if (term === "NERD CONNECTION 좋은 밤 좋은 꿈") {
+            return { data: { results: { songs: { data: [
+              { id: "1738889871", attributes: { name: "좋은 밤 좋은 꿈", artistName: "Nerd Connection", durationInMillis: 266000, playParams: { id: "1738889871" } } },
+            ] } } } };
+          }
+          if (term === "GhostArtist Far Song") {
+            return { data: { results: { songs: { data: [
+              { id: "9099", attributes: { name: "Far Song", artistName: "ThirdPartyChannel", durationInMillis: 290000, playParams: { id: "9099" } } },
+            ] } } } };
+          }
+          if (term === "Mad World Mad World" || term === "ThirdPartyChannel Mad World") {
+            return { data: { results: { songs: { data: [
+              { id: "9098", attributes: { name: "Mad World", artistName: "ThirdPartyChannel", durationInMillis: 190000, playParams: { id: "9098" } } },
+            ] } } } };
+          }
+          if (term === "너드커넥션 먼 노래" || term === "NERD CONNECTION 먼 노래") {
+            return { data: { results: { songs: { data: [
+              { id: "9097", attributes: { name: "먼 노래", artistName: "Nerd Connection", durationInMillis: 290000, playParams: { id: "9097" } } },
+            ] } } } };
+          }
+          if (term === "한국아티스트 우선노래") {
+            return { data: { results: { songs: { data: [
+              { id: "9096", attributes: { name: "우선노래", artistName: "KoreanArtist", durationInMillis: 200000, playParams: { id: "9096" } } },
+            ] } } } };
+          }
+          if (term === "KoreanArtist 우선노래") {
+            return { data: { results: { songs: { data: [
+              { id: "9010", attributes: { name: "우선노래", artistName: "한국아티스트", durationInMillis: 205000, playParams: { id: "9010" } } },
+            ] } } } };
+          }
+          if (path === "/v1/catalog/us/search" && term === "BridgeArtist BridgeSong") {
+            return { data: { results: { songs: { data: [
+              { id: "999000111", attributes: { name: "BridgeSong", artistName: "BridgeArtist", durationInMillis: 163000, isrc: "USRC18904293", playParams: { id: "999000111" } } },
+            ] } } } };
+          }
+          if (path === "/v1/catalog/kr/songs" && isrc === "USRC18904293") {
+            return { data: { data: [
+              { id: "306677750", attributes: { name: "BridgeSong", artistName: "브리지아티스트", durationInMillis: 163000, isrc: "USRC18904293", playParams: { id: "306677750" } } },
+            ] } };
+          }
+          if (path === "/v1/catalog/us/search" && term === "USOnlyArtist USOnlySong") {
+            return { data: { results: { songs: { data: [
+              { id: "999000222", attributes: { name: "USOnlySong", artistName: "USOnlyArtist", durationInMillis: 180000, isrc: "USONL9900222", playParams: { id: "999000222" } } },
+            ] } } } };
+          }
+          if (path === "/v1/catalog/kr/songs" && isrc === "USONL9900222") {
+            return { data: { data: [] } };
+          }
+          if (term === "The Beatles From Me to You") {
+            return { data: { results: { songs: { data: [
+              { id: "9007", attributes: { name: "From Me to You", artistName: "The Beatles", durationInMillis: 118000, playParams: { id: "9007" } } },
+            ] } } } };
+          }
+          return { data: { results: { songs: { data: [] } } } };
+        },
+      },
+      async setQueue({ song }) { played.push(song); },
+      play() {},
+      seekToTime() {},
+      stop() {},
+    }) },
+  } });
+  r.radio.setCapabilities({ apple_music: true });
+  await flush(); await flush();
+
+  // 1. Portuguese/Spanish "oficial" artist noise (including "Oficial Artist Channel")
+  r.radio.sync(track("oficial-seg", { source: "youtube", video: "1".repeat(11), artist: "Tom Jobim Oficial Artist Channel", title: "Samba de Uma Nota Só", seconds: 150, channel: "Tom Jobim Oficial" }));
+  await flush(); await flush(); await flush(); await flush();
+  assert.deepEqual(played, ["9001"]);
+
+  // 2. (Single Version / Mono) noise (also guards against "Mr." and period-less "Mr" matching karaoke)
+  r.radio.sync(track("mono-seg", { source: "youtube", video: "2".repeat(11), artist: "The Marvelettes", title: "Please Mr. Postman (Remastered)", seconds: 149 }));
+  await flush(); await flush(); await flush(); await flush();
+  assert.deepEqual(played, ["9001", "9002"]);
+
+  // 2a. Period-less "Me & Mr Jones" (sKmGWPb5N3I) and "Mr Blue Sky" must NOT be skipped as karaoke
+  r.radio.sync(track("mr-jones-seg", { source: "youtube", video: "J".repeat(11), artist: "Amy Winehouse", title: "Me & Mr Jones", seconds: 153 }));
+  await flush(); await flush(); await flush(); await flush();
+  assert.deepEqual(played, ["9001", "9002", "9008"]);
+  r.radio.sync(track("mr-blue-seg", { source: "youtube", video: "B".repeat(11), artist: "Electric Light Orchestra", title: "Mr Blue Sky", seconds: 303 }));
+  await flush(); await flush(); await flush(); await flush();
+  assert.deepEqual(played, ["9001", "9002", "9008", "9009"]);
+
+  // 2b. True karaoke MR tags still skip resolution
+  const beforeMr = calls.length;
+  for (const [vid, tTitle] of [
+    ["K", "(MR)"], ["L", "[MR]"], ["M", "{MR}"], ["N", "Palette MR"],
+    ["O", "Palette - MR"], ["P", "Palette (MR Version)"], ["Q", "Palette (MR Ver.)"],
+    ["R", "Palette (Live MR)"], ["S", "Palette (mr/inst)"], ["T", "Palette (MR 반주)"],
+    ["U", "Palette (MR제거)"], ["V", "Palette MR 포함"],
+  ]) {
+    r.radio.sync(track(`mr-karaoke-${vid}`, { source: "youtube", video: vid.repeat(11), artist: "IU", title: tTitle, seconds: 217 }));
+    await flush(); await flush(); await flush(); await flush();
+  }
+  assert.equal(calls.length, beforeMr);
+
+  // 3. Iterative artist-part leading-prefix strip + 『...』 quotes
+  r.radio.sync(track("okdal-seg", { source: "youtube", video: "3".repeat(11), artist: "옥상달빛 / Okdal", title: "옥상달빛/OKDAL『수고했어, 오늘도』", seconds: 215 }));
+  await flush(); await flush(); await flush(); await flush();
+  assert.deepEqual(played, ["9001", "9002", "9008", "9009", "9003"]);
+
+  // 4. Pure-noise right-hand title recovery (etSbOs3aUqI)
+  r.radio.sync(track("mad-seg", { source: "youtube", video: "4".repeat(11), artist: '"Mad World" (feat. Gary Jules)', title: "Official Music Video", seconds: 190, channel: "Gary Jules Official" }));
+  await flush(); await flush(); await flush(); await flush();
+  assert.deepEqual(played, ["9001", "9002", "9008", "9009", "9003", "208118932"]);
+
+  // 4a. P1-2: explicit feat_artist takes precedence over channel_artist on pure-noise repair
+  const beforeFeatPrio = calls.length;
+  r.radio.sync(track("mad-feat-prio-seg", { source: "youtube", video: "F".repeat(11), artist: '"Mad World" (feat. Gary Jules)', title: "Official Music Video", seconds: 190, channel: "Some Random Channel" }));
+  await flush(); await flush(); await flush(); await flush();
+  const featPrioTerms = calls.slice(beforeFeatPrio).map(c => c.params?.term).filter(Boolean);
+  assert.ok(featPrioTerms.every(term => term.startsWith("Gary Jules ")));
+  assert.ok(featPrioTerms.every(term => !term.includes("Some Random Channel")));
+  assert.deepEqual(played, ["9001", "9002", "9008", "9009", "9003", "208118932", "208118932"]);
+
+  // 5. cross-script channel artist alias (5cvg1qPoOXM) resolves via tier2
+  r.radio.sync(track("nerd-seg", { source: "youtube", video: "5".repeat(11), artist: "너드커넥션", title: "좋은 밤 좋은 꿈", seconds: 258, channel: "NERD CONNECTION" }));
+  await flush(); await flush(); await flush(); await flush();
+  assert.deepEqual(played, ["9001", "9002", "9008", "9009", "9003", "208118932", "208118932", "1738889871"]);
+
+  // 5a. Negative guard: same-script third-party channel alias must NOT match even at delta 0s
+  r.radio.sync(track("same-script-chan-seg", { source: "youtube", video: "W".repeat(11), artist: "Mad World", title: "Mad World", seconds: 190, channel: "ThirdPartyChannel" }));
+  await flush(); await flush(); await flush(); await flush();
+  assert.deepEqual(played, ["9001", "9002", "9008", "9009", "9003", "208118932", "208118932", "1738889871"]);
+
+  // 5b. Negative guard: cross-script channel alias MUST NOT match 32s delta (> 15s, <= 45s)
+  r.radio.sync(track("chan-t2-seg", { source: "youtube", video: "6".repeat(11), artist: "GhostArtist", title: "Far Song", seconds: 258, channel: "ThirdPartyChannel" }));
+  await flush(); await flush(); await flush(); await flush();
+  r.radio.sync(track("xscript-far-seg", { source: "youtube", video: "X".repeat(11), artist: "너드커넥션", title: "먼 노래", seconds: 258, channel: "NERD CONNECTION" }));
+  await flush(); await flush(); await flush(); await flush();
+  assert.deepEqual(played, ["9001", "9002", "9008", "9009", "9003", "208118932", "208118932", "1738889871"]);
+
+  // 5c. Primary-artist tier1 hit on a later query beats cross-script channelAlias tier2 hit at delta 0s
+  r.radio.sync(track("xscript-prio-seg", { source: "youtube", video: "Y".repeat(11), artist: "한국아티스트", title: "우선노래", seconds: 200, channel: "KoreanArtist" }));
+  await flush(); await flush(); await flush(); await flush();
+  assert.deepEqual(played, ["9001", "9002", "9008", "9009", "9003", "208118932", "208118932", "1738889871", "9010"]);
+
+  // 6. US -> target storefront ISRC bridge
+  r.radio.sync(track("bridge-seg", { source: "youtube", video: "7".repeat(11), artist: "BridgeArtist", title: "BridgeSong", seconds: 164, channel: "BridgeArtist Official" }));
+  await flush(); await flush(); await flush(); await flush();
+  assert.deepEqual(played, ["9001", "9002", "9008", "9009", "9003", "208118932", "208118932", "1738889871", "9010", "306677750"]);
+
+  // 6b. Negative guard: US hit absent in target storefront must NOT commit US song ID
+  r.radio.sync(track("usonly-seg", { source: "youtube", video: "8".repeat(11), artist: "USOnlyArtist", title: "USOnlySong", seconds: 180, channel: "USOnlyArtist Official" }));
+  await flush(); await flush(); await flush(); await flush();
+  assert.deepEqual(played, ["9001", "9002", "9008", "9009", "9003", "208118932", "208118932", "1738889871", "9010", "306677750"]);
+
+  // 6c. Negative guard: target filter[isrc] item missing attrs.isrc must be rejected (matches search.py)
+  r.radio.sync(track("misisrc-seg", { source: "youtube", video: "P".repeat(11), artist: "MissingIsrcArtist", title: "MissingIsrcSong", seconds: 180, channel: "MissingIsrcArtist Official" }));
+  await flush(); await flush(); await flush(); await flush();
+  assert.deepEqual(played, ["9001", "9002", "9008", "9009", "9003", "208118932", "208118932", "1738889871", "9010", "306677750"]);
+
+  // 4b. Negative guard: "From Me to You" must NOT be treated as pure noise
+  r.radio.sync(track("from-seg", { source: "youtube", video: "9".repeat(11), artist: "The Beatles", title: "From Me to You", seconds: 118, channel: "ClassicRock" }));
+  await flush(); await flush(); await flush(); await flush();
+  assert.deepEqual(played, ["9001", "9002", "9008", "9009", "9003", "208118932", "208118932", "1738889871", "9010", "306677750", "9007"]);
+
+  // 4c. Negative guard: repaired derivative-only title (Cover) must skip resolution
+  const beforeCov = calls.length;
+  r.radio.sync(track("cov-noise-seg", { source: "youtube", video: "0".repeat(11), artist: '"Mad World" (Cover)', title: "Official Music Video", seconds: 190, channel: "Some Channel" }));
+  await flush(); await flush(); await flush(); await flush();
+  assert.equal(calls.length, beforeCov);
+
+  // Adversarial O(n) linear-time guard (< 50ms), including unclosed opening parens
+  const advArtist = Array.from({ length: 400 }, (_, i) => `p${i}`).join("/");
+  const advTitle = "(".repeat(10000) + Array.from({ length: 20 }, (_, i) => `p${i}`).join(" ") + " Single Version" + " ".repeat(5000) + "x";
+  const t0 = performance.now();
+  r.radio.sync(track("adv-seg", { source: "youtube", video: "Z".repeat(11), artist: advArtist, title: advTitle, seconds: 180, channel: "a" + " Oficial".repeat(2000) }));
+  await flush(); await flush(); await flush(); await flush();
+  assert.ok(performance.now() - t0 < 50);
+});
+
 test("withBrowserApple propagates actual Apple durationInMillis/1000 for mkNaturalEndSeq", async t => {
   const calls = [];
   const r = viewReceiver(t, { timers: {

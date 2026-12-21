@@ -148,26 +148,27 @@
   const EDITION_PATTERNS = [
     /(?:\blive\b|\bunplugged\b|라이브)/i,
     /(?:\bcover\b|커버)/i,
-    /(?:\bkaraoke\b|\bmr\b|노래방)/i,
+    /(?:\bkaraoke\b|\bmr\s*(?:[\)\]\}/\-–—,]|\b(?:ver|version|track|only|inst|instrumental)\b|제거|버전|반주|포함|$)|노래방)/i,
     /(?:\bremix\b|리믹스)/i,
     /(?:\bacoustic\b|어쿠스틱)/i,
     /(?:\binstrumental\b|\binst\.?\b|반주)/i,
     /(?:\bsped\s+up\b|\bnightcore\b|\bslowed\b)/i,
   ];
   const UNPLUGGED_RE = /\bunplugged\b/i;
-  const DERIVATIVE_ONLY_RE = /(?:\bcover\b|커버|\bkaraoke\b|\bmr\b|노래방|\bsped\s+up\b|\bnightcore\b|\bslowed\b)/i;
-  const NOISE_BRACKET_RE = /[\(\[\{]\s*(?:official(?:\s+(?:music\s+)?video|\s+audio|\s+lyric(?:\s+video)?|\s+visualizer|\s+m\/?v)?|m\/?v|audio|lyrics?|lyric\s+video|visualizer|hd|hq|4k|(?:feat|ft)\.?\s+[^\)\]\}]+|(?:\d{4}\s+)?remaster(?:ed)?(?:\s+\d{4})?|(?:theme\s+)?from\s+[^\)\]\}]+|original(?:\s+12["”']?|\s+album|\s+single)?\s+(?:mix|version)|(?:album|single|radio)\s+version|mtv\s+unplugged(?:\s+in\s+[^\)\]\}]*)?|mixed)\s*[\)\]\}]/gi;
+  const DERIVATIVE_ONLY_RE = /(?:\bcover\b|커버|\bkaraoke\b|\bmr\s*(?:[\)\]\}/\-–—,]|\b(?:ver|version|track|only|inst|instrumental)\b|제거|버전|반주|포함|$)|노래방|\bsped\s+up\b|\bnightcore\b|\bslowed\b)/i;
+  const NOISE_BRACKET_RE = /[\(\[\{]\s*(?:official(?:\s+(?:music\s+)?video|\s+audio|\s+lyric(?:\s+video)?|\s+visualizer|\s+m\/?v)?|m\/?v|audio|lyrics?|lyric\s+video|visualizer|hd|hq|4k|(?:feat|ft)\.?\s+[^\)\]\}]+|(?:\d{4}\s+)?remaster(?:ed)?(?:\s+\d{4})?|(?:theme\s+)?from\s+[^\)\]\}]+|original(?:\s+12["”']?|\s+album|\s+single)?\s+(?:mix|version)|(?:album|single|radio)\s+version(?:\s*\/\s*(?:mono|stereo))?|mtv\s+unplugged(?:\s+in\s+[^\)\]\}]*)?|mixed)\s*[\)\]\}]/gi;
   const ARTIST_BRACKET_PAIRS = { "(": ")", "[": "]", "{": "}" };
-  const ARTIST_SINGLE_NOISE_WORDS = new Set(["official", "vevo"]);
+  const ARTIST_SINGLE_NOISE_WORDS = new Set(["official", "oficial", "vevo"]);
   const ARTIST_OFFICIAL_SUFFIX_WORDS = new Set(["channel", "music", "youtube"]);
   const CJK_HANGUL_RE = /[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af]/;
   const FEAT_PREFIX_RE = /^(?:feat|ft)\.?\s/i;
-  const OUTER_QUOTE_PAIRS = [['"', '"'], ["\u201c", "\u201d"], ["'", "'"], ["\u300c", "\u300d"]];
-  const DASH_QUALIFIER_RE = /\s+[-–—]\s+(?:(?:\d{4}\s+)?remaster(?:ed)?(?:\s+\d{4})?|(?:theme\s+)?from\s+.+|original(?:\s+12["”']?|\s+album|\s+single)?\s+(?:mix|version)|(?:album|single|radio)\s+version|mtv\s+unplugged(?:\s+in\s+.+)?)$/i;
-  const LIVE_DASH_TAIL_RE = /\s+[-–—]\s+(?:live(?:\s+acoustic)?|acoustic|unplugged|mtv\s+unplugged)(?:\s+(?:at|in)\s+.+)?$/i;
-  const TRAILING_PAREN_RE = /\s*[\(\[\{][^\)\]\}]*[\)\]\}]\s*$/;
-  const FEAT_TAIL_RE = /\s+(?:feat|ft)\.?\s+.+$/i;
-  const ARTIST_SPLIT_RE = /\s*(?:,|&|\bfeat\.?\b|\bft\.?\b|\s+x\s+|\/)\s*/i;
+  const FEAT_ARTIST_RE = /\b(?:feat|ft)\.?\s+([^\)\]\}\(\[\{]+)/i;
+  const NON_NOISE_STANDALONE_TITLE_RE = /^(?:(?:theme\s+)?from|(?:feat|ft)\.?)\s+/i;
+  const OUTER_QUOTE_PAIRS = [['"', '"'], ["\u201c", "\u201d"], ["'", "'"], ["\u300c", "\u300d"], ["\u300e", "\u300f"]];
+  const DASH_QUALIFIER_RE = /(^|\S)\s+[-–—]\s+(?:(?:\d{4}\s+)?remaster(?:ed)?(?:\s+\d{4})?|(?:theme\s+)?from\s+.+|original(?:\s+12["”']?|\s+album|\s+single)?\s+(?:mix|version)|(?:album|single|radio)\s+version(?:\s*\/\s*(?:mono|stereo))?|mtv\s+unplugged(?:\s+in\s+.+)?)$/i;
+  const LIVE_DASH_TAIL_RE = /(^|\S)\s+[-–—]\s+(?:live(?:\s+acoustic)?|acoustic|unplugged|mtv\s+unplugged)(?:\s+(?:at|in)\s+.+)?$/i;
+  const FEAT_TAIL_RE = /(^|\S)\s+(?:feat|ft)\.?\s+.+$/i;
+  const ARTIST_SEP_RE = /(?:[,&/]|\b(?:feat|ft)\b\.?)/i;
   const NON_WORD_RE = /[^\p{L}\p{N}\s]+/gu;
 
   let scApiPromise = null;
@@ -316,8 +317,8 @@
     return normKey(
       text
         .replace(NOISE_BRACKET_RE, " ")
-        .replace(DASH_QUALIFIER_RE, "")
-        .replace(FEAT_TAIL_RE, "")
+        .replace(DASH_QUALIFIER_RE, "$1")
+        .replace(FEAT_TAIL_RE, "$1")
     );
   }
 
@@ -339,22 +340,58 @@
     return false;
   }
 
+  function findTrailingBracketStart(text) {
+    let end = text.length;
+    while (end > 0 && /\s/.test(text[end - 1])) end -= 1;
+    if (end === 0 || !")]}".includes(text[end - 1])) return -1;
+    for (let i = end - 2; i >= 0; i -= 1) {
+      const ch = text[i];
+      if (")]}".includes(ch)) return -1;
+      if ("([{".includes(ch)) return i;
+    }
+    return -1;
+  }
+
+  function stripTrailingBracket(text) {
+    const start = findTrailingBracketStart(text);
+    return start >= 0 ? text.slice(0, start).trim() : text.trim();
+  }
+
+  function splitArtistTokens(text) {
+    const out = [];
+    for (const chunk of String(text || "").split(ARTIST_SEP_RE)) {
+      const words = chunk.trim().split(/\s+/).filter(Boolean);
+      if (!words.length) continue;
+      let buf = [];
+      for (let i = 0; i < words.length; i += 1) {
+        if (buf.length && i + 1 < words.length && words[i].toLowerCase() === "x") {
+          out.push(buf.join(" "));
+          buf = [];
+          continue;
+        }
+        buf.push(words[i]);
+      }
+      if (buf.length) out.push(buf.join(" "));
+    }
+    return out;
+  }
+
   function coreTitleKey(text, stripLiveTags = false) {
     if (typeof text !== "string") return "";
     let cleaned = text
       .replace(NOISE_BRACKET_RE, " ")
-      .replace(DASH_QUALIFIER_RE, "")
-      .replace(FEAT_TAIL_RE, "")
+      .replace(DASH_QUALIFIER_RE, "$1")
+      .replace(FEAT_TAIL_RE, "$1")
       .trim();
-    if (stripLiveTags) cleaned = cleaned.replace(LIVE_DASH_TAIL_RE, "").trim();
+    if (stripLiveTags) cleaned = cleaned.replace(LIVE_DASH_TAIL_RE, "$1").trim();
     for (;;) {
-      const m = cleaned.match(TRAILING_PAREN_RE);
-      if (!m) break;
-      const marks = editionMarkerSet(m[0]);
+      const start = findTrailingBracketStart(cleaned);
+      if (start < 0) break;
+      const marks = editionMarkerSet(cleaned.slice(start));
       const canStrip = marks.size === 0
         || (stripLiveTags && [...marks].every(i => i === 0 || i === 4));
       if (!canStrip) break;
-      cleaned = cleaned.slice(0, m.index).trim();
+      cleaned = cleaned.slice(0, start).trim();
     }
     return normKey(cleaned);
   }
@@ -391,13 +428,13 @@
       }
       if (ARTIST_OFFICIAL_SUFFIX_WORDS.has(word)) {
         const prev = prevWordToken(raw, wStart);
-        if (prev && prev[0] === "official") {
+        if (prev && (prev[0] === "official" || prev[0] === "oficial")) {
           end = prev[1];
           continue;
         }
         if (word === "channel" && prev && prev[0] === "artist") {
           const prev2 = prevWordToken(raw, prev[1]);
-          if (prev2 && prev2[0] === "official") {
+          if (prev2 && (prev2[0] === "official" || prev2[0] === "oficial")) {
             end = prev2[1];
             continue;
           }
@@ -442,48 +479,136 @@
     return String(text || "").replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   }
 
+  function isPureTitleNoise(text) {
+    const s = String(text || "").trim();
+    if (!s) return false;
+    if (NON_NOISE_STANDALONE_TITLE_RE.test(s.replace(/^[\(\[\{]+/, "").trim())) return false;
+    return stripTitleNoise(`(${s})`) === "" || stripTitleNoise(` - ${s}`) === "";
+  }
+
+  function extractFeatArtist(text) {
+    const m = String(text || "").match(FEAT_ARTIST_RE);
+    if (!m) return "";
+    return cleanArtistLabel(m[1]);
+  }
+
+  function unwrapLeadingQuotedTitle(text) {
+    const raw = String(text || "").trim();
+    if (!raw) return "";
+    for (const [opener, closer] of OUTER_QUOTE_PAIRS) {
+      if (raw.startsWith(opener)) {
+        let searchFrom = opener.length;
+        let endIdx = -1;
+        for (;;) {
+          const candEnd = raw.indexOf(closer, searchFrom);
+          if (candEnd === -1) break;
+          const after = candEnd + closer.length;
+          if (after === raw.length || /\s/.test(raw[after]) || "([{,.;:!?".includes(raw[after])) {
+            endIdx = candEnd;
+            break;
+          }
+          searchFrom = after;
+        }
+        if (endIdx > opener.length) {
+          const inner = raw.slice(opener.length, endIdx).trim();
+          const tail = raw.slice(endIdx + closer.length).trim();
+          if (inner) return `${inner} ${tail}`.trim();
+        }
+        break;
+      }
+    }
+    return raw;
+  }
+
+  function matchLeadingPrefixEnd(text, prefix, prefixLower) {
+    const plen = prefix.length;
+    if (plen === 0) return null;
+    if (plen <= text.length && prefixLower.length === plen && text.slice(0, plen).toLowerCase() === prefixLower) {
+      return plen;
+    }
+    const re = new RegExp(`^${escapeRegExp(prefix)}`, "i");
+    const m = text.match(re);
+    return m ? m[0].length : null;
+  }
+
+  function consumeLeadingPrefixSep(text, pos) {
+    const n = text.length;
+    if (pos >= n) return null;
+    let j = pos;
+    while (j < n && /\s/.test(text[j])) j += 1;
+    if (j < n && (text[j] === ":" || text[j] === "/")) {
+      j += 1;
+      while (j < n && /\s/.test(text[j])) j += 1;
+      return j < n ? text.slice(j) : null;
+    }
+    if (j > pos && j < n && "-\u2013\u2014".includes(text[j])) {
+      let k = j + 1;
+      while (k < n && /\s/.test(text[k])) k += 1;
+      if (k > j + 1 && k < n) return text.slice(k);
+    }
+    if (j > pos && j < n && ("\"'\u201c\u300c\u300e".includes(text[j]) || !"([{".includes(text[j]))) {
+      return text.slice(j);
+    }
+    if (j === pos && j < n && "\"\u201c\u300c\u300e".includes(text[j])) {
+      return text.slice(j);
+    }
+    return null;
+  }
+
   function stripLeadingArtist(artist, title) {
     const rawTitle = String(title || "").trim();
     if (!rawTitle) return "";
     const prefixes = [];
+    const seenPrefixKeys = new Set();
     const [withoutBrackets, aliases] = splitArtistBrackets(artist);
     const base = cleanArtistLabel(withoutBrackets);
     const full = cleanArtistLabel(artist);
     for (const cand of [full, base, ...aliases]) {
-      if (cand && !prefixes.includes(cand)) prefixes.push(cand);
+      const cleanedCand = String(cand || "").trim();
+      if (cleanedCand) {
+        const key = normKey(cleanedCand);
+        if (key && !seenPrefixKeys.has(key)) {
+          seenPrefixKeys.add(key);
+          prefixes.push(cleanedCand);
+        }
+      }
+      for (const chunk of splitArtistTokens(cleanedCand)) {
+        const part = cleanArtistLabel(chunk);
+        const pkey = normKey(part);
+        if (pkey.length >= 2 && !seenPrefixKeys.has(pkey)) {
+          seenPrefixKeys.add(pkey);
+          prefixes.push(part);
+        }
+      }
     }
+    if (!prefixes.length) return rawTitle;
+    const rawNoiseKey = stripTitleNoise(rawTitle);
+    if (rawNoiseKey && seenPrefixKeys.has(rawNoiseKey)) return rawTitle;
     prefixes.sort((a, b) => b.length - a.length);
-    for (const prefix of prefixes) {
-      const re = new RegExp(`^${escapeRegExp(prefix)}(?:\\s*:\\s*|\\s+(?=["'\u201c\u300c]|[^\\(\\[\\{\\s])|\\s*(?=["\u201c\u300c]))`, "i");
-      const m = rawTitle.match(re);
-      if (!m) continue;
-      let rest = rawTitle.slice(m[0].length).trim();
-      if (!rest) continue;
-      for (const [opener, closer] of OUTER_QUOTE_PAIRS) {
-        if (rest.startsWith(opener)) {
-          let searchFrom = opener.length;
-          let endIdx = -1;
-          for (;;) {
-            const candEnd = rest.indexOf(closer, searchFrom);
-            if (candEnd === -1) break;
-            const after = candEnd + closer.length;
-            if (after === rest.length || /\s/.test(rest[after]) || "([{,.;:!?".includes(rest[after])) {
-              endIdx = candEnd;
-              break;
-            }
-            searchFrom = after;
-          }
-          if (endIdx > opener.length) {
-            const inner = rest.slice(opener.length, endIdx).trim();
-            const tail = rest.slice(endIdx + closer.length).trim();
-            rest = `${inner} ${tail}`.trim();
-          }
+    const prefixEntries = prefixes.map(p => [p, p.toLowerCase()]);
+    let cur = rawTitle;
+    let strippedAny = false;
+    const maxSteps = Math.min(Math.max(1, prefixEntries.length), 12);
+    for (let step = 0; step < maxSteps; step += 1) {
+      let matchedRest = null;
+      for (const [prefix, prefixLower] of prefixEntries) {
+        const end = matchLeadingPrefixEnd(cur, prefix, prefixLower);
+        if (end === null) continue;
+        const rest = consumeLeadingPrefixSep(cur, end);
+        if (rest) {
+          matchedRest = rest;
           break;
         }
       }
-      const cleaned = rest.replace(NOISE_BRACKET_RE, " ").replace(/\s+/g, " ").trim();
-      if (cleaned && normKey(cleaned)) return cleaned;
+      if (matchedRest === null) break;
+      cur = matchedRest.trim();
+      strippedAny = true;
+      if (!cur) return rawTitle;
     }
+    if (!strippedAny) return rawTitle;
+    const unwrapped = unwrapLeadingQuotedTitle(cur);
+    const cleaned = unwrapped.replace(NOISE_BRACKET_RE, " ").replace(/\s+/g, " ").trim();
+    if (cleaned && normKey(cleaned)) return cleaned;
     return rawTitle;
   }
 
@@ -511,9 +636,9 @@
       if (!innerRaw || FEAT_PREFIX_RE.test(innerRaw)) continue;
       if (!CJK_HANGUL_RE.test(innerRaw) || editionMarkerSet(innerRaw).size > 0) continue;
       let inner = stripTrailingBalancedParens(innerRaw);
-      inner = inner.replace(NOISE_BRACKET_RE, " ").replace(FEAT_TAIL_RE, "").trim();
+      inner = inner.replace(NOISE_BRACKET_RE, " ").replace(FEAT_TAIL_RE, "$1").trim();
       for (;;) {
-        let next = inner.replace(TRAILING_PAREN_RE, "").trim();
+        let next = stripTrailingBracket(inner);
         if (next === inner) next = stripTrailingBalancedParens(inner);
         if (next === inner) break;
         inner = next;
@@ -544,10 +669,10 @@
   function cleanFallbackTitle(text) {
     let cleaned = String(text || "")
       .replace(NOISE_BRACKET_RE, " ")
-      .replace(DASH_QUALIFIER_RE, "")
+      .replace(DASH_QUALIFIER_RE, "$1")
       .trim();
     for (;;) {
-      let next = cleaned.replace(TRAILING_PAREN_RE, "").trim();
+      let next = stripTrailingBracket(cleaned);
       if (next === cleaned) next = stripTrailingBalancedParens(cleaned);
       if (next === cleaned) break;
       cleaned = next;
@@ -559,7 +684,7 @@
     const [withoutBrackets, aliases] = splitArtistBrackets(text);
     const parts = [];
     for (const cand of [cleanArtistLabel(withoutBrackets), ...aliases]) {
-      for (const chunk of cand.split(ARTIST_SPLIT_RE)) {
+      for (const chunk of splitArtistTokens(cand)) {
         const norm = normKey(cleanArtistLabel(chunk));
         if (norm) parts.push(norm);
       }
@@ -575,6 +700,17 @@
     const pr = new Set(artistParts(ref));
     const pc = artistParts(cand);
     return pc.some(part => pr.has(part));
+  }
+
+  function isCrossScriptAlias(primary, alias) {
+    const pNorm = normKey(primary);
+    const aNorm = normKey(alias);
+    if (!pNorm || !aNorm || pNorm === aNorm) return false;
+    const pCjk = CJK_HANGUL_RE.test(pNorm);
+    const aCjk = CJK_HANGUL_RE.test(aNorm);
+    const pAscii = /^[\x00-\x7f]+$/.test(pNorm);
+    const aAscii = /^[\x00-\x7f]+$/.test(aNorm);
+    return (pCjk && aAscii) || (aCjk && pAscii);
   }
 
   function hasAppleSong(seg) {
@@ -641,11 +777,22 @@
         } catch (_) {}
       }
       if (!resolved) {
-        const refArtist = typeof seg.track.artist === "string" ? seg.track.artist.trim() : "";
-        const refTitle = typeof seg.track.title === "string" ? seg.track.title.trim() : "";
+        let refArtist = typeof seg.track.artist === "string" ? seg.track.artist.trim() : "";
+        let refTitle = typeof seg.track.title === "string" ? seg.track.title.trim() : "";
         const channelLabel = typeof seg.track.channel === "string" ? seg.track.channel.trim() : "";
         const isTopic = / - Topic$/i.test(channelLabel);
         const isYouTube = seg.track.source === "youtube";
+        const rawChannelArtist = (isYouTube && channelLabel && !isTopic) ? cleanArtistLabel(channelLabel) : "";
+        const rawChanKey = rawChannelArtist ? normKey(rawChannelArtist) : "";
+        const channelArtist = (rawChannelArtist && rawChanKey !== "unknown artist" && rawChanKey !== "spotify" && rawChanKey !== "soundcloud") ? rawChannelArtist : "";
+        if (isYouTube && !isTopic && refArtist && refTitle && isPureTitleNoise(refTitle) && stripTitleNoise(refArtist)) {
+          const featArtist = extractFeatArtist(refArtist);
+          if (channelArtist || featArtist) {
+            refTitle = unwrapLeadingQuotedTitle(refArtist);
+            refArtist = featArtist || channelArtist;
+          }
+        }
+        const channelAlias = (channelArtist && isCrossScriptAlias(refArtist, channelArtist)) ? channelArtist : "";
         if (refArtist && refTitle && segSeconds !== null && !DERIVATIVE_ONLY_RE.test(refTitle)) {
           const effectiveTitle = stripLeadingArtist(refArtist, refTitle);
           const [artistWithoutBrackets, aliases] = splitArtistBrackets(refArtist);
@@ -657,11 +804,12 @@
           const swappedTitle = (isYouTube && !isTopic) ? cleanArtistLabel(refArtist) : "";
           const cleanBaseTitle = cleanFallbackTitle(effectiveTitle);
           const innerTitle = extractBilingualInnerTitle(refTitle) || extractBilingualInnerTitle(effectiveTitle);
-          const artistSplitParts = cleanArtistBase.split(ARTIST_SPLIT_RE).map(p => p.trim()).filter(Boolean);
+          const artistSplitParts = splitArtistTokens(cleanArtistBase);
           const rawTerms = [`${refArtist} ${refTitle}`];
           if (cleanBaseTitle) rawTerms.push(`${aliasOrArtist} ${cleanBaseTitle}`);
           if (innerTitle) rawTerms.push(`${aliasOrArtist} ${innerTitle}`);
           if (effectiveTitle && effectiveTitle !== refTitle) rawTerms.push(`${aliasOrArtist} ${effectiveTitle}`);
+          if (channelAlias) rawTerms.push(`${channelAlias} ${cleanBaseTitle || effectiveTitle || refTitle}`);
           if (artistSplitParts.length >= 2) {
             rawTerms.push(`${artistSplitParts[artistSplitParts.length - 1]} ${cleanBaseTitle || effectiveTitle || refTitle}`);
             rawTerms.push(`${artistSplitParts[0]} ${cleanBaseTitle || effectiveTitle || refTitle}`);
@@ -676,7 +824,7 @@
             if (!key || seenTerms.has(key)) continue;
             seenTerms.add(key);
             terms.push(term);
-            if (terms.length >= 4) break; // primary + up to 3 fallback terms
+            if (terms.length >= 5) break; // primary + up to 4 fallback terms
           }
           const refExact = stripTitleNoise(refTitle);
           const refEffectiveExact = stripTitleNoise(effectiveTitle);
@@ -691,9 +839,64 @@
             list.sort((a, b) => (a.rank - b.rank) || (a.delta - b.delta));
             return list[0];
           };
+          const swappedTitleNorm = swappedTitle ? stripTitleNoise(swappedTitle) : "";
+          const scoreCandidates = (items, { tier1, tier2, swappedHits, skipExclude = true }) => {
+            for (const item of Array.isArray(items) ? items : []) {
+              const sid = String(item?.id || "");
+              const attrs = item?.attributes;
+              if (!APPLE_SONG_RE.test(sid) || (skipExclude && sid === excludeSongId) || !attrs?.playParams) continue;
+              if (!Number.isFinite(attrs.durationInMillis)) continue;
+              const candTitle = attrs.name || "";
+              const seconds = attrs.durationInMillis > 0 ? attrs.durationInMillis / 1000 : null;
+              const isrc = typeof attrs.isrc === "string" ? attrs.isrc.replace(/-/g, "").trim().toUpperCase() : "";
+              const delta = Math.abs(attrs.durationInMillis / 1000 - segSeconds);
+              const primaryArtistMatch = artistMatches(refArtist, attrs.artistName || "");
+              const channelArtistMatch = !primaryArtistMatch && Boolean(channelAlias)
+                && isCrossScriptAlias(refArtist, channelAlias)
+                && artistMatches(channelAlias, attrs.artistName || "");
+              if (editionsCompatible(refTitle, candTitle) && (primaryArtistMatch || channelArtistMatch)) {
+                const candExact = stripTitleNoise(candTitle);
+                const candCore = coreTitleKey(candTitle);
+                const candInner = extractBilingualInnerTitle(candTitle);
+                const exactTitle = Boolean((refExact && candExact === refExact) || (refEffectiveExact && candExact === refEffectiveExact));
+                if (delta <= YOUTUBE_CATALOG_MAX_DELTA_SECONDS && exactTitle) {
+                  (primaryArtistMatch ? tier1 : tier2).push({ rank: 0, delta, id: sid, seconds, isrc });
+                  continue;
+                }
+                if (delta <= CROSS_SERVICE_MAX_DELTA_SECONDS) {
+                  const coreMatch = Boolean((refCore && refCore === candCore) || (refEffectiveCore && refEffectiveCore === candCore));
+                  const innerMatch = Boolean(
+                    (refInnerNorm && candExact === refInnerNorm)
+                    || (candInner && (refExact === stripTitleNoise(candInner) || refEffectiveExact === stripTitleNoise(candInner)))
+                  );
+                  if (coreMatch || innerMatch) {
+                    (primaryArtistMatch ? tier1 : tier2).push({ rank: 1, delta, id: sid, seconds, isrc });
+                    continue;
+                  }
+                }
+                if (primaryArtistMatch && delta <= YOUTUBE_EXTENDED_TAIL_MAX_DELTA_SECONDS) {
+                  if (exactTitle) {
+                    tier2.push({ rank: 0, delta, id: sid, seconds, isrc });
+                  } else if (refHasEdition) {
+                    const candLiveCore = coreTitleKey(candTitle, true);
+                    if ((refLiveCore && refLiveCore === candLiveCore) || (refEffectiveLiveCore && refEffectiveLiveCore === candLiveCore)) {
+                      tier2.push({ rank: 1, delta, id: sid, seconds, isrc });
+                    }
+                  }
+                }
+              } else if (
+                swappedArtist && swappedTitleNorm && normKey(swappedArtist) !== normKey(swappedTitle)
+                && delta <= YOUTUBE_CATALOG_MAX_DELTA_SECONDS
+                && editionsCompatible(`${swappedTitle} ${refTitle}`, candTitle)
+                && artistMatches(swappedArtist, attrs.artistName || "")
+                && stripTitleNoise(candTitle) === swappedTitleNorm
+              ) {
+                swappedHits.push({ rank: 0, delta, id: sid, seconds, isrc });
+              }
+            }
+          };
           const tier2 = [];
           const swappedHits = [];
-          const swappedTitleNorm = swappedTitle ? stripTitleNoise(swappedTitle) : "";
           for (const term of terms) {
             const tier1 = [];
             try {
@@ -701,54 +904,7 @@
                 types: "songs", term, limit: 5,
               });
               const items = resp?.data?.results?.songs?.data || resp?.results?.songs?.data || [];
-              for (const item of Array.isArray(items) ? items : []) {
-                const sid = String(item?.id || "");
-                const attrs = item?.attributes;
-                if (!APPLE_SONG_RE.test(sid) || sid === excludeSongId || !attrs?.playParams) continue;
-                if (!Number.isFinite(attrs.durationInMillis)) continue;
-                const candTitle = attrs.name || "";
-                const seconds = attrs.durationInMillis > 0 ? attrs.durationInMillis / 1000 : null;
-                const delta = Math.abs(attrs.durationInMillis / 1000 - segSeconds);
-                if (editionsCompatible(refTitle, candTitle) && artistMatches(refArtist, attrs.artistName || "")) {
-                  const candExact = stripTitleNoise(candTitle);
-                  const candCore = coreTitleKey(candTitle);
-                  const candInner = extractBilingualInnerTitle(candTitle);
-                  const exactTitle = Boolean((refExact && candExact === refExact) || (refEffectiveExact && candExact === refEffectiveExact));
-                  if (delta <= YOUTUBE_CATALOG_MAX_DELTA_SECONDS && exactTitle) {
-                    tier1.push({ rank: 0, delta, id: sid, seconds });
-                    continue;
-                  }
-                  if (delta <= CROSS_SERVICE_MAX_DELTA_SECONDS) {
-                    const coreMatch = Boolean((refCore && refCore === candCore) || (refEffectiveCore && refEffectiveCore === candCore));
-                    const innerMatch = Boolean(
-                      (refInnerNorm && candExact === refInnerNorm)
-                      || (candInner && (refExact === stripTitleNoise(candInner) || refEffectiveExact === stripTitleNoise(candInner)))
-                    );
-                    if (coreMatch || innerMatch) {
-                      tier1.push({ rank: 1, delta, id: sid, seconds });
-                      continue;
-                    }
-                  }
-                  if (delta <= YOUTUBE_EXTENDED_TAIL_MAX_DELTA_SECONDS) {
-                    if (exactTitle) {
-                      tier2.push({ rank: 0, delta, id: sid, seconds });
-                    } else if (refHasEdition) {
-                      const candLiveCore = coreTitleKey(candTitle, true);
-                      if ((refLiveCore && refLiveCore === candLiveCore) || (refEffectiveLiveCore && refEffectiveLiveCore === candLiveCore)) {
-                        tier2.push({ rank: 1, delta, id: sid, seconds });
-                      }
-                    }
-                  }
-                } else if (
-                  swappedArtist && swappedTitleNorm && normKey(swappedArtist) !== normKey(swappedTitle)
-                  && delta <= YOUTUBE_CATALOG_MAX_DELTA_SECONDS
-                  && editionsCompatible(`${swappedTitle} ${refTitle}`, candTitle)
-                  && artistMatches(swappedArtist, attrs.artistName || "")
-                  && stripTitleNoise(candTitle) === swappedTitleNorm
-                ) {
-                  swappedHits.push({ rank: 0, delta, id: sid, seconds });
-                }
-              }
+              scoreCandidates(items, { tier1, tier2, swappedHits });
             } catch (_) {}
             const best1 = pickBest(tier1);
             if (best1) {
@@ -769,6 +925,41 @@
             if (best2) {
               resolved = best2.id;
               resolvedSeconds = best2.seconds;
+            }
+          }
+          if (!resolved && storefront !== "us") {
+            const usTerm = `${aliasOrArtist} ${cleanBaseTitle || effectiveTitle || refTitle}`.trim();
+            if (usTerm) {
+              try {
+                const usResp = await mkInstance.api.music("/v1/catalog/us/search", {
+                  types: "songs", term: usTerm, limit: 5,
+                });
+                const usItems = usResp?.data?.results?.songs?.data || usResp?.results?.songs?.data || [];
+                const usTier1 = [];
+                const usTier2 = [];
+                const usSwapped = [];
+                scoreCandidates(usItems, { tier1: usTier1, tier2: usTier2, swappedHits: usSwapped, skipExclude: false });
+                const usHit = pickBest(usTier1) || pickBest(usSwapped) || pickBest(usTier2);
+                const usIsrc = usHit?.isrc || "";
+                if (/^[A-Z0-9]{12}$/.test(usIsrc)) {
+                  const targetResp = await mkInstance.api.music(`/v1/catalog/${storefront}/songs`, { "filter[isrc]": usIsrc });
+                  const targetItems = targetResp?.data?.data || targetResp?.data || [];
+                  for (const item of Array.isArray(targetItems) ? targetItems : []) {
+                    const sid = String(item?.id || "");
+                    const attrs = item?.attributes;
+                    if (!APPLE_SONG_RE.test(sid) || sid === excludeSongId || !attrs?.playParams) continue;
+                    const itemIsrc = typeof attrs.isrc === "string" ? attrs.isrc.replace(/-/g, "").trim().toUpperCase() : "";
+                    if (itemIsrc !== usIsrc) continue;
+                    if (segSeconds !== null && Number.isFinite(attrs.durationInMillis)
+                        && Math.abs(attrs.durationInMillis / 1000 - segSeconds) > ISRC_MAX_DELTA_SECONDS) continue;
+                    resolved = sid;
+                    if (Number.isFinite(attrs.durationInMillis) && attrs.durationInMillis > 0) {
+                      resolvedSeconds = attrs.durationInMillis / 1000;
+                    }
+                    break;
+                  }
+                }
+              } catch (_) {}
             }
           }
         }

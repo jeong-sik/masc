@@ -12,6 +12,9 @@ related: ["a-keeper-uses-slack-to-the-full", "a-keeper-answers-slack-with-rich-b
 
 # Slack 에서 시작한 질문은 Slack 에 보이고, 버튼으로 답한다
 
+> 2026-12-22 현재 [Slack 질문과 승인](../guides/slack-keeper-app.ko.md)은 Keeper에 등록된 주인이 처리한다.
+> 단일 선택 버튼, 드롭다운, 여러 항목을 모아 보내는 선택이 가능하다. 메시지와 현재 권한을 다시 확인한다.
+
 - 코드 기준: main `719a9c4ce42`.
 - **정한 것**: 질문이 돌아갈 곳(D1), Slack 에 질문을 올리는 주체와 모양(D2), 누가 누를 수 있나(D3), 누른 뒤 순서(D4), 하지 않는 것(§4).
 - **바뀌는 동작**: Slack 대화 턴에서 `masc_ask` 를 부르면 그 스레드에 질문 메시지가 올라간다. 대시보드에서 답해도 Keeper 는 Slack 스레드로 이어 말한다.

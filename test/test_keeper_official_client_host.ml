@@ -1985,6 +1985,55 @@ let test_resolve_degrades_instead_of_failing_the_turn () =
           ~none_supported:false))
 ;;
 
+let test_native_none_fallback_helpers () =
+  let write_profile ~base_path ~name ?native () =
+    let path = Config_dir_resolver.keeper_toml_path_for_base_path ~base_path name in
+    Fs_compat.mkdir_p (Filename.dirname path);
+    let native_section =
+      match native with
+      | None -> ""
+      | Some value -> Printf.sprintf "\n[keeper.tools]\nnative = %S\n" value
+    in
+    Out_channel.with_open_bin path (fun output ->
+      output_string
+        output
+        (Printf.sprintf
+           "[keeper]\ninstructions = %S\n%s"
+           (name ^ " fixture instructions")
+           native_section))
+  in
+  with_declared_keepers [ "fallback-unset" ] @@ fun ~base_path ->
+  write_profile ~base_path ~name:"fallback-none" ~native:"none" ();
+  write_profile ~base_path ~name:"fallback-read" ~native:"read" ();
+  check bool "unset profile allows native=none fallback" true
+    (Host.profile_allows_native_none_fallback
+       ~base_path
+       ~keeper_name:"fallback-unset");
+  check bool "explicit native=none profile allows fallback" true
+    (Host.profile_allows_native_none_fallback
+       ~base_path
+       ~keeper_name:"fallback-none");
+  check bool "explicit native=read profile blocks fallback" false
+    (Host.profile_allows_native_none_fallback
+       ~base_path
+       ~keeper_name:"fallback-read");
+  check bool "undeclared keeper blocks fallback" false
+    (Host.profile_allows_native_none_fallback
+       ~base_path
+       ~keeper_name:"fallback-undeclared");
+  let accounts_dir =
+    Filename.concat (Common.masc_dir_from_base_path ~base_path) "accounts"
+  in
+  Runtime_account_access.For_testing.with_published
+    (Runtime_account_access.Host_tool { base_path })
+    (fun () ->
+       check bool "workspace without .masc/accounts allows native reads" false
+         (Host.workspace_requires_native_none ~keeper_name:"fallback-unset");
+       Fs_compat.mkdir_p accounts_dir;
+       check bool "workspace with .masc/accounts requires native=none" true
+         (Host.workspace_requires_native_none ~keeper_name:"fallback-unset"))
+;;
+
 (* #30408 review: the two refusal branches have different lifetimes, so
    their reporting cadence must differ. [full] under a non-yolo approval
    mode is turn state — publish every affected turn. [none] on a client
@@ -4116,6 +4165,10 @@ let () =
             "static contradiction reports once until re-armed"
             `Quick
             test_static_contradiction_reports_once_until_rearmed
+        ; test_case
+            "native=none fallback helpers reflect accounts and profile"
+            `Quick
+            test_native_none_fallback_helpers
         ] )
     ; ( "reasoning effort"
       , [ test_case

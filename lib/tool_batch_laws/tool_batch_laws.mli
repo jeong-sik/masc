@@ -159,6 +159,10 @@ module Resource :
     ('a1 -> bool) -> ('a1 -> 'a2) -> ('a1 -> 'a2 list) -> ('a2 -> 'a2 ->
     bool) -> 'a1 -> 'a1 -> bool
 
+  val read_nodes :
+    int -> ('a1, 'a2) scoped_node list -> ('a1 * 'a2 list) list -> ('a1, 'a2)
+    scoped_node list
+
   val conflict : ('a1, 'a2) model -> 'a1 -> 'a1 -> bool
 
   val access_of : ('a1, 'a2) model -> 'a1 -> access
@@ -168,6 +172,13 @@ module Resource :
   val probe : ('a1, 'a2) model -> access -> 'a1 -> int list
 
   val request : ('a1, 'a2) model -> 'a1 -> int list
+
+  val readers : ('a1, 'a2) model -> 'a1 list -> bool
+
+  val same_primary_writer :
+    ('a1, 'a2) model -> 'a1 -> ('a3 * 'a1 list) -> bool
+
+  val common_writer : ('a1, 'a2) model -> ('a3 * 'a1 list) list -> bool
 
   val group :
     ('a1, 'a2) model -> ('a3 * 'a1 list) list -> ('a3, 'a1) scoped_group

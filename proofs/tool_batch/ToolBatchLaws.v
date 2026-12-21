@@ -812,6 +812,16 @@ Module Resource.
       else conflicts_with equal r (parents left)
     else false.
 
+  (** A read-only region has no edges. Reuse the node constructor on
+      the empty candidate list and retain every original claim. *)
+  Fixpoint read_nodes {A R : Type} (next : nat) (visited : list (scoped_node A R))
+      (calls : list (A * list R)) :=
+    match calls with
+    | [] => rev visited
+    | current :: rest =>
+        read_nodes (S next) (make_node_rev (fun _ _ => false) next current [] :: visited) rest
+    end.
+
   Section Model.
     Context {R I : Type} (m : model R I).
 
@@ -871,12 +881,78 @@ Module Resource.
           * apply (requested left); [exact Hw|]. right. left. reflexivity.
     Qed.
 
+    Definition readers (claims : list R) :=
+      forallb (fun x => negb (writes m x)) claims.
+
+    Lemma read_pair :
+      forall xs ys, readers xs = true -> readers ys = true ->
+      scopes_conflict conflict xs ys = false.
+    Proof.
+      intros xs ys Hx Hy. unfold readers in Hx, Hy.
+      rewrite forallb_forall in Hx, Hy. rewrite scopes_conflict_exact.
+      destruct (existsb _ xs) eqn:H; [|reflexivity].
+      apply existsb_exists in H as [x [Hxin H]].
+      apply existsb_exists in H as [y [Hyin H]].
+      specialize (Hx x Hxin). specialize (Hy y Hyin).
+      apply negb_true_iff in Hx, Hy. unfold conflict, claims_conflict in H.
+      rewrite Hx, Hy in H. discriminate.
+    Qed.
+
+    Lemma read_nodes_exact :
+      forall A (calls : list (A * list R)) next visited,
+        forallb (fun c => readers (snd c)) calls = true ->
+        Forall (fun x => readers (node_scopes x) = true) visited ->
+        read_nodes next visited calls = build_nodes_rev conflict next visited calls.
+    Proof.
+      intros A calls. induction calls as [|current rest IH]; intros next visited Hcalls Hbefore;
+        [reflexivity|].
+      cbn [forallb] in Hcalls. apply andb_true_iff in Hcalls as [Hcurrent Hrest].
+      assert (Hempty : collect_edges conflict (snd current) visited [] 0 = ([], 0)).
+      { induction Hbefore as [|x xs Hx _ Htail]; [reflexivity|].
+        cbn [collect_edges]. rewrite read_pair by assumption. assumption. }
+      assert (Hnode : make_node_rev conflict next current visited = make_node_rev (fun _ _ => false) next current []).
+      { unfold make_node_rev. rewrite Hempty. reflexivity. }
+      cbn [read_nodes build_nodes_rev]. rewrite Hnode. apply IH; [assumption|].
+      constructor; assumption.
+    Qed.
+
+    Definition same_primary_writer {A : Type} (first : R) (call : A * list R) :=
+      match snd call with
+      | [] => false
+      | primary :: _ =>
+          writes m primary && same m (occupied m first) (occupied m primary)
+      end.
+
+    Definition common_writer {A : Type} (calls : list (A * list R)) :=
+      match calls with
+      | (_, primary :: _) :: rest =>
+          writes m primary && forallb (same_primary_writer primary) rest
+      | (_, []) :: _ | [] => false
+      end.
+
+    (** An isolated pair has no reusable search. A common primary writer
+        already hits the first comparison for every pair. Both use the
+        direct planner, which still checks every edge. *)
     Definition group {A : Type} (calls : list (A * list R)) : scoped_group A R :=
-      build_indexed_group conflict publish request calls.
+      match calls with
+      | [] | [_] | [_; _] => build_scoped_group conflict calls
+      | _ :: _ :: _ :: _ =>
+          if forallb (fun c => readers (snd c)) calls then
+            let planned := read_nodes 0 [] calls in
+            {| nodes := planned; batch_sizes := compute_batch_sizes planned |}
+          else if common_writer calls then build_scoped_group conflict calls
+          else build_indexed_group conflict publish request calls
+      end.
 
     Theorem group_exact : sound_identity -> forall A (calls : list (A * list R)),
       group calls = build_scoped_group conflict calls.
-    Proof. intros H A calls. apply indexed_group_exact. exact (keys_cover_conflicts H). Qed.
+    Proof.
+      intros H A [|x [|y [|z rest]]]; try reflexivity.
+      unfold group. destruct (forallb _ _) eqn:Hreads.
+      - rewrite read_nodes_exact by (assumption || constructor). reflexivity.
+      - destruct (common_writer _); [reflexivity|].
+        apply indexed_group_exact. exact (keys_cover_conflicts H).
+    Qed.
   End Model.
 End Resource.
 

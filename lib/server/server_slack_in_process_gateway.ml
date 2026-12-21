@@ -1381,6 +1381,18 @@ type guest_runner =
 
 let guest_runner : guest_runner Atomic.t = Atomic.make Not_running
 
+(* At boot the runner itself wakes the inboxes. On hot enable or app
+   registration, a previous wake may have found no app to answer with.
+   The runner waits for verification outside its shared slots. *)
+let wake_guest_inbox ~base_path ~keeper_name =
+  match Atomic.get guest_runner with
+  | Not_running -> ()
+  | Running wake ->
+    let engine_name = keeper_name in
+    if Sys.file_exists (Keeper_slack_guest_inbox.path ~base_path ~engine_name) then
+      wake ~engine_name
+;;
+
 (* Where a message was written, for a guest grant of a channel. A direct
    message and the app's Messages tab are both a person's one-to-one
    conversation with the app, and name no channel a grant could hold. *)
@@ -2362,6 +2374,7 @@ let keeper_bot_identity ~clock ~keeper_name ~bot_token =
     }
 
 module For_testing = struct
+  let wake_guest_inbox = wake_guest_inbox
   let submit_event = submit_event
   let with_sender_team = with_sender_team
   let submit_ambient_event = submit_ambient_event
@@ -2648,6 +2661,7 @@ let reload_keeper_app_locked ~state ~keeper_name ~app_token ~bot_token =
       let gateway_base_path = (Mcp_server.workspace_config state).Workspace.base_path in
       start_supervised_keeper_gateway { sup with state; gateway_base_path }
         (keeper_name, { Server_slack_keeper_apps.app_token; bot_token });
+      wake_guest_inbox ~base_path:gateway_base_path ~keeper_name;
       Ok ()
     | Never_started ->
       Slack_apps.upsert_keeper_app ~keeper_name (Slack_apps.Starting { bot_token });
@@ -2728,7 +2742,7 @@ let ensure_ingress (host : host_runtime) =
     host.ingress <- Some ingress;
     ingress
 
-let start_supervisor_for_host (host : host_runtime) =
+let start_supervisor_for_host ~resuming (host : host_runtime) =
   Slack_apps.begin_keeper_app_load ();
   let keeper_apps =
     try load_keeper_apps ~state:host.state with
@@ -2756,7 +2770,10 @@ let start_supervisor_for_host (host : host_runtime) =
     }
   in
   Stdlib.Mutex.protect controller_mu (fun () -> supervisor_state := Running sup);
-  List.iter (start_supervised_keeper_gateway sup) keeper_apps
+  List.iter (start_supervised_keeper_gateway sup) keeper_apps;
+  if resuming then
+    List.iter (fun (keeper_name, _) ->
+      wake_guest_inbox ~base_path:gateway_base_path ~keeper_name) keeper_apps
 
 let set_enabled ?commit_order ~enabled () =
   Eio_context.run_on_owner_domain (fun () ->
@@ -2804,7 +2821,7 @@ let set_enabled ?commit_order ~enabled () =
                   | Never_started | Stopped -> false)
               in
               try
-                if not already_running then start_supervisor_for_host host;
+                if not already_running then start_supervisor_for_host ~resuming:true host;
                 Gate_connector_announce.changed ~connector_id:Gate_connector_announce.slack;
                 Ok ()
               with
@@ -2877,7 +2894,7 @@ let start_gateways ~sw ~env ~state =
         Stdlib.Mutex.protect controller_mu (fun () -> supervisor_state := Stopped);
         Slack_apps.set_keeper_apps ~folder_problems:[] [];
         Log.Server.info "Slack connector disabled by [slack] enabled=false"
-      | Enabled -> start_supervisor_for_host host)
+      | Enabled -> start_supervisor_for_host ~resuming:false host)
 
 let start ~sw ~env ~state =
   match start_gateways ~sw ~env ~state with

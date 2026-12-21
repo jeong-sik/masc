@@ -5,6 +5,7 @@ module Conversation = Keeper_slack_guest_conversation
 module Inbox = Keeper_slack_guest_inbox
 module Walk = Keeper_slack_guest_walk
 module Notice = Server_slack_guest_notice
+module Gateway = Server_slack_in_process_gateway
 
 let ( let* ) = Result.bind
 
@@ -52,7 +53,7 @@ type deps =
       -> channel_id:string
       -> thread_ts:string
       -> text:string
-      -> (string, string) result
+      -> (string, Gateway.reply_failure) result
   ; send_ephemeral :
       authorize:(app_workspace:string -> bool)
       -> keeper_name:string
@@ -60,7 +61,7 @@ type deps =
       -> user_id:string
       -> thread_ts:string option
       -> text:string
-      -> (unit, string) result
+      -> (unit, Gateway.reply_failure) result
   }
 
 (* ---------------------------------------------------------------- *)
@@ -105,13 +106,13 @@ let tell deps ~engine_name (received : Line.received) notice =
   let event = Line.Event_id.to_string received.event_id in
   match deliver_notice deps received notice with
   | Ok () -> ()
-  | Error detail ->
+  | Error failure ->
     Log.Keeper.warn
       ~keeper_name:engine_name
       "slack guest notice not sent keeper=%s event=%s: %s"
       engine_name
       event
-      detail
+      (Gateway.reply_failure_to_string failure)
   | exception (Eio.Cancel.Cancelled _ as cancelled) -> raise cancelled
   | exception exn ->
     Log.Keeper.error
@@ -125,6 +126,12 @@ let tell deps ~engine_name (received : Line.received) notice =
 (* ---------------------------------------------------------------- *)
 (* One message                                                      *)
 (* ---------------------------------------------------------------- *)
+
+let withdrawn = function
+  | Gateway.Reply_not_sent Slack_rest_client.Delivery_withdrawn -> true
+  | Gateway.Reply_app_unreachable _
+  | Gateway.Reply_not_sent (Network _ | Http_status _ | Slack_api _ | Other _) -> false
+;;
 
 (* Which row the message still needs when the runner leaves it. *)
 type exit_line =
@@ -229,18 +236,20 @@ let process deps ~base_path inbox ~engine_name ({ Inbox.claim; received } : Inbo
       else None
     | After_answering -> leave ()
   in
+  let refused ~step ~notice ~detail =
+    Log.Keeper.info
+      ~keeper_name:engine_name
+      "slack guest refused on %s keeper=%s event=%s: %s"
+      step
+      engine_name
+      event
+      detail;
+    close Line.Executor_failure.Refused_on_recheck ~notice
+  in
   let judged_again ~step on_admitted =
     match deps.recheck received with
     | Still_admitted -> on_admitted ()
-    | Refused { notice; detail } ->
-      Log.Keeper.info
-        ~keeper_name:engine_name
-        "slack guest refused on %s keeper=%s event=%s: %s"
-        step
-        engine_name
-        event
-        detail;
-      close Line.Executor_failure.Refused_on_recheck ~notice
+    | Refused { notice; detail } -> refused ~step ~notice ~detail
     | Undecided detail ->
       Log.Keeper.warn
         ~keeper_name:engine_name
@@ -258,28 +267,38 @@ let process deps ~base_path inbox ~engine_name ({ Inbox.claim; received } : Inbo
     | Error error -> not_written "answering" error
     | Ok () ->
       stage := After_answering;
-      (match
-         deps.send
-           ~authorize:(fun ~app_workspace ->
-             String.equal app_workspace received.conversation.team_id
-             && match deps.recheck received with
-                | Still_admitted -> true
-                | Refused _ | Undecided _ -> false)
-           ~keeper_name:received.conversation.engine_name
-           ~channel_id:received.conversation.channel_id
-           ~thread_ts:(reply_thread received)
-           ~text:answer
-       with
-       | Error detail ->
+      (* The REST client accepts a boolean. Keep the decision that stopped
+         this attempt, without asking the gate a second time afterwards. *)
+      let refusal = ref None in
+      let authorize ~app_workspace =
+        String.equal app_workspace received.conversation.team_id
+        && match deps.recheck received with
+           | Still_admitted -> true
+           | Refused { notice; detail } ->
+             refusal := Some (notice, detail);
+             false
+           | Undecided _ -> false
+      in
+      let result =
+        deps.send ~authorize
+          ~keeper_name:received.conversation.engine_name
+          ~channel_id:received.conversation.channel_id
+          ~thread_ts:(reply_thread received)
+          ~text:answer
+      in
+      (match result, !refusal with
+       | Error failure, Some (notice, detail) when withdrawn failure ->
+         refused ~step:"delivery" ~notice ~detail
+       | Error failure, _ ->
          (* It may still have arrived, so nothing more is sent. *)
          Log.Keeper.warn
            ~keeper_name:engine_name
            "slack guest answer not sent keeper=%s event=%s: %s"
            engine_name
            event
-           detail;
+           (Gateway.reply_failure_to_string failure);
          close Line.Executor_failure.Send_failed ~notice:None
-       | Ok posted_ts ->
+       | Ok posted_ts, _ ->
          let recorded =
            let* reply_ts = Line.Ts.of_string posted_ts in
            let* keeper =

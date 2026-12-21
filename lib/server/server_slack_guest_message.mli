@@ -101,10 +101,11 @@ type deps =
       -> channel_id:string
       -> thread_ts:string
       -> text:string
-      -> (string, string) result
+      -> (string, Server_slack_in_process_gateway.reply_failure) result
         (** Calls [authorize] after the durable answering record and again
             before each network attempt. Posts to the thread for everyone in it: the [ts] of the posted
-            message, or why it was not sent. *)
+            message, or why it was not sent. Only a withdrawn request
+            caused by a refused recheck can safely send the gate's notice. *)
   ; send_ephemeral :
       authorize:(app_workspace:string -> bool)
       -> keeper_name:string
@@ -112,7 +113,7 @@ type deps =
       -> user_id:string
       -> thread_ts:string option
       -> text:string
-      -> (unit, string) result
+      -> (unit, Server_slack_in_process_gateway.reply_failure) result
         (** Posts what only [user_id] sees
             ({!Server_slack_in_process_gateway.send_ephemeral}). *)
   }

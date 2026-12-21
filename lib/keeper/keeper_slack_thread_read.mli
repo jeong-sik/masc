@@ -16,8 +16,8 @@
 val error_code_of_rest_error : Slack_rest_client.error -> Tool_args.error_code
 (** The tool error code of a failed Slack read. Only the kind
     of failure decides it: a transport failure or an HTTP error is an external
-    service problem, HTTP 429 is [Rate_limited], any refusal Slack reports in a
-    200 response is [Precondition_failed], and a response masc cannot read is
+    service problem, HTTP 429 is [Rate_limited], withdrawn access or a refusal
+    in a 200 response is [Precondition_failed], and a response masc cannot read is
     [Internal_error]. Slack's error string is never inspected; it is shown to
     the Keeper as it came. *)
 

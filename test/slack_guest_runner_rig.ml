@@ -44,7 +44,7 @@ let sender =
     }
 ;;
 
-let thread_key root_ts =
+let thread_key ?(engine_name = engine_name) root_ts =
   Conversation.key
     ~engine_name
     ~team_id
@@ -81,12 +81,34 @@ let message ?dm_thread conversation n : Line.received =
   }
 ;;
 
+let starting keeper_name = keeper_name, Slack_apps.Starting { bot_token = "test-" ^ keeper_name }
+
+let hello keeper_name =
+  let id = String.uppercase_ascii keeper_name in
+  let bot : Slack_app.bot_identity =
+    { bot_user_id = "U" ^ id; team_id; bot_app_id = "A" ^ id; bot_name = None; team_name = None }
+  in
+  match Slack_apps.claim_keeper_hello ~keeper_name ~bot ~app_id:(Some bot.bot_app_id) with
+  | Ok () -> ()
+  | Error _ -> fail "the fixture app did not open"
+;;
+
 let with_base_path f =
   Eio_main.run
   @@ fun env ->
   if not (Fs_compat.has_fs ()) then Fs_compat.set_fs (Eio.Stdenv.fs env);
   let base_path = Filename.temp_dir "slack-guest-runner-" "" in
-  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_path) (fun () -> f env base_path)
+  let previous = Env_config_slack.connector_state () in
+  Fun.protect
+    ~finally:(fun () ->
+      Slack_apps.set_keeper_apps ~folder_problems:[] [];
+      Env_config_slack.configure_connector previous;
+      Fs_compat.remove_tree base_path)
+    (fun () ->
+      Env_config_slack.configure_connector Enabled;
+      Slack_apps.set_keeper_apps ~folder_problems:[] [ starting engine_name ];
+      hello engine_name;
+      f env base_path)
 ;;
 
 let inbox base_path = ok "load" (Inbox.load ~base_path ~engine_name)

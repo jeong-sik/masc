@@ -32,7 +32,10 @@ val create
   -> t
 
 (** Forks a drain of the inbox of [engine_name] on the runner's switch and
-    returns at once. The first drain of an inbox in this run first removes
+    returns at once. Before opening the inbox or taking a slot, the drain
+    waits for this Keeper's Slack app to finish discovery and verification.
+    An unavailable app leaves the inbox untouched for a later wake.
+    The first drain of an inbox in this run first removes
     what stopped walks left ({!Keeper_slack_guest_walk.sweep_leftovers}),
     then starts the inbox for this run ({!Keeper_slack_guest_inbox.on_start})
     and tells each guest whose message acted before the restart that the

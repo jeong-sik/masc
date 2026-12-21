@@ -106,7 +106,8 @@ val guest_runner : guest_runner Atomic.t
 (** [Not_running] until the server's runner is made
     ({!Server_slack_guest_runner.start}), and again once it stops. Read
     each time the gateway ACKs a guest's message, after its [received] row
-    is durable. [Running] is woken for a new row, and for a duplicate event
+    is durable. An app starting again also wakes its existing guest inbox.
+    [Running] is woken for a new row, and for a duplicate event
     of a row already written, since the write or the wake of that row may
     have failed after the row landed. *)
 
@@ -124,8 +125,9 @@ type reply_failure =
           app that closed; a closed app stays closed while the server
           runs. *)
   | Reply_not_sent of Slack_rest_client.error
-      (** [chat.postMessage] or [chat.postEphemeral] failed. The message may
-          still have arrived. *)
+      (** [chat.postMessage] or [chat.postEphemeral] failed. A
+          [Delivery_withdrawn] proves no message went out. Other failures
+          may leave the outcome unknown. *)
 
 val reply_failure_to_string : reply_failure -> string
 
@@ -159,6 +161,9 @@ val send_ephemeral :
     {!send_reply}, only the bot token of [keeper_name]'s own app is used. *)
 
 module For_testing : sig
+  val wake_guest_inbox : base_path:string -> keeper_name:string -> unit
+  (** The wake issued by a hot enable or a newly registered Keeper app. *)
+
   val with_sender_team :
     clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
     ?user_directory:Slack_user_directory.t ->

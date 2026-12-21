@@ -254,6 +254,51 @@ let prepare ~home sign_in =
     Error (Printf.sprintf "could not prepare the Muse host HOME %s: %s" home detail)
 ;;
 
+(* What muse unpacks from its own binary into a data folder that lacks it, as
+   (path under the host's HOME, name in the shared folder). muse 1.5.0
+   unpacked 4,240 files and folders, 78 MB, on every start with an empty
+   HOME, and MASC deleted them with that HOME: 4.3 starts a minute on
+   2026-12-22. On the same busy machine the session opened after 14.0 s with
+   an empty HOME and after 4.3 to 5.4 s with these two folders shared. *)
+let unpacked_folders =
+  let data = Filename.concat (Filename.concat ".local" "share") muse_folder in
+  [ List.fold_left Filename.concat data [ "plugins"; "cache"; "builtin" ], "plugins"
+  ; List.fold_left Filename.concat data [ "skills"; "bundled" ], "skills"
+  ]
+;;
+
+let shared_folder_path = Filename.concat "official-clients" "muse-unpacked"
+
+let share_unpacked ~home ~config_dir =
+  let share (relative, name) =
+    let shared = Filename.concat shared_folder_path name in
+    let* () = ensure_folders ~home:config_dir shared in
+    let* () = ensure_folders ~home (Filename.dirname relative) in
+    place_link
+      ~path:(Filename.concat home relative)
+      ~target:(Filename.concat config_dir shared)
+  in
+  let failed detail =
+    Error (Printf.sprintf "could not share what muse unpacks with %s: %s" home detail)
+  in
+  try
+    Fs_compat.mkdir_p config_dir;
+    match
+      List.fold_left
+        (fun shared folder ->
+           let* () = shared in
+           share folder)
+        (Ok ())
+        unpacked_folders
+    with
+    | Ok () -> Ok ()
+    | Error detail -> failed detail
+  with
+  | Unix.Unix_error (error, fn, arg) ->
+    failed (Printf.sprintf "%s: %s %s" (Unix.error_message error) fn arg)
+  | Sys_error detail -> failed detail
+;;
+
 let host_environment ~home env =
   Array.to_list env
   |> List.filter (fun entry -> not (List.mem (entry_name entry) variables_left_out))

@@ -3800,7 +3800,8 @@ let start ?(on_initialize_error = ignore) ~sw ~proc_mgr ~clock ?fs ~(config : co
            Error (Invalid_config detail))
       | Muse_code ->
         (* A Keeper's host gets its Keeper's HOME, kept across starts; any
-           other host an empty one that goes with it. *)
+           other host an empty one that goes with it, where what muse unpacks
+           from its own binary is shared with the hosts before it. *)
         let* home, made_home =
           match muse_home with
           | Some home -> Ok (home, None)
@@ -3809,10 +3810,16 @@ let start ?(on_initialize_error = ignore) ~sw ~proc_mgr ~clock ?fs ~(config : co
               (fun home -> home, Some home)
               (create_isolated_workspace ~sw ~prefix:"muse-home" ())
         in
-        (match
-           Result.bind (Runtime_muse_home.operator_sign_in ~env:server_env) (fun sign_in ->
-             Runtime_muse_home.prepare ~home sign_in)
-         with
+        let prepared =
+          let* sign_in = Runtime_muse_home.operator_sign_in ~env:server_env in
+          let* () = Runtime_muse_home.prepare ~home sign_in in
+          match made_home, Env_config_core.masc_config_dir_opt () with
+          | None, (Some _ | None) -> Ok ()
+          | Some home, Some config_dir -> Runtime_muse_home.share_unpacked ~home ~config_dir
+          | Some _, None ->
+            Error "no user config directory is known (no absolute XDG_CONFIG_HOME and no HOME)"
+        in
+        (match prepared with
          | Ok () -> Ok (Runtime_muse_home.host_environment ~home env, None, None, made_home)
          | Error detail ->
            cleanup_gemini_dir ();

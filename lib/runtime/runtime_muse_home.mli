@@ -62,6 +62,28 @@ val prepare : home:string -> sign_in -> (unit, string) result
     the profile cannot be read, a folder on the way is not a folder, or a
     name is a folder; nothing else in [home] is touched. *)
 
+val share_unpacked : home:string -> config_dir:string -> (unit, string) result
+(** Keep a host whose [HOME] is made for one start from unpacking what muse
+    carries in its own binary once more. When they are missing, muse writes
+    its bundled skills into [.local/share/muse/skills/bundled] and its bundled
+    plugins into [.local/share/muse/plugins/cache/builtin]. Both names become
+    links into [<config_dir>/official-clients/muse-unpacked], which every such
+    host shares. Removing [home] removes the links and leaves the shared
+    folder.
+
+    What muse 1.5.0 does with the links (echo provider, 2026-12-22): the first
+    host fills the skills folder and later ones read it. The plugin cache
+    stays empty, since muse writes no plugin through a link; a host without it
+    offered the same commands and logged the same session as one with it.
+    Four hosts that started together on an empty shared folder, and one
+    started after another was killed while it unpacked, left the same files
+    as a single start. Each muse release adds its own files.
+
+    A Keeper's kept [HOME] has its own copy instead: its host may run tools
+    that write there. [config_dir] is the user's MASC config directory, made
+    when missing; the folders under it are made [0700]. [Error] when a folder
+    on the way is not a folder or a file operation fails. *)
+
 val variables_left_out : string list
 (** [XDG_CONFIG_HOME], [XDG_DATA_HOME], [XDG_STATE_HOME], [CODEX_HOME],
     [CLAUDE_CONFIG_DIR] and [TBH_USER_SKILLS_HOME]: the variables muse 1.4.25

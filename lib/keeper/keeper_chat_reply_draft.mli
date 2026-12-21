@@ -45,6 +45,13 @@ val settle : t -> Keeper_chat_events.reply_details -> t
 val preview : t -> string
 (** The open response's text, or [""] when no response is open. *)
 
+val stable_prefix : string -> string
+(** Text up to and including the last ASCII whitespace delimiter. *)
+
+val stable_preview : t -> string
+(** The same prefix from the live draft. A long open token is never
+    concatenated or scanned again to find the previous delimiter. *)
+
 val final : t -> Keeper_chat_blocks.connector_projection option
 (** What the channel keeps when the run finishes.
 
@@ -57,3 +64,18 @@ val final : t -> Keeper_chat_blocks.connector_projection option
 val answer_turn : t -> Ids.Turn_ref.t option
 (** The turn whose answer text {!final} leaves. [None] for a status, a turn
     without an answer, and text the server wrote without {!settle}. *)
+
+(** One stream's write budget. Clock readings and provider instructions
+    enter at the edge. A local batching interval can only skip previews. *)
+module Pacing : sig
+  type t
+  type decision = Send | Merge | Wait of float
+  val create : ?now:(unit -> float) -> unit -> t
+  val sent : t -> unit
+  val restart : t -> unit
+  (** Clear the previous draft's local interval, preserving any Retry-After. *)
+
+  val defer : t -> seconds:float -> unit
+  val remaining : t -> float
+  val plan : t -> Connector_laws.write_intent -> decision
+end

@@ -1530,20 +1530,16 @@ let persisted_reply_blocks ~reply ~turn_outcome media_blocks =
 
 type keeper_stream_terminal_status =
   | Stream_done
-  | Stream_error
-  | Stream_cancelled
-  | Stream_rejected
-  | Stream_reconciliation_required
+  | Stream_error of Keeper_chat_notice.t
+  | Stream_rejected of Keeper_chat_notice.t
 
 type keeper_request_terminal_status =
   | Request_stream of keeper_stream_terminal_status
 
 let keeper_stream_terminal_status_to_string = function
   | Stream_done -> "done"
-  | Stream_error -> "error"
-  | Stream_cancelled -> "cancelled"
-  | Stream_rejected -> "rejected"
-  | Stream_reconciliation_required -> "acceptance_uncertain"
+  | Stream_error _ -> "error"
+  | Stream_rejected _ -> "rejected"
 ;;
 
 let keeper_request_terminal_status_to_string = function
@@ -1551,9 +1547,8 @@ let keeper_request_terminal_status_to_string = function
 ;;
 
 let keeper_request_terminal_status_is_routine = function
-  | Request_stream (Stream_done | Stream_cancelled | Stream_reconciliation_required) ->
-    true
-  | Request_stream (Stream_error | Stream_rejected) -> false
+  | Request_stream Stream_done -> true
+  | Request_stream (Stream_error _ | Stream_rejected _) -> false
 ;;
 
 (* Events [push_worker_event] adds to the [worker_events] queue for
@@ -2228,7 +2223,7 @@ let process_single_turn_with_outcome_ref ~on_turn_ref ~batch_binding ~user_row_o
           in
           stage_completion
             (Completion_terminal
-               { status = Stream_error; body = detail; queued_outcome });
+               { status = Stream_error (Keeper_chat_notice.of_request failure); body = detail; queued_outcome });
           Tool_result.error
             ~failure_class:Tool_result.Runtime_failure
             ~tool_name:"masc_keeper_msg"
@@ -2380,7 +2375,7 @@ let process_single_turn_with_outcome_ref ~on_turn_ref ~batch_binding ~user_row_o
                  in
                  stage_completion
                    (Completion_terminal
-                      { status = Stream_error
+                      { status = Stream_error (Keeper_chat_notice.of_request failure)
                       ; body = err
                       ; queued_outcome
                       });
@@ -2513,7 +2508,7 @@ let process_single_turn_with_outcome_ref ~on_turn_ref ~batch_binding ~user_row_o
                       in
                       stage_completion
                         (Completion_terminal
-                           { status = Stream_error
+                           { status = Stream_error Keeper_chat_notice.uncertain
                            ; body = persist_error
                            ; queued_outcome
                            });
@@ -2524,10 +2519,17 @@ let process_single_turn_with_outcome_ref ~on_turn_ref ~batch_binding ~user_row_o
                         persist_error
                   | Ok queued_outcome ->
                    (match queued_outcome with
-                  | Some (Failed { detail; _ }) ->
+                  | Some (Failed { kind; detail }) ->
+                      let issue =
+                        match kind with
+                        | Turn_cancelled -> Keeper_chat_notice.interrupted
+                        | Transcript_persist_failed -> Keeper_chat_notice.uncertain
+                        | Turn_failed | No_visible_reply | Missing_turn_ref | Stream_projection_failed ->
+                          Keeper_chat_notice.unspecified
+                      in
                       stage_completion
                         (Completion_terminal
-                           { status = Stream_error
+                           { status = Stream_error issue
                            ; body = detail
                            ; queued_outcome
                       });
@@ -2557,22 +2559,22 @@ let process_single_turn_with_outcome_ref ~on_turn_ref ~batch_binding ~user_row_o
                              body)))))
         | Ok { disposition = Tool_result.Failed dispatch_failure_class
              ; body = err; terminal_failure; _ } ->
-            let failure_kind, turn_ref =
+            let failure_kind, turn_ref, issue =
               match terminal_failure with
               | Some (failure, turn_ref) ->
-                Keeper_request_failure.failure_kind failure, turn_ref
+                Keeper_request_failure.failure_kind failure, turn_ref, Keeper_chat_notice.of_request failure
               | None ->
-                let fallback_kind =
+                let fallback_kind, issue =
                   match dispatch_failure_class with
                   | Tool_result.Operator_cancelled ->
-                    Keeper_request_failure.Failure_kind.Cancelled
+                    Keeper_request_failure.Failure_kind.Cancelled, Keeper_chat_notice.interrupted
                   | Tool_result.Dependency_unavailable
                   | Tool_result.Policy_rejection
                   | Tool_result.Runtime_failure
                   | Tool_result.Workflow_rejection ->
-                    Keeper_request_failure.Failure_kind.No_answer
+                    Keeper_request_failure.Failure_kind.No_answer, Keeper_chat_notice.unspecified
                 in
-                fallback_kind, None
+                fallback_kind, None, issue
             in
             let persisted = persist_failure_reply ~failure_kind ?turn_ref err in
             let queued_outcome =
@@ -2595,7 +2597,7 @@ let process_single_turn_with_outcome_ref ~on_turn_ref ~batch_binding ~user_row_o
             in
             stage_completion
               (Completion_terminal
-                 { status = Stream_error; body = err; queued_outcome });
+                 { status = Stream_error issue; body = err; queued_outcome });
             Tool_result.error
               ~failure_class:dispatch_failure_class
               ~tool_name:"masc_keeper_msg"
@@ -2613,7 +2615,7 @@ let process_single_turn_with_outcome_ref ~on_turn_ref ~batch_binding ~user_row_o
             in
             stage_completion
               (Completion_terminal
-                 { status = Stream_error; body = err; queued_outcome });
+                 { status = Stream_error (Keeper_chat_notice.of_request failure); body = err; queued_outcome });
             Tool_result.error
               ~failure_class:Tool_result.Runtime_failure
               ~tool_name:"masc_keeper_msg"
@@ -2629,7 +2631,7 @@ let process_single_turn_with_outcome_ref ~on_turn_ref ~batch_binding ~user_row_o
       in
       publish_completion
         (Completion_terminal
-           { status = Stream_error
+           { status = Stream_error Keeper_chat_notice.unspecified
            ; body = detail
            ; queued_outcome = Some (Failed { kind = Turn_failed; detail })
            })
@@ -2668,7 +2670,7 @@ let process_single_turn_with_outcome_ref ~on_turn_ref ~batch_binding ~user_row_o
               let detail = Keeper_registry_types.operator_interrupt_detail in
               stage_completion
                 (Completion_terminal
-                   { status = Stream_error
+                   { status = Stream_error Keeper_chat_notice.interrupted
                    ; body = detail
                    ; queued_outcome = Some (ended_turn_outcome Turn_cancelled detail)
                    });
@@ -2685,7 +2687,7 @@ let process_single_turn_with_outcome_ref ~on_turn_ref ~batch_binding ~user_row_o
               in
               stage_completion
                 (Completion_terminal
-                   { status = Stream_error
+                   { status = Stream_error Keeper_chat_notice.unspecified
                    ; body = detail
                    ; queued_outcome = Some (ended_turn_outcome Turn_failed detail)
                    });
@@ -2712,7 +2714,7 @@ let process_single_turn_with_outcome_ref ~on_turn_ref ~batch_binding ~user_row_o
          in
          publish_completion
            (Completion_terminal
-              { status = Stream_rejected
+              { status = Stream_rejected (Keeper_chat_notice.of_request failure)
               ; body
               ; queued_outcome
               });
@@ -2906,34 +2908,7 @@ let process_single_turn_with_outcome_ref ~on_turn_ref ~batch_binding ~user_row_o
         consume_worker_events bridge_state
     | `Completion
         (Completion_terminal
-        { status = Stream_cancelled
-        ; body = message
-        ; queued_outcome
-        }) ->
-        let message = redact_text message in
-        quarantine_failed_stream bridge_state message;
-        publish_terminal ~status:(Request_stream Stream_cancelled) ~message ();
-        Keeper_chat_events.publish events Text_message_end;
-        Keeper_chat_events.publish events (Run_finished { run_id });
-        queued_outcome
-    | `Completion
-        (Completion_terminal
-        { status = Stream_reconciliation_required
-        ; body = message
-        ; queued_outcome
-        }) ->
-        let message = redact_text message in
-        publish_terminal
-          ~status:(Request_stream Stream_reconciliation_required)
-          ~message
-          ();
-        Keeper_chat_events.publish events (Text_delta {text=message; response=Server_text});
-        Keeper_chat_events.publish events Text_message_end;
-        Keeper_chat_events.publish events (Run_finished { run_id });
-        queued_outcome
-    | `Completion
-        (Completion_terminal
-        { status = ((Stream_error | Stream_rejected) as status)
+        { status = ((Stream_error issue | Stream_rejected issue) as status)
         ; body = err
         ; queued_outcome
         }) ->
@@ -2941,7 +2916,7 @@ let process_single_turn_with_outcome_ref ~on_turn_ref ~batch_binding ~user_row_o
         quarantine_failed_stream bridge_state err;
         publish_terminal ~status:(Request_stream status) ~message:err ();
         Keeper_chat_events.publish events Text_message_end;
-        Keeper_chat_events.publish events (Event_error { message = err });
+        Keeper_chat_events.publish events (Keeper_chat_events.event_error ~issue err);
         queued_outcome
     | `Completion (Completion_terminal { status = Stream_done; body; queued_outcome }) -> (
         try
@@ -3010,16 +2985,16 @@ let process_single_turn_with_outcome_ref ~on_turn_ref ~batch_binding ~user_row_o
         | Eio.Cancel.Cancelled _ as e -> raise e
         | Canonical_reply_payload_rejected error ->
             let message = canonical_reply_payload_error_to_string error in
-            publish_terminal ~status:(Request_stream Stream_error) ~message ();
+            publish_terminal ~status:(Request_stream (Stream_error Keeper_chat_notice.uncertain)) ~message ();
             Keeper_chat_events.publish events Text_message_end;
-            Keeper_chat_events.publish events (Event_error { message });
+            Keeper_chat_events.publish events (Keeper_chat_events.event_error ~issue:Keeper_chat_notice.uncertain message);
             Some (Failed { kind = Stream_projection_failed; detail = message })
         | exn ->
             let message = redact_text (Printexc.to_string exn) in
-            publish_terminal ~status:(Request_stream Stream_error) ~message ();
+            publish_terminal ~status:(Request_stream (Stream_error Keeper_chat_notice.uncertain)) ~message ();
             Keeper_chat_events.publish events Text_message_end;
             Keeper_chat_events.publish events
-              (Event_error { message });
+              (Keeper_chat_events.event_error ~issue:Keeper_chat_notice.uncertain message);
             Some (Failed { kind = Stream_projection_failed; detail = message }))
   in
   match consume_worker_events (empty_keeper_stream_bridge_state ~generation:content_generation ()) with
@@ -3603,7 +3578,7 @@ let operation_executor ~state ~clock ~turn_reactions : Keeper_owner.operation_ex
                                |> Result.map_error Imessage_applescript.error_to_string in
                              observe sent;
                              sent)
-                      | Keeper_chat_run_signal.Failed message ->
+                      | Keeper_chat_run_signal.Failed { message; _ } ->
                         settle_delivery (Error message)
                       | Keeper_chat_run_signal.Progress -> loop reply
                     in
@@ -3635,7 +3610,7 @@ let operation_executor ~state ~clock ~turn_reactions : Keeper_owner.operation_ex
                           (match reply with
                            | Some reply -> Keeper_event_queue.Delegate_replied reply
                            | None -> Keeper_event_queue.Delegate_no_reply))
-                   | Keeper_chat_run_signal.Failed message ->
+                   | Keeper_chat_run_signal.Failed { message; _ } ->
                      settle_delivery (Error message)
                    | Keeper_chat_run_signal.Progress -> loop reply
                  in

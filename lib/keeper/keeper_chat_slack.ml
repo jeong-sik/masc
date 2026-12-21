@@ -2634,9 +2634,9 @@ let adapter_loop_with_transport
            nothing for this channel; a checkpoint that also posted still
            leaves its status here. *)
         loop ()
-    | Event_error { message } ->
+    | Event_error { issue; _ } ->
         clear_approval_waits ~outcome_label:"오류로 취소됨" ();
-        let result = deliver_notice (Keeper_chat_run_signal.failure_notice message) in
+        let result = deliver_notice (Keeper_chat_run_signal.failure_notice issue) in
         settle_delivery result;
         on_visible_reply ~answer:None result;
         end_activity ();

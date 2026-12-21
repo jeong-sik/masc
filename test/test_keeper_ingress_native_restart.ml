@@ -394,6 +394,7 @@ streaming = false
       |> require "direct message" in
     let dispatched = Keeper_turn_dispatch_authority.run (fun admission_token ->
       Keeper_turn.handle_keeper_msg_admitted ~operation_id ~admission_token ~input_speaker:speaker
+        ~chat_writer:Slack_turn_admission_laws.Not_slack
         ~input_writers:[]
         ~input_marker:
           (match Keeper_input_marker.load_or_create ~dir:(Workspace.masc_dir config) with

@@ -439,6 +439,7 @@ let run_keeper_invocation_turn_admitted_inner
       ?approval_gate
       ?event_bus
       ?continuation_channel
+      ~chat_writer
       ~direct_message
       ctx
   : dispatch
@@ -1013,6 +1014,7 @@ let run_keeper_invocation_turn_admitted_inner
 		                                ~trajectory_acc
                                 ?event_bus
                                 ?continuation_channel
+                                ~chat_writer
                                 ()))
 		            in
                 let run_result = settlement.Keeper_agent_run.result in
@@ -1402,6 +1404,7 @@ let run_keeper_invocation_turn_admitted
       ?approval_gate
       ?event_bus
       ?continuation_channel
+      ~chat_writer
       ~direct_message
       ctx
   : dispatch
@@ -1479,6 +1482,7 @@ let run_keeper_invocation_turn_admitted
       ?approval_gate
       ?event_bus
       ?continuation_channel
+      ~chat_writer
       ~direct_message
       ctx
   in
@@ -1499,6 +1503,7 @@ let handle_keeper_msg_admitted
       ?approval_gate
       ?event_bus
       ?continuation_channel
+      ~chat_writer
       ctx
       direct_message
   =
@@ -1514,6 +1519,7 @@ let handle_keeper_msg_admitted
     ?approval_gate
     ?event_bus
     ?continuation_channel
+    ~chat_writer
     ~direct_message
     ctx
 ;;

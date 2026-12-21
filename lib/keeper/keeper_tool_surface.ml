@@ -825,6 +825,7 @@ let dispatch_keeper_msg_stream_admitted
       ?on_tool_result_ready
       ?approval_gate
       ?continuation_channel
+      ~chat_writer
       ctx
       ~message
       ~input_speaker
@@ -846,6 +847,7 @@ let dispatch_keeper_msg_stream_admitted
       ?on_tool_result_ready
       ?approval_gate
       ?continuation_channel
+      ~chat_writer
       ctx
       message
   in

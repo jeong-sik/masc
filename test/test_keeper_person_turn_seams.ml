@@ -2,7 +2,7 @@
    - source.v3 person_caller encoding/decoding and strict source.v2 hard-cut
    - batch non-coalescing across operator vs person, distinct users, and distinct stored_scopes
    - PAT checked at admit vs per-attempt stored_scope/owner/assignment recheck
-   - exhaustive channel & caller routing via Keeper_agent_run.resolve_turn_walk_owner ~continuation_channel:None
+   - exhaustive channel & caller routing via Keeper_agent_run.resolve_turn_walk_owner with no chat writer
    - Runtime_account_call.call_in_turn_of acquired before authorize_account + cancellation safety. *)
 
 open Authz_types
@@ -245,14 +245,14 @@ let test_a2_2_person_turn_seams () =
   in
   expect_operator_turn_refused
     "operator caller before publish"
-    (Masc.Keeper_agent_run.resolve_turn_walk_owner ~continuation_channel:None
+    (Masc.Keeper_agent_run.resolve_turn_walk_owner ~chat_writer:(lazy Masc.Slack_turn_admission_laws.Not_slack)
        ~keeper_name:"kp-any"
        ~turn_kind:Turn_record.Direct
        ~wake_reason:(Some Keeper_registry.Chat_request)
        ~person_caller:None);
   expect_operator_turn_refused
     "person caller before publish"
-    (Masc.Keeper_agent_run.resolve_turn_walk_owner ~continuation_channel:None
+    (Masc.Keeper_agent_run.resolve_turn_walk_owner ~chat_writer:(lazy Masc.Slack_turn_admission_laws.Not_slack)
        ~keeper_name:"kp-any"
        ~turn_kind:Turn_record.Direct
        ~wake_reason:(Some Keeper_registry.Chat_request)
@@ -614,7 +614,7 @@ let test_a2_2_person_turn_seams () =
           let check_walk label ~keeper_name ~turn_kind ~wake_reason ~person_caller check_fn =
             check_fn
               label
-              (Masc.Keeper_agent_run.resolve_turn_walk_owner ~continuation_channel:None
+              (Masc.Keeper_agent_run.resolve_turn_walk_owner ~chat_writer:(lazy Masc.Slack_turn_admission_laws.Not_slack)
                  ~keeper_name
                  ~turn_kind
                  ~wake_reason

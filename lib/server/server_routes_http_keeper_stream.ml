@@ -259,33 +259,54 @@ let approval_gate_for_speaker (speaker : Keeper_chat_store.speaker) ~create =
   | Keeper_chat_store.Keeper -> None
 
 (* The same four cases as [chat_speaker_of_request], as the typed speaker the
-   turn stamps on the User message it creates. The Librarian
-   reads the conversation, not the chat store, so the speaker has to travel
-   with the message. *)
-let input_person_of_parts ~sender ~channel ~channel_user_id ~channel_user_name =
-  match sender with
-  | Sender_keeper keeper_id -> Keeper_input_speaker.Keeper keeper_id
-  | Agent_session name -> Keeper_input_speaker.Agent_session name
-  | Route_speaker ->
-    if String.trim channel_user_id <> "" then
-      Keeper_input_speaker.External
-        { Keeper_input_speaker.channel =
-            (let ch = String.trim channel in
-             if ch = "" then "gate" else ch)
-        ; user_id = Some channel_user_id
-        ; user_name =
-            (let name = String.trim channel_user_name in
-             if name = "" then None else Some name)
-        }
+   turn stamps on the User message it creates, and a guest beside them. The
+   Librarian reads the conversation, not the chat store, so the speaker has
+   to travel with the message. [chat_writer] is the judgment the turn's
+   owner and principal read too: a writer it names a guest speaks as one,
+   and is never the owner, whatever the route's account field holds. *)
+let input_person_of_parts ~chat_writer ~sender ~channel ~channel_user_id ~channel_user_name =
+  let account () =
+    { Keeper_input_speaker.channel =
+        (let ch = String.trim channel in
+         if ch = "" then "gate" else ch)
+    ; user_id = (if String.trim channel_user_id = "" then None else Some channel_user_id)
+    ; user_name =
+        (let name = String.trim channel_user_name in
+         if name = "" then None else Some name)
+    }
+  in
+  match sender, (chat_writer : Keeper_turn_principal.chat_writer) with
+  | Sender_keeper keeper_id, _ -> Keeper_input_speaker.Keeper keeper_id
+  | Agent_session name, _ -> Keeper_input_speaker.Agent_session name
+  | Route_speaker, Slack_turn_admission_laws.Guest -> Keeper_input_speaker.Guest (account ())
+  | ( Route_speaker
+    , ( Slack_turn_admission_laws.Allowed (_ : Authz_types.User_id.t)
+      | Slack_turn_admission_laws.Refused
+      | Slack_turn_admission_laws.Zone_unreadable
+      | Slack_turn_admission_laws.Links_off
+      | Slack_turn_admission_laws.No_environment
+      | Slack_turn_admission_laws.Not_slack ) ) ->
+    if String.trim channel_user_id <> ""
+    then Keeper_input_speaker.External (account ())
     else Keeper_input_speaker.Owner
 
-let input_speaker_of_request payload =
+let input_speaker_of_request ~chat_writer payload =
   Keeper_input_speaker.Person
     (input_person_of_parts
+       ~chat_writer
        ~sender:payload.sender
        ~channel:payload.channel
        ~channel_user_id:payload.channel_user_id
        ~channel_user_name:payload.channel_user_name)
+
+(* Who wrote an operation's chat message, read from the zone once for the
+   turn that runs it (RFC a-slack-guest-speaks-in-the-keepers-chat-queue
+   §3.2). A source that does not decode is the error its payload would
+   give. *)
+let operation_chat_writer ~keeper_name (operation : Keeper_chat_operation.t) =
+  Keeper_chat_operation_payload.source_of_json operation.source
+  |> Result.map (fun (source : Keeper_chat_operation_payload.decoded_source) ->
+    Keeper_turn_principal.chat_writer ~keeper_name (Some source.continuation_channel))
 
 let combined_turn_instructions ~turn_instructions ~surface_context =
   let ctx_text =
@@ -574,6 +595,8 @@ type operation_payload =
   ; passive_quote : Keeper_chat_store.passive_quote option
       (* What the prompt quotes from the conversation's passive rows; the
          turn's user row records it. *)
+  ; chat_writer : Keeper_turn_principal.chat_writer
+      (* The judgment this operation's speaker was built from. *)
   }
 
 (* One member of a batch as the batch's turn reads it. [supplied_text] is
@@ -847,7 +870,8 @@ let operation_succeeded ~base_path ~keeper_name request_id =
 ;;
 
 let operation_payload_of_json ?base_path ?connector_source ?batch
-    ~media_store ~keeper_name ~operation_id ~input_marker ~received_at ~source ~input () =
+    ~media_store ~keeper_name ~operation_id ~input_marker ~chat_writer ~received_at ~source
+    ~input () =
   let open Result.Syntax in
   let resolved_base_path =
     match base_path, connector_source with
@@ -942,6 +966,7 @@ let operation_payload_of_json ?base_path ?connector_source ?batch
   let sender = request_sender_of_source source in
   let speaker =
     input_person_of_parts
+      ~chat_writer
       ~sender
       ~channel:source.channel
       ~channel_user_id:source.channel_user_id
@@ -1060,6 +1085,7 @@ let operation_payload_of_json ?base_path ?connector_source ?batch
     ; input_writers = Keeper_input_entry.writers entries
     ; input_marker
     ; passive_quote = Server_discord_turn_context.passive_quote passive
+    ; chat_writer
     }
 ;;
 
@@ -1140,6 +1166,7 @@ let execute_keeper_stream_tool_streaming
       ~agent_name
       ~message
       ~input_speaker
+      ~chat_writer
       ~input_writers
       ~input_marker
       ~continuation_channel
@@ -1183,6 +1210,7 @@ let execute_keeper_stream_tool_streaming
           ?approval_gate
           keeper_ctx
           ~continuation_channel
+          ~chat_writer
           ~message
           ~input_speaker
           ~input_writers
@@ -1611,6 +1639,9 @@ type turn_submission =
       ; input_marker : Keeper_input_marker.t
           (* The mark the rendered input's host lines open with. The turn
              names it in the Admitted Request Source. *)
+      ; chat_writer : Keeper_turn_principal.chat_writer
+          (* The judgment the turn's input speaker was built from. The turn
+             owner and the principal read the same one. *)
       }
 
 let queued_turn_failure_kind_to_string = function
@@ -2235,10 +2266,11 @@ let process_single_turn_with_outcome_ref ~on_turn_ref ~batch_binding ~user_row_o
             ~start_time
             detail
         in
-        let operation_id, admission_token, input_writers, input_marker =
+        let operation_id, admission_token, input_writers, input_marker, chat_writer =
           match submission with
-          | Owner_operation { operation_id; admission_token; input_writers; input_marker; _ } ->
-            operation_id, admission_token, input_writers, input_marker
+          | Owner_operation
+              { operation_id; admission_token; input_writers; input_marker; chat_writer; _ } ->
+            operation_id, admission_token, input_writers, input_marker, chat_writer
         in
         let payload_identity =
           let direct_target =
@@ -2289,7 +2321,8 @@ let process_single_turn_with_outcome_ref ~on_turn_ref ~batch_binding ~user_row_o
                 ~sw:request_sw
                 ~clock
                 state ~agent_name ~message:direct_message
-                ~input_speaker:(input_speaker_of_request payload) ~input_writers ~input_marker ~on_event
+                ~input_speaker:(input_speaker_of_request ~chat_writer payload) ~chat_writer
+                ~input_writers ~input_marker ~on_event
                 ~on_tool_stream_observation
                 ~on_tool_result_ready
                 ?approval_gate
@@ -3095,7 +3128,7 @@ let input_marker_of_operation ~base_path operation_id =
   |> Result.map (fun key -> Keeper_input_marker.of_operation key operation_id)
   |> Result.map_error Keeper_input_marker.error_to_string
 
-let persist_batch_user_rows ~base_dir ~keeper_name ~input_marker members =
+let persist_batch_user_rows ~base_dir ~keeper_name ~input_marker ~chat_writer_of members =
   let open Result.Syntax in
   match members with
   | [] | [_] -> Ok None
@@ -3103,10 +3136,11 @@ let persist_batch_user_rows ~base_dir ~keeper_name ~input_marker members =
       let* included = result in
       let* input = match operation.input with Some input -> Ok input
         | None -> Error "active batch member has no original input" in
+      let* chat_writer = chat_writer_of operation in
       let* decoded = operation_payload_of_json
         ~base_path:base_dir
         ~media_store:(Tool_blob_media_store.of_base_path ~base_path:base_dir)
-        ~keeper_name ~operation_id:operation.operation_id ~input_marker
+        ~keeper_name ~operation_id:operation.operation_id ~input_marker ~chat_writer
         ~received_at:operation.created_at
         ~source:operation.source ~input ()
         |> Result.map_error operation_payload_error_to_string in
@@ -3316,7 +3350,17 @@ let operation_executor ~state ~clock ~turn_reactions : Keeper_owner.operation_ex
       (match input_marker_of_operation ~base_path operation.operation_id with
        | Error detail -> failed Keeper_chat_operation.Store_unavailable detail
        | Ok input_marker ->
-      (match persist_batch_user_rows ~base_dir:(Mcp_server.workspace_config state).base_path ~keeper_name ~input_marker batch_members with
+      (* Who wrote each message is read once for this turn: the head's
+         judgment opens the turn, and a batch member's builds its speaker. *)
+      (match operation_chat_writer ~keeper_name operation with
+       | Error detail -> failed Keeper_chat_operation.Invalid_input detail
+       | Ok chat_writer ->
+      let chat_writer_of (member : Keeper_chat_operation.t) =
+        if Keeper_chat_operation.Operation_id.equal member.operation_id operation.operation_id
+        then Ok chat_writer
+        else operation_chat_writer ~keeper_name member
+      in
+      (match persist_batch_user_rows ~base_dir:(Mcp_server.workspace_config state).base_path ~keeper_name ~input_marker ~chat_writer_of batch_members with
        | Error detail -> failed Keeper_chat_operation.Delivery_failed detail
        | Ok batch_inputs ->
       let member_ids = List.map (fun (member : Keeper_chat_operation.t) -> member.operation_id) batch_members in
@@ -3339,6 +3383,7 @@ let operation_executor ~state ~clock ~turn_reactions : Keeper_owner.operation_ex
               ~keeper_name
               ~operation_id:operation.operation_id
               ~input_marker
+              ~chat_writer
               ~source:operation.source
               ~input ()
           with
@@ -3678,6 +3723,7 @@ let operation_executor ~state ~clock ~turn_reactions : Keeper_owner.operation_ex
                            operation_payload.source
                      ; input_writers = operation_payload.input_writers
                      ; input_marker = operation_payload.input_marker
+                     ; chat_writer = operation_payload.chat_writer
                      })
                 ~state
                 ~clock
@@ -3716,7 +3762,7 @@ let operation_executor ~state ~clock ~turn_reactions : Keeper_owner.operation_ex
                 | None -> Error "claimed operation disappeared before settlement") in
             operation_execution_of_outcome_with_ref
               ~failure_outcome_ref:(Option.map Ids.Turn_ref.to_string !recorded_turn_ref)
-              ~operation_state ~pending_continuation ~outcome ~delivery))))))
+              ~operation_state ~pending_continuation ~outcome ~delivery)))))))
 
   in
   match
@@ -4390,12 +4436,18 @@ module For_testing = struct
   let connector_turn_input ~base_path ~clock ~keeper_name ~operation_id ~received_at ~source ~input =
     let open Result.Syntax in
     let* input_marker = input_marker_of_operation ~base_path operation_id in
+    let* chat_writer =
+      Keeper_chat_operation_payload.source_of_json source
+      |> Result.map (fun (decoded : Keeper_chat_operation_payload.decoded_source) ->
+        Keeper_turn_principal.chat_writer ~keeper_name (Some decoded.continuation_channel))
+    in
     operation_payload_of_json
       ~connector_source:(base_path, clock)
       ~media_store:(Tool_blob_media_store.of_base_path ~base_path)
       ~keeper_name
       ~operation_id
       ~input_marker
+      ~chat_writer
       ~received_at
       ~source
       ~input

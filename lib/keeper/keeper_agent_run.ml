@@ -455,31 +455,9 @@ let refused_turn denial =
        (Runtime_account_access.Turn_refused (Authz_keeper_turn.Denied denial)))
 ;;
 
-(* A Slack message carries the account that wrote it, not a person. The
-   person is read from the link log here, when the turn starts, and not from
-   what the gateway saw when the message arrived: an unlink made while the
-   message waited in the queue stops the turn. The gateway's judgment of the
-   same account only decides whether to queue the message and what notice to
-   send (Server_slack_sender_gate). A guest is answered outside the Keeper's
-   turns (RFC a-keeper-answers-its-slack-guests §3.1), so an account that is
-   a guest now does not turn a queued message into a turn for anyone. *)
-let person_of_slack_route ~keeper_name
-    (route : Keeper_continuation_channel.t option)
-  : (Authz_types.User_id.t, Agent_core.Error.t) result
-  =
-  match Keeper_turn_principal.slack_route_decision ~keeper_name route with
-  | Some (Slack_sender_access.Linked_and_allowed person) -> Ok person
-  | Some
-      ( Slack_sender_access.Zone_uncertain (_ : Authz_zone.uncertain)
-      | Slack_sender_access.No_access_environment ) ->
-    refused_turn Authz_decision.Authorization_uncertain
-  | Some
-      ( Slack_sender_access.Guest { grant = _; linked = _ }
-      | Slack_sender_access.Not_linked
-      | Slack_sender_access.Linked_not_allowed (_ : Slack_sender_access.refusal)
-      | Slack_sender_access.Guest_refused { linked = _; refusal = _ }
-      | Slack_sender_access.Links_not_in_force )
-  | None -> refused_turn Authz_decision.Invocation_not_allowed
+let refusal_of_reason = function
+  | Slack_turn_admission_laws.Invocation_not_allowed -> Authz_decision.Invocation_not_allowed
+  | Slack_turn_admission_laws.Authorization_uncertain -> Authz_decision.Authorization_uncertain
 ;;
 
 let resolve_turn_walk_owner
@@ -487,17 +465,26 @@ let resolve_turn_walk_owner
       ~(turn_kind : Turn_record.turn_kind)
       ~(wake_reason : Keeper_registry.wake_reason option)
       ~(person_caller : Keeper_chat_operation_payload.person_caller option)
-      ~(continuation_channel : Keeper_continuation_channel.t option)
+      ~(chat_writer : Keeper_turn_principal.chat_writer Lazy.t)
   : (Keeper_turn_driver.walk_owner, Agent_core.Error.t) result
   =
   match Runtime_account_access.engine_keeper_admission keeper_name with
   | Runtime_account_access.Registered_operator_keeper ->
-    (match person_caller with
-     | Some _ ->
+    (match person_caller, turn_kind with
+     | Some _, (Turn_record.Direct | Turn_record.Autonomous) ->
        Error
          (Keeper_turn_driver.account_refused
             (Runtime_account_access.No_operator_keeper keeper_name))
-     | None -> Ok (Keeper_turn_driver.Fleet_keeper_turn { keeper_name }))
+     | None, Turn_record.Autonomous -> Ok (Keeper_turn_driver.Fleet_keeper_turn { keeper_name })
+     (* A direct turn reads the writer the chat names, judged when the
+        turn opened (RFC a-slack-guest-speaks-in-the-keepers-chat-queue
+        §3.4). A guest's turn is an operator turn too; only its speaker
+        differs. *)
+     | None, Turn_record.Direct ->
+       (match Slack_turn_admission_laws.judge_operator (Lazy.force chat_writer) with
+        | Slack_turn_admission_laws.Run () | Slack_turn_admission_laws.Run_guest_turn ->
+          Ok (Keeper_turn_driver.Fleet_keeper_turn { keeper_name })
+        | Slack_turn_admission_laws.Refuse reason -> refused_turn (refusal_of_reason reason)))
   | Runtime_account_access.Owner_disabled _ ->
     Error
       (Keeper_turn_driver.account_refused
@@ -518,15 +505,24 @@ let resolve_turn_walk_owner
       | Turn_record.Direct, (None | Some Keeper_registry.Chat_request), Some caller ->
         Ok (Authz_types.Channel.Direct, caller.stored_scope, Some caller.user_id)
       | Turn_record.Direct, (None | Some Keeper_registry.Chat_request), None ->
-        (* No dashboard person: a Slack route names an account, which the
-           link log turns into a person. Its scope is that of a session
-           turn, as [admit_person_caller] gives one without a token. *)
-        Result.map
-          (fun person ->
+        (* No dashboard person: a chat route names an account, which the
+           judgment read when the turn opened turns into a person. Its scope
+           is that of a session turn, as [admit_person_caller] gives one
+           without a token. The person is compared with the owner below, as
+           every caller is. *)
+        (match Slack_turn_admission_laws.judge_person (Lazy.force chat_writer) with
+         | Slack_turn_admission_laws.Run person ->
+           Ok
              ( Authz_types.Channel.Direct
              , Authz_types.Pat_binding.scope Authz_types.Pat_binding.Not_pat
-             , Some person ))
-          (person_of_slack_route ~keeper_name continuation_channel)
+             , Some person )
+         (* A guest's message reaches a person Keeper's queue only once the
+            gateway admits guests (RFC
+            a-slack-guest-speaks-in-the-keepers-chat-queue L2a, which opens
+            the guest turn here). Until then it is refused as before. *)
+         | Slack_turn_admission_laws.Run_guest_turn ->
+           refused_turn Authz_decision.Invocation_not_allowed
+         | Slack_turn_admission_laws.Refuse reason -> refused_turn (refusal_of_reason reason))
       | Turn_record.Direct, Some (Keeper_registry.Proactive_tick | Keeper_registry.Woken _), _ ->
         Error
           (Keeper_turn_driver.account_refused
@@ -652,6 +648,7 @@ let run_turn
       ?event_bus
       ?trace_link
       ?continuation_channel
+      ?chat_writer
       ?hitl_resolutions
       ?on_gate_inputs_prepared
       ?on_gate_deferred
@@ -662,6 +659,15 @@ let run_turn
   Keeper_turn_finish.with_run ~config ~keeper_name:meta.name
     ~trace_id:(Keeper_id.Trace_id.to_string meta.runtime.trace_id) ~keeper_turn_id
   @@ fun finish ->
+  (* One judgment of the chat writer per turn: the one the server read when
+     it prepared the turn's input, or, for a caller that prepared none, read
+     here the first time the turn owner or the principal asks. *)
+  let chat_writer =
+    match chat_writer with
+    | Some writer -> Lazy.from_val writer
+    | None ->
+      lazy (Keeper_turn_principal.chat_writer ~keeper_name:meta.name continuation_channel)
+  in
   let walk_owner_result =
     match
       resolve_turn_walk_owner
@@ -669,7 +675,7 @@ let run_turn
         ~turn_kind
         ~wake_reason
         ~person_caller
-        ~continuation_channel
+        ~chat_writer
     with
     | Error _ as err -> err
     | Ok (Keeper_turn_driver.Fleet_keeper_turn _ as walk_owner) -> Ok walk_owner
@@ -711,13 +717,13 @@ let run_turn
   | Error e -> Keeper_agent_result.not_dispatched e
   | Ok walk_owner ->
   let principal =
-    Keeper_turn_principal.of_turn ~keeper_name:meta.name ~walk_owner
+    Keeper_turn_principal.of_turn ~walk_owner
       ~turn_speaker:
         (match resumes with
          | Some resumed -> Keeper_turn_principal.Resumes resumed
          | None -> Keeper_turn_principal.Spoke input_speaker)
       ~dashboard_sender
-      ~continuation_channel
+      ~chat_writer
   in
   let native_binding, native_resume = match native_continuation with
     | None -> None, None

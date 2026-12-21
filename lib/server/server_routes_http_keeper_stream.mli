@@ -378,6 +378,10 @@ type turn_submission =
           (** The mark the rendered input's host lines open with
               ({!Keeper_input_entry.render}). The turn names it in the
               Admitted Request Source. *)
+      ; chat_writer : Keeper_turn_principal.chat_writer
+          (** Who wrote the message, read once when the turn was prepared.
+              The input speaker, the turn owner and the principal all read
+              this judgment. *)
       }
 
 val process_single_turn :
@@ -550,7 +554,12 @@ module For_testing : sig
   (** The tool approval gate a turn gets from who started it: [create ()]
       for the operator, for a person on a connector and for an agent session,
       [None] for a request a Keeper sent. *)
-  val input_speaker_of_request : keeper_chat_stream_request -> Keeper_input_speaker.t
+  val input_speaker_of_request :
+    chat_writer:Keeper_turn_principal.chat_writer ->
+    keeper_chat_stream_request ->
+    Keeper_input_speaker.t
+  (** The speaker the turn stamps on its input: a guest when [chat_writer]
+      names one, else the four cases of {!chat_speaker_of_request}. *)
   val turn_instructions_for_request : keeper_chat_stream_request -> string option
   val direct_message_of_request :
     keeper_chat_stream_request -> Keeper_invocation_contract.direct_message

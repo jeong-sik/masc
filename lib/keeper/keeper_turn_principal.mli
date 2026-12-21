@@ -9,13 +9,17 @@
 
 type principal = Outside_text_writer.principal
 
-val slack_route_decision :
-  keeper_name:string ->
-  Keeper_continuation_channel.t option ->
-  Slack_sender_access.decision option
-(** The sender judgment of a Slack route, read from the zone now:
-    {!Slack_sender_access.decide} for the route's sender and place. [None]
-    for a route that is not Slack's. *)
+type chat_writer = Authz_types.User_id.t Slack_turn_admission_laws.writer
+(** Who wrote a direct turn's chat message, as the access judgment reads it
+    when the turn opens (RFC a-slack-guest-speaks-in-the-keepers-chat-queue
+    §3.2). The input speaker, the turn owner and the principal all read one
+    such value, so they never see two different reads. *)
+
+val chat_writer :
+  keeper_name:string -> Keeper_continuation_channel.t option -> chat_writer
+(** Read the zone now: {!Slack_sender_access.decide} for a Slack route's
+    sender and place. A route that is not Slack's is [Not_slack] and reads
+    nothing. *)
 
 val speaker :
   walk_owner:Keeper_turn_driver.walk_owner ->
@@ -51,20 +55,20 @@ type turn_speaker =
           that turn's speaker. *)
 
 val of_turn :
-  keeper_name:string ->
   walk_owner:Keeper_turn_driver.walk_owner ->
   turn_speaker:turn_speaker ->
   dashboard_sender:Authz_types.User_id.t option ->
-  continuation_channel:Keeper_continuation_channel.t option ->
+  chat_writer:chat_writer Lazy.t ->
   principal
 (** {!speaker} with the zone read for what it asks: the installation runs
     without accounts when the access environment is the test operator's or
     the zone's mode is [Off] or [Not_bootstrapped]; a channel's person is the
-    one a Slack route's sender judgment admits as [Linked_and_allowed]. A
-    zone that cannot be read gives neither.
+    one [chat_writer] names as [Allowed]. A zone that cannot be read gives
+    neither. [chat_writer] is forced only for a channel message.
 
     A resume works for the principal of the turn it continues, judged again
-    now ([Resumed]): a link removed in between leaves it [Nobody].
+    when the resumed turn opened ([Resumed]): a link removed in between
+    leaves it [Nobody].
 
     [dashboard_sender] is judged again too: a person the zone no longer
     holds active, or a zone that cannot be read, leaves the message

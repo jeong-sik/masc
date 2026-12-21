@@ -414,7 +414,7 @@ let test_assistant_message_persists_with_typed_surface () =
         (Option.map Masc.Surface_ref.lane_label m.Store.surface);
       check bool "no speaker on keeper output" true (m.Store.speaker = None))
 
-let assert_post_group ~base_path ~keeper ~service ~expected ~count ids =
+let assert_post_group ~base_path ~keeper ~service ~expected ?(post_state = expected) ~count ids =
   let readers = Option.to_list (Masc.External_activity.keeper keeper) in
   let open Yojson.Safe.Util in
   let rows = match Masc.External_activity.page ~base_path ~readers ~before:None with
@@ -424,6 +424,7 @@ let assert_post_group ~base_path ~keeper ~service ~expected ~count ids =
       member "kind" row = `String "post" && member "service" row = `String service) rows with
   | None -> fail "missing post receipt"
   | Some row ->
+    check string "whole post result" post_state (member "state" row |> to_string);
     match member "uploads" row with
     | `List [group] ->
       check string "current upload result" expected (member "state" group |> to_string);
@@ -434,6 +435,12 @@ let assert_post_group ~base_path ~keeper ~service ~expected ~count ids =
         | values -> List.map to_string (to_list values) in
       check (list string) "file references follow the send order" ids observed
     | _ -> fail "expected a single group for one file post"
+;;
+
+let discord_file_sent ~on_file_post id =
+  on_file_post Connector_laws.Share_unknown;
+  on_file_post (Connector_laws.Shared id);
+  Ok id
 ;;
 
 let test_replay_connector_post_preserves_discord_and_slack_coordinates () =
@@ -500,7 +507,8 @@ let test_replay_connector_post_preserves_discord_and_slack_coordinates () =
            ~config
            ~meta
            ~continuation_channel:discord_cont
-           ~discord_send:(fun ~channel_id:_ ~content:_ ~reply_to_message_id:_ ~mention_user_ids:_ ~attachments ~on_posted:_ ->
+           ~discord_send:(fun ~channel_id:_ ~content:_ ~reply_to_message_id:_ ~mention_user_ids:_
+               ~attachments ~on_posted:_ ~on_file_post:_ ->
              check bool "text-only post sends no files" true (Option.is_none attachments);
              Ok "discord-msg-1")
            discord_replay
@@ -544,7 +552,8 @@ let test_replay_connector_post_preserves_discord_and_slack_coordinates () =
        let file_result =
          Masc.Keeper_tool_in_process_runtime.For_testing.replay_connector_post_with_senders
            ~config ~meta ~continuation_channel:discord_cont
-           ~discord_send:(fun ~channel_id:_ ~content:_ ~reply_to_message_id ~mention_user_ids:_ ~attachments ~on_posted:_ ->
+           ~discord_send:(fun ~channel_id:_ ~content:_ ~reply_to_message_id ~mention_user_ids:_
+               ~attachments ~on_posted:_ ~on_file_post ->
              check (option string) "the reply target reaches the send"
                (Some "400000000000000001") reply_to_message_id;
              (match attachments with
@@ -557,7 +566,7 @@ let test_replay_connector_post_preserves_discord_and_slack_coordinates () =
               | Some (Channel_gate_discord_state.Voice _) ->
                 fail "a file post was sent as a voice message"
               | None -> fail "a file post was sent without its files");
-             Ok "2177")
+             discord_file_sent ~on_file_post "2177")
            (file_replay ~approved ~content:file_content (SP.Files (png_id, [ midi_id ])))
        in
        assert_post_group ~base_path ~keeper:meta.name ~service:"discord"
@@ -607,14 +616,17 @@ let test_replay_connector_post_preserves_discord_and_slack_coordinates () =
        let half_sent =
          Masc.Keeper_tool_in_process_runtime.For_testing.replay_connector_post_with_senders
            ~config ~meta ~continuation_channel:discord_cont
-           ~discord_send:(fun ~channel_id:_ ~content:_ ~reply_to_message_id:_ ~mention_user_ids:_ ~attachments:_ ~on_posted:_ ->
+           ~discord_send:(fun ~channel_id:_ ~content ~reply_to_message_id:_ ~mention_user_ids:_
+               ~attachments:_ ~on_posted ~on_file_post ->
+             on_posted content;
+             on_file_post Connector_laws.Share_unknown;
+             let error = Discord_rest_client.Other
+                 { request_id = ""; reason = "voice refused"; body_bytes = 0 } in
+             on_file_post (Discord_rest_client.post_status (Error error));
              Error
                (Channel_gate_discord_state.Voice_failed_after_text
                   { text_message_id = "discord-text-7"
-                  ; error =
-                      Channel_gate_discord_state.Rest_error
-                        (Discord_rest_client.Other
-                           { request_id = ""; reason = "voice refused"; body_bytes = 0 })
+                  ; error = Channel_gate_discord_state.Rest_error error
                   }))
            (file_replay (SP.Files (png_id, [])))
        in
@@ -629,7 +641,8 @@ let test_replay_connector_post_preserves_discord_and_slack_coordinates () =
        let first_chunk_only =
          Masc.Keeper_tool_in_process_runtime.For_testing.replay_connector_post_with_senders
            ~config ~meta ~continuation_channel:discord_cont
-           ~discord_send:(fun ~channel_id:_ ~content:_ ~reply_to_message_id:_ ~mention_user_ids:_ ~attachments:_ ~on_posted ->
+           ~discord_send:(fun ~channel_id:_ ~content:_ ~reply_to_message_id:_ ~mention_user_ids:_
+               ~attachments:_ ~on_posted ~on_file_post:_ ->
              on_posted "first";
              Error
                (Channel_gate_discord_state.Send_failed
@@ -645,11 +658,14 @@ let test_replay_connector_post_preserves_discord_and_slack_coordinates () =
           fail "a post whose later chunk failed is not reported as applied");
        check bool "the Keeper is told which chunk is in the channel" true
          (Astring.String.is_infix ~affix:"discord-chunk-1" first_chunk_only.raw_output);
+       assert_post_group ~base_path ~keeper:meta.name ~service:"discord"
+         ~post_state:"unconfirmed" ~expected:"not_sent" ~count:1 [];
        let missing_id = "att_" ^ String.make 64 'a' in
        let missing_result =
          Masc.Keeper_tool_in_process_runtime.For_testing.replay_connector_post_with_senders
            ~config ~meta ~continuation_channel:discord_cont
-           ~discord_send:(fun ~channel_id:_ ~content:_ ~reply_to_message_id:_ ~mention_user_ids:_ ~attachments:_ ~on_posted:_ ->
+           ~discord_send:(fun ~channel_id:_ ~content:_ ~reply_to_message_id:_ ~mention_user_ids:_
+               ~attachments:_ ~on_posted:_ ~on_file_post:_ ->
              fail "a post naming a missing file reached Discord")
            (file_replay (SP.Files (png_id, [ missing_id ])))
        in
@@ -666,12 +682,15 @@ let test_replay_connector_post_preserves_discord_and_slack_coordinates () =
        let midi_voice_result =
          Masc.Keeper_tool_in_process_runtime.For_testing.replay_connector_post_with_senders
            ~config ~meta ~continuation_channel:discord_cont
-           ~discord_send:(fun ~channel_id:_ ~content:_ ~reply_to_message_id:_ ~mention_user_ids:_ ~attachments:_ ~on_posted:_ ->
+           ~discord_send:(fun ~channel_id:_ ~content:_ ~reply_to_message_id:_ ~mention_user_ids:_
+               ~attachments:_ ~on_posted:_ ~on_file_post:_ ->
              fail "a MIDI voice message reached Discord")
            (file_replay (SP.Voice_message midi_id))
        in
        check bool "MIDI voice message fails before any effect" true
          (failed_before_effect midi_voice_result);
+       assert_post_group ~base_path ~keeper:meta.name ~service:"discord"
+         ~expected:"not_sent" ~count:1 [];
        Slack_apps.set_keeper_apps ~folder_problems:[]
          [ meta.name, Slack_apps.Starting { bot_token = "own-replay" } ];
        (let bot : Slack_app.bot_identity =
@@ -2183,7 +2202,7 @@ let replay_approved_document ~config ~base_path ~meta ~hidden_id ~attachment_id 
   let module Approval = Masc.Keeper_approval_queue in
   let id, continuation_channel, gate_grant, replay = resolve_held_post ~base_path in
   let posted = ref 0 in
-  let discord_document_send request =
+  let discord_document_send ~on_file_post request =
     let url, _headers, body = Discord_rest_client.build_document_request ~token:"unused" request in
     check string "gate channel" (Discord_rest_client.api_base ^ "/channels/123456789012345678/messages") url;
     let contains piece = String_util.contains_substring body piece in
@@ -2196,7 +2215,7 @@ let replay_approved_document ~config ~base_path ~meta ~hidden_id ~attachment_id 
     check bool "authored description preserved" true (contains "증가 추세");
     check bool "attached PNG" true (contains tiny_png);
     incr posted;
-    Ok "377700000000000001"
+    discord_file_sent ~on_file_post "377700000000000001"
   in
   let post () =
     Masc.Keeper_tool_in_process_runtime.For_testing.replay_connector_post_with_senders
@@ -2351,14 +2370,14 @@ let staged_post ~rich () =
            Masc.Keeper_tool_in_process_runtime.For_testing.replay_connector_post_with_senders
              ~config ~meta ~continuation_channel ~gate_grant
              ~discord_send:(fun ~channel_id:_ ~content:_ ~reply_to_message_id:_ ~mention_user_ids:_
-                 ~attachments ~on_posted:_ ->
+                 ~attachments ~on_posted:_ ~on_file_post ->
                (match attachments with
                 | Some (Channel_gate_discord_state.Uploads (file, [binary])) ->
                   sent := (Discord_rest_client.upload_filename file,
                            Discord_rest_client.upload_filename binary,
                            Discord_rest_client.upload_media_type binary) :: !sent
                 | _ -> fail "expected both approved uploads");
-               Ok "377700000000000002") replay
+               discord_file_sent ~on_file_post "377700000000000002") replay
          in
          (match result.disposition with
           | Tool_result.Completed () -> ()
@@ -2937,35 +2956,24 @@ let test_a_stopped_post_leaves_its_trace () =
          |> Result.get_ok
        in
        let content = "회의록을 올렸어요" in
-       let replay =
-         Masc.Keeper_tool_in_process_runtime.Replay_discord_post
-           { input =
-               `Assoc
-                 [ "connector", `String "discord"
-                 ; "channel_id", `String "discord-channel-5"
-                 ; "content", `String content
-                 ; "mention_user_ids", `List []
-                 ]
-           ; channel_id = "discord-channel-5"
-           ; content
-           ; mention_user_ids = []
-           ; document = None
-           ; files = SP.Text_only
-           ; approved = Uploads.positional
-           ; reply_to_message_id = None
-           }
+       let replay ~content discord_files =
+         let module Replay = Masc.Keeper_connector_post_replay in
+         let input = Replay.connector_post_gate_input ~connector:"discord"
+             ~channel_id:"discord-channel-5" ~content ~mention_user_ids:[] ~discord_files () in
+         match Replay.connector_post_replay_of_gate_input input with
+         | Ok post -> post
+         | Error detail -> fail detail
        in
-       let stopped_while_sending ?(parts = []) answer =
+       let stopped_while_sending ?(parts = []) replay answer =
          match
            Eio.Cancel.sub (fun turn ->
              Masc.Keeper_tool_in_process_runtime.For_testing.replay_connector_post_with_senders
                ~config ~meta ~continuation_channel
                ~discord_send:
                  (fun ~channel_id:_ ~content:_ ~reply_to_message_id:_ ~mention_user_ids:_
-                      ~attachments:_ ~on_posted ->
+                      ~attachments:_ ~on_posted ~on_file_post ->
                     List.iter on_posted parts;
-                    Eio.Cancel.cancel turn Stdlib.Exit;
-                    answer ())
+                    answer ~on_file_post ~cancel:(fun () -> Eio.Cancel.cancel turn Stdlib.Exit))
                replay)
          with
          | _ -> ()
@@ -2991,24 +2999,64 @@ let test_a_stopped_post_leaves_its_trace () =
          |> List.map (fun (row : Store.chat_message) -> row.content)
        in
        let posted = list (pair string (option string)) in
-       stopped_while_sending (fun () ->
+       let interrupt ~on_file_post:_ ~cancel =
+         cancel ();
          Eio.Fiber.check ();
-         Ok "discord-msg-1");
+         fail "cancelled transport continued"
+       in
+       let text = replay ~content SP.Text_only in
+       stopped_while_sending text interrupt;
        check posted "a send cut off is unconfirmed" [ "unconfirmed", None ] (posts ());
        check (list string) "no one knows it was said" [] (conversation ());
-       stopped_while_sending (fun () -> Ok "discord-msg-2");
+       stopped_while_sending text (fun ~on_file_post:_ ~cancel -> cancel (); Ok "discord-msg-2");
        check posted "a message that went out shows what it said"
          [ "confirmed", Some content; "unconfirmed", None ]
          (posts ());
        check (list string) "and the Keeper remembers saying it" [ content ] (conversation ());
-       stopped_while_sending ~parts:[ "회의록"; "1장" ] (fun () ->
-         Eio.Fiber.check ();
-         Ok "discord-msg-3");
+       stopped_while_sending ~parts:[ "회의록"; "1장" ] text interrupt;
        check posted "a long message stopped halfway shows the parts that arrived"
          [ "confirmed", Some content; "unconfirmed", None; "unconfirmed", Some "회의록\n1장" ]
          (posts ());
        check (list string) "and the Keeper remembers those parts"
-         [ content; "회의록\n1장" ] (conversation ()))
+         [ content; "회의록\n1장" ] (conversation ());
+       let files =
+         match Attachment_store.put ~declared_mime:"image/png" ~filename:"minutes.png"
+             ~origin:Model_generated ~created_by:meta.name ~retention:Durable
+             (Attachment_store.create ~base_path) ~bytes:tiny_png with
+         | Ok attachment -> SP.Files (attachment.id, [])
+         | Error error -> fail (Attachment_store.put_error_to_string error)
+       in
+       let module Rest = Discord_rest_client in
+       let file = replay ~content files in
+       let prefix = String.make Rest.message_content_limit 'a' in
+       let long_post = replay ~content:(prefix ^ content) files in
+       let receipt ~post_state ~expected =
+         assert_post_group ~base_path ~keeper:meta.name ~service:"discord"
+           ~post_state ~expected ~count:1 []
+       in
+       let during_wait ~on_file_post ~cancel =
+         let request () =
+           on_file_post Connector_laws.Share_unknown;
+           let response = Error (Rest.Rate_limited { request_id = "t"; retry_after_sec = 1. }) in
+           on_file_post (Rest.post_status response);
+           cancel ();
+           response
+         in
+         match Rest.with_rate_limit_wait ~clock:(Eio.Stdenv.clock env) request with
+         | Ok _ | Error _ -> fail "the retry wait did not propagate cancellation"
+       in
+       stopped_while_sending long_post interrupt;
+       receipt ~post_state:"unconfirmed" ~expected:"not_sent";
+       stopped_while_sending file during_wait;
+       receipt ~post_state:"not_sent" ~expected:"not_sent";
+       stopped_while_sending file (fun ~on_file_post ~cancel ->
+         on_file_post Connector_laws.Share_unknown;
+         interrupt ~on_file_post ~cancel);
+       receipt ~post_state:"unconfirmed" ~expected:"unconfirmed";
+       stopped_while_sending ~parts:[prefix] long_post during_wait;
+       receipt ~post_state:"unconfirmed" ~expected:"not_sent";
+       check (list string) "only the confirmed text prefix was added"
+         [content; "회의록\n1장"; prefix] (conversation ()))
 
 (* masc's question post (RFC a-keeper-asks-in-discord-and-edits-its-own-post
    D2). Its approved input reads back only in its own form, and goes out once
@@ -3115,7 +3163,7 @@ let test_a_question_post_is_masc_s_own () =
            ~config ~meta ~continuation_channel
            ~discord_send:
              (fun ~channel_id ~content ~reply_to_message_id ~mention_user_ids ~attachments
-                  ~on_posted:(_ : string -> unit) ->
+                  ~on_posted:(_ : string -> unit) ~on_file_post:_ ->
                 sent :=
                   (channel_id, content, reply_to_message_id, mention_user_ids, Option.is_some attachments)
                   :: !sent;

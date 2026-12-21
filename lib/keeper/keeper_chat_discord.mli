@@ -14,6 +14,10 @@
     until a delimiter arrives, so partial secret-like tokens are not published
     before the redactor can see the complete token.
 
+    Chart fences wait for settlement. Charts share the file budget with
+    explicit attachments. Labels and values remain text. A long table can
+    travel as a text file. If the projection cannot be made, keep its source.
+
     While the run is active, the production adapter refreshes Discord's
     native typing indicator. Tool lifecycle events never create standalone
     tool messages. A channel's trail carries the names of tools.

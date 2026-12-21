@@ -1511,7 +1511,9 @@ let test_woken_turn_hears_where_its_text_goes () =
   check bool "a Discord origin is named with the surface that posts there" true
     (closes_with
        (render Prompt_names.keeper_context_wake_reply_delivery_posts_to_origin
-          [ "origin", Keeper_continuation_channel.describe discord; "surface", "discord" ])
+          [ "origin", Keeper_continuation_channel.describe discord; "surface", "discord" ]
+        ^ "\n\n"
+        ^ render Prompt_names.keeper_context_discord_drawing [])
        (prompt (Some discord)));
   check bool "a Discord origin hears no Slack drawing" false
     (contains ~needle:"[Slack drawing]" (prompt (Some discord)).user_message);

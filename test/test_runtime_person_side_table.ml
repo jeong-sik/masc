@@ -413,11 +413,11 @@ let test_person_side_table () =
             Alcotest.(check (list string))
               "unregistered keeper surface candidates cannot resolve host default route"
               []
-              (ordered_ids ~keeper_name:"kp-unassigned" (Runtime.get_default_route ()));
+              (ordered_ids ~keeper_name:"kp-ghost" (Runtime.get_default_route ()));
             Alcotest.(check (list string))
               "unregistered keeper surface candidates cannot resolve a person runtime"
               []
-              (ordered_ids ~keeper_name:"kp-unassigned" runtime_id_str);
+              (ordered_ids ~keeper_name:"kp-ghost" runtime_id_str);
             Alcotest.(check (list string))
               "person keeper surface candidates resolve its own person runtime"
               [ runtime_id_str ]

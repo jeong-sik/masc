@@ -864,13 +864,15 @@ let with_status (completion, stdout, stderr) =
   status_of_completion completion, stdout, stderr
 ;;
 
-let split_tuple argv = function
-  | Ok outcome -> with_status outcome
+let observed_tuple argv = function
+  | Ok outcome -> outcome
   | Error ((_, exn) as refusal) ->
     let label = String.concat " " (List.map Filename.quote argv) in
     log_argv_error ~label exn;
-    Unix.WEXITED 127, Untruncated_stdout "", refusal_output ~label refusal
+    Runner_failed, Untruncated_stdout "", refusal_output ~label refusal
 ;;
+
+let split_tuple argv result = observed_tuple argv result |> with_status
 
 let split_preview (status, stdout, stderr) = status, stdout_preview stdout, stderr
 
@@ -1032,8 +1034,8 @@ let rendered_output { drain; _ } =
   | Some (_, buf) -> Exec_buffer.render buf
 ;;
 
-let run_argv_with_redirects ?timeout_sec ?env ?cwd ~stdin ~stdout ~stderr
-      (argv : string list) : (Unix.process_status * string * string, string) result =
+let run_argv_with_redirects_observed ?timeout_sec ?env ?cwd ~stdin ~stdout ~stderr
+      (argv : string list) : (completion * string * string, string) result =
   let timeout_sec = validate_timeout_sec timeout_sec in
   Exec_tap.record ~kind:Exec_tap.Process_eio_run_argv_with_status ~argv ?env ?cwd ();
   with_runtime (function
@@ -1097,20 +1099,24 @@ let run_argv_with_redirects ?timeout_sec ?env ?cwd ~stdin ~stdout ~stderr
              |> Eio_process_capture.unix_status_of_eio_status
            in
            let unix_status = with_explicit_timeout_exn clk timeout_sec run in
-           Ok (unix_status, rendered_output out, rendered_output err))
+           Ok (Child_status unix_status, rendered_output out, rendered_output err))
        with
        | Explicit_process_timeout timeout_sec ->
          note_explicit_timeout argv ~timeout_sec ~origin:!phase_ref ~label;
-         Ok (timed_out_status, "", process_error_output ~label
+         Ok (Deadline_expired !phase_ref, "", process_error_output ~label
                ~reason:(Printf.sprintf "timeout after %.2fs" timeout_sec) ())
        | Eio.Cancel.Cancelled _ as exn -> raise exn
        | exn -> Error (Printf.sprintf "%s: %s" label (Printexc.to_string exn))))
 ;;
 
-let run_argv_pipeline_with_status_split ?timeout_sec
-    ?on_stdout_chunk ?on_stderr_chunk
-    (stages : pipeline_stage list) :
-    (Unix.process_status * string * string, string) result =
+let run_argv_with_redirects ?timeout_sec ?env ?cwd ~stdin ~stdout ~stderr argv =
+  run_argv_with_redirects_observed ?timeout_sec ?env ?cwd ~stdin ~stdout ~stderr argv
+  |> Result.map with_status
+;;
+
+let run_pipeline_observed ?timeout_sec ?on_stdout_chunk ?on_stderr_chunk
+    ~(first : pipeline_stage) rest : (completion * string * string, string) result =
+  let stages = first :: rest in
   let timeout_sec = validate_timeout_sec timeout_sec in
   with_runtime @@ fun runtime ->
   let without_eio () =
@@ -1118,15 +1124,15 @@ let run_argv_pipeline_with_status_split ?timeout_sec
     let rec prepare acc = function
       | [] ->
         (match List.rev acc with
-         | [] -> Ok (Unix.WEXITED 0, "", "")
+         | [] -> Error "a pipeline requires a first stage"
          | first :: rest ->
            let result = run_unix_stages ~deadline ~timeout_sec ~capture_stderr:true ~first ~rest in
-           Ok (split_tuple (first.program :: first.arguments) result |> split_preview))
+           Ok (observed_tuple (first.program :: first.arguments) result |> split_preview))
       | { argv; env; cwd; stdin; stdout; stderr } :: remaining ->
         let next input =
           match unix_stage ~runtime ~env ~cwd ~input argv with
           | Ok stage -> prepare (stage :: acc) remaining
-          | Error _ as refusal -> Ok (split_tuple argv refusal |> split_preview)
+          | Error _ as refusal -> Ok (observed_tuple argv refusal |> split_preview)
         in
         match stdin, stdout, stderr with
         | Plumbed, Captured, Captured -> next None
@@ -1150,9 +1156,10 @@ let run_argv_pipeline_with_status_split ?timeout_sec
       |> String.concat " | "
     in
     let stdout_buf = create_capture () in
-    let stderr_buffers = List.map (fun _ -> create_capture ()) stages in
+    let stage_count = List.length stages in
+    let stderr_buffers = Array.init stage_count (fun _ -> create_capture ()) in
     let stderr_contents () =
-      stderr_buffers
+      Array.to_list stderr_buffers
       |> List.map Exec_buffer.render
       |> String.concat ""
     in
@@ -1162,15 +1169,14 @@ let run_argv_pipeline_with_status_split ?timeout_sec
            let final_stdout_r, final_stdout_w =
              initial_pipe ~sw pm
            in
-           let links =
-             List.init
-               (max 0 (List.length stages - 1))
-               (fun _ -> initial_pipe ~sw pm)
-           in
-           let stderr_pairs =
-             List.map
-               (fun _ -> initial_pipe ~sw pm)
-               stages
+           (* Each stage uses the adjacent links and its own diagnostic
+              stream. Index these once before any process is started. *)
+           let pipe _ = initial_pipe ~sw pm in
+           let links = Array.init (stage_count - 1) pipe in
+           let stderr_pairs = Array.init stage_count pipe in
+           let manager =
+             Posix_spawn_process_mgr.foreground_mgr ~clock:clk
+               ~grace_seconds:child_exit_grace_seconds
            in
            (* A file named by a stage replaces the plumbing it would
               otherwise take. The pipe is still created and still
@@ -1211,26 +1217,25 @@ let run_argv_pipeline_with_status_split ?timeout_sec
                       then None
                       else
                         Some
-                          (fst (List.nth links (idx - 1))
+                          (fst links.(idx - 1)
                            :> Eio.Flow.source_ty Eio.Resource.t))
                    stage.stdin
                in
                let stdout =
                  sink_flow
                    ~fallback:
-                     (if idx = List.length stages - 1
+                     (if idx = Array.length links
                       then final_stdout_w
-                      else snd (List.nth links idx))
+                      else snd links.(idx))
                    stage.stdout
                in
                let stderr =
-                 sink_flow ~fallback:(snd (List.nth stderr_pairs idx)) stage.stderr
+                 sink_flow ~fallback:(snd stderr_pairs.(idx)) stage.stderr
                in
                let proc =
                  Eio.Process.spawn
                    ~sw
-                   (Posix_spawn_process_mgr.foreground_mgr ~clock:clk
-                      ~grace_seconds:child_exit_grace_seconds)
+                   manager
                    ~cwd:(effective_cwd default_cwd stage.cwd)
                    ?env:stage.env
                    ~stdin:(Eio_process_capture.child_input ~sw stdin)
@@ -1243,40 +1248,37 @@ let run_argv_pipeline_with_status_split ?timeout_sec
            in
            List.iter Eio.Flow.close !opened_files;
            Eio.Flow.close final_stdout_w;
-           List.iter
+           Array.iter
              (fun (r, w) ->
                Eio.Flow.close r;
                Eio.Flow.close w)
              links;
-           List.iter
+           Array.iter
              (fun (_r, w) -> Eio.Flow.close w)
              stderr_pairs;
            let drain_final_stdout () =
              Eio_process_capture.drain_to_eof ?on_chunk:on_stdout_chunk
                final_stdout_r stdout_buf
            in
-           let drain_stderr idx (r, _w) =
-             let buf = List.nth stderr_buffers idx in
-             Eio_process_capture.drain_to_eof ?on_chunk:on_stderr_chunk r buf
+           let drain_stderr idx (r, _w) () =
+             Eio_process_capture.drain_to_eof ?on_chunk:on_stderr_chunk
+               r stderr_buffers.(idx)
            in
            let await_all () =
-             List.map Eio.Process.await procs
-             |> List.map Eio_process_capture.unix_status_of_eio_status
+             List.map (fun proc ->
+               Eio.Process.await proc |> Eio_process_capture.unix_status_of_eio_status)
+               procs
            in
            let drain_all () =
-             Eio.Fiber.all
-               (drain_final_stdout
-                :: List.mapi
-                     (fun idx pair -> fun () ->
-                       drain_stderr idx pair)
-                     stderr_pairs)
+             let drains = Array.mapi drain_stderr stderr_pairs |> Array.to_list in
+             Eio.Fiber.all (drain_final_stdout :: drains)
            in
            try
              with_explicit_timeout_exn clk timeout_sec (fun () ->
                let statuses, () = Eio.Fiber.pair await_all drain_all in
                let stderr = stderr_contents () in
                Ok
-                 ( pipeline_status statuses
+                 ( Child_status (pipeline_status statuses)
                  , Exec_buffer.render stdout_buf
                  , stderr ))
            with Explicit_process_timeout timeout_sec ->
@@ -1286,7 +1288,7 @@ let run_argv_pipeline_with_status_split ?timeout_sec
      | Pipeline_redirect_failed message -> Error message
      | Explicit_process_timeout timeout_sec ->
          note_explicit_timeout
-           (match stages with [] -> [] | stage :: _ -> stage.argv)
+           first.argv
            ~timeout_sec ~origin:!phase_ref ~label;
          let streamed_stderr = stderr_contents () in
          let stderr =
@@ -1296,7 +1298,7 @@ let run_argv_pipeline_with_status_split ?timeout_sec
                ()
            else streamed_stderr
          in
-         Ok (timed_out_status, Exec_buffer.render stdout_buf, stderr)
+         Ok (Deadline_expired !phase_ref, Exec_buffer.render stdout_buf, stderr)
      | Eio.Cancel.Cancelled _ as exn -> raise exn
      | Initial_pipe_unavailable cause ->
          log_pipe_fallback ~label cause;
@@ -1305,9 +1307,20 @@ let run_argv_pipeline_with_status_split ?timeout_sec
          Log.Misc.error "[Process_eio] pipeline error: %s — %s" label
            (Printexc.to_string exn);
          Ok
-           ( Unix.WEXITED 127,
+           ( Runner_failed,
              "",
              process_error_output ~label ~reason:(reason_of_exn_for_output exn) () ))
+;;
+
+let run_argv_pipeline_with_status_split ?timeout_sec
+    ?on_stdout_chunk ?on_stderr_chunk stages =
+  match stages with
+  | [] ->
+    ignore (validate_timeout_sec timeout_sec);
+    Ok (Unix.WEXITED 0, "", "")
+  | first :: rest ->
+    run_pipeline_observed ?timeout_sec ?on_stdout_chunk ?on_stderr_chunk ~first rest
+    |> Result.map with_status
 ;;
 
 let run_argv_with_status ?timeout_sec ?env ?cwd

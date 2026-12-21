@@ -682,6 +682,46 @@ let test_completion_provenance () =
   with_runtime_reset run
 ;;
 
+let test_pipeline_completion_provenance () =
+  let module P = Process_eio in
+  let stage script =
+    P.plumbed_stage ~argv:["/bin/sh"; "-c"; script] ~env:None ~cwd:None
+  in
+  let pipeline () =
+    let first = stage "printf first >&2; printf body; exit 124" in
+    let rest =
+      [stage "printf second >&2; cat"; stage "printf third >&2; cat"]
+    in
+    let completion, stdout, stderr =
+      P.run_pipeline_observed ~timeout_sec:20. ~first rest |> Result.get_ok
+    in
+    check bool "only the first stage failed" true
+      (completion = P.Child_status (Unix.WEXITED 124));
+    check (pair string string) "piped output and diagnostics in stage order"
+      ("body", "firstsecondthird") (stdout, stderr);
+    let completion, _, _ =
+      P.run_pipeline_observed ~timeout_sec:0.1 ~first:(stage "exec /bin/sleep 10")
+        [stage "cat"] |> Result.get_ok
+    in
+    check bool "the pipeline deadline fired" true
+      (match completion with
+       | P.Deadline_expired _ -> true
+       | Child_status _ | Runner_failed -> false)
+  in
+  P.reset_for_testing ();
+  pipeline ();
+  with_runtime_reset (fun () ->
+    pipeline ();
+    let completion, stdout, _ =
+      P.run_argv_with_redirects_observed ~timeout_sec:20.
+        ~stdin:(P.From_string "content") ~stdout:P.Captured ~stderr:P.Captured
+        ["/bin/sh"; "-c"; "cat; exit 124"] |> Result.get_ok
+    in
+    check bool "the redirected command ended itself" true
+      (completion = P.Child_status (Unix.WEXITED 124));
+    check string "redirected data" "content" stdout)
+;;
+
 let test_run_argv_with_status_fallback_enforces_timeout () =
   Process_eio.reset_for_testing ();
   let status, _output =
@@ -2372,6 +2412,8 @@ let () =
             "argv-with-status-split-or-refusal-names-missing-program-eio"
             `Quick
             test_run_argv_with_status_split_or_refusal_names_missing_program_eio;
+          test_case "pipelines and redirects retain completion provenance"
+            `Quick test_pipeline_completion_provenance;
           test_case "child exits, deadlines, runner failures and spawn refusals stay distinct"
             `Quick test_completion_provenance;
           test_case "argv-with-status-split-or-refusal-returns-status-when-it-ran"

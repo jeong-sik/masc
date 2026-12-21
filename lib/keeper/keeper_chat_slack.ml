@@ -2591,20 +2591,12 @@ let adapter_loop_with_transport
         queue_or_emit_media_url ~url:media_ref ~title:None ~fallback_block;
         loop ()
     | Agent_core_stream_protocol_error error ->
-        (* This is an interim diagnostic, not the terminal queued-message
-           delivery receipt. Reporting it through [on_send_result] could let a
-           successful diagnostic mask a later final-send failure. *)
-        (match
-           send_plain
-             ~content:
-               ("Keeper stream protocol: "
-                ^ Keeper_chat_events.stream_protocol_error_summary error)
-         with
-         | Ok () -> ()
-         | Error error ->
-           Log.Keeper.warn
-             "keeper_chat_slack: protocol diagnostic delivery failed: %s"
-             (Format.asprintf "%a" pp_error error));
+        (* Interim stream diagnostics belong in the operator event journal /
+           Dashboard / TUI and live task-card status, not as permanent plain
+           messages in the user's Slack thread. *)
+        Log.Keeper.warn ~keeper_name
+          "keeper_chat_slack: stream protocol diagnostic: %s"
+          (Keeper_chat_events.stream_protocol_error_summary error);
         loop ()
     | Tool_call_admitted _ | Tool_call_args _ | Tool_call_args_snapshot _
     | Tool_call_end _ | Tool_result_ready _ | Native_tool_end _

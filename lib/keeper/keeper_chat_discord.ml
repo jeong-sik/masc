@@ -616,12 +616,9 @@ let adapter_loop_with_transport ?reply_to_message_id ~events ~post_message
          | None -> ());
         continue ()
     | Agent_core_stream_protocol_error error ->
-        ignore
-          (send_reply
-             ~content:
-               ("Keeper stream protocol: "
-                ^ Keeper_chat_events.stream_protocol_error_summary error)
-            : (unit, error) result);
+        Log.Keeper.warn
+          "keeper_chat_discord: stream protocol diagnostic: %s"
+          (Keeper_chat_events.stream_protocol_error_summary error);
         continue ()
     | Tool_call_start _ | Native_tool_start _ ->
         refresh_activity ();

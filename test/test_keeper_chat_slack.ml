@@ -409,10 +409,8 @@ let test_private_errors_never_reach_channel () =
   in
   check bool "terminal error delivery settles once" true (outcomes = [ Ok () ]);
   check (list bool) "only the terminal notice is a visible reply" [true] !visible;
-  check (list string) "typed public diagnostic and fixed terminal message"
-    [ "Keeper stream protocol: media_persist_failed | index=7 | tool_call_id=actual-tool-call | The stream event could not be used. | raw_bytes=19"
-    ; "Keeper error: The Keeper turn failed."
-    ] (List.rev !sends);
+  check (list string) "only fixed terminal message reaches Slack"
+    [ "Keeper error: The Keeper turn failed." ] (List.rev !sends);
   List.iter (fun content ->
     check bool "non-prefix secret absent" false (contains content secret);
     check bool "private base path absent" false (contains content base_path))
@@ -1323,23 +1321,49 @@ let test_a_quarantined_call_ends_its_card_as_error () =
     ; raw_bytes = None
     }
   in
-  check (list string) "the card fails"
+  check (list string) "the card fails without posting interim protocol diagnostics"
     [ "start: plan Working on tools | card tool-0-1 Read in_progress"
     ; "append s1: card tool-0-1 Read error"
-    ; "send: Keeper stream protocol: "
-      ^ Masc.Keeper_chat_events.stream_protocol_error_summary
-          { quarantined with
-            reason =
-              Some
-                (Masc.Keeper_chat_events.public_protocol_error_message_of_kind
-                   quarantined.kind)
-          }
     ; "stop s1 active: plan Completed | text Done. +1 blocks"
     ]
     (stream_calls_of_run
        [ tool_started 0 "Read"
        ; Masc.Keeper_chat_events.Agent_core_stream_protocol_error quarantined
        ; reply_details "Done."
+       ; run_finished
+       ]);
+  let timeout_diag : Masc.Keeper_chat_events.stream_protocol_error =
+    { kind = Masc.Keeper_chat_events.Sse_timeout
+    ; quarantined_occurrence = None
+    ; index = None
+    ; tool_call_id = None
+    ; event_type = None
+    ; reason = Some "The live stream timed out waiting for the next event."
+    ; raw_bytes = None
+    }
+  in
+  let incomplete_diag index : Masc.Keeper_chat_events.stream_protocol_error =
+    { kind = Masc.Keeper_chat_events.Sse_stream_incomplete
+    ; quarantined_occurrence =
+        Some { stream_scope = 0; provider_message_id = None; block_index = index }
+    ; index = Some index
+    ; tool_call_id = Some (Printf.sprintf "tc-%d" index)
+    ; event_type = None
+    ; reason = Some "The live stream ended before the response completed."
+    ; raw_bytes = None
+    }
+  in
+  check (list string) "retried timeout and parallel incomplete quarantines stay out of Slack"
+    [ "start: text Retried"
+    ; "stop s1 active: text  ok. +1 blocks"
+    ]
+    (stream_calls_of_run
+       [ Masc.Keeper_chat_events.Agent_core_stream_protocol_error timeout_diag
+       ; Masc.Keeper_chat_events.Agent_core_stream_protocol_error (incomplete_diag 2)
+       ; Masc.Keeper_chat_events.Agent_core_stream_protocol_error (incomplete_diag 4)
+       ; Masc.Keeper_chat_events.Agent_core_stream_protocol_error (incomplete_diag 6)
+       ; said 0 "Retried ok."
+       ; reply_details "Retried ok."
        ; run_finished
        ])
 

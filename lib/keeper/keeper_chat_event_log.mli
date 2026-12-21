@@ -4,7 +4,7 @@
 
 (** One journaled event: the bus-assigned sequence number, the publish-time
     timestamp (Unix epoch seconds), and the event itself. *)
-type journaled_event =
+type journaled_event = Keeper_chat_events.published =
   { seq : int  (** 0-based, monotonically increasing within one operation. *)
   ; ts : float
   ; event : Keeper_chat_events.keeper_chat_event
@@ -84,20 +84,21 @@ val open_journal :
 (** Resolves the path and creates the parent directory. Fail-open: directory
     creation failure is logged, not raised. *)
 
-val append :
-  journal -> seq:int -> ts:float -> Keeper_chat_events.keeper_chat_event -> unit
-(** Synchronously appends one envelope line (fsync + truncate-rollback via
-    [Fs_compat.append_private_jsonl_durable_locked_result]). [seq] and [ts]
-    are the bus stamps ({!Keeper_chat_events.published}): the journal never
-    reads a clock of its own, so the line and the live projection of the same
-    event agree. Installed as the bus hook it is exactly
-    [Keeper_chat_events.create ~on_publish:(append journal)]. Fail-open: every
-    failure is logged via [Log.Keeper.error] and swallowed — including raw
-    [Unix.Unix_error]s the transaction layer does not convert into its result
-    type — so journaling never breaks the live turn. A non-finite float
-    ([ts], [cost_usd], [duration_sec]) would emit invalid JSON, so such an
-    event is logged and skipped instead of appended. Only
-    [Eio.Cancel.Cancelled] propagates. *)
+val append_batch : journal -> journaled_event list -> unit
+(** Synchronously appends one envelope line per event, all in one file
+    transaction (fsync + truncate-rollback via
+    [Fs_compat.append_private_jsonl_durable_locked_validated_result]). The cost
+    is one transaction however many events the batch holds, which is why the
+    bus hands over what gathered while the previous batch was being written.
+    [seq] and [ts] are the bus stamps ({!Keeper_chat_events.published}): the
+    journal never reads a clock of its own, so the line and the live projection
+    of the same event agree. Fail-open: every failure is logged via
+    [Log.Keeper.error] and swallowed — including raw [Unix.Unix_error]s the
+    transaction layer does not convert into its result type — so journaling
+    never breaks the live turn. A failed transaction leaves none of the batch
+    in the file. A non-finite float ([ts], [cost_usd], [duration_sec]) would
+    emit invalid JSON, so such an event is logged and left out of the batch.
+    Only [Eio.Cancel.Cancelled] propagates. *)
 
 val append_result :
   journal -> seq:int -> ts:float -> Keeper_chat_events.keeper_chat_event ->

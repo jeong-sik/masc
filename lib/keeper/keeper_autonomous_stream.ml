@@ -44,7 +44,7 @@ let journal_grew ~base_path ~keeper_name ~turn_ref =
     | Some turn when Ids.Turn_ref.equal turn.current_ref turn_ref -> Some turn.journal_grew
     | Some _ | None -> None)
 
-let create ~base_path ~keeper_name ~turn_ref = Eio.Cancel.protect (fun () ->
+let create ~sw ~base_path ~keeper_name ~turn_ref = Eio.Cancel.protect (fun () ->
   let journal = Journal.open_turn_journal ~base_dir:base_path ~keeper_name ~turn_ref () in
   let redaction = Keeper_secret_redaction.snapshot ~base_path ~keeper_name in
   let grew = Eio.Condition.create () in
@@ -56,15 +56,19 @@ let create ~base_path ~keeper_name ~turn_ref = Eio.Cancel.protect (fun () ->
         | Journal.Journal_unsupported_version version -> Journal.version_mismatch_to_string version in
       Log.Keeper.error ~keeper_name "autonomous stream journal unavailable: %s" detail;
       None
-    | Ok first_seq -> Some (Events.create ~first_seq ~on_publish:(fun ~seq ~ts event ->
-    Journal.append journal ~seq ~ts
-      (Events.public_content
-        ~redact_text:(Keeper_secret_redaction.redact_text redaction) event);
-    (* Only the reader following this turn's journal hears the append; no
-       observer is told (RFC an-idle-tui-receives-only-changes-it-draws T3). *)
-    Eio.Condition.broadcast grew) ()) in
+    | Ok first_seq ->
+      let public (published : Events.published) =
+        { published with event =
+            Events.public_content
+              ~redact_text:(Keeper_secret_redaction.redact_text redaction) published.event } in
+      let record batch =
+        Journal.append_batch journal (List.map public batch);
+        (* Only the reader following this turn's journal hears the append; no
+           observer is told (RFC an-idle-tui-receives-only-changes-it-draws T3). *)
+        Eio.Condition.broadcast grew in
+      Some (Events.create ~first_seq ~recorder:{ sw; record } ()) in
   (* This producer has no channel adapter: its only reader is the authenticated
-     journal endpoint. Disable queue backpressure while retaining the hook. *)
+     journal endpoint. Disable queue backpressure while retaining the recorder. *)
   Option.iter Events.reader_gone events;
   let run_id = Ids.Turn_ref.to_string turn_ref in
   let content_generation = match events with

@@ -3893,6 +3893,7 @@
   masc.sse_wire
   masc.server
   yojson
+  eio
   eio_main
   unix))
 

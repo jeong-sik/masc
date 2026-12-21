@@ -294,10 +294,10 @@ let rec remove_tree path =
 
 let write_journal ~base_dir ~keeper_name ~operation_id events =
   let journal = L.open_journal ~base_dir ~keeper_name ~operation_id () in
-  List.iteri
-    (fun seq event ->
-       L.append journal ~seq ~ts:(100.0 +. (Float.of_int seq *. 0.1)) event)
+  List.mapi
+    (fun seq event -> { L.seq; ts = 100.0 +. (Float.of_int seq *. 0.1); event })
     events
+  |> L.append_batch journal
 
 let write_store_rows ~base_dir ~keeper_name ~delivery_key =
   let require = function

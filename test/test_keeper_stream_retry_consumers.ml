@@ -125,13 +125,13 @@ let with_base f =
 let test_tui_and_journal failure () =
   with_base @@ fun base_dir ->
   Eio_main.run @@ fun _ ->
+  Eio.Switch.run @@ fun sw ->
   let fixture = retry_stream failure in
   let keeper_name = "retry-consumers" and operation_id = "retry-operation" in
   let journal = Journal.open_journal ~base_dir ~keeper_name ~operation_id () in
   let projection = ref Projection.initial in
   let wire_frames = ref [] in
-  let events = E.create ~on_publish:(fun ~seq ~ts event ->
-    Journal.append journal ~seq ~ts event;
+  let to_wire ({ seq; ts; event } : E.published) =
     let next, projected = Projection.project ~seq ~timestamp:ts ~redact_text:Fun.id !projection event in
     projection := next;
     List.iter (fun (position, ev) ->
@@ -139,7 +139,10 @@ let test_tui_and_journal failure () =
       Sse_wire.data_payloads_of_stream sse
       |> List.iter (fun payload ->
         wire_frames := Yojson.Safe.from_string payload :: !wire_frames))
-      projected) () in
+      projected in
+  let events = E.create ~recorder:{ sw; record = (fun batch ->
+    Journal.append_batch journal batch;
+    List.iter to_wire batch) } () in
   let frames () = List.rev !wire_frames in
   let entries () = match Journal.read_journal journal with
     | Ok entries -> entries

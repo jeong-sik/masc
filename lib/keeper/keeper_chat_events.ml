@@ -383,7 +383,7 @@ type item =
 
 (* Where the bus's one consumer stands. The backpressure window below only
    means something while someone still takes: once the reader is gone,
-   suspending the publisher buys nothing and costs the turn — the
+   suspending the bus buys nothing and costs the turn — the
    departed-consumer wedge (2026-09-13, msx-retro-mania: a mid-turn
    [Event_error] ended the Dashboard adapter, 512 thinking deltas later the
    single publisher fiber suspended forever in [Eio.Stream.add], and the
@@ -393,76 +393,196 @@ type reader =
   (* Took [End_of_turn], so it saw every event the turn produced. *)
   | Ended
   (* Left before [End_of_turn]. What the turn publishes from here reaches the
-     journal through [on_publish] and goes no further. *)
+     journal through the recorder and goes no further. *)
   | Gone
+
+type recorder =
+  { sw : Eio.Switch.t
+  ; record : published list -> unit
+  }
 
 type t =
   { stream : item Eio.Stream.t
-  ; on_publish : (seq:int -> ts:float -> keeper_chat_event -> unit) option
+  ; recorder : recorder option
   ; now : unit -> float
   ; mutable next_seq : int
   ; mutable closed : bool
   ; mutable reader : reader
+  ; waiting : published Queue.t  (* Published, not yet given to the recorder. *)
+  ; mutable settling : bool  (* A fiber is in [settle_waiting]. *)
+  ; settled : Eio.Condition.t  (* That fiber left it. *)
   }
 
-(* Backpressure window between the single publisher fiber and the turn's
-   adapter. A slow adapter suspends the publisher once this many events wait;
-   the journal hook has already recorded each of them. *)
+(* Backpressure window between the turn and its adapter. A slow adapter
+   suspends the bus once this many events wait; the recorder already has each
+   of them. *)
 let bus_capacity = 512
 
-let create ?(first_seq = 0) ?(now = Time_compat.now) ?on_publish () =
+let create ?(first_seq = 0) ?(now = Time_compat.now) ?recorder () =
   if first_seq < 0 then invalid_arg "Keeper_chat_events.create: negative journal sequence";
   { stream = Eio.Stream.create bus_capacity
-  ; on_publish
+  ; recorder
   ; now
   ; next_seq = first_seq
   ; closed = false
   ; reader = Reading
+  ; waiting = Queue.create ()
+  ; settling = false
+  ; settled = Eio.Condition.create ()
   }
 ;;
 
+(* What arrives once per chunk while something is still being written: a piece
+   of an open block, more output from a native tool that is running, or the
+   usage so far of a response that has not stopped. The publisher goes on
+   without waiting for its journal line, because the fiber that publishes it is
+   the one that reads the provider's stream: waiting left the stream unread for
+   one file append per piece. On 2026-12-21, on an overloaded host, that took
+   5,000-piece answers from one minute to fifteen, and the provider reset the
+   connections that lagged.
+
+   Every other event waits for its own line and all lines before it. A block's
+   stop, a response's stop reason and the turn's terminal event are such
+   events, so no boundary is announced over a piece the journal does not hold
+   yet. *)
+let comes_once_per_chunk = function
+  | Text_delta _
+  | Agent_core_thinking_delta _
+  | Agent_core_thinking_snapshot _
+  | Agent_core_thinking_signature_delta _
+  | Tool_call_args _
+  | Tool_call_args_snapshot _
+  | Native_tool_progress _
+  | Agent_core_stream_message_delta { stop_reason = None; _ } -> true
+  | Run_started _
+  | Batch_bound _
+  | Text_message_start _
+  | Text_message_end
+  | External_effect_completed _
+  | Run_finished _
+  | Event_error _
+  | Reply_details _
+  | Continuation_checkpoint _
+  | Agent_core_stream_connected
+  | Provider_retry_observed _
+  | Agent_core_runtime_attempt_started _
+  | Agent_core_stream_message_start _
+  | Agent_core_stream_message_delta { stop_reason = Some _; _ }
+  | Agent_core_stream_message_stop _
+  | Agent_core_stream_ping
+  | Agent_core_content_block_start _
+  | Agent_core_content_block_stop _
+  | Model_content_activity _
+  | Agent_core_media_delta _
+  | Agent_core_stream_protocol_error _
+  | Tool_call_start _
+  | Tool_call_admitted _
+  | Tool_call_end _
+  | Native_tool_start _
+  | Native_tool_end _
+  | Tool_approval_requested _
+  | Tool_approval_settled _
+  | Tool_result_ready _
+  | Tool_transcript_committed _
+  | Link_block _
+  | Attachment_emitted _
+  | Image_block _
+  | Status_block _
+  | Audio_block _
+  | Tool_context_block _ -> false
+;;
+
+let deliver t published =
+  match t.reader with
+  (* The recorder already has this event and the bus is only the live
+     projection, so a departed reader costs the turn nothing from here. *)
+  | Ended | Gone -> ()
+  | Reading -> Eio.Stream.add t.stream (Item published)
+;;
+
+let record_batch recorder batch =
+  try recorder.record batch with
+  | Eio.Cancel.Cancelled _ as exn -> raise exn
+  | exn ->
+    Log.Keeper.error
+      "keeper_chat_events: recorder failed seqs=%s: %s"
+      (String.concat "," (List.map (fun published -> string_of_int published.seq) batch))
+      (Printexc.to_string exn)
+;;
+
+(* Records what waits, oldest first, and then hands it to the reader. One
+   fiber at a time runs this, and it goes on until nothing waits: what is
+   published while one batch is being written is the next batch, so the slower
+   the disk, the fewer appends.
+
+   Protected: a batch is off the queue while it is written, and an interrupt
+   that dropped it would leave a hole in the journal under the events that
+   follow. The loop still ends. The one thing it waits for besides the disk is
+   room in the bus, and a reader either takes or says {!reader_gone}. *)
+let settle_waiting t recorder =
+  t.settling <- true;
+  Fun.protect
+    ~finally:(fun () ->
+      t.settling <- false;
+      Eio.Condition.broadcast t.settled)
+    (fun () ->
+      Eio.Cancel.protect (fun () ->
+        while not (Queue.is_empty t.waiting) do
+          let batch = List.of_seq (Queue.to_seq t.waiting) in
+          Queue.clear t.waiting;
+          record_batch recorder batch;
+          List.iter (deliver t) batch
+        done))
+;;
+
+(* An interrupted turn's switch takes no new fiber. A piece published after
+   that stays in [waiting] until the event that says how the turn ended, or
+   {!close}, records it. *)
+let settle_behind t recorder =
+  if not t.settling
+  then Eio.Fiber.fork ~sw:recorder.sw (fun () -> settle_waiting t recorder)
+;;
+
+(* Returns once nothing waits and nothing is being settled. The one publisher
+   is in this call, so nothing is added meanwhile. *)
+let rec settle_all t recorder =
+  if t.settling
+  then (
+    Eio.Condition.await_no_mutex t.settled;
+    settle_all t recorder)
+  else if not (Queue.is_empty t.waiting)
+  then settle_waiting t recorder
+;;
+
 (* [publish] is the single choke point every turn event passes through — route
-   lifecycle, bridge-translated deltas, and terminal paths all call it. The
-   hook runs BEFORE the bus add so the canonical journal records what the turn
-   produced even when a full bus suspends the add. The ordering guarantee rests
-   on one invariant: every [publish] for a given bus runs in the single
-   publisher fiber (the process_single_turn / consume_worker_events call tree
-   in server_routes_http_keeper_stream.ml), so seq assignment → hook → bus add
-   executes sequentially within that fiber and journal order == seq order ==
-   bus order with no extra lock. The journal hook's blocking Unix I/O is
-   offloaded via Fs_compat.run_blocking_private_file_transaction
-   (a Systhread_host thread when called from an Eio fiber), which suspends
-   only the calling fiber — that keeps sibling fibers responsive but is not
-   what makes the ordering safe. *)
+   lifecycle, bridge-translated deltas, and terminal paths all call it. An
+   event takes its sequence number and its place in [waiting] together, and one
+   fiber at a time empties [waiting] in order, so journal order == seq order ==
+   bus order. The recorder runs BEFORE the bus add, so the canonical journal
+   holds an event before any reader sees it, even when a full bus suspends the
+   add. *)
 let publish_with_sequence t event =
   if t.closed
   then invalid_arg "Keeper_chat_events.publish: the turn's event bus is closed";
-  let seq = t.next_seq in
-  t.next_seq <- seq + 1;
   (* One clock reading per event. The journal line and every live projection
      of this event carry this same [ts], which is what lets a replay from the
      journal reproduce the live frames byte for byte. The clock is either the
      default [Time_compat.now] or the one a test injected through [create];
-     a raising clock is a defect in the caller and propagates. Substituting
-     the real clock here would hand the journal and the live frame a [ts] the
-     injected clock never produced, which is the contract this line exists
-     to keep. *)
+     a raising clock is a defect in the caller and propagates, before the event
+     has a sequence number. Substituting the real clock here would hand the
+     journal and the live frame a [ts] the injected clock never produced, which
+     is the contract this line exists to keep. *)
   let ts = t.now () in
-  (match t.on_publish with
-   | None -> ()
-   | Some hook ->
-     (try hook ~seq ~ts event with
-      | Eio.Cancel.Cancelled _ as exn -> raise exn
-      | exn ->
-        Log.Keeper.error
-          "keeper_chat_events: on_publish hook failed seq=%d: %s"
-          seq
-          (Printexc.to_string exn)));
-  (match t.reader with
-  (* The hook above already recorded this event and the bus is only the live
-     projection, so a departed reader costs the turn nothing from here. *)
-  | Ended | Gone -> ()
-  | Reading -> Eio.Stream.add t.stream (Item { seq; ts; event }));
+  let seq = t.next_seq in
+  t.next_seq <- seq + 1;
+  let published = { seq; ts; event } in
+  (match t.recorder with
+   | None -> deliver t published
+   | Some recorder ->
+     Queue.add published t.waiting;
+     if comes_once_per_chunk event
+     then settle_behind t recorder
+     else settle_all t recorder);
   seq
 ;;
 
@@ -472,6 +592,7 @@ let publish t event = ignore (publish_with_sequence t event : int)
 let close t =
   if not t.closed
   then (
+    Option.iter (settle_all t) t.recorder;
     (match t.reader with
      (* Nobody to tell, and a full bus would suspend this add with no take
         left to release it. *)
@@ -489,7 +610,7 @@ let reader_gone t =
   | Ended | Gone -> ()
   | Reading ->
     t.reader <- Gone;
-    (* A publisher already suspended in [Eio.Stream.add] does not see the
+    (* A fiber already suspended in [Eio.Stream.add] does not see the
        field change: a parked writer wakes only from a take, which is where
        eio calls [Waiters.wake_one t.writers] (eio 1.3 stream.ml, in [take]
        and [take_nonblocking] alike). Emptying the bus releases all of them

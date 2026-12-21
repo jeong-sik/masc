@@ -2835,6 +2835,8 @@ let test_keeper_stream_journal_and_bus_redact_a_secret_split_across_deltas () =
   let open Agent_core.Types in
   let base_dir = temp_base_path "gate-keeper-split-secret" in
   Fun.protect ~finally:(fun () -> try remove_tree base_dir with _ -> ()) (fun () ->
+    Eio_main.run @@ fun _env ->
+    Eio.Switch.run @@ fun sw ->
     let keeper_name = "split-secret-keeper" in
     let secret = "split-across-codex-deltas-4821" in
     let secret_file = Filename.concat base_dir "secret.txt" in
@@ -2854,8 +2856,7 @@ let test_keeper_stream_journal_and_bus_redact_a_secret_split_across_deltas () =
     in
     let bus =
       Keeper_chat_events.create
-        ~on_publish:(fun ~seq ~ts event ->
-          Keeper_chat_event_log.append journal ~seq ~ts event)
+        ~recorder:{ sw; record = Keeper_chat_event_log.append_batch journal }
         ()
     in
     let stream_text = Keeper_stream_text_redaction.Scoped.create redaction in

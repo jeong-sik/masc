@@ -348,6 +348,8 @@ let test_codec_rejects_stream_rows_without_response_identity () =
     ; "message stop", "response", E.Agent_core_stream_message_stop owner
     ; "thinking delta", "response", E.Agent_core_thinking_delta {index=0; delta="hmm"; response=owner} ]
 
+let append_event journal ~seq ~ts event = L.append_batch journal [ { L.seq; ts; event } ]
+
 (* --- temp-dir idiom (same as test_keeper_chat_store_append_result.ml) --- *)
 
 let temp_base_path prefix =
@@ -458,8 +460,8 @@ let test_journal_round_trip () =
        let journal =
          L.open_journal ~base_dir ~keeper_name:"golden-keeper" ~operation_id:"op-1" ()
        in
-       L.append journal ~seq:0 ~ts:1_762_300_000.0 (E.Text_delta {text="hello"; response=Server_text});
-       L.append
+       append_event journal ~seq:0 ~ts:1_762_300_000.0 (E.Text_delta {text="hello"; response=Server_text});
+       append_event
          journal
          ~seq:1
          ~ts:1_762_300_000.25
@@ -498,16 +500,20 @@ let test_journal_append_is_fail_open () =
            ()
        in
        let since_seq = (Log.Ring.bounds ()).total - 1 in
-       L.append journal ~seq:0 ~ts:1_762_300_000.0
-         (E.Text_delta { text = "dropped"; response = Server_text });
-       let errors = Log.Ring.recent ~module_filter:"Keeper" ~since_seq () in
-       Alcotest.(check bool) "append failure reaches the Keeper error log" true
-         (List.exists
-            (fun (entry : Log.Ring.entry) ->
-              entry.level = Log.Error
-              && String.starts_with ~prefix:"keeper_chat_event_log: journal append failed "
-                   entry.message)
-            errors))
+       let dropped seq =
+         { L.seq; ts = 1_762_300_000.0; event = E.Text_delta { text = "dropped"; response = Server_text } }
+       in
+       L.append_batch journal [ dropped 0; dropped 1 ];
+       let errors =
+         List.filter
+           (fun (entry : Log.Ring.entry) ->
+             entry.level = Log.Error
+             && String.starts_with ~prefix:"keeper_chat_event_log: journal append failed "
+                  entry.message)
+           (Log.Ring.recent ~module_filter:"Keeper" ~since_seq ())
+       in
+       Alcotest.(check int) "the Keeper error log names every event the batch lost" 2
+         (List.length errors))
 
 
 let test_journal_skips_non_finite_floats () =
@@ -518,31 +524,34 @@ let test_journal_skips_non_finite_floats () =
        let journal =
          L.open_journal ~base_dir ~keeper_name:"k" ~operation_id:"op" ()
        in
-       (* NaN [ts]: skipped. *)
-       L.append journal ~seq:0 ~ts:Float.nan (E.Text_delta {text="nan ts"; response=Server_text});
-       (* NaN [cost_usd]: skipped. *)
-       L.append
+       (* Only the event a line cannot be written for is left out of the batch. *)
+       L.append_batch
          journal
-         ~seq:1
-         ~ts:1_762_300_000.0
-         (E.Agent_core_stream_message_start
-            { content_generation=0; stream_scope = 0; provider_message_id = "pm-1"
-            ; model = "m"
-            ; usage = Some { usage_full with Agent_core.Types.cost_usd = Some Float.nan }
-            });
-       (* Finite everywhere: journaled. *)
-       L.append journal ~seq:2 ~ts:1_762_300_000.25 (E.Text_delta {text="fine"; response=Server_text});
-       (* NaN [duration_sec]: skipped. *)
-       L.append
-         journal
-         ~seq:3
-         ~ts:1_762_300_000.5
-         (E.Audio_block
-            { token = "aud-1"
-            ; mime = "audio/ogg"
-            ; message_text = "x"
-            ; duration_sec = Some Float.nan
-            });
+         [ { seq = 0; ts = Float.nan; event = E.Text_delta {text="nan ts"; response=Server_text} }
+         ; { seq = 1
+           ; ts = 1_762_300_000.0
+           ; event =
+               E.Agent_core_stream_message_start
+                 { content_generation=0; stream_scope = 0; provider_message_id = "pm-1"
+                 ; model = "m"
+                 ; usage = Some { usage_full with Agent_core.Types.cost_usd = Some Float.nan }
+                 }
+           }
+         ; { seq = 2
+           ; ts = 1_762_300_000.25
+           ; event = E.Text_delta {text="fine"; response=Server_text}
+           }
+         ; { seq = 3
+           ; ts = 1_762_300_000.5
+           ; event =
+               E.Audio_block
+                 { token = "aud-1"
+                 ; mime = "audio/ogg"
+                 ; message_text = "x"
+                 ; duration_sec = Some Float.nan
+                 }
+           }
+         ];
        List.iteri
          (fun i charge ->
             let event = E.Agent_core_stream_message_delta
@@ -597,8 +606,8 @@ let test_journal_torn_tail_reads_complete_rows () =
        let keeper_name = "torn-keeper" in
        let operation_id = "op-torn" in
        let journal = L.open_journal ~base_dir ~keeper_name ~operation_id () in
-       L.append journal ~seq:0 ~ts:1_762_300_000.0 (E.Text_delta {text="one"; response=Server_text});
-       L.append journal ~seq:1 ~ts:1_762_300_000.25 (E.Text_delta {text="two"; response=Server_text});
+       append_event journal ~seq:0 ~ts:1_762_300_000.0 (E.Text_delta {text="one"; response=Server_text});
+       append_event journal ~seq:1 ~ts:1_762_300_000.25 (E.Text_delta {text="two"; response=Server_text});
        let path = L.journal_path ~base_dir ~keeper_name ~operation_id in
        let append_raw bytes =
          let oc = open_out_gen [ Open_append; Open_wronly; Open_binary ] 0o600 path in
@@ -654,7 +663,7 @@ let test_journal_torn_tail_reads_complete_rows () =
         | Error _ -> Alcotest.fail "a completed tail must read");
        (* A bad complete row in the middle is corruption, not a fragment. *)
        append_raw "this complete line is not an envelope\n";
-       L.append journal ~seq:3 ~ts:1_762_300_001.0 (E.Text_delta {text="four"; response=Server_text});
+       append_event journal ~seq:3 ~ts:1_762_300_001.0 (E.Text_delta {text="four"; response=Server_text});
        (match L.read_journal_path_result path with
         | Error (L.Journal_corrupt _) -> ()
         | Error (L.Journal_unsupported_version version) ->
@@ -702,7 +711,7 @@ let test_read_page_path_matches_page_of_rows () =
            let text =
              String.make (if Random.State.int state 6 = 0 then 70_000 else 40) 'x'
            in
-           L.append journal ~seq ~ts:(1_762_300_000.0 +. float_of_int seq)
+           append_event journal ~seq ~ts:(1_762_300_000.0 +. float_of_int seq)
              (E.Text_delta { text; response = Server_text })
          done;
          if Random.State.int state 5 = 0 then append_raw "this complete line is not an envelope\n";
@@ -772,7 +781,7 @@ let test_read_page_path_in_a_pool_job () =
          close_out oc
        in
        for seq = 0 to pool_walk_events - 1 do
-         L.append journal ~seq ~ts:(1_762_300_000.0 +. float_of_int seq)
+         append_event journal ~seq ~ts:(1_762_300_000.0 +. float_of_int seq)
            (E.Text_delta { text = "row"; response = Server_text });
          if seq mod 3 = 0 then append_raw "\n"
        done;
@@ -890,24 +899,133 @@ let test_journal_files_age_out_with_shared_prune () =
        Alcotest.(check bool) "fresh journal kept" true (Sys.file_exists fresh_file);
        Alcotest.(check int) "prune count includes the old journal" 1 n)
 
-let test_on_publish_hook_receives_monotonic_seq () =
-  let seen = ref [] in
+(* A recorder that keeps its batches in memory, newest first. *)
+let kept_batches () =
+  let batches = ref [] in
+  (fun batch -> batches := batch :: !batches), fun () -> List.rev !batches
+;;
+
+let seqs_of_batches batches =
+  List.map (List.map (fun (published : E.published) -> published.seq)) batches
+;;
+
+let piece text = E.Text_delta { text; response = Server_text }
+
+let test_recorder_receives_monotonic_seq () =
+  Eio_main.run @@ fun _env ->
+  let record, batches = kept_batches () in
   let bus =
-    Masc.Keeper_chat_events.create
-      ~on_publish:(fun ~seq ~ts:_ event -> seen := (seq, event) :: !seen)
-      ()
+    Eio.Switch.run @@ fun sw ->
+    let bus = Masc.Keeper_chat_events.create ~recorder:{ sw; record } () in
+    List.iter (Masc.Keeper_chat_events.publish bus) [ piece "a"; piece "b"; E.Text_message_end ];
+    bus
   in
-  List.iter
-    (Masc.Keeper_chat_events.publish bus)
-    [ E.Text_delta {text="a"; response=Server_text}; E.Text_delta {text="b"; response=Server_text}; E.Text_message_end ];
   Alcotest.(check (list int))
     "seq is 0-based and monotonic"
     [ 0; 1; 2 ]
-    (List.rev_map fst !seen);
-  (* publish order == subscribe order, hook or no hook *)
+    (List.concat (seqs_of_batches (batches ())));
+  (* publish order == subscribe order, recorder or no recorder *)
   (match Masc.Keeper_chat_events.subscribe bus with
    | Masc.Keeper_chat_events.Next (E.Text_delta {text="a"; response=Server_text}) -> ()
    | _ -> Alcotest.fail "first subscribed event mismatch")
+
+(* What a provider can send once per chunk: text, the output of a native tool
+   that is running, the usage of a response that has not stopped. *)
+let sent_once_per_chunk =
+  [ piece "0"
+  ; piece "1"
+  ; E.Native_tool_progress
+      ( { occurrence = { stream_scope = 0; provider_message_id = None; block_index = 1 }
+        ; tool_call_id = Some "native-1"
+        ; tool_call_name = Some "shell"
+        }
+      , Runtime_native_tools.Output_observed { byte_count = 64 } )
+  ; E.Agent_core_stream_message_delta
+      { content_generation = 0; stream_scope = 0; stop_reason = None; usage = None }
+  ; piece "2"
+  ]
+;;
+
+(* The publisher is the fiber that reads the provider's stream. A piece it
+   publishes while the journal is still writing must not hold it, and the
+   pieces that gather meanwhile are one append. *)
+let test_pieces_do_not_wait_for_the_journal () =
+  Eio_main.run @@ fun _env ->
+  Eio.Switch.run @@ fun sw ->
+  let keep, batches = kept_batches () in
+  let disk_free, let_disk_go = Eio.Promise.create () in
+  let record batch =
+    Eio.Promise.await disk_free;
+    keep batch
+  in
+  let bus = Masc.Keeper_chat_events.create ~recorder:{ sw; record } () in
+  List.iter (Masc.Keeper_chat_events.publish bus) sent_once_per_chunk;
+  Alcotest.(check (list (list int)))
+    "every publish returned with the first append still running" []
+    (seqs_of_batches (batches ()));
+  Alcotest.(check bool)
+    "the reader is shown nothing the journal does not hold" true
+    (Option.is_none (Masc.Keeper_chat_events.take_nonblocking bus));
+  Eio.Promise.resolve let_disk_go ();
+  Masc.Keeper_chat_events.publish bus E.Text_message_end;
+  Alcotest.(check (list (list int)))
+    "a boundary returns once it and every piece before it are recorded"
+    [ [ 0 ]; [ 1; 2; 3; 4; 5 ] ]
+    (seqs_of_batches (batches ()));
+  let rec read acc =
+    match Masc.Keeper_chat_events.take_nonblocking bus with
+    | Some event -> read (event :: acc)
+    | None -> List.rev acc
+  in
+  Alcotest.(check bool) "the reader gets them in order" true
+    (read [] = sent_once_per_chunk @ [ E.Text_message_end ])
+
+(* An interrupt takes the turn's switch down while pieces are being recorded.
+   The turn still publishes how it ended, and nothing published is missing
+   from the journal. *)
+let test_an_interrupted_turn_records_everything_it_published () =
+  Eio_main.run @@ fun _env ->
+  let keep, batches = kept_batches () in
+  let disk_free, let_disk_go = Eio.Promise.create () in
+  let record batch =
+    Eio.Promise.await disk_free;
+    keep batch
+  in
+  (match
+     Eio.Switch.run (fun sw ->
+       let bus = Masc.Keeper_chat_events.create ~recorder:{ sw; record } () in
+       Masc.Keeper_chat_events.publish bus (piece "in the first batch");
+       Masc.Keeper_chat_events.publish bus (piece "waiting behind it");
+       Eio.Switch.fail sw Exit;
+       Eio.Promise.resolve let_disk_go ();
+       Eio.Cancel.protect (fun () ->
+         Masc.Keeper_chat_events.publish bus (piece "after the interrupt");
+         Masc.Keeper_chat_events.publish bus (E.Event_error { message = "interrupted" });
+         Masc.Keeper_chat_events.publish bus (piece "for the close to record");
+         Masc.Keeper_chat_events.close bus))
+   with
+   | () -> Alcotest.fail "the switch reports the interrupt"
+   | exception Exit -> ());
+  Alcotest.(check (list int))
+    "nothing is missing" [ 0; 1; 2; 3; 4 ]
+    (List.concat (seqs_of_batches (batches ())))
+
+(* A clock that raises is the caller's defect. The event it was for was never
+   numbered, so the turn can still be closed. *)
+let test_a_raising_clock_does_not_strand_close () =
+  Eio_main.run @@ fun _env ->
+  Eio.Switch.run @@ fun sw ->
+  let record, batches = kept_batches () in
+  let bus =
+    Masc.Keeper_chat_events.create ~now:(scripted_clock [ 1.0 ]) ~recorder:{ sw; record } ()
+  in
+  Masc.Keeper_chat_events.publish bus (piece "stamped");
+  (match Masc.Keeper_chat_events.publish bus (piece "unstamped") with
+   | () -> Alcotest.fail "the clock's exception reaches the caller"
+   | exception Failure _ -> ());
+  Masc.Keeper_chat_events.close bus;
+  Alcotest.(check (list int)) "only the stamped event" [ 0 ]
+    (List.concat (seqs_of_batches (batches ())))
 
 let test_subscribe_published_returns_seq_and_publish_ts () =
   let bus =
@@ -928,7 +1046,7 @@ let test_subscribe_published_returns_seq_and_publish_ts () =
   Alcotest.(check int) "first seq" 0 p0.seq;
   Alcotest.(check int) "second seq" 1 p1.seq;
   (* The clock is read once per publish, so the subscriber sees exactly the
-     value the journal hook was given. *)
+     value the journal recorder was given. *)
   Alcotest.(check (float 0.0)) "first ts is the publish-time reading" 10.0 p0.ts;
   Alcotest.(check (float 0.0)) "second ts is the next reading" 10.5 p1.ts;
   (match p0.event with
@@ -956,16 +1074,18 @@ let test_chat_frame_carries_its_position_as_sse_id () =
     true
     (Astring.String.is_infix ~affix:"data: " frame)
 
-let test_on_publish_hook_failure_does_not_break_publish () =
+let test_recorder_failure_does_not_break_publish () =
+  Eio_main.run @@ fun _env ->
+  Eio.Switch.run @@ fun sw ->
   let bus =
     Masc.Keeper_chat_events.create
-      ~on_publish:(fun ~seq:_ ~ts:_ _ -> failwith "journal exploded")
+      ~recorder:{ sw; record = (fun _ -> failwith "journal exploded") }
       ()
   in
-  Masc.Keeper_chat_events.publish bus (E.Text_delta {text="still delivered"; response=Server_text});
+  Masc.Keeper_chat_events.publish bus (piece "still delivered");
   match Masc.Keeper_chat_events.subscribe bus with
   | Masc.Keeper_chat_events.Next (E.Text_delta {text="still delivered"; response=Server_text}) -> ()
-  | _ -> Alcotest.fail "event lost after hook failure"
+  | _ -> Alcotest.fail "event lost after recorder failure"
 
 let test_close_ends_the_read_after_every_earlier_event () =
   let bus = Masc.Keeper_chat_events.create () in
@@ -1155,35 +1275,24 @@ let test_publish_after_close_is_a_publisher_defect () =
   | () -> Alcotest.fail "publish after close must not succeed"
   | exception Invalid_argument _ -> ()
 
-let test_full_bus_hook_runs_before_add () =
-  let hook_calls = ref 0 in
-  let last_seq = ref (-1) in
-  let bus =
-    Masc.Keeper_chat_events.create
-      ~on_publish:(fun ~seq ~ts:_ _ ->
-        incr hook_calls;
-        last_seq := seq)
-      ()
-  in
-  for _ = 1 to Masc.Keeper_chat_events.bus_capacity do
-    Masc.Keeper_chat_events.publish bus (E.Text_delta {text="filler"; response=Server_text})
+let test_a_full_bus_holds_only_recorded_events () =
+  Eio_main.run @@ fun _env ->
+  Eio.Switch.run @@ fun sw ->
+  let record, batches = kept_batches () in
+  let bus = Masc.Keeper_chat_events.create ~recorder:{ sw; record } () in
+  let published = Masc.Keeper_chat_events.bus_capacity + 1 in
+  (* No reader takes, so the hand-over of the last event suspends; publishing
+     it does not. *)
+  for _ = 1 to published do
+    Masc.Keeper_chat_events.publish bus (piece "filler")
   done;
+  for _ = 1 to 4 do Eio.Fiber.yield () done;
   Alcotest.(check int)
-    "every publish up to the capacity reached the hook"
-    Masc.Keeper_chat_events.bus_capacity
-    !hook_calls;
-  (* The publish past the capacity cannot complete normally: Eio.Stream.add on a full
-     stream suspends the writer, and with no scheduler running (this test is
-     a plain Alcotest function) the Suspend effect raises unhandled. Either
-     way the hook has already run by then — that hook-before-add ordering is
-     what this test pins. *)
-  (match Masc.Keeper_chat_events.publish bus (E.Text_delta {text="overflow"; response=Server_text}) with
-   | () -> Alcotest.fail "publish on a full bus must not silently succeed"
-   | exception _ -> ());
-  Alcotest.(check int) "hook observed the overflowing publish"
-    (Masc.Keeper_chat_events.bus_capacity + 1) !hook_calls;
-  Alcotest.(check int) "hook saw seq = capacity for the overflowing publish"
-    Masc.Keeper_chat_events.bus_capacity !last_seq
+    "the event the full bus has no room for is already recorded"
+    published
+    (List.length (List.concat (batches ())));
+  Masc.Keeper_chat_events.reader_gone bus;
+  Masc.Keeper_chat_events.close bus
 
 let test_bus_journal_integration_records_all_events () =
   let base_dir = temp_base_path "keeper-chat-event-log-bus" in
@@ -1193,10 +1302,12 @@ let test_bus_journal_integration_records_all_events () =
        let journal =
          L.open_journal ~base_dir ~keeper_name:"k" ~operation_id:"op-9" ()
        in
-       let bus =
-         Masc.Keeper_chat_events.create ~on_publish:(L.append journal) ()
-       in
-       List.iter (Masc.Keeper_chat_events.publish bus) all_events;
+       (Eio_main.run @@ fun _env ->
+        Eio.Switch.run @@ fun sw ->
+        let bus =
+          Masc.Keeper_chat_events.create ~recorder:{ sw; record = L.append_batch journal } ()
+        in
+        List.iter (Masc.Keeper_chat_events.publish bus) all_events);
        let journaled = read_ok (L.read_journal journal) in
        Alcotest.(check int)
          "every published event is journaled"
@@ -1391,13 +1502,15 @@ let test_golden_replay_matches_live_stream_bytes () =
        let journal =
          L.open_journal ~base_dir ~keeper_name:"golden" ~operation_id:"op-golden" ()
        in
-       let bus =
-         Masc.Keeper_chat_events.create
-           ~now:(scripted_clock timestamps)
-           ~on_publish:(L.append journal)
-           ()
-       in
-       List.iter (Masc.Keeper_chat_events.publish bus) golden_events;
+       (Eio_main.run @@ fun _env ->
+        Eio.Switch.run @@ fun sw ->
+        let bus =
+          Masc.Keeper_chat_events.create
+            ~now:(scripted_clock timestamps)
+            ~recorder:{ sw; record = L.append_batch journal }
+            ()
+        in
+        List.iter (Masc.Keeper_chat_events.publish bus) golden_events);
        (* Replay: decode the journal, re-fold from [initial] with the
           journaled ts. *)
        let journaled = read_ok (L.read_journal journal) in
@@ -1449,12 +1562,14 @@ let test_golden_replay_matches_live_stream_bytes () =
 let test_continued_short_reply_uses_monotonic_journal_ids () =
   let base_dir = temp_base_path "keeper-chat-continued-seq" in
   Fun.protect ~finally:(fun () -> try remove_tree base_dir with _ -> ()) (fun () ->
+    Eio_main.run @@ fun _env ->
+    Eio.Switch.run @@ fun sw ->
     let journal = L.open_journal ~base_dir ~keeper_name:"k" ~operation_id:"continued" () in
     (match L.next_sequence ~require_existing:true journal with
      | Error L.Journal_missing -> () | _ -> Alcotest.fail "missing retained journal must not reset the cursor");
     let cursor () = match L.next_sequence journal with
       | Ok seq -> seq | Error _ -> Alcotest.fail "journal cursor unavailable" in
-    let first = E.create ~first_seq:(cursor ()) ~on_publish:(L.append journal) () in
+    let first = E.create ~first_seq:(cursor ()) ~recorder:{ sw; record = L.append_batch journal } () in
     let first_events = [E.Run_started {run_id="run"; thread_id="keeper:k"};
       E.Text_message_start {message_id="message"; role=E.Assistant}]
       @ List.init 20 (fun _ -> E.Text_delta {text="working"; response=Server_text})
@@ -1468,9 +1583,9 @@ let test_continued_short_reply_uses_monotonic_journal_ids () =
     E.publish first (E.Run_finished {run_id="run"});
     let after = L.After_seq (cursor () - 1) in
     let live = ref [] in
-    let resumed = E.create ~first_seq:(cursor ()) ~on_publish:(fun ~seq ~ts event ->
-      L.append journal ~seq ~ts event;
-      live := {L.seq; ts; event} :: !live) () in
+    let resumed = E.create ~first_seq:(cursor ()) ~recorder:{ sw; record = (fun batch ->
+      L.append_batch journal batch;
+      live := List.rev_append batch !live) } () in
     let final_events = [E.Run_started {run_id="run"; thread_id="keeper:k"};
       E.Text_message_start {message_id="message"; role=E.Assistant};
       E.Text_delta {text="actual answer"; response=Server_text}; E.Text_message_end; E.Run_finished {run_id="run"}] in
@@ -1501,8 +1616,10 @@ let test_native_activity_survives_bridge_journal_and_projection () =
   let module Bridge = Masc.Keeper_chat_agent_core_stream_bridge in
   let base_dir = temp_base_path "keeper-chat-native-activity" in
   Fun.protect ~finally:(fun () -> remove_tree base_dir) (fun () ->
+    Eio_main.run @@ fun _env ->
+    Eio.Switch.run @@ fun sw ->
     let journal = L.open_journal ~base_dir ~keeper_name:"k" ~operation_id:"native" () in
-    let bus = E.create ~on_publish:(L.append journal) () in
+    let bus = E.create ~recorder:{ sw; record = L.append_batch journal } () in
     E.reader_gone bus;
     let state = ref (Bridge.empty_state ()) in
     let feed event =
@@ -1596,8 +1713,9 @@ let test_autonomous_turn_journal_wakes_its_follower () =
   let base_dir = temp_base_path "keeper-autonomous-follow" in
   Fun.protect ~finally:(fun () -> remove_tree base_dir) (fun () ->
     Eio_main.run (fun _ ->
+      Eio.Switch.run @@ fun sw ->
       let turn_ref = Ids.Turn_ref.make ~trace_id:"follow-trace" ~absolute_turn:3 in
-      let stream = Stream.create ~base_path:base_dir ~keeper_name:"k" ~turn_ref in
+      let stream = Stream.create ~sw ~base_path:base_dir ~keeper_name:"k" ~turn_ref in
       let path = L.turn_journal_path ~base_dir ~keeper_name:"k" ~turn_ref in
       let rows () = List.length (read_ok (L.read_journal_path_result path)) in
       let grew =
@@ -1633,8 +1751,9 @@ let test_autonomous_turn_journal_is_live_and_replayable () =
   let base_dir = temp_base_path "keeper-autonomous-stream" in
   Fun.protect ~finally:(fun () -> remove_tree base_dir) (fun () ->
     Eio_main.run (fun _ ->
+      Eio.Switch.run @@ fun sw ->
       let turn_ref = Ids.Turn_ref.make ~trace_id:"autonomous-trace" ~absolute_turn:9 in
-      let stream = Stream.create ~base_path:base_dir ~keeper_name:"k" ~turn_ref in
+      let stream = Stream.create ~sw ~base_path:base_dir ~keeper_name:"k" ~turn_ref in
       Alcotest.(check bool) "cold-open discovers exact in-flight turn" true
         (match Stream.current ~base_path:base_dir ~keeper_name:"k" with
          | Some current -> Ids.Turn_ref.equal current turn_ref | None -> false);
@@ -1842,11 +1961,23 @@ let () =
             `Quick
             test_journal_files_age_out_with_shared_prune
         ] )
-    ; ( "bus hook"
+    ; ( "bus recorder"
       , [ Alcotest.test_case
-            "hook receives monotonic seq"
+            "recorder receives monotonic seq"
             `Quick
-            test_on_publish_hook_receives_monotonic_seq
+            test_recorder_receives_monotonic_seq
+        ; Alcotest.test_case
+            "pieces do not wait for the journal"
+            `Quick
+            test_pieces_do_not_wait_for_the_journal
+        ; Alcotest.test_case
+            "an interrupted turn records everything it published"
+            `Quick
+            test_an_interrupted_turn_records_everything_it_published
+        ; Alcotest.test_case
+            "a raising clock does not strand close"
+            `Quick
+            test_a_raising_clock_does_not_strand_close
         ; Alcotest.test_case
             "subscribe_published returns seq and publish ts"
             `Quick
@@ -1856,13 +1987,13 @@ let () =
             `Quick
             test_chat_frame_carries_its_position_as_sse_id
         ; Alcotest.test_case
-            "hook failure does not break publish"
+            "recorder failure does not break publish"
             `Quick
-            test_on_publish_hook_failure_does_not_break_publish
+            test_recorder_failure_does_not_break_publish
         ; Alcotest.test_case
-            "full bus hook runs before add"
+            "a full bus holds only recorded events"
             `Quick
-            test_full_bus_hook_runs_before_add
+            test_a_full_bus_holds_only_recorded_events
         ; Alcotest.test_case
             "close ends the read after every earlier event"
             `Quick

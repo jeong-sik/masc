@@ -181,8 +181,9 @@ let run (ctx : ctx)
        ~trace_id:(Keeper_id.Trace_id.to_string meta.runtime.trace_id)
        ~absolute_turn:keeper_turn_id
    in
+   Eio.Switch.run ~name:"autonomous-stream" @@ fun stream_sw ->
    let live_stream =
-     Keeper_autonomous_stream.create ~base_path:config.base_path
+     Keeper_autonomous_stream.create ~sw:stream_sw ~base_path:config.base_path
        ~keeper_name:meta.name ~turn_ref
    in
    let deferred_runtime_lane_ref = ref None in

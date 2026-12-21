@@ -98,8 +98,12 @@ let test_public_journal_copy_redacts_captured_exact_secret () =
   let redact_text = R.redact_text redaction in
   check string "non-prefix exact secret is actually captured" "[REDACTED]" (redact_text private_secret);
   let journal = L.open_journal ~base_dir:base_path ~keeper_name:"public" ~operation_id:"public-operation" () in
-  let bus = E.create ~on_publish:(fun ~seq ~ts event ->
-      L.append journal ~seq ~ts (E.public_content ~redact_text event)) () in
+  Eio_main.run @@ fun _ ->
+  Eio.Switch.run @@ fun sw ->
+  let bus = E.create ~recorder:{ sw; record = (fun batch ->
+      L.append_batch journal
+        (List.map (fun (row : E.published) ->
+           { row with event = E.public_content ~redact_text row.event }) batch)) } () in
   List.iter (E.publish bus)
     [started; E.Text_delta {text="answer " ^ private_secret;response=Server_text};
      E.Event_error {message=private_detail}];
@@ -124,8 +128,7 @@ let test_public_journal_copy_redacts_captured_exact_secret () =
 let test_legacy_empty_error_has_safe_public_terminal () =
   with_base @@ fun base_path ->
   let journal = L.open_journal ~base_dir:base_path ~keeper_name:"public" ~operation_id:"legacy-operation" () in
-  List.iter (fun (row:L.journaled_event) -> L.append journal ~seq:row.seq ~ts:row.ts row.event)
-    (entries (E.Event_error {message=""}));
+  L.append_batch journal (entries (E.Event_error {message=""}));
   let persisted = read_journal (L.journal_path ~base_dir:base_path ~keeper_name:"public" ~operation_id:"legacy-operation") in
   (match Replay.replay ~redact_text:Fun.id ~resume:(Replay.From_seq 0) persisted with
    | [ _; (_, event) ] ->
@@ -217,12 +220,13 @@ let turn_error_logs since =
 
 let test_autonomous_failure_redacts_log_with_captured_snapshot () =
   Eio_main.run @@ fun _ ->
+  Eio.Switch.run @@ fun sw ->
   with_base @@ fun base_path ->
   let keeper_name = "autonomous-public" in
   let turn_ref = Ids.Turn_ref.make ~trace_id:"public-autonomous-trace" ~absolute_turn:3 in
   let secret_file = R.ssh_remote_token_file ~base_path ~keeper_name in
   write_secret secret_file private_secret;
-  let stream = Autonomous.create ~base_path ~keeper_name ~turn_ref in
+  let stream = Autonomous.create ~sw ~base_path ~keeper_name ~turn_ref in
   (* Rotation after admission cannot remove a secret from this turn's snapshot. *)
   write_secret secret_file "replacement credential thirty seven";
   let before = (Log.Ring.bounds ()).total - 1 in
@@ -257,10 +261,11 @@ let test_autonomous_failure_redacts_log_with_captured_snapshot () =
 
 let test_autonomous_cancel_has_no_failure_diagnostic () =
   Eio_main.run @@ fun _ ->
+  Eio.Switch.run @@ fun sw ->
   with_base @@ fun base_path ->
   let keeper_name = "autonomous-cancel" in
   let turn_ref = Ids.Turn_ref.make ~trace_id:"public-autonomous-cancel" ~absolute_turn:4 in
-  let stream = Autonomous.create ~base_path ~keeper_name ~turn_ref in
+  let stream = Autonomous.create ~sw ~base_path ~keeper_name ~turn_ref in
   let before = (Log.Ring.bounds ()).total - 1 in
   Autonomous.finish stream Autonomous.Cancelled;
   check int "cancellation invents no failed-turn diagnostic" 0

@@ -3144,7 +3144,7 @@ let persist_batch_user_rows ~base_dir ~keeper_name ~input_marker members =
 
 type operation_wire_projection_mode =
   | Adapter_projects
-  | On_publish_projects
+  | Recorder_projects
   | No_observer_projection
 
 let operation_wire_projection_mode_of_channel = function
@@ -3154,7 +3154,7 @@ let operation_wire_projection_mode_of_channel = function
   | Keeper_continuation_channel.Slack _
   | Keeper_continuation_channel.Telegram _
   | Keeper_continuation_channel.Imessage _
-  | Keeper_continuation_channel.Keeper _ -> On_publish_projects
+  | Keeper_continuation_channel.Keeper _ -> Recorder_projects
   | Keeper_continuation_channel.Unrouted _ -> No_observer_projection
 
 (* What [read] makes of an operation's journal, or [none] after a warning
@@ -3191,7 +3191,7 @@ let current_redaction ~base_path ~keeper_name =
    replay folds it. A turn a restart cut left its items open; the new turn's
    Run_started then closes them live with the replay's frames and positions
    (RFC-agui-1-0-conformance D2 「끊긴 item」). Both live paths start here:
-   the on-publish observer projection and the Dashboard and Gate adapter.
+   the recorder's observer projection and the Dashboard and Gate adapter.
    The journal holds public content, which the live projections also
    project, so the fold redacts nothing more. *)
 let resumed_projections ~base_path ~keeper_name ~first_seq member_ids =
@@ -3222,18 +3222,24 @@ let project_and_emit_operation_member ~base_path ~keeper_name ~redact_text ~seq 
     frames;
   projection
 
-let create_operation_event_bus ~base_path ~keeper_name ~continuation_channel
+(* An event's frames go into every observer's queue without suspending, and a
+   queue that holds [Sse.stream_capacity] of them disconnects its observer.
+   Events come in batches of any size, so the fibers that empty those queues
+   get a turn after each event. An observer they cannot keep up for is still
+   disconnected. *)
+let let_observers_take = Eio.Fiber.yield
+
+let create_operation_event_bus ~sw ~base_path ~keeper_name ~continuation_channel
     ~first_seq ?now ~journals () =
   let journal_redaction = Keeper_secret_redaction.snapshot ~base_path ~keeper_name in
   let journal_redact_text = Keeper_secret_redaction.redact_text journal_redaction in
   let projection_mode = operation_wire_projection_mode_of_channel continuation_channel in
-  (* Only invoked sequentially from the single turn-publisher fiber inside
-     [Keeper_chat_events.publish_with_sequence], immediately after every
-     member journal append completes. *)
+  (* Only the bus's recorder touches this, one batch at a time, after every
+     member journal holds the batch. *)
   let observer_projections =
     ref
       (match projection_mode with
-       | On_publish_projects ->
+       | Recorder_projects ->
          resumed_projections ~base_path ~keeper_name ~first_seq (List.map fst journals)
        | Adapter_projects | No_observer_projection -> [])
   in
@@ -3258,19 +3264,31 @@ let create_operation_event_bus ~base_path ~keeper_name ~continuation_channel
           member_id, projection)
         !observer_projections
   in
-  Keeper_chat_events.create ~first_seq ?now
-    ~on_publish:(fun ~seq ~ts event ->
-      let public_event =
-        Keeper_chat_events.public_content ~redact_text:journal_redact_text event
-      in
-      List.iter (fun (operation_id, journal) ->
-        Keeper_chat_event_log.append journal ~seq ~ts
-          (Keeper_chat_operation_batch.event_for_member ~operation_id public_event))
-        journals;
-      match projection_mode with
-      | Adapter_projects | No_observer_projection -> ()
-      | On_publish_projects -> emit_to_observers ~seq ~ts public_event)
-    ()
+  let with_event transform (published : Keeper_chat_events.published) =
+    { published with event = transform published.event }
+  in
+  let record batch =
+    let public_batch =
+      List.map
+        (with_event (Keeper_chat_events.public_content ~redact_text:journal_redact_text))
+        batch
+    in
+    List.iter (fun (operation_id, journal) ->
+      Keeper_chat_event_log.append_batch journal
+        (List.map
+           (with_event (Keeper_chat_operation_batch.event_for_member ~operation_id))
+           public_batch))
+      journals;
+    match projection_mode with
+    | Adapter_projects | No_observer_projection -> ()
+    | Recorder_projects ->
+      List.iter
+        (fun ({ seq; ts; event } : Keeper_chat_events.published) ->
+           emit_to_observers ~seq ~ts event;
+           let_observers_take ())
+        public_batch
+  in
+  Keeper_chat_events.create ~first_seq ?now ~recorder:{ sw; record } ()
 
 let operation_executor ~state ~clock ~turn_reactions : Keeper_owner.operation_executor =
   let base_path = (Mcp_server.workspace_config state).base_path in
@@ -3337,7 +3355,7 @@ let operation_executor ~state ~clock ~turn_reactions : Keeper_owner.operation_ex
                Dashboard and Gate project AG-UI frames on their adapter
                subscriber; connector and Keeper-delegate channels consume the
                bus for their own delivery and project observer AG-UI frames
-               inside [on_publish] right after each journal append. *)
+               in the bus's recorder, right after each journal append. *)
             let journals = List.map (fun member_id ->
               member_id, Keeper_chat_event_log.open_journal
                 ~base_dir:(Mcp_server.workspace_config state).base_path
@@ -3360,7 +3378,7 @@ let operation_executor ~state ~clock ~turn_reactions : Keeper_owner.operation_ex
                  (Keeper_chat_event_log.version_mismatch_to_string version)
              | Ok first_seq ->
             let events =
-              create_operation_event_bus ~base_path ~keeper_name
+              create_operation_event_bus ~sw ~base_path ~keeper_name
                 ~continuation_channel:operation_payload.source.continuation_channel
                 ~first_seq ~journals ()
             in
@@ -3431,6 +3449,7 @@ let operation_executor ~state ~clock ~turn_reactions : Keeper_owner.operation_ex
                        ~redact_text ~seq ~ts ~member_id projection event) projections in
                    let is_terminal = Keeper_chat_run_signal.is_terminal event in
                    if is_terminal && not terminal_seen then settle_delivery (Ok ());
+                   let_observers_take ();
                    loop ~terminal_seen:(terminal_seen || is_terminal) projections
                  in
                  loop ~terminal_seen:false
@@ -4421,7 +4440,7 @@ module For_testing = struct
   let keeper_tool_failure_log_details = keeper_tool_failure_log_details
   type nonrec operation_wire_projection_mode = operation_wire_projection_mode =
     | Adapter_projects
-    | On_publish_projects
+    | Recorder_projects
     | No_observer_projection
   let operation_wire_projection_mode_of_channel =
     operation_wire_projection_mode_of_channel

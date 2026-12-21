@@ -758,7 +758,7 @@ let keeper_chat_event_of_json json =
   | Type_error (message, _) -> Error ("keeper_chat_event: " ^ message)
 ;;
 
-type journaled_event =
+type journaled_event = published =
   { seq : int
   ; ts : float
   ; event : keeper_chat_event
@@ -997,57 +997,85 @@ let event_floats_are_finite = function
   | Tool_context_block _ -> true
 ;;
 
-(* The result covers raw filesystem exceptions too: mkdir/open/lock failures
-   can occur before the Fs_compat transaction produces its typed outcome. *)
-let append_journaled_result ?operation_settlement journal ~seq ~ts event =
-  try
-    if (not (float_is_finite ts)) || not (event_floats_are_finite event)
-    then
-      Error (Printf.sprintf
-        "refusing to journal non-finite float path=%s seq=%d" journal.path seq)
-    else begin
-      let fields = journaled_event_fields {seq;ts;event} in
+(* An event whose line cannot be built is an [Error] too, so it costs its own
+   line and not the batch it came in. *)
+let line_of_entry ?operation_settlement journal ({ seq; ts; event } as entry) =
+  if (not (float_is_finite ts)) || not (event_floats_are_finite event)
+  then
+    Error (Printf.sprintf
+      "refusing to journal non-finite float path=%s seq=%d" journal.path seq)
+  else (
+    match
+      let fields = journaled_event_fields entry in
       let envelope = match operation_settlement with
         | Some settlement ->
             `Assoc (fields @ ["operation_settlement", operation_settlement_to_json settlement])
         | None -> `Assoc fields in
-      let line = Yojson.Safe.to_string envelope ^ "\n" in
-      let validate_first_row row =
-        Result.map (fun (_ : journaled_event) -> ()) (journaled_event_of_string row)
-        |> Result.map_error decode_failure_to_string in
-      match Fs_compat.append_private_jsonl_durable_locked_validated_result
-          ~validate_first_row journal.path line with
-      | Fs_compat.Private_file_succeeded () -> Ok ()
-      | Fs_compat.Private_file_succeeded_with_cleanup_failure
-          { value = (); cleanup_failure } ->
-        Log.Keeper.error
-          "keeper_chat_event_log: append succeeded with descriptor settlement failure path=%s: %s"
-          journal.path
-          (Fs_compat.private_jsonl_operation_failure_to_string cleanup_failure);
-        Ok ()
-      | Fs_compat.Private_file_failed error ->
-        Error (Fs_compat.private_jsonl_append_error_to_string error)
-      | Fs_compat.Private_file_failed_with_cleanup_failure { error; cleanup_failure } ->
-        Error (Printf.sprintf "%s; descriptor settlement failed: %s"
-          (Fs_compat.private_jsonl_append_error_to_string error)
-          (Fs_compat.private_jsonl_operation_failure_to_string cleanup_failure))
-    end
+      Yojson.Safe.to_string envelope ^ "\n"
+    with
+    | line -> Ok line
+    | exception (Eio.Cancel.Cancelled _ as cancelled) -> raise cancelled
+    | exception exn -> Error (Printexc.to_string exn))
+;;
+
+(* One file transaction, whether [lines] is one line or many. The result covers
+   raw filesystem exceptions too: mkdir/open/lock failures can occur before the
+   Fs_compat transaction produces its typed outcome. *)
+let append_lines journal lines =
+  try
+    let validate_first_row row =
+      Result.map (fun (_ : journaled_event) -> ()) (journaled_event_of_string row)
+      |> Result.map_error decode_failure_to_string in
+    match Fs_compat.append_private_jsonl_durable_locked_validated_result
+        ~validate_first_row journal.path lines with
+    | Fs_compat.Private_file_succeeded () -> Ok ()
+    | Fs_compat.Private_file_succeeded_with_cleanup_failure
+        { value = (); cleanup_failure } ->
+      Log.Keeper.error
+        "keeper_chat_event_log: append succeeded with descriptor settlement failure path=%s: %s"
+        journal.path
+        (Fs_compat.private_jsonl_operation_failure_to_string cleanup_failure);
+      Ok ()
+    | Fs_compat.Private_file_failed error ->
+      Error (Fs_compat.private_jsonl_append_error_to_string error)
+    | Fs_compat.Private_file_failed_with_cleanup_failure { error; cleanup_failure } ->
+      Error (Printf.sprintf "%s; descriptor settlement failed: %s"
+        (Fs_compat.private_jsonl_append_error_to_string error)
+        (Fs_compat.private_jsonl_operation_failure_to_string cleanup_failure))
   with
   | Eio.Cancel.Cancelled _ as cancelled -> raise cancelled
   | exn -> Error (Printexc.to_string exn)
 ;;
 
+let append_journaled_result ?operation_settlement journal ~seq ~ts event =
+  Result.bind (line_of_entry ?operation_settlement journal { seq; ts; event })
+    (append_lines journal)
+;;
+
 let append_result journal ~seq ~ts event = append_journaled_result journal ~seq ~ts event
 
-let append journal ~seq ~ts event =
-  match append_result journal ~seq ~ts event with
-  | Ok () -> ()
-  | Error detail ->
+let append_batch journal entries =
+  let failed ~seq detail =
     Log.Keeper.error
       "keeper_chat_event_log: journal append failed path=%s seq=%d: %s"
       journal.path
       seq
       detail
+  in
+  let writable =
+    List.filter_map
+      (fun entry ->
+         match line_of_entry journal entry with
+         | Ok line -> Some (entry, line)
+         | Error detail -> failed ~seq:entry.seq detail; None)
+      entries
+  in
+  match writable with
+  | [] -> ()
+  | _ :: _ ->
+    (match append_lines journal (String.concat "" (List.map snd writable)) with
+     | Ok () -> ()
+     | Error detail -> List.iter (fun (entry, _) -> failed ~seq:entry.seq detail) writable)
 ;;
 
 type read_failure =

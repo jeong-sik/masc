@@ -88,6 +88,25 @@ class Distribution(unittest.TestCase):
         self.assertEqual((binary.parent / "assets/dashboard/.build-stamp").stat().st_mtime, 1788739200)
         self.assertFalse((self.prefix / bundle.TRANSACTION).exists())
 
+    def test_install_keeps_receipt_private_across_group_umask_and_reuse(self):
+        previous = os.umask(0o002)
+        try:
+            self.install()
+            bundle.commit(self.prefix)
+            current = (self.prefix / "masc").resolve().parent
+            receipt = current / bundle.RECEIPT
+            self.assertEqual(receipt.stat().st_mode & 0o777, 0o600)
+            original = receipt.read_bytes()
+            # Releases extracted before the installer recorded a mode.
+            receipt.chmod(0o664)
+            self.install()
+            bundle.commit(self.prefix)
+            self.assertEqual((self.prefix / "masc").resolve().parent, current)
+            self.assertEqual(receipt.read_bytes(), original)
+            self.assertEqual(receipt.stat().st_mode & 0o777, 0o600)
+        finally:
+            os.umask(previous)
+
     def test_binary_startup_failure_exposes_loader_diagnostic(self):
         for termination, expected in [("exit 127", "exit status 127"),
                                       ("kill -ABRT $$", "signal SIGABRT")]:

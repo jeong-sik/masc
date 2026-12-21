@@ -169,6 +169,88 @@ let run ~base_path ~docker ~scope ~host_packages =
 let error_message = function
   | Base_path_not_absolute path -> "the base path is not absolute: " ^ path
 
+(* The two installers share this command. Only the account's own installed
+   executable can opt a workspace in. Do not discover commands in a
+   checkout, a Lane declaration, the invoking environment or PATH. *)
+let refresh_operator_addons ~home ~executable ~base_path =
+  let uid = Unix.geteuid () in
+  let local = Filename.concat home ".local" in
+  let bin = Filename.concat local "bin" in
+  let program = Filename.concat bin "masc-operator-addon-setup" in
+  let selection = program ^ ".workspace" in
+  let trusted_directory path =
+    let st = Unix.lstat path in
+    st.st_kind = Unix.S_DIR && st.st_uid = uid && st.st_perm land 0o022 = 0
+  in
+  let trusted_file path mode =
+    let st = Unix.lstat path in
+    st.st_kind = Unix.S_REG && st.st_uid = uid && st.st_nlink = 1 && st.st_perm = mode
+  in
+  let current = Filename.concat bin "masc" in
+  let releases = Filename.concat bin ".masc-releases" in
+  let active_installation () =
+    let actual = Unix.realpath executable in
+    let release = Filename.dirname actual in
+    if String.equal actual current then Some actual
+    else if String.equal (Filename.dirname release) releases &&
+            String.equal (Filename.basename actual) "masc" then
+      (match Unix.realpath current with
+       | path -> if String.equal actual path then Some actual else None
+       | exception Unix.Unix_error (Unix.ENOENT, _, _) -> None)
+    else None
+  in
+  let trusted_installation actual =
+    let release = Filename.dirname actual in
+    let file = Unix.lstat actual in
+    let regular = file.st_kind = Unix.S_REG && file.st_uid = uid && file.st_perm land 0o022 = 0 in
+    regular &&
+    (String.equal current actual ||
+     (* release-dashboard-bundle.py publishes the active copy through a
+        link. The directory name identifies the release receipt. *)
+     (trusted_directory releases && trusted_directory release &&
+      let receipt = Filename.concat release "release.json" in
+      let info = Unix.lstat receipt in
+      info.st_kind = Unix.S_REG && info.st_uid = uid && info.st_perm land 0o022 = 0 &&
+      String.equal (Filename.basename release)
+        (In_channel.with_open_bin receipt In_channel.input_all
+         |> Agent_core_sha256.digest_string |> Agent_core_sha256.to_hex)))
+  in
+  let rec wait pid =
+    match Unix.waitpid [] pid with
+    | _, Unix.WEXITED 0 -> Ok ()
+    | _, ((Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _) as status) ->
+      Error (program ^ " " ^ status_detail status)
+    | exception Unix.Unix_error (Unix.EINTR, _, _) -> wait pid
+  in
+  try
+    if Filename.is_relative home || Filename.is_relative base_path
+    then Ok ()
+    else
+      match active_installation () with
+      | None -> Ok ()
+      | Some actual ->
+        match Unix.lstat selection with
+        | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Ok ()
+        | _ ->
+          if not (List.for_all trusted_directory [home; local; bin] && trusted_file selection 0o600)
+          then Error "the operator Add-on registration is not private to the installing account"
+          else
+            let workspace = Unix.realpath base_path in
+            let requested = In_channel.with_open_bin selection In_channel.input_all in
+            if not (String.equal requested (workspace ^ "\n")) then Ok ()
+            else if not (trusted_installation actual)
+            then Error "the active MASC binary or its release receipt failed verification"
+            else if not (trusted_file program 0o700)
+            then Error "the registered operator Add-on setup must be an owner-only executable"
+            else
+              let argv = [| program; "--base-path"; workspace |] in
+              let env = [| "HOME=" ^ home; "PATH=/usr/bin:/bin"; "LANG=en_US.UTF-8" |] in
+              let input = Unix.openfile "/dev/null" [Unix.O_RDONLY; Unix.O_CLOEXEC] 0 in
+              let pid = Fun.protect ~finally:(fun () -> Unix.close input) (fun () ->
+                Unix.create_process_env program argv env input Unix.stdout Unix.stderr) in
+              wait pid
+  with (Unix.Unix_error _ | Sys_error _) as exn -> Error (io_detail exn)
+
 let folder_word = function
   | Lane_addon_carried.Written -> "written"
   | Lane_addon_carried.Already_installed -> "already installed"

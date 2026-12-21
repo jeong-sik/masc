@@ -239,6 +239,96 @@ let a_relative_base_path_is_refused () =
   | Error (Setup.Base_path_not_absolute _) -> ()
   | Ok _ -> fail "a relative base path was used"
 
+let operator_registration () = with_workspace (fun ~base_path ~docker:_ ~state ->
+  let home = Unix.realpath base_path in
+  let local = Filename.concat home ".local" in
+  let bin = Filename.concat local "bin" in
+  List.iter (fun path -> Unix.mkdir path 0o700) [local; bin];
+  let executable = Filename.concat bin "masc" in
+  let command = Filename.concat bin "masc-operator-addon-setup" in
+  let selection = command ^ ".workspace" in
+  let wanted = Filename.concat home "target space" in
+  let receipt = Filename.concat wanted "registered" in
+  Unix.mkdir wanted 0o700;
+  write executable "";
+  Unix.chmod executable 0o755;
+  let run executable base_path =
+    Setup.refresh_operator_addons ~home ~executable ~base_path
+  in
+  let ok = function Ok () -> () | Error message -> fail message in
+  let refused = function Error _ -> () | Ok () -> fail "untrusted registration accepted" in
+  write command
+    "#!/bin/sh\nset -eu\ntest \"$1\" = --base-path\ntest -z \"${MASC_TEST_DOCKER_STATE:-}\"\nprintf %s \"$2\" > \"$2/registered\"\n";
+  Unix.chmod command 0o700;
+  ok (run executable wanted);
+  check bool "without registration" false (Sys.file_exists receipt);
+  write selection (Unix.realpath wanted ^ "\n");
+  Unix.chmod selection 0o600;
+  ok (run executable state);
+  ok (run command wanted);
+  check bool "other workspace" false (Sys.file_exists (Filename.concat state "registered"));
+  check bool "other prefix" false (Sys.file_exists receipt);
+  Unix.chmod command 0o755;
+  refused (run executable wanted);
+  Unix.chmod command 0o700;
+  Unix.chmod selection 0o644;
+  refused (run executable wanted);
+  ok (run command wanted);
+  Unix.unlink executable;
+  ok (run command wanted);
+  write executable "";
+  Unix.chmod executable 0o755;
+  Unix.chmod selection 0o600;
+  Unix.chmod executable 0o775;
+  refused (run executable wanted);
+  Unix.chmod executable 0o755;
+  check bool "no handoff on permission error" false (Sys.file_exists receipt);
+  ok (run executable wanted);
+  check string "one argument, selected workspace" (Unix.realpath wanted) (read receipt);
+  Unix.unlink receipt;
+  let releases = Filename.concat bin ".masc-releases" in
+  Unix.mkdir releases 0o700;
+  let release body =
+    let dir = Filename.concat releases (Agent_core_sha256.(to_hex (digest_string body))) in
+    Unix.mkdir dir 0o700;
+    let manifest = Filename.concat dir "release.json" in
+    write manifest body;
+    Unix.chmod manifest 0o600;
+    let path = Filename.concat dir "masc" in
+    write path "";
+    Unix.chmod path 0o755;
+    path
+  in
+  let last = release "old" in
+  let current = release "current" in
+  Unix.unlink executable;
+  Unix.chmod selection 0o644;
+  ok (run current wanted);
+  Unix.symlink last executable;
+  ok (run current wanted);
+  Unix.chmod selection 0o600;
+  Unix.unlink executable;
+  Unix.symlink current executable;
+  ok (run last wanted);
+  check bool "inactive release cannot refresh" false (Sys.file_exists receipt);
+  ok (run executable wanted);
+  check string "current release symlink" (Unix.realpath wanted) (read receipt);
+  Unix.unlink receipt;
+  let manifest = Filename.concat (Filename.dirname current) "release.json" in
+  Unix.chmod manifest 0o664;
+  refused (run current wanted);
+  Unix.chmod manifest 0o600;
+  write manifest "changed";
+  refused (run current wanted);
+  ok (run current state);
+  check bool "wrong release receipt" false (Sys.file_exists receipt);
+  write manifest "current";
+  write command "#!/bin/sh\nexit 42\n";
+  refused (run executable wanted);
+  Unix.unlink command;
+  Unix.symlink executable command;
+  refused (run executable wanted))
+
 let () =
   run "Carried_addon_setup"
     [ ( "setup",
@@ -252,4 +342,6 @@ let () =
             declared_installs_what_the_declarations_name;
           test_case "declared writes the worker packages with no declaration" `Quick
             declared_writes_the_worker_packages_with_no_declaration;
-          test_case "a relative base path is refused" `Quick a_relative_base_path_is_refused ] ) ]
+          test_case "a relative base path is refused" `Quick a_relative_base_path_is_refused;
+          test_case "the installed binary refreshes its private registered workspace" `Quick
+            operator_registration ] ) ]

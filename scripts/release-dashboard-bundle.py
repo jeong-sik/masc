@@ -247,7 +247,11 @@ def extract_verified(archive, stage, asset):
             dest.parent.mkdir(parents=True, exist_ok=True)
             dest.write_bytes(data)
             os.utime(dest, (entry["mtime"], entry["mtime"]))
-        (stage / RECEIPT).write_bytes(receipt_data)
+        # The account's package refresh checks this receipt before it runs.
+        # Create it with the same private mode even under a group umask.
+        fd = os.open(stage / RECEIPT, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "wb") as output:
+            output.write(receipt_data)
     return receipt
 
 
@@ -490,6 +494,18 @@ def install(binary, archive, prefix, asset, companions=(), runtime_archive=None,
                 fail("installed binary digest differs")
             if binary_commit(installed / "masc") != receipt["source_commit"]:
                 fail("installed binary embedded commit differs from bundle")
+            # An older installer applied the account's umask to the receipt.
+            # Only adjust this owner's verified single file on an identical
+            # reinstall. Leave previous releases and their contents alone.
+            fd = os.open(installed / RECEIPT, os.O_RDONLY | os.O_NOFOLLOW)
+            with os.fdopen(fd, "rb") as saved:
+                info = os.fstat(fd)
+                if (info.st_uid == os.geteuid() and info.st_nlink == 1
+                        and stat.S_ISREG(info.st_mode) and info.st_mode & 0o022):
+                    if saved.read() != (stage / RECEIPT).read_bytes():
+                        fail("release receipt identity changed")
+                    os.fchmod(fd, 0o600)
+                    os.fsync(fd)
         else:
             shutil.copy2(binary, stage / "masc")
             (stage / "masc").chmod(0o755)

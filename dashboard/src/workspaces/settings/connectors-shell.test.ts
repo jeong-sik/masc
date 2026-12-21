@@ -834,6 +834,40 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
     expect(document.activeElement).toBe(view.getByRole('heading', { level: 1 }))
   })
 
+  it('resolves Discord audit names only for the exact target and distinguishes an unbound padded ID', async () => {
+    authSession.value = makeSignedInSession({ role: 'admin' })
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (isGateConnectorsRead(url)) return jsonResponse(gqlGateConnectorsEnvelope(SAMPLE_CONNECTORS))
+      if (isGateConnectorNamesRead(url)) {
+        const scope = String(parseGateConnectorsGraphqlRequest(input)?.vars.scope)
+        return jsonResponse(gqlGateConnectorNamesEnvelope({
+          connectorId: 'discord', scope,
+          mappings: scope === 'CHANNEL' ? [{ id: '123', name: 'engineering' }] : [],
+        }))
+      }
+      if (url.startsWith('/api/v1/gate/connector/status')) {
+        return jsonResponse({
+          channel: 'discord',
+          recent_audit: [
+            { action: 'bind', channel_id: '123', guild_id: '', keeper_name: 'sol' },
+            { action: 'unbind', channel_id: '123\u00a0', guild_id: '', keeper_name: 'sol' },
+          ],
+        })
+      }
+      return jsonResponse({}, 404)
+    }) as typeof fetch
+
+    const view = render(html`<${ConnectorsPanel} connector="discord" />`)
+    fireEvent.click(await view.findByTestId('discord-subtab-audit'))
+    await waitFor(() => {
+      const [bound, removed] = view.getAllByTestId('discord-audit-row')
+      expect(bound?.textContent).toContain('#engineering')
+      expect(removed?.textContent).not.toContain('#engineering')
+      expect(removed?.textContent).toContain('123\\u00a0')
+    })
+  })
+
   it('decodes connector audit logs safely and paginates directory names with strict lexical ordering', async () => {
     authSession.value = makeSignedInSession({ role: 'admin' })
 

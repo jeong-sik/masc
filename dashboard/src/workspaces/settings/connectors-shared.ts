@@ -132,29 +132,32 @@ export async function fetchGateConnectorsApi(
   return fetchGateConnectorsGql({ signal, timeoutMs: DEFAULT_GET_TIMEOUT_MS })
 }
 
-function firstNonEmptyString(...values: readonly unknown[]): string {
+function firstNonEmptyString(mode: 'verbatim' | 'trim', ...values: readonly unknown[]): string {
   for (const value of values) {
     if (typeof value === 'string') {
-      const trimmed = value.trim()
-      if (trimmed.length > 0) return trimmed
+      const text = mode === 'verbatim' ? value : value.trim()
+      if (text.length > 0) return text
     }
   }
   return ''
 }
 
-function decodeConnectorAuditResponse(raw: unknown): readonly ConnectorAuditEntry[] {
+function decodeConnectorAuditResponse(raw: unknown, connectorId: string): readonly ConnectorAuditEntry[] {
   if (!isRecord(raw) || !Array.isArray(raw.recent_audit)) {
     throw new Error('커넥터 상태 응답에 recent_audit 배열이 없습니다.')
   }
+  // Discord writes the exact target key into the audit and leaves the other
+  // field empty. Trimming a key can resolve a different channel's name.
+  const targetMode = connectorId === 'discord' ? 'verbatim' : 'trim'
   const entries: ConnectorAuditEntry[] = []
   for (const item of raw.recent_audit) {
     if (!isRecord(item)) continue
     entries.push({
       timestamp: typeof item.timestamp === 'string' ? item.timestamp : '',
       action: typeof item.action === 'string' ? item.action : '',
-      targetId: firstNonEmptyString(item.target_id, item.channel_id, item.guild_id, item.team_id),
+      targetId: firstNonEmptyString(targetMode, item.target_id, item.channel_id, item.guild_id, item.team_id),
       keeperName: typeof item.keeper_name === 'string' ? item.keeper_name : '',
-      actorName: firstNonEmptyString(item.actor_name, item.actor_id),
+      actorName: firstNonEmptyString('trim', item.actor_name, item.actor_id),
       previousKeeper: typeof item.previous_keeper === 'string' ? item.previous_keeper : '',
     })
   }
@@ -176,7 +179,7 @@ export async function fetchConnectorAuditApi(
   return apiGet<readonly ConnectorAuditEntry[]>(`/api/v1/gate/connector/status?${query}`, {
     signal,
     cache: 'no-store',
-    decode: decodeConnectorAuditResponse,
+    decode: raw => decodeConnectorAuditResponse(raw, connectorId),
   })
 }
 

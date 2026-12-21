@@ -1286,7 +1286,7 @@ let adapter_loop_with_transport
     ~(send_plain : content:string -> (unit, error) result)
     ~(send_blocks :
        content:string -> blocks:Yojson.Safe.t list -> (unit, error) result)
-    ?post_approval
+    ~post_approval
     ?update_approval
     ?approval_context
     ?set_activity_status
@@ -2724,8 +2724,8 @@ let adapter_loop_with_transport
         (* The task cards took these above. *)
         loop ()
     (* Move the agent session to [suspended] on [Tool_approval_requested].
-       Only when [post_approval] is enabled (an Operator Keeper) post an interactive Approve/Deny Block Kit
-       prompt into the thread; otherwise approval falls back to Dashboard/TUI.
+       Recheck [post_approval] before handling any arguments or registering
+       the prompt. Shared conversations use the dashboard or TUI.
        Replace the buttons via [chat.update] once settled unless the Slack
        gateway already claimed the single settlement update. *)
     | Tool_approval_requested
@@ -2734,7 +2734,7 @@ let adapter_loop_with_transport
           open_approvals := approval_id :: !open_approvals;
         emit_plan_update Plan_awaiting_approval;
         if not (String_map.mem approval_id !approval_messages) then begin
-          match post_approval with
+          match post_approval () with
           | None -> ()
           | Some post ->
             let redacted_args = redact args in
@@ -2935,7 +2935,7 @@ let make_initial_title_status_sender ?initial_session_title ~send () =
     send ?title ~status ()
 
 let adapter_loop ~clock ~token ~channel ?thread_ts ?recipient
-    ?initial_session_title ?(interactive_tool_approval = false) ~keeper_name
+    ?initial_session_title ?(interactive_tool_approval = fun () -> false) ~keeper_name
     ~mentionable ?(extra_mentionable = fun () -> []) ~events ?base_path
     ?base_url ?on_visible_reply ?on_send_result () =
   let current_mentionable () =
@@ -2999,18 +2999,14 @@ let adapter_loop ~clock ~token ~channel ?thread_ts ?recipient
         "keeper_chat_slack: no stream without a thread_ts and a recipient";
       None
   in
-  let post_approval, update_approval, approval_context =
-    if interactive_tool_approval then
-      ( Some
-          (fun ~content ~blocks ->
-             post_message_with_blocks_ts ~clock ?thread_ts ~token ~channel
-               ~content ~blocks ())
-      , Some
-          (fun ~ts ~content ~blocks ->
-             edit_message_with_blocks ~clock ~token ~channel ~ts ~content
-               ~blocks ())
-      , Some { channel_id = channel; thread_ts } )
-    else (None, None, None)
+  let post_approval () =
+    if interactive_tool_approval () then
+      Some (fun ~content ~blocks ->
+        post_message_with_blocks_ts ~clock ?thread_ts ~token ~channel ~content ~blocks ())
+    else None
+  in
+  let update_approval ~ts ~content ~blocks =
+    edit_message_with_blocks ~clock ~token ~channel ~ts ~content ~blocks ()
   in
   Fun.protect ~finally:clear_closed (fun () ->
     adapter_loop_with_transport ?stream_transport
@@ -3020,9 +3016,7 @@ let adapter_loop ~clock ~token ~channel ?thread_ts ?recipient
         send_message_with_blocks ~clock ?thread_ts ~allow_subteam:true
           ~mentionable:(current_mentionable ()) ~token ~channel ~content
           ~blocks ())
-      ?post_approval
-      ?update_approval
-      ?approval_context
+      ~post_approval ~update_approval ~approval_context:{ channel_id = channel; thread_ts }
       ~keeper_name ~mentionable ~extra_mentionable ~events ?set_activity_status
       ~session_closed
       ?base_path ?upload_file ?base_url ?on_visible_reply ?on_send_result ())
@@ -3075,7 +3069,7 @@ module For_testing = struct
     in
     adapter_loop_with_transport ~keeper_name ~mentionable ?extra_mentionable
       ~events ?stream_transport
-      ~send_plain ~send_blocks ?post_approval ?update_approval
+      ~send_plain ~send_blocks ~post_approval:(fun () -> post_approval) ?update_approval
       ?approval_context ?set_activity_status ?session_closed ?now ?base_path
       ?upload_file ?base_url ?on_visible_reply ?on_send_result ()
 end

@@ -234,3 +234,21 @@ let decide_presser environment ~keeper ~sender_team_id ~sender_user_id =
              ~keeper
        })
 ;;
+
+let may_post_approval environment ~keeper ~app_workspace route =
+  match (route : Keeper_continuation_channel.t) with
+  | Slack { user_id; sender_team_id; direct_messages_team_id; team_id; _ } ->
+    let private_room =
+      match direct_messages_team_id, app_workspace with
+      | Some direct, Some app ->
+        String.equal direct app
+        && (match team_id with None -> true | Some team -> String.equal team app)
+      | None, _ | Some _, None -> false
+    in
+    let { decision; operator_keeper } =
+      decide_presser environment ~keeper ~sender_team_id ~sender_user_id:user_id
+    in
+    Connector_laws.show_approval (role decision) operator_keeper private_room
+  | Dashboard _ | Discord _ | Telegram _ | Imessage _ | Gate _ | Keeper _ | Unrouted _ ->
+    false
+;;

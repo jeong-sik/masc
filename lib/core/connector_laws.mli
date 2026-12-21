@@ -100,3 +100,7 @@ type issue =
 val notice : reason -> effect_evidence -> issue
 
 val combine_effect : effect_evidence -> effect_evidence -> effect_evidence
+
+val all_issues : issue list
+
+val show_approval : role -> bool -> bool -> bool

@@ -14,7 +14,10 @@ import { effectsOf, isRunning, modulesOf, type Rack, type RackCable, type RackCo
 import {
   reachesKeeper, subscribedKeepers, subscriptionState, type LaneSubscription, type SubscriptionLink, type SubscriptionState,
 } from './addon-subscriptions'
-import type { LaneAddonConfiguration } from './types'
+import { isServingWorker, type LaneAddonConfiguration } from './types'
+import { workshopOffer } from './addon-workshop-model'
+import { actionSchemaOf } from './addon-instance-detail'
+import { restartRequestOf } from './addon-restart'
 
 type OutputCable = Extract<RackCable, { kind: 'lane_output' }>
 type JoinState = OutputCable['state']
@@ -228,11 +231,18 @@ function browserCaption(module: RackModule, modules: readonly RackModule[]): str
   return `${identity} · ${detail}`
 }
 
-function ModulePanel(props: { readonly module: RackModule; readonly modules: readonly RackModule[]; readonly selected: boolean; readonly kbdActive?: boolean; readonly onSelect: (id: string) => void }) {
+function acceptsQuestions(module: RackModule) {
+  return module.instance && isServingWorker(module.instance) && !restartRequestOf(module.instance)
+    && module.enabled !== false && !module.isWebhookPackage &&
+    !module.webhookActions.includes(module.instance.package?.action_tool ?? '') && workshopOffer(actionSchemaOf(module.instance.action_schema))
+}
+
+function ModulePanel(props: { readonly module: RackModule; readonly modules: readonly RackModule[]; readonly selected: boolean; readonly kbdActive?: boolean; readonly allowQuestions?: boolean; readonly onSelect: (id: string) => void }) {
   const { module } = props
   const wiring = readableWiring(module)
   const browser = module.browser
   const space = browserSpace(module)
+  const canAsk = props.allowQuestions && acceptsQuestions(module)
   return html`
     <button type="button" className="rack-module" data-module-id=${module.id} data-instance-id=${module.instance?.instance_id}
       data-browser=${browser !== null} data-lamp=${module.lamp} aria-pressed=${props.selected} data-kbd-cursor=${props.kbdActive ? 'true' : undefined} data-opens-detail onClick=${() => props.onSelect(module.id)}>
@@ -250,7 +260,7 @@ function ModulePanel(props: { readonly module: RackModule; readonly modules: rea
         </span>
       `}
       ${browser === null && module.title.toLowerCase() !== module.id.toLowerCase() && html`<span className="rack-module-id mono">${module.id}</span>`}
-      ${browser === null && html`<span className="rack-module-jacks">
+      ${canAsk ? html`<span className="lw-launch">질문하기 · 진행 상황 보기 →</span>` : browser === null && html`<span className="rack-module-jacks">
         ${wiring !== null
           ? `입력 ${wiring.inputs.length + wiring.records.length} · 출력 ${wiring.outputs.length}${wiring.exportedTools.length ? ` · 도구 ${wiring.exportedTools.length}` : ''}`
           : module.wiring === null ? '연결 모름' : '연결 읽기 실패'}
@@ -260,6 +270,7 @@ function ModulePanel(props: { readonly module: RackModule; readonly modules: rea
 }
 
 export interface AddonRackViewProps {
+  readonly allowQuestions?: boolean
   readonly rack: Rack
   readonly configuration: LaneAddonConfiguration | null
   readonly selectedModuleId: string | null
@@ -364,13 +375,15 @@ export function AddonRackView(props: AddonRackViewProps) {
         </header>
         <div className="rack-row">
           ${members.map((module) => html`
-            <${ModulePanel} key=${module.id} module=${module} modules=${modules} selected=${module.id === props.selectedModuleId} kbdActive=${module.id === props.kbdActiveModuleId} onSelect=${props.onSelect} />
+            <${ModulePanel} key=${module.id} module=${module} modules=${modules} selected=${module.id === props.selectedModuleId}
+              kbdActive=${module.id === props.kbdActiveModuleId} allowQuestions=${props.allowQuestions} onSelect=${props.onSelect} />
           `)}
         </div>
       </section>
     `
   }
   const moduleCount = modules.length
+  const workshops = props.allowQuestions && moduleCount > 1 ? modules.filter(acceptsQuestions) : []
   const links = props.subscriptions ?? []
   const keepers = subscribedKeepers(links)
   // A subscription that names an installation and run no module of the rack has.
@@ -397,6 +410,17 @@ export function AddonRackView(props: AddonRackViewProps) {
       </svg>
       ${configuration !== null && !configuration.complete && html`
         <div className="ap-error" role="status">선언 폴더를 다 읽지 못했습니다. 랙에 빠진 모듈이 있습니다.</div>
+      `}
+      ${workshops.length > 0 && html`
+        <section className="lw-shortcuts" aria-label="질문으로 시작하기">
+          <strong>질문으로 시작하기</strong>
+          ${workshops.map(module => html`
+            <button key=${module.id} type="button" className="btn-ghost" data-opens-detail
+              onClick=${() => props.onSelect(module.id)}>
+              ${module.title}${workshops.some(other => other !== module && other.title === module.title) ? ` · ${module.id}` : ''} →
+            </button>
+          `)}
+        </section>
       `}
       ${rack.shared.map((group) => section('묶음', group.runId, group.modules))}
       ${rack.solo.length > 0 && section('단독 모듈', null, rack.solo)}

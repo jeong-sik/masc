@@ -355,6 +355,9 @@ export const TOOL_RESULT_PORTS: readonly string[] = ['succeeded', 'failed']
 export interface PatchbayAddonPort {
   readonly runId: string
   readonly installationId: string
+  /** Only a declared installation has an address. Cables can outlive it. */
+  readonly title?: string
+  readonly enabled?: boolean
   readonly outputs: readonly string[]
   readonly actions: readonly string[]
   readonly inPorts: readonly string[]

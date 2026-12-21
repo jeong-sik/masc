@@ -1116,6 +1116,8 @@ function mapRelaySnapshot(data: PatchbayRelayQuery['response']['patchbay']): Pat
   const availableAddons: PatchbayAddonPort[] = data.availableAddons.map((a) => ({
     runId: a.runId,
     installationId: a.installationId,
+    title: a.title,
+    enabled: a.enabled,
     outputs: [...a.outputs],
     actions: [...a.actions],
     inPorts: a.inPorts.map(inPortOf),

@@ -1,0 +1,200 @@
+/** A worker opts into the question form through a closed action variant. No
+ * installation names, prompt text or event-name guesses select a workflow. */
+import { isJsonRecord } from '../../lib/wire-decode'
+
+type Json = Record<string, unknown>
+type Scope = 'external_review_only' | 'external_review_and_submit'
+export interface WorkshopOffer {
+  readonly scope: Scope
+  readonly title: string
+  readonly intro: string
+  readonly example: string | null
+  readonly max: number
+  readonly otherActions: Json | null
+}
+
+function line(raw: unknown): string | null {
+  return typeof raw === 'string' && raw.trim() ? raw : null
+}
+
+export function workshopOffer(schema: Json | null): WorkshopOffer | null {
+  if (!schema || schema.type !== 'object' || !Array.isArray(schema.oneOf) || 'properties' in schema) return null
+  const variants = schema.oneOf.filter(isJsonRecord)
+  if (variants.length !== schema.oneOf.length) return null
+  const candidates = variants.filter(v => isJsonRecord(v.properties) && isJsonRecord(v.properties.kind)
+    && v.properties.kind.const === 'ask')
+  const v = candidates[0]
+  if (candidates.length !== 1 || !v || v.type !== 'object' || v.additionalProperties !== false
+      || !Array.isArray(v.required) || !isJsonRecord(v.properties)
+      || !['topic', 'confirm', 'kind'].every(name => (v.required as unknown[]).includes(name))
+      || v.required.length !== 3 || Object.keys(v.properties).length !== 3) return null
+  const { topic, confirm, kind } = v.properties
+  if (!isJsonRecord(kind) || kind.type !== 'string' || !isJsonRecord(topic) || topic.type !== 'string'
+      || 'enum' in topic || 'const' in topic || topic.minLength !== 1
+      || typeof topic.maxLength !== 'number' || !Number.isSafeInteger(topic.maxLength) || topic.maxLength < 1
+      || !isJsonRecord(confirm) || confirm.type !== 'string' || 'const' in confirm || !Array.isArray(confirm.enum)
+      || confirm.enum.length !== 2 || !confirm.enum.includes('decline')) return null
+  const scope = confirm.enum.find(item => item !== 'decline')
+  if (scope !== 'external_review_only' && scope !== 'external_review_and_submit') return null
+  const remaining = variants.filter(item => item !== v)
+  return {
+    scope, title: line(topic.title) ?? '뭐가 궁금하세요?', intro: line(v.title) ?? '궁금한 내용을 질문으로 남겨 보세요.',
+    max: topic.maxLength, example: line(topic.description),
+    otherActions: remaining.length ? { ...schema, oneOf: remaining } : null,
+  }
+}
+
+/** A generic form must never default an external review decision, including
+ * when an older or newer worker advertises an unsupported consent shape. */
+export function carriesReviewConsent(schema: Json | null): boolean {
+  if (!schema) return false
+  if (isJsonRecord(schema.properties)) {
+    const { kind, topic, confirm } = schema.properties
+    if (isJsonRecord(confirm)) {
+      if ([confirm.const, ...(Array.isArray(confirm.enum) ? confirm.enum : [])].some(isReviewScope)) return true
+      if (topic && isJsonRecord(kind) && (kind.const === 'ask' || (Array.isArray(kind.enum) && kind.enum.includes('ask')))) return true
+    }
+  }
+  return [schema.oneOf, schema.anyOf, schema.allOf].some(branches => Array.isArray(branches)
+    && branches.some(branch => isJsonRecord(branch) && carriesReviewConsent(branch)))
+}
+
+export function isReviewScope(value: unknown): boolean {
+  return typeof value === 'string' && value.startsWith('external_review_')
+}
+
+export const costNote = '질문과 검토 자료가 외부 모델로 전달될 수 있고 사용료가 발생할 수 있어요. 정확한 비용은 작업량에 따라 달라요.'
+export function submissionNote(scope: Scope): string {
+  return scope === 'external_review_and_submit'
+    ? '서비스에 질문과 결과물을 제출하며, 결과물이 공개될 수 있어요.'
+    : '이번 요청은 외부 서비스에 결과물을 제출하거나 게시하지 않아요.'
+}
+
+export const steps = ['intake', 'plan', 'make', 'review', 'result'] as const
+const stages = ['waiting', 'assigned', 'processing', 'checking', 'repair', 'blocked', 'closed'] as const
+const milestones = ['started', 'review', 'repair', 'filed'] as const
+const deliveryStates = ['pending', 'reserved', 'posted', 'queued'] as const
+export interface Progress {
+  readonly step: typeof steps[number]
+  readonly kind: typeof stages[number]
+  readonly headline: string
+  readonly detail: string
+  readonly href: string | null
+  readonly discord: { milestone: typeof milestones[number]; delivery: typeof deliveryStates[number] } | null
+}
+export interface WorkshopRun {
+  readonly id: string
+  readonly topic: string
+  readonly scope: Scope | 'conflict' | null
+  readonly observedAt: number
+  readonly progress: Progress
+}
+
+function reportedScope(fields: Json): WorkshopRun['scope'] {
+  const sent = fields.publication === 'published' || fields.publication === 'uploaded' || fields.publication === 'unconfirmed'
+  if (fields.dry === true) return sent ? 'conflict' : 'external_review_only'
+  if (fields.dry === false || sent) return 'external_review_and_submit'
+  return null // A running question can have no filing yet.
+}
+
+function sameTopic(a: string, b: string) {
+  return a.trim().normalize('NFC') === b.trim().normalize('NFC')
+}
+
+export function matchesQuestion(row: WorkshopRun, request: QuestionRequest) {
+  return sameTopic(row.topic, request.action.topic) &&
+    (row.scope === request.action.confirm || (row.scope === null && row.progress.kind !== 'closed'))
+}
+
+function publicLink(value: unknown): string | null {
+  if (typeof value !== 'string') return null
+  try {
+    const url = new URL(value)
+    return url.protocol === 'https:' && !url.username && !url.password ? url.href : null
+  } catch {
+    return null
+  }
+}
+
+function progressOf(raw: unknown, published: boolean): Progress | null {
+  if (!isJsonRecord(raw) || raw.schema !== 'masc.lane.workshop.v1') return null
+  const step = steps.find(key => key === raw.step)
+  const kind = stages.find(key => key === raw.kind)
+  const headline = line(raw.headline)
+  const detail = line(raw.detail)
+  if (!step || !kind || !headline || !detail || (kind === 'closed' && step !== 'result')) return null
+  const dc = isJsonRecord(raw.discord) ? raw.discord : null
+  const milestone = milestones.find(key => key === dc?.milestone)
+  const delivery = deliveryStates.find(key => key === dc?.delivery)
+  return { step, kind, headline, detail, href: published && kind === 'closed' ? publicLink(raw.public_url) : null,
+    discord: milestone && delivery ? { milestone, delivery } : null }
+}
+
+export function workshopRuns(instance: string, rows: readonly Json[]): WorkshopRun[] {
+  const runs = new Map<string, WorkshopRun>()
+  const ambiguous = new Set<string>()
+  for (const row of rows) {
+    if (row.kind !== 'value' || typeof row.lane_id !== 'string' || !row.lane_id.startsWith(`${instance}/`) ||
+        typeof row.observed_at !== 'number' || !Number.isFinite(row.observed_at) || !isJsonRecord(row.fields)) continue
+    const fields = row.fields
+    const id = line(fields.run)
+    const topic = line(fields.topic)
+    if (!id || row.subject_id !== id || !topic || ambiguous.has(id)) continue
+    const progress = progressOf(fields.workshop, fields.publication === 'published' && fields.dry === false)
+    if (!progress) continue
+    if (runs.has(id)) {
+      // Two distinct rows claiming the same run cannot resolve this request.
+      runs.delete(id)
+      ambiguous.add(id)
+    } else {
+      runs.set(id, { id, topic, scope: reportedScope(fields), observedAt: row.observed_at, progress })
+    }
+  }
+  return [...runs.values()].sort((a, b) => b.observedAt - a.observedAt)
+}
+
+export interface QuestionRequest {
+  readonly instance_id: string
+  readonly expected_incarnation: string
+  readonly request_id: string
+  readonly action: { readonly kind: 'ask'; readonly topic: string; readonly confirm: Scope }
+}
+export type QuestionReceipt =
+  | { state: 'queued' | 'running' | 'unverified' }
+  | { state: 'rejected'; reason: string }
+  | { state: 'unknown'; run: string | null }
+  | { state: 'confirmed'; run: string; reused: boolean; archived: Progress | null; ended: boolean }
+
+function rejection(raw: unknown) {
+  switch (raw) {
+    case 'scope_changed': return '제출 설정이 바뀌었어요. 설정을 새로 읽고 확인해 주세요.'
+    case 'already_in_progress_or_submitted': return '다른 대화에서 같은 작업을 진행했어요. 원래 대화에서 확인해 주세요.'
+    case 'invalid_topic': return '질문 길이와 내용을 확인해 주세요.'
+    case 'invalid_space': return '페이지를 만들 공간이 설정되지 않았어요. 플러그인 설정을 확인하세요.'
+    default: return '요청을 시작하지 못했어요. 플러그인 연결과 실행 기록을 확인해 주세요.'
+  }
+}
+
+export function readReceipt(raw: unknown, request: QuestionRequest): QuestionReceipt {
+  const unverified = { state: 'unverified' } as const
+  if (!isJsonRecord(raw) || raw.instance_id !== request.instance_id || raw.incarnation !== request.expected_incarnation ||
+      raw.request_id !== request.request_id || !isJsonRecord(raw.action) || raw.action.kind !== 'ask' ||
+      raw.action.topic !== request.action.topic || raw.action.confirm !== request.action.confirm) return unverified
+  const result = isJsonRecord(raw.result) ? raw.result : null
+  const run = line(result?.run)
+  if (result && (raw.state === 'confirmed' || raw.state === 'outcome_unknown')) {
+    const reported = reportedScope(result)
+    if ((reported && reported !== request.action.confirm) ||
+        ('topic' in result && (typeof result.topic !== 'string' || !sameTopic(result.topic, request.action.topic)))) return unverified
+  }
+  switch (raw.state) {
+    case 'queued': case 'running': return { state: raw.state }
+    case 'failed_before_effect': return { state: 'rejected', reason: rejection(result?.refused) }
+    case 'outcome_unknown': return { state: 'unknown', run }
+    case 'confirmed': return run && result
+      ? { state: 'confirmed', run, reused: result.reused === true, ended: result.stage === 'filed',
+          archived: progressOf(result.workshop, result.publication === 'published' && result.dry === false) }
+      : unverified
+    default: return unverified
+  }
+}

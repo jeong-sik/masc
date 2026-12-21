@@ -213,20 +213,48 @@ module Posting =
   let combine left right =
     if subsumes left right then left else union_rev left right []
 
-  (** val add_posting :
-      ('a1, 'a2) scoped_node list Slots.t -> ('a1, 'a2) scoped_node list ->
-      int -> ('a1, 'a2) scoped_node list **)
+  (** val carry :
+      ('a1, 'a2) scoped_node list -> ('a1, 'a2) scoped_node list list ->
+      ('a1, 'a2) scoped_node list list **)
 
-  let add_posting table acc key =
-    combine (Slots.get [] key 0 table) acc
+  let carry run =
+    let rec carry0 run0 = function
+    | [] -> run0 :: []
+    | previous :: rest ->
+      (match previous with
+       | [] -> run0 :: rest
+       | _ :: _ -> [] :: (carry0 (combine previous run0) rest))
+    in carry0 run
+
+  (** val enqueue :
+      ('a1, 'a2) scoped_node list Slots.t -> ('a1, 'a2) scoped_node list list
+      -> int -> ('a1, 'a2) scoped_node list list **)
+
+  let enqueue table levels key =
+    match Slots.get [] key 0 table with
+    | [] -> levels
+    | s :: l -> carry (s :: l) levels
+
+  (** val drain :
+      ('a1, 'a2) scoped_node list list -> ('a1, 'a2) scoped_node list ->
+      ('a1, 'a2) scoped_node list **)
+
+  let drain levels =
+    let rec drain0 levels0 acc =
+      match levels0 with
+      | [] -> acc
+      | run :: rest -> drain0 rest (combine run acc)
+    in drain0 levels
 
   (** val gather :
       int list -> ('a1, 'a2) scoped_node list Slots.t -> ('a1, 'a2)
       scoped_node list **)
 
   let gather keys table =
-    (fun f rows seed -> Stdlib.List.fold_left f seed rows)
-      (add_posting table) keys []
+    drain
+      ((fun f rows seed -> Stdlib.List.fold_left f seed rows) (enqueue table)
+        keys [])
+      []
  end
 
 (** val count_wave : int Slots.t -> ('a1, 'a2) scoped_node -> int Slots.t **)

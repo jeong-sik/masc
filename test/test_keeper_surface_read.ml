@@ -521,13 +521,13 @@ let test_thread_renders_only_wire_text () =
   match to_list (member "data" (thread_result_json ~body)) with
   | [row] ->
     check string "literal table text after wire rendering"
-      {|<summary>
+      {wire|<summary>
 
 <@U2>
 
 | A |
 | --- |
-| \<test\> |} (to_string_j (member "text" row));
+| \<test\> ||wire} (to_string_j (member "text" row));
     check bool "no caption mentions" true (member "mentioned_user_ids" row = `Null)
   | _ -> fail "missing table message"
 

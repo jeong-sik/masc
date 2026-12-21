@@ -1285,25 +1285,91 @@ let test_fallback_unavailable_cwd_refuses_before_execution () =
   | Error refusal -> fail (Process_eio.spawn_refusal_to_string refusal)
   | Ok _ -> fail "missing executable ran"
 
-let test_bind_fallback_keeps_initialized_cwd_and_capability () =
-  with_fallback_cwd_fixture @@ fun ~first ~second ~ordinary_file:_ ->
-  Eio_main.run @@ fun env ->
-  let calls = Atomic.make 0 in
-  let before_failure = ref ignore in
+let instrument_pipe_manager ?(before_pipe = ignore) ?(wrap_source = Fun.id) env =
   let original_mgr = Eio.Stdenv.process_mgr env in
   let module Base = Eio_unix.Process.Make_mgr (struct
     type t = unit
     let spawn_unix () ~sw ?cwd ~env ~fds ~executable args =
       Eio_unix.Process.spawn_unix ~sw ?cwd ~env ~fds ~executable original_mgr args
   end) in
-  let module Failing = struct
+  let module Instrumented = struct
     include Base
-    let pipe _ ~sw:_ =
-      Atomic.incr calls;
-      !before_failure ();
-      raise (Unix.Unix_error (Unix.EADDRINUSE, "bind", "fixture pipe"))
+    let pipe _ ~sw =
+      before_pipe ();
+      let source, sink = Eio.Process.pipe ~sw original_mgr in
+      wrap_source source, sink
   end in
-  let proc_mgr = Eio.Resource.T ((), Eio_unix.Process.Pi.mgr_unix (module Failing)) in
+  Eio.Resource.T ((), Eio_unix.Process.Pi.mgr_unix (module Instrumented))
+;;
+
+let with_pipe_setup before_pipe run =
+  Eio_main.run @@ fun env ->
+  let clock = Eio.Stdenv.clock env in
+  let proc_mgr = instrument_pipe_manager ~before_pipe env in
+  Process_eio.init ~cwd_default:(Eio.Stdenv.fs env) ~proc_mgr ~clock;
+  Fun.protect ~finally:Process_eio.reset_for_testing @@ fun () ->
+  Eio.Time.with_timeout_exn clock 2. run
+;;
+
+let check_setup_timeout = function
+  | Ok (Process_eio.Deadline_expired Timeout_origin.Spawn, _, _) -> ()
+  | Ok _ -> fail "expected the deadline to expire in setup"
+  | Error message -> fail message
+;;
+
+let test_deadline_covers_pipeline_setup () =
+  with_pipe_setup Eio.Fiber.await_cancel @@ fun () ->
+  let first = Process_eio.plumbed_stage ~argv:[ "/bin/cat" ] ~env:None ~cwd:None in
+  Process_eio.run_pipeline_observed ~timeout_sec:0.05 ~first [first]
+  |> check_setup_timeout
+;;
+
+let test_deadline_covers_redirect_setup () =
+  with_pipe_setup Eio.Fiber.await_cancel @@ fun () ->
+  Process_eio.run_argv_with_redirects_observed ~timeout_sec:0.05
+    ~stdin:(From_string "input") ~stdout:Captured ~stderr:Captured [ "/bin/cat" ]
+  |> check_setup_timeout
+;;
+
+let test_overdue_pipe_stops_before_launch () =
+  let timeout_sec = 0.1 in
+  let calls = ref 0 in
+  let delayed_pipe () = incr calls; Unix.sleepf timeout_sec in
+  with_pipe_setup delayed_pipe @@ fun () ->
+  Process_eio.run_argv_observed ~timeout_sec [ "/bin/echo"; "late child" ]
+  |> Result.map_error Process_eio.spawn_refusal_to_string
+  |> check_setup_timeout;
+  check int "expired setup requests no more pipes" 1 !calls
+;;
+
+let test_fallback_keeps_setup_deadline () =
+  let timeout_sec = 0.1 in
+  let deny_pipe () =
+    (* Synchronous setup can consume the entire budget before the timer
+       fiber runs. Unix must still check it before starting a child. *)
+    Unix.sleepf timeout_sec;
+    raise (Unix.Unix_error (Unix.EADDRINUSE, "bind", "fixture pipe"))
+  in
+  with_pipe_setup deny_pipe @@ fun () ->
+  let argv = [ "/bin/echo"; "late child" ] in
+  let first = Process_eio.plumbed_stage ~argv ~env:None ~cwd:None in
+  Process_eio.run_pipeline_observed ~timeout_sec ~first [] |> check_setup_timeout;
+  Process_eio.run_argv_observed ~timeout_sec argv
+  |> Result.map_error Process_eio.spawn_refusal_to_string
+  |> check_setup_timeout
+;;
+
+let test_bind_fallback_keeps_initialized_cwd_and_capability () =
+  with_fallback_cwd_fixture @@ fun ~first ~second ~ordinary_file:_ ->
+  Eio_main.run @@ fun env ->
+  let calls = Atomic.make 0 in
+  let before_failure = ref ignore in
+  let original_mgr = Eio.Stdenv.process_mgr env in
+  let proc_mgr = instrument_pipe_manager env ~before_pipe:(fun () ->
+    Atomic.incr calls;
+    !before_failure ();
+    raise (Unix.Unix_error (Unix.EADDRINUSE, "bind", "fixture pipe")))
+  in
   let clock = Eio.Stdenv.clock env in
   let cwd_default = Eio.Path.(Eio.Stdenv.fs env / first) in
   Process_eio.init ~cwd_default ~proc_mgr ~clock;
@@ -1354,7 +1420,6 @@ let test_effectful_command_is_not_replayed () =
   let marker = Filename.temp_file "process-after-effect-" "" in
   Fun.protect ~finally:(fun () -> Sys.remove marker) @@ fun () ->
   Eio_main.run @@ fun env ->
-  let original_mgr = Eio.Stdenv.process_mgr env in
   let inject_stdout = ref false in
   let injected_reads = ref 0 in
   let failure = ref (Unix.Unix_error (Unix.EADDRINUSE, "bind", "fixture stdout")) in
@@ -1373,21 +1438,13 @@ let test_effectful_command_is_not_replayed () =
       ; Eio.Resource.H (Eio.Resource.Close, Eio.Flow.close)
       ]
   in
-  let module Base = Eio_unix.Process.Make_mgr (struct
-    type t = unit
-    let spawn_unix () ~sw ?cwd ~env ~fds ~executable args =
-      Eio_unix.Process.spawn_unix ~sw ?cwd ~env ~fds ~executable original_mgr args
-  end) in
-  let module Failing = struct
-    include Base
-    let pipe () ~sw =
-      let source, sink = Base.pipe () ~sw in
-      if !inject_stdout then (
-        inject_stdout := false;
-        Eio.Resource.T (source, handler), sink)
-      else source, sink
-  end in
-  let proc_mgr = Eio.Resource.T ((), Eio_unix.Process.Pi.mgr_unix (module Failing)) in
+  let wrap_source source =
+    if !inject_stdout then (
+      inject_stdout := false;
+      Eio.Resource.T (source, handler))
+    else source
+  in
+  let proc_mgr = instrument_pipe_manager ~wrap_source env in
   Process_eio.init ~cwd_default:(Eio.Stdenv.fs env) ~proc_mgr ~clock:(Eio.Stdenv.clock env);
   Fun.protect ~finally:Process_eio.reset_for_testing @@ fun () ->
   let argv command = [ "/bin/sh"; "-c"; command; "fixture"; marker ] in
@@ -2376,6 +2433,10 @@ let () =
             test_fallback_cwd_applies_to_each_execution_path;
           test_case "unavailable directory refuses before execution" `Quick
             test_fallback_unavailable_cwd_refuses_before_execution;
+          test_case "pipeline deadline covers setup" `Quick test_deadline_covers_pipeline_setup;
+          test_case "redirect deadline covers setup" `Quick test_deadline_covers_redirect_setup;
+          test_case "overdue pipe stops setup" `Quick test_overdue_pipe_stops_before_launch;
+          test_case "fallback keeps setup deadline" `Quick test_fallback_keeps_setup_deadline;
           test_case "bind fallback keeps initialized cwd and capability" `Quick
             test_bind_fallback_keeps_initialized_cwd_and_capability;
           test_case "output failure never replays a child or pipeline" `Quick

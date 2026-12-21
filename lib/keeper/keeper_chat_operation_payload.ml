@@ -72,8 +72,8 @@ type decoded_input =
   }
 
 let mention_policy = function
-  | Surface_ref.Discord _ -> Keeper_chat_store.Supplied_mentions
-  | Surface_ref.Dashboard _ | Surface_ref.Gate _ | Surface_ref.Slack _
+  | Surface_ref.Discord _ | Surface_ref.Slack _ -> Keeper_chat_store.Supplied_mentions
+  | Surface_ref.Dashboard _ | Surface_ref.Gate _
   | Surface_ref.Agent | Surface_ref.Broadcast | Surface_ref.Webhook _ ->
     Keeper_chat_store.Parse_mentions
 ;;
@@ -467,12 +467,7 @@ let encode_source_to_json ~person_caller ~dashboard_sender ~submitted_by ~thread
          , match external_message_id with None -> `Null | Some value -> `String value )
        ; ( "workspace_id"
          , match workspace_id with None -> `Null | Some value -> `String value )
-       ; ( "extra_mentions"
-         , `List
-             (List.map
-                (fun keeper_id ->
-                   `String (Keeper_identity.Keeper_id.to_string keeper_id))
-                extra_mentions) )
+       ; "extra_mentions", Keeper_lane_mentions.ids_to_json extra_mentions
        ; ( "sender_keeper"
          , match sender_keeper with
            | None -> `Null
@@ -678,23 +673,8 @@ let source_of_json json =
   let* external_message_id = optional_string "external_message_id" in
   let* workspace_id = optional_string "workspace_id" in
   let* extra_mentions =
-    match List.assoc "extra_mentions" fields with
-    | `List values ->
-      let rec loop seen mentions = function
-        | [] -> Ok (List.rev mentions)
-        | `String value :: rest ->
-          (match Keeper_identity.Keeper_id.of_string value with
-           | None -> Error "Keeper chat operation source extra mention must not be blank"
-           | Some keeper_id ->
-             let canonical = Keeper_identity.Keeper_id.to_string keeper_id in
-             if List.mem canonical seen
-             then Error "Keeper chat operation source extra mentions must be unique"
-             else loop (canonical :: seen) (keeper_id :: mentions) rest)
-        | _ :: _ ->
-          Error "Keeper chat operation source extra mentions must be strings"
-      in
-      loop [] [] values
-    | _ -> Error "Keeper chat operation source extra_mentions must be an array"
+    Keeper_lane_mentions.ids_of_json (List.assoc "extra_mentions" fields)
+    |> Result.map_error (fun detail -> context ^ " extra " ^ detail)
   in
   let* sender_keeper =
     match List.assoc "sender_keeper" fields with

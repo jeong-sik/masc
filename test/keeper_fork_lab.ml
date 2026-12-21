@@ -106,7 +106,7 @@ let submit ?operation ?(eligible=true) ?(metadata=[]) lab ~(address:D.address) ~
       Keeper_discord_conversation.id ~guild_id ~channel_id in
   let fork_candidate = if eligible then Some address else None in
   let delivery : Gate_keeper_backend.connector_delivery =
-    { continuation_channel;surface;conversation_id=Some conversation_id;authored_content=None
+    { continuation_channel;surface;conversation_id=Some conversation_id;mention_source = Gate_keeper_backend.Message_body
     ; external_message_id=Some address.message;attachments=[];workspace_id;fork_candidate } in
   let clock = Option.get (Eio_context.get_clock_opt ()) in
   let idempotency_key = Option.value operation ~default:(D.operation address) in

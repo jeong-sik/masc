@@ -274,6 +274,9 @@ val adapter_loop :
     answer text the channel received in full
     ({!Keeper_chat_reply_draft.answer_turn}); a failed or partial send, a
     status, a rich message alone and an error notice carry [None].
+    A supplementary file failure leaves the received text and its [answer]
+    intact. A media-only answer requires every batch. An interruption during
+    sharing publishes one failure with the evidence accumulated so far.
     [on_send_result] is invoked exactly once for the terminal
     [Run_finished]/[Event_error] delivery. Once Slack has confirmed a
     complete answer including its blocks and files, failure to delete a
@@ -391,7 +394,8 @@ module For_testing : sig
     ?now:(unit -> float) ->
     ?base_path:string ->
     ?upload_files:
-      (Slack_rest_client.upload_file_spec list ->
+      (on_sharing:(Slack_rest_client.post_state -> unit) ->
+       Slack_rest_client.upload_file_spec list ->
        (string list, Slack_rest_client.upload_failure) result) ->
     ?base_url:string ->
     ?release_reply:(outgoing_reply -> (unit, string) result) ->

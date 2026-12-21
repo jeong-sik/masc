@@ -51,9 +51,18 @@ for line in sys.stdin:
         result = dict(protocolVersion=1, agentCapabilities=dict(mcpCapabilities=dict(http=True)))
     elif method == 'session/new':
         server = message['params']['mcpServers'][0]
-        result = dict(sessionId='probe',
-                      models=dict(currentModelId='served', availableModels=[dict(modelId='served'),
-                                                                            dict(modelId='chosen')]))
+        choices = ['served', 'chosen']
+        result = dict(sessionId='probe')
+        if scenario in ('options', 'empty'):
+            result['configOptions'] = [dict(id='model', category='model', currentValue='served',
+                                            options=[dict(value=name) for name in choices])]
+        else:
+            result['models'] = dict(currentModelId='served',
+                                    availableModels=[dict(modelId=name) for name in choices])
+    elif method == 'session/set_mode' and scenario in ('options', 'empty'):
+        update(sessionUpdate='config_option_update',
+               configOptions=[] if scenario == 'empty' else
+               [dict(id='thinking', category='thinking', currentValue='off')])
     elif method == 'session/prompt':
         text = challenge(server)
         if scenario == 'alias':

@@ -826,10 +826,13 @@ let verify ~secure_random ~sw ~net ~mgr ~clock ?fs ~cwd ~cwd_path ~timeout_s ~ac
                       with
                       | Error err -> map_err err
                       | Ok session ->
-                        let reported = Atomic.make session.reported_model_id in
+                        let observed = Atomic.make session in
                         let on_event event =
-                          Atomic.set reported (Runtime_acp_client.model_after_event
-                            ~driver:execution.driver (Atomic.get reported) event) in
+                          let before = Atomic.get observed in
+                          let after = Runtime_acp_client.session_after_event
+                            ~driver:execution.driver before event in
+                          if before != after then Atomic.set observed after
+                        in
                         (match
                            Runtime_acp_client.prompt
                              client
@@ -854,7 +857,7 @@ let verify ~secure_random ~sw ~net ~mgr ~clock ?fs ~cwd ~cwd_path ~timeout_s ~ac
                                   client
                                   ~session_id:session.session_id
                                 : (unit, Runtime_acp_client.error) Stdlib.result);
-                           let observed_model = Atomic.get reported in
+                           let observed_model = (Atomic.get observed).reported_model_id in
                            (* A host may narrate before it calls the tool; the
                               answer to check is the last message. *)
                            Ok { model = observed_model; text = res.final_message }))))

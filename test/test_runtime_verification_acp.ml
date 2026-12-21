@@ -50,10 +50,17 @@ tools-support = true
   let alias = probe "chosen" "alias" in
   check (option string) "prompt update identifies the model" (Some "wire-alias") alias.observed_model;
   check bool "the alias completed the roundtrip" true (alias.failure = None && alias.tool_roundtrip);
-  let unsupported = probe "unavailable" "unsupported" in
-  check bool "no prompt for a skipped selection" true
-    (not unsupported.tool_called &&
-     match unsupported.failure with Some (Verify.Provider_rejected _) -> true | _ -> false)
+  let active = probe "served" "options" in
+  check bool "a retired option leaves the reported model active" true
+    (active.failure = None && active.observed_model = Some "served");
+  let refused unsupported =
+    check bool "no prompt for a skipped selection" true
+      (not unsupported.Verify.tool_called &&
+       match unsupported.failure with Some (Verify.Provider_rejected _) -> true | _ -> false)
+  in
+  refused (probe "chosen" "options");
+  refused (probe "chosen" "empty");
+  refused (probe "unavailable" "unsupported")
 ;;
 
 let () =

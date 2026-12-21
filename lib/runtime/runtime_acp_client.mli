@@ -1119,9 +1119,10 @@ val with_external_activity : t -> (unit -> 'a) -> 'a
 val last_activity : t -> activity_trace
 (** What was last seen on this client and how long ago. *)
 
-val model_after_event : driver:driver -> string option -> stream_event -> string option
-(** Apply the model in a configuration notification to the session's
-    reported identity. Unrelated events leave the prior observation intact. *)
+val session_after_event : driver:driver -> session_info -> stream_event -> session_info
+(** Apply an attributed mode or options update to the current session.
+    An options notification replaces the selectable options. A model field
+    updates both identities, including an explicitly cleared value. *)
 
 val prompt
   :  t

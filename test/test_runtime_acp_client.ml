@@ -2709,7 +2709,15 @@ let test_acp_session_owns_its_context () =
   reject_start ();
   check (list string) "the previous vendor session closed once" ["old"] !closed;
   Session.completed old (Some 1);
-  Session.observe_metadata old (Mode_updated "old-mode");
+  Session.observe_metadata ~driver:Antigravity old (Mode_updated "old-mode");
+  let reported : Runtime_acp_client.config_option =
+    { id = "model"; name = "Model"; category = Some "model"; current_value = "replacement";
+      available_values = ["replacement"; "previous"] } in
+  Session.observe_metadata ~driver:Antigravity old (Config_options_updated [reported]);
+  check (option string) "the next turn sees the new active selection" (Some "replacement")
+    (Session.info old).current_model_id;
+  check (option string) "the report follows the same session" (Some "replacement")
+    (Session.info old).reported_model_id;
   List.iter (fun replayed ->
     let restored = resume "old" replayed in
     check (option int) "same ID recovers the count at detach" (Some 9400) (prior restored);
@@ -4491,7 +4499,8 @@ for line in sys.stdin:
          with
          | Ok changed ->
            check (option string) "a model switch without a fresh observation clears the old report"
-             None changed.reported_model_id
+             None changed.reported_model_id;
+           check bool "an explicit empty reply retires the old options" true (changed.config_options = [])
          | Error err -> failf "second new_session failed: %s" (Runtime_acp_client.error_to_string err));
         let stale_state = Yojson.Safe.from_file log_file in
         let set_opts =
@@ -4539,8 +4548,8 @@ for line in sys.stdin:
           { id = "model"; name = "Model"; category = Some "model"; current_value = " ";
             available_values = [] } in
         check (option string) "an explicitly cleared model erases prior evidence" None
-          (A.model_after_event ~driver:A.Antigravity implicit.reported_model_id
-             (A.Config_options_updated [clear]));
+          (A.session_after_event ~driver:A.Antigravity implicit
+             (A.Config_options_updated [clear])).reported_model_id;
         Runtime_acp_client.close client)))
 ;;
 
@@ -7222,7 +7231,7 @@ for line in sys.stdin:
     elif m == "session/set_config_option":
         state["set_opts"].append((params.get("configId"), params.get("value")))
         flush_state()
-        send({"jsonrpc": "2.0", "id": req_id, "result": {"configOptions": []}})
+        send({"jsonrpc": "2.0", "id": req_id, "result": {}})
     elif m == "session/close":
         state["closed"].append(params.get("sessionId"))
         flush_state()
@@ -7341,7 +7350,7 @@ for line in sys.stdin:
           (List.length (state_after_noop |> member "set_opts" |> to_list));
         check string "child started in isolated cwd via ~fs" iso_cwd
           (state_after_noop |> member "cwd" |> to_string);
-        (* Reconfigure effort delta updates config_options in place even when server returns [] *)
+        (* An acknowledgement without a snapshot keeps the menu. *)
         let info3 =
           match
             Runtime_acp_client.reconfigure_session
@@ -7355,7 +7364,7 @@ for line in sys.stdin:
           | Ok s -> s
           | Error err -> failf "effort reconfigure failed: %s" (Runtime_acp_client.error_to_string err)
         in
-        check int "config_options preserved when server returns []" 1
+        check int "config_options preserved on acknowledgement" 1
           (List.length info3.config_options);
         check string "effort current_value updated in place" "high"
           (List.hd info3.config_options).current_value;

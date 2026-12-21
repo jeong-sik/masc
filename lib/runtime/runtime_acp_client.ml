@@ -832,11 +832,11 @@ let parse_config_option json =
   | _ -> None
 ;;
 
-let parse_config_options json =
-  match json_list_opt "configOptions" json with
-  | None -> []
-  | Some items -> List.filter_map parse_config_option items
+let config_snapshot json =
+  Option.map (List.filter_map parse_config_option) (json_list_opt "configOptions" json)
 ;;
+
+let parse_config_options json = Option.value (config_snapshot json) ~default:[]
 
 let is_allowed_mcp_kind = function
   | None | Some (Tool_vendor_mcp | Tool_other) -> true
@@ -2000,7 +2000,7 @@ let parse_session_update_with ~driver ?managed_schema_root ?mcp_server_name ?mer
   | Some "current_mode_update" ->
     Option.map (fun m -> Mode_updated m) (json_string_opt "currentModeId" update)
   | Some "config_option_update" ->
-    Some (Config_options_updated (parse_config_options update))
+    Option.map (fun options -> Config_options_updated options) (config_snapshot update)
   | _ -> None
 ;;
 
@@ -3320,7 +3320,7 @@ let dispatch_incoming_message t msg =
        | None )
      , (Some _ | None) -> ());
     (match event_opt with
-     | Some (Config_options_updated (_ :: _ as opts))
+     | Some (Config_options_updated opts)
        when matches_observer || matches_active ->
        with_state_lock t (fun () -> t.cached_config_options <- opts)
      | Some
@@ -4163,7 +4163,7 @@ let set_model t ~session_id ~model_id =
     ~decoder:{ decode = (fun _ -> Ok ()) }
 ;;
 
-let set_config_option t ~session_id ~config_id ~value =
+let send_config_option t ~session_id ~config_id ~value =
   let params =
     `Assoc
       [ "sessionId", `String session_id
@@ -4175,7 +4175,12 @@ let set_config_option t ~session_id ~config_id ~value =
     t
     ~method_name:"session/set_config_option"
     ~params
-    ~decoder:{ decode = (fun json -> Ok (parse_config_options json)) }
+    ~decoder:{ decode = (fun json -> Ok (config_snapshot json)) }
+;;
+
+let set_config_option t ~session_id ~config_id ~value =
+  send_config_option t ~session_id ~config_id ~value
+  |> Result.map (Option.value ~default:[])
 ;;
 
 (* A close is best effort on a session the caller is leaving, so the caller
@@ -4205,30 +4210,30 @@ let with_session_observer t ~session_id ~on_event f =
     f
 ;;
 
-let merge_with_cached_session_catalog t (info : session_info) : session_info =
+(* Some hosts reply to load/resume with just [{}]. Only an omitted
+   field on such a reply can reuse a menu. An explicit empty menu revokes
+   the choices, and cached options cannot attest to an active value. *)
+let session_catalog t ?reattached (info : session_info) =
+  let omitted field =
+    match reattached with
+    | None -> false
+    | Some json -> Option.is_none (json_field field json)
+  in
   with_state_lock t (fun () ->
-    if info.available_modes <> [] then t.cached_available_modes <- info.available_modes;
-    if info.available_models <> [] then t.cached_available_models <- info.available_models;
-    if info.config_options <> [] then t.cached_config_options <- info.config_options;
-    (* When a driver returns empty [configOptions] (e.g. [{}] on [session/load] or
-       [session/resume]), reuse cached option schemas/allowed values ONLY while
-       clearing [current_value] so a prior session's active value never causes
-       [apply_session_options] to silently skip [session/set_config_option]. *)
-    let config_options =
-      if info.config_options <> []
-      then info.config_options
-      else
-        List.map
-          (fun (opt : config_option) -> { opt with current_value = "" })
+    let available_modes =
+      if omitted "modes" then t.cached_available_modes else info.available_modes
+    and available_models =
+      if omitted "models" then t.cached_available_models else info.available_models
+    and config_options =
+      if omitted "configOptions" && info.config_options = [] then
+        List.map (fun (opt : config_option) -> { opt with current_value = "" })
           t.cached_config_options
+      else info.config_options
     in
-    { info with
-      available_modes =
-        if info.available_modes <> [] then info.available_modes else t.cached_available_modes
-    ; available_models =
-        if info.available_models <> [] then info.available_models else t.cached_available_models
-    ; config_options
-    })
+    t.cached_available_modes <- available_modes;
+    t.cached_available_models <- available_models;
+    t.cached_config_options <- config_options;
+    { info with available_modes; available_models; config_options })
 ;;
 
 let is_effort_category = function
@@ -4391,47 +4396,45 @@ let option_model (option : config_option) =
   trim_nonempty_opt (Some option.current_value)
 ;;
 
-let model_after_options ~driver previous options =
-  match find_model_option ~driver options with
-  | None -> previous
-  | Some option -> option_model option
-;;
-
-let model_after_event ~driver previous = function
-  | Config_options_updated options -> model_after_options ~driver previous options
+let session_after_event ~driver (info : session_info) = function
+  | Mode_updated id -> { info with current_mode_id = Some id }
+  | Config_options_updated config_options ->
+    (match find_model_option ~driver config_options with
+     | None -> { info with config_options }
+     | Some option ->
+       let model = option_model option in
+       { info with config_options; current_model_id = model; reported_model_id = model })
   | Text_delta _ | Thought_delta _ | Media_output _ | Tool_call_started _
-  | Tool_call_updated _ | Usage_updated _ | Mode_updated _ -> previous
+  | Tool_call_updated _ | Usage_updated _ -> info
 ;;
 
-(* Only session creation and attachment have fresh wire data here. A
-   reconfiguration can start with locally projected current values. *)
 let initial_session ~driver (info : session_info) =
-  match info.reported_model_id with
-  | Some _ -> info
-  | None -> { info with reported_model_id = model_after_options ~driver None info.config_options }
+  let model = match info.reported_model_id with
+    | Some _ as id -> id
+    | None -> Option.bind (find_model_option ~driver info.config_options) option_model in
+  { info with current_model_id = model; reported_model_id = model }
 ;;
 
 (* Keep the latest option list for the next request, and independently
    track the last actual report of the model. Some drivers follow a model
    notification with only the effort options. An explicitly blank model
    clears the observation. The reply, if present, follows the notifications. *)
-let observe_options_during t ~session_id f =
-  let observed = Atomic.make ([], None) in
+let observe_options_during t (info : session_info) f =
+  let observed = Atomic.make None in
   let update options =
-    let model = match find_model_option ~driver:t.driver options with
-      | Some _ as model -> model
-      | None -> snd (Atomic.get observed) in
-    Atomic.set observed (options, model)
+    let previous = Option.value (Atomic.get observed) ~default:info in
+    let next = session_after_event ~driver:t.driver previous (Config_options_updated options) in
+    Atomic.set observed (Some next)
   in
   let* reply =
-    with_session_observer t ~session_id
+    with_session_observer t ~session_id:info.session_id
       ~on_event:(function
         | Config_options_updated options -> update options
         | Text_delta _ | Thought_delta _ | Media_output _ | Tool_call_started _
         | Tool_call_updated _ | Usage_updated _ | Mode_updated _ -> ())
       f
   in
-  (match reply with [] -> () | _ :: _ -> update reply);
+  Option.iter update reply;
   Ok (Atomic.get observed)
 ;;
 
@@ -4444,23 +4447,17 @@ let apply_session_options
       ~(effort : Llm_provider.Reasoning_effort.t option)
   =
   let profile = profile_of_driver t.driver in
-  let observe = observe_options_during t ~session_id:info.session_id in
   let* info =
     match Option.map String.trim mode with
     | None | Some "" -> Ok info
     | Some desired when info.current_mode_id = Some desired -> Ok info
     | Some desired when info.available_modes = [] || List.mem desired info.available_modes ->
-      let* options, model =
-        observe (fun () ->
+      let* updated =
+        observe_options_during t info (fun () ->
           let* () = set_mode t ~session_id:info.session_id ~mode_id:desired in
-          Ok []) in
-      let info = match model with
-        | None -> info
-        | Some value ->
-          let id = option_model value in
-          { info with current_model_id = id; reported_model_id = id } in
-      let config_options = match options with [] -> info.config_options | _ :: _ -> options in
-      Ok { info with current_mode_id = Some desired; config_options }
+          Ok None) in
+      let info = Option.value updated ~default:info in
+      Ok { info with current_mode_id = Some desired }
     | Some desired ->
       Error
         (Protocol_error
@@ -4472,15 +4469,16 @@ let apply_session_options
   in
   let reported = ref info.reported_model_id in
   let change ~replaces_model send =
-    let* options, updated = observe send in
+    let previous = if replaces_model then None else !reported in
+    let* updated = observe_options_during t { info with reported_model_id = previous } send in
     (match updated with
-     | Some option -> reported := option_model option
-     | None -> if replaces_model then reported := None);
-    Ok options
+     | Some state -> reported := state.reported_model_id
+     | None -> reported := previous);
+    Ok (Option.map (fun (state : session_info) -> state.config_options) updated)
   in
   let change_option ~replaces_model ~config_id ~value =
     change ~replaces_model (fun () ->
-      set_config_option t ~session_id:info.session_id ~config_id ~value)
+      send_config_option t ~session_id:info.session_id ~config_id ~value)
   in
   let update_option_current_value options ~config_id ~value =
     List.map
@@ -4508,10 +4506,10 @@ let apply_session_options
       let* updated =
         change ~replaces_model:true (fun () ->
           let* () = set_model t ~session_id:info.session_id ~model_id:m in
-          Ok []) in
+          Ok None) in
       (match updated with
-       | _ :: _ -> Ok (Some m, updated, false)
-       | [] -> Ok (Some m, info.config_options, true))
+       | Some options -> Ok (Some m, options, false)
+       | None -> Ok (Some m, info.config_options, true))
     | Some (Explicit_model m as requested) ->
       (match find_model_option ~driver:t.driver info.config_options with
        | Some option when option_model option = Some m ->
@@ -4522,8 +4520,8 @@ let apply_session_options
             let* updated =
               change_option ~replaces_model:true ~config_id:option.id ~value in
             (match updated with
-             | _ :: _ -> Ok (Some value, updated, false)
-             | [] ->
+             | Some options -> Ok (Some value, options, false)
+             | None ->
                Ok (Some value,
                    update_option_current_value info.config_options ~config_id:option.id ~value,
                    true))
@@ -4560,14 +4558,13 @@ let apply_session_options
               change_option ~replaces_model:false ~config_id:option.id ~value
             in
             (match updated with
-             | _ :: _ -> Ok updated
-             | [] -> Ok (update_option_current_value config_options ~config_id:option.id ~value))
+             | Some options -> Ok options
+             | None -> Ok (update_option_current_value config_options ~config_id:option.id ~value))
           | None -> Ok config_options)
        | None -> Ok config_options)
     | None -> Ok config_options
   in
-  if config_options <> []
-  then with_state_lock t (fun () -> t.cached_config_options <- config_options);
+  with_state_lock t (fun () -> t.cached_config_options <- config_options);
   Ok { info with current_model_id; reported_model_id = !reported; config_options }
 ;;
 
@@ -4578,8 +4575,7 @@ let check_requested_effort t effort =
 
 let reconfigure_session t info ?mode ?model ?effort () =
   let* () = check_requested_effort t effort in
-  let merged = merge_with_cached_session_catalog t info in
-  apply_session_options t merged ~mode ~model ~effort
+  apply_session_options t info ~mode ~model ~effort
 ;;
 
 let mcp_servers_param_for_driver driver mcp_server =
@@ -4645,7 +4641,7 @@ let new_session
       ~params
         ~decoder:{ decode = parse_session_info }
   in
-  let merged = merge_with_cached_session_catalog t (initial_session ~driver:t.driver info) in
+  let merged = session_catalog t (initial_session ~driver:t.driver info) in
   apply_session_options ~require_model t merged ~mode ~model ~effort
 ;;
 
@@ -4702,7 +4698,7 @@ let attach_existing_session
   let replayed_size = Atomic.make None in
   let on_replay_event = function
     | Mode_updated m -> Atomic.set replayed_mode (Some m)
-    | Config_options_updated (_ :: _ as opts) ->
+    | Config_options_updated opts ->
       Atomic.set replayed_config_options (Some opts)
     | Usage_updated { used; size; _ } ->
       (match used with Some _ as u -> Atomic.set replayed_used u | None -> ());
@@ -4711,18 +4707,17 @@ let attach_existing_session
     | Thought_delta _
     | Media_output _
     | Tool_call_started _
-    | Tool_call_updated _
-    | Config_options_updated [] -> ()
+    | Tool_call_updated _ -> ()
   in
   let decoder =
     { decode =
         (fun json ->
            match parse_session_info json with
-           | Ok info -> Ok info
-           | Error _ -> Ok (fallback_session_info ~session_id json))
+           | Ok info -> Ok (json, info)
+           | Error _ -> Ok (json, fallback_session_info ~session_id json))
     }
   in
-  let* raw_info =
+  let* reattached, raw_info =
     with_session_observer t ~session_id ~on_event:on_replay_event (fun () ->
       rpc_call_decoded t ~method_name ~params ~decoder)
   in
@@ -4733,10 +4728,9 @@ let attach_existing_session
          | Some _ as m -> m
          | None -> Atomic.get replayed_mode)
     ; config_options =
-        (match raw_info.config_options, Atomic.get replayed_config_options with
-         | _ :: _, _ -> raw_info.config_options
-         | [], Some opts -> opts
-         | [], None -> [])
+        (match json_field "configOptions" reattached with
+         | Some _ -> raw_info.config_options
+         | None -> Option.value (Atomic.get replayed_config_options) ~default:[])
     ; replayed_context_used =
         (match t.usage_journal with
          | No_usage_journal -> Atomic.get replayed_used
@@ -4759,7 +4753,7 @@ let attach_existing_session
     ; replayed_context_size = Atomic.get replayed_size
     }
   in
-  let merged = merge_with_cached_session_catalog t (initial_session ~driver:t.driver with_replay) in
+  let merged = session_catalog t ~reattached (initial_session ~driver:t.driver with_replay) in
   apply_session_options t merged ~mode ~model ~effort
 ;;
 

@@ -36,7 +36,7 @@ val reconfigure :
   Runtime_acp_client.t -> t -> mode:string -> model:Runtime_acp_client.model_selection ->
   ?effort:Llm_provider.Reasoning_effort.t -> unit -> (unit, Runtime_acp_client.error) result
 
-val observe_metadata : t -> Runtime_acp_client.stream_event -> unit
+val observe_metadata : driver:Runtime_acp_client.driver -> t -> Runtime_acp_client.stream_event -> unit
 val completed : t -> int option -> unit
 val stopped : t -> int option -> unit
 

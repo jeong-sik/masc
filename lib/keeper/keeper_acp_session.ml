@@ -84,14 +84,8 @@ let reconfigure client session ~mode ~model ?effort () =
   |> Result.map (fun info -> session.info <- info)
 ;;
 
-let observe_metadata session = function
-  | Acp.Mode_updated mode ->
-    session.info <- { session.info with current_mode_id = Some mode }
-  | Acp.Config_options_updated (_ :: _ as options) ->
-    session.info <- { session.info with config_options = options }
-  | Acp.Text_delta _ | Acp.Thought_delta _ | Acp.Media_output _
-  | Acp.Tool_call_started _ | Acp.Tool_call_updated _ | Acp.Usage_updated _
-  | Acp.Config_options_updated [] -> ()
+let observe_metadata ~driver session event =
+  session.info <- Acp.session_after_event ~driver session.info event
 ;;
 
 let completed session = function

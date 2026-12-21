@@ -14,69 +14,96 @@ type pending =
 
 module By_id = Map.Make (String)
 
-type reference_result = Resolved | Missing of string
+type entry =
+  | File of pending
+  | Alias of string
+  | Omitted
+  | Missing of string
+  | Over_limit
 
 type batch =
-  { entries : pending By_id.t
+  { entries : entry By_id.t
   ; order_rev : string list
   ; total_bytes : int
-  ; references : reference_result By_id.t
-  ; references_rev : string list
   }
 
-type limit = Total_bytes
+let empty = { entries = By_id.empty; order_rev = []; total_bytes = 0 }
 
-let empty =
-  { entries = By_id.empty; order_rev = []; total_bytes = 0
-  ; references = By_id.empty; references_rev = [] }
+let find_file batch key =
+  match By_id.find_opt key batch.entries with
+  | Some (File file) -> Some file
+  | Some (Alias _ | Omitted | Missing _ | Over_limit) | None -> None
 
-let count batch = By_id.cardinal batch.entries
+let count batch =
+  By_id.fold (fun _ entry n ->
+    match entry with
+    | File _ -> n + 1
+    | Alias _ | Omitted | Missing _ | Over_limit -> n)
+    batch.entries 0
+
+(* Visit each content key at its earliest reference. A recovered clip can
+   point to a hash that also occurs directly, before or after the clip.
+   Removing the visited key from this traversal counts it just once. *)
+let ordered batch =
+  let rec visit remaining files failures = function
+    | [] -> List.rev files, List.rev failures
+    | key :: rest ->
+      let next = By_id.remove key remaining in
+      match By_id.find_opt key remaining with
+      | Some (Alias id) -> visit next files failures (id :: rest)
+      | Some (File file) -> visit next (file :: files) failures rest
+      | Some (Missing reason) -> visit next files (reason :: failures) rest
+      | Some Over_limit ->
+        visit next files ("reply files exceed the local byte limit" :: failures) rest
+      | Some Omitted | None -> visit next files failures rest
+  in
+  visit batch.entries [] [] (List.rev batch.order_rev)
+
+let refusals batch = snd (ordered batch)
 
 let items ~base_path ~keeper_name batch =
-  match batch.order_rev with
+  match fst (ordered batch) with
   | [] -> []
-  | _ :: _ ->
+  | (_ :: _ as files) ->
     Systhread_host.run ~label:__FUNCTION__ (fun () ->
       let redact =
         Keeper_secret_redaction.snapshot ~base_path ~keeper_name
         |> Keeper_secret_redaction.redact_text
       in
-      List.rev batch.order_rev
-      |> List.mapi (fun i key ->
-        let file = By_id.find key batch.entries in
+      List.mapi (fun i (file : pending) ->
         let filename =
           Keeper_upload_name.resolve ~redact ~index:(i + 1)
             ~mime_type:file.content_type file.filename
         in
         ({ filename; title = Option.map redact file.title
-         ; content_type = file.content_type; bytes = file.bytes } : item)))
+         ; content_type = file.content_type; bytes = file.bytes } : item)) files)
 ;;
+
+let record batch key entry =
+  let order_rev =
+    if By_id.mem key batch.entries then batch.order_rev
+    else key :: batch.order_rev
+  in
+  { batch with entries = By_id.add key entry batch.entries; order_rev }
 
 let add batch incoming =
   let id = incoming.dedup_key in
-  match By_id.find_opt id batch.entries with
-  | Some item ->
-    let item =
-      match item.title with
-      | Some _ -> item
-      | None -> { item with title = incoming.title }
-    in
-    Ok { batch with entries = By_id.add id item batch.entries }
+  match find_file batch id with
+  | Some file ->
+    (match file.title with
+     | Some _ -> batch
+     | None -> record batch id (File { file with title = incoming.title }))
   | None ->
     let size = String.length incoming.bytes in
-    if size > Attachment_store.max_video_bytes () - batch.total_bytes then Error Total_bytes
-    else Ok
-      { batch with entries = By_id.add id incoming batch.entries
-      ; order_rev = id :: batch.order_rev
-      ; total_bytes = batch.total_bytes + size }
+    if size > Attachment_store.max_video_bytes () - batch.total_bytes then
+      record batch id Over_limit
+    else
+      record { batch with total_bytes = batch.total_bytes + size } id (File incoming)
 
 let local_media_url_prefix = "/api/v1/media/"
 
 type resolution = Ready of pending | Excluded | Unavailable of string
 
-(* Keep a failed read provisional. A repeated event may arrive after a
-   successful store write. Even a voice clip and its separately published
-   attachment have one content identity once the bytes are available. *)
 let collect batch ~token resolution =
   let reference =
     let token = String.trim token in
@@ -84,30 +111,20 @@ let collect batch ~token resolution =
     | Ok sha -> sha
     | Error _ -> "local:" ^ Agent_core_sha256.(to_hex (digest_string token))
   in
-  let record batch key outcome =
-    let references_rev =
-      if By_id.mem key batch.references then batch.references_rev
-      else key :: batch.references_rev in
-    { batch with references = By_id.add key outcome batch.references; references_rev }
-  in
   match resolution with
-  | Excluded -> record batch reference Resolved
+  | Excluded ->
+    (match By_id.find_opt reference batch.entries with
+     | None | Some (Missing _) -> record batch reference Omitted
+     | Some (File _ | Alias _ | Over_limit | Omitted) -> batch)
   | Unavailable reason ->
-    if By_id.mem reference batch.references then batch
+    if By_id.mem reference batch.entries then batch
     else record batch reference (Missing reason)
   | Ready item ->
-    let id = item.dedup_key in
-    let batch = if String.equal reference id then batch else record batch reference Resolved in
-    match add batch item with
-    | Ok next -> record next id Resolved
-    | Error Total_bytes -> record batch id (Missing "reply files exceed the local byte limit")
-
-let refusals batch =
-  List.fold_left (fun acc key ->
-      match By_id.find_opt key batch.references with
-      | Some (Missing reason) -> reason :: acc
-      | Some Resolved | None -> acc)
-    [] batch.references_rev
+    let batch =
+      if String.equal reference item.dedup_key then batch
+      else record batch reference (Alias item.dedup_key)
+    in
+    add batch item
 
 (* Why a file the reply could carry stays behind. *)
 type withheld =
@@ -337,7 +354,7 @@ let read_attachment ~base_path ~keeper_name ~title token =
 let reply_attachment ~batch ~base_path ~keeper_name ~title token =
   let existing =
     match Attachment_store.parse_id_or_sha256 (String.trim token) with
-    | Ok sha -> By_id.find_opt sha batch.entries
+    | Ok sha -> find_file batch sha
     | Error _ -> None
   in
   match existing with

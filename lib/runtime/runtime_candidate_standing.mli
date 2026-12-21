@@ -54,39 +54,35 @@ val order :
     recovery, while peer Keepers and [Every_mark_demotes] walks demote the
     candidate behind its siblings. *)
 
-type model_wait
-(** One path in a narrowed walk that waited without sending. A model
-    report can replace its own wait, never an independent provider date. *)
+type stated_path
+(** A member of the original walk with its own independent lower bound
+    and the handles needed to observe a later account or model report. *)
 
-val fixed_wait : runtime_id:string -> until:float -> model_wait
-(** Keep a provider deadline alongside paths with replaceable reports.
-    Even an unchanged wake time can have a new releasing path. *)
+type release_source = Model_report | Provider_date
 
-val checked_model :
-  now:float -> runtime_id:string ->
-  scope:Runtime_quota_window.scope ->
-  candidate:Runtime_candidate_backpressure.candidate ->
-  model_wait option
-(** Capture the path that learned its model wait during preflight. *)
+val checked_path :
+  now:float -> runtime_id:string -> until:float -> source:release_source ->
+  scope:Runtime_quota_window.scope option ->
+  candidate:Runtime_candidate_backpressure.candidate option ->
+  stated_path
+(** Capture a wait learned in a preflight check. Only a dated model report
+    can be superseded. Every independent provider date remains a floor. *)
 
 val stated_wait :
   now:float -> runtime_id:string ->
   quota_scope_of:('a -> Runtime_quota_window.scope option) ->
   candidate_backpressure_of:('a -> Runtime_candidate_backpressure.candidate option) ->
-  'a -> (float * model_wait option) option
-(** As {!stated_until} with the part of the decision a model report can
-    shorten. Both projections use the same observations. *)
+  'a -> (float * stated_path) option
+(** As {!stated_until} with the observations that determined the wait. *)
 
-val model_ready : now:float -> model_wait -> bool
-(** Has this held path lost all its provider-stated waits? *)
+val path_ready : now:float -> stated_path -> bool
+(** Have all independent and replaceable waits for this path ended? *)
 
-val earlier_model_release :
-  now:float -> waiting_on:string -> release_at:float -> model_wait list -> string * float
-(** A narrowed walk can wake earlier only on a path it actually held.
-    No report can shorten an independent provider deadline on the path.
-    The result names the runtime and its time together. Equal dates keep
-    walk order. The original release is an upper bound for reconsidering
-    the walk, whose admission checks still run on every attempt. *)
+val walk_release :
+  now:float -> waiting_on:string -> release_at:float -> stated_path list -> string * float
+(** Only paths of the original walk can release it early. Equal dates
+    keep walk order. The original date bounds when to reconsider the
+    walk, whose admission checks still run on every attempt. *)
 
 val stated_until :
   now:float ->

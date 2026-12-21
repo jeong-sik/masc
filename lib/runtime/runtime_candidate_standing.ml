@@ -100,37 +100,31 @@ type 'a exact_order =
   ; held : ('a * float) list
   }
 
-type model_wait =
-  | Fixed of { runtime_id : string; until : float }
-  | Model of
-      { runtime_id : string
-      ; scope : Window.scope
-      ; candidate : Backpressure.candidate
-      ; independent : float option
-      }
+type stated_path =
+  { runtime_id : string
+  ; scope : Window.scope option
+  ; candidate : Backpressure.candidate option
+  ; independent : float option
+  }
 
-let fixed_wait ~runtime_id ~until = Fixed { runtime_id; until }
+type release_source = Model_report | Provider_date
 
-let checked_model ~now ~runtime_id ~scope ~candidate =
-  match Backpressure.antigravity_pool candidate with
-  | None -> None
-  | Some _ ->
-    let account = Window.standing_at ~now ~scope in
-    let independent = L.Exact.stated lt now account (read_cell ~now (Some candidate)) in
-    Some (Model { runtime_id; scope; candidate; independent })
+let checked_path ~now ~runtime_id ~until ~source ~scope ~candidate =
+  let independent =
+    match source, scope, candidate with
+    | Model_report, Some account, Some pressure
+      when Option.is_some (Backpressure.antigravity_pool pressure) ->
+      L.Exact.stated lt now (Window.standing_at ~now ~scope:account) (read_cell ~now candidate)
+    | (Model_report | Provider_date), _, _ -> Some until
+  in
+  { runtime_id; scope; candidate; independent }
 
 let classify_wait ~runtime_id ~now ~scope ~pressure ~account rest cell =
   match L.Exact.stated lt now rest cell with
   | None -> None
   | Some until ->
-    let model_wait =
-      match scope, pressure with
-      | Some scope, Some candidate when Option.is_some (Backpressure.antigravity_pool candidate) ->
-        let independent = L.Exact.stated lt now account cell in
-        Some (Model { runtime_id; scope; candidate; independent })
-      | (None | Some _), (None | Some _) -> None
-    in
-    Some (until, model_wait)
+    let independent = L.Exact.stated lt now account cell in
+    Some (until, { runtime_id; scope; candidate = pressure; independent })
 
 let stated_wait ~now ~runtime_id =
   with_reading Admission (classify_wait ~runtime_id) ~now
@@ -138,27 +132,27 @@ let stated_wait ~now ~runtime_id =
 let stated_until ~now =
   with_inputs Admission (L.Exact.stated lt) ~now
 
-let model_release ~now = function
-  | Fixed { runtime_id; until } -> runtime_id, L.ModelPool.active lt now (Some until)
-  | Model { runtime_id; scope; candidate; independent } ->
-    let current =
-      stated_until ~now ~quota_scope_of:(fun () -> Some scope)
-        ~candidate_backpressure_of:(fun () -> Some candidate) ()
-    in
-    runtime_id, L.Publication.extend lt (L.ModelPool.active lt now independent) current
+let captured_release ~now path =
+  let current =
+    stated_until ~now ~quota_scope_of:(fun p -> p.scope)
+      ~candidate_backpressure_of:(fun p -> p.candidate) path
+  in
+  L.Publication.extend lt (L.ModelPool.active lt now path.independent) current
 
-let model_ready ~now watch = Option.is_none (snd (model_release ~now watch))
+let path_ready ~now path =
+  Option.is_none (L.ModelPool.active lt now path.independent)
+  && Option.is_none (captured_release ~now path)
 
-let earlier_model_release ~now ~waiting_on ~release_at waits =
+let walk_release ~now ~waiting_on ~release_at paths =
   (* Recompute the winner first. Seeding the choice with the old path
      would let a stale owner win a tie at the original deadline. *)
   let before (_, a) (_, b) = lt a b in
-  let consider best watch =
-    let id, until = model_release ~now watch in
-    L.earlier before best (Some (id, Option.value until ~default:now))
+  let consider best path =
+    let at = Option.value (captured_release ~now path) ~default:now in
+    L.earlier before best (Some (path.runtime_id, at))
   in
   let original = waiting_on, Float.max now release_at in
-  match List.fold_left consider None waits with
+  match List.fold_left consider None paths with
   | Some release when not (before original release) -> release
   | Some _ | None -> original
 

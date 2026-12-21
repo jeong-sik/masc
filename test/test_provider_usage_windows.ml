@@ -2868,7 +2868,7 @@ let test_pool_changes_the_selected_path () =
     None (stated reset selected)
 ;;
 
-let test_model_wait_recovery ~preflight () =
+let test_model_wait_recovery ?(account = false) ~preflight () =
   let module Driver = Keeper_turn_driver in
   let module Direct = Keeper_direct_runtime_continuation.For_testing in
   let module Failure = Keeper_unified_turn_failure in
@@ -2876,19 +2876,24 @@ let test_model_wait_recovery ~preflight () =
   let fixture = Masc_test_deps.antigravity_oauth_fixture in
   with_temp_file ~suffix:".json" (fixture "pool-wait-a") @@ fun oauth_file ->
   with_temp_file ~suffix:".json" (fixture "pool-wait-b") @@ fun other_file ->
-  let toml = acp_catalog ~oauth_file ~other_file ~pool:"3p" ^ {|
+  let current = if account then "usage_pool.unknown" else "usage_pool.opus" in
+  let toml = acp_catalog ~oauth_file ~other_file ~pool:"3p" ^ Printf.sprintf {|
 [runtime.lanes.pool_lane]
-candidates = ["usage_pool.opus", "usage_other.opus", "usage_pool.neon"]
+candidates = [%S, "usage_other.opus", "usage_pool.neon"]
 [runtime.assignments]
 pool-wait = "pool_lane"
-|} in
+|} current in
   with_runtimes ~toml @@ fun () ->
   let now = Float.ceil (Unix.gettimeofday ()) in
-  let current = "usage_pool.opus" and other = "usage_other.opus" in
+  let other = "usage_other.opus" in
   let report =
     decode_ok (Usage.decode_antigravity_usage (Yojson.Safe.from_string antigravity_usage_response))
   in
   let record id at reset =
+    if account && String.equal id current then
+      Runtime_quota_window.note_read_spent_until ~scope:(scope_of id)
+        ~resets_at:(Option.get reset)
+    else
     let update (w : Usage.window) =
       match w.limit_id, reset with
       | Some "3p-weekly", None -> { w with utilization = Fraction 0. }
@@ -2934,7 +2939,7 @@ pool-wait = "pool_lane"
   in
   let lane = Option.get !deferred in
   let basis =
-    match Failure.rest_of_turn_failure ~model_waits:(Option.get !terminal).model_waits
+    match Failure.rest_of_turn_failure ~stated_paths:(Option.get !terminal).stated_paths
       ~keeper_name ~now ~assignment_id
       ~route:(Failure.failure_route err) ~err None with
     | Quota_rest { release_at; basis; _ } ->
@@ -2989,9 +2994,10 @@ pool-wait = "pool_lane"
     | Some (Driver.Dispatch_now _) | None -> fail "the models still wait"
   in
   expect_owner other;
-  record current (now +. 1.) (Some earlier);
-  expect_owner (if preflight then other else current);
-  record current (now +. 2.) (Some first);
+  if not account then (
+    record current (now +. 1.) (Some earlier);
+    expect_owner (if preflight then other else current);
+    record current (now +. 2.) (Some first));
   let replacement, next =
     match retry ~now:(now +. 2.) ~observed with
     | Ok (Keeper_owner.Update_retry_wait { replacement; next_wait }) -> replacement, next_wait
@@ -3014,7 +3020,7 @@ pool-wait = "pool_lane"
   check bool "wake the heartbeat on recovery" true (interrupt ~now:release);
   List.iter
     (fun deferred ->
-       match Failure.rest_of_turn_failure ~model_waits:(Option.get !terminal).model_waits
+       match Failure.rest_of_turn_failure ~stated_paths:(Option.get !terminal).stated_paths
                ~keeper_name ~now:release ~assignment_id ~route:(Failure.failure_route err)
                ~err deferred with
        | Quota_rest { release_at; waiting_on; _ } ->
@@ -3312,6 +3318,8 @@ command = "/usr/bin/true"|})
             (test_model_wait_recovery ~preflight:false)
         ; test_case "a model wait learned during preflight can end early" `Quick
             (test_model_wait_recovery ~preflight:true)
+        ; test_case "an extended account wait yields to the other model" `Quick
+            (test_model_wait_recovery ~preflight:false ~account:true)
         ; test_case "ACP quota pool declarations" `Quick test_acp_pool_declaration
         ; test_case "ACP refuses only the spent model group" `Quick test_acp_model_admission
         ; test_case "model groups survive restart" `Quick test_antigravity_history_groups

@@ -46,14 +46,14 @@ type turn_failure_rest =
    after admission, whose next dispatch waits is a rest: neither a turn
    failure nor a success. Both lanes ask this one function, so a refusal
    counts the same whichever lane ran the turn. *)
-let rest_of_turn_failure ?model_waits ?failure_release_at ~keeper_name ~now ~assignment_id ~route ~err deferred =
+let rest_of_turn_failure ?stated_paths ?failure_release_at ~keeper_name ~now ~assignment_id ~route ~err deferred =
   let module Route = Keeper_runtime_failure_route in
   match route with
   | Route.Wait_for_stated_release { release_at; waiting_on } ->
     (* The walk made no call. Even a release during finalization is a
        zero-duration rest, attributed to the path that just recovered. *)
     Quota_rest
-      (Keeper_turn_driver.stated_walk_rest ?model_waits ~now ~waiting_on ~release_at deferred)
+      (Keeper_turn_driver.stated_walk_rest ?stated_paths ~now ~waiting_on ~release_at deferred)
   | Route.Retry_after_observed _ | Route.Rotate_now _ | Route.Exhausted_visible_alive _ ->
     (match
        Keeper_turn_driver.provider_rest_of_failure ?failure_release_at

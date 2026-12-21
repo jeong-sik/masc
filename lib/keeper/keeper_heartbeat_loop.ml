@@ -559,7 +559,7 @@ exception Event_queue_cycle_failed of string
 (* A provider wait belongs to the dispatch that failed. The runtime snapshot
    includes same-named lane/binding edits, not only the assignment label.
    A fresh success can also release an observed path without a config edit.
-   A narrowed stated walk rechecks only the model waits it captured.
+   A narrowed stated walk rechecks only the paths it captured.
    A callable candidate outside that walk cannot wake the Keeper. *)
 let provider_wait_interrupt
       ~keeper_name ~dispatch_snapshot ~assignment_id ~deferred_runtime_lane ~basis =
@@ -579,8 +579,8 @@ let provider_wait_interrupt
          (Runtime.keeper_dispatch_snapshot ~keeper_name))
     || (match basis with
         | Keeper_turn_driver.Failure_response -> false
-        | Keeper_turn_driver.Stated_walk_wait models ->
-          List.exists (Runtime_candidate_standing.model_ready ~now) models
+        | Keeper_turn_driver.Stated_walk_wait paths ->
+          List.exists (Runtime_candidate_standing.path_ready ~now) paths
         | Keeper_turn_driver.Observed_path_rest -> serving now
         | Keeper_turn_driver.Retry_floor { candidate; noted_at; floor } ->
           Runtime_candidate_backpressure.retry_floor_released ~now ~candidate ~noted_at ~floor

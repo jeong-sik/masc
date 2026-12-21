@@ -455,6 +455,7 @@ let test_replay_connector_post_preserves_discord_and_slack_coordinates () =
            ; channel_id = "discord-thread-9"
            ; content = "reply in discord thread"
            ; mention_user_ids = []
+           ; document = None
            ; files = SP.Text_only
            ; reply_to_message_id = None
            }
@@ -501,6 +502,7 @@ let test_replay_connector_post_preserves_discord_and_slack_coordinates () =
            ; channel_id = "discord-thread-9"
            ; content
            ; mention_user_ids = []
+           ; document = None
            ; files
            ; reply_to_message_id = Some "400000000000000001"
            }
@@ -2038,6 +2040,110 @@ let test_discord_attachments_held_before_approval () =
        check bool "the promoted sound is durable" true
          (retention_of wav_id = Attachment_store.Durable))
 
+let test_approved_components () =
+  let module Replay = Masc.Keeper_connector_post_replay in
+  let components text = `List [ Discord_components.display text ] in
+  let content = "요약" in
+  let fields = [ "components", components "비공개" ] in
+  let decode ?(surface = "discord") ?(question = false)
+      ?(files = SP.Text_only) ?(redact = Fun.id) fields =
+    Replay.discord_document_of_args ~surface ~content ~question ~mention_user_ids:[]
+      ~files ~redact (`Assoc fields)
+  in
+  let refuse label result = check bool label true (Result.is_error result) in
+  refuse "Slack uses blocks" (decode ~surface:"slack" fields);
+  refuse "host controls cannot be overridden" (decode ~question:true fields);
+  refuse "no voice components" (decode ~files:(SP.Voice_message "a") fields);
+  refuse "no duplicate input" (decode (fields @ fields));
+  refuse "only MASC sets flags" (decode [ "flags", `Int 0 ]);
+  refuse "redaction cannot invalidate layout" (decode ~redact:(fun _ -> `List []) fields);
+  let document = match decode ~redact:(fun _ -> components "공개") fields with
+    | Ok (Some document) -> document
+    | Ok None -> fail "lost the presentation"
+    | Error detail -> fail detail
+  in
+  let input = Replay.connector_post_gate_input ~connector:"discord" ~channel_id:"42"
+    ~content ~mention_user_ids:[] ~document () in
+  check bool "only the redacted component goes for approval" true
+    (Yojson.Safe.Util.member "components" input = components "공개");
+  let decode = Replay.connector_post_replay_of_gate_input in
+  (match decode input with
+   | Ok (Replay.Replay_discord_post { document = Some from_gate; _ }) ->
+     check string "same body" "요약\n\n공개" (Discord_document.text from_gate)
+   | Ok _ -> fail "approved input lost the document"
+   | Error detail -> fail detail);
+  let changed value =
+    `Assoc (("components", value) :: List.remove_assoc "components" (Yojson.Safe.Util.to_assoc input))
+  in
+  let control = Yojson.Safe.from_string
+    {|[{"type":1,"components":[{"type":2,"style":1,"label":"click","custom_id":"submit"}]}]|} in
+  refuse "approved controls still need a host question" (decode (changed control));
+  refuse "file must be approved" (decode (changed (`List [Discord_components.file ~url:"attachment://a"])))
+;;
+
+let replay_approved_document ~config ~base_path ~meta ~attachment_id =
+  let module Approval = Masc.Keeper_approval_queue in
+  let pending = match Approval.list_pending_entries_for_workspace ~base_path with
+    | Ok [entry] -> entry
+    | Ok _ | Error _ -> fail "expected one held Discord post" in
+  let id = pending.id and continuation_channel = pending.continuation_channel in
+  let replay =
+    match Masc.Keeper_tool_in_process_runtime.connector_post_replay_of_gate_input pending.input with
+    | Ok replay -> replay
+    | Error detail -> fail detail
+  in
+  (match Approval.resolve_with_policy ~base_path ~id
+      ~decision:Keeper_approval_queue_rules_types.Decision.Approve
+      ~source:Keeper_approval_queue_rules_types.Human_operator () with
+   | Ok _ -> ()
+   | Error error -> fail (Approval.resolve_error_to_string error));
+  let gate_grant =
+    Masc.Keeper_gate.cycle_grant_of_resolution
+      { approval_id = id; decision = Hitl_approved; channel = continuation_channel }
+    |> Option.get in
+  let posted = ref 0 in
+  let discord_document_send request =
+    let url, _headers, body = Discord_rest_client.build_document_request ~token:"unused" request in
+    check string "gate channel" (Discord_rest_client.api_base ^ "/channels/123456789012345678/messages") url;
+    let contains piece = String_util.contains_substring body piece in
+    check bool "gallery uses uploaded filename" true (contains "attachment://file-1.png");
+    check bool "local ID stays local" false (contains attachment_id);
+    check bool "attached PNG" true (contains tiny_png);
+    incr posted;
+    Ok "377700000000000001"
+  in
+  let post () =
+    Masc.Keeper_tool_in_process_runtime.For_testing.replay_connector_post_with_senders
+      ~config ~meta ~continuation_channel ~gate_grant ~discord_document_send replay in
+  let result = post () in
+  (match result.disposition with
+   | Tool_result.Completed () -> ()
+   | Tool_result.Failed _ | Tool_result.Deferred () -> fail result.raw_output);
+  check bool "the exact grant was consumed" true
+    (Approval.approved_resolution_state ~base_path ~id = Ok Masc.Keeper_approval_queue_result.Resolution_consumed);
+  ignore (post ());
+  check int "one grant, one post" 1 !posted;
+  let readers = Option.to_list (Masc.External_activity.keeper "alice") in
+  let rows = match Masc.External_activity.page ~base_path ~readers ~before:None with
+    | Error _ -> fail "could not read post activity"
+    | Ok page ->
+      let open Yojson.Safe.Util in
+      Masc.External_activity_message.enrich_page ~base_path page
+      |> member "entries" |> to_list
+      |> List.filter_map (fun row -> match member "state" row with
+        | `String "confirmed" -> Some (member "message" row)
+        | _ -> None) in
+  match rows with
+  | [ message ] ->
+    let visible = Yojson.Safe.Util.(message |> member "text" |> to_string) in
+    check bool "display and alt text reach the timeline" true
+      (String_util.contains_substring visible "분기 매출"
+       && String_util.contains_substring visible "증가 추세");
+    check bool "timeline retains file" true
+      (String_util.contains_substring (Yojson.Safe.to_string message) attachment_id)
+  | _ -> failf "expected one confirmed post, got %d" (List.length rows)
+;;
+
 (* The target and mention checks run after the file check. A post either of
    them refuses leaves its files ephemeral, because promotion is the last step
    before the gate. Each refusal is also checked to come from that check, not
@@ -2045,7 +2151,7 @@ let test_discord_attachments_held_before_approval () =
    passes them all waits for an operator in Manual mode, and by then its file
    is durable. The Keeper has no always_allow, so a check that stopped
    refusing would end at the gate, not at Discord. *)
-let test_files_become_durable_only_at_the_gate () =
+let staged_post ~rich () =
   let base_path = Filename.temp_dir "surface-post-refused-" "" in
   let bindings = discord_bindings_file ~base_path in
   Masc_test_deps.with_workspace base_path
@@ -2121,14 +2227,28 @@ let test_files_become_durable_only_at_the_gate () =
          [ "channel_id", `String "123456789012345678"
          ; "mention_user_ids", `List [ `String "223456789012345678" ]
          ];
-       let waiting = post [ "channel_id", `String "123456789012345678" ] in
+       refused "unknown upload" ~reason:"attachment_ids"
+         [ "components", `List [ Discord_components.file ~url:"attachment://other" ] ];
+       refused "raw button callback" ~reason:"masc_ask"
+         [ "components", Yojson.Safe.from_string
+           {|[{"type":1,"components":[{"type":2,"style":1,"custom_id":"start"}]}]|} ];
+       let extras = if rich then
+         let item = `Assoc [ "media", `Assoc [ "url", `String ("attachment://" ^ id) ];
+                              "description", `String "증가 추세" ] in
+         [ "components", `List [ Discord_components.display "분기 매출";
+                                 `Assoc [ "type", `Int 12; "items", `List [item] ] ] ]
+         else [] in
+       let waiting = post (("channel_id", `String "123456789012345678") :: extras) in
        (match waiting.disposition with
         | Tool_result.Deferred () -> ()
         | Tool_result.Completed () | Tool_result.Failed _ ->
           failf "a post that passed every check did not wait at the gate: %s"
             waiting.raw_output);
        check bool "a post waiting at the gate holds a durable file" true
-         (retention () = Attachment_store.Durable))
+         (retention () = Attachment_store.Durable);
+       if rich then replay_approved_document ~config ~base_path ~meta ~attachment_id:id)
+
+let test_files_become_durable_only_at_the_gate = staged_post ~rich:false
 
 (* keeper_voice_speak's clip becomes the Keeper's ephemeral attachment, and a
    voice post naming that id passes the check before approval. A clip that
@@ -2572,6 +2692,7 @@ let test_a_stopped_post_leaves_its_trace () =
            ; channel_id = "discord-channel-5"
            ; content
            ; mention_user_ids = []
+           ; document = None
            ; files = SP.Text_only
            ; reply_to_message_id = None
            }
@@ -3342,6 +3463,10 @@ let () =
             test_discord_files_args_decode;
           test_case "approved Discord input carries a reply target" `Quick
             test_approved_discord_input_carries_reply;
+          test_case "Discord presentation cannot issue decisions on replay" `Quick
+            test_approved_components;
+          test_case "Discord presentation approval, replay and activity" `Quick
+            (staged_post ~rich:true);
           test_case "approved Discord input carries files and voice" `Quick
             test_approved_discord_input_carries_files;
           test_case "Slack attachment_ids args, gate input, and file upload replay" `Quick

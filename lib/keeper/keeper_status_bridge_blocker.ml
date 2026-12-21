@@ -96,11 +96,12 @@ let walk_candidates_clause (lane : Keeper_execution_receipt.runtime_lane_observa
   | Keeper_execution_receipt.Runtime_lane_unreadable { field; turn = _ } ->
     Some (Printf.sprintf "the receipt's candidate walk is unreadable (%s)" field)
   | Keeper_execution_receipt.Runtime_lane_observed { evidence; turn = _ } ->
-    let ended_on, held =
+    let ended_on, held, checked_waits =
       match evidence.terminal with
-      | Keeper_runtime_walk_evidence.Terminal_not_observed -> None, []
+      | Keeper_runtime_walk_evidence.Terminal_not_observed -> None, [], []
       | Keeper_runtime_walk_evidence.Candidate_terminal
-          { runtime_id; attempt; held; failure = _ } -> Some (runtime_id, attempt), held
+          { runtime_id; attempt; held; checked_waits; failure = _ } ->
+        Some (runtime_id, attempt), held, checked_waits
     in
     let called =
       List.map
@@ -120,16 +121,11 @@ let walk_candidates_clause (lane : Keeper_execution_receipt.runtime_lane_observa
                (Keeper_request_failure.summary tried.failure))
         evidence.failures
     in
-    let waiting =
-      List.map
-        (fun (left : Keeper_runtime_walk_evidence.held) ->
-           Printf.sprintf
-             "%s not called: its provider stated it waits until %s"
-             left.runtime_id
-             (Runtime_candidate_standing.provider_hold_until_text left.until))
-        held
+    let waiting how (wait : Keeper_runtime_walk_evidence.held) =
+      Printf.sprintf "%s %s: its provider stated it waits until %s"
+        wait.runtime_id how (Runtime_candidate_standing.provider_hold_until_text wait.until)
     in
-    (match called @ waiting with
+    (match called @ List.map (waiting "checked") checked_waits @ List.map (waiting "not called") held with
      | [] -> None
      | clauses ->
        Some ("candidates the walk called or left waiting: " ^ String.concat "; " clauses))

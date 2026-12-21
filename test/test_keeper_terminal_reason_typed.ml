@@ -550,9 +550,9 @@ let () =
   let failure = Evidence.observe_failure ~runtime_id ~attempt
       ~dispatch:Rejected_before_dispatch error in
   let spare = {Evidence.runtime_id = "spare.model"; until = 1800000000.} in
-  let walk ?(rejected = failure) ?(terminal = local) held =
+  let walk ?(rejected = failure) ?(terminal = local) ?(checked_waits = []) held =
     Some {Evidence.failures = [rejected];
-          terminal = Evidence.observe_terminal ~runtime_id ~attempt ~held
+          terminal = Evidence.observe_terminal ~runtime_id ~attempt ~held ~checked_waits
                        (Refusal.core_error terminal)}
   in
   let probe ?degraded_retry_deferred ?degraded_retry_applied
@@ -602,8 +602,12 @@ let () =
   check "the serialized message alone cannot authorize a wait label"
     (reason (Agent_core.Error.Internal message) = None);
   let retry = {EC.next_runtime = spare.runtime_id; fallback_reason = Option.get (reason typed)} in
-  probe "reschedule an earlier probe" ~degraded_retry_deferred:retry local (walk [])
-    ~action_required:false;
+  let checked = walk ~checked_waits:[spare] [] in
+  probe "reschedule an earlier probe" ~degraded_retry_deferred:retry local checked ~action_required:false;
+  probe "first cycle after a probe" local checked ~action_required:false;
+  probe "unconfirmed wait" ~degraded_retry_deferred:retry local (walk []) ~action_required:true;
+  probe "only the terminal candidate checked" local
+    (walk ~checked_waits:[{spare with runtime_id}] []) ~action_required:true;
   probe "inbound retry alone" ~degraded_retry_applied:retry local (walk []) ~action_required:true;
   probe "inbound retry with a held alternative" ~degraded_retry_applied:retry local (walk [spare])
     ~action_required:false;

@@ -917,7 +917,7 @@ let test_turn_failures_summary_names_the_newest_failed_receipt () =
                       ~dispatch:Runtime_attempt_dispatch.Dispatched payment
                   ]
               ; terminal =
-                  Evidence.observe_terminal ~runtime_id:"second.runtime" ~attempt:1
+                  Evidence.observe_terminal ~checked_waits:[] ~runtime_id:"second.runtime" ~attempt:1
                     ~held:[ { Evidence.runtime_id = "third.runtime"; until = stated_until } ]
                     payment
               }

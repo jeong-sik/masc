@@ -130,8 +130,8 @@ let receipt_operator_disposition receipt_json =
 
 (* A client admission failure alone says nothing about the rest of the
    assignment. A different candidate can be waiting without a call, or
-   already probed and scheduled for release by this turn. An incoming
-   retry says nothing about a future wait. Require the terminal and its
+   already probed, even when this input cannot be deferred. The walk
+   records both independently of retries. Require the terminal and its
    actual pre-dispatch failure to agree. The receipt's runtime_id can name
    the original assignment instead of the failed candidate. *)
 let client_refused_with_held_alternative err (receipt : t) =
@@ -140,15 +140,12 @@ let client_refused_with_held_alternative err (receipt : t) =
   match Refusal.of_core_error err, receipt.runtime_lane_evidence with
   | None, _ | Some _, None | Some _, Some { terminal = Terminal_not_observed; _ } -> false
   | Some refusal, Some { failures; terminal = Candidate_terminal
-      { runtime_id; attempt; failure; held } } ->
+      { runtime_id; attempt; failure; held; checked_waits } } ->
     let cause = Keeper_request_failure.Account_refused refusal in
-    let other id = not (String.equal id runtime_id) in
+    let other (wait : held) = not (String.equal wait.runtime_id runtime_id) in
     Refusal.candidate_local refusal
     && failure.cause = cause
-    && (List.exists (fun (candidate : held) -> other candidate.runtime_id) held
-        || match receipt.degraded_retry_deferred with
-           | None -> false
-           | Some retry -> retry.fallback_reason = Provider_release_wait && other retry.next_runtime)
+    && (List.exists other held || List.exists other checked_waits)
     && List.exists
          (fun (observed : failure) ->
             observed.attempt = attempt

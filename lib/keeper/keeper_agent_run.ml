@@ -789,7 +789,7 @@ let run_turn
     runtime_walk_observed := true;
     runtime_terminal := Keeper_runtime_walk_evidence.observe_terminal
       ~runtime_id:error.origin_runtime_id ~attempt:error.origin_attempt
-      ~held:error.held error.lane_error;
+      ~held:error.held ~checked_waits:error.checked_waits error.lane_error;
     Option.iter (record_produced_checkpoint ~history_of ~runtime_id:error.origin_runtime_id ~attempt:error.origin_attempt)
       error.checkpoint_after;
     Option.iter (fun callback -> callback error) on_runtime_lane_terminal_error in

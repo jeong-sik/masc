@@ -230,6 +230,7 @@ type lane_terminal_error =
   ; checkpoint_after : Agent_core.Checkpoint.t option
   ; last_composed_request : composed_request
   ; held : Keeper_runtime_walk_evidence.held list
+  ; checked_waits : Keeper_runtime_walk_evidence.held list
   }
 
 (* Quota demotion must never promote a candidate the runtime table cannot
@@ -1047,8 +1048,8 @@ let read_runtime_usage_after_account_refusal runtime =
 
 (* Only a walk which never sent the input can resume from its original
    checkpoint after a scope check. The held checks are in reverse order. *)
-type 'candidate turn_dispatch =
-  | Turn_not_sent of ('candidate * float) list
+type turn_dispatch =
+  | Turn_not_sent of Keeper_runtime_walk_evidence.held list
   | Turn_may_have_been_sent
 
 type 'candidate attempt_owner =
@@ -1164,6 +1165,20 @@ let attempt_runtime_candidates
          | None -> Either.Left candidate
          | Some until -> Either.Right (candidate, until))
       candidates
+  in
+  let provider_wait (candidate, until) =
+    { Keeper_runtime_walk_evidence.runtime_id = runtime_id_of candidate; until }
+  in
+  (* The checked paths precede the uncalled suffix. On equal dates the
+     standing law retains the first path. Keep both lists with that choice
+     so scheduling and the terminal observation cannot disagree. *)
+  let release_wait ~checked_waits ~held =
+    let before (a : Keeper_runtime_walk_evidence.held) (b : Keeper_runtime_walk_evidence.held) =
+      Float.compare a.until b.until < 0
+    in
+    let choose best path = Runtime_standing_laws.earlier before best (Some path) in
+    let checked = List.fold_left choose None checked_waits in
+    Option.map (fun first -> first, checked_waits, held) (List.fold_left choose checked held)
   in
   (* Every error the walk returns from a candidate passes through here, so
      the caller learns which candidate produced the lane's error. *)
@@ -1710,6 +1725,7 @@ let attempt_runtime_candidates
                ; checkpoint_after
                ; last_composed_request
                ; held = []
+               ; checked_waits = []
                }
            else None
        in
@@ -1721,6 +1737,7 @@ let attempt_runtime_candidates
          ; checkpoint_after
          ; last_composed_request
          ; held = []
+         ; checked_waits = []
          }
        in
        (* A chat operation whose last callable candidate failed goes back to
@@ -1841,7 +1858,7 @@ let attempt_runtime_candidates
          match turn_dispatch, check_wait with
          | Turn_may_have_been_sent, (Some _ | None) -> Turn_may_have_been_sent
          | Turn_not_sent earlier, Some until ->
-           Turn_not_sent ((candidate, until) :: earlier)
+           Turn_not_sent ({ Keeper_runtime_walk_evidence.runtime_id = attempt_runtime_id; until } :: earlier)
          | Turn_not_sent _, None ->
            (match last_composed_request, dispatch with
             | Scope_probe_only, (Keeper_attempt_dispatch.Dispatched | Rejected_before_dispatch)
@@ -1864,16 +1881,16 @@ let attempt_runtime_candidates
             | Turn_not_sent checked_waits, []
               when (not (tool_results_saved ()))
                    && not (Keeper_runtime_failure_route.route_connection_not_opened route) ->
-              (match List.rev_append checked_waits waiting_rest with
-               | (first, until) :: later ->
+              (match release_wait ~checked_waits:(List.rev checked_waits) ~held with
+               | Some wait ->
                  let probe_failure =
                    match route with
                    | Keeper_runtime_failure_route.Wait_for_stated_release _ -> None
                    | Retry_after_observed _ | Rotate_now _ | Exhausted_visible_alive _ ->
-                     Some { (this_candidate error) with held }
+                     Some (this_candidate error)
                  in
-                 wait_for_release ?probe_failure ~idx first until later
-               | [] ->
+                 wait_for_release ?probe_failure ~idx wait
+               | None ->
                  defer_to_the_failed_path ();
                  lane_terminal { (this_candidate error) with held })
             | Turn_not_sent _, ([] | _ :: _)
@@ -1928,14 +1945,7 @@ let attempt_runtime_candidates
              (String.concat
                 ","
                 (List.map (fun (candidate, _) -> runtime_id_of candidate) waiting));
-           end_on_this_candidate
-             ~held:
-               (List.map
-                  (fun (candidate, until) ->
-                     { Keeper_runtime_walk_evidence.runtime_id = runtime_id_of candidate
-                     ; until
-                     })
-                  waiting))
+           end_on_this_candidate ~held:(List.map provider_wait waiting))
        else if is_last
        then end_on_this_candidate ~held:[]
        else (
@@ -1975,16 +1985,12 @@ let attempt_runtime_candidates
             defer_to_the_failed_path ()
           | false, (Untried_attempted | No_untried_attempted), _ -> ());
          lane_terminal (this_candidate terminal_error)))
-  and wait_for_release ?probe_failure ~idx first_candidate first_until rest_waiting =
-    let waiting = (first_candidate, first_until) :: rest_waiting in
-    let waiting_on, earliest =
-      List.fold_left
-        (fun ((_, earliest) as best) (candidate, until) ->
-           if Float.compare until earliest < 0
-           then runtime_id_of candidate, until
-           else best)
-        (runtime_id_of first_candidate, first_until)
-        rest_waiting
+  and wait_for_release ?probe_failure ~idx
+        ((first : Keeper_runtime_walk_evidence.held), checked_waits, held) =
+    let waiting_on = first.runtime_id and earliest = first.until in
+    let waiting_ids = lazy (
+      let id (wait : Keeper_runtime_walk_evidence.held) = wait.runtime_id in
+      List.map id (checked_waits @ held))
     in
     let k3_error =
       core_error_of_masc_internal_error
@@ -1998,11 +2004,8 @@ let attempt_runtime_candidates
              Resume_operation_checkpoint { operation_id; start = From_runtime_retry }
          ; on_deferred
          } ->
-       let waiting_ids =
-         List.map (fun (candidate, _) -> runtime_id_of candidate) waiting
-       in
        let later_runtime_ids =
-         List.filter (fun id -> not (String.equal id waiting_on)) waiting_ids
+         List.filter (fun id -> not (String.equal id waiting_on)) (Lazy.force waiting_ids)
        in
        Log.Keeper.info
          "deferred operation %s to stated release wait \
@@ -2041,16 +2044,9 @@ let attempt_runtime_candidates
          }
      | None -> ());
     match probe_failure with
-    | Some terminal -> lane_terminal terminal
+    | Some terminal -> lane_terminal { terminal with held; checked_waits }
     | None ->
-      let held =
-        List.map
-          (fun (candidate, until) ->
-             { Keeper_runtime_walk_evidence.runtime_id = runtime_id_of candidate
-             ; until
-             })
-          waiting
-      in
+      let waiting = Lazy.force waiting_ids in
       Log.Keeper.info
         ?keeper_name:(keeper_name_of_walk_owner walk_owner)
         "runtime lane %S holds the turn: all %d remaining candidate(s) \
@@ -2059,16 +2055,15 @@ let attempt_runtime_candidates
         (List.length waiting)
         earliest
         waiting_on
-        (String.concat
-           ","
-           (List.map (fun (candidate, _) -> runtime_id_of candidate) waiting));
+        (String.concat "," waiting);
       emit_runtime_manifest
         ~status:"provider_paths_waiting"
         ~decision:
           (`Assoc
             [ "waiting_on", `String waiting_on
             ; "release_at", `Float earliest
-            ; "held_count", `Int (List.length waiting)
+            ; "held_count", `Int (List.length held)
+            ; "checked_wait_count", `Int (List.length checked_waits)
             ])
         Keeper_runtime_manifest.Runtime_routed;
       lane_terminal
@@ -2079,15 +2074,17 @@ let attempt_runtime_candidates
         ; checkpoint_after = None
         ; last_composed_request = Not_composed
         ; held
+        ; checked_waits
         }
   in
   (* RFC-provider-path-rest §6.1 (K1, K3). At entry a lane with no callable
      candidate waits for the earliest stated release without making a call. *)
   match split_by_stated_wait candidates with
-  | [], [] ->
-    loop ~observed_overflow:None ~untried:No_untried_attempted ~turn_dispatch:(Turn_not_sent []) 0 []
-  | [], (first_candidate, first_until) :: rest_waiting ->
-    wait_for_release ~idx:0 first_candidate first_until rest_waiting
+  | [], waiting ->
+    (match release_wait ~checked_waits:[] ~held:(List.map provider_wait waiting) with
+     | Some wait -> wait_for_release ~idx:0 wait
+     | None ->
+       loop ~observed_overflow:None ~untried:No_untried_attempted ~turn_dispatch:(Turn_not_sent []) 0 [])
   | (_ :: _ as callable), [] ->
     loop ~observed_overflow:None ~untried:No_untried_attempted ~turn_dispatch:(Turn_not_sent []) 0 callable
   | (_ :: _ as callable), (_ :: _ as waiting) ->

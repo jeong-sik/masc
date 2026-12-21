@@ -15,8 +15,8 @@ type failure =
         reconstruction of the original agent-core error. *)
   }
 
-(** A candidate the walk ended without calling, because it was inside the
-    time its provider stated (RFC-provider-path-rest 6.1, K5). *)
+(** A candidate and its provider-stated release. The terminal records
+    uncalled candidates and waits observed at checks separately. *)
 type held =
   { runtime_id : string
   ; until : float  (** The time the provider stated, in Unix seconds. *)
@@ -36,6 +36,10 @@ type terminal =
             candidate the walk called, which is this one unless an earlier
             context overflow outranked that candidate's error. Empty when the
             walk ended for another reason. *)
+      ; checked_waits : held list
+        (** Provider waits learned while checking a path before sending the
+            turn, in check order. They can exist without a resumable input.
+            An absent wire field supplies no such evidence. *)
       }
 
 type t = { failures : failure list; terminal : terminal }
@@ -45,7 +49,8 @@ val observe_failure :
   runtime_id:string -> attempt:int -> dispatch:Runtime_attempt_dispatch.t ->
   Agent_core.Error.t -> failure
 val observe_terminal :
-  runtime_id:string -> attempt:int -> held:held list -> Agent_core.Error.t -> terminal
+  runtime_id:string -> attempt:int -> held:held list -> checked_waits:held list ->
+  Agent_core.Error.t -> terminal
 val to_yojson : t -> Yojson.Safe.t
 val to_observation_yojson : t -> Yojson.Safe.t
 (** Read-only presentation of the same facts, with summaries computed by

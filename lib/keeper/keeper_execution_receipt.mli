@@ -144,8 +144,8 @@ type operator_disposition_kind =
   (** The turn failed; the Keeper remains live and may retry on a later
       keepalive cycle. A provider failure, an internal error and an accept
       rejection read this kind only with no degraded-retry lane on the
-      receipt. For client admission, walk evidence identifies an uncalled
-      alternative on a provider hold. An attempt count alone never suffices. *)
+      receipt. For client admission, walk evidence identifies a checked or
+      uncalled alternative on a provider hold. An attempt count alone never suffices. *)
   | Disp_pass_next_model
   | Disp_operator_action_required
   (** The turn is terminal and names a known operator-only repair. No runtime

@@ -497,6 +497,42 @@ model_id = "wide-model"
       check (list (pair string (list string))) "cleared lane drops alert" [] (verifier_alerts ()))
 ;;
 
+let test_review_admission_error_lane_blocking () =
+  let check_blocking label expected refusal =
+    let core = Keeper_review_admission_error.core_error refusal in
+    (match Keeper_review_admission_error.of_core_error core with
+     | None -> fail ("roundtrip failed for " ^ label)
+     | Some decoded ->
+       check bool (label ^ " equal") true (Keeper_review_admission_error.equal refusal decoded);
+       check bool (label ^ " is_lane_blocking") expected
+         (Keeper_review_admission_error.is_lane_blocking decoded));
+    check string (label ^ " terminal code") "config_error"
+      (Keeper_terminal_reason.code_of_core_error core);
+    check bool (label ^ " failure class") true
+      (Keeper_terminal_reason.failure_class core = Keeper_terminal_reason.Config_invalid);
+    check bool (label ^ " turn failure cause") true
+      (Keeper_turn_failure_cause.of_core_error core = Keeper_turn_failure_cause.Config_invalid);
+    check bool (label ^ " request failure cause") true
+      ((Keeper_request_failure.of_core_error core).cause
+       = Keeper_request_failure.Configuration_refused
+           { field = Keeper_review_admission_error.field refusal
+           ; detail = Keeper_review_admission_error.detail refusal
+           });
+    check bool (label ^ " runtime failure route") true
+      (Keeper_runtime_failure_route.route_of_error
+         ~boundary:Keeper_runtime_failure_route.Masc_execution
+         core
+       = Keeper_runtime_failure_route.Exhausted_visible_alive
+           { terminal = Keeper_runtime_failure_route.Config_mismatch })
+  in
+  check_blocking "verifier_exact_slot_unadmitted" true
+    (Keeper_review_admission_error.Verifier_exact_slot_unadmitted { detail = "no slot" });
+  check_blocking "verifier_runtime_unsuitable" false
+    (Keeper_review_admission_error.Verifier_runtime_unsuitable { detail = "deferred lane" });
+  check_blocking "review_execution_owner_unavailable" false
+    (Keeper_review_admission_error.Review_execution_owner_unavailable { detail = "fs unavailable" })
+;;
+
 let () =
   run
     "runtime_alerts"
@@ -527,6 +563,8 @@ let () =
             test_verifier_lane_blocked_wire_and_changes
         ; test_case "verifier_exact alerts while observed exhausted and clears" `Quick
             test_verifier_lane_blocked_when_observed_exhausted
+        ; test_case "typed review admission errors classify lane blocking without strings" `Quick
+            test_review_admission_error_lane_blocking
         ] )
     ]
 ;;

@@ -21,7 +21,7 @@ type names_keeper_decision =
           a non-Keeper agent (uncanonical spellings land in [Timeline_agent] so
           they never load Keeper chat). *)
   | Refused of Tool_result.result
-      (** Pre-effect policy or runtime refusal; the handler must not run. *)
+      (** Pre-effect validation, policy, or runtime refusal; the handler must not run. *)
 
 (** Parse and judge the Keeper-naming argument of [tool_name] in [args] against
     the process's published authorization environment. *)

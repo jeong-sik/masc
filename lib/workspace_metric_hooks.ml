@@ -348,17 +348,20 @@ let install () =
       Masc_agent_core_bridge.run_safe ~caller:Masc_agent_core_bridge.Anti_rationalization (fun () ->
         match Runtime.verifier_exact_slot_admission ~candidate_kind ~runtime_id:evaluator_runtime with
         | Error detail ->
-          Error (Agent_core.Error.Config
-            (Agent_core.Error.InvalidConfig {field="verifier_exact.slots"; detail}))
+          Error
+            (Keeper_review_admission_error.core_error
+               (Verifier_exact_slot_unadmitted { detail }))
         | Ok () ->
         Option.iter Eio.Switch.check sw;
         Eio.Switch.run (fun review_sw ->
           let review_root = match execution_owner with
             | Some owner ->
               (match Fs_compat.get_fs_opt () with
-               | None -> Error (Agent_core.Error.Config
-                   (Agent_core.Error.InvalidConfig {field="review.execution_owner";
-                    detail="review journal filesystem is unavailable"}))
+               | None ->
+                 Error
+                   (Keeper_review_admission_error.core_error
+                      (Review_execution_owner_unavailable
+                         { detail = "review journal filesystem is unavailable" }))
                | Some fs ->
                  Eio.Path.mkdirs ~exists_ok:true ~perm:0o700 Eio.Path.(fs / owner.session_root);
                  Ok owner.session_root)

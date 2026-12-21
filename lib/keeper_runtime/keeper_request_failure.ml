@@ -193,9 +193,16 @@ let unnamed_core_cause error =
          ; detail = Keeper_provider_refusal.to_string refusal
          }
      | None ->
-       (match Keeper_internal_error.classify_masc_internal_error error with
-        | Some masc_error -> Masc masc_error
-        | None -> Core (Keeper_request_failure_core.of_core_error error)))
+       (match Keeper_review_admission_error.of_core_error error with
+        | Some refusal ->
+          Configuration_refused
+            { field = Keeper_review_admission_error.field refusal
+            ; detail = Keeper_review_admission_error.detail refusal
+            }
+        | None ->
+          (match Keeper_internal_error.classify_masc_internal_error error with
+           | Some masc_error -> Masc masc_error
+           | None -> Core (Keeper_request_failure_core.of_core_error error))))
 ;;
 
 let cause_of_core_error (error : Agent_core.Error.t) =

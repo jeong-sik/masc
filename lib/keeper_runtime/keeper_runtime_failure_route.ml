@@ -471,7 +471,10 @@ let route_of_error_family (err : Agent_core.Error.t) : route =
              observe_retry Server_error
            | Some (Keeper_provider_refusal.Account_busy _) ->
              observe_retry Local_admission_timeout
-           | None -> exhaust Internal_opaque)))
+           | None ->
+             (match Keeper_review_admission_error.of_core_error internal with
+              | Some _ -> exhaust Config_mismatch
+              | None -> exhaust Internal_opaque))))
 ;;
 
 let route_of_error ?(has_backup_candidates = false) ~boundary (err : Agent_core.Error.t) : route =

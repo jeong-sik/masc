@@ -276,12 +276,7 @@ let handle_schedule_write_request
     match keeper_refusal with
     | Some refusal ->
       let message = Tool_result.message refusal in
-      let status =
-        if String_util.contains_substring message "invalid keeper name"
-           || String_util.contains_substring message "duplicate argument"
-        then `Bad_request
-        else schedule_failure_status refusal
-      in
+      let status = schedule_failure_status refusal in
       respond_json_value_with_cors ~status request reqd
         (activity_result_json_with_data ~ok:false ~message ~data:(Tool_result.data refusal))
     | None ->

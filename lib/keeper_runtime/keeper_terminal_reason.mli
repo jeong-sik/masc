@@ -37,6 +37,7 @@ type internal_cause =
   | Session_refused of Keeper_official_client_session_refusal.t
   | Account_refused of Keeper_account_refusal.t
   | Provider_refused of Keeper_provider_refusal.t
+  | Review_admission_refused of Keeper_review_admission_error.t
   | Masc of Keeper_internal_error.masc_internal_error
   | Opaque_internal
 

@@ -203,6 +203,7 @@ let of_internal_cause : Keeper_terminal_reason.internal_cause -> t = function
   | Keeper_terminal_reason.Session_refused _ -> Session_refused
   | Keeper_terminal_reason.Account_refused refusal -> of_account_refusal refusal
   | Keeper_terminal_reason.Provider_refused refusal -> of_provider_refusal refusal
+  | Keeper_terminal_reason.Review_admission_refused _ -> Config_invalid
   | Keeper_terminal_reason.Masc error -> of_masc_internal_error error
   | Keeper_terminal_reason.Opaque_internal -> Opaque_internal
 ;;

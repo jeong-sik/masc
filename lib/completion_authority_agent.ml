@@ -1265,6 +1265,9 @@ let process_task_once ?(registry=Verification_run_registry.global ())
               Ok (attempt,original)
             in
             let is_lane_blocking_error error =
+              match Keeper_review_admission_error.of_core_error error with
+              | Some refusal -> Keeper_review_admission_error.is_lane_blocking refusal
+              | None ->
               match Keeper_provider_refusal.of_core_error error with
               | Some (Keeper_provider_refusal.Key_refused _) -> true
               | Some (Keeper_provider_refusal.Account_busy _ | Keeper_provider_refusal.Spawn_refused _) ->
@@ -1273,8 +1276,7 @@ let process_task_once ?(registry=Verification_run_registry.global ())
                 (match error with
                  | Agent_core.Error.Config cfg ->
                    (match cfg with
-                    | Agent_core.Error.InvalidConfig { field; _ } ->
-                      not (String.equal field "verifier.runtime")
+                    | Agent_core.Error.InvalidConfig _
                     | Agent_core.Error.MissingEnvVar _
                     | Agent_core.Error.UnsupportedProvider _
                     | Agent_core.Error.CredentialUnavailable _

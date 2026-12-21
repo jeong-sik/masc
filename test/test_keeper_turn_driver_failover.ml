@@ -873,6 +873,102 @@ let test_run_named_spills_only_for_an_operator_turn () =
            Alcotest.(check int) "the operator turn is answered on the spare lane" 1
              (Exact_output_fixture.post_count server))))
 
+(* A registered operator Keeper in a workspace with person homes. The
+   primary client cannot disable its built-ins. A loopback listener
+   observes exactly which turns reached the permitted spare. *)
+let test_native_isolation_in_run_named () =
+  let keeper_name = test_fleet_turn.keeper_name in
+  Eio_main.run @@ fun env ->
+  Eio.Switch.run @@ fun sw ->
+  Eio_context.with_test_env ~net:env#net ~clock:env#clock ~mono_clock:env#mono_clock ~sw
+  @@ fun () ->
+  Eio_context.set_env env;
+  Masc_test_deps.with_user_config_dir @@ fun _ ->
+  Masc_test_rbac_fixture.with_fixture ~operator_keepers:[keeper_name] @@ fun fixture ->
+  let base_path = fixture.base_path in
+  let accounts =
+    Filename.concat (Common.masc_dir_from_base_path ~base_path)
+      Runtime_account_home_layout.accounts_dir in
+  Fs_compat.mkdir_p accounts;
+  let marker = Filename.concat base_path "unexpected-codex" in
+  let command = Filename.concat base_path "client.sh" in
+  write_file command ("#!/bin/sh\n: > " ^ Filename.quote marker ^ "\nexit 97\n");
+  Unix.chmod command 0o700;
+  let server =
+    Exact_output_fixture.start_server ~sw ~net:env#net ~clock:env#clock
+      (Exact_output_fixture.Reply
+         (Exact_output_fixture.openai_response (`Assoc ["answer", `String "spare"])))
+  in
+  let toml =
+    spare_run_toml ~spare_endpoint:server.Exact_output_fixture.base_url
+    ^ Printf.sprintf {|
+[providers.codex]
+protocol = "codex-app-server"
+command = %S
+[models.codex]
+api-name = "gpt-fixture"
+max-context = 200000
+[models.wide_primary]
+api-name = "large-fixture"
+max-context = 400000
+[codex.wide_primary]
+[codex.codex]
+|} command
+  in
+  with_model_catalog_content spare_run_catalog @@ fun () ->
+  with_runtime_config toml @@ fun () ->
+  let run ~walk_owner ~runtime_id ~expected ~answered =
+    let errors = ref [] in
+    let before = Exact_output_fixture.post_count server in
+    let result =
+      Driver.run_named
+        ~input_source:(Masc.Keeper_request_source.Keeper_history { trace_id = "native-probe" })
+        ~raw_trace:None ~walk_owner ~runtime_id ~keeper_name ~base_path
+        ~media_store:(Tool_blob_media_store.of_base_path ~base_path)
+        ~system_prompt:"Test candidate admission." ~goal:"Answer from an admitted candidate."
+        ~agent_core_tools:[] ~sw ~net:env#net
+        ~on_runtime_attempt_error:(fun ~runtime_id ~attempt ~dispatch error ->
+          errors := (runtime_id, attempt, dispatch, error) :: !errors)
+        ()
+    in
+    (match List.rev !errors with
+     | [(id, 0, Masc.Keeper_attempt_dispatch.Rejected_before_dispatch, err)]
+       when id = runtime_id && Keeper_account_refusal.of_core_error err = Some expected -> ()
+     | failures ->
+       Alcotest.failf "unexpected attempts: %s"
+         (String.concat ", " (List.map (fun (id, _, dispatch, err) ->
+            id ^ " " ^ Masc.Keeper_attempt_dispatch.to_string dispatch ^ " "
+            ^ Agent_core.Error.to_string err) failures)));
+    (match result with
+     | Ok _ when answered -> ()
+     | Error err when not answered && Keeper_account_refusal.of_core_error err = Some expected -> ()
+     | Error err -> Alcotest.fail (Agent_core.Error.to_string err)
+     | Ok _ -> Alcotest.fail "a walk without an eligible alternative ran");
+    Alcotest.(check int) "requests received by the only spare" (Bool.to_int answered)
+      (Exact_output_fixture.post_count server - before);
+    Alcotest.(check bool) "the incompatible client never started" false (Sys.file_exists marker);
+    Alcotest.(check bool) "the incompatible client left no session" true
+      (Masc.Keeper_official_client_session_store.load ~base_path ~keeper_name = Ok None)
+  in
+  Masc_test_deps.declare_fixture_keeper ~base_path ~sandbox_profile:None keeper_name;
+  let walk_owner = Driver.Fleet_keeper_turn test_fleet_turn in
+  let expected = Keeper_account_refusal.Client_needs_native_tools in
+  (* A spare with a smaller context than the assignment remains ineligible. *)
+  run ~walk_owner ~runtime_id:"codex.wide_primary" ~expected ~answered:false;
+  let run = run ~runtime_id:"codex.codex" in
+  run ~walk_owner:Driver.One_shot_walk ~expected ~answered:false;
+  run ~walk_owner ~expected ~answered:true;
+  let profile = Config_dir_resolver.keeper_toml_path_for_base_path ~base_path keeper_name in
+  let declare native =
+    write_file profile (Printf.sprintf
+      "[keeper]\ninstructions = \"fixture\"\n[keeper.tools]\nnative = %S\n" native)
+  in
+  declare "none";
+  run ~walk_owner ~expected ~answered:true;
+  declare "read";
+  run ~walk_owner ~expected:Keeper_account_refusal.Native_posture_not_permitted ~answered:false
+;;
+
 (* Every own candidate rests until a time its provider stated, and a spare
    candidate can answer now: the walk serves on the spare candidate. When the
    spare rests too, the walk waits for the earliest release. *)
@@ -12358,6 +12454,8 @@ let () =
         ; Alcotest.test_case "only an operator turn spills" `Quick test_only_an_operator_turn_spills
         ; Alcotest.test_case "run_named spills only for an operator turn" `Quick
             test_run_named_spills_only_for_an_operator_turn
+        ; Alcotest.test_case "native isolation permits only an authorized alternative" `Quick
+            test_native_isolation_in_run_named
         ; Alcotest.test_case "a spare candidate serves while every own candidate rests" `Quick
             test_a_spare_candidate_serves_while_every_own_candidate_rests
         ; Alcotest.test_case "a Gate retry cannot restore a removed spare"

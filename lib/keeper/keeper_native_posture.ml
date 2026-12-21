@@ -107,32 +107,46 @@ let effective ~keeper_name { label = client_label; default; none_supported } dec
        Ok effective)
 ;;
 
-let authorize_keeper_native_posture ~keeper_name posture
-    : (unit, Runtime_account_access.native_refusal) result =
-  match Runtime_account_access.engine_keeper_admission keeper_name with
-  | Runtime_account_access.Registered_operator_keeper ->
-    Runtime_account_access.authorize_native_for
-      (Runtime_account_access.Operator_keeper_turn { keeper_name; runtime_id = None })
-      posture
-  | Runtime_account_access.Active_person_keeper _
-  | Runtime_account_access.Owner_disabled _
-  | Runtime_account_access.Unregistered_keeper
-  | Runtime_account_access.Authz_uncertain ->
-    Runtime_account_access.authorize_native posture
+let authorize ~keeper_name posture =
+  let admission = Runtime_account_access.engine_keeper_admission keeper_name in
+  let decision =
+    match admission with
+    | Runtime_account_access.Registered_operator_keeper ->
+      Runtime_account_access.authorize_native_for
+        (Runtime_account_access.Operator_keeper_turn { keeper_name; runtime_id = None })
+        posture
+    | Runtime_account_access.Active_person_keeper _
+    | Runtime_account_access.Owner_disabled _
+    | Runtime_account_access.Unregistered_keeper
+    | Runtime_account_access.Authz_uncertain ->
+      Runtime_account_access.authorize_native posture
+  in
+  Result.map_error (fun refusal -> admission, refusal) decision
 ;;
 
-let workspace_requires_native_none ~keeper_name =
-  match
-    authorize_keeper_native_posture
-      ~keeper_name
-      Runtime_native_tools.Native_read
-  with
-  | Ok () | Error Runtime_account_access.Native_unpublished -> false
-  | Error
-      ( Runtime_account_access.Native_tools_reach_other_homes _
-      | Runtime_account_access.Native_tools_reach_person_homes _
-      | Runtime_account_access.Person_homes_unread _ ) -> true
+(* Only a known isolation policy can make a client's minimum surface the
+   cause. An unidentified owner in multi-account mode is not a host tool. *)
+let isolation ~admission refusal =
+  let open Runtime_account_access in
+  match admission, refusal with
+  | Registered_operator_keeper, Native_tools_reach_person_homes _
+  | Active_person_keeper _, Native_tools_reach_other_homes _ -> `Keeper
+  | Unregistered_keeper, Native_tools_reach_person_homes _ -> `Workspace
+  | _, (Native_tools_reach_person_homes _ | Native_tools_reach_other_homes _
+       | Native_unpublished | Person_homes_unread _) -> `Unconfirmed
 ;;
+
+let read_limit ~keeper_name =
+  match authorize ~keeper_name Runtime_native_tools.Native_read with
+  | Ok () -> None
+  | Error (admission, refusal) ->
+    match isolation ~admission refusal with
+    | `Keeper -> Some `Keeper
+    | `Workspace -> Some `Workspace
+    | `Unconfirmed -> None
+;;
+
+let workspace_requires_native_none ~keeper_name = Option.is_some (read_limit ~keeper_name)
 
 let allows_none = function
   | None | Some Runtime_native_tools.Native_none -> true
@@ -145,15 +159,46 @@ let profile_allows_native_none_fallback ~base_path ~keeper_name =
   | Ok profile -> allows_none profile.native_tool_posture
 ;;
 
+let check_candidate ~base_path ~keeper_name ~required ~runtime_id execution =
+  let cannot_close () =
+    Error (Keeper_required_tools.to_core_error
+      { runtime_id; reason = Native_tools_cannot_be_disabled })
+  in
+  if supports_none execution then Ok ()
+  else
+    match required with
+    | Some Runtime_native_tools.Native_none -> cannot_close ()
+    | Some (Native_read | Native_full) -> Ok ()
+    | None ->
+      match read_limit ~keeper_name with
+      | Some limit when profile_allows_native_none_fallback ~base_path ~keeper_name ->
+        (match limit with
+         | `Workspace -> cannot_close ()
+         | `Keeper -> Error (Keeper_account_refusal.core_error Client_needs_native_tools))
+      | Some _ | None -> Ok ()
+;;
+
+let account_error ~admission ~client ~declaration refusal =
+  match isolation ~admission refusal with
+  | `Unconfirmed | `Workspace ->
+    config_error ~field:"keeper.tools.native" (Runtime_account_access.native_refusal_to_string refusal)
+  | `Keeper ->
+    let reason =
+      match declaration with
+      | Profile declared when not client.none_supported && allows_none declared ->
+        Keeper_account_refusal.Client_needs_native_tools
+      | Profile _ | Required _ -> Keeper_account_refusal.Native_posture_not_permitted
+    in
+    Keeper_account_refusal.core_error reason
+;;
+
 (* This judgment precedes the session claim. The launcher's own account
    check remains in force even when admission succeeded. *)
 let decide ~keeper_name client declaration =
   let* posture = effective ~keeper_name client declaration in
-  match authorize_keeper_native_posture ~keeper_name posture with
+  match authorize ~keeper_name posture with
   | Ok () -> Ok posture
-  | Error refusal ->
-    Error (config_error ~field:"keeper.tools.native"
-             (Runtime_account_access.native_refusal_to_string refusal))
+  | Error (admission, refusal) -> Error (account_error ~admission ~client ~declaration refusal)
 ;;
 
 type t =

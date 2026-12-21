@@ -975,12 +975,20 @@ let official_continuation_admission ~continuation_runtime_id ~attempt_runtime_id
 ;;
 
 let lane_should_retry
+    ~dispatch
     ~is_last
     ~allow_retry
     ~allow_accept_no_progress_retry
     error =
   if is_last || not allow_retry then
     false
+  else if dispatch = Keeper_attempt_dispatch.Rejected_before_dispatch
+          && Option.exists Keeper_account_refusal.candidate_local
+               (Keeper_account_refusal.of_core_error error)
+  then
+    (* The next candidate must earn its own account and tool admission.
+       A later rejection cannot retract an earlier send in this attempt. *)
+    true
   else if Keeper_required_tools.should_try_next error then
     true
   else if Keeper_official_client_session_refusal.should_try_next error then
@@ -1681,6 +1689,7 @@ let attempt_runtime_candidates
          | Keeper_runtime_failure_route.Rotate_now _
          | Keeper_runtime_failure_route.Exhausted_visible_alive _ ->
            lane_should_retry
+             ~dispatch
              ~is_last
              ~allow_retry:true
              ~allow_accept_no_progress_retry
@@ -3290,27 +3299,18 @@ let run_named
             detail="original-owned execution cannot replace a direct-native binding"}))
         else if not native_ready then Error (Agent_core.Error.Internal
           "native recovery requires its saved Agent Core runtime")
-        else if
-          not (Keeper_native_posture.supports_none runtime.Runtime_instance.execution)
-          &&
-          (match required_native_posture with
-           | Some Runtime_native_tools.Native_none -> true
-           | Some (Runtime_native_tools.Native_read | Runtime_native_tools.Native_full) ->
-             false
-           | None ->
-             Keeper_native_posture.workspace_requires_native_none ~keeper_name
-             && Keeper_native_posture.profile_allows_native_none_fallback
-                  ~base_path
-                  ~keeper_name)
-        then
-          Error (Keeper_required_tools.to_core_error
-            {runtime_id=attempt_runtime_id;reason=Native_tools_cannot_be_disabled})
-        else if Keeper_isolated_runtime.sessions_stay_in_server_home input_source runtime.Runtime_instance.execution
-        then
-          Error (Keeper_official_client_session_refusal.core_error
-            Keeper_official_client_session_refusal.Guest_sessions_in_server_home)
         else
-          official_continuation_admission
+          let open Result.Syntax in
+          let* () =
+            Keeper_native_posture.check_candidate ~base_path ~keeper_name
+              ~required:required_native_posture ~runtime_id:attempt_runtime_id runtime.execution
+          in
+          if Keeper_isolated_runtime.sessions_stay_in_server_home input_source runtime.Runtime_instance.execution
+          then
+            Error (Keeper_official_client_session_refusal.core_error
+              Keeper_official_client_session_refusal.Guest_sessions_in_server_home)
+          else
+            official_continuation_admission
             ~continuation_runtime_id:
               (Option.map
                  (fun (checkpoint : Keeper_semantic_execution.official_client_checkpoint) ->

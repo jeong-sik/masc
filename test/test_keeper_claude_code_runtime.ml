@@ -6000,6 +6000,7 @@ let test_cut_auth_probe_rotates_the_lane_before_dispatch () =
                     { reason = Llm_provider.Retry.Attempt_rejected; _ }) as error) ->
               check bool "the lane walk moves to the next candidate" true
                 (Keeper_turn_driver.For_testing.lane_should_retry
+                   ~dispatch:Masc.Keeper_attempt_dispatch.Rejected_before_dispatch
                    ~is_last:false ~allow_retry:true ~allow_accept_no_progress_retry:true
                    error);
               check string "the walk records no dispatch" "rejected_before_dispatch"

@@ -308,11 +308,45 @@ let test_official_client_session_refusal_route_and_walk () =
          (route_of_masc_error err);
        Alcotest.(check bool) (label ^ " lane walk") expected_walk
          (Masc.Keeper_turn_driver.For_testing.lane_should_retry
+            ~dispatch:Masc.Keeper_attempt_dispatch.Rejected_before_dispatch
             ~is_last:false ~allow_retry:true ~allow_accept_no_progress_retry:true err);
        Alcotest.(check bool) (label ^ " stops on the last candidate") false
          (Masc.Keeper_turn_driver.For_testing.lane_should_retry
+            ~dispatch:Masc.Keeper_attempt_dispatch.Rejected_before_dispatch
             ~is_last:true ~allow_retry:true ~allow_accept_no_progress_retry:true err))
     Refusal.all
+;;
+
+let test_native_admission_route_and_walk () =
+  let module Account = Keeper_account_refusal in
+  let module Driver = Masc.Keeper_turn_driver.For_testing in
+  let module Dispatch = Masc.Keeper_attempt_dispatch in
+  let check_walk label expected error =
+    List.iter (fun (dispatch, is_last, allow_retry, allowed) ->
+      Alcotest.(check bool) label (expected && allowed)
+        (Driver.lane_should_retry ~dispatch ~is_last ~allow_retry
+           ~allow_accept_no_progress_retry:true error))
+      [ Dispatch.Rejected_before_dispatch, false, true, true
+      ; Dispatch.Rejected_before_dispatch, true, true, false
+      ; Dispatch.Rejected_before_dispatch, false, false, false
+      ; Dispatch.Dispatched, false, true, false ]
+  in
+  List.iter (fun refusal ->
+    let label = Account.to_wire refusal in
+    let error = Account.core_error refusal in
+    let candidate = Account.equal refusal Account.Client_needs_native_tools in
+    let expected =
+      if candidate then KFR.Rotate_now { rotate = KFR.Admission }
+      else KFR.Exhausted_visible_alive { terminal = KFR.Config_mismatch }
+    in
+    check_route label expected error;
+    check_masc_route label expected error;
+    check_walk label candidate error)
+    Account.all;
+  (* Identical words from a malformed profile cannot authorize rotation. *)
+  let error = Agent_core.Error.Config (Agent_core.Error.InvalidConfig
+      {field="keeper.tools.native"; detail=Account.to_string Account.Client_needs_native_tools}) in
+  check_walk "configuration refusal" false error
 ;;
 
 let test_provider_config_judges () =
@@ -790,6 +824,7 @@ let test_route_resumes_on_same_path_per_class () =
 let test_candidate_fault_route_agreement () =
   let walk_advances api =
     Masc.Keeper_turn_driver.For_testing.lane_should_retry
+      ~dispatch:Masc.Keeper_attempt_dispatch.Dispatched
       ~is_last:false
       ~allow_retry:true
       ~allow_accept_no_progress_retry:true
@@ -1187,6 +1222,8 @@ let () =
         ; Alcotest.test_case "overloaded is provider capacity" `Quick test_api_overloaded_is_provider_capacity
         ; Alcotest.test_case "official-client session refusal route and walk" `Quick
             test_official_client_session_refusal_route_and_walk
+        ; Alcotest.test_case "native account admission requires an unsent candidate" `Quick
+            test_native_admission_route_and_walk
         ; Alcotest.test_case
             "server error typed variant"
             `Quick

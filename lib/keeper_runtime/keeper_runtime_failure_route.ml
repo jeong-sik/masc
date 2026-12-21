@@ -461,7 +461,9 @@ let route_of_error_family (err : Agent_core.Error.t) : route =
           exhaust Session_claim_refused)
      | None ->
        (match Keeper_account_refusal.of_core_error internal with
-        | Some (_ : Keeper_account_refusal.t) -> exhaust Config_mismatch
+        | Some refusal ->
+          if Keeper_account_refusal.candidate_local refusal then rotate Admission
+          else exhaust Config_mismatch
         | None ->
           (match Keeper_provider_refusal.of_core_error internal with
            | Some (Keeper_provider_refusal.Key_refused _) -> rotate Auth_failed

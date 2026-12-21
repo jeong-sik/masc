@@ -5075,6 +5075,7 @@ let test_a_message_agy_would_cut_is_refused_before_prompt () =
    | other -> fail ("expected Attempt_rejected, got " ^ Agent_core.Error.to_string other));
   check bool "the lane walk moves to the next candidate" true
     (Keeper_turn_driver.For_testing.lane_should_retry
+       ~dispatch:Masc.Keeper_attempt_dispatch.Rejected_before_dispatch
        ~is_last:false ~allow_retry:true ~allow_accept_no_progress_retry:true core);
   check string "the walk records no dispatch" "rejected_before_dispatch"
     (Keeper_attempt_dispatch.to_string

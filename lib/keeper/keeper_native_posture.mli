@@ -20,6 +20,17 @@ val workspace_requires_native_none : keeper_name:string -> bool
 val profile_allows_native_none_fallback : base_path:string -> keeper_name:string -> bool
 (** Missing or unreadable Keeper profiles never grant permission to skip the client. *)
 
+val check_candidate
+  :  base_path:string
+  -> keeper_name:string
+  -> required:Runtime_native_tools.posture option
+  -> runtime_id:string
+  -> Runtime_execution.t
+  -> (unit, Agent_core.Error.t) result
+(** Reject an incompatible client before dispatch. A host workspace reports
+    the required-tools failure. A known Keeper owner has a typed account
+    refusal. Neither case admits a replacement or authorizes a launch. *)
+
 type t = private
   { posture : Runtime_native_tools.posture
   ; sandbox_profile : Keeper_types_profile_sandbox.sandbox_profile option

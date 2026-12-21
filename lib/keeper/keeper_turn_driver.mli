@@ -1062,6 +1062,7 @@ module For_testing : sig
   val accept_no_progress_should_try_next : Agent_core.Error.t -> bool
 
   val lane_should_retry :
+    dispatch:Keeper_attempt_dispatch.t ->
     is_last:bool ->
     allow_retry:bool ->
     allow_accept_no_progress_retry:bool ->

@@ -102,6 +102,44 @@ let preserve_prepared_body ~transport ~admitted_body ~unobserved result =
   | Some _, _ | None, None -> unobserved result
 ;;
 
+(* The synchronous transport observes statuses inside its deadline and
+   admission permit. Deliver them in order after the permit is returned,
+   even if reading the body timed out. A slow exporter must not decide the
+   outcome or change measured latency. Keep the buffer local to this call. *)
+let deferred_sync_status (metrics : Metrics.t) =
+  let pending = Atomic.make [] in
+  let observe ~provider ~model_id ~status =
+    let sample = provider, model_id, status in
+    let rec push () =
+      let seen = Atomic.get pending in
+      if not (Atomic.compare_and_set pending seen (sample :: seen)) then push ()
+    in
+    push ()
+  in
+  let deliver () =
+    List.rev (Atomic.exchange pending [])
+    |> List.iter (fun (provider, model_id, status) ->
+      try metrics.on_http_status ~provider ~model_id ~status with
+      | exn ->
+        Reserved_exn.reraise_if_reserved exn;
+        Diag.warn "complete" "HTTP status observer failed")
+  in
+  let run f =
+    match f () with
+    | result -> deliver (); result
+    | exception exn ->
+      let bt = Printexc.get_raw_backtrace () in
+      (match deliver () with
+       | () -> Printexc.raise_with_backtrace exn bt
+       | exception observer ->
+         let error, trace =
+           Eio.Exn.combine (exn, bt) (observer, Printexc.get_raw_backtrace ())
+         in
+         Printexc.raise_with_backtrace error trace)
+  in
+  observe, run
+;;
+
 let complete_prepared_sync
       ~sw
       ~net
@@ -238,11 +276,16 @@ let complete_prepared_sync
      | None ->
        let provider = Provider_registry.provider_name_of_config config in
        m.on_request_start ~provider ~model_id;
+       let on_http_status, with_status_delivery = deferred_sync_status m in
        let dispatch () =
          match transport with
          | Some t ->
            let run_transport () =
-             t.invoke_sync { request with admitted_http_body = admitted_body }
+             t.invoke_sync
+               { request with
+                 admitted_http_body = admitted_body
+               ; observe_http_status = Some on_http_status
+               }
            in
            (match body_deadline with
             | Http_client.Unbounded ->
@@ -271,7 +314,7 @@ let complete_prepared_sync
                ~sw
                ~net
                ?clock
-               ~on_http_status:m.on_http_status
+               ~on_http_status
                ?body_timeout_s
                ?connection_cache
                ?capture_id:request.capture_id
@@ -284,7 +327,7 @@ let complete_prepared_sync
              |> Completion_outcome.map_result (fun (response, latency_ms) ->
                   { Llm_transport.response; latency_ms })
        in
-       let transport_outcome =
+       let admitted_dispatch () =
          (* The permit spans the full provider round-trip; cache hits above
             never take one. Waiting for a permit is queueing, not part of the
             provider interaction, so body_timeout_s does not cover it.
@@ -342,27 +385,9 @@ let complete_prepared_sync
                 ~phase:Http_client.Non_streaming_body
                 ~stage:"during the provider round trip")
        in
+       let transport_outcome = with_status_delivery admitted_dispatch in
        let { Llm_transport.response = result; latency_ms } =
          transport_outcome.Completion_outcome.result in
-       (* HTTP-backed transports bypass complete_http, so emit the status
-         here using the transport result. Non-HTTP CLI transports must
-         stay silent because they never observed an HTTP status code. *)
-       if Option.is_some transport && not (requires_non_http_transport config.kind)
-       then (
-         match result with
-         | Ok _ ->
-           m.on_http_status
-             ~provider
-             ~model_id
-             ~status:200
-         | Error (Http_client.HttpError { code; _ }) ->
-           m.on_http_status
-             ~provider
-             ~model_id
-             ~status:code
-         | Error (Http_client.NetworkError _ | Http_client.Connect_failed _) | Error (Http_client.TimeoutError _)
-         | Error (Http_client.AcceptRejected _) | Error (Http_client.ProviderTerminal _)
-         | Error (Http_client.ProviderFailure _) -> ());
        let result = ensure_nonempty_completion result in
        Completion_outcome.map_result (fun _ ->
        match result with
@@ -885,6 +910,7 @@ let make_http_transport
             ?clock
             ?body_timeout_s
             ?connection_cache
+            ?on_http_status:req.observe_http_status
             ?capture_id:req.capture_id
             ?request_wire_observer:req.request_wire_observer
             ?admitted_body:(Llm_transport.admitted_http_body_of_request req)

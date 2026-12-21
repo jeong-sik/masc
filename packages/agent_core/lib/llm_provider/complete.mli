@@ -210,7 +210,10 @@ val make_http_transport
     an HTTP codec or serialization. Provider prompt caching is independent.
     When [connection_cache] is provided, the built-in HTTP transport reuses idle
     connections. It has no effect when a custom [transport] is supplied.
-    When [metrics] is provided, fires lifecycle callbacks.
+    When [metrics] is provided, fires lifecycle callbacks. Injected
+    transports receive [observe_http_status] for statuses observed on the
+    wire, including when response parsing subsequently fails. A completion
+    by itself supplies no HTTP status.
 
     Returns the response result together with immutable request provenance.
     [Cache_reused] describes the current lookup body, without asserting a new

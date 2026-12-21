@@ -492,8 +492,29 @@ let test_recursive_directory_links () =
   Unix.symlink "." (path "items/again");
   Unix.symlink ".." (path "items/root");
   Unix.symlink "items" (path "alias");
-  Alcotest.(check (list string)) "each acyclic spelling remains"
-    ["alias:one"; "items:one"] (require (Store.list_keys db ~prefix:""))
+  let all = require (Store.list_keys db ~prefix:"") in
+  Alcotest.(check (list string)) "each acyclic spelling remains" ["alias:one"; "items:one"] all;
+  List.iter (fun prefix ->
+    Alcotest.(check (list string)) prefix
+      (List.filter (String.starts_with ~prefix) all)
+      (require (Store.list_keys db ~prefix)))
+    ["items:"; "items:again:"; "items:root:"; "alias:"; "alias:again:o"; "alias:root:items:"]
+
+let test_nested_lease_parent () =
+  let module Store = Backend.FileSystem in
+  with_store @@ fun ~fs:_ ~config db ->
+  let path = Filename.concat config.backend_config.base_path in
+  Store.set db "notes:entry" "text" |> require;
+  Store.set db "locks:group:prior" "prior" |> require;
+  Unix.symlink "../notes" (path "locks/other");
+  invalid (Store.acquire_lock db ~key:"other:job" ~owner:"holder" ~ttl_seconds:60);
+  Alcotest.(check (list string)) "no lease data in the payload directory"
+    ["notes:entry"] (require (Store.list_keys db ~prefix:"notes:"));
+  Unix.symlink "group" (path "locks/alias");
+  Alcotest.(check bool) "nested lease uses its actual group" true
+    (require (Store.acquire_lock db ~key:"alias:build" ~owner:"holder" ~ttl_seconds:60));
+  Alcotest.(check bool) "same holder through the original spelling" true
+    (require (Store.release_lock db ~key:"group:build" ~owner:"holder"))
 
 let test_directory_descriptors () =
   let module Store = Backend.FileSystem in
@@ -641,6 +662,7 @@ let () =
       Alcotest.test_case "linked private listings" `Quick test_linked_private_list;
       Alcotest.test_case "linked private writes" `Quick test_linked_private_writes;
       Alcotest.test_case "linked lease transform" `Quick test_linked_update;
+      Alcotest.test_case "lease parent roles" `Quick test_nested_lease_parent;
       Alcotest.test_case "directory cycles" `Quick test_recursive_directory_links;
       Alcotest.test_case "directory descriptors and links" `Quick test_directory_descriptors;
       Alcotest.test_case "narrowing, disappearance and cancellation" `Quick test_directory_changes;

@@ -573,7 +573,21 @@ module FileSystem = struct
     let* safe_key = validate_key (Key.lease key) in
     let* root = physical_root t in
     let relative = Key.relative_path safe_key in
-    Ok (Eio.Path.(t.fs / relative), Filename.concat root relative ^ Key.fence_suffix)
+    let path = Filename.concat root relative in
+    let* fence =
+      if not (String.contains key ':') then Ok (path ^ Key.fence_suffix)
+      else
+        try
+          run_blocking_file_op (fun () ->
+            let resolved = Storage_lock_path.canonical path in
+            match Key.classify_native ~root resolved with
+            | Lease -> Ok (resolved ^ Key.fence_suffix)
+            | Payload | Sidecar | Fence | Staging ->
+                Error (InvalidKey "A nested lease must stay in its lease directory"))
+        with
+        | Unix.Unix_error _ as exn -> Error (IOError (Printexc.to_string exn))
+    in
+    Ok (Eio.Path.(t.fs / relative), fence)
 
   let lease_fence_path t ~key =
     let* _, fence_path = lease_fence_paths t ~key in

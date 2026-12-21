@@ -83,6 +83,7 @@ publish_timeout_seconds = 55
 usage_url = "https://app.graphql-hive.com/usage"
 usage_interval_seconds = 60
 usage_buffer_records = 50000
+usage_buffer_bytes = 67108864
 usage_timeout_seconds = 10
 cdn_url = "https://cdn.graphql-hive.com/artifacts/v1"
 cdn_timeout_seconds = 5
@@ -101,6 +102,7 @@ cdn_missing_entries = 1024
 | `usage_url` | 3 | usage API 주소. target 을 뒤에 붙인다. 3b 가 이 키를 읽기에 더하고 검사한다. 그 전에는 3층 키가 다 있어도 3층이 켜지지 않는다 |
 | `usage_interval_seconds` | 3 | 보내기 주기 |
 | `usage_buffer_records` | 3 | 버퍼 크기(기록 수) |
+| `usage_buffer_bytes` | 3 | 버퍼가 붙잡는 문서 글의 상한(바이트). 기록마다 제 문서 길이로 센다 |
 | `usage_timeout_seconds` | 3 | 보내기 timeout |
 | `cdn_url` | 4 의 CDN 찾기 | CDN 주소. target 을 뒤에 붙인다. 4b 가 이 키를 읽기에 더하고 검사한다. 그 전에는 CDN 찾기가 켜지지 않는다 |
 | `cdn_timeout_seconds` | 4 의 CDN 찾기 | CDN 에서 문서를 받는 timeout |
@@ -215,8 +217,8 @@ cdn_missing_entries = 1024
 
 세부 규칙:
 
-- **켜기.** `target` 과 3층 키 넷이 다 있고 맞으며, `hive_usage` 기록이 있을 때만 모은다. 없으면 버퍼를 만들지 않는다.
-- **설정.** `usage_url`, `usage_interval_seconds`, `usage_buffer_records`, `usage_timeout_seconds` 다(§3.1 의 규칙). 버퍼 크기는 운영자가 정한다. 첫 값은 어림이고, 3b 가 잰 하루 operation 수로 다시 정한다.
+- **켜기.** `target` 과 3층 키 다섯이 다 있고 맞으며, `hive_usage` 기록이 있을 때만 모은다. 없으면 버퍼를 만들지 않는다.
+- **설정.** `usage_url`, `usage_interval_seconds`, `usage_buffer_records`, `usage_buffer_bytes`, `usage_timeout_seconds` 다(§3.1 의 규칙). 버퍼는 기록 수와 문서 바이트 둘 다로 묶는다. 요청 본문 한도(`[transport] max_body_bytes`)에 닿는 문서가 이어 와도 메모리는 바이트 상한을 넘지 않고, 넘치면 가장 오래된 기록부터 버리고 「버퍼 참」에 센다. 버퍼 크기는 운영자가 정한다. 첫 값은 어림이고, 3b 가 잰 하루 operation 수로 다시 정한다.
 - **모으기.** 응답을 정한 뒤 요청이 이미 가진 것(문서 글, 파싱한 문서, operation 이름, 값이 있는 변수 이름, 시각, 걸린 시간, 오류 수)만 버퍼에 넣는다. 좌표 세기, 정규화, 키 만들기는 보내기 fiber 가 주기마다 한다. 그래서 응답은 사용량 계산을 기다리지 않는다. 문서 글은 다음 주기까지 버퍼에 남는다. 버퍼가 차면 가장 오래된 기록을 버리고 「버퍼 참」 수에 센다. 오래된 기록부터 버려서, 보내기가 오래 멈춰도 다시 보낼 때는 최근 기록이 남아 있다. Hive 는 `timestamp` 가 요금제의 보존 기간 안이어야 받는다(문서에 기간은 없다). 오래 멈춘 뒤 보낸 기록은 200 의 `rejected` 로 셀 수 있고, 따로 장치를 두지 않는다.
 - **보내기.** 보내기 fiber 가 주기마다 버퍼에서 오래된 기록부터 꺼내 묶음을 만들고, 그 묶음을 들고 보낸다. 묶음은 Hive 의 한도(15 MB)보다 작게 자른다.
   - 200 이면 그 묶음을 버린다. 본문은 `{ id, operations: { accepted, rejected } }` 다(Hive usage 문서, 2026-12-21). 닫힌 record 로 읽어 `accepted` 는 보낸 수에, `rejected` 는 「Hive 거절」 수에 세고 계속 보낸다. 문서는 거절 까닭을 적지 않는다.

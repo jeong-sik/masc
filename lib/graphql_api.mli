@@ -187,6 +187,10 @@ type usage_observation
     query, operation name, set variables, parsed document, time, duration
     and error count. *)
 
+val usage_query : usage_observation -> string
+(** The document text it holds. Requests with the same text share the
+    validation cache's copy while the document stays cached. *)
+
 val install_usage_sink : (usage_observation -> unit) -> unit
 (** From now on every request that passes parsing and validation hands one
     observation to the sink. The sink must only queue it. Without a sink no

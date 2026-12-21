@@ -538,7 +538,9 @@ let start_graphql_hive_usage ~sw ~clock ~base_path =
     (match
        Graphql_hive_usage_reporter.create
          ~capacity:usage.buffer_records
+         ~max_bytes:usage.buffer_bytes
          ~prepare:(Graphql_api.usage_record entries)
+         ~yield:Eio.Fiber.yield
          ~read_token:(read_hive_token ~base_path Install_secret_store.Hive_usage)
          ~same_stamp:same_install_record
          ~post
@@ -546,7 +548,17 @@ let start_graphql_hive_usage ~sw ~clock ~base_path =
      with
      | Error reason -> Log.Server.warn "graphql_hive: usage reporting off: %s" reason
      | Ok reporter ->
-       Graphql_api.install_usage_sink (Graphql_hive_usage_reporter.add reporter);
+       Graphql_api.install_usage_sink (fun observation ->
+         Graphql_hive_usage_reporter.add
+           reporter
+           ~bytes:(String.length (Graphql_api.usage_query observation))
+           observation);
+       Log.Server.info
+         "graphql_hive: usage reporting on: %s every %d s, buffer %d records or %d bytes"
+         endpoint
+         usage.interval_seconds
+         usage.buffer_records
+         usage.buffer_bytes;
        let interval = float_of_int usage.interval_seconds in
        let rec send_every_interval () =
          Eio.Time.sleep clock interval;

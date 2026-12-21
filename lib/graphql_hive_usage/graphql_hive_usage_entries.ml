@@ -21,6 +21,10 @@ type t =
   ; on_problem : problem -> unit
   ; entries : (key, (Report.entry, problem) result) Hashtbl.t
   ; order : key Queue.t  (** oldest first *)
+  ; long_failures : (string, problem) Hashtbl.t
+        (** problems of queries over [max_query_bytes], by the SHA-1 of
+            their key, so a failing long query is computed once *)
+  ; long_order : string Queue.t
   }
 
 let create ~max_entries ~max_query_bytes ~on_problem schema =
@@ -31,6 +35,8 @@ let create ~max_entries ~max_query_bytes ~on_problem schema =
   ; on_problem
   ; entries = Hashtbl.create max_entries
   ; order = Queue.create ()
+  ; long_failures = Hashtbl.create max_entries
+  ; long_order = Queue.create ()
   }
 ;;
 
@@ -46,19 +52,44 @@ let compute t ~operation_name variables document =
   result
 ;;
 
+let keep_in table order ~max_entries key value =
+  if not (Hashtbl.mem table key)
+  then (
+    Hashtbl.replace table key value;
+    Queue.push key order;
+    if Queue.length order > max_entries then Hashtbl.remove table (Queue.pop order))
+;;
+
 let keep t key value =
-  Mutex.protect t.lock (fun () ->
-    if not (Hashtbl.mem t.entries key)
-    then (
-      Hashtbl.replace t.entries key value;
-      Queue.push key t.order;
-      if Queue.length t.order > t.max_entries
-      then Hashtbl.remove t.entries (Queue.pop t.order)))
+  Mutex.protect t.lock (fun () -> keep_in t.entries t.order ~max_entries:t.max_entries key value)
+;;
+
+let long_key ~query ~operation_name set_names =
+  Digestif.SHA1.(
+    to_hex
+      (digest_string
+         (String.concat "\n" (query :: Option.value operation_name ~default:"" :: set_names))))
+;;
+
+(* A long query is counted every time it succeeds; a failure is kept so it
+   is computed, and heard, once. *)
+let long_entry t ~query ~operation_name variables document =
+  let digest = long_key ~query ~operation_name (Coordinates.set_names variables) in
+  match Mutex.protect t.lock (fun () -> Hashtbl.find_opt t.long_failures digest) with
+  | Some problem -> Error problem
+  | None ->
+    let value = compute t ~operation_name variables document in
+    Result.iter_error
+      (fun problem ->
+        Mutex.protect t.lock (fun () ->
+          keep_in t.long_failures t.long_order ~max_entries:t.max_entries digest problem))
+      value;
+    value
 ;;
 
 let entry t ~query ~operation_name ~variables document =
   if String.length query > t.max_query_bytes
-  then compute t ~operation_name variables document
+  then long_entry t ~query ~operation_name variables document
   else (
     let key = query, operation_name, Coordinates.set_names variables in
     match Mutex.protect t.lock (fun () -> Hashtbl.find_opt t.entries key) with

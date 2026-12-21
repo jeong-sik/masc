@@ -97,6 +97,20 @@ let test_which_requests_count () =
           Alcotest.(check bool) "a set variable gives !" true
             (List.mem "Query.__type.name!" fields)
         | got -> Alcotest.failf "one clean record, got %d" (List.length got));
+       (* Two requests with the same text, in two strings: the second keeps
+          the validation cache's copy, not its own. *)
+       let fresh () = String.concat "" [ "query Shared { __"; "typename }" ] in
+       let first = fresh () and second = fresh () in
+       ask first;
+       ask second;
+       (match List.rev !observations with
+        | [ a; b ] ->
+          Alcotest.(check bool) "same text shared" true
+            (Graphql_api.usage_query a == Graphql_api.usage_query b);
+          Alcotest.(check bool) "not the second request's own string" false
+            (Graphql_api.usage_query b == second)
+        | got -> Alcotest.failf "two observations, got %d" (List.length got));
+       observations := [];
        Graphql_api.remove_usage_sink ();
        ask "{ __typename }";
        Alcotest.(check int) "no sink, no observation" 0 (List.length !observations))

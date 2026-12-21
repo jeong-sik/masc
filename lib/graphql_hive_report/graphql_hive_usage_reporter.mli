@@ -86,7 +86,9 @@ type ('item, 'stamp) t
 
 val create :
   capacity:int ->
+  max_bytes:int ->
   prepare:('item -> Graphql_hive_usage_report.record option) ->
+  yield:(unit -> unit) ->
   read_token:(unit -> 'stamp Graphql_hive_publisher.token) ->
   same_stamp:('stamp -> 'stamp -> bool) ->
   post:
@@ -96,11 +98,14 @@ val create :
   request_id:(unit -> string) ->
   (('item, 'stamp) t, string) result
 (** Reads the token once: without a [hive_usage] record there is no buffer,
-    and the error says why. [capacity] bounds the buffer; the batch being
-    sent and the items being prepared are outside it. [prepare] gives
-    [None] for an item that makes no record. *)
+    and the error says why. [capacity] bounds the buffer in items and
+    [max_bytes] in the bytes {!add} gives; past either the oldest goes and
+    counts as "buffer full". The batch being sent and the items being
+    prepared are outside both. [prepare] gives [None] for an item that
+    makes no record; [yield] runs before each item is prepared. *)
 
-val add : ('item, 'stamp) t -> 'item -> unit
+val add : ('item, 'stamp) t -> bytes:int -> 'item -> unit
+(** [bytes] is what the item holds, its document length. *)
 
 val tick : ('item, 'stamp) t -> 'stamp mode option
 (** One interval: prepare, read the record, then send at most one batch

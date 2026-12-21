@@ -62,10 +62,13 @@ val effect_disposition : error -> Tool_result.failure_effect_disposition
     {!Tool_result.Effect_outcome_unknown}. *)
 
 val post_message_with_blocks_ts :
+  ?wait:Slack_rest_client.rate_limit_wait ->
   ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
   ?timeout_sec:float -> ?thread_ts:string -> token:string -> channel:string ->
   content:string -> blocks:Yojson.Safe.t list -> unit -> (string, error) result
-(** Posts a host-generated interactive message and returns its message id. *)
+(** Posts a host-generated interactive message and returns its message id.
+    [wait] defaults to [Wait_once]. A private approval uses [Return_at_once]
+    so a rate limit cannot replay the request after authorization changes. *)
 
 val send_message_with_blocks :
   ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
@@ -321,7 +324,8 @@ module For_testing : sig
     send_plain:(content:string -> (unit, error) result) ->
     send_blocks:(content:string -> blocks:Yojson.Safe.t list -> (unit, error) result) ->
     ?post_approval:
-      (content:string -> blocks:Yojson.Safe.t list -> (string, error) result) ->
+      (wait:Slack_rest_client.rate_limit_wait ->
+       content:string -> blocks:Yojson.Safe.t list -> (string, error) result) ->
     ?update_approval:
       (ts:string -> content:string -> blocks:Yojson.Safe.t list -> (unit, error) result) ->
     ?approval_channel_id:string ->

@@ -15,9 +15,12 @@ type outcome =
 
 val error_to_string : error -> string
 val persist :
-  base_path:string -> keeper_name:string -> Keeper_chat_operation.t ->
+  ?issue:Keeper_chat_notice.t -> base_path:string -> keeper_name:string -> Keeper_chat_operation.t ->
   (outcome, error) result
-(** Both independent projections are attempted. A failed transcript cannot
+(** [issue] is the current execution's public failure, when it published
+    one. Recovery with no execution preserves an existing settlement and
+    never infers an issue from an earlier turn.
+    Both independent projections are attempted. A failed transcript cannot
     suppress a durable journal terminal. Only a successful journal receipt may
     authorize its live wire event. Each successful effect survives another
     projection's failure; retry the same immutable operation on recovery. *)

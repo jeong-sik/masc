@@ -1347,7 +1347,7 @@ let find_operation_terminal journal ~settlement =
    this read refuses rows whose sequences do not increase whatever the last
    row is. [record_terminal_error] asks the tail before this read; a terminal
    the tail finds is answered without it, and without this check. *)
-let record_terminal_error_from_journal ~segment journal ~ts ~message =
+let record_terminal_error_from_journal ~segment ~issue journal ~ts ~message =
   let open Result.Syntax in
   let* entries = read_journal_envelopes journal in
   let* seq = sequence_after ~require_existing:false (List.map fst entries) in
@@ -1360,15 +1360,15 @@ let record_terminal_error_from_journal ~segment journal ~ts ~message =
       | Operation_settlement settlement -> Some settlement
     in
     let* () =
-      append_journaled_result ?operation_settlement journal ~seq ~ts (event_error message)
+      append_journaled_result ?operation_settlement journal ~seq ~ts (event_error ?issue message)
     in
     Ok (Recorded_terminal_error {seq;ts})
 ;;
 
-let record_terminal_error ?(segment = Existing_segment) journal ~ts ~message =
+let record_terminal_error ?(segment = Existing_segment) ?issue journal ~ts ~message =
   match terminal_from_tail segment journal with
   | Some receipt -> Ok receipt
-  | None -> record_terminal_error_from_journal ~segment journal ~ts ~message
+  | None -> record_terminal_error_from_journal ~segment ~issue journal ~ts ~message
 ;;
 
 (** {1 Replay position} *)

@@ -1,9 +1,9 @@
 ---
 rfc: "image-endpoints-come-from-the-catalog"
 title: "이미지 생성 endpoint 는 카탈로그가 정한다 (xAI Grok Imagine 추가)"
-status: Draft
+status: Accepted
 created: 2026-11-30
-updated: 2026-11-30
+updated: 2026-12-21
 author: claude
 supersedes: []
 superseded_by: null
@@ -13,8 +13,8 @@ implementation_prs: []
 
 # RFC image-endpoints-come-from-the-catalog: 이미지 생성 endpoint 는 카탈로그가 정한다
 
-- 상태: Draft. §1 은 관측과 읽은 코드, §4 가 설계, §7 이 검증, §9 는 운영자가 정한다.
-- 코드 기준: main `32f292902db6c` (2026-11-30).
+- 상태: Accepted(2026-12-21). §9 의 운영자 결정이 모두 정해졌다. §1 은 관측과 읽은 코드, §4 가 설계, §7 이 검증이다.
+- 코드 기준: main `32f292902db6c` (2026-11-30). §1.4 는 main `77b6ae629cd` (2026-12-21) 기준이다.
 - 경위: 운영자가 xAI 키를 받아 `grok-4.7`·`grok-4.3` 을 runtime 으로 더했다(2026-11-30). Grok 으로 이미지를 만들 길이 MASC 에 없다는 것이 확인됐고, 운영자가 「RFC 부터」를 골랐다.
 
 ## 0. 요약
@@ -22,7 +22,7 @@ implementation_prs: []
 `keeper_generate_image` 는 텍스트 runtime 의 자격 증명으로 같은 회사의 이미지 endpoint 를 부른다(이하 sibling). 어느 회사에 어떤 이미지 endpoint 가 있는지는 지금 **코드 안 host 문자열**이 정한다. `openrouter.ai`, `api.openai.com`, `api.z.ai`·`open.bigmodel.cn` 세 갈래이고, 모델 id 도 코드에 박혀 있다.
 
 - 새 회사(xAI)를 붙이려면 갈래를 하나 더 써야 한다. 저장소 규칙이 거절하는 문자열 분류기 보강이다.
-- 코드의 모델 id 는 카탈로그와 이미 어긋났다. 코드는 `gpt-image-1` 을 부르고, 카탈로그 `openai-image` 의 기본 모델은 `gpt-image-2` 다.
+- 같은 사실(어느 회사의 이미지 모델이 무엇인가)이 코드와 카탈로그 두 곳에 있다. 11-30 에는 둘이 어긋났고(`gpt-image-1` 대 `gpt-image-2`), 그 뒤 손으로 맞췄다(§1.4). 최신 `gpt-image-2.6-*` 는 카탈로그에 있지만 코드가 부르지 않는다.
 
 이 RFC 는 두 가지를 한다.
 
@@ -66,10 +66,18 @@ implementation_prs: []
 | 응답 | `data[].url` 또는 `data[].b64_json`(data URI 접두어 없음), `data[].mime_type`, `usage.cost_in_usd_ticks`. URL 은 임시 | 같은 페이지 |
 | 모델·값 | `grok-imagine-image` 출력은 장당 $0.02다. `grok-imagine-image-2.0` 출력은 해상도와 품질에 따라 장당 $0.04–$0.08이다. 1K·Low는 $0.04, 1K·Medium은 $0.06이다. | [공식 요금표](https://docs.x.ai/developers/pricing#image--video-api) |
 
+### 1.4 다시 본 코드와 관측 (2026-12-21)
+
+- 운영자가 OpenAI API 키(anyang.sleepers)를 runtime 으로 붙였다. 그 키의 `/v1/models` 에 `gpt-image-2.6-sunburst`·`gpt-image-2.6-flare`(2026-10-28 생성)가 있다. OpenAI 문서는 2.6 을 최신 이미지 모델로 적는다. sunburst 는 세밀한 작업용, flare 는 빠른 반복용이다([모델 목록](https://developers.openai.com/api/docs/models)).
+- 카탈로그(`packages/agent_core/models.toml:2336-2390`)에는 2.6 두 모델 행이 이미 있다. `openai-image` provider 의 `default_model` 은 `gpt-image-2` 다(`:2900-2906`).
+- 코드의 리터럴은 그 사이 손으로 두 번 바뀌었다. 지금 `lib/runtime/runtime_agent.ml:1015-1094` 에 `gemini-3.1-flash-image`, `imagen-4.0-generate-001`, `glm-image`(두 번), `google/gemini-3.1-flash-image`, `gpt-image-2` 가 있다. 같은 사실을 두 곳에서 손으로 맞추는 일이 이어진다. 최신 모델을 고르려면 masc 를 다시 릴리스해야 한다.
+- 경로 결함(코드를 읽고 찾음, 측정 안 함). sibling 은 원래 runtime 의 base URL 을 쓰고 요청 경로만 `/images/generations` 로 바꾼다(`lib/keeper/keeper_generate_image.ml:103`). 운영 설정의 OpenAI endpoint 는 `https://api.openai.com` 이라 base 에 경로가 없다. 그래서 OpenAI sibling 요청은 `https://api.openai.com/images/generations` 로 가고 `/v1` 이 빠진다.
+- Gemini 는 sibling 이 둘이다. in-turn `gemini-3.1-flash-image` 와 predict `imagen-4.0-generate-001` 이다. 카탈로그에서 imagen 모델 행은 `gemini-image` provider 아래에 있고, 그 provider 의 `default_model` 은 flash-image 다.
+
 ## 2. 문제
 
 1. **문자열 분류기.** sibling 이 있는 회사 목록이 코드의 host 리터럴이다. 새 회사마다 갈래가 늘고, 갈래마다 모델 id 가 코드에 박힌다.
-2. **코드와 카탈로그가 어긋난다.** 같은 사실(어느 회사의 이미지 모델이 무엇인가)이 두 곳에 있다. 이미 OpenAI 가 갈렸다(`gpt-image-1` 대 `gpt-image-2`).
+2. **같은 사실이 두 곳에 있다.** 어느 회사의 이미지 모델이 무엇인지 코드와 카탈로그가 따로 적는다. 11-30 에는 OpenAI 가 갈렸고, 지금은 최신 모델을 고르려면 코드를 고쳐야 한다(§1.4).
 3. **xAI 는 어느 dialect 에도 맞지 않는다.** `Openai_images_v1` 을 쓰면 문서에 없는 `size`·`output_format` 을 보내고, xAI 가 받는 `aspect_ratio` 는 지원하지 않는다고 보고한다. 기본 응답이 `url` 이라 임시 URL 을 한 번 더 받아야 한다.
 4. **직접 binding 은 답이 아니다.** 이미지 모델에는 context window 가 없는데 binding 은 창을 요구한다. 숫자를 지어내야 한다.
 
@@ -91,7 +99,7 @@ implementation_prs: []
 
 ### D1. sibling 후보는 같은 HTTPS origin 의 이미지 provider 행이다
 
-`derived_sibling_image_targets_of_runtime` 의 `OpenAI_compat` 갈래를 카탈로그 조회 하나로 바꾼다.
+`derived_sibling_image_targets_of_runtime` 전체를 카탈로그 조회 하나로 바꾼다. `OpenAI_compat` 갈래만이 아니라 `Gemini`·`Glm` 갈래도 같다(§9 결정 3). 함수에 `Provider_kind` 별 갈래와 모델 리터럴이 남지 않는다.
 
 ```
 sibling_targets(rt):
@@ -109,19 +117,24 @@ sibling_targets(rt):
       label   = rt.provider.id ^ "." ^ model
 ```
 
+- 행은 runtime 의 wire kind 로 닿을 수 있어야 한다. 행의 `kind` 나 `identity_kinds` 에 그 kind 가 있어야 한다. sibling 요청은 원래 runtime 의 kind 와 인증 헤더를 그대로 쓰기 때문이다. 같은 `api.z.ai` 의 Anthropic wire endpoint(`/api/anthropic`)나 Gemini host 의 OpenAI 호환 endpoint(`/v1beta/openai`)는 이 조건으로 빠진다. Z.AI 이미지 행 둘은 `identity_kinds = ["glm", "openai_compat"]` 를 선언한다. 지금 운영의 `glm-coding` 이 OpenAI 호환 wire 로 Z.AI 이미지를 부르기 때문이다.
+- Codex·ACP in-turn 계약(`In_turn_codex_item`, `In_turn_acp_chunk`)은 그 host 안의 기능이라 HTTP sibling 이 되지 않는다.
 - HTTPS origin 은 scheme, 정규화한 host, 유효 포트로 비교한다. 이 비교는 카탈로그 후보를 찾는다. 자격 증명은 원래 runtime 의 설정에 묶고, 카탈로그 행의 base URL 로 옮기지 않는다.
-- 이미지 endpoint 의 카탈로그 행은 정규화한 runtime base 경로별로 요청 경로를 제공한다. 카탈로그 행의 base 경로와 같으면 그 행의 `request_path` 를 사용한다. runtime base 에 경로가 없으면 카탈로그 base 경로와 `request_path` 를 합친 값을 사용한다. 그 외에는 명시된 경로 매핑만 사용한다. 마지막으로 원래 runtime base URL 에 이렇게 선택한 요청 경로를 한 번 붙인다.
-- Z.AI 의 기존 coding endpoint 는 이미지 카탈로그 행에 `/api/coding/paas/v4 → /images/generations` 매핑을 둬 같은 URL 을 요청한다. 기존 코드가 만드는 URL 의 보존은 시험으로 확인하고, 공급자가 그 URL 에 응답하는지는 별도로 검증한다.
+- 요청 경로 규칙은 둘이다. runtime base 에 경로가 있으면 카탈로그 행의 `request_path` 를 그대로 쓴다. runtime base 에 경로가 없으면 카탈로그 행 base 의 경로와 `request_path` 를 합친다. 원래 runtime base URL 에 이 경로를 한 번 붙인다. 이 규칙이 §1.4 의 `/v1` 누락을 고친다.
+- Z.AI coding endpoint(`/api/coding/paas/v4`)는 경로가 있으므로 `/images/generations` 를 붙인다. 지금 코드가 만드는 URL 과 같다. 별도 매핑 칸은 두지 않는다.
+- in-turn 계약(`In_turn_*`)의 sibling 은 요청 경로를 바꾸지 않는다. 지금과 같다.
 
 | runtime base URL | 요청 경로 | 최종 URL 의 경로 |
 |---|---|---|
 | `https://api.openai.com/v1` | `/images/generations` | `/v1/images/generations` |
+| `https://api.openai.com` | `/v1/images/generations` | `/v1/images/generations` |
 | `https://api.x.ai/v1` | `/images/generations` | `/v1/images/generations` |
 | `https://api.x.ai` | `/v1/images/generations` | `/v1/images/generations` |
 | `https://api.z.ai/api/paas/v4` | `/images/generations` | `/api/paas/v4/images/generations` |
 | `https://api.z.ai/api/coding/paas/v4` | `/images/generations` | `/api/coding/paas/v4/images/generations` |
 
-- 모델은 `default_model` 하나다. 회사마다 sibling 하나가 되고, 지금의 OpenAI·OpenRouter·Z.AI 개수와 같다.
+- 모델은 provider 행의 `default_model` 하나다. 행마다 sibling 하나가 된다. Gemini 의 두 sibling 은 행 둘로 지킨다(D3 `gemini-imagen`).
+- Vertex 로 붙인 Gemini runtime 은 base URL 이 지역마다 다르다. 같은 origin 의 카탈로그 행이 없으니 sibling 이 생기지 않는다. 그런 운영자는 이미지 모델 runtime 을 직접 선언하고 `[runtime.media] image_generator` 로 고른다. 2026-12-21 운영 설정에 Vertex runtime 은 없다.
 - `default_model` 행이 `task = image_generation` 이 아니거나 `image_output` 이 없으면 그 행은 sibling 을 만들지 않는다. 조용히 다른 값으로 채우지 않는다.
 - host 가 같은 이미지 provider 행이 둘 이상이면 선언 순서대로 모두 후보가 된다. 지금 카탈로그에는 host 마다 하나다.
 - `api.openai.com` 아래의 `openai-speech` 처럼 이미지 모델이 없는 행은 조건에서 빠진다.
@@ -188,6 +201,27 @@ task = "image_generation"
 image_output = "zai_images_v4"
 ```
 
+Gemini 의 imagen sibling 을 지키는 행이다. 같은 base 의 provider 행을 하나 더 두고 imagen 모델 행을 그 아래로 옮긴다.
+
+```toml
+[[providers]]
+id = "gemini-imagen"
+kind = "gemini"
+base_url = "https://generativelanguage.googleapis.com/v1beta"
+request_path = ""
+auth = "api-key"
+capabilities_base = "gemini"
+default_model = "imagen-4.0-generate-001"
+```
+
+OpenAI 이미지 기본 모델은 최신으로 바꾼다(§9 결정 2).
+
+```toml
+[[providers]]
+id = "openai-image"
+default_model = "gpt-image-2.6-sunburst"
+```
+
 운영 runtime.toml 은 바꾸지 않는다. `[providers.xai]` 가 있으면 D1 이 sibling 을 찾는다.
 
 ## 5. 바뀌는 것과 그대로인 것
@@ -195,11 +229,13 @@ image_output = "zai_images_v4"
 | 대상 | 전 | 후 |
 |---|---|---|
 | xAI 자격 증명이 있는 runtime | 이미지 sibling 없음 | `xai-image` sibling 하나 |
-| OpenAI | `gpt-image-1` (코드) | 카탈로그 `default_model`. 지금 값은 `gpt-image-2`(§9 결정 2) |
+| OpenAI | `gpt-image-2` (코드), endpoint 에 경로가 없으면 `/v1` 이 빠진 URL | 카탈로그 `default_model` `gpt-image-2.6-sunburst`, `/v1/images/generations`(§9 결정 2) |
 | OpenRouter | `google/gemini-2.5-flash-image` in-turn | 같다(카탈로그 값과 같다) |
 | Z.AI(`api.z.ai`) | `glm-image`, `Zai_images_v4` | 같다 |
 | Z.AI(`open.bigmodel.cn`) | `glm-image`, `Zai_images_v4` (코드) | D3 의 `zai-image-cn` 행으로 같다 |
-| Gemini·Glm `Provider_kind` 갈래 | 코드 리터럴 | §9 결정 3 |
+| Gemini(`generativelanguage.googleapis.com`) | `gemini-3.1-flash-image` in-turn, `imagen-4.0-generate-001` predict (코드) | 같다. `gemini-image`·`gemini-imagen` 두 행에서 나온다 |
+| Glm `Provider_kind`(`api.z.ai`) | `glm-image` (코드) | 같다. `zai-image` 행에서 나온다 |
+| Vertex 로 붙인 Gemini | Gemini sibling 둘(코드, 실제 응답은 확인 안 함) | sibling 없음. 이미지 runtime 을 직접 선언한다 |
 | host 가 다른 프록시(`my-openai-proxy.internal`) | sibling 없음 | 같다 |
 | 카탈로그와 host만 같고 scheme 또는 포트가 다른 endpoint | host로 sibling 후보 선택 | catalog와 HTTPS origin이 같을 때만 후보로 제공(§9 결정 4) |
 | 별도 지역 endpoint(`us.api.x.ai`) | xAI sibling 없음 | 해당 origin을 선언한 카탈로그 행이 있어야 제공 |
@@ -236,12 +272,12 @@ image_output = "zai_images_v4"
 
 Native stack 둘.
 
-1. sibling 을 카탈로그에서 찾는다(D1). `zai-image-cn` 행과 `open.bigmodel.cn` 시험이 같이 들어간다. 동작은 §9 결정 2·3 에서 정한 만큼만 바뀐다.
-2. `Xai_images_v1` 과 `xai-image` 카탈로그 행(D2·D3), 문서, changelog.
+1. sibling 을 카탈로그에서 찾는다(D1). 모든 `Provider_kind` 가 같은 조회를 쓴다. `zai-image-cn`·`gemini-imagen` 행, `openai-image` 기본값 변경, 경로 규칙과 그 시험이 같이 들어간다.
+2. `Xai_images_v1` 과 `xai-image` 카탈로그 행(D2·D3), 문서, changelog. 1 과 따로 간다.
 
 ## 9. 운영자 결정
 
 - 결정 1(2026-11-30 정함). xAI 기본 이미지 모델은 `grok-imagine-image-2.0` 이다. 공식 문서의 권장 모델이며 `quality` 를 받는다. 1K·Low 출력은 장당 $0.04다. `grok-imagine-image`(장당 $0.02)는 카탈로그 행으로만 둔다.
-- 결정 2. OpenAI sibling 을 카탈로그 기본값 `gpt-image-2` 로 옮길지, 카탈로그 기본값을 `gpt-image-1` 로 되돌릴지.
-- 결정 3. `Gemini`·`Glm` 의 `Provider_kind` 갈래(모델 id 리터럴 셋)도 이 stack 에서 카탈로그로 옮길지, 다음 RFC 로 미룰지.
-- 결정 4. 같은 HTTPS origin 규칙을 표준으로 제안한다. host만 일치하는 HTTP 또는 별도 포트의 운영 설정이 있는지 확인하고, 계속 지원할 endpoint는 카탈로그에 origin과 경로를 명시한다.
+- 결정 2(2026-12-21 정함). OpenAI sibling 은 카탈로그 기본값을 따르고, 기본값은 최신 `gpt-image-2.6-sunburst` 다. 운영자 말: 「최신모델이 중요」.
+- 결정 3(2026-12-21 정함). `Gemini`·`Glm` 갈래도 PR 1 에서 카탈로그로 옮긴다. 운영자 말: 「코드에 박아 둔 모델은 고치자」.
+- 결정 4(2026-12-21 정함). 같은 HTTPS origin 규칙을 쓴다. 2026-12-21 운영 설정의 이미지 관련 endpoint(OpenAI·OpenRouter·Z.AI coding·Gemini·xAI)는 모두 기본 포트의 HTTPS 다.

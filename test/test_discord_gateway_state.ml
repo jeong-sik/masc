@@ -2797,7 +2797,10 @@ let test_attachment_visibility () =
     | Ok _ | Error _ -> fail "expected a message with attachments"
   in
   check (pair string (list string)) "a spoiler or a grid thumbnail is not a message attachment"
-    ("caption 1", ["1"]) (read [] [file "1" 32; file "2" 40; file "3" 2]);
+    ("caption 1\n\n[스포일러로 가린 파일 1개는 읽지 않았습니다]", ["1"])
+    (read [] [file "1" 32; file "2" 40; file "3" 2]);
+  check (pair string (list string)) "a message of covered files alone is not an empty one"
+    ("[스포일러로 가린 파일 2개는 읽지 않았습니다]", []) (read [] [file "1" 8; file "2" 8]);
   let components = Yojson.Safe.from_string {|[
     {"type":9,"components":[{"type":10,"content":"Map"}],
      "accessory":{"type":11,"media":{"attachment_id":"1"},"description":"city"}},

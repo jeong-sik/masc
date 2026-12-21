@@ -194,17 +194,27 @@ let component_files ~channel_id ~listed parts =
   List.filter_map line parts, List.filter_map find (List.rev order)
 ;;
 
+(* A covered file is never read. Its reader learns that one is there, so a
+   message that is only such a file is not an empty one. *)
+let covered listed =
+  match List.length (List.filter Attachment.is_spoiler listed) with
+  | 0 -> []
+  | n -> [ Printf.sprintf "[스포일러로 가린 파일 %d개는 읽지 않았습니다]" n ]
+;;
+
 let read message =
   let listed = items "attachments" message in
-  let body, attachments =
+  let body, attachments, unread =
     match flags message with
     | Some n when n land components_v2 <> 0 ->
       let parts = List.concat_map (component At_root) (items "components" message) in
-      component_files ~channel_id:(Wire.string "channel_id" message) ~listed parts
+      let body, files =
+        component_files ~channel_id:(Wire.string "channel_id" message) ~listed parts in
+      body, files, []
     | Some _ ->
       List.concat_map embed (items "embeds" message) @ sub "poll" poll message,
-      List.filter_map Attachment.listed listed
-    | None -> [], []
+      List.filter_map Attachment.listed listed, covered listed
+    | None -> [], [], []
   in
-  body @ List.filter_map Attachment.description attachments, attachments
+  body @ List.filter_map Attachment.description attachments @ unread, attachments
 ;;

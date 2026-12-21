@@ -1437,7 +1437,10 @@ let test_rich_mentions_stay_display_only () =
     | Ok event -> event
     | Error detail -> fail detail
   in
-  let display = "hello @teammate\n\n@luna\n\n@caption\n[file] graph.png · 7 bytes" in
+  let display =
+    "hello @teammate\n\n@luna\n\n@caption\n\n[스포일러로 가린 파일 1개는 읽지 않았습니다]\n\
+     [file] graph.png · 7 bytes"
+  in
   let check_stored stance expected_mentions =
     with_bound_luna ~rows:[row ~unmentioned:stance (Channel "8123")] @@ fun ~base_dir ingress ->
     G.For_testing.submit_ambient_event ingress ~base_dir ~dispatch_for_delivery:no_turn event;

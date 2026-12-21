@@ -75,16 +75,27 @@ let present_size node =
   match W.field "size" node with Some (`Int n) when n > 0 -> Some n | _ -> None
 ;;
 
+(* Attachment flags are distinct from unfurled media flags. A thread
+   grid thumbnail and a spoiler both stay out of the visible message. *)
+let thumbnail = 1 lsl 1
+let spoiler = 1 lsl 3
+
+let flags node =
+  match W.field "flags" node with
+  | Some (`Int n) when n >= 0 -> Some n
+  | None when absent "flags" node -> Some 0
+  | Some _ | None -> None
+;;
+
+let is_spoiler node =
+  match flags node with
+  | Some n -> n land spoiler <> 0
+  | None -> false
+;;
+
 let listed node =
-  (* Attachment flags are distinct from unfurled media flags. A thread
-     grid thumbnail and a spoiler both stay out of the visible message. *)
-  let thumbnail = 1 lsl 1 and spoiler = 1 lsl 3 in
-  let* () =
-    match W.field "flags" node with
-    | Some (`Int n) when n >= 0 && n land (thumbnail lor spoiler) = 0 -> Some ()
-    | None when absent "flags" node -> Some ()
-    | _ -> None
-  in
+  let* n = flags node in
+  let* () = if n land (thumbnail lor spoiler) = 0 then Some () else None in
   let* ia_id = W.string "id" node in
   let* ia_filename = W.string "filename" node in
   let* signed_url = W.string "url" node in

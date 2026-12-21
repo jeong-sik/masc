@@ -20,6 +20,9 @@ val description : t -> string option
 val listed : Yojson.Safe.t -> t option
 (** [None] for hidden or malformed attachment entries. *)
 
+val is_spoiler : Yojson.Safe.t -> bool
+(** Its writer covered this attachment entry. *)
+
 val in_component :
   channel_id:string -> ?file:Yojson.Safe.t -> Yojson.Safe.t -> t option
 (** A visible media item with an explicit [attachment_id], optionally the

@@ -5871,7 +5871,7 @@ let dispatch ?caller ?(access = Lane_addon_sources.Unauthenticated) ?keeper_call
   let effective_keeper_caller = resolve_effective_keeper_caller ~access keeper_caller in
   let* args = request_result (object_ json) in
   let allowed = match operation with
-    | Attach -> ["manifest_path"; "run_id"; "binding"]
+    | Attach -> ["manifest_path"; "run_id"; "binding"; "expected_execution_revision"]
     | Inspect -> ["instance_id"]
     | Observe | Detach | Restart | Retain -> ["instance_id"]
     | Slice -> ["run_id"; "lane_id"; "since"; "until"]
@@ -6077,13 +6077,11 @@ let dispatch ?caller ?(access = Lane_addon_sources.Unauthenticated) ?keeper_call
       (* A catalog path can name a different package by the time the
          operator accepts its preview. Compare against the loaded value
          used below. Clients attaching by path alone still opt into latest. *)
-      let* () = match List.assoc_opt "expected_package" args with
+      let* () = match List.assoc_opt "expected_execution_revision" args with
         | None -> Ok ()
-        | Some expected ->
-            let* fields = request_result (object_ expected) in
-            let* id = request_result (text fields "id") in
-            let* revision = request_result (text fields "revision") in
-            if String.equal package.id id && String.equal package.revision revision
+        | Some _ ->
+            let* revision = request_result (text args "expected_execution_revision") in
+            if String.equal (Lane_addon_types.execution_package_revision package) revision
             then Ok ()
             else Error (Request_rejected "Package changed since preview. Refresh the catalog and preview it again.") in
       let* () = request_result (Lane_addon_sources.validate binding) in

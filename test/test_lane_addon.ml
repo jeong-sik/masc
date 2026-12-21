@@ -304,15 +304,18 @@ let test_attach_uses_the_previewed_package () = with_fixture (fun _ _ config dir
   let path = manifest dir "good" in
   let attach_expected expected =
     dispatch config Runtime.Attach ["manifest_path", `String path; "run_id", `String "world";
-      "expected_package", expected; "binding", `Assoc ["sources", `List []]] in
-  let package id revision = `Assoc ["id", `String id; "revision", `String revision] in
+      "expected_execution_revision", expected; "binding", `Assoc ["sources", `List []]] in
+  let package = Lane_addon_manifest.load ~path
+    |> Result.map_error Lane_addon_manifest.error_to_string |> unwrap in
+  let preview p = `String (Types.execution_package_revision p) in
   let instances () = member "instances" (inspect config) in
   let before = instances () in
   List.iter (fun expected ->
       check bool "stale or malformed preview rejected" true (Result.is_error (attach_expected expected));
       check bool "no instance started" true (Yojson.Safe.equal before (instances ())))
-    [package "changed" "fixture-1"; package "good" "old"; `Null; `Assoc ["id", `String "good"]];
-  let id = unwrap (attach_expected (package "good" "fixture-1")) |> text "instance_id" in
+    [preview { package with id = "changed" }; preview { package with revision = "old" };
+     preview { package with command = ["other"] }; `Null; `String ""];
+  let id = unwrap (attach_expected (preview package)) |> text "instance_id" in
   detach config id)
 
 (* An Attach leaves one LaneAddon line whether it attaches or is refused, so

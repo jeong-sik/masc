@@ -371,5 +371,8 @@ let package_to_json (p : package) =
    keys in another order is the same inputs. *)
 let execution_package_json package =
   Yojson.Safe.sort (package_to_json {package with ui_category=None})
+let execution_package_revision package =
+  execution_package_json package |> Yojson.Safe.to_string
+  |> Agent_core_sha256.digest_string |> Agent_core_sha256.to_hex
 let same_execution_package left right =
   Yojson.Safe.equal (execution_package_json left) (execution_package_json right)

@@ -46,6 +46,10 @@ type decoded_source =
   ; external_message_id : string option
   ; workspace_id : string option
   ; connector_attachments : connector_attachment list
+  ; model_choice : Keeper_model_choice.t option
+      (** A connector's verified choice for this operation only. It cannot
+          override account authorization, a saved continuation or a later
+          change to the Keeper's assignment. *)
   ; extra_mentions : Keeper_identity.Keeper_id.t list
   ; sender_keeper : Keeper_identity.Keeper_id.t option
       (** The Keeper whose own turn sent this operation, decided where the
@@ -156,6 +160,10 @@ val with_connector_attachments :
 (** Retain a Discord source's attachment IDs, or a Slack source's file
     metadata, on a source matching its original message. Sources without
     attachments retain their existing wire version. *)
+
+val with_model_choice :
+  source:Yojson.Safe.t -> Keeper_model_choice.t -> (Yojson.Safe.t, string) result
+(** Preserve the verified text request's choice on its durable source. *)
 
 val source_of_json : Yojson.Safe.t -> (decoded_source, string) result
 val input_of_json : Yojson.Safe.t -> (decoded_input, string) result

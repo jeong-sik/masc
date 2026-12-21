@@ -46,6 +46,7 @@ type decoded_source =
   ; external_message_id : string option
   ; workspace_id : string option
   ; connector_attachments : connector_attachment list
+  ; model_choice : Keeper_model_choice.t option
   ; extra_mentions : Keeper_identity.Keeper_id.t list
   ; sender_keeper : Keeper_identity.Keeper_id.t option
   ; user_row_origin : Keeper_chat_store.user_row_origin
@@ -63,6 +64,7 @@ type decoded_input =
 
 let source_schema = "masc.keeper_chat_operation.source.v5"
 let attachment_source_schema = "masc.keeper_chat_operation.source.v6"
+let choice_source_schema = "masc.keeper_chat_operation.source.v7"
 let input_schema = "masc.keeper_chat_operation.input.v1"
 
 let strict_fields ~context ~expected = function
@@ -584,10 +586,11 @@ let decode_connector_attachments ~continuation_channel ~external_message_id json
 let source_of_json json =
   let open Result.Syntax in
   let context = "Keeper chat operation source" in
-  let* has_attachments =
+  let* extension =
     match Json_util.assoc_member_opt "schema" json with
-    | Some (`String schema) when String.equal schema source_schema -> Ok false
-    | Some (`String schema) when String.equal schema attachment_source_schema -> Ok true
+    | Some (`String schema) when String.equal schema source_schema -> Ok `Plain
+    | Some (`String schema) when String.equal schema attachment_source_schema -> Ok `Attachments
+    | Some (`String schema) when String.equal schema choice_source_schema -> Ok `Choice
     | _ -> Error "Keeper chat operation source schema is unsupported"
   in
   let* fields =
@@ -610,7 +613,10 @@ let source_of_json json =
         ; "user_row_origin"
         ; "person_caller"
         ; "dashboard_sender"
-        ] @ if has_attachments then [ "connector_attachments" ] else [])
+        ] @ match extension with
+            | `Plain -> []
+            | `Attachments -> [ "connector_attachments" ]
+            | `Choice -> [ "model_choice" ])
       json
   in
   let* submitted_by = string_field ~context fields "submitted_by" in
@@ -686,7 +692,7 @@ let source_of_json json =
     | _ -> Error "Keeper chat operation source dashboard_sender must be a string or null"
   in
   let* connector_attachments =
-    if has_attachments then
+    if extension = `Attachments then
       decode_connector_attachments ~continuation_channel ~external_message_id
         (List.assoc "connector_attachments" fields)
     else Ok []
@@ -719,6 +725,19 @@ let source_of_json json =
       ~continuation_channel
       ~channel_user_id
   in
+  let* model_choice =
+    match extension with
+    | `Plain | `Attachments -> Ok None
+    | `Choice ->
+      (match continuation_channel, external_message_id with
+       | Keeper_continuation_channel.Discord _, Some id
+         when canonical_discord_id id && canonical_discord_id channel_user_id ->
+         Keeper_model_choice.of_json (List.assoc "model_choice" fields)
+         |> Result.map Option.some
+       | Discord _, _
+       | (Telegram _ | Slack _ | Imessage _ | Gate _ | Dashboard _ | Keeper _ | Unrouted _), _ ->
+         Error "A model choice requires an identified Discord request")
+  in
   Ok
     { submitted_by
     ; thread_id
@@ -732,12 +751,25 @@ let source_of_json json =
     ; external_message_id
     ; workspace_id
     ; connector_attachments
+    ; model_choice
     ; extra_mentions
     ; sender_keeper
     ; user_row_origin
     ; person_caller
     ; dashboard_sender
     }
+;;
+
+let with_model_choice ~source choice =
+  match source with
+  | `Assoc fields when List.assoc_opt "schema" fields = Some (`String source_schema) ->
+    let encoded =
+      `Assoc (("schema", `String choice_source_schema)
+              :: ("model_choice", Keeper_model_choice.to_json choice)
+              :: List.remove_assoc "schema" fields)
+    in
+    Result.map (fun _ -> encoded) (source_of_json encoded)
+  | _ -> Error "Model choice requires an unmodified text message source"
 ;;
 
 let with_connector_attachments ~source attachments =

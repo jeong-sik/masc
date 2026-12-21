@@ -295,7 +295,7 @@ let cut message =
 ;;
 
 let retry_reason_to_string = function
-  | No_response failure -> "no response: " ^ Masc_http_client.failure_to_string failure
+  | No_response failure -> "no response: " ^ cut (Masc_http_client.failure_to_string failure)
   | Server_error status -> Printf.sprintf "HTTP %d" status
   | Rate_limited -> "HTTP 429"
   | Publish_busy reason -> "registry busy: " ^ cut reason

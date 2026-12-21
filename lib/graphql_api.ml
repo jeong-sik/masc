@@ -110,6 +110,10 @@ let field_permissions : (string * string * field_gate) list =
   ; ("Query", "runtimeDefaults", Holds Masc_domain.CanReadState)
   ; ("Query", "runtimeResolved", Holds Masc_domain.CanReadState)
   ; ("Query", "runtimeAccounts", Holds Masc_domain.CanAdmin)
+  (* The operator's Hive settings and schema publish state (RFC
+     the-registry-knows-who-reads-each-field stage 1c): the installation's
+     own outbound link, as runtimeAccounts is. *)
+  ; ("Query", "graphqlHiveStatus", Holds Masc_domain.CanAdmin)
   ; ("Query", "presets", Holds Masc_domain.CanReadState)
   ; ("Query", "preset", Holds Masc_domain.CanReadState)
   ; ("Query", "skills", Holds Masc_domain.CanReadState)
@@ -17947,6 +17951,16 @@ let execution =
                         })
                | Error detail ->
                    Ok (verification_runs_as_unavailable detail)))
+    ; Schema.io_field "graphqlHiveStatus"
+        ~doc:
+          "The [graphql_hive] settings and where this server's schema publish \
+           stands. Operator only."
+        ~typ:(Schema.non_null (Graphql_hive_status.status_type ()))
+        ~args:Arg.[]
+        ~resolve:(fun info () ->
+          match authorize_entry info.ctx ~parent:"Query" ~field:"graphqlHiveStatus" with
+          | Error msg -> Error msg
+          | Ok _live -> Ok (Graphql_hive_status.snapshot ()))
     ; Schema.io_field "verificationRocq"
         ~typ:(Schema.non_null (Graphql_rocq.snapshot_type ()))
         ~args:Arg.[]

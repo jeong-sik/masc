@@ -297,6 +297,10 @@ let log_text_is_bounded () =
     ; "missing service", W.stop_reason_to_string (W.Rejected (W.Missing_service_error long))
     ; "GitHub error", W.stop_reason_to_string (W.Rejected (W.Git_hub_error long))
     ; "busy reason", W.retry_reason_to_string (W.Publish_busy long)
+    ; ( "no response"
+      , W.retry_reason_to_string
+          (W.No_response
+             (Masc_http_client.Request_failed (Masc_http_client.Pool.Exchange_failed long))) )
     ];
   Alcotest.(check bool) "bounded" true
     (String.length text

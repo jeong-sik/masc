@@ -125,8 +125,8 @@ val stop_reason_to_string : stop_reason -> string
 (** For the log: at most {!max_logged_messages} GraphQL messages, each cut to
     {!max_logged_message_bytes}, then how many were left out. Every other
     text Hive wrote (a result's message, a [__typename], a busy reason) is
-    cut to the same bound; so is the busy reason in
-    {!retry_reason_to_string}. *)
+    cut to the same bound; so are the busy reason and the transport's
+    no-response text in {!retry_reason_to_string}. *)
 
 val max_logged_messages : int
 val max_logged_message_bytes : int

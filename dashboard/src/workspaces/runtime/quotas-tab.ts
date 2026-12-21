@@ -61,6 +61,7 @@ import { followReads } from '../../core/observer-notice'
 import { RefreshButton } from '../../components/primitives'
 import { restClockDelayMs, someRestIsOver } from './quota-rest-groups'
 import { loadSetupInventory, SETUP_INVENTORY_KEY } from './setup-inventory-read'
+import { loadGraphqlHiveStatus, readGraphqlHiveStatus } from './graphql-hive-status-read'
 import {
   canReadOperatorAccounts,
   loadProviderUsageHistory,
@@ -475,6 +476,7 @@ export function QuotasTab(props: WorkspaceViewProps) {
   const gatewaySpendObs = resourceCache.observe<KeeperGatewaySpendPayload>(QUOTAS_GATEWAY_SPEND_KEY).value
   const hostInventoryObs = resourceCache.observe<SetupInventoryPayload>(SETUP_INVENTORY_KEY).value
   const laneRunsObs = readRunningLaneRuns()
+  const hiveObs = readGraphqlHiveStatus()
 
   const [nowUnix, setNowUnix] = useState(() => Date.now() / 1000)
   const mountedRef = useRef(true)
@@ -509,6 +511,7 @@ export function QuotasTab(props: WorkspaceViewProps) {
         accountsLoad,
         loadProviderUsageHistory(providerDays, reason),
         loadSetupInventory(reason),
+        loadGraphqlHiveStatus(reason),
         resourceCache.fetch<RuntimeMetrics24hSnapshot>(
           'runtime:metrics:24h',
           async (signal) => {
@@ -771,6 +774,7 @@ export function QuotasTab(props: WorkspaceViewProps) {
         <${QuotasLimitsView}
           overview=${overview}
           enrichedScopes=${enrichedScopes}
+          hive=${hiveObs}
           nowUnix=${nowUnix}
           canManageProviders=${canManageProviders}
           adminLocked=${adminLocked}

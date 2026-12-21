@@ -70,7 +70,11 @@ tools-support = true
   let stable = check_effort "effort-kept" in
   check bool "effort kept the selected choice" true
     (stable.failure = None && stable.observed_model = Some "chosen");
+  let alias = probe "chosen" "active-alias" in
+  check bool "a retired menu can still name the active alias" true
+    (alias.failure = None && alias.observed_model = Some "qualified");
   refused (check_effort "effort-changed");
+  refused (check_effort "effort-withdrawn");
   refused (check_effort "effort-after-selection");
   refused (probe "unavailable" "unsupported")
 ;;

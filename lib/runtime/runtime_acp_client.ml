@@ -4421,22 +4421,23 @@ let initial_session ~driver ?replayed_model (info : session_info) =
    notification with only the effort options. An explicitly blank model
    clears the observation. The reply, if present, follows the notifications. *)
 let observe_options_during ?required_choice t (info : session_info) f =
-  (* A protocol model ID can have an alias. Two values of one config ID
-     are distinct choices. Keep its last explicit answer even when a later
-     menu omits the item. *)
-  let observed = Atomic.make (None, true) in
+  (* An option can disappear between mode selection and the effort reply.
+     Preserve its last explicit setting separately from the current menu.
+     When checking a named option, only that ID can resolve the choice. *)
+  let observed = Atomic.make (None, None) in
   let update options =
-    let previous, accepted = Atomic.get observed in
+    let previous, choice = Atomic.get observed in
     let next = session_after_event ~driver:t.driver (Option.value previous ~default:info)
         (Config_options_updated options) in
-    let accepted = match required_choice with
-      | None -> accepted
-      | Some (id, value) ->
-        (match find_option options id with
-         | None -> accepted
-         | Some option -> option_model option = Some value)
+    let latest = match required_choice with
+      | None -> find_model_option ~driver:t.driver options
+      | Some (id, _) -> find_option options id
     in
-    Atomic.set observed (Some next, accepted)
+    let choice = match latest with
+      | Some option -> Some (option.id, option_model option)
+      | None -> choice
+    in
+    Atomic.set observed (Some next, choice)
   in
   let* reply =
     with_session_observer t ~session_id:info.session_id
@@ -4447,12 +4448,13 @@ let observe_options_during ?required_choice t (info : session_info) f =
       f
   in
   Option.iter update reply;
-  match Atomic.get observed with
-  | latest, true -> Ok latest
-  | _, false ->
+  let latest, choice = Atomic.get observed in
+  match required_choice, choice with
+  | Some (_, expected), Some (_, actual) when actual <> Some expected ->
     Error (Protocol_error
       { stage = "session/set_config_option"
       ; detail = "the session did not keep the requested model option" })
+  | Some _, Some _ | Some _, None | None, _ -> Ok (latest, choice)
 ;;
 
 let apply_session_options
@@ -4464,17 +4466,21 @@ let apply_session_options
       ~(effort : Llm_provider.Reasoning_effort.t option)
   =
   let profile = profile_of_driver t.driver in
-  let* info =
+  let initial_choice =
+    Option.map (fun (option : config_option) -> option.id, option_model option)
+      (find_model_option ~driver:t.driver info.config_options) in
+  let* info, active_choice =
     match Option.map String.trim mode with
-    | None | Some "" -> Ok info
-    | Some desired when info.current_mode_id = Some desired -> Ok info
+    | None | Some "" -> Ok (info, initial_choice)
+    | Some desired when info.current_mode_id = Some desired -> Ok (info, initial_choice)
     | Some desired when info.available_modes = [] || List.mem desired info.available_modes ->
-      let* updated =
+      let* updated, choice =
         observe_options_during t info (fun () ->
           let* () = set_mode t ~session_id:info.session_id ~mode_id:desired in
           Ok None) in
       let info = Option.value updated ~default:info in
-      Ok { info with current_mode_id = Some desired }
+      let active = match choice with Some _ -> choice | None -> initial_choice in
+      Ok ({ info with current_mode_id = Some desired }, active)
     | Some desired ->
       Error
         (Protocol_error
@@ -4494,7 +4500,7 @@ let apply_session_options
        a shorter alias. Only a new snapshot can attest to the new identity. *)
     let selected = { info with current_model_id = Some id; reported_model_id = None } in
     let required_choice = Option.bind option_id (fun key -> require_choice key id) in
-    let* update = observe_options_during ?required_choice t selected send in
+    let* update, _ = observe_options_during ?required_choice t selected send in
     let next = match update, option_id with
       | None, _ -> { selected with config_options = option_menu info.config_options }
       | Some state, Some _ -> state
@@ -4519,28 +4525,32 @@ let apply_session_options
     match model with
     | None | Some Keep_cli_default -> unchanged
     | Some (Explicit_model m) when info.current_model_id = Some m ->
-      (match find_model_option ~driver:t.driver info.config_options with
-       | Some option when option_model option = Some m -> Ok (info, require_choice option.id m)
+      (match active_choice with
+       | Some (id, Some value) when String.equal m value -> Ok (info, require_choice id m)
        | Some _ | None -> unchanged)
     | Some (Explicit_model m) when List.mem m info.available_models ->
       select_model m (fun () ->
         let* () = set_model t ~session_id:info.session_id ~model_id:m in
         Ok None)
     | Some (Explicit_model m as requested) ->
-      (match find_model_option ~driver:t.driver info.config_options with
-       | Some option when option_model option = Some m ->
-         Ok ({ info with current_model_id = Some m }, require_choice option.id m)
-       | Some option ->
-         (match resolve_model_option_value ~driver:t.driver ~requested ~option with
-          | Some value ->
-            select_model ~option_id:option.id value (send_option ~config_id:option.id ~value)
-          | None -> unavailable m)
-       | None ->
-         if info.available_models <> [] && not require_model then
-           Log.Runtime_agent.warn
-             "skipping unsupported ACP model %S for %s (availableModels: [%s])"
-             m (driver_to_string t.driver) (String.concat ", " info.available_models);
-         unavailable m)
+      (match active_choice with
+       | Some (id, Some value) when String.equal m value ->
+         Ok ({ info with current_model_id = Some m }, require_choice id m)
+       | None | Some _ ->
+         (* A retired option can describe the current selection, but only
+            a live menu can authorize a different selection. *)
+         match find_model_option ~driver:t.driver info.config_options with
+         | Some option ->
+           (match resolve_model_option_value ~driver:t.driver ~requested ~option with
+            | Some value ->
+              select_model ~option_id:option.id value (send_option ~config_id:option.id ~value)
+            | None -> unavailable m)
+         | None ->
+           if info.available_models <> [] && not require_model then
+             Log.Runtime_agent.warn
+               "skipping unsupported ACP model %S for %s (availableModels: [%s])"
+               m (driver_to_string t.driver) (String.concat ", " info.available_models);
+           unavailable m)
   in
   let* session =
     match effort with
@@ -4558,7 +4568,7 @@ let apply_session_options
          (match resolve_effort_option_value ~driver:t.driver ~requested ~option with
           | None -> Ok selected
           | Some value ->
-            let* update =
+            let* update, _ =
               observe_options_during ?required_choice t selected
                 (send_option ~config_id:option.id ~value)
             in

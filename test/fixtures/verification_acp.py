@@ -53,7 +53,7 @@ for line in sys.stdin:
         server = message['params']['mcpServers'][0]
         choices = ['served', 'chosen']
         result = dict(sessionId='probe')
-        if scenario in ('effort-changed', 'effort-kept', 'effort-after-selection'):
+        if scenario in ('effort-changed', 'effort-kept', 'effort-after-selection', 'effort-withdrawn'):
             def options(model, effort):
                 return [dict(id='model', category='model', currentValue=model,
                              options=[dict(value=name) for name in choices]),
@@ -61,13 +61,16 @@ for line in sys.stdin:
                              options=[dict(value='low'), dict(value='high')])]
             current = 'served' if scenario == 'effort-after-selection' else 'chosen'
             result['configOptions'] = options(current, 'low')
+        elif scenario == 'active-alias':
+            result['models'] = dict(currentModelId='qualified')
+            result['configOptions'] = [dict(id='model', category='model', currentValue='chosen')]
         elif scenario in ('options', 'empty', 'accepted', 'declined', 'revoked'):
             result['configOptions'] = [dict(id='model', category='model', currentValue='served',
                                             options=[dict(value=name) for name in choices])]
         else:
             result['models'] = dict(currentModelId='served',
                                     availableModels=[dict(modelId=name) for name in choices])
-    elif method == 'session/set_mode' and scenario in ('options', 'empty'):
+    elif method == 'session/set_mode' and scenario in ('options', 'empty', 'effort-withdrawn', 'active-alias'):
         update(sessionUpdate='config_option_update',
                configOptions=[] if scenario == 'empty' else
                [dict(id='thinking', category='thinking', currentValue='off')])

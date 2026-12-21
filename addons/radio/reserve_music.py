@@ -17,7 +17,7 @@ from string import Formatter
 
 import reserve_desk
 from audio_files import AudioStamp
-from models import (AIR_TICK_SECONDS, PlaybackMode, SegmentKind, ShiftStatus, SlotFormat,
+from models import (AIR_TICK_SECONDS, PanelQueue, PlaybackMode, SegmentKind, ShiftStatus, SlotFormat,
                     TrackSource, handle, plain, read_private_file, slug, speech_label, spoken)
 from song_rotation import expand, used_in_rotation
 from station_breaks import Rotation, StationClip
@@ -118,7 +118,7 @@ class PanelProbe:
     """A private window already checked on the clock's surviving queue."""
     question: dict
     remaining: float
-    skipped: tuple[str, ...]
+    view: PanelQueue
     policy: Policy | None
 
 
@@ -209,11 +209,12 @@ class MusicReserve:
             self.aside.clear()
             self.retry.clear()
 
-    def probe_panel(self, question: dict, remaining: float, skipped: tuple[str, ...]) -> PanelProbe:
-        return PanelProbe(question, remaining, skipped, self._read_policy())
+    def probe_panel(self, question: dict, remaining: float, view: PanelQueue) -> PanelProbe:
+        return PanelProbe(question, remaining, view, self._read_policy())
 
     def _opening(self, air, ch, now, *, booking=False, probe: PanelProbe | None = None) -> Window | None:
         plan = probe.policy if probe else self.plan
+        skipped = probe.view.skipped if probe else ()
         st = air.config.station
         # Timed spots fit a return even when the station does not select songs.
         music = st.auto_dj_enabled and plan is not None and ch.id in plan.channels
@@ -237,7 +238,7 @@ class MusicReserve:
             turn = air._host_turns.get(ch.id)
             if ((not booking and air.store.announcement_seconds(ch.id, key, now) < plan.after_seconds)
                     or (turn and turn.lock.locked())
-                    or (st.one_song_ahead and air.scripts.next_song_reserved(ch.id))):
+                    or (st.one_song_ahead and air.scripts.next_song_reserved(ch.id, excluding=skipped))):
                 return None
         if ((air.stage_active_fn and air.stage_active_fn(ch.id, now))
                 or air.listener_has_priority(ch, now, for_fill=True)
@@ -278,9 +279,11 @@ class MusicReserve:
                 lead = window.seconds if booking else window.wait
             if lead <= 0:
                 return None
-            queue = air.store.queued_ownership(ch.id, excluding=probe.skipped if probe else ())
-            queued = {line["id"] for line in queue}
-            if not queued.issuperset(air.store.pending_question_ids(ch.id)):
+            queued = {line["id"] for line in air.store.queued_ownership(ch.id, excluding=skipped)}
+            pending = set(air.store.pending_question_ids(ch.id))
+            if probe:
+                pending.difference_update(probe.view.withdrawn)
+            if not queued.issuperset(pending):
                 return None
             deadline = min(deadline, now + lead)
         elif booking or air.store.count_open_panel_asks(ch.id):

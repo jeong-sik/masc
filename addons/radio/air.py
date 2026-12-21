@@ -52,6 +52,7 @@ from models import (
     PanelQueue,
     PlayPurpose,
     PlaybackMode,
+    QueueRemoval,
     ReplyDecision,
     ReportUse,
     RequestStatus,
@@ -302,6 +303,10 @@ class HeadCut(Enum):
     RECORDING = auto()  # no playable recording
     TRACK = auto()  # the song lost its introduction or its reserve place
     REPLY = auto()  # a prepared question whose answer is not ready
+
+    @property
+    def status(self) -> SegmentStatus:
+        return SegmentStatus.FAILED if self is HeadCut.RECORDING else SegmentStatus.CANCELLED
 
 
 @dataclass(frozen=True, slots=True)
@@ -2293,7 +2298,7 @@ class AirEngine:
                 if before_head:
                     # At a cut where the prefix plus this question cannot
                     # fit, the whole exchange cannot have a private window.
-                    if seg["id"] != line["id"] and self.skipped_at_cut(seg, ch, key, now, end, start):
+                    if seg["id"] != line["id"] and self.removal_at_cut(seg, ch, key, now, end, start):
                         continue
                     before_head = False
                 cut += seg["duration"]
@@ -2551,24 +2556,25 @@ class AirEngine:
                             return fill, False
                         if not window.ready and self._review_waits_for_notice(ch, st, seg, now, window.wait):
                             return None, missed_answer
-                match self.head_cut(seg, ch, key, now, end, start):
+                reason = self.head_cut(seg, ch, key, now, end, start)
+                match reason:
                     case HeadCut.PROGRAMME:
                         missed_answer = missed_answer or self._closed_reviewed_question(seg, key)
-                        self.store.finish_segment(seg["id"], SegmentStatus.CANCELLED, now)
+                        self.store.finish_segment(seg["id"], reason.status, now)
                         self.scripts.cancel_unplayed(seg["id"], "programme_changed", now)
                         continue
                     case HeadCut.NEWS:
                         self.store.expire_bulletin(seg["id"], now)
                         continue
                     case HeadCut.RECORDING:
-                        self.store.finish_segment(seg["id"], SegmentStatus.FAILED, now)
+                        self.store.finish_segment(seg["id"], reason.status, now)
                         self.scripts.cancel_unplayed(seg["id"], "recording_unavailable", now)
                         continue
                     case HeadCut.TRACK:
-                        self.store.finish_segment(seg["id"], SegmentStatus.CANCELLED, now)
+                        self.store.finish_segment(seg["id"], reason.status, now)
                         continue
                     case HeadCut.REPLY:
-                        self.store.finish_segment(seg["id"], SegmentStatus.CANCELLED, now)
+                        self.store.finish_segment(seg["id"], reason.status, now)
                         self.scripts.cancel_unplayed(seg["id"], "reply_not_ready", now)
                         missed_answer = True
                         continue
@@ -2589,11 +2595,13 @@ class AirEngine:
                 return started, False
         return None, missed_answer
 
-    def skipped_at_cut(self, seg: dict, ch: ChannelConfig, key: str | None, now: float,
-                       end: float, start: float) -> bool:
+    def removal_at_cut(self, seg: dict, ch: ChannelConfig, key: str | None, now: float,
+                       end: float, start: float) -> QueueRemoval | None:
         """Both admission steps of _next_air after any private panel hold, without side effects."""
-        return (self.head_cut(seg, ch, key, now, end, start, observe=True) is not None
-                or self.scripts.start_refused(seg, now, until=end if ch.shows else None))
+        if reason := self.head_cut(seg, ch, key, now, end, start, observe=True):
+            return (QueueRemoval.WITHDRAW_INVITATION if reason.status == SegmentStatus.CANCELLED
+                    else QueueRemoval.KEEP_INVITATION)
+        return self.scripts.start_refusal(seg, now, until=end if ch.shows else None)
 
     def head_cut(self, seg: dict, ch: ChannelConfig, key: str | None, now: float, end: float,
                  start: float, *, observe: bool = False) -> HeadCut | None:

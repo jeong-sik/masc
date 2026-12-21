@@ -16,7 +16,7 @@ import reserve_desk
 from inputs import Refusal, fields
 from models import (
     AIR_TICK_SECONDS, LIVE_QUEUE, AskState, Delivery, NewsroomKind, NewsroomStatus, PanelQueue, PlaybackMode,
-    ReplyDecision, RequestStatus, SegmentKind, SegmentStatus, SignalKind,
+    QueueRemoval, ReplyDecision, RequestStatus, SegmentKind, SegmentStatus, SignalKind,
     binding_id, identity, plain, spoken, token,
 )
 from news_wire import active_sources, selected_article
@@ -68,6 +68,20 @@ class DeliveryState(StrEnum):
     RETAINED = "retained"
     FAILED = "failed"
     WITHDRAWN = "withdrawn"
+
+
+@dataclass(frozen=True, slots=True)
+class _CancelScript:
+    reason: str
+    # Cancelling a script pair directly leaves any host invitation for reconciliation.
+    removal = QueueRemoval.KEEP_INVITATION
+
+
+@dataclass(frozen=True, slots=True)
+class _CancelSegments:
+    ids: tuple[str, ...]
+    # An unowned item goes through finish_segment(CANCELLED).
+    removal = QueueRemoval.WITHDRAW_INVITATION
 
 
 @dataclass(frozen=True)
@@ -1393,12 +1407,14 @@ class ScriptDesk:
                 self._withdraw(row, "channel_stopped")
             return self.store.cancel_queued(channel)
 
-    def next_song_reserved(self, channel: str, *, replacing_script: str | None = None) -> bool:
+    def next_song_reserved(self, channel: str, *, replacing_script: str | None = None,
+                           excluding: tuple[str, ...] = ()) -> bool:
         """An edit can reverse a temporary mismatch. Only actual withdrawal frees the slot."""
         if self.store.mode() != PlaybackMode.LIVE:
             return False
         # With timed notices a station song covers the wait. It does not take the presenter's slot.
-        if self.store.queued_song(channel, station_songs=not self.air.config.station.timed_minutes):
+        if self.store.queued_song(channel, station_songs=not self.air.config.station.timed_minutes,
+                                  excluding=excluding):
             return True
         return self.db.execute(
             """SELECT 1 FROM radio_scripts s JOIN radio_script_versions v USING(script_id, revision)
@@ -1743,36 +1759,36 @@ class ScriptDesk:
             return None
         return (seg["id"], song[0]) if song else (seg["id"],)
 
-    def start_refused(self, seg: dict, now: float, *, until: float | None) -> bool:
-        """`start_item` would cancel this item instead of starting it. Reads only."""
-        if self._repeat_cut(seg, now) is not None:
-            return True
-        row = self._queued(seg["id"])
+    def _start_cut(self, seg: dict, row: Row | None, now: float, *, until: float | None,
+                   commit: bool) -> _CancelScript | _CancelSegments | None:
+        """The same repeat limits, listener deadlines and approved script at the actual cut."""
+        if (repeated := self._repeat_cut(seg, now)) is not None:
+            return _CancelScript(self._repeat_reason()) if row else _CancelSegments(repeated)
         if row is None:
-            return (until is not None and seg["kind"] == SegmentKind.VOICE
-                    and self._late_live_song(seg, now, until) is not None)
-        return self._queue_reason(row, now, start_at=now, starting=True, commit=False) is not None
+            if (until is not None and seg["kind"] == SegmentKind.VOICE
+                    and (song := self._late_live_song(seg, now, until))):
+                return _CancelSegments((seg["id"], song))
+        elif reason := self._queue_reason(row, now, start_at=now, starting=True, commit=commit):
+            return _CancelScript(reason)
+        return None
+
+    def start_refusal(self, seg: dict, now: float, *, until: float | None) -> QueueRemoval | None:
+        cut = self._start_cut(seg, self._queued(seg["id"]), now, until=until, commit=False)
+        return cut.removal if cut else None
 
     def start_item(self, seg: dict, now: float, *, until: float | None) -> dict | None:
         """Check the exact queue item inside the station's playout transaction."""
         channel = seg["channel"]
         row = self._queued(seg["id"])
-        if (repeated := self._repeat_cut(seg, now)) is not None:
-            if row:
-                self._cancel_pair(row, self._repeat_reason(), now)
-            else:
-                for segment_id in repeated:
-                    self.store.finish_segment(segment_id, SegmentStatus.CANCELLED, now)
+        cut = self._start_cut(seg, row, now, until=until, commit=True)
+        if isinstance(cut, _CancelSegments):
+            for segment_id in cut.ids:
+                self.store.finish_segment(segment_id, SegmentStatus.CANCELLED, now)
             return None
         if row is None:
-            if (until is not None and seg["kind"] == SegmentKind.VOICE
-                    and (song := self._late_live_song(seg, now, until))):
-                self.store.finish_segment(seg["id"], SegmentStatus.CANCELLED, now)
-                self.store.finish_segment(song, SegmentStatus.CANCELLED, now)
-                return None
             return self.store.start_segment(seg["id"], now, until=until)
-        if reason := self._queue_reason(row, now, start_at=now, starting=True, commit=True):
-            self._cancel_pair(row, reason, now)
+        if isinstance(cut, _CancelScript):
+            self._cancel_pair(row, cut.reason, now)
             return None
         copy = json.loads(row["copy_json"])
         voice = seg["id"] == row["voice_segment_id"]

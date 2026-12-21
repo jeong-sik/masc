@@ -103,10 +103,17 @@ class SegmentKind(StrEnum):
     SPOT = "spot"
 
 
+class QueueRemoval(Enum):
+    """Dropping a recording need not close the question attached to it."""
+    KEEP_INVITATION = auto()
+    WITHDRAW_INVITATION = auto()
+
+
 @dataclass(frozen=True, slots=True)
 class PanelQueue:
     """The queue prefix already discarded by the clock and its media read policy."""
     skipped: tuple[str, ...] = ()
+    withdrawn: frozenset[str] = frozenset()
     observe: bool = False
 
 

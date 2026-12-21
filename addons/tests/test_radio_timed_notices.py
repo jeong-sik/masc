@@ -13,7 +13,7 @@ from test_radio_addon import MULTI_CHANNEL_TOML, _kst_ts
 import test_radio_reserve
 from clock_model import Deadline, Head
 from clock_state import world
-from models import SegmentKind, SegmentStatus, TrackSource
+from models import AskState, SegmentKind, SegmentStatus, TrackSource
 from script_desk import State, Verdict
 from station_breaks import Rotation, StationBreaks, StationClip
 from store import RadioStore
@@ -424,9 +424,21 @@ class TimedNotices(test_radio_reserve.ReserveStation):
         self.now += 1
         self.assertTrue(self.observe().world.occurrence.paid)
 
-    async def waiting_panel(self, *, missing=0, paired=0, repeated=False, hour=16, minute=30, review=False):
-        options = dict(review_prepared_replies="true", panel_review_seconds=240) if review else {}
-        self.use(timed_minutes=[minute], panel_buffer_seconds=60, panel_ask_timeout_seconds=900, **options)
+    async def approved_question(self, **words):
+        draft = await self.air.speak(**words, delivery="scripted")
+        event, = self.store.db.execute("SELECT review_event_id FROM radio_script_versions WHERE script_id=?",
+                                       (draft["script_id"],)).fetchone()
+        await self.air.scripts.review("editor", draft["script_id"], 1, Verdict.APPROVE,
+                                      "파도 소리에 관한 질문입니다.", None, event, None)
+        line, = self.store.db.execute("SELECT voice_segment_id FROM radio_scripts WHERE script_id=?",
+                                      (draft["script_id"],)).fetchone()
+        return self.store.question_for_segment(line)
+
+    async def waiting_panel(self, *, missing=0, paired=0, repeated=False, hour=16, minute=30,
+                            review=False, unanswered=False, timed=True):
+        options = dict(review_prepared_replies="true", panel_review_seconds=240) if review or unanswered else {}
+        self.use(timed_minutes=[minute] if timed else [], panel_buffer_seconds=60,
+                 panel_ask_timeout_seconds=900, **options)
         self.reel()
         self.campaign(minute=minute)
         self.now = _kst_ts(hour, minute)
@@ -449,15 +461,12 @@ class TimedNotices(test_radio_reserve.ReserveStation):
         self.air.prepare_panel = True
         words = dict(actor="host-a", text="파도가 왜 그렇게 들릴까요?", ask_guest="guest-c", consent=True)
         submission = None
+        if unanswered:
+            self.air.wired_outputs.add("panel-host-b")
+            submission = await self.approved_question(actor="host-a", text="오늘 바다는 어떤가요?",
+                                                      ask_guest="host-b", consent=True)
         if review:
-            draft = await self.air.speak(**words, delivery="scripted")
-            event, = self.store.db.execute("SELECT review_event_id FROM radio_script_versions WHERE script_id=?",
-                                           (draft["script_id"],)).fetchone()
-            await self.air.scripts.review("editor", draft["script_id"], 1, Verdict.APPROVE,
-                                          "파도 소리에 관한 질문입니다.", None, event, None)
-            line, = self.store.db.execute("SELECT voice_segment_id FROM radio_scripts WHERE script_id=?",
-                                          (draft["script_id"],)).fetchone()
-            ask = self.store.question_for_segment(line)
+            ask = await self.approved_question(**words)
             submission = await self.air.panel_reply(actor="guest-c", ask_id=ask["id"], decision="accept", consent=True,
                                                     submit_for_review=True, text="눈을 감으면 파도가 더 가까워요.")
         else:
@@ -520,10 +529,47 @@ class TimedNotices(test_radio_reserve.ReserveStation):
         line = self.store.next_queued("main")
         reading = self.observe()
         self.assertIs(self.air.reserve.plan, plan)
+        # The model sees a scheduled occurrence independent of the Python
+        # before_panel setting (RFC #60381 sections 3.5 and 6.1).
+        self.assertTrue(reading.world.occurrence.paid)
         await self.air.tick()
         self.assertEqual(self.store.current_segment()["id"], line["id"])
         self.assertIs(reading.world.head, Head.READY)
         self.assertFalse(reading.asked_ahead)
+
+    async def test_private_panel_accounts_for_the_invitation_cancelled_before_its_cut(self):
+        self.configure(before_panel=True)
+        earlier = await self.waiting_panel(hour=23, minute=54, unanswered=True)
+        reading = self.observe()
+        self.assertEqual(self.store.get_panel_ask(earlier["id"])["state"], AskState.OPEN)
+        await self.air.tick()
+        self.assertEqual(self.store.get_panel_ask(earlier["id"])["state"], AskState.WITHDRAWN)
+        self.assertEqual(self.store.current_segment()["audio_file"], "campaign.mp3")
+        self.assertIs(reading.world.head, Head.NONE)
+        self.assertTrue(reading.asked_ahead)
+
+    async def test_private_panel_does_not_withdraw_an_invitation_on_recording_failure(self):
+        self.configure(before_panel=True)
+        earlier = await self.waiting_panel(hour=23, minute=54, unanswered=True)
+        question = self.store.get_segment(earlier["ask_segment_id"])
+        (self.store.audio_dir / question["audio_file"]).unlink()
+        second = self.store.queued_segments()[1]
+        reading = self.observe()
+        await self.air.tick()
+        self.assertEqual(self.store.get_segment(question["id"])["status"], SegmentStatus.FAILED)
+        self.assertEqual(self.store.current_segment()["id"], second["id"])
+        self.assertIs(reading.world.head, Head.READY)
+        self.assertFalse(reading.asked_ahead)
+
+    async def test_private_panel_releases_the_single_song_slot_after_a_lost_introduction(self):
+        self.configure(before_panel=True)
+        await self.waiting_panel(missing=6, paired=296, timed=False)
+        reading = self.observe()
+        self.assertTrue(self.air.scripts.next_song_reserved("main"))
+        await self.air.tick()
+        self.assertEqual(self.store.current_segment()["audio_file"], "campaign.mp3")
+        self.assertIs(reading.world.head, Head.NONE)
+        self.assertTrue(reading.asked_ahead)
 
     async def test_private_panel_can_use_a_whole_notice_without_a_rotation_draw(self):
         await self.waiting_panel()

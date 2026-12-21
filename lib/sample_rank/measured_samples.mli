@@ -18,3 +18,19 @@ val reader : population:t -> t -> summary option
     a sizing hint. The rounded p50 and p95 use {!Tool_rank_laws.rank}.
     An empty collection gives [None]. Reads preserve the input collection.
     A reader can be reused sequentially across collections. *)
+
+type rule = Tool_rank_laws.rule =
+  | Rounded
+  | Nearest_rank
+  | Linear
+(** [Rounded] selects the nearest sample to p times the last index, with
+    ties going up. [Nearest_rank] selects the first sample covering p of the
+    population. [Linear] interpolates between the adjacent indices. *)
+
+val percentile_in_place : rule -> Tool_rank_laws.percentile -> t -> float option
+(** Select one position, rearranging the collection's internal storage.
+    Requires exclusive access. Empty populations give [None]. *)
+
+val summary_in_place : rule -> tail:Tool_rank_laws.percentile -> t -> summary option
+(** Select the median, tail and maximum under the same ownership rules.
+    Both operations preserve all observations and accept subsequent writes. *)

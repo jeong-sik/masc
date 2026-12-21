@@ -59,10 +59,11 @@ Definition nearest_rank (p : percentile) (population : nat) : option nat :=
     position on [0, n-1]. The weight of the upper sample is in hundredths. *)
 Definition fraction p last :=
   Init.Nat.modulo (Init.Nat.modulo last scale * percent p) scale.
+Definition linear_lower p last := position p last Linear.
 Definition linear_rank (p : percentile) (population : nat) : option (nat * nat) :=
   match population with
   | O => None
-  | S last => Some (position p last Linear, fraction p last)
+  | S last => Some (linear_lower p last, fraction p last)
   end.
 
 Lemma hundred_division n :
@@ -156,7 +157,7 @@ Theorem linear_rank_spec p n r w :
 Proof.
   destruct n as [|last].
   - cbn [linear_rank]. split. discriminate. lia.
-  - cbn [linear_rank]. rewrite Nat.sub_1_r. cbn [Nat.pred].
+  - cbn [linear_rank]. unfold linear_lower. rewrite Nat.sub_1_r. cbn [Nat.pred].
     pose proof (position_bound p last Linear).
     pose proof (linear_position p last).
     split.
@@ -206,6 +207,16 @@ Proof.
   pose proof (nearest P95 last).
   pose proof (nearest P99 last).
   unfold percent, scale, half, ten in *. lia.
+Qed.
+
+(** Both two-position selectors can take any public percentile as the
+    second argument and the median as the first, including equal indices. *)
+Theorem median_precedes_tail p last :
+  rounded P50 last <= rounded p last /\ coverage P50 last <= coverage p last.
+Proof.
+  pose proof (nearest P50 last). pose proof (nearest p last).
+  pose proof (coverage_bracket P50 last). pose proof (coverage_bracket p last).
+  destruct p; unfold percent, scale, half, ten in *; lia.
 Qed.
 
 (** Only the remainder is multiplied before division. This establishes

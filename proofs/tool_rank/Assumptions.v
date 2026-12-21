@@ -28,3 +28,4 @@ Print Assumptions linear_position.
 Print Assumptions linear_rank_spec.
 Print Assumptions linear_upper_in_range.
 Print Assumptions Composition.observed_coverage_after_batching.
+Print Assumptions median_precedes_tail.

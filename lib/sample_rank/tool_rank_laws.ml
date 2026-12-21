@@ -83,12 +83,17 @@ let nearest_rank p population =
 let fraction p last =
   (mod) (( * ) ((mod) last scale) (percent p)) scale
 
+(** val linear_lower : percentile -> int -> int **)
+
+let linear_lower p last =
+  position p last Linear
+
 (** val linear_rank : percentile -> int -> (int * int) option **)
 
 let linear_rank p population =
   (fun z s n -> if n <= 0 then z () else s (n - 1))
     (fun _ -> None)
-    (fun last -> Some ((position p last Linear), (fraction p last)))
+    (fun last -> Some ((linear_lower p last), (fraction p last)))
     population
 
 type targets =

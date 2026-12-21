@@ -224,12 +224,11 @@ class _Booking:
         reel = self.reel
         # With independent minutes, overlapping windows can have distinct
         # slots. Report the oldest outstanding one. Playout owns the draw.
-        due = (entry.slot for entry in self.bookings
-               if entry.due(remaining=self.remaining, last_slot=self.last, recent=self.recent)
-               and reel.can_supply(entry.clip.filename))
-        slot = min(due, default=None)
-        if slot is not None:
-            return Occurrence(slot, True)
+        openings = self.bookings if self.slot is not None else sorted(self.bookings, key=lambda entry: entry.slot)
+        for entry in openings:
+            if (entry.due(remaining=self.remaining, last_slot=self.last, recent=self.recent)
+                    and reel.can_supply(entry.clip.filename)):
+                return Occurrence(entry.slot, True)
         if self.slot is None:
             return None
         notices = reel.notices(ch.id, now, st.tz(), remaining=self.remaining, observe=True)
@@ -382,7 +381,8 @@ def world(air: AirEngine, ch: ChannelConfig, st: StationConfig, now: float,
         deadlines.append((slot_end, Deadline.SLOT_END))
     timed = next_timed_minute(st.timed_minutes, now, tz) if st.timed_minutes else None
     if not st.timed_minutes and air.breaks:
-        timed = air.breaks.next_timed_at(ch.id, now, tz, st.timed_window_seconds)
+        timed = air.breaks.next_timed_at(ch.id, now, tz, st.timed_window_seconds,
+                                         until=min(at for at, _ in deadlines))
     if timed is not None:
         deadlines.append((timed, Deadline.TIMED_MINUTE))
     if window is not None:

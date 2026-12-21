@@ -597,6 +597,29 @@ class TimedNotices(test_radio_reserve.ReserveStation):
         draw.assert_not_called()
         self.assertFalse(self.air.breaks.recent)
 
+    def test_individual_booking_starts_at_the_first_valid_hour(self):
+        self.use(timed_minutes=[])
+        self.reel()
+        self.now = _kst_ts(16, 30) - 10
+        self.add_clip(StationClip("A", "A", "station-ad.mp3", 10, None,
+                                  Rotation("ad", start=_kst_ts(17, 0), end=_kst_ts(20, 0), minute=30)))
+        self.assertEqual(self.observe().world.left, _kst_ts(17, 30) - self.now)
+        self.add_clip(StationClip("B", "B", "station-ad-b.mp3", 10, None,
+                                  Rotation("ad", start=_kst_ts(17, 0), end=_kst_ts(20, 0), minute=0)))
+        self.assertEqual(self.observe().world.left, _kst_ts(17, 0) - self.now)
+
+    def test_individual_booking_stops_after_the_first_available_clip_in_the_slot(self):
+        self.use(timed_minutes=[30])
+        self.now = _kst_ts(16, 30)
+        self.reel()
+        self.campaign()
+        self.add_clip(StationClip("A", "A", "station-other.mp3", 10, None, Rotation("ad", minute=30)))
+        (self.store.audio_dir / "station-other.mp3").unlink()
+        reel = self.air.breaks
+        with patch.object(reel, "_master", wraps=reel._master) as check:
+            self.assertTrue(self.observe().world.occurrence.paid)
+        check.assert_not_called()
+
     def test_individual_bookings_only_count_the_fitting_occurrence(self):
         self.use(timed_minutes=[])
         self.now = _kst_ts(23, 59) + 51

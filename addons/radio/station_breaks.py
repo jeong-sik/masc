@@ -319,18 +319,35 @@ class StationBreaks:
         if not found and shortest is not None:
             yield shortest
 
-    def next_timed_at(self, channel: str, after: float, tz, window: int) -> float | None:
-        """The next hourly minute, later than `after`, at which a timed spot may air here."""
-        if self.suspended:
+    def next_timed_at(self, channel: str, after: float, tz, window: int, *,
+                      until: float | None = None) -> int | None:
+        """Find the next opening. A bounded forecast also covers a calendar change before its deadline."""
+        if self.suspended or not self._hourly:
             return None
         second = math.floor(after)
         local = datetime.fromtimestamp(second, tz)
-        slots = []
+        earliest = None
         for clip in self._hourly:
-            slot = _hourly_slot(clip.rotation.minute, second, local) + 3600
-            if clip.rotation.due_at(slot, tz, window) == slot and clip.rotation.eligible(channel, slot, tz, clip.duration):
-                slots.append(slot)
-        return min(slots, default=None)
+            rule = clip.rotation
+            if rule.channels and channel not in rule.channels:
+                continue
+            slot = _hourly_slot(rule.minute, second, local) + 3600
+            if rule.start is not None and slot < rule.start:
+                if until is None or rule.start >= until:
+                    continue
+                # Start is inclusive, including an exact whole-minute boundary.
+                prior = math.ceil(rule.start) - 1
+                slot = _hourly_slot(rule.minute, prior, datetime.fromtimestamp(prior, tz)) + 3600
+            while (until is None or slot < until) and (earliest is None or slot < earliest):
+                if rule.end is not None and slot + clip.duration > rule.end:
+                    break
+                if rule.due_at(slot, tz, window) == slot and rule.eligible(channel, slot, tz, clip.duration):
+                    earliest = slot
+                    break
+                if until is None:
+                    break
+                slot = _hourly_slot(rule.minute, slot, datetime.fromtimestamp(slot, tz)) + 3600
+        return earliest
 
     def status(self, channel: str, now: float, tz) -> dict:
         local = datetime.fromtimestamp(now, tz)

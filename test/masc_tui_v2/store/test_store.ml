@@ -25280,6 +25280,7 @@ let test_layer2_pane_scroll_nav_wayfinding () =
           | _ -> false) (Cmd.flatten cmds)));
 
   (* #18d: Tools_keeper_skills pane 0 preserves scroll_offset when pane 1 skills is empty *)
+  let tools_owner = sample_keeper "alpha" in
   let tools_snap : Wire_runtime.tools_dashboard_snapshot =
     {
       is_warming = false;
@@ -25291,7 +25292,7 @@ let test_layer2_pane_scroll_nav_wayfinding () =
         Some
           (Wire_runtime.Keeper_surface_available
              {
-               keeper_name = "alpha";
+               keeper_name = tools_owner.name;
                runtime_id = "rt-1";
                tool_delivery = "inline";
                tool_surface_bytes = 1024;
@@ -25312,8 +25313,9 @@ let test_layer2_pane_scroll_nav_wayfinding () =
       keeper_cleanup_summary = None;
     }
   in
-  let m_tks =
+  let tools_model keepers =
     let base = Model.initial ~auth_session:Rbac.admin_session ~cols:140 ~rows:26 () in
+    let fleet = Fleet_store.apply_roster ~observed_at:t0 (roster_of keepers) base.fleet in
     let runtime =
       {
         (base.runtime
@@ -25324,12 +25326,22 @@ let test_layer2_pane_scroll_nav_wayfinding () =
         scroll_offset = 3;
       }
     in
-    { base with nav = { base.nav with workspace = Nav.Runtime; pane_index = 0 }; runtime }
+    { base with nav = { base.nav with workspace = Nav.Runtime; pane_index = 0 }; fleet; runtime }
   in
-  let m_tks_clamped = Update_nav.clamp_for_pane m_tks in
+  let m_tks_clamped = Update_nav.clamp_for_pane (tools_model [ tools_owner ]) in
+  Alcotest.(check (option string)) "the roster selects the loaded surface owner"
+    (Some tools_owner.name) (Model.tools_surface_keeper m_tks_clamped);
   Alcotest.(check int)
     "#18d: Tools_keeper_skills pane 0 clamp_for_pane keeps scroll_offset=3" 3
     m_tks_clamped.runtime.scroll_offset;
+  List.iter
+    (fun (keepers, selected) ->
+      let clamped = Update_nav.clamp_for_pane (tools_model keepers) in
+      Alcotest.(check (option string)) "the snapshot cannot nominate its own Keeper"
+        selected (Model.tools_surface_keeper clamped);
+      Alcotest.(check int) "an unselected surface cannot retain a tools scroll"
+        0 clamped.runtime.scroll_offset)
+    [ [], None; [ sample_keeper "bravo" ], Some "bravo" ];
 
   (* #20b & #20c: Verification_inspector tab resets on open_inspector; has_active_memory_reading is scoped *)
   let m_vtab =

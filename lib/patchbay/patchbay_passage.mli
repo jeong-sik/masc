@@ -28,6 +28,12 @@ type not_delivered =
   | Operator_patch_required
       (** The Keeper takes rows only from a patch that declares
           [operator_authority = true], and this cable's patch does not. *)
+  | Owner_mismatch
+      (** The cable's patch belongs to one person and the Keeper to
+          another. *)
+  | Patch_owner_inactive
+      (** The person the cable's patch belongs to is disabled, held or no
+          longer known, so the patch reaches no Keeper. *)
   | Addon_not_live  (** The add-on has no live instance. *)
   | Addon_ambiguous  (** The add-on has more than one live instance. *)
   | Goal_links_unread
@@ -46,7 +52,8 @@ type not_delivered =
           or a Keeper's declaration could not be read: the group is not
           known to have no member. *)
   | Keeper_owner_unread
-      (** Whose Keeper the receiver is could not be read. Until it can, a
+      (** Whose Keeper the receiver is, or whether the person the cable's
+          patch belongs to is active, could not be read. Until it can, a
           Keeper takes rows only from a patch that declares
           [operator_authority = true], and this cable's patch does not. *)
   | Quorum_short

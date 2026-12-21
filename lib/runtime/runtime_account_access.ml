@@ -611,17 +611,57 @@ let trusted_engine_keeper_admission (trusted : Authz_zone.trusted) engine_name =
       else Owner_disabled { owner; keeper_id }
 ;;
 
-let engine_keeper_admission_in publication engine_name =
-  match publication with
-  | Unpublished | Published (Host_tool _) -> Unregistered_keeper
-  | Test_operator _ -> Registered_operator_keeper
+type reading =
+  | Without_people
+  | Operator_only
+  | Records_unread
+  | Records of Authz_zone.trusted
+
+let reading_of = function
+  | Unpublished | Published (Host_tool _) -> Without_people
+  | Test_operator _ -> Operator_only
   | Published (Multi_account { zone; base_path = _; now = _ }) ->
     (match Authz_zone.read zone with
-     | Error (_ : Authz_zone.uncertain) -> Authz_uncertain
-     | Ok trusted -> trusted_engine_keeper_admission trusted engine_name)
+     | Error (_ : Authz_zone.uncertain) -> Records_unread
+     | Ok trusted -> Records trusted)
+;;
+
+let read_once () = reading_of (Atomic.get state)
+
+let engine_keeper_admission_of reading engine_name =
+  match reading with
+  | Without_people -> Unregistered_keeper
+  | Operator_only -> Registered_operator_keeper
+  | Records_unread -> Authz_uncertain
+  | Records trusted -> trusted_engine_keeper_admission trusted engine_name
+;;
+
+let engine_keeper_admission_in publication engine_name =
+  engine_keeper_admission_of (reading_of publication) engine_name
 ;;
 
 let engine_keeper_admission engine_name = engine_keeper_admission_in (Atomic.get state) engine_name
+
+type patch_owner_standing =
+  | Patch_owner_active
+  | Patch_owner_inactive
+  | Patch_owner_unread
+
+(* A server that does not run people's Keepers has no active person: waiting
+   there would wait for a publication that never comes. The multi-account
+   server publishes before it starts the engine, so no patch is routed
+   before people can be read. *)
+let patch_owner_standing_of reading owner =
+  match reading, Authz_types.User_id.of_string owner with
+  | (Without_people | Operator_only), _ | (Records_unread | Records _), Error (_ : Authz_id.error)
+    -> Patch_owner_inactive
+  | Records_unread, Ok (_ : Authz_types.User_id.t) -> Patch_owner_unread
+  | Records trusted, Ok user_id ->
+    let authz_state = (trusted :> Authz_zone.snapshot).Authz_zone.state in
+    if principal_active_and_unheld authz_state user_id
+    then Patch_owner_active
+    else Patch_owner_inactive
+;;
 
 let active_authz_keeper_names () =
   match Atomic.get state with

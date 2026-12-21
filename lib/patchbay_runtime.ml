@@ -172,20 +172,13 @@ let engine_admits (owner : Runtime_account_access.engine_keeper_admission) =
   | Runtime_account_access.Unregistered_keeper ->
       false
 
-(* One reading of each Keeper's owner for a routing step. Who is a group's
-   member, the engine's answer and the reason the passage record gives for
-   it come from the same reading. *)
-let owner_readings () =
-  let read = Hashtbl.create 8 in
-  fun keeper_name ->
-    match Hashtbl.find_opt read keeper_name with
-    | Some owner -> owner
-    | None ->
-        let owner =
-          Runtime_account_access.engine_keeper_admission keeper_name
-        in
-        Hashtbl.replace read keeper_name owner;
-        owner
+(* The standing of a patch owner, in the reading its Keepers' owners come
+   from. *)
+let owner_standing_in reading owner : Patchbay_loop_laws.Recipients.standing =
+  match Runtime_account_access.patch_owner_standing_of reading owner with
+  | Runtime_account_access.Patch_owner_active -> Patchbay_loop_laws.Recipients.Active
+  | Runtime_account_access.Patch_owner_inactive -> Patchbay_loop_laws.Recipients.Inactive
+  | Runtime_account_access.Patch_owner_unread -> Patchbay_loop_laws.Recipients.Unread_owner
 
 (* Whether the engine starts [keeper_name] now. While the zone is uncertain
    it starts none, and the Keeper may turn out unowned once the zone can be
@@ -307,7 +300,11 @@ let read_group_members ~owner_of ~base_path ~config_root :
 
 let load_group_members ~base_path ~config_root =
   fst
-    (read_group_members ~owner_of:(owner_readings ()) ~base_path ~config_root)
+    (read_group_members
+       ~owner_of:
+         (Runtime_account_access.engine_keeper_admission_of
+            (Runtime_account_access.read_once ()))
+       ~base_path ~config_root)
 
 (* Only a failed roster scan obscures the entire group. A declaration
    that could not be read is considered separately, after each cable's
@@ -962,7 +959,7 @@ type refusal =
 
 let refusal_detail = function
   | Await_members -> "group membership is uncertain"
-  | Await_owner -> "the Keeper owner could not be read"
+  | Await_owner -> "whose Keeper or patch it is could not be read"
   | Await_gate -> "a gate could not be decided"
   | Await_goal_links -> "the Task Goal links could not be read"
   | Keeper_retryable detail | Settled detail -> detail
@@ -1264,7 +1261,7 @@ type host_emit =
   (unit, string) result
 
 let execute_effect ~(config : Workspace.config) ~now ?happened_at ?outcome
-    ~(emit : host_emit) ~walk_exits ~owner_of ~members_unread
+    ~(emit : host_emit) ~walk_exits ~members_unread
     (effect_ : Patchbay_engine.dispatched_effect) : delivery_outcome =
   let line ~patch_id ~cable_id ~ends ~envelope ~receiver outcome =
     record_passage ~config ~now ~patch_id ~cable_id ~ends ~envelope ~receiver
@@ -1289,28 +1286,34 @@ let execute_effect ~(config : Workspace.config) ~now ?happened_at ?outcome
              ~ends ~also_via ~envelope)
         envelope
   | Patchbay_engine.Withheld_from_keeper
-      { keeper_name; patch_id; cable_id; ends; wake; envelope } ->
+      { keeper_name; patch_id; cable_id; ends; wake; envelope; held } ->
+      let withheld reason detail =
+        Log.Keeper.info
+          "patchbay_runtime: event withheld, %s keeper=%s patch=%s cable=%s \
+           event=%s"
+          detail keeper_name patch_id cable_id envelope.event_id;
+        Delivery_not_delivered reason
+      in
       let decision =
-        match owner_of keeper_name with
-        | Runtime_account_access.Authz_uncertain when keeper_absent ~config keeper_name ->
+        match held with
+        | Patchbay_engine.Awaits_reading when keeper_absent ~config keeper_name ->
             Delivery_not_delivered Patchbay_passage.Keeper_absent
-        | Runtime_account_access.Authz_uncertain ->
+        | Patchbay_engine.Awaits_reading ->
             Log.Keeper.warn
-              "patchbay_runtime: event withheld, whose keeper it is could not \
-               be read and the patch declares no operator_authority keeper=%s \
-               patch=%s cable=%s event=%s"
+              "patchbay_runtime: event withheld, the authorization records \
+               that say whose Keeper or patch it is could not be read \
+               keeper=%s patch=%s cable=%s event=%s"
               keeper_name patch_id cable_id envelope.event_id;
             Delivery_refused Await_owner
-        | Runtime_account_access.Active_person_keeper _
-        | Runtime_account_access.Owner_disabled _
-        | Runtime_account_access.Registered_operator_keeper
-        | Runtime_account_access.Unregistered_keeper ->
-            Log.Keeper.info
-              "patchbay_runtime: event withheld, the keeper takes rows only \
-               from patches with operator_authority keeper=%s patch=%s \
-               cable=%s event=%s"
-              keeper_name patch_id cable_id envelope.event_id;
-            Delivery_not_delivered Patchbay_passage.Operator_patch_required
+        | Patchbay_engine.Withheld Patchbay_loop_laws.Recipients.Operator_patch_required ->
+            withheld Patchbay_passage.Operator_patch_required
+              "the keeper takes rows only from patches with operator_authority"
+        | Patchbay_engine.Withheld Patchbay_loop_laws.Recipients.Owner_mismatch ->
+            withheld Patchbay_passage.Owner_mismatch
+              "the patch belongs to another person than the keeper"
+        | Patchbay_engine.Withheld Patchbay_loop_laws.Recipients.Patch_owner_inactive ->
+            withheld Patchbay_passage.Patch_owner_inactive
+              "the person the patch belongs to is not active"
       in
       line ~patch_id ~cable_id ~ends ~envelope
         ~receiver:(Patchbay_passage.Keeper { name = keeper_name; wake })
@@ -1476,13 +1479,13 @@ let execute_effect ~(config : Workspace.config) ~now ?happened_at ?outcome
    leaves the lines already added as they are, so the screens are told on
    that way out too. *)
 let execute_effects ~config ~now ?happened_at ?outcome ~emit ~walk_exits
-    ~owner_of ~members_unread ~announce effects =
+    ~members_unread ~announce effects =
   match
     List.fold_left
       (fun answered effect_ ->
         ( effect_,
           execute_effect ~config ~now ?happened_at ?outcome ~emit ~walk_exits
-            ~owner_of ~members_unread effect_ )
+            ~members_unread effect_ )
         :: answered)
       [] effects
   with
@@ -1881,7 +1884,12 @@ let rec plan ~(config : Workspace.config) ?now ?happened_at ?goal_links
         run = (fun (_ : Patchbay_engine.dispatched_effect list) -> []);
       }
   | _ :: _ ->
-      let owner_of = owner_readings () in
+      (* One reading of the authorization records for the step: who is a
+         group's member, whose Keeper each one is, the standing of each patch
+         owner and the reason the passage record gives come from the same
+         records. *)
+      let reading = Runtime_account_access.read_once () in
+      let owner_of = Runtime_account_access.engine_keeper_admission_of reading in
       let members, unread =
         read_group_members ~owner_of ~base_path:config.base_path ~config_root
       in
@@ -1906,6 +1914,7 @@ let rec plan ~(config : Workspace.config) ?now ?happened_at ?goal_links
           ~owner_of_subject
           ~eval_gate:(gate_reader ~config ~rosters ~members_unread ~group_scan ~unread_members)
           ~receiver:(fun keeper_name -> receiver_of (owner_of keeper_name))
+          ~owner_standing:(owner_standing_in reading)
           ~unread_members
           ~unread_aliases:unread.aliases
           ~source_unread:(source_unread ~owner_of unread)
@@ -1920,7 +1929,7 @@ let rec plan ~(config : Workspace.config) ?now ?happened_at ?goal_links
       let run effects =
         execute_effects ~config ~now ?happened_at ?outcome
           ~emit:(emit_for_host ~config) ~walk_exits:(walk_exits ~config)
-          ~owner_of ~members_unread
+          ~members_unread
           ~announce:(fun () ->
             match effects with
             | [] -> ()

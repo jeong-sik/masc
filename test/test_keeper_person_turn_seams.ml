@@ -1403,6 +1403,21 @@ streaming = true
                 true
                 (Masc.Keeper_runtime.autoboot_exclusion_reason cfg "unregistered-keeper"
                  = Some Masc.Keeper_runtime.Autoboot_disabled);
+              let standing reading (person : person_fixture) =
+                match
+                  Access.patch_owner_standing_of reading (User_id.to_string person.user_id)
+                with
+                | Access.Patch_owner_active -> "active"
+                | Access.Patch_owner_inactive -> "inactive"
+                | Access.Patch_owner_unread -> "unread"
+              in
+              (* A patch owner's standing and whose Keeper a name is come from
+                 one reading of the records. *)
+              let before = Access.read_once () in
+              Alcotest.(check (pair string string))
+                "an active person's patches may send rows, bob's too before he is disabled"
+                ("active", "active")
+                (standing before alice, standing before bob);
               (* Disable bob and verify owner-disabled exclusion across admission/keeper_up/boot *)
               commit
                 zone
@@ -1418,6 +1433,19 @@ streaming = true
                  Alcotest.(check bool) "disabled keeper matches bob" true
                    (Keeper_id.equal keeper_id bob.keeper_id)
                | _ -> Alcotest.fail "expected Owner_disabled after disabling bob");
+              let after = Access.read_once () in
+              Alcotest.(check (list string))
+                "a disabled person's patches send no rows; an earlier reading still \
+                 answers as it read"
+                [ "inactive"; "active"; "active" ]
+                [ standing after bob; standing before bob; standing after alice ];
+              Alcotest.(check bool)
+                "the reading that says bob is inactive says his Keeper's owner is disabled"
+                true
+                (match Access.engine_keeper_admission_of after bob.engine_name with
+                 | Access.Owner_disabled _ -> true
+                 | Access.Registered_operator_keeper | Access.Active_person_keeper _
+                 | Access.Unregistered_keeper | Access.Authz_uncertain -> false);
               Alcotest.(check bool)
                 "active_authz_keeper_names drops disabled bob"
                 false

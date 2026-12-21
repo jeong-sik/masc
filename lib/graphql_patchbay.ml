@@ -193,6 +193,8 @@ type undelivered_reason =
   | Reason_receiver_refused
   | Reason_keeper_absent
   | Reason_operator_patch_required
+  | Reason_owner_mismatch
+  | Reason_patch_owner_inactive
   | Reason_addon_not_live
   | Reason_addon_ambiguous
   | Reason_goal_links_unread
@@ -213,6 +215,10 @@ let undelivered_reason_of : Patchbay_passage.undelivered -> undelivered_reason =
       Reason_keeper_absent
   | Patchbay_passage.Withheld Patchbay_passage.Operator_patch_required ->
       Reason_operator_patch_required
+  | Patchbay_passage.Withheld Patchbay_passage.Owner_mismatch ->
+      Reason_owner_mismatch
+  | Patchbay_passage.Withheld Patchbay_passage.Patch_owner_inactive ->
+      Reason_patch_owner_inactive
   | Patchbay_passage.Withheld Patchbay_passage.Addon_not_live ->
       Reason_addon_not_live
   | Patchbay_passage.Withheld Patchbay_passage.Addon_ambiguous ->
@@ -238,6 +244,8 @@ let undelivered_reason_name = function
   | Reason_receiver_refused -> "RECEIVER_REFUSED"
   | Reason_keeper_absent -> "KEEPER_ABSENT"
   | Reason_operator_patch_required -> "OPERATOR_PATCH_REQUIRED"
+  | Reason_owner_mismatch -> "OWNER_MISMATCH"
+  | Reason_patch_owner_inactive -> "PATCH_OWNER_INACTIVE"
   | Reason_addon_not_live -> "ADDON_NOT_LIVE"
   | Reason_addon_ambiguous -> "ADDON_AMBIGUOUS"
   | Reason_goal_links_unread -> "GOAL_LINKS_UNREAD"

@@ -46,6 +46,10 @@ type gate_reading = Cable.gate =
   | Gate_shuts
   | Gate_unread
 
+type held =
+  | Awaits_reading
+  | Withheld of Patchbay_loop_laws.Recipients.withhold
+
 type dispatched_effect =
   | Wake_keeper of {
       keeper_name : string;
@@ -64,6 +68,7 @@ type dispatched_effect =
       ends : Patchbay_signal.cable_ends;
       wake : Patchbay_first_class.wake_mode;
       envelope : Patchbay_signal.trigger_envelope;
+      held : held;
     }
   | Withheld_goal_links_unread of {
       patch_id : string;
@@ -765,24 +770,31 @@ let route ~reach ~patches ~rosters ~owner_of_subject ~eval_gate
           operator_authority = vouched patch keeper_name;
         }
     in
-    let withheld_from keeper_name =
-      Withheld_from_keeper
-        {
-          keeper_name;
-          patch_id = patch.id;
-          cable_id = cable.id;
-          ends = Patchbay_signal.ends_of_cable cable;
-          wake = cable.wake;
-          envelope = env;
-        }
+    (* What the row does at [keeper_name]: a wake when the patch is admitted
+       there, otherwise why it is held. The names a group withholds from are
+       the ones the same verdict did not admit. *)
+    let reach keeper_name =
+      let withheld held =
+        Withheld_from_keeper
+          {
+            keeper_name;
+            patch_id = patch.id;
+            cable_id = cable.id;
+            ends = Patchbay_signal.ends_of_cable cable;
+            wake = cable.wake;
+            envelope = env;
+            held;
+          }
+      in
+      match verdict patch keeper_name with
+      | Patchbay_loop_laws.Recipients.Allow (_ : bool) -> wake_for keeper_name
+      | Await -> withheld Awaits_reading
+      | Withhold reason -> withheld (Withheld reason)
     in
     match cable.to_jack.target with
     | Patchbay_first_class.Mod_keeper keeper_name -> (
         match cable.to_jack.port with
-        | Patchbay_first_class.In_keeper_inbox ->
-            if not (can_wake patch keeper_name)
-            then [ withheld_from keeper_name ]
-            else [ wake_for keeper_name ]
+        | Patchbay_first_class.In_keeper_inbox -> [ reach keeper_name ]
         (* The guest inbox sends the reply; the engine delivers nothing. *)
         | Patchbay_first_class.In_group_dispatch_one
         | Patchbay_first_class.In_group_route_owner
@@ -828,7 +840,7 @@ let route ~reach ~patches ~rosters ~owner_of_subject ~eval_gate
         let hand_to_one () =
           hand_to_group 1 (fun () ->
             match ranked_members ~event_id:env.event_id withheld_eligible () with
-            | name :: _ -> [withheld_from name]
+            | name :: _ -> [reach name]
             | [] -> (match members with [] -> [no_member] | _ :: _ -> []))
         in
         match scan with
@@ -850,7 +862,7 @@ let route ~reach ~patches ~rosters ~owner_of_subject ~eval_gate
                     ~eligible:(List.length eligible) ~possible in
                 match owner_target ~forced:None patch cable env gid None candidates seat with
                 | Roles.Named owner -> [wake_for owner]
-                | Roles.Restricted owner -> [withheld_from owner]
+                | Roles.Restricted owner -> [reach owner]
                 | Roles.Unresolved -> [retry Membership]
                 | Roles.By_rank -> hand_to_one ())
             | Patchbay_first_class.In_group_broadcast ->
@@ -862,7 +874,7 @@ let route ~reach ~patches ~rosters ~owner_of_subject ~eval_gate
                  | [], [] -> [ no_member ]
                  | _ ->
                    List.map (fun (keeper_name, _) -> wake_for keeper_name) eligible
-                   @ List.map (fun (keeper_name, _) -> withheld_from keeper_name) withheld_eligible
+                   @ List.map (fun (keeper_name, _) -> reach keeper_name) withheld_eligible
                    @ rest)
             | Patchbay_first_class.In_group_quorum required ->
                 hand_to_group required (fun () ->

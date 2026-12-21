@@ -14,6 +14,8 @@ export type CableUndeliveredReason =
   | 'receiver_refused'
   | 'keeper_absent'
   | 'operator_patch_required'
+  | 'owner_mismatch'
+  | 'patch_owner_inactive'
   | 'addon_not_live'
   | 'addon_ambiguous'
   | 'goal_links_unread'
@@ -35,6 +37,10 @@ export function decodeUndeliveredReason(raw: PatchbayUndeliveredReason): Result<
       return ok('keeper_absent')
     case 'OPERATOR_PATCH_REQUIRED':
       return ok('operator_patch_required')
+    case 'OWNER_MISMATCH':
+      return ok('owner_mismatch')
+    case 'PATCH_OWNER_INACTIVE':
+      return ok('patch_owner_inactive')
     case 'ADDON_NOT_LIVE':
       return ok('addon_not_live')
     case 'ADDON_AMBIGUOUS':
@@ -72,6 +78,10 @@ export function undeliveredText(reason: CableUndeliveredReason): string {
       return '그 이름의 Keeper 가 없음'
     case 'operator_patch_required':
       return '운영자 권한 패치만 받는 Keeper'
+    case 'owner_mismatch':
+      return '다른 사람의 패치라 받지 않는 Keeper'
+    case 'patch_owner_inactive':
+      return '패치 주인의 계정이 꺼짐'
     case 'addon_not_live':
       return 'Add-on 이 떠 있지 않음'
     case 'addon_ambiguous':
@@ -87,7 +97,7 @@ export function undeliveredText(reason: CableUndeliveredReason): string {
     case 'group_members_unread':
       return '그룹 구성원을 읽지 못함'
     case 'keeper_owner_unread':
-      return '누구의 Keeper 인지 읽지 못함'
+      return '누구의 Keeper·패치인지 읽지 못함'
     case 'quorum_short':
       return '받을 구성원이 합동 인원보다 적음'
     case 'gate_unread':

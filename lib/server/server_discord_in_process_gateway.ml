@@ -2,6 +2,7 @@
 
 module Gw = Discord_gateway_client
 module State = Channel_gate_discord_state
+module Model_menu = Server_discord_model_menu
 
 (* Intents requested at IDENTIFY time. *)
 let default_intents : Gw.intent list =
@@ -798,9 +799,15 @@ let react_with_receipt ~channel_id ~message_id =
    Appended to the message the Keeper reads because Discord's own clients show
    a file as part of the message: a caption with a photo under it is one thing
    said, and splitting them here would hide half of it. *)
+type model_routing =
+  { menu : Model_menu.t
+  ; select : model_choice:Keeper_model_choice.t option ->
+      delivery:Gate_keeper_backend.connector_delivery -> Channel_gate.dispatch_fn
+  }
+
 let accept_message_create
       ~(resolution : State.keeper_binding_resolution)
-      ~dispatch_for_delivery
+      ~dispatch_for_delivery ~models
       ~(channel_id : string) ~(message_id : string)
       ~(guild_id : string option)
       ~base_dir
@@ -830,9 +837,8 @@ let accept_message_create
         |> List.sort_uniq String.compare
       else []
     in
-    let text =
-      render_for_keeper ~base_dir ~bot_user_id ~keeper_name ~resolved_mentions raw_content
-    in
+    let render = render_for_keeper ~base_dir ~bot_user_id ~keeper_name ~resolved_mentions in
+    let text = render raw_content in
     let content =
       Discord_gateway_state.content_with_attachments_hiding_urls ~hide_urls_for:image_ids
         ~content:text ~attachments
@@ -883,13 +889,6 @@ let accept_message_create
         | None -> Keeper_external_attention.Direct_message
         | Some _ -> Keeper_external_attention.Ambient
     in
-    (* Recorded as evidence; this route answers inline rather than queueing, so
-       nothing downstream needs the id. *)
-    let (_ : string option) =
-      record_external_attention ~base_dir ~keeper_name ~guild_id ~channel_id ~conversation
-        ~message_id ~author_id ~author_name ~display_name ~content ~text ~attachments
-        ~mentions_bot ~author_is_user_message ~route:"triggered" ~urgency
-    in
     let msg : Channel_gate.inbound_message =
       { channel = State.channel
       ; channel_user_id = author_id
@@ -908,6 +907,20 @@ let accept_message_create
       ; metadata
       }
     in
+    (* Menu drafts and controls must never become Keeper input or attention.
+       Only the confirmed question follows the ordinary admission boundary. *)
+    let submit ~dispatch ~content ~text =
+      let (_ : string option) =
+        record_external_attention ~base_dir ~keeper_name ~guild_id ~channel_id ~conversation
+          ~message_id ~author_id ~author_name ~display_name ~content ~text ~attachments
+          ~mentions_bot ~author_is_user_message ~route:"triggered" ~urgency
+      in
+      Some (Channel_gate.handle_inbound ~dispatch { msg with content }, ignore)
+    in
+    let local content posted =
+      Some (Ok { Channel_gate.keeper_name; content; structured = None;
+                 turn_stats = None; message_request = None }, posted)
+    in
     let outcome =
       match
         discord_delivery ~conversation ~guild_id ~channel_id ~parent_channel_id
@@ -916,11 +929,35 @@ let accept_message_create
           ~attachments:(List.map (fun attachment_id ->
             Keeper_chat_operation_payload.Discord_image { attachment_id }) image_ids)
       with
-      | Error detail -> Error (Channel_gate.Internal detail)
+      | Error detail -> Some (Error (Channel_gate.Internal detail), ignore)
       | Ok delivery ->
-        Channel_gate.handle_inbound ~dispatch:(dispatch_for_delivery delivery) msg
+        let ordinary () = submit ~dispatch:(dispatch_for_delivery delivery) ~content ~text in
+        match models with
+        | None -> ordinary ()
+        | Some { menu; select } ->
+          match Channel_gate.validate msg with
+          | Error err -> Some (Error (Channel_gate.Validation err), ignore)
+          | Ok () ->
+            let origin : Model_menu.origin =
+              { guild = guild_id; channel = channel_id; keeper = keeper_name
+              ; author = author_id; bot = bot_user_id; binding = resolution.bound }
+            in
+            match Model_menu.handle menu ~origin ~author_is_user_message ~message_id
+                    ~reply_channel:message_reference_channel_id
+                    ~reply_message:message_reference_message_id
+                    ~reply_author:referenced_message_author_id
+                    ~has_attachments:(attachments <> []) ~render raw_content with
+            | Ordinary -> ordinary ()
+            | Ignore -> None
+            | Notice content -> local content ignore
+            | Menu { content; posted } -> local content posted
+            | Confirmed { question; choice } ->
+              submit ~dispatch:(select ~model_choice:choice ~delivery)
+                ~content:question ~text:question
     in
-    Some (fun () ->
+    match outcome with
+    | None -> None
+    | Some (outcome, posted) -> Some (fun () ->
      match outcome with
      | Error gate_err ->
        (match gate_err with
@@ -980,8 +1017,9 @@ let accept_message_create
             State.send_message ?clock:(Eio_context.get_clock_opt ()) ~channel_id
               ~content:out.content ~reply_to_message_id:message_id ()
           with
-          | Ok _ ->
-                        Discord_observability.record_inbound_dispatch
+          | Ok id ->
+            posted id;
+            Discord_observability.record_inbound_dispatch
               Discord_observability.Reply_sent;
             Discord_observability.record_reply
               Discord_observability.Reply_send_ok
@@ -1238,7 +1276,7 @@ let submit_ingress ingress ~lane ~event_id run =
 (* A message resolves its binding once, guild included, and that one answer
    decides the turn, the record or the drop. [passed_connector_policy] is the
    state machine's verdict; it also counts a message no row answers for. *)
-let submit_message ?deliver ingress ~dispatch_for_delivery ~passive_owner ~base_dir
+let submit_message ?deliver ~models ingress ~dispatch_for_delivery ~passive_owner ~base_dir
       ~passed_connector_policy (ev : Gw.gateway_event) =
   match ev with
   | Gw.Message_create
@@ -1292,7 +1330,7 @@ let submit_message ?deliver ingress ~dispatch_for_delivery ~passive_owner ~base_
            ~explicit_mentions_bot ~replies_to_bot_with_ping
        then (
          match
-           accept_message_create ~resolution ~dispatch_for_delivery ~channel_id
+           accept_message_create ~resolution ~dispatch_for_delivery ~models ~channel_id
              ~message_id ~author_id ~guild_id ~base_dir ~author_name
              ~guild_nickname ~raw_content ~resolved_mentions ~bot_user_id
              ~attachments ~mentions_bot ~explicit_mentions_bot
@@ -1439,22 +1477,22 @@ let replay_pending_passive ~base_dir =
       keepers
 ;;
 
-let submit_triggered_event ?deliver ~passive_owner ingress ~dispatch_for_delivery ~base_dir ev =
-  submit_message ?deliver ingress ~dispatch_for_delivery ~passive_owner ~base_dir
+let submit_triggered_event ?deliver ~models ~passive_owner ingress ~dispatch_for_delivery ~base_dir ev =
+  submit_message ?deliver ~models ingress ~dispatch_for_delivery ~passive_owner ~base_dir
     ~passed_connector_policy:true ev
 ;;
 
-let submit_ambient_event ?deliver ~passive_owner ingress ~dispatch_for_delivery ~base_dir ev =
-  submit_message ?deliver ingress ~dispatch_for_delivery ~passive_owner ~base_dir
+let submit_ambient_event ?deliver ~models ~passive_owner ingress ~dispatch_for_delivery ~base_dir ev =
+  submit_message ?deliver ~models ingress ~dispatch_for_delivery ~passive_owner ~base_dir
     ~passed_connector_policy:false ev
 ;;
 
 module For_testing = struct
   let receipt_emoji = receipt_emoji
   let submit_triggered_event ?deliver =
-    submit_triggered_event ?deliver ~passive_owner
+    submit_triggered_event ?deliver ~models:None ~passive_owner
   let submit_ambient_event ?deliver =
-    submit_ambient_event ?deliver ~passive_owner
+    submit_ambient_event ?deliver ~models:None ~passive_owner
   let discord_channel_directory_entry = discord_channel_directory_entry
   let discord_channel_directory_entries = discord_channel_directory_entries
   let discord_member_directory_page = discord_member_directory_page
@@ -1556,6 +1594,19 @@ let start_supervised_gateway (host : host_runtime) ~token =
          gateway judges by is the param, not [configured] alone. *)
       let policy = current_trigger_policy () in
       let ingress = ensure_ingress host in
+      let capture ~keeper_name =
+        let snapshot = Runtime.keeper_dispatch_snapshot ~keeper_name in
+        fun () -> Runtime.same_keeper_dispatch snapshot (Runtime.keeper_dispatch_snapshot ~keeper_name)
+      in
+      let menu = Model_menu.create ~now:(fun () -> Eio.Time.now host.clock)
+                   ~capture ~available:Keeper_model_choice.available in
+      let models_for_config config =
+        let select ~model_choice ~delivery =
+          Gate_keeper_backend.accept_connector_with_model
+            ~model_choice ~delivery ~clock:host.clock ~config
+        in
+        Some { menu; select }
+      in
       let dispatch_for_config config delivery =
         Gate_keeper_backend.accept_connector ~delivery ~clock:host.clock ~config
       in
@@ -1624,6 +1675,7 @@ let start_supervised_gateway (host : host_runtime) ~token =
                           ~on_event:(fun ev ->
                             let config = Mcp_server.workspace_config host.state in
                             submit_triggered_event
+                              ~models:(models_for_config config)
                               ~passive_owner ingress
                               ~dispatch_for_delivery:(dispatch_for_config config)
                               ~base_dir:config.base_path
@@ -1640,6 +1692,7 @@ let start_supervised_gateway (host : host_runtime) ~token =
                           ~on_ambient:(fun ev ->
                             let config = Mcp_server.workspace_config host.state in
                             submit_ambient_event
+                              ~models:(models_for_config config)
                               ~passive_owner ingress
                               ~dispatch_for_delivery:(dispatch_for_config config)
                               ~base_dir:config.base_path

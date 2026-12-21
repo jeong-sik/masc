@@ -1167,6 +1167,27 @@ let test_group_upload_bytes () =
     [["left.txt"]; ["right.txt"; "last.txt"]] (List.rev !batches)
 ;;
 
+let test_refused_middle_upload () =
+  with_saved_media @@ fun ~base_path ~store:_ ~save ->
+  let text name = save Model_generated name "text/plain" name in
+  (* The video fits the store, but multipart framing puts it over the
+     Discord request limit even when sent alone. *)
+  let header = "\x00\x00\x00\x18ftypM4V \x00\x00\x00\x00M4V isom" in
+  let padding = Discord_rest_client.max_message_request_bytes - String.length header in
+  let video = save Model_generated "middle.mp4" "video/mp4" (header ^ String.make padding '\x00') in
+  let posted = ref [] in
+  let prepare_files files = Ok (fun () -> posted := files :: !posted; Ok ()) in
+  let result, receipts = run_generated ~base_path ~prepare_files
+      [text "left.txt"; video; text "right.txt"] in
+  check (list (list string)) "both neighbors post separately and in order"
+    [["left.txt"]; ["right.txt"]] (List.rev !posted);
+  (match result with
+   | [Error (Discord_rest_client.Request_refused _)] -> ()
+   | _ -> fail "expected one refusal for the oversized upload");
+  check bool "media-only reply is partially visible" true
+    (receipts = [false, Error Connector_laws.Possibly_visible])
+;;
+
 let test_group_table_receipt () =
   let module R = Discord_rest_client in
   with_saved_media @@ fun ~base_path ~store:_ ~save ->
@@ -2207,6 +2228,7 @@ let () =
         ; test_case "tables reserve all figure text" `Quick test_combined_figure_lengths
         ; test_case "automatic uploads reuse requests and recheck ownership" `Quick test_upload_groups
         ; test_case "automatic uploads respect encoded bytes" `Quick test_group_upload_bytes
+        ; test_case "a refused upload preserves its neighbors" `Quick test_refused_middle_upload
         ; test_case "table delivery tracks just its own batch" `Quick test_group_table_receipt
         ; test_case "a table file carries part of the answer" `Quick test_table_upload_is_part_of_answer
         ; test_case "settled chart uploads exactly once" `Quick test_chart_delivery_uses_the_settled_answer

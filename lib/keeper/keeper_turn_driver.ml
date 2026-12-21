@@ -1563,6 +1563,14 @@ let attempt_runtime_candidates
                }
            , Scope_probe_only ) ->
            probe_release retry_after
+         | ( Route.Retry_after_observed
+               { retry_class = Route.Rate_limited; retry_after = Some delay }
+           , Not_composed )
+           when dispatch = Keeper_attempt_dispatch.Rejected_before_dispatch ->
+           (* A dated preflight refusal left the pending input unsent.
+              Not_composed alone does not prove that the host was never called. *)
+           Option.bind (Route.usable_retry_after (Some delay))
+             (fun seconds -> probe_release (Some seconds))
          | Route.Rotate_now _, Scope_probe_only
            when Keeper_scope_probe.refused_without_reason error ->
            probe_release None

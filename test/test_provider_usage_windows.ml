@@ -2501,7 +2501,13 @@ let test_acp_model_admission () =
   permitted "a complete read replaced the earlier pool" (check_model ~at:(now +. 2.) claude);
   record (now +. 3.) (antigravity_answer [
     {|{"id":"3p-weekly","window":"weekly","remaining_fraction":0}|} ]);
-  permitted "no dated reset for this slot" (check_model ~at:(now +. 4.) claude)
+  permitted "no dated reset for this slot" (check_model ~at:(now +. 4.) claude);
+  record (now +. 5.) (antigravity_answer [
+    {|{"id":"3p-weekly","window":"weekly","remaining_fraction":0,"reset_time":"2026-09-28T07:40:27Z"}|};
+    {|{"id":"3p-5h","window":"5h","remaining_fraction":0}|} ]);
+  refused "undated refusal cannot cancel the weekly refusal" (reset -. now -. 6.)
+    (check_model ~at:(now +. 6.) claude);
+  permitted "no remaining dated refusal" (check_model ~at:reset claude)
 ;;
 
 let test_record_rests_a_scope_by_its_source () =

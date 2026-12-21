@@ -116,20 +116,15 @@ module FileSystem = struct
 
   (** {2 Key Validation} *)
 
-  let atomic_tmp_suffix = ".tmp-atomic"
+  module Key = Backend_file_key
 
-  let is_atomic_tmp_key key = String.ends_with ~suffix:atomic_tmp_suffix key
+  type access = Read | Write | Atomic_update
 
-  let is_sidecar_lock_key key =
-    String.ends_with ~suffix:File_lock_eio.lock_suffix key
-
-  let validate_key key =
+  let validate access key =
     if String.length key = 0 then
       Error (InvalidKey "Empty key not allowed")
     else if String.contains key '\x00' then
       Error (InvalidKey "NUL byte not allowed")
-    else if is_atomic_tmp_key key then
-      Error (InvalidKey "Reserved atomic temp key suffix")
     else if String.contains key '/' then
       Error (InvalidKey "Slash not allowed (use ':' as separator)")
     else if key.[0] = ':' then
@@ -140,7 +135,16 @@ module FileSystem = struct
       (* Check segments *)
       let segments = String.split_on_char ':' key in
       let rec check_segments = function
-        | [] -> Ok key
+        | [] ->
+            (match Key.classify key, access with
+             | Staging, _ -> Error (InvalidKey "Reserved atomic temp key suffix")
+             | (Sidecar | Fence), (Write | Atomic_update) ->
+                 Error (InvalidKey "Reserved storage key")
+             | Lease, Atomic_update ->
+                 (* The sidecar for [locks:job] would collide with a lease
+                    record named [job.lock]. Lease mutations use fences. *)
+                 Error (InvalidKey "Atomic update cannot create a sidecar in the lease namespace")
+             | Payload, _ | Lease, (Read | Write) | (Sidecar | Fence), Read -> Ok key)
         | seg :: rest ->
             if seg = "" then
               Error (InvalidKey "Consecutive colons not allowed")
@@ -166,10 +170,11 @@ module FileSystem = struct
       in
       check_segments segments
 
-  let key_to_path t key =
-    let* safe_key = validate_key key in
-    let path_part = String.map (function ':' -> '/' | c -> c) safe_key in
-    Ok Eio.Path.(t.fs / path_part)
+  let validate_key = validate Write
+
+  let key_to_path ?(access = Write) t key =
+    let* key = validate access key in
+    Ok Eio.Path.(t.fs / Key.relative_path key)
 
   (** Run a blocking file operation on a system thread of the host domain;
       a caller outside Eio runs it inline. *)
@@ -358,8 +363,10 @@ module FileSystem = struct
       serialise readers against unrelated writers without buying any extra
       atomicity, and would queue dashboard reads behind every keeper's
       write cycle. *)
+  (* Explicit reads of preexisting keys still work. A lookup does not
+     authorize replacing a durable lock file with a data payload. *)
   let get t key =
-    let* path = key_to_path t key in
+    let* path = key_to_path ~access:Read t key in
     try Ok (Eio.Path.load path)
     with
     | Eio.Io (Eio.Fs.E (Eio.Fs.Not_found _), _) ->
@@ -384,9 +391,7 @@ module FileSystem = struct
   let set_payload ~capture_version t key value =
     with_observed_mutex ~op:"set" ~key t (fun () ->
       let* safe_key = validate_key key in
-      let path_part =
-        String.map (function ':' -> '/' | c -> c) safe_key
-      in
+      let path_part = Key.relative_path safe_key in
       let path = Eio.Path.(t.fs / path_part) in
       let rec replace () =
         (* Separate backend instances may write the same key. The version
@@ -394,9 +399,9 @@ module FileSystem = struct
         let tmp, create =
           if capture_version then
             let name = Printf.sprintf ".%d-%d%s" (Unix.getpid ())
-                (Atomic.fetch_and_add next_replacement 1) atomic_tmp_suffix in
+                (Atomic.fetch_and_add next_replacement 1) Key.staging_suffix in
             Filename.concat (Filename.dirname path_part) name, `Exclusive 0o600
-          else path_part ^ atomic_tmp_suffix, `Or_truncate 0o600
+          else path_part ^ Key.staging_suffix, `Or_truncate 0o600
         in
         let tmp_path = Eio.Path.(t.fs / tmp) in
         let opened = ref false in
@@ -462,7 +467,7 @@ module FileSystem = struct
         else
           prefix
       in
-      let* _ = validate_key key in
+      let* _ = validate Read key in
       Ok ()
 
   (* The final partial segment selects children of the scan root. Do this
@@ -474,7 +479,7 @@ module FileSystem = struct
         let parent = String.sub prefix 0 separator in
         let stem = String.sub prefix 0 (separator + 1) in
         let last = String.sub prefix (separator + 1) (String.length prefix - separator - 1) in
-        let relative = String.map (function ':' -> '/' | c -> c) parent in
+        let relative = Key.relative_path parent in
         Eio.Path.(t.fs / relative), stem, last
 
   let rec collect_keys ~stem ~last dir acc =
@@ -491,8 +496,10 @@ module FileSystem = struct
               match Eio.Path.kind ~follow:true child with
               | `Directory -> collect_keys ~stem:(stem ^ name ^ ":") ~last:"" child acc
               | `Regular_file ->
-                  if is_atomic_tmp_key name || is_sidecar_lock_key name then acc
-                  else (stem ^ name) :: acc
+                  let key = stem ^ name in
+                  (match Key.classify key with
+                   | Payload | Lease -> key :: acc
+                   | Staging | Sidecar | Fence -> acc)
               | _ -> acc)
           acc names
 
@@ -512,7 +519,7 @@ module FileSystem = struct
     | exn -> Error (IOError (Printexc.to_string exn))
 
   let exists t key =
-    match key_to_path t key with
+    match key_to_path ~access:Read t key with
     | Error _ -> false
     | Ok path ->
         (try Eio.Path.kind ~follow:true path = `Regular_file with
@@ -523,12 +530,10 @@ module FileSystem = struct
   let set_if_not_exists t key value =
     with_observed_mutex ~op:"set_if_not_exists" ~key t (fun () ->
       let* safe_key = validate_key key in
-      let path_part =
-        String.map (function ':' -> '/' | c -> c) safe_key
-      in
+      let path_part = Key.relative_path safe_key in
       let path = Eio.Path.(t.fs / path_part) in
       let tmp_path =
-        Eio.Path.(t.fs / (path_part ^ atomic_tmp_suffix))
+        Eio.Path.(t.fs / (path_part ^ Key.staging_suffix))
       in
       let cleanup_tmp () =
         try Eio.Path.unlink tmp_path
@@ -664,12 +669,10 @@ module FileSystem = struct
      root. The fence sits beside the record, so the directory the record
      needs is the one the fence needs. *)
   let lease_fence_paths t ~key =
-    let lock_key = "locks:" ^ key in
-    let* lock_path = key_to_path t lock_key in
-    let* safe_key = validate_key lock_key in
+    let* safe_key = validate_key (Key.lease key) in
     let* root = physical_root t in
-    let relative = String.map (function ':' -> '/' | c -> c) safe_key in
-    Ok (lock_path, Filename.concat root relative ^ ".fence")
+    let relative = Key.relative_path safe_key in
+    Ok (Eio.Path.(t.fs / relative), Filename.concat root relative ^ Key.fence_suffix)
 
   let lease_fence_path t ~key =
     let* _, fence_path = lease_fence_paths t ~key in
@@ -702,7 +705,7 @@ module FileSystem = struct
         ((AlreadyExists _ | IOError _ | InvalidKey _) as e) -> Error e
 
   let acquire_lock_in_fence t ~key ~owner ~ttl_seconds =
-    let lock_key = "locks:" ^ key in
+    let lock_key = Key.lease key in
       let now = Time_compat.now () in
       let take () =
         let* () =
@@ -745,7 +748,7 @@ module FileSystem = struct
       value
 
   let release_lock t ~key ~owner =
-    let lock_key = "locks:" ^ key in
+    let lock_key = Key.lease key in
     with_lease_fence t ~key (fun () ->
       let* current = read_lease_record t lock_key in
       match current with
@@ -762,7 +765,7 @@ module FileSystem = struct
          { info with expires_at = Time_compat.now () +. float_of_int ttl_seconds })
 
   let extend_lock t ~key ~owner ~ttl_seconds =
-    let lock_key = "locks:" ^ key in
+    let lock_key = Key.lease key in
     with_lease_fence t ~key (fun () ->
       let* current = read_lease_record t lock_key in
       match Option.bind current lock_info_of_json with
@@ -774,7 +777,7 @@ module FileSystem = struct
   type lease_lost = { holder : string option }
 
   let commit_under_lease t ~key ~owner ~ttl_seconds publish =
-    let lock_key = "locks:" ^ key in
+    let lock_key = Key.lease key in
     with_lease_fence t ~key (fun () ->
       let* current = read_lease_record t lock_key in
       let record = Option.bind current lock_info_of_json in
@@ -796,7 +799,7 @@ module FileSystem = struct
       Uses F_TLOCK (try lock) to avoid blocking Eio's event loop.
   *)
   let atomic_update t key ~f =
-    let* path = key_to_path t key in
+    let* path = key_to_path ~access:Atomic_update t key in
     try
       (* Ensure parent directory exists *)
       (match Eio.Path.split path with

@@ -172,6 +172,46 @@ let test_redirected_store () =
   Unix.symlink other path;
   Alcotest.(check (list string)) "same spelling, new target" [ "two" ] (keys ())
 
+let test_lease_keys () =
+  let module Store = Backend.FileSystem in
+  with_eio_env @@ fun db ->
+  let keys prefix = require (Store.list_keys db ~prefix) in
+  let acquire key = require (Store.acquire_lock db ~key ~owner:"reader" ~ttl_seconds:60) in
+  let release key = require (Store.release_lock db ~key ~owner:"reader") in
+  Store.set db "notes:entry.fence" "user" |> require;
+  List.iter (fun key -> Alcotest.(check bool) "lease acquired" true (acquire key))
+    [ "job"; "job.lock"; "sub:other" ];
+  let leases = [ "locks:job"; "locks:job.lock"; "locks:sub:other" ] in
+  Alcotest.(check (list string)) "only lease records in this namespace" leases (keys "locks:");
+  Alcotest.(check (list string)) "ordinary fence suffix outside the lease namespace"
+    (leases @ [ "notes:entry.fence" ]) (keys "");
+  List.iter (fun key -> Alcotest.(check bool) "lease released" true (release key))
+    [ "job"; "job.lock"; "sub:other" ];
+  Alcotest.(check (list string)) "no stale lease after release" [] (keys "locks:");
+  Alcotest.(check (list string)) "fence files are private" [ "notes:entry.fence" ] (keys "")
+
+let test_sidecars_are_not_data () =
+  let module Store = Backend.FileSystem in
+  with_store @@ fun ~fs:_ ~config db ->
+  let invalid = function
+    | Error (Backend.InvalidKey _) -> ()
+    | Error error -> Alcotest.fail (Backend.show_error error)
+    | Ok _ -> Alcotest.fail "accepted an internal storage key"
+  in
+  let legacy = Filename.concat config.backend_config.base_path "old.lock" in
+  Out_channel.with_open_bin legacy (fun channel -> output_string channel "previous");
+  Alcotest.(check string) "explicit lookup of legacy data" "previous" (require (Store.get db "old.lock"));
+  List.iter (fun key ->
+    invalid (Store.set db key "payload");
+    invalid (Store.set_with_file_version db key "payload");
+    invalid (Store.set_if_not_exists db key "payload");
+    invalid (Store.atomic_update db key ~f:(fun _ -> failwith "unexpected update"));
+    invalid (Store.delete db key))
+    [ "old.lock"; "notes:entry.lock"; "locks:sub:job.fence"; "writing.tmp-atomic" ];
+  invalid (Store.atomic_update db "locks:job" ~f:(fun _ -> failwith "lease collision"));
+  invalid (Store.acquire_lock db ~key:"job.fence" ~owner:"reader" ~ttl_seconds:60);
+  Alcotest.(check string) "legacy bytes retained" "previous" (require (Store.get db "old.lock"))
+
 let test_directory_changes () =
   let module Store = Backend.FileSystem in
   with_store @@ fun ~fs ~config first ->
@@ -312,6 +352,8 @@ let () =
       Alcotest.test_case "partial then complete view" `Quick test_partial_view_then_all;
       Alcotest.test_case "updated records and sidecars" `Quick test_full_read_after_update;
       Alcotest.test_case "directory alias replacement" `Quick test_redirected_store;
+      Alcotest.test_case "leases and private fence files" `Quick test_lease_keys;
+      Alcotest.test_case "internal keys are not payloads" `Quick test_sidecars_are_not_data;
       Alcotest.test_case "narrowing, disappearance and cancellation" `Quick test_directory_changes;
     ];
     "atomic", [

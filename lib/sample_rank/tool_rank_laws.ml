@@ -96,6 +96,13 @@ let linear_rank p population =
     (fun last -> Some ((linear_lower p last), (fraction p last)))
     population
 
+(** val round_up : int -> bool -> bool -> bool **)
+
+let round_up r discarded odd =
+  if (<) half r
+  then true
+  else if (<) r half then false else (||) discarded odd
+
 type targets =
 | Lower
 | Upper

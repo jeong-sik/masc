@@ -14,4 +14,4 @@ Extract Inlined Constant Init.Nat.ltb => "(<)".
 Unset Extraction Optimize.
 Set Extraction Output Directory ".".
 Extraction Language OCaml.
-Extraction "tool_rank_laws.ml" rank nearest_rank linear_rank route.
+Extraction "tool_rank_laws.ml" rank nearest_rank linear_rank round_up route.

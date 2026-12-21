@@ -121,7 +121,7 @@ let linear t values p last =
   if weight = 0 then single t values first
   else
     let a, b = pair t values first (first + 1) in
-    Float.fma (b -. a) (Float.of_int weight /. Float.of_int Rank.scale) a
+    Quantile_interpolation.interpolate a b weight
 
 let percentile_in_place rule p t =
   if t.count = 0 then None

@@ -228,6 +228,51 @@ Theorem fits_machine p last bound :
   rounded p last <= bound.
 Proof. exact (position_fits_machine p last Rounded bound). Qed.
 
+(** In a common binary unit let the exact numerator of a weighted
+    interpolation be [scale*q + r + tail/d]. The float adapter supplies
+    whether the discarded fraction is nonzero and whether q is odd.
+    No discarded bits are needed for a decision away from the midpoint. *)
+Definition round_up (r : nat) (discarded odd : bool) : bool :=
+  if Init.Nat.ltb half r then true
+  else if Init.Nat.ltb r half then false
+  else orb discarded odd.
+
+Theorem nearest_even r d tail q discarded odd :
+  r < 100 -> tail < d ->
+  (discarded = true <-> 0 < tail) ->
+  (odd = true <-> Nat.Odd q) ->
+  (round_up r discarded odd = true <->
+   100 * d < 2 * (r * d + tail) \/
+   (100 * d = 2 * (r * d + tail) /\ Nat.Odd q)).
+Proof.
+  intros Hr Htail Hsticky Hodd. rewrite <- Hodd.
+  unfold round_up. fold PeanoNat.Nat.ltb. change half with 50.
+  destruct (50 <? r) eqn:Hgt.
+  - apply Nat.ltb_lt in Hgt. split; [left; nia | reflexivity].
+  - apply Nat.ltb_ge in Hgt. destruct (r <? 50) eqn:Hlt.
+    + apply Nat.ltb_lt in Hlt. split; [discriminate | intros [H | [H _]]; nia].
+    + apply Nat.ltb_ge in Hlt. assert (r = 50) by lia. subst r.
+      rewrite Bool.orb_true_iff, Hsticky.
+      destruct tail as [|tail].
+      * replace (2 * (50 * d + 0)) with (100 * d) by lia. intuition lia.
+      * split; [intros; left; lia | intros; left; lia].
+Qed.
+
+(** Comparing a scaled numerator to a boundary divisible by the scaling
+    factor is exact even if its fractional part is omitted. *)
+Theorem scaled_boundary n d tail factor cutoff :
+  0 < factor -> tail < d ->
+  (cutoff <= n <-> factor * cutoff * d <= factor * (n * d + tail)).
+Proof.
+  intros Hfactor Htail.
+  replace (factor * cutoff * d) with (factor * (cutoff * d)) by nia.
+  split.
+  - intros. apply Nat.mul_le_mono_l. nia.
+  - intro H. destruct (Nat.le_gt_cases cutoff n) as [Hle | Hgt]; [exact Hle |].
+    assert (n*d + tail < cutoff*d) by nia.
+    nia.
+Qed.
+
 Inductive targets := Lower | Upper | Split.
 Definition route (first second cut : nat) : targets :=
   if Init.Nat.ltb second cut then Lower

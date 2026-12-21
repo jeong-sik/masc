@@ -25,7 +25,8 @@ type rule = Tool_rank_laws.rule =
   | Linear
 (** [Rounded] selects the nearest sample to p times the last index, with
     ties going up. [Nearest_rank] selects the first sample covering p of the
-    population. [Linear] interpolates between the adjacent indices. *)
+    population. [Linear] interpolates between adjacent observations,
+    rounding the exact mean to the nearest float with ties to even. *)
 
 val percentile_in_place : rule -> Tool_rank_laws.percentile -> t -> float option
 (** Select one position, rearranging the collection's internal storage.

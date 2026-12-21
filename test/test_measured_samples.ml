@@ -19,7 +19,12 @@ let sorted rule p xs =
       | S.Nearest_rank -> xs.(((n * percent) + 99) / 100 - 1)
       | S.Linear ->
         let lower = xs.(offset / 100) and upper = xs.((offset + 99) / 100) in
-        Float.fma (upper -. lower) (float_of_int (offset mod 100) /. 100.) lower)
+        let b = offset mod 100 in
+        let a = 100 - b in
+        (* Convert the actual binary samples to rationals exactly. Only
+           the final conversion may round, including ties to even. *)
+        let numerator = Q.(of_float lower * of_int a + of_float upper * of_int b) in
+        Q.(to_float (numerator / of_int 100)))
 
 let check_population data =
   let t = S.create () in
@@ -67,6 +72,31 @@ let check_boundaries () =
     check_population (List.init count (fun i -> if i < residue then 10. else 0.))
   done
 
+let check_rounding () =
+  let smallest = Float.next_after 0. 1. in
+  let previous_max = Float.next_after Float.max_float 0. in
+  let midpoint x y expected =
+    let t = S.create () in
+    S.add t x;
+    S.add t y;
+    check (option (float 0.)) "nearest even midpoint" (Some expected)
+      (S.percentile_in_place S.Linear R.P50 t)
+  in
+  midpoint 1. 9007199254740994. 4503599627370498.;
+  midpoint smallest (2. *. smallest) (2. *. smallest);
+  midpoint previous_max Float.max_float previous_max;
+  (* Choose populations so that p99 straddles the two runs at each
+     nonzero hundredth. Include exponent gaps wider than a machine word. *)
+  for n = 2 to 100 do
+    List.iter (fun (a, b) ->
+      check_population (List.init n (fun i -> if i = n - 1 then b else a)))
+      [ smallest, Float.max_float
+      ; previous_max, Float.max_float
+      ; smallest, 7. *. smallest
+      ; 0x1.dbdd59c0bc0fp-647, 0x1.60e8fdcc80c56p+148
+      ; 0x0.cfe6cdcb6b9b5p-1022, 0x1.73ff9994117b5p-1019 ]
+  done
+
 let check_writes_after_reads () =
   let t = S.create () in
   let read = S.reader ~population:t in
@@ -89,6 +119,7 @@ let check_writes_after_reads () =
 let () =
   run "measured_samples"
     [ "observations",
-      [ test_case "partition shapes and extreme finite values" `Quick check_small
+      [ test_case "correct rounding at all hundredths" `Quick check_rounding
+      ; test_case "partition shapes and extreme finite values" `Quick check_small
       ; test_case "every hundredth and both endpoints" `Quick check_boundaries
       ; test_case "append after destructive selection" `Quick check_writes_after_reads ] ]

@@ -6,4 +6,4 @@
 (test
  (name test_measured_samples)
  (modules test_measured_samples)
- (libraries alcotest masc.sample_rank))
+ (libraries alcotest masc.sample_rank zarith))

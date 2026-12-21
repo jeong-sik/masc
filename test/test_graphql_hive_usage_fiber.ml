@@ -122,6 +122,7 @@ let with_server ?(prepare = Option.some) use =
             ~same_stamp:Int.equal
             ~post
             ~request_id:(fun () -> "req")
+            ~now:(fun () -> Eio.Time.now clock)
           |> Result.get_ok
         in
         let ticks = Eio_mock.Clock.make () in

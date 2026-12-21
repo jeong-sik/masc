@@ -2492,6 +2492,7 @@ type GraphqlHiveStatus {
   target: String
   settingsProblems: [String!]!
   publish: GraphqlHivePublish!
+  usage: GraphqlHiveUsage!
 }
 
 enum GraphqlHiveStopReason {
@@ -2502,6 +2503,62 @@ enum GraphqlHiveStopReason {
   UNREADABLE_BODY
   ANSWER_TOO_LARGE
   NOT_SENT
+}
+
+union GraphqlHiveUsage = GraphqlHiveUsageOff | GraphqlHiveUsageRunning | GraphqlHiveUsageTokenUnread
+
+type GraphqlHiveUsageFailure {
+  at: Float!
+  failureReason: GraphqlHiveUsageFailureReason!
+  httpStatus: Int
+  detail: String!
+}
+
+enum GraphqlHiveUsageFailureReason {
+  NO_RESPONSE
+  SERVER_ERROR
+  RATE_LIMITED
+  REFUSED_STATUS
+  ANSWER_TOO_LARGE
+  NOT_SENT
+  UNREADABLE_ANSWER
+  COUNT_MISMATCH
+}
+
+enum GraphqlHiveUsageMode {
+  SENDING
+  RETRYING
+  RATE_LIMITED
+  WAITING_FOR_TOKEN
+  STOPPED_UNTIL_NEW_RECORD
+  STOPPED_UNTIL_RESTART
+}
+
+type GraphqlHiveUsageOff {
+  offReason: GraphqlHiveUsageOffReason!
+}
+
+enum GraphqlHiveUsageOffReason {
+  SETTINGS
+  NOT_STARTED
+}
+
+type GraphqlHiveUsageRunning {
+  startedAt: Float!
+  mode: GraphqlHiveUsageMode!
+  waitingReason: String
+  sent: Int!
+  bufferFull: Int!
+  hiveRejected: Int!
+  resultUnknown: Int!
+  buffered: Int!
+  oldestUnsentAt: Float
+  lastSuccessAt: Float
+  lastFailure: GraphqlHiveUsageFailure
+}
+
+type GraphqlHiveUsageTokenUnread {
+  detail: String!
 }
 
 type GroupHasMembers {

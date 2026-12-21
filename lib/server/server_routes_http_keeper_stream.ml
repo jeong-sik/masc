@@ -3494,9 +3494,18 @@ let operation_executor ~state ~clock ~turn_reactions : Keeper_owner.operation_ex
                       ~interactive_tool_approval
                       ~keeper_name
                       ~mentionable:
-                        (Keeper_surface_post.slack_mentionable ~channel_id ~thread_ts
+                        (Keeper_surface_post.slack_mentionable
+                           ~additional_user_ids:
+                             (Keeper_external_attention.slack_attention_user_ids ~channel_id
+                                (Keeper_external_attention.load_recent_events ~base_path ~keeper_name)
+                              @ Keeper_surface_post.observed_slack_channel_users
+                                  ~keeper_name ~channel_id)
+                           ~channel_id ~thread_ts
                            ~asker:user_id
                            (Keeper_chat_store.load ~base_dir:base_path ~keeper_name))
+                      ~extra_mentionable:(fun () ->
+                        Keeper_surface_post.observed_slack_channel_users
+                          ~keeper_name ~channel_id)
                       ~events
                       ~base_path
                       ~on_send_result:(fun result ->

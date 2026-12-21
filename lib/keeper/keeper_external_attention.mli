@@ -198,6 +198,17 @@ val load_events : base_path:string -> keeper_name:string -> event list
     the empty list as before. Durable cursor consumers use
     {!load_events_result}. *)
 
+val load_recent_events : base_path:string -> keeper_name:string -> event list
+(** Best-effort projection bounded to the recent {!dedup_window_bytes} tail
+    window (including the row crossing its start). Complete rows before an
+    incomplete final fragment remain visible; malformed rows and store failures
+    log a warning and return [[]]. *)
+
+val slack_attention_user_ids : channel_id:string -> event list -> string list
+(** Valid Slack user ids ([U...]/[W...]) observed as human speakers
+    ([External] or [Owner]) or inline [<@U...>] / [<@W...>] mentions in
+    recorded attention events for [channel_id], sorted and deduplicated. *)
+
 type malformed_line_error =
   | Json_syntax_error of string
   | Invalid_payload of string

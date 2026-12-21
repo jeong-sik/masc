@@ -897,6 +897,54 @@ let test_mentions_require_exact_resolved_target_roster () =
      check bool "cross-channel id is named" true
        (Astring.String.is_infix ~affix:"9999999999" message)
    | Ok () -> fail "cross-channel Discord participant was mentionable");
+  let slack_messages =
+    [ roster_message
+        ~surface:
+          (Masc.Surface_ref.Slack
+             { team_id = None
+             ; channel_id = "C-current"
+             ; channel_name = None
+             ; thread_ts = Some "thread-other"
+             })
+        ~speaker_id:"UOTHERTHREAD"
+    ; roster_message
+        ~surface:
+          (Masc.Surface_ref.Slack
+             { team_id = None
+             ; channel_id = "C-other"
+             ; channel_name = None
+             ; thread_ts = Some "thread-current"
+             })
+        ~speaker_id:"UOTHERCHANNEL"
+    ]
+  in
+  check (result unit string) "same-channel cross-thread Slack participant is allowed" (Ok ())
+    (SP.validate_user_mentions_against_roster
+       ~target:
+         (SP.To_slack
+            { channel_id = "C-current"
+            ; thread_ts = Some "thread-current"
+            ; blocks = None
+            })
+       ~messages:slack_messages
+       [ "UOTHERTHREAD" ]);
+  check (result unit string) "Slack subteam user-group id is allowed" (Ok ())
+    (SP.validate_user_mentions_against_roster
+       ~target:
+         (SP.To_slack
+            { channel_id = "C-current"
+            ; thread_ts = Some "thread-current"
+            ; blocks = None
+            })
+       ~messages:[]
+       [ "S01EXR354RF" ]);
+  check (result (list string) string) "Slack mention_user_ids accepts S... subteam ids"
+    (Ok [ "S01EXR354RF"; "U12345" ])
+    (SP.user_mentions_of_args ~surface:"slack"
+       (`Assoc
+          [ ( "mention_user_ids"
+            , `List [ `String "U12345"; `String "S01EXR354RF" ] )
+          ]));
   match
     SP.validate_user_mentions_against_roster
       ~target:
@@ -905,11 +953,11 @@ let test_mentions_require_exact_resolved_target_roster () =
            ; thread_ts = Some "thread-current"
            ; blocks = None
            })
-      ~messages
-      [ "UOTHER" ]
+      ~messages:slack_messages
+      [ "UOTHERCHANNEL" ]
   with
   | Error _ -> ()
-  | Ok () -> fail "participant from another Slack thread was mentionable"
+  | Ok () -> fail "participant from another Slack channel was mentionable"
 
 let test_an_answer_may_mention_its_threads_people_and_the_asker () =
   let in_thread ~channel_id ~thread_ts speaker_id =
@@ -918,13 +966,59 @@ let test_an_answer_may_mention_its_threads_people_and_the_asker () =
         (Masc.Surface_ref.Slack
            { team_id = None; channel_id; channel_name = None; thread_ts = Some thread_ts })
   in
-  check (list string) "people of this thread, and who opened the turn"
-    [ "U_ASKER"; "U_HERE" ]
-    (SP.slack_mentionable ~channel_id:"C1" ~thread_ts:(Some "T1") ~asker:"U_ASKER"
-       [ in_thread ~channel_id:"C1" ~thread_ts:"T1" "U_HERE"
-       ; in_thread ~channel_id:"C1" ~thread_ts:"T2" "U_OTHER_THREAD"
-       ; in_thread ~channel_id:"C2" ~thread_ts:"T1" "U_OTHER_CHANNEL"
-       ])
+  let module Att = Masc.Keeper_external_attention in
+  let att_item ?(authority = Store.External) ~channel_id ~actor_id ~preview () =
+    Att.Recorded
+      { event_id = "ev-" ^ channel_id ^ "-" ^ actor_id
+      ; dedupe_key = "dk-" ^ channel_id ^ "-" ^ actor_id
+      ; keeper_name = "k"
+      ; conversation =
+          { conversation_id = channel_id
+          ; surface =
+              Masc.Surface_ref.Slack
+                { team_id = None; channel_id; channel_name = None; thread_ts = None }
+          }
+      ; external_message = None
+      ; source_label = "slack"
+      ; actor =
+          { actor_id = Some actor_id
+          ; display_name = None
+          ; authority
+          ; account = None
+          }
+      ; urgency = Att.Ambient
+      ; content_preview = preview
+      ; content_ref = None
+      ; received_at = 1.0
+      ; metadata = []
+      ; attachments = None
+      }
+  in
+  let ambient_ids =
+    Att.slack_attention_user_ids ~channel_id:"C1"
+      [ att_item ~channel_id:"C1" ~actor_id:"U1AMBIENT" ~preview:"cc <@U1INLINE>" ()
+      ; att_item ~authority:Store.Owner ~channel_id:"C1" ~actor_id:"U1OWNER" ~preview:"" ()
+      ; att_item ~channel_id:"C2" ~actor_id:"U2FOREIGN" ~preview:"cc <@U2INL>" ()
+      ]
+  in
+  check (list string) "attention extracts speakers and inline mentions for target channel"
+    [ "U1AMBIENT"; "U1INLINE"; "U1OWNER" ] ambient_ids;
+  Fun.protect ~finally:SP.For_testing.clear_observed_slack_channel_users (fun () ->
+    SP.For_testing.clear_observed_slack_channel_users ();
+    SP.record_observed_slack_channel_users ~keeper_name:"k" ~channel_id:"C1"
+      [ "U1OBS"; "bad-id" ];
+    let observed = SP.observed_slack_channel_users ~keeper_name:"k" ~channel_id:"C1" in
+    check (list string) "observed store keeps valid user ids per keeper and channel"
+      [ "U1OBS" ] observed;
+    check (list string) "people of this channel across threads, additional ids, and asker"
+      [ "U1AMBIENT"; "U1INLINE"; "U1OBS"; "U1OWNER"; "U_ASKER"; "U_HERE"; "U_OTHER_THREAD" ]
+      (SP.slack_mentionable
+         ~additional_user_ids:(ambient_ids @ observed)
+         ~channel_id:"C1" ~thread_ts:(Some "T1") ~asker:"U_ASKER"
+         [ in_thread ~channel_id:"C1" ~thread_ts:"T1" "U_HERE"
+         ; in_thread ~channel_id:"C1" ~thread_ts:"T2" "U_OTHER_THREAD"
+         ; in_thread ~channel_id:"C2" ~thread_ts:"T1" "U_OTHER_CHANNEL"
+         ]))
 
 (* ── thread_ts / blocks tool args ───────────────────────────────── *)
 
@@ -2900,7 +2994,7 @@ let () =
             test_dashboard_rejects_nonempty_mentions
         ; test_case "requires exact resolved target roster" `Quick
             test_mentions_require_exact_resolved_target_roster
-        ; test_case "an answer may mention its thread's people and the asker" `Quick
+        ; test_case "an answer may mention its channel's people, subteams, and the asker" `Quick
             test_an_answer_may_mention_its_threads_people_and_the_asker
         ] );
       ( "thread and blocks args",

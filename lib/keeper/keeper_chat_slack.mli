@@ -63,6 +63,7 @@ val send_message_with_blocks :
   ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
   ?timeout_sec:float ->
   ?thread_ts:string ->
+  ?allow_subteam:bool ->
   ?mention_user_ids:string list ->
   ?mentionable:string list ->
   token:string -> channel:string -> content:string -> blocks:Yojson.Safe.t list -> unit -> (unit, error) result
@@ -71,25 +72,31 @@ val send_message_with_blocks :
     [mention_user_ids] are emitted both in the accessible fallback and the
     visible blocks assembled by the caller. A [<@ID>] written in [content]
     stays a mention in the fallback when [ID] is in [mentionable] (nobody by
-    default). Logs errors via [Log.Keeper.warn]
-    and returns the outcome. *)
+    default). Strict [<!subteam^S...>] tokens stay intact in [content] only
+    when [allow_subteam] is [true] ([false] by default). Logs errors via
+    [Log.Keeper.warn] and returns the outcome. *)
 
-val markdown_of_text : mentionable:string list -> string -> string
+val markdown_of_text :
+  ?allow_subteam:bool -> mentionable:string list -> string -> string
 (** [text] redacted for Slack's [markdown_text]. A [<@ID>] stays a mention
-    when [ID] is in [mentionable]. Every other [<@...>] and [<!...>] is
+    when [ID] is a valid Slack user id in [mentionable]; strict
+    [<!subteam^S...>] user-group tokens stay intact only when [allow_subteam]
+    is [true] ([false] by default). Every other [<@...>] and [<!...>] is
     escaped and shows as text. *)
 
 val message_blocks_of_text :
   mention_user_ids:string list -> string -> Yojson.Safe.t list
-(** Prepend one visible mrkdwn mention section to
-    {!content_blocks_of_text}. Ids must already have passed the surface-post
+(** Prepend one visible mrkdwn mention section ([<@U...>] / [<!subteam^S...>])
+    to {!content_blocks_of_text} (keeping those validated ids and strict
+    subteam mentions intact). Ids must already have passed the surface-post
     validator. *)
 
 val file_comment_text : mention_user_ids:string list -> string -> string
 (** The comment of a message that shares files without blocks: the
-    [mention_user_ids] mentions on the first line, then [content] redacted
-    with every [<@...>] and [<!...>] in it escaped, so a mention reaches
-    Slack only from ids that passed the surface-post validator. *)
+    [mention_user_ids] mentions on the first line ([<@U...>] /
+    [<!subteam^S...>]), then [content] redacted with every unallowed [<@...>]
+    and [<!...>] escaped so only validated mentions and strict subteam tokens
+    reach Slack. *)
 
 val mark_session_closed :
   keeper_name:string -> channel_id:string -> thread_ts:string -> unit
@@ -131,6 +138,7 @@ val adapter_loop :
   ?interactive_tool_approval:bool ->
   keeper_name:string ->
   mentionable:string list ->
+  ?extra_mentionable:(unit -> string list) ->
   events:Keeper_chat_events.t ->
   ?base_path:string ->
   ?base_url:string ->
@@ -157,10 +165,11 @@ val adapter_loop :
     answer deletes every stream message it made. Without [thread_ts] or
     [recipient] there is no stream, and the answer is a plain message.
 
-    [mentionable] holds the Slack user ids the answer may mention. A
-    [<@ID>] the model writes goes to Slack as written when [ID] is one of
-    them; every other [<@...>] and [<!...>], such as [<!channel>], is escaped
-    and shows as text.
+    [mentionable] (and any ids added mid-turn via [extra_mentionable]) holds
+    the Slack user ids the answer may mention. A [<@ID>] the model writes goes
+    to Slack as written when [ID] is one of them, and strict
+    [<!subteam^S...>] user-group mentions stay intact; every other [<@...>] and
+    [<!...>], such as [<!channel>] or [<!here>], is escaped and shows as text.
 
     The answer carries feedback buttons under it ({!Slack_feedback}) naming
     [keeper_name] and the turn Reply_details names. A status, a notice or a
@@ -226,8 +235,11 @@ module For_testing : sig
   val audio_block_json :
     base_url:string option -> token:string -> message_text:string -> Yojson.Safe.t
 
-  val content_blocks_of_text : ?mentionable:string list -> string -> Yojson.Safe.t list
-  (** The blocks an answer's text becomes; nobody is mentionable by default. *)
+  val content_blocks_of_text :
+    ?allow_subteam:bool -> ?mentionable:string list -> string -> Yojson.Safe.t list
+  (** The blocks an answer's text becomes; nobody is mentionable by default
+      and strict [<!subteam^S...>] tokens stay intact unless
+      [~allow_subteam:false]. *)
 
   val message_blocks_of_text :
     mention_user_ids:string list -> string -> Yojson.Safe.t list
@@ -295,6 +307,7 @@ module For_testing : sig
   val adapter_loop :
     keeper_name:string ->
     ?mentionable:string list ->
+    ?extra_mentionable:(unit -> string list) ->
     events:Keeper_chat_events.t ->
     ?stream_transport:stream_transport ->
     send_plain:(content:string -> (unit, error) result) ->

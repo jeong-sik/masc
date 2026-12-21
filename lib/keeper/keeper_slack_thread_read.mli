@@ -47,31 +47,43 @@ val page_writers :
     otherwise the one [team_of] gives, asked at most once a person. Call it
     on the page {!with_writer_teams} filled. *)
 
+val observed_user_ids : Slack_rest_client.conversations_replies_ok -> string list
+(** Valid Slack user ids ([U...]/[W...]) seen on a page as human message
+    authors, reaction users, or inline [<@U...>] mentions, deduplicated in
+    first-seen order. *)
+
 val result_fields :
   channel_id:string ->
   thread_ts:Slack_ts.t ->
   writer:(Slack_rest_client.history_message -> string) ->
+  ?user_name:(user_id:string -> string option) ->
   channel:(channel_id:string -> string option) ->
   Slack_rest_client.conversations_replies_ok ->
   (string * Yojson.Safe.t) list
 (** The fields of a successful read: the messages in Slack's order with their
-    author, the author's workspace ([team_id], when known), the author's
+    author, optional [user_name] when [user_name] resolves a human author, the
+    author's workspace ([team_id], when known), the author's
     standing to the turn's principal ([writer], what [writer] gives:
     [principal] or a standing such as [stranger]), [subtype],
     [thread_ts] and text, their count, whether more remain,
-    and the cursor for the next page ([`Null] when there is none). A message
+    and the cursor for the next page ([`Null] when there is none). Messages
+    carrying inline user or subteam mentions include [mentioned_user_ids] and
+    [subteam_ids]. A message
     with files lists each one's [id], [name], [mimetype] and [size], and a
     message with reactions each one's [name], [count] and [users]. A channel
-    mention Slack left without a label reads by the name [channel] gives. *)
+    mention Slack left without a label reads by the name [channel] gives, and
+    an unlabelled user mention falls back to [user_name]. *)
 
 val channel_result_fields :
   channel_id:string ->
   writer:(Slack_rest_client.history_message -> string) ->
+  ?user_name:(user_id:string -> string option) ->
   channel:(channel_id:string -> string option) ->
   Slack_rest_client.channel_messages_ok ->
   (string * Yojson.Safe.t) list
 (** The fields of a channel's page, as {!result_fields} gives a thread's
     without [thread_ts]: [mode] is [messages], and the messages come newest
-    first, as Slack returns them. Each message carries [writer] and reads its
+    first, as Slack returns them. Each message carries [writer], optional
+    [user_name], [mentioned_user_ids], and [subteam_ids], and reads its
     channel mentions by [channel] as in a thread, so a message reads the same
     in either mode. *)

@@ -33,6 +33,14 @@ type post_target =
 val discord_label : string
 val slack_label : string
 
+val valid_slack_user_id : string -> bool
+(** Whether [value] is a Slack user id ([U...]/[W...] of ASCII uppercase
+    letters and digits, length >= 2). *)
+
+val valid_slack_subteam_id : string -> bool
+(** Whether [value] is a Slack user-group/subteam id ([S...] of ASCII uppercase
+    letters and digits, length >= 2). *)
+
 val valid_slack_channel_id : string -> bool
 (** Whether a trimmed string has Slack's conversation-id shape ([C…], [D…],
     [G…] of ASCII uppercase letters and digits). Used when a Keeper posts
@@ -48,31 +56,54 @@ val max_rich_blocks : int
 val user_mentions_of_args :
   surface:string -> Yojson.Safe.t -> (string list, string) result
 (** Decode and validate the optional [mention_user_ids] tool argument.
-    Slack accepts only stable [U...]/[W...] participant ids; Discord accepts
-    only decimal user snowflakes. Display names are never guessed. Duplicate
-    ids are collapsed and more than {!max_user_mentions} ids are rejected.
-    Non-empty mentions on dashboard or another surface are invalid. *)
+    Slack accepts stable [U...]/[W...] participant ids and [S...] user-group
+    ids; Discord accepts only decimal user snowflakes. Display names are never
+    guessed. Duplicate ids are collapsed and more than {!max_user_mentions} ids
+    are rejected. Non-empty mentions on dashboard or another surface are
+    invalid. *)
 
 val validate_user_mentions_against_roster :
+  ?additional_user_ids:string list ->
   target:post_target ->
   messages:Keeper_chat_store.chat_message list ->
   string list ->
   (unit, string) result
-(** Fail closed unless every requested mention id appears as a user speaker on
-    the exact resolved Discord channel or Slack channel/thread in [messages].
-    The persisted chat lane is the roster SSOT; syntactically valid but stale,
-    hallucinated, or cross-channel ids are rejected before any effect. *)
+(** Fail closed unless every requested mention id appears in the resolved
+    target's participant roster (for Slack: channel-wide across threads plus
+    [additional_user_ids], or a valid [S...] Slack user-group id; for Discord:
+    the exact channel roster). Syntactically valid but stale, hallucinated, or
+    cross-channel user ids are rejected before any effect. *)
+
+val record_observed_slack_channel_users :
+  keeper_name:string ->
+  channel_id:string ->
+  string list ->
+  unit
+(** Record valid Slack user ids observed via [keeper_surface_read] for
+    [(keeper_name, channel_id)] in a bounded process-local cache (FIFO-evicted
+    past 256 [(keeper_name, channel_id)] pairs) so subsequent mentions in the
+    same turn or channel can notify them. [Keeper_chat_store] and
+    the external attention store remain durable across restarts. *)
+
+val observed_slack_channel_users :
+  keeper_name:string ->
+  channel_id:string ->
+  string list
+(** Return valid Slack user ids currently cached from live reads for
+    [(keeper_name, channel_id)]. *)
 
 val slack_mentionable :
+  ?additional_user_ids:string list ->
   channel_id:string ->
   thread_ts:string option ->
   asker:string ->
   Keeper_chat_store.chat_message list ->
   string list
-(** The Slack user ids a turn's answer may mention in this channel or thread:
-    the roster {!validate_user_mentions_against_roster} checks, and [asker],
+(** The Slack user ids a turn's answer may mention in this channel:
+    the channel-wide roster {!validate_user_mentions_against_roster} checks,
+    [additional_user_ids] (ambient attention and live-read users), and [asker],
     whose message opened the turn. The loaded rows are a recent tail, which
-    may not reach back to that message. *)
+    may not reach back to every message. *)
 
 val thread_ts_of_args :
   surface:string -> Yojson.Safe.t -> (string option, string) result
@@ -239,3 +270,7 @@ val set_blocks : post_target -> rich_block list option -> post_target
 
 val ok_json : surface:string -> ?message_id:string -> unit -> string
 val error_json : string -> string
+
+module For_testing : sig
+  val clear_observed_slack_channel_users : unit -> unit
+end

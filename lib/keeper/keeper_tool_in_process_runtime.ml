@@ -2021,6 +2021,7 @@ let replay_connector_post_with_senders
                          Keeper_chat_slack.send_message_with_blocks
                            ?clock:(Eio_context.get_clock_opt ())
                            ?thread_ts
+                           ~allow_subteam:true
                            ~token
                            ~channel:channel_id
                            ~content
@@ -2234,31 +2235,58 @@ let slack_writer_team_lookup ~token =
       clock
   in
   let missed = ref [] in
+  let reported_miss : (string, unit) Hashtbl.t = Hashtbl.create 8 in
+  let info_cache : (string, (Slack_rest_client.user_info_ok, string) result) Hashtbl.t =
+    Hashtbl.create 8
+  in
   let miss user_id reason =
-    missed := (user_id, reason) :: !missed;
+    if not (Hashtbl.mem reported_miss user_id) then (
+      Hashtbl.replace reported_miss user_id ();
+      missed := (user_id, reason) :: !missed);
     None
   in
-  let team_of ~user_id =
-    let time_left =
-      Option.map (fun (clock, deadline) -> deadline -. Eio.Time.now clock) deadline
-    in
-    match time_left with
-    | Some left when left <= 0. -> miss user_id "the lookup time ran out"
-    | Some _ | None ->
-      (match
-         Slack_rest_client.users_info ?clock ?timeout_sec:time_left ~token ~user_id ()
-       with
-       | Error error ->
-         miss user_id
-           ("users.info: " ^ Format.asprintf "%a" Slack_rest_client.pp_error error)
-       | Ok info ->
-         (match Slack_user_kind.of_user_info info with
-          | Slack_user_kind.Person { team_id } -> Some team_id
-          | Slack_user_kind.Bot -> None
-          | Slack_user_kind.Unknown ->
-            miss user_id "users.info left out is_bot or team_id"))
+  let lookup_user_info ~user_id =
+    match Hashtbl.find_opt info_cache user_id with
+    | Some cached -> cached
+    | None ->
+      let time_left =
+        Option.map (fun (clock, deadline) -> deadline -. Eio.Time.now clock) deadline
+      in
+      (match time_left with
+       | Some left when left <= 0. -> Error "the lookup time ran out"
+       | Some _ | None ->
+         (match
+            Slack_rest_client.users_info ?clock ?timeout_sec:time_left ~token ~user_id ()
+          with
+          | Error error ->
+            let reason =
+              "users.info: " ^ Format.asprintf "%a" Slack_rest_client.pp_error error
+            in
+            Hashtbl.replace info_cache user_id (Error reason);
+            Error reason
+          | Ok info ->
+            Hashtbl.replace info_cache user_id (Ok info);
+            Ok info))
   in
-  team_of, fun () -> List.rev !missed
+  let team_of ~user_id =
+    match lookup_user_info ~user_id with
+    | Error reason -> miss user_id reason
+    | Ok info ->
+      (match Slack_user_kind.of_user_info info with
+       | Slack_user_kind.Person { team_id } -> Some team_id
+       | Slack_user_kind.Bot -> None
+       | Slack_user_kind.Unknown ->
+         miss user_id "users.info left out is_bot or team_id")
+  in
+  let user_name_of ~user_id =
+    let user_id = String.trim user_id in
+    if not (Keeper_surface_post.valid_slack_user_id user_id) then None
+    else
+      match lookup_user_info ~user_id with
+      | Error _ -> None
+      | Ok info -> Slack_user_directory.label_of_user_info info
+  in
+  team_of, user_name_of, fun () -> List.rev !missed
 ;;
 
 (* One page of Slack messages for a Keeper: the channel chosen as for a
@@ -2295,9 +2323,12 @@ let slack_page_read ~(meta : keeper_meta) ~principal ~what ~scope ~requested_cha
             (Format.asprintf "%a" Slack_rest_client.pp_error error);
           slack_read_error ~what error
         | Ok page ->
-          let team_of, unfilled = slack_writer_team_lookup ~token in
+          let team_of, user_name_of, unfilled = slack_writer_team_lookup ~token in
           let page = Keeper_slack_thread_read.with_writer_teams ~team_of page in
           let read_writers = Keeper_slack_thread_read.page_writers ~team_of page in
+          Keeper_surface_post.record_observed_slack_channel_users
+            ~keeper_name:meta.name ~channel_id
+            (Keeper_slack_thread_read.observed_user_ids page);
           (match unfilled () with
            | [] -> ()
            | (user_id, reason) :: _ as missed ->
@@ -2342,6 +2373,7 @@ let slack_page_read ~(meta : keeper_meta) ~principal ~what ~scope ~requested_cha
                   (fields
                      ~channel_id
                      ~writer
+                     ~user_name:user_name_of
                      ~channel:(fun ~channel_id ->
                        Keeper_slack_channel_names.recall ~keeper_name:meta.name ~channel_id)
                      page)))
@@ -2399,8 +2431,9 @@ let handle_slack_thread_read ~(meta : keeper_meta) ~principal ~args =
              ~limit
              ?cursor
              ())
-         ~fields:(fun ~channel_id ~writer ~channel page ->
-           Keeper_slack_thread_read.result_fields ~channel_id ~thread_ts ~writer ~channel page))
+         ~fields:(fun ~channel_id ~writer ~user_name ~channel page ->
+           Keeper_slack_thread_read.result_fields ~channel_id ~thread_ts ~writer
+             ~user_name ~channel page))
 ;;
 
 (* [keeper_surface_read] with mode "messages" on Slack: a channel's recent
@@ -2426,8 +2459,9 @@ let handle_slack_channel_read ~(meta : keeper_meta) ~principal ~args =
           ~limit
           ?cursor
           ())
-      ~fields:(fun ~channel_id ~writer ~channel page ->
-        Keeper_slack_thread_read.channel_result_fields ~channel_id ~writer ~channel page)
+      ~fields:(fun ~channel_id ~writer ~user_name ~channel page ->
+        Keeper_slack_thread_read.channel_result_fields ~channel_id ~writer
+          ~user_name ~channel page)
 ;;
 
 (* The emoji are the workspace's, so no channel is chosen: a Keeper reads
@@ -3314,9 +3348,22 @@ let surface_post_with_outcome
             ~base_dir:config.Workspace.base_path
             ~keeper_name:meta.name
         in
+        let additional_user_ids =
+          match target with
+          | Keeper_surface_post.To_slack { channel_id; _ } ->
+            Keeper_external_attention.slack_attention_user_ids ~channel_id
+              (Keeper_external_attention.load_recent_events
+                 ~base_path:config.Workspace.base_path ~keeper_name:meta.name)
+            @ Keeper_surface_post.observed_slack_channel_users
+                ~keeper_name:meta.name ~channel_id
+          | Keeper_surface_post.To_native _
+          | Keeper_surface_post.To_dashboard
+          | Keeper_surface_post.To_discord _ ->
+            []
+        in
         (match
            Keeper_surface_post.validate_user_mentions_against_roster
-             ~target ~messages mention_user_ids
+             ~additional_user_ids ~target ~messages mention_user_ids
          with
          | Error message ->
            fail

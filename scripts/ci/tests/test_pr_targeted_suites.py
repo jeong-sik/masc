@@ -203,6 +203,82 @@ let _ = {tag|Keeper_invocation_contract|tag}
 
             self.assertEqual(select_suites(root, [Path("lib/cycle_a.ml")]), {})
 
+    def test_uncovered_module_sharing_stem_with_test_still_walks_callers(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "lib").mkdir()
+            (root / "test").mkdir()
+            (root / "test" / "dune").write_text(
+                "(tests (names foo test_caller))\n", encoding="utf-8"
+            )
+            (root / "lib" / "foo.ml").write_text("let v = 1\n", encoding="utf-8")
+            (root / "lib" / "wrapper.ml").write_text("let run () = Foo.v\n", encoding="utf-8")
+            (root / "test" / "foo.ml").write_text("let () = ()\n", encoding="utf-8")
+            (root / "test" / "test_caller.ml").write_text(
+                "let _ = Wrapper.run ()\n", encoding="utf-8"
+            )
+
+            self.assertEqual(
+                select_suites(root, [Path("lib/foo.ml")]),
+                {"test_caller": ["Foo -> Wrapper"]},
+            )
+
+    def test_broken_symlink_does_not_abort_reverse_index(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "lib").mkdir()
+            (root / "test").mkdir()
+            (root / "test" / "dune").write_text(
+                "(tests (names test_caller))\n", encoding="utf-8"
+            )
+            (root / "lib" / "dangling.ml").symlink_to("/nonexistent/target.ml")
+            (root / "lib" / "leaf.ml").write_text("let x = 1\n", encoding="utf-8")
+            (root / "lib" / "wrapper.ml").write_text("let y = Leaf.x\n", encoding="utf-8")
+            (root / "test" / "test_caller.ml").write_text(
+                "let _ = Wrapper.y\n", encoding="utf-8"
+            )
+
+            self.assertEqual(
+                select_suites(root, [Path("lib/leaf.ml")]),
+                {"test_caller": ["Leaf -> Wrapper"]},
+            )
+
+    def test_wrapped_duplicate_module_names_do_not_cross_libraries(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "packages" / "pkg_a").mkdir(parents=True)
+            (root / "lib" / "tui").mkdir(parents=True)
+            (root / "test").mkdir()
+            (root / "packages" / "pkg_a" / "dune").write_text(
+                "(library (name pkg_a))\n", encoding="utf-8"
+            )
+            (root / "lib" / "tui" / "dune").write_text(
+                "(library (name tui))\n", encoding="utf-8"
+            )
+            (root / "test" / "dune").write_text(
+                "(tests (names test_pkg_a test_tui))\n", encoding="utf-8"
+            )
+            (root / "packages" / "pkg_a" / "http_client_cache.ml").write_text(
+                "let hit () = true\n", encoding="utf-8"
+            )
+            (root / "packages" / "pkg_a" / "http_client.ml").write_text(
+                "let get () = Http_client_cache.hit ()\n", encoding="utf-8"
+            )
+            (root / "lib" / "tui" / "http_client.ml").write_text(
+                "let fetch () = ()\n", encoding="utf-8"
+            )
+            (root / "test" / "test_pkg_a.ml").write_text(
+                "let _ = Pkg_a.Http_client.get ()\n", encoding="utf-8"
+            )
+            (root / "test" / "test_tui.ml").write_text(
+                "let _ = Tui.Http_client.fetch ()\n", encoding="utf-8"
+            )
+
+            self.assertEqual(
+                select_suites(root, [Path("packages/pkg_a/http_client_cache.ml")]),
+                {"test_pkg_a": ["Http_client_cache -> Http_client"]},
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

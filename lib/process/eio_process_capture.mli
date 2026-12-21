@@ -3,7 +3,32 @@
     have one owner shared by single commands, redirects and pipelines. *)
 
 val child_exit_grace_seconds : float
-(** Existing TERM grace shared with the foreground process-group manager. *)
+(** Existing TERM grace shared with the foreground process-group manager. Also
+    how long a run whose children have all exited by its deadline has left to
+    be read. *)
+
+(** How far one run has come. *)
+type phase =
+  | Spawning
+  | Launching of unit Eio.Promise.t
+      (** A launch was asked for and has not answered here. The child may
+          already run, or have ended. The promise resolves once the phase says
+          what came of the launch. *)
+  | Running of { all_exited : unit -> bool }
+      (** Every child is started. [all_exited] asks the kernel, so it can be
+          true while their output and exit statuses are still unread. *)
+
+val running : _ Eio.Process.t list -> phase
+val timeout_origin : phase -> Timeout_origin.t
+
+val launch : ?phase_ref:phase ref -> launched:('proc -> phase) -> (unit -> 'proc) -> 'proc
+(** [launch ~phase_ref ~launched spawn] is [spawn ()]. The phase is [Launching]
+    until it answers and [launched proc] from then on. A launch that raises
+    leaves it [Spawning]. *)
+
+val launch_alone :
+  ?phase_ref:phase ref -> (unit -> 'a Eio.Process.t) -> 'a Eio.Process.t
+(** {!launch} for a run of one child, which is [running] once launched. *)
 
 val unix_status_of_eio_status : Eio.Process.exit_status -> Unix.process_status
 
@@ -47,7 +72,7 @@ val child_input :
     or file the server holds there would reach every child it runs (#46850). *)
 
 val with_stdio :
-  phase_ref:Timeout_origin.t ref -> sw:Eio.Switch.t ->
+  phase_ref:phase ref -> sw:Eio.Switch.t ->
   Eio_unix.Process.mgr_ty Eio.Resource.t -> cwd:Eio.Fs.dir_ty Eio.Path.t ->
   ?env:string array -> clock:float Eio.Time.clock_ty Eio.Resource.t ->
   on_stderr_chunk:(string -> unit) -> on_stdout_tail:(string -> unit) ->
@@ -61,7 +86,7 @@ val with_stdio :
     and their exceptions propagate. An inner I/O scope invokes
     {!finalize_spawned_proc} before returning or propagating an exception;
     [sw] owns the process and must enclose the whole call. The phase changes to
-    [Command] immediately after spawn so callback errors cannot be classified
+    [Running] immediately after spawn so callback errors cannot be classified
     as pre-child refusals. No internal timeout or captured preview is added. *)
 
 type pipe =
@@ -73,14 +98,14 @@ type pipe =
     requesting a child. Defaults to [Eio.Process.pipe]. *)
 
 val spawn_and_drain_stdout :
-  ?pipe:pipe -> ?phase_ref:Timeout_origin.t ref -> sw:Eio.Switch.t ->
+  ?pipe:pipe -> ?phase_ref:phase ref -> sw:Eio.Switch.t ->
   Eio_unix.Process.mgr_ty Eio.Resource.t -> cwd:Eio.Fs.dir_ty Eio.Path.t ->
   ?env:string array -> ?stdin_source:Eio.Flow.source_ty Eio.Resource.t ->
   clock:float Eio.Time.clock_ty Eio.Resource.t -> string list ->
   Exec_buffer.t -> Unix.process_status
 
 val spawn_and_drain_both :
-  ?pipe:pipe -> ?phase_ref:Timeout_origin.t ref -> ?output_capture:Process_output_capture.t ->
+  ?pipe:pipe -> ?phase_ref:phase ref -> ?output_capture:Process_output_capture.t ->
   sw:Eio.Switch.t -> Eio_unix.Process.mgr_ty Eio.Resource.t ->
   cwd:Eio.Fs.dir_ty Eio.Path.t -> ?env:string array ->
   ?stdin_source:Eio.Flow.source_ty Eio.Resource.t -> clock:float Eio.Time.clock_ty Eio.Resource.t ->
@@ -91,7 +116,7 @@ val spawn_and_drain_both :
     same EOF/capture/cleanup path as ordinary execution. Await follows EOF. *)
 
 val spawn_and_drain_both_with_stdin_held_open :
-  ?pipe:pipe -> ?phase_ref:Timeout_origin.t ref -> sw:Eio.Switch.t ->
+  ?pipe:pipe -> ?phase_ref:phase ref -> sw:Eio.Switch.t ->
   Eio_unix.Process.mgr_ty Eio.Resource.t -> cwd:Eio.Fs.dir_ty Eio.Path.t ->
   ?env:string array -> stdin_content:string ->
   clock:float Eio.Time.clock_ty Eio.Resource.t -> string list ->

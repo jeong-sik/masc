@@ -4,6 +4,8 @@ open Masc_tui_ui
 open Masc_tui_protocol
 open Masc_tui_store
 
+let tr ~lang ~ko ~en = Say.resolve lang (Say.make ~ko ~en)
+
 let put_clipped grid ~clip ~x ~y ~style text =
   let max_width = Int.max 0 (Rect.right clip - x) in
   if max_width <= 0 || y < clip.y || y >= Rect.bottom clip then 0
@@ -77,7 +79,7 @@ let render_left_pane ~model ~cache ~(rect : Rect.t) ~(theme : Theme.t) grid =
             Some
               {
                 Card.glyph = Some Glyph.Live_failing;
-                text = "ERR";
+                text = tr ~lang ~ko:"오류" ~en:"ERR";
                 tone = Some Theme.Status_critical;
               }
         | Observed.Absent | Observed.Unreported -> None)
@@ -122,7 +124,8 @@ let render_left_pane ~model ~cache ~(rect : Rect.t) ~(theme : Theme.t) grid =
     | Some detail when line_ok () ->
         let msg =
           Glyph.to_utf8 Glyph.Locked
-          ^ " HTTP 403 (manage_own_keeper required): "
+          ^ tr ~lang ~ko:" HTTP 403 (manage_own_keeper 권한 필요): "
+              ~en:" HTTP 403 (manage_own_keeper required): "
           ^ scrub_single detail
         in
         ignore (put_clipped grid ~clip ~x:cx ~y:!y ~style:crit_st msg);
@@ -141,7 +144,8 @@ let render_left_pane ~model ~cache ~(rect : Rect.t) ~(theme : Theme.t) grid =
       | Observed.Failed { reason; _ } ->
           ignore
             (put_clipped grid ~clip ~x:cx ~y:!y ~style:warn_st
-               ("Keepers error: " ^ scrub_single reason));
+               (tr ~lang ~ko:"키퍼 조회 오류: " ~en:"Keepers error: "
+                ^ scrub_single reason));
           next_line ()
       | Observed.Unreported | Observed.Absent ->
           ignore
@@ -177,7 +181,7 @@ let render_left_pane ~model ~cache ~(rect : Rect.t) ~(theme : Theme.t) grid =
                 let rt_tag =
                   match k.runtime_id with
                   | Some rt -> "[" ^ rt ^ "]"
-                  | None -> "[unassigned]"
+                  | None -> tr ~lang ~ko:"[미배정]" ~en:"[unassigned]"
                 in
                 let st =
                   if is_sel then Typography.anchor ~bg:rbg theme
@@ -205,7 +209,9 @@ let render_left_pane ~model ~cache ~(rect : Rect.t) ~(theme : Theme.t) grid =
       | Some detail ->
           ignore
             (put_clipped grid ~clip ~x:cx ~y:!y ~style:warn_st
-               ("HTTP 403 (manage_own_provider): " ^ scrub_single detail));
+               (tr ~lang ~ko:"HTTP 403 (manage_own_provider 권한 필요): "
+                  ~en:"HTTP 403 (manage_own_provider): "
+                ^ scrub_single detail));
           next_line ()
       | None -> (
           let rts = Account_store.all_runtimes model.account in
@@ -215,12 +221,14 @@ let render_left_pane ~model ~cache ~(rect : Rect.t) ~(theme : Theme.t) grid =
               | Observed.Loading _ ->
                   ignore
                     (put_clipped grid ~clip ~x:cx ~y:!y ~style:whisper_st
-                       "Runtimes: loading...");
+                       (tr ~lang ~ko:"런타임 불러오는 중..."
+                          ~en:"Runtimes: loading..."));
                   next_line ()
               | Observed.Failed { reason; _ } ->
                   ignore
                     (put_clipped grid ~clip ~x:cx ~y:!y ~style:warn_st
-                       ("Runtimes error: " ^ scrub_single reason));
+                       (tr ~lang ~ko:"런타임 조회 오류: " ~en:"Runtimes error: "
+                        ^ scrub_single reason));
                   next_line ()
               | Observed.Value _ | Observed.Absent | Observed.Unreported ->
                   ignore
@@ -238,8 +246,13 @@ let render_left_pane ~model ~cache ~(rect : Rect.t) ~(theme : Theme.t) grid =
                       | Wire_account.Runtime_model m ->
                           Printf.sprintf "%s (%s)" r.runtime_id m
                       | Wire_account.Runtime_model_unread u ->
-                          Printf.sprintf "%s (unread:%s)" r.runtime_id
-                            (Wire_account.runtime_unread_reason_to_string u)
+                          tr ~lang
+                            ~ko:
+                              (Printf.sprintf "%s (읽기 불가:%s)" r.runtime_id
+                                 (Wire_account.runtime_unread_reason_to_string u))
+                            ~en:
+                              (Printf.sprintf "%s (unread:%s)" r.runtime_id
+                                 (Wire_account.runtime_unread_reason_to_string u))
                     in
                     let st =
                       match r.model with
@@ -276,6 +289,8 @@ let build_transcript_lines ~width ~lang ~theme ~bg
   let acc_st = Typography.accent ~bg ~bold:true theme in
   let lines = ref [] in
   let push st s = lines := (st, s) :: !lines in
+  let you_pfx = tr ~lang ~ko:"나: " ~en:"You: " in
+  let you_cont = String.make (Grapheme.display_width you_pfx) ' ' in
   (match snap with
   | None -> ()
   | Some s ->
@@ -301,13 +316,16 @@ let build_transcript_lines ~width ~lang ~theme ~bg
         List.iter
           (fun (turn : Wire_personal_keepers.conversation_turn) ->
             List.iter (push anchor_st)
-              (wrap_prefixed ~width ~prefix:"You: " ~cont_prefix:"     "
+              (wrap_prefixed ~width ~prefix:you_pfx ~cont_prefix:you_cont
                  turn.message);
             (match turn.outcome with
             | Wire_personal_keepers.Turn_answered { text; model; _ } ->
                 List.iter (push primary_st)
                   (wrap_prefixed ~width
-                     ~prefix:(Printf.sprintf "Keeper (%s): " model)
+                     ~prefix:
+                       (tr ~lang
+                          ~ko:(Printf.sprintf "키퍼 (%s): " model)
+                          ~en:(Printf.sprintf "Keeper (%s): " model))
                      ~cont_prefix:"  " text)
             | Wire_personal_keepers.Turn_failed
                 { failure; model_may_have_read; _ } ->
@@ -322,7 +340,10 @@ let build_transcript_lines ~width ~lang ~theme ~bg
                          ~en:" [model_may_have_read=true]")
                   else ""
                 in
-                push crit_st (Printf.sprintf "[FAILED] %s%s" why read_note)
+                push crit_st
+                  (Printf.sprintf "%s %s%s"
+                     (tr ~lang ~ko:"[실패]" ~en:"[FAILED]")
+                     why read_note)
             | Wire_personal_keepers.Turn_unrecorded { model_may_have_read } ->
                 let read_note =
                   if model_may_have_read then
@@ -341,7 +362,7 @@ let build_transcript_lines ~width ~lang ~theme ~bg
   List.iter
     (fun (ep : Personal_keepers_store.ephemeral_turn) ->
       List.iter (push anchor_st)
-        (wrap_prefixed ~width ~prefix:"You: " ~cont_prefix:"     " ep.message);
+        (wrap_prefixed ~width ~prefix:you_pfx ~cont_prefix:you_cont ep.message);
       push warn_st
         (Say.resolve lang
            (Say.make
@@ -438,7 +459,11 @@ let render_right_pane ~model ~cache ~(rect : Rect.t) ~(theme : Theme.t) grid =
           in
           ignore
             (put_clipped grid ~clip ~x:cx ~y:!y ~style:anchor_st
-               (Printf.sprintf "Keeper: %s   Runtime: %s" k.keeper_id rt_desc));
+               (tr ~lang
+                  ~ko:
+                    (Printf.sprintf "키퍼: %s   런타임: %s" k.keeper_id rt_desc)
+                  ~en:
+                    (Printf.sprintf "Keeper: %s   Runtime: %s" k.keeper_id rt_desc)));
           next_line ()
         end;
         (* 2-step delete confirmation banner *)
@@ -480,7 +505,8 @@ let render_right_pane ~model ~cache ~(rect : Rect.t) ~(theme : Theme.t) grid =
         | Some notice when line_ok () ->
             ignore
               (put_clipped grid ~clip ~x:cx ~y:!y ~style:warn_st
-                 ("Delete status: " ^ scrub_single notice));
+                 (tr ~lang ~ko:"삭제 상태: " ~en:"Delete status: "
+                  ^ scrub_single notice));
             next_line ()
         | Some _ | None -> ());
         (* Conversation 403 scope banner *)
@@ -489,7 +515,9 @@ let render_right_pane ~model ~cache ~(rect : Rect.t) ~(theme : Theme.t) grid =
             ignore
               (put_clipped grid ~clip ~x:cx ~y:!y ~style:crit_st
                  (Glyph.to_utf8 Glyph.Locked
-                  ^ " HTTP 403 (read_state + manage_own_keeper required): "
+                  ^ tr ~lang
+                      ~ko:" HTTP 403 (read_state + manage_own_keeper 권한 필요): "
+                      ~en:" HTTP 403 (read_state + manage_own_keeper required): "
                   ^ scrub_single detail));
             next_line ()
         | Some _ | None -> ());
@@ -498,15 +526,21 @@ let render_right_pane ~model ~cache ~(rect : Rect.t) ~(theme : Theme.t) grid =
         | Some (tk, preview) when String.equal tk k.keeper_id && line_ok () ->
             ignore
               (put_clipped grid ~clip ~x:cx ~y:!y ~style:acc_st
-                 (Printf.sprintf "Sending turn... \"%s\" (up to 120s)"
-                    (scrub_single preview)));
+                 (tr ~lang
+                    ~ko:
+                      (Printf.sprintf "메시지 전송 중... \"%s\" (최대 120초)"
+                         (scrub_single preview))
+                    ~en:
+                      (Printf.sprintf "Sending turn... \"%s\" (up to 120s)"
+                         (scrub_single preview))));
             next_line ()
         | Some _ | None -> ());
         (match pk.last_turn_error with
         | Some (tk, reason) when String.equal tk k.keeper_id && line_ok () ->
             ignore
               (put_clipped grid ~clip ~x:cx ~y:!y ~style:crit_st
-                 ("Turn error: " ^ scrub_single reason));
+                 (tr ~lang ~ko:"턴 오류: " ~en:"Turn error: "
+                  ^ scrub_single reason));
             next_line ()
         | Some _ | None -> ());
         (* Conversation list + turns *)
@@ -536,9 +570,12 @@ let render_right_pane ~model ~cache ~(rect : Rect.t) ~(theme : Theme.t) grid =
                     let tag =
                       match c.deletion with
                       | Wire_personal_keepers.Deletion_failed ->
-                          "[DELETION FAILED — press d to retry]"
+                          tr ~lang
+                            ~ko:"[삭제 실패 — d 키로 재시도]"
+                            ~en:"[DELETION FAILED — press d to retry]"
                       | Wire_personal_keepers.Deletion_kept ->
-                          if is_cur then "[current]" else "[history]"
+                          if is_cur then tr ~lang ~ko:"[현재]" ~en:"[current]"
+                          else tr ~lang ~ko:"[이력]" ~en:"[history]"
                     in
                     let st =
                       match c.deletion with
@@ -558,10 +595,14 @@ let render_right_pane ~model ~cache ~(rect : Rect.t) ~(theme : Theme.t) grid =
             if line_ok () then begin
               let hdr =
                 match snap.conversation_id with
-                | Some cid -> "Turns · " ^ cid
+                | Some cid ->
+                    tr ~lang ~ko:("대화 턴 · " ^ cid) ~en:("Turns · " ^ cid)
                 | None ->
-                    if snap.conversations = [] then "Turns"
-                    else "Turns · no active conversation"
+                    if snap.conversations = [] then
+                      tr ~lang ~ko:"대화 턴" ~en:"Turns"
+                    else
+                      tr ~lang ~ko:"대화 턴 · 활성 대화 없음"
+                        ~en:"Turns · no active conversation"
               in
               Card.draw_hairline ~pad_x ~label:hdr ~focused:false ~bg grid
                 ~rect:inner ~y:!y ~theme;
@@ -586,12 +627,14 @@ let render_right_pane ~model ~cache ~(rect : Rect.t) ~(theme : Theme.t) grid =
             | Observed.Loading _ when line_ok () ->
                 ignore
                   (put_clipped grid ~clip ~x:cx ~y:!y ~style:whisper_st
-                     "Conversation: loading...");
+                     (tr ~lang ~ko:"대화 불러오는 중..."
+                        ~en:"Conversation: loading..."));
                 next_line ()
             | Observed.Failed { reason; _ } when line_ok () ->
                 ignore
                   (put_clipped grid ~clip ~x:cx ~y:!y ~style:warn_st
-                     ("Conversation error: " ^ scrub_single reason));
+                     (tr ~lang ~ko:"대화 조회 오류: " ~en:"Conversation error: "
+                      ^ scrub_single reason));
                 next_line ()
             | Observed.Loading _
             | Observed.Failed _

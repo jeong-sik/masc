@@ -1001,8 +1001,10 @@ let the_dashboard_sender_travels_with_the_operation () =
 ;;
 
 (* An official-client resume works for the principal of the turn it
-   continues, judged again: a link removed in between leaves it nobody.
-   Without that turn's speaker it works for nobody. *)
+   continues, judged again. A link removed in between refuses the turn on
+   an Operator Keeper (RFC a-slack-guest-speaks-in-the-keepers-chat-queue
+   §3.4); a writer who is now its guest resumes it for nobody. Without that
+   turn's speaker it works for nobody. *)
 let a_resume_works_for_the_turn_it_continues () =
   with_installation (fun t ->
     let resume = Keeper_input_speaker.Host_prompt Keeper_input_speaker.Official_client_resume in
@@ -1020,7 +1022,9 @@ let a_resume_works_for_the_turn_it_continues () =
      with
      | Ok () -> ()
      | Error error -> failf "the unlink was refused: %s" (Authz_slack_link.error_to_string error));
-    check string "the Admin unlinked before the resume" "nobody" (resume_admin ()))
+    check string "the Admin unlinked before the resume" "refused" (resume_admin ());
+    grant t ~author:t.admin_user_id ~keeper:operator_keeper (person_subject "U0ADMIN1");
+    check string "the unlinked Admin, now a guest" "nobody" (resume_admin ()))
 ;;
 
 let () =

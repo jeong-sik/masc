@@ -83,6 +83,9 @@ val same_selection : t -> t -> bool
 (** Exact parsed selection identity, including model, context, image declaration,
     effort and named-provider metadata. Used before deduplicating a rendered
     runtime ID so a fixed named model key cannot discard a differing selection. *)
+val same_model_declaration : t -> t -> bool
+(** [true] when two setup specifications render the exact same [[models.<key>]]
+    table (model fields and capabilities), independent of provider/account. *)
 val for_provider : t -> Runtime_schema.provider -> t option
 (** Reuse a parsed, configured provider only when its protocol, transport,
     credential, request surface and account selection match this specification,
@@ -93,11 +96,18 @@ val resolve_provider : t -> Runtime_schema.provider list -> (t, error) result
     disabled or ambiguous accounts; never enable or overwrite
     a provider. A new named provider must match its exact catalog connection;
     a declaration that claims an existing provider cannot create one. *)
-val render : ?include_provider:bool -> ?wizard_default:bool -> t -> rendered
+val render :
+  ?include_provider:bool -> ?include_model:bool -> ?wizard_default:bool -> t -> rendered
 (** [include_provider=false] appends a model to an already declared connection.
+    [include_model=false] reuses an existing matching [[models.<model_key>]]
+    table across accounts instead of re-emitting a duplicate model section.
     [wizard_default=false] avoids adding a second installation default on that
     provider. Standalone rendering includes both declarations by default;
     a named selection of an existing provider defaults to model/binding only. *)
+val model_matches_spec : t -> Runtime_schema.model_spec -> bool
+(** [true] when an existing [[models.<id>]] row carries the exact model fields
+    and capabilities {!render} would emit for [t], so another account or batch
+    item can bind to it safely with [~include_model:false]. *)
 val matches_existing_selection : t -> Runtime_schema.config -> bool
 (** A saved native client ID must still name the requested model, tool support
     and any explicit effort. Named HTTP selections additionally compare the

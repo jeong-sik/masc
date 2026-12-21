@@ -14,6 +14,7 @@ let report = function
       | Invalid_selection -> "invalid_selection", `Null, None
       | Invalid_configuration -> "invalid_configuration", `Null, None
       | Configuration_unavailable -> "configuration_unavailable", `Null, None
+      | Model_conflict _ -> "model_conflict", `Null, None
       | Child_not_started _ -> "child_not_started", `Null, None
       | Validation_failed _ -> "validation_failed", `Null, None
       | Commit_refused _ -> "commit_refused", `Null, None

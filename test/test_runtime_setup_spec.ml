@@ -973,7 +973,57 @@ let test_mistral_vibe_setup_spec_and_quota_scope () =
   Alcotest.(check bool) "distinct ACP drivers yield distinct quota scopes" false (s1 = s3)
 ;;
 
+let test_model_matches_spec_and_same_model_declaration () =
+  let make_spec ~home ~context ?effort ?image () =
+    parse_setup
+      (`Assoc
+         ([ "choice", `String "codex"
+          ; "command", `String "codex"
+          ; "account_home", `String home
+          ; "model", `String "gpt-5.4"
+          ; "max_context", `Int context
+          ; "tools", `Bool true
+          ; "streaming", `Bool true
+          ]
+          @ (match effort with
+             | None -> []
+             | Some e -> [ "reasoning_effort", `String e ])
+          @ match image with None -> [] | Some b -> [ "supports_image_input", `Bool b ]))
+  in
+  let acct_a = make_spec ~home:"/fixture/a" ~context:272000 ~effort:"high" ~image:true () in
+  let acct_b = make_spec ~home:"/fixture/b" ~context:272000 ~effort:"high" ~image:true () in
+  let wider = make_spec ~home:"/fixture/b" ~context:500000 ~effort:"high" ~image:true () in
+  let low_effort = make_spec ~home:"/fixture/b" ~context:272000 ~effort:"low" ~image:true () in
+  Alcotest.(check bool) "same model across two accounts shares model_key" true
+    (String.equal
+       (Runtime_setup_spec.render acct_a).model_key
+       (Runtime_setup_spec.render acct_b).model_key);
+  Alcotest.(check bool) "same_model_declaration true across accounts" true
+    (Runtime_setup_spec.same_model_declaration acct_a acct_b);
+  Alcotest.(check bool) "same_model_declaration false on differing context" false
+    (Runtime_setup_spec.same_model_declaration acct_a wider);
+  Alcotest.(check bool) "same_model_declaration false on differing effort" false
+    (Runtime_setup_spec.same_model_declaration acct_a low_effort);
+  let rendered_a = Runtime_setup_spec.render acct_a in
+  let config_a = parse_rendered rendered_a in
+  let model_a = List.hd config_a.Runtime_schema.models in
+  Alcotest.(check bool) "rendered model matches same-spec account B" true
+    (Runtime_setup_spec.model_matches_spec acct_b model_a);
+  Alcotest.(check bool) "custom temperature rejects sharing" false
+    (Runtime_setup_spec.model_matches_spec acct_b
+       { model_a with Runtime_schema.temperature = Some 0.2 });
+  Alcotest.(check bool) "efforts-expanded table_id <> id rejects sharing" false
+    (Runtime_setup_spec.model_matches_spec acct_b
+       { model_a with Runtime_schema.table_id = model_a.id ^ "_base" });
+  Alcotest.(check bool) "missing capabilities rejects sharing" false
+    (Runtime_setup_spec.model_matches_spec acct_b
+       { model_a with Runtime_schema.capabilities = None });
+  Alcotest.(check bool) "differing context rejects sharing" false
+    (Runtime_setup_spec.model_matches_spec wider model_a)
+;;
+
 let () = Alcotest.run "native runtime setup spec" ["contract",[
+  Alcotest.test_case "content-addressed model sharing validates fields exhaustively" `Quick test_model_matches_spec_and_same_model_declaration;
   Alcotest.test_case "Mistral Vibe 3.1.0 setup spec renders valid ACP TOML and quota scope" `Quick test_mistral_vibe_setup_spec_and_quota_scope;
   Alcotest.test_case "named model membership is exact without restricting custom selections" `Quick test_named_selection_requires_exact_provider_model_membership;
   Alcotest.test_case "named selection keeps provider and model aliases in one snapshot" `Quick test_named_selection_carries_its_declarations;

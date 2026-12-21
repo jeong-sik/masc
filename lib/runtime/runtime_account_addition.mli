@@ -16,9 +16,9 @@ type error =
   | Already_declared of string
       (** The provider of runtime.toml that declares the account home already. *)
   | Model_declared of string
-      (** A model table the addition writes is in runtime.toml already, as
-          one the operator wrote by hand or left after a removal that could
-          not reach it. *)
+      (** A model table under the addition's model key already exists in
+          runtime.toml with settings that differ from the generated catalog
+          defaults; identical shared model tables are reused automatically. *)
 
 val error_message : error -> string
 
@@ -39,6 +39,8 @@ val runtime_ids : t -> string list
 (** The runtimes the addition declares, in the order of the models named. *)
 
 val append : t -> string -> (string, error) result
-(** runtime.toml [text] with the addition appended. Refused when [text] does
-    not parse, a provider of it declares the account home already, or it has a
-    model table the addition writes. *)
+(** runtime.toml [text] with the addition appended. Reuses existing
+    [[models.<model_key>]] tables whose fields match the catalog spec verbatim;
+    refused when [text] does not parse, a provider of it declares the account
+    home already, or an existing [[models.<model_key>]] table carries
+    conflicting settings. *)

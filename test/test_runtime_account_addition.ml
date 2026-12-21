@@ -296,6 +296,39 @@ max_context_tokens = 65536
     None (context ~provider:"direct" "alpha")
 ;;
 
+let test_two_accounts_share_one_model_table () =
+  let first = match addition ~account_home:"/srv/accounts/claude-a" [ "claude-opus-5-5" ] with
+    | Ok addition -> addition
+    | Error error -> Alcotest.fail (A.error_message error) in
+  let second = match addition ~account_home:"/srv/accounts/claude-b" [ "claude-opus-5-5" ] with
+    | Ok addition -> addition
+    | Error error -> Alcotest.fail (A.error_message error) in
+  let after_first = added_text first existing in
+  let after_second = added_text second after_first in
+  let config = parsed after_second in
+  let opus_models =
+    List.filter (fun (m : Runtime_schema.model_spec) -> String.equal m.api_name "claude-opus-5-5")
+      config.models
+  in
+  Alcotest.(check int) "two accounts share exactly one model table" 1 (List.length opus_models);
+  let opus_id = (List.hd opus_models).id in
+  let opus_bindings =
+    List.filter (fun (b : Runtime_schema.binding) -> String.equal b.model_id opus_id)
+      config.bindings
+  in
+  Alcotest.(check int) "both accounts bind the shared model" 2 (List.length opus_bindings);
+  (* Removing the first account preserves the shared model for the second account. *)
+  let removed =
+    match Runtime_account_removal.remove after_second ~id:(A.provider_id first) with
+    | Ok removed -> removed.text
+    | Error error -> Alcotest.fail (Runtime_account_removal.error_message error)
+  in
+  let after_remove = parsed removed in
+  Alcotest.(check bool) "shared model survives removing one account" true
+    (List.exists (fun (m : Runtime_schema.model_spec) -> String.equal m.id opus_id)
+       after_remove.models)
+;;
+
 let () =
   Alcotest.run "runtime_account_addition"
     [ ( "add"
@@ -305,6 +338,8 @@ let () =
             test_exact_aliases_and_direct_surface
         ; Alcotest.test_case "the account runs the models chosen" `Quick
             test_the_account_runs_the_models_chosen
+        ; Alcotest.test_case "two accounts share one model table" `Quick
+            test_two_accounts_share_one_model_table
         ; Alcotest.test_case "a declared home is refused" `Quick test_a_declared_home_is_refused
         ; Alcotest.test_case "a removed account is added again" `Quick
             test_a_removed_account_is_added_again

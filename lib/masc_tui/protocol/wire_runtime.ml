@@ -4154,63 +4154,42 @@ type runtime_config_raw_meta = {
   assignments : (string * string) list;
 }
 
-let strip_toml_comment line =
-  let len = String.length line in
-  let rec scan i in_dq in_sq escaped =
-    if i >= len then line
-    else
-      let c = line.[i] in
-      if escaped then scan (i + 1) in_dq in_sq false
-      else if in_dq then
-        if Char.equal c '\\' then scan (i + 1) true false true
-        else if Char.equal c '"' then scan (i + 1) false false false
-        else scan (i + 1) true false false
-      else if in_sq then
-        if Char.equal c '\'' then scan (i + 1) false false false
-        else scan (i + 1) false true false
-      else if Char.equal c '"' then scan (i + 1) true false false
-      else if Char.equal c '\'' then scan (i + 1) false true false
-      else if Char.equal c '#' then String.sub line 0 i
-      else scan (i + 1) false false false
-  in
-  scan 0 false false false
-
-let unquote_toml_string raw =
-  let s = String.trim raw in
-  let len = String.length s in
-  if len >= 2 && Char.equal s.[0] '"' && Char.equal s.[len - 1] '"' then
-    Some (String.sub s 1 (len - 2))
-  else if len >= 2 && Char.equal s.[0] '\'' && Char.equal s.[len - 1] '\'' then
-    Some (String.sub s 1 (len - 2))
-  else if len > 0 then Some s
-  else None
-
+(* Extract [[runtime.assignments]] from the raw [runtime.toml] text using
+   [Otoml] so inline tables, dotted keys, multi-line strings, and escaped
+   quotes are parsed identically to the server SSOT ({!Runtime_toml}).
+   Malformed raw TOML fails empty rather than failing [decode_runtime_config_raw_meta],
+   because the raw config editor still needs to open a broken file so the
+   operator can repair it. *)
 let parse_runtime_assignments_from_toml source_text =
-  let lines = String.split_on_char '\n' source_text in
-  let in_assignments = ref false in
-  let acc = ref [] in
-  List.iter
-    (fun raw_line ->
-      let line = String.trim (strip_toml_comment raw_line) in
-      if String.equal line "" then ()
-      else if Char.equal line.[0] '[' then
-        in_assignments := String.equal line "[runtime.assignments]"
-      else if !in_assignments then
-        match String.index_opt line '=' with
-        | None -> ()
-        | Some eq_idx -> (
-            let raw_k = String.sub line 0 eq_idx in
-            let raw_v =
-              String.sub line (eq_idx + 1) (String.length line - eq_idx - 1)
-            in
-            match unquote_toml_string raw_k, unquote_toml_string raw_v with
-            | Some k, Some v
-              when (not (String.equal (String.trim k) ""))
-                   && not (String.equal (String.trim v) "") ->
-                acc := (String.trim k, String.trim v) :: !acc
-            | _ -> ()))
-    lines;
-  List.rev !acc
+  match Otoml.Parser.from_string_result source_text with
+  | Error _ -> []
+  | Ok doc -> (
+      match Otoml.find_opt doc Fun.id [ "runtime"; "assignments" ] with
+      | Some (Otoml.TomlTable entries | Otoml.TomlInlineTable entries) ->
+          List.filter_map
+            (fun (k, v) ->
+              match v with
+              | Otoml.TomlString s ->
+                  if
+                    String.equal (String.trim k) ""
+                    || String.equal (String.trim s) ""
+                  then None
+                  else Some (k, s)
+              | Otoml.TomlInteger _ | Otoml.TomlFloat _ | Otoml.TomlBoolean _
+              | Otoml.TomlOffsetDateTime _ | Otoml.TomlLocalDateTime _
+              | Otoml.TomlLocalDate _ | Otoml.TomlLocalTime _ | Otoml.TomlArray _
+              | Otoml.TomlTable _ | Otoml.TomlInlineTable _
+              | Otoml.TomlTableArray _ ->
+                  None)
+            entries
+      | None
+      | Some
+          ( Otoml.TomlString _ | Otoml.TomlInteger _ | Otoml.TomlFloat _
+          | Otoml.TomlBoolean _ | Otoml.TomlOffsetDateTime _
+          | Otoml.TomlLocalDateTime _ | Otoml.TomlLocalDate _
+          | Otoml.TomlLocalTime _ | Otoml.TomlArray _ | Otoml.TomlTableArray _ )
+        ->
+          [])
 
 type runtime_edit_source = {
   path : string;

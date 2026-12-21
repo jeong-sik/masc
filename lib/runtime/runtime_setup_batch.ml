@@ -1,6 +1,7 @@
 type revision = Revision of string
 type error = Invalid_selection | Invalid_configuration | Changed_configuration
   | Configuration_unavailable
+  | Model_conflict of string
   | Child_not_started of Process_eio.spawn_refusal
   | Validation_failed of { exit : Unix.process_status; stderr : string }
   | Commit_refused of string
@@ -30,6 +31,11 @@ let error_message = function
   | Invalid_configuration -> "The workspace runtime configuration is invalid."
   | Changed_configuration -> "Configuration changed; refresh the selection before saving."
   | Configuration_unavailable -> "The workspace configuration could not be read."
+  | Model_conflict model_key ->
+    Printf.sprintf
+      "runtime.toml already declares [models.%s] with settings that differ from \
+       the selected model specification."
+      model_key
   | Child_not_started refusal ->
     "The MASC executable could not be started for stage validation: " ^ Process_eio.spawn_refusal_to_string refusal
   (* The child's stderr is its log, several lines long, and stays out of this
@@ -57,7 +63,7 @@ let error_detail = function
   | Validation_failed { stderr; _ } | Verification_unreadable { stderr; _ } -> child_detail stderr
   | Commit_refused reason | Write_failed reason | Commit_unobserved reason -> child_detail reason
   | Invalid_selection | Invalid_configuration | Changed_configuration | Configuration_unavailable
-  | Child_not_started _ | Verification_failed _ | Lock_unavailable -> None
+  | Model_conflict _ | Child_not_started _ | Verification_failed _ | Lock_unavailable -> None
 let revision_to_string (Revision value) = value
 let revision_of_string value =
   if String.length value = 64 && String.for_all (function '0'..'9'|'a'..'f' -> true | _ -> false) value
@@ -200,20 +206,56 @@ let prepare ~original_text ~expected_revision ~specs ~selected =
   let existing = List.map Runtime_instance.id_of_binding parsed.Runtime_schema.bindings in
   let previous_primary = parsed.Runtime_schema.default_runtime_id in
   let providers = List.map (fun (provider:Runtime_schema.provider) -> provider.id) parsed.providers in
+  let existing_models = parsed.Runtime_schema.models in
   let bound_providers = List.filter_map (fun (binding:Runtime_schema.binding) ->
     if binding.enabled then Some binding.provider_id else None) parsed.bindings in
   (* One account has one provider section, even when this save selects several
-     models or context variants. Subsequent saves append only their new model
-     and binding; existing provider settings remain the operator's values. *)
-  let _, _, added_providers, additions = List.fold_left (fun (providers, bound_providers, added_providers, acc) spec ->
-    let provider = Runtime_setup_spec.provider_id spec in
-    let row = Runtime_setup_spec.render
-        ~include_provider:(not (List.mem provider providers))
-        ~wizard_default:(not (List.mem provider bound_providers)) spec in
-    if List.mem row.runtime_id existing || List.exists (fun (r:Runtime_setup_spec.rendered) -> r.runtime_id=row.runtime_id) acc
-    then providers, bound_providers, added_providers, acc
-    else provider :: providers, provider :: bound_providers, provider :: added_providers, acc @ [row])
-      (providers, bound_providers, [], []) specs in
+     models or context variants. Multiple accounts sharing an identical model
+     declaration reuse one [models.<model_key>] table instead of duplicating it.
+     Subsequent saves append only their new model/binding; existing provider
+     settings remain the operator's values. *)
+  let* _, _, _, added_providers, additions =
+    List.fold_left
+      (fun acc_res spec ->
+        let* providers, declared_models, bound_providers, added_providers, acc = acc_res in
+        let provider = Runtime_setup_spec.provider_id spec in
+        let preview =
+          Runtime_setup_spec.render ~include_provider:false ~include_model:false spec
+        in
+        if List.mem preview.runtime_id existing
+           || List.exists (fun (r:Runtime_setup_spec.rendered) -> r.runtime_id = preview.runtime_id) acc
+        then Ok (providers, declared_models, bound_providers, added_providers, acc)
+        else
+          let* include_model =
+            match
+              List.find_opt
+                (fun (m : Runtime_schema.model_spec) -> String.equal m.id preview.model_key)
+                existing_models
+            with
+            | Some model when Runtime_setup_spec.model_matches_spec spec model -> Ok false
+            | Some _ -> Error (Model_conflict preview.model_key)
+            | None ->
+              (match List.assoc_opt preview.model_key declared_models with
+               | None -> Ok true
+               | Some prior when Runtime_setup_spec.same_model_declaration spec prior -> Ok false
+               | Some _ -> Error (Model_conflict preview.model_key))
+          in
+          let row =
+            Runtime_setup_spec.render
+              ~include_provider:(not (List.mem provider providers))
+              ~include_model
+              ~wizard_default:(not (List.mem provider bound_providers))
+              spec
+          in
+          let declared_models =
+            if include_model then (row.model_key, spec) :: declared_models
+            else declared_models
+          in
+          Ok (provider :: providers, declared_models, provider :: bound_providers,
+              provider :: added_providers, acc @ [row]))
+      (Ok (providers, [], bound_providers, [], []))
+      specs
+  in
   let available = existing @ List.map (fun (r:Runtime_setup_spec.rendered) -> r.runtime_id) additions in
   if not (List.for_all (fun id -> List.mem id available) selected) then Error Invalid_selection else
   let added = String.concat "" (List.map (fun (r:Runtime_setup_spec.rendered) -> r.runtime_toml) additions) in

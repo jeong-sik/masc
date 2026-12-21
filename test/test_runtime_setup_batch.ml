@@ -141,6 +141,11 @@ let test_account_model_variants () = fixture (fun base runtime binary _spec _ori
   Alcotest.check (Alcotest.list Alcotest.int) "same API model retains separate context windows" [272000;500000] windows;
   Alcotest.check Alcotest.bool "another account has its own provider" true
     (provider <> Runtime_setup_spec.provider_id other_account);
+  let shared_model_key = (Runtime_setup_spec.render first).model_key in
+  Alcotest.check Alcotest.string "second account shares the first account's model_key"
+    shared_model_key (Runtime_setup_spec.render other_account).model_key;
+  Alcotest.check Alcotest.int "two accounts sharing one model emit one [models.<key>] table" 1
+    (List.length (List.filter (fun (m : Runtime_schema.model_spec) -> m.id = shared_model_key) config.models));
   let inventory = Runtime_wizard_inventory.to_json config in
   let open Yojson.Safe.Util in
   let row = inventory |> member "integrations" |> to_list
@@ -343,7 +348,7 @@ let test_verification_report () = fixture (fun base _runtime binary spec _origin
     | Error (Batch.Verification_unreadable { runtime_id; exit = Unix.WEXITED 0; stderr = ""; reason = _ }) -> runtime_id = id
     | Ok _
     | Error (Batch.Invalid_selection | Invalid_configuration | Changed_configuration | Configuration_unavailable
-            | Child_not_started _ | Validation_failed _ | Commit_refused _ | Verification_failed _
+            | Model_conflict _ | Child_not_started _ | Validation_failed _ | Commit_refused _ | Verification_failed _
             | Verification_unreadable _ | Write_failed _ | Lock_unavailable | Commit_unobserved _) -> false in
   Alcotest.check Alcotest.bool "verified status with a failure attached is refused" true
     (unreadable "print(report(a[3],failure={'code':'timed_out','message':'late','detail':None}))");
@@ -651,7 +656,79 @@ let test_edit_across_catalog_publications () =
       true (Result.is_ok accepted))
 ;;
 
+let test_model_conflict_refused () =
+  fixture (fun base runtime binary _spec original ->
+    fake base binary "pass";
+    let account_spec home =
+      Runtime_setup_spec.of_json
+        (`Assoc
+           [ "choice", `String "codex"
+           ; "command", `String "codex"
+           ; "account_home", `String home
+           ; "model", `String "luna"
+           ; "max_context", `Int 272000
+           ; "tools", `Bool true
+           ; "streaming", `Bool true
+           ])
+      |> Result.get_ok
+    in
+    let first = account_spec "/fixture/acct-1" in
+    let rendered = Runtime_setup_spec.render first in
+    let customized =
+      original
+      ^ "\n[models.\"" ^ rendered.model_key ^ "\"]\n"
+      ^ "api-name = \"luna\"\nmax-context = 272000\ntools-support = true\n"
+      ^ "streaming = true\ntemperature = 0.2\n"
+      ^ "[models.\"" ^ rendered.model_key ^ "\".capabilities]\n"
+      ^ "reasoning-streaming-format = \"none\"\n"
+    in
+    save runtime customized;
+    let rev = get (Batch.observe ~base_path:base) in
+    (match apply base binary [ first ] [ rendered.runtime_id ] rev false with
+     | Error (Batch.Model_conflict key) ->
+       Alcotest.(check string) "customized existing model table names conflicting key"
+         rendered.model_key key
+     | Error error -> Alcotest.fail ("unexpected error: " ^ Batch.error_message error)
+     | Ok _ -> Alcotest.fail "customized existing model table must not be reused silently");
+    Alcotest.(check string) "customized model conflict leaves file unchanged"
+      customized (text runtime);
+    (* Same-batch collision: two distinct providers whose named model keys
+       expand to the same [models.<key>] with differing declarations must be refused. *)
+    save runtime original;
+    let glm = Agent_core.Provider_runtime_binding.find "glm" |> Option.get in
+    let glm_coding = Agent_core.Provider_runtime_binding.find "glm-coding" |> Option.get in
+    let make_named ~provider_id ~(binding : Agent_core.Provider_runtime_binding.t) ~model_key ~image =
+      Runtime_setup_spec.of_json
+        (`Assoc
+           [ "choice", `String "openai_compatible"
+           ; "provider_id", `String provider_id
+           ; "provider_display_name", `String provider_id
+           ; "provider_declared", `Bool false
+           ; "model_key", `String model_key
+           ; "model", `String "glm-5.3-flash"
+           ; "max_context", `Int 1000000
+           ; "tools", `Bool true
+           ; "streaming", `Bool true
+           ; "supports_image_input", `Bool image
+           ; "endpoint", `String binding.base_url
+           ; "api_key_env", `String "CONFLICT_BATCH_KEY"
+           ])
+      |> Result.get_ok
+    in
+    let a = make_named ~provider_id:"glm" ~binding:glm ~model_key:"coding-shared" ~image:true in
+    let b = make_named ~provider_id:"glm-coding" ~binding:glm_coding ~model_key:"shared" ~image:false in
+    let ids = List.map (fun s -> (Runtime_setup_spec.render s).runtime_id) [ a; b ] in
+    let rev2 = get (Batch.observe ~base_path:base) in
+    (match apply base binary [ a; b ] ids rev2 false with
+     | Error (Batch.Model_conflict key) ->
+       Alcotest.(check string) "same-batch colliding model_key refuses with Model_conflict"
+         "glm-coding-shared" key
+     | Error error -> Alcotest.fail ("unexpected same-batch error: " ^ Batch.error_message error)
+     | Ok _ -> Alcotest.fail "same-batch conflicting model_key must not silently misbind"))
+;;
+
 let () = Alcotest.run "runtime setup batch" ["workspace",[
+  Alcotest.test_case "conflicting model declarations are refused with Model_conflict" `Quick test_model_conflict_refused;
   Alcotest.test_case "client ID retains the requested effort" `Quick test_native_selection_checks_saved_binding;
   Alcotest.test_case "catalog publication during edit keeps the previous text" `Quick test_edit_across_catalog_publications;
   Alcotest.test_case "repeated named runtime IDs require identical selections" `Quick test_named_duplicate_runtime_requires_identical_selection;

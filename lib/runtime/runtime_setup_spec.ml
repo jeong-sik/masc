@@ -527,7 +527,154 @@ let model_id_text model =
     end in
   copy 0;
   Buffer.contents text
-let render ?include_provider ?wizard_default spec =
+let[@warning "+9"] model_hash_input
+    ({ choice = _
+     ; model
+     ; context
+     ; tools
+     ; streaming
+     ; supports_image_input
+     ; reasoning_effort
+     ; transport = _
+     ; canonical_spec = _
+     ; declared_provider_id = _
+     ; requested_provider_id = _
+     ; named_provider = _
+     } : t)
+  =
+  Yojson.Safe.to_string
+    (`List
+       [ `String "model-v1"
+       ; `String model
+       ; `Int context
+       ; `Bool tools
+       ; `Bool streaming
+       ; Option.fold ~none:`Null
+           ~some:(fun effort -> `String (Llm_provider.Reasoning_effort.to_string effort))
+           reasoning_effort
+       ; Option.fold ~none:`Null ~some:(fun value -> `Bool value) supports_image_input
+       ])
+
+let[@warning "+9"] same_model_declaration
+    ({ choice = _
+     ; model = model_a
+     ; context = context_a
+     ; tools = tools_a
+     ; streaming = streaming_a
+     ; supports_image_input = image_a
+     ; reasoning_effort = effort_a
+     ; transport = _
+     ; canonical_spec = _
+     ; declared_provider_id = _
+     ; requested_provider_id = _
+     ; named_provider = named_a
+     } : t)
+    ({ choice = _
+     ; model = model_b
+     ; context = context_b
+     ; tools = tools_b
+     ; streaming = streaming_b
+     ; supports_image_input = image_b
+     ; reasoning_effort = effort_b
+     ; transport = _
+     ; canonical_spec = _
+     ; declared_provider_id = _
+     ; requested_provider_id = _
+     ; named_provider = named_b
+     } : t)
+  =
+  let a_is_named = Option.is_some named_a in
+  let b_is_named = Option.is_some named_b in
+  String.equal model_a model_b
+  && Bool.equal tools_a tools_b
+  && Bool.equal streaming_a streaming_b
+  && Option.equal Bool.equal image_a image_b
+  && Option.equal Llm_provider.Reasoning_effort.equal effort_a effort_b
+  && Bool.equal a_is_named b_is_named
+  && (a_is_named || Int.equal context_a context_b)
+
+let expected_capabilities spec =
+  match spec.named_provider, spec.supports_image_input with
+  | Some _, None -> None
+  | Some _, Some _ ->
+    Some
+      { Runtime_schema.model_capabilities_default with
+        supports_image_input = spec.supports_image_input
+      }
+  | None, _ ->
+    Some
+      { Runtime_schema.model_capabilities_default with
+        reasoning_streaming_format = Some Runtime_schema.No_reasoning_streaming
+      ; supports_image_input = spec.supports_image_input
+      }
+
+let[@warning "+9"] model_matches_spec
+    ({ choice = _
+     ; model = spec_model
+     ; context
+     ; tools
+     ; streaming = spec_streaming
+     ; supports_image_input = _
+     ; reasoning_effort = spec_reasoning_effort
+     ; transport = _
+     ; canonical_spec = _
+     ; declared_provider_id = _
+     ; requested_provider_id = _
+     ; named_provider
+     } as spec : t)
+    ({ Runtime_schema.id
+     ; table_id
+     ; api_name
+     ; tools_support
+     ; max_context
+     ; thinking_support
+     ; preserve_thinking
+     ; streaming
+     ; temperature
+     ; top_p
+     ; top_k
+     ; min_p
+     ; reasoning_uncontrolled
+     ; reasoning_effort
+     ; context_rollover_threshold
+     ; tail_window_messages
+     ; compaction_keep_ratio
+     ; agent_compaction_threshold
+     ; explicit_context_cache_ttl_s
+     ; capabilities
+     } : Runtime_schema.model_spec)
+  =
+  let expected_thinking =
+    Option.map
+      (fun effort -> not (Llm_provider.Reasoning_effort.equal effort None_))
+      spec_reasoning_effort
+  in
+  let expected_max_context =
+    match named_provider with
+    | None -> Some context
+    | Some _ -> None
+  in
+  String.equal table_id id
+  && String.equal api_name spec_model
+  && Bool.equal tools_support tools
+  && Bool.equal streaming spec_streaming
+  && Option.equal Int.equal max_context expected_max_context
+  && Option.equal Bool.equal thinking_support expected_thinking
+  && Option.equal Llm_provider.Reasoning_effort.equal reasoning_effort spec_reasoning_effort
+  && Option.is_none preserve_thinking
+  && Option.is_none temperature
+  && Option.is_none top_p
+  && Option.is_none top_k
+  && Option.is_none min_p
+  && not reasoning_uncontrolled
+  && Option.is_none context_rollover_threshold
+  && Option.is_none tail_window_messages
+  && Option.is_none compaction_keep_ratio
+  && Option.is_none agent_compaction_threshold
+  && Option.is_none explicit_context_cache_ttl_s
+  && Option.equal Runtime_schema.equal_model_capabilities capabilities (expected_capabilities spec)
+
+let render ?include_provider ?(include_model=true) ?wizard_default spec =
   let include_provider = match include_provider,spec.named_provider with
     | Some value,_ -> value | None,Some {origin=Existing_named_provider;_} -> false
     | None,(None | Some {origin=New_named_provider;_}) -> true in
@@ -535,13 +682,15 @@ let render ?include_provider ?wizard_default spec =
     | Some value,_ -> value | None,None -> true
     | None,Some named -> Option.value named.wizard_default ~default:false in
   let provider = provider_id spec in
-  let hash = answers_hash (Yojson.Safe.to_string (`List [`String provider; `String spec.canonical_spec])) in
   let model_stem = match spec.reasoning_effort with
     | None -> model_id_text spec.model
     | Some effort ->
       model_id_text spec.model ^ "-" ^ Llm_provider.Reasoning_effort.to_string effort in
+  (* Content-address generated model tables by model declaration alone (never
+     by provider/account_home) so multiple accounts running the same model
+     share one [models.<model_key>] table instead of duplicating per account. *)
   let model_key = match spec.named_provider with
-    | None -> model_stem ^ "_" ^ hash
+    | None -> model_stem ^ "_" ^ answers_hash (model_hash_input spec)
     | Some named -> provider ^ "-" ^ named.model_key in
   let runtime_id = provider ^ "." ^ model_key in
   let display_name = match spec.named_provider with None -> provider | Some named -> named.display_name in
@@ -592,12 +741,17 @@ let render ?include_provider ?wizard_default spec =
        | Some _ -> []) @ reasoning in
   let image_fields = match spec.supports_image_input with None -> [] | Some value -> ["supports-image-input", `Bool value] in
   let capabilities = (match spec.named_provider with None -> ["reasoning-streaming-format",`String "none"] | Some _ -> []) @ image_fields in
+  let model_section =
+    if not include_model then ""
+    else
+      table [Runtime_toml_namespace.(key Models);model_key] model_fields
+      (* Setup declares model capabilities explicitly, including on connections
+         with generated provider IDs that no catalog entry can name. Discovery
+         has not verified a reasoning stream, so it is declared off. *)
+      ^ (match capabilities with [] -> "" | _ :: _ -> table [Runtime_toml_namespace.(key Models);model_key;"capabilities"] capabilities)
+  in
   let runtime = (if include_provider then runtime else "")
-    ^ table [Runtime_toml_namespace.(key Models);model_key] model_fields
-    (* Setup declares model capabilities explicitly, including on connections
-       with generated provider IDs that no catalog entry can name. Discovery
-       has not verified a reasoning stream, so it is declared off. *)
-    ^ (match capabilities with [] -> "" | _ :: _ -> table [Runtime_toml_namespace.(key Models);model_key;"capabilities"] capabilities)
+    ^ model_section
     ^ table [provider;model_key] ([Runtime_number_key.(name Max_context), `Int spec.context]
         @ (if wizard_default then ["wizard-default",`Bool true] else [])
         @ if spec.choice=Ollama then [Runtime_number_key.(name Num_ctx),`Int spec.context] else []) in

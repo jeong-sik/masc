@@ -8,6 +8,9 @@ val usage_limit : Runtime_verification.failure -> bool
     [masc setup] accepts it; every other failure refuses both. *)
 type error = Invalid_selection | Invalid_configuration | Changed_configuration
   | Configuration_unavailable
+  | Model_conflict of string
+      (** An existing [[models.<id>]] table or an earlier item in the same
+          batch already claims this model key with differing settings. *)
   | Child_not_started of Process_eio.spawn_refusal
       (** The MASC executable could not be spawned for stage validation or
           verification. *)

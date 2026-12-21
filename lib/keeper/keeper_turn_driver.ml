@@ -3323,6 +3323,7 @@ let run_named
           let open Result.Syntax in
           let* () =
             Keeper_native_posture.check_candidate ~base_path ~keeper_name
+              ~request:(account_request walk_owner ~runtime_id:attempt_runtime_id)
               ~required:required_native_posture ~runtime_id:attempt_runtime_id runtime.execution
           in
           if Keeper_isolated_runtime.sessions_stay_in_server_home input_source runtime.Runtime_instance.execution

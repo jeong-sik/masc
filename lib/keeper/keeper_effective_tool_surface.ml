@@ -321,19 +321,22 @@ let no_loaded_route () =
 (* A lane already owns its entry order, including keeper rotation and the
    context floor for spares. Never combine heads from two catalog reads. *)
 let candidate_ids ~keeper_name route =
-  match Runtime.resolve_assignment route with
+  match Runtime.resolve_assignment_for_keeper ~keeper_name route with
   | `Lane lane ->
     Runtime.lane_walk ~keeper_name ~spill:(Runtime.spill_of_keeper ~keeper_name) lane
     |> Runtime_lane.walk_ids
-  | `Unavailable _ | `Missing -> [ route ]
+  | `Unavailable _ | `Missing -> []
 ;;
 
 let resolve_runtime_and_posture ~keeper_name ~declared =
   let module Native = Keeper_native_posture in
-  let project id (runtime : Runtime_instance.t) =
-    Native.surface ~keeper_name ~declared runtime.execution
-    |> Result.map (fun posture -> id, runtime, posture)
-    |> Result.map_error (fun error -> "native_posture_rejected", Agent_core.Error.to_string error)
+  let rejected error =
+    let detail =
+      match Keeper_account_refusal.of_core_error error with
+      | Some refusal -> Keeper_account_refusal.to_string refusal
+      | None -> Agent_core.Error.to_string error
+    in
+    Error ("native_posture_rejected", detail)
   in
   match Keeper_meta_contract.runtime_route_of_keeper_name keeper_name with
   | None -> Error (no_loaded_route ())
@@ -345,26 +348,20 @@ let resolve_runtime_and_posture ~keeper_name ~declared =
             "runtime assignment %S resolves to no materialized binding; no exact official-client posture can be projected"
             route )
     in
-    match candidate_ids ~keeper_name route with
-    | [] -> missing ()
-    | first :: rest ->
-      match Runtime.get_runtime_by_id first with
-      | None -> missing ()
-      | Some head ->
-        let rec fallback = function
-          | [] -> project first head
-          | id :: tail ->
-            match Runtime.get_runtime_by_id id with
-            | Some runtime when Native.supports_none runtime.execution ->
-              (match project id runtime with
-               | Ok _ as admitted -> admitted
-               | Error _ -> fallback tail)
-            | None | Some _ -> fallback tail
-        in
-        if not (Native.supports_none head.execution) && Native.allows_none declared
-           && Native.workspace_requires_native_none ~keeper_name
-        then fallback rest
-        else project first head
+    let rec select first_error = function
+      | [] -> (match first_error with None -> missing () | Some error -> rejected error)
+      | id :: rest ->
+        match Runtime.get_runtime_by_id id with
+        | None -> (match first_error with None -> missing () | Some _ -> select first_error rest)
+        | Some runtime ->
+          match Native.surface ~keeper_name ~runtime_id:id ~declared runtime.execution with
+          | Ok posture -> Ok (id, runtime, posture)
+          | Error error when Native.can_try_another error ->
+            let first = match first_error with None -> Some error | Some _ -> first_error in
+            select first rest
+          | Error error -> rejected error
+    in
+    select None (candidate_ids ~keeper_name route)
 ;;
 
 let runtime_tool_delivery (runtime : Runtime_instance.t) =

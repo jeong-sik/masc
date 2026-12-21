@@ -899,12 +899,18 @@ let test_native_isolation_in_run_named () =
       (Exact_output_fixture.Reply
          (Exact_output_fixture.openai_response (`Assoc ["answer", `String "spare"])))
   in
-  let toml =
+  let toml ?account_home () =
+    let account =
+      match account_home with
+      | Some path -> Printf.sprintf "account-home = %S" path
+      | None -> ""
+    in
     spare_run_toml ~spare_endpoint:server.Exact_output_fixture.base_url
     ^ Printf.sprintf {|
 [providers.codex]
 protocol = "codex-app-server"
 command = %S
+%s
 [models.codex]
 api-name = "gpt-fixture"
 max-context = 200000
@@ -913,18 +919,18 @@ api-name = "large-fixture"
 max-context = 400000
 [codex.wide_primary]
 [codex.codex]
-|} command
+|} command account
   in
   with_model_catalog_content spare_run_catalog @@ fun () ->
-  with_runtime_config toml @@ fun () ->
-  let run ?official_client_continuation ~walk_owner ~runtime_id ~expected ~answered () =
+  with_runtime_config (toml ()) @@ fun () ->
+  let run ?official_client_continuation ?on_request_execution_ready ~walk_owner ~runtime_id ~expected ~answered () =
     let errors = ref [] in
     let before = Exact_output_fixture.post_count server in
     let result =
       Driver.run_named
         ~input_source:(Masc.Keeper_request_source.Keeper_history { trace_id = "native-probe" })
         ~raw_trace:None ~walk_owner ~runtime_id ~keeper_name ~base_path
-        ?official_client_continuation
+        ?official_client_continuation ?on_request_execution_ready
         ~runtime_retry_deferral:
           { Driver.continuation = Driver.Restart_cycle
           ; on_deferred = (fun _ -> Alcotest.fail "this turn cannot defer another candidate") }
@@ -993,8 +999,26 @@ max-context = 400000
   in
   declare "none";
   run ~walk_owner ~expected ~answered:true ();
-  declare "read";
-  run ~walk_owner ~expected:Keeper_account_refusal.Native_posture_not_permitted ~answered:false ()
+  (* A non-rotating account denial takes precedence over client capability. *)
+  let account_home = Filename.concat accounts "fixture/codex" in
+  Fs_compat.mkdir_p account_home;
+  reload_runtime_config (toml ~account_home ());
+  run ~walk_owner ~expected:Keeper_account_refusal.Operator_turn_refused ~answered:false ();
+  reload_runtime_config (toml ());
+  (* A rejected declaration cannot reach the owner callback or change
+     its classification if that callback would rewrite the profile. *)
+  let claimed = ref false in
+  let on_request_execution_ready ~runtime_id:_ ~execution:_ =
+    claimed := true;
+    declare "none";
+    Ok ()
+  in
+  List.iter (fun posture ->
+    declare posture;
+    run ~on_request_execution_ready ~walk_owner
+      ~expected:Keeper_account_refusal.Native_posture_not_permitted ~answered:false ();
+    Alcotest.(check bool) "the rejected client cannot bind the request owner" false !claimed)
+    ["read"; "full"]
 ;;
 
 (* Every own candidate rests until a time its provider stated, and a spare

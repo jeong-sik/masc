@@ -109,7 +109,8 @@ let default_reap_grace_seconds = 5.0
    default reap grace. *)
 let reap_wait_seconds = default_reap_grace_seconds +. 1.0
 
-let max_ndjson_line_bytes = 16 * 1024 * 1024
+(* 64 MiB: bounds single NDJSON stdout frames while accommodating >16 MiB Vibe ACP turn frames. *)
+let max_ndjson_line_bytes = 64 * 1024 * 1024
 let max_prompt_stream_bytes = 16 * 1024 * 1024
 let max_outbound_queue = 256
 let max_stderr_tail_bytes = 8192
@@ -3708,6 +3709,23 @@ let foreground_process_mgr ~clock ?(grace_seconds = default_reap_grace_seconds) 
   Posix_spawn_process_mgr.foreground_mgr ~clock ~grace_seconds
 ;;
 
+type ndjson_read =
+  | Ndjson_line of string
+  | Ndjson_eof
+  | Ndjson_line_too_long of { max_bytes : int }
+
+let ndjson_line_too_long_detail ~max_bytes =
+  Printf.sprintf "stdout NDJSON frame exceeded %d-byte ceiling" max_bytes
+;;
+
+let read_ndjson_line ~max_bytes reader =
+  match Eio.Buf_read.line reader with
+  | line -> Ndjson_line line
+  | exception End_of_file -> Ndjson_eof
+  | exception Eio.Buf_read.Buffer_limit_exceeded ->
+    Ndjson_line_too_long { max_bytes }
+;;
+
 let start ?(on_initialize_error = ignore) ~sw ~proc_mgr ~clock ?fs ~(config : config) ?mcp_server ?native_posture ?grok_host_use
     ?muse_home ?(remove_with_host = []) ?(on_host_event = ignore) () =
   let profile = profile_of_driver config.driver in
@@ -4035,8 +4053,8 @@ let start ?(on_initialize_error = ignore) ~sw ~proc_mgr ~clock ?fs ~(config : co
                   (try
                      let reader = Eio.Buf_read.of_flow ~max_size:max_ndjson_line_bytes from_stdout in
                      let rec loop () =
-                       match Eio.Buf_read.line reader with
-                       | line ->
+                       match read_ndjson_line ~max_bytes:max_ndjson_line_bytes reader with
+                       | Ndjson_line line ->
                          let trimmed = String.trim line in
                          if trimmed <> ""
                          then (
@@ -4044,9 +4062,13 @@ let start ?(on_initialize_error = ignore) ~sw ~proc_mgr ~clock ?fs ~(config : co
                            | msg -> dispatch_incoming_message t msg
                            | exception (Yojson.Json_error _ | Failure _) -> ());
                          loop ()
-                       | exception End_of_file ->
+                       | Ndjson_eof ->
                          Atomic.set t.alive false;
                          fail_all_pending t "stdout EOF";
+                         signal_close ()
+                       | Ndjson_line_too_long { max_bytes } ->
+                         Atomic.set t.alive false;
+                         fail_all_pending t (ndjson_line_too_long_detail ~max_bytes);
                          signal_close ()
                      in
                      loop ()
@@ -5191,4 +5213,13 @@ module For_testing = struct
   let read_host_saved_image = read_host_saved_image
   let parse_stop_reason = parse_stop_reason
   let max_prompt_stream_bytes = max_prompt_stream_bytes
+  let max_ndjson_line_bytes = max_ndjson_line_bytes
+
+  type nonrec ndjson_read = ndjson_read =
+    | Ndjson_line of string
+    | Ndjson_eof
+    | Ndjson_line_too_long of { max_bytes : int }
+
+  let read_ndjson_line = read_ndjson_line
+  let ndjson_line_too_long_detail = ndjson_line_too_long_detail
 end

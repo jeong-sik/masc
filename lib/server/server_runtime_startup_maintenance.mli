@@ -105,10 +105,16 @@ val sweep_stale_current_tasks : base_path:string -> stale_current_task_sweep_rep
     [<base_path>/.masc/current_tasks/<64-hex>] regular pointer files owned by
     the effective UID whose trimmed task ID is empty or not active
     ([Todo | Claimed | InProgress | AwaitingVerification]) in the primary
-    [<base_path>/.masc/tasks/backlog.json]. Fails closed with
-    [skipped_backlog_unavailable = true] without touching [current_tasks/]
-    when the primary backlog is absent, non-regular, unowned, unreadable, or
-    undecodable. Never follows symlinks and never consults recovery snapshots. *)
+    [<base_path>/.masc/tasks/backlog.json]. Captures candidate pointer
+    identities before reading the backlog so pointers created afterward are
+    never unlinked, serializes each unlink (including the legacy root file)
+    under {!Task.Planning_eio.with_pointer_lock}, and re-verifies regular-file
+    identity ([dev], [ino], [size], [mtime], [ctime]), content, and backlog
+    state immediately before unlinking. Fails closed without unlinking on
+    identity changes, non-regular or unowned entries, or when the primary
+    backlog is absent, non-regular, unowned, unreadable, or undecodable
+    ([skipped_backlog_unavailable = true]). Never follows symlinks and never
+    consults recovery snapshots. *)
 
 type temp_orphan_sweep_report =
   { removed_files : int

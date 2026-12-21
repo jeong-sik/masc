@@ -17,6 +17,23 @@ let current_task_file (config : Workspace.config) ~agent_name =
   let key = Agent_core_sha256.(digest_string agent_name |> to_hex) in
   Filename.concat root key
 
+let pointer_lock_stripes = Array.init 64 (fun _ -> Cross_context_mutex.create ())
+
+let canonical_pointer_key path =
+  let dir = Filename.dirname path in
+  let resolved_dir =
+    try Unix.realpath dir with
+    | Unix.Unix_error _ -> dir
+  in
+  Filename.concat resolved_dir (Filename.basename path)
+
+let with_pointer_lock path f =
+  let idx =
+    (Hashtbl.hash (canonical_pointer_key path) land max_int)
+    mod Array.length pointer_lock_stripes
+  in
+  Cross_context_mutex.with_lock pointer_lock_stripes.(idx) f
+
 (* The planning [current_task] path must be a file, but runtime state can be
    corrupted by external writers. Keep these helpers total for directory-shaped
    corruption so one bad path cannot wedge owner claim/transition flows. *)
@@ -103,37 +120,38 @@ let get_current_task (config : Workspace.config) ~agent_name : string option =
    the exceptions raised here into [Error]. *)
 let persist_current_task (config : Workspace.config) ~agent_name ~task_id =
   let path = current_task_file config ~agent_name in
-  let write_current_task () =
-    try
-      write_file_content path task_id;
-      Ok ()
-    with
-    | Sys_error msg when is_directory_path path ->
-      Log.Task.warn
-        "planning_eio.set_current_task: %s became a directory during write: %s"
-        path msg;
-      Error
-        (Printf.sprintf
-           "current_task became a directory during write at %s: %s"
-           path msg)
-  in
-  if is_directory_path path then
-    match quarantine_dir_under_trash config ~path ~op:"set_current_task" with
-    | Ok _ -> write_current_task ()
-    | Error msg ->
-      if remove_empty_current_task_dir ~path ~op:"set_current_task" then
-        write_current_task ()
-      else begin
+  with_pointer_lock path (fun () ->
+    let write_current_task () =
+      try
+        write_file_content path task_id;
+        Ok ()
+      with
+      | Sys_error msg when is_directory_path path ->
         Log.Task.warn
-          "planning_eio.set_current_task: leaving directory in place after \
-           quarantine failure: %s"
-          msg;
+          "planning_eio.set_current_task: %s became a directory during write: %s"
+          path msg;
         Error
           (Printf.sprintf
-             "failed to quarantine existing current_task directory at %s: %s"
+             "current_task became a directory during write at %s: %s"
              path msg)
-      end
-  else write_current_task ()
+    in
+    if is_directory_path path then
+      match quarantine_dir_under_trash config ~path ~op:"set_current_task" with
+      | Ok _ -> write_current_task ()
+      | Error msg ->
+        if remove_empty_current_task_dir ~path ~op:"set_current_task" then
+          write_current_task ()
+        else begin
+          Log.Task.warn
+            "planning_eio.set_current_task: leaving directory in place after \
+             quarantine failure: %s"
+            msg;
+          Error
+            (Printf.sprintf
+               "failed to quarantine existing current_task directory at %s: %s"
+               path msg)
+        end
+    else write_current_task ())
 
 (* Callers such as the claim chain write the pointer after the claim has
    committed, so a store failure comes back as [Error]. An exception would
@@ -151,13 +169,14 @@ let set_current_task (config : Workspace.config) ~agent_name ~task_id : (unit, s
 (** Clear current task *)
 let clear_current_task (config : Workspace.config) ~agent_name : unit =
   let path = current_task_file config ~agent_name in
-  if not (Sys.file_exists path) then ()
-  else if is_directory_path path then
-    ignore
-      (remove_empty_current_task_dir ~path ~op:"clear_current_task" : bool)
-  else
-    try Sys.remove path with
-    | Sys_error msg when is_directory_path path ->
-      Log.Task.warn
-        "planning_eio.clear_current_task: %s became a directory during remove: %s"
-        path msg
+  with_pointer_lock path (fun () ->
+    if not (Sys.file_exists path) then ()
+    else if is_directory_path path then
+      ignore
+        (remove_empty_current_task_dir ~path ~op:"clear_current_task" : bool)
+    else
+      try Sys.remove path with
+      | Sys_error msg when is_directory_path path ->
+        Log.Task.warn
+          "planning_eio.clear_current_task: %s became a directory during remove: %s"
+          path msg)

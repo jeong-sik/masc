@@ -111,7 +111,7 @@ function mockTriggerPolicyLabelKo(raw: string | null | undefined): string {
   if (value === 'mention_or_thread') return '@멘션 + 스레드'
   if (value === 'mention_only') return '@멘션만'
   if (value === 'all') return '모든 글'
-  if (value.startsWith('user_only:')) return `지정 관리자만 (${value.slice('user_only:'.length)})`
+  if (value.startsWith('user_only:')) return `지정 사용자만 (${value.slice('user_only:'.length)})`
   return value || '@멘션 + 스레드'
 }
 
@@ -430,7 +430,7 @@ describe('DiscordConnectorSection', () => {
     expect(targetRows[2]?.textContent).toContain('채널 9999')
     expect(targetRows[2]?.textContent).not.toContain('채널 99999999')
     expect(targetRows[2]?.textContent).toContain('멘션 없는 글: 무시하기')
-    expect(targetRows[2]?.textContent).toContain('응답 조건: 지정 관리자만 (555000)')
+    expect(targetRows[2]?.textContent).toContain('응답 조건: 지정 사용자만 (555000)')
   })
 
   it('filters directory targets by search, supports loadMore and manual ID fallback, and submits bind payloads', async () => {
@@ -480,6 +480,11 @@ describe('DiscordConnectorSection', () => {
     // user_only without user ID keeps submit disabled
     expect(submitBtn.disabled).toBe(true)
 
+    fireEvent.change(view.getByTestId('discord-trigger-user-id'), { target: { value: '0' } })
+    expect(submitBtn.disabled).toBe(true)
+    fireEvent.submit(view.getByTestId('discord-bind-form'))
+    expect(calls).toHaveLength(0)
+
     fireEvent.change(view.getByTestId('discord-trigger-user-id'), { target: { value: '777888999' } })
     expect(submitBtn.disabled).toBe(false)
 
@@ -503,6 +508,10 @@ describe('DiscordConnectorSection', () => {
     // Switch scope to server + toggle manual ID fallback
     fireEvent.change(view.getByTestId('discord-scope-select'), { target: { value: 'server' } })
     fireEvent.click(view.getByTestId('discord-manual-toggle'))
+    fireEvent.change(view.getByTestId('discord-target-id-input'), { target: { value: '18446744073709551616' } })
+    expect(submitBtn.disabled).toBe(true)
+    fireEvent.submit(view.getByTestId('discord-bind-form'))
+    expect(calls).toHaveLength(1)
     fireEvent.change(view.getByTestId('discord-target-id-input'), { target: { value: '888777666' } })
     fireEvent.change(view.getByTestId('discord-keeper-select'), { target: { value: 'sol' } })
     fireEvent.change(view.getByTestId('discord-stance-select'), { target: { value: 'ignore' } })

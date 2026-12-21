@@ -3444,8 +3444,8 @@ let test_tool_approval_uses_registered_owner () =
     in
     Eio.Promise.resolve outcome_r outcome);
   Eio.Promise.await registered_p;
-  (* Fail-closed under Mention_or_thread/Mention_only/All and for Person Keepers;
-     authorized ONLY for U0OPERATOR under User_only "U0OPERATOR" on an Operator Keeper. *)
+  (* Only the registered owner of an Operator Keeper can approve. A
+     trigger policy decides which messages start turns, never who approves. *)
   Slack_tool_approval.register_prompt ~approval_id ~tool_call_id:"tc-u"
     ~keeper_name:"luna" ~tool_call_name:"keeper_shell" ~channel_id:"C123"
     ~message_ts:"1765400020.000300" ();
@@ -3478,13 +3478,13 @@ let test_tool_approval_uses_registered_owner () =
        in
        (match click ~user_id:"UUNKNOWN" () with
         | Ok (Gw.Intentionally_ignored Gw.Observational_event) -> ()
-        | Ok _ | Error _ -> fail "Mention_or_thread must fail closed");
+        | Ok _ | Error _ -> fail "an unknown sender cannot approve");
        (match click ~user_id:"U_ANY" () with
         | Ok (Gw.Intentionally_ignored Gw.Observational_event) -> ()
-        | Ok _ | Error _ -> fail "All must fail closed");
+        | Ok _ | Error _ -> fail "a channel participant cannot approve");
        (match click ~user_id:"U_OTHER" () with
         | Ok (Gw.Intentionally_ignored Gw.Observational_event) -> ()
-        | Ok _ | Error _ -> fail "non-operator must fail under User_only");
+        | Ok _ | Error _ -> fail "a different sender cannot approve");
        (match
           click ~operator_keeper_authorized:false
             ~user_id:"U0OPERATOR" ()

@@ -46,7 +46,10 @@ val initialize : base_path:string -> unit
 
 (** Register a named parameter with default thunk, validation, and serialization.
     Optional [meta] provides UI hints (description, type, bounds).
-    [?meta] is placed before [~deserialize] so existing callers need no change.
+    [restore_rejected] optionally recovers an existing override rejected by
+    the current decoder or validator during {!restore} only. [None] keeps
+    the rejection. A recovered value must be safe to read and serialize
+    as is. All new writes still use [validate].
     [default] is called from any Domain, with or without the registry lock, so
     it must be safe to call concurrently and must not perform Eio operations;
     reading the environment is the intended use.
@@ -57,6 +60,7 @@ val register :
   validate:('a -> (unit, string) result) ->
   serialize:('a -> Yojson.Safe.t) ->
   deserialize:(Yojson.Safe.t -> ('a, string) result) ->
+  ?restore_rejected:(Yojson.Safe.t -> 'a option) ->
   ?meta:param_meta ->
   unit ->
   'a param

@@ -581,6 +581,8 @@ export function DiscordConnectorSection({
   }
   const scopeWord = scopeWordKo(targetKind)
   const trimmedTargetId = targetId.trim()
+  const invalidTargetId = trimmedTargetId !== '' && !isDiscordSnowflake(trimmedTargetId)
+  const invalidUserId = triggerUserId.trim() !== '' && !isDiscordSnowflake(triggerUserId.trim())
   const selectedInFiltered = filteredMappings.some((m) => m.id === trimmedTargetId)
   const selectedMapping = trimmedTargetId !== ''
     ? activeDirectory.mappings.find((m) => m.id === trimmedTargetId)
@@ -1353,6 +1355,7 @@ export function DiscordConnectorSection({
                           className="ap-input mono"
                           aria-label=${`${scopeWord} ID 직접 입력`}
                           data-testid="discord-target-id-input"
+                          aria-invalid=${invalidTargetId}
                           placeholder=${targetKind === 'server' ? 'Discord 서버(Guild) 숫자 ID' : 'Discord 채널 숫자 ID'}
                           value=${targetId}
                           disabled=${busy}
@@ -1461,6 +1464,9 @@ export function DiscordConnectorSection({
                           </div>
                         `}
                       `}
+                  ${invalidTargetId && html`
+                    <small role="alert" className="ap-error">Discord에서 복사한 ${scopeWord} 숫자 ID를 입력하세요.</small>
+                  `}
                 </div>
 
                 <div className="conn-field">
@@ -1576,6 +1582,7 @@ export function DiscordConnectorSection({
                       className="ap-input mono"
                       aria-label="지정 Discord 사용자 ID"
                       data-testid="discord-trigger-user-id"
+                      aria-invalid=${invalidUserId}
                       placeholder="Discord 숫자 사용자 ID"
                       value=${triggerUserId}
                       disabled=${busy}
@@ -1583,6 +1590,9 @@ export function DiscordConnectorSection({
                         setTriggerUserId((e.currentTarget as HTMLInputElement).value)
                       }
                     />
+                    ${invalidUserId && html`
+                      <small role="alert" className="ap-error">Discord에서 복사한 사용자 숫자 ID를 입력하세요.</small>
+                    `}
                   </div>
                 `}
 

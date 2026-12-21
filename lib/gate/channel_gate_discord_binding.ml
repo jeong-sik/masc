@@ -31,6 +31,12 @@ let target_id = function
   | Channel id | Server id -> id
 ;;
 
+let validate_bind_target target =
+  if Discord_wire.Snowflake.is_valid (target_id target)
+  then Ok ()
+  else Error (target_kind target ^ " ID must be a Discord snowflake")
+;;
+
 let equal_target a b =
   match a, b with
   | Channel a, Channel b | Server a, Server b -> String.equal a b
@@ -121,7 +127,7 @@ let trigger_of_fields fields =
   | None -> Ok None
   | Some value ->
     let* value = canonical_string ~field:"trigger" value in
-    (match Discord_gateway_state.parse_trigger_policy value with
+    (match Discord_gateway_state.parse_stored_trigger_policy value with
      | Ok policy -> Ok (Some policy)
      | Error _ -> Error (Store.Unknown_value { field = "trigger"; value }))
 ;;
@@ -250,7 +256,7 @@ let audit_json ~action ~row ~actor_name ~previous_keeper =
 let mutate store ~decide =
   Store.mutate_document store ~decode ~empty:[] ~encode ~decide
 
-let validate_target target =
+let normalize_target target =
   let id = String.trim (target_id target) in
   if String.equal id ""
   then Error (Store.Mutation_rejected (target_kind target ^ "_id is required"))
@@ -262,7 +268,15 @@ let validate_target target =
 ;;
 
 let bind store ~target ~keeper_name ~stance ~actor_name =
-  let* target = validate_target target in
+  let* target = normalize_target target in
+  let reject detail = Store.Mutation_rejected detail in
+  let* () = validate_bind_target target |> Result.map_error reject in
+  let* () =
+    match stance.trigger with
+    | None -> Ok ()
+    | Some policy ->
+      Discord_gateway_state.validate_trigger_policy policy |> Result.map_error reject
+  in
   let keeper_name = String.trim keeper_name in
   if String.equal keeper_name ""
   then Error (Store.Mutation_rejected "keeper_name is required")
@@ -285,7 +299,7 @@ let bind store ~target ~keeper_name ~stance ~actor_name =
 ;;
 
 let unbind store ?expected_keeper_name ~target ~actor_name () =
-  let* target = validate_target target in
+  let* target = normalize_target target in
   mutate store ~decide:(fun rows ->
     match List.partition (fun row -> equal_target row.target target) rows with
     | [], _ -> Error "binding not found"

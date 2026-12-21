@@ -351,13 +351,20 @@ and trigger_policy =
   | Mention_only
   | Mention_or_thread
       (** Mention in regular channels, auto-respond in Discord threads. *)
-  | User_only of string  (** Discord user snowflake. *)
+  | User_only of string  (** A stored invalid ID never matches an author. *)
   | All
 
 val parse_trigger_policy : string -> (trigger_policy, string) result
-(** Decodes [DISCORD_TRIGGER_POLICY] env value. Accepts exactly
+(** Decodes the configured policy or a new binding. Accepts exactly
     ["mention_only"], ["mention_or_thread"], ["user_only:<snowflake>"], ["all"]. Anything
     else returns [Error] — no string-classifier inference. *)
+
+val parse_stored_trigger_policy : string -> (trigger_policy, string) result
+(** Read an existing row or persisted override. Keep a nonempty [user_only]
+    ID verbatim even if malformed so the restriction can be seen and removed. *)
+
+val validate_trigger_policy : trigger_policy -> (unit, string) result
+(** Require a Discord user snowflake when writing a [User_only] policy. *)
 
 val message_starts_turn :
   trigger_policy ->
@@ -373,7 +380,7 @@ val message_starts_turn :
     again when the channel's binding sets its own. *)
 
 val trigger_policy_to_string : trigger_policy -> string
-(** Inverse of {!parse_trigger_policy}. Used for diagnostics and API exposure. *)
+(** Serialize the policy for storage, diagnostics and API exposure. *)
 
 (** {1 The state machine itself} *)
 

@@ -29,9 +29,12 @@ stance the operator writes down, so it is read from `[discord].trigger_policy`
 in the resolved `runtime.toml` and nowhere else. Resolution is the
 `discord.trigger_policy` runtime param > `[discord].trigger_policy` > default
 (`mention_or_thread`). Closed sum: `mention_only`, `mention_or_thread`,
-`user_only:<discord_user_id>`, or `all`. A non-empty invalid value is a typed
-configuration error and the Discord gateway does not start; it is never coerced
-to a fallback policy.
+`user_only:<discord_user_id>`, or `all`. Use the complete positive unsigned
+64-bit decimal user ID with no leading zero. A non-empty invalid value in
+`runtime.toml` is a configuration error and the Discord gateway does not start.
+New runtime overrides use the same ID check. If an existing override names an
+invalid user ID, it remains visible after restart and matches no author until
+the operator replaces or clears it.
 
 A missing `runtime.toml`, a missing `[discord].trigger_policy`, or a blank
 value are three ways of saying unset and yield the default.
@@ -166,6 +169,12 @@ replaces its row, stance included. `unbind` takes `channel_id` or
 `target_kind` with `target_id`, and `keeper_name` to remove the row only while
 that Keeper owns it. Another connector given `target_kind`, `target_id`,
 `trigger` or `unmentioned` answers 400.
+
+Discord checks the channel or server ID and any `user_only` ID on every bind,
+including replacements. A malformed ID returns HTTP 400. Existing rows with
+malformed IDs remain visible and can be unbound using their stored target.
+A stored `user_only` with a malformed ID never matches an author. The row's
+`unmentioned` behavior still applies.
 
 Status. `configured_bindings` is the channel rows every connector with rows
 reports. Slack's status has no binding fields, and its GraphQL `bindings` is

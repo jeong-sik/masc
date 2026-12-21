@@ -18,6 +18,7 @@ type t =
   | Not_allowed
   | Not_configured  (** The server has no Slack client. *)
   | Not_found
+  | Unlink_pending  (** Finish a previously interrupted unlink first. *)
   | Already_linked  (** The Slack account has a live link, the person's own included. *)
   | Internal_error
   | Bad_gateway

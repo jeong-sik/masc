@@ -33,7 +33,7 @@ val of_id_token : Oidc_slack.verified_identity -> t
     rights in masc (D4).
 
     The server keeps codes in memory only: a restart forgets every code, and
-    the person takes a new one. A code is 32 lowercase hex characters
+    the person takes a new one. A code has a reserved prefix and 32 lowercase hex characters
     ({!Random_id.hex} of 16 bytes). It lives for {!lifetime} from its issue,
     is used once, and is the only live code of its person: a new issue for
     the same person ends the one before. *)
@@ -49,6 +49,9 @@ module Link_codes : sig
       the person of the signed-in session that asked for it. A person id
       that a request body carried must never reach here. *)
   val issue : store -> now:Ptime.t -> person:Authz_types.User_id.t -> string
+
+  (** Reserved even when expired, already used, or sent by the wrong person. *)
+  val is_link_code : string -> bool
 
   (** A used code: the person who took it, and the account that sent it. *)
   type redeemed =

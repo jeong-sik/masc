@@ -484,6 +484,19 @@ let thread_result_json ~body =
   | Error error, _ -> failf "page: %a" Rest.pp_error error
   | _, Error message -> failf "thread_ts: %s" message
 
+let test_thread_control_messages_stay_private () =
+  let body =
+    {|{"ok":true,"messages":[
+      {"ts":"1700000000.000100","user":"U1","text":"masc-link-expired"},
+      {"ts":"1700000001.000200","user":"U2","text":" masc-guest-spent "},
+      {"ts":"1700000002.000300","user":"U1","text":"hello"}
+    ],"has_more":false}|}
+  in
+  let json = thread_result_json ~body in
+  check int "count" 1 (to_int (member "data_count" json));
+  check (list string) "only conversation" [ "hello" ]
+    (List.map (fun row -> to_string_j (member "text" row)) (to_list (member "data" json)))
+
 let test_thread_result_keeps_authors_and_cursor () =
   let json = thread_result_json ~body:thread_page_body in
   check string "surface" "slack" (to_string_j (member "surface" json));
@@ -901,6 +914,8 @@ let () =
             test_thread_ts_refuses_anything_else;
           test_case "a page keeps authors, subtype, thread_ts and cursor" `Quick
             test_thread_result_keeps_authors_and_cursor;
+          test_case "control messages stay private on history reads" `Quick
+            test_thread_control_messages_stay_private;
           test_case "a message lists its files and reactions" `Quick
             test_thread_result_lists_files_and_reactions;
           test_case "the last page has a null cursor" `Quick

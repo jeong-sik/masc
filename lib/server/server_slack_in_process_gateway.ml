@@ -163,10 +163,10 @@ type gateway_app = { keeper_name : string; team_id : string; bot_token : string 
 let slack_continuation ~(app : gateway_app) ~conversation ~team_id ~channel_id ~thread_ts
     ~user_id ~sender_team_id =
   match (conversation : Gw.conversation_kind option) with
-  | Some Gw.Direct_message ->
+  | Some (Gw.Direct_message | Gw.App_home_messages) ->
     Keeper_continuation_channel.slack_direct_message ~sender_team_id
       ~direct_messages_team_id:app.team_id ~team_id ~channel_id ~thread_ts ~user_id
-  | Some (Gw.Public_channel | Gw.Private_channel | Gw.Group_direct_message | Gw.App_home_messages)
+  | Some (Gw.Public_channel | Gw.Private_channel | Gw.Group_direct_message)
   | None ->
     Keeper_continuation_channel.slack ~sender_team_id ~team_id ~channel_id ~thread_ts ~user_id
 
@@ -657,9 +657,7 @@ let accept_inbound ~(app : gateway_app) ~bot_user_id ~context_cache ~dispatch_fo
     match context_entities, is_app_mention, conversation with
     | _ :: _, _, _ -> context_entities
     | [], false, Some (Gw.Direct_message | Gw.App_home_messages) ->
-      Slack_context_cache.lookup context_cache ~keeper_name
-        ~team_id:(effective_team_id ~app ~event_team_id ~gateway_team_id:team_id)
-        ~user_id
+      Slack_context_cache.lookup context_cache ~keeper_name ~team_id:sender_team_id ~user_id
     | [], true, _
     | ( []
       , false
@@ -721,9 +719,8 @@ let accept_inbound ~(app : gateway_app) ~bot_user_id ~context_cache ~dispatch_fo
   let urgency =
     match mentions_bot || is_app_mention, conversation with
     | true, _ -> Keeper_external_attention.Mention
-    | false, Some Gw.Direct_message -> Keeper_external_attention.Direct_message
-    | false, (None | Some (Gw.Public_channel | Gw.Private_channel
-                          | Gw.Group_direct_message | Gw.App_home_messages)) ->
+    | false, Some (Gw.Direct_message | Gw.App_home_messages) -> Keeper_external_attention.Direct_message
+    | false, (None | Some (Gw.Public_channel | Gw.Private_channel | Gw.Group_direct_message)) ->
       Keeper_external_attention.Ambient
   in
   let channel_name = resolve_channel_name ~clock ~base_dir ~app ~channel_id in
@@ -1635,11 +1632,8 @@ let judge_reaction ~(app : gateway_app) ~team_id ~user_directory ~clock ~base_di
                   ; content = Server_slack_reaction_turn.content reaction
                   ; channel_name =
                       (match conversation with
-                       | Some Gw.Direct_message -> None (* Slack names none. *)
-                       | None
-                       | Some
-                           ( Gw.Public_channel | Gw.Private_channel | Gw.Group_direct_message
-                           | Gw.App_home_messages ) ->
+                       | Some (Gw.Direct_message | Gw.App_home_messages) -> None (* Slack names none. *)
+                       | None | Some (Gw.Public_channel | Gw.Private_channel | Gw.Group_direct_message) ->
                          resolve_channel_name ~clock ~base_dir ~app ~channel_id)
                   }))))
 
@@ -1660,9 +1654,9 @@ let accept_reaction ~(app : gateway_app) ~team_id ~dispatch_for_delivery ~base_d
   in
   let urgency =
     match conversation with
-    | Some Gw.Direct_message -> Keeper_external_attention.Direct_message
+    | Some (Gw.Direct_message | Gw.App_home_messages) -> Keeper_external_attention.Direct_message
     | None
-    | Some (Gw.Public_channel | Gw.Private_channel | Gw.Group_direct_message | Gw.App_home_messages)
+    | Some (Gw.Public_channel | Gw.Private_channel | Gw.Group_direct_message)
       -> Keeper_external_attention.Mention
   in
   let* (original : Keeper_external_attention.item) =
@@ -1812,6 +1806,25 @@ let submit_event ~(app : gateway_app) ?deliver ?team_id ?user_directory ?bot_use
      sender gate admits, so nothing of a writer turned away is kept. *)
   let named ev = remember_resolved_names ~base_dir (resolve_event_identity ?user_directory ev) in
   let keeper_name = app.keeper_name in
+  (* Both App Home events identify a viewer through event.user and the
+     wrapper workspace. Neither the installation nor the gateway's team
+     supplies a missing identity. Context changes have no channel id. *)
+  let viewer_admitted ~user_id ~sender_team_id =
+    let environment = Runtime_account_access.keeper_access_environment () in
+    let place = Slack_sender_access.Direct_message in
+    let decision =
+      Slack_sender_access.decide environment ~keeper:keeper_name ~sender_team_id
+        ~sender_user_id:user_id ~place
+    in
+    match
+      Server_slack_sender_gate.verdict ~path:Server_slack_sender_gate.Home
+        ~asked:(Server_slack_sender_gate.asked ~environment ~keeper_name ~sender_team_id ~place)
+        decision
+    with
+    | Server_slack_sender_gate.Admitted -> Ok true
+    | Server_slack_sender_gate.Turned_away { receipt; notice = _ } ->
+      Result.map (fun _ -> false) receipt
+  in
   let submit ~channel_id ~conversation ~event_team_id ~event_id ~user_id ~thread_ts
       ~sender_team_id ~text =
     let admit () =
@@ -1959,26 +1972,9 @@ let submit_event ~(app : gateway_app) ?deliver ?team_id ?user_directory ?bot_use
   | Gw.App_home_opened { channel_id; user_id; tab; context_entities; team_id = event_team_id } ->
     Slack_observability.record_gateway_event ~route:Slack_observability.Control
       Slack_observability.App_home_opened;
-    let cache_team_id =
-      effective_team_id ~app ~event_team_id ~gateway_team_id:team_id
-    in
-    (* The prompts of the Messages tab name the Keeper's work, so the opener
-       passes the sender gate first, and nothing of a refused opener is
-       cached. The event names no workspace of its opener, so the one its
-       wrapper names stands for it, never the gateway's auth.test team;
-       where it is not the opener's own, no link is found and nothing goes
-       out. *)
-    let opener_admitted =
-      match
-        Server_slack_sender_gate.gate ~path:Server_slack_sender_gate.Home ~tell:ignore ~text:None
-          ~keeper_name ~channel_id ~event_id:("app_home:" ^ channel_id) ~user_id
-          ~sender_team_id:event_team_id ~place:Slack_sender_access.Direct_message
-      with
-      | Server_slack_sender_gate.Admitted -> true
-      | Server_slack_sender_gate.Turned_away { receipt = _; notice = _ } -> false
-    in
+    let* opener_admitted = viewer_admitted ~user_id ~sender_team_id:event_team_id in
     if opener_admitted && (String.equal tab "messages" || context_entities <> []) then
-      Slack_context_cache.update context_cache ~keeper_name ~team_id:cache_team_id ~user_id
+      Slack_context_cache.update context_cache ~keeper_name ~team_id:event_team_id ~user_id
         context_entities;
     Log.Server.info "Slack app_home_opened tab=%s channel=%s user=%s context_entities=%d"
       tab channel_id user_id (List.length context_entities);
@@ -1991,14 +1987,16 @@ let submit_event ~(app : gateway_app) ?deliver ?team_id ?user_directory ?bot_use
   | Gw.App_context_changed { user_id; context_entities; team_id = event_team_id } ->
     Slack_observability.record_gateway_event ~route:Slack_observability.Control
       Slack_observability.App_context_changed;
-    let cache_team_id =
-      effective_team_id ~app ~event_team_id ~gateway_team_id:team_id
+    let* () =
+      match user_id with
+      | None -> Ok ()
+      | Some user_id ->
+        let* admitted = viewer_admitted ~user_id ~sender_team_id:event_team_id in
+        if admitted then
+          Slack_context_cache.update context_cache ~keeper_name ~team_id:event_team_id
+            ~user_id context_entities;
+        Ok ()
     in
-    Slack_context_cache.update context_cache ~keeper_name
-      ~team_id:cache_team_id ?user_id context_entities;
-    Log.Server.debug "Slack app_context_changed user=%s entities=%s"
-      (Option.value user_id ~default:"(none)")
-      (String.concat ", " (List.map Gw.format_app_context_entity context_entities));
     Ok (Gw.Intentionally_ignored Gw.Observational_event)
   | Gw.Agent_session_title_changed { channel_id; thread_ts; title; team_id = _ } ->
     Slack_observability.record_gateway_event ~route:Slack_observability.Control
@@ -2037,7 +2035,7 @@ let handle_ambient ~(app : gateway_app) ~recover_triggered ?user_directory ?bot_
     ~sender_team_id () =
   let keeper_name = app.keeper_name in
   (match
-     Server_slack_sender_gate.gate ~path:Server_slack_sender_gate.Ambient ~tell:ignore ~text:None
+     Server_slack_sender_gate.gate ~path:Server_slack_sender_gate.Ambient ~tell:ignore ~text:(Some text)
        ~keeper_name ~channel_id ~event_id:ts ~user_id ~sender_team_id
        ~place:(guest_place ~app ~conversation ~event_team_id ~gateway_team_id:team_id ~channel_id)
    with
@@ -2157,7 +2155,7 @@ let submit_thread_message ~(app : gateway_app) ?deliver ?team_id ?user_directory
   match ev with
   | Gw.Message_create
       { channel_id; thread_ts = Some root_ts; parent_user_id; mentioned_user_ids; conversation
-      ; team_id = event_team_id; bot_id = None; ts; user_id; sender_team_id; text; _ } -> (
+      ; team_id = event_team_id; bot_id = None; user_id; sender_team_id; _ } -> (
     let post_ephemeral =
       match post_ephemeral with
       | Some fn -> fn
@@ -2191,21 +2189,15 @@ let submit_thread_message ~(app : gateway_app) ?deliver ?team_id ?user_directory
           ~keeper:keeper_name ~sender_team_id ~sender_user_id:user_id
           ~place:(guest_place ~app ~conversation ~event_team_id ~gateway_team_id:team_id ~channel_id)
       with
-      | Slack_sender_access.Guest { grant; linked = _ } ->
+      | Slack_sender_access.Guest _ ->
         let* guest_called =
           guest_joined_thread ~base_dir ~keeper_name
             ~team_id:(effective_team_id ~app ~event_team_id ~gateway_team_id:team_id)
             ~channel_id ~root_ts
         in
-        if guest_called then
-          receive_guest ~app ~base_dir
-            ~tell:
-              (tell_sender ~ingress ~post_ephemeral ~keeper_name ~channel_id
-                 ~thread_ts:(Some root_ts) ~event_id:ts ~user_id)
-            ~user_directory ~bot_user_id ~keeper_name ~grant_id:grant ~conversation
-            ~event_team_id ~gateway_team_id:team_id ~channel_id ~thread_ts:(Some root_ts) ~ts
-            ~user_id ~sender_team_id ~text
-        else ambient ()
+        (* A joined thread establishes the destination only. Recheck the
+           account and handle reserved codes before writing any guest row. *)
+        if guest_called then turn () else ambient ()
       | Slack_sender_access.Linked_and_allowed (_ : Authz_types.User_id.t)
       | Slack_sender_access.Not_linked
       | Slack_sender_access.Linked_not_allowed (_ : Slack_sender_access.refusal)

@@ -100,8 +100,9 @@ val verdict
     told to ask are looked up in the writer's own workspace
     [sender_team_id], where the writer can reach them.
 
-    [text] is the text of the message on the turn path, and [None] on the
-    others. On the turn path, a direct message from a writer whose account
+    [text] is the raw message on the turn and ambient paths, and [None]
+    for events without message text. An uncertain zone requests a retry
+    before any code handling. On the turn path, a direct message from a writer whose account
     no live link names, a guest's included, is first read as a link code
     (RFC a-keeper-app-links-its-owners-slack-account, D6): when its trimmed
     text is a live code of {!Server_slack_link_codes.store}, the code is
@@ -118,8 +119,9 @@ val verdict
     taker as the author ({!Authz_slack_guest.grant}), the writer is told
     whether it was, and the verdict is [Turned_away] with
     {!Slack_gateway_state.Guest_code_sent}. Their next message reaches the
-    Keeper as a guest's. Any other text is judged as before. Neither the
-    text nor a code is logged. *)
+    Keeper as a guest's. Reserved link and guest codes that cannot be
+    redeemed are ignored on every path, including channel replies and
+    ambient observations. Neither the text nor a code is logged. *)
 val gate
   :  path:'paths path
   -> tell:(string -> unit)

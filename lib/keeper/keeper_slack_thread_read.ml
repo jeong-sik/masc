@@ -205,10 +205,17 @@ let message_json ~writer ~user_name ~channel { Rest.message; files; reactions }
    the thread. *)
 let page_fields ~mode ~channel_id ~read_of ~writer ~user_name ~channel
     (page : Rest.conversations_replies_ok) =
+  (* History may include control traffic skipped by the live gateway. *)
+  let messages =
+    List.filter
+      (fun ({ message; _ } : Rest.thread_message) ->
+        not (Slack_guest_codes.is_invitation message.text || Slack_account.Link_codes.is_link_code message.text))
+      page.Rest.messages
+  in
   [ "surface", `String "slack"; "mode", `String mode; "channel_id", `String channel_id ]
   @ read_of
-  @ [ "data", `List (List.map (message_json ~writer ~user_name ~channel) page.Rest.messages)
-    ; "data_count", `Int (List.length page.Rest.messages)
+  @ [ "data", `List (List.map (message_json ~writer ~user_name ~channel) messages)
+    ; "data_count", `Int (List.length messages)
     ; "has_more", `Bool page.Rest.has_more
     ; ( "next_cursor"
       , match page.Rest.next_cursor with

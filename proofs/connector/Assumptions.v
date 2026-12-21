@@ -59,3 +59,8 @@ Print Assumptions invitation_withdrawal_exact.
 Print Assumptions invitation_redemption_exact.
 Print Assumptions invitation_one_use.
 Print Assumptions foreign_invitation_untouched.
+Print Assumptions presentation_without_callbacks.
+Print Assumptions links_in_controls.
+Print Assumptions top_level_groups.
+Print Assumptions section_shape.
+Print Assumptions decreasing_layout_rank.

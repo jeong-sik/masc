@@ -708,10 +708,7 @@ let message_chunks_with_mentions ~limit ~content ~mention_user_ids =
     text_chunks ~limit content
     |> List.map (fun content -> { content; allowed_user_mentions = [] })
   | user_ids ->
-    let prefix =
-      user_ids |> List.map (Printf.sprintf "<@%s>") |> String.concat " "
-    in
-    let combined = prefix ^ "\n" ^ content in
+    let combined = Discord_components.with_mentions ~user_ids content in
     if String.length combined <= limit
     then [ { content = combined; allowed_user_mentions = user_ids } ]
     else
@@ -743,6 +740,14 @@ let send_question ~authorize ?clock ~channel_id ?reply_to_message_id question =
   | None -> Error Missing_token
   | Some token ->
     Discord_rest_client.post_question ~authorize:(check_post token authorize) ?clock ~token ~channel_id ?reply_to_message_id question
+    |> Result.map_error (fun error -> Rest_error error)
+;;
+
+let send_document ~authorize ?clock document =
+  match bot_token_opt () with
+  | None -> Error Missing_token
+  | Some token ->
+    Discord_rest_client.post_document ~authorize:(check_post token authorize) ?clock ~token document
     |> Result.map_error (fun error -> Rest_error error)
 ;;
 

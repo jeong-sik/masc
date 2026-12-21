@@ -4,8 +4,8 @@ module Markdown = Connector_markdown
 type t = string list
 let empty = []
 let is_empty = function [] -> true | _ :: _ -> false
-let components_v2 = 1 lsl 15
-let text_display = 10
+let components_v2 = Discord_components.components_v2
+let text_display = Discord_components.display_type
 let items key node = Option.value (Wire.items key node) ~default:[]
 let text key node = Option.to_list (Wire.string key node)
 let sub key f node = Option.fold ~none:[] ~some:f (Wire.field key node)
@@ -49,10 +49,6 @@ let append ~content = function
 type part = Paragraph of string | Upload of string * string option
 let paragraphs lines = List.map (fun line -> Paragraph line) lines
 
-let display node =
-  if int "type" node = Some text_display then paragraphs (text "content" node) else []
-;;
-
 let alt node =
   if not (visible node) then []
   else sub "media" (fun media ->
@@ -62,39 +58,36 @@ let alt node =
     | None -> []) node
 ;;
 
-let thumbnail node =
-  if int "type" node = Some 11 then alt node else []
-;;
-
-let content_component node =
-  match int "type" node with
-  | Some 9 ->
-    List.concat_map display (items "components" node) @ sub "accessory" thumbnail node
-  | Some 12 -> List.concat_map alt (items "items" node)
-  | Some 13 when visible node ->
-    sub "file" (fun file -> List.map (fun id -> Upload (id, None)) (text "attachment_id" file)) node
-  | _ -> display node
-;;
-
 let heading key node =
   List.map (fun title -> "#### " ^ Markdown.escape_cell title) (text key node)
 ;;
 
-let item node =
-  paragraphs (heading "label" node @ text "description" node)
-  @ List.concat_map content_component (items "components" node)
-;;
-
-let group node =
-  match int "type" node with
-  | Some 24 -> List.concat_map item (items "items" node)
-  | _ -> content_component node
-;;
-
-let component node =
-  match int "type" node with
-  | Some 17 -> if visible node then List.concat_map group (items "components" node) else []
-  | _ -> group node
+(* Limit traversal to the same layout paths the sender can construct.
+   Neither a choice label nor a link is text authored as a message. *)
+let rec component slot node =
+  let open Connector_laws in
+  let kind = Discord_components.kind node in
+  let children slot parent =
+    List.concat_map (component slot) (items "components" parent)
+  in
+  if not (can_place slot kind && visible node) then []
+  else
+    match kind with
+    | Text_display -> paragraphs (text "content" node)
+    | Section_layout ->
+      children In_section node @ sub "accessory" (component As_accessory) node
+    | Thumbnail -> alt node
+    | Media_gallery -> List.concat_map alt (items "items" node)
+    | File_display ->
+      sub "file" (fun file ->
+        List.map (fun id -> Upload (id, None)) (text "attachment_id" file)) node
+    | Collapsible ->
+      List.concat_map (fun item ->
+        paragraphs (heading "label" item @ text "description" item)
+        @ children In_fold item) (items "items" node)
+    | Container -> children In_container node
+    | Action_row | Separator | Link_button | Link_item | Overflow
+    | Callback | Unsupported -> []
 ;;
 
 let embed node =
@@ -162,7 +155,7 @@ let read message =
   let body, attachments =
     match flags message with
     | Some n when n land components_v2 <> 0 ->
-      let parts = List.concat_map component (items "components" message) in
+      let parts = List.concat_map (component At_root) (items "components" message) in
       let exposed file =
         List.exists (function
           | Paragraph _ -> false

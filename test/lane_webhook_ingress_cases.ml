@@ -411,6 +411,27 @@ let check_cloud ~config ~send ~url ~key ~admin ~await ~queued =
          "stored webhook receipt does not match its original bytes and origin" detail
    | Ok _ -> fail "changed context was accepted")
 
+let record_slack_message ~base_path ~keeper_name =
+  let module Attention = Keeper_external_attention in
+  let secret = "fixture.private!" in
+  Keeper_secret_projection.set_env_entry ~base_path ~keeper_name ~scope:Keeper_secret
+    ~name:"SERVICE_KEY" ~value:secret |> ok (fun _ -> "could not seed the Keeper secret");
+  let prefix = String.concat "" (List.init 200 (fun _ -> "가")) in
+  let text key = prefix ^ "\n\t" ^ key ^ " tail" in
+  let item : Attention.item =
+    { event_id = "chat-design"; dedupe_key = "chat-design"; keeper_name;
+      conversation = { conversation_id = "slack:channel:C1"; surface = Slack {
+        team_id = Some "T1"; channel_id = "C1"; channel_name = Some "design"; thread_ts = None } };
+      external_message = None; source_label = "slack";
+      actor = { actor_id = Some "U1"; display_name = None;
+                authority = Keeper_chat_store.External; account = None };
+      urgency = Mention; content_preview = text secret; content_ref = None;
+      received_at = 1.; metadata = []; attachments = None } in
+  (* Recording the original also links its activity receipt to this event. *)
+  match Attention.record ~base_path item with
+  | `Recorded -> text "[REDACTED]"
+  | `Duplicate _ | `Error _ -> fail "could not record the Slack message"
+
 let check_installed ~protocol ~await ~one_live ~reconcile clock config directory base_path =
   let installation,port,protocol_id = match protocol with
     | Config.Masc_v1 -> "relay-fixture","received","masc_v1"
@@ -710,11 +731,9 @@ sources=[]
     let activity_owner name = match External_activity.keeper name with
       | None -> fail "fixture Keeper has no activity owner"
       | Some owner -> owner in
-    let observe name =
-      External_activity.observe ~base_path ~owner:(activity_owner name) ~key:("chat-" ^ name) ~at:(float_of_int now)
-        (Chat { channel=Slack {team_id=None}; room=Some "design"; interaction=Message }) in
-    observe target;
-    observe stranger;
+    let masked_text = record_slack_message ~base_path ~keeper_name:target in
+    External_activity.observe ~base_path ~owner:(activity_owner stranger) ~key:("chat-" ^ stranger)
+      ~at:(float_of_int now) (Chat { channel=Slack {team_id=None}; room=Some "design"; interaction=Message });
     let mine_names headers =
       let status, body = mine "" headers in
       check int "a member session can open its own timeline" 200 status;
@@ -727,17 +746,28 @@ sources=[]
     check int "a linked installation is unavailable to a member" 400 (fst (mine ("?" ^ anchor) worker));
     check int "a linked installation cannot bypass workspace access" 403 (fst (filtered anchor worker));
     check int "a linked receipt cannot select tool decisions" 400 (fst (mine ("/decisions?" ^ anchor) worker));
-    let mine_id = Yojson.Safe.Util.(snd (mine "" worker) |> Yojson.Safe.from_string
-      |> member "entries" |> to_list |> List.hd |> member "id" |> to_string) in
+    let preview = Yojson.Safe.Util.(snd (mine "" worker) |> Yojson.Safe.from_string
+      |> member "entries" |> index 0) in
+    check bool "the timeline cuts the Slack message" true
+      Yojson.Safe.Util.(preview |> member "message" |> member "truncated" |> to_bool);
+    let mine_id = Yojson.Safe.Util.(member "id" preview |> to_string) in
     check int "a member can open an owned receipt" 200 (fst (mine ("?from_id=" ^ mine_id) worker));
     check int "an administrator cannot open it as a personal receipt" 400 (fst (mine ("?from_id=" ^ mine_id) admin));
     let pat = Masc_test_rbac_fixture.pat_headers fx.worker_pat in
     let detail = "?message_for=" ^ mine_id in
     let status, body = mine detail worker in
     check int "owned transcript" 200 status;
+    let page = Yojson.Safe.from_string body in
+    let rows = Yojson.Safe.Util.(member "entries" page |> to_list) in
     check (list string) "only the selected message" [mine_id]
-      Yojson.Safe.Util.(Yojson.Safe.from_string body |> member "entries" |> to_list
-        |> List.map (fun row -> member "id" row |> to_string));
+      Yojson.Safe.Util.(List.map (fun row -> member "id" row |> to_string) rows);
+    let message = Yojson.Safe.Util.member "message" (List.hd rows) in
+    check bool "the full Slack text keeps the masked tail" true
+      (Yojson.Safe.Util.member "text" message = `String masked_text);
+    check bool "the selected message is complete" false
+      Yojson.Safe.Util.(member "truncated" message |> to_bool);
+    check bool "the transcript has no next page" true
+      (List.assoc_opt "next" (Yojson.Safe.Util.to_assoc page) = Some `Null);
     check int "no shared timeline for a worker" 403 (fst (workspace detail worker));
     check int "no implicit admin ownership" 400 (fst (mine detail admin));
     check int "no personal token for transcript" 403 (fst (mine detail pat));

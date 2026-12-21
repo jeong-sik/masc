@@ -1,5 +1,6 @@
 (** JSON and file helpers of the Keeper knowledge evaluation. Every file
-    the tool reads is JSONL with a header row first. *)
+    the tool reads is JSONL whose first row is a header naming the file's
+    schema. *)
 
 let ( let* ) = Result.bind
 
@@ -64,9 +65,25 @@ let read_file path =
 
 let sha256_hex text = Digestif.SHA256.(to_hex (digest_string text))
 
-(* Rows of a JSONL file, the first one apart: every file this tool reads
-   starts with a header row. *)
-let read_rows path =
+(* The first index at or after [start] where [sub] begins in [text]. *)
+let find_from ~sub text start =
+  let length = String.length sub in
+  let rec from index =
+    if index + length > String.length text
+    then None
+    else if String.equal (String.sub text index length) sub
+    then Some index
+    else from (index + 1)
+  in
+  from start
+;;
+
+let contains ~sub text = String.length sub > 0 && Option.is_some (find_from ~sub text 0)
+
+(* The file's SHA-256, its header and its other rows. The header must name
+   [schema], so a file made for another step is refused and a file without
+   a header does not lose its first row. *)
+let read_rows ~schema path =
   let* text = read_file path in
   let lines = String.split_on_char '\n' text |> List.filter (fun line -> not (String.equal line "")) in
   let* rows =
@@ -80,33 +97,49 @@ let read_rows path =
          lines)
   in
   match rows with
-  | header :: rows -> Ok (sha256_hex text, header, rows)
   | [] -> Error (path ^ " is empty")
+  | header :: rows ->
+    (match string_field "schema" header with
+     | Ok named when String.equal named schema -> Ok (sha256_hex text, header, rows)
+     | Ok named -> Error (Printf.sprintf "%s is a %s file, not %s" path named schema)
+     | Error (_ : string) -> Error (Printf.sprintf "%s has no header naming %s" path schema))
 ;;
 
 (* Creates [path] 0600 and writes it through [f]. An existing file or link
-   at [path] is refused, so the mode holds and no link is followed. A failed
-   write or close is an error, so a cut file never reads as complete. *)
+   at [path] is refused, so the mode holds and no link is followed. When [f]
+   or the close fails, the file is removed: no cut file stays to be read as
+   complete. *)
 let write_private path f =
+  let remove detail =
+    match Sys.remove path with
+    | () -> Error detail
+    | exception Sys_error removal -> Error (detail ^ "; the partial file stays: " ^ removal)
+  in
   match open_out_gen [ Open_wronly; Open_creat; Open_excl; Open_binary ] 0o600 path with
   | exception Sys_error detail -> Error detail
   | channel ->
     (match f channel with
-     | result ->
+     | Ok value ->
        (match close_out channel with
-        | () -> Ok result
-        | exception Sys_error detail -> Error detail)
+        | () -> Ok value
+        | exception Sys_error detail -> remove detail)
+     | Error detail ->
+       close_out_noerr channel;
+       remove detail
      | exception Sys_error detail ->
        close_out_noerr channel;
-       Error detail)
+       remove detail
+     | exception exn ->
+       let backtrace = Printexc.get_raw_backtrace () in
+       close_out_noerr channel;
+       let (_ : (_, string) result) = remove "" in
+       Printexc.raise_with_backtrace exn backtrace)
 ;;
 
 let write_row channel json =
   output_string channel (Yojson.Safe.to_string json);
   output_char channel '\n'
 ;;
-
-let write_rows path rows = write_private path (fun channel -> List.iter (write_row channel) rows)
 
 let unique_ids ids =
   let sorted = List.sort String.compare ids in
@@ -115,6 +148,6 @@ let unique_ids ids =
     | [ _ ] | [] -> None
   in
   match first_repeat sorted with
-  | Some id -> Error ("id " ^ id ^ " appears twice")
+  | Some id -> Error (id ^ " appears twice")
   | None -> Ok ()
 ;;

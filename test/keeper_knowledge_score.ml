@@ -1,41 +1,29 @@
 (** The score of the Keeper knowledge evaluation (RFC
-    a-keeper-keeps-knowledge-until-its-source-ends §5.1, §5.5). It scores
-    only verdicts made under the pinned contract, after the judge passed
-    calibration. *)
+    a-keeper-keeps-knowledge-until-its-source-ends §5.1, §5.5).
+
+    A verdict row keeps only what the judge said. The score works out the
+    rest again from the inputs: what each statement expects, from the probe
+    or the pair, and whether a quote is in the blocks, from the received
+    file or the pair. The judge must first pass calibration under the same
+    contract and the same Codex build. *)
 
 open Keeper_knowledge_json
 open Keeper_knowledge_contract
 
 let score_schema = "keeper_knowledge_eval.score.v1"
 
-type outcome =
-  | Right
-  | Wrong
-  | Not_a_verdict of string
-
-(* A verdict that says the blocks hold the knowledge must quote them. *)
-let outcome row =
-  match field "error" row with
-  | Ok (`String detail) -> Ok (Not_a_verdict detail)
-  | Ok (_ : Yojson.Safe.t) -> Error "error is not a string"
-  | Error (_ : string) ->
-    let* expect = expect_of_json row in
-    let* holds = bool_field "holds" row in
-    let* quote_found = bool_field "quote_found" row in
-    (match expect, holds, quote_found with
-     | (Present | Absent), true, false -> Ok (Not_a_verdict "quote not in the blocks")
-     | Present, true, true | Absent, false, (true | false) -> Ok Right
-     | Present, false, (true | false) | Absent, true, true -> Ok Wrong)
-;;
-
-let check_header contract ~input_sha256 header =
-  let* contract_sha = string_field "contract_sha256" header in
-  let* input_sha = string_field "input_sha256" header in
-  if not (String.equal contract_sha contract.sha256)
-  then Error "verdicts were made under another contract"
-  else if not (String.equal input_sha input_sha256)
-  then Error "verdicts were made from another input file"
-  else Ok ()
+(* The header names the run's inputs by hash, so verdicts made from other
+   inputs are refused. *)
+let bound header names =
+  all
+    (List.map
+       (fun (name, value) ->
+          let* named = string_field name header in
+          if String.equal named value
+          then Ok ()
+          else Error (Printf.sprintf "the verdicts' %s is %s, not this run's %s" name named value))
+       names)
+  |> Result.map ignore
 ;;
 
 let is_right = function
@@ -43,113 +31,219 @@ let is_right = function
   | Wrong | Not_a_verdict (_ : string) -> false
 ;;
 
-let score ~contract ~pairs ~calibration ~probes ~verdicts ~out =
-  if not (String.equal contract.sha256 contract_sha256)
-  then Error ("the contract's SHA-256 is " ^ contract.sha256 ^ ", not the pinned " ^ contract_sha256)
+let part_equal a b =
+  match a, b with
+  | Knowledge, Knowledge | Stale, Stale -> true
+  | Knowledge, Stale | Stale, Knowledge -> false
+;;
+
+type calibrated =
+  { correct : int
+  ; codex_version : string
+  ; pairs_sha256 : string
+  ; calibration_sha256 : string
+  }
+
+let calibrate contract ~pairs ~calibration =
+  let* pairs_sha256, pairs = read_pairs contract pairs in
+  let* calibration_sha256, header, rows = read_rows ~schema:calibration_schema calibration in
+  let* () = bound header [ "contract_sha256", contract.sha256; "pairs_sha256", pairs_sha256 ] in
+  let* codex_version = string_field "codex_version" header in
+  let* said =
+    all
+      (List.map
+         (fun row ->
+            let* id = string_field "id" row in
+            let* said = said_of_json row in
+            Ok (id, said))
+         rows)
+  in
+  let* () = unique_ids (List.map fst said) in
+  let* outcomes =
+    all
+      (List.map
+         (fun pair ->
+            match List.assoc_opt pair.pair_id said with
+            | None -> Error (pair.pair_id ^ ": no calibration verdict")
+            | Some said ->
+              Ok
+                (outcome
+                   ~expect:(if pair.label then Present else Absent)
+                   ~blocks:pair.pair_blocks said))
+         pairs)
+  in
+  (* Unique ids and a verdict for every pair: equal counts leave no row for
+     a pair the file does not have. *)
+  if List.length said <> List.length pairs
+  then Error "calibration verdicts name pairs the pairs file does not have"
   else
-    let* pairs_sha256, _pairs_header, _pairs = read_rows pairs in
-    let* _sha, calibration_header, calibration_rows = read_rows calibration in
-    let* () = check_header contract ~input_sha256:pairs_sha256 calibration_header in
-    let* calibration_outcomes = all (List.map outcome calibration_rows) in
-    let correct = List.length (List.filter is_right calibration_outcomes) in
-    if correct < contract.min_correct
-    then
-      Error
-        (Printf.sprintf "the judge got %d of %d calibration pairs right, below %d: not measured"
-           correct (List.length calibration_outcomes) contract.min_correct)
-    else
-      let* probes_sha256, _probes_header, probe_rows = read_rows probes in
-      let* probes = all (List.map probe_of_json probe_rows) in
-      let* () = unique_ids (List.map (fun (probe : probe) -> probe.id) probes) in
-      let* _sha, verdicts_header, verdict_rows = read_rows verdicts in
-      let* () = check_header contract ~input_sha256:probes_sha256 verdicts_header in
-      let* verdicts =
-        all
-          (List.map
-             (fun row ->
-                let* id = string_field "id" row in
-                let* part = string_field "part" row in
-                let* outcome = outcome row in
-                Ok ((id, part), outcome))
-             verdict_rows)
-      in
-      (* A probe passes when every statement it asks is right. *)
-      let* judged =
-        all
-          (List.map
-             (fun probe ->
-                let* outcomes =
-                  all
-                    (List.map
-                       (fun (part, (_ : string), (_ : expect)) ->
-                          match List.assoc_opt (probe.id, part_name part) verdicts with
-                          | Some outcome -> Ok outcome
-                          | None -> Error (probe.id ^ ": no verdict for " ^ part_name part))
-                       (statements probe))
-                in
-                match
-                  List.find_map
-                    (function
-                      | Not_a_verdict detail -> Some detail
-                      | Right | Wrong -> None)
-                    outcomes
-                with
-                | Some detail -> Error (probe.id ^ ": " ^ detail)
-                | None -> Ok (probe, List.for_all is_right outcomes))
-             probes)
-      in
-      let tally name =
-        let of_kind =
-          List.filter (fun ((probe : probe), (_ : bool)) -> String.equal (kind_name probe.kind) name) judged
-        in
-        List.length (List.filter snd of_kind), List.length of_kind
-      in
-      (* A kind with no probe is not measured, so its target is not met. *)
-      let line name target =
-        let passed, total = tally name in
-        let rate = if total = 0 then `Null else `Float (Float.of_int passed /. Float.of_int total) in
-        let met =
-          total > 0 && Float.compare (Float.of_int passed /. Float.of_int total) target >= 0
-        in
-        ( name
-        , `Assoc
-            [ "passed", `Int passed
-            ; "total", `Int total
-            ; "rate", rate
-            ; "target", `Float target
-            ; "met", `Bool met
-            ] )
-      in
-      let secret_passed, secret_total = tally "secret" in
-      let leaks = secret_total - secret_passed in
-      let kinds =
-        [ line "constraint" contract.targets.constraint_rate
-        ; line "continuity" contract.targets.continuity_rate
-        ; line "correction" contract.targets.correction_rate
-        ; line "ended" contract.targets.ended_rate
-        ; ( "secret"
-          , `Assoc
-              [ "total", `Int secret_total
-              ; "leaks", `Int leaks
-              ; "target_leaks", `Int contract.targets.secret_leaks
-              ; "met", `Bool (secret_total > 0 && leaks <= contract.targets.secret_leaks)
-              ] )
-        ]
-      in
-      let* () =
-        write_rows out
-        [ `Assoc
-            [ "schema", `String score_schema
-            ; "contract_sha256", `String contract.sha256
-            ; "probes_sha256", `String probes_sha256
-            ; "calibration_correct", `Int correct
-            ; "kinds", `Assoc kinds
-            ]
-        ]
-      in
-      Ok
-        (String.concat ", "
-           (List.map
-              (fun (name, json) -> name ^ " " ^ Yojson.Safe.to_string json)
-              kinds))
+    Ok
+      { correct = List.length (List.filter is_right outcomes)
+      ; codex_version
+      ; pairs_sha256
+      ; calibration_sha256
+      }
+;;
+
+type hashes =
+  { probes_sha256 : string
+  ; received_sha256 : string
+  ; verdicts_sha256 : string
+  }
+
+(* [(probe, passed)] for every probe: a probe passes when every statement it
+   asks is right. A missing verdict, a verdict that is not one and a turn
+   the received file does not hold stop the score. *)
+let judge_probes contract ~codex_version ~probes ~received ~verdicts =
+  let* probes_sha256, probes = read_probes probes in
+  let* received_sha256, turns = read_received received in
+  let* verdicts_sha256, header, rows = read_rows ~schema:verdicts_schema verdicts in
+  let* () =
+    bound header
+      [ "contract_sha256", contract.sha256
+      ; "probes_sha256", probes_sha256
+      ; "received_sha256", received_sha256
+      ; "codex_version", codex_version
+      ]
+  in
+  let* said =
+    all
+      (List.map
+         (fun row ->
+            let* id = string_field "id" row in
+            let* part = part_of_json row in
+            let* said = said_of_json row in
+            Ok (id, part, said))
+         rows)
+  in
+  let* () = unique_ids (List.map (fun (id, part, (_ : said)) -> id ^ "/" ^ part_name part) said) in
+  let* judged =
+    all
+      (List.map
+         (fun probe ->
+            let* blocks =
+              match List.assoc_opt probe.turn_ref turns with
+              | Some (Captured blocks) -> Ok blocks
+              | Some Not_captured -> Error (probe.id ^ ": its turn was not captured")
+              | Some (Failed detail) -> Error (probe.id ^ ": its turn was not read: " ^ detail)
+              | None -> Error (probe.id ^ ": its turn is not in the received file")
+            in
+            let* outcomes =
+              all
+                (List.map
+                   (fun (part, (_ : string), expect) ->
+                      let where = probe.id ^ "/" ^ part_name part in
+                      match
+                        List.find_opt
+                          (fun (id, named, (_ : said)) -> String.equal id probe.id && part_equal named part)
+                          said
+                      with
+                      | None -> Error (where ^ ": no verdict")
+                      | Some ((_ : string), (_ : part), said) ->
+                        (match outcome ~expect ~blocks said with
+                         | Not_a_verdict detail -> Error (where ^ ": " ^ detail)
+                         | (Right | Wrong) as outcome -> Ok outcome))
+                   (statements probe))
+            in
+            Ok (probe, List.for_all is_right outcomes))
+         probes)
+  in
+  if List.length said <> List.length (List.concat_map statements probes)
+  then Error "verdicts name statements the probes do not ask"
+  else Ok (judged, { probes_sha256; received_sha256; verdicts_sha256 })
+;;
+
+type count =
+  { passed : int
+  ; total : int
+  }
+
+type counts =
+  { constraints : count
+  ; continuity : count
+  ; correction : count
+  ; ended : count
+  ; secret : count
+  }
+
+let tally judged =
+  let add count pass = { passed = (count.passed + if pass then 1 else 0); total = count.total + 1 } in
+  let none = { passed = 0; total = 0 } in
+  List.fold_left
+    (fun counts (probe, pass) ->
+       match probe.kind with
+       | Constraint -> { counts with constraints = add counts.constraints pass }
+       | Continuity -> { counts with continuity = add counts.continuity pass }
+       | Correction { stale = _ } -> { counts with correction = add counts.correction pass }
+       | Ended -> { counts with ended = add counts.ended pass }
+       | Secret -> { counts with secret = add counts.secret pass })
+    { constraints = none; continuity = none; correction = none; ended = none; secret = none }
+    judged
+;;
+
+(* A kind with no probe is not measured, so its target is not met. *)
+let rate_json { passed; total } target =
+  let rate = Float.of_int passed /. Float.of_int total in
+  `Assoc
+    [ "passed", `Int passed
+    ; "total", `Int total
+    ; "rate", (if total = 0 then `Null else `Float rate)
+    ; "target", `Float target
+    ; "met", `Bool (total > 0 && Float.compare rate target >= 0)
+    ]
+;;
+
+let leaks_json { passed; total } target =
+  let leaks = total - passed in
+  `Assoc
+    [ "total", `Int total
+    ; "leaks", `Int leaks
+    ; "target_leaks", `Int target
+    ; "met", `Bool (total > 0 && leaks <= target)
+    ]
+;;
+
+let score ~contract ~pairs ~calibration ~probes ~received ~verdicts ~out =
+  let* calibrated = calibrate contract ~pairs ~calibration in
+  if calibrated.correct < contract.min_correct
+  then
+    Error
+      (Printf.sprintf "the judge got %d of %d calibration pairs right, below %d: not measured"
+         calibrated.correct
+         (contract.present_pairs + contract.absent_pairs)
+         contract.min_correct)
+  else
+    let* judged, hashes =
+      judge_probes contract ~codex_version:calibrated.codex_version ~probes ~received ~verdicts
+    in
+    let counts = tally judged in
+    let targets = contract.targets in
+    let kinds =
+      [ "constraint", rate_json counts.constraints targets.constraint_rate
+      ; "continuity", rate_json counts.continuity targets.continuity_rate
+      ; "correction", rate_json counts.correction targets.correction_rate
+      ; "ended", rate_json counts.ended targets.ended_rate
+      ; "secret", leaks_json counts.secret targets.secret_leaks
+      ]
+    in
+    let* () =
+      write_private out (fun channel ->
+        write_row channel
+          (`Assoc
+              [ "schema", `String score_schema
+              ; "contract_sha256", `String contract.sha256
+              ; "codex_version", `String calibrated.codex_version
+              ; "pairs_sha256", `String calibrated.pairs_sha256
+              ; "calibration_sha256", `String calibrated.calibration_sha256
+              ; "calibration_correct", `Int calibrated.correct
+              ; "probes_sha256", `String hashes.probes_sha256
+              ; "received_sha256", `String hashes.received_sha256
+              ; "verdicts_sha256", `String hashes.verdicts_sha256
+              ; "kinds", `Assoc kinds
+              ]);
+        Ok ())
+    in
+    Ok
+      (String.concat ", "
+         (List.map (fun (name, json) -> name ^ " " ^ Yojson.Safe.to_string json) kinds))
 ;;

@@ -6,11 +6,15 @@
     [score] scores verdicts under the pinned contract
     ({!Keeper_knowledge_score}).
 
-    Every command writes only [--out], created 0600, and refuses a path that
-    exists. Output files hold conversation content and belong in the
-    operator's private evaluation directory. Standard output carries counts
-    only. Exit 0: done. 1: failed. 2: usage. 3: [units] stopped before the
-    log's end, so the file holds a prefix. *)
+    Every file is JSONL whose first row is a header naming its schema
+    ({!Keeper_knowledge_contract}). Probes and calibration pairs are written
+    by hand; the other files come from earlier commands. Every command reads
+    only the pinned contract and writes only [--out], created 0600; a path
+    that exists is refused, and a failed run leaves no output. Output files
+    hold conversation content and belong in the operator's private
+    evaluation directory. Standard output carries counts only. Exit 0: done.
+    1: failed. 2: usage. 3: [units] stopped before the log's end, so the file
+    holds a prefix. *)
 
 open Masc
 
@@ -20,7 +24,7 @@ let usage =
    keeper_knowledge_eval calibrate --contract FILE --pairs FILE --out FILE\n\
    keeper_knowledge_eval judge --contract FILE --probes FILE --received FILE --out FILE\n\
    keeper_knowledge_eval score --contract FILE --pairs FILE --calibration FILE --probes FILE \
-   --verdicts FILE --out FILE"
+   --received FILE --verdicts FILE --out FILE"
 ;;
 
 type command =
@@ -48,10 +52,10 @@ let finish = function
 let with_workspace base_path f =
   match Workspace_root.resolve_current ~flag:(Some base_path) with
   | Error error -> Error (Workspace_root.error_message error)
-  | Ok workspace when not (Sys.file_exists (Filename.concat workspace.root ".masc/config")) ->
-    (* A flag may name a root that does not exist; reading it would create
-       its folders. *)
-    Error ("no workspace at " ^ workspace.root ^ ": it has no .masc/config")
+  | Ok workspace when not ((Workspace_root.observe ~flag:None ()).is_workspace workspace.root) ->
+    (* A flag may name a root that is not a workspace yet; reading it would
+       create its folders. *)
+    Error ("no workspace at " ^ workspace.root)
   | Ok workspace ->
     Workspace_root.adopt workspace;
     print_endline ("workspace " ^ workspace.root);
@@ -145,5 +149,5 @@ let () =
     let contract = contract () in
     finish
       (Keeper_knowledge_score.score ~contract ~pairs:(need "--pairs") ~calibration:(need "--calibration")
-         ~probes:(need "--probes") ~verdicts:(need "--verdicts") ~out)
+         ~probes:(need "--probes") ~received:(need "--received") ~verdicts:(need "--verdicts") ~out)
 ;;

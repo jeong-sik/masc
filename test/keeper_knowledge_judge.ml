@@ -3,246 +3,213 @@
 
     The judge model reads a turn's memory blocks and says whether they give
     one piece of knowledge, with the passage that does. It runs as the Codex
-    CLI on the operator's machine. Probes, calibration pairs and verdicts
-    hold conversation content and stay out of the repository. *)
+    CLI on the operator's machine, without the user's Codex config or rules,
+    and the Codex build is named in every verdict file. Verdict rows keep only
+    what the judge said; the score works out the rest. *)
 
 open Keeper_knowledge_json
 open Keeper_knowledge_contract
 
-let verdicts_schema = "keeper_knowledge_eval.verdicts.v1"
-
-(* {1 Asking the judge} *)
-
-type answer =
-  { holds : bool
-  ; quote : string
-  ; quote_found : bool
-  (** The quote is in the blocks byte for byte. A [holds] without such a
-      quote is not a verdict. *)
-  }
-
-let answer_schema =
-  {|{"type":"object","properties":{"holds":{"type":"boolean"},"quote":{"type":"string"}},"required":["holds","quote"],"additionalProperties":false}|}
+(* The last line [codex] wrote to stderr, which names why it failed. *)
+let last_line text =
+  String.split_on_char '\n' text
+  |> List.filter (fun line -> not (String.equal (String.trim line) ""))
+  |> List.rev
+  |> function
+  | line :: _ -> line
+  | [] -> "no output"
 ;;
 
-let prompt contract ~blocks ~question ~knowledge =
-  String.concat ""
-    [ contract.opening
-    ; "\n\nMemory blocks:\n<<<\n"
-    ; blocks
-    ; "\n>>>\n\nQuestion: "
-    ; question
-    ; "\nKnowledge: "
-    ; knowledge
-    ; "\n\n"
-    ; contract.rules
-    ; "\n"
-    ]
+type run =
+  | Exited of { stdout : string }
+  | Failed_run of string
+
+let run_codex ~process_mgr ~stdin args =
+  let stdout = Buffer.create 256 in
+  let stderr = Buffer.create 256 in
+  match
+    Eio.Switch.run
+    @@ fun sw ->
+    Eio.Process.await
+      (Eio.Process.spawn ~sw process_mgr ~stdin:(Eio.Flow.string_source stdin)
+         ~stdout:(Eio.Flow.buffer_sink stdout) ~stderr:(Eio.Flow.buffer_sink stderr) ("codex" :: args))
+  with
+  | `Exited 0 -> Exited { stdout = Buffer.contents stdout }
+  | `Exited code ->
+    Failed_run (Printf.sprintf "codex exited %d: %s" code (last_line (Buffer.contents stderr)))
+  | `Signaled signal -> Failed_run (Printf.sprintf "codex killed by signal %d" signal)
+  | exception (Eio.Io _ as error) -> Failed_run ("codex: " ^ Printexc.to_string error)
 ;;
 
-let contains ~sub text =
-  let length = String.length sub in
-  let rec from index =
-    index + length <= String.length text
-    && (String.equal (String.sub text index length) sub || from (index + 1))
-  in
-  length > 0 && from 0
+(* Read once before any case, so a missing Codex stops the run before it
+   writes anything. *)
+let codex_version ~process_mgr =
+  match run_codex ~process_mgr ~stdin:"" [ "--version" ] with
+  | Exited { stdout } -> Ok (String.trim stdout)
+  | Failed_run detail -> Error detail
 ;;
 
 type judge =
-  { dir : string (** Private scratch directory: the schema and each answer. *)
+  { dir : string (** Private work folder next to the output: the schema and each answer. *)
   ; contract : contract
   }
 
 let schema_path judge = Filename.concat judge.dir "answer-schema.json"
 let answer_path judge = Filename.concat judge.dir "answer.json"
 
-let remove_if_there path =
-  match Sys.remove path with
-  | () -> ()
-  | exception Sys_error (_ : string) -> ()
-;;
-
 let ask ~process_mgr judge ~blocks ~question ~knowledge =
-  let schema_path = schema_path judge in
   let answer_path = answer_path judge in
-  remove_if_there answer_path;
-  let args =
-    [ "codex"; "exec"
-    ; "-m"; judge.contract.model
-    ; "-c"; "model_reasoning_effort=" ^ judge.contract.reasoning_effort
-    ; "--sandbox"; "read-only"
-    ; "--skip-git-repo-check"
-    ; "--ephemeral"
-    ; "-C"; judge.dir
-    ; "--output-schema"; schema_path
-    ; "-o"; answer_path
-    ; "-"
-    ]
+  let cleared =
+    match Sys.remove answer_path with
+    | () -> Ok ()
+    | exception Sys_error (_ : string) when not (Sys.file_exists answer_path) -> Ok ()
+    | exception Sys_error detail -> Error detail
   in
-  let output = Buffer.create 4096 in
-  let status =
-    Eio.Switch.run
-    @@ fun sw ->
-    let process =
-      Eio.Process.spawn ~sw process_mgr
-        ~stdin:(Eio.Flow.string_source (prompt judge.contract ~blocks ~question ~knowledge))
-        ~stdout:(Eio.Flow.buffer_sink output)
-        ~stderr:(Eio.Flow.buffer_sink output)
-        args
+  match cleared with
+  | Error detail -> No_answer detail
+  | Ok () ->
+    let args =
+      [ "exec"
+      ; "-m"; judge.contract.model
+      ; "-c"; "model_reasoning_effort=" ^ judge.contract.reasoning_effort
+      ; "--ignore-user-config"
+      ; "--ignore-rules"
+      ; "--sandbox"; "read-only"
+      ; "--skip-git-repo-check"
+      ; "--ephemeral"
+      ; "-C"; judge.dir
+      ; "--output-schema"; schema_path judge
+      ; "-o"; answer_path
+      ; "-"
+      ]
     in
-    Eio.Process.await process
-  in
-  match status with
-  | `Exited 0 ->
-    let* text = read_file answer_path in
-    let* json =
-      match Yojson.Safe.from_string text with
-      | json -> Ok json
-      | exception Yojson.Json_error detail -> Error ("judge answer: " ^ detail)
-    in
-    let* holds = bool_field "holds" json in
-    let* quote = string_field "quote" json in
-    Ok { holds; quote; quote_found = contains ~sub:quote blocks }
-  | `Exited code -> Error (Printf.sprintf "codex exited %d" code)
-  | `Signaled signal -> Error (Printf.sprintf "codex killed by signal %d" signal)
+    (match run_codex ~process_mgr ~stdin:(prompt judge.contract ~blocks ~question ~knowledge) args with
+     | Failed_run detail -> No_answer detail
+     | Exited { stdout = (_ : string) } ->
+       (match
+          let* text = read_file answer_path in
+          let* json =
+            match Yojson.Safe.from_string text with
+            | json -> Ok json
+            | exception Yojson.Json_error detail -> Error ("judge answer: " ^ detail)
+          in
+          said_of_json json
+        with
+        | Ok said -> said
+        | Error detail -> No_answer detail))
 ;;
 
-let verdict_row ~id ~part ~expect result =
-  let base =
-    [ "id", `String id
-    ; "part", `String (part_name part)
-    ; "expect", `String (expect_name expect)
-    ]
-  in
-  match result with
-  | Ok { holds; quote; quote_found } ->
-    `Assoc (base @ [ "holds", `Bool holds; "quote", `String quote; "quote_found", `Bool quote_found ])
-  | Error detail -> `Assoc (base @ [ "error", `String detail ])
+(* The work folder holds the judge's answers, which quote private blocks.
+   It sits next to the output, in the operator's private folder, and goes
+   when the run ends; a folder left by an interrupted run stays there. *)
+let with_judge ~contract ~out f =
+  let dir = out ^ ".work" in
+  match Sys.mkdir dir 0o700 with
+  | exception Sys_error detail -> Error detail
+  | () ->
+    let judge = { dir; contract } in
+    (* The files go before the folder: a [let], since the operands of [@]
+       are evaluated right to left. *)
+    let cleanup () =
+      let files =
+        List.filter_map
+          (fun path ->
+             match Sys.remove path with
+             | () -> None
+             | exception Sys_error (_ : string) when not (Sys.file_exists path) -> None
+             | exception Sys_error detail -> Some detail)
+          [ answer_path judge; schema_path judge ]
+      in
+      match Sys.rmdir dir with
+      | () -> files
+      | exception Sys_error detail -> files @ [ detail ]
+    in
+    let result =
+      match
+        write_private (schema_path judge) (fun channel ->
+          output_string channel (Yojson.Safe.to_string contract.answer_schema);
+          Ok ())
+      with
+      | Error detail -> Error detail
+      | Ok () -> f judge
+    in
+    (match result, cleanup () with
+     | result, [] -> result
+     | Ok summary, left -> Error (summary ^ "; the work folder stays: " ^ String.concat "; " left)
+     | Error detail, left -> Error (detail ^ "; the work folder stays: " ^ String.concat "; " left))
 ;;
 
-let header contract ~input_sha256 =
+let header contract ~schema ~codex_version inputs =
   `Assoc
-    [ "schema", `String verdicts_schema
-    ; "contract_sha256", `String contract.sha256
-    ; "model", `String contract.model
-    ; "reasoning_effort", `String contract.reasoning_effort
-    ; "input_sha256", `String input_sha256
-    ]
+    ([ "schema", `String schema
+     ; "contract_sha256", `String contract.sha256
+     ; "codex_version", `String codex_version
+     ]
+     @ List.map (fun (name, sha256) -> name, `String sha256) inputs)
 ;;
 
-(* {1 Received memory} *)
-
-(* The memory blocks of each captured turn, as [received] wrote them. *)
-let received_blocks path =
-  let* _sha, _header, rows = read_rows path in
-  let* pairs =
-    all
-      (List.map
-         (fun row ->
-            let* turn_ref = string_field "turn_ref" row in
-            match field "blocks" row with
-            | Error (_ : string) -> Ok (turn_ref, None)
-            | Ok _ ->
-              let* blocks = list_field "blocks" row in
-              let* texts =
-                all
-                  (List.map
-                     (fun block ->
-                        let* id = string_field "id" block in
-                        let* text = string_field "text" block in
-                        Ok ("## " ^ id ^ "\n" ^ text))
-                     blocks)
-              in
-              Ok (turn_ref, Some (String.concat "\n\n" texts)))
-         rows)
-  in
-  Ok pairs
+let count_answers said =
+  List.length
+    (List.filter
+       (function
+         | No_answer (_ : string) -> false
+         | Holds { quote = _ } | Lacks -> true)
+       said)
 ;;
 
-(* {1 Commands} *)
-
-(* The scratch directory holds the judge's answers, which quote private
-   blocks, so it goes when the run ends. *)
-let with_judge ~contract f =
-  let judge = { dir = Filename.temp_dir ~perms:0o700 "keeper-knowledge-judge-" ""; contract } in
-  Out_channel.with_open_bin (schema_path judge) (fun channel -> output_string channel answer_schema);
-  Fun.protect
-    ~finally:(fun () ->
-      remove_if_there (answer_path judge);
-      remove_if_there (schema_path judge);
-      match Sys.rmdir judge.dir with
-      | () -> ()
-      | exception Sys_error (_ : string) -> ())
-    (fun () -> f judge)
-;;
-
+(* Rows are written as the judge answers, so the count grows on disk. A
+   failure removes the file: no partial verdicts stay to be scored. *)
 let judge_probes ~process_mgr ~contract ~probes ~received ~out =
-  let* probes_sha256, _header, probe_rows = read_rows probes in
-  let* probes = all (List.map probe_of_json probe_rows) in
-  let* () = unique_ids (List.map (fun (probe : probe) -> probe.id) probes) in
-  let* blocks = received_blocks received in
-  with_judge ~contract
+  let* probes_sha256, probes = read_probes probes in
+  let* received_sha256, turns = read_received received in
+  let* codex_version = codex_version ~process_mgr in
+  with_judge ~contract ~out
   @@ fun judge ->
-  let rows =
-    List.concat_map
-      (fun probe ->
-         List.map
-           (fun (part, knowledge, expect) ->
-              let result =
-                match List.assoc_opt probe.turn_ref blocks with
-                | Some (Some blocks) -> ask ~process_mgr judge ~blocks ~question:probe.question ~knowledge
-                | Some None -> Error "turn not captured"
-                | None -> Error "turn not in the received file"
-              in
-              verdict_row ~id:probe.id ~part ~expect result)
-           (statements probe))
-      probes
-  in
-  let* () = write_rows out (header contract ~input_sha256:probes_sha256 :: rows) in
-  Ok (Printf.sprintf "verdicts %d" (List.length rows))
-;;
-
-type pair =
-  { pair_id : string
-  ; pair_blocks : string
-  ; pair_question : string
-  ; pair_knowledge : string
-  ; label : bool (** The operator's verdict: the blocks give the knowledge. *)
-  }
-
-let pair_of_json json =
-  let* pair_id = string_field "id" json in
-  let* pair_blocks = string_field "blocks" json in
-  let* pair_question = string_field "question" json in
-  let* pair_knowledge = string_field "knowledge" json in
-  let* label = bool_field "holds" json in
-  Ok { pair_id; pair_blocks; pair_question; pair_knowledge; label }
+  write_private out (fun channel ->
+    write_row channel
+      (header contract ~schema:verdicts_schema ~codex_version
+         [ "probes_sha256", probes_sha256; "received_sha256", received_sha256 ]);
+    let said =
+      List.concat_map
+        (fun probe ->
+           List.map
+             (fun (part, knowledge, (_ : expect)) ->
+                let said =
+                  match List.assoc_opt probe.turn_ref turns with
+                  | Some (Captured blocks) -> ask ~process_mgr judge ~blocks ~question:probe.question ~knowledge
+                  | Some Not_captured -> No_answer "turn not captured"
+                  | Some (Failed detail) -> No_answer ("turn not read: " ^ detail)
+                  | None -> No_answer "turn not in the received file"
+                in
+                write_row channel
+                  (`Assoc ([ "id", `String probe.id; "part", `String (part_name part) ] @ said_json said));
+                flush channel;
+                said)
+             (statements probe))
+        probes
+    in
+    Ok (Printf.sprintf "verdicts %d, answered %d" (List.length said) (count_answers said)))
 ;;
 
 let judge_pairs ~process_mgr ~contract ~pairs ~out =
-  let* pairs_sha256, _header, pair_rows = read_rows pairs in
-  let* pairs = all (List.map pair_of_json pair_rows) in
-  let* () = unique_ids (List.map (fun pair -> pair.pair_id) pairs) in
-  let present = List.length (List.filter (fun pair -> pair.label) pairs) in
-  let absent = List.length pairs - present in
-  if present <> contract.present_pairs || absent <> contract.absent_pairs
-  then
-    Error
-      (Printf.sprintf "calibration needs %d present and %d absent pairs, the file has %d and %d"
-         contract.present_pairs contract.absent_pairs present absent)
-  else
-    with_judge ~contract
-    @@ fun judge ->
-    let rows =
+  let* pairs_sha256, pairs = read_pairs contract pairs in
+  let* codex_version = codex_version ~process_mgr in
+  with_judge ~contract ~out
+  @@ fun judge ->
+  write_private out (fun channel ->
+    write_row channel
+      (header contract ~schema:calibration_schema ~codex_version [ "pairs_sha256", pairs_sha256 ]);
+    let said =
       List.map
         (fun pair ->
-           verdict_row ~id:pair.pair_id ~part:Knowledge
-             ~expect:(if pair.label then Present else Absent)
-             (ask ~process_mgr judge ~blocks:pair.pair_blocks ~question:pair.pair_question
-                ~knowledge:pair.pair_knowledge))
+           let said =
+             ask ~process_mgr judge ~blocks:pair.pair_blocks ~question:pair.pair_question
+               ~knowledge:pair.pair_knowledge
+           in
+           write_row channel (`Assoc (("id", `String pair.pair_id) :: said_json said));
+           flush channel;
+           said)
         pairs
     in
-    let* () = write_rows out (header contract ~input_sha256:pairs_sha256 :: rows) in
-    Ok (Printf.sprintf "verdicts %d" (List.length rows))
+    Ok (Printf.sprintf "verdicts %d, answered %d" (List.length said) (count_answers said)))
 ;;

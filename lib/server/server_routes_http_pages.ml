@@ -1128,7 +1128,7 @@ let respond_graphql_cached ~prefers_graphql_response request reqd
 (* RFC the-registry-knows-who-reads-each-field §3.4: the client the request's
    headers name goes into the Hive usage record. *)
 let graphql_usage_client request =
-  Graphql_hive_usage_report.client_of_headers
+  Graphql_api.usage_client_of_headers
     (Httpun.Headers.get request.Httpun.Request.headers)
 
 let handle_get_graphql state request reqd =

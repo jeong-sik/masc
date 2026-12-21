@@ -49,6 +49,7 @@ type key =
   | Usage_interval_seconds
   | Usage_buffer_records
   | Usage_buffer_bytes
+  | Usage_client_max_bytes
   | Usage_timeout_seconds
   | Cdn_timeout_seconds
   | Cdn_found_entries
@@ -63,6 +64,7 @@ let key_name = function
   | Usage_interval_seconds -> "usage_interval_seconds"
   | Usage_buffer_records -> "usage_buffer_records"
   | Usage_buffer_bytes -> "usage_buffer_bytes"
+  | Usage_client_max_bytes -> "usage_client_max_bytes"
   | Usage_timeout_seconds -> "usage_timeout_seconds"
   | Cdn_timeout_seconds -> "cdn_timeout_seconds"
   | Cdn_found_entries -> "cdn_found_entries"
@@ -94,6 +96,7 @@ type usage =
   ; interval_seconds : int
   ; buffer_records : int
   ; buffer_bytes : int
+  ; client_max_bytes : int
   ; send_timeout_seconds : int
   }
 
@@ -177,8 +180,15 @@ let usage entries =
      and+ interval_seconds = positive entries Usage_interval_seconds
      and+ buffer_records = positive entries Usage_buffer_records
      and+ buffer_bytes = positive entries Usage_buffer_bytes
+     and+ client_max_bytes = positive entries Usage_client_max_bytes
      and+ send_timeout_seconds = positive entries Usage_timeout_seconds in
-     { usage_url; interval_seconds; buffer_records; buffer_bytes; send_timeout_seconds })
+     { usage_url
+     ; interval_seconds
+     ; buffer_records
+     ; buffer_bytes
+     ; client_max_bytes
+     ; send_timeout_seconds
+     })
 ;;
 
 let cdn_lookup entries =

@@ -8,7 +8,9 @@ external operator data directory and hot-reload safely (fail-closed) when edited
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass, field, replace
-from datetime import datetime, timedelta
+from bisect import bisect_right
+from datetime import date, datetime, time, timedelta
+from functools import lru_cache
 from enum import Enum, StrEnum, auto
 import hashlib
 import json
@@ -606,6 +608,33 @@ def _strict_keys(table: dict, allowed: set[str], section: str):
     unknown = set(table) - allowed
     if unknown:
         raise ValueError(f"Unknown keys in {section}: {', '.join(sorted(unknown))}")
+
+
+@lru_cache
+def scheduled_times(day: date, minute: int, tz: ZoneInfo) -> tuple[int, ...]:
+    """Real occurrences of a local minute. A fold can supply two, a gap none."""
+    instants = set()
+    for hour in range(24):
+        wall = datetime.combine(day, time(hour, minute), tz)
+        for at in {wall.timestamp(), wall.replace(fold=1).timestamp()}:
+            if datetime.fromtimestamp(at, tz) == wall:
+                instants.add(int(at))
+    return tuple(sorted(instants))
+
+
+def scheduled_minute(minute: int, second: int, day: date, tz: ZoneInfo, *, following: bool) -> int:
+    """An opening at this second belongs to the current window, never the next."""
+    while True:
+        slots = scheduled_times(day, minute, tz)
+        index = bisect_right(slots, second)
+        if following:
+            if index < len(slots):
+                return slots[index]
+            day += timedelta(days=1)
+        else:
+            if index > 0:
+                return slots[index - 1]
+            day -= timedelta(days=1)
 
 
 def _hour_boundary(wall: datetime) -> int:

@@ -18,29 +18,24 @@ import re
 import secrets
 import shutil
 
-from models import AIR_TICK_SECONDS, plain, read_private_file, slug, spoken
+from models import AIR_TICK_SECONDS, plain, read_private_file, scheduled_minute, slug, spoken
 from spot_mix import probe_audio_duration
 from voice import HandoverTone, MAX_MP3_BYTES, _atomic_write_mp3, voice_stamp
-
-
-def _hourly_slot(minute: int, second: int, wall: datetime) -> int:
-    """Most recent occurrence of a minute, including this second."""
-    return second - ((wall.minute - minute) % 60) * 60 - wall.second
 
 
 def timed_slot(minutes: tuple[int, ...], now: float, tz, window: int) -> int | None:
     """When the current station window began."""
     second = math.floor(now)
-    wall = datetime.fromtimestamp(second, tz)
-    slot = max((_hourly_slot(minute, second, wall) for minute in minutes), default=None)
+    day = datetime.fromtimestamp(second, tz).date()
+    slot = max((scheduled_minute(m, second, day, tz, following=False) for m in minutes), default=None)
     return slot if slot is not None and second - slot < window else None
 
 
 def next_timed_minute(minutes: tuple[int, ...], now: float, tz) -> int | None:
     """The next station minute, whether or not a campaign is available."""
     second = math.floor(now)
-    wall = datetime.fromtimestamp(second, tz)
-    return min((_hourly_slot(minute, second, wall) + 3600 for minute in minutes), default=None)
+    day = datetime.fromtimestamp(second, tz).date()
+    return min((scheduled_minute(m, second, day, tz, following=True) for m in minutes), default=None)
 
 
 def _instant(value: str) -> float:
@@ -126,8 +121,8 @@ class Rotation:
             return None
         # Use the same whole second for the local minute and the slot key.
         second = math.floor(now)
-        local = datetime.fromtimestamp(second, tz)
-        slot = _hourly_slot(self.minute, second, local)
+        day = datetime.fromtimestamp(second, tz).date()
+        slot = scheduled_minute(self.minute, second, day, tz, following=False)
         if second - slot >= window:
             return None
         # A late handoff cannot backdate an ad into the previous campaign.
@@ -325,19 +320,20 @@ class StationBreaks:
         if self.suspended or not self._hourly:
             return None
         second = math.floor(after)
-        local = datetime.fromtimestamp(second, tz)
+        day = datetime.fromtimestamp(second, tz).date()
         earliest = None
         for clip in self._hourly:
             rule = clip.rotation
-            if rule.channels and channel not in rule.channels:
+            if rule.minute is None or (rule.channels and channel not in rule.channels):
                 continue
-            slot = _hourly_slot(rule.minute, second, local) + 3600
+            slot = scheduled_minute(rule.minute, second, day, tz, following=True)
             if rule.start is not None and slot < rule.start:
                 if until is None or rule.start >= until:
                     continue
                 # Start is inclusive, including an exact whole-minute boundary.
                 prior = math.ceil(rule.start) - 1
-                slot = _hourly_slot(rule.minute, prior, datetime.fromtimestamp(prior, tz)) + 3600
+                slot = scheduled_minute(rule.minute, prior, datetime.fromtimestamp(prior, tz).date(), tz,
+                                        following=True)
             while (until is None or slot < until) and (earliest is None or slot < earliest):
                 if rule.end is not None and slot + clip.duration > rule.end:
                     break
@@ -346,7 +342,8 @@ class StationBreaks:
                     break
                 if until is None:
                     break
-                slot = _hourly_slot(rule.minute, slot, datetime.fromtimestamp(slot, tz)) + 3600
+                slot = scheduled_minute(rule.minute, slot, datetime.fromtimestamp(slot, tz).date(), tz,
+                                        following=True)
         return earliest
 
     def status(self, channel: str, now: float, tz) -> dict:

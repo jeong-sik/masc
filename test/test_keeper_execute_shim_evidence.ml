@@ -60,7 +60,7 @@ let stub_main () =
     flush stdout;
     exit 255);
   let shim_refused = List.mem response_kind
-      ["shim-refused-missing"; "shim-refused-invalid"; "shim-refused-recorded"] in
+      ["shim-refused-missing"; "shim-refused-invalid"; "shim-refused-recorded"; "shim-lost-child"] in
   let trailer : Exec_ssh_protocol.trailer =
     { v = request.v; exit = (if shim_refused then None else Some exit_code); signal = None
     ; timed_out = false
@@ -75,6 +75,9 @@ let stub_main () =
     | "shim-refused-recorded" ->
         Exec_ssh_protocol.render_trailer
           ~execution_receipt:{ mode = request.mode; boundary = Refused } trailer
+    | "shim-lost-child" ->
+        Exec_ssh_protocol.render_trailer
+          ~execution_receipt:{ mode = request.mode; boundary = Child_ack_unavailable } trailer
     | "shim-refused-invalid" ->
         "\x1e" ^ Yojson.Safe.to_string (`Assoc ["masc_exec_result", `Assoc
           ["v", `Int (Exec_ssh_protocol.int_of_major request.v)
@@ -414,6 +417,8 @@ let test_transport_loss_is_unknown_without_replay () =
   check (list string) "stream reports the same observation" ["unknown"]
     (List.map (text "outcome") !recorded)
 
+(* No receipt, a receipt that does not decode, or one that says the shim lost
+   sight of the child after it forked: none of them proves nothing ran. *)
 let test_shim_refusal_is_not_a_child_exit () =
   List.iter (fun response_kind ->
     with_workspace ~response_kind @@ fun _execute requests run _base_path ->
@@ -428,7 +433,7 @@ let test_shim_refusal_is_not_a_child_exit () =
     check string "the result reports uncertainty" "unknown" (field "status" payload |> text "outcome");
     check (list string) "the stream reports the same observation" ["unknown"]
       (List.map (text "outcome") !recorded))
-    ["shim-refused-missing"; "shim-refused-invalid"]
+    ["shim-refused-missing"; "shim-refused-invalid"; "shim-lost-child"]
 
 (* The shim's receipt says it stopped before the program started (a missing
    working directory, most often). The Keeper reads the reason and goes on with
@@ -440,7 +445,7 @@ let test_recorded_shim_refusal_proves_nothing_ran () =
   check int "one request reached the shim" 1 (List.length (requests ()));
   check bool "a refusal before start is pre-effect" true
     (match result.disposition, result.failure_effect_disposition with
-     | Tool_result.Failed Tool_result.Policy_rejection, Tool_result.Proven_pre_effect -> true
+     | Tool_result.Failed Tool_result.Dependency_unavailable, Tool_result.Proven_pre_effect -> true
      | (Tool_result.Completed _ | Deferred _ | Failed _), _ -> false);
   check bool "it does not end the turn" false
     (Keeper_tool_failure_boundary.ends_turn Keeper_tool_descriptor.Tool_execute

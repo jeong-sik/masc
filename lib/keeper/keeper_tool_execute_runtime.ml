@@ -81,13 +81,12 @@ let command_observation receipts =
       | Execution_observed _ -> refusal, not_sent, unknown, true)
       (None, false, false, false) receipts
   in
-  match refusal with
-  | Some reason when not (unknown || other) -> Command_refused reason
-  | Some _ -> Command_effect_unknown
-  | None ->
-    if unknown || (not_sent && other) then Command_effect_unknown
-    else if not_sent then Command_request_not_sent
-    else Command_result_observed
+  if unknown || (other && (not_sent || Option.is_some refusal))
+  then Command_effect_unknown
+  else (
+    match refusal with
+    | Some reason -> Command_refused reason
+    | None -> if not_sent then Command_request_not_sent else Command_result_observed)
 ;;
 
 let answer_of_output output_text =
@@ -1257,15 +1256,12 @@ let handle_tool_execute_typed
             let dispatch_failure = match observation with
               | Command_result_observed -> None
               | Command_request_not_sent -> Some
-                  ( Tool_result.Dependency_unavailable
-                  , "The execution request was not sent to the endpoint. No command effect was started by this request." )
+                  "The execution request was not sent to the endpoint. No command effect was started by this request."
               | Command_refused reason -> Some
-                  ( Tool_result.Policy_rejection
-                  , "The endpoint refused to start the command, so nothing ran: "
-                    ^ redact_execute_text output_redaction reason )
+                  ("The endpoint refused to start the command, so nothing ran: "
+                   ^ redact_execute_text output_redaction reason)
               | Command_effect_unknown -> Some
-                  ( Tool_result.Dependency_unavailable
-                  , "The endpoint did not provide a trustworthy command result. The remote effect may have happened; inspect its state before deciding whether to run it again." )
+                  "The endpoint did not provide a trustworthy command result. The remote effect may have happened; inspect its state before deciding whether to run it again."
             in
             let status_json =
               match observation with
@@ -1351,10 +1347,10 @@ let handle_tool_execute_typed
                    @ sandbox_extra_fields)
               in
               match dispatch_failure with
-              | Some (class_, message) ->
+              | Some message ->
                 Tool_result.make_err
                   ~tool_name:"tool_execute"
-                  ~class_
+                  ~class_:Tool_result.Dependency_unavailable
                   ~effect_disposition
                   ~start_time:t0 ~data:payload ~metadata:execution_evidence
                   message

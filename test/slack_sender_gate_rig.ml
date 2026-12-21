@@ -284,17 +284,26 @@ let with_rig f =
 
 let with_open_app f =
   with_rig @@ fun rig ->
-  Slack_apps.set_keeper_apps ~folder_problems:[]
-    [ keeper, Slack_apps.Starting { bot_token = "xoxb-fixture" } ];
-  Fun.protect ~finally:(fun () -> Slack_apps.set_keeper_apps ~folder_problems:[] [])
+  let previous = Env_config_slack.connector_state () in
+  Fun.protect ~finally:(fun () ->
+    Slack_apps.set_keeper_apps ~folder_problems:[] [];
+    Env_config_slack.configure_connector previous)
   @@ fun () ->
-  let bot : Slack_app.bot_identity =
-    { bot_user_id = own_bot; team_id = team; bot_app_id = "AOWN"
-    ; bot_name = None; team_name = None }
+  Env_config_slack.configure_connector Env_config_slack.Enabled;
+  Slack_apps.set_keeper_apps ~folder_problems:[]
+    [ keeper, Slack_apps.Starting { bot_token = "xoxb-fixture" }
+    ; other_keeper, Slack_apps.Starting { bot_token = "xoxb-fixture-other" } ];
+  let claim keeper_name team_id bot_user_id bot_app_id =
+    let bot : Slack_app.bot_identity =
+      { bot_user_id; team_id; bot_app_id; bot_name = None; team_name = None }
+    in
+    match Slack_apps.claim_keeper_hello ~keeper_name ~bot ~app_id:(Some bot_app_id) with
+    | Ok () -> ()
+    | Error _ -> fail "the Keeper's app did not open"
   in
-  match Slack_apps.claim_keeper_hello ~keeper_name:keeper ~bot ~app_id:(Some bot.bot_app_id) with
-  | Ok () -> f rig
-  | Error _ -> fail "the Keeper's app did not open"
+  claim keeper team own_bot "AOWN";
+  claim other_keeper host_team "UOTHERBOT" "AOTHER";
+  f rig
 ;;
 
 let notice_check rig =

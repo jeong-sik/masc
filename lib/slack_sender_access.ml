@@ -235,21 +235,23 @@ let decide_presser environment ~keeper ~sender_team_id ~sender_user_id =
        })
 ;;
 
+let same_workspace ~workspace ~sender_team_id ~direct_messages_team_id ~team_id =
+  let here = String.equal workspace in
+  Option.equal String.equal sender_team_id (Some workspace)
+  && (match direct_messages_team_id, team_id with
+      | None, None -> false
+      | Some team, None | None, Some team -> here team
+      | Some direct, Some team -> here direct && here team)
+;;
+
 let may_deliver purpose environment ~keeper ~app_workspace route =
   match (route : Keeper_continuation_channel.t) with
   | Slack { user_id; sender_team_id; direct_messages_team_id; team_id; _ } ->
     let same_app =
       match app_workspace with
       | None -> false
-      | Some app ->
-        let here name = String.equal name app in
-        (* The owner's account is on the installation's team. The route
-           names the team by its DM coordinate or by the event envelope. *)
-        Option.equal String.equal sender_team_id app_workspace
-        && (match direct_messages_team_id, team_id with
-            | None, None -> false
-            | Some team, None | None, Some team -> here team
-            | Some direct, Some team -> here direct && here team)
+      | Some workspace ->
+        same_workspace ~workspace ~sender_team_id ~direct_messages_team_id ~team_id
     in
     let { decision; operator_keeper } =
       decide_presser environment ~keeper ~sender_team_id ~sender_user_id:user_id

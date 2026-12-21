@@ -176,7 +176,8 @@ type slack_event =
       (** An emoji a person or a bot put on a message. A reaction on a file
           is an {!Ignored_event}. *)
   | Agent_session_stopped of
-      { channel_id : string
+      { user_id : string  (** [event.user], the person who pressed stop. *)
+      ; channel_id : string
       ; thread_ts : string
           (** The session's thread: the message the turn answers. *)
       ; event_ts : string
@@ -192,6 +193,8 @@ type slack_event =
           a-slack-app-is-one-keepers-agent §3.3). *)
   | Feedback_given of
       { feedback : Slack_feedback.t
+      ; user_id : string
+      ; user_team_id : string option  (** [user.team_id], independent of [team.id]. *)
       ; channel_id : string
       ; message_ts : string  (** The answer the buttons sit under. *)
       ; team_id : string option
@@ -201,8 +204,7 @@ type slack_event =
       (** A person pressed masc's feedback button under a Keeper's answer
           ([block_actions] with a [feedback_buttons] action carrying
           {!Slack_feedback.action_id}). The click starts no turn; the host
-          counts it when the channel still belongs to the Keeper the button
-          names. *)
+          counts a rating from the registered owner on the Keeper's current app. *)
   | Question_submitted of Slack_ask_choice.press
   | Tool_approval_action of
       { channel_id : string
@@ -458,7 +460,7 @@ val step : t -> now_mono:float -> input -> t * gateway_effect list
     An emitted event carries its original [envelope_id] in one delivery
     effect. The I/O layer ACKs it only after host durable acceptance. Control
     and intentionally unsurfaced envelopes may produce [Send_ack] directly.
-    A question action ACK acknowledges receipt only. The subsequent edit or
+    Question and feedback ACKs acknowledge receipt only. The subsequent edit or
     private notice reports the result of durable answer admission.
     Refused event delivery has no volatile seen state; a retry is emitted again. *)
 

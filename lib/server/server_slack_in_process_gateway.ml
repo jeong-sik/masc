@@ -662,7 +662,28 @@ let same_installation (app : gateway_app) check () =
   Slack_apps.permits_delivery ~keeper_name:app.keeper_name ~token:app.bot_token
     (fun ~app_workspace -> String.equal app_workspace app.team_id && check ())
 
-let refusal_notice app = same_installation app (fun () -> true)
+let installation_current app = same_installation app (fun () -> true)
+let refusal_notice = installation_current
+
+(* Controls are not new messages. The caller is the event actor, never the
+   app's bot. A missing team in a block action cannot be filled with the
+   installation's workspace. Check again after waiting for the Owner. *)
+let current_control_app (app : gateway_app) ~event_team_id =
+  Option.equal String.equal event_team_id (Some app.team_id)
+  && installation_current app ()
+
+let admit_control (app : gateway_app) ~event_team_id ~sender_team_id ~user_id () =
+  let { Slack_sender_access.decision; operator_keeper = _ } =
+    Slack_sender_access.decide_presser (Runtime_account_access.keeper_access_environment ())
+      ~keeper:app.keeper_name ~sender_team_id ~sender_user_id:user_id
+  in
+  match decision with
+  | Zone_uncertain uncertain -> Error (Authz_zone.uncertain_to_string uncertain)
+  | Linked_and_allowed _ | Linked_not_allowed _ | Guest _ | Guest_refused _
+  | Not_linked | Test_operator | No_access_environment ->
+    Ok (Connector_laws.admit_control (Slack_sender_access.role decision)
+          (current_control_app app ~event_team_id)
+          (Option.equal String.equal sender_team_id (Some app.team_id)))
 
 let private_follow_up (app : gateway_app) ~sender_team_id ~user_id what =
   same_installation app (fun () ->
@@ -1068,10 +1089,12 @@ let operation_receipt ~keeper_name ~operation_id
    app received the press. The stop itself reaches only that Keeper's work
    whose source answers this thread. A store that cannot answer withholds
    the ACK so Slack sends the stop again. *)
-let stop_agent_session ~(app : gateway_app) ~base_dir ~channel_id ~thread_ts ~pressed_at =
+let stop_agent_session ~(app : gateway_app) ~base_dir ~user_id ~authorize
+    ~channel_id ~thread_ts ~pressed_at =
   let keeper_name = app.keeper_name in
   match
-    Server_slack_session_stop.stop ~base_path:base_dir ~keeper_name ~channel_id ~thread_ts
+    Server_slack_session_stop.stop ~base_path:base_dir ~keeper_name ~team_id:app.team_id
+      ~user_id ~authorize ~channel_id ~thread_ts
       ~pressed_at
   with
   | Error detail ->
@@ -2089,33 +2112,43 @@ let submit_event ~(app : gateway_app) ?deliver ?team_id ?user_directory ?bot_use
        to; a direct message arrives as message.im instead. *)
     submit ~channel_id ~conversation:None ~event_team_id ~event_id:ts ~user_id ~thread_ts
       ~sender_team_id ~text ~figures
-  | Gw.Agent_session_stopped { channel_id; thread_ts; event_ts; team_id = _ } ->
+  | Gw.Agent_session_stopped { user_id; channel_id; thread_ts; event_ts; team_id } ->
     Slack_observability.record_gateway_event ~route:Slack_observability.Control
       Slack_observability.Agent_session_stopped;
-    stop_agent_session ~app ~base_dir ~channel_id ~thread_ts ~pressed_at:event_ts
-  | Gw.Feedback_given { feedback; channel_id; message_ts; team_id = _ } ->
+    let authorize = admit_control app ~event_team_id:team_id ~sender_team_id:team_id ~user_id in
+    (match authorize () with
+     | Error detail -> ingress_refusal detail
+     | Ok false -> Ok (Gw.Intentionally_ignored Gw.Sender_not_allowed)
+     | Ok true ->
+       stop_agent_session ~app ~base_dir ~user_id ~authorize ~channel_id ~thread_ts
+         ~pressed_at:event_ts)
+  | Gw.Feedback_given
+      { feedback; channel_id; message_ts; team_id; user_id; user_team_id } ->
     Slack_observability.record_gateway_event ~route:Slack_observability.Control
       Slack_observability.Feedback_given;
-    (* Counted, not stored: only operator metrics read a rating (RFC
-       a-slack-app-is-one-keepers-agent §3.5). A bot can post buttons with
-       any value, so a rating counts only for the Keeper whose app received
-       it. *)
-    if not (String.equal keeper_name feedback.keeper_name) then begin
-      Log.Server.warn
-        "Slack feedback not counted: it names keeper=%s but the app of keeper=%s received it \
-         (channel=%s)"
-        feedback.keeper_name keeper_name channel_id;
-      Ok (Gw.Intentionally_ignored Gw.Observational_event)
-    end
-    else begin
+    (* This rating is a metric only. The Socket Mode receipt went out before
+       dispatch. An unverified rating contributes nothing to the count. *)
+    let count =
+      if not (String.equal keeper_name feedback.keeper_name) then false
+      else match admit_control app ~event_team_id:team_id ~sender_team_id:user_team_id ~user_id () with
+        | Ok allowed -> allowed
+        | Error detail ->
+          Log.Server.warn "Slack feedback owner unavailable keeper=%s: %s" keeper_name detail;
+          false
+    in
+    if count then begin
       Slack_observability.record_feedback feedback;
       Log.Server.info "Slack feedback keeper=%s turn=%s rating=%s channel=%s message=%s"
         feedback.keeper_name
         (Ids.Turn_ref.to_string feedback.turn)
         (Slack_feedback.rating_label feedback.rating)
-        channel_id message_ts;
-      Ok (Gw.Intentionally_ignored Gw.Observational_event)
-    end
+        channel_id message_ts
+    end;
+    Ok (Gw.Intentionally_ignored Gw.Observational_event)
+  | Gw.Question_submitted press
+    when not (String.equal app.team_id press.user_team_id
+              && current_control_app app ~event_team_id:(Some press.team_id)) ->
+    Ok (Gw.Intentionally_ignored Gw.Sender_not_allowed)
   | Gw.Question_submitted press ->
     let module Answer = Keeper_ask_interaction in
     let { Slack_sender_access.decision; operator_keeper = _ } =
@@ -2164,6 +2197,10 @@ let submit_event ~(app : gateway_app) ?deliver ?team_id ?user_directory ?bot_use
      | Recorded -> Ok Gw.Durable_accepted
      | Already_answered | Withdrawn | Not_authorized | Not_this_message | Invalid_answer
      | Retry | Unconfirmed -> Ok (Gw.Intentionally_ignored Gw.Observational_event))
+  | Gw.Tool_approval_action { team_id; user_team_id; _ }
+    when not (current_control_app app ~event_team_id:team_id)
+         || Option.exists (fun sender -> not (String.equal app.team_id sender)) user_team_id ->
+    Ok (Gw.Intentionally_ignored Gw.Sender_not_allowed)
   | Gw.Tool_approval_action
       { channel_id; message_ts; thread_ts; user_id; keeper_name = payload_keeper; approval_id
       ; decision; team_id = _; user_team_id } ->

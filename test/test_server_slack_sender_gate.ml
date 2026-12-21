@@ -273,10 +273,11 @@ let only_the_registered_viewer_updates_context () =
 (* No prompt is registered, so an authorized presser is told the request is
    over and a refused one why: the notice shows how the presser was judged.
    Whether the Keeper is an Operator Keeper comes from the zone. *)
-let approval_click ?(channel_id = Rig.channel) ?(keeper_name = Rig.keeper) ~user_team_id () =
+let approval_click ?(channel_id = Rig.channel) ?(keeper_name = Rig.keeper)
+    ?(team_id = Rig.team) ~user_team_id () =
   Gw.Tool_approval_action
     { channel_id; message_ts = "1710000000.000100"; thread_ts = None; user_id = "U0ADMIN1"
-    ; keeper_name; approval_id = "ap-none"; decision = A.Approve; team_id = Some Rig.host_team
+    ; keeper_name; approval_id = "ap-none"; decision = A.Approve; team_id = Some team_id
     ; user_team_id }
 ;;
 
@@ -287,8 +288,8 @@ let refusal_notices =
 ;;
 
 let a_presser_is_judged_by_their_link () =
-  Rig.with_rig @@ fun rig ->
-  let notice ?(send = rig.submit) click =
+  Rig.with_open_app @@ fun rig ->
+  let notice ?(send = rig.own_app) click =
     rig.ephemerals := [];
     check string "acknowledged" "observational" (Rig.receipt_label (send click));
     rig.drain ();
@@ -298,6 +299,8 @@ let a_presser_is_judged_by_their_link () =
   in
   check bool "the linked Admin is authorized" false
     (List.mem (notice (approval_click ~user_team_id:(Some Rig.team) ())) refusal_notices);
+  check string "a foreign workspace cannot resolve an approval" "sender_not_allowed"
+    (Rig.receipt_label (rig.own_app (approval_click ~user_team_id:(Some Rig.host_team) ())));
   check string "the same id named by no workspace is not linked"
     (Gate.approval_refusal_notice (A.Presser_not_allowed (Access.decision_code Access.Not_linked)))
     (notice (approval_click ~user_team_id:None ()));
@@ -305,7 +308,7 @@ let a_presser_is_judged_by_their_link () =
     (Gate.approval_refusal_notice A.Not_an_operator_keeper)
     (notice ~send:rig.submit_other
        (approval_click ~channel_id:Rig.other_channel ~keeper_name:Rig.other_keeper
-          ~user_team_id:(Some Rig.team) ()))
+          ~team_id:Rig.host_team ~user_team_id:(Some Rig.host_team) ()))
 ;;
 
 (* ---- a zone that cannot be trusted ---- *)
@@ -313,7 +316,7 @@ let a_presser_is_judged_by_their_link () =
 (* Nobody is judged against a state the zone does not trust: each entry
    asks Slack to send the event again, and nothing is told or kept. *)
 let an_uncertain_zone_turns_every_entry_into_a_retry () =
-  Rig.with_rig @@ fun rig ->
+  Rig.with_open_app @@ fun rig ->
   let invitation = Guest_code.take_code rig.fixture.admin_user_id in
   let link = Link_code.take_code rig.fixture.player_user_id in
   Rig.stop_the_log rig;
@@ -330,7 +333,11 @@ let an_uncertain_zone_turns_every_entry_into_a_retry () =
     (Rig.receipt_label
        (rig.ambient (Rig.message ~mentions_bot:false ~user_id:"U0ADMIN1" ~ts:"1710000000.000010" ())));
   check string "an approval click" "retryable"
-    (Rig.receipt_label (rig.submit (approval_click ~user_team_id:(Some Rig.team) ())));
+    (Rig.receipt_label (rig.own_app (approval_click ~user_team_id:(Some Rig.team) ())));
+  check string "a session stop" "retryable"
+    (Rig.receipt_label (rig.own_app (Gw.Agent_session_stopped
+       { channel_id = Rig.channel; thread_ts = "1710000000.000100"; user_id = "U0ADMIN1"
+       ; event_ts = "1710000000.000101"; team_id = Some Rig.team })));
   rig.drain ();
   check int "no turn" 0 !(rig.turns);
   check (pair int int) "nothing kept" (0, 0) (rig.kept ());

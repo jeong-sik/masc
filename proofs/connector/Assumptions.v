@@ -11,6 +11,8 @@ Print Assumptions owner_only.
 Print Assumptions guest_only.
 Print Assumptions no_outside.
 Print Assumptions no_guest_management.
+Print Assumptions control_iff.
+Print Assumptions stop_iff.
 Print Assumptions exact_grant.
 Print Assumptions Composition.guest_writer.
 Print Assumptions no_partial_multi.

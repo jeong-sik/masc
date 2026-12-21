@@ -501,16 +501,14 @@ without starting turns:
   `assistant.threads.setSuggestedPrompts` (omitting `thread_ts` per Slack
   `agent_view` rules) with up to 4 Keeper-tailored prompts without blocking ACK.
 
-The session exists only for an app with `features.agent_view` in its manifest.
-Slack shows a stop button while the session is `processing`; pressing it sends
-`agent_session_stopped` (`lib/server/server_slack_session_stop.ml`). The
-stop belongs to the Keeper whose app received it. The gateway interrupts that
-Keeper's running work for
-the thread and cancels its queued work for the thread, queued work first so the
-Owner does not claim it in between. An interrupted turn still sets the session
-`active` on its way out. Only work whose Slack message was posted before the
-stop's `event_ts` stops, so a stop Slack delivers late does not reach a message
-posted after it. The Keeper itself is not paused.
+A processing `agent_view` session has a stop button. For
+[`agent_session_stopped`](https://docs.slack.dev/reference/events/agent_session_stopped/),
+MASC checks `event.user`, the envelope workspace and the current app. The
+registered owner can stop only their own messages in that workspace,
+channel and thread, up to Slack's `event_ts`. The server cancels queued
+requests before interrupting the running one, checking access again for
+each change. Work with missing sender coordinates stays in place. A later
+request in the same thread continues. A stopped turn restores `active`.
 
 **Live text streaming & plan updates**: A Slack reply is one stream message
 (`chat.startStream`, `chat.appendStream`, `chat.stopStream`; scope `chat:write`,
@@ -580,16 +578,12 @@ be remembered once.
   → `files.completeUploadExternal`), falling back gracefully to URL blocks when
   no local file exists or upload fails.
 
-The answer carries feedback buttons (`context_actions` with
-`feedback_buttons`) under its last piece. Each button's `value` names the
-Keeper, the turn and the rating (`lib/gate/slack_feedback.ml`). A click
-increments `masc_slack_feedback_total{keeper, rating}` and writes one log line
-with the Keeper, the turn and the rating; nothing is stored, and the click
-starts no turn. A click counts only when the app that received it is the app
-of the Keeper the button names: a bot can post buttons with any value. Every click counts, so one person
-pressing twice counts twice. A status, a notice and a turn without an answer
-carry no buttons, and neither does a message sent because Slack refused a
-stream call.
+The last part of a streamed answer can carry `feedback_buttons`. The socket
+acknowledges a press before the owner lookup. MASC counts a rating only
+when the named Keeper owns the receiving app, the app is still current and
+the registered owner pressed the button in the installation's workspace.
+Each accepted press contributes one `masc_slack_feedback_total{keeper, rating}`
+sample and one log entry. No turn starts.
 
 ### Telegram (native long polling)
 

@@ -154,6 +154,15 @@ val decide_presser
   -> sender_user_id:string
   -> presser
 
+val same_workspace
+  :  workspace:string
+  -> sender_team_id:string option
+  -> direct_messages_team_id:string option
+  -> team_id:string option
+  -> bool
+(** Require a known sender workspace and a matching route. When both
+    envelope and DM coordinates exist, both must agree with the installation. *)
+
 val may_post_reply
   :  Runtime_account_access.keeper_access_environment
   -> keeper:string

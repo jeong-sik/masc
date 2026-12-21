@@ -39,7 +39,6 @@ import {
   type LaneRunsResponse,
 } from '../../api/dashboard-exact-lane-runs'
 import { holdsCallsBack } from './standing-view'
-import type { ToolBoundary } from './tool-boundary-badge'
 import { fetchRuntimeResolvedRelay } from './runtime-resolved-relay'
 import type {
   RuntimeProviderAdmission,
@@ -654,19 +653,6 @@ export interface RuntimeProbePayload {
     readonly observations: readonly string[]
     readonly limitations: readonly string[]
   }
-}
-
-export interface DashboardToolRow {
-  readonly name: string
-  readonly description?: string | null
-  readonly calls?: number | null
-  readonly failure_count?: number
-  readonly deferred_count?: number
-  readonly failure_rate?: number | null
-  readonly p95_ms?: number | null
-  readonly domain?: string
-  readonly family?: string
-  readonly boundary?: ToolBoundary
 }
 
 export interface LaneAddonReadingSpec {

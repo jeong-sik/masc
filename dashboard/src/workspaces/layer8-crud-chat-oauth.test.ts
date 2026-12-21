@@ -150,7 +150,6 @@ function emptyDashboardToolsGql() {
       dashboardTools: {
         __typename: 'DashboardToolsReady',
         tools: [],
-        usageByTool: [],
       },
     },
   }

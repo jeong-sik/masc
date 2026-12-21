@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<cb7e6ff43036b534a21ebbf88be28652>>
+ * @generated SignedSource<<a6d1d26d78e1a8776442845cd94e94c5>>
  * @lightSyntaxTransform
  */
 
@@ -14,19 +14,19 @@ export type ToolsTabDashboardToolsQuery$data = {
   readonly dashboardTools: {
     readonly __typename: "DashboardToolsReady";
     readonly tools: ReadonlyArray<{
+      readonly backendToolName: string;
       readonly boundary: DashboardToolBoundary;
       readonly description: string;
       readonly domain: string | null | undefined;
       readonly family: string | null | undefined;
       readonly name: string;
-    }>;
-    readonly usageByTool: ReadonlyArray<{
-      readonly callCount: number;
-      readonly deferredCount: number;
-      readonly failureCount: number;
-      readonly name: string;
-      readonly p95Ms: number | null | undefined;
-      readonly publicNames: ReadonlyArray<string>;
+      readonly usage: {
+        readonly callCount: number;
+        readonly deferredCount: number;
+        readonly durationObservedCount: number;
+        readonly failureCount: number;
+        readonly p95Ms: number | null | undefined;
+      } | null | undefined;
     }>;
   } | {
     readonly __typename: "DashboardToolsWarming";
@@ -43,14 +43,7 @@ export type ToolsTabDashboardToolsQuery = {
 };
 
 const node: ConcreteRequest = (function(){
-var v0 = {
-  "alias": null,
-  "args": null,
-  "kind": "ScalarField",
-  "name": "name",
-  "storageKey": null
-},
-v1 = [
+var v0 = [
   {
     "alias": null,
     "args": null,
@@ -77,7 +70,20 @@ v1 = [
             "name": "tools",
             "plural": true,
             "selections": [
-              (v0/*:: as any*/),
+              {
+                "alias": null,
+                "args": null,
+                "kind": "ScalarField",
+                "name": "name",
+                "storageKey": null
+              },
+              {
+                "alias": null,
+                "args": null,
+                "kind": "ScalarField",
+                "name": "backendToolName",
+                "storageKey": null
+              },
               {
                 "alias": null,
                 "args": null,
@@ -105,52 +111,51 @@ v1 = [
                 "kind": "ScalarField",
                 "name": "boundary",
                 "storageKey": null
-              }
-            ],
-            "storageKey": null
-          },
-          {
-            "alias": null,
-            "args": null,
-            "concreteType": "DashboardToolUsageRow",
-            "kind": "LinkedField",
-            "name": "usageByTool",
-            "plural": true,
-            "selections": [
-              (v0/*:: as any*/),
-              {
-                "alias": null,
-                "args": null,
-                "kind": "ScalarField",
-                "name": "publicNames",
-                "storageKey": null
               },
               {
                 "alias": null,
                 "args": null,
-                "kind": "ScalarField",
-                "name": "callCount",
-                "storageKey": null
-              },
-              {
-                "alias": null,
-                "args": null,
-                "kind": "ScalarField",
-                "name": "deferredCount",
-                "storageKey": null
-              },
-              {
-                "alias": null,
-                "args": null,
-                "kind": "ScalarField",
-                "name": "failureCount",
-                "storageKey": null
-              },
-              {
-                "alias": null,
-                "args": null,
-                "kind": "ScalarField",
-                "name": "p95Ms",
+                "concreteType": "DashboardToolUsageRow",
+                "kind": "LinkedField",
+                "name": "usage",
+                "plural": false,
+                "selections": [
+                  {
+                    "alias": null,
+                    "args": null,
+                    "kind": "ScalarField",
+                    "name": "callCount",
+                    "storageKey": null
+                  },
+                  {
+                    "alias": null,
+                    "args": null,
+                    "kind": "ScalarField",
+                    "name": "deferredCount",
+                    "storageKey": null
+                  },
+                  {
+                    "alias": null,
+                    "args": null,
+                    "kind": "ScalarField",
+                    "name": "failureCount",
+                    "storageKey": null
+                  },
+                  {
+                    "alias": null,
+                    "args": null,
+                    "kind": "ScalarField",
+                    "name": "durationObservedCount",
+                    "storageKey": null
+                  },
+                  {
+                    "alias": null,
+                    "args": null,
+                    "kind": "ScalarField",
+                    "name": "p95Ms",
+                    "storageKey": null
+                  }
+                ],
                 "storageKey": null
               }
             ],
@@ -184,7 +189,7 @@ return {
     "kind": "Fragment",
     "metadata": null,
     "name": "ToolsTabDashboardToolsQuery",
-    "selections": (v1/*:: as any*/),
+    "selections": (v0/*:: as any*/),
     "type": "Query",
     "abstractKey": null
   },
@@ -193,19 +198,19 @@ return {
     "argumentDefinitions": [],
     "kind": "Operation",
     "name": "ToolsTabDashboardToolsQuery",
-    "selections": (v1/*:: as any*/)
+    "selections": (v0/*:: as any*/)
   },
   "params": {
-    "cacheID": "35da180f94306ae16a4ec5d3123f109b",
+    "cacheID": "2dd58a9bb7bfb028ccfaa09979e7f996",
     "id": null,
     "metadata": {},
     "name": "ToolsTabDashboardToolsQuery",
     "operationKind": "query",
-    "text": "query ToolsTabDashboardToolsQuery {\n  dashboardTools {\n    __typename\n    ... on DashboardToolsReady {\n      tools {\n        name\n        description\n        domain\n        family\n        boundary\n      }\n      usageByTool {\n        name\n        publicNames\n        callCount\n        deferredCount\n        failureCount\n        p95Ms\n      }\n    }\n    ... on DashboardToolsWarming {\n      staleReason\n    }\n  }\n}\n"
+    "text": "query ToolsTabDashboardToolsQuery {\n  dashboardTools {\n    __typename\n    ... on DashboardToolsReady {\n      tools {\n        name\n        backendToolName\n        description\n        domain\n        family\n        boundary\n        usage {\n          callCount\n          deferredCount\n          failureCount\n          durationObservedCount\n          p95Ms\n        }\n      }\n    }\n    ... on DashboardToolsWarming {\n      staleReason\n    }\n  }\n}\n"
   }
 };
 })();
 
-(node as any).hash = "79b4f42842617e3175a4881bd9cf90d1";
+(node as any).hash = "386e9358f5e5a3303d9bb40747dd2d4c";
 
 export default node;

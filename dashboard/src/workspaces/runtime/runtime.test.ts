@@ -75,7 +75,8 @@ import {
   type ProviderUsageScope,
   type RuntimeResolution,
 } from './types'
-import { mapDashboardToolsCatalog, ToolsTab } from './tools-tab'
+import { ToolsTab } from './tools-tab'
+import { mapDashboardToolsCatalog, TOOLS_CATALOG_KEY, type DashboardToolsCatalog } from './tools-catalog'
 import { MCP_CLIENTS_TTL_MS, mcpClientsRead, preloadToolsTabMcpClients } from './mcp-clients-reads'
 import { EfficiencyTab } from './efficiency-tab'
 import { CACHE_STATS_TTL_MS, cacheStatsRead } from './cache-stats-reads'
@@ -180,7 +181,6 @@ function emptyDashboardToolsGql(): Response {
       dashboardTools: {
         __typename: 'DashboardToolsReady',
         tools: [],
-        usageByTool: [],
       },
     },
   })
@@ -1615,8 +1615,11 @@ describe('workspaces/runtime', () => {
           data: {
             dashboardTools: {
               __typename: 'DashboardToolsReady',
-              tools: [{ name: 'masc_board_post', description: 'Post to board', domain: null, family: null, boundary: 'PUBLIC_MCP' }],
-              usageByTool: [],
+              tools: [{
+                name: 'masc_board_post', backendToolName: 'board_write_handler',
+                description: 'Post to board', domain: null, family: null, boundary: 'PUBLIC_MCP',
+                usage: { callCount: 3, deferredCount: 1, failureCount: 1, durationObservedCount: 2, p95Ms: 40 },
+              }],
             },
           },
         })
@@ -1624,14 +1627,47 @@ describe('workspaces/runtime', () => {
       return jsonResponse({})
     }) as typeof fetch
 
+    const inspect = vi.fn()
     render(
-      html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="tools" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
+      html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="tools" onNavigate=${vi.fn()} onInspect=${inspect} />`,
       { container },
     )
     await vi.waitFor(() => {
       expect(activeViewStreamKey.value).toBe('runtime-tools')
       expect(container.textContent).toContain('masc_board_post')
     })
+    const search = container.querySelector<HTMLInputElement>('input[aria-label="도구 검색"]')!
+    fireEvent.input(search, { target: { value: 'board_write_handler' } })
+    const button = container.querySelector<HTMLButtonElement>('button[aria-label="masc_board_post 관측과 설명"]')!
+    fireEvent.click(button)
+    const drawer = document.createElement('div')
+    render(inspect.mock.calls.at(-1)![0].render(), { container: drawer })
+    expect(drawer.textContent).toContain('board_write_handler')
+    expect(drawer.textContent).toContain('Post to board')
+    expect(button.closest('tr')?.textContent).toContain('50.0%')
+    const key = TOOLS_CATALOG_KEY
+    const catalog = resourceCache.observe<DashboardToolsCatalog>(key).peek()
+    if (catalog.kind !== 'value') throw new Error('catalog read failed')
+    const refresh = (backend: string) => act(async () => {
+      await resourceCache.fetch<DashboardToolsCatalog>(key, async () => ({
+        ok: true, value: { ...catalog.data, rows: catalog.data.rows.map(r =>
+          ({ ...r, backend, calls: 4, failure_rate: 100 / 3, p95_ms: 77 })) },
+      }), { reason: 'manual' })
+    })
+    await refresh('board_write_handler')
+    expect(drawer.textContent).toContain('77ms')
+    await refresh('different_handler')
+    expect(drawer.textContent).not.toContain('Post to board')
+    await refresh('board_write_handler')
+    expect(drawer.textContent).toContain('Post to board')
+    await act(async () => {
+      await resourceCache.fetch<DashboardToolsCatalog>(key, async () => ({
+        ok: false, error: { kind: 'forbidden', status: 403, code: null, message: 'denied', retryable: false },
+      }), { reason: 'manual' })
+    })
+    expect(drawer.textContent).not.toContain('Post to board')
+    expect(drawer.textContent).not.toContain('77ms')
+    expect(drawer.textContent).not.toContain('masc_board_post')
     expect(toolStreamCalls).toEqual([
       {
         url: `/api/v1/tool-metrics/series/stream?since_hours=24&bucket=hour&utc_offset_min=${localUtcOffsetMin()}`,
@@ -4747,7 +4783,7 @@ describe('workspaces/runtime', () => {
       expect(laneRow.textContent).toContain(badgeOf(id))
     }
   })
-  it('maps GraphQL DashboardToolsResult union, joins usageByTool via publicNames, rejects %other, and formats ISO last_seen', () => {
+  it('maps backend usage, unknown and deferred observations and the GraphQL result union', () => {
     const warming = mapDashboardToolsCatalog({
       __typename: 'DashboardToolsWarming',
       staleReason: 'warming',
@@ -4761,26 +4797,19 @@ describe('workspaces/runtime', () => {
     const decoded = mapDashboardToolsCatalog({
       __typename: 'DashboardToolsReady',
       tools: [
-        { name: 'Execute', description: 'Run shell', domain: null, family: 'sandbox', boundary: 'SPAWNED_AGENT_MCP' },
-        { name: 'Read', description: 'Read file', domain: 'fs', family: null, boundary: 'INTERNAL_CORE' },
-        { name: 'DeferredOnly', description: '', domain: null, family: null, boundary: 'PUBLIC_MCP' },
-      ],
-      usageByTool: [
         {
-          name: 'tool_execute',
-          publicNames: ['Execute'],
-          callCount: 10,
-          failureCount: 2,
-          deferredCount: 2,
-          p95Ms: 420,
+          name: 'Execute', backendToolName: 'tool_execute', description: 'Run shell',
+          domain: null, family: 'sandbox', boundary: 'SPAWNED_AGENT_MCP',
+          usage: { callCount: 10, failureCount: 2, deferredCount: 2, durationObservedCount: 7, p95Ms: 420 },
         },
         {
-          name: 'DeferredOnly',
-          publicNames: [],
-          callCount: 4,
-          failureCount: 0,
-          deferredCount: 4,
-          p95Ms: 50,
+          name: 'Read', backendToolName: 'reader', description: 'Read file',
+          domain: 'fs', family: null, boundary: 'INTERNAL_CORE', usage: null,
+        },
+        {
+          name: 'DeferredOnly', backendToolName: 'queued', description: '',
+          domain: null, family: null, boundary: 'PUBLIC_MCP',
+          usage: { callCount: 4, failureCount: 0, deferredCount: 4, durationObservedCount: 4, p95Ms: 50 },
         },
       ],
     })
@@ -4790,7 +4819,9 @@ describe('workspaces/runtime', () => {
       expect(decoded.value.rows).toHaveLength(3)
       expect(decoded.value.rows[0]).toMatchObject({
         name: 'Execute',
+        backend: 'tool_execute',
         description: 'Run shell',
+        duration_observed_count: 7,
         family: 'sandbox',
         calls: 10,
         failure_count: 2,
@@ -4802,6 +4833,9 @@ describe('workspaces/runtime', () => {
         name: 'Read',
         domain: 'fs',
         calls: null,
+        failure_count: null,
+        deferred_count: null,
+        duration_observed_count: null,
         failure_rate: null,
         p95_ms: null,
       })
@@ -4815,6 +4849,33 @@ describe('workspaces/runtime', () => {
       })
     }
 
+    const entry = {
+      name: 'alias', backendToolName: 'real', description: '', domain: null, family: null,
+      boundary: 'INTERNAL_CORE' as const,
+    }
+    const idle = { callCount: 0, failureCount: 0, deferredCount: 0, durationObservedCount: 0, p95Ms: null }
+    const measured = { ...idle, callCount: 1, durationObservedCount: 1, p95Ms: 0 }
+    const sample = mapDashboardToolsCatalog({
+      __typename: 'DashboardToolsReady',
+      tools: [
+        { ...entry, usage: measured },
+        { ...entry, name: 'real', usage: measured },
+        { ...entry, name: 'idle', backendToolName: 'idle', usage: idle },
+        { ...entry, name: 'untimed', backendToolName: 'untimed', usage: { ...idle, callCount: 1 } },
+      ],
+    })
+    expect(sample.ok && sample.value.rows.map(r => [r.calls, r.p95_ms, r.failure_rate])).toEqual([
+      [1, 0, 0], [1, 0, 0], [0, null, null], [1, null, 0],
+    ])
+    for (const invalid of [
+      { failureCount: -1 }, { deferredCount: 1, failureCount: 1 }, { callCount: 0.5 },
+      { durationObservedCount: 2 }, { durationObservedCount: 0 }, { p95Ms: null }, { p95Ms: -1 },
+    ]) {
+      const result = mapDashboardToolsCatalog({
+        __typename: 'DashboardToolsReady', tools: [{ ...entry, usage: { ...measured, ...invalid } }],
+      })
+      expect(result.ok).toBe(false)
+    }
     const unknownBranch = mapDashboardToolsCatalog({ __typename: '%other' })
     expect(unknownBranch.ok).toBe(false)
     if (!unknownBranch.ok) {

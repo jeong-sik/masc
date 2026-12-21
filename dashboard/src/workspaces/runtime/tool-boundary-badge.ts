@@ -4,39 +4,27 @@
  */
 
 import { html } from '../../lib/html'
+import type { DashboardToolBoundary } from '../../__generated__/ToolsTabDashboardToolsQuery.graphql'
 
-export const TOOL_BOUNDARIES = [
-  'INTERNAL_CORE',
-  'PUBLIC_MCP',
-  'SPAWNED_AGENT_MCP',
-  'LANE_ADDON_EXPORT',
-] as const
+export type ToolBoundary = Exclude<DashboardToolBoundary, '%future added value'>
 
-export type ToolBoundary = (typeof TOOL_BOUNDARIES)[number]
+const labels: Record<ToolBoundary, string> = {
+  INTERNAL_CORE: '내부 코어',
+  PUBLIC_MCP: '외부·공용 MCP',
+  SPAWNED_AGENT_MCP: '파생 에이전트 MCP',
+  LANE_ADDON_EXPORT: '애드온 모듈',
+}
 
-export function parseToolBoundary(raw: string): ToolBoundary {
-  switch (raw) {
-    case 'INTERNAL_CORE':
-    case 'PUBLIC_MCP':
-    case 'SPAWNED_AGENT_MCP':
-    case 'LANE_ADDON_EXPORT':
-      return raw
-    default:
-      throw new Error(`알 수 없는 도구 경계 값: ${raw}`)
-  }
+export const TOOL_BOUNDARIES = Object.keys(labels) as readonly ToolBoundary[]
+
+export function parseToolBoundary(raw: unknown): ToolBoundary {
+  if (typeof raw !== 'string') throw new Error('알 수 없는 도구 경계 값입니다.')
+  if (Object.hasOwn(labels, raw)) return raw as ToolBoundary
+  throw new Error(`알 수 없는 도구 경계 값: ${raw}`)
 }
 
 export function toolBoundaryLabel(boundary: ToolBoundary): string {
-  switch (boundary) {
-    case 'INTERNAL_CORE':
-      return '내부 코어'
-    case 'PUBLIC_MCP':
-      return '외부·공용 MCP'
-    case 'SPAWNED_AGENT_MCP':
-      return '파생 에이전트 MCP'
-    case 'LANE_ADDON_EXPORT':
-      return '애드온 모듈'
-  }
+  return labels[boundary]
 }
 
 function boundaryColors(boundary: ToolBoundary): { fg: string; bg: string; border: string } {

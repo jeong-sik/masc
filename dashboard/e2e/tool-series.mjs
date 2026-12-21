@@ -40,7 +40,7 @@ function answerGraphql(route) {
   const operation = params.get('operationName')
   if (operation === 'ToolsTabDashboardToolsQuery') {
     return json(route, { data: { dashboardTools: {
-      __typename: 'DashboardToolsReady', tools: [], usageByTool: [],
+      __typename: 'DashboardToolsReady', tools: [],
     } } })
   }
   if (operation === 'KeeperGroupsQuery') {

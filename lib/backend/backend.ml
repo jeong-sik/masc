@@ -111,6 +111,7 @@ module FileSystem = struct
   (** {2 Key Validation} *)
 
   module Key = Backend_file_key
+  module View = Backend_file_view
 
   type access = Prefix | Read | Write | Atomic_update
 
@@ -249,10 +250,11 @@ module FileSystem = struct
     let* path = key_to_path ~access:Read t key in
     let read () = Ok (Eio.Path.load path) in
     try
-      match Key.classify key with
-      | Sidecar -> read_sidecar path read
-      | Payload | Lease -> read ()
-      | Fence | Staging -> Error (InvalidKey "Reserved storage key")
+      match View.lookup ~root:t.fs ~key path with
+      | Legacy_sidecar -> read_sidecar path read
+      | Visible -> read ()
+      | Absent -> Error (NotFound key)
+      | Reserved -> Error (InvalidKey "Reserved storage key")
     with
     | Eio.Io (Eio.Fs.E (Eio.Fs.Not_found _), _) ->
         Error (NotFound key)
@@ -402,7 +404,9 @@ module FileSystem = struct
       | Some (parent, leaf) ->
           Eio.Switch.run (fun sw ->
             let parent = open_parent ~sw parent in
-            f ~parent ~leaf)
+            if View.may_write ~root:t.fs ~key Eio.Path.(parent / leaf) then
+              f ~parent ~leaf
+            else Error (InvalidKey "Reserved storage key"))
     with
     | Eio.Cancel.Cancelled _ as exn -> raise exn
     | exn -> Error (IOError (Printexc.to_string exn))
@@ -429,8 +433,10 @@ module FileSystem = struct
     with_observed_mutex ~op:"delete" ~key t (fun () ->
       let* path = key_to_path t key in
       try
-        Eio.Path.unlink path;
-        Ok ()
+        if View.may_write ~root:t.fs ~key path then (
+          Eio.Path.unlink path;
+          Ok ())
+        else Error (InvalidKey "Reserved storage key")
       with
       | Eio.Io (Eio.Fs.E (Eio.Fs.Not_found _), _) ->
           Error (NotFound key)
@@ -453,56 +459,9 @@ module FileSystem = struct
       let* _ = validate Prefix key in
       Ok ()
 
-  (* The final partial segment selects children of the scan root. Do this
-     before inspecting each entry so an unrelated subtree costs no stats. *)
-  let prefix_scan_root t prefix =
-    match String.rindex_opt prefix ':' with
-    | None -> t.fs, "", prefix
-    | Some separator ->
-        let parent = String.sub prefix 0 separator in
-        let stem = String.sub prefix 0 (separator + 1) in
-        let last = String.sub prefix (separator + 1) (String.length prefix - separator - 1) in
-        let relative = Key.relative_path parent in
-        Eio.Path.(t.fs / relative), stem, last
-
-  let rec collect_keys ~stem ~last dir acc =
-    match Directory_entries.read dir with
-    | exception Eio.Io (Eio.Fs.E (Eio.Fs.Not_found _), _) ->
-        (* A directory disappeared after [kind]. Keep its siblings. *)
-        acc
-    | entries ->
-        List.fold_left
-          (fun acc (name, kind) ->
-            if not (String.starts_with ~prefix:last name) then acc
-            else
-              let observed =
-                match kind with
-                | Directory_entries.Regular -> `Regular_file
-                | Directory -> `Directory
-                | Inspect -> Eio.Path.kind ~follow:true Eio.Path.(dir / name)
-              in
-              match observed with
-              | `Regular_file ->
-                  let key = stem ^ name in
-                  (match Key.classify key with
-                   | Payload | Lease -> key :: acc
-                   | Staging | Sidecar | Fence -> acc)
-              | `Directory ->
-                  collect_keys ~stem:(stem ^ name ^ ":") ~last:"" Eio.Path.(dir / name) acc
-              | _ -> acc)
-          acc entries
-
-  (* Neither a partial scan nor a successful write tells us the complete
-     set of keys. Other handles and atomic updates may also change the store.
-     Both empty and nonempty prefixes use the current directory entries. *)
   let list_keys t ~prefix =
     let* () = validate_prefix prefix in
-    let root, stem, last = prefix_scan_root t prefix in
-    try
-      match Eio.Path.kind ~follow:true root with
-      | `Directory ->
-          Ok (List.sort_uniq String.compare (collect_keys ~stem ~last root []))
-      | _ -> Ok []
+    try Ok (View.list ~root:t.fs ~prefix)
     with
     | Eio.Cancel.Cancelled _ as e -> raise e
     | exn -> Error (IOError (Printexc.to_string exn))
@@ -512,10 +471,10 @@ module FileSystem = struct
     | Error _ -> false
     | Ok path ->
         (try
-           match Key.classify key with
-           | Payload | Lease -> Eio.Path.kind ~follow:true path = `Regular_file
-           | Sidecar -> is_legacy_file path
-           | Fence | Staging -> false
+           match View.lookup ~root:t.fs ~key path with
+           | Visible -> true
+           | Legacy_sidecar -> is_legacy_file path
+           | Reserved | Absent -> false
          with
          | Eio.Cancel.Cancelled _ as e -> raise e
          | _ -> false)
@@ -738,8 +697,14 @@ module FileSystem = struct
     with_destination ~access:Atomic_update ~mode:Replace t key (fun ~parent ~leaf ->
       let path = Eio.Path.(parent / leaf) in
       let native = Eio.Path.native_exn path in
-      let canonical =
-        run_blocking_file_op (fun () -> File_lock_eio.canonical_table_key native)
+      let root = Eio.Path.native_exn t.fs in
+      let* canonical =
+        run_blocking_file_op (fun () ->
+          let canonical = File_lock_eio.canonical_table_key native in
+          match Key.classify_native ~root canonical with
+          | Payload -> Ok canonical
+          | Lease | Sidecar | Staging | Fence ->
+              Error (InvalidKey "Atomic update requires a payload key"))
       in
       File_lock_eio.with_lock_canonical_observed ?clock:t.clock
         ~caller:"backend_eio" canonical (fun () ->

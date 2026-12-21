@@ -431,6 +431,70 @@ let test_cancelled_legacy_read () =
   Alcotest.(check bool) "cancellation reached the caller" true !interrupted;
   Alcotest.(check string) "both locks released" "previous" (require (Store.get db "old.lock"))
 
+let with_linked_entries f =
+  let module Store = Backend.FileSystem in
+  with_store @@ fun ~fs:_ ~config db ->
+  let path = Filename.concat config.backend_config.base_path in
+  Alcotest.(check bool) "lease held" true
+    (require (Store.acquire_lock db ~key:"job" ~owner:"holder" ~ttl_seconds:60));
+  Out_channel.with_open_bin (path "locks/config-patch.lock") (fun ch -> output_string ch "held");
+  Store.set db "locks-new:price.fence" "amount" |> require;
+  Store.set db "notes:one" "first" |> require;
+  List.iter (fun (target, name) -> Unix.symlink target (path name))
+    ["locks", "alias"; "alias/job.fence", "quiet"; "alias/config-patch.lock", "patch";
+     "locks-new/price.fence", "visible"; "notes/one", "public"];
+  f db path
+
+let test_linked_private_lookup () =
+  let module Store = Backend.FileSystem in
+  with_linked_entries @@ fun db _ ->
+  List.iter (fun key ->
+    invalid (Store.get db key);
+    Alcotest.(check bool) "absent from the readable set" false (Store.exists db key))
+    ["alias:job.fence"; "alias:config-patch.lock"; "quiet"; "patch"];
+  Alcotest.(check string) "same prefix is a distinct namespace"
+    "amount" (require (Store.get db "visible"));
+  Alcotest.(check string) "ordinary link" "first" (require (Store.get db "public"))
+
+let test_linked_private_list () =
+  let module Store = Backend.FileSystem in
+  with_linked_entries @@ fun db _ ->
+  let check prefix expected =
+    Alcotest.(check (list string)) prefix expected (require (Store.list_keys db ~prefix)) in
+  check "alias:" ["alias:job"];
+  check "alias:job.f" [];
+  check "" ["alias:job"; "locks-new:price.fence"; "locks:job"; "notes:one"; "public"; "visible"]
+
+let test_linked_private_writes () =
+  let module Store = Backend.FileSystem in
+  with_linked_entries @@ fun db path ->
+  let key = "alias:job.fence" in
+  invalid (Store.set db key "damage");
+  invalid (Store.set_with_file_version db key "damage");
+  invalid (Store.set_if_not_exists db "alias:new.fence" "damage");
+  invalid (Store.delete db key);
+  Alcotest.(check bool) "same fence remains" true (Sys.file_exists (path "locks/job.fence"));
+  Store.set db "locks-new:price.fence" "updated" |> require;
+  Alcotest.(check string) "user fence name still writable"
+    "updated" (require (Store.get db "visible"))
+
+let test_linked_update () =
+  let module Store = Backend.FileSystem in
+  with_linked_entries @@ fun db path ->
+  invalid (Store.atomic_update db "alias:job" ~f:(fun _ -> failwith "lease collision"));
+  Alcotest.(check bool) "no overlapping lease sidecar" false (Sys.file_exists (path "locks/job.lock"))
+
+let test_recursive_directory_links () =
+  let module Store = Backend.FileSystem in
+  with_store @@ fun ~fs:_ ~config db ->
+  Store.set db "items:one" "A" |> require;
+  let path = Filename.concat config.backend_config.base_path in
+  Unix.symlink "." (path "items/again");
+  Unix.symlink ".." (path "items/root");
+  Unix.symlink "items" (path "alias");
+  Alcotest.(check (list string)) "each acyclic spelling remains"
+    ["alias:one"; "items:one"] (require (Store.list_keys db ~prefix:""))
+
 let test_directory_descriptors () =
   let module Store = Backend.FileSystem in
   with_store @@ fun ~fs ~config first ->
@@ -573,6 +637,11 @@ let () =
       Alcotest.test_case "updated records and sidecars" `Quick test_full_read_after_update;
       Alcotest.test_case "directory alias replacement" `Quick test_redirected_store;
       Alcotest.test_case "leases and private fence files" `Quick test_lease_keys;
+      Alcotest.test_case "linked private reads" `Quick test_linked_private_lookup;
+      Alcotest.test_case "linked private listings" `Quick test_linked_private_list;
+      Alcotest.test_case "linked private writes" `Quick test_linked_private_writes;
+      Alcotest.test_case "linked lease transform" `Quick test_linked_update;
+      Alcotest.test_case "directory cycles" `Quick test_recursive_directory_links;
       Alcotest.test_case "directory descriptors and links" `Quick test_directory_descriptors;
       Alcotest.test_case "narrowing, disappearance and cancellation" `Quick test_directory_changes;
     ];

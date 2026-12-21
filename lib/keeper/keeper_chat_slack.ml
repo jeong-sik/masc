@@ -788,6 +788,9 @@ type plain_reason =
 
 type head_delivery =
   | Head_sent of (unit, error) result
+  | Head_unconfirmed of error
+      (* The preview may have delivered the first piece. Independent
+         blocks and later pieces have not been attempted yet. *)
   | Head_not_sent of plain_reason
 
 (* A notice masc wrote mentions nobody. *)
@@ -2149,12 +2152,9 @@ let adapter_loop_with_transport
         | Some transport, Not_started -> deliver_on_fresh_stream transport
         | Some _, Unconfirmed_preview { wire; error; _ } ->
           (* A matching prefix may survive even if a longer reply is later
-             refused. Compare the complete piece as the preview rendered it.
-             Only the independent blocks are still missing, without feedback. *)
+             refused. Compare the complete piece as the preview rendered it. *)
           if String.starts_with ~prefix:wire target_wire then remember Connector_laws.Uncertain;
-          if String.equal wire (without_trailing_space target_wire) then (
-            Result.iter_error remember_media_error (post_missing_blocks ());
-            Head_sent (Error error))
+          if String.equal wire (without_trailing_space target_wire) then Head_unconfirmed error
           else Head_not_sent No_stream
         | None, _ | Some _, (Finished | Unavailable) ->
           Head_not_sent No_stream
@@ -2162,7 +2162,7 @@ let adapter_loop_with_transport
       let kept_feedback =
         match head_delivery with
         | Head_sent _ | Head_not_sent No_stream -> feedback
-        | Head_not_sent After_refusal -> []
+        | Head_unconfirmed _ | Head_not_sent After_refusal -> []
       in
       let rec post_rest result = function
         | [] -> result
@@ -2180,6 +2180,11 @@ let adapter_loop_with_transport
       in
       (match head_delivery with
        | Head_sent result -> post_rest result rest
+       | Head_unconfirmed error ->
+         (* Carry only the missing writes through the usual stop-on-error
+            path. Their success cannot confirm the first piece. *)
+         Result.iter_error remember_media_error (post_rest (post_missing_blocks ()) rest);
+         Error error
        | Head_not_sent reason ->
          let head_feedback =
            match reason, rest with
@@ -2336,9 +2341,17 @@ let adapter_loop_with_transport
         loop ()
     | Reply_details details ->
         draft := Keeper_chat_reply_draft.settle !draft details;
+        let settled = Keeper_chat_reply_draft.delivery !draft in
+        (* The final response can be selected without a delta of its own. *)
+        (match !stream, details.terminal_stream_scope with
+         | Unconfirmed_preview { response; _ }, Some _ ->
+           if not (Option.exists (same_text_response response) settled.selected_response)
+           then discard_stream_for_replacement ()
+         | Unconfirmed_preview _, None
+         | (Not_started | Open _ | Stopped_by_user _ | Finished | Unavailable), _ -> ());
         (* Approval waits can also end on cancellation or a closed bus. *)
         awaiting_approval :=
-          (match Keeper_chat_reply_draft.final !draft with
+          (match settled.projection with
            | Some (Keeper_chat_blocks.Connector_status { kind = Awaiting_gate_approval }) -> true
            | None | Some (Connector_text _ | Connector_no_visible_reply
                         | Connector_status { kind = Continuation_checkpoint }) -> false);

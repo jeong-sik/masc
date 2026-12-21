@@ -246,7 +246,7 @@ let to_string = function
 let of_string s = List.find_opt (fun v -> String.equal (to_string v) s) all_of_posture
 ;;
 
-let valid_posture_strings = [ "none"; "read"; "full" ]
+let valid_posture_strings = List.map to_string all_of_posture
 let claude_code_default = Native_none
 let codex_default = Native_read
 

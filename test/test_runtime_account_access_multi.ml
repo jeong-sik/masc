@@ -1315,6 +1315,74 @@ let test_multi_account () =
            | Error message ->
              Alcotest.failf "an Operator Keeper tool was refused the voice key: %s" message);
           Alcotest.(check int) "the endpoint saw no connection" 0 (Atomic.get connections));
+        let preflight keeper_name =
+          Access.authorize_native_for_keeper ~keeper_name Runtime_native_tools.Native_read
+        in
+        (match preflight "kp-alice" with
+         | Error (Access.Active_person_keeper {owner; _}, Access.Native_tools_reach_other_homes Native_read)
+           when User_id.equal owner alice.user_id -> ()
+         | _ -> Alcotest.fail "a personal engine's access and owner must agree");
+        (match preflight "not-registered" with
+         | Error (Access.Unregistered_keeper, Access.Native_tools_reach_other_homes Native_read) -> ()
+         | _ -> Alcotest.fail "missing registration is distinct from a known person's isolation");
+        (match preflight op_keeper_name with
+         | Error (Access.Registered_operator_keeper, Access.Native_tools_reach_person_homes Native_read) -> ()
+         | _ -> Alcotest.fail "the operator sees the workspace restriction");
+        let native_from_account request captured posture =
+          match Access.authorize request (Access.seal captured) with
+          | Error refusal -> Alcotest.fail (Access.refusal_to_string refusal)
+          | Ok authorized ->
+            Alcotest.(check bool) "request and launch agree on the authorized account" true
+              (Access.authorize_native_for request posture
+               = Access.authorize_native_for_account authorized posture)
+        in
+        List.iter
+          (fun posture ->
+             native_from_account op_turn op_account posture;
+             native_from_account Access.Operator_call op_account posture;
+             native_from_account (turn alice ()) alice_account posture;
+             native_from_account (own alice ()) alice_account posture)
+          Runtime_native_tools.[Native_none; Native_read; Native_full];
+        (* The zone and the runtime owner remain authoritative even while
+           the temporary fixture has no accounts directory. *)
+        let op_on_person = Access.Operator_keeper_turn
+            { keeper_name = op_keeper_name; runtime_id = Some (Runtime_id.to_string alice.runtime) } in
+        let homes = Filename.dirname alice.runtime_root in
+        let aside = Filename.concat root "fixture-homes" in
+        Unix.rename homes aside;
+        Fun.protect ~finally:(fun () -> Unix.rename aside homes) (fun () ->
+          Alcotest.(check bool) "operator preflight without personal homes" true
+            (preflight op_keeper_name = Ok ());
+          let runtime_id = get (Runtime_id.of_string "later-private.model") in
+          let request = Access.Operator_keeper_turn
+              { keeper_name = op_keeper_name; runtime_id = Some (Runtime_id.to_string runtime_id) } in
+          let account = get (Access.authorize request (Access.seal op_account)) in
+          Alcotest.(check bool) "operator at capture" true
+            (Access.authorize_native_for_account account Runtime_native_tools.Native_read = Ok ());
+          (match Authz_runtime.make zone ~user_id:alice.user_id ~provider_account_id:alice.account
+                   ~runtime_id ~self_effects:Effect.(Set.of_list [Read_state; Invoke_model; Use_tool])
+                   ~draw:(fun () -> "grant-later-private") with
+           | Ok _ -> ()
+           | Error error -> Alcotest.fail (Authz_runtime.error_detail error));
+          Alcotest.(check bool) "runtime ownership changed after capture" true
+            (Access.authorize_native_for_account account Runtime_native_tools.Native_read
+             = Error (Access.Native_tools_reach_other_homes Native_read));
+          Alcotest.(check bool) "the host also refuses the person's runtime" true
+            (Access.host_access_for op_on_person = Error Access.Host_not_shared);
+          List.iter
+            (fun posture ->
+              Alcotest.(check bool) "a registered operator with no homes may use native tools" true
+                (Access.authorize_native_for op_turn posture = Ok ());
+              native_from_account op_turn op_account posture;
+              List.iter
+                (fun request ->
+                  Alcotest.(check bool) "a non-host request cannot use host native tools" true
+                    (Access.authorize_native_for request posture
+                     = Error (Access.Native_tools_reach_other_homes posture)))
+                [turn alice (); own alice (); op_on_person];
+              Alcotest.(check bool) "an unnamed call does not inherit an operator" true
+                (Access.authorize_native posture = Error (Access.Native_tools_reach_other_homes posture)))
+            Runtime_native_tools.[Native_read; Native_full]);
         (* Native tools (#55931): Person Keeper always refuses Native_read/Native_full
            with Native_tools_reach_other_homes; Operator Keeper refuses with
            Native_tools_reach_person_homes while .masc/accounts exists. *)
@@ -2718,6 +2786,17 @@ supports-tool-choice = true
           | Access.Zone_uncertain (Z.Log_is_stopped _) -> true
           | _ -> false
         in
+        (match preflight op_keeper_name with
+         | Error (Access.Authz_uncertain, Access.Native_tools_reach_other_homes Native_read) -> ()
+         | _ -> Alcotest.fail "an uncertain zone cannot establish owner isolation");
+        List.iter
+          (fun request ->
+             Alcotest.(check bool) "no host on a stopped zone" true
+               (Access.host_access_for request = Error Access.Host_not_shared);
+             Alcotest.(check bool) "no native read on a stopped zone" true
+               (Access.authorize_native_for request Runtime_native_tools.Native_read
+                = Error (Access.Native_tools_reach_other_homes Native_read)))
+          [op_turn; Access.Operator_call];
         refused "the person's own account in a stopped zone" (own alice ()) alice_account log_stopped;
         refused "a turn in a stopped zone" (turn alice ()) alice_account log_stopped;
         refused "an operator call in a stopped zone" Access.Operator_call alice_account (function

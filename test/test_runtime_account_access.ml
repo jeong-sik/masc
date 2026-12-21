@@ -143,6 +143,23 @@ let test_published_once () =
           | Error detail -> Alcotest.failf "the capture failed: %s" detail
         in
         let sealed = Access.seal captured in
+        let native_answer posture =
+          let answer = Access.authorize_native posture in
+          Alcotest.(check bool) "the named operator and single caller agree" true
+            (Access.authorize_native_for Access.Operator_call posture = answer);
+          Alcotest.(check bool) "engine preflight keeps publication and home checks" true
+            (Result.map_error snd (Access.authorize_native_for_keeper ~keeper_name:"keeper-1" posture)
+             = answer);
+          (match Access.authorize Access.Operator_call sealed with
+           | Ok account ->
+             Alcotest.(check bool) "launch rechecks the same rule" true
+               (Access.authorize_native_for_account account posture = answer)
+           | Error Access.Not_published ->
+             Alcotest.(check bool) "nothing starts before publication" true
+               (answer = Error Access.Native_unpublished)
+           | Error refusal -> Alcotest.fail (Access.refusal_to_string refusal));
+          answer
+        in
         List.iter
           (fun (label, request) ->
             match Access.authorize request sealed with
@@ -175,7 +192,7 @@ let test_published_once () =
            Alcotest.fail "the accounts of the host were shared before the publication");
         List.iter
           (fun posture ->
-            match Access.authorize_native posture with
+            match native_answer posture with
             | Error Access.Native_unpublished -> ()
             | Error refusal ->
               Alcotest.failf
@@ -235,7 +252,7 @@ let test_published_once () =
           allowed_but_native ();
           List.iter
             (fun posture ->
-              match Access.authorize_native posture with
+              match native_answer posture with
               | Ok () -> ()
               | Error refusal ->
                 Alcotest.failf
@@ -261,7 +278,7 @@ let test_published_once () =
           List.iter
             (fun posture ->
               let answer =
-                match Access.authorize_native posture with
+                match native_answer posture with
                 | Ok () -> `Allowed
                 | Error (Access.Native_tools_reach_person_homes refused) ->
                   Alcotest.(check string)

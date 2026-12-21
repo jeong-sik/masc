@@ -104,23 +104,6 @@ let effective ~keeper_name { label = client_label; default; none_supported } dec
        Ok (effective, Some (declared, reason)))
 ;;
 
-let authorize ~keeper_name posture =
-  let admission = Runtime_account_access.engine_keeper_admission keeper_name in
-  let decision =
-    match admission with
-    | Runtime_account_access.Registered_operator_keeper ->
-      Runtime_account_access.authorize_native_for
-        (Runtime_account_access.Operator_keeper_turn { keeper_name; runtime_id = None })
-        posture
-    | Runtime_account_access.Active_person_keeper _
-    | Runtime_account_access.Owner_disabled _
-    | Runtime_account_access.Unregistered_keeper
-    | Runtime_account_access.Authz_uncertain ->
-      Runtime_account_access.authorize_native posture
-  in
-  Result.map_error (fun refusal -> admission, refusal) decision
-;;
-
 (* Only a known isolation policy can make a client's minimum surface the
    cause. An unidentified owner in multi-account mode is not a host tool. *)
 type isolation = Operator | Person | Workspace
@@ -141,7 +124,7 @@ let isolation ~admission refusal =
 ;;
 
 let read_limit ~keeper_name =
-  match authorize ~keeper_name Runtime_native_tools.Native_read with
+  match Runtime_account_access.authorize_native_for_keeper ~keeper_name Runtime_native_tools.Native_read with
   | Ok () -> None
   | Error (admission, refusal) ->
     Option.map (fun limit -> limit, refusal) (isolation ~admission refusal)
@@ -155,7 +138,19 @@ let allows_none = function
 let account_error ~limit ~none_supported ~declaration refusal =
   match limit with
   | None | Some Workspace ->
-    config_error ~field:"keeper.tools.native" (Runtime_account_access.native_refusal_to_string refusal)
+    (* A read probe establishes the workspace restriction for both read
+       and full. Report the operator's request even when the probe or
+       approval mode checked only the lower client floor. *)
+    let open Runtime_account_access in
+    let refusal =
+      match declaration, refusal with
+      | Profile (Some ((Native_read | Native_full) as requested)), Native_tools_reach_person_homes _ ->
+        Native_tools_reach_person_homes requested
+      | (Profile (None | Some Native_none) | Required _), Native_tools_reach_person_homes _
+      | (Profile _ | Required _), (Native_unpublished | Native_tools_reach_other_homes _ | Person_homes_unread _) ->
+        refusal
+    in
+    config_error ~field:"keeper.tools.native" (native_refusal_to_string refusal)
   | Some (Operator | Person) ->
     let reason =
       match declaration with
@@ -183,7 +178,7 @@ let check_account request = function
   | Acp config ->
     Keeper_turn_account.authorize_host request (Runtime_account_access.Acp_client config.driver)
     |> Result.map ignore
-  | Agent_core _ -> Ok ()
+  | Agent_core sealed -> Keeper_turn_account.authorize_api request sealed |> Result.map ignore
 ;;
 
 let cannot_close runtime_id =
@@ -219,28 +214,38 @@ let can_try_another error =
   || Option.exists Keeper_account_refusal.candidate_local (Keeper_account_refusal.of_core_error error)
 ;;
 
-(* The assignment of a person's Keeper is one concrete binding. A
-   projection cannot construct a person's live channel or request. *)
-let check_projected_account ~keeper_name ~runtime_id execution = function
-  | Workspace -> check_account Runtime_account_access.Operator_call execution
-  | Operator ->
-    check_account
-      (Runtime_account_access.Operator_keeper_turn { keeper_name; runtime_id = Some runtime_id })
-      execution
-  | Person -> Ok ()
+(* Check every projected binding, including an otherwise admissible client
+   and a spare. This produces no account handle or turn grant. A person has
+   one assigned runtime. Its live channel can only be authorized on a turn. *)
+let check_projected_account ~keeper_name ~runtime_id execution =
+  let open Runtime_account_access in
+  let refused reason = Error (Keeper_account_refusal.core_error reason) in
+  match engine_keeper_admission keeper_name with
+  | Registered_operator_keeper ->
+    check_account (Operator_keeper_turn { keeper_name; runtime_id = Some runtime_id }) execution
+  | Active_person_keeper { runtime_assigned; _ } ->
+    (match runtime_assigned with
+     | Some assigned when String.equal (Authz_types.Runtime_id.to_string assigned) runtime_id -> Ok ()
+     | Some _ | None -> refused Runtime_reassigned)
+  | Owner_disabled _ -> refused Owner_inactive
+  | Authz_uncertain -> refused Authorization_zone_uncertain
+  | Unregistered_keeper ->
+    (match current () with
+     | Some (Host_tool _) -> check_account Operator_call execution
+     | Some (Multi_account _) -> refused Unknown_keeper
+     | None -> refused Access_not_published)
 ;;
 
 (* This judgment precedes the session claim. The launcher's own account
    check remains in force even when admission succeeded. *)
 let decide ?projection ~keeper_name client declaration =
   let* (posture, change) = effective ~keeper_name client declaration in
-  match authorize ~keeper_name posture with
+  match Runtime_account_access.authorize_native_for_keeper ~keeper_name posture with
   | Ok () -> Ok (posture, change)
   | Error (admission, refusal) ->
     let limit = isolation ~admission refusal in
     match projection, limit, declaration with
-    | Some (runtime_id, execution), Some limit, Profile declared when not client.none_supported ->
-      let* () = check_projected_account ~keeper_name ~runtime_id execution limit in
+    | Some runtime_id, Some limit, Profile declared when not client.none_supported ->
       Error (floor_error ~runtime_id ~declared limit refusal)
     | (None | Some _), (None | Some _), (Profile _ | Required _) ->
       Error (account_error ~limit ~none_supported:client.none_supported ~declaration refusal)
@@ -270,8 +275,9 @@ let resolve ~base_path ~keeper_name ~posture_source client =
 ;;
 
 let surface ~keeper_name ~runtime_id ~declared execution =
+  let* () = check_projected_account ~keeper_name ~runtime_id execution in
   let project client =
-    decide ~projection:(runtime_id, execution) ~keeper_name client (Profile declared)
+    decide ~projection:runtime_id ~keeper_name client (Profile declared)
     |> Result.map (fun (posture, _) -> Some posture)
   in
   match execution with

@@ -850,10 +850,10 @@ let test_dual_mode_keepers_and_account_flows () =
     (Option.equal Nav.equal_overlay m_acct.nav.overlay (Some Nav.Account));
   Alcotest.(check bool) "Account overlay fetches own providers + integrations" true
     (has_get_req
-       (function Cmd.Get_auth_provider_accounts -> true | _ -> false)
+       (function Cmd.Get_auth_provider_accounts _ -> true | _ -> false)
        cmds_acct
      && has_get_req
-          (function Cmd.Get_auth_integrations -> true | _ -> false)
+          (function Cmd.Get_auth_integrations _ -> true | _ -> false)
           cmds_acct);
 
   let m_pk, cmds_pk =
@@ -1049,7 +1049,7 @@ let test_dual_mode_keepers_and_account_flows () =
            epoch = m_acct.epoch;
            reply =
              Msg.Reply_auth_provider_accounts
-               (Error
+               (m_acct.account.provider_accounts_generation, Error
                   (Msg.Http_error
                      {
                        status = 403;
@@ -1309,13 +1309,13 @@ let test_provider_verification_lifetime () =
   let runtime : Wire_account.provider_runtime =
     { runtime_id = "mine.model"; provider_account_id = "mine"; model = Runtime_model "model" }
   in
-  let roster accounts = Msg.Reply_auth_provider_accounts
-      (Ok { provider_accounts = accounts; runtimes = [runtime] }) in
+  let roster (m : Model.t) accounts = Msg.Reply_auth_provider_accounts
+      (m.account.provider_accounts_generation, Ok { provider_accounts = accounts; runtimes = [runtime] }) in
   let reply (m : Model.t) reply =
     Update.step ~now:t1 m (Msg.Http_reply { epoch = m.epoch; reply }) in
   let base, _ = Update.step ~now:t0 (Model.initial ~auth_session:Rbac.admin_session ())
       (Msg.Key_event (char_key "@")) in
-  let base, _ = reply base (roster [own]) in
+  let base, _ = reply base (roster base [own]) in
   let submit (m : Model.t) =
     let form, _ = Update.step ~now:t1 m (Msg.Key_event (char_key "v")) in
     let sent, cmds = Update.step ~now:t1 form (Msg.Key_event (key_of Keymap.Input.Enter)) in
@@ -1362,17 +1362,18 @@ let test_provider_verification_lifetime () =
   ignored checked (success first);
   let other, _ = reply checked (rotation "someone-else") in
   check bool "another account keeps this receipt" true (has_result other);
-  let unchanged, _ = reply other (roster [own]) in
+  let unchanged, _ = reply other (roster other [own]) in
   check bool "same account in the list" true (has_result unchanged);
   List.iter (fun change ->
-      let cleared, _ = reply checked change in
+      let cleared, _ = reply checked (change checked) in
       check bool "account no longer the same" false (has_result cleared);
-      let invalidated, _ = reply pending change in
+      let invalidated, _ = reply pending (change pending) in
       ignored invalidated (made first))
-    [ rotation "mine"; removal; Msg.Reply_auth_provider_accounts (Error denied);
-      roster []; roster [{own with integration_id = "other"}];
-      roster [{own with blocked = Some Replacement_start_given_up}];
-      roster [{own with kind = Provider_key Key_missing}] ];
+    [ (fun _ -> rotation "mine"); (fun _ -> removal);
+      (fun m -> Msg.Reply_auth_provider_accounts (m.account.provider_accounts_generation, Error denied));
+      (fun m -> roster m []); (fun m -> roster m [{own with integration_id = "other"}]);
+      (fun m -> roster m [{own with blocked = Some Replacement_start_given_up}]);
+      (fun m -> roster m [{own with kind = Provider_key Key_missing}]) ];
   let later, current = submit pending in
   let busy = Msg.Http_error { status = 409; body = "account_call_running"; api_error = None } in
   let collision = Msg.Reply_setup_account_verify { request = later; result = Error busy } in
@@ -1380,13 +1381,25 @@ let test_provider_verification_lifetime () =
     let after, commands = reply m (made first) in
     check bool "the older call created a Runtime, keep the latest notice" true
       (after.toast == m.toast && not (has_result after)
-       && has_get_req (function Cmd.Get_auth_provider_accounts -> true | _ -> false) commands
+       && has_get_req (function Cmd.Get_auth_provider_accounts _ -> true | _ -> false) commands
        && has_get_req (function Cmd.Get_runtime_resolved -> true | _ -> false) commands);
     ignored after (made first);
     after
   in
   ignore (refresh_only (fst (reply current collision)));
   let updating = refresh_only current in
+  let forbidden, _ = reply updating
+      (Msg.Reply_setup_account_verify { request = later; result = Error denied }) in
+  let delayed, _ = reply forbidden (roster updating [own]) in
+  let delayed, _ = reply delayed
+      (Msg.Reply_auth_integrations
+         (updating.account.integrations_generation, Ok { integrations = [] })) in
+  check bool "reads started before the 403 cannot restore a roster or erase the refusal" true
+    (Option.is_some delayed.account.own_provider_forbidden && Account_store.accounts_list delayed.account = []);
+  let fresh, _ = reply checked (roster checked [own]) in
+  let stale, _ = reply fresh (roster pending []) in
+  check bool "a pre-verification roster cannot remove a newer receipt" true
+    (has_result stale && Account_store.accounts_list stale.account = [own]);
   let conflicted, _ = reply updating collision in
   check bool "the collision creates no receipt" false (has_result conflicted);
   let rotating = { pending with account =

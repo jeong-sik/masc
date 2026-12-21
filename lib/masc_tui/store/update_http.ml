@@ -511,14 +511,16 @@ let apply_http_reply ~now (m : Model.t) reply =
                 (Rbac.Auth_unavailable { reason = detail }, incidents)
           in
           apply_auth_session_transition ~now ~next_session { m with incidents })
-  | Msg.Reply_auth_provider_accounts (Ok snap) ->
+  | Msg.Reply_auth_provider_accounts (generation, _) when generation <> m.account.provider_accounts_generation ->
+      m, []
+  | Msg.Reply_auth_provider_accounts (_, Ok snap) ->
       ( {
           m with
           account = Account_store.apply_provider_accounts ~observed_at:now snap m.account;
         }
       , [] )
   | Msg.Reply_auth_provider_accounts
-      (Error (Msg.Http_error { status = 403; _ } as err)) ->
+      (_, Error (Msg.Http_error { status = 403; _ } as err)) ->
       handle_ma_own_provider_forbidden ~now
         ~source:(Health.Source_runtime "provider_accounts")
         ~context:(Say.make ~ko:"프로바이더 계정 조회" ~en:"Provider accounts fetch")
@@ -530,7 +532,7 @@ let apply_http_reply ~now (m : Model.t) reply =
                  ~en:"Own-provider read denied (HTTP 403) — PAT lacks read_state scope"
              ))
         err m
-  | Msg.Reply_auth_provider_accounts (Error err) ->
+  | Msg.Reply_auth_provider_accounts (_, Error err) ->
       read_err_reply
         ~fail:(fun { settle_failed_read } m' ->
           {
@@ -544,19 +546,21 @@ let apply_http_reply ~now (m : Model.t) reply =
           })
         ~source:(Health.Source_runtime "provider_accounts")
         ~ko:"프로바이더 계정 조회" ~en:"Provider accounts fetch" err
-  | Msg.Reply_auth_integrations (Ok snap) ->
+  | Msg.Reply_auth_integrations (generation, _) when generation <> m.account.integrations_generation ->
+      m, []
+  | Msg.Reply_auth_integrations (_, Ok snap) ->
       ( {
           m with
           account = Account_store.apply_integrations ~observed_at:now snap m.account;
         }
       , [] )
   | Msg.Reply_auth_integrations
-      (Error (Msg.Http_error { status = 403; _ } as err)) ->
+      (_, Error (Msg.Http_error { status = 403; _ } as err)) ->
       handle_ma_own_provider_forbidden ~now
         ~source:(Health.Source_runtime "integrations")
         ~context:(Say.make ~ko:"연동 목록 조회" ~en:"Integrations fetch")
         ~toast:None err m
-  | Msg.Reply_auth_integrations (Error err) ->
+  | Msg.Reply_auth_integrations (_, Error err) ->
       read_err_reply
         ~fail:(fun { settle_failed_read } m' ->
           {
@@ -574,7 +578,7 @@ let apply_http_reply ~now (m : Model.t) reply =
         Account_store.finish_verification request (Result.to_option result) m.account in
       let m = if account == m.account then m else { m with account } in
       let refresh () =
-        [ Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_auth_provider_accounts };
+        [ Cmd.Http_get { epoch = m.epoch; req = Cmd.provider_accounts_read m.account };
           Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_runtime_resolved } ]
       in
       match decision with
@@ -637,7 +641,7 @@ let apply_http_reply ~now (m : Model.t) reply =
       in
       ( next
       , [
-          Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_auth_provider_accounts };
+          Cmd.Http_get { epoch = m.epoch; req = Cmd.provider_accounts_read m.account };
           Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_runtime_resolved };
         ] )
   | Msg.Reply_ma_setup_account_key_register
@@ -662,7 +666,7 @@ let apply_http_reply ~now (m : Model.t) reply =
       let refresh_cmds =
         match err with
         | Msg.Decode_error _ ->
-            [ Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_auth_provider_accounts } ]
+            [ Cmd.Http_get { epoch = m.epoch; req = Cmd.provider_accounts_read m.account } ]
         | Msg.Transport _ | Msg.Workspace_mismatch _ | Msg.Http_error _ -> []
       in
       ( Model.with_toast ~now ~level:Model.Toast_error
@@ -685,7 +689,7 @@ let apply_http_reply ~now (m : Model.t) reply =
       let account = Account_store.invalidate_verification ~provider_account_id m.account in
       ( Model.with_toast ~now ~level toast { m with account }
       , [
-          Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_auth_provider_accounts };
+          Cmd.Http_get { epoch = m.epoch; req = Cmd.provider_accounts_read m.account };
           Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_runtime_resolved };
         ] )
   | Msg.Reply_ma_setup_account_key_replace
@@ -710,7 +714,7 @@ let apply_http_reply ~now (m : Model.t) reply =
       let refresh_cmds =
         match err with
         | Msg.Decode_error _ ->
-            [ Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_auth_provider_accounts } ]
+            [ Cmd.Http_get { epoch = m.epoch; req = Cmd.provider_accounts_read m.account } ]
         | Msg.Transport _ | Msg.Workspace_mismatch _ | Msg.Http_error _ -> []
       in
       ( Model.with_toast ~now ~level:Model.Toast_error
@@ -727,7 +731,7 @@ let apply_http_reply ~now (m : Model.t) reply =
       in
       ( next
       , [
-          Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_auth_provider_accounts };
+          Cmd.Http_get { epoch = m.epoch; req = Cmd.provider_accounts_read m.account };
           Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_runtime_resolved };
         ] )
   | Msg.Reply_ma_setup_account_key_remove
@@ -752,7 +756,7 @@ let apply_http_reply ~now (m : Model.t) reply =
       let refresh_cmds =
         match err with
         | Msg.Decode_error _ ->
-            [ Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_auth_provider_accounts } ]
+            [ Cmd.Http_get { epoch = m.epoch; req = Cmd.provider_accounts_read m.account } ]
         | Msg.Transport _ | Msg.Workspace_mismatch _ | Msg.Http_error _ -> []
       in
       ( Model.with_toast ~now ~level:Model.Toast_error
@@ -2752,8 +2756,8 @@ let apply_http_reply ~now (m : Model.t) reply =
       let refresh_cmds =
         if is_done then
           [
-            Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_auth_provider_accounts };
-            Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_auth_integrations };
+            Cmd.Http_get { epoch = m.epoch; req = Cmd.provider_accounts_read m.account };
+            Cmd.Http_get { epoch = m.epoch; req = Cmd.integrations_read m.account };
             Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_setup_inventory };
             Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_runtime_resolved };
           ]

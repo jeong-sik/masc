@@ -58,7 +58,9 @@ type t = {
   token_source : token_source;
   token_editor : token_editor;
   clear_token_armed : bool;
+  provider_accounts_generation : int;
   provider_accounts : Wire_account.provider_accounts_snapshot Observed.t;
+  integrations_generation : int;
   integrations : Wire_account.person_integrations_snapshot Observed.t;
   own_provider_forbidden : string option;
   verification : verification;

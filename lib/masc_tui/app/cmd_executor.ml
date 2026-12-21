@@ -1411,6 +1411,8 @@ let get_request_keys ~epoch ~path ~requested_at (req : Cmd.get_request) =
      them under single-flight dedup. *)
   | Cmd.Get_chat_queue _ | Cmd.Get_chat_status _ ->
       None, Key_read (epoch, path, requested_at)
+  | Cmd.Get_auth_provider_accounts generation | Cmd.Get_auth_integrations generation ->
+      scoped (Printf.sprintf "#account-read=%d" generation)
   | Cmd.Get_shop_receipts { generation; _ } -> scoped (Printf.sprintf "#receipts=%d" generation)
   | Cmd.Get_memory_scene request | Cmd.Get_memory_scene_image (request, _) ->
       scoped (Printf.sprintf "#scene=%d" request.generation)
@@ -1449,8 +1451,6 @@ let get_request_keys ~epoch ~path ~requested_at (req : Cmd.get_request) =
       Some base, snapshot_key
   | Cmd.Get_health
   | Cmd.Get_auth_whoami
-  | Cmd.Get_auth_provider_accounts
-  | Cmd.Get_auth_integrations
   | Cmd.Get_auth_keepers
   | Cmd.Get_auth_keeper_conversation _
   | Cmd.Get_dashboard_shell
@@ -1672,17 +1672,17 @@ let rec execute_get t ~epoch req =
             in
             let reply = Msg.Reply_auth_whoami final_result in
             Msg.Http_reply { epoch; reply }
-        | Cmd.Get_auth_provider_accounts ->
+        | Cmd.Get_auth_provider_accounts generation ->
             let reply =
               Msg.Reply_auth_provider_accounts
-                (fetch_and_decode_get t ~path
+                (generation, fetch_and_decode_get t ~path
                    ~decode:Wire_account.decode_provider_accounts_snapshot)
             in
             Msg.Http_reply { epoch; reply }
-        | Cmd.Get_auth_integrations ->
+        | Cmd.Get_auth_integrations generation ->
             let reply =
               Msg.Reply_auth_integrations
-                (fetch_and_decode_get t ~path
+                (generation, fetch_and_decode_get t ~path
                    ~decode:Wire_account.decode_person_integrations_snapshot)
             in
             Msg.Http_reply { epoch; reply }

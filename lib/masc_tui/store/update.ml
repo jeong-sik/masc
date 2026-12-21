@@ -1255,16 +1255,18 @@ let reserve_account_reads ~now (m : Model.t) flat_cmds =
   | _ :: _ ->
       let reserve (acct : Account_store.t) cmd =
         (match cmd with
-        | Cmd.Http_get { epoch; req = Cmd.Get_auth_provider_accounts as req }
+        | Cmd.Http_get { epoch; req = Cmd.Get_auth_provider_accounts generation as req }
           when Epoch.equal epoch m.epoch ->
             { acct with
+              provider_accounts_generation = generation;
               provider_accounts =
-                Observed.reserve (Cmd.read_of_get ~epoch ~now req) acct.provider_accounts }
-        | Cmd.Http_get { epoch; req = Cmd.Get_auth_integrations as req }
+                Observed.supersede (Cmd.read_of_get ~epoch ~now req) acct.provider_accounts }
+        | Cmd.Http_get { epoch; req = Cmd.Get_auth_integrations generation as req }
           when Epoch.equal epoch m.epoch ->
             { acct with
+              integrations_generation = generation;
               integrations =
-                Observed.reserve (Cmd.read_of_get ~epoch ~now req) acct.integrations }
+                Observed.supersede (Cmd.read_of_get ~epoch ~now req) acct.integrations }
         | _ -> acct)
         [@warning "-4"]
       in

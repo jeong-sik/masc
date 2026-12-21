@@ -256,9 +256,9 @@ type setup_login_origin =
 type http_reply =
   | Reply_auth_whoami of (Wire_common.auth_whoami, startup_probe_error) result
   | Reply_auth_provider_accounts of
-      (Wire_account.provider_accounts_snapshot, http_error) result
+      int * (Wire_account.provider_accounts_snapshot, http_error) result
   | Reply_auth_integrations of
-      (Wire_account.person_integrations_snapshot, http_error) result
+      int * (Wire_account.person_integrations_snapshot, http_error) result
   | Reply_setup_account_verify of {
       request : Account_store.verification_request;
       result : (Wire_account.account_verify_response, http_error) result;

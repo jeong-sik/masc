@@ -10,8 +10,8 @@ open Masc_tui_protocol
 type get_request =
   | Get_health
   | Get_auth_whoami
-  | Get_auth_provider_accounts
-  | Get_auth_integrations
+  | Get_auth_provider_accounts of int
+  | Get_auth_integrations of int
   | Get_auth_keepers
   | Get_auth_keeper_conversation of {
       keeper_id : string;
@@ -791,6 +791,11 @@ type t =
   | Start_local_server
   | Restart_tui
   | Quit of Exit_reason.t
+
+val provider_accounts_read : Account_store.t -> get_request
+val integrations_read : Account_store.t -> get_request
+(** The next read of each account resource. A mutation or a retry can
+    supersede an earlier read within the same signed-in session. *)
 
 val get_request_path : get_request -> string
 val post_request_path : post_request -> string

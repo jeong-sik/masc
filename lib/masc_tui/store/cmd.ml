@@ -4,8 +4,8 @@ open Masc_tui_protocol
 type get_request =
   | Get_health
   | Get_auth_whoami
-  | Get_auth_provider_accounts
-  | Get_auth_integrations
+  | Get_auth_provider_accounts of int
+  | Get_auth_integrations of int
   | Get_auth_keepers
   | Get_auth_keeper_conversation of {
       keeper_id : string;
@@ -771,11 +771,17 @@ type t =
   | Restart_tui
   | Quit of Exit_reason.t
 
+let provider_accounts_read (account : Account_store.t) =
+  Get_auth_provider_accounts (account.provider_accounts_generation + 1)
+
+let integrations_read (account : Account_store.t) =
+  Get_auth_integrations (account.integrations_generation + 1)
+
 let get_request_path = function
   | Get_health -> Wire_common.health_path
   | Get_auth_whoami -> Wire_common.auth_whoami_path
-  | Get_auth_provider_accounts -> Wire_account.auth_provider_accounts_path
-  | Get_auth_integrations -> Wire_account.auth_integrations_path
+  | Get_auth_provider_accounts _ -> Wire_account.auth_provider_accounts_path
+  | Get_auth_integrations _ -> Wire_account.auth_integrations_path
   | Get_auth_keepers -> Wire_personal_keepers.keepers_list_path
   | Get_auth_keeper_conversation { keeper_id; conversation_id } ->
       Wire_personal_keepers.conversation_read_path ~keeper_id ?conversation_id ()
@@ -1580,8 +1586,8 @@ let timeout_sec_for_get : get_request -> float = function
   (* Standard tier: lightweight state reads and single-entity lookups *)
   | Get_health
   | Get_auth_whoami
-  | Get_auth_provider_accounts
-  | Get_auth_integrations
+  | Get_auth_provider_accounts _
+  | Get_auth_integrations _
   | Get_auth_keepers
   | Get_auth_keeper_conversation _
   | Get_keeper_turns

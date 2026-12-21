@@ -159,8 +159,8 @@ let has_get_health cmds =
           {
             req =
               ( Cmd.Get_auth_whoami
-              | Cmd.Get_auth_provider_accounts
-              | Cmd.Get_auth_integrations
+              | Cmd.Get_auth_provider_accounts _
+              | Cmd.Get_auth_integrations _
               | Cmd.Get_auth_keepers
               | Cmd.Get_auth_keeper_conversation _
               | Cmd.Get_dashboard_shell

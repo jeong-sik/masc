@@ -58,7 +58,9 @@ type t = {
   token_source : token_source;
   token_editor : token_editor;
   clear_token_armed : bool;
+  provider_accounts_generation : int;
   provider_accounts : Wire_account.provider_accounts_snapshot Observed.t;
+  integrations_generation : int;
   integrations : Wire_account.person_integrations_snapshot Observed.t;
   own_provider_forbidden : string option;
   verification : verification;
@@ -73,7 +75,9 @@ let empty =
     token_source = Token_startup_default;
     token_editor = empty_token_editor;
     clear_token_armed = false;
+    provider_accounts_generation = 0;
     provider_accounts = Observed.unreported;
+    integrations_generation = 0;
     integrations = Observed.unreported;
     own_provider_forbidden = None;
     verification = no_verification 0;
@@ -285,22 +289,28 @@ let apply_integrations ~observed_at (snap : Wire_account.person_integrations_sna
     own_provider_forbidden = None;
   }
 
+let end_provider_access t =
+  { t with
+    provider_accounts_generation = t.provider_accounts_generation + 1;
+    integrations_generation = t.integrations_generation + 1;
+    verification = no_verification t.verification.latest }
+
 let mark_own_provider_forbidden ~at ~reason t =
+  let t = end_provider_access t in
   {
     t with
     provider_accounts = Observed.failed ~reason ~retryable:false ~at;
     integrations = Observed.failed ~reason ~retryable:false ~at;
     own_provider_forbidden = Some reason;
-    verification = no_verification t.verification.latest;
   }
 
 let purge_own_provider_data t =
+  let t = end_provider_access t in
   {
     t with
     provider_accounts = Observed.unreported;
     integrations = Observed.unreported;
     own_provider_forbidden = None;
-    verification = no_verification t.verification.latest;
     cursor = None;
     scroll_offset = 0;
     operator_removal = None;

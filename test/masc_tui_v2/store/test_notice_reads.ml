@@ -1117,7 +1117,7 @@ let test_account_emails_notice_elsewhere_only_marks_stale () =
    provider accounts. The Account overlay and the Keepers of a personal
    session draw the list and read it again; another screen marks it stale,
    and the list is read when a screen that draws it opens. *)
-let is_provider_accounts = function Cmd.Get_auth_provider_accounts -> true | _ -> false
+let is_provider_accounts = function Cmd.Get_auth_provider_accounts _ -> true | _ -> false
 
 let with_fresh_provider_accounts (m : Model.t) =
   {

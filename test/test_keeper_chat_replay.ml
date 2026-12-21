@@ -377,9 +377,7 @@ let operation_id = "req-replay-op"
 
 let write_journal ~base_dir entries =
   let journal = L.open_journal ~base_dir ~keeper_name ~operation_id () in
-  List.iter
-    (fun (entry : L.journaled_event) -> L.append journal ~seq:entry.seq ~ts:entry.ts entry.event)
-    entries;
+  L.append_batch journal entries;
   L.journal_path ~base_dir ~keeper_name ~operation_id
 
 let test_read_result_names_missing_corrupt_and_unreadable () =

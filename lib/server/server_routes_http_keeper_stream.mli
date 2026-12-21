@@ -604,6 +604,7 @@ module For_testing : sig
   val operation_wire_projection_mode_of_channel :
     Keeper_continuation_channel.t -> operation_wire_projection_mode
   val create_operation_event_bus :
+    sw:Eio.Switch.t ->
     base_path:string ->
     keeper_name:string ->
     continuation_channel:Keeper_continuation_channel.t ->

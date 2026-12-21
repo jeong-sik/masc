@@ -25,6 +25,14 @@ let with_workspace f =
   Fun.protect ~finally:(fun () -> Masc_test_deps.cleanup_test_workspace base_path)
     (fun () -> f base_path)
 
+(* A bus records through a switch, so a test that opens one runs in one. *)
+let with_bus_workspace f =
+  with_workspace @@ fun base_path ->
+  Eio_main.run @@ fun _env ->
+  Eio.Switch.run @@ fun sw -> f ~sw ~base_path
+
+let append_event journal ~seq ~ts event = Journal.append_batch journal [ { Journal.seq; ts; event } ]
+
 let read_journal ~base_path ~keeper_name ~operation_id =
   match Journal.read_journal_path_result
     (Journal.journal_path ~base_dir:base_path ~keeper_name ~operation_id) with
@@ -292,13 +300,13 @@ let test_settle_sends_the_record_end_when_the_journal_reads_no_frame () =
   with_workspace @@ fun base_path ->
   let operation_id = "op-wire-unreadable-journal" in
   let journal = Journal.open_journal ~base_dir:base_path ~keeper_name ~operation_id () in
-  Journal.append journal ~seq:0 ~ts:1.
+  append_event journal ~seq:0 ~ts:1.
     (Events.Run_started { run_id = "keeper-operation-run-" ^ operation_id;
       thread_id = "keeper:" ^ keeper_name });
   Out_channel.with_open_gen [ Open_append; Open_wronly ] 0o600
     (Journal.journal_path ~base_dir:base_path ~keeper_name ~operation_id)
     (fun oc -> output_string oc "not a journal line\n");
-  Journal.append journal ~seq:2 ~ts:2. (Events.Event_error { message = Events.public_error_message });
+  append_event journal ~seq:2 ~ts:2. (Events.Event_error { message = Events.public_error_message });
   let received, sink = collect_sink () in
   let unregister =
     Stream.register_operation_live_sink ~base_path ~keeper_name ~operation_id sink
@@ -400,10 +408,10 @@ let test_interrupted_owner_without_subscriber_replays_failure () =
     ignore (Option.get (owner_ok (claim ())));
     let journal = Journal.open_journal ~base_dir:base_path ~keeper_name
       ~operation_id:operation_id_string () in
-    Journal.append journal ~seq:0 ~ts:42.
+    append_event journal ~seq:0 ~ts:42.
       (Events.Run_started { run_id = "keeper-operation-run-" ^ operation_id_string;
         thread_id = "keeper:" ^ keeper_name });
-    Journal.append journal ~seq:1 ~ts:42.
+    append_event journal ~seq:1 ~ts:42.
       (Events.Text_message_start { message_id = "interrupted-message"; role = Events.Assistant });
     Eio.Promise.resolve signal_started ();
     Eio.Promise.await parked;
@@ -445,9 +453,9 @@ let test_failed_continuation_after_prior_finished_segment () =
   let keeper_name = "continued-owner" and operation_id = "op-continuation-failed" in
   let journal = Journal.open_journal ~base_dir:base_path ~keeper_name ~operation_id () in
   let run_id = "keeper-operation-run-" ^ operation_id in
-  Journal.append journal ~seq:0 ~ts:42.
+  append_event journal ~seq:0 ~ts:42.
     (Events.Run_started { run_id; thread_id = "keeper:" ^ keeper_name });
-  Journal.append journal ~seq:1 ~ts:42. (Events.Run_finished { run_id });
+  append_event journal ~seq:1 ~ts:42. (Events.Run_finished { run_id });
   (* The new segment failed before its Run_started reached the journal. *)
   settle ~base_path ~keeper_name (failed_operation keeper_name (op_id operation_id));
   let frames = Stream.For_testing.journal_replay_frames ~base_path ~keeper_name
@@ -821,9 +829,9 @@ let test_operation_settlement_retries_and_replays_past_a_live_cursor () =
     let settlement : Journal.operation_settlement = {operation_id=id;completed_at=3.} in
     let journal = Journal.open_journal ~base_dir:base_path ~keeper_name ~operation_id () in
     let message = Keeper_request_failure.summary {cause=Keeper_request_failure.Server_restarted} in
-    Journal.append journal ~seq:0 ~ts:1. (Events.Run_started {run_id="run";thread_id="keeper:restart-replay"});
+    append_event journal ~seq:0 ~ts:1. (Events.Run_started {run_id="run";thread_id="keeper:restart-replay"});
     (* Identical text from an earlier segment does not identify this settlement. *)
-    Journal.append journal ~seq:1 ~ts:2. (Events.Event_error {message});
+    append_event journal ~seq:1 ~ts:2. (Events.Event_error {message});
     (match Journal.record_terminal_error ~segment:(Operation_settlement settlement) journal ~ts:3. ~message with
      | Ok (Recorded_terminal_error {seq=2;_}) -> ()
      | _ -> fail "restart must append its own identified terminal");
@@ -1159,7 +1167,7 @@ let test_a_cancel_after_a_cut_turn_closes_its_items_first () =
     { stream_scope = 1; provider_message_id = Some "msg_1"; block_index = 1 }
   in
   List.iteri
-    (fun seq event -> Journal.append journal ~seq ~ts:(1. +. Float.of_int seq) event)
+    (fun seq event -> append_event journal ~seq ~ts:(1. +. Float.of_int seq) event)
     [ Events.Run_started
         { run_id = "keeper-operation-run-" ^ operation_id; thread_id = "keeper:" ^ keeper_name }
     ; Events.Text_delta
@@ -1226,7 +1234,7 @@ let test_a_cancel_after_a_cut_turn_closes_its_items_first () =
    replay gives (RFC-agui-1-0-conformance D2 「끊긴 item」). The fold leaves
    out what the new turn already appended. *)
 let test_a_rerun_after_a_cut_turn_closes_its_items_live () =
-  with_workspace @@ fun base_path ->
+  with_bus_workspace @@ fun ~sw ~base_path ->
   let operation_id = "op-rerun-after-cut" in
   let op_id = Keeper_chat_operation.Operation_id.of_string operation_id |> ok_or_fail in
   let run_id = "keeper-operation-run-" ^ operation_id in
@@ -1236,7 +1244,7 @@ let test_a_rerun_after_a_cut_turn_closes_its_items_live () =
     { stream_scope = 1; provider_message_id = Some "msg_1"; block_index = 1 }
   in
   List.iteri
-    (fun seq event -> Journal.append journal ~seq ~ts:(1. +. Float.of_int seq) event)
+    (fun seq event -> append_event journal ~seq ~ts:(1. +. Float.of_int seq) event)
     [ Events.Run_started { run_id; thread_id }
     ; Events.Text_delta
         { text = "Reading"
@@ -1254,7 +1262,7 @@ let test_a_rerun_after_a_cut_turn_closes_its_items_live () =
   in
   Fun.protect ~finally:(fun () -> Sse.unsubscribe_external sub_id; unregister ()) @@ fun () ->
   let events =
-    Stream.For_testing.create_operation_event_bus ~base_path ~keeper_name
+    Stream.For_testing.create_operation_event_bus ~sw ~base_path ~keeper_name
       ~continuation_channel:(discord_channel ()) ~first_seq:3 ~now:(fun () -> 10.0)
       ~journals:[ op_id, journal ] ()
   in
@@ -1298,7 +1306,7 @@ let test_a_rerun_after_a_cut_turn_closes_its_items_live () =
       [ "TEXT_MESSAGE_END"; "TOOL_CALL_END"; "masc.KEEPER_TURN_STARTED" ] turn_two_start
 
 let test_connector_bus_streams_live_observer_events_and_redacts_secrets () =
-  with_workspace @@ fun base_path ->
+  with_bus_workspace @@ fun ~sw ~base_path ->
   let keeper_name = "connector-live" in
   let secret = "connector-super-secret-token-999" in
   let secret_file =
@@ -1325,7 +1333,7 @@ let test_connector_bus_streams_live_observer_events_and_redacts_secrets () =
     unregister_sink ())
   @@ fun () ->
   let events =
-    Stream.For_testing.create_operation_event_bus ~base_path ~keeper_name
+    Stream.For_testing.create_operation_event_bus ~sw ~base_path ~keeper_name
       ~continuation_channel:(discord_channel ()) ~first_seq:0
       ~now:(fun () -> 100.0) ~journals:[ op_id, journal ] ()
   in
@@ -1388,7 +1396,7 @@ let test_connector_bus_streams_live_observer_events_and_redacts_secrets () =
     let j = Journal.open_journal ~base_dir:base_path ~keeper_name ~operation_id:id_str () in
     let before = List.length !sse_received in
     let events =
-      Stream.For_testing.create_operation_event_bus ~base_path ~keeper_name
+      Stream.For_testing.create_operation_event_bus ~sw ~base_path ~keeper_name
         ~continuation_channel:channel ~first_seq:0 ~now:(fun () -> 101.0)
         ~journals:[ id, j ] ()
     in
@@ -1407,7 +1415,7 @@ let test_connector_bus_streams_live_observer_events_and_redacts_secrets () =
     ]
 
 let test_connector_bus_projects_batch_members_and_settles_interruption () =
-  with_workspace @@ fun base_path ->
+  with_bus_workspace @@ fun ~sw ~base_path ->
   let keeper_name = "connector-batch" in
   let op_a_str = "op-slack-batch-a" and op_b_str = "op-slack-batch-b" in
   let op_a = Keeper_chat_operation.Operation_id.of_string op_a_str |> ok_or_fail in
@@ -1423,7 +1431,7 @@ let test_connector_bus_projects_batch_members_and_settles_interruption () =
     ~callback:(fun ev -> sse_received := ev :: !sse_received) ();
   Fun.protect ~finally:(fun () -> Sse.unsubscribe_external sub_id) @@ fun () ->
   let events =
-    Stream.For_testing.create_operation_event_bus ~base_path ~keeper_name
+    Stream.For_testing.create_operation_event_bus ~sw ~base_path ~keeper_name
       ~continuation_channel:(slack_channel ()) ~first_seq:0
       ~now:(fun () -> 200.0) ~journals ()
   in
@@ -1434,6 +1442,7 @@ let test_connector_bus_projects_batch_members_and_settles_interruption () =
     (Events.Batch_bound { operation_id = op_a; execution_id = op_a });
   Events.publish events
     (Events.Text_delta { text = "partial"; response = Events.Server_text });
+  Events.close events;
   let frames = observer_op_events ~keeper_name !sse_received in
   let open Yojson.Safe.Util in
   let frames_for op_id frames =
@@ -1480,7 +1489,7 @@ let test_connector_bus_projects_batch_members_and_settles_interruption () =
     [ op_a_str; op_b_str ]
 
 let test_dashboard_and_unrouted_buses_skip_on_publish_projection () =
-  with_workspace @@ fun base_path ->
+  with_bus_workspace @@ fun ~sw ~base_path ->
   let keeper_name = "no-on-publish" in
   let sse_received = ref [] in
   let sub_id = "test-no-on-publish-observer" in
@@ -1492,13 +1501,14 @@ let test_dashboard_and_unrouted_buses_skip_on_publish_projection () =
     let op_id = Keeper_chat_operation.Operation_id.of_string op_str |> ok_or_fail in
     let journal = Journal.open_journal ~base_dir:base_path ~keeper_name ~operation_id:op_str () in
     let events =
-      Stream.For_testing.create_operation_event_bus ~base_path ~keeper_name
+      Stream.For_testing.create_operation_event_bus ~sw ~base_path ~keeper_name
         ~continuation_channel:channel ~first_seq:0 ~now:(fun () -> 300.0)
         ~journals:[ op_id, journal ] ()
     in
     Events.reader_gone events;
     Events.publish events (Events.Run_started { run_id = "r"; thread_id = "keeper:" ^ keeper_name });
     Events.publish events (Events.Text_delta { text = "hello"; response = Events.Server_text });
+    Events.close events;
     check int (label ^ " emits no on_publish observer frames") 0
       (List.length (observer_op_events ~keeper_name !sse_received));
     check int (label ^ " still journals every event") 2
@@ -1509,7 +1519,7 @@ let test_dashboard_and_unrouted_buses_skip_on_publish_projection () =
     ]
 
 let test_connector_bus_masks_internal_event_error_detail () =
-  with_workspace @@ fun base_path ->
+  with_bus_workspace @@ fun ~sw ~base_path ->
   let keeper_name = "connector-error-mask" in
   let op_str = "op-discord-err" in
   let op_id = Keeper_chat_operation.Operation_id.of_string op_str |> ok_or_fail in
@@ -1520,7 +1530,7 @@ let test_connector_bus_masks_internal_event_error_detail () =
     ~callback:(fun ev -> sse_received := ev :: !sse_received) ();
   Fun.protect ~finally:(fun () -> Sse.unsubscribe_external sub_id) @@ fun () ->
   let events =
-    Stream.For_testing.create_operation_event_bus ~base_path ~keeper_name
+    Stream.For_testing.create_operation_event_bus ~sw ~base_path ~keeper_name
       ~continuation_channel:(discord_channel ()) ~first_seq:0 ~now:(fun () -> 400.0)
       ~journals:[ op_id, journal ] ()
   in
@@ -1546,7 +1556,7 @@ let test_connector_bus_masks_internal_event_error_detail () =
    as the turn publishes it; the delivery failure the settlement journals
    follows it, then the run's RUN_ERROR from the record. *)
 let test_connector_delivery_failure_ends_the_run_after_the_turn_finished () =
-  with_workspace @@ fun base_path ->
+  with_bus_workspace @@ fun ~sw ~base_path ->
   let keeper_name = "connector-delivery-failed" in
   let op_str = "op-discord-delivery-fail" in
   let op_id = Keeper_chat_operation.Operation_id.of_string op_str |> ok_or_fail in
@@ -1565,7 +1575,7 @@ let test_connector_delivery_failure_ends_the_run_after_the_turn_finished () =
     unregister_sink ())
   @@ fun () ->
   let events =
-    Stream.For_testing.create_operation_event_bus ~base_path ~keeper_name
+    Stream.For_testing.create_operation_event_bus ~sw ~base_path ~keeper_name
       ~continuation_channel:(discord_channel ()) ~first_seq:0 ~now:(fun () -> 500.0)
       ~journals:[ op_id, journal ] ()
   in

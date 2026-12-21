@@ -3,7 +3,12 @@
     no chat operation or user-message receipt is created. *)
 type t
 
-val create : base_path:string -> keeper_name:string -> turn_ref:Ids.Turn_ref.t -> t
+val create :
+  sw:Eio.Switch.t -> base_path:string -> keeper_name:string -> turn_ref:Ids.Turn_ref.t -> t
+(** [sw] owns the fiber that journals pieces of model output behind the turn
+    ({!Keeper_chat_events.recorder}). [finish] returns once the journal holds
+    everything published, whatever became of [sw]. *)
+
 val current : base_path:string -> keeper_name:string -> Ids.Turn_ref.t option
 (** In-flight autonomous journal, absent once its producer closes. *)
 

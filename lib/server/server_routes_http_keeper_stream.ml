@@ -3222,14 +3222,13 @@ let project_and_emit_operation_member ~base_path ~keeper_name ~redact_text ~seq 
     frames;
   projection
 
-let create_operation_event_bus ~base_path ~keeper_name ~continuation_channel
+let create_operation_event_bus ~sw ~base_path ~keeper_name ~continuation_channel
     ~first_seq ?now ~journals () =
   let journal_redaction = Keeper_secret_redaction.snapshot ~base_path ~keeper_name in
   let journal_redact_text = Keeper_secret_redaction.redact_text journal_redaction in
   let projection_mode = operation_wire_projection_mode_of_channel continuation_channel in
-  (* Only invoked sequentially from the single turn-publisher fiber inside
-     [Keeper_chat_events.publish_with_sequence], immediately after every
-     member journal append completes. *)
+  (* Only the bus's recorder touches this, one batch at a time, after every
+     member journal holds the batch. *)
   let observer_projections =
     ref
       (match projection_mode with
@@ -3258,19 +3257,30 @@ let create_operation_event_bus ~base_path ~keeper_name ~continuation_channel
           member_id, projection)
         !observer_projections
   in
-  Keeper_chat_events.create ~first_seq ?now
-    ~on_publish:(fun ~seq ~ts event ->
-      let public_event =
-        Keeper_chat_events.public_content ~redact_text:journal_redact_text event
-      in
-      List.iter (fun (operation_id, journal) ->
-        Keeper_chat_event_log.append journal ~seq ~ts
-          (Keeper_chat_operation_batch.event_for_member ~operation_id public_event))
-        journals;
-      match projection_mode with
-      | Adapter_projects | No_observer_projection -> ()
-      | On_publish_projects -> emit_to_observers ~seq ~ts public_event)
-    ()
+  let with_event transform (published : Keeper_chat_events.published) =
+    { published with event = transform published.event }
+  in
+  let record batch =
+    let public_batch =
+      List.map
+        (with_event (Keeper_chat_events.public_content ~redact_text:journal_redact_text))
+        batch
+    in
+    List.iter (fun (operation_id, journal) ->
+      Keeper_chat_event_log.append_batch journal
+        (List.map
+           (with_event (Keeper_chat_operation_batch.event_for_member ~operation_id))
+           public_batch))
+      journals;
+    match projection_mode with
+    | Adapter_projects | No_observer_projection -> ()
+    | On_publish_projects ->
+      List.iter
+        (fun ({ seq; ts; event } : Keeper_chat_events.published) ->
+           emit_to_observers ~seq ~ts event)
+        public_batch
+  in
+  Keeper_chat_events.create ~first_seq ?now ~recorder:{ sw; record } ()
 
 let operation_executor ~state ~clock ~turn_reactions : Keeper_owner.operation_executor =
   let base_path = (Mcp_server.workspace_config state).base_path in
@@ -3337,7 +3347,7 @@ let operation_executor ~state ~clock ~turn_reactions : Keeper_owner.operation_ex
                Dashboard and Gate project AG-UI frames on their adapter
                subscriber; connector and Keeper-delegate channels consume the
                bus for their own delivery and project observer AG-UI frames
-               inside [on_publish] right after each journal append. *)
+               in the bus's recorder, right after each journal append. *)
             let journals = List.map (fun member_id ->
               member_id, Keeper_chat_event_log.open_journal
                 ~base_dir:(Mcp_server.workspace_config state).base_path
@@ -3360,7 +3370,7 @@ let operation_executor ~state ~clock ~turn_reactions : Keeper_owner.operation_ex
                  (Keeper_chat_event_log.version_mismatch_to_string version)
              | Ok first_seq ->
             let events =
-              create_operation_event_bus ~base_path ~keeper_name
+              create_operation_event_bus ~sw ~base_path ~keeper_name
                 ~continuation_channel:operation_payload.source.continuation_channel
                 ~first_seq ~journals ()
             in

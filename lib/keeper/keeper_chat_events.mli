@@ -328,13 +328,13 @@ val bus_capacity : int
 (** Events the bus buffers before [publish] suspends the publisher. *)
 
 type t
-(** Bounded per-turn event stream plus its optional journal hook. One
-    publisher fiber writes it; one adapter fiber reads it.
+(** Bounded per-turn event stream plus its optional recorder. One publisher
+    fiber writes it; one adapter fiber reads it.
 
     The publisher ends the turn with {!close}. The reader keeps reading until
     it takes {!Closed}; terminal events ([Run_finished], [Event_error]) tell
     the reader what to deliver but do not end its reading. A reader that
-    stopped early would leave the publisher suspended in [Eio.Stream.add] once
+    stopped early would leave the bus suspended in [Eio.Stream.add] once
     {!bus_capacity} events waited, and the turn would never settle. *)
 
 (** What a read returns: the next value, or the publisher's declaration that
@@ -346,7 +346,7 @@ type 'a next =
 
 (** One event as the bus stamped it: the 0-based publish-order sequence number
     and the publish-time clock reading. The journal line for this event (via
-    [on_publish]) and every live projection of it carry the same [seq] and
+    the {!recorder}) and every live projection of it carry the same [seq] and
     [ts], so a journal replay reproduces the live wire bytes. *)
 val redact_content :
   redact_text:(string -> string) -> keeper_chat_event -> keeper_chat_event
@@ -378,37 +378,57 @@ type published =
   ; event : keeper_chat_event
   }
 
-(** [create ?first_seq ?now ?on_publish ()] returns a new bounded event stream. Each turn
+(** Where the turn's events are kept before a reader sees them.
+
+    [record] is given a batch, oldest first, and returns once the batch is
+    kept; the bus then hands each event to the reader. One fiber at a time
+    calls it. What it raises is logged and swallowed (except cancellation), so
+    a journal failure can never break the live turn.
+
+    [sw] owns the fiber that calls [record] behind the publisher. It must
+    outlive the last {!publish} of a turn that is not interrupted. Once it is
+    off, the publisher calls [record] itself. *)
+type recorder =
+  { sw : Eio.Switch.t
+  ; record : published list -> unit
+  }
+
+(** [create ?first_seq ?now ?recorder ()] returns a new bounded event stream. Each turn
     should create its own stream instance. [first_seq] defaults to zero for a
     fresh operation; a continuation supplies the next durable journal sequence.
     [now] is the clock read once per
-    [publish] (default [Time_compat.now]; injectable for deterministic tests).
-    [on_publish], when given, is invoked synchronously with that seq and ts
-    BEFORE the event enters the bus; hook exceptions are logged and swallowed
-    (except cancellation, which is re-raised) so a journal failure can never
-    break the live turn. *)
+    [publish] (default [Time_compat.now]; injectable for deterministic tests). *)
 val create :
   ?first_seq:int ->
   ?now:(unit -> float) ->
-  ?on_publish:(seq:int -> ts:float -> keeper_chat_event -> unit) ->
+  ?recorder:recorder ->
   unit ->
   t
 
-(** [publish t event] runs the journal hook (if any) and adds [event] to the
-    stream. With a journal hook installed, the hook performs brief blocking
-    Unix I/O (fsync + rollback per line); hook-free buses are non-blocking
-    until full. A full stream suspends the writer fiber until a reader frees
-    a slot (Eio backpressure) — the hook has already run by then, so the
-    journal still holds the event. After {!reader_gone} the bus is skipped
-    altogether, so this call cannot suspend.
+(** [publish t event] adds [event] to the stream, after the recorder (if any)
+    has it.
+
+    With a recorder, a piece of a block the provider is still writing (a text,
+    thinking or tool-argument delta) is queued and this call returns: the
+    publisher is the fiber that reads the provider's stream, and it must not
+    wait for the disk between pieces. Pieces published while a batch is being
+    recorded make up the next batch. Any other event returns only once it and
+    every event before it are recorded and handed to the reader, so what
+    follows a boundary can rely on the journal up to it.
+
+    A full stream suspends the hand-over until a reader frees a slot (Eio
+    backpressure), and the publisher with it at the next event that waits.
+    After {!reader_gone} the bus is skipped altogether. Without a recorder the
+    event goes straight to the stream.
 
     @raise Invalid_argument after {!close}: a publish after the end of the
     turn is a publisher defect, never a delivery. *)
 val publish : t -> keeper_chat_event -> unit
 
-(** [close t] declares that no event follows. Idempotent. The reader takes it
-    after every event published before it; a full stream suspends this call
-    exactly as it suspends [publish]. A close cancelled while suspended has
+(** [close t] declares that no event follows. Idempotent. It returns once
+    every event published before it is recorded. The reader takes it after
+    those events; a full stream suspends this call exactly as it suspends
+    [publish]. A close cancelled while suspended has
     added nothing and leaves the bus open, so a later close still ends the
     turn. The closed flag is set when this call returns, which can be after
     the reader has taken the sentinel; the one publisher fiber is inside this
@@ -418,8 +438,8 @@ val publish : t -> keeper_chat_event -> unit
 val close : t -> unit
 
 (** [reader_gone t] declares that the bus's consumer has stopped reading and
-    will not read again. Idempotent, suspends nowhere, and releases every
-    publisher already waiting for room.
+    will not read again. Idempotent, suspends nowhere, and releases whoever is
+    already waiting for room.
 
     The bus holds one turn's events for one consumer, and its bounded window
     is backpressure on a consumer that is slower than the turn. A consumer
@@ -427,7 +447,7 @@ val close : t -> unit
     operator interrupt — turns that window into a wedge: the turn fills it,
     suspends in [publish], never returns, and never releases the Owner's turn
     slot. Calling this on the way out replaces that with a drop: {!publish}
-    keeps feeding the journal hook, which is the durable record, and stops
+    keeps feeding the recorder, which holds the durable record, and stops
     feeding the bus, which nobody is reading.
 
     Every consumer reaches this whatever ends it, so no consumer has to read

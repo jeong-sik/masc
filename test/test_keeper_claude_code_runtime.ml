@@ -1812,7 +1812,10 @@ let test_root_heartbeat_reaches_scoped_journal_and_tui ?(retry = false) () =
       let autonomous = ref None in
       let stream () = match !autonomous with
         | Some stream -> stream
-        | None -> let stream = Stream.create ~base_path ~keeper_name ~turn_ref in
+        | None ->
+            let sw = match Eio_context.get_switch_opt () with
+              | Some sw -> sw | None -> fail "the turn runs without a switch" in
+            let stream = Stream.create ~sw ~base_path ~keeper_name ~turn_ref in
             autonomous := Some stream; stream in
       let journal_path = J.turn_journal_path ~base_dir:base_path ~keeper_name ~turn_ref in
       let read_journal () = match J.read_journal_path_result journal_path with
@@ -4705,9 +4708,10 @@ let test_child_journal_full_audit_cannot_hide_prefix () =
 let test_child_journal_received_after_closed_root () =
   with_child_journal_observations (fun ~base_path observations ->
     Eio_main.run (fun _ ->
+      Eio.Switch.run @@ fun sw ->
       let keeper_name="claude-fixture" in
       let turn_ref=Ids.Turn_ref.make ~trace_id:"child-closed-root" ~absolute_turn:1 in
-      let stream=Keeper_autonomous_stream.create ~base_path ~keeper_name ~turn_ref in
+      let stream=Keeper_autonomous_stream.create ~sw ~base_path ~keeper_name ~turn_ref in
       Keeper_autonomous_stream.finish stream Keeper_autonomous_stream.Cancelled;
       let root_path=Keeper_chat_event_log.turn_journal_path ~base_dir:base_path ~keeper_name ~turn_ref in
       let before=In_channel.with_open_bin root_path In_channel.input_all in
@@ -5388,8 +5392,9 @@ let test_native_task_journal_callback_failure_preserves_root_answer () =
 let test_native_task_journal_autonomous_closed_root () =
   with_task_journal_bindings (fun ~base_path observations ->
     Eio_main.run (fun _ ->
+      Eio.Switch.run @@ fun sw ->
       let turn_ref = Ids.Turn_ref.make ~trace_id:"task-journal-autonomous" ~absolute_turn:1 in
-      let stream = Keeper_autonomous_stream.create ~base_path ~keeper_name:"claude-fixture" ~turn_ref in
+      let stream = Keeper_autonomous_stream.create ~sw ~base_path ~keeper_name:"claude-fixture" ~turn_ref in
       Keeper_autonomous_stream.finish stream Keeper_autonomous_stream.Cancelled;
       let root_path = Keeper_chat_event_log.turn_journal_path ~base_dir:base_path
           ~keeper_name:"claude-fixture" ~turn_ref in
@@ -5420,7 +5425,7 @@ let test_native_task_journal_wait_does_not_hold_root_stream () =
       Eio.Switch.run (fun sw ->
         let keeper_name = "claude-fixture" in
         let turn_ref = Ids.Turn_ref.make ~trace_id:"task-journal-lock" ~absolute_turn:1 in
-        let stream = Keeper_autonomous_stream.create ~base_path ~keeper_name ~turn_ref in
+        let stream = Keeper_autonomous_stream.create ~sw ~base_path ~keeper_name ~turn_ref in
         let attempt, (bound : Keeper_claude_task_binding.bound) = List.hd observations in
         let reader = Result.get_ok (Task_journal.open_reader ~base_path ~keeper_name
           ~receiver_generation:bound.ticket.receiver_generation ~session_id:bound.ticket.session_id) in

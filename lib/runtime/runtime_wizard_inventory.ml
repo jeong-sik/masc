@@ -487,8 +487,8 @@ let binding_for_provider (cfg : Runtime_schema.config)
                 provider.id))
 ;;
 
-let provider_model_rows ?defaults provider_id =
-  Runtime_setup_catalog.rows ?defaults provider_id
+let provider_model_rows ?defaults ?declarations provider_id =
+  Runtime_setup_catalog.rows ?defaults ?declarations provider_id
   |> Result.map (fun rows -> `List (List.map Runtime_setup_catalog.to_json rows))
 ;;
 

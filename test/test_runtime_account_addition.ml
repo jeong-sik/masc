@@ -232,10 +232,66 @@ max_context_tokens = 200000
     [ "claude-opus-5-5" ]
     (List.map (fun (model : M.model) -> model.id) catalog)
 
+let test_exact_aliases_and_direct_surface () =
+  let catalog = Llm_provider.Model_catalog.of_toml_string ~source:"client declarations" {|
+[[providers]]
+id = "direct"
+kind = "openai_compat"
+base_url = "https://direct.invalid/v1"
+request_path = "/responses"
+auth = "api-key"
+capabilities_base = "openai_chat"
+
+[[models]]
+model_id = "alpha"
+suggested_clients = ["codex"]
+max_context_tokens = 8192
+supports_image_input = true
+
+[[models]]
+model_id = "beta"
+suggested_clients = ["codex"]
+supported_models = ["ALPHA", "gamma"]
+max_context_tokens = 8192
+supports_image_input = false
+
+[[models]]
+model_id = "gamma"
+suggested_clients = ["codex"]
+max_context_tokens = 16384
+
+[[models]]
+model_id = "direct-only"
+provider_name = "direct"
+suggested_clients = ["codex"]
+max_context_tokens = 65536
+|} |> Result.get_ok in
+  let declarations =
+    Llm_provider.Catalog_snapshot.of_catalogs ~models:(Some catalog) ~providers:None
+    |> Result.get_ok
+  in
+  let rows = M.models_for_snapshot M.Codex declarations |> Result.get_ok in
+  Alcotest.(check (list (pair string (option bool))))
+    "aliases count as evidence, conflicting contexts are omitted, conflicting image support is unknown"
+    [ "alpha", None; "beta", Some false ]
+    (List.map (fun (row : M.model) -> row.api_name, row.supports_image_input) rows);
+  let context ?provider id = M.context_in_snapshot ~client:M.Codex ?provider declarations id in
+  Alcotest.(check (option int)) "exact alias agreement" (Some 8192) (context "ALPHA");
+  Alcotest.(check (option int)) "conflicting alias" None (context "gamma");
+  Alcotest.(check (option int)) "direct-only model is unavailable to native Codex"
+    None (context "direct-only");
+  Alcotest.(check (option int)) "explicit direct surface retains its declaration"
+    (Some 65536) (context ~provider:"direct" "direct-only");
+  Alcotest.(check (option int)) "direct surface cannot claim an undeclared bare model"
+    None (context ~provider:"direct" "alpha")
+;;
+
 let () =
   Alcotest.run "runtime_account_addition"
     [ ( "add"
-      , [ Alcotest.test_case "the account runs the models chosen" `Quick
+      , [ Alcotest.test_case "exact model aliases and direct provider permissions" `Quick
+            test_exact_aliases_and_direct_surface
+        ; Alcotest.test_case "the account runs the models chosen" `Quick
             test_the_account_runs_the_models_chosen
         ; Alcotest.test_case "a declared home is refused" `Quick test_a_declared_home_is_refused
         ; Alcotest.test_case "a removed account is added again" `Quick

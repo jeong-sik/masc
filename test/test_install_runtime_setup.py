@@ -379,17 +379,14 @@ class ModelSelection(unittest.TestCase):
         self.assertEqual(selected['credential_file'], '/private/saved-key')
         self.assertNotIn('api_key_env', selected)
 
-    def test_codex_cache_filters_hidden_models_and_preserves_exact_id(self):
-        # Cache filtering (visibility, duplicate ids, malformed names) is the
-        # binary's job now; the wizard only consumes runtime-model-list rows.
+    def test_codex_selection_preserves_the_exact_id_and_context(self):
         def cli(argv, **kwargs):
             self.assertEqual(argv[1], 'runtime-model-list')
             return subprocess.CompletedProcess(argv, 0, json.dumps(
                 {'models': [dict(id='observed-id', label='Visible model', max_context=4567)]}), '')
-        with patch('subprocess.run', side_effect=cli), patch('sys.stdin', io.StringIO('1\n')), contextlib.redirect_stderr(io.StringIO()) as terminal:
+        with patch('subprocess.run', side_effect=cli), patch('sys.stdin', io.StringIO('1\n')), contextlib.redirect_stderr(io.StringIO()):
             selected = SETUP.select_model('/fixture/masc', 'codex')
         self.assertEqual(selected, dict(model='observed-id', max_context=4567))
-        self.assertIn('Installed MASC model catalog', terminal.getvalue())
 
     def test_astra_uses_codex_effective_context_instead_of_api_maximum(self):
         # Effective-vs-architectural window resolution is the binary catalog's
@@ -1957,6 +1954,100 @@ class InstalledModelCatalog(unittest.TestCase):
         neither=subprocess.run([BINARY,'runtime-model-list'],capture_output=True,text=True)
         self.assertNotEqual(neither.returncode,0)
         self.assertEqual(neither.stdout,'')
+
+
+@unittest.skipUnless(BINARY, 'actual binary is supplied by targeted CI')
+class SelectedSetupCatalog(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory(prefix='setup-replacement-')
+        self.addCleanup(temp.cleanup)
+        self.base = Path(temp.name)
+        root = self.base / '.masc' / 'config'
+        root.mkdir(parents=True)
+        (root / 'runtime.toml').write_text('')
+        self.catalog = self.base / 'models.toml'
+        self.catalog.write_text("""
+[[providers]]
+id = "fixture-api"
+aliases = ["published-alias"]
+kind = "openai_compat"
+base_url = "https://fixture.invalid/v1"
+request_path = "/responses"
+auth = "api-key"
+capabilities_base = "openai_chat"
+serves_bare_models = ["admitted"]
+
+[[models]]
+model_id = "scoped"
+provider_name = "fixture-api"
+base = "openai_chat"
+max_context_tokens = 8192
+supports_tools = true
+
+[[models]]
+model_id = "admitted"
+base = "openai_chat"
+max_context_tokens = 16384
+
+[[models]]
+model_id = "client-only"
+base = "openai_chat"
+suggested_clients = ["codex"]
+max_context_tokens = 32768
+""")
+
+    def command(self, *args):
+        env = dict(os.environ, AGENT_CORE_MODEL_CATALOG=str(self.catalog))
+        return subprocess.run([BINARY, *args], capture_output=True, text=True, env=env)
+
+    def test_replacement_is_complete_for_client_and_provider(self):
+        result = self.command('runtime-model-list', '--provider', 'fixture-api')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        rows = {m['id']: m['max_context'] for m in json.loads(result.stdout)['models']}
+        self.assertEqual(rows, {'scoped': 8192, 'admitted': 16384})
+        client = self.command('runtime-model-list', 'codex')
+        self.assertEqual(client.returncode, 0, client.stderr)
+        self.assertEqual([r['id'] for r in json.loads(client.stdout)['models']], ['client-only'])
+        self.assertNotEqual(self.command('runtime-model-list', '--provider', 'openai').returncode, 0)
+
+    def test_provider_info_respects_bare_permissions(self):
+        for model, size in [('scoped', 8192), ('admitted', 16384)]:
+            reply = self.command('runtime-model-info', model, '--provider', 'published-alias')
+            self.assertEqual(reply.returncode, 0, reply.stderr)
+            self.assertEqual(json.loads(reply.stdout)['max_context'], size)
+        self.assertNotEqual(self.command('runtime-model-info', 'client-only',
+                                         '--provider', 'fixture-api').returncode, 0)
+
+    def test_workspace_render_resolves_the_replacement(self):
+        spec = self.base / 'model.json'
+        spec.write_text(json.dumps(dict(
+            choice='openai_compatible', model='scoped', model_key='scoped',
+            provider_id='published-alias', provider_display_name='Fixture', provider_declared=False,
+            max_context=8192, tools=True, streaming=True, endpoint='https://fixture.invalid/v1',
+            request_path='/responses', api_key_env='MASC_TEST_SELECTION_KEY')))
+        result = self.command('runtime-setup-render', '--spec', str(spec), '--base-path', str(self.base))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        rendered = json.loads(result.stdout)
+        self.assertEqual(rendered['runtime_id'], 'fixture-api.fixture-api-scoped')
+        inventory = self.command('runtime-setup-inventory', '--base-path', str(self.base))
+        self.assertEqual(inventory.returncode, 0, inventory.stdout + inventory.stderr)
+        providers = {row['id'] for row in json.loads(inventory.stdout)['integrations']
+                     if row['origin'] == 'agent_core_catalog'}
+        self.assertEqual(providers, {'fixture-api'})
+        provider = tomllib.loads(rendered['runtime_toml'])['providers']['fixture-api']
+        self.assertEqual(provider['request-path'], '/responses')
+
+    def test_missing_replacement_does_not_select_the_installed_catalog(self):
+        self.catalog.unlink()
+        self.assertNotEqual(self.command('runtime-model-list', 'codex').returncode, 0)
+        inventory = self.command('runtime-setup-inventory', '--base-path', str(self.base))
+        for result in [inventory,
+                       self.command('runtime-setup-batch', '--base-path', str(self.base),
+                                    '--request', str(self.base / 'absent.json'))]:
+            self.assertNotEqual(result.returncode, 0)
+            error = json.loads(result.stdout)
+            self.assertEqual(error['kind'], 'catalog_unavailable')
+            self.assertIn(str(self.catalog), error['error'])
 
 
 @unittest.skipUnless(BINARY, 'actual binary is supplied by targeted CI')

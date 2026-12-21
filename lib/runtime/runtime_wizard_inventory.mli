@@ -96,7 +96,8 @@ val binding_for_provider
     the same rule from here. *)
 
 val provider_model_rows :
-  ?defaults:Runtime_schema.config -> string -> (Yojson.Safe.t, string) result
+  ?defaults:Runtime_schema.config -> ?declarations:Llm_provider.Catalog_snapshot.t ->
+  string -> (Yojson.Safe.t, string) result
 (** Catalog rows served by one named provider, for the setup wizard's named
     catalog sources: id, [model_key] for rendering, label, declared context,
     accepted reasoning efforts and capabilities resolved against the provider's own
@@ -107,7 +108,8 @@ val provider_model_rows :
     Bare rows require the provider's [serves_bare_models] declaration.
     Rows without a positive declared context are omitted — the
     wizard cannot pin a runtime entry for them. An unknown provider id is an
-    [Error] naming the installed providers. *)
+    [Error] naming the available providers. [declarations] selects an admitted
+    catalog, with the installed catalog used only when omitted. *)
 
 val account_groups_json : Runtime_schema.config -> Yojson.Safe.t
 (** Groups resolved in the server environment from this exact parsed configuration,

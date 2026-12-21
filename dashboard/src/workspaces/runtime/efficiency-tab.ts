@@ -23,8 +23,11 @@ import {
   useMemo,
   useRef,
   useState,
+  type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
 } from 'react'
+import { isDismissEscape, isEditableTarget, isImeComposing } from '../../lib/keyboard'
+import { useShortcutSearchTarget } from '../../lib/shortcut-search'
 import {
   RelayEnvironmentProvider,
   useFragment,
@@ -34,7 +37,10 @@ import {
 import { graphql } from 'relay-runtime'
 import type { EfficiencyTabCacheStatsQuery } from '../../__generated__/EfficiencyTabCacheStatsQuery.graphql'
 import type { EfficiencyTabCacheStats_stats$key } from '../../__generated__/EfficiencyTabCacheStats_stats.graphql'
-import type { EfficiencyTabCacheEntryRow_entry$key } from '../../__generated__/EfficiencyTabCacheEntryRow_entry.graphql'
+import type {
+  EfficiencyTabCacheEntryRow_entry$data,
+  EfficiencyTabCacheEntryRow_entry$key,
+} from '../../__generated__/EfficiencyTabCacheEntryRow_entry.graphql'
 import type {
   EfficiencyTabModelsMetricsQuery,
   EfficiencyTabModelsMetricsQuery$data,
@@ -109,7 +115,7 @@ import {
 import type { LaneRunsResponse } from '../../api/dashboard-exact-lane-runs'
 import { laneRunPassReading } from './lane-run-view'
 import { aggregateModelBuckets, cacheBucketCoverageLabel, matchesModelWindow, modelCostCoverage, pairedCacheCoverage } from './efficiency-model'
-import { ROUTE } from '../../routes/paths'
+import { keeperPath, ROUTE } from '../../routes/paths'
 import { CACHE_STATS_CHANGE_TOPICS, cacheStatsRead, readCacheStatsAfterChange } from './cache-stats-reads'
 
 const efficiencyTabCacheStatsQuery = graphql`
@@ -171,6 +177,54 @@ interface CacheStatsHeaderSummary {
   readonly fresh: number
 }
 
+export type CacheEntryState = 'fresh' | 'stale' | 'expired' | 'computing'
+
+export function humanCacheEntryStateLabel(state: CacheEntryState): string {
+  switch (state) {
+    case 'fresh':
+      return '신선'
+    case 'stale':
+      return '유예 (stale)'
+    case 'expired':
+      return '만료'
+    case 'computing':
+      return '계산 중'
+  }
+}
+
+type KeeperQuickFilter = 'all' | 'errors' | 'spend'
+
+const KBD_INTERACTIVE_ENTER_SELECTOR =
+  'button, a, input, select, textarea, summary, [role="button"], [role="tab"], [role="radio"], [role="menuitem"], [role="option"]'
+const KBD_NAV_CONTAINER_SELECTOR =
+  '[role="tablist"], [role="menu"], [role="listbox"], [role="radiogroup"], [role="dialog"], dialog[open], [aria-modal="true"]'
+
+function listNavDelta(event: KeyboardEvent): -1 | 1 | 'enter' | null {
+  if (event.defaultPrevented || isImeComposing(event)) return null
+  if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return null
+  if (isEditableTarget(event.target)) return null
+  if (typeof document !== 'undefined' && document.querySelector('[role="dialog"][aria-modal="true"], dialog[open]')) {
+    return null
+  }
+  if (event.target instanceof Element && event.target.closest(KBD_NAV_CONTAINER_SELECTOR)) return null
+  if (event.code === 'KeyJ' || event.key === 'j' || event.key === 'ArrowDown') return 1
+  if (event.code === 'KeyK' || event.key === 'k' || event.key === 'ArrowUp') return -1
+  if (event.key === 'Enter') {
+    if (event.target instanceof Element && event.target.closest(KBD_INTERACTIVE_ENTER_SELECTOR)) return null
+    return 'enter'
+  }
+  return null
+}
+
+function cacheEntryRowKey(
+  entry: { readonly __typename: string; readonly key?: string },
+  idx: number,
+): string {
+  return 'key' in entry && typeof entry.key === 'string'
+    ? `${entry.__typename}:${entry.key}`
+    : `${entry.__typename}:${idx}`
+}
+
 function mapCacheReadyState(state: string): 'fresh' | 'stale' | 'expired' {
   switch (state) {
     case 'FRESH':
@@ -184,25 +238,50 @@ function mapCacheReadyState(state: string): 'fresh' | 'stale' | 'expired' {
   }
 }
 
+function readCacheEntryState(entry: EfficiencyTabCacheEntryRow_entry$data): CacheEntryState {
+  if (entry.__typename === 'DashboardCacheReadyEntry') {
+    return mapCacheReadyState(entry.state)
+  }
+  if (entry.__typename === 'DashboardCacheComputingEntry') {
+    return 'computing'
+  }
+  throw new Error(`알 수 없는 DashboardCacheEntry union 분기: ${entry.__typename}`)
+}
+
+function CacheEntryStateProbe(props: {
+  readonly rowKey: string
+  readonly entryRef: EfficiencyTabCacheEntryRow_entry$key
+  readonly onReport: (rowKey: string, state: CacheEntryState) => void
+}) {
+  const entry = useFragment(efficiencyTabCacheEntryRowFragment, props.entryRef)
+  const rawState = readCacheEntryState(entry)
+  const { onReport, rowKey } = props
+  useLayoutEffect(() => {
+    onReport(rowKey, rawState)
+  }, [onReport, rowKey, rawState])
+  return null
+}
+
 function EfficiencyTabCacheEntryRow(props: {
   readonly entryRef: EfficiencyTabCacheEntryRow_entry$key
 }) {
   const entry = useFragment(efficiencyTabCacheEntryRowFragment, props.entryRef)
   if (entry.__typename === 'DashboardCacheReadyEntry') {
-    const state = mapCacheReadyState(entry.state)
+    const rawState = mapCacheReadyState(entry.state)
     return html`
       <tr data-testid="efficiency-cache-entry-row" data-cache-key=${entry.key}>
         <td className="mono">${entry.key}</td>
-        <td>${state}</td>
+        <td title=${rawState} style=${{ whiteSpace: 'nowrap' }}>${humanCacheEntryStateLabel(rawState)}</td>
         <td className="dtable-num mono tnum">TTL ${formatMs(entry.ttlRemainingMs)} · Stale ${formatMs(entry.staleRemainingMs)}</td>
       </tr>
     `
   }
   if (entry.__typename === 'DashboardCacheComputingEntry') {
+    const rawState: CacheEntryState = 'computing'
     return html`
       <tr data-testid="efficiency-cache-entry-row" data-cache-key=${entry.key}>
         <td className="mono">${entry.key}</td>
-        <td>computing</td>
+        <td title=${rawState} style=${{ whiteSpace: 'nowrap' }}>${humanCacheEntryStateLabel(rawState)}</td>
         <td className="dtable-num mono tnum">
           ${formatMs(entry.computingForMs)}${entry.hasStaleFallback ? ' · stale 폴백' : ''}
         </td>
@@ -220,6 +299,43 @@ function EfficiencyTabCacheStatsBody(props: {
   readonly onSummary: (summary: CacheStatsHeaderSummary) => void
 }) {
   const stats = useFragment(efficiencyTabCacheStatsFragment, props.statsRef)
+  const [cacheQuery, setCacheQuery] = useState('')
+  const [entryStates, setEntryStates] = useState<Readonly<Record<string, CacheEntryState>>>({})
+
+  const handleReportEntryState = useCallback((rowKey: string, state: CacheEntryState) => {
+    setEntryStates((prev) => (prev[rowKey] === state ? prev : { ...prev, [rowKey]: state }))
+  }, [])
+
+  const keyedEntries = useMemo(
+    () => stats.entryDetails.map((entry, idx) => ({ entry, rowKey: cacheEntryRowKey(entry, idx) })),
+    [stats.entryDetails],
+  )
+
+  useLayoutEffect(() => {
+    const liveKeys = new Set(keyedEntries.map((item) => item.rowKey))
+    setEntryStates((prev) => {
+      const keys = Object.keys(prev)
+      if (keys.every((key) => liveKeys.has(key))) return prev
+      const next: Record<string, CacheEntryState> = {}
+      for (const key of keys) {
+        if (liveKeys.has(key)) next[key] = prev[key]!
+      }
+      return next
+    })
+  }, [keyedEntries])
+
+  const normalizedCacheQuery = cacheQuery.trim().toLowerCase()
+  const filteredEntries = useMemo(() => {
+    if (normalizedCacheQuery === '') return keyedEntries
+    return keyedEntries.filter(({ entry, rowKey }) => {
+      const key = 'key' in entry && typeof entry.key === 'string' ? entry.key : ''
+      if (key.toLowerCase().includes(normalizedCacheQuery)) return true
+      const state = entryStates[rowKey]
+      if (state === undefined) return false
+      return state.toLowerCase().includes(normalizedCacheQuery)
+        || humanCacheEntryStateLabel(state).toLowerCase().includes(normalizedCacheQuery)
+    })
+  }, [keyedEntries, normalizedCacheQuery, entryStates])
 
   const { onSummary } = props
   useLayoutEffect(() => {
@@ -236,7 +352,7 @@ function EfficiencyTabCacheStatsBody(props: {
       <div className="wka-h">
         <span className="mono tnum" data-testid="efficiency-cache-stats-summary" style=${{ fontSize: 'var(--fs-12)' }}>
           API 캐시 적중 ${(stats.hitRatio * 100).toFixed(1)}% · 항목 ${stats.entries}/${stats.maxEntries}
-          (신선 ${stats.fresh} · stale ${stats.stale} · 만료 ${stats.expired} · 계산 중 ${stats.computing})
+          (신선 ${stats.fresh} · 유예 ${stats.stale} · 만료 ${stats.expired} · 계산 중 ${stats.computing})
           · 적중 ${stats.hitsTotal} / 미스 ${stats.missesTotal}
         </span>
         <button
@@ -261,22 +377,56 @@ function EfficiencyTabCacheStatsBody(props: {
             <span aria-hidden="true">▸</span>
           </summary>
           <div className="ap-disclosure-body">
+            ${keyedEntries.map(({ entry, rowKey }) => html`
+              <${CacheEntryStateProbe}
+                key=${`probe:${rowKey}`}
+                rowKey=${rowKey}
+                entryRef=${entry}
+                onReport=${handleReportEntryState}
+              />
+            `)}
+            <div style=${{ display: 'flex', alignItems: 'center', gap: 'var(--sp-2)', flexWrap: 'wrap', marginBottom: 'var(--sp-2)' }}>
+              <input
+                type="search"
+                className="ap-input"
+                aria-label="캐시 키 필터"
+                placeholder="캐시 키 또는 상태 필터…"
+                value=${cacheQuery}
+                style=${{ flex: '1 1 14rem', minWidth: 0 }}
+                onChange=${(event: Event) => setCacheQuery((event.currentTarget as HTMLInputElement).value)}
+                onKeyDown=${(event: ReactKeyboardEvent<HTMLInputElement>) => {
+                  if (isDismissEscape(event) && cacheQuery !== '') {
+                    event.preventDefault()
+                    event.stopPropagation()
+                    setCacheQuery('')
+                  }
+                }}
+              />
+              ${normalizedCacheQuery !== '' && html`
+                <span className="mono tnum" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}>
+                  ${filteredEntries.length} / ${stats.entryDetails.length}
+                </span>
+              `}
+            </div>
             <div className="dtable-scroll ap-scroll-shadow" style=${{ maxHeight: '240px' }} role="region" aria-label="캐시 항목" tabIndex=${0}>
               <table className="dtable" aria-label="대시보드 캐시 항목" data-testid="efficiency-cache-entries-table">
                 <thead>
                   <tr>
                     <th scope="col">키</th>
-                    <th scope="col">상태</th>
+                    <th scope="col" style=${{ whiteSpace: 'nowrap' }}>상태</th>
                     <th scope="col" className="dtable-num">잔여 / 소요</th>
                   </tr>
                 </thead>
                 <tbody>
-                  ${stats.entryDetails.map((entry, idx) => {
-                    const rowKey = 'key' in entry && typeof entry.key === 'string'
-                      ? `${entry.__typename}:${entry.key}`
-                      : `${entry.__typename}:${idx}`
-                    return html`<${EfficiencyTabCacheEntryRow} key=${rowKey} entryRef=${entry} />`
-                  })}
+                  ${filteredEntries.length === 0
+                    ? html`
+                        <tr>
+                          <td colSpan=${3} className="dtable-absent">검색 조건에 맞는 캐시 항목이 없습니다.</td>
+                        </tr>
+                      `
+                    : filteredEntries.map(({ entry, rowKey }) => html`
+                        <${EfficiencyTabCacheEntryRow} key=${rowKey} entryRef=${entry} />
+                      `)}
                 </tbody>
               </table>
             </div>
@@ -689,6 +839,7 @@ interface JoinedKeeperSpendRow {
 }
 
 export function EfficiencyTab(props: WorkspaceViewProps) {
+  const { onNavigate } = props
   const win = timeWindow.value
   const session = authSession.value
   const canReadMember = canAccessMemberWorkspace(session)
@@ -697,6 +848,14 @@ export function EfficiencyTab(props: WorkspaceViewProps) {
   const epoch = sessionEpoch.value
   const params = windowToModelsParams(win)
   const providerDays = timeWindowProviderDays(win)
+
+  const rootRef = useRef<HTMLDivElement>(null)
+  useShortcutSearchTarget(rootRef)
+  const keeperTableWrapRef = useRef<HTMLDivElement>(null)
+  const pendingFocusKeeperRef = useRef<string | null>(null)
+  const [keeperQuery, setKeeperQuery] = useState('')
+  const [keeperFilter, setKeeperFilter] = useState<KeeperQuickFilter>('all')
+  const [selectedKeeper, setSelectedKeeper] = useState<string | null>(null)
 
   const [cacheSummaryState, setCacheSummaryState] = useState<{
     readonly epoch: number
@@ -1010,6 +1169,80 @@ export function EfficiencyTab(props: WorkspaceViewProps) {
     return [...map.values()]
   }, [costsObs, effObs])
 
+  const errorKeepersCount = useMemo(
+    () => joinedKeepers.filter((r) => r.toolErrors.kind === 'value' && r.toolErrors.data > 0).length,
+    [joinedKeepers],
+  )
+  const spendKeepersCount = useMemo(
+    () => joinedKeepers.filter((r) => r.spendUsd.kind === 'value' && r.spendUsd.data > 0).length,
+    [joinedKeepers],
+  )
+  const normalizedKeeperQuery = keeperQuery.trim().toLowerCase()
+  const keeperFilterActive = normalizedKeeperQuery !== '' || keeperFilter !== 'all'
+  const filteredKeepers = useMemo(() => {
+    return joinedKeepers.filter((r) => {
+      if (keeperFilter === 'errors' && !(r.toolErrors.kind === 'value' && r.toolErrors.data > 0)) {
+        return false
+      }
+      if (keeperFilter === 'spend' && !(r.spendUsd.kind === 'value' && r.spendUsd.data > 0)) {
+        return false
+      }
+      if (normalizedKeeperQuery !== '' && !r.keeper.toLowerCase().includes(normalizedKeeperQuery)) {
+        return false
+      }
+      return true
+    })
+  }, [joinedKeepers, keeperFilter, normalizedKeeperQuery])
+
+  useEffect(() => {
+    if (selectedKeeper !== null && !filteredKeepers.some((r) => r.keeper === selectedKeeper)) {
+      setSelectedKeeper(null)
+      pendingFocusKeeperRef.current = null
+    }
+  }, [filteredKeepers, selectedKeeper])
+
+  useEffect(() => {
+    if (selectedKeeper === null || pendingFocusKeeperRef.current !== selectedKeeper) return
+    pendingFocusKeeperRef.current = null
+    const rowEl = keeperTableWrapRef.current?.querySelector<HTMLTableRowElement>('tbody tr[data-selected="true"]')
+    if (!rowEl) return
+    rowEl.scrollIntoView?.({ block: 'nearest' })
+    rowEl.focus({ preventScroll: true })
+  }, [selectedKeeper])
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      const action = listNavDelta(event)
+      if (action === null || filteredKeepers.length === 0) return
+      if (action === 'enter') {
+        if (selectedKeeper === null) return
+        if (!filteredKeepers.some((r) => r.keeper === selectedKeeper)) return
+        event.preventDefault()
+        onNavigate(keeperPath(selectedKeeper, 'chat'))
+        return
+      }
+      const currentIdx = selectedKeeper === null
+        ? -1
+        : filteredKeepers.findIndex((r) => r.keeper === selectedKeeper)
+      const nextIdx = currentIdx < 0
+        ? 0
+        : Math.max(0, Math.min(filteredKeepers.length - 1, currentIdx + action))
+      const nextKeeper = filteredKeepers[nextIdx]?.keeper
+      if (nextKeeper === undefined) return
+      event.preventDefault()
+      if (nextKeeper === selectedKeeper) {
+        const rowEl = keeperTableWrapRef.current?.querySelector<HTMLTableRowElement>('tbody tr[data-selected="true"]')
+        rowEl?.scrollIntoView?.({ block: 'nearest' })
+        rowEl?.focus({ preventScroll: true })
+        return
+      }
+      pendingFocusKeeperRef.current = nextKeeper
+      setSelectedKeeper(nextKeeper)
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [filteredKeepers, selectedKeeper, onNavigate])
+
   const keeperColumns = useMemo<readonly DataTableColumn<JoinedKeeperSpendRow>[]>(() => [
     {
       id: 'keeper',
@@ -1103,7 +1336,7 @@ export function EfficiencyTab(props: WorkspaceViewProps) {
   }, [epoch])
 
   return html`
-    <div className="ov" data-testid="runtime-efficiency-tab">
+    <div ref=${rootRef} className="ov" data-testid="runtime-efficiency-tab">
       <header className="ov-head">
         <div>
           <h1>모델 비용과 효율</h1>
@@ -1156,7 +1389,7 @@ export function EfficiencyTab(props: WorkspaceViewProps) {
         <${UPlotChart}
           heading="h2"
           id="eff-panel-1-cache"
-          title="1. Prompt Cache Hit % & 대시보드 캐시"
+          title="1. 프롬프트 캐시 적중률 & 대시보드 캐시 (Cache Hit %)"
           subtitle=${cacheSummary
             ? html`<span className="mono tnum" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}>
                 ${cacheBucketCoverage} · API 캐시 적중 ${(cacheSummary.hitRatio * 100).toFixed(1)}% · 항목 ${cacheSummary.entries}/${cacheSummary.maxEntries} (신선 ${cacheSummary.fresh})
@@ -1175,7 +1408,7 @@ export function EfficiencyTab(props: WorkspaceViewProps) {
         <${UPlotChart}
           heading="h2"
           id="eff-panel-2-velocity"
-          title="2. Token Velocity vs Spend"
+          title="2. 토큰 속도 vs 비용 (Velocity vs Spend)"
           subtitle=${html`<span
             className="mono"
             data-testid="efficiency-stream-badge"
@@ -1196,7 +1429,7 @@ export function EfficiencyTab(props: WorkspaceViewProps) {
         <${UPlotChart}
           heading="h2"
           id="eff-panel-3-cooldown"
-          title="3. 429 / Quota Cooldown Pressure"
+          title="3. 429 / 쿼터 쿨다운 압력 (Cooldown Pressure)"
           subtitle=${html`<button type="button" className="btn-ghost" style=${{ padding: 'var(--sp-0) var(--sp-1)', fontSize: 'var(--fs-11)' }} onClick=${() => props.onNavigate(ROUTE.runtimeQuotas)}>
             Quotas →
           </button>`}
@@ -1219,7 +1452,7 @@ export function EfficiencyTab(props: WorkspaceViewProps) {
         <${UPlotChart}
           heading="h2"
           id="eff-panel-4-tools-exact"
-          title="4. Tool Error Rate & Call Volume"
+          title="4. 도구 오류율 & 호출량 (Tool Error Rate)"
           subtitle=${html`
             <div style=${{ display: 'flex', gap: 'var(--sp-1)' }}>
               <button type="button" className="btn-ghost" style=${{ padding: 'var(--sp-0) var(--sp-1)', fontSize: 'var(--fs-11)' }} onClick=${() => props.onNavigate(ROUTE.runtimeTools)}>
@@ -1264,17 +1497,75 @@ export function EfficiencyTab(props: WorkspaceViewProps) {
             ${RETAINED_VALUE_NOTE}: ${costsObs.refreshError.message}
           </div>
         `}
-        <${DataTable}
-          data=${joinedKeepers}
-          columns=${keeperColumns}
-          getRowId=${(r: JoinedKeeperSpendRow) => r.keeper}
-          virtualizeThreshold=${30}
-          maxHeight=${420}
-          caption="Keeper 비용 및 프롬프트 캐시 효율"
-          emptyLabel=${costsObs.kind === 'loading' ? '불러오는 중…'
-            : costsObs.kind === 'failed' ? 'Keeper 비용을 읽지 못했습니다.'
-            : '기록된 Keeper 비용 데이터가 없습니다.'}
-        />
+        <div style=${{ display: 'flex', alignItems: 'center', gap: 'var(--sp-2)', flexWrap: 'wrap' }}>
+          <input
+            type="search"
+            className="ap-input"
+            data-shortcut-search="true"
+            aria-label="Keeper 비용·효율 검색"
+            placeholder="Keeper 이름 검색…"
+            value=${keeperQuery}
+            style=${{ flex: '1 1 14rem', minWidth: 0 }}
+            onChange=${(event: Event) => setKeeperQuery((event.currentTarget as HTMLInputElement).value)}
+            onKeyDown=${(event: ReactKeyboardEvent<HTMLInputElement>) => {
+              if (isDismissEscape(event) && keeperQuery !== '') {
+                event.preventDefault()
+                event.stopPropagation()
+                setKeeperQuery('')
+              }
+            }}
+          />
+          <div role="group" aria-label="Keeper 비용·효율 필터" style=${{ display: 'flex', alignItems: 'center', gap: 'var(--sp-1)', flexWrap: 'wrap' }}>
+            <button
+              type="button"
+              className="btn-ghost btn-compact"
+              aria-pressed=${keeperFilter === 'all'}
+              onClick=${() => setKeeperFilter('all')}
+            >
+              전체 (${joinedKeepers.length})
+            </button>
+            <button
+              type="button"
+              className="btn-ghost btn-compact"
+              aria-pressed=${keeperFilter === 'errors'}
+              onClick=${() => setKeeperFilter('errors')}
+            >
+              도구 실패 있음 (${errorKeepersCount})
+            </button>
+            <button
+              type="button"
+              className="btn-ghost btn-compact"
+              aria-pressed=${keeperFilter === 'spend'}
+              onClick=${() => setKeeperFilter('spend')}
+            >
+              비용 발생 (${spendKeepersCount})
+            </button>
+          </div>
+          ${keeperFilterActive && html`
+            <span className="mono tnum" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}>
+              ${filteredKeepers.length} / ${joinedKeepers.length}
+            </span>
+          `}
+        </div>
+        <div ref=${keeperTableWrapRef}>
+          <${DataTable}
+            data=${filteredKeepers}
+            columns=${keeperColumns}
+            getRowId=${(r: JoinedKeeperSpendRow) => r.keeper}
+            selectedRowId=${selectedKeeper}
+            onRowClick=${(r: JoinedKeeperSpendRow) => onNavigate(keeperPath(r.keeper, 'chat'))}
+            virtualizeThreshold=${30}
+            maxHeight=${420}
+            caption="Keeper 비용 및 프롬프트 캐시 효율"
+            emptyLabel=${joinedKeepers.length > 0 && filteredKeepers.length === 0
+              ? '필터 조건에 맞는 Keeper가 없습니다.'
+              : costsObs.kind === 'loading'
+                ? '불러오는 중…'
+                : costsObs.kind === 'failed'
+                  ? 'Keeper 비용을 읽지 못했습니다.'
+                  : '기록된 Keeper 비용 데이터가 없습니다.'}
+          />
+        </div>
       </section>
     </div>
   `

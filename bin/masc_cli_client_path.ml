@@ -1,17 +1,5 @@
 module Install = Runtime_official_cli_install
 
-let client_arg =
-  Cmdliner.Arg.enum
-    [ "claude-code", Install.Claude
-    ; "codex", Install.Codex
-    ; "antigravity", Install.Antigravity
-    ; "mistral-vibe", Install.Mistral_vibe
-    ; "kimi-code", Install.Kimi_code
-    ; "muse-code", Install.Muse_code
-    ; "grok-build", Install.Grok_build
-    ]
-;;
-
 let client_name = function
   | Install.Claude -> "claude-code"
   | Install.Codex -> "codex"
@@ -22,11 +10,18 @@ let client_name = function
   | Install.Grok_build -> "grok-build"
 ;;
 
+let client_arg =
+  let clients = Install.[ Claude; Codex; Antigravity; Mistral_vibe; Kimi_code; Muse_code; Grok_build ] in
+  Cmdliner.Arg.enum (List.map (fun client -> client_name client, client) clients)
+;;
+
 let to_json ~client ~command ~path =
   `Assoc
     [ "schema", `String "masc.runtime_client_path.v1"
     ; "client", `String (client_name client)
     ; "command", `String command
+    ; "login_args", `List (List.map (fun arg -> `String arg)
+        (Runtime_setup_login_client.login_arguments client))
     ; ("path", match path with Some path -> `String path | None -> `Null)
     ]
 ;;

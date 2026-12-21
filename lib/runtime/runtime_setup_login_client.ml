@@ -1,4 +1,5 @@
 type client = Codex | Claude | Mistral_vibe | Kimi_code | Antigravity_acp
+[@@deriving enumerate]
 
 let takes_key : client -> bool = function
   | Claude -> true
@@ -44,14 +45,20 @@ let account_home ~runtime_root ~account_id ~client =
 
 type account = New_home | Declared_home of string | Host_store
 
-let of_choice choice : client option =
-  match Runtime_setup_spec.official_client choice with
-  | Some Codex -> Some Codex
-  | Some Claude -> Some Claude
-  | Some Mistral_vibe -> Some Mistral_vibe
-  | Some Kimi_code -> Some Kimi_code
-  | Some Antigravity -> Some Antigravity_acp
-  | Some (Muse_code | Grok_build) | None -> None
+let native_client = function
+  | Codex_home -> Codex
+  | Claude_home -> Claude
+
+let installation : client -> Runtime_official_cli_install.client = function
+  | Codex -> Codex
+  | Claude -> Claude
+  | Mistral_vibe -> Runtime_acp_client.install_client_of_driver Mistral_vibe
+  | Kimi_code -> Runtime_acp_client.install_client_of_driver Kimi_code
+  | Antigravity_acp -> Runtime_acp_client.install_client_of_driver Antigravity
+
+let of_choice choice =
+  Option.bind (Runtime_setup_spec.official_client choice) (fun selected ->
+    List.find_opt (fun client -> installation client = selected) all_of_client)
 
 type operator_refusal = Inherited_home | Unsupported_connection
 
@@ -119,14 +126,19 @@ let home_dir t = match t.login with
   | Acp_keyring _ ->
     Option.value (Env_config_core.raw_value_opt "HOME") ~default:"/"
 
-let argv ~cli_path t = match t.login with
-  | Native {client=Codex_home; _} -> [cli_path; "login"; "--device-auth"]
-  | Native {client=Claude_home; _} -> [cli_path; "auth"; "login"]
-  | Acp_keyring { driver = Runtime_acp_client.Mistral_vibe; _ } -> [cli_path; "--setup"]
-  | Acp_keyring { driver = Runtime_acp_client.Kimi_code; _ } -> [cli_path; "login"]
-  | Acp_keyring { driver = Runtime_acp_client.Antigravity; _ } -> [cli_path]
-  | Acp_keyring { driver = Runtime_acp_client.Muse_code; _ } -> [cli_path; "login"]
-  | Acp_keyring { driver = Runtime_acp_client.Grok_build; _ } -> [cli_path; "login"]
+let login_arguments : Runtime_official_cli_install.client -> string list = function
+  | Codex -> ["login"; "--device-auth"]
+  | Claude -> ["auth"; "login"]
+  | Mistral_vibe -> ["--setup"]
+  | Kimi_code | Muse_code | Grok_build -> ["login"]
+  | Antigravity -> []
+
+let argv ~cli_path t =
+  let client = match t.login with
+    | Native {client; _} -> installation (native_client client)
+    | Acp_keyring {driver; _} -> Runtime_acp_client.install_client_of_driver driver
+  in
+  cli_path :: login_arguments client
 
 let client_environment = function
   | Native {client=Codex_home; account_home} ->
@@ -136,11 +148,7 @@ let client_environment = function
     Runtime_claude_code.login_environment ~account_home
     |> Result.map_error Runtime_claude_code.error_to_string
   | Acp_keyring { driver; _ } ->
-    Ok
-      (Runtime_acp_client.For_testing.build_environment
-         ~base_env:(Unix.environment ())
-         ~driver
-         ~extra_strip_env:[])
+    Ok (Runtime_acp_client.official_client_environment ~driver ~extra_strip_env:[])
 
 (* The variable that names the command an official client runs to open a
    link. Claude Code 2.1.326 runs the file it names, with the link as its one

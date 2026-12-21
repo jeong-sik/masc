@@ -3097,9 +3097,7 @@ let runtime_account_login_cmd =
   let account_home = Arg.(required & opt (some string) None & info ["account-home"]
     ~docv:"DIRECTORY" ~doc:"Explicit account home runtime.toml declares; never inherited from the caller.") in
   let run client cli_path account_home =
-    let install_client = match client with
-      | Runtime_setup_login_client.Codex_home -> Runtime_official_cli_install.Codex
-      | Claude_home -> Runtime_official_cli_install.Claude in
+    let install_client = Runtime_setup_login_client.(installation (native_client client)) in
     let command = match cli_path with
       | Some command -> command
       | None -> Runtime_official_cli_install.name install_client in
@@ -3318,11 +3316,11 @@ let stop_cmd =
 
 let runtime_client_path_cmd =
   let client = Arg.(required & opt (some Masc_cli_client_path.client_arg) None & info ["client"]
-    ~docv:"CLIENT" ~doc:"claude-code, codex or antigravity.") in
+    ~docv:"CLIENT" ~doc:"Official client dependency name.") in
   let command = Arg.(value & opt (some string) None & info ["command"]
     ~docv:"COMMAND" ~doc:"The configured command; defaults to the client's own name.") in
   Cmd.v (Cmd.info "runtime-client-path"
-    ~doc:"Print where an official client runs from, as the runtime will spawn it.")
+    ~doc:"Print the runtime executable lookup and foreground sign-in arguments for an official client.")
     Term.(const (fun client command -> Masc_cli_client_path.run ~client ~command) $ client $ command)
 
 let sandbox_catalog_cmd =

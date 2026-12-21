@@ -738,7 +738,7 @@ def inventory_choice(row):
     return PROTOCOL_CHOICES.get(row.get('protocol'))
 
 
-def official_client_path(binary, choice, command):
+def official_client_info(binary, choice, command):
     """Where the client for `choice` runs from, or None when it is nowhere.
 
     Asked of `masc runtime-client-path`, which answers with the path the
@@ -756,16 +756,29 @@ def official_client_path(binary, choice, command):
         receipt = json.loads(result.stdout)
     except (TypeError, ValueError):
         receipt = None
-    if result.returncode or not isinstance(receipt, dict) or receipt.get('schema') != 'masc.runtime_client_path.v1':
+    if (result.returncode or not isinstance(receipt, dict)
+            or receipt.get('schema') != 'masc.runtime_client_path.v1'
+            or receipt.get('client') != client or receipt.get('command') != command
+            or 'path' not in receipt):
         raise SetupError('MASC could not look for the ' + client + ' client. Inspect the installed executable before retrying.')
-    path = receipt.get('path')
-    return path if isinstance(path, str) and path else None
+    path = receipt['path']
+    if path is None:
+        return None
+    if not isinstance(path, str) or not os.path.isabs(path) or '\0' in path:
+        raise SetupError('MASC returned an invalid official client path')
+    return receipt
+
+
+def official_client_path(binary, choice, command):
+    result = official_client_info(binary, choice, command)
+    return result['path'] if result else None
 
 
 def connection_sources(binary, inventory):
     sources = []
+    by_provider = {}
     for row in inventory['runtimes']:
-        source = next((item for item in sources if item['provider_id'] == row['provider_id']), None)
+        source = by_provider.get(row['provider_id'])
         if source is None:
             source = dict(provider_id=row['provider_id'], label=row['display_name'],
                           choice=inventory_choice(row),
@@ -777,9 +790,10 @@ def connection_sources(binary, inventory):
                           request_path=row.get('request_path'),
                           rows=[])
             sources.append(source)
+            by_provider[row['provider_id']] = source
         source['rows'].append(row)
     for integration in inventory.get('integrations', []):
-        existing = next((source for source in sources if source['provider_id'] == integration['id']), None)
+        existing = by_provider.get(integration['id'])
         if existing:
             existing['origin'] = integration['origin']
             continue
@@ -806,22 +820,33 @@ def connection_sources(binary, inventory):
                 and integration.get('verification_support', 'response_tool') == 'response_tool'):
             source['catalog_provider'] = dict(declared=integration.get('origin') == 'runtime_config')
         sources.append(source)
+        by_provider[integration['id']] = source
     # These are local server connection suggestions, never guessed model IDs.
     for choice, label, endpoint in [('ollama', 'Ollama on this computer', 'http://localhost:11434'),
                                      ('llama_cpp', 'llama.cpp on this computer', 'http://localhost:8080/v1')]:
         if not any(item['endpoint'].rstrip('/') == endpoint for item in sources):
             sources.append(dict(provider_id=None, label=label, choice=choice, endpoint=endpoint,
                                 command='', api_key_env='', rows=[]))
-    for choice, command, label in [('codex', 'codex', 'Codex'), ('claude_code', 'claude', 'Claude Code')]:
-        if not any(item['choice'] == choice for item in sources) and official_client_path(binary, choice, command):
+    # One observation per executable for this inventory only. Selection
+    # and sign-in look again so an installation or PATH change takes effect.
+    paths = {}
+
+    def locate(choice, command):
+        key = (choice, command)
+        if key not in paths:
+            paths[key] = official_client_path(binary, choice, command)
+        return paths[key]
+
+    for choice, label in [('codex', 'Codex'), ('claude_code', 'Claude Code')]:
+        command = CHOICES[choice][1]
+        if not any(item['choice'] == choice for item in sources) and locate(choice, command):
             sources.append(dict(provider_id=None, label=label, choice=choice, endpoint='',
                                 command=command, api_key_env='', rows=[]))
     for source in sources:
         source['model_release_catalog'] = inventory.get('model_release_catalog')
         # Where the client runs from, for the list and the fast-setup filter.
         # A source with no command (an HTTP connection) has no path to find.
-        source['command_path'] = (official_client_path(binary, source['choice'], source['command'])
-                                  if source.get('command') else None)
+        source['command_path'] = locate(source['choice'], source['command']) if source.get('command') else None
     return sources
 
 
@@ -1846,18 +1871,18 @@ def login_command(binary, runtime_id, specs, inventory, base_path=None):
         choice, command = inventory_choice(row), row.get('command')
     if not selected_login_available(row, inventory):
         return None
-    if choice in ('mistral_vibe', 'kimi_acp', 'antigravity_acp') and command:
-        acp_args = {'mistral_vibe': ['--setup'], 'kimi_acp': ['login'], 'antigravity_acp': []}[choice]
-        return [command] + acp_args
-    client = ACCOUNT_LOGIN_CLIENTS.get(choice)
-    if not command or client is None:
+    if choice not in OFFICIAL_CLIENTS or not command:
         return None
     if row.get('account_home'):
-        return account_login_command(binary, client, command, row['account_home'])
-    # Without account-home the client signs in on the caller's own home, which
-    # setup never selects.
-    arguments = {'claude_code': ['auth', 'login'], 'codex': ['login', '--device-auth']}.get(choice)
-    return [command] + arguments if arguments else None
+        client = ACCOUNT_LOGIN_CLIENTS.get(choice)
+        return account_login_command(binary, client, command, row['account_home']) if client else None
+    # A host sign-in uses the same resolved path and arguments as the
+    # native login adapter. A client may legitimately take zero arguments.
+    info = official_client_info(binary, choice, command)
+    args = info.get('login_args') if info else None
+    if not isinstance(args, list) or not all(isinstance(arg, str) and '\0' not in arg for arg in args):
+        return None
+    return [info['path'], *args]
 
 
 def wizard(binary, base_path, timeout, quick_model=None):
@@ -1932,7 +1957,11 @@ def wizard_with_credentials(binary, base_path, timeout, credentials, quick_model
                           file=sys.stderr)
                     print_verification_reason(error.failure)
                     print_verification_next_step(error.failure)
-                    login = login_command(binary, error.runtime_id, specs, inventory, base_path=base_path)
+                    try:
+                        login = login_command(binary, error.runtime_id, specs, inventory, base_path=base_path)
+                    except (SetupError, OSError):
+                        login = None
+                        print('Could not find the sign-in client. Your model choices are still selected.', file=sys.stderr)
                     actions = ['Retry the selected connections', 'Exclude this connection', 'Choose connections again', 'Configure later']
                     if login:
                         actions.append('Sign in with the official CLI, then retry these choices')

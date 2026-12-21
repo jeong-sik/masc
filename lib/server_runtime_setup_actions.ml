@@ -127,9 +127,7 @@ let login_declaration_of_config config ~integration_id =
    Codex or Claude Code row no provider of runtime.toml declares, first in
    the inventory's order. *)
 let client_row_of_config config (native : Runtime_setup_login_client.native) =
-  let client = match native with
-    | Runtime_setup_login_client.Codex_home -> Runtime_setup_login_client.Codex
-    | Claude_home -> Claude in
+  let client = Runtime_setup_login_client.native_client native in
   let logs_in_to_a_new_home (row : Runtime_wizard_inventory.integration) =
     row.host_login = Add_account
     && Option.bind row.choice Runtime_setup_login_client.of_choice = Some client
@@ -139,12 +137,7 @@ let client_row_of_config config (native : Runtime_setup_login_client.native) =
   |> Option.map (fun (row : Runtime_wizard_inventory.integration) -> row.id)
 
 let resolve_login_target client ~command =
-  let install_client = match client with
-    | Runtime_setup_login_client.Codex -> Runtime_official_cli_install.Codex
-    | Runtime_setup_login_client.Claude -> Runtime_official_cli_install.Claude
-    | Runtime_setup_login_client.Mistral_vibe -> Runtime_official_cli_install.Mistral_vibe
-    | Runtime_setup_login_client.Kimi_code -> Runtime_official_cli_install.Kimi_code
-    | Runtime_setup_login_client.Antigravity_acp -> Runtime_official_cli_install.Antigravity in
+  let install_client = Runtime_setup_login_client.installation client in
   let+ spawn_path =
     Runtime_official_cli_install.spawn_path install_client ~command
     |> Result.map_error (fun error -> Executable_path_unavailable error)

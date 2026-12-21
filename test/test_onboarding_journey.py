@@ -1370,6 +1370,7 @@ class Journey(StepByStep):
                 patch.object(SETUP, 'select_connections', return_value=([runtime], [spec], {runtime: 'Claude'})) as select, \
                 patch.object(SETUP, 'pick', side_effect=[[0], [4]]), \
                 patch.object(SETUP, 'configure_many', side_effect=[SETUP.VerificationError(runtime), dict(readiness='verified')]) as verify, \
+                patch.object(SETUP, 'official_client_info', return_value=dict(path='/owned/claude', login_args=['auth', 'login'])), \
                 patch.object(SETUP.subprocess, 'run', return_value=subprocess.CompletedProcess([], 0)) as login, \
                 contextlib.redirect_stderr(io.StringIO()):
             self.assertEqual(SETUP.wizard('/bin/masc', '/workspace', 10)['readiness'], 'verified')
@@ -3425,6 +3426,40 @@ class OfficialClientLookup(unittest.TestCase):
                     self.assertRaises(SETUP.SetupError):
                 SETUP.official_client_path('/owned/masc', 'claude_code', 'claude')
 
+    def test_sign_in_uses_only_the_matching_lookup_and_the_path_it_returns(self):
+        row = dict(id='account.one', protocol='claude-code', command='claude')
+        inventory = dict(runtimes=[row])
+        receipt = dict(path='/vendor/claude', client='claude-code', command='claude',
+                       schema='masc.runtime_client_path.v1', login_args=['auth', 'login'])
+        def command(**changes):
+            result = completed(json.dumps(dict(receipt, **changes)))
+            with patch.object(SETUP.subprocess, 'run', return_value=result):
+                return SETUP.login_command('/owned/masc', row['id'], [], inventory)
+        self.assertEqual(command(), ['/vendor/claude', 'auth', 'login'])
+        self.assertIsNone(command(path=None))
+        self.assertIsNone(command(login_args=None))
+        self.assertIsNone(command(login_args='login'))
+        self.assertIsNone(command(login_args=[None]))
+        with self.assertRaises(SETUP.SetupError):
+            command(client='codex')
+        with self.assertRaises(SETUP.SetupError):
+            command(command='other')
+        with self.assertRaises(SETUP.SetupError):
+            command(path='relative/claude')
+
+    def test_one_lookup_per_distinct_choice_and_command_in_one_inventory(self):
+        rows = [dict(id='account%d' % n, display_name='Claude', protocol='claude-code',
+                     origin='runtime_config', command='claude', setup_support='new_connection')
+                for n in range(12)]
+        rows.append(dict(rows[0], id='other', command='/custom/claude'))
+        inventory = dict(runtimes=[], integrations=rows)
+        with patch.object(SETUP, 'official_client_path', side_effect=lambda _, choice, cmd: '/vendor/' + choice) as lookup:
+            first = SETUP.connection_sources('/owned/masc', inventory)
+            self.assertEqual(lookup.call_count, 3)
+            self.assertEqual(len([row for row in first if row['choice'] == 'claude_code']), 13)
+            SETUP.connection_sources('/owned/masc', inventory)
+            self.assertEqual(lookup.call_count, 6)
+
     def test_the_list_says_what_the_lookup_found(self):
         inventory = dict(runtimes=[], integrations=[
             dict(id='claude-code', display_name='Claude Code', protocol='claude-code', command='claude',
@@ -3448,6 +3483,23 @@ class OfficialClientLookup(unittest.TestCase):
                     self.assertIn('CLI found', SETUP.source_label(codex[0]))
                 claude['command_path'] = None
                 self.assertIn('CLI needs installation', SETUP.source_label(claude))
+
+    @unittest.skipUnless(BINARY, 'requires CI-built native executable')
+    def test_sign_in_uses_the_installed_adapters_without_starting_the_client(self):
+        with tempfile.TemporaryDirectory() as home:
+            executable = Path(home) / 'owned wrapper'
+            executable.write_text('#!/bin/sh\nexit 1\n')
+            executable.chmod(0o700)
+            for choice, args in [('claude_code', ['auth', 'login']),
+                                 ('codex', ['login', '--device-auth']),
+                                 ('mistral_vibe', ['--setup']),
+                                 ('kimi_acp', ['login']),
+                                 ('antigravity_acp', [])]:
+                with self.subTest(choice=choice):
+                    row = dict(id='one', setup_choice=choice, command=str(executable),
+                               protocol=SETUP.CHOICES[choice][0], official_login=True)
+                    self.assertEqual(SETUP.login_command(BINARY, row['id'], [], dict(runtimes=[row])),
+                                     [str(executable), *args])
 
     @unittest.skipUnless(BINARY, 'requires CI-built native executable')
     def test_masc_finds_the_client_the_shell_has_not_yet(self):
@@ -3474,6 +3526,7 @@ class OfficialClientLookup(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stderr)
                 receipt = json.loads(result.stdout)
                 self.assertEqual(receipt['schema'], 'masc.runtime_client_path.v1')
+                self.assertEqual(receipt['login_args'], ['auth', 'login'])
                 return receipt['path']
             self.assertEqual(ask('/usr/bin:/bin'), str(link), 'the vendor directory, and the link as the link')
             self.assertEqual(ask(str(elsewhere) + ':/usr/bin:/bin'), str(on_path), 'PATH first, as the shell finds it')

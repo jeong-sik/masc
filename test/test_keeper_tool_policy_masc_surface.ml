@@ -72,6 +72,7 @@ let test_model_surface_exposes_working_capability_families () =
     ; "WebSearch"
     ; "WebFetch"
     ; "keeper_voice_speak"
+    ; "keeper_voice_clip"
     ; "keeper_voice_listen"
     ; "keeper_voice_agent"
     ; "masc_fusion"

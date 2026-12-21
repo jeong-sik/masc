@@ -83,6 +83,7 @@ let voice_tools : Masc_domain.tool_schema list =
   List.map
     schema_of_name
     [ "keeper_voice_speak"
+    ; "keeper_voice_clip"
     ; "keeper_voice_listen"
     ; "keeper_voice_agent"
     ]

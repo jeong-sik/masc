@@ -177,6 +177,93 @@ let test_the_status_words_read_back () =
   Alcotest.(check bool) "a word nobody writes is not read" true
     (Voice_bridge.agent_speak_completion_of_string "played" = None)
 
+(* keeper_voice_clip makes the clip to send and keeps it as an attachment.
+   Nothing on this host plays it, even with local playback on: every player
+   the host could reach is a script that writes its name to [played]. *)
+let test_a_clip_is_kept_and_not_played () =
+  let players = Filename.concat base "clip-bin" in
+  mkdir_p players;
+  let played = Filename.concat base "clip-played" in
+  let mp3 = Filename.concat base "clip.mp3" in
+  (* Three silent MPEG-1 Layer III frames at 128 kbps, 44.1 kHz stereo. *)
+  let frame = "\xff\xfb\x90\x00" ^ String.make 413 '\000' in
+  write mp3 (frame ^ frame ^ frame);
+  write ~perm:0o755 (Filename.concat players "curl")
+    (Printf.sprintf
+       "#!/bin/sh\n\
+        while [ \"$#\" -gt 0 ]; do\n\
+        \  if [ \"$1\" = \"-o\" ]; then output=\"$2\"; fi\n\
+        \  shift\n\
+        done\n\
+        cat > /dev/null\n\
+        cp %s \"$output\"\n\
+        printf '200\\naudio/mpeg'\n"
+       (Filename.quote mp3));
+  List.iter
+    (fun player ->
+      write ~perm:0o755 (Filename.concat players player)
+        (Printf.sprintf "#!/bin/sh\necho %s >> %s\n" player (Filename.quote played)))
+    [ "afplay"; "ffplay"; "mpg123"; "play"; "open"; "say" ];
+  write runtime_toml
+    {|[voice.tts]
+default_voice = "speaker"
+[[voice.tts.endpoints]]
+id = "clip-fixture"
+kind = "openai_compat"
+model = "speech"
+base_url = "https://voice.invalid"
+api_key_env = "MASC_TEST_CLIP_KEY"
+enabled = true
+
+[voice.local_playback]
+enabled = true
+|};
+  Unix.putenv "MASC_TEST_CLIP_KEY" "fixture-clip-key";
+  Config_dir_resolver.reset ();
+  let path = Sys.getenv "PATH" in
+  Fun.protect ~finally:(fun () -> Unix.putenv "PATH" path) @@ fun () ->
+  Unix.putenv "PATH" (players ^ ":/bin");
+  Eio_main.run @@ fun env ->
+  Eio.Switch.run @@ fun sw ->
+  Process_eio.init
+    ~cwd_default:(Eio.Stdenv.cwd env)
+    ~proc_mgr:(Eio.Stdenv.process_mgr env)
+    ~clock:(Eio.Stdenv.clock env);
+  Eio_context.with_test_env
+    ~net:(Eio.Stdenv.net env)
+    ~clock:(Eio.Stdenv.clock env)
+    ~mono_clock:(Eio.Stdenv.mono_clock env)
+    ~sw
+    (fun () ->
+      let json =
+        Masc.Keeper_tool_voice_runtime.handle_voice_tool
+          ~config:(Masc.Workspace.default_config base)
+          ~meta
+          ~authorize_external_effect:allow_external_effect
+          ~name:"keeper_voice_clip"
+          ~args:(`Assoc [ "message", `String "보내기만 하는 음성입니다." ])
+          ()
+        |> Yojson.Safe.from_string
+      in
+      Alcotest.(check (option string))
+        (Printf.sprintf "status (%s)" (Yojson.Safe.to_string json))
+        (Some "synthesized") (field json "status");
+      Alcotest.(check (option string)) "no playback was tried" None
+        (field json "local_playback_status");
+      Alcotest.(check bool) "no player ran" false (Sys.file_exists played);
+      match field json "attachment_id" with
+      | None -> Alcotest.fail "the clip has no attachment_id"
+      | Some id ->
+        let store = Attachment_store.create ~base_path:base in
+        (match Attachment_store.get_meta store ~id with
+         | Ok (Some (stored : Attachment_store.meta)) ->
+           Alcotest.(check string) "an MP3, read from the bytes" "audio/mpeg"
+             stored.mime_type;
+           Alcotest.(check bool) "the Keeper's ephemeral file" true
+             (stored.retention = Attachment_store.Ephemeral { keeper = "speaker" })
+         | Ok None -> Alcotest.fail "the clip is not in the attachment store"
+         | Error error -> Alcotest.fail (Attachment_store.get_error_to_string error)))
+
 let check_mcp_browser_audio ~reply ~check_calls ~mp3 =
   let module Speak = Masc.Voice_speak in
   let tts =
@@ -431,6 +518,8 @@ let () =
             test_a_clip_nobody_played_is_synthesized
         ; Alcotest.test_case "a clip this host played is spoken" `Quick
             test_a_clip_this_host_played_is_spoken
+        ; Alcotest.test_case "a clip to send is kept and not played" `Quick
+            test_a_clip_is_kept_and_not_played
         ; Alcotest.test_case "the status words read back" `Quick
             test_the_status_words_read_back
         ; Alcotest.test_case "runtime voice distinguishes private provider failures" `Quick

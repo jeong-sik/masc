@@ -471,7 +471,7 @@ let keeper_arguments fixture (schema : Masc_domain.tool_schema) =
   | "tool_execute" ->
       `Assoc
         [ ("argv", `List [ `String "pwd" ]); ("timeout_sec", `Float 5.0) ]
-  | "keeper_voice_speak" ->
+  | "keeper_voice_speak" | "keeper_voice_clip" ->
       `Assoc [ ("message", `String "tool matrix hello") ]
   | "keeper_voice_listen" ->
       `Assoc [ ("timeout_seconds", `Float 1.0) ]

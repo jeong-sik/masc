@@ -7,7 +7,8 @@
     + the [command_to_string] match), both compiler-checked. *)
 
 type voice_command =
-  | Speak
+  | Speak  (** Say it out loud on this host. *)
+  | Clip  (** Make a clip to send; nothing plays here. *)
   | Listen
   | Agent
 

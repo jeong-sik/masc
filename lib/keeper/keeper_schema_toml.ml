@@ -22,6 +22,7 @@ let sandbox_stop = schema_of_name Keeper_tool_name.(to_string Keeper_sandbox_sto
 let status = schema_of_name Keeper_tool_name.(to_string Keeper_status)
 let audit = schema_of_name Keeper_tool_name.(to_string Keeper_audit)
 let up = schema_of_name Keeper_tool_name.(to_string Keeper_up)
+let runtime_assign = schema_of_name Keeper_tool_name.(to_string Keeper_runtime_assign)
 let delegate = schema_of_name Keeper_tool_name.(to_string Keeper_delegate)
 let delegate_status = schema_of_name Keeper_tool_name.(to_string Keeper_delegate_status)
 let delegate_status_many = schema_of_name Keeper_tool_name.(to_string Keeper_delegate_status_many)

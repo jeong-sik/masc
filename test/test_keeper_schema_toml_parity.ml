@@ -38,7 +38,8 @@ let test_the_published_order_is_unchanged () =
       "masc_keeper_delegate_status"; "masc_keeper_delegate_status_many";
       "masc_keeper_delegate_targets";
       "masc_keeper_down"; "masc_keeper_list";
-      "masc_keeper_msg"; "masc_keeper_reset"; "masc_keeper_sandbox_start";
+      "masc_keeper_msg"; "masc_keeper_reset"; "masc_keeper_runtime_assign";
+      "masc_keeper_sandbox_start";
       "masc_keeper_sandbox_stop"; "masc_keeper_status"; "masc_keeper_up" ]
     (List.map (fun (s : Masc_domain.tool_schema) -> s.name) published)
 ;;

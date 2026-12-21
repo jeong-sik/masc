@@ -2704,6 +2704,11 @@ let internal_descriptors : t list =
       ~readonly:false
   ; masc_keeper_descriptor ~keeper_model_projection:Operator_only "up" Keeper_tool_name.(to_string Keeper_up)
       ~readonly:false
+  ; masc_keeper_descriptor
+      ~keeper_model_projection:Operator_only
+      "runtime_assign"
+      Keeper_tool_name.(to_string Keeper_runtime_assign)
+      ~readonly:false
   ; masc_keeper_descriptor ~keeper_model_projection:Operator_only "msg" Keeper_tool_name.(to_string Keeper_msg)
       ~readonly:false
   ]

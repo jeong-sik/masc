@@ -59,6 +59,7 @@ let public_mcp_surface_tools =
   ; "masc_keeper_waiting_inventory"
   ; "masc_keeper_up"
   ; "masc_keeper_down"
+  ; "masc_keeper_runtime_assign"
   ; (* [masc_keeper_msg] is the operator's front door for sending a keeper a
        direct message: submit -> operation_id, then poll
        [masc_keeper_delegate_status]. It already had a real handler

@@ -1031,6 +1031,14 @@ That table is the only place Keeper-to-runtime routing is decided. A lane with
 the same name takes precedence over a plain runtime id, so check whether a lane
 by that name exists before assuming the id you wrote is the one that runs.
 
+An MCP client can write one operator Keeper's line with
+`masc_keeper_runtime_assign(name="reviewer", runtime_id="<provider>.<model>")`.
+It works from an Admin browser session, or from a PAT whose owner is an Admin
+and whose scope names `use_tool`, `manage_operator_keeper` and
+`manage_own_keeper`; a PAT with scope `all` is refused. An id the Keeper cannot
+run on is refused with the ids it can take, and nothing is written. A person's
+Keeper takes its runtime through `masc_my_keeper_assign`.
+
 The seed includes an opt-in `reviewer-failover` lane with Codex, Z.AI and
 Antigravity candidates on separate providers. Existing workspaces retain their
 own configuration: adding the lane to the seed does not change a running

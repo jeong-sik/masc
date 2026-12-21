@@ -963,6 +963,127 @@ let test_runtime_assignment_writer_clears_assignment () =
       (Runtime.runtime_id_for_keeper "routingtest"))
 ;;
 
+(* RFC operator-keeper-runtime-over-mcp D2: the MCP tool checks the value
+   with the owner-scoped resolver, then writes through the same transaction
+   and commit as masc_keeper_up, reading the previous entry inside it. *)
+module Assign = Keeper_runtime_assign
+
+let assignments_line path keeper =
+  Fs_compat.load_file path
+  |> String.split_on_char '\n'
+  |> List.find_opt (fun line -> String.starts_with ~prefix:(keeper ^ " = ") line)
+;;
+
+let test_assign_tool_moves_one_keeper_and_keeps_the_others () =
+  with_runtime_file (fun path ->
+    (match Assign.assign ~runtime_config_path:path ~keeper_name:"routingtest" ~runtime_id:"runpod_mtp.qwen" with
+     | Assign.Committed { previous; runtime_id } ->
+       Alcotest.(check (option string)) "previous read in the transaction" (Some "openai.gpt") previous;
+       Alcotest.(check string) "runtime written" "runpod_mtp.qwen" runtime_id
+     | Assign.Unchanged _ | Assign.Unknown_runtime _ | Assign.Runtime_unavailable _
+     | Assign.Write_failed _ -> Alcotest.fail "expected the assignment to commit");
+    Alcotest.(check (option string))
+      "the keeper's line moved"
+      (Some {|routingtest = "runpod_mtp.qwen"|})
+      (assignments_line path "routingtest");
+    Alcotest.(check (option string))
+      "another keeper's line stays"
+      (Some {|budgettest = "openai.gpt"|})
+      (assignments_line path "budgettest");
+    Alcotest.(check (option string))
+      "in-process assignment cache follows"
+      (Some "runpod_mtp.qwen")
+      (Runtime.runtime_id_for_keeper "routingtest"))
+;;
+
+let test_assign_tool_gives_a_keeper_its_first_entry () =
+  with_runtime_file (fun path ->
+    match Assign.assign ~runtime_config_path:path ~keeper_name:"newkeeper" ~runtime_id:"openai.gpt" with
+    | Assign.Committed { previous; _ } ->
+      Alcotest.(check (option string)) "no entry before" None previous;
+      Alcotest.(check (option string))
+        "entry written"
+        (Some {|newkeeper = "openai.gpt"|})
+        (assignments_line path "newkeeper")
+    | Assign.Unchanged _ | Assign.Unknown_runtime _ | Assign.Runtime_unavailable _
+    | Assign.Write_failed _ -> Alcotest.fail "expected the first entry to commit")
+;;
+
+let test_assign_tool_leaves_the_same_runtime_unwritten () =
+  with_runtime_file (fun path ->
+    let before = Fs_compat.load_file path in
+    (match Assign.assign ~runtime_config_path:path ~keeper_name:"routingtest" ~runtime_id:"openai.gpt" with
+     | Assign.Unchanged { runtime_id } ->
+       Alcotest.(check string) "the runtime it already had" "openai.gpt" runtime_id
+     | Assign.Committed _ | Assign.Unknown_runtime _ | Assign.Runtime_unavailable _
+     | Assign.Write_failed _ -> Alcotest.fail "expected no change");
+    Alcotest.(check string) "runtime.toml untouched" before (Fs_compat.load_file path))
+;;
+
+let test_assign_tool_refuses_an_unknown_runtime_with_the_choices () =
+  with_runtime_file (fun path ->
+    let before = Fs_compat.load_file path in
+    (match Assign.assign ~runtime_config_path:path ~keeper_name:"routingtest" ~runtime_id:"missing.runtime" with
+     | Assign.Unknown_runtime { runtime_id; choices } ->
+       Alcotest.(check string) "the id asked for" "missing.runtime" runtime_id;
+       Alcotest.(check bool) "the default is a choice" true (List.mem "runpod_mtp.qwen" choices);
+       Alcotest.(check bool) "the other runtime is a choice" true (List.mem "openai.gpt" choices);
+       Alcotest.(check bool) "the unknown id is not" false (List.mem "missing.runtime" choices)
+     | Assign.Committed _ | Assign.Unchanged _ | Assign.Runtime_unavailable _
+     | Assign.Write_failed _ -> Alcotest.fail "expected unknown_runtime");
+    Alcotest.(check string) "runtime.toml untouched" before (Fs_compat.load_file path))
+;;
+
+(* RFC operator-keeper-runtime-over-mcp D3: the tool leaves one
+   runtime_config_write row for every answer it gives, the refusals too. *)
+let test_assign_tool_leaves_one_audit_row_per_answer () =
+  Eio_main.run @@ fun env ->
+  Fs_compat.set_fs (Eio.Stdenv.fs env);
+  Fun.protect ~finally:Fs_compat.clear_fs @@ fun () ->
+  let runtime_snapshot = Runtime.For_testing.snapshot () in
+  Fun.protect ~finally:(fun () -> Runtime.For_testing.restore runtime_snapshot) @@ fun () ->
+  with_model_catalog_content runtime_route_model_catalog @@ fun () ->
+  with_temp_dir "runtime-assign-audit" @@ fun root ->
+  Masc_test_deps.with_workspace root @@ fun () ->
+  let path = Config_dir_resolver.runtime_toml_path_for_base_path ~base_path:root in
+  Fs_compat.mkdir_p (Filename.dirname path);
+  write_file path runtime_config;
+  (match Runtime.init_default ~config_path:path with
+   | Ok () -> ()
+   | Error msg -> Alcotest.failf "runtime init_default failed: %s" msg);
+  let config = Workspace.default_config root in
+  let keeper =
+    match Keeper_id.Keeper_name.of_string "routingtest" with
+    | Ok name -> name
+    | Error msg -> Alcotest.failf "keeper name: %s" msg
+  in
+  let call runtime_id =
+    Keeper_runtime_assign.handle
+      ~judged_keeper:(Some keeper)
+      ~config
+      ~agent_name:"operator-mcp"
+      (`Assoc [ "name", `String "routingtest"; "runtime_id", `String runtime_id ])
+    |> Tool_result.is_success
+  in
+  Alcotest.(check (list bool))
+    "commit, same again, unknown id"
+    [ true; true; false ]
+    [ call "runpod_mtp.qwen"; call "runpod_mtp.qwen"; call "missing.runtime" ];
+  let outcomes =
+    Audit_log.read_entries ~n:50 config
+    |> List.filter (fun (entry : Audit_log.audit_entry) ->
+      entry.action = Audit_log.RuntimeConfigWrite
+      && String.equal entry.agent_id "operator-mcp")
+    |> List.sort (fun (a : Audit_log.audit_entry) b -> Float.compare a.timestamp b.timestamp)
+    |> List.map (fun (entry : Audit_log.audit_entry) ->
+      Yojson.Safe.Util.(entry.details |> member "outcome" |> to_string))
+  in
+  Alcotest.(check (list string))
+    "one row per answer"
+    [ "committed"; "unchanged"; "unknown_runtime" ]
+    outcomes
+;;
+
 (* #46981 -- [runtime] written as an inline table, the way an operator may
    write it by hand. The fixture's two runtime tables are swapped for the
    inline spelling; everything below them is the same file. *)
@@ -5072,6 +5193,16 @@ let () =
             "dashboard runtime assignment clear validates and refreshes cache"
             `Quick
             test_runtime_assignment_writer_clears_assignment
+        ; test_case "the assign tool moves one keeper and keeps the others" `Quick
+            test_assign_tool_moves_one_keeper_and_keeps_the_others
+        ; test_case "the assign tool gives a keeper its first entry" `Quick
+            test_assign_tool_gives_a_keeper_its_first_entry
+        ; test_case "the assign tool leaves the same runtime unwritten" `Quick
+            test_assign_tool_leaves_the_same_runtime_unwritten
+        ; test_case "the assign tool refuses an unknown runtime with the choices" `Quick
+            test_assign_tool_refuses_an_unknown_runtime_with_the_choices
+        ; test_case "the assign tool leaves one audit row per answer" `Quick
+            test_assign_tool_leaves_one_audit_row_per_answer
         ; test_case "runtime and egress publish one final revision" `Quick
             test_runtime_and_egress_change_share_the_published_revision
         ; test_case "an assignment under an inline runtime table is edited in place"

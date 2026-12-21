@@ -20,6 +20,7 @@ type t =
   | Keeper_list
   | Keeper_msg
   | Keeper_reset
+  | Keeper_runtime_assign
   | Keeper_sandbox_start
   | Keeper_sandbox_stop
   | Keeper_status

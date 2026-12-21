@@ -443,6 +443,7 @@ let test_keeper_management_projection_is_explicit () =
     ; "masc_keeper_status"
     ; "masc_keeper_down"
     ; "masc_keeper_up"
+    ; "masc_keeper_runtime_assign"
     ]
 ;;
 
@@ -1834,6 +1835,7 @@ let cluster_projection_table =
   ; "masc_keeper_down", "tool_masc_keeper_dispatch"
   ; "masc_keeper_delegate", "tool_masc_keeper_dispatch"
   ; "masc_keeper_up", "tool_masc_keeper_dispatch"
+  ; "masc_keeper_runtime_assign", "tool_masc_keeper_dispatch"
     (* The ask family rides the misc dispatcher: its schemas live in
        [Tool_schemas_misc.schemas], so the descriptor and the in-process route
        are the misc cluster's. *)

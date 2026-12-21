@@ -14,6 +14,7 @@ val sandbox_stop : Masc_domain.tool_schema
 val status : Masc_domain.tool_schema
 val audit : Masc_domain.tool_schema
 val up : Masc_domain.tool_schema
+val runtime_assign : Masc_domain.tool_schema
 val delegate : Masc_domain.tool_schema
 val delegate_status : Masc_domain.tool_schema
 val delegate_cancel : Masc_domain.tool_schema

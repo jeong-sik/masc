@@ -138,8 +138,10 @@ TOML 은 지금 키를 그대로 두고 `owner` 하나를 더한다. 파서가 �
 
 지금 디스크에 있는 패치 파일은 `owner` 가 없으므로 그대로 읽힌다. 옮기는 코드도, 다시 쓰는 일도 없다.
 
-GraphQL `Patch` 의 `operatorAuthority: Boolean!` 은 union `authority` 로 바꾼다.
-`OperatorPatch`, `OwnedPatch { owner, mine }`, `SharedPatch` 셋이다. 부르는 쪽이 고칠 수 있는지는 `editable` 로 준다.
+GraphQL `Patch` 의 `operatorAuthority: Boolean!` 은 interface `authority: PatchbayPatchAuthority!` 로 바꾼다.
+구현 타입은 `PatchbayOperatorPatch`, `PatchbayOwnedPatch { owner, mine }`, `PatchbaySharedPatch` 셋이다.
+부르는 쪽이 고칠 수 있는지는 셋이 같이 가진 `editable` 로 준다. GraphQL 은 필드 없는 object type 을 받지 않아 union 으로 하지 않는다.
+편집기가 보내는 초안은 `owner` 줄이 없다. 초안의 권한은 저장된 같은 id 의 패치에 대어 저장 법칙으로 정한다.
 
 ### 2.2 누가 무엇을 저장하고 지우나
 
@@ -187,14 +189,15 @@ bool 을 판정 안에 두어 증명이 그 값까지 덮는다. 패치 권한�
   `Cable.direct`). 표는 Keeper 가 있을 때다.
 - 주인 u 의 상태는 runtime 이 권한 기록에서 `User_id` 로 읽는다.
   지금은 받는 Keeper 를 이름마다 zone 을 새로 읽어 판정한다(`runtime_account_access.ml:619`).
-  L3 는 사건 하나를 나눌 때 zone 을 한 번 읽고, 그 snapshot 으로 `trusted_engine_keeper_admission`(mli:424)과
-  주인 상태(지금 내보내지 않는 `principal_active_and_unheld`, `:586` 을 내보낸다)를 함께 읽는다.
+  L2a 는 사건 하나를 나눌 때 zone 을 한 번 읽는다(`Runtime_account_access.read_once`).
+  그 읽기 하나로 받는 Keeper 의 주인(`engine_keeper_admission_of`)과 패치 주인 상태(`patch_owner_standing_of`)를 함께 읽는다.
 - 주인 상태는 이렇게 정한다.
   - zone 을 못 읽으면 `Unread_owner`. 판정은 `Await` 다(`authoritative_read_only`).
   - 기록에 없는 사람, `User_id` 로 읽히지 않는 글자는 `Inactive`. `is_active` 가 없는 id 에 거짓을 준다(`authz_principal_state.ml:66-69`).
   - 다계정으로 내걸지 않은 서버(`Unpublished`, `Host_tool`)에서도 `Inactive` 다. 거기서는 사람의 Keeper 가 돌지 않는다.
     `Await` 로 두면 내걸림이 오지 않는 서버에서 그 출처의 사건이 영영 기다린다(`patchbay_runtime.ml:1734-1749`).
-    L3 는 다계정 서버가 내걸기 전에 패치를 나누는지 확인한다. 나눈다면 그 창의 `Owned` 사건은 `Await` 로 둔다.
+    다계정 서버는 내건 뒤에 엔진을 띄운다(`server_accounts.ml` 의 `Runtime_account_access.publish` 다음 `start_engine`).
+    그래서 내걸기 전에 패치를 나누는 창은 없다.
 - 그룹 케이블은 구성원마다 이 판정으로 고른다. `Owned u` 의 그룹 케이블은 운영자 Keeper 와 u 의 개인 Keeper 에게 간다.
 - 통과 기록의 까닭은 둘을 더한다. `owner_mismatch` 와 `patch_owner_inactive` 다.
   `operator_patch_required` 는 그대로 둔다. 옛 통과 기록은 그대로 읽힌다.
@@ -266,7 +269,7 @@ Definition admission {U} (same : U -> U -> bool) (standing_of : U -> standing)
 ### 2.6 대시보드
 
 - 패치베이 편집기는 `editable = false` 인 패치를 보기 모드로만 연다. 패치 카드에 주인을 적는다.
-- `operatorAuthority` 를 읽던 패치베이 Relay 조각은 L2 에서 `authority` 로 바꾼다.
+- `operatorAuthority` 를 읽던 패치베이 Relay 조각은 L2c 에서 `authority` 로 바꾼다.
   Add-on 웹훅 화면의 `operatorAuthority` 는 Add-on 선언의 다른 칸이라 건드리지 않는다.
 
 ### 2.7 보이는 범위
@@ -300,19 +303,29 @@ native stack 하나로 쌓는다. 각 층은 아래층 위에서 빌드된다.
 
 | 층 | 하는 일 | 끝나면 보이는 것 |
 |---|---|---|
-| L1 | Rocq `admission` 과 다시 말할 정리들(2.3). 엔진은 아직 `Operator`·`Shared` 와 지금의 받는 쪽만 넘긴다 | 동작이 그대로다. `rocq-proofs` 가 새 법칙과 추출을 본다 |
-| L2 | `caller` 셋, `patch_authority`, TOML `owner`, 2.2 표의 저장·지우기 권한, 서버가 적는 `owner`. GraphQL `authority`·`editable` 과 패치베이 Relay 조각 | Member 가 저장한 새 패치에 `owner` 가 적힌다. 남의 `Owned` 패치 고치기가 거절된다 |
-| L3 | runtime 이 주인 상태와 받는 쪽을 읽어 `admission` 에 넘긴다. 통과 기록 까닭 둘. 큐 줄 bool 의 뜻(2.4) | Member 의 패치가 그 사람의 개인 Keeper 큐에 줄을 넣고, 그 Keeper 가 턴을 연다 |
+| L1 | Rocq `admission` 과 다시 말할 정리들(2.3). 엔진은 아직 `Operator`·`Shared` 와 지금의 받는 쪽만 넘긴다 | 동작이 그대로다. `rocq-proofs` 가 새 법칙과 추출을 본다(#61413) |
+| L2a | runtime 이 주인 상태를 읽어 `admission` 에 넘긴다. 엔진이 막은 줄에 판정의 까닭을 싣는다. 통과 기록 까닭 둘 | 동작이 그대로다. 막힌 줄의 기록이 판정의 까닭을 그대로 적는다 |
+| L2b | `caller` 셋, `patch_authority`, TOML `owner`, 2.2 표의 저장·지우기 권한, 서버가 적는 `owner` | Member 가 저장한 새 패치에 `owner` 가 적히고, 그 패치가 그 사람의 개인 Keeper 큐에 보증과 함께 줄을 넣어 턴을 연다. 남의 `Owned` 패치 고치기가 거절된다 |
+| L2c | GraphQL `authority`·`editable` 과 패치베이 Relay 조각 | GraphQL 로 패치의 주인과 고칠 수 있는지를 읽는다 |
+| L3 | 큐 줄 bool 의 OCaml 이름과 설명(2.4) | 이름이 뜻과 맞는다. 동작은 그대로다 |
 | L4 | MCP 도구 셋(2.5). `account-server-mcp.md`·`patchbay-walkthrough.md` 고침 | Claude Code 에서 MCP 로 패치를 읽고 저장하고 지운다 |
 | L5 | 대시보드 편집기의 주인 표시와 보기 모드 | 남의 패치를 열면 보기 모드다 |
+
+L2a 를 처음 순서(L3)에서 L2b 아래로 내렸다. 처음 순서대로 L2b 만 병합되면 사람의 새 패치가 L3 전까지 어느 Keeper 에도 닿지 않는다.
+주인 상태를 읽지 않으면 판정이 모든 주인을 `Inactive` 로 보기 때문이다. 층마다 혼자 병합돼도 동작이 끊기지 않게 순서를 바꿨다.
+큐 줄 bool 은 판정의 `Allow vouched` 에서 바로 나오므로, 2.4 의 새 뜻은 L2b 에서 이미 성립한다. L3 는 이름과 설명만 맞춘다.
 
 ## 6. 확인 방법
 
 시험은 새로 생기는 동작만 본다.
 
 - **L1:** `admission` 이 2.3 표의 칸마다 같은 판정을 낸다는 정리와, 다시 말한 정리들을 증명한다. 추출 일치는 `rocq-proofs` 가 본다.
-- **L2:** 사람 A 가 새 패치를 저장하면 파일에 `owner = A` 가 있다. B 의 저장과 지우기는 거절된다.
+- **L2a:** 엔진이 막은 줄에 판정의 까닭을 싣는다. 켜진 사람은 `Active`, 꺼진 사람은 `Inactive` 다.
+  한 읽기가 bob 을 `Inactive` 로 읽으면 bob 의 Keeper 주인도 꺼졌다고 읽는다. 앞선 읽기는 읽은 대로 답한다.
+- **L2b:** 사람 A 가 새 패치를 저장하면 파일에 `owner = A` 가 있다. B 의 저장과 지우기는 거절된다.
   A 가 `owner = B` 를 적어 보내면 거절된다. 서비스의 새 패치는 `Shared` 다. 운영자는 A 의 패치를 지울 수 있고 고칠 수 없다.
+  엔진은 켜진 A 의 패치를 A 의 Keeper 에 보증해 넘기고, B 의 Keeper 에는 `owner mismatch` 로 막는다. 꺼진 A 의 패치는 모든 Keeper 에서 막힌다.
+- **L2c:** 주인과 다른 사람, 운영자가 저장된 패치와 주인 줄 없는 초안을 읽을 때 `mine`·`editable` 이 저장 법칙과 같다.
 - **L3:** 시나리오 시험 하나가 다섯을 본다.
   A 의 패치 → A 의 개인 Keeper 큐에 bool 참인 줄이 들어가고 턴이 열린다.
   B 의 패치 → A 의 개인 Keeper 에 넣지 않고 `owner_mismatch` 가 남는다.
@@ -341,3 +354,5 @@ native stack 하나로 쌓는다. 각 층은 아래층 위에서 빌드된다.
   주인 상태를 못 읽을 때와 없는 사람일 때를 나눴다. zone 을 사건마다 한 번 읽는다. 없는 Keeper, 손으로 고친 `owner`, 큐 줄 옮기기를 적었다.
 - 2026-12-21: L1 을 쓰며 법칙 이름을 맞췄다. `admit` 는 증명 검사가 막는 낱말이라 `admission` 이다.
   받는 쪽 타입은 `receiver` 다. 주인 상태는 함수 `standing_of` 로 받아 `Owned u` 일 때만 읽는다.
+- 2026-12-21: L1 병합 뒤 순서를 고쳤다. 주인 상태 읽기와 통과 기록 까닭을 L2a 로 내려 주인 적기(L2b)보다 먼저 둔다.
+  GraphQL 보기는 L2c 로 나눴다. GraphQL 은 필드 없는 object type 을 받지 않아 union 대신 `editable` 을 가진 interface 로 한다.

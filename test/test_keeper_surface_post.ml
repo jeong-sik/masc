@@ -789,8 +789,8 @@ let test_slack_mentions_require_stable_ids () =
       (`Assoc [ "mention_user_ids", `List [ `String "Vincent" ] ])
   with
   | Error message ->
-    check bool "error points to participant ids" true
-      (Astring.String.is_infix ~affix:"participant roster" message)
+    check bool "error points to participant and member ids" true
+      (Astring.String.is_infix ~affix:"participants or members" message)
   | Ok _ -> fail "Slack display name became a mention id"
 
 let test_discord_mentions_reject_broad_or_named_targets () =

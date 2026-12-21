@@ -328,8 +328,8 @@ val step_trigger :
     [receiver keeper] says whose Keeper [keeper] is: the operator's
     ([Open]), a person's ([Person]), one whose owner is disabled, or not
     read yet ([Unread]); absent, every Keeper is [Open]. [owner_standing]
-    reads the standing of a patch's owner; absent, every owner is
-    [Inactive]. {!Patchbay_loop_laws.Recipients.admission} decides from these
+    reads the standing of a patch's owner, and only for a patch that has
+    an owner; absent, every owner is [Inactive]. {!Patchbay_loop_laws.Recipients.admission} decides from these
     and the patch's authority whether the patch's row reaches the Keeper.
     A cable of a patch that is not admitted into that Keeper's inbox
     answers [Withheld_from_keeper] and delivers nothing. In a group such a

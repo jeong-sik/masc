@@ -734,8 +734,9 @@ Proof.
     + intros [[Bad _]|[[Bad _]|[w [Bad _]]]]; easy.
 Qed.
 
-(** A row that opens a turn came from the operator or from the person
-    whose Keeper receives it. *)
+(** A row that carries the vouched flag, the only row a person's Keeper
+    opens a turn for, came from the operator or from the person whose
+    Keeper receives it. *)
 Theorem vouched_by_owner a r :
   admission a r = Allow true ->
   a = Operator \/ exists u, a = Owned u /\ standing_of u = Active /\ r tt = Person u.
@@ -788,9 +789,48 @@ Proof.
   - destruct (r tt); split; try discriminate; intros (w&x&Bad&_); discriminate.
 Qed.
 
-Theorem inactive_owner u r :
-  standing_of u = Inactive -> admission (Owned u) r = Withhold Patch_owner_inactive.
-Proof. intro Stopped. unfold admission. now rewrite Stopped. Qed.
+(** A stopped owner's patch reaches no one, whatever the receiver. *)
+Theorem inactive_iff a r :
+  admission a r = Withhold Patch_owner_inactive <->
+    exists u, a = Owned u /\ standing_of u = Inactive.
+Proof.
+  unfold admission. destruct a as [|u|].
+  - split; [discriminate|intros (u&Bad&_); discriminate].
+  - destruct (standing_of u) eqn:Standing.
+    + split; [|intros (w&Hw&Stopped); injection Hw as <-; congruence].
+      destruct (r tt) as [|v| |]; try discriminate.
+      destruct (same u v); discriminate.
+    + split; [intros _; eauto|reflexivity].
+    + split; [discriminate|intros (w&Hw&Stopped); injection Hw as <-; congruence].
+  - split; [destruct (r tt); discriminate|intros (u&Bad&_); discriminate].
+Qed.
+
+(** A Keeper that is not open to every patch, and is not the patch owner's
+    own, needs an operator's patch. *)
+Theorem operator_required_iff a r :
+  admission a r = Withhold Operator_patch_required <->
+    (a = Shared /\ (r tt = Disabled \/ exists v, r tt = Person v)) \/
+    (exists u, a = Owned u /\ standing_of u = Active /\ r tt = Disabled).
+Proof.
+  unfold admission. destruct a as [|u|].
+  - split; [discriminate|intros [[Bad _]|(u&Bad&_)]; discriminate].
+  - destruct (standing_of u) eqn:Standing.
+    + destruct (r tt) as [|v| |] eqn:Reached.
+      * split; [discriminate|intros [[Bad _]|(w&_&_&Bad)]; discriminate].
+      * split; [destruct (same u v); discriminate|].
+        intros [[Bad _]|(w&_&_&Bad)]; discriminate.
+      * split; [intros _; right; eauto|reflexivity].
+      * split; [discriminate|intros [[Bad _]|(w&_&_&Bad)]; discriminate].
+    + split; [discriminate|intros [[Bad _]|(w&Hw&Active'&_)]; [discriminate|]].
+      injection Hw as <-. congruence.
+    + split; [discriminate|intros [[Bad _]|(w&Hw&Active'&_)]; [discriminate|]].
+      injection Hw as <-. congruence.
+  - destruct (r tt) as [|v| |] eqn:Reached.
+    + split; [discriminate|intros [[_ [Bad|(v&Bad)]]|(u&Bad&_)]; discriminate].
+    + split; [intros _; left; eauto|reflexivity].
+    + split; [intros _; left; auto|reflexivity].
+    + split; [discriminate|intros [[_ [Bad|(v&Bad)]]|(u&Bad&_)]; discriminate].
+Qed.
 End Admission.
 
 Definition admitted v := match v with Allow _ => true | Await | Withhold _ => false end.

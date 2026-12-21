@@ -1000,8 +1000,9 @@ membership intact while filtering the receivers for each patch.
 `Recipients.admission` filters them by the patch's authority (an
 operator's, a person's own, or shared), the owner's standing and whose
 Keeper each receiver is. `Recipients.vouched_by_owner` shows that a row
-that opens a turn comes from an operator's patch or from the receiving
-Keeper's own active owner. An
+carrying the vouched flag, the only row a person's Keeper opens a turn
+for, comes from an operator's patch or from the receiving Keeper's own
+active owner. An
 incomplete group quorum contributes no edge. Static inspection and saving
 retain the conservative graph with every possible member.
 `delivered_cannot_return` assumes that later edges belong to the same

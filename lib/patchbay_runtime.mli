@@ -9,9 +9,10 @@
       ({!deliver_to_keeper}). Every wake takes this path; the cable's wake
       decides only when the Keeper is woken for the row.
     - [Withheld_from_keeper] -> nothing is delivered. A person's Keeper takes
-      rows only from patches that declare [operator_authority = true]
-      ({!Runtime_account_access.engine_keeper_admission} names it). While
-      whose Keeper it is cannot be read, every Keeper is so restricted, and
+      rows only from a patch with authority over it
+      ({!Patchbay_loop_laws.Recipients.admission};
+      {!Runtime_account_access.engine_keeper_admission} names whose Keeper
+      it is). While whose Keeper it is cannot be read, the patch waits, and
       the line says the owner was not read. A kept source retries unless
       the Keeper's file is known to be absent.
     - [Withheld_delivery_unread] -> the group cannot fill its open
@@ -226,9 +227,10 @@ val deliver_to_keeper :
     Keeper that runs when the row arrives is shown it at its next tool
     boundary ({!Keeper_arrived_stimuli}). [now] is the routing time; it is
     the row's arrival time.
-    [operator_authority] says whether the cable's patch declares
-    [operator_authority = true]; the row records it, and a person's Keeper
-    opens an autonomous turn for the row only when it is true.
+    [operator_authority] says whether the cable's patch vouched for this
+    Keeper's turn ({!Patchbay_loop_laws.Recipients.admission}); the row
+    records it, and a person's Keeper opens an autonomous turn for the row
+    only when it is true.
 
     One event is one row per Keeper. [Already_held] means the queue holds
     the event or a turn already took it; the reaction ledger is read from the

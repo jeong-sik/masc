@@ -30,7 +30,8 @@ Print Assumptions Recipients.allow_iff.
 Print Assumptions Recipients.vouched_by_owner.
 Print Assumptions Recipients.await_iff.
 Print Assumptions Recipients.mismatch_iff.
-Print Assumptions Recipients.inactive_owner.
+Print Assumptions Recipients.inactive_iff.
+Print Assumptions Recipients.operator_required_iff.
 Print Assumptions Recipients.unowned_iff.
 Print Assumptions Recipients.unowned_vouched.
 Print Assumptions Recipients.targets_iff.

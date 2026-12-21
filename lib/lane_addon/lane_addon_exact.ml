@@ -1,25 +1,57 @@
 open Result.Syntax
 
-type role = User | Assistant
-type message = { role : role; text : string }
+type image = { media_type : string; data : string }
+type message =
+  | User of { text : string; images : image list }
+  | Assistant of string
 
 let request_keys = [ "kind"; "request_id"; "output"; "system"; "messages"; "schema"; "unconfigured" ]
 
-let message_of_json = function
-  | `Assoc fields when List.sort String.compare (List.map fst fields) = [ "role"; "text" ] ->
-    let* role = match List.assoc "role" fields with
-      | `String "user" -> Ok User
-      | `String "assistant" -> Ok Assistant
-      | _ -> Error "message role must be user or assistant"
-    in
-    (match List.assoc "text" fields with
-     | `String text -> Ok { role; text }
-     | _ -> Error "message text must be a string")
-  | _ -> Error "a message must be exactly {role, text}"
+let ordered_fields fields =
+  List.sort (fun (a, _) (b, _) -> String.compare a b) fields
 
-let message_to_json message =
-  `Assoc [ "role", `String (match message.role with User -> "user" | Assistant -> "assistant")
-         ; "text", `String message.text ]
+let image_of_json = function
+  | `Assoc fields ->
+    (match ordered_fields fields with
+     | [ "data", `String data; "media_type", `String media_type ] ->
+       (match Base64.decode data with
+        | Ok bytes when String.equal (Base64.encode_string bytes) data ->
+          (match Attachment_store.sniff_mime bytes with
+           | Some mime when Attachment_store.media_kind_of_mime mime = Attachment_store.Image
+                            && String.equal (Attachment_store.mime_to_string mime) media_type
+                            && Option.is_some (Attachment_store.detect_image_dimensions bytes) ->
+             Ok { media_type; data }
+           | Some _ | None -> Error "image header and media_type must identify the same supported image")
+        | Ok _ | Error _ -> Error "image data must be canonical Base64")
+     | _ -> Error "an image requires exactly data and media_type strings")
+  | _ -> Error "an image must be an object"
+
+let message_of_json = function
+  | `Assoc fields ->
+    (match ordered_fields fields with
+     | [ "role", `String "assistant"; "text", `String text ] -> Ok (Assistant text)
+     | [ "role", `String "user"; "text", `String text ] -> Ok (User { text; images = [] })
+     | [ "images", `List (_ :: _ as values); "role", `String "user"; "text", `String text ] ->
+       let rec read acc = function
+         | [] -> Ok (User { text; images = List.rev acc })
+         | value :: rest ->
+           let* image = image_of_json value in
+           read (image :: acc) rest
+       in
+       read [] values
+     | _ -> Error "expected user or assistant text, with optional nonempty images on user turns only")
+  | _ -> Error "a message must be an object"
+
+let message_to_json = function
+  | Assistant text -> `Assoc [ "role", `String "assistant"; "text", `String text ]
+  | User { text; images } ->
+    let image_json { media_type; data } =
+      `Assoc [ "media_type", `String media_type; "data", `String data ]
+    in
+    let fields = [ "role", `String "user"; "text", `String text ] in
+    `Assoc (match images with
+      | [] -> fields
+      | _ :: _ -> fields @ [ "images", `List (List.map image_json images) ])
 
 type unconfigured_policy =
   | Wait_when_unconfigured

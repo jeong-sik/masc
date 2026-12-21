@@ -172,40 +172,53 @@ let skip_size_refused ~size_refused (order : Slots.t Standing.exact_order) =
         | Slots.Cli_slot _ -> None)
       order.walk
 
-(* The order of [slots] at [now], and the HTTP slots a walk starting then
-   leaves out. [now] is read from the clock the walk orders by
-   ([Exact_lane_slots.walk]). *)
-let order_at ~now ~size_refused slots =
+(* Classify once for both admission checks. An earlier assistant turn rules
+   out CLI, but a later picture still has to rule out text-only HTTP. *)
+type input = Prompt of string | Conversation | Pictures
+
+let input_of_messages messages =
+  let rec read texts = function
+    | [] ->
+      (match texts with
+       | Some acc -> Prompt (String.concat "\n\n" (List.rev acc))
+       | None -> Conversation)
+    | Addon.User { text; images = [] } :: rest ->
+      read (Option.map (fun acc -> text :: acc) texts) rest
+    | Addon.Assistant _ :: rest -> read None rest
+    | Addon.User { images = _ :: _; text = _ } :: _ -> Pictures
+  in
+  read (Some []) messages
+
+(* A text-only target cannot judge a picture. Leave it out before ordering
+   seats or reading holds, so its local admission refusal cannot terminate
+   the request as invalid input. As for assistant history, the walk itself
+   records CLI slots as unfit. The receipt names excluded HTTP slots. *)
+let order_at ~now ~size_refused input slots =
+  let usable, excluded = List.fold_right (fun slot (kept, omitted) ->
+    match input, slot with
+    | Pictures, Slots.Http_slot slot when
+        not (Exact.projection_target slot.admitted_target).capabilities.supports_image_input ->
+      kept, slot.slot_id :: omitted
+    | (Conversation | Pictures), Slots.Cli_slot _ -> kept, omitted
+    | Prompt _, Slots.Cli_slot _ | _, Slots.Http_slot _ -> slot :: kept, omitted)
+    slots ([], []) in
   let order =
     Standing.order_exact ~now ~quota_scope_of:Slots.quota_scope_of
-      ~candidate_backpressure_of:Slots.candidate_backpressure_of slots
+      ~candidate_backpressure_of:Slots.candidate_backpressure_of usable
   in
-  order, skip_size_refused ~size_refused order
+  order, excluded @ skip_size_refused ~size_refused order
 
-(* The request as one prompt, for a one-shot CLI. [None] when the request has
-   an assistant turn, which one prompt cannot keep. *)
-let cli_prompt messages =
-  let rec texts acc = function
-    | [] -> Some (String.concat "\n\n" (List.rev acc))
-    | { Addon.role = User; text } :: rest -> texts (text :: acc) rest
-    | { Addon.role = Assistant; text = _ } :: _ -> None
-  in
-  texts [] messages
+let provider_message message =
+  let open Llm_provider.Types in
+  match message with
+  | Addon.Assistant text -> make_message ~role:Assistant [ text_block text ]
+  | Addon.User { text; images } ->
+    let image (item : Addon.image) =
+      Image { source = Base64 item.data; media_type = item.media_type }
+    in
+    make_message ~role:User (text_block text :: List.map image images)
 
-(* The slots [request] can be sent to. A request one prompt cannot keep
-   skips the lane's CLI slots (RFC exact-lane-walks-one-slot-list 3.4): they
-   are passed as unfit, so they neither wait for it nor keep it open. *)
-let usable_slots (request : Addon.request) slots =
-  match cli_prompt request.messages with
-  | Some (_ : string) -> slots
-  | None ->
-    List.filter
-      (function
-        | Slots.Http_slot (_ : Registry.selected_slot) -> true
-        | Slots.Cli_slot { runtime_id = _; runtime = _ } -> false)
-      slots
-
-let call ~before_dispatch ~admission_class ~cli_runner ~base_path ~slots ~size_refused ~schema
+let call ~before_dispatch ~admission_class ~cli_runner ~base_path ~slots ~size_refused ~schema ~input
     (request : Addon.request) ~validate =
   let requirement = Exact.make_output_requirement ~schema ~minimum_guarantee:Exact.Json_syntax in
   let messages =
@@ -213,11 +226,7 @@ let call ~before_dispatch ~admission_class ~cli_runner ~base_path ~slots ~size_r
       (Option.map
          (fun system -> Llm_provider.Types.make_message ~role:System [ Llm_provider.Types.text_block system ])
          request.system)
-    @ List.map
-        (fun (message : Addon.message) ->
-           let role = match message.role with User -> Llm_provider.Types.User | Assistant -> Llm_provider.Types.Assistant in
-           Llm_provider.Types.make_message ~role [ Llm_provider.Types.text_block message.text ])
-        request.messages
+    @ List.map provider_message request.messages
   in
   match Eio_context.get_net_opt (), Eio_context.get_clock_opt () with
   | None, _ | _, None ->
@@ -225,20 +234,18 @@ let call ~before_dispatch ~admission_class ~cli_runner ~base_path ~slots ~size_r
     { Addon.outcome = Addon.Call_refused (Addon.Provider_unavailable { detail })
     ; receipt = Receipt.not_walked ~declared:slots ~excluded:[] ~detail }
   | Some net, Some clock ->
-    (* The slots left out are read again as the walk starts, at its clock:
-       a hold that ended since the runner checked the lane leaves nothing
-       out. A skipped slot leaves no failure: the held slot keeps the
-       request open. *)
+    (* Recheck holds as the walk starts. A hold that ended since the runner
+       checked the lane no longer excludes a size-refused target. *)
     let _order, skipped =
-      order_at ~now:(Eio.Time.now clock) ~size_refused (usable_slots request slots)
+      order_at ~now:(Eio.Time.now clock) ~size_refused input slots
     in
     let walked = List.filter (fun slot -> not (List.mem (Slots.id slot) skipped)) slots in
     let guard dispatch = Eio.Fiber.check (); before_dispatch dispatch in
     let result =
       Slots.walk ?runner:cli_runner ~net ~clock ~base_dir:base_path ~admission_class ~messages ~requirement
-        ~cli_request:(Option.map (fun prompt ->
-          { Slots.system_prompt = Option.value request.system ~default:""; prompt })
-          (cli_prompt request.messages))
+        ~cli_request:(match input with
+          | Prompt prompt -> Some { Slots.system_prompt = Option.value request.system ~default:""; prompt }
+          | Conversation | Pictures -> None)
         ~before_measurement_dispatch:(fun _ -> guard Addon.Measurement)
         ~on_measurement_terminal:(fun _ -> Ok ())
         ~before_dispatch:(fun _ -> guard Addon.Generation)
@@ -297,8 +304,9 @@ let runner_with ~cli_runner ~base_path : Addon.runner =
   fun ~before_dispatch ~admission_class ~lane_key ~schema ~size_refused request ->
   Result.bind (resolve ~lane_key) (fun resolved ->
     let slots = Slots.of_resolved_lane resolved in
+    let input = input_of_messages request.messages in
     let call ~validate =
-      call ~before_dispatch ~admission_class ~cli_runner ~base_path ~slots ~size_refused ~schema request
+      call ~before_dispatch ~admission_class ~cli_runner ~base_path ~slots ~size_refused ~schema ~input request
         ~validate
     in
     match Eio_context.get_clock_opt () with
@@ -306,7 +314,7 @@ let runner_with ~cli_runner ~base_path : Addon.runner =
     | None -> Ok call
     | Some clock ->
       let order, skipped =
-        order_at ~now:(Eio.Time.now clock) ~size_refused (usable_slots request slots)
+        order_at ~now:(Eio.Time.now clock) ~size_refused input slots
       in
       (match every_slot_held ~skipped order with
        | Some until -> Error (Addon.Every_slot_held { until })

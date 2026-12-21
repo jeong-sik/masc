@@ -1062,12 +1062,35 @@ let test_conversation_is_retained_with_role_identity () =
 let test_conversation_rejects_ambiguous_or_unsupported_wire () =
   let fields = ["kind",`String "exact_output";"request_id",`String "wire";"output",`String "author"] in
   let message = `Assoc ["role",`String "user";"text",`String "question"] in
+  let picture role fields = `Assoc ["role",`String role;"text",`String "question";"images",`List [`Assoc fields]] in
+  let png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC" in
+  let inline = ["media_type",`String "image/png";"data",`String png] in
+  let with_picture options =
+    Exact.request_of_json
+      (`Assoc (fields @ ["messages", `List [picture "user" inline]] @ options))
+  in
+  let wait = require (with_picture []) in
+  let refuse = require (with_picture ["unconfigured", `String "refuse"]) in
+  check bool "an image request retains its refusal policy"
+    true (refuse.Exact.unconfigured = Exact.Refuse_when_unconfigured);
+  check bool "picture and policy both survive serialization" true
+    (require (Exact.request_of_json (Exact.request_to_json refuse)) = refuse);
+  check bool "switching the policy still changes the identity of a picture request"
+    false (String.equal (Exact.digest wait) (Exact.digest refuse));
+  check bool "an image does not relax policy validation"
+    true (Result.is_error (with_picture ["unconfigured", `String "invalid"]));
   List.iter (fun (label,value) -> check bool label true
     (Result.is_error (Exact.request_of_json (`Assoc (fields @ ["messages",`List [value]])))))
     ["untyped strings",`String "question";
      "system turn",`Assoc ["role",`String "system";"text",`String "question"];
      "tool turn",`Assoc ["role",`String "tool";"text",`String "question"];
-     "extra message field",`Assoc ["role",`String "user";"text",`String "question";"images",`List []];
+     "empty image list",`Assoc ["role",`String "user";"text",`String "question";"images",`List []];
+     "assistant image",picture "assistant" inline;
+     "duplicate image data",picture "user" (("data",`String png)::inline);
+     "remote image",picture "user" (("url",`String "https://example.org/a.png")::inline);
+     "invalid base64",picture "user" ["media_type",`String "image/png";"data",`String "*****"];
+     "truncated header",picture "user" ["media_type",`String "image/png";"data",`String "iVBORw0KGgo="];
+     "wrong media type",picture "user" ["media_type",`String "image/jpeg";"data",`String png];
      "duplicate speaker",`Assoc ["role",`String "user";"role",`String "assistant";"text",`String "question"];
      "duplicate text",`Assoc ["role",`String "user";"text",`String "a";"text",`String "b"];
      "non-text content",`Assoc ["role",`String "user";"text",`List []]];

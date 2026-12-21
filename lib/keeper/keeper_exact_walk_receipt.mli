@@ -23,7 +23,8 @@ val of_walk :
 (** The receipt of one {!Exact_lane_slots.walk}. [declared] is the lane's
     complete effective declaration in its order, not current configuration.
     [excluded] names the declared HTTP slots left out before the walk: for
-    the Add-on host, ones left out for a size refusal on record
+    the Add-on host, targets without the requested image capability or
+    ones left out for a size refusal on record
     (RFC-exact-request-skips-a-slot-that-refused-its-input 3.2); for the
     working-context Librarian, ones the request could not be written for.
 

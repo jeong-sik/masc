@@ -203,6 +203,7 @@ let start_server ?on_request_before_reply ~sw ~net ~clock behavior =
 let target_fixture_toml
       ~connect_timeout_s
       ~body_timeout_s
+      ?supports_image_input
       ?enable_thinking
       ?(serving_constraint={checked_at_unix_s=0;expires_at_unix_s=2000000000;
           accepted_through_tokens=524298;rejected_from_tokens=524299})
@@ -253,6 +254,7 @@ let target_fixture_toml
      max_context_tokens = 8192\n\
      max_output_tokens = 1024\n\
      %s\
+     %s\
      supports_response_format_json = %b\n\
      supports_structured_output = %b\n\n\
      [[targets]]\n\
@@ -269,6 +271,7 @@ let target_fixture_toml
     model_id
     provider_id
     serving_constraint_lines
+    (Option.fold ~none:"" ~some:(Printf.sprintf "supports_image_input = %b\n") supports_image_input)
     supports_response_format_json
     supports_structured_output
     fixture.id
@@ -284,6 +287,7 @@ let target_fixture_toml
    to that file ([replacement_catalog_file]) instead of publishing a snapshot
    no commit could rebuild. *)
 let catalog_document
+      ?supports_image_input
       ?(connect_timeouts = [])
       ?(body_timeouts = [])
       ?(enable_thinkings = [])
@@ -314,6 +318,7 @@ let catalog_document
       fixtures
       |> List.mapi (fun index fixture ->
           target_fixture_toml
+            ?supports_image_input
             ~connect_timeout_s:(timeout_for fixture.id)
             ~body_timeout_s:(body_timeout_for fixture.id)
             ?enable_thinking:(enable_thinking_for fixture.id)
@@ -334,6 +339,7 @@ let replacement_catalog_file ~path fixtures =
 ;;
 
 let resolver_snapshot
+      ?supports_image_input
       ?connect_timeouts
       ?body_timeouts
       ?enable_thinkings
@@ -348,6 +354,7 @@ let resolver_snapshot
   =
   let overlay =
     catalog_document
+      ?supports_image_input
       ?connect_timeouts
       ?body_timeouts
       ?enable_thinkings

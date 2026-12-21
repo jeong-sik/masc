@@ -26,10 +26,15 @@
     being run, and a started attempt this process is not running was cut off by
     a crash or a cancellation. *)
 
-type role = User | Assistant
-type message = { role : role; text : string }
-(** Text conversation turns. System text belongs to [request.system]; tool
-    messages and multimodal blocks are not accepted by this protocol. *)
+type image = private { media_type : string; data : string }
+(** Inline canonical Base64. The declared image MIME type agrees with the
+    signature and a readable dimension header. No path or URL is resolved. *)
+
+type message =
+  | User of { text : string; images : image list }
+  | Assistant of string
+(** User turns carry their text followed by any images, in order. The CLI
+    one-shot path can only represent a sequence of text-only user turns. *)
 
 type unconfigured_policy =
   | Wait_when_unconfigured
@@ -53,12 +58,13 @@ type request = private
 val request_of_json : Yojson.Safe.t -> (request, string) result
 (** Exactly [kind = "exact_output"], [request_id], [output], [messages] and an
     optional [system], [schema] and [unconfigured]. A request schema must be a canonical JSON
-    object; its dialect belongs to the consumer. Each message is exactly [{"role": "user"|"assistant",
-    "text": string}]. [unconfigured] is ["wait"], [null] or omitted for
+    object; its dialect belongs to the consumer. A message requires [role]
+    and [text]. Only a user message may add [images], a nonempty list of
+    [{media_type, data}] objects. [unconfigured] is ["wait"], [null] or omitted for
     [Wait_when_unconfigured], and ["refuse"] for [Refuse_when_unconfigured].
     Unknown roles, unknown [unconfigured] values, extra or duplicate keys, a
-    blank id or no message are refused. Roles and [Refuse_when_unconfigured]
-    participate in the retained request digest. *)
+    blank id or no message are refused. Roles, ordered image bytes and
+    [Refuse_when_unconfigured] participate in the retained request digest. *)
 
 val request_to_json : request -> Yojson.Safe.t
 (** Omits ["unconfigured"] when [Wait_when_unconfigured] so existing request

@@ -1,8 +1,8 @@
-(** A recorded question as the Discord message that shows it (RFC
-    a-keeper-asks-in-discord-and-edits-its-own-post D2, the fourth row of its
-    table). masc posts it, not the Keeper: it is made from the record, in the
-    same form as the Slack question post, and carries no button, so an
-    answer is given on the dashboard. *)
+(** The recorded question as an accessible Discord message. A direct
+    conversation with a known opener can carry native Components V2. *)
+
+val interactive :
+  redaction:Keeper_secret_redaction.t -> Keeper_ask.ask -> Discord_question.t option
 
 val post_args : Keeper_ask.ask -> Yojson.Safe.t option
 (** The [keeper_surface_post] arguments that put the question in the Discord

@@ -457,6 +457,47 @@ let parse_empty_response ?request_id ~status ~body () =
   if status >= 200 && status < 300 then Ok ()
   else Error (error_of_non2xx ~request_id ~status ~body)
 
+let question_fields ~reply_to_message_id fields =
+  ("allowed_mentions", allowed_mentions_json ~is_reply:(Option.is_some reply_to_message_id) [])
+  :: add_message_reference reply_to_message_id fields
+;;
+
+let post_question ?clock ~token ~channel_id ?reply_to_message_id question =
+  let reply =
+    match reply_to_message_id with
+    | None -> Ok None
+    | Some s -> Result.map Option.some (snowflake_of_string s)
+  in
+  match snowflake_of_string channel_id, reply with
+  | Error detail, _ | _, Error detail -> Error (Network detail)
+  | Ok channel, Ok reply_to_message_id ->
+    let url = Printf.sprintf "%s/channels/%s/messages" api_base (snowflake_to_string channel) in
+    let headers = ("Content-Type", "application/json") :: auth_headers ~token in
+    let body = question_fields ~reply_to_message_id
+      ([ "nonce", `String (nonce_to_string (fresh_nonce ())); "enforce_nonce", `Bool true ]
+       @ Discord_question.fields question) |> fun fields -> Yojson.Safe.to_string (`Assoc fields) in
+    (* Reuse the same nonce if Discord requests a rate-limit retry. *)
+    with_rate_limit_wait ?clock (fun () ->
+      match Masc_http_client.post_sync ?clock ~url ~headers ~body () with
+      | Error msg -> Error (Network msg)
+      | Ok (status, body) -> parse_response ~request_id:(next_request_id "question") ~status ~body ())
+;;
+
+let settle_question ~clock ~token ~channel_id ~message_id ~body ~notice =
+  match snowflake_of_string channel_id, snowflake_of_string message_id with
+  | Error detail, _ | _, Error detail -> Error (Network detail)
+  | Ok channel, Ok message ->
+    let url = Printf.sprintf "%s/channels/%s/messages/%s" api_base
+        (snowflake_to_string channel) (snowflake_to_string message) in
+    let headers = ("Content-Type", "application/json") :: auth_headers ~token in
+    let fields = question_fields ~reply_to_message_id:None (Discord_question.settled ~body ~notice) in
+    let body = Yojson.Safe.to_string (`Assoc fields) in
+    with_rate_limit_wait ~clock (fun () ->
+      match Masc_http_client.patch_sync ~clock ~url ~headers ~body () with
+      | Error msg -> Error (Network msg)
+      | Ok (status, body) -> parse_empty_response ~request_id:(next_request_id "settle") ~status ~body ())
+;;
+
 let send_message ?clock ?(timeout_sec = Masc_http_client.default_request_timeout_sec)
     ~token ~channel_id ~content ?reply_to_message_id
     ?(allowed_user_mentions = []) ?nonce () =

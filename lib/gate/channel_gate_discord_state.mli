@@ -284,6 +284,11 @@ type send_error =
 
 val pp_send_error : Format.formatter -> send_error -> unit
 
+val send_question :
+  ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
+  channel_id:string -> ?reply_to_message_id:string -> Discord_question.t ->
+  (string, send_error) result
+
 val send_message :
   ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
   channel_id:string ->

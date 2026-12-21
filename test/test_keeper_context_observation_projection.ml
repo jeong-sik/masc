@@ -80,6 +80,11 @@ let sample_record
   }
 ;;
 
+(* The row fields one observation writes. *)
+let fields_of (observation : Projection.context_observation) =
+  Projection.fields_of_reading observation.reading
+;;
+
 let append_record config record =
   let store =
     Masc.Keeper_types_support.keeper_turn_record_store config record.Turn_record.keeper
@@ -125,7 +130,7 @@ let check_not_observed fields ~reason =
 let test_missing_store_is_typed_absence () =
   with_temp_workspace (fun config ->
     let observation = Projection.context_observation ~config ~keeper_name:"nobody" ~current_trace_id:sample_trace in
-    check_not_observed observation.fields ~reason:"context_measurement_missing";
+    check_not_observed (fields_of observation) ~reason:"context_measurement_missing";
     check bool "missing measurement is a complete absence" true
       (observation.completeness = Masc.Dashboard_projection_read.Complete))
 ;;
@@ -149,7 +154,7 @@ let test_storage_read_failure_and_raw_repair_keep_same_read_completeness () =
       output_string channel "not a directory";
       close_out channel;
       let failed = Projection.context_observation ~config ~keeper_name:"beta" ~current_trace_id:sample_trace in
-      check_not_observed failed.fields ~reason:"turn_record_read_failed";
+      check_not_observed (fields_of failed) ~reason:"turn_record_read_failed";
       (match failed.completeness with
        | Masc.Dashboard_projection_read.Partial detail ->
            check bool "storage failure retains its actual diagnostic" true (String.length detail > 0)
@@ -161,10 +166,10 @@ let test_storage_read_failure_and_raw_repair_keep_same_read_completeness () =
       check bool "raw repair is complete" true
         (repaired.completeness = Masc.Dashboard_projection_read.Complete);
       check int "raw repair recovers the original measurement" 18_000
-        (match field repaired.fields "context_tokens" with
+        (match field (fields_of repaired) "context_tokens" with
          | `Int tokens -> tokens | _ -> fail "repaired context_tokens is not an int");
       check bool "raw repair clears the typed absence" true
-        (field repaired.fields "context_metrics_unavailable" = `Null)))
+        (field (fields_of repaired) "context_metrics_unavailable" = `Null)))
 ;;
 
 let remove_day_files config ~keeper_name =
@@ -194,13 +199,13 @@ let test_a_kept_record_is_projected_without_the_files () =
     let project () =
       Projection.context_observation ~config ~keeper_name:"beta" ~current_trace_id:sample_trace
     in
-    check (option int) "read from the files" (Some 18_000) (context_tokens (project ()).fields);
+    check (option int) "read from the files" (Some 18_000) (context_tokens (fields_of (project ())));
     remove_day_files config ~keeper_name:"beta";
     let kept = project () in
-    check (option int) "projected again with the files gone" (Some 18_000) (context_tokens kept.fields);
+    check (option int) "projected again with the files gone" (Some 18_000) (context_tokens (fields_of kept));
     check bool "and complete" true (kept.completeness = Masc.Dashboard_projection_read.Complete);
     Dated_jsonl.directories_removed ();
-    check_not_observed (project ()).fields ~reason:"context_measurement_missing")
+    check_not_observed (fields_of (project ())) ~reason:"context_measurement_missing")
 ;;
 
 (* The append of a record moves the kept one: the projection after it is the
@@ -268,7 +273,7 @@ let test_record_without_usage_is_typed () =
   with_temp_workspace (fun config ->
     append_record config (sample_record ~input_tokens:None ());
     let observation = Projection.context_observation ~config ~keeper_name:"beta" ~current_trace_id:sample_trace in
-    check_not_observed observation.fields ~reason:"turn_record_without_usage";
+    check_not_observed (fields_of observation) ~reason:"turn_record_without_usage";
     check bool "unmeasured usage is a complete absence" true
       (observation.completeness = Masc.Dashboard_projection_read.Complete))
 ;;
@@ -277,7 +282,7 @@ let test_undecodable_newest_line_is_typed () =
   with_temp_workspace (fun config ->
     append_raw config ~keeper_name:"beta" (`Assoc [ "schema", `String "future" ]);
     let observation = Projection.context_observation ~config ~keeper_name:"beta" ~current_trace_id:sample_trace in
-    check_not_observed observation.fields ~reason:"turn_record_undecodable";
+    check_not_observed (fields_of observation) ~reason:"turn_record_undecodable";
     check bool "undecodable measurement retains complete absence semantics" true
       (observation.completeness = Masc.Dashboard_projection_read.Complete))
 ;;

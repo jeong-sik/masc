@@ -32,8 +32,6 @@ Print Assumptions Recipients.await_iff.
 Print Assumptions Recipients.mismatch_iff.
 Print Assumptions Recipients.inactive_iff.
 Print Assumptions Recipients.operator_required_iff.
-Print Assumptions Recipients.unowned_iff.
-Print Assumptions Recipients.unowned_vouched.
 Print Assumptions Recipients.targets_iff.
 Print Assumptions Recipients.short.
 Print Assumptions Composition.Routing.live_targets_iff.

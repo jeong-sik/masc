@@ -279,6 +279,8 @@ let trigger_fact_to_yojson (f : Patchbay_signal.trigger_fact) : Yojson.Safe.t =
           ("check", `String (Patchbay_first_class.slug_to_string check));
           ("ending", Keeper_check_ending.Event.to_yojson ending);
         ]
+  | Patchbay_signal.Guest_message ->
+      `Assoc [ ("kind", `String "guest_message") ]
 
 let trigger_fact_of_yojson ~ctx j =
   let only_kind fields value =
@@ -456,6 +458,7 @@ let trigger_fact_of_yojson ~ctx j =
         within "ending" (Keeper_check_ending.Event.of_yojson ending_json)
       in
       Patchbay_signal.Check_ended { check; ending }
+  | "guest_message" -> only_kind fields Patchbay_signal.Guest_message
   | other ->
       Error (Printf.sprintf "%s.kind: unknown trigger_fact '%s'" ctx other)
 

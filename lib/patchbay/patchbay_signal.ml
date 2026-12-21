@@ -123,6 +123,7 @@ type trigger_fact =
   | Fusion_degraded
   | Walk_ended of walk_ending
   | Check_ended of { check : FC.slug; ending : Keeper_check_ending.Event.t }
+  | Guest_message
 
 let check_port : Keeper_check_ending.Event.t -> FC.out_port = function
   | Passed -> FC.Out_check_passed
@@ -153,7 +154,8 @@ let schedule_tick_of_fact = function
   | Fusion_settled
   | Fusion_degraded
   | Walk_ended _
-  | Check_ended _ ->
+  | Check_ended _
+  | Guest_message ->
       None
 
 let trigger_fact_to_string = function
@@ -186,6 +188,7 @@ let trigger_fact_to_string = function
   | Walk_ended ending -> "walk_" ^ walk_ending_to_string ending
   | Check_ended { check; ending } ->
       FC.out_port_to_string (check_port ending) ^ ":" ^ FC.slug_to_string check
+  | Guest_message -> "guest_message"
 
 type trigger_envelope = {
   event_id : string;
@@ -371,10 +374,19 @@ let out_ports_of_fact = function
   | Walk_ended (Walk_failed (_ : Patch_walk_laws.failure)) ->
       [ FC.Out_walk_failed ]
   | Check_ended { check = _; ending } -> [ check_port ending ]
+  | Guest_message -> [ FC.Out_guest_message ]
 
+(* [out.all] does not hear a fact of a guest jack, so a guest's message
+   reaches no cable but its own even when someone hands it to the engine. *)
 let out_port_matches_fact port fact =
-  FC.equal_out_port port FC.Out_all
-  || List.exists (FC.equal_out_port port) (out_ports_of_fact fact)
+  let ports = out_ports_of_fact fact in
+  let on_guest_jack =
+    List.exists
+      (fun port -> Option.is_some (FC.guest_source_of_port port))
+      ports
+  in
+  List.exists (FC.equal_out_port port) ports
+  || (FC.equal_out_port port FC.Out_all && not on_guest_jack)
 
 let dedup_addrs addrs =
   let rec loop acc = function
@@ -427,7 +439,8 @@ let heard_fact_class = function
   | Task_transitioned _ | Goal_phase_changed _ | Goal_criterion_reviewed
   | Addon_output_committed _ | Addon_action_completed _ | Schedule_tick _
   | Group_all_idle | Board_post_published | Board_comment_published
-  | Board_upvoted | Fusion_settled | Fusion_degraded | Walk_ended _ ->
+  | Board_upvoted | Fusion_settled | Fusion_degraded | Walk_ended _
+  | Guest_message ->
       Patchbay_heard_at_laws.FK_Other
 ;;
 
@@ -444,7 +457,8 @@ let heard_keeper_ref (env : trigger_envelope) =
       | Addon_output_committed _ | Addon_action_completed _ | Schedule_tick _
       | Group_all_idle
       | Board_post_published | Board_comment_published | Board_upvoted
-      | Fusion_settled | Fusion_degraded | Walk_ended _ | Check_ended _ ->
+      | Fusion_settled | Fusion_degraded | Walk_ended _ | Check_ended _
+      | Guest_message ->
           None)
   | FC.Mod_group _ -> (
       match env.fact with
@@ -457,7 +471,7 @@ let heard_keeper_ref (env : trigger_envelope) =
       | Addon_output_committed _ | Addon_action_completed _ | Schedule_tick _
       | Group_all_idle
       | Board_post_published | Board_comment_published | Board_upvoted
-      | Fusion_settled | Fusion_degraded | Walk_ended _ ->
+      | Fusion_settled | Fusion_degraded | Walk_ended _ | Guest_message ->
           None)
   | FC.Mod_goal _ | FC.Mod_board _ | FC.Mod_schedule _ | FC.Mod_keeper _
   | FC.Mod_fusion _
@@ -525,7 +539,8 @@ let filter_matches_envelope filter (env : trigger_envelope) =
       | Goal_phase_changed _ | Goal_criterion_reviewed | Addon_output_committed _
       | Addon_action_completed _ | Schedule_tick _ | Group_all_idle
       | Board_post_published | Board_comment_published | Board_upvoted
-      | Fusion_settled | Fusion_degraded | Walk_ended _ | Check_ended _ ->
+      | Fusion_settled | Fusion_degraded | Walk_ended _ | Check_ended _
+      | Guest_message ->
           false)
   | Filter_tool_name expected -> (
       match env.fact with
@@ -540,7 +555,8 @@ let filter_matches_envelope filter (env : trigger_envelope) =
       | Addon_output_committed _ | Addon_action_completed _ | Schedule_tick _
       | Group_all_idle
       | Board_post_published | Board_comment_published | Board_upvoted
-      | Fusion_settled | Fusion_degraded | Walk_ended _ | Check_ended _ ->
+      | Fusion_settled | Fusion_degraded | Walk_ended _ | Check_ended _
+      | Guest_message ->
           false)
   | Filter_goal_id expected ->
       List.exists

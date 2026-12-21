@@ -1973,27 +1973,35 @@ let save_atomic ~config_root ~caller ~existing ~group_members ~is_operator_keepe
                                         (Save_rejected
                                            (Patchbay_loop.loop_to_string steps))
                                 in
-                                (* The walk laws over the same patches. Only
-                                   a refusal about this patch refuses the
-                                   save. This patch goes last: a Keeper whose
+                                (* The walk laws, as [scan_dir] reads them:
+                                   over this patch alone, so that no peer's
+                                   cable completes its guest path, and then
+                                   over the same patches together. Only a
+                                   refusal about this patch refuses the save.
+                                   This patch goes last: a Keeper whose
                                    guests a peer already answers is refused
                                    in the later of the two. *)
                                 let walk_laws () =
-                                  match
-                                    List.filter
-                                      (fun refusal ->
-                                        String.equal
-                                          (Patchbay_walks.refused_patch refusal)
-                                          valid_id)
-                                      (Patchbay_walks.check ~is_operator_keeper
-                                         (List.map
-                                            (fun (p : patch_doc) ->
-                                              (p.id, p.walks, p.cables))
-                                            (peer_enabled @ [ normalized ])))
-                                  with
-                                  | [] -> Ok ()
-                                  | _ :: _ as refusals ->
-                                      Error (Save_walk_refused refusals)
+                                  let hold patches =
+                                    match
+                                      List.filter
+                                        (fun refusal ->
+                                          String.equal
+                                            (Patchbay_walks.refused_patch refusal)
+                                            valid_id)
+                                        (Patchbay_walks.check ~is_operator_keeper
+                                           (List.map
+                                              (fun (p : patch_doc) ->
+                                                (p.id, p.walks, p.cables))
+                                              patches))
+                                    with
+                                    | [] -> Ok ()
+                                    | _ :: _ as refusals ->
+                                        Error (Save_walk_refused refusals)
+                                  in
+                                  Result.bind
+                                    (hold [ normalized ])
+                                    (fun () -> hold (peer_enabled @ [ normalized ]))
                                 in
                                 let after_cycles () =
                                   Result.bind (no_loop ()) walk_laws

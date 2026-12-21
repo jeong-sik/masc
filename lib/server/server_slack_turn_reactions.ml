@@ -84,14 +84,6 @@ let target_of_source source =
        , (Some _ | None) ) -> None)
 ;;
 
-type job =
-  { keeper_name : string
-  ; target : target
-  ; mark : mark
-  }
-
-type t = { jobs : job Eio.Stream.t }
-
 let record_failure ~keeper_name ~target ~mark detail =
   Slack_observability.record_inbound_dispatch Slack_observability.Turn_state_reaction_error;
   Log.Server.warn
@@ -139,23 +131,71 @@ let replace ~clock ~token ~keeper_name target mark =
        List.iter (fun (old, detail) -> record_failure ~keeper_name ~target ~mark:old detail) failures)
 ;;
 
-let apply ~clock { keeper_name; target; mark } =
-  match
-    Server_slack_delivery_token.await ~keeper_name
-  with
-  | Error error -> record_failure ~keeper_name ~target ~mark (Slack_app.token_error_to_string error)
-  | Ok token -> replace ~clock ~token ~keeper_name target mark
+type conversation =
+  { channel_id : string
+  ; thread_ts : string option
+  }
+
+let conversation_of_source source =
+  match Keeper_chat_operation_payload.source_of_json source with
+  | Error _ -> None
+  | Ok { Keeper_chat_operation_payload.continuation_channel; _ } ->
+    (match continuation_channel with
+     | Keeper_continuation_channel.Slack { channel_id; thread_ts; _ } ->
+       Some { channel_id; thread_ts }
+     | Keeper_continuation_channel.Dashboard _ | Keeper_continuation_channel.Discord _
+     | Keeper_continuation_channel.Telegram _ | Keeper_continuation_channel.Imessage _
+     | Keeper_continuation_channel.Gate _ | Keeper_continuation_channel.Keeper _
+     | Keeper_continuation_channel.Unrouted _ -> None)
 ;;
 
-(* Unbounded on purpose: [project] runs inside a Keeper's Owner, which must
-   not wait on Slack. The queue drains at Slack's answer speed, and each
-   message adds at most three reactions and takes off two (RFC §3.2). *)
-let start ~sw ~clock =
+type post = keeper_name:string -> conversation -> text:string -> (unit, string) result
+
+let post_to_slack ~clock ~keeper_name { channel_id; thread_ts } ~text =
+  match Server_slack_delivery_token.await ~keeper_name with
+  | Error error -> Error (Slack_app.token_error_to_string error)
+  | Ok token ->
+    Slack_rest_client.send_message ~clock ~token ~channel_id ~text ?thread_ts ()
+    |> Result.map (fun (_ : string) -> ())
+    |> Result.map_error (Format.asprintf "%a" Slack_rest_client.pp_error)
+;;
+
+type work =
+  | Show of target * mark
+  | Tell of conversation * string
+
+type job =
+  { keeper_name : string
+  ; work : work
+  }
+
+type t = { jobs : job Eio.Stream.t }
+
+let apply ~clock ~(post : post) { keeper_name; work } =
+  match work with
+  | Show (target, mark) ->
+    (match Server_slack_delivery_token.await ~keeper_name with
+     | Error error ->
+       record_failure ~keeper_name ~target ~mark (Slack_app.token_error_to_string error)
+     | Ok token -> replace ~clock ~token ~keeper_name target mark)
+  | Tell (conversation, text) ->
+    (match post ~keeper_name conversation ~text with
+     | Ok () -> ()
+     | Error detail ->
+       Log.Server.warn "slack host text not posted (keeper=%s channel=%s): %s" keeper_name
+         conversation.channel_id detail)
+;;
+
+(* Unbounded on purpose: [project] and [tell] run inside a Keeper's Owner,
+   which must not wait on Slack. The queue drains at Slack's answer speed,
+   and each message adds at most three reactions, takes off two (RFC §3.2)
+   and gets one text. *)
+let start_with ~post ~sw ~clock =
   let jobs = Eio.Stream.create max_int in
   Eio.Fiber.fork_daemon ~sw (fun () ->
     let rec loop () =
       let job = Eio.Stream.take jobs in
-      (try apply ~clock job with
+      (try apply ~clock ~post job with
        | Eio.Cancel.Cancelled _ as exn -> raise exn
        | exn ->
          Log.Server.warn "slack turn state reactions for keeper=%s raised: %s" job.keeper_name
@@ -166,7 +206,18 @@ let start ~sw ~clock =
   { jobs }
 ;;
 
-let show t ~keeper_name target mark = Eio.Stream.add t.jobs { keeper_name; target; mark }
+let start ~sw ~clock = start_with ~post:(post_to_slack ~clock) ~sw ~clock
+
+let show t ~keeper_name target mark =
+  Eio.Stream.add t.jobs { keeper_name; work = Show (target, mark) }
+;;
+
+let tell t ~keeper_name (operation : Op.t) text =
+  match conversation_of_source operation.source with
+  | None -> ()
+  | Some conversation ->
+    Eio.Stream.add t.jobs { keeper_name; work = Tell (conversation, text) }
+;;
 
 let project t ~keeper_name operations =
   List.iter

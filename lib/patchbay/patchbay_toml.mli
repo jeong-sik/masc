@@ -289,8 +289,9 @@ val save_atomic :
     delivery to each. The error names the loop's cables in order.
 
     Last, an enabled patch is refused with [Save_walk_refused] when
-    {!Patchbay_walks.check}, run over the patch and the same enabled peers,
-    refuses a walk or a guest cable of the patch. A peer {!scan_dir} refuses
+    {!Patchbay_walks.check}, run over the patch alone, as {!scan_dir} reads it
+    first, or over the patch and the same enabled peers, refuses a walk or a
+    guest cable of the patch. A peer {!scan_dir} refuses
     counts here too: once it is mended, two patches would answer one Keeper's
     guests. [is_operator_keeper k] holds when [k] is a
     registered Operator Keeper; a walk that borrows any other Keeper is

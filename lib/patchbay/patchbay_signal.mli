@@ -139,6 +139,12 @@ type trigger_fact =
           Keeper that started the run. A failure carries its progress, which
           masc worked out before the event was made. What the check wrote is
           not in the event ({!Keeper_check_ending.words}). *)
+  | Guest_message
+      (** A Slack guest's message in a Keeper's chat queue came to its turn
+          (RFC a-slack-guest-turn-passes-through-patchbay-jacks §3.1). Its
+          source is the Keeper, and its id and subject are the queue's
+          operation. The host follows the guest path for it, so no event of
+          this fact is routed; the passage record holds one line for it. *)
 
 val schedule_tick_of_fact : trigger_fact -> (string * string) option
 (** [(keeper_name, message)] of a schedule tick; [None] for every other fact. *)
@@ -233,7 +239,8 @@ val out_ports_of_fact : trigger_fact -> Patchbay_first_class.out_port list
     [Out_goal_criterion_reviewed]. *)
 
 val out_port_matches_fact : Patchbay_first_class.out_port -> trigger_fact -> bool
-(** [Out_all] matches every fact. Any other port matches the facts whose
+(** [Out_all] matches every fact but [Guest_message], which leaves its Keeper
+    on the guest path alone. Any other port matches the facts whose
     {!out_ports_of_fact} name it. [Out_switch_branch _] matches none:
     [Patchbay_engine] forwards a switch branch itself. *)
 

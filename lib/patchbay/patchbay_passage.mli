@@ -17,6 +17,10 @@ type receiver =
       (** A deliberation of the Fusion preset. *)
   | Walk of { walk_id : Patchbay_first_class.slug }
       (** A run of the walk the line's patch declares. *)
+  | Guest_turn of { keeper : string }
+      (** The Keeper's turn for a Slack guest's message. The host followed the
+          cable when the turn opened. The message is a row of the Keeper's chat
+          queue, not of its event queue, so it is no row that waits here. *)
   | Cable_end of Patchbay_first_class.in_jack
       (** The jack the cable ends at. The patchbay stopped before it chose
           who receives there, or the jack is a Gate's or a Switch's, which
@@ -74,8 +78,9 @@ val not_delivered_to_string : not_delivered -> string
 type outcome =
   | Delivered of { row_id : string option }
       (** The receiver took it. [row_id] is the Keeper queue row, the
-          add-on act request or the Fusion run. A refresh makes none, and
-          neither does an event that went on through a Gate or a Switch. *)
+          add-on act request or the Fusion run, and for a guest turn the
+          operation of the chat queue. A refresh makes none, and neither does
+          an event that went on through a Gate or a Switch. *)
   | Already_held of { row_id : string }
       (** The Keeper's queue already held this event, or a turn had taken
           it; or the event had already started this act or this

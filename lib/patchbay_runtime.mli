@@ -342,6 +342,30 @@ val on_keeper_idle :
     rows it carried: {!on_keeper_rows_settled} and {!on_keeper_turn_finished}
     call this at that point. *)
 
+(** Where a guest's message goes when its turn opens. *)
+type guest_message_path =
+  | Into_guest_turn  (** A cable carries it into the Keeper's guest turn. *)
+  | No_guest_path
+      (** No enabled patch wires [keeper:<k>.out.guest_message], so the Keeper
+          takes no guest message. A patch file that was not read or was
+          refused is no enabled patch. *)
+
+val follow_guest_message :
+  config:Workspace.config ->
+  keeper_name:string ->
+  arrived:string list ->
+  guest_message_path
+(** Follows the cable out of [keeper:<keeper_name>.out.guest_message] in the
+    patches as they stand now ({!Patchbay_guest_path.message_cable}; RFC
+    a-slack-guest-turn-passes-through-patchbay-jacks §3.3). The engine routes
+    nothing here: the message is in the Keeper's chat queue already, and the
+    caller opens the turn on it or does not.
+
+    [arrived] is the operations whose messages open this turn. Each adds one
+    line to the passage record of the cable. A turn that goes on after a wait
+    passes none, since its messages went through when it opened. With no cable
+    there is nothing to write a line on. *)
+
 val offer_webhook_sources : config:Workspace.config -> unit
 (** Routes the webhook deliveries the ingress store holds, oldest first, on a
     fiber of the server: the request that brought a delivery does not wait.

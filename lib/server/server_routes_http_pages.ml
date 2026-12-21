@@ -1121,6 +1121,12 @@ let respond_graphql_cached ~prefers_graphql_response request reqd
         ~content_type:(graphql_content_type ~prefers_graphql_response)
         encoded_body reqd
 
+(* RFC the-registry-knows-who-reads-each-field §3.4: the client the request's
+   headers name goes into the Hive usage record. *)
+let graphql_usage_client request =
+  Graphql_hive_usage_report.client_of_headers
+    (Httpun.Headers.get request.Httpun.Request.headers)
+
 let handle_get_graphql state request reqd =
   let prefers_graphql_response = prefers_graphql_response_json request in
   match Server_utils.query_param request "query" with
@@ -1183,6 +1189,7 @@ let handle_get_graphql state request reqd =
                ~board_reader
                ~authz_state
                ~observer_instance_id
+               ?usage_client:(graphql_usage_client request)
                ~allow_mutations:false
                ?variables_json
                ?operation_name
@@ -1218,7 +1225,8 @@ let handle_post_graphql state request reqd =
         ~runtime_probe:read_runtime_probe
         ~tool_series:(read_tool_series ~config)
         ~models_metrics:(read_models_metrics ~config) ~reads_keeper
-        ~board_reader ~authz_state ~observer_instance_id body_str
+        ~board_reader ~authz_state ~observer_instance_id
+        ?usage_client:(graphql_usage_client request) body_str
     in
     let status =
       (graphql_effective_status ~prefers_graphql_response response

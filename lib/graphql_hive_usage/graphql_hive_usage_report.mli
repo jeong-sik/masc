@@ -16,6 +16,18 @@ type client =
   ; version : string
   }
 
+val client_name_headers : string list
+(** [x-graphql-client-name], then [graphql-client-name] ([usage.js:416]). *)
+
+val client_version_headers : string list
+(** [x-graphql-client-version], then [graphql-client-version] ([usage.js:417]). *)
+
+val client_of_headers : (string -> string option) -> client option
+(** Reads a request's client as the reference does ([usage.js:418-445]): for
+    each of name and version the first header in its list that the request
+    carries, and a client only when both are there. [header] looks one name
+    up. *)
+
 type entry
 (** A map entry: what a document read, under its key. *)
 

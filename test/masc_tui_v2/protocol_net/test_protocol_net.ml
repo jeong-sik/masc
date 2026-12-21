@@ -2898,6 +2898,27 @@ let test_sse_hub_and_http_client () =
     {|{"error":"The server cannot read its accounts right now.","code":"authorization_zone_uncertain"}|}
   in
   check_refused ~status:503 ~body:accounts_body Wire_common.Authorization_zone_uncertain;
+  List.iter
+    (fun (status, code_str, expected) ->
+       let body = Printf.sprintf {|{"error":"refused","code":%S}|} code_str in
+       check_refused ~status ~body expected;
+       Alcotest.(check string) ("roundtrip " ^ code_str) code_str
+         (Wire_common.api_error_code_to_string expected);
+       Alcotest.(check bool) ("equal_api_error_code " ^ code_str) true
+         (Wire_common.equal_api_error_code expected expected);
+       Alcotest.(check bool) ("typed differs from Other_code " ^ code_str) false
+         (Wire_common.equal_api_error_code expected (Wire_common.Other_code code_str)))
+    [ (403, "turn_refused", Wire_common.Turn_refused)
+    ; (403, "native_tools_refused", Wire_common.Native_tools_refused)
+    ; (409, "conversation_changed", Wire_common.Conversation_changed)
+    ; (503, "answer_unrecorded", Wire_common.Answer_unrecorded)
+    ; (503, "conversation_not_deleted", Wire_common.Conversation_not_deleted)
+    ; (403, "deletion_refused", Wire_common.Deletion_refused)
+    ];
+  Alcotest.(check bool) "distinct typed codes compare false" false
+    (Wire_common.equal_api_error_code Wire_common.Turn_refused Wire_common.Deletion_refused);
+  Alcotest.(check bool) "distinct Other_code values compare false" false
+    (Wire_common.equal_api_error_code (Wire_common.Other_code "a") (Wire_common.Other_code "b"));
   let check_header label headers expected =
     Alcotest.(check (option (float 0.0))) label expected
       (Http_client.retry_after_of_headers ~now:784111677.0 headers)

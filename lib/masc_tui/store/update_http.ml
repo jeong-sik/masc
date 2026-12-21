@@ -23,27 +23,14 @@ let setup_login_reply_is_current ~owner (origin : Msg.setup_login_origin) runtim
       Option.exists (Wire_runtime.equal_setup_login_owner owner)
         (Runtime_store.setup_login_owner ~login_id runtime)
 
-let api_error_other_code = function
-  | Msg.Http_error { api_error = Some err; _ } -> (
-      match err.Wire_common.code with
-      | Wire_common.Other_code code -> Some code
-      | Wire_common.Invalid_param
-      | Wire_common.Unauthorized
-      | Wire_common.Not_found
-      | Wire_common.Sandbox_telemetry_missing
-      | Wire_common.Conflict_cas
-      | Wire_common.Workspace_mismatch
-      | Wire_common.Workspace_precondition_failed
-      | Wire_common.Server_booting
-      | Wire_common.Authorization_zone_uncertain
-      | Wire_common.Validation_failed
-      | Wire_common.Sandbox_probe_pending | Wire_common.Store_unavailable ->
-          None)
+let api_error_code_is target = function
+  | Msg.Http_error { api_error = Some err; _ } ->
+      Wire_common.equal_api_error_code err.Wire_common.code target
   | Msg.Http_error { api_error = None; _ }
   | Msg.Transport _
   | Msg.Workspace_mismatch _
   | Msg.Decode_error _ ->
-      None
+      false
 
 let handle_ma_own_provider_forbidden ~now ~source ~context ~toast err
     (m : Model.t) =
@@ -1152,35 +1139,36 @@ let apply_http_reply ~now (m : Model.t) reply =
           m.personal_keepers
       in
       let m1 = { m with personal_keepers } in
-      (match api_error_other_code err with
-      | Some ("turn_refused" | "native_tools_refused") ->
-          let next, cmds =
-            record_http_incident ~now
-              ~source:(Health.Source_runtime "personal_keepers")
-              ~context:
-                (Say.make
-                   ~ko:("개인 키퍼 턴 전송: " ^ keeper_id)
-                   ~en:("Personal keeper turn: " ^ keeper_id))
-              err m1
-          in
-          ( Model.with_toast ~now ~level:Model.Toast_error
-              (Msg.http_error_summary err) next
-          , cmds )
-      | Some _ | None ->
-          handle_ma_own_keeper_forbidden ~now
+      if
+        api_error_code_is Wire_common.Turn_refused err
+        || api_error_code_is Wire_common.Native_tools_refused err
+      then (
+        let next, cmds =
+          record_http_incident ~now
             ~source:(Health.Source_runtime "personal_keepers")
             ~context:
               (Say.make
                  ~ko:("개인 키퍼 턴 전송: " ^ keeper_id)
                  ~en:("Personal keeper turn: " ^ keeper_id))
-            ~toast:(Some (Model.Toast_error, Msg.http_error_summary err))
-            err m1)
+            err m1
+        in
+        ( Model.with_toast ~now ~level:Model.Toast_error
+            (Msg.http_error_summary err) next
+        , cmds ))
+      else
+        handle_ma_own_keeper_forbidden ~now
+          ~source:(Health.Source_runtime "personal_keepers")
+          ~context:
+            (Say.make
+               ~ko:("개인 키퍼 턴 전송: " ^ keeper_id)
+               ~en:("Personal keeper turn: " ^ keeper_id))
+          ~toast:(Some (Model.Toast_error, Msg.http_error_summary err))
+          err m1
   | Msg.Reply_auth_keeper_turn { keeper_id; message; result = Error err } ->
       let conversation_changed =
         match err with
         | Msg.Http_error { status = 409; _ } ->
-            Option.equal String.equal (api_error_other_code err)
-              (Some "conversation_changed")
+            api_error_code_is Wire_common.Conversation_changed err
         | Msg.Http_error _ | Msg.Transport _ | Msg.Decode_error _
         | Msg.Workspace_mismatch _ -> false
       in
@@ -1201,8 +1189,7 @@ let apply_http_reply ~now (m : Model.t) reply =
            | Msg.Decode_error _ | Msg.Transport _ -> true
            | Msg.Http_error { status; _ }
              when status >= 500 || status = 409 || status = 429
-                  || Option.equal String.equal (api_error_other_code err)
-                       (Some "answer_unrecorded") ->
+                  || api_error_code_is Wire_common.Answer_unrecorded err ->
                true
            | Msg.Http_error _ | Msg.Workspace_mismatch _ -> false)
       in
@@ -1294,8 +1281,7 @@ let apply_http_reply ~now (m : Model.t) reply =
         conversation_id;
         result = Error (Msg.Http_error { status = 503; _ } as err);
       }
-    when Option.equal String.equal (api_error_other_code err)
-           (Some "conversation_not_deleted") ->
+    when api_error_code_is Wire_common.Conversation_not_deleted err ->
       let notice =
         Say.resolve m.lang
           (Say.make
@@ -1359,29 +1345,28 @@ let apply_http_reply ~now (m : Model.t) reply =
         |> Personal_keepers_store.finish_delete_in_flight
       in
       let m1 = { m with personal_keepers } in
-      (match api_error_other_code err with
-      | Some "deletion_refused" ->
-          let next, cmds =
-            record_http_incident ~now
-              ~source:(Health.Source_runtime "personal_keepers")
-              ~context:
-                (Say.make
-                   ~ko:("대화 삭제 거부: " ^ conversation_id)
-                   ~en:("Conversation delete refused: " ^ conversation_id))
-              err m1
-          in
-          ( Model.with_toast ~now ~level:Model.Toast_error
-              (Msg.http_error_summary err) next
-          , cmds )
-      | Some _ | None ->
-          handle_ma_own_keeper_forbidden ~now
+      if api_error_code_is Wire_common.Deletion_refused err then (
+        let next, cmds =
+          record_http_incident ~now
             ~source:(Health.Source_runtime "personal_keepers")
             ~context:
               (Say.make
-                 ~ko:("대화 삭제: " ^ conversation_id)
-                 ~en:("Delete conversation: " ^ conversation_id))
-            ~toast:(Some (Model.Toast_error, Msg.http_error_summary err))
-            err m1)
+                 ~ko:("대화 삭제 거부: " ^ conversation_id)
+                 ~en:("Conversation delete refused: " ^ conversation_id))
+            err m1
+        in
+        ( Model.with_toast ~now ~level:Model.Toast_error
+            (Msg.http_error_summary err) next
+        , cmds ))
+      else
+        handle_ma_own_keeper_forbidden ~now
+          ~source:(Health.Source_runtime "personal_keepers")
+          ~context:
+            (Say.make
+               ~ko:("대화 삭제: " ^ conversation_id)
+               ~en:("Delete conversation: " ^ conversation_id))
+          ~toast:(Some (Model.Toast_error, Msg.http_error_summary err))
+          err m1
   | Msg.Reply_auth_keeper_conversation_delete
       { keeper_id; conversation_id; result = Error err } ->
       let should_reload_conv =

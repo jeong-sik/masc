@@ -245,20 +245,58 @@ type sync_op =
       reason : string;
     }
 
+let masc_dirname_lower = String.lowercase_ascii Common.masc_dirname
+
+let has_masc_child_dir target_dirs segments =
+  let rec loop = function
+    | [] -> false
+    | seg :: child :: rest ->
+        if String.equal seg masc_dirname_lower && List.mem child target_dirs then
+          true
+        else loop (child :: rest)
+    | [ _ ] -> false
+  in
+  loop segments
+
+let is_sensitive_dir_segment seg =
+  List.mem seg [ "secrets"; "authz"; "oauth"; "credentials"; "install-secrets" ]
+
+let is_dotenv_segment seg =
+  String.equal seg ".env" || String.starts_with ~prefix:".env." seg
+
 let exclusion_reason rel_path =
-  let p = String.trim rel_path in
+  let raw = String.trim rel_path in
+  let normalized =
+    String.map
+      (fun c -> if Char.equal c '\\' then '/' else c)
+      (String.lowercase_ascii raw)
+  in
+  let raw_segments = String.split_on_char '/' normalized in
+  let segments =
+    List.filter (fun s -> not (String.equal s "" || String.equal s ".")) raw_segments
+  in
+  let base =
+    match List.rev segments with
+    | hd :: _ -> hd
+    | [] -> ""
+  in
   if
-    String.starts_with ~prefix:".masc/secrets/" p
-    || String.starts_with ~prefix:"secrets/" p
-    || String.ends_with ~suffix:".key" p
-    || String.ends_with ~suffix:".pem" p
+    List.exists is_sensitive_dir_segment segments
+    || has_masc_child_dir [ "auth"; "accounts"; "tls" ] segments
+    || List.exists is_dotenv_segment segments
+    || String.ends_with ~suffix:".key" base
+    || String.ends_with ~suffix:".pem" base
+    || String.ends_with ~suffix:".p12" base
+    || String.ends_with ~suffix:".pfx" base
   then Some "secret credential material stays host-local"
   else if
-    String.starts_with ~prefix:".worktrees/" p
-    || String.contains p '\x00'
-    || String.ends_with ~suffix:".sock" p
-    || String.ends_with ~suffix:".vsock" p
-    || String.ends_with ~suffix:".lock" p
+    String.contains raw '\x00'
+    || List.exists
+         (fun s -> String.equal s ".." || String.equal s ".worktrees")
+         raw_segments
+    || String.ends_with ~suffix:".sock" base
+    || String.ends_with ~suffix:".vsock" base
+    || String.ends_with ~suffix:".lock" base
   then Some "ephemeral runtime socket, lock, or worktree excluded from sync"
   else None
 

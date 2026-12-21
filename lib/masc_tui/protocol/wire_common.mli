@@ -161,6 +161,12 @@ type api_error_code =
   | Authorization_zone_uncertain
   | Validation_failed
   | Store_unavailable
+  | Turn_refused
+  | Native_tools_refused
+  | Conversation_changed
+  | Answer_unrecorded
+  | Conversation_not_deleted
+  | Deletion_refused
   | Other_code of string
 
 type api_error = {
@@ -172,6 +178,7 @@ type api_error = {
   observed_workspace_sha256 : string option;
 }
 
+val equal_api_error_code : api_error_code -> api_error_code -> bool
 val api_error_code_to_string : api_error_code -> string
 val decode_api_error : Yojson.Safe.t -> (api_error, string) result
 (** Decode structured server error JSON [{ "error": { "code"; "message"; ... } }]

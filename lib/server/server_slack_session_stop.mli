@@ -13,11 +13,12 @@
     Slack can deliver the stop minutes late (a Socket Mode reconnect). A
     message the person posted in the thread after pressing stop is new work,
     so only work whose Slack message was posted before [pressed_at] stops.
-    Both timestamps are on Slack's clock. *)
+    Both timestamps are on Slack's clock. A frozen batch runs and settles as
+    one execution. If any member falls outside this stop, all members stay. *)
 
 type outcome =
   { interrupted : bool  (** The running operation answered the thread and was stopped. *)
-  ; cancelled : int  (** Queued operations that answered the thread. *)
+  ; cancelled : int  (** Queued executions cancelled, counting a batch once. *)
   }
 
 val stop :
@@ -30,8 +31,10 @@ val stop :
   thread_ts:string ->
   pressed_at:string ->
   (outcome, string) result
-(** [authorize] checks live owner and workspace membership. A lost permission
-    halts the walk. An uncertain read refuses the receipt for retry.
+(** [authorize] checks live owner and workspace membership at each Owner
+    effect, including cancellation after a running child requeues. It must
+    also work on a store worker. A lost permission halts the walk. An
+    uncertain read refuses the receipt for retry.
     [pressed_at] is the stop event's [event_ts]. [Error] when it is not a
     Slack timestamp, when the Keeper's Owner or store cannot answer, or when
     an interrupt the Owner accepted failed. Nothing found to stop is [Ok]

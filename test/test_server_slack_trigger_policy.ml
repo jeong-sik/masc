@@ -2308,7 +2308,7 @@ let test_app_home_opened_sets_suggested_prompts_best_effort () =
    and the stop cancels it. *)
 let sol_app : G.gateway_app = { G.keeper_name = "sol"; team_id = "T123"; bot_token = "xoxb-sol" }
 
-let with_slack_owner_config f =
+let with_slack_owner_config ?operation_runner f =
   with_temp_base @@ fun () ->
   Eio_main.run @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
@@ -2321,7 +2321,7 @@ let with_slack_owner_config f =
      the channel names are written after it, where the gateway reads them. *)
   let config = Workspace_core.default_config requested in
   ignore (Workspace_core.init config ~agent_name:(Some "test"));
-  (match Keeper_owner_registry.install_from_store ~sw ~operation_runner:None config with
+  (match Keeper_owner_registry.install_from_store ~sw ~operation_runner config with
    | Ok _ -> ()
    | Error error -> fail (Keeper_owner_registry.install_error_to_string error));
   let base = config.Workspace_utils_backend_setup.base_path in
@@ -2742,6 +2742,130 @@ let test_the_stop_button_stops_only_its_threads_work () =
   check (list string) "another Keeper's app does not stop sol's DM"
     survivors
     (queued_ids base ~keeper_name:"sol")
+
+(* Admit both messages before the runner claims anything. The Owner freezes
+   the real batch and the runner holds the slot until interrupted or released
+   after deferral. *)
+let with_slack_stop_batch f =
+  let module Owner = Keeper_owner in
+  let module Op = Keeper_chat_operation in
+  let owner_ok result = Result.map_error Owner.error_to_string result |> expect_value in
+  let ready = Atomic.make false in
+  let started, start = Eio.Promise.create () and release, finish = Eio.Promise.create () in
+  let operation_runner : Owner.operation_runner =
+    { ready = (fun ~keeper_name:_ -> Atomic.get ready)
+    ; execute = (fun ~sw:_ ~keeper_name:_ ~claim ->
+        Atomic.set ready false;
+        Eio.Promise.resolve start (claim ());
+        Eio.Promise.await release;
+        Owner.Operation_deferred)
+    ; on_execution_settled = (fun ~keeper_name:_ ~claimed_operation_id:_ ~operations:_ ~execution:_ -> ())
+    ; on_queued_operation_cancelled = (fun ~keeper_name:_ ~operations:_ -> ())
+    ; on_interrupted_by_restart = (fun ~keeper_name:_ ~operations:_ -> ())
+    }
+  in
+  with_slack_owner_config ~operation_runner @@ fun _env _sw base _config ->
+  let keeper_name = "sol" and user_id = "U0OPERATOR" and channel_id = "D777" in
+  let thread_ts = "1765400000.000100" and later = "1765400020.000000" in
+  let continuation = Keeper_continuation_channel.slack_direct_message
+      ~sender_team_id:(Some "T123") ~direct_messages_team_id:"T123"
+      ~team_id:(Some "T123") ~channel_id ~thread_ts:(Some thread_ts) ~user_id
+    |> expect_value in
+  let queue id posted_at =
+    queue_slack_work base ~keeper_name ~user_id ~id ~channel_id ~thread_ts ~continuation ~posted_at
+  in
+  queue "kmsg-before-stop" thread_ts;
+  queue "kmsg-after-stop" later;
+  let owner = Keeper_owner_registry.get ~base_path:base ~keeper_name
+    |> Result.map_error Keeper_owner_registry.lookup_error_to_string |> expect_value in
+  Atomic.set ready true;
+  Owner.wake_operation_drain owner |> owner_ok;
+  let operation = Eio.Promise.await started |> owner_ok |> Option.get in
+  let members () = Owner.batch_operations owner operation.operation_id |> owner_ok in
+  let check_members state =
+    let batch = members () in
+    check (list string) "both messages share the execution" ["kmsg-before-stop"; "kmsg-after-stop"]
+      (List.map (fun (op : Op.t) -> Op.Operation_id.to_string op.operation_id) batch);
+    List.iter (fun (op : Op.t) ->
+      check bool "member shares the expected state" true (Op.state_name op.state = state)) batch
+  in
+  let defer () =
+    let checkpoint = Keeper_checkpoint_ref.of_persisted
+        ~trace_id:(Keeper_id.Trace_id.of_string "slack-stop" |> Result.get_ok) ~turn_count:1
+        ~sha256:(Keeper_checkpoint_ref.sha256_of_canonical_bytes "stop checkpoint") |> Result.get_ok in
+    let continuation = Keeper_semantic_execution.runtime_retry ~not_before:None
+        ~checkpoint ~assignment_id:"original-lane" ~failed_runtime_id:"primary.test_model"
+        ~next_runtime_id:"alternate.test_model" ~later_runtime_ids:[] |> expect_value in
+    Owner.defer_direct_runtime_retry owner ~operation_id:operation.operation_id
+      ~execution_digest:operation.execution_digest ~continuation |> owner_ok |> ignore;
+    check (list string) "only the requeued leader is visible" ["kmsg-before-stop"]
+      (queued_ids base ~keeper_name);
+    fun () -> Eio.Promise.resolve finish ()
+  in
+  let stop ~pressed_at ~authorize =
+    Server_slack_session_stop.stop ~base_path:base ~keeper_name ~team_id:"T123" ~user_id
+      ~channel_id ~thread_ts ~pressed_at ~authorize
+  in
+  check_members Op.State_name.Running;
+  f ~owner ~stop ~defer ~check_members
+
+let test_a_stop_checks_every_frozen_member () =
+  with_slack_stop_batch @@ fun ~owner:_ ~stop ~defer ~check_members ->
+  let stop pressed_at = stop ~pressed_at ~authorize:(fun () -> Ok true) |> expect_value in
+  let before_later () =
+    match stop "1765400010.000000" with
+    | { Server_slack_session_stop.interrupted = false; cancelled = 0 } -> ()
+    | _ -> fail "a later batch member was stopped"
+  in
+  before_later ();
+  check_members Keeper_chat_operation.State_name.Running;
+  let finish = defer () in
+  finish ();
+  before_later ();
+  check_members Keeper_chat_operation.State_name.Queued;
+  (match stop "1765400030.000000" with
+   | { interrupted = false; cancelled = 1 } -> ()
+   | _ -> fail "the later stop should cancel one shared execution");
+  check_members Keeper_chat_operation.State_name.Cancelled
+
+let test_a_stop_rechecks_before_interrupting () =
+  with_slack_stop_batch @@ fun ~owner ~stop ~defer:_ ~check_members ->
+  let token = Keeper_owner.chat_control_token owner in
+  let stop authorize = stop ~pressed_at:"1765400030.000000" ~authorize in
+  (match stop (fun () -> Ok false), stop (fun () -> Error "uncertain") with
+   | Ok { Server_slack_session_stop.interrupted = false; cancelled = 0 }, Error _ -> ()
+   | _ -> fail "a running stop requires a current grant");
+  check string "a refused interrupt leaves control intact" token (Keeper_owner.chat_control_token owner);
+  check_members Keeper_chat_operation.State_name.Running;
+  (match stop (fun () -> Ok true) |> expect_value with
+   | { interrupted = true; cancelled = 0 } -> ()
+   | _ -> fail "the current grant should interrupt the execution");
+  check_members Keeper_chat_operation.State_name.Failed
+
+let test_a_stop_rechecks_after_the_publisher_finishes () =
+  let module Owner = Keeper_owner in
+  with_slack_stop_batch @@ fun ~owner ~stop ~defer ~check_members ->
+  let finish = defer () in
+  let pending () =
+    let grant = Atomic.make (Ok true) in
+    let ticket = Owner.begin_operation_stop owner ~matches:(fun _ -> true)
+        ~authorize:(fun () -> Atomic.get grant)
+      |> Result.map_error Owner.error_to_string |> expect_value in
+    grant, ticket
+  in
+  let revoked, first = pending () and uncertain, second = pending () in
+  Atomic.set revoked (Ok false);
+  Atomic.set uncertain (Error "uncertain");
+  finish ();
+  (match Owner.await_operation_stop first, Owner.await_operation_stop second with
+   | Ok (Owner.Stopped_operations { interrupted = false; cancelled = 0 }),
+     Ok (Owner.Stop_unconfirmed _) -> ()
+   | _ -> fail "a deferred cancellation used stale authority");
+  check_members Keeper_chat_operation.State_name.Queued;
+  (match stop ~pressed_at:"1765400030.000000" ~authorize:(fun () -> Ok true) |> expect_value with
+   | { Server_slack_session_stop.interrupted = false; cancelled = 1 } -> ()
+   | _ -> fail "a retry should cancel the requeued execution");
+  check_members Keeper_chat_operation.State_name.Cancelled
 
 (* RFC a-slack-app-is-one-keepers-agent §3.5: a feedback click is counted
    under the Keeper that answered and its rating. It starts no turn and
@@ -3575,6 +3699,12 @@ let () =
             test_tool_approval_late_answer_remembered
         ; test_case "the stop button stops only its thread's work" `Quick
             test_the_stop_button_stops_only_its_threads_work
+        ; test_case "a stop checks every running and requeued batch member" `Quick
+            test_a_stop_checks_every_frozen_member
+        ; test_case "a running stop requires live authority" `Quick
+            test_a_stop_rechecks_before_interrupting
+        ; test_case "a deferred stop rechecks after the publisher finishes" `Quick
+            test_a_stop_rechecks_after_the_publisher_finishes
         ; test_case "Slack file operation payload roundtrip, validation, hard cut" `Quick
             test_slack_file_payload_roundtrip
         ; test_case "inbound Slack files ride the operation without a download" `Quick

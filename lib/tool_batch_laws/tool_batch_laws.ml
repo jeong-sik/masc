@@ -246,15 +246,51 @@ module Posting =
       | run :: rest -> drain0 rest (combine run acc)
     in drain0 levels
 
+  (** val gather_runs :
+      int list -> ('a1, 'a2) scoped_node list Slots.t -> ('a1, 'a2)
+      scoped_node list **)
+
+  let gather_runs keys table =
+    drain
+      ((fun f rows seed -> Stdlib.List.fold_left f seed rows) (enqueue table)
+        keys [])
+      []
+
+  (** val active :
+      int list -> ('a1, 'a2) scoped_node list Slots.t -> bool Slots.t -> int
+      list -> int list **)
+
+  let active keys =
+    let rec active0 keys0 table seen acc =
+      match keys0 with
+      | [] -> acc
+      | key :: rest ->
+        if Slots.get false key 0 seen
+        then active0 rest table seen acc
+        else (match Slots.get [] key 0 table with
+              | [] -> active0 rest table seen acc
+              | _ :: _ ->
+                active0 rest table
+                  (Slots.change false key 0 (fun _ -> true) seen) (key :: acc))
+    in active0 keys
+
   (** val gather :
       int list -> ('a1, 'a2) scoped_node list Slots.t -> ('a1, 'a2)
       scoped_node list **)
 
   let gather keys table =
-    drain
-      ((fun f rows seed -> Stdlib.List.fold_left f seed rows) (enqueue table)
-        keys [])
-      []
+    match keys with
+    | [] -> []
+    | key :: l ->
+      (match l with
+       | [] -> Slots.get [] key 0 table
+       | _ :: _ ->
+         (match active keys table Slots.Empty [] with
+          | [] -> []
+          | key0 :: l0 ->
+            (match l0 with
+             | [] -> Slots.get [] key0 0 table
+             | n :: l1 -> gather_runs (key0 :: (n :: l1)) table)))
  end
 
 (** val count_wave : int Slots.t -> ('a1, 'a2) scoped_node -> int Slots.t **)

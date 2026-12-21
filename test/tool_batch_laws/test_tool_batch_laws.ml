@@ -128,7 +128,14 @@ let test_fan_in () =
   in
   check_join earlier;
   check_join (List.rev earlier);
-  check_join (0 :: List.rev_append earlier earlier)
+  check_join (0 :: List.rev_append earlier earlier);
+  check_join (List.concat_map (fun key -> [ key; 0; key ]) earlier);
+  let shared = List.map (fun n -> n, [ 0 ]) earlier in
+  let repeated = List.map (fun _ -> 0) earlier in
+  let joined = build_indexed_group Int.equal keys keys (shared @ [ 0, repeated ]) in
+  match List.rev joined.nodes with
+  | join :: _ -> check (list int) "a repeated subscription retains all writers" indices join.predecessors
+  | [] -> fail "repeated subscription lost the last call"
 ;;
 
 let test_resource_plan () =

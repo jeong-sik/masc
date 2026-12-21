@@ -6,7 +6,7 @@ import { StructuredChartView } from '../../components/common/structured-chart'
 import { DataTable, type DataTableColumn } from '../../components/primitives/data-table'
 import { Clamped } from './connector-clamp'
 import { ConnectorCode } from './connector-prose'
-import type { ReceiptBlock, ReceiptTable } from './connector-message-data'
+import type { ReceiptBlock, ReceiptCell, ReceiptTable } from './connector-message-data'
 import type { ChatMessage } from './external-activity'
 import type { ChatChartBlock } from '../../types/core'
 import './connector-message-body.css'
@@ -14,6 +14,14 @@ import './connector-message-body.css'
 type Row = { readonly index: number }
 interface Column extends DataTableColumn<Row> {
   readonly accessor: (row: Row) => string | number | undefined
+}
+
+// Markdown has no number cells. "001" is a code and stays one.
+const writtenNumber = /^[+-]?(?:0|[1-9]\d{0,2}(?:,\d{3})+|[1-9]\d*)(?:\.\d+)?%?$/
+
+function isNumberColumn(cells: readonly ReceiptCell[]): boolean {
+  const filled = cells.filter(cell => cell.numeric || cell.value.trim())
+  return filled.length > 0 && filled.every(cell => cell.numeric || writtenNumber.test(cell.value.trim()))
 }
 
 function column(
@@ -27,7 +35,7 @@ function column(
       const value = accessor(row)
       if (typeof value !== 'string') return value
       if (!value.trim()) return undefined
-      const n = Number(value)
+      const n = Number(value.replace(/[,%]/g, ''))
       return Number.isFinite(n) ? n : undefined
     } }),
   }
@@ -39,7 +47,7 @@ function tableData(block: ChatChartBlock | ReceiptTable) {
     : block.series.reduce((n, series) => Math.max(n, series.values.length), 0)
   const rows = Array.from({ length: count }, (_, index) => ({ index }))
   const columns = block.t === 'table'
-    ? block.head.map((header, i) => column(i, header.value, count > 0 && block.rows.every(row => row[i]?.numeric),
+    ? block.head.map((header, i) => column(i, header.value, isNumberColumn(block.rows.flatMap(row => row[i] ?? [])),
         row => block.rows[row.index]?.[i]?.value, row => block.rows[row.index]?.[i]?.muted, header.muted))
     : [
         column(0, block.xLabel || '항목', false, row => block.labels?.[row.index] ?? `#${row.index + 1}`),

@@ -190,6 +190,24 @@ describe('Connector message documents', () => {
     expect(column()).toEqual(['0'])
   })
 
+  it('sorts numbers written as text by value and leaves codes and mixed columns as text', () => {
+    const page = body(shown({ blocks: [{ t: 'table', head: ['금액', '비율', '코드', '메모'], rows: [
+      ['1,200', '1.5%', '010', '10'], ['950', '1.25%', '002', '건너뜀'], ['', '-3%', '001', '9'],
+    ] }] }))
+    const grid = within(page.getByRole('table'))
+    const sorted = (header: string, index: number) => {
+      const button = grid.getByRole('button', { name: header })
+      const order = () => button.closest('th')?.getAttribute('aria-sort')
+      for (let i = 0; i < 3 && order() !== 'ascending'; i++) fireEvent.click(button)
+      return grid.getAllByRole('row').slice(1).map(row => within(row).getAllByRole('cell')[index]?.textContent)
+    }
+    expect(sorted('금액', 0)).toEqual(['950', '1,200', ''])
+    expect(sorted('비율', 1)).toEqual(['-3%', '1.25%', '1.5%'])
+    expect(sorted('코드', 2)).toEqual(['001', '002', '010'])
+    const numeric = grid.getAllByRole('columnheader').map(cell => cell.classList.contains('is-num'))
+    expect(numeric).toEqual([true, true, false, false])
+  })
+
   it('rerenders independent bar series with identical labels without leaving stale bars', () => {
     const errors = vi.spyOn(console, 'error')
     const bars = (labels: string[]) => {

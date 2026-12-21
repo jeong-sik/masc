@@ -521,6 +521,36 @@ let a_mixed_thread_names_each_writer () =
       (writers t ~keeper:operator_keeper (L.Person t.worker_user_id) [ slack "U0GUEST1" ]))
 ;;
 
+let a_second_account_of_the_owner_is_a_guest_only_by_invitation () =
+  with_installation (fun t ->
+    let second = "U0ALSOADMIN" in
+    link t ~person:t.admin_user_id ~account:second;
+    let read () =
+      writers t ~keeper:operator_keeper (L.Person t.admin_user_id)
+        [ slack "U0ADMIN1"; slack second ]
+    in
+    check (list string) "a personal link is not a second owner"
+      [ "principal"; "stranger" ] (read ());
+    grant t ~author:t.admin_user_id ~keeper:operator_keeper (person_subject second);
+    check string "invited as a guest" "linked_guest"
+      (code (decide t ~keeper:operator_keeper second));
+    check (list string) "only the registered account speaks as the principal"
+      [ "principal"; "guest" ] (read ());
+    ignore (get (Authz_slack_guest.revoke t.zone ~author:t.admin_user_id
+      (get (Authz_types.Slack_guest_grant_id.of_string ("grant-" ^ operator_keeper)))));
+    check (list string) "revocation leaves the personal link without owner standing"
+      [ "principal"; "stranger" ] (read ()))
+;;
+
+let a_linked_colleague_admitted_by_code_is_a_guest () =
+  with_installation (fun t ->
+    grant t ~author:t.admin_user_id ~keeper:operator_keeper (person_subject "U0MEMBER1");
+    check (list string) "guest of the Operator Keeper" [ "guest" ]
+      (writers t ~keeper:operator_keeper (L.Person t.admin_user_id) [ slack "U0MEMBER1" ]);
+    check (list string) "owner of their own Keeper" [ "principal" ]
+      (writers t ~keeper:person_keeper (L.Person t.worker_user_id) [ slack "U0MEMBER1" ]))
+;;
+
 (* The same writers under another principal stand elsewhere, and with no
    principal everyone has a standing. *)
 let the_principal_decides_who_stands_where () =
@@ -887,9 +917,7 @@ let fleet_principal
        ~turn_speaker:(turn_speaker input_speaker) ~dashboard_sender ~continuation_channel:None)
 ;;
 
-(* A Slack turn of an Operator Keeper works for the person the link names
-   when that person may talk to the Keeper, and for nobody otherwise. The
-   owner's Slack turn of their own Keeper works for the owner. *)
+(* A Slack turn opens for the registered owner of that Keeper. *)
 let a_slack_turn_works_for_the_linked_person () =
   with_installation (fun t ->
     let slack_turn account keeper =
@@ -897,9 +925,9 @@ let a_slack_turn_works_for_the_linked_person () =
     in
     check string "the Admin, an Operator Keeper" (person t.admin_user_id)
       (slack_turn "U0ADMIN1" operator_keeper);
-    check string "a member the Operator Keeper refuses" "nobody"
+    check string "a member the Operator Keeper refuses" "refused"
       (slack_turn "U0MEMBER1" operator_keeper);
-    check string "a stranger" "nobody" (slack_turn "U0STRANGER" operator_keeper);
+    check string "a stranger" "refused" (slack_turn "U0STRANGER" operator_keeper);
     check string "the owner, their Keeper" (person t.worker_user_id)
       (slack_turn "U0MEMBER1" person_keeper))
 ;;
@@ -1002,7 +1030,7 @@ let a_resume_works_for_the_turn_it_continues () =
      with
      | Ok () -> ()
      | Error error -> failf "the unlink was refused: %s" (Authz_slack_link.error_to_string error));
-    check string "the Admin unlinked before the resume" "nobody" (resume_admin ()))
+    check string "the Admin unlinked before the resume" "refused" (resume_admin ()))
 ;;
 
 let () =
@@ -1032,6 +1060,10 @@ let () =
         ] )
     ; ( "writer"
       , [ test_case "a mixed thread" `Quick a_mixed_thread_names_each_writer
+        ; test_case "a second account of the owner" `Quick
+            a_second_account_of_the_owner_is_a_guest_only_by_invitation
+        ; test_case "a linked colleague invited by code" `Quick
+            a_linked_colleague_admitted_by_code_is_a_guest
         ; test_case "the principal decides" `Quick the_principal_decides_who_stands_where
         ; test_case "guest admission and recorded writer standing" `Quick
             guest_rules_read_the_recorded_writers_standing

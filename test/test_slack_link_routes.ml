@@ -653,7 +653,7 @@ let a_code_links_the_sender_to_the_person_who_took_it () =
   with_installation ~configured:false (fun t ->
     let link_code, expires_at_ms = taken t (Some t.member) in
     Alcotest.(check int) "ten minutes from now" (!(t.clock) + 600_000) expires_at_ms;
-    Alcotest.(check int) "32 characters" 32 (String.length link_code);
+    Alcotest.(check bool) "reserved link" true (Slack_account.Link_codes.is_link_code link_code);
     Alcotest.(check bool) "sent by the account to link" true
       (sent_by t ~team_id:"T0WORK1" ~user_id:"U0OWNER" link_code);
     Alcotest.(check (list string)) "the Member's link" [ "T0WORK1/U0OWNER" ] (accounts t t.member);

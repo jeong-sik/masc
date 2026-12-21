@@ -65,9 +65,9 @@ let asked ~environment ~keeper_name ~sender_team_id ~place () =
 ;;
 
 let linked_by_code_notice person =
-  "연결했어요. 이제 이 Slack 계정으로 Keeper에게 한 말은 masc 사용자 "
+  "이 Slack 계정을 MASC 사용자 "
   ^ Authz_types.User_id.to_string person
-  ^ "의 말이 돼요. 직접 받은 코드가 아니면 바로 운영자에게 알려 주세요."
+  ^ "에 연결했어요. Keeper와 대화하려면 해당 Keeper의 주인 인증 또는 손님 초대가 필요해요."
 ;;
 
 let code_link_failed_notice = "연결하지 못했어요. masc 대시보드에서 새 코드를 받아 다시 보내 주세요."
@@ -167,8 +167,7 @@ let refusal_detail = function
 
 (* ---- a link code sent by direct message (RFC a-keeper-app-links-its-owners-slack-account, D6) ---- *)
 
-(* A writer whose account no live link names may link it with a code. One
-   with a live link never does: their message is theirs, and stays a turn. *)
+(* Only a writer whose account no live link names can redeem a link code. *)
 let has_no_live_link = function
   | Access.Not_linked
   | Access.Guest_refused { linked = false; refusal = _ }
@@ -334,9 +333,11 @@ let judged
   verdict
 ;;
 
-let gate
+let handle_codes
   : type paths.
-    path:paths path
+    Runtime_account_access.keeper_access_environment
+    -> Access.decision
+    -> path:paths path
     -> tell:(string -> unit)
     -> keeper_name:string
     -> channel_id:string
@@ -347,11 +348,7 @@ let gate
     -> text:string option
     -> paths verdict
   =
-  fun ~path ~tell ~keeper_name ~channel_id ~event_id ~user_id ~sender_team_id ~place ~text ->
-  let environment = Runtime_account_access.keeper_access_environment () in
-  let decision =
-    Access.decide environment ~keeper:keeper_name ~sender_team_id ~sender_user_id:user_id ~place
-  in
+  fun environment decision ~path ~tell ~keeper_name ~channel_id ~event_id ~user_id ~sender_team_id ~place ~text ->
   match link_by_code path environment decision ~place ~text ~sender_team_id ~user_id with
   | Some (person, linked) ->
     let notice =
@@ -399,6 +396,10 @@ let gate
            guest_code_failed_notice
        in
        code_sent ~tell notice Gw.Guest_code_sent
+     | None when Option.fold ~none:false ~some:Slack_account.Link_codes.is_link_code text ->
+       (match path with
+        | Turn -> code_sent ~tell code_link_failed_notice Gw.Link_code_sent
+        | Ambient | Home -> refused ~path ~notice:(fun () -> code_link_failed_notice) Gw.Link_code_sent)
      | None when Option.fold ~none:false ~some:Slack_guest_codes.is_invitation text ->
        (* A spent, wrong-Keeper or misplaced invitation is still a control
           message. Do not write it to a model transcript or ambient history. *)
@@ -407,6 +408,21 @@ let gate
         | Ambient | Home -> refused ~path ~notice:(fun () -> guest_code_failed_notice) Gw.Guest_code_sent)
      | None ->
        judged ~path ~tell ~environment ~keeper_name ~channel_id ~event_id ~user_id ~sender_team_id ~place decision)
+;;
+
+let gate ~path ~tell ~keeper_name ~channel_id ~event_id ~user_id ~sender_team_id ~place ~text =
+  let environment = Runtime_account_access.keeper_access_environment () in
+  let decision =
+    Access.decide environment ~keeper:keeper_name ~sender_team_id ~sender_user_id:user_id ~place
+  in
+  match decision with
+  | Access.Zone_uncertain _ ->
+    judged ~path ~tell ~environment ~keeper_name ~channel_id ~event_id ~user_id ~sender_team_id ~place decision
+  | Access.Linked_and_allowed _ | Access.Guest _ | Access.Not_linked
+  | Access.Linked_not_allowed _ | Access.Guest_refused _ | Access.Test_operator
+  | Access.No_access_environment ->
+    handle_codes environment decision ~path ~tell ~keeper_name ~channel_id ~event_id ~user_id
+      ~sender_team_id ~place ~text
 ;;
 
 let presser_of_decision decision =

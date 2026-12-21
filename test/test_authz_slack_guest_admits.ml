@@ -149,6 +149,8 @@ let owner_unlink_withdraws_invitations () =
     let owner_link, _ = Option.get (Authz_state.slack_owner (Z.snapshot t.zone).state workers) in
     ignore (get (Authz_slack_link.unlink t.zone ~person:t.worker_user_id owner_link));
     Alcotest.(check string) "inactive link" (refused G.Not_a_guest) (admitted t);
+    Alcotest.(check bool) "cannot manage guests on a suspended link" true
+      (Result.is_error (G.revoke t.zone ~author:t.worker_user_id (grant_of "guest-1")));
     let subject = E.By_code { owner_link; team_id = other_team; slack_user_id = other_user } in
     Alcotest.(check bool) "a code cannot outlive its issuer's link" true
       (Result.is_error (G.grant t.zone ~author:t.worker_user_id ~engine_name:workers ~subject

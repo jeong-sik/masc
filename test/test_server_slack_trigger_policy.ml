@@ -1035,10 +1035,11 @@ let test_a_keeper_app_event_reaches_its_keeper_from_any_channel () =
   in
   submit ~channel_id:"C900" ~conversation:Slack_gateway_state.Public_channel ~ts:"1710000900.000001";
   submit ~channel_id:"D900" ~conversation:Slack_gateway_state.Direct_message ~ts:"1710000900.000002";
-  check (list (pair string (option string))) "both reach luna; only the DM carries the DM field"
-    [ ("luna", None); ("luna", Some "TAPP") ] (List.rev !reached);
+  submit ~channel_id:"D900" ~conversation:Slack_gateway_state.App_home_messages ~ts:"1710000900.000003";
+  check (list (pair string (option string))) "both direct surfaces carry the app's workspace"
+    [ ("luna", None); ("luna", Some "TAPP"); ("luna", Some "TAPP") ] (List.rev !reached);
   (match List.rev !candidates with
-   | [ Some _; None ] -> ()
+   | [ Some _; None; None ] -> ()
    | _ -> fail "only the public channel should supply a fork candidate")
 
 (* A fork answers in a channel thread. A group DM, the app's Home tab and a
@@ -1673,9 +1674,14 @@ let test_a_direct_message_reaches_the_apps_keeper () =
       ~ts:"1710000020.000001" in
   expect_ingress receipt;
   check (list string) "the app's Keeper takes the turn" [ "luna" ] dispatched;
-  check (list string) "a DM without a mention is direct attention"
-    [ "direct_message" ] (attention_urgencies base ~keeper_name:"luna");
-  check_activity_team ~base_path:base ~keeper:"luna" ~team_id:"T123" ~room:"dm-operator"
+  check_activity_team ~base_path:base ~keeper:"luna" ~team_id:"T123" ~room:"dm-operator";
+  let receipt, dispatched =
+    submit_direct_message ~conversation:Gw.App_home_messages env sw base ~team_id:"T123"
+      ~channel_id:"D777" ~ts:"1710000020.000002" in
+  expect_ingress receipt;
+  check (list string) "the Messages tab reaches the app's Keeper" [ "luna" ] dispatched;
+  check (list string) "both direct surfaces have direct attention without a mention"
+    [ "direct_message"; "direct_message" ] (attention_urgencies base ~keeper_name:"luna")
 
 (* Review on #58372 (P2), RFC §3.1-3.2: a DM whose ACK was lost comes back
    through the ambient lane, and [recover_triggered] rebuilds the event. The
@@ -1892,7 +1898,7 @@ let test_viewing_context_cache_populated_and_consulted_on_inbound () =
     | Ok (Gw.Intentionally_ignored Gw.Observational_event) -> ()
     | Ok _ | Error _ -> fail (label ^ " must ACK as Observational_event")
   in
-  let send_dm ~user_id ~ts ?(context_entities = []) () =
+  let send_dm ~user_id ~ts ?(sender_team_id = Some "T123") ?(context_entities = []) () =
     latest_metadata := None;
     expect_ingress
       (submit
@@ -1901,24 +1907,24 @@ let test_viewing_context_cache_populated_and_consulted_on_inbound () =
             ; user_name = Some "operator"; text = "확인해줘"; ts
             ; parent_user_id = None; mentioned_user_ids = []
             ; mentions_bot = false; bot_id = None; files = []
-            ; conversation = Some Gw.Direct_message; team_id = Some "T123"; sender_team_id = None
+            ; conversation = Some Gw.Direct_message; team_id = Some "T123"; sender_team_id
             ; context_entities
             }));
     match !latest_metadata with
     | Some metadata -> metadata
     | None -> fail "expected dispatch metadata"
   in
-  expect_observed "team-fallback app_context_changed"
+  expect_observed "unattributed app_context_changed"
     (Gw.App_context_changed
        { user_id = None
        ; context_entities = [ Gw.Channel_context { channel_id = "C111"; team_id = Some "T123" } ]
        ; team_id = Some "T123"
        });
   let m1 = send_dm ~user_id:"U123" ~ts:"1710000040.000001" () in
-  check (option string) "team fallback populates viewing_context when message omits entities"
-    (Some "channel:C111(team:T123)") (List.assoc_opt "viewing_context" m1);
-  check (option string) "team fallback populates slack.viewing_context"
-    (Some "channel:C111(team:T123)") (List.assoc_opt "slack.viewing_context" m1);
+  check (option string) "unattributed viewing_context is omitted"
+    None (List.assoc_opt "viewing_context" m1);
+  check (option string) "unattributed slack.viewing_context is omitted"
+    None (List.assoc_opt "slack.viewing_context" m1);
   expect_observed "app_home_opened updates per-user cache"
     (Gw.App_home_opened
        { channel_id = "D777"; user_id = "U123"; tab = "messages"
@@ -1926,7 +1932,7 @@ let test_viewing_context_cache_populated_and_consulted_on_inbound () =
        ; team_id = Some "T123"
        });
   let m2 = send_dm ~user_id:"U123" ~ts:"1710000040.000002" () in
-  check (option string) "user-scoped entry wins over team fallback"
+  check (option string) "matching user receives their own context"
     (Some "channel:C222(team:T123)") (List.assoc_opt "viewing_context" m2);
   expect_observed "app_home_opened on home tab preserves cached viewing context"
     (Gw.App_home_opened
@@ -1957,8 +1963,13 @@ let test_viewing_context_cache_populated_and_consulted_on_inbound () =
   check (option string) "public channel message never inherits cached slack.viewing_context"
     None (List.assoc_opt "slack.viewing_context" pub_meta);
   let m3 = send_dm ~user_id:"U999" ~ts:"1710000040.000003" () in
-  check (option string) "another user still reads team fallback"
-    (Some "channel:C111(team:T123)") (List.assoc_opt "viewing_context" m3);
+  check (option string) "another user has no viewing context"
+    None (List.assoc_opt "viewing_context" m3);
+  let other_team =
+    send_dm ~user_id:"U123" ~sender_team_id:(Some "T456") ~ts:"1710000040.000027" ()
+  in
+  check (option string) "the app's workspace cannot substitute for the sender's"
+    None (List.assoc_opt "viewing_context" other_team);
   let m4 =
     send_dm ~user_id:"U123" ~ts:"1710000040.000004"
       ~context_entities:[ Gw.Channel_context { channel_id = "C333"; team_id = Some "T123" } ]
@@ -1968,8 +1979,6 @@ let test_viewing_context_cache_populated_and_consulted_on_inbound () =
     (Some "channel:C333(team:T123)") (List.assoc_opt "viewing_context" m4);
   expect_observed "empty user app_context_changed clears user slot"
     (Gw.App_context_changed { user_id = Some "U123"; context_entities = []; team_id = Some "T123" });
-  expect_observed "empty team app_context_changed clears team fallback slot"
-    (Gw.App_context_changed { user_id = None; context_entities = []; team_id = Some "T123" });
   let m5 = send_dm ~user_id:"U123" ~ts:"1710000040.000005" () in
   check (option string) "cleared cache emits no viewing_context" None
     (List.assoc_opt "viewing_context" m5)

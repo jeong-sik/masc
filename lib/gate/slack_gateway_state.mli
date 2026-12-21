@@ -233,13 +233,14 @@ type slack_event =
           Observational: logged and counted, starts no turn. *)
   | App_context_changed of
       { user_id : string option
-          (** Optional Slack user id from [event.user] or a non-bot
-              [authorizations[0].user_id]. [None] when Slack omits it. *)
+          (** The viewer from [event.user]. [None] when omitted or blank.
+              The wrapper's authorizations identify installations. *)
       ; context_entities : app_context_entity list
       ; team_id : string option
       }
       (** The user's active viewing context changed ([app_context_changed]).
-          Updates the viewing-context cache; starts no turn. *)
+          Only an identified owner can update the viewing-context cache.
+          Starts no turn. *)
   | Agent_session_title_changed of
       { channel_id : string
       ; thread_ts : string
@@ -381,8 +382,8 @@ type gateway_effect =
 
 (** {1 Configuration} *)
 
-(** Which messages start a turn. A {!Direct_message} from a person is written
-    to the app itself, so it starts a turn under every policy except
+(** Which messages start a turn. A {!Direct_message} or {!App_home_messages}
+    from a person is written to the app itself and goes to the sender gate under every policy except
     [User_only], which still admits only that person. The app's own replies
     in that DM ([bot_id] set) start nothing. The policy decides channel
     messages. *)

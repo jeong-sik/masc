@@ -43,9 +43,9 @@ let read_facts environment ~keeper =
             }))
 ;;
 
-let guest_fact trusted ~keeper ~team_id ~slack_user_id : person Laws.account_fact =
+let guest_or trusted ~keeper ~team_id ~slack_user_id fallback : person Laws.account_fact =
   match keeper with
-  | None -> Laws.No_grant
+  | None -> fallback
   | Some engine_name ->
     (match Authz_slack_guest.admits trusted ~engine_name ~team_id ~slack_user_id with
      | Ok (_ : Authz_types.Slack_guest_grant_id.t) -> Laws.Admitted_guest
@@ -53,7 +53,7 @@ let guest_fact trusted ~keeper ~team_id ~slack_user_id : person Laws.account_fac
          ( Authz_slack_guest.Not_a_guest
          | Authz_slack_guest.Person_grant_revocation_pending (_ : Authz_types.Slack_guest_grant_id.t)
          | Authz_slack_guest.Owner_inactive (_ : person)
-         | Authz_slack_guest.Owner_revocation_pending (_ : person) ) -> Laws.No_grant)
+         | Authz_slack_guest.Owner_revocation_pending (_ : person) ) -> fallback)
 ;;
 
 let account_fact facts ~team ~user : person Laws.account_fact =
@@ -63,14 +63,26 @@ let account_fact facts ~team ~user : person Laws.account_fact =
     (match Slack_sender_access.account ~sender_team_id:(Some team) ~sender_user_id:user with
      | None -> Laws.No_grant
      | Some (team_id, slack_user_id) ->
+       let guest_or = guest_or trusted ~keeper ~team_id ~slack_user_id in
        (match Authz_slack_link.owner trusted ~team_id ~slack_user_id with
-        | Ok person -> Laws.Linked (person, true)
+        | Ok person ->
+          let state = state_of trusted in
+          (* A personal link can name the same person from multiple Slack
+             accounts. Only the active registration can speak as the
+             Keeper's owner, even after an unlink and a new personal link. *)
+          (match Option.bind keeper (Authz_slack_link_state.registration state.slack_links) with
+           | Some (_, registration) when Authz_types.User_id.equal registration.owner person ->
+             if Authz_types.Slack_team_id.equal registration.team_id team_id
+                && Authz_types.Slack_user_id.equal registration.slack_user_id slack_user_id
+                && Option.is_some (Option.bind keeper (Authz_state.slack_owner state))
+             then Laws.Linked (person, true)
+             else guest_or (Laws.Linked (person, false))
+           | Some _ | None -> guest_or (Laws.Linked (person, true)))
         | Error
             ( Authz_slack_link.Link_revocation_pending person
             | Authz_slack_link.Principal_inactive person
             | Authz_slack_link.Principal_revocation_pending person ) -> Laws.Linked (person, false)
-        | Error Authz_slack_link.Not_linked ->
-          guest_fact trusted ~keeper ~team_id ~slack_user_id))
+        | Error Authz_slack_link.Not_linked -> guest_or Laws.No_grant))
 ;;
 
 type writer =

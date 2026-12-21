@@ -122,3 +122,10 @@ val combine_effect : effect_evidence -> effect_evidence -> effect_evidence
 val all_issues : issue list
 
 val show_approval : role -> bool -> bool -> bool
+
+type delivery =
+| Ordinary_answer
+| Isolated_answer of bool
+| Approval_prompt of bool * bool
+
+val permit_delivery : role -> bool -> delivery -> bool

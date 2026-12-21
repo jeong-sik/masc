@@ -247,3 +247,22 @@ let show_approval who operator private_room =
   | Owner_turn -> (&&) operator private_room
   | Isolated_reply -> false
   | Decline -> false
+
+type delivery =
+| Ordinary_answer
+| Isolated_answer of bool
+| Approval_prompt of bool * bool
+
+(** val permit_delivery : role -> bool -> delivery -> bool **)
+
+let permit_delivery who current_app what =
+  if current_app
+  then (match what with
+        | Ordinary_answer ->
+          (match route_for who Conversation with
+           | Owner_turn -> true
+           | Isolated_reply -> false
+           | Decline -> false)
+        | Isolated_answer fresh -> resume_guest who fresh
+        | Approval_prompt (op, dm) -> show_approval who op dm)
+  else false

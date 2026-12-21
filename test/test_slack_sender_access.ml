@@ -550,7 +550,16 @@ let approvals_are_private_to_the_live_owner () =
       A.may_post_approval (Runtime_account_access.Multi_account_zone t.zone)
         ~keeper ~app_workspace:workspace route
     in
+    let reply ?(workspace = Some team) route =
+      A.may_post_reply (Runtime_account_access.Multi_account_zone t.zone)
+        ~keeper:operator_keeper ~app_workspace:workspace route
+    in
     let owner = dm_route "U0ADMIN1" in
+    check bool "owner response" true (reply owner);
+    check bool "no app" false (reply ~workspace:None owner);
+    check bool "installation changed" false (reply ~workspace:(Some "TOTHER") owner);
+    check bool "different sender" false (reply (dm_route "U0STRANGER"));
+    check bool "no sender team" false (reply (dm_route ~sender_team_id:None "U0ADMIN1"));
     check bool "owner DM" true (may_post owner);
     check bool "another workspace" false (may_post ~workspace:(Some "TOTHER") owner);
     check bool "installation unavailable" false (may_post ~workspace:None owner);
@@ -560,9 +569,12 @@ let approvals_are_private_to_the_live_owner () =
     let shared = get (Keeper_continuation_channel.slack ~sender_team_id:(Some team)
         ~team_id:(Some team) ~channel_id:"C0ROOM" ~thread_ts:None ~user_id:"U0ADMIN1") in
     check bool "owner in a shared channel" false (may_post shared);
+    check bool "ordinary answer in a channel" true (reply shared);
     ignore (get (Authz_slack_link.unlink t.zone ~person:t.admin_user_id
       (get (Authz_types.Slack_link_id.of_string "link-u0admin1"))));
-    check bool "disconnect after the turn started" false (may_post owner))
+    check bool "disconnect after the turn started" false (may_post owner);
+    check bool "no further previews after unlink" false (reply owner);
+    check bool "no further channel posts" false (reply shared))
 ;;
 
 let operator_slack_turn_rechecks_owner () =

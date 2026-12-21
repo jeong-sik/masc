@@ -291,3 +291,47 @@ Theorem private_owner_only : forall who operator private_room,
 Proof.
   destruct who, operator, private_room; simpl; split; intros; intuition discriminate.
 Qed.
+
+(** Every network attempt observes current authority, including after a
+    rate-limit wait and before sharing bytes that have already uploaded.
+    The ordinary conversation, isolated guest, and private tool prompt
+    are distinct destinations. *)
+Inductive delivery :=
+  | Ordinary_answer
+  | Isolated_answer (same_grant : bool)
+  | Approval_prompt (operator private_room : bool).
+
+Definition permit_delivery (who : role) (current_app : bool) (what : delivery) : bool :=
+  if current_app then
+    match what with
+    | Ordinary_answer =>
+      match route_for who Conversation with
+      | Owner_turn => true
+      | Isolated_reply | Decline => false
+      end
+    | Isolated_answer fresh => resume_guest who fresh
+    | Approval_prompt op dm => show_approval who op dm
+    end
+  else false.
+
+Theorem stopped_app_cannot_post : forall who what,
+  permit_delivery who false what = false.
+Proof. reflexivity. Qed.
+
+Theorem answer_authority : forall who app,
+  permit_delivery who app Ordinary_answer = true <-> who = Owner /\ app = true.
+Proof. destruct who, app; simpl; intuition discriminate. Qed.
+
+Theorem isolated_authority : forall who app grant,
+  permit_delivery who app (Isolated_answer grant) = true <->
+  who = Code_guest /\ app = true /\ grant = true.
+Proof. destruct who, app, grant; simpl; intuition discriminate. Qed.
+
+Theorem prompt_authority : forall who app op dm,
+  permit_delivery who app (Approval_prompt op dm) = true <->
+  who = Owner /\ app = true /\ op = true /\ dm = true.
+Proof. destruct who, app, op, dm; simpl; intuition discriminate. Qed.
+
+Theorem no_authority_after_revocation : forall app what,
+  permit_delivery Outside app what = false.
+Proof. destruct app, what; reflexivity. Qed.

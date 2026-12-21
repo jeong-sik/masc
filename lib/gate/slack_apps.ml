@@ -405,6 +405,11 @@ let open_keeper_bot ~keeper_name =
   | (Disabled | Invalid_configuration _), _, _
   | Enabled, Loading, _ | Enabled, Loaded, Some _ -> None
 
+let permits_delivery ~keeper_name ~token check =
+  match open_keeper_bot ~keeper_name with
+  | Some (bot, live) when String.equal token live -> check ~app_workspace:bot.team_id
+  | Some _ | None -> false
+
 (* Register before reading the snapshot. A hello concurrent with the read
    cannot be lost, and cancelling the operation also cancels the wait. *)
 let await_delivery_token ~keeper_name =

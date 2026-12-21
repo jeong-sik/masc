@@ -3456,20 +3456,19 @@ let operation_executor ~state ~clock ~turn_reactions : Keeper_owner.operation_ex
                       ~external_message_id:operation_payload.source.external_message_id
                       ~prompt:payload.message
                   in
-                  (* A shared thread can display progress, but the full
-                     approval prompt names the tool's private arguments.
-                     Recheck the installation and owner at every prompt. *)
-                  let interactive_tool_approval () =
-                    match Slack_apps.open_keeper_bot ~keeper_name with
-                    | Some (bot, current) when String.equal current token ->
-                      Slack_sender_access.may_post_approval
-                        (Runtime_account_access.keeper_access_environment ())
-                        ~keeper:keeper_name ~app_workspace:(Some bot.team_id)
-                        operation_payload.source.continuation_channel
-                    | None | Some _ -> false
+                  (* An admitted operation may outlive its installation
+                     or the owner's access. Read both again inside each
+                     attempt, including a retry after a Slack pause. *)
+                  let permitted check () =
+                    Slack_apps.permits_delivery ~keeper_name ~token (fun ~app_workspace ->
+                      check (Runtime_account_access.keeper_access_environment ())
+                        ~keeper:keeper_name ~app_workspace:(Some app_workspace)
+                        operation_payload.source.continuation_channel)
                   in
+                  let interactive_tool_approval = permitted Slack_sender_access.may_post_approval in
                   fork_adapter (fun () ->
                     Keeper_chat_slack.adapter_loop
+                      ~authorize:(permitted Slack_sender_access.may_post_reply)
                       ~on_visible_reply:(observe_reply
                         (External_activity_capture.post_channel `Slack ~channel_id
                            (Some operation_payload.source.continuation_channel)))

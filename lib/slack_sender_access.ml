@@ -257,20 +257,34 @@ let decide_presser environment ~keeper ~sender_team_id ~sender_user_id =
        })
 ;;
 
-let may_post_approval environment ~keeper ~app_workspace route =
+let may_deliver purpose environment ~keeper ~app_workspace route =
   match (route : Keeper_continuation_channel.t) with
   | Slack { user_id; sender_team_id; direct_messages_team_id; team_id; _ } ->
-    let private_room =
-      match direct_messages_team_id, app_workspace with
-      | Some direct, Some app ->
-        String.equal direct app
-        && (match team_id with None -> true | Some team -> String.equal team app)
-      | None, _ | Some _, None -> false
+    let same_app =
+      match app_workspace with
+      | None -> false
+      | Some app ->
+        let here name = String.equal name app in
+        (* The owner's account is on the installation's team. The route
+           names the team by its DM coordinate or by the event envelope. *)
+        Option.equal String.equal sender_team_id app_workspace
+        && (match direct_messages_team_id, team_id with
+            | None, None -> false
+            | Some team, None | None, Some team -> here team
+            | Some direct, Some team -> here direct && here team)
     in
     let { decision; operator_keeper } =
       decide_presser environment ~keeper ~sender_team_id ~sender_user_id:user_id
     in
-    Connector_laws.show_approval (role decision) operator_keeper private_room
+    let delivery =
+      match purpose with
+      | `Answer -> Connector_laws.Ordinary_answer
+      | `Approval -> Approval_prompt (operator_keeper, Option.is_some direct_messages_team_id)
+    in
+    Connector_laws.permit_delivery (role decision) same_app delivery
   | Dashboard _ | Discord _ | Telegram _ | Imessage _ | Gate _ | Keeper _ | Unrouted _ ->
     false
 ;;
+
+let may_post_approval = may_deliver `Approval
+let may_post_reply = may_deliver `Answer

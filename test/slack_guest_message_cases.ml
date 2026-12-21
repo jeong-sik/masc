@@ -175,12 +175,37 @@ let test_a_refused_runtime_tells_the_guest_only_that () =
       [ ephemeral Notice.Cannot_answer; ephemeral Notice.Cannot_answer ])
 ;;
 
+let test_revoked_after_durable_answer () =
+  with_base_path (fun env base_path ->
+    let key = thread_key (message_ts 1) in
+    receive base_path (message key 1);
+    let rig = rig () in
+    let active = ref true in
+    let recheck (_ : Line.received) =
+      if !active then Message.Still_admitted
+      else Message.Refused { notice = None; detail = "revoked" }
+    in
+    let checked = ref None in
+    let send ~authorize ~keeper_name:_ ~channel_id:_ ~thread_ts:_ ~text:_ =
+      let other = authorize ~app_workspace:"T0002" in
+      let first = authorize ~app_workspace:team_id in
+      active := false;
+      let retry = authorize ~app_workspace:team_id in
+      checked := Some [ other; first; retry ];
+      Error "withdrawn"
+    in
+    answer_all env base_path (deps ~send ~recheck rig);
+    check (option (list bool)) "workspace and current grant" (Some [ false; true; false ]) !checked;
+    check_kinds "no recorded delivery" base_path 1 [ "received"; "claimed"; "answering"; "failed" ];
+    check_no_exchange "no exchange" base_path key)
+;;
+
 let test_a_failed_send_is_failed_and_not_kept () =
   with_base_path (fun env base_path ->
     let key = thread_key (message_ts 1) in
     receive base_path (message key 1);
     let rig = rig () in
-    let send ~keeper_name ~channel_id ~thread_ts ~text =
+    let send ~authorize:_ ~keeper_name ~channel_id ~thread_ts ~text =
       record rig (Reply { keeper = keeper_name; channel = channel_id; thread = thread_ts; text });
       Error "chat.postMessage failed"
     in
@@ -198,7 +223,7 @@ let test_an_unreadable_reply_ts_keeps_no_exchange () =
     let key = thread_key (message_ts 1) in
     receive base_path (message key 1);
     let rig = rig () in
-    let send ~keeper_name ~channel_id ~thread_ts ~text =
+    let send ~authorize:_ ~keeper_name ~channel_id ~thread_ts ~text =
       record rig (Reply { keeper = keeper_name; channel = channel_id; thread = thread_ts; text });
       Ok "not a ts"
     in
@@ -284,10 +309,10 @@ let test_an_exception_closes_the_message () =
       then failwith "walk broke"
       else answering_walk rig ~host ~key ~guest ~walk_id
     in
-    let send ~keeper_name ~channel_id ~thread_ts ~text =
+    let send ~authorize ~keeper_name ~channel_id ~thread_ts ~text =
       if String.equal thread_ts (message_ts 2)
       then failwith "send broke"
-      else recording_send rig ~keeper_name ~channel_id ~thread_ts ~text
+      else recording_send rig ~authorize ~keeper_name ~channel_id ~thread_ts ~text
     in
     answer_all ~slots:1 env base_path (deps ~walk ~send rig);
     check_kinds "before answering" base_path 1 [ "received"; "claimed"; "failed" ];
@@ -511,6 +536,7 @@ let one_message =
       "a refused runtime tells the guest only that"
       `Quick
       test_a_refused_runtime_tells_the_guest_only_that
+  ; test_case "revoke after answering and before retry" `Quick test_revoked_after_durable_answer
   ; test_case "a failed send is failed and not kept" `Quick test_a_failed_send_is_failed_and_not_kept
   ; test_case
       "an unreadable reply ts keeps no exchange"

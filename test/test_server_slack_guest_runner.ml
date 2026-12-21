@@ -83,12 +83,12 @@ let test_an_exception_ends_the_message_not_the_drain () =
     let key = thread_key (message_ts 1) in
     receive base_path (message key 1);
     let rig = rig () in
-    let send ~keeper_name ~channel_id ~thread_ts ~text =
+    let send ~authorize ~keeper_name ~channel_id ~thread_ts ~text =
       if String.equal text (answer_of "guest 1")
       then (
         receive base_path (message key 2);
         failwith "send broke")
-      else recording_send rig ~keeper_name ~channel_id ~thread_ts ~text
+      else recording_send rig ~authorize ~keeper_name ~channel_id ~thread_ts ~text
     in
     answer_all env base_path (deps ~send rig);
     check_failed "the first, after answering" base_path 1
@@ -132,9 +132,9 @@ let test_a_start_closes_tells_and_runs_again () =
     in
     Fs_compat.mkdir_p leftover;
     let rig = rig () in
-    let send_ephemeral ~keeper_name ~channel_id ~user_id ~thread_ts ~text =
+    let send_ephemeral ~authorize ~keeper_name ~channel_id ~user_id ~thread_ts ~text =
       ignore
-        (recording_ephemeral rig ~keeper_name ~channel_id ~user_id ~thread_ts ~text
+        (recording_ephemeral rig ~authorize ~keeper_name ~channel_id ~user_id ~thread_ts ~text
          : (unit, string) result);
       failwith "ephemeral broke"
     in

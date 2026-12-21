@@ -142,6 +142,7 @@ let test_bots_info_names_the_app () =
     | Error (R.Slack_api { error; _ }) -> "slack " ^ error
     | Error (R.Http_status { code; _ }) -> Printf.sprintf "http %d" code
     | Error (R.Other _) -> "malformed"
+    | Error R.Delivery_withdrawn -> "withdrawn"
     | Error (R.Network _) -> "network"
   in
   check string "the app id" "app A0KEEPER"
@@ -997,13 +998,13 @@ let posts ~tick answers =
     | answer :: rest ->
       remaining := rest;
       Ok answer
-    | [] -> Error "no more answers"
+    | [] -> Error (R.Other "no more answers")
   in
   asked, post
 
 let status_of = function
   | Ok (response : Masc_http_client.response) -> response.status
-  | Error message -> failf "transport failed: %s" message
+  | Error error -> failf "transport failed: %s" (Format.asprintf "%a" R.pp_error error)
 
 (* What a failed send proved decides whether it may go again: a request
    that never left is not sent, one Slack refuses for its own content is
@@ -1027,6 +1028,7 @@ let test_a_failed_send_says_whether_it_left () =
       , "not sent" )
     ; "a request window that ran out", pool (Masc_http_client.Pool.Timed_out { after_seconds = 5. }), "maybe sent"
     ; "a reset exchange", pool (Masc_http_client.Pool.Exchange_failed "reset"), "maybe sent"
+    ; "access withdrawn", R.Delivery_withdrawn, "not sent"
     ; "HTTP 429", R.Http_status { code = 429; body = "" }, "not sent"
     ; "HTTP 503", R.Http_status { code = 503; body = "" }, "maybe sent"
     ; "a content code", R.refusal_of_code "no_text", "refused no_text"
@@ -1038,6 +1040,52 @@ let test_a_failed_send_says_whether_it_left () =
     ; "an unread answer", R.Other "unreadable", "maybe sent"
     ]
 ;;
+
+let test_withdrawn_delivery_stops_at_the_transport () =
+  let module Stream = Slack_chat_stream in
+  let authorize () = false in
+  let withdrawn = function
+    | Error R.Delivery_withdrawn -> true
+    | Error _ | Ok _ -> false
+  in
+  let stopped = function
+    | Error (Stream.Transport R.Delivery_withdrawn) -> true
+    | Error _ | Ok _ -> false
+  in
+  let token = "fixture" and channel_id = "C1" and thread_ts = "1.1" and ts = "1.2" in
+  let wait = R.Wait_once and chunks = [ Stream.Markdown_text "answer" ] in
+  check bool "plain" true
+    (withdrawn (R.send_message ~authorize ~token ~channel_id ~text:"reply" ()));
+  check bool "blocks" true (withdrawn (R.post_message_body ~authorize ~token "{}"));
+  check bool "initiate upload" true
+    (withdrawn (R.upload_file ~authorize ~token ~channel_id ~filename:"answer.txt" ~bytes:"reply" ()));
+  check bool "file details" true (withdrawn (R.files_info ~authorize ~token ~file_id:"F1" ()));
+  check bool "private file" true
+    (withdrawn (R.download_private_file ~authorize ~token
+                  ~url:"https://files.slack.com/files-pri/T1-F1/download/shot.png" ~max_bytes:128 ()));
+  check bool "open stream" true
+    (stopped (Stream.start ~authorize ~wait ~token ~channel_id ~thread_ts
+                ~recipient:Stream.Direct_message ~chunks ()));
+  check bool "append" true (stopped (Stream.append ~authorize ~wait ~token ~channel_id ~ts ~chunks ()));
+  check bool "stop" true
+    (stopped (Stream.stop ~authorize ~wait ~token ~channel_id ~ts ~chunks ~blocks:[]
+                ~session_status:Stream.Session_closed ()));
+  check bool "approval update" true
+    (withdrawn (R.edit_message ~authorize ~token ~channel_id ~ts ~text:"settled" ()))
+
+let test_a_wait_does_not_extend_authority () =
+  let _, pause, tick = clock ~post_takes:1.0 in
+  let asked, post = posts ~tick [ answered 429 [ "Retry-After", "2" ]; answered 200 [] ] in
+  let allowed = ref true in
+  let pause = { pause with sleep = (fun delay -> pause.sleep delay; allowed := false) } in
+  let try_send () =
+    R.resend_after_rate_limit ~authorize:(fun () -> !allowed) ~wait:R.Wait_once
+      ~pause:(Some pause) ~timeout_sec:10. post
+  in
+  let withdrawn = function Error R.Delivery_withdrawn -> true | Ok _ | Error _ -> false in
+  check bool "withdrawn while waiting" true (withdrawn (try_send ()));
+  check bool "withdrawn before the request" true (withdrawn (try_send ()));
+  check int "only the original request left" 1 (List.length !asked)
 
 let test_a_rate_limit_that_fits_waits_once () =
   let waits, pause, tick = clock ~post_takes:1.0 in
@@ -1077,6 +1125,9 @@ let test_a_rate_limit_that_does_not_fit_is_the_answer () =
 let () =
   run "Slack_rest_client"
     [
+      ( "authority", [
+          test_case "withdrawn at each transport" `Quick test_withdrawn_delivery_stops_at_the_transport;
+          test_case "recheck after Retry-After" `Quick test_a_wait_does_not_extend_authority ] );
       ( "add_reaction",
         [
           test_case "fatal and internal codes may have applied" `Quick

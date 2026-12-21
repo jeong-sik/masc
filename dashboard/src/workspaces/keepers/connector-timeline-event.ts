@@ -92,11 +92,18 @@ function FileChip({ file }: { file: ChatFile }) {
 // What the sender said, or why the row cannot show it. The whole message is in
 // the Keeper's conversation, which the row already opens. An outgoing row's
 // sender is its Keeper. A post and an inbound message list their files.
-function MessageLine({ message, sender }: { message: ChatMessage; sender: string | null }) {
+// A row with no message never recorded where its text lives: it was kept
+// before rows named their record, or its sender kept no record.
+function MessageLine({ message, sender }: { message: ChatMessage | undefined; sender: string | null }) {
+  if (message === undefined) {
+    return html`<p className="ct-message" data-empty="true">본문을 남기지 않은 기록</p>`
+  }
   if (message.status !== 'shown') {
     return html`<p className="ct-message" data-empty="true">${message.status === 'missing' ? '원본 기록 없음' : '미리보기 없음'}</p>`
   }
-  const author = message.author ?? sender
+  // An operator's reply went out on the Keeper's account, so the Keeper is
+  // not its writer.
+  const author = message.writer === 'operator' ? '운영자' : message.author ?? sender
   const files = message.files ?? []
   const rest = files.length - shownFiles
   return html`
@@ -243,7 +250,7 @@ export function TimelineEvent({ row, services, names, state, personal, compact, 
           ${onService && row.flow === 'tool' && !row.summary && html`<button type="button" className="ct-go" onClick=${() => onService(row)}>서비스별 보기</button>`}
         </div>
       </div>
-      ${receipt && receipt.service !== 'webhook' && receipt.message && html`
+      ${receipt && receipt.service !== 'webhook' && html`
         <${MessageLine} message=${receipt.message} sender=${row.flow === 'out' ? keeperLabel : null} />`}
       ${row.flow === 'decision' && decisions && (!compact || row.outcome === 'waiting' || open)
         && html`<${DecisionPanel} row=${row.request ?? row} controls=${decisions} />`}

@@ -1509,7 +1509,7 @@ describe('Keeper workspace connector timeline', () => {
   })
 
   it('lists the files of an inbound message beside what was written', async () => {
-    const shown = { status: 'shown', author: 'Mina', author_id: 'U1', text: '', truncated: false,
+    const shown = { status: 'shown', author: 'Mina', author_id: 'U1', text: '', truncated: false, writer: 'sender',
       attachments: [{ name: null, media_type: 'image/png', bytes: 68 }] }
     const activity = vi.fn(() => activityPage([{ ...incoming, message: shown }]))
     network({ activity })
@@ -1523,7 +1523,8 @@ describe('Keeper workspace connector timeline', () => {
   })
 
   it('shows what the sender said under its row and says so when it cannot', async () => {
-    const shown = { status: 'shown', author: 'Mina', author_id: 'U1', text: '<b>시안</b> 확인 부탁해요', truncated: true }
+    const shown = { status: 'shown', author: 'Mina', author_id: 'U1', text: '<b>시안</b> 확인 부탁해요', truncated: true,
+      writer: 'sender' }
     const activity = vi.fn(() => activityPage([
       { ...incoming, message: shown },
       { ...incoming, id: 'b'.repeat(64), ts: 340, message: { ...shown, text: '', truncated: false } },
@@ -1538,12 +1539,13 @@ describe('Keeper workspace connector timeline', () => {
     const line = (article: Element) => article.querySelector('.ct-message')?.textContent?.replaceAll(/\s+/g, ' ').trim()
     expect(line(text.closest('article')!)).toBe('Mina <b>시안</b> 확인 부탁해요…')
     expect(Array.from(view.container.querySelectorAll('.ct-row[data-flow="in"]'), line)).toEqual([
-      'Mina <b>시안</b> 확인 부탁해요…', 'Mina 본문 없음', '원본 기록 없음', '미리보기 없음', undefined,
+      'Mina <b>시안</b> 확인 부탁해요…', 'Mina 본문 없음', '원본 기록 없음', '미리보기 없음', '본문을 남기지 않은 기록',
     ])
   })
 
   it('shows what a Keeper sent under its outgoing row, with the files a post sent', async () => {
-    const shown = { status: 'shown', author: null, author_id: null, text: '악보와 그림이에요', truncated: false }
+    const shown = { status: 'shown', author: null, author_id: null, text: '악보와 그림이에요', truncated: false,
+      writer: 'keeper' }
     const file = (name: string, bytes: number) => ({ name, media_type: 'image/png', bytes })
     const post = { ...incoming, kind: 'post', state: 'confirmed', service: 'discord' }
     const activity = vi.fn(() => activityPage([
@@ -1552,6 +1554,7 @@ describe('Keeper workspace connector timeline', () => {
       { ...post, id: 'b'.repeat(64), ts: 340, message: { ...shown, text: '', attachments: [file('only.png', 10)] } },
       { ...post, id: 'c'.repeat(64), ts: 330, kind: 'reply', message: { ...shown, text: '답이에요' } },
       { ...post, id: 'd'.repeat(64), ts: 320, kind: 'reply', message: { status: 'missing' } },
+      { ...post, id: 'e'.repeat(64), ts: 310, kind: 'reply', message: { ...shown, text: '제가 대신 답해요', writer: 'operator' } },
     ]))
     network({ activity })
     resetRouterForTests('/keepers?view=connectors')
@@ -1560,10 +1563,10 @@ describe('Keeper workspace connector timeline', () => {
     const flat = (node: Element | null | undefined) => node?.textContent?.replaceAll(/\s+/g, ' ').trim()
     const rows = Array.from(view.container.querySelectorAll('.ct-row[data-flow="out"]'))
     expect(rows.map(row => flat(row.querySelector('.ct-message')))).toEqual([
-      'unattached 악보와 그림이에요', 'unattached', 'unattached 답이에요', '원본 기록 없음',
+      'unattached 악보와 그림이에요', 'unattached', 'unattached 답이에요', '원본 기록 없음', '운영자 제가 대신 답해요',
     ])
     expect(rows.map(row => Array.from(row.querySelectorAll('.ct-file'), flat))).toEqual([
-      ['a.png 68 B', 'b.png 2.0 KB', 'c.png 1 B', 'd.png 1 B', '외 2개'], ['only.png 10 B'], [], [],
+      ['a.png 68 B', 'b.png 2.0 KB', 'c.png 1 B', 'd.png 1 B', '외 2개'], ['only.png 10 B'], [], [], [],
     ])
     expect(rows[0]?.querySelector('.ct-files')?.getAttribute('aria-label')).toBe('첨부 파일 6개')
   })

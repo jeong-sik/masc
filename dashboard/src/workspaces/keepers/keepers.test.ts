@@ -2083,6 +2083,38 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     })
   })
 
+  it('labels a reply an operator sent on the Keeper\'s account', async () => {
+    const messages = [
+      { id: 'asked', role: 'user', content: '질문이요', ts: 1, speaker_name: 'Minsu', speaker_id: 'U1', speaker_authority: 'external' },
+      { id: 'answer', role: 'assistant', content: '제가 대신 답해요', ts: 2, speaker_authority: 'owner',
+        delivery_key: { kind: 'operator_reply', operation_id: 'discord-reply-1' }, transcript_slot: { kind: 'terminal_result' } },
+      { id: 'own', role: 'assistant', content: 'Keeper 의 답', ts: 3 },
+    ]
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const payload = String(input).includes('/chat/history/page')
+        ? { messages, has_more: false, next_cursor: null }
+        : queuedOperations()
+      return new Response(JSON.stringify(payload), {
+        headers: { 'Content-Type': 'application/json' },
+      })
+    }))
+
+    const keeper = makeRosterKeeper()
+    const { container } = render(
+      html`<${KeeperChatTab} keeper=${keeper} onInspect=${vi.fn()} onMutated=${vi.fn()} />`,
+    )
+    await waitFor(() => {
+      const speakers = Array.from(
+        container.querySelectorAll('.kp-msg[data-role="assistant"] .kp-msg-head > span'),
+        (heading) => heading.textContent?.trim(),
+      )
+      expect(speakers).toEqual([`Operator 답장 · ${keeper.name} 계정`, keeper.name])
+    })
+    const evidence = Array.from(container.querySelectorAll('.kp-msg[data-role="assistant"]'),
+      (row) => row.querySelector('[data-testid="chat-reply-evidence"]') !== null)
+    expect(evidence).toEqual([false, true])
+  })
+
   it('decodes connector locations fail-closed, strips control chars, and renders Discord/Slack/Telegram headers gracefully', async () => {
     // 1. Direct unit checks: full, partial, absent, control-char, and malformed-type rejection
     expect(sanitizeConnectorLabel(' \u001b[31m연구실\u001b[0m \u001b]0;evil\u0007\u202E ops\r\n\u007f ')).toBe('연구실  ops')

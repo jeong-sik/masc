@@ -390,6 +390,8 @@ function formatChatSpeakerLabel(msg: ChatTranscriptEntry, keeperName: string, au
     }
     return actor ?? msg.speakerLabel ?? '사용자'
   }
+  // The Keeper's account sent it; an operator wrote it from the Dashboard.
+  if (msg.deliveryProvenance?.delivery_key.kind === 'operator_reply') return `Operator 답장 · ${keeperName} 계정`
   if (autonomousSummary !== null) return `${keeperName} · Autonomous Turn`
   if (memoryOnly) return `${keeperName} · Memory Recall`
   if (msg.toolName) return `Tool · ${msg.toolName}`
@@ -4097,7 +4099,9 @@ function KeeperChatView(props: KeeperChatTabProps) {
                     const timeLabel = formatChatTime(msg.ts)
                     const surfaceLabel = msg.surface ? formatChatSurfaceLabel(msg.surface) : null
                     const turnCacheHit = msg.role === 'assistant' && msg.turnRef ? (turnCacheHits.get(msg.turnRef) ?? null) : null
+                    // An operator's reply ran no turn, so it has no evidence to open.
                     const canOpenReplyEvidence = canReadPrivateContent && msg.role === 'assistant' && blocks.bodyText.trim().length > 0
+                      && msg.deliveryProvenance?.delivery_key.kind !== 'operator_reply'
                       && (msg.kind === undefined || msg.kind === 'chat' || msg.kind === 'autonomous')
                       && (msg.deliveryState === undefined || msg.deliveryState === 'Delivered' || msg.deliveryState === 'Cut_recovered')
                       && !msg.errorDetail

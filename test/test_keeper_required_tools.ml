@@ -400,6 +400,10 @@ endpoint = %S
 api-name = "codex-fixture"
 max-context = 400000
 tools-support = true
+[models.codex_second]
+api-name = "codex-fixture"
+max-context = 400000
+tools-support = true
 [models.sample]
 api-name = "tool-fixture"
 max-context = 200000

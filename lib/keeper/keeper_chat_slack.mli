@@ -73,6 +73,7 @@ val post_message_with_blocks_ts :
     so a rate limit cannot replay the request after authorization changes. *)
 
 val send_message_with_blocks :
+  ?on_post:(Slack_rest_client.post_state -> unit) ->
   ?authorize:(unit -> bool) ->
   ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
   ?timeout_sec:float ->
@@ -273,7 +274,9 @@ val adapter_loop :
     must not suspend.
     [on_visible_reply] distinguishes a proven non-delivery from a partial or
     uncertain receipt. It observes the result of an answer, status,
-    rich message or terminal error notice. Intermediate diagnostics, discarded
+    rich message or terminal error notice. Cancellation during authorization
+    or a 429 wait preserves earlier evidence. Only an issued request with no
+    result adds uncertainty. Intermediate diagnostics, discarded
     drafts and silent turns have no such result. [answer] is the turn whose
     answer text the channel received in full
     ({!Keeper_chat_reply_draft.answer_turn}); a failed or partial send, a
@@ -388,6 +391,7 @@ module For_testing : sig
     ?extra_mentionable:(unit -> string list) ->
     events:Keeper_chat_events.t ->
     ?stream_transport:stream_transport ->
+    ?begin_post:((Slack_rest_client.post_state -> unit) -> unit) ->
     send_plain:(content:string -> (unit, error) result) ->
     send_blocks:(content:string -> blocks:Yojson.Safe.t list -> (unit, error) result) ->
     ?post_approval:
@@ -413,5 +417,7 @@ module For_testing : sig
     unit
   (** Test seam for the outbound transport. Without [stream_transport] the
       answer goes out through [send_blocks] as a plain message. Activity
-      failures never settle terminal delivery. *)
+      failures never settle terminal delivery. [begin_post] plays the
+      authorization and rate-limit stages of a mock message, stream start
+      or stop. It defaults to a single authorized attempt. *)
 end

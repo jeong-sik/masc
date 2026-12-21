@@ -3375,6 +3375,72 @@ let test_local_media_delivery () =
        cancel_after_refusal ~upload_files:no_upload (made meta.id) ~required:true
          Connector_laws.Nothing_visible;
        cancel_after_refusal (made named) ~required:true Connector_laws.Nothing_visible;
+       (* A later post after file settlement uses the REST client's own
+          transitions, including the interval before retry authorization. *)
+       let cancel_terminal ?stream_transport ?(preview = []) ?(ready = fun () -> true)
+           ?(attachment = Some meta.id) stage expected =
+         let reports = ref [] and cancelled = ref false in
+         interrupt (fun ~notify ~on_visible_reply ->
+           let begin_post on_post =
+             if (!reports = [] && Option.is_some attachment) || !cancelled || not (ready ()) then on_post R.In_flight
+             else (
+               let cancel () =
+                 cancelled := true;
+                 notify ();
+                 Eio.Fiber.await_cancel ()
+               in
+               let retry = ref false in
+               let authorize () =
+                 if (if !retry then `Reauthorize else `Authorize) = stage then cancel ();
+                 true
+               in
+               let sleep _ = if stage = `Wait then cancel (); retry := true in
+               let pause : R.pause = { now = (fun () -> 0.); sleep } in
+               let post ~timeout_sec:_ =
+                 if !retry then cancel ();
+                 Ok ({ status = 429; headers = [ "Retry-After", "1" ]; body = "{}" }
+                     : Masc_http_client.response)
+               in
+               ignore (R.resend_after_rate_limit ~on_post ~authorize
+                 ~wait:R.Wait_once ~pause:(Some pause) ~timeout_sec:5. post);
+               fail "expected interruption before an answer")
+           in
+           let events = E.create () in
+           let files = Option.to_list (Option.map made attachment) in
+           List.iter (E.publish events)
+             (started :: preview @ files @
+               [reply_details ~terminal_stream_scope:0 "Done. More follows."; run_finished]);
+           E.close events;
+           S.adapter_loop ~keeper_name:feedback_keeper ~events ~base_path ?stream_transport
+             ~upload_files:(accept_files ignore) ~begin_post
+             ~on_upload:(fun report -> reports := report :: !reports)
+             ~send_plain:(fun ~content:_ -> fail "unexpected plain post")
+             ~send_blocks:(fun ~content:_ ~blocks:_ -> fail "unexpected completed post")
+             ~on_visible_reply ())
+           (Error expected);
+         check int "file count before message cancellation"
+           (if Option.is_some attachment then 1 else 0) (List.length !reports)
+       in
+       List.iter (fun stage ->
+         cancel_terminal ~attachment:None stage Connector_laws.Nothing_visible;
+         cancel_terminal stage Connector_laws.Nothing_visible;
+         cancel_terminal ~stream_transport:(transport ()) stage Connector_laws.Nothing_visible)
+         [`Authorize; `Wait; `Reauthorize];
+       cancel_terminal `Retry Connector_laws.Possibly_visible;
+       cancel_terminal ~attachment:None `Retry Connector_laws.Possibly_visible;
+       cancel_terminal ~attachment:(Some named) `Wait Connector_laws.Possibly_visible;
+       cancel_terminal ~stream_transport:(transport ()) ~preview:done_text
+         `Wait Connector_laws.Possibly_visible;
+       let after_delete result expected =
+         let deleted = ref false in
+         let delete () = deleted := true; result in
+         let stop () = Error (Slack_chat_stream.Rejected
+             { error = "invalid_blocks"; messages = [] }) in
+         cancel_terminal ~stream_transport:(transport ~delete ~stop ())
+           ~preview:done_text ~ready:(fun () -> !deleted) `Wait expected
+       in
+       after_delete (Ok ()) Connector_laws.Nothing_visible;
+       after_delete (Error lost) Connector_laws.Possibly_visible;
        let missing_voice = E.Audio_block
            { token = Voice_bridge_core.fresh_audio_token (); mime = "audio/mpeg"
            ; message_text = "not stored"; duration_sec = None } in

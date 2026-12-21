@@ -350,6 +350,7 @@ let test_person_side_table () =
               "keeper_dispatch_snapshot preserves candidate across unchanged reload"
               true
               (Runtime.same_keeper_dispatch snap1 snap2);
+            let _, old_lookup = Runtime.resolve_assignment_with_bindings runtime_id_str in
             (* Rebinding model max-context issues a fresh candidate_backpressure cell. *)
             write_runtime_toml toml_path ~operator_home ~max_context:500000;
             (match Runtime.init_default_strict ~config_path:toml_path with
@@ -369,6 +370,25 @@ let test_person_side_table () =
               "keeper_dispatch_snapshot detects rebound candidate cell"
               false
               (Runtime.same_keeper_dispatch snap2 snap3);
+            (* The previous turn still owns a route snapshot. A lookup
+               through it must not replace the active generation's cell. *)
+            Runtime_candidate_backpressure.note_rate_limit
+              ~candidate:rt3.candidate_backpressure ~retry_after:(Some 42.0);
+            let old_runtime = Option.get (old_lookup runtime_id_str) in
+            Alcotest.(check bool) "previous turn reads the previous declaration" true
+              (old_runtime.model.max_context = rt2.model.max_context);
+            (match Runtime.init_default_strict ~config_path:toml_path with
+             | Ok () -> ()
+             | Error msg -> Alcotest.failf "same binding reload failed: %s" msg);
+            let rt4 = Option.get (Runtime.get_runtime_by_id runtime_id_str) in
+            Alcotest.(check bool)
+              "late lookup cannot replace current personal backpressure" true
+              (rt3.candidate_backpressure == rt4.candidate_backpressure);
+            Alcotest.(check bool) "the current observation still applies" true
+              (Option.is_some
+                 (Runtime_candidate_backpressure.candidate_backpressure
+                    ~now:(Float.of_int start_ms /. 1000.)
+                    ~candidate:rt4.candidate_backpressure));
             (* #55931: host runtime table stays readable for Operator Keepers while
                Person Keepers and unregistered keepers NEVER fall back to operator defaults. *)
             Alcotest.(check bool)

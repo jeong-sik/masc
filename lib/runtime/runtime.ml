@@ -793,6 +793,21 @@ let host_admission_capacities runtimes =
     | Agent_core _ | Codex_app_server _ | Claude_code _ | Acp _ -> acc)
     Admission_accounts.empty runtimes
 
+module Person_bindings = Map.Make (struct
+  type t = Authz_types.Provider_account_id.t * Authz_types.Runtime_id.t
+
+  let compare (a, x) (b, y) =
+    let by_account = Authz_types.Provider_account_id.compare a b in
+    if by_account = 0 then Authz_types.Runtime_id.compare x y else by_account
+  ;;
+end)
+
+type person_runtime_entry =
+  { integration_id : Authz_types.Integration_id.t
+  ; version : int
+  ; runtime : t
+  }
+
 (** The loaded runtime cache is read from arbitrary call sites, including worker
     domains spawned by the executor pool. Keep all derived runtime.toml values in
     one immutable record behind one [Atomic.t] so readers never observe a torn
@@ -819,6 +834,11 @@ type loaded_state =
   ; config_path : string option
   ; source_config : Runtime_schema.config option
   ; source_config_version : int
+  ; person_bindings : person_runtime_entry Person_bindings.t Atomic.t
+    (* The latest binding for each personal account and runtime. A new
+       publication shares the persistent map, never the cell updating it.
+       A previous version can donate an observation only on an exact
+       binding match after materialization. *)
   ; startup_degradation : startup_degradation option
   ; exact_slots : exact_slot_degradation
         (* Exact slots this file declares on a provider without
@@ -845,6 +865,7 @@ let empty_loaded_state : loaded_state =
   ; config_path = None
   ; source_config = None
   ; source_config_version = 0
+  ; person_bindings = Atomic.make Person_bindings.empty
   ; startup_degradation = None
   ; exact_slots = { gaps = []; emptied_lane_ids = [] }
   ; turned_off_ids = []
@@ -921,49 +942,6 @@ let preserve_indexed previous (runtime : t) =
   preserve_candidate (Index.matching previous runtime.id) runtime
 ;;
 
-type person_runtime_entry =
-  { integration_id : Authz_types.Integration_id.t
-  ; runtime : t
-  }
-
-type person_side_table_snapshot =
-  { by_version : ((string * int) * (string * person_runtime_entry) list) list
-  ; previous : ((string * string) * person_runtime_entry) list
-  }
-
-let person_runtimes_mu = Stdlib.Mutex.create ()
-let person_runtimes : (string * int, (string * person_runtime_entry) list) Hashtbl.t =
-  Hashtbl.create 8
-let previous_person_runtimes : (string * string, person_runtime_entry) Hashtbl.t =
-  Hashtbl.create 16
-
-let prune_stale_person_runtimes ~keep_version =
-  Stdlib.Mutex.protect person_runtimes_mu (fun () ->
-    let stale_keys =
-      Hashtbl.fold
-        (fun ((_account, version) as key) _ acc ->
-           if version <> keep_version then key :: acc else acc)
-        person_runtimes
-        []
-    in
-    List.iter (Hashtbl.remove person_runtimes) stale_keys)
-;;
-
-let snapshot_person_side_table () =
-  Stdlib.Mutex.protect person_runtimes_mu (fun () ->
-    let by_version = Hashtbl.fold (fun k v acc -> (k, v) :: acc) person_runtimes [] in
-    let previous = Hashtbl.fold (fun k v acc -> (k, v) :: acc) previous_person_runtimes [] in
-    { by_version; previous })
-;;
-
-let restore_person_side_table snap =
-  Stdlib.Mutex.protect person_runtimes_mu (fun () ->
-    Hashtbl.reset person_runtimes;
-    Hashtbl.reset previous_person_runtimes;
-    List.iter (fun (k, v) -> Hashtbl.replace person_runtimes k v) snap.by_version;
-    List.iter (fun (k, v) -> Hashtbl.replace previous_person_runtimes k v) snap.previous)
-;;
-
 let layout_client_of_provider (provider : Runtime_schema.provider) =
   match provider.api_format with
   | Runtime_schema.Codex_app_server_runtime -> Some Runtime_account_home_layout.Codex_home
@@ -1003,6 +981,31 @@ let ensure_person_account_home ~base_path ~namespace ~provider_account_id ~clien
   | Eio.Cancel.Cancelled _ as exn -> raise exn
   | Unix.Unix_error (err, _, _) -> Error (Unix.error_message err)
   | Sys_error msg -> Error msg
+;;
+
+let current_person_runtime (state : loaded_state) ~integration_id = function
+  | Some entry when entry.version = state.source_config_version
+                    && Authz_types.Integration_id.equal entry.integration_id integration_id ->
+    Some entry.runtime
+  | Some _ | None -> None
+;;
+
+let rec publish_person_runtime (state : loaded_state) key ~integration_id built =
+  let entries = Atomic.get state.person_bindings in
+  let previous = Person_bindings.find_opt key entries in
+  match current_person_runtime state ~integration_id previous with
+  | Some runtime -> runtime
+  | None ->
+    let runtime =
+      match previous with
+      | Some old when Authz_types.Integration_id.equal old.integration_id integration_id ->
+        preserve_candidate [old.runtime] built
+      | Some _ | None -> built
+    in
+    let entry = { integration_id; version = state.source_config_version; runtime } in
+    let updated = Person_bindings.add key entry entries in
+    if Atomic.compare_and_set state.person_bindings entries updated then runtime
+    else publish_person_runtime state key ~integration_id built
 ;;
 
 let lookup_person_runtime_in_trusted ~base_path (state : loaded_state) (trusted : Authz_zone.trusted) (id : string)
@@ -1048,19 +1051,10 @@ let lookup_person_runtime_in_trusted ~base_path (state : loaded_state) (trusted 
           match home_plan with
           | None -> None
           | Some plan ->
-            let account_key =
-              Authz_types.Provider_account_id.to_string rt_rec.provider_account_id
-            in
-            let version_key = account_key, state.source_config_version in
+            let key = rt_rec.provider_account_id, rt_id in
             let cached =
-              Stdlib.Mutex.protect person_runtimes_mu (fun () ->
-                match Hashtbl.find_opt person_runtimes version_key with
-                | None -> None
-                | Some entries ->
-                  (match List.assoc_opt id entries with
-                   | Some entry when Authz_types.Integration_id.equal entry.integration_id integration_id ->
-                     Some entry.runtime
-                   | Some _ | None -> None))
+              Person_bindings.find_opt key (Atomic.get state.person_bindings)
+              |> current_person_runtime state ~integration_id
             in
             match cached with
             | Some rt -> Some rt
@@ -1097,32 +1091,7 @@ let lookup_person_runtime_in_trusted ~base_path (state : loaded_state) (trusted 
                     (Runtime_person_template.error_to_string err);
                   None
                 | Ok built ->
-                  Stdlib.Mutex.protect person_runtimes_mu (fun () ->
-                    let existing =
-                      match Hashtbl.find_opt person_runtimes version_key with
-                      | Some entries -> List.assoc_opt id entries
-                      | None -> None
-                    in
-                    match existing with
-                    | Some entry when Authz_types.Integration_id.equal entry.integration_id integration_id ->
-                      Some entry.runtime
-                    | Some _ | None ->
-                      let candidate_key = account_key, id in
-                      let runtime =
-                        match Hashtbl.find_opt previous_person_runtimes candidate_key with
-                        | Some prev when Authz_types.Integration_id.equal prev.integration_id integration_id ->
-                          preserve_candidate [ prev.runtime ] built
-                        | Some _ | None -> built
-                      in
-                      let entry = { integration_id; runtime } in
-                      let current_entries =
-                        match Hashtbl.find_opt person_runtimes version_key with
-                        | Some entries -> List.remove_assoc id entries
-                        | None -> []
-                      in
-                      Hashtbl.replace person_runtimes version_key ((id, entry) :: current_entries);
-                      Hashtbl.replace previous_person_runtimes candidate_key entry;
-                      Some runtime)
+                  Some (publish_person_runtime state key ~integration_id built)
 ;;
 
 let is_registered_person_runtime (authz : Authz_state.t) (id : string) =
@@ -1140,15 +1109,14 @@ let set_loaded
      Compare the identities frozen at materialization, never re-resolve old
      credentials/catalog facts after a reload. Removed/rebound rows retain no
      global registry entry; in-flight snapshots alone keep their old cells. *)
-  let previous = (Atomic.get loaded_state_ref).runtimes in
-  let preserve = preserve_indexed previous in
+  let previous = Atomic.get loaded_state_ref in
+  let preserve = preserve_indexed previous.runtimes in
   let runtimes = List.map preserve loaded.runtimes in
   let rt = preserve loaded.default_runtime in
   (* Before the runtimes are published, so a request on a new runtime is
      admitted under the account allowance it was configured with. *)
   Llm_provider.Provider_admission.publish loaded.admission_allowances;
   let source_config_version = Atomic.fetch_and_add source_config_version_counter 1 + 1 in
-  prune_stale_person_runtimes ~keep_version:source_config_version;
   Runtime_official_client_seats.publish loaded.official_client_seats;
   publish_loaded_state
     { default_runtime = Some rt
@@ -1166,6 +1134,7 @@ let set_loaded
     ; config_path = Some config_path
     ; source_config = Some loaded.source_config
     ; source_config_version
+    ; person_bindings = Atomic.make (Atomic.get previous.person_bindings)
     ; startup_degradation
     ; exact_slots =
         exact_slot_degradation_of
@@ -3753,25 +3722,26 @@ let set_api_concurrency_if_revision ?runtime_config_path ~runtime_id ~max_concur
 module For_testing = struct
   type snapshot =
     { loaded_state : loaded_state
-    ; person_side_table : person_side_table_snapshot
     ; credential_refusals : Runtime_credential_refusal.For_testing.snapshot
     ; extra_config_commit_observers : (runtime_config_path:string -> unit) list
     }
   (* TEL-OK: this module only exposes pure state and validation test helpers. *)
 
+  let copy_publication state =
+    { state with person_bindings = Atomic.make (Atomic.get state.person_bindings) }
+  ;;
+
   let snapshot () =
-    { loaded_state = runtime_state ()
-    ; person_side_table = snapshot_person_side_table ()
+    { loaded_state = copy_publication (runtime_state ())
     ; credential_refusals = Runtime_credential_refusal.For_testing.snapshot ()
     ; extra_config_commit_observers = Atomic.get extra_config_commit_observers
     }
   ;;
 
   let restore snapshot =
-    restore_person_side_table snapshot.person_side_table;
     Runtime_credential_refusal.For_testing.restore snapshot.credential_refusals;
     Atomic.set extra_config_commit_observers snapshot.extra_config_commit_observers;
-    publish_loaded_state snapshot.loaded_state
+    publish_loaded_state (copy_publication snapshot.loaded_state)
   ;;
   let with_config_lock_observed_with_release_failure ~release_failure ~runtime_config_path action =
     with_runtime_config_write_lock_using

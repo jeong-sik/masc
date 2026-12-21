@@ -730,8 +730,9 @@ let source_of_json json =
     | `Plain | `Attachments -> Ok None
     | `Choice ->
       (match continuation_channel, external_message_id with
-       | Keeper_continuation_channel.Discord _, Some id
-         when canonical_discord_id id && canonical_discord_id channel_user_id ->
+       | Keeper_continuation_channel.Discord { reply_to_message_id; _ }, Some id
+         when reply_to_message_id = Some id
+              && canonical_discord_id id && canonical_discord_id channel_user_id ->
          Keeper_model_choice.of_json (List.assoc "model_choice" fields)
          |> Result.map Option.some
        | Discord _, _

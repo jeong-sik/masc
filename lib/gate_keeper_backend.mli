@@ -51,6 +51,16 @@ val accept_connector :
     the typed delivery, the gate [channel_workspace_id], or the connector
     metadata fails closed instead of guessing a workspace. *)
 
+val accept_connector_with_model :
+  model_choice:Keeper_model_choice.t option ->
+  delivery:connector_delivery ->
+  clock:_ Eio.Time.clock ->
+  config:Workspace.config ->
+  Channel_gate.dispatch_fn
+(** Submit a confirmed direct model selection as an ordinary queued turn.
+    [None] is the explicit automatic choice. A sessionless fork would not
+    see the selected lane or the original chat operation. *)
+
 val dispatch :
   clock:_ Eio.Time.clock ->
   config:Workspace.config ->

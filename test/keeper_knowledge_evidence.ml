@@ -8,12 +8,19 @@ open Keeper_knowledge_case
 module String_map = Map.Make (String)
 module Int_map = Map.Make (Int)
 
-(* A unit of the units file. A turn's unit names the turn and where it
-   opened; a reset announced between turns names neither. *)
+(* A turn's unit names where the turn opened. Its ref, [named], is [None] when the
+   [Opened] line does not decode: the unit still counts in distances, and no
+   probe can name its turn. *)
+type turn =
+  { opened : int (** The [Opened] line's offset. *)
+  ; named : string option (** The turn ref. *)
+  }
+
+(* A unit of the units file. A reset announced between turns has no turn. *)
 type unit_row =
   { index : int
   ; line : int
-  ; turn : (string * int) option (** The turn ref and the [Opened] line's offset. *)
+  ; turn : turn option
   }
 
 let unit_of_json row =
@@ -23,17 +30,28 @@ let unit_of_json row =
   let* opened = field "opened_line" row in
   let* turn =
     match turn_ref, opened with
-    | `String turn_ref, `Int opened -> Ok (Some (turn_ref, opened))
+    | `String turn_ref, `Int opened -> Ok (Some { opened; named = Some turn_ref })
+    | `Null, `Int opened -> Ok (Some { opened; named = None })
     | `Null, `Null -> Ok None
     | (_ : Yojson.Safe.t), (_ : Yojson.Safe.t) ->
-      Error (Printf.sprintf "unit %d: a turn ref needs the line its turn opened at" index)
+      Error (Printf.sprintf "unit %d: a turn ref without the line its turn opened at" index)
   in
   Ok { index; line; turn }
 ;;
 
-(* The units file in log order. Each row's index is its place, no line or
-   turn appears twice, and the last row counts the units, so a cut or
-   reordered file is refused. *)
+let in_order path units =
+  let rec go previous = function
+    | [] -> Ok ()
+    | unit :: rest when unit.line > previous -> go unit.line rest
+    | unit :: (_ : unit_row list) ->
+      Error (Printf.sprintf "%s: unit %d at line %d is not past line %d" path unit.index unit.line previous)
+  in
+  go (-1) units
+;;
+
+(* The units file in log order. Each row's index is its place, lines
+   increase, no turn appears twice, and the last row counts the units, so a
+   cut or reordered file is refused. *)
 let read_units path =
   let* sha256, (_ : Yojson.Safe.t), rows = read_rows ~schema:units_schema path in
   match List.rev rows with
@@ -57,8 +75,10 @@ let read_units path =
            units)
       |> Result.map ignore
     in
-    let* () = unique_ids (List.map (fun unit -> "line " ^ Int.to_string unit.line) units) in
-    let* () = unique_ids (List.filter_map (fun unit -> Option.map fst unit.turn) units) in
+    let* () = in_order path units in
+    let* () =
+      unique_ids (List.filter_map (fun unit -> Option.bind unit.turn (fun turn -> turn.named)) units)
+    in
     Ok (sha256, units)
 ;;
 
@@ -77,8 +97,8 @@ let check_evidence contract units probes =
     List.fold_left
       (fun map unit ->
          match unit.turn with
-         | Some (turn_ref, opened) -> String_map.add turn_ref opened map
-         | None -> map)
+         | Some { opened; named = Some turn_ref } -> String_map.add turn_ref opened map
+         | Some { opened = _; named = None } | None -> map)
       String_map.empty units
   in
   all

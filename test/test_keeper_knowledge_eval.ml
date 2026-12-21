@@ -391,10 +391,34 @@ let units_file_refusals () =
        [ line_of 5 ] "secret" []);
   refused ~because:"ends with 29 units but holds 30" "a count that does not match"
     (check_with ~units:(units_file ~count:29 plain_units) [ line_of 5 ] "secret" []);
-  refused ~because:"needs the line its turn opened at" "a turn without its open line"
+  refused ~because:"a turn ref without the line its turn opened at" "a turn without its open line"
     (check_with
        ~units:(units_file [ `Assoc [ "index", `Int 0; "line", `Int 100; "opened_line", `Null; "turn_ref", `String "t0" ] ])
-       [ 100 ] "secret" [])
+       [ 100 ] "secret" []);
+  let swapped =
+    List.init unit_count (fun index ->
+      let line = if index = 7 then line_of 6 else line_of index in
+      turn_unit ~index ~line ~turn:(Printf.sprintf "t%d" index))
+  in
+  refused ~because:"unit 7 at line 700 is not past line 700" "a line that does not increase"
+    (check_with ~units:(units_file swapped) [ line_of 5 ] "secret" [])
+;;
+
+(* A turn whose [Opened] line does not decode has no ref: it counts in the
+   distance, and no probe names it. *)
+let a_turn_without_a_ref () =
+  let units =
+    units_file
+      (List.init unit_count (fun index ->
+         if index = 15
+         then `Assoc [ "index", `Int index; "line", `Int (line_of index); "opened_line", `Int (line_of index - 50); "turn_ref", `Null ]
+         else turn_unit ~index ~line:(line_of index) ~turn:(Printf.sprintf "t%d" index)))
+  in
+  ok (check_with ~units [ line_of 10 ] "constraint" []);
+  refused ~because:"9 units before its turn, under 10" "the unnamed turn still counts"
+    (check_with ~units [ line_of 11 ] "constraint" []);
+  refused ~because:"its turn is not a unit" "no probe names it"
+    (check_with ~units ~turn:"t15" [ line_of 2 ] "secret" [])
 ;;
 
 let cut_files_are_refused () =
@@ -433,6 +457,7 @@ let () =
         ; Alcotest.test_case "evidence rule" `Quick evidence_rule
         ; Alcotest.test_case "a reset inside the turn" `Quick a_reset_inside_the_turn
         ; Alcotest.test_case "units file refusals" `Quick units_file_refusals
+        ; Alcotest.test_case "a turn without a ref" `Quick a_turn_without_a_ref
         ; Alcotest.test_case "cut and headerless files are refused" `Quick cut_files_are_refused
         ] )
     ; ( "score"

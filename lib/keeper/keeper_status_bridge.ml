@@ -438,6 +438,41 @@ let attention_fields_with_runtime_trust attention_fields runtime_trust =
       (Json_util.string_opt_to_json next_human_action))
 ;;
 
+(* A revision orders writes to one operation only. New operations start
+   at revision 0 and the timestamp can have only second precision. If the
+   newest operations disagree, there is no single phase to display. *)
+let newest_shutdown_phase operations =
+  let open Keeper_shutdown_types in
+  let rec collect latest = function
+    | [] -> Option.bind latest snd
+    | (operation : t) :: tail ->
+      (match Masc_domain.parse_iso8601_opt operation.created_at with
+       | None -> None
+       | Some created ->
+         let next =
+           match latest with
+           | Some (at, _) when created < at -> latest
+           | Some (at, phase) when Float.equal at created ->
+             if Option.exists (String.equal (phase_to_string operation.phase)) phase
+             then latest
+             else Some (at, None)
+           | Some _ | None -> Some (created, Some (phase_to_string operation.phase))
+         in
+         collect next tail)
+  in
+  collect None operations
+;;
+
+let shutdown_reading config keeper_name =
+  match Keeper_shutdown_store.list_for_keeper ~config ~keeper_name with
+  | Error _ | Ok [] -> None, None
+  | Ok operations ->
+    (* Any retained operation can fence admission, even if a newer one
+       settled or two operations were created in the same second. *)
+    newest_shutdown_phase operations,
+    Some (List.exists Keeper_shutdown_types.requires_admission_fence operations)
+;;
+
 let runtime_surface_json config (meta : keeper_meta) =
   let keepalive_running = runtime_keepalive_running config meta in
   let fiber_health =
@@ -450,40 +485,8 @@ let runtime_surface_json config (meta : keeper_meta) =
     | Some entry -> Some (Keeper_state_machine.phase_to_string entry.phase)
     | None -> None
   in
-  (* [phase] above is the Keeper lifecycle; this is the shutdown operation's
-     own phase, a different axis. A Keeper can read Stopped while its
-     operation still sits in Finalizing_tasks or Cleanup_ready, and those are
-     outside the supersedable set, so a restart is refused there (#29181).
-     Latest revision wins: earlier records are superseded history. *)
-  let shutdown_operation_phase =
-    match
-      Keeper_shutdown_store.list_for_keeper ~config ~keeper_name:meta.name
-    with
-    | Error _ | Ok [] -> None
-    | Ok (first :: rest) ->
-      let latest =
-        List.fold_left
-          (fun (acc : Keeper_shutdown_types.t) (candidate : Keeper_shutdown_types.t) ->
-             if candidate.revision > acc.revision then candidate else acc)
-          first
-          rest
-      in
-      Some (Keeper_shutdown_types.phase_to_string latest.phase)
-  in
-  (* The phase name alone does not answer whether a restart is admitted:
-     [Finalized] splits on its completion field — Completion_pending still
-     fences, Completion_not_requested and Completion_delivered do not
-     (keeper_shutdown_types.ml:200). This is the predicate the admission
-     preflight actually consults, so a consumer waiting to restart reads
-     this, not the name (#29181). *)
-  let shutdown_admission_fence =
-    match
-      Keeper_shutdown_store.list_for_keeper ~config ~keeper_name:meta.name
-    with
-    | Error _ | Ok [] -> None
-    | Ok operations ->
-      Some
-        (List.exists Keeper_shutdown_types.requires_admission_fence operations)
+  let shutdown_operation_phase, shutdown_admission_fence =
+    shutdown_reading config meta.name
   in
   `Assoc
     ([ "paused", `Bool meta.paused

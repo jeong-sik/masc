@@ -66,12 +66,27 @@
 /* These tables compare columns, even on phones. Keep the sortable
    headers and scroll within this table instead of folding rows into cards. */
 .ct-data .connector-grid { container-name: connector-grid; border: none; }
-.ct-data .dtable :is(th, td) { min-inline-size: 6rem; max-inline-size: 30rem; }
+.ct-data .dtable :is(th, td) { min-inline-size: 6rem; max-inline-size: 34ch; }
 .ct-data .dtable th { white-space: normal; }
 .ct-data .dtable-sort-label { text-align: start; overflow-wrap: anywhere; }
 .ct-data .dtable td { white-space: pre-wrap; overflow-wrap: anywhere; }
 .ct-data-tools, .ct-plot-tools { padding: var(--sp-2) var(--sp-3); }
 .ct-data-tools { flex-wrap: wrap; justify-content: space-between; }
+.ct-number-order {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  min-width: 0;
+  max-width: 100%;
+  font-size: var(--fs-13);
+  white-space: nowrap;
+}
+.ct-number-order select { min-width: 0; max-width: 12rem; }
+.ct-number-rule {
+  flex-basis: 100%;
+  color: var(--ct-muted);
+  font-size: var(--fs-12);
+}
 .ct-data-tools span {
   font: 500 var(--fs-12)/1.4 var(--font-mono, monospace);
   color: var(--ct-muted);
@@ -88,7 +103,6 @@
   font-size: var(--fs-13);
 }
 .ct-data .dtable-wrap { max-width: 100%; border: 0; }
-.ct-data .dtable :is(th, td) { max-width: 34ch; min-width: 6ch; }
 .ct-data .dtable td bdi { white-space: pre-wrap; overflow-wrap: anywhere; }
 .ct-plot { padding: 0 var(--sp-2) var(--sp-2); }
 .ct-plot .chat-block-chart { margin: 0; background: transparent; }
@@ -110,7 +124,7 @@
   border-inline-start: 2px solid var(--ct-rule);
   padding-inline-start: var(--sp-2);
 }
-.ct-document :is(button, a, input, summary):focus-visible, .ct-conversation-toggle:focus-visible {
+.ct-document :is(button, a, input, select, summary):focus-visible, .ct-conversation-toggle:focus-visible {
   outline: 2px solid var(--focus);
   outline-offset: 2px;
 }
@@ -118,10 +132,12 @@
 .ct-record-files summary, .ct-document summary { color: var(--ct-muted); padding-bottom: var(--sp-2); cursor: pointer; }
 .ct-cell :is(.ct-document, .ct-record-files),
 .ap-shell[data-mobile="true"] :is(.ct-document, .ct-record-files) { grid-column: 1 / -1; }
-.ap-shell[data-mobile="true"] :is(.ct-conversation-toggle, .ct-document button, .ct-data-tools input) { min-height: 44px; }
+.ap-shell[data-mobile="true"] :is(.ct-conversation-toggle, .ct-document button, .ct-data-tools input, .ct-number-order select) { min-height: 44px; }
 .ap-shell[data-mobile="true"] .ct-conversation-toggle { margin-inline-start: 0; }
 @container (max-width: 22rem) {
   .ct-data-tools input { flex: 1; }
+  .ct-number-order { flex-basis: 100%; }
+  .ct-number-order select { flex: 1; max-width: none; }
   .ct-data-tools, .ct-plot-tools { padding: var(--sp-1); }
   .ct-plot { padding-inline: var(--sp-1); }
 }

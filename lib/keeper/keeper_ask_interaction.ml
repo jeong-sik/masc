@@ -13,7 +13,7 @@ let notice = function
   | Already_answered -> "이미 답한 질문입니다."
   | Withdrawn -> "Keeper가 질문을 거뒀습니다."
   | Not_authorized -> "이 질문에 답할 수 있는 계정이 아닙니다."
-  | Not_this_message -> "이 메시지에 해당하는 질문을 찾을 수 없습니다."
+  | Not_this_message -> "이 메시지의 질문을 확인할 수 없습니다. 대시보드에서 확인해 주세요."
   | Invalid_answer -> "답을 확인할 수 없습니다. 대시보드에서 선택해 주세요."
   | Retry -> "답을 기록하지 못했습니다. 잠시 후 다시 시도해 주세요."
   | Unconfirmed -> "답이 저장됐을 수 있습니다. 대시보드에서 확인해 주세요."
@@ -91,7 +91,7 @@ let submit ~base_path ~keeper_name ~ask_id ~message_id ~responder ~now
               | Withdrawn_because _ -> Withdrawn
               | Open ->
                 Keeper_ask_answer_wake.answer ~base_path ~keeper_name ~ask_id
-                  ~submissions:[ answer ] ~responder ~now |> outcome))
+                  ~submissions:[ answer ] ~responder:(responder ask.continuation) ~now |> outcome))
 ;;
 
 let slack ~base_path ~keeper_name ~app_team_id ~bot_user_id ~role ~now
@@ -110,7 +110,48 @@ let slack ~base_path ~keeper_name ~app_team_id ~bot_user_id ~role ~now
   then Not_this_message
   else if not (Connector_laws.may_answer (SlackActor role)) then Not_authorized
   else
-    submit ~base_path ~keeper_name ~ask_id:press.ask_id ~message_id:press.message_ts ~responder ~now
+    submit ~base_path ~keeper_name ~ask_id:press.ask_id ~message_id:press.message_ts ~responder:(fun _ -> responder) ~now
       ~source:(fun _ -> Connector_laws.SlackActor role) ~same_conversation
       ~response:(choose ~matches:(Slack_ask_choice.matches press) press.selection)
+;;
+
+let discord ~base_path ~keeper_name ~now (s : Discord_question.submission) =
+  let source (ask : Keeper_ask.ask) =
+    let opener =
+      match ask.discord_origin with
+      | Some (Triggered_by user_id) -> String.equal user_id s.actor_id
+      | Some Not_triggered | None -> false
+    in
+    Connector_laws.DiscordActor opener
+  in
+  let same_conversation = function
+    | Keeper_continuation_channel.Discord route ->
+      String.equal route.channel_id s.channel_id && route.guild_id = s.guild_id
+    | Dashboard _ | Slack _ | Telegram _ | Imessage _ | Keeper _ | Gate _ | Unrouted _ -> false
+  in
+  let response (q : Keeper_ask.question) =
+    let free_text = match q.free_text with Free_text_allowed _ -> true | Choices_only -> false in
+    let matches = Discord_question.matches s ~free_text in
+    match s.answer with
+    | Button choice -> choose ~matches [ choice ] q
+    | Menu choices -> choose ~matches choices q
+    | Written text ->
+      let labels = List.map (fun (c : Keeper_ask.choice) -> c.label) q.choices in
+      if matches ~multiple:(q.mode = Multi) ~labels then Some (Keeper_ask.Wrote text) else None
+  in
+  let responder channel =
+    let parent_channel_id, thread_id =
+      match channel with
+      | Keeper_continuation_channel.Discord route -> route.parent_channel_id, route.thread_id
+      | Dashboard _ | Slack _ | Telegram _ | Imessage _ | Keeper _ | Gate _ | Unrouted _ -> None, None
+    in
+    Keeper_ask.{
+      surface = Surface_ref.Discord {
+        guild_id = s.guild_id; channel_id = s.channel_id; channel_name = None;
+        parent_channel_id; thread_id };
+      actor_id = Some s.actor_id; display_name = None;
+    }
+  in
+  submit ~base_path ~keeper_name ~ask_id:s.ask_id ~message_id:s.message_id
+    ~responder ~now ~source ~same_conversation ~response
 ;;

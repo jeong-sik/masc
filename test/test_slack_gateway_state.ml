@@ -1889,6 +1889,14 @@ let question_press payload =
   | S.Question_submitted press -> press
   | _ -> fail "missing submission"
 
+let check_ack_only payload =
+  let event = S.decode_interactive payload in
+  let env = S.{ kind = Interactive_env; envelope_id = Some "E1"; event = Some event } in
+  let _, effects = S.step (full_connect ()) ~now_mono:0. (S.Envelope_received env) in
+  match List.filter (function S.Log _ -> false | _ -> true) effects with
+  | [ S.Send_ack { envelope_id = "E1" } ] -> ()
+  | _ -> fail "a menu edit must be acknowledged without sending a submission"
+
 let test_one_question_receipt () =
   let labels = [ "yes"; "no" ] in
   let _, buttons, send = controls ~multiple:false labels in
@@ -1915,7 +1923,7 @@ let test_multiple_selection_requires_submit () =
       `Assoc [ "type", member "type" menu; "selected_options", `List selected ] ] ] in
     send ~state:(`Assoc [ "values", values ]) submit
   in
-  check bool "editing is not a submission" true (Option.is_none (Slack_ask_choice.decode (send menu)));
+  check_ack_only (send menu);
   let empty = question_press (submit_selection []) in
   check bool "explicit empty submit needs a private refusal" false
     (Slack_ask_choice.matches empty ~multiple:true ~labels);
@@ -1936,8 +1944,7 @@ let test_large_single_question () =
   let select value = send (`Assoc (("selected_option", value) :: to_assoc menu)) in
   let press = question_press (select (List.nth (to_list (member "options" menu)) 99)) in
   check bool "one from a menu" true (Slack_ask_choice.matches press ~multiple:false ~labels);
-  check bool "deselection is not a submission" true
-    (Option.is_none (Slack_ask_choice.decode (select `Null)));
+  check_ack_only (select `Null);
   List.iter (fun labels ->
     check bool "offer the whole question or none" true
       (Option.is_none (Slack_ask_choice.blocks ~ask_id:"a" ~body:"question" ~multiple:false ~labels)))

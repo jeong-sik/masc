@@ -1,14 +1,6 @@
-(* Phase 1.1b — pure state machine.
-
-   This file defines the typed surface and the *shape* of the
-   transition function. Concrete transitions are filled in by
-   Phase 1.2 (hello/heartbeat), 1.3 (identify), 1.4 (resume/reconnect),
-   and 1.5 (dispatch decode).
-
-   Until each phase lands, the corresponding [step] arm returns a
-   typed [Failed] state with a phase tag. This is intentional: an
-   incomplete transition surfaces as an explicit, named failure
-   rather than a silent no-op or catch-all swallow. *)
+(* Pure Discord Gateway state. Interaction acknowledgements have a
+   provider deadline, so they have their own effect outside the ordered
+   message/ambient dispatch queue. *)
 
 (* ── Opcodes ────────────────────────────────────────────────────── *)
 
@@ -244,6 +236,7 @@ type gateway_effect =
   | Send_frame of frame
   | Schedule_heartbeat of { interval_ms : int }
   | Schedule_backoff of { delay_ms : int }
+  | Respond_to_interaction of Discord_interaction.t
   | Emit_event of dispatched_event
   | Emit_ambient of dispatched_event
   | Log of { level : [ `Info | `Warn | `Error ]; message : string }
@@ -303,6 +296,7 @@ module StringMap = Map.Make (String)
 type t =
   { state : connection_state
   ; config : config
+  ; application_id : string option
   ; reconnect_attempts : int        (* Exponential backoff exponent. *)
   ; last_seq : int option           (* Latest dispatch sequence number. *)
   ; resume_gateway_url : string option  (* From READY, used by Resuming. *)
@@ -329,6 +323,7 @@ type t =
 let create ~config =
   { state = Disconnected
   ; config
+  ; application_id = None
   ; reconnect_attempts = 0
   ; last_seq = None
   ; resume_gateway_url = None
@@ -1090,6 +1085,8 @@ let rec apply_dispatch t ~seq ~event_name ~payload =
         { t with
           state = Connected { session_id; last_seq = seq }
         ; config = { t.config with bot_user_id = Some bot_user_id }
+        ; application_id = Option.bind (Connector_choice.Wire.field "application" payload)
+                             (Connector_choice.Wire.string "id")
         ; resume_gateway_url = Some resume_gateway_url
         ; reconnect_attempts = 0
         ; resume_context = None
@@ -1231,6 +1228,18 @@ let handle_dispatch t (frame : frame) =
   let t' = { t with last_seq; state } in
   match frame.t with
   | None -> log_warn t' "dispatch frame missing 't' (event name)"
+  | Some "INTERACTION_CREATE" ->
+    (* Always advance the resume sequence. Never retain a callback token
+       in the pre-READY backlog or submit it for ordinary message ingress. *)
+    let action =
+      match state, t.application_id, t.config.bot_user_id with
+      | (Connected _ | Resuming), Some application_id, Some bot_user_id ->
+        Discord_interaction.receive ~application_id ~bot_user_id
+          ~parent_of_channel:(fun channel -> StringMap.find_opt channel t.thread_parents) frame.d
+      | (Connected _ | Resuming), (Some _ | None), (Some _ | None)
+      | (Disconnected | Awaiting_hello | Identifying | Reconnect_pending _ | Failed _), _, _ -> None
+    in
+    (t', Option.to_list (Option.map (fun item -> Respond_to_interaction item) action))
   | Some event_name ->
       apply_dispatch t' ~seq:last_seq ~event_name ~payload:frame.d
 

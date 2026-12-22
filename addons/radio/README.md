@@ -1217,7 +1217,9 @@ anything new starts, the worker sends the channel's state to
 `masc-radio-decide`. After the tick it appends one JSON line to
 `clock-shadow.jsonl` in the state folder whenever the clock's choice or the
 model's choice changes. Consecutive `timed` matches retain the occurrence and
-the start that actually aired. A segment that changed between two ticks, such as a
+the start that actually aired. The observer writes decisions, cuts and errors
+in observation order within each channel, even if the model replies out of
+order. A slow answer holds back the log for its own channel only. A segment that changed between two ticks, such as a
 `radio_control` stop, gets its own line. An answer that does not arrive within
 `decide_timeout_seconds` (default 0.2, above 0 and at most 0.2) is recorded as
 missing. The budget includes scheduling and waiting for the pipe. An interrupted

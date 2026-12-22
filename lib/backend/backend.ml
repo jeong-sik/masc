@@ -142,25 +142,9 @@ module FileSystem = struct
              | Payload, _ | Lease, (Prefix | Read | Write)
              | Sidecar, (Prefix | Read) | Fence, Prefix -> Ok key)
         | seg :: rest ->
-            if seg = "" then
-              Error (InvalidKey "Consecutive colons not allowed")
-            else if seg = "." || Key.reserved_component seg then
-              Error (InvalidKey "Path traversal detected")
-            else
-              (* Blocklist: reject only dangerous characters, allow UTF-8 *)
-              let has_dangerous = String.exists (fun c ->
-                let code = Char.code c in
-                code = 0 || code < 32 ||       (* null/control chars *)
-                c = '/' || c = '\\' ||         (* path separators *)
-                c = ':' ||                     (* key separator *)
-                c = '*' || c = '?' ||          (* wildcards *)
-                c = '"' || c = '\'' ||         (* quotes *)
-                c = '<' || c = '>' || c = '|'  (* shell metacharacters *)
-              ) seg in
-              if has_dangerous then
-                Error (InvalidKey (Printf.sprintf "Invalid character in key segment '%s'" seg))
-              else
-                check_segments rest
+            (match Key.component_error seg with
+             | Some detail -> Error (InvalidKey detail)
+             | None -> check_segments rest)
       in
       check_segments segments
 
@@ -220,6 +204,12 @@ module FileSystem = struct
 
   let not_a_file = IOError "expected a regular file"
 
+  let read_native_payload fd (stat : Unix.stats) =
+    if stat.st_kind <> Unix.S_REG then Error not_a_file
+    else match Fd_read_exact.read fd ~length:stat.st_size with
+      | Some content -> Ok (native_identity stat, content)
+      | None -> Error (IOError "short read of backend payload")
+
   let read_payload flow =
     match Eio_unix.Resource.fd_opt flow with
     | None ->
@@ -230,11 +220,7 @@ module FileSystem = struct
     | Some fd ->
         run_blocking_file_op (fun () ->
           Eio_unix.Fd.use_exn "backend-read-payload" fd (fun unix_fd ->
-            let stat = Unix.fstat unix_fd in
-            if stat.st_kind <> Unix.S_REG then Error not_a_file
-            else match Fd_read_exact.read unix_fd ~length:stat.st_size with
-              | Some content -> Ok (native_identity stat, content)
-              | None -> Error (IOError "short read of backend payload")))
+            read_native_payload unix_fd (Unix.fstat unix_fd)))
 
   let is_legacy_file path =
     let stat = Eio.Path.stat ~follow:false path in
@@ -478,12 +464,14 @@ module FileSystem = struct
       let* _ = validate Prefix key in
       Ok ()
 
-  let list_keys t ~prefix =
-    let* () = validate_prefix prefix in
-    try Ok (View.list ~root:t.fs ~prefix)
-    with
+  let with_view read =
+    try read () with
     | Eio.Cancel.Cancelled _ as e -> raise e
     | exn -> Error (IOError (Printexc.to_string exn))
+
+  let list_keys t ~prefix =
+    let* () = validate_prefix prefix in
+    with_view (fun () -> Ok (View.list ~root:t.fs ~prefix))
 
   let exists t key =
     match key_to_path ~access:Read t key with
@@ -622,12 +610,14 @@ module FileSystem = struct
 
   type lease_record = Missing | Malformed | Recorded of lock_info
 
+  let decode_lease_record json =
+    match lock_info_of_json json with
+    | Some info -> Recorded info
+    | None -> Malformed
+
   let read_lease_record t lock_key =
     match get t lock_key with
-    | Ok json ->
-        Ok (match lock_info_of_json json with
-            | Some info -> Recorded info
-            | None -> Malformed)
+    | Ok json -> Ok (decode_lease_record json)
     | Error (NotFound _) -> Ok Missing
     | Error ((AlreadyExists _ | IOError _ | InvalidKey _) as e) -> Error e
 
@@ -636,6 +626,26 @@ module FileSystem = struct
   let blocks_acquisition ~now = function
     | Recorded info -> info.expires_at >= now
     | Missing | Malformed -> false
+
+  type lease_counts = { held : int; expired : int; malformed : int }
+
+  let observe_leases t ~now =
+    if not (Float.is_finite now) then invalid_arg "observe_leases: non-finite observation time";
+    let count counts payload =
+      let* counts = counts in
+      let* _, content = payload in
+      match decode_lease_record content with
+      | Missing -> Ok counts
+      | Malformed -> Ok { counts with malformed = counts.malformed + 1 }
+      | Recorded _ as record when blocks_acquisition ~now record ->
+          Ok { counts with held = counts.held + 1 }
+      | Recorded _ -> Ok { counts with expired = counts.expired + 1 }
+    in
+    let native counts fd stat = count counts (read_native_payload fd stat) in
+    let portable counts flow = count counts (read_payload flow) in
+    with_view (fun () ->
+      View.fold_leases ~root:t.fs ~init:(Ok { held = 0; expired = 0; malformed = 0 })
+        ~native ~portable)
 
   let acquire_lock_in_fence t ~key ~owner ~ttl_seconds =
     let lock_key = Key.lease key in

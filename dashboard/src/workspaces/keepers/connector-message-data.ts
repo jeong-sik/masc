@@ -21,10 +21,16 @@ export type ReceiptBlock =
   | { readonly t: 'link' | 'image'; readonly label: string; readonly url: string }
   | { readonly t: 'code'; readonly text: string; readonly label: string }
 
+export interface UnavailableMedia {
+  readonly name: string
+  readonly status: 'read_failed' | 'unavailable'
+}
+
 export interface ReceiptDocument {
   readonly context?: { readonly kind: 'thread' | 'conversation'; readonly id: string }
   readonly blocks?: readonly ReceiptBlock[]
   readonly media?: readonly AttachmentRef[]
+  readonly unavailableMedia?: readonly UnavailableMedia[]
 }
 
 const label = (x: unknown) => typeof x === 'string' ? sanitizeConnectorLabel(x) ?? '' : ''
@@ -121,21 +127,33 @@ function mediaRef(value: unknown): AttachmentRef | null {
   })
 }
 
+// Only a display name and a public state. Never pass these entries through
+// the attachment decoder, even if a response also contains a stale URL.
+function unavailableRef(value: unknown): UnavailableMedia | null {
+  if (!isRecord(value) || typeof value.name !== 'string'
+    || (value.status !== 'read_failed' && value.status !== 'unavailable')) return null
+  return { name: label(value.name), status: value.status }
+}
+
 export function decodeReceiptDocument(raw: Record<string, unknown>, isId: (v: unknown) => v is string): ReceiptDocument {
   const key = raw.context
   const context = isRecord(key) && (key.kind === 'thread' || key.kind === 'conversation') && isId(key.id)
     ? { kind: key.kind, id: key.id } as const : undefined
   const blocks = Array.isArray(raw.blocks) ? raw.blocks.map(block).filter(x => x !== null) : []
+  const unavailableMedia = Array.isArray(raw.unavailable_media)
+    ? raw.unavailable_media.map(unavailableRef).filter(x => x !== null) : []
   const media = Array.isArray(raw.media) ? raw.media.map(mediaRef).filter(x => x !== null) : []
   return {
     ...(context && { context }),
     ...(blocks.length > 0 && { blocks }),
     ...(media.length > 0 && { media }),
+    ...(unavailableMedia.length > 0 && { unavailableMedia }),
   }
 }
 
 export function receiptDocumentSearch(message: ReceiptDocument): string[] {
   const terms = (message.media ?? []).map(file => file.filename ?? '')
+  for (const file of message.unavailableMedia ?? []) terms.push(file.name)
   for (const entry of message.blocks ?? []) {
     switch (entry.t) {
       case 'table':

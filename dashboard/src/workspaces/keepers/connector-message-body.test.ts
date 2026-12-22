@@ -38,6 +38,25 @@ function body(message: Extract<ChatMessage, { status: 'shown' }>) {
 afterEach(() => { cleanup(); vi.restoreAllMocks() })
 
 describe('Connector message documents', () => {
+  it('keeps unavailable attachments visible as text without offering a stale link', () => {
+    const message = shown({
+      unavailable_media: [
+        { name: '회의록.pdf', status: 'read_failed', id: 'private-id', url: 'https://example.org/private' },
+        { name: '사진.png', status: 'unavailable' },
+        { name: 'not a public status', status: 'raw-store-error' },
+        null,
+      ],
+    })
+    const page = body(message)
+    expect(page.container.textContent).toContain('회의록.pdf')
+    expect(page.container.textContent).toContain('지금 읽을 수 없음')
+    expect(page.container.textContent).toContain('사진.png')
+    expect(page.container.textContent).toContain('파일을 열 수 없음')
+    expect(page.container.textContent).not.toContain('not a public status')
+    expect(page.container.innerHTML).not.toContain('private-id')
+    expect(page.container.querySelector('a, img, audio, video')).toBeNull()
+  })
+
   it('copies tab-indented code and TSV without hidden controls or lost line breaks', () => {
     const copy = vi.spyOn(clipboard, 'copyToClipboard').mockResolvedValue(false)
     const page = body(shown({ blocks: [

@@ -107,7 +107,7 @@ function MessageLine({ message, sender, compact, open, toggle }: {
   // An operator's reply went out on the Keeper's account, so the Keeper is
   // not its writer.
   const author = message.writer === 'operator' ? '운영자' : message.author ?? sender
-  const rich = !!(message.blocks?.length || message.media?.length)
+  const rich = !!(message.blocks?.length || message.media?.length || message.unavailableMedia?.length)
   // Provider metadata and retained media have different identities.
   // Two files with the same name, type and length can have different bytes.
   const files = message.files ?? []
@@ -123,7 +123,7 @@ function MessageLine({ message, sender, compact, open, toggle }: {
         ${author && html`<strong title=${message.authorId ?? undefined}><bdi>${author}</bdi></strong> `}
         ${files.length === 0 && '본문 없음'}
       </p>`}
-    ${files.length > 0 && (message.media?.length ? html`
+    ${files.length > 0 && (message.media?.length || message.unavailableMedia?.length ? html`
       <details className="ct-record-files">
         <summary>전송 기록의 첨부 파일 ${files.length}개</summary>
         <ul className="ct-files">

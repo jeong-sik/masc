@@ -120,8 +120,9 @@ export function MessageBody({ message, author, compact, open, toggle }: {
   const target = useId()
   const visible = !compact || open
   const preview = html`<bdi>${message.text}${message.truncated && '…'}</bdi>`
+  const hasFiles = message.media?.length || message.unavailableMedia?.length
   const counts = [message.blocks?.some(b => b.t === 'chart') && '차트',
-    message.blocks?.some(b => b.t === 'table') && '표', message.media?.length && '첨부']
+    message.blocks?.some(b => b.t === 'table') && '표', hasFiles && '첨부']
     .filter(Boolean).join(' · ')
   return html`<div className="ct-document">
     <div className="ct-document-head">
@@ -135,6 +136,14 @@ export function MessageBody({ message, author, compact, open, toggle }: {
       : message.blocks?.length
         ? html`<details><summary>메시지 미리보기</summary><p>${preview}</p></details>`
         : html`<p>${preview}</p>`)}
+    ${!!message.unavailableMedia?.length && html`
+      <ul className="ct-files" aria-label="열 수 없는 첨부 파일">
+        ${message.unavailableMedia.map((file, index) => html`
+          <li key=${index} className="ct-file">
+            <bdi>${file.name || '이름 없는 파일'}</bdi>
+            <small>${file.status === 'read_failed' ? '지금 읽을 수 없음' : '파일을 열 수 없음'}</small>
+          </li>`)}
+      </ul>`}
     <div id=${target} hidden=${!visible}>
       ${visible && message.blocks?.map((b, index) =>
         html`<${Display} key=${index} block=${b} />`)}

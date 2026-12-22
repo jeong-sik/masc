@@ -9,6 +9,12 @@ type directory =
   ; permissions : int
   }
 
+type removal = Removed | Already_absent
+
+val remove_observed : directory list -> (removal, string) result
+(** Same chain and writer requirements as {!remove}. Distinguish a
+    completed removal in this call from recovery of an absent target. *)
+
 val remove : directory list -> (unit, string) result
 (** The ordered chain starts at the canonical ownership root and ends at a
     strict descendant to remove. Every component is frozen by the producer.

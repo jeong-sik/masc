@@ -50,8 +50,10 @@ val referenced_directories : manifests:string list -> bindings:string list -> Un
 
 val retire : packages:string -> name:string -> eligible:(Unix.stats -> bool) -> bool
 (** Under the install writer, examine one owned release without following
-    links. Call [eligible] on the held directory, then confirm all inspected
-    names before removal. Return true only on confirmed retirement. *)
+    links. Check [eligible] before and after moving the observed directory
+    to a private sibling. Revalidate all descendants before removing them.
+    On refusal restore the name only if free. A partial removal stays in
+    the private area. Return true only on confirmed retirement. *)
 
 (** Decoded values are retained while their owner (a source, workspace or
     package root) lives. A hit still requires the exact deployment scope and

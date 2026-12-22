@@ -6,6 +6,11 @@ val names : Unix.file_descr -> string list
     cleanup readers. Child operations accept one name. They never follow a
     final symbolic link. The caller must close the returned descriptor. *)
 
+val rename_noreplace :
+  Unix.file_descr -> string -> Unix.file_descr -> string -> unit
+(** Move one leaf between held directories only if the destination is
+    absent. The platform operation performs the no-replace check. *)
+
 val directory_chain : string -> (string * Unix.stats) list
 (** Open every directory of an absolute canonical path, including the
     directory it names. Return the observations below the filesystem

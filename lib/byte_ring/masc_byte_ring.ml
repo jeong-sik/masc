@@ -4,7 +4,9 @@ type t = {
   mutable length : int;
 }
 
-let create () = { data = Bytes.empty; start = 0; length = 0 }
+let create ?(capacity = 0) () =
+  let data = if capacity = 0 then Bytes.empty else Bytes.create capacity in
+  { data; start = 0; length = 0 }
 let length t = t.length
 
 let clear t ~release =
@@ -25,6 +27,9 @@ let contents t =
   (* Only the fresh copy is transferred. The ring keeps its own bytes. *)
   Bytes.unsafe_to_string snapshot
 
+(* Cursor plus one retained span is always less than two capacities. *)
+let wrap n cap = if n < cap then n else n - cap
+
 let append t ~limit src ~pos ~len =
   if limit < 0 || limit > Sys.max_string_length then
     invalid_arg "Masc_byte_ring.append: invalid limit";
@@ -38,7 +43,7 @@ let append t ~limit src ~pos ~len =
     let needed = old + incoming in
     (* Discard the oldest bytes by advancing the cursor. Even one input
        many times larger than the limit is copied only from its tail. *)
-    t.start <- if old = 0 then 0 else (t.start + t.length - old) mod cap;
+    t.start <- if old = 0 then 0 else wrap (t.start + t.length - old) cap;
     t.length <- old;
     if needed > cap || cap > limit then (
       let next = if cap > limit then needed else min limit (max needed (2 * cap)) in
@@ -48,7 +53,7 @@ let append t ~limit src ~pos ~len =
       t.start <- 0);
     if incoming > 0 then (
       let cap = Bytes.length t.data in
-      let at = (t.start + old) mod cap in
+      let at = wrap (t.start + old) cap in
       let src_pos = pos + len - incoming in
       let first = min incoming (cap - at) in
       Bytes.blit src src_pos t.data at first;

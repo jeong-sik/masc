@@ -2,7 +2,10 @@
 
 type t
 
-val create : unit -> t
+val create : ?capacity:int -> unit -> t
+(** Reserve [capacity] bytes up front if the final size is known.
+    Otherwise allocate as writes arrive. *)
+
 val length : t -> int
 
 val append : t -> limit:int -> bytes -> pos:int -> len:int -> unit

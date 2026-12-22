@@ -128,6 +128,12 @@ export function graphqlHiveDeploymentLines(
   publish: GraphqlHivePublish['kind'],
 ): GraphqlHiveStepLines {
   if (deployment === null) {
+    if (publish === 'off') {
+      return { headline: '꺼짐', failed: false, facts: [], detail: null }
+    }
+    if (publish === 'ended') {
+      return { headline: '멈춤 · 서버를 재시작해야 올릴 수 있음', failed: true, facts: [], detail: null }
+    }
     const schemaIsUp = publish === 'published' || publish === 'skipped'
     return { headline: schemaIsUp ? '올리는 중' : '스키마 등록을 기다리는 중', failed: false, facts: [], detail: null }
   }

@@ -11,6 +11,17 @@ function headline(raw: Raw, publish: 'published' | 'waiting' = 'published'): str
 }
 
 describe('graphql-hive-deployment-read', () => {
+  it('shows that the document upload is off when schema publishing is off', () => {
+    expect(graphqlHiveDeploymentLines(null, 'off')).toMatchObject({ headline: '꺼짐', failed: false })
+  })
+
+  it('shows that a restart is required when schema publishing has ended', () => {
+    expect(graphqlHiveDeploymentLines(null, 'ended')).toMatchObject({
+      headline: '멈춤 · 서버를 재시작해야 올릴 수 있음',
+      failed: true,
+    })
+  })
+
   it('maps every member to one headline', () => {
     expect(headline(null, 'waiting')).toBe('스키마 등록을 기다리는 중')
     expect(headline(null)).toBe('올리는 중')

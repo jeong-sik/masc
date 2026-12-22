@@ -81,10 +81,7 @@ let nonempty = function
   | `String value when String.trim value <> "" -> Ok value
   | _ -> Error "working context requires nonempty text"
 let optional_text = function `Null -> Ok None | json -> Result.map Option.some (nonempty json)
-let rec traverse f = function
-  | [] -> Ok []
-  | x :: xs -> let* y = f x in let* ys = traverse f xs in Ok (y :: ys)
-let list f = function `List xs -> traverse f xs | _ -> Error "working context requires an array"
+let list f = function `List xs -> Masc_result_list.map f xs | _ -> Error "working context requires an array"
 let unique xs = List.length xs = List.length (List.sort_uniq String.compare xs)
 let validate_partition ~sources pockets =
   let expected = List.map (fun (s : source) -> s.reference) sources in
@@ -111,8 +108,8 @@ let select (input : input) json =
   let context_aliases = List.mapi (fun i (p : pocket) -> Printf.sprintf "c%d" (i + 1), p.id) candidates in
   let sources = List.map (fun (reference, _) -> {reference; content = `Null}) aliases in
   let* pockets = pockets_of_json ~sources json in
-  let* pockets = traverse (fun (p : pocket) ->
-    let* merge_contexts = traverse (fun alias -> match List.assoc_opt alias context_aliases with
+  let* pockets = Masc_result_list.map (fun (p : pocket) ->
+    let* merge_contexts = Masc_result_list.map (fun alias -> match List.assoc_opt alias context_aliases with
       | Some id -> Ok id | None -> Error "unknown prior context merge target") p.merge_contexts in
     let references = List.map (fun alias -> List.assoc alias aliases) p.sources in
     let id = match merge_contexts with

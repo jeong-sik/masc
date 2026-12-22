@@ -259,13 +259,6 @@ let to_json t =
 
 let sha256 t = Agent_core_sha256.(digest_string (Yojson.Safe.to_string (to_json t)) |> to_hex)
 
-let rec traverse f = function
-  | [] -> Ok []
-  | x :: xs ->
-    let* y = f x in
-    let* ys = traverse f xs in
-    Ok (y :: ys)
-
 (* Duplicate keys survive parsing as repeated pairs, so comparing the sorted
    key list with the expected one refuses them along with unknown and missing
    fields. After this check [List.assoc] finds every expected field. *)
@@ -394,17 +387,17 @@ let of_json json =
   in
   let* claims = array ~what:"claims" (List.assoc "claims" fields) in
   let* claims =
-    traverse (decode_entry ~what:"claim" ~id_field:"claim_id" ~text_field:"claim") claims
+    Masc_result_list.map (decode_entry ~what:"claim" ~id_field:"claim_id" ~text_field:"claim") claims
   in
   let* claims = unique_entries ~what:"claim_id" claims in
   let* conflicts = array ~what:"conflicts" (List.assoc "conflicts" fields) in
   let* conflicts =
-    traverse (decode_entry ~what:"conflict" ~id_field:"conflict_id" ~text_field:"description")
+    Masc_result_list.map (decode_entry ~what:"conflict" ~id_field:"conflict_id" ~text_field:"description")
       conflicts
   in
   let* conflicts = unique_entries ~what:"conflict_id" conflicts in
   let* facts = array ~what:"facts" (List.assoc "facts" fields) in
-  let* facts = traverse decode_fact facts in
+  let* facts = Masc_result_list.map decode_fact facts in
   let* dispositions =
     List.fold_left
       (fun map (fact, disposition) ->

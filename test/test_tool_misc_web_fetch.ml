@@ -229,22 +229,24 @@ Meaning|}
     (read "text")
 
 let test_code_is_read_as_its_page_shows_it () =
-  let read html =
-    fetched_text ~content_type:"text/html" "https://example.com/code"
+  (* A page of its own for each case: the tool answers a URL it has just read
+     from its cache. *)
+  let read page html =
+    fetched_text ~content_type:"text/html" ("https://example.com/code/" ^ page)
       ("<article>" ^ html ^ "</article>")
   in
   check string "a line in a block element of its own" "```\nnpm create app\n  cd app\nnpm start\n```"
-    (read "<pre><code><div>npm create app</div><div>  cd app</div>npm <b>start</b></code></pre>");
+    (read "blocks" "<pre><code><div>npm create app</div><div>  cd app</div>npm <b>start</b></code></pre>");
   check string "a heading between two blocks of code" "```\nRFC 1\n```\n## 1. Introduction\n```\n   Text\n```"
-    (read "<pre>RFC 1\n\n<h2>1. Introduction</h2>\n   Text\n</pre>");
+    (read "headings" "<pre>RFC 1\n\n<h2>1. Introduction</h2>\n   Text\n</pre>");
   check string "code in a heading, a link and a list item"
     "## The f x call\n[f x](https://example.com/f)\n```\nf\n```"
-    (read
+    (read "inline"
        {|<h2>The <pre>f
 x</pre> call</h2><div><a href="https://example.com/f"><pre>f
 x</pre></a></div><ul><li><pre>f</pre></li></ul>|});
   check string "a heading in a table cell" "# Posts\n| first"
-    (read "<table><tr><td></td><td><h1>Posts</h1></td></tr><tr><td>first</td></tr></table>")
+    (read "cells" "<table><tr><td></td><td><h1>Posts</h1></td></tr><tr><td>first</td></tr></table>")
 
 let test_a_source_file_keeps_its_lines () =
   check string "indentation and blank lines" "jobs:\n  build:\n\n    steps: 1"

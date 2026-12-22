@@ -669,8 +669,8 @@ let test_the_session_context_reads_back_what_was_written () =
    the same rule over a real world, with the range predicted from the saved
    history, the runtime's request ledger and the Librarian's position. *)
 
-let agent_core_runtime = "fixture.sample"
-let official_runtime = "official.held"
+let agent_core_runtime = "fixture.turn-system-model"
+let official_runtime = "official.turn-system-official"
 
 let message role text : Agent_core.Types.message =
   { origin = Llm_provider.Types.Conversation
@@ -704,22 +704,22 @@ type world =
 
 let runtime_toml =
   {|[runtime]
-default = "fixture.sample"
+default = "main"
 [providers.fixture]
 protocol = "openai-compatible-http"
 endpoint = "http://127.0.0.1:1/v1"
-[models.sample]
-api-name = "turn-system-model"
-max-context = 4096
-[fixture.sample]
 [providers.official]
 protocol = "claude-code"
 command = "/bin/true"
-[models.held]
-api-name = "turn-system-official"
+[runtime.orders.main]
+steps = [{ service = "fixture", model = "turn-system-model" }]
+[runtime.orders.held]
+steps = [{ service = "claude-code", model = "turn-system-official" }]
+[runtime.services.fixture.models.turn-system-model]
+max-context = 4096
+tools-support = false
+[runtime.services.claude-code.models.turn-system-official]
 max-context = 400000
-tools-support = true
-[official.held]
 |}
 ;;
 

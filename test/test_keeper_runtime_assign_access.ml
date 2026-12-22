@@ -15,35 +15,33 @@ let person_keeper = "worker-keeper"
 let runtime_toml =
   {|
 [runtime]
-default = "alpha.one"
+default = "main"
 
 [runtime.assignments]
-op-keeper = "alpha.one"
+op-keeper = "main"
 
 [providers.alpha]
 display-name = "Alpha"
 protocol = "openai-compatible-http"
 endpoint = "https://alpha.example/v1"
 exact-body-timeout-s = 120.0
+max-concurrent = 1
 
-[models.one]
-api-name = "one"
+[runtime.orders.main]
+steps = [{ service = "alpha", model = "one" }]
+
+[runtime.orders.two]
+steps = [{ service = "alpha", model = "two" }]
+
+[runtime.services.alpha.models.one]
 max-context = 64000
 tools-support = true
 streaming = true
 
-[models.two]
-api-name = "two"
+[runtime.services.alpha.models.two]
 max-context = 64000
 tools-support = true
 streaming = true
-
-[alpha.one]
-is-default = true
-max-concurrent = 1
-
-[alpha.two]
-max-concurrent = 1
 |}
 ;;
 
@@ -168,7 +166,7 @@ let with_operator_workspace f =
   f ~path ~call
 ;;
 
-let args ?(runtime_id = "alpha.two") keeper =
+let args ?(runtime_id = "two") keeper =
   `Assoc [ "name", `String keeper; "runtime_id", `String runtime_id ]
 ;;
 
@@ -188,11 +186,11 @@ let test_the_operator_mcp_pat_moves_an_operator_keeper () =
     Yojson.Safe.Util.(Tool_result.data result |> member "applied" |> to_bool_option);
   Alcotest.(check (option string))
     "the line moved"
-    (Some {|op-keeper = "alpha.two"|})
+    (Some {|op-keeper = "two"|})
     (line_of path operator_keeper);
   let back =
     call ~bearer:(bearer ~role:Masc_domain.Admin Authz_types.Pat_binding.Not_pat)
-      (args ~runtime_id:"alpha.one" operator_keeper)
+      (args ~runtime_id:"main" operator_keeper)
   in
   Alcotest.(check bool)
     ("an Admin browser session is answered: " ^ Tool_result.message back)
@@ -200,7 +198,7 @@ let test_the_operator_mcp_pat_moves_an_operator_keeper () =
     (Tool_result.is_success back);
   Alcotest.(check (option string))
     "the line moved back"
-    (Some {|op-keeper = "alpha.one"|})
+    (Some {|op-keeper = "main"|})
     (line_of path operator_keeper)
 ;;
 
@@ -245,7 +243,7 @@ let test_every_other_caller_is_refused_and_nothing_is_written () =
   refused
     "a call without a name"
     ~bearer:(admin (pat_naming operator_effects))
-    (`Assoc [ "runtime_id", `String "alpha.two" ])
+    (`Assoc [ "runtime_id", `String "two" ])
 ;;
 
 let test_the_handler_writes_nothing_without_a_judged_keeper () =
@@ -254,7 +252,7 @@ let test_the_handler_writes_nothing_without_a_judged_keeper () =
       ~judged_keeper:None
       ~config:(Workspace.default_config (Filename.get_temp_dir_name ()))
       ~agent_name:"test"
-      (`Assoc [ "name", `String operator_keeper; "runtime_id", `String "alpha.two" ])
+      (`Assoc [ "name", `String operator_keeper; "runtime_id", `String "two" ])
   in
   Alcotest.(check bool) "a name in the arguments is not a judgment" false (Tool_result.is_success result)
 ;;

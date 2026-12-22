@@ -68,7 +68,7 @@ describe('the Keeper header on a phone on its side', () => {
     const bar = document.createElement('div')
     document.body.append(bar)
     const size = { width: viewportWidth.value, height: viewportHeight.value, short: screenShortSide.value }
-    vi.spyOn(globalThis, 'fetch').mockResolvedValue(Response.json({ error: { message: '연결 끊김' } }, { status: 500 }))
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async () => Response.json({ error: { message: '연결 끊김' } }, { status: 500 }))
     const active_turn = {
       lane: 'chat_operation', started_at_unix: 10,
       preview: {
@@ -88,7 +88,7 @@ describe('the Keeper header on a phone on its side', () => {
       expect(bar.querySelector('[role="alert"]')).toBeNull()
     } finally {
       act(() => { viewportWidth.value = size.width; viewportHeight.value = size.height; screenShortSide.value = size.short; keeperBarSlot.value = null })
-      resetAuthStateForTests()
+      act(() => { resetAuthStateForTests() })
       bar.remove()
     }
   })

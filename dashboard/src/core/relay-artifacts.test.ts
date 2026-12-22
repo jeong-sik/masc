@@ -351,13 +351,13 @@ describe('Relay schema, artifacts, and transport contract', () => {
 
     resourceCache.clearAll()
     authSession.value = makeSignedInSession({ role: 'admin' })
-    const fetched: Array<{ url: string; operation?: string }> = []
+    const fetched: Array<{ path: string; operation?: string }> = []
     vi.stubGlobal(
       'fetch',
       vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
         const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
         const operation = parseGraphqlRequest(input, init)?.op
-        fetched.push({ url, operation })
+        fetched.push({ path: new URL(url, 'http://dashboard.test').pathname, operation })
         if (operation === 'GoalsTabReadsVerificationRequestsQuery') {
           return jsonResponse({
             data: {
@@ -429,20 +429,13 @@ describe('Relay schema, artifacts, and transport contract', () => {
       expect(view.container.textContent).toContain('Relay Degraded Goal')
       expect(view.container.textContent).toContain('연결된 Task 목록을 모두 확인하지 못했습니다.')
     })
-    expect(fetched.filter(call => call.operation !== undefined).map(call => call.operation).sort()).toEqual([
+    const graphql = fetched.filter(call => call.path === '/graphql')
+    expect(graphql.map(call => call.operation).sort()).toEqual([
       'GoalsTabGoalsQuery',
       'GoalsTabReadsVerificationRequestsQuery',
       'PublishedArtifactsListQuery',
     ])
-    const allowedPrefixes = [
-      '/api/v1/goals/confirmation',
-      '/graphql',
-    ]
-    expect(
-      fetched
-        .map((call) => call.url)
-        .filter((url) => !allowedPrefixes.some((prefix) => url.startsWith(prefix))),
-    ).toEqual([])
+    expect(fetched.filter(({ path }) => path !== '/graphql' && path !== '/api/v1/goals/confirmation')).toEqual([])
     view.unmount()
   })
 

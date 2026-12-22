@@ -180,6 +180,7 @@ let test_resolve_event_identity_maps_author_names () =
       ; user_id = "U09L0RHPW7P"
       ; user_name = None
       ; text = "<@UBOT> 확인"
+      ; figures = []
       ; ts = "1786524720.554310"
       ; bot_id = None
       ; files = []

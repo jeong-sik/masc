@@ -2430,7 +2430,12 @@ type GoalsSnapshot {
   rollup: GoalRollup!
 }
 
-union GraphqlHivePublish = GraphqlHivePublishOff | GraphqlHivePublishPublished | GraphqlHivePublishRetrying | GraphqlHivePublishSkipped | GraphqlHivePublishStopped | GraphqlHivePublishWaiting
+union GraphqlHivePublish = GraphqlHivePublishEnded | GraphqlHivePublishOff | GraphqlHivePublishPublished | GraphqlHivePublishRetrying | GraphqlHivePublishSkipped | GraphqlHivePublishStopped | GraphqlHivePublishWaiting
+
+type GraphqlHivePublishEnded {
+  at: Float!
+  detail: String!
+}
 
 type GraphqlHivePublishOff {
   offReason: GraphqlHivePublishOffReason!
@@ -2493,6 +2498,7 @@ type GraphqlHiveStatus {
   target: String
   settingsProblems: [String!]!
   publish: GraphqlHivePublish!
+  usage: GraphqlHiveUsage!
 }
 
 enum GraphqlHiveStopReason {
@@ -2503,6 +2509,67 @@ enum GraphqlHiveStopReason {
   UNREADABLE_BODY
   ANSWER_TOO_LARGE
   NOT_SENT
+}
+
+union GraphqlHiveUsage = GraphqlHiveUsageEnded | GraphqlHiveUsageOff | GraphqlHiveUsageRunning | GraphqlHiveUsageTokenUnread
+
+type GraphqlHiveUsageEnded {
+  at: Float!
+  detail: String!
+}
+
+type GraphqlHiveUsageFailure {
+  at: Float!
+  failureReason: GraphqlHiveUsageFailureReason!
+  httpStatus: Int
+  detail: String!
+}
+
+enum GraphqlHiveUsageFailureReason {
+  NO_RESPONSE
+  SERVER_ERROR
+  RATE_LIMITED
+  REFUSED_STATUS
+  ANSWER_TOO_LARGE
+  NOT_SENT
+  UNREADABLE_ANSWER
+  COUNT_MISMATCH
+}
+
+enum GraphqlHiveUsageMode {
+  SENDING
+  RETRYING
+  RATE_LIMITED
+  WAITING_FOR_TOKEN
+  STOPPED_UNTIL_NEW_RECORD
+  STOPPED_UNTIL_RESTART
+}
+
+type GraphqlHiveUsageOff {
+  offReason: GraphqlHiveUsageOffReason!
+}
+
+enum GraphqlHiveUsageOffReason {
+  SETTINGS
+  NOT_STARTED
+}
+
+type GraphqlHiveUsageRunning {
+  startedAt: Float!
+  mode: GraphqlHiveUsageMode!
+  waitingReason: String
+  sent: Int!
+  bufferFull: Int!
+  hiveRejected: Int!
+  resultUnknown: Int!
+  buffered: Int!
+  oldestUnsentAt: Float
+  lastSuccessAt: Float
+  lastFailure: GraphqlHiveUsageFailure
+}
+
+type GraphqlHiveUsageTokenUnread {
+  detail: String!
 }
 
 type GroupHasMembers {
@@ -5097,6 +5164,184 @@ type MergedActivitySourceCount {
   count: Int!
 }
 
+type ModelAccount {
+  name: String!
+  label: String!
+  place: Int
+  enabled: Boolean!
+  billing: ModelBilling!
+  login: String
+  sameLoginAs: [String!]!
+  standing: RuntimeStanding
+  usage: [ModelUsage!]!
+  maxConcurrent: Int
+}
+
+enum ModelBilling {
+  SUBSCRIPTION
+  API_KEY
+  LOCAL
+}
+
+type ModelCall {
+  account: String!
+  runtimeId: String!
+  enabled: Boolean!
+  standing: RuntimeStanding
+  lastAnsweredAt: Float
+  failedAttempt: RuntimeFailedAttempt
+}
+
+type ModelJob {
+  name: String!
+  required: Boolean!
+  enabled: Boolean!
+  maxOutputTokens: Int
+  steps: [ModelStep!]!
+  answersNow: ModelPosition
+  resumesAt: Float
+}
+
+type ModelKeeper {
+  name: String!
+  order: String
+  followsDefault: Boolean!
+  next: ModelKeeperPosition
+  resumesAt: Float
+  skipped: [ModelSkip!]!
+  lastAnswered: ModelLastAnswer
+}
+
+type ModelKeeperPosition {
+  order: String!
+  step: Int!
+  account: String!
+  runtimeId: String!
+}
+
+type ModelLastAnswer {
+  runtimeId: String!
+  service: String
+  model: String
+  effort: String
+  account: String
+  at: Float!
+}
+
+type ModelMediaSeat {
+  seat: ModelMediaSeatKind!
+  step: ModelStep
+}
+
+enum ModelMediaSeatKind {
+  READS_IMAGES
+  MAKES_IMAGES
+}
+
+type ModelOffer {
+  model: String!
+  window: Int
+  efforts: [String!]
+  thinkingSwitch: Boolean!
+  takesTools: Boolean!
+  takesImages: Boolean
+  makesImages: Boolean
+  described: Boolean!
+}
+
+type ModelOrder {
+  name: String!
+  contextLimit: Int
+  window: Int
+  steps: [ModelStep!]!
+  answersNow: ModelPosition
+  resumesAt: Float
+  fusionSeats: [String!]!
+  spareUnreached: [Int!]!
+}
+
+type ModelPosition {
+  step: Int!
+  account: String!
+  runtimeId: String!
+}
+
+type ModelRequestValue {
+  key: String!
+  valueJson: String!
+}
+
+type ModelService {
+  name: String!
+  label: String!
+  kind: ModelServiceKind!
+  start: ModelServiceStart!
+  accounts: [ModelAccount!]!
+  undecided: Boolean!
+  offers: [ModelOffer!]!
+}
+
+enum ModelServiceKind {
+  CLIENT
+  API
+}
+
+enum ModelServiceStart {
+  FIRST
+  BY_KEEPER
+}
+
+type ModelSettings {
+  generatedAt: String!
+  revision: String!
+  changedRevision: String
+  contextCap: Int
+  defaultOrder: String
+  spareOrder: String
+  orders: [ModelOrder!]!
+  services: [ModelService!]!
+  keepers: [ModelKeeper!]!
+  jobs: [ModelJob!]!
+  media: [ModelMediaSeat!]!
+}
+
+type ModelSkip {
+  order: String!
+  step: Int!
+  account: String!
+  standing: RuntimeStanding!
+}
+
+type ModelStep {
+  service: String!
+  model: String!
+  effort: String
+  thinking: Boolean
+  ownAccounts: [String!]
+  request: [ModelRequestValue!]!
+  window: Int
+  calls: [ModelCall!]!
+  refusal: String
+}
+
+type ModelUsage {
+  window: ModelUsageWindow!
+  minutes: Int
+  label: String
+  usedFraction: Float
+  remaining: Float
+  currency: String
+  resetsAt: Float
+  observedAt: Float!
+}
+
+enum ModelUsageWindow {
+  FIVE_HOUR
+  SEVEN_DAY
+  MINUTES
+  OTHER
+}
+
 type ModelsMetrics {
   windowMinutes: Int!
   bucketMinutes: Int!
@@ -6558,6 +6803,7 @@ type Query {
   cacheStats: DashboardCacheStats!
   runtimeDefaults: RuntimeDefaultsSnapshot!
   runtimeResolved: RuntimeResolved!
+  modelSettings: ModelSettings!
   personIntegrations: [PersonIntegration!]!
   personalKeepers: [PersonalKeeper!]!
   providerAccounts: ProviderAccounts!
@@ -6660,8 +6906,8 @@ type Query {
   webPushSubscriptions: [WebPushSubscription!]!
 }
 
-type Repository {
-  id: String!
+type Repository implements Node {
+  id: ID!
   repositoryId: String!
   name: String!
   url: String!

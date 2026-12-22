@@ -47,6 +47,7 @@ val gate_operation : string
 
 val execute_gate_input :
   input:Yojson.Safe.t ->
+  stdin:Tool_output.artifact_ref option ->
   cwd:string ->
   sandbox_profile:string ->
   sandbox_target:string ->
@@ -59,7 +60,10 @@ val execute_gate_input :
     is the declaration of the SSH endpoint the command runs on, [None] on any
     other route: [sandbox_target] names an SSH route by host alone, so the
     declaration is what tells two accounts on one host apart, and an approval
-    replayed after the declaration changed no longer matches. This is the producer
+    replayed after the declaration changed no longer matches. [stdin] is the
+    stored result the command reads, whose size and preview the arguments do not
+    show; carrying the store's own reference also keeps the result from the blob
+    sweep while the approval waits. This is the producer
     side of the contract {!replay_args_of_gate_input} decodes; tests build
     their stored-approval fixtures through it so the two cannot drift. *)
 

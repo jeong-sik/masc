@@ -1,6 +1,7 @@
-(* RFC the-registry-knows-who-reads-each-field stage 1c: Query.graphqlHiveStatus
-   is the operator's read. A Worker is refused; each publish state reads back
-   as its union member with the same values. *)
+(* RFC the-registry-knows-who-reads-each-field stages 1c and 3b:
+   Query.graphqlHiveStatus is the operator's read. A Worker is refused; each
+   publish state and each usage state reads back as its union member with
+   the same values. *)
 
 open Masc
 
@@ -31,7 +32,15 @@ let query =
       ... on GraphqlHivePublishSkipped { sdlSha256 }
       ... on GraphqlHivePublishPublished { at initial valid link pairWriteError }
       ... on GraphqlHivePublishRetrying { at retryReason httpStatus nextInSeconds detail }
-      ... on GraphqlHivePublishStopped { at stopReason httpStatus detail } } } }|}
+      ... on GraphqlHivePublishStopped { at stopReason httpStatus detail }
+      ... on GraphqlHivePublishEnded { at detail } }
+    usage { __typename
+      ... on GraphqlHiveUsageOff { offReason }
+      ... on GraphqlHiveUsageTokenUnread { detail }
+      ... on GraphqlHiveUsageRunning { startedAt mode waitingReason sent bufferFull hiveRejected
+        resultUnknown buffered oldestUnsentAt lastSuccessAt
+        lastFailure { at failureReason httpStatus detail } }
+      ... on GraphqlHiveUsageEnded { at detail } } } }|}
 ;;
 
 let exec ~config ~caller =
@@ -210,6 +219,142 @@ let test_every_publish_member () =
   Alcotest.(check string) "detail" "HTTP 401: Invalid token provided" (str "detail" p)
 ;;
 
+module R = Graphql_hive_usage_reporter
+
+let with_usage =
+  configured
+  ^ {|usage_url = "https://app.graphql-hive.com/usage"
+usage_interval_seconds = 60
+usage_buffer_records = 50000
+usage_buffer_bytes = 67108864
+usage_client_max_bytes = 256
+usage_timeout_seconds = 10
+|}
+;;
+
+let usage json = Yojson.Safe.Util.member "usage" (status json)
+
+let running ?(mode = R.Sending) ?last_failure () =
+  { R.started_at = 100.
+  ; mode
+  ; counts = { sent = 7; buffer_full = 2; hive_rejected = 1; result_unknown = 3 }
+  ; buffered = 4
+  ; oldest_unsent_at = Some 150.
+  ; last_success_at = None
+  ; last_failure
+  }
+;;
+
+let usage_of_status ~config status =
+  R.install_running (R.Started (fun () -> status));
+  usage (read ~config)
+;;
+
+let float_opt key json =
+  match Yojson.Safe.Util.member key json with
+  | `Null -> None
+  | `Float f -> Some f
+  | `Int n -> Some (float_of_int n)
+  | other -> Alcotest.failf "%s: %s" key (Yojson.Safe.to_string other)
+;;
+
+let test_every_usage_member () =
+  with_workspace
+  @@ fun ~config ->
+  let open Yojson.Safe.Util in
+  Graphql_hive_settings.install (Graphql_hive_settings.of_text configured);
+  R.install_running (R.Started (fun () -> running ()));
+  let u = usage (read ~config) in
+  Alcotest.(check string) "a missing usage key is off" "GraphqlHiveUsageOff" (str "__typename" u);
+  Alcotest.(check string) "settings" "SETTINGS" (str "offReason" u);
+  Graphql_hive_settings.install (Graphql_hive_settings.of_text with_usage);
+  R.install_running R.Not_started;
+  Alcotest.(check string) "not started" "NOT_STARTED" (str "offReason" (usage (read ~config)));
+  R.install_running (R.Token_unread "hive_usage is not configured in the store");
+  let u = usage (read ~config) in
+  Alcotest.(check string) "no token" "GraphqlHiveUsageTokenUnread" (str "__typename" u);
+  Alcotest.(check string) "why" "hive_usage is not configured in the store" (str "detail" u);
+  let u = usage_of_status ~config (running ()) in
+  Alcotest.(check string) "running" "GraphqlHiveUsageRunning" (str "__typename" u);
+  Alcotest.(check (option (float 0.))) "started" (Some 100.) (float_opt "startedAt" u);
+  Alcotest.(check (list int)) "counts" [ 7; 2; 1; 3; 4 ]
+    (List.map (fun key -> u |> member key |> to_int)
+       [ "sent"; "bufferFull"; "hiveRejected"; "resultUnknown"; "buffered" ]);
+  Alcotest.(check (option (float 0.))) "oldest" (Some 150.) (float_opt "oldestUnsentAt" u);
+  Alcotest.(check (option (float 0.))) "no success yet" None (float_opt "lastSuccessAt" u);
+  Alcotest.(check bool) "no failure yet" true (member "lastFailure" u = `Null);
+  List.iter
+    (fun (expected, mode, waiting) ->
+       let u = usage_of_status ~config (running ~mode ()) in
+       Alcotest.(check string) "mode" expected (str "mode" u);
+       Alcotest.(check (option string)) (expected ^ " waiting reason") waiting
+         (to_string_option (member "waitingReason" u)))
+    [ "SENDING", R.Sending, None
+    ; "RETRYING", R.Retrying (R.Server_error 502), None
+    ; "RATE_LIMITED", R.Rate_limited, None
+    ; "WAITING_FOR_TOKEN", R.Waiting_for_token "no record", Some "no record"
+    ; ( "STOPPED_UNTIL_NEW_RECORD"
+      , R.Stopped_until_new_record { stamp = (); stop = R.Refused { status = 401; body = "" } }
+      , None )
+    ; ( "STOPPED_UNTIL_RESTART"
+      , R.Stopped_until_restart (R.Count_mismatch { accepted = 1; rejected = 0; records = 2 })
+      , None )
+    ];
+  List.iter
+    (fun (expected, http, failure) ->
+       let u = usage_of_status ~config (running ~last_failure:{ R.at = 9.; failure } ()) in
+       let f = member "lastFailure" u in
+       Alcotest.(check string) "failure reason" expected (str "failureReason" f);
+       Alcotest.(check (option int)) (expected ^ " http") http (int_opt "httpStatus" f);
+       Alcotest.(check (option (float 0.))) (expected ^ " at") (Some 9.) (float_opt "at" f);
+       Alcotest.(check string) (expected ^ " detail") (R.failure_to_string failure) (str "detail" f))
+    [ "NO_RESPONSE", None, R.Will_retry (R.No_response Masc_http_client.Pool_unavailable)
+    ; "SERVER_ERROR", Some 503, R.Will_retry (R.Server_error 503)
+    ; "RATE_LIMITED", Some 429, R.Quota_exceeded
+    ; "REFUSED_STATUS", Some 401, R.Stopped (R.Refused { status = 401; body = "bad version" })
+    ; "ANSWER_TOO_LARGE", Some 400, R.Stopped (R.Answer_too_large { status = 400; limit = 65536 })
+    ; ( "NOT_SENT"
+      , None
+      , R.Stopped
+          (R.Not_sent
+             (Masc_http_client.Request_failed
+                (Masc_http_client.Pool.Invalid_request Masc_http_client.Pool.No_resolved_addresses))) )
+    ; ( "UNREADABLE_ANSWER"
+      , Some 200
+      , R.Stopped (R.Unreadable_answer { body = "{}"; reason = "no id" }) )
+    ; ( "COUNT_MISMATCH"
+      , Some 200
+      , R.Stopped (R.Count_mismatch { accepted = 1; rejected = 0; records = 2 }) )
+    ]
+;;
+
+(* A layer's fiber that raises reads as its ended member, with the time and
+   the exception, through the helper the server runs both fibers in. *)
+let test_a_fiber_that_raises_reads_ended () =
+  with_workspace
+  @@ fun ~config ->
+  Graphql_hive_settings.install (Graphql_hive_settings.of_text with_usage);
+  P.install_running (P.Started (fun () -> None));
+  R.install_running (R.Started (fun () -> running ()));
+  Graphql_hive_fiber.run
+    ~now:(fun () -> 4.)
+    ~on_end:(fun ended -> P.install_running (P.Ended ended))
+    (fun () -> failwith "publish");
+  Graphql_hive_fiber.run
+    ~now:(fun () -> 5.)
+    ~on_end:(fun ended -> R.install_running (R.Ended ended))
+    (fun () -> failwith "usage");
+  let json = read ~config in
+  let p = publish json in
+  Alcotest.(check string) "publish ended" "GraphqlHivePublishEnded" (str "__typename" p);
+  Alcotest.(check (option (float 0.))) "publish at" (Some 4.) (float_opt "at" p);
+  Alcotest.(check string) "publish detail" {|Failure("publish")|} (str "detail" p);
+  let u = usage json in
+  Alcotest.(check string) "usage ended" "GraphqlHiveUsageEnded" (str "__typename" u);
+  Alcotest.(check (option (float 0.))) "usage at" (Some 5.) (float_opt "at" u);
+  Alcotest.(check string) "usage detail" {|Failure("usage")|} (str "detail" u)
+;;
+
 let () =
   Alcotest.run
     "graphql_hive_status"
@@ -218,6 +363,9 @@ let () =
         ; Alcotest.test_case "every settings state" `Quick test_every_settings_state
         ; Alcotest.test_case "every off reason" `Quick test_every_off_reason
         ; Alcotest.test_case "every publish member" `Quick test_every_publish_member
+        ; Alcotest.test_case "every usage member" `Quick test_every_usage_member
+        ; Alcotest.test_case "a fiber that raises reads ended" `Quick
+            test_a_fiber_that_raises_reads_ended
         ] )
     ]
 ;;

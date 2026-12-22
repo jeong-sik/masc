@@ -14,6 +14,7 @@ type order =
   ; steps : Runtime_schema.order_step list
   ; max_context : int option
   }
+[@@deriving eq]
 
 type replacement =
   { service : Runtime_service.t
@@ -103,6 +104,7 @@ type refusal =
 
 type plan =
   { text : string
+  ; config : Schema.config
   ; undo : change list option
   ; comments_lost : bool
   }
@@ -117,6 +119,11 @@ type job =
     (* It lists runtime ids, or says how all of them think. No change writes
        either. *)
   }
+[@@deriving eq]
+
+(* A media seat the file fills. [None] for one that names a runtime id, which
+   no change writes. *)
+type seat = Schema.media_seat * Schema.order_step option [@@deriving eq]
 
 (* What the changes made so far come to. [config] holds the accounts, the
    services and the routes as they stand, and the lanes the file writes by
@@ -126,8 +133,7 @@ type state =
   ; config : Schema.config
   ; orders : order list
   ; jobs : job list
-  ; seats : (Schema.media_seat * Schema.order_step option) list
-    (* [None] for a seat that names a runtime id, which no change writes. *)
+  ; seats : seat list
   }
 
 let invalid path message = [ Invalid { path; message } ]
@@ -511,11 +517,11 @@ let set_media ~seat ~step state =
 (* --- Models --- *)
 
 (* Every list of steps, by the place that states it. *)
-let steps_by_place ~jobs state =
+let steps_by_place state =
   List.map (fun (order : order) -> Schema.Order order.id, order.steps) state.orders
   @ List.filter_map
       (fun (job : job) -> Option.map (fun steps -> Schema.Job job.owner, steps) job.steps)
-      jobs
+      state.jobs
   @ List.filter_map
       (fun (seat, step) -> Option.map (fun step -> Schema.Seat seat, [ step ]) step)
       state.seats
@@ -633,7 +639,7 @@ let forget_model ~service ~model state =
   let calling =
     List.filter
       (fun (_, steps) -> List.exists (calls ~service ~model) steps)
-      (steps_by_place ~jobs:state.jobs state)
+      (steps_by_place state)
   in
   match facts, calling with
   | None, _ -> Error (invalid path "the file does not describe this model")
@@ -646,10 +652,16 @@ let forget_model ~service ~model state =
       Editor.render_path
         (Services.model_segments service model @ [ Runtime_number_key.capabilities_table ])
     in
-    let+ rest = without_section text ~path:capabilities in
+    let* rest = without_section text ~path:capabilities in
+    let state = { state with text = Option.value rest ~default:text } in
+    let* left = described_facts state ~service ~model in
     let written (key, _) = List.mem key [ max_context_key; tools_support_key ] in
-    ( { state with text = Option.value rest ~default:text }
-    , if List.for_all written facts then Some [ description ~service ~model facts ] else None )
+    (match left with
+     | Some _ -> Error (no_section path "removed")
+     | None ->
+       Ok
+         ( state
+         , if List.for_all written facts then Some [ description ~service ~model facts ] else None ))
 ;;
 
 (* --- Accounts --- *)
@@ -875,31 +887,48 @@ let misnames_accounts state (step : Schema.order_step) =
   | Some (_ :: _ as names) -> not (List.for_all is_of_service names)
 ;;
 
-(* A job that is off calls nobody. *)
-let walked state =
-  steps_by_place ~jobs:(List.filter (fun (job : job) -> job.enabled) state.jobs) state
+(* The steps this request writes: the ones the file did not have, wherever it
+   had them. *)
+let written_steps ~before state =
+  let numbered state =
+    List.concat_map
+      (fun (place, steps) -> List.mapi (fun index step -> place, index, step) steps)
+      (steps_by_place state)
+  in
+  Admission.unmatched
+    ~here:(fun (left, _, _) (right, _, _) -> Schema.equal_step_place left right)
+    ~alike:(fun (_, _, left) (_, _, right) -> Schema.equal_order_step left right)
+    (numbered before)
+    (numbered state)
 ;;
 
-let every_step state = List.concat_map snd (steps_by_place ~jobs:state.jobs state)
+(* A job that is off calls nobody. *)
+let walked state =
+  steps_by_place { state with jobs = List.filter (fun (job : job) -> job.enabled) state.jobs }
+;;
 
 (* A step the file already had may wait for an account; one this request writes
    has to have somebody to call. A place nobody answered before, as a job in the
    file can be, may go on so. *)
-let unanswered ~from state =
-  let known = every_step from in
+let unanswered ~before state =
+  let written = written_steps ~before state in
   let waited place =
     List.exists
-      (fun (before, steps) ->
-         Schema.equal_step_place before place && List.for_all (is_silent from) steps)
-      (walked from)
+      (fun (known, steps) ->
+         Schema.equal_step_place known place && List.for_all (is_silent before) steps)
+      (walked before)
   in
   let of_place (place, steps) =
-    let numbered = List.mapi (fun index step -> index, step) steps in
-    let is_written (_, step) = not (List.exists (Schema.equal_order_step step) known) in
+    let written_here =
+      List.filter_map
+        (fun (known, index, step) ->
+           if Schema.equal_step_place known place then Some (index, step) else None)
+        written
+    in
     let is_strange (_, (step : Schema.order_step)) =
       not (Admission.knows_service state.config step.service)
     in
-    match List.filter (fun step -> is_written step && is_strange step) numbered with
+    match List.filter is_strange written_here with
     | _ :: _ as strange ->
       List.map
         (fun (index, step) ->
@@ -913,14 +942,14 @@ let unanswered ~from state =
       else if List.for_all (is_silent state) steps && not (waited place)
       then [ Nobody_answers { place; step = None } ]
       else
-        List.filter (fun (index, step) -> is_written (index, step) && is_silent state step) numbered
+        List.filter (fun (_, step) -> is_silent state step) written_here
         |> List.map (fun (index, _) -> Nobody_answers { place; step = Some index })
   in
   List.concat_map of_place (walked state)
 ;;
 
 let undecided state =
-  every_step state
+  List.concat_map snd (steps_by_place state)
   |> List.fold_left
        (fun found step ->
           match answering state step with
@@ -953,7 +982,7 @@ let stated_job (job : Schema.exact_output_lane_decl) : job =
   }
 ;;
 
-let stated_seat media seat =
+let stated_seat media seat : seat option =
   match Schema.media_step media seat, Schema.media_runtime media seat with
   | Some answered, (Some _ | None) -> Some (seat, Some answered.step)
   | None, Some _ -> Some (seat, None)
@@ -971,26 +1000,57 @@ let without_order_lanes (config : Schema.config) =
   { config with lane_decls = List.filter (fun lane -> not (is_order lane)) config.lane_decls }
 ;;
 
-let plan ~content (config : Schema.config) changes =
-  let before =
-    { text = content
-    ; config = without_order_lanes config
-    ; orders = List.map stated_order config.orders.declared
-    ; jobs = List.map stated_job config.exact_output_lane_decls
-    ; seats = List.filter_map (stated_seat config.media) Schema.all_of_media_seat
-    }
+let state_of ~text (config : Schema.config) =
+  { text
+  ; config = without_order_lanes config
+  ; orders = List.map stated_order config.orders.declared
+  ; jobs = List.map stated_job config.exact_output_lane_decls
+  ; seats = List.filter_map (stated_seat config.media) Schema.all_of_media_seat
+  }
+;;
+
+(* The text as the loader reads it. A person may write the steps of a place apart
+   from its table, and an edit reaches one of the two. *)
+let read_back state =
+  let* config =
+    Runtime_toml.parse_string state.text
+    |> Result.map_error
+         (List.map (fun ({ path; message } : Runtime_toml.parse_error) ->
+            Invalid { path; message }))
   in
+  let read = state_of ~text:state.text config in
+  let apart alike place_of read planned =
+    let read, planned = Admission.pair ~alike read planned in
+    List.map (fun stated -> Orders.place_path (place_of stated)) (read @ planned)
+  in
+  match
+    apart equal_order (fun (order : order) -> Schema.Order order.id) read.orders state.orders
+    @ apart equal_job (fun (job : job) -> Schema.Job job.owner) read.jobs state.jobs
+    @ apart equal_seat (fun (seat, _) -> Schema.Seat seat) read.seats state.seats
+  with
+  | [] -> Ok config
+  | _ :: _ as paths ->
+    Error
+      (List.sort_uniq String.compare paths
+       |> List.map (fun path ->
+         Invalid
+           { path
+           ; message =
+               "the change did not reach every place the file writes this in; bring them together \
+                in the file"
+           }))
+;;
+
+let plan ~content (config : Schema.config) changes =
+  let before = state_of ~text:content config in
   let* state, undo = make_all before changes in
-  match undecided state @ unanswered ~from:before state with
-  | _ :: _ as refusals -> Error refusals
+  match undecided state @ unanswered ~before state with
   | [] ->
-    Ok
-      { text = state.text
-      ; undo =
-          (* The way back is a request like this one. *)
-          (match unanswered ~from:state before with
-           | [] -> undo
-           | _ :: _ -> None)
-      ; comments_lost = Editor.comment_count state.text < Editor.comment_count content
-      }
+    let+ config = read_back state in
+    { text = state.text
+    ; config
+    ; undo
+    ; comments_lost = Editor.comment_count state.text < Editor.comment_count content
+    }
+  | _ :: _ as refusals -> Error refusals
 ;;

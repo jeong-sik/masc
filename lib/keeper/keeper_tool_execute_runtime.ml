@@ -213,8 +213,19 @@ let ssh_endpoint_gate_fields = function
     ]
 ;;
 
+(* What the command reads is part of what it does: [sh] and [python3 -] run
+   their input. The call names those bytes by hash alone, so the request
+   carries the store's own reference to them: whoever judges it reads how many
+   there are and how they begin and end, and the blob sweep keeps them while
+   the request waits. *)
+let stdin_gate_fields = function
+  | None -> []
+  | Some reference -> [ "stdin", Tool_output.normalized_artifact_ref_to_json reference ]
+;;
+
 let execute_gate_input
       ~input
+      ~stdin
       ~cwd
       ~sandbox_profile
       ~sandbox_target
@@ -230,6 +241,7 @@ let execute_gate_input
      ; ( "network_mode"
        , `String (Keeper_types_profile_sandbox.network_mode_to_string network_mode) )
      ]
+     @ stdin_gate_fields stdin
      @ ssh_endpoint_gate_fields ssh_endpoint)
 ;;
 
@@ -239,8 +251,9 @@ let execute_gate_input
 
    Unlike the write path, nothing is reconstructed: the approved tool
    arguments were stored verbatim under [input], because the Gate request
-   wraps them with execution context rather than re-encoding them. The
-   surrounding [cwd]/[sandbox_*]/[endpoint]/[network_mode] fields describe where the
+   wraps them with execution context rather than re-encoding them. [stdin]
+   is the store's reference to the result [input] names by hash. The surrounding
+   [cwd]/[sandbox_*]/[endpoint]/[network_mode] fields describe where the
    approval was granted; the handler re-derives them from the current turn, and a
    divergence there fails the canonical-input match rather than silently
    executing somewhere else. *)
@@ -406,6 +419,67 @@ let remote_access_of_intent : Keeper_tool_execute_typed_input.intent
   | Keeper_tool_execute_typed_input.Request_effect -> Keeper_sandbox_remote.Read_write
 ;;
 
+type stored_stdin =
+  { content : string
+  ; reference : Tool_output.artifact_ref
+  }
+
+(* The store keeps bytes under their hash and no media type. *)
+let stored_stdin_mime = "application/octet-stream"
+
+(* The stored result a call names as its input. It is read on the caller's
+   turn, so a result the store does not hold refuses the call before the Gate
+   is asked and before a background run is accepted, and an approved call
+   reads the bytes its approval named: the sha256 is part of the Gate input. *)
+let stored_stdin ~base_path = function
+  | None -> Ok None
+  | Some sha256 ->
+    (match
+       (* The whole result is read and hashed: a host thread's work. *)
+       Systhread_host.run ~label:"execute-stored-stdin" (fun () ->
+         Tool_blob_store.fetch_bounded
+           (Tool_blob_store.create ~base_path)
+           ~sha256
+           ~max_bytes:Masc_exec.Exec_dispatch.max_sandbox_stdin_bytes)
+     with
+     | Ok (Some content) ->
+       Tool_output.make_artifact_ref
+         ~sha256
+         ~bytes:(String.length content)
+         ~preview:(Tool_blob_store.make_preview content)
+         ~mime:stored_stdin_mime
+       |> Result.map (fun reference -> Some { content; reference })
+       |> Result.map_error (fun error ->
+         ( Tool_result.Policy_rejection
+         , "stored_result_unreadable"
+         , Tool_output.make_error_to_string error ))
+     | Ok None ->
+       Error
+         ( Keeper_blob_lookup_failure.failure_class Keeper_blob_lookup_failure.Absent
+         , "stored_result_not_found"
+         , "No stored result has this sha256. Copy the value a result's marker \
+            writes as sha256=, not its answer_sha256=." )
+     | Error (Tool_blob_store.Too_large { actual; maximum; path = _ }) ->
+       Error
+         ( Tool_result.Policy_rejection
+         , "stored_result_too_large"
+         , Printf.sprintf
+             "The stored result has %d bytes and a command reads at most %d \
+              from its standard input. Read the part you need with \
+              keeper_artifact_read."
+             actual
+             maximum )
+     | Error
+         (( Tool_blob_store.Invalid_sha256 _
+          | Tool_blob_store.Owned_read_failed _
+          | Tool_blob_store.Invalid_max_bytes _
+          | Tool_blob_store.Integrity_mismatch _ ) as error) ->
+       Error
+         ( Keeper_blob_lookup_failure.failure_class_of_blob_store_error error
+         , "stored_result_unreadable"
+         , Tool_blob_store.fetch_error_to_string error ))
+;;
+
 let handle_tool_execute_typed
       ~(turn_sandbox_factory : Keeper_sandbox_factory.t option)
       ~(config : Workspace.config)
@@ -500,12 +574,33 @@ let handle_tool_execute_typed
                    ; "code", `String "endpoint_does_not_support_delegated_tool"
                    ] @ model_location_fields)
                 "A named SSH endpoint runs a process. Call the Keeper tool directly.")
+         | Ok () when Keeper_shell_tool_command.requests_delegation_with_stdin input ->
+           Keeper_tool_execution.failure
+             ~class_:Tool_result.Policy_rejection
+             ~effect_disposition:Tool_result.Proven_pre_effect
+             (error_json
+                ~fields:
+                  ([ "typed", `Bool true
+                   ; "code", `String "tool_command_reads_no_stdin"
+                   ] @ model_location_fields)
+                "A masc line is a tool call and reads no standard input. Omit stdin_result.")
          | Ok () ->
+        match stored_stdin ~base_path:config.base_path input.stdin_result with
+        | Error (class_, code, message) ->
+          Keeper_tool_execution.failure
+            ~class_
+            ~effect_disposition:Tool_result.Proven_pre_effect
+            (error_json
+               ~fields:([ "typed", `Bool true; "code", `String code ] @ model_location_fields)
+               message)
+        | Ok stdin ->
+        let stdin_content = Option.map (fun stdin -> stdin.content) stdin in
         (* Everything above ran on the caller's turn: the endpoint, the cwd
-           jail and the typed input are checked before a deferred call is
-           accepted, so a refusal comes back at once. What follows touches the
-           sandbox, and a [defer] may run it after this turn has ended, so it
-           takes the factory it should use instead of closing over the turn's. *)
+           jail, the typed input and the stored result it names are checked
+           before a deferred call is accepted, so a refusal comes back at once.
+           What follows touches the sandbox, and a [defer] may run it after
+           this turn has ended, so it takes the factory it should use instead
+           of closing over the turn's. *)
         let continue ~turn_sandbox_factory =
         let cmd = typed_input_command_text input in
         let timeout_budget = typed_input_timeout_budget input in
@@ -790,6 +885,7 @@ let handle_tool_execute_typed
         let gate_input =
           execute_gate_input
             ~input:typed_args
+            ~stdin:(Option.map (fun stdin -> stdin.reference) stdin)
             ~cwd
             ~sandbox_profile:sandbox_profile_label
             ~sandbox_target:(sandbox_target_label dispatch_sandbox)
@@ -870,6 +966,7 @@ let handle_tool_execute_typed
                     ~sandbox
                     ~timeout_sec
                     ?base_host_env
+                    ?stdin_content
                     (Masc_exec.Shell_ir.with_sandbox sandbox ir)
                   in
                   let receipts = List.drop prior_receipt_count (current_shim_receipts ()) in
@@ -1131,6 +1228,7 @@ let handle_tool_execute_typed
               ~sandbox:dispatch_sandbox
               ~timeout_sec
               ?base_host_env
+              ?stdin_content
               ~on_output_chunk
               ir
           in

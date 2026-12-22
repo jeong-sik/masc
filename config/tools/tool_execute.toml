@@ -32,6 +32,10 @@ usual, with output_artifact (stdout, then stderr), stdout_artifact and \
 stderr_artifact in place of output. Each names the stored bytes by sha256 \
 with a preview, and keeper_artifact_read returns the rest. A stream with the \
 same sha256 as output_artifact holds the same bytes and has an empty preview. \
+A stored result, this one's or any tool's, can be a command's standard input: \
+give its sha256 as stdin_result and the command reads all of it from stdin. \
+Use it to search, filter, count or reshape a stored result: the bytes go to \
+the program and not to you. \
 Do not repeat a write just because its output was truncated."""
 
 [[params]]
@@ -88,6 +92,12 @@ name = "run_in_background"
 type = "boolean"
 default = false
 description = "true returns a request_id at once and runs the command on the server until it exits or reaches timeout_sec. Defaults to false."
+
+[[params]]
+name = "stdin_result"
+type = "string"
+pattern = "^[0-9a-f]{64}$"
+description = "sha256 of the stored result the command reads from its standard input, copied from a [masc:blob ...] marker or a _blob reference. Omit for an empty input. A line whose program is masc is a tool call and takes none."
 
 [[params]]
 name = "endpoint"

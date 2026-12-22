@@ -696,6 +696,11 @@ type dashboard_runtime_resolved_snapshot =
   ; rs_lanes : Runtime_lane.t list
   ; rs_media : Runtime_schema.media_overrides
   ; rs_config_path : string option
+  ; rs_source : (config_source_revision * Runtime_schema.config) option
+      (** The configuration as the file writes it, with the revision of the
+          text it was read from. [None] before one is loaded. *)
+  ; rs_steps_passed_over : Runtime_config_error.order_refusal list
+      (** {!steps_passed_over}. *)
   ; rs_resolve_assignment : string ->
       [ `Lane of Runtime_lane.t | `Unavailable of missing_catalog_model | `Missing ]
   }
@@ -1091,9 +1096,9 @@ val save_config_text_if_current :
 type models_edit =
   { receipt : config_commit_receipt
   ; undo : Runtime_models_edit.change list option
-    (** The changes that take this one back. [None] when the file lost a
-        setting no change can write, or when they would bring back what this
-        server refuses to save. *)
+    (** The changes that take this one back, and that a save right after it
+        accepts. [None] when there are none: the file lost a setting no change
+        can write, or a step this server refuses to write. *)
   ; comments_lost : bool
     (** A comment inside what was rewritten is gone, and [undo] does not bring
         it back. *)

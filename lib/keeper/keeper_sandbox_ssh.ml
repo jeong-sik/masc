@@ -137,12 +137,13 @@ let own_endpoint_claim ~base_path ~keeper_name =
            | Keeper_types_profile.Parse_error
            | Keeper_types_profile.Profile_error
            | Keeper_types_profile.Invalid_name
+           | Keeper_types_profile.Invalid_file_name
            | Keeper_types_profile.Unknown_deny_tool _ )
        ; _
        } as error) -> Own_declaration_unread (unread_text error)
   | Ok (Some endpoint) ->
     let others =
-      Keeper_types_profile.snapshot_configured_keeper_names snapshot
+      (Keeper_types_profile.snapshot_configured_keeper_names snapshot :> string list)
       |> List.filter (fun other -> not (String.equal other keeper_name))
       |> List.map (fun other -> other, declared other)
     in
@@ -161,7 +162,12 @@ let own_endpoint_claim ~base_path ~keeper_name =
      | None ->
        (match List.find_map unread others with
         | Some (keeper, unread) -> Endpoint_maybe_named_by { endpoint; keeper; unread }
-        | None -> Endpoint_named_alone endpoint))
+        | None ->
+          (match Keeper_types_profile.snapshot_invalid_file_names snapshot with
+           | keeper :: _ ->
+             Endpoint_maybe_named_by
+               { endpoint; keeper; unread = "invalid Keeper declaration filename" }
+           | [] -> Endpoint_named_alone endpoint)))
 ;;
 
 type credential_kept =
@@ -409,7 +415,7 @@ let resolve_check_box ~base_path ~runner =
   in
   let snapshot = Keeper_types_profile.read_keeper_profile_snapshot ~base_path in
   let claims =
-    Keeper_types_profile.snapshot_configured_keeper_names snapshot
+    (Keeper_types_profile.snapshot_configured_keeper_names snapshot :> string list)
     |> List.map (fun keeper ->
       ( keeper
       , Keeper_types_profile.snapshot_profile_defaults snapshot keeper
@@ -440,6 +446,7 @@ let resolve_check_box ~base_path ~runner =
              | Keeper_types_profile.Parse_error
              | Keeper_types_profile.Profile_error
              | Keeper_types_profile.Invalid_name
+             | Keeper_types_profile.Invalid_file_name
              | Keeper_types_profile.Unknown_deny_tool _ )
          ; _
          } as error) ->

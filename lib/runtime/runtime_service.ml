@@ -11,6 +11,13 @@ let name = function
   | Http provider -> provider
 ;;
 
+let label = function
+  | Claude_code -> Some "Claude Code"
+  | Codex -> Some "Codex"
+  | Acp driver -> Some (Runtime_acp_client.driver_label driver)
+  | Http _ -> None
+;;
+
 let clients =
   Claude_code
   :: Codex

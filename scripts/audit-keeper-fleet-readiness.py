@@ -1151,8 +1151,10 @@ def build_report(args: argparse.Namespace) -> dict[str, Any]:
     if not config_dir.is_dir():
         raise SystemExit(f"keeper config dir not found: {config_dir}")
 
-    # Every *.toml in the keepers dir is a keeper, matching discover_keepers_toml
-    # in lib/keeper/keeper_types_profile_toml.ml. No filename is reserved.
+    # Every *.toml in the keepers dir counts as a keeper here. The server reads
+    # only files whose stem is a Keeper name (discover_keepers_toml in
+    # lib/keeper/keeper_types_profile_toml.ml), so a file such as Foo.toml is
+    # counted here and then reported as failed: it never ran.
     config_paths = sorted(config_dir.glob("*.toml"))
     keepers = [
         audit_keeper(

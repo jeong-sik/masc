@@ -22,6 +22,11 @@ let stated fields json key read =
   | Some _ -> Result.map (fun value -> Some (Some value)) (read json key)
 ;;
 
+(* A key whose value cannot be taken away. *)
+let given fields json key read =
+  if List.mem_assoc key fields then Result.map Option.some (read json key) else Ok None
+;;
+
 (* A key of a change that replaces the whole value: leaving it out would take
    the value away and not say so. *)
 let stated_or_null fields json key read =
@@ -44,7 +49,7 @@ let request_value (key, (json : Yojson.Safe.t)) : (string * Schema.request_value
   in
   match json with
   | `String text -> Ok (key, Schema.Text text)
-  | `Int number -> Ok (key, Whole number)
+  | `Int number -> Ok (key, Runtime_toml_orders.as_taken ~key (Whole number))
   | `Float number -> Ok (key, Fraction number)
   | `Bool flag -> Ok (key, Flag flag)
   | `List items ->
@@ -174,11 +179,7 @@ let change json =
     let* model = nonempty json "model" in
     (* A null here would not say whether it means every effort or a step that
        states none. *)
-    let* effort =
-      if List.mem_assoc "effort" fields
-      then Result.map Option.some (effort_field json "effort")
-      else Ok None
-    in
+    let* effort = given fields json "effort" effort_field in
     let+ by = replacement_field json in
     Replace_model { service; model; effort; by }
   | "set_service" ->
@@ -204,15 +205,15 @@ let change json =
   | "set_account" ->
     let* fields = only [ "account"; "enabled"; "label"; "max_concurrent" ] in
     let* account = nonempty json "account" in
-    let* enabled = Fields.optional_bool_field json "enabled" in
-    let* label = Fields.optional_string json "label" in
+    let* enabled = given fields json "enabled" Fields.required_bool_field in
+    let* label = given fields json "label" nonempty in
     let+ max_concurrent = stated fields json "max_concurrent" Fields.required_int_field in
     Set_account { account; enabled; label; max_concurrent }
   | "set_job" ->
     let* fields = only [ "job"; "steps"; "enabled"; "max_output_tokens" ] in
     let* job = job_field json in
     let* steps = stated fields json "steps" steps_field in
-    let* enabled = Fields.optional_bool_field json "enabled" in
+    let* enabled = given fields json "enabled" Fields.required_bool_field in
     let+ max_output_tokens = stated fields json "max_output_tokens" Fields.required_int_field in
     Set_job { job; steps; enabled; max_output_tokens }
   | "set_media" ->
@@ -252,18 +253,16 @@ let service_json service = text (Runtime_service.name service)
 (* A key only when there is something to say. *)
 let said key write = Option.fold ~none:[] ~some:(fun value -> [ key, write value ])
 
+let request_value_to_yojson : Schema.request_value -> Yojson.Safe.t = function
+  | Text value -> text value
+  | Whole number -> whole number
+  | Fraction number -> `Float number
+  | Flag value -> flag value
+  | Texts values -> texts values
+;;
+
 let request_json request : Yojson.Safe.t =
-  `Assoc
-    (List.map
-       (fun (key, (value : Schema.request_value)) ->
-          ( key
-          , match value with
-            | Text value -> text value
-            | Whole number -> whole number
-            | Fraction number -> `Float number
-            | Flag value -> flag value
-            | Texts values -> texts values ))
-       request)
+  `Assoc (List.map (fun (key, value) -> key, request_value_to_yojson value) request)
 ;;
 
 let step_json (step : Schema.order_step) : Yojson.Safe.t =

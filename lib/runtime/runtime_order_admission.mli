@@ -18,14 +18,29 @@ val knows_service : Runtime_schema.config -> Runtime_service.t -> bool
 (** Whether a step may name the service: an official client, one the catalog
     lists, or one an account of the file answers for. *)
 
+val pair :
+  alike:('item -> 'known -> bool) -> 'known list -> 'item list -> 'known list * 'item list
+(** Pairs each item with one known item like it, and gives what is left of
+    both. *)
+
+val unmatched :
+  here:('item -> 'known -> bool) ->
+  alike:('item -> 'known -> bool) ->
+  'known list ->
+  'item list ->
+  'item list
+(** The items [known] does not account for. Each known one stands for one item,
+    so a copy is one more. One in the same place ([here]) is matched first, so
+    that what is left is the copy and not the item it was made from. *)
+
 val beyond :
   Runtime_config_error.order_refusal list ->
   Runtime_config_error.order_refusal list ->
   Runtime_config_error.order_refusal list
 (** [beyond known refusals]: the refusals [known] does not hold. It is the same
     fault of the same step wherever the step stands now, and whatever its order
-    is called. A copy of the step is one more. A job nobody answered is the same
-    fault whichever steps it lists now. *)
+    is called ({!unmatched}). A job nobody answered is the same fault whichever
+    steps it lists now. *)
 
 type passed =
   { refusals : Runtime_config_error.order_refusal list
@@ -39,17 +54,29 @@ val nothing_passed : passed
 val pass_over :
   Runtime_schema.config ->
   Runtime_instance.t list ->
-  (passed, Runtime_config_error.order_refusal list) result
+  ( passed
+  , (Runtime_schema.step_place * Runtime_config_error.order_refusal list) list )
+  result
 (** The same faults, for a server that comes up: its build can have a catalog
     that refuses a step the last one took, and the other steps still answer. An
-    error only when an order or a media seat is left with no step to call, with
-    the refusals of that place. A job left with none is unavailable by itself. *)
+    error only when an order or a media seat is left with no step to call: each
+    such place, with its refusals. A job left with none is unavailable by
+    itself. *)
+
+(** Why a save stops. *)
+type stop =
+  | More_faults of Runtime_config_error.order_refusal list
+  | Emptied of (Runtime_schema.step_place * Runtime_config_error.order_refusal list) list
+    (** The file had these faults already. What the save takes away, an account
+        say, was all the place had left to call. *)
+
+val stop_refusals : stop -> Runtime_config_error.order_refusal list
 
 val check_change :
   on_disk:(unit -> Runtime_config_error.order_refusal list) ->
   Runtime_schema.config ->
   Runtime_instance.t list ->
-  (passed, Runtime_config_error.order_refusal list) result
+  (passed, stop) result
 (** The same faults, for a save: the ones {!beyond} those of the file on disk
     refuse it, all of them. The others are gone past like {!pass_over} does, so
     a step that no longer runs blocks neither a save about something else nor

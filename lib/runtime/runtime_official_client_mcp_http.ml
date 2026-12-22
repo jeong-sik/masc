@@ -310,20 +310,13 @@ let reserve_tool t execution_mode =
     reservation)
 ;;
 
-let merge_host_stop previous stop =
-  if Runtime_official_client_tool.host_stop_failed stop
-     && not (Runtime_official_client_tool.host_stop_failed previous)
-  then stop
-  else previous
-;;
-
 let close_admission t (turn_stop : turn_stop_state) stop =
   Eio.Cancel.protect (fun () ->
     Eio.Mutex.use_ro t.dispatch_mutex (fun () ->
       let next_turn_stop =
         match turn_stop.stop with
         | None -> stop
-        | Some previous -> merge_host_stop previous stop
+        | Some previous -> Runtime_official_client_tool.prefer_host_stop ~previous stop
       in
       turn_stop.stop <- Some next_turn_stop;
       if t.turn_stop == turn_stop
@@ -332,7 +325,8 @@ let close_admission t (turn_stop : turn_stop_state) stop =
           Admission_closed
             (match t.admission with
              | Admission_open | Admission_draining -> stop
-             | Admission_closed previous -> merge_host_stop previous stop)))
+             | Admission_closed previous ->
+               Runtime_official_client_tool.prefer_host_stop ~previous stop)))
 ;;
 
 let run_reserved t turn_stop reservation ~on_stop call =
@@ -487,7 +481,6 @@ let dispatch t ~request ~tool_specs ~tool_execution_mode ~call_tool message =
                Runtime_official_client_mcp.handle_message
                  ~session:target_session
                  ~server_name:t.server_name
-                 ~tool_call_policy:Allow_tool_calls
                  ~tool_specs:guarded_tool_specs
                  ~call_tool:guarded_call_tool
                  message

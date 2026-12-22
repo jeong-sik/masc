@@ -10,7 +10,7 @@ type t
 
 type ended =
   | Shut_down  (** the switch ended, as when the server stops *)
-  | Raised of exn  (** nothing sends until the process restarts *)
+  | Died of Graphql_hive_fiber.ended  (** nothing sends until the process restarts *)
 
 val start :
   sw:Eio.Switch.t ->

@@ -555,9 +555,14 @@ let runtimes_that_answer ~purpose cfg runtimes =
      | Strict ->
        Runtime_order_admission.check cfg runtimes
        |> Result.map (fun () -> Runtime_order_admission.nothing_passed)
-     | Save { on_disk } -> Runtime_order_admission.check_change ~on_disk cfg runtimes
+     | Save { on_disk } ->
+       Runtime_order_admission.check_change ~on_disk cfg runtimes
+       |> Result.map_error Runtime_order_admission.stop_refusals
      | Boot ->
-       let+ passed = Runtime_order_admission.pass_over cfg runtimes in
+       let+ passed =
+         Runtime_order_admission.pass_over cfg runtimes
+         |> Result.map_error (List.concat_map snd)
+       in
        warn_steps_passed_over passed.Runtime_order_admission.refusals;
        passed)
     |> Result.map_error (fun refusals -> Orders_refused refusals)
@@ -777,34 +782,30 @@ let materialize_config
   Ok (loaded, cfg.exact_output_lane_decls)
 ;;
 
-let load_list_internal ~(config_path : string) ~purpose
-  : ( materialized_config * Runtime_schema.exact_output_lane_decl list
-    , load_failure )
-    result
-  =
-  let* cfg =
-    Runtime_toml.parse_file config_path
+let load_file ~(config_path : string) ~purpose =
+  let* text, cfg =
+    Runtime_toml.read_file config_path
     |> Result.map_error (fun errs -> Toml_unparsable errs)
   in
-  materialize_config ~purpose cfg
+  let* materialized = materialize_config ~purpose cfg in
+  Ok (config_observation ~path:config_path text, materialized)
 ;;
 
-(* The path is still the caller's label for this content; nothing in the typed
-   failure needs it, so it is accepted and not read. *)
-let load_list_internal_text ~config_path:(_ : string) ~content ~purpose =
+let load_observation (observation : config_observation) ~purpose =
   let* cfg =
-    Runtime_toml.parse_string content
+    Runtime_toml.parse_string observation.source_text
     |> Result.map_error (fun errs -> Toml_unparsable errs)
   in
-  materialize_config ~purpose cfg
+  let* materialized = materialize_config ~purpose cfg in
+  Ok (observation, materialized)
 ;;
 
 (* The public five-tuple stays as its callers destructure it. The remaining
    runtime.toml settings travel in the named materialization to [set_loaded]. *)
 let load_list ~config_path =
-  load_list_internal ~config_path ~purpose:Strict
+  load_file ~config_path ~purpose:Strict
   |> Result.map
-       (fun ((loaded : materialized_config), _) ->
+       (fun ((_ : config_observation), ((loaded : materialized_config), _)) ->
          ( loaded.runtimes
          , loaded.default_runtime
          , loaded.keeper_assignments
@@ -882,7 +883,9 @@ type loaded_state =
   ; media_readers : Runtime_schema.media_reader_decl list option
   ; lsp_servers : (string * (string * string list)) list
   ; config_path : string option
-  ; source_config : Runtime_schema.config option
+  ; source : (config_source_revision * Runtime_schema.config) option
+        (* The configuration as the file writes it, with the revision of the
+           text it was read from. *)
   ; source_config_version : int
   ; person_bindings : person_runtime_entry Person_bindings.t Atomic.t
     (* At most one published binding per personal account and runtime.
@@ -918,7 +921,7 @@ let empty_loaded_state : loaded_state =
   ; media_readers = None
   ; lsp_servers = []
   ; config_path = None
-  ; source_config = None
+  ; source = None
   ; source_config_version = 0
   ; person_bindings = Atomic.make Person_bindings.empty
   ; materialized = Atomic.make Person_bindings.empty
@@ -1073,9 +1076,9 @@ let rec publish_person_runtime (state : loaded_state) key ~integration_id index 
 let lookup_person_runtime_in_trusted ~base_path (state : loaded_state) (trusted : Authz_zone.trusted) (id : string)
   : t option
   =
-  match state.source_config, Authz_types.Runtime_id.of_string id with
+  match state.source, Authz_types.Runtime_id.of_string id with
   | None, _ | _, Error _ -> None
-  | Some config, Ok rt_id ->
+  | Some (_, config), Ok rt_id ->
     let authz = (trusted :> Authz_zone.snapshot).Authz_zone.state in
     match Authz_runtime_state.find authz.Authz_state.runtimes rt_id with
     | None -> None
@@ -1168,7 +1171,7 @@ let is_registered_person_runtime (authz : Authz_state.t) (id : string) =
 
 let set_loaded
     ?startup_degradation
-    ~config_path
+    ~(observation : config_observation)
     ~(exact_output_lane_decls : Runtime_schema.exact_output_lane_decl list)
     (loaded : materialized_config) =
   (* Reuse observations only when the actual resolved binding is unchanged.
@@ -1197,11 +1200,11 @@ let set_loaded
     ; machines = Some loaded.machines
     ; media_readers = Some loaded.media_readers
     ; lsp_servers = loaded.lsp_servers
-    ; config_path = Some config_path
-    ; source_config = Some loaded.source_config
+    ; config_path = Some observation.path
+    ; source = Some (observation.source_revision, loaded.source_config)
     ; source_config_version
     ; person_bindings =
-        (match previous.source_config with
+        (match previous.source with
          | Some _ -> previous.person_bindings
          | None -> Atomic.make Person_bindings.empty)
     ; materialized = Atomic.make Person_bindings.empty
@@ -1219,11 +1222,11 @@ let set_loaded
   Runtime_startup_state.note_runtime_loaded ()
 
 let init_default ~config_path =
-  let* (loaded : materialized_config), exact_output_lane_decls =
-    load_list_internal ~config_path ~purpose:Strict
+  let* observation, (loaded, exact_output_lane_decls) =
+    load_file ~config_path ~purpose:Strict
     |> Result.map_error (to_diagnostic_text ~config_path)
   in
-  set_loaded ~config_path ~exact_output_lane_decls loaded;
+  set_loaded ~observation ~exact_output_lane_decls loaded;
   Ok ()
 
 (* An exact-output slot names a runtime binding: the lane configuration and the
@@ -1462,13 +1465,13 @@ let unpublish_exact_output_registry () =
    the gate that load_list intentionally no longer applies, kept out of load_list
    so unit tests stay catalog-independent. *)
 let init_default_strict_report ~config_path =
-  match load_list_internal ~config_path ~purpose:Strict with
+  match load_file ~config_path ~purpose:Strict with
   | Error failure -> Error (Runtime_config_error (to_diagnostic_text ~config_path failure))
-  | Ok ((loaded : materialized_config), exact_output_lane_decls) ->
+  | Ok (observation, ((loaded : materialized_config), exact_output_lane_decls)) ->
     (match missing_runtime_model_capabilities ~config_path loaded.runtimes with
      | Some report -> Error (Missing_catalog_models report)
      | None ->
-       set_loaded ~config_path ~exact_output_lane_decls loaded;
+       set_loaded ~observation ~exact_output_lane_decls loaded;
        Ok ())
 
 let init_default_strict ~config_path =
@@ -1497,11 +1500,11 @@ let prepare_degraded_loaded ~config_path
     , startup_degradation )
 ;;
 
-let initialize_degraded_loaded ~config_path parsed =
-  let* parsed =
+let initialize_degraded_loaded ~config_path read =
+  let* observation, parsed =
     Result.map_error
       (fun failure -> Runtime_config_error (to_diagnostic_text ~config_path failure))
-      parsed
+      read
   in
   let* (loaded : materialized_config), exact_output_lane_decls, startup_degradation =
     prepare_degraded_loaded ~config_path parsed
@@ -1509,7 +1512,7 @@ let initialize_degraded_loaded ~config_path parsed =
   in
   set_loaded
     ?startup_degradation
-    ~config_path
+    ~observation
     ~exact_output_lane_decls
     loaded;
   Ok (match startup_degradation with
@@ -1518,15 +1521,12 @@ let initialize_degraded_loaded ~config_path parsed =
 ;;
 
 let init_default_degraded_report ~config_path =
-  load_list_internal ~config_path ~purpose:Boot
+  load_file ~config_path ~purpose:Boot
   |> initialize_degraded_loaded ~config_path
 ;;
 
 let init_default_degraded_observation (observation : config_observation) =
-  load_list_internal_text
-    ~config_path:observation.path
-    ~content:observation.source_text
-    ~purpose:Boot
+  load_observation observation ~purpose:Boot
   |> initialize_degraded_loaded ~config_path:observation.path
 ;;
 
@@ -1535,7 +1535,7 @@ let runtime_state () = Atomic.get loaded_state_ref
 let browser_configuration () = (runtime_state ()).browser
 let machine_configuration () = (runtime_state ()).machines
 let media_reader_declarations () = (runtime_state ()).media_readers
-let source_config () = (runtime_state ()).source_config
+let source_config () = Option.map snd (runtime_state ()).source
 let turned_off_ids () = (runtime_state ()).turned_off_ids
 
 let exact_slot_kind_of_id id =
@@ -1554,7 +1554,7 @@ let exact_slot_kind_of_id id =
                 Runtime_schema.exact_slot_kind_of_api_format provider.api_format)
              (Runtime_schema.provider_of_id config binding.provider_id))
     in
-    (match Option.bind state.source_config declared_kind with
+    (match Option.bind (Option.map snd state.source) declared_kind with
      | Some kind -> kind
      (* An id no binding carries is a replacement catalog's target: load
         refuses one under the runtime table's own targets. *)
@@ -2085,6 +2085,8 @@ type dashboard_runtime_resolved_snapshot =
   ; rs_lanes : Runtime_lane.t list
   ; rs_media : Runtime_schema.media_overrides
   ; rs_config_path : string option
+  ; rs_source : (config_source_revision * Runtime_schema.config) option
+  ; rs_steps_passed_over : order_refusal list
   ; rs_resolve_assignment : string ->
       [ `Lane of Runtime_lane.t | `Unavailable of missing_catalog_model | `Missing ]
   }
@@ -2099,6 +2101,8 @@ let dashboard_runtime_resolved_snapshot () =
   ; rs_lanes = Index.rows state.lanes
   ; rs_media = state.media
   ; rs_config_path = state.config_path
+  ; rs_source = state.source
+  ; rs_steps_passed_over = state.steps_passed_over
   ; rs_resolve_assignment = resolve_assignment_in state
   }
 ;;
@@ -2770,7 +2774,7 @@ let validate_fusion_seats ~config_path ~validated content =
 (* The save precondition, shared by the writer and the preview endpoint, so a
    [can_save] preview cannot diverge from what [commit_runtime_config_text]
    enforces. Boot does not come through here: it loads through
-   [load_list_internal], and a broken [fusion] must not stop every Keeper turn
+   [load_file], and a broken [fusion] must not stop every Keeper turn
    with it; Fusion reports its own section per call. *)
 let exact_slot_body_deadline_gaps_of_validated
     ((loaded : materialized_config), exact_output_lane_decls, _)
@@ -3499,7 +3503,7 @@ let commit_config_text_locked_attempt
     note_config_text_visible ();
     set_loaded
       ?startup_degradation
-      ~config_path:path
+      ~observation
       ~exact_output_lane_decls:exact_output_lanes
       loaded
   in
@@ -3729,7 +3733,7 @@ let unapplied_exact_lanes ~lanes application =
   match application, lanes with
   | Exact_output_registry_replaced _, _ | Exact_output_registry_unpublished, [] -> []
   | Exact_output_registry_unpublished, _ :: _ ->
-    [ "Exact-output registry is unavailable. Saving will not apply these lanes." ]
+    [ "Exact-output registry is unavailable, so a save does not apply these lanes." ]
   | Exact_output_registry_kept _, _ ->
     [ "Exact-output registry " ^ exact_output_registry_application_to_string application ]
 ;;
@@ -4527,35 +4531,56 @@ type models_edit_error =
   | Models_source_conflict of config_observation
   | Models_edit_failed of string
 
-(* What the loader says of the new text that a screen can point at: a key with
-   its path, or a step with its fault. The commit judges the rest. *)
-let admitted_config ~on_disk text =
-  let refused refusals = Models_refused refusals in
-  let refused_at errors =
-    refused
-      (List.map
-         (fun ({ path; message } : Runtime_toml.parse_error) ->
-            Runtime_models_edit.Invalid { path; message })
-         errors)
-  in
-  let* config = Runtime_toml.parse_string text |> Result.map_error refused_at in
+(* What the catalog and the runtimes say of the new settings, where a screen can
+   point at it: a step with its fault, a place with nobody left, or a client
+   without a number of seats. The commit judges the rest. *)
+let admit_change ~on_disk (config : Runtime_schema.config) =
   let runtimes, _ = partition_bindings config config.bindings in
   let* (_ : Runtime_order_admission.passed) =
-    Runtime_order_admission.check_change ~on_disk:(fun () -> on_disk) config runtimes
-    |> Result.map_error (fun refusals ->
-      refused (List.map (fun refusal -> Runtime_models_edit.Step_at_fault refusal) refusals))
+    Runtime_order_admission.check_change ~on_disk:(fun () -> order_faults on_disk) config runtimes
+    |> Result.map_error (fun (stop : Runtime_order_admission.stop) ->
+      Models_refused
+        (match stop with
+         | More_faults refusals ->
+           List.map (fun refusal -> Runtime_models_edit.Step_at_fault refusal) refusals
+         | Emptied places ->
+           List.map
+             (fun (place, _) -> Runtime_models_edit.Nobody_answers { place; step = None })
+             places))
   in
   (* The loader refuses a client without a number whoever asks for the file, so
-     one the file on disk has already is named here like a new one. *)
-  match undeclared_seats config with
-  | [] -> Ok config
-  | gaps ->
-    (* Jobs may call several models of one account, and one number answers for
-       all of them. *)
-    let by_key (left : Runtime_toml.parse_error) (right : Runtime_toml.parse_error) =
-      String.compare left.path right.path
+     one the file on disk has already is named here like a new one. Jobs may call
+     several models of one account, and one number answers for all of them. *)
+  match
+    List.map error_of_undeclared_seats (undeclared_seats config)
+    |> List.sort_uniq (fun (left : Runtime_toml.parse_error) (right : Runtime_toml.parse_error) ->
+      String.compare left.path right.path)
+  with
+  | [] -> Ok ()
+  | _ :: _ as errors ->
+    Error
+      (Models_refused
+         (List.map
+            (fun ({ path; message } : Runtime_toml.parse_error) ->
+               Runtime_models_edit.Invalid { path; message })
+            errors))
+;;
+
+(* A step may wait in the file for its account or for a catalog that takes it,
+   and a save that writes such a step is refused. So the changes that take a
+   save back can be ones the server refuses. A save is judged against the file
+   on disk, and [text] has to be there by now. *)
+let undo_that_saves ~path ~text config undo =
+  match undo with
+  | None | Some [] -> undo
+  | Some (_ :: _ as changes) ->
+    let tried =
+      let* { Runtime_models_edit.text = back; _ } =
+        Runtime_models_edit.plan ~content:text config changes |> Result.map_error ignore
+      in
+      validate_config_text ~runtime_config_path:path back |> Result.map_error ignore
     in
-    Error (refused_at (List.sort_uniq by_key (List.map error_of_undeclared_seats gaps)))
+    if Result.is_ok tried then undo else None
 ;;
 
 let edit_models ?runtime_config_path ~expected_source_revision changes =
@@ -4580,12 +4605,11 @@ let edit_models ?runtime_config_path ~expected_source_revision changes =
         Runtime_toml.parse_string content
         |> Result.map_error (fun errors -> failed (runtime_parse_errors_to_string errors))
       in
-      let* { Runtime_models_edit.text; undo; comments_lost } =
+      let* { Runtime_models_edit.text; config = changed; undo; comments_lost } =
         Runtime_models_edit.plan ~content config changes
         |> Result.map_error (fun refusals -> Models_refused refusals)
       in
-      let on_disk = order_faults config in
-      let* after = admitted_config ~on_disk text in
+      let* () = admit_change ~on_disk:config changed in
       let+ receipt =
         commit_checked_text_locked ~runtime_config_path:path text
         |> Result.map_error (function
@@ -4594,19 +4618,13 @@ let edit_models ?runtime_config_path ~expected_source_revision changes =
           | Config_commit_write_failed failure ->
             failed (Fs_compat.atomic_replace_failure_to_string failure))
       in
-      (* Taking back a repair would add the fault, and a save refuses that. *)
-      let undo =
-        match
-          Runtime_order_admission.beyond (order_faults after) on_disk, undeclared_seats config
-        with
-        | [], [] -> undo
-        | _ :: _, _ | [], _ :: _ -> None
-      in
       { receipt
-      ; undo
+      ; undo = undo_that_saves ~path ~text changed undo
       ; comments_lost
       ; unapplied =
-          unapplied_exact_lanes ~lanes:after.exact_output_lane_decls receipt.exact_output_registry
+          unapplied_exact_lanes
+            ~lanes:changed.exact_output_lane_decls
+            receipt.exact_output_registry
       })
     |> Result.map_error failed
   in

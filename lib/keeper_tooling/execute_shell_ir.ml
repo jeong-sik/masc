@@ -118,6 +118,7 @@ let dispatch
       ~sandbox
       ?base_host_env
       ?timeout_sec
+      ?stdin_content
       ?on_output_chunk
       ir
   =
@@ -131,6 +132,7 @@ let dispatch
       (Masc_exec.Exec_dispatch.dispatch
          ?base_host_env
          ?timeout_sec
+         ?stdin_content
          ?on_output_chunk
          ir)
 ;;

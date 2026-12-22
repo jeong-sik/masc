@@ -16,20 +16,14 @@ let decision_id ~(meta : keeper_meta) ~(ts : float) ~(suffix_seed : string) : st
 
 let provider_context_json ~(meta : keeper_meta) ?executed_runtime_id
     (result : Keeper_agent_run.run_result option) =
-  let observed_runtime_id =
-    match result with
-    | Some r ->
-        (match r.runtime_observation with
-         | Some observation -> Some observation.runtime_id
-         | None -> None)
-    | None -> None
-  in
-  (* A run that reported an observation names its own answerer; the
-     caller's [executed_runtime_id] covers the runs that did not. Neither
-     touches [runtime_id]: that is the keeper's lane whatever came back. *)
+  (* A run names the runtime that answered it, which a retry on another model
+     of the same account can make another one than its observation was opened
+     for. The caller's [executed_runtime_id] covers a turn that has no run.
+     Neither touches [runtime_id]: that is the keeper's lane whatever came
+     back. *)
   let executed_runtime_id =
-    match observed_runtime_id with
-    | Some _ as observed -> observed
+    match result with
+    | Some run -> Some run.runtime_id
     | None -> executed_runtime_id
   in
   `Assoc

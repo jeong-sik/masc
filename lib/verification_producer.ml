@@ -47,7 +47,8 @@ let origin (config : Workspace.config) producer =
         | Ok (Some _) -> E.Unresolved "declaration absent from the captured index"
         | Error e -> E.Unresolved (Safe_ops.read_file_error_to_string e))
      | Error ({ kind = (Read_error | Parse_error | Profile_error | Invalid_name
-                       | Unknown_deny_tool _); _ } as e) -> E.Unresolved (message e))
+                       | Invalid_file_name | Unknown_deny_tool _); _ } as e) ->
+       E.Unresolved (message e))
   | Ok (Meta_present meta) ->
     match Result.bind (declaration ()) (fun declared -> declared.profile_defaults) with
     | Error e -> E.Unresolved (message e)

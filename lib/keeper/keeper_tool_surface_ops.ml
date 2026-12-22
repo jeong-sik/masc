@@ -37,47 +37,54 @@ let tool_result_of_handler_error = function
 
 module Cache_map = Map.Make (String)
 
-type json_cache_entry = {
-  value : Yojson.Safe.t;
+type 'a cache_entry = {
+  value : 'a;
   expires_at : float;
 }
 
-type json_cache_slot =
+type 'a cache_slot =
   | Cache_computing of unit ref
-  | Cache_value of json_cache_entry
+  | Cache_value of 'a cache_entry
 
-type json_cache = {
+type 'a cache = {
   generation : int;
-  entries : json_cache_slot Cache_map.t;
+  entries : 'a cache_slot Cache_map.t;
 }
 (* Only explicit invalidation changes this identity. Publishing another
    reader's key must not make a completed roster read start over, and
    distinct query keys (e.g. default names-only vs detailed TUI roster)
    coexist within the same generation instead of evicting one another. *)
-let json_cache_generation = Atomic.make 0
-let empty_json_cache () =
-  { generation = Atomic.fetch_and_add json_cache_generation 1
+let cache_generation = Atomic.make 0
+let empty_cache () =
+  { generation = Atomic.fetch_and_add cache_generation 1
   ; entries = Cache_map.empty
   }
-let keeper_list_cache = Atomic.make (empty_json_cache ())
+(* One cache per page type: a short and a detailed read never share a
+   slot, and a named read is never cached. *)
+let short_list_cache : Keeper_roster_row.short_body Keeper_roster_row.page cache Atomic.t =
+  Atomic.make (empty_cache ())
+let detailed_list_cache : Keeper_roster_row.detailed cache Atomic.t =
+  Atomic.make (empty_cache ())
 let keeper_list_cache_ttl_s () =
   Env_config_runtime_services.Operator.keeper_list_cache_ttl_sec ()
-let invalidate_json_cache cache_ref =
-  Atomic.set cache_ref (empty_json_cache ())
-let invalidate_keeper_list_cache () = invalidate_json_cache keeper_list_cache
-type json_cache_publication = Cache_published | Cache_superseded | Cache_invalidated
+let invalidate_cache cache_ref =
+  Atomic.set cache_ref (empty_cache ())
+let invalidate_keeper_list_cache () =
+  invalidate_cache short_list_cache;
+  invalidate_cache detailed_list_cache
+type cache_publication = Cache_published | Cache_superseded | Cache_invalidated
 
-let rec remove_pending_json_cache_entry cache_ref ~generation ~key ~ticket =
+let rec remove_pending_cache_entry cache_ref ~generation ~key ~ticket =
   let cache = Atomic.get cache_ref in
   if Int.equal cache.generation generation then
     match Cache_map.find_opt key cache.entries with
     | Some (Cache_computing pending) when pending == ticket ->
         let next = { cache with entries = Cache_map.remove key cache.entries } in
         if not (Atomic.compare_and_set cache_ref cache next) then
-          remove_pending_json_cache_entry cache_ref ~generation ~key ~ticket
+          remove_pending_cache_entry cache_ref ~generation ~key ~ticket
     | Some (Cache_computing _ | Cache_value _) | None -> ()
 
-let rec publish_json_cache_entry cache_ref ~generation ~key ~ticket ~entry =
+let rec publish_cache_entry cache_ref ~generation ~key ~ticket ~entry =
   let cache = Atomic.get cache_ref in
   if not (Int.equal cache.generation generation) then Cache_invalidated
   else
@@ -98,11 +105,11 @@ let rec publish_json_cache_entry cache_ref ~generation ~key ~ticket ~entry =
         else begin
           Otel_metric_store.inc_counter
             Otel_metric_store.metric_tool_keeper_cache_cas_conflicts ();
-          publish_json_cache_entry cache_ref ~generation ~key ~ticket ~entry
+          publish_cache_entry cache_ref ~generation ~key ~ticket ~entry
         end
     | Some (Cache_computing _ | Cache_value _) | None -> Cache_superseded
 
-let rec cached_json_by_key cache_ref ~key ~ttl_s compute =
+let rec cached_by_key cache_ref ~key ~ttl_s compute =
   let now = Time_compat.now () in
   let cache = Atomic.get cache_ref in
   let compute_for_ticket ticket =
@@ -110,15 +117,15 @@ let rec cached_json_by_key cache_ref ~key ~ttl_s compute =
     let value, publication =
       Fun.protect
         ~finally:(fun () ->
-          remove_pending_json_cache_entry cache_ref ~generation ~key ~ticket)
+          remove_pending_cache_entry cache_ref ~generation ~key ~ticket)
         (fun () ->
           let value = compute () in
           let entry = { value; expires_at = Time_compat.now () +. ttl_s } in
-          value, publish_json_cache_entry cache_ref ~generation ~key ~ticket ~entry)
+          value, publish_cache_entry cache_ref ~generation ~key ~ticket ~entry)
     in
     match publication with
     | Cache_published | Cache_superseded -> value
-    | Cache_invalidated -> cached_json_by_key cache_ref ~key ~ttl_s compute
+    | Cache_invalidated -> cached_by_key cache_ref ~key ~ttl_s compute
   in
   match Cache_map.find_opt key cache.entries with
   | Some (Cache_value entry) when Stdlib.Float.compare now entry.expires_at < 0 ->
@@ -133,16 +140,18 @@ let rec cached_json_by_key cache_ref ~key ~ttl_s compute =
         { cache with entries = Cache_map.add key (Cache_computing ticket) cache.entries }
       in
       if Atomic.compare_and_set cache_ref cache next then compute_for_ticket ticket
-      else cached_json_by_key cache_ref ~key ~ttl_s compute
+      else cached_by_key cache_ref ~key ~ttl_s compute
 
 module For_testing = struct
   let reset_keeper_list_cache () =
-    Atomic.set keeper_list_cache (empty_json_cache ())
+    Atomic.set short_list_cache (empty_cache ());
+    Atomic.set detailed_list_cache (empty_cache ())
   let invalidate_keeper_list_cache = invalidate_keeper_list_cache
   let cached_keeper_list_data ~key ~ttl_s compute =
-    cached_json_by_key keeper_list_cache ~key ~ttl_s compute
+    cached_by_key short_list_cache ~key ~ttl_s compute
   let keeper_list_cache_entry_count () =
-    Cache_map.cardinal (Atomic.get keeper_list_cache).entries
+    Cache_map.cardinal (Atomic.get short_list_cache).entries
+    + Cache_map.cardinal (Atomic.get detailed_list_cache).entries
 end
 let annotate_keeper_json ~runtime_class json =
   match json with
@@ -202,76 +211,37 @@ let execute_keeper_up ?judged_keeper ctx args : tool_result =
   with
   | Ok result -> result
   | Error err -> tool_result_error ~class_:Tool_result.Runtime_failure err
-let keeper_brief_meta_json (meta : keeper_meta) =
-  `Assoc
-    [
-      ("name", `String meta.name);
-      ("trace_id", `String (Keeper_id.Trace_id.to_string meta.runtime.trace_id));
-      ("created_at", `String meta.created_at); ("updated_at", `String meta.updated_at);
-      (* The sandbox the keeper is declared to run in. On the roster because
-         that is where an operator compares keepers: reading it one keeper at a
-         time means opening a detail pane per row, and the question is almost
-         always about the fleet rather than about one of them. *)
-      ( "sandbox_profile",
-        `String
-          (Keeper_types_profile_sandbox.sandbox_profile_to_string
-             meta.sandbox_profile) );
-    ]
-
-let keeper_list_effective_meta_error_json name err =
-  `Assoc
-    [
-      ("keeper", `String name);
-      ("message", `String err);
-      ("terminal_reason", `String "effective_meta_read_failed");
-      ("severity", `String "error");
-      ("operator_action_required", `Bool true);
-      ("next_action", `String "fix_keeper_toml_or_keeper_instructions");
-    ]
-
-let keeper_list_error_row_json ?persisted_meta ?profile_group ~runtime_class config name err =
-  let persisted_meta =
+let keeper_unreadable_row ?persisted_meta ?profile_group ~runtime_class config name cause
+  : Keeper_roster_row.unreadable =
+  let persisted =
     match persisted_meta with
     | Some meta -> meta
     | None ->
-        (match read_meta config name with
+        (match read_meta config (Keeper_id.Keeper_name.to_string name) with
          | Ok (Some meta) -> Some meta
          | Ok None | Error _ -> None)
   in
+  (* The listed name's registry phase: stored metadata naming another Keeper
+     must not lend this row that Keeper's keepalive. *)
   let keepalive_running =
-    match persisted_meta with
-    | Some meta -> Keeper_status_bridge.runtime_keepalive_running config meta
+    match persisted with
+    | Some (_ : keeper_meta) ->
+        Keeper_status_runtime.keepalive_running_of_phase
+          (Keeper_registry.get_phase ~base_path:config.Workspace.base_path (Keeper_id.Keeper_name.to_string name))
     | None -> false
   in
-  let persisted_fields =
-    match persisted_meta with
-    | Some meta ->
-        [
-          ("meta", keeper_brief_meta_json meta);
-          ("created_at", `String meta.created_at);
-          ("updated_at", `String meta.updated_at);
-          ("activation_mode", Keeper_activation_mode.to_yojson meta.activation_mode);
-        ]
-    | None ->
-        [
-          ("meta", `Null);
-          ("created_at", `Null);
-          ("updated_at", `Null);
-        ]
-  in
-  let group_fields =
+  let group : Keeper_declared_roster.group =
     match profile_group with
-    | Some group -> [ "group", Json_util.string_opt_to_json group ]
-    | None -> []
+    | Some group -> Group_declared group
+    | None -> Group_unread
   in
-  error_assoc
-    ([
-       ("runtime_class", `String runtime_class);
-       ("name", `String name);
-       ("keepalive_running", `Bool keepalive_running);
-       ("effective_meta_error", keeper_list_effective_meta_error_json name err);
-     ]
-     @ group_fields @ persisted_fields)
+  { runtime_class; name; keepalive_running; cause; group; persisted }
+
+let keeper_list_error_row_json ?persisted_meta ?profile_group ~runtime_class config name err =
+  Keeper_roster_row.row_to_json
+    (Unreadable
+       (keeper_unreadable_row ?persisted_meta ?profile_group ~runtime_class config name
+          (Keeper_roster_row.Meta_unreadable err)))
 
 let keeper_failure_cause = function
   | Keeper_registry.Turn_consecutive_failures _ -> "turn"
@@ -286,41 +256,22 @@ let keeper_failure_cause = function
    provider quota window or a rate limit). It reads the walk the heartbeat
    reads after a failed turn, so the list and the loop answer one question.
    It is a reading beside [status], not part of it: a resting path is an
-   expected state, not a fault.
-
-   [release_at] is when the walk releases. It can differ from a time a
-   provider stated: a later path the walk promotes can release first, and a
-   path holding a rate limit and a quota window releases at the later of the
-   two. [release_basis] is who set that time on the path that owns it. A rest
-   the provider gave no end ends at MASC's own floor or cap, fixed when the
-   rest was noted, so the time does not move between reads. *)
-let walk_rest_json = function
-  | Keeper_turn_driver.Walk_head_serving { runtime_id } ->
-    `Assoc
-      [ "status", `String Keeper_turn_driver.walk_rest_serving_wire
-      ; "runtime_id", `String runtime_id
-      ]
-  | Keeper_turn_driver.Walk_waits_until { release_at; release_basis; resting_runtime_id } ->
-    `Assoc
-      [ "status", `String Keeper_turn_driver.walk_rest_resting_wire
-      ; "runtime_id", `String resting_runtime_id
-      ; "release_at", `Float release_at
-      ; "release_basis", `String (Keeper_turn_driver.release_basis_to_wire release_basis)
-      ]
+   expected state, not a fault. A rest the provider gave no end ends at
+   MASC's own floor or cap, fixed when the rest was noted, so the time does
+   not move between reads. *)
+let runtime_path_rest ~keeper_name ~now assignment_id =
+  Keeper_turn_driver.assignment_walk_rest ~keeper_name
+    ~spill:(Runtime.spill_of_keeper ~keeper_name) ~now assignment_id
 
 let runtime_path_rest_json ~keeper_name ~now assignment_id =
-  walk_rest_json
-    (Keeper_turn_driver.assignment_walk_rest ~keeper_name
-       ~spill:(Runtime.spill_of_keeper ~keeper_name) ~now assignment_id)
+  Keeper_roster_row.walk_rest_to_json (runtime_path_rest ~keeper_name ~now assignment_id)
 
 (* What one row of the Keeper list carries. A roster row answers which Keepers
    exist and whether each can take work: name, status, phase, health, paused
-   and runtime_path_rest. A Running, healthy Keeper whose every path rests
-   cannot dispatch until a path releases, and only runtime_path_rest says so.
-   A detail row adds everything a Keeper pane shows: meta, last failure,
-   runtime blocker and lane, recent turns. A roster row also skips the
-   receipt, turn pulse and blocker reads the detail row needs; the path rest
-   reads in-memory rest records, not disk. *)
+   and runtime_path_rest. A detail row adds everything a Keeper pane shows:
+   meta, last failure, runtime blocker and lane, recent turns. A roster row
+   also skips the receipt, turn pulse and blocker reads the detail row needs;
+   the path rest reads in-memory rest records, not disk. *)
 type keeper_list_row_shape =
   | Roster_row
   | Detail_row
@@ -333,286 +284,310 @@ type keeper_row_request =
   | List_row of keeper_list_row_shape
   | Delegate_candidate of Keeper_turn_driver.walk_rest
 
-let keeper_row_json ~request ~runtime_class config name =
+type effective_reading =
+  | Effective_absent
+  | Effective_unreadable of
+      { cause : Keeper_roster_row.unreadable_cause
+      ; persisted : keeper_meta option
+      ; group : string option option
+      }
+  | Effective_ready of { meta : keeper_meta; group : string option option }
+
+let read_effective config name =
   let load_declaration keeper =
     Keeper_types_profile.load_keeper_declaration_for_base_path
       ~base_path:config.Workspace.base_path keeper
   in
   let group_of_declaration declaration = declaration.Keeper_types_profile.declared_group in
-  let effective_meta, persisted_meta, profile_group =
-    match
-      Keeper_stored_meta.read config name ~read_file:(fun () ->
-        read_meta_resolved config name
-        |> Result.map (Option.map (fun (_resolved_name, persisted) -> persisted)))
-    with
-    | Error err ->
-        let group =
-          Result.to_option (load_declaration name) |> Option.map group_of_declaration
-        in
-        Error err, None, group
-    | Ok None -> Ok None, None, None
-    | Ok (Some persisted) ->
-        let declaration = load_declaration persisted.name in
-        let group = Result.to_option declaration |> Option.map group_of_declaration in
-        (match Result.bind declaration (fun declaration -> declaration.profile_defaults) with
-         | Error error ->
-             Error
-               (Printf.sprintf
-                  "invalid keeper profile for keeper %s: %s"
-                  persisted.name
-                  (Keeper_types_profile.keeper_toml_load_error_to_string error)),
-             Some persisted, group
-         | Ok defaults ->
-             let resolved = Keeper_meta_contract.effective_meta_of_profile_defaults defaults persisted in
-             Result.map Option.some resolved, Some persisted, group)
+  match
+    Keeper_stored_meta.read config name ~read_file:(fun () ->
+      read_meta_resolved config name
+      |> Result.map (Option.map (fun (_resolved_name, persisted) -> persisted)))
+  with
+  | Error error ->
+      let group =
+        Result.to_option (load_declaration name) |> Option.map group_of_declaration
+      in
+      Effective_unreadable { cause = Keeper_roster_row.Meta_unreadable error; persisted = None; group }
+  | Ok None -> Effective_absent
+  | Ok (Some persisted) when not (String.equal persisted.name name) ->
+      (* Rejected at read, as the delegate path does: this metadata is not
+         the listed Keeper's reading, whatever name it holds. *)
+      let group =
+        Result.to_option (load_declaration name) |> Option.map group_of_declaration
+      in
+      Effective_unreadable
+        { cause = Keeper_roster_row.Stored_name_differs persisted.name; persisted = Some persisted; group }
+  | Ok (Some persisted) ->
+      let declaration = load_declaration persisted.name in
+      let group = Result.to_option declaration |> Option.map group_of_declaration in
+      (match Result.bind declaration (fun declaration -> declaration.profile_defaults) with
+       | Error error ->
+           Effective_unreadable
+             { cause =
+                 Keeper_roster_row.Meta_unreadable
+                   (Printf.sprintf
+                      "invalid keeper profile for keeper %s: %s"
+                      persisted.name
+                      (Keeper_types_profile.keeper_toml_load_error_to_string error))
+             ; persisted = Some persisted
+             ; group
+             }
+       | Ok defaults ->
+           (match Keeper_meta_contract.effective_meta_of_profile_defaults defaults persisted with
+            | Ok meta -> Effective_ready { meta; group }
+            | Error error ->
+                Effective_unreadable
+                  { cause = Keeper_roster_row.Meta_unreadable error; persisted = Some persisted; group }))
+
+(* Phase, health, liveness and the current failure share one registry
+   reading. The last recorded error is a different observation. *)
+type runtime_reading = {
+  registry_entry : Keeper_registry.registry_entry option;
+  lifecycle : Keeper_registry.Lifecycle_reading.t option;
+  diagnostic : Yojson.Safe.t;
+  short : Keeper_roster_row.short;
+}
+
+let read_runtime ~now config ~name (meta : keeper_meta) ~path_rest =
+  let registry_entry = Keeper_registry.get ~base_path:config.Workspace.base_path meta.name in
+  let registry_phase = Option.map (fun entry -> entry.Keeper_registry.phase) registry_entry in
+  let lifecycle = Option.map Keeper_registry.Lifecycle_reading.of_entry registry_entry in
+  let diagnostic =
+    Keeper_status_runtime.keeper_diagnostic_json ~meta ~lifecycle ~history_items:[] ~now_ts:now
   in
-  match effective_meta, request with
-  | Error _, Delegate_candidate _ -> None
-  | Error err, List_row _ ->
-      Some
-        (keeper_list_error_row_json
-           ~persisted_meta ?profile_group ~runtime_class config name err)
-  | Ok None, (List_row _ | Delegate_candidate _) -> None
-  | Ok (Some (meta : keeper_meta)), Delegate_candidate _
-    when not (String.equal meta.name name) -> None
-  | Ok (Some (meta : keeper_meta)), (List_row _ | Delegate_candidate _) ->
-      let now_ts = Time_compat.now () in
-      (* Phase, health, liveness and the current failure share one registry
-         reading. The last recorded error is a different observation. *)
-      let registry_entry = Keeper_registry.get ~base_path:config.base_path meta.name in
-      let registry_phase = Option.map (fun entry -> entry.Keeper_registry.phase) registry_entry in
-      let lifecycle = Option.map Keeper_registry.Lifecycle_reading.of_entry registry_entry in
-      let diagnostic =
-        Keeper_status_runtime.keeper_diagnostic_json
-          ~meta
-          ~lifecycle ~history_items:[] ~now_ts
-      in
-      (* One keeper is described by four separate readings, and each row
-         carries its own field for one of them rather than a single word that
-         answers for all four:
+  (* One keeper is described by four separate readings, and each row
+     carries its own field for one of them rather than a single word that
+     answers for all four:
 
-           phase        lifecycle state machine  - which cell it is in
-           health       phase and turn history   - is it running, has it turned,
-                                                   are its turns failing
-           paused       operator override        - did a person stop it
-           next_action  what to do about it      - already derived from health
+       phase        lifecycle state machine  - which cell it is in
+       health       phase and turn history   - is it running, has it turned,
+                                               are its turns failing
+       paused       operator override        - did a person stop it
+       next_action  what to do about it      - already derived from health
 
-         [status] is the display word for [health] ({!Keeper_status_runtime.
-         keeper_surface_status}). Both are published so a reader compares the
-         reading, not the word.
+     [status] is the display word for [health] ({!Keeper_status_runtime.
+     keeper_surface_status}). Both are published so a reader compares the
+     reading, not the word. *)
+  let status = Keeper_status_runtime.keeper_surface_status ~diagnostic in
+  let health =
+    Keeper_status_runtime.keeper_health_to_string
+      (Keeper_status_runtime.keeper_diagnostic_health ~diagnostic ~source:"keeper_list_row")
+  in
+  let phase =
+    match registry_phase with
+    | Some p -> Keeper_state_machine.phase_to_string p
+    | None -> "offline"
+  in
+  let path_rest = Keeper_roster_row.path_rest_of_walk (path_rest ()) in
+  { registry_entry
+  ; lifecycle
+  ; diagnostic
+  ; short = { name; status; phase; health; paused = meta.paused; path_rest }
+  }
 
-         The diagnostic already carries health and next_action; this only stops
-         discarding them. *)
-      let status = Keeper_status_runtime.keeper_surface_status ~diagnostic in
-      let health =
-        Keeper_status_runtime.keeper_health_to_string
-          (Keeper_status_runtime.keeper_diagnostic_health
-             ~diagnostic
-             ~source:"keeper_list_row")
-      in
-      let phase =
-        match registry_phase with
-        | Some p -> Keeper_state_machine.phase_to_string p
-        | None -> "offline"
-      in
-      let runtime_path_rest =
-        match request with
-        | Delegate_candidate rest -> walk_rest_json rest
-        | List_row _ ->
-          runtime_path_rest_json ~keeper_name:meta.name ~now:now_ts
-            (Keeper_meta_contract.runtime_id_of_meta meta)
-      in
-      match request with
-      (* Registration can end after the queue was sampled for this name. *)
-      | Delegate_candidate _ when Option.is_none registry_entry -> None
-      | List_row Roster_row | Delegate_candidate _ ->
+let listed_path_rest ~now ~runtime_id (meta : keeper_meta) () =
+  runtime_path_rest ~keeper_name:meta.name ~now runtime_id
+
+let ready_row ~runtime_class ~now config ~name (meta : keeper_meta) ~group
+  : Keeper_roster_row.ready =
+  let runtime_id = Keeper_meta_contract.runtime_id_of_meta meta in
+  let { registry_entry; lifecycle; diagnostic; short } =
+    read_runtime ~now config ~name meta ~path_rest:(listed_path_rest ~now ~runtime_id meta)
+  in
+  let registry_phase = Option.map (fun entry -> entry.Keeper_registry.phase) registry_entry in
+  (* A turn or fiber cause leads; a failing workspace heartbeat shows
+     when there is no cause. The same order picks [runtime_blocker]. *)
+  let last_failure : Keeper_roster_row.last_failure option =
+    Option.bind registry_entry (fun entry ->
+      match entry.Keeper_registry.last_failure_reason, entry.Keeper_registry.heartbeat_failure with
+      | Some reason, (Some _ | None) ->
         Some
-          (`Assoc
-            [ ("name", `String meta.name)
-            ; ("status", `String status)
-            ; ("phase", `String phase)
-            ; ("health", `String health)
-            ; ("paused", `Bool meta.paused)
-            ; ("runtime_path_rest", runtime_path_rest)
-            ])
-      | List_row Detail_row ->
-      (* A turn or fiber cause leads; a failing workspace heartbeat shows
-         when there is no cause. The same order picks [runtime_blocker]. *)
-      let last_failure =
-        Option.bind registry_entry (fun entry ->
-          let at_json = Option.fold ~none:`Null ~some:(fun value -> `Float value) in
-          match entry.Keeper_registry.last_failure_reason, entry.Keeper_registry.heartbeat_failure with
-          | Some reason, (Some _ | None) ->
-            Some
-              (`Assoc
-                [ ("cause", `String (keeper_failure_cause reason))
-                ; ("at_unix", at_json entry.Keeper_registry.last_failure_at)
-                ])
-          | None, Some heartbeat ->
-            Some
-              (`Assoc
-                [ ("cause", `String "heartbeat")
-                ; ("at_unix", at_json (Some heartbeat.Keeper_registry.last_failed_at))
-                ])
-          | None, None -> None)
-      in
-      (* Shown exactly while health reads failing: the Running phase and a
-         failure observation. *)
-      let failing_since =
-        match lifecycle with
-        | Some
-            { Keeper_registry.Lifecycle_reading.phase = Running
-            ; failure = Keeper_registry.Failure_observed { since = Some at }
-            } -> `Float at
-        | Some
-            { Keeper_registry.Lifecycle_reading.phase = Running
-            ; failure =
-                (Keeper_registry.Failure_observed { since = None }
-                | Keeper_registry.No_failure_observed)
-            }
-        | Some
-            { Keeper_registry.Lifecycle_reading.phase =
-                Offline | Draining | Paused | Stopped | Crashed | Restarting
-            ; failure = (Keeper_registry.Failure_observed _ | Keeper_registry.No_failure_observed)
-            }
-        | None -> `Null
-      in
-      (* The run of failed turns behind a failing row: how many, and when it
-         began. The durable store keeps the count and not the start, so a
-         streak restored at registration has [since] null. [failing_since]
-         cannot say that: it also takes a heartbeat failure's start, so it
-         can carry a time while this streak's start is not known. Sent while
-         the phase is Running, when health reads failing. *)
-      let turn_failure_streak =
-        match registry_entry with
-        | Some
-            { Keeper_registry.phase = Running
-            ; turn_failure_streak = Some { count; since }
-            ; _
-            } ->
-          `Assoc
-            [ "count", `Int count
-            ; ( "since"
-              , match since with
-                | Some at -> `Float at
-                | None -> `Null )
-            ]
-        | Some { Keeper_registry.phase = Running; turn_failure_streak = None; _ }
-        | Some
-            { Keeper_registry.phase =
-                Offline | Draining | Paused | Stopped | Crashed | Restarting
-            ; turn_failure_streak = Some _ | None
-            ; _
-            }
-        | None -> `Null
-      in
-      let recent_turns =
-        Keeper_turn_pulse.recent_turns_json
-          ~base_path:config.Workspace.base_path
-          ~keeper_name:meta.name
-      in
-      let runtime_blocker =
-        (match
-           Option.bind registry_entry (fun entry ->
-             Keeper_status_bridge.runtime_blocker_observation_of_entry
-               ~latest_receipt:(fun () ->
-                 Keeper_execution_receipt.read_latest_receipt config meta.name)
-               entry)
-         with
-         | Some _ as registry -> registry
-         | None -> Keeper_status_bridge.sandbox_lane_blocker_observation config meta)
-        |> Option.map
-             (fun (observation : Keeper_status_bridge.runtime_blocker_observation) ->
-                observation.surface)
-      in
-      let runtime_blocker_summary =
-        Option.map (fun blocker -> Lazy.force blocker.Keeper_status_bridge.summary)
-          runtime_blocker
-      in
-      (* The machine wire a human-sentence summary replaced. The TUI draws it
-         dimmed under the sentence, so the row carries it beside the summary. *)
-      let runtime_blocker_signature =
-        Option.bind runtime_blocker (fun blocker -> blocker.Keeper_status_bridge.signature)
-      in
-      let latest_receipt = Keeper_execution_receipt.latest_json config meta.name in
-      let runtime_lane_observation =
-        match latest_receipt with
-        | None -> `Null
-        | Some receipt ->
-          Keeper_execution_receipt.runtime_lane_observation_of_receipt_json receipt
-          |> Keeper_execution_receipt.runtime_lane_observation_to_yojson
-      in
-      let disposition =
-        Option.bind latest_receipt Keeper_execution_receipt.receipt_operator_disposition
-      in
-      let operator_disposition, operator_disposition_reason =
-        match disposition with
-        | Some (kind, reason) ->
-            ( `String (Keeper_execution_receipt.operator_disposition_kind_to_string kind)
-            , `String (Keeper_execution_receipt.operator_disposition_reason_to_string reason) )
-        | None -> (`Null, `Null)
-      in
-      let keepalive_running =
-        Keeper_status_runtime.keepalive_running_of_phase registry_phase
-      in
-      (* A supervisor restart clears the failure reason and keeps the turn
-         streak, and an operator interrupt replaces the reason without
-         touching it. Health still reads failing from the streak then, so
-         the streak is the fault the row's verdict reads whenever the
-         blocker left is none or one nobody ends. *)
-      let fault =
-        Keeper_status_bridge.effective_fault_surface
-          config
-          meta
-          ~registry_entry
-          runtime_blocker
-      in
-      let attention =
-        Keeper_status_bridge_blocker.attention_of_blocker
-          ~disposition
-          ~wakes_on_its_own:(keepalive_running && not meta.paused)
-          fault
-      in
-      (* The action the diagnostic already derived. Absent means the diagnostic
-         did not name one, which is a different thing from "nothing to do", so
-         it publishes as null rather than as an empty string. *)
-      let next_action =
-        Json_util.string_opt_to_json
-          (Json_util.get_string diagnostic "next_action_path")
-      in
-      let context_obs_fields =
-        Keeper_context_observation_projection.context_fields
-          ~config
-          ~keeper_name:meta.name
-          ~current_trace_id:(Keeper_id.Trace_id.to_string meta.runtime.trace_id)
-      in
-      let group_json = Json_util.string_opt_to_json (Option.join profile_group) in
+          { Keeper_roster_row.cause = keeper_failure_cause reason
+          ; at_unix =
+              Option.bind entry.Keeper_registry.last_failure_at
+                Finite_float.of_float
+          }
+      | None, Some heartbeat ->
+        Some
+          { Keeper_roster_row.cause = "heartbeat"
+          ; at_unix = Finite_float.of_float heartbeat.Keeper_registry.last_failed_at
+          }
+      | None, None -> None)
+  in
+  (* Shown exactly while health reads failing: the Running phase and a
+     failure observation. *)
+  let failing_since =
+    match lifecycle with
+    | Some
+        { Keeper_registry.Lifecycle_reading.phase = Running
+        ; failure = Keeper_registry.Failure_observed { since = Some at }
+        } -> Finite_float.of_float at
+    | Some
+        { Keeper_registry.Lifecycle_reading.phase = Running
+        ; failure =
+            (Keeper_registry.Failure_observed { since = None }
+            | Keeper_registry.No_failure_observed)
+        }
+    | Some
+        { Keeper_registry.Lifecycle_reading.phase =
+            Offline | Draining | Paused | Stopped | Crashed | Restarting
+        ; failure = (Keeper_registry.Failure_observed _ | Keeper_registry.No_failure_observed)
+        }
+    | None -> None
+  in
+  (* The run of failed turns behind a failing row: how many, and when it
+     began. [failing_since] cannot say that: it also takes a heartbeat
+     failure's start, so it can carry a time while this streak's start is
+     not known. Sent while the phase is Running, when health reads
+     failing. *)
+  let turn_failure_streak : Keeper_roster_row.failure_streak option =
+    match registry_entry with
+    | Some
+        { Keeper_registry.phase = Running
+        ; turn_failure_streak = Some { count; since }
+        ; _
+        } ->
+      Some { Keeper_roster_row.count; since = Option.bind since Finite_float.of_float }
+    | Some { Keeper_registry.phase = Running; turn_failure_streak = None; _ }
+    | Some
+        { Keeper_registry.phase =
+            Offline | Draining | Paused | Stopped | Crashed | Restarting
+        ; turn_failure_streak = Some _ | None
+        ; _
+        }
+    | None -> None
+  in
+  let recent_turns =
+    Option.bind
+      (Keeper_turn_pulse.get ~base_path:config.Workspace.base_path ~keeper_name:meta.name)
+      Keeper_roster_row.turn_pulse_of_pulse
+  in
+  let runtime_blocker =
+    (match
+       Option.bind registry_entry (fun entry ->
+         Keeper_status_bridge.runtime_blocker_observation_of_entry
+           ~latest_receipt:(fun () ->
+             Keeper_execution_receipt.read_latest_receipt config meta.name)
+           entry)
+     with
+     | Some _ as registry -> registry
+     | None -> Keeper_status_bridge.sandbox_lane_blocker_observation config meta)
+    |> Option.map
+         (fun (observation : Keeper_status_bridge.runtime_blocker_observation) ->
+            observation.surface)
+  in
+  let runtime_blocker_summary =
+    Option.map (fun blocker -> Lazy.force blocker.Keeper_status_bridge.summary)
+      runtime_blocker
+  in
+  (* The machine wire a human-sentence summary replaced. The TUI draws it
+     dimmed under the sentence, so the row carries it beside the summary. *)
+  let runtime_blocker_signature =
+    Option.bind runtime_blocker (fun blocker -> blocker.Keeper_status_bridge.signature)
+  in
+  let latest_receipt = Keeper_execution_receipt.latest_json config meta.name in
+  let runtime_lane =
+    Option.map Keeper_execution_receipt.runtime_lane_observation_of_receipt_json latest_receipt
+  in
+  let disposition =
+    Option.bind latest_receipt Keeper_execution_receipt.receipt_operator_disposition
+  in
+  let keepalive_running = Keeper_status_runtime.keepalive_running_of_phase registry_phase in
+  (* A supervisor restart clears the failure reason and keeps the turn
+     streak, and an operator interrupt replaces the reason without
+     touching it. Health still reads failing from the streak then, so
+     the streak is the fault the row's verdict reads whenever the
+     blocker left is none or one nobody ends. *)
+  let fault =
+    Keeper_status_bridge.effective_fault_surface config meta ~registry_entry runtime_blocker
+  in
+  let attention =
+    Keeper_status_bridge_blocker.attention_of_blocker
+      ~disposition
+      ~wakes_on_its_own:(keepalive_running && not meta.paused)
+      fault
+  in
+  let context =
+    (Keeper_context_observation_projection.context_observation
+       ~config
+       ~keeper_name:meta.name
+       ~current_trace_id:(Keeper_id.Trace_id.to_string meta.runtime.trace_id))
+      .reading
+  in
+  { runtime_class
+  ; name
+  ; meta
+  ; runtime_id
+  ; group = Option.join group
+  ; status = short.status
+  ; phase = short.phase
+  ; health = short.health
+  ; next_action = Json_util.get_string diagnostic "next_action_path"
+  ; last_failure
+  ; runtime_blocker_summary
+  ; runtime_blocker_signature
+  ; attention
+  ; runtime_lane
+  ; path_rest = short.path_rest
+  ; disposition
+  ; failing_since
+  ; turn_failure_streak
+  ; recent_turns
+  ; keepalive_running
+  ; context
+  }
+
+let keeper_short_list_row ~runtime_class config name : Keeper_roster_row.short_row option =
+  match read_effective config (Keeper_id.Keeper_name.to_string name) with
+  | Effective_absent -> None
+  | Effective_unreadable { cause; persisted; group } ->
       Some
-        (`Assoc (
-          [
-            ("runtime_class", `String runtime_class); ("name", `String meta.name);
-            ("group", group_json);
-            ("meta", keeper_brief_meta_json meta);             ("status", `String status); ("phase", `String phase);
-            ("health", `String health);
-            ("paused", `Bool meta.paused);
-            ("next_action", next_action);
-            ("last_failure", Option.value last_failure ~default:`Null);
-            ("runtime_blocker_summary", Json_util.string_opt_to_json runtime_blocker_summary);
-            ("runtime_blocker_signature", Json_util.string_opt_to_json runtime_blocker_signature);
-            ("attention", Keeper_status_bridge_blocker.attention_to_yojson attention);
-            ("runtime_lane_observation", runtime_lane_observation);
-            ("runtime_path_rest", runtime_path_rest);
-            ("operator_disposition", operator_disposition);
-            ("operator_disposition_reason", operator_disposition_reason);
-            ("failing_since", failing_since);
-            ("turn_failure_streak", turn_failure_streak);
-            ("recent_turns", recent_turns);
-            ("keepalive_running", `Bool keepalive_running);
-            ("activation_mode", Keeper_activation_mode.to_yojson meta.activation_mode);
-            ("runtime_id", `String (Keeper_meta_contract.runtime_id_of_meta meta));
-            ("created_at", `String meta.created_at); ("updated_at", `String meta.updated_at);
-          ]
-          @ context_obs_fields))
+        (Short_unreadable
+           (keeper_unreadable_row ~persisted_meta:persisted ?profile_group:group
+              ~runtime_class config name cause))
+  | Effective_ready { meta; group = _ } ->
+      let now = Time_compat.now () in
+      let runtime_id = Keeper_meta_contract.runtime_id_of_meta meta in
+      Some
+        (Short_ready
+           (read_runtime ~now config ~name meta
+              ~path_rest:(listed_path_rest ~now ~runtime_id meta))
+             .short)
+
+let keeper_detail_list_row ~runtime_class config name : Keeper_roster_row.row option =
+  match read_effective config (Keeper_id.Keeper_name.to_string name) with
+  | Effective_absent -> None
+  | Effective_unreadable { cause; persisted; group } ->
+      Some
+        (Unreadable
+           (keeper_unreadable_row ~persisted_meta:persisted ?profile_group:group
+              ~runtime_class config name cause))
+  | Effective_ready { meta; group } ->
+      Some (Ready (ready_row ~runtime_class ~now:(Time_compat.now ()) config ~name meta ~group))
+
+(* Registration can end after the queue was sampled for this name. *)
+let keeper_delegate_row config name rest : Keeper_roster_row.short option =
+  match read_effective config (Keeper_id.Keeper_name.to_string name) with
+  | Effective_absent | Effective_unreadable _ -> None
+  | Effective_ready { meta; group = _ } ->
+      let { registry_entry; short; _ } =
+        read_runtime ~now:(Time_compat.now ()) config ~name meta ~path_rest:(fun () -> rest)
+      in
+      Option.map (fun _ -> short) registry_entry
+
+(* A name that is not a Keeper name has no row. *)
+let keeper_row_json ~request ~runtime_class config name =
+  Option.bind (Result.to_option (Keeper_id.Keeper_name.of_string name)) @@ fun name ->
+  match request with
+  | List_row Roster_row ->
+      Option.map Keeper_roster_row.short_row_to_json
+        (keeper_short_list_row ~runtime_class config name)
+  | List_row Detail_row ->
+      Option.map Keeper_roster_row.row_to_json
+        (keeper_detail_list_row ~runtime_class config name)
+  | Delegate_candidate rest ->
+      Option.map Keeper_roster_row.short_to_json (keeper_delegate_row config name rest)
 
 let keeper_list_row_json_of_shape ~shape ~runtime_class config name =
   keeper_row_json ~request:(List_row shape) ~runtime_class config name

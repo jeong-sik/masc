@@ -429,7 +429,8 @@ let test_enrich_leaves_a_declaration_row_without_runtime_fields () =
        | Error error -> fail ("write meta: " ^ error));
       let declared =
         Lib.Keeper_declared_roster.to_json
-          { Lib.Keeper_declared_roster.name = "imp"
+          { Lib.Keeper_declared_roster.name =
+              Result.get_ok (Keeper_id.Keeper_name.of_string "imp")
           ; group = Lib.Keeper_declared_roster.Group_unread
           ; requirements = [ Lib.Keeper_declared_roster.Runtime_check_required ]
           }

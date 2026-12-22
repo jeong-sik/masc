@@ -37,7 +37,10 @@ val admit : config:Workspace.config -> origin:origin -> observed_at:float -> sou
     row with an event ID chosen once at admission. [handoff] is stored with a
     new row only: a repeat leaves the first decision as it was. Arrivals that
     come together are written one after another, and the wait for a turn has
-    no time limit. An arrival cancelled during that wait stores nothing. *)
+    no time limit; outside an Eio fiber it ends with an error after five
+    seconds. An arrival cancelled during that wait stores nothing;
+    one cancelled after its turn came may still be stored. A sender that hangs
+    up on HTTP/1.1 does not cancel its arrival. *)
 val envelope : row -> (Patchbay_signal.trigger_envelope, string) result
 val drain : config:Workspace.config -> accept:(row -> (unit, string) result) -> (unit, string) result
 (** Offer the oldest pending row outside its writer transaction. Its chain

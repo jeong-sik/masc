@@ -156,12 +156,12 @@ let pass_over config (runtimes : Runtime_instance.t list) =
      are all turned off is. *)
   let emptied (place, steps, refused) =
     match place, refused with
-    | (Order _ | Seat _), _ :: _ when calls_nobody steps -> refusals_of refused
-    | (Order _ | Seat _ | Job _), ([] | _ :: _) -> []
+    | (Order _ | Seat _), _ :: _ when calls_nobody steps -> Some (place, refusals_of refused)
+    | (Order _ | Seat _ | Job _), ([] | _ :: _) -> None
   in
-  match List.concat_map emptied places with
+  match List.filter_map emptied places with
   | [] -> Ok { refusals = tables @ refusals_of refused; runtime_ids }
-  | _ :: _ as refusals -> Error refusals
+  | _ :: _ as emptied -> Error emptied
 ;;
 
 (* The step may stand elsewhere by now, and its order may have another name. *)
@@ -175,18 +175,45 @@ let same_fault (left : Refusal.order_refusal) (right : Refusal.order_refusal) =
     , (Service_table_unknown _ | Job_unanswered _ | Step_refused _) ) -> false
 ;;
 
-(* Each known fault answers for one, so a copy of the step is one more. *)
-let beyond known refusals =
-  let _, more =
+let place_of : Refusal.order_refusal -> step_place option = function
+  | Step_refused { place; index = _; step = _; fault = _ } -> Some place
+  | Job_unanswered job -> Some (Job job.owner)
+  | Service_table_unknown _ -> None
+;;
+
+let pair ~alike known items =
+  let known, more =
     List.fold_left
-      (fun (known, more) refusal ->
-         match List.partition (same_fault refusal) known with
+      (fun (known, more) item ->
+         match List.partition (alike item) known with
          | _ :: same, others -> same @ others, more
-         | [], _ -> known, refusal :: more)
+         | [], _ -> known, item :: more)
       (known, [])
-      refusals
+      items
   in
-  List.rev more
+  known, List.rev more
+;;
+
+let unmatched ~here ~alike known items =
+  let known, items = pair ~alike:(fun item one -> here item one && alike item one) known items in
+  snd (pair ~alike known items)
+;;
+
+let beyond known refusals =
+  unmatched
+    ~here:(fun left right -> Option.equal equal_step_place (place_of left) (place_of right))
+    ~alike:same_fault
+    known
+    refusals
+;;
+
+type stop =
+  | More_faults of Refusal.order_refusal list
+  | Emptied of (step_place * Refusal.order_refusal list) list
+
+let stop_refusals = function
+  | More_faults refusals -> refusals
+  | Emptied places -> List.concat_map snd places
 ;;
 
 let check_change ~on_disk config runtimes =
@@ -194,6 +221,6 @@ let check_change ~on_disk config runtimes =
   | Ok () -> Ok nothing_passed
   | Error refusals ->
     (match beyond (on_disk ()) refusals with
-     | [] -> pass_over config runtimes
-     | _ :: _ as added -> Error added)
+     | [] -> Result.map_error (fun places -> Emptied places) (pass_over config runtimes)
+     | _ :: _ as added -> Error (More_faults added))
 ;;

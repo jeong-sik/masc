@@ -22,7 +22,7 @@ let test_declared_keeper_is_visible_without_materialization () =
     let rows = Keeper_declared_roster.missing ~base_path:base ~persisted_names:[] in
     check int "one declaration" 1 (List.length rows);
     let row = List.hd rows in
-    check string "actual declaration name" "imp" row.name;
+    check string "actual declaration name" "imp" (Keeper_id.Keeper_name.to_string row.name);
     check int "independent runtime and sandbox checks" 2 (List.length row.requirements);
     let wire = Keeper_declared_roster.to_json row in
     check string "web lifecycle" "unbooted"

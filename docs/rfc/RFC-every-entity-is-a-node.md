@@ -180,7 +180,7 @@ val decode : string -> node_ref option
 | BoardSubBoard | `subBoardId` (작업공간) | `list_sub_boards` 에서 id 로 고른다. `get_sub_board` (`board_dispatch.ml:1480`)는 slug 도 받아서, 한 하위 게시판을 두 id 로 부르게 된다 | `boardSubBoards` | |
 | Attachment | `att_` + sha256 (작업공간, 내용 주소) | `get_meta` (`attachment_store.ml:1058`) | `boardPost` 검사를 먼저 하고, REST 와 같은 `Server_auth_context.may_read_attachment` 로 첨부마다 다시 묻는다 | Keeper 대화와 저장소를 같이 써서 이름은 `BoardAttachment` 가 아니라 `Attachment` 다. 글·댓글의 `attachments` 는 읽지 못한 첨부를 뺀 목록이다. 첨부마다 파일이 따로라서, 하나를 못 읽었다고 필드를 실패시키면 Board 페이지 전체가 오류가 된다. 빠진 첨부는 `attachmentIds` 에 남고, 그 까닭은 `node(id:)` 가 답한다 |
 | PublishedArtifact | `artifactId` (작업공간) | `read` (`published_artifact_store.ml:82`) | `publishedArtifact` | ② 뒤 |
-| Repository | `id` (작업공간) | `find` (`repo_store.ml:356`) | `repositories` | §3.6 |
+| Repository | `repositoryId` (작업공간) | `Repo_store.load_all` 이 읽은 목록에서 고른다. `find` 는 없는 id 와 읽지 못한 파일을 같은 오류로 답한다 | `repositories` | §3.6 |
 | KeeperAsk | `askId` (Keeper 마다) | `rows_result` 가 읽은 Keeper 로그에서 고른다 (`keeper_ask_store.ml:193`) | `keeperAsks` 와 `reads_keeper` | 칸: Keeper 이름, ask id |
 | LaneAddonAsk | 요청 id (declaration 마다) | `installation_questions` 가 읽은 declaration 전부의 로그에서 고른다 (`lane_addon_runtime.ml:6875`). 하나라도 깨지면 루트처럼 오류다 | `laneAddonAsks` | 칸: declaration id, ask id. KeeperAsk 와 저장소가 다른 별개 실체 |
 | AsyncRequest | `requestId` (작업공간) | `load_record` (`keeper_msg_async_store.ml:356`) | 루트는 `CanAdmin`, 저장소 독자는 제출자만 허용한다. 하나를 고른다(§6 의 6번) | |

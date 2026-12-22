@@ -82,6 +82,49 @@ type counts =
   ; result_unknown : int
   }
 
+(** A send that did not end in a counted 200. *)
+type failure =
+  | Will_retry of retry
+  | Quota_exceeded  (** 429 *)
+  | Stopped of stop
+
+type failed =
+  { at : float
+  ; failure : failure
+  }
+
+(** What the operator's Hive status read shows of layer 3 (RFC §3.4,
+    "상태"). Counts start at 0 with the process; [started_at] says from
+    when. When the mode is [Retrying], [Rate_limited] or a stop,
+    [last_failure] is the answer that put it there: nothing is sent while
+    stopped. *)
+type status =
+  { started_at : float  (** when this buffer began to collect *)
+  ; mode : unit mode
+  ; counts : counts
+  ; buffered : int  (** as {!buffered} *)
+  ; oldest_unsent_at : float option
+        (** when the oldest record Hive has not taken entered the buffer,
+            the batch being sent included; [None] when there is none *)
+  ; last_success_at : float option  (** the last counted 200 *)
+  ; last_failure : failed option
+  }
+
+(** Where the server's layer 3 stands, for the status read. The server
+    installs it once; the status itself stays in the buffer. *)
+type running =
+  | Not_started  (** the engine is not ready yet, or layer 3 is off *)
+  | Token_unread of string
+      (** the [hive_usage] record did not read at start, so there is no
+          buffer; why *)
+  | Started of (unit -> status)
+  | Ended of Graphql_hive_fiber.ended
+      (** the sending fiber died by an exception: requests no longer add and
+          nothing is sent until a restart *)
+
+val install_running : running -> unit
+val running : unit -> running
+
 type ('item, 'stamp) t
 
 val create :
@@ -96,6 +139,7 @@ val create :
      body:string ->
      (Masc_http_client.response, Masc_http_client.failure) result) ->
   request_id:(unit -> string) ->
+  now:(unit -> float) ->
   (('item, 'stamp) t, string) result
 (** Reads the token once: without a [hive_usage] record there is no buffer,
     and the error says why. [capacity] bounds the buffer in items and
@@ -103,7 +147,8 @@ val create :
     operation and map entry once it is a record. Past either the oldest goes and
     counts as "buffer full". The batch being sent and the items being
     prepared are outside both. [prepare] gives [None] for an item that
-    makes no record; [yield] runs before each item is prepared. *)
+    makes no record; [yield] runs before each item is prepared. [now] is the
+    clock of {!status}. *)
 
 val add : ('item, 'stamp) t -> bytes:int -> 'item -> unit
 (** [bytes] is the text the item holds. An item over the whole byte bound is
@@ -123,7 +168,13 @@ val shutdown : ('item, 'stamp) t -> unit
 val mode : ('item, 'stamp) t -> 'stamp mode
 val counts : ('item, 'stamp) t -> counts
 val buffered : ('item, 'stamp) t -> int
-(** Items and records waiting, the batch being sent included. *)
+(** Items and records waiting, the batch being sent and the items being
+    prepared included. *)
+
+val status : ('item, 'stamp) t -> status
+
+val failure_to_string : failure -> string
+(** Hive's answer text in it is already cut; never holds the token. *)
 
 val mode_to_string : 'stamp mode -> string
 (** For the log; never holds the token. *)

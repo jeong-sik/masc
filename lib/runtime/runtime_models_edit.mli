@@ -115,17 +115,18 @@ type refusal =
 
 type plan =
   { text : string
+  ; config : Runtime_schema.config  (** The text as the loader reads it. *)
   ; undo : change list option
     (** The changes that take these back. [None] when the file loses a setting
-        no change can write, or a step whose accounts are all off, which a
-        request may not write. *)
+        no change can write. Whether they pass is only known once these are
+        saved: a step no account answers may stand, and may not be written. *)
   ; comments_lost : bool
     (** A comment stood inside a value or a table these replace. [undo] does
         not bring it back. *)
   }
 
 val plan : content:string -> Runtime_schema.config -> change list -> (plan, refusal list) result
-(** [config] is [content] as the loader reads it. The text still has to pass
-    the loader: a value the parser or the catalog refuses is not looked at
-    here. A route may name what the loader takes there: an order, a lane, or
+(** [config] is [content] as the loader reads it. The new text parses and says
+    what the changes come to. What the catalog says of its steps is not looked
+    at here. A route may name what the loader takes there: an order, a lane, or
     one runtime by its id. *)

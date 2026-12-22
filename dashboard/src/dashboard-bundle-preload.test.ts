@@ -139,6 +139,9 @@ describe('dashboard production bundle preloads', () => {
     const outputs = (Array.isArray(buildResult) ? buildResult : [buildResult]) as Rollup.RollupOutput[]
     const chunks = outputs.flatMap(output => output.output)
       .filter((item): item is Rollup.OutputChunk => item.type === 'chunk')
+    // The JS carries the identity it was built from as its GraphQL client
+    // version (src/core/graphql-client.ts).
+    expect(chunks.some(chunk => chunk.code.includes(JSON.stringify(identity.source_identity)))).toBe(true)
     const entryChunk = chunks.find(chunk => chunk.isEntry && chunk.facadeModuleId?.endsWith('/index.html'))
     if (!entryChunk) throw new Error('dashboard entry chunk missing')
     const initialModuleIds = staticChunkClosure(chunks, entryChunk)

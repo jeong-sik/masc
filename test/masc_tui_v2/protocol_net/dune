@@ -12,6 +12,7 @@
   masc.http_client
   masc.keeper_chat_operations
   masc_tui_net
+  masc.build_commit
   masc.sse_wire
   masc.sse_event
   yojson
@@ -60,6 +61,8 @@
   masc.shared_types
   masc.dated_jsonl
   masc.fs_compat
+  ;; The error row case names its Keeper with the typed name.
+  masc.keeper_registry
   ;; The chat submit case parses the TUI body with the server's own parser;
   ;; its interrupt target names an operation id from these two libraries.
   masc.keeper_chat_operations

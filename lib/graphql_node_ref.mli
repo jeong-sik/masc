@@ -23,6 +23,7 @@ type node_type =
   | Keeper_ask_node
   | Lane_addon_ask_node
   | Attachment_node
+  | Repository_node
 [@@deriving enumerate]
 
 val type_name : node_type -> string
@@ -80,6 +81,7 @@ type node_ref =
   | Keeper_ask of keeper_ask
   | Lane_addon of lane_addon
   | Attachment of string  (** The attachment store's id, ["att_<sha256>"]. *)
+  | Repository of string  (** The key of a [repositories.toml] entry. *)
 
 val type_of_ref : node_ref -> node_type
 

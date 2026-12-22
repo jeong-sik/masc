@@ -109,10 +109,13 @@ let field_permissions : (string * string * field_gate) list =
   ; ("Query", "cacheStats", Holds Masc_domain.CanReadState)
   ; ("Query", "runtimeDefaults", Holds Masc_domain.CanReadState)
   ; ("Query", "runtimeResolved", Holds Masc_domain.CanReadState)
+  (* The accounts, their logins and the limits they have used, as
+     runtimeAccounts is. *)
+  ; ("Query", "modelSettings", Holds Masc_domain.CanAdmin)
   ; ("Query", "runtimeAccounts", Holds Masc_domain.CanAdmin)
-  (* The operator's Hive settings and schema publish state (RFC
-     the-registry-knows-who-reads-each-field stage 1c): the installation's
-     own outbound link, as runtimeAccounts is. *)
+  (* The operator's Hive settings, schema publish and usage report state (RFC
+     the-registry-knows-who-reads-each-field stages 1c and 3b): the
+     installation's own outbound link, as runtimeAccounts is. *)
   ; ("Query", "graphqlHiveStatus", Holds Masc_domain.CanAdmin)
   ; ("Query", "presets", Holds Masc_domain.CanReadState)
   ; ("Query", "preset", Holds Masc_domain.CanReadState)
@@ -721,7 +724,7 @@ let load_keeper_groups_snapshot (config : Workspace_utils.config) :
     Keeper_types_profile.read_keeper_profile_snapshot ~base_path:config.base_path
   in
   let configured_keeper_names =
-    Keeper_types_profile.snapshot_configured_keeper_names snapshot
+    (Keeper_types_profile.snapshot_configured_keeper_names snapshot :> string list)
   in
   let groups =
     Keeper_types_profile.snapshot_keeper_groups snapshot
@@ -1788,6 +1791,7 @@ let node_root_field = function
   | Graphql_node_ref.Attachment_node ->
       "boardPost"
   | Graphql_node_ref.Board_sub_board_node -> "boardSubBoards"
+  | Graphql_node_ref.Repository_node -> "repositories"
   | Graphql_node_ref.Keeper_ask_node -> "keeperAsks"
   | Graphql_node_ref.Lane_addon_ask_node -> "laneAddonAsks"
 
@@ -7050,16 +7054,27 @@ type repository_row = {
   repository_resolved_local_path : string;
 }
 
+(* Every registered repository. Reads the repository store file. *)
+let read_repository_rows ~base_path =
+  Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+      Repo_store.load_all ~base_path
+      |> Result.map
+           (List.map (fun repository ->
+                { repository
+                ; repository_resolved_local_path =
+                    Repo_store.local_path ~base_path repository
+                })))
+
 let repository_typ =
   Schema.obj "Repository"
     ~fields:
       [ Schema.field "id"
-          ~typ:(Schema.non_null Schema.string)
+          ~typ:(Schema.non_null Schema.guid)
           ~args:Arg.[]
-          ~resolve:(fun _ (r : repository_row) -> r.repository.id)
-      (* The id of the [repositories.toml] entry. [id] gives the same text
-         until its readers have moved here; then [id] becomes the Relay global
-         id (RFC every-entity-is-a-node §3.6). *)
+          ~resolve:(fun _ (r : repository_row) ->
+            Graphql_node_ref.encode (Graphql_node_ref.Repository r.repository.id))
+      (* The key of the [repositories.toml] entry. The REST routes and the
+         repository tools take this one. *)
       ; Schema.field "repositoryId"
           ~typ:(Schema.non_null Schema.string)
           ~args:Arg.[]
@@ -15812,6 +15827,23 @@ let wiki_page_node =
         ~base_path:live.workspace_config.base_path slug)
     wiki_bundle.wiki_page_typ
 
+(* The list is read here and not [Repo_store.find], whose error is the same for
+   a missing id and for a file it cannot read. *)
+let repository_node =
+  make_node_entry Graphql_node_ref.Repository_node
+    ~load:(fun (live : live_ctx) id ->
+      match read_repository_rows ~base_path:live.workspace_config.base_path with
+      | Error detail -> Graphql_node_ref.Failed detail
+      | Ok rows ->
+          (match
+             List.find_opt
+               (fun (row : repository_row) -> String.equal row.repository.id id)
+               rows
+           with
+           | Some row -> Graphql_node_ref.Found row
+           | None -> Graphql_node_ref.Hidden))
+    repository_typ
+
 let answer_node ctx entry id =
   match entry.authorize ctx with
   | Error error -> Error error
@@ -15844,6 +15876,7 @@ let refetch_node ctx = function
   | Graphql_node_ref.Lane_addon (Graphql_node_ref.Ask ask) ->
       answer_node ctx lane_addon_ask_node ask
   | Graphql_node_ref.Attachment id -> answer_node ctx attachment_node id
+  | Graphql_node_ref.Repository id -> answer_node ctx repository_node id
 
 let execution =
   Graphql_execution.create ~introspection:Introspection_only
@@ -15942,8 +15975,8 @@ let execution =
                    Ok (verification_runs_as_unavailable detail)))
     ; Schema.io_field "graphqlHiveStatus"
         ~doc:
-          "The [graphql_hive] settings and where this server's schema publish \
-           stands. Operator only."
+          "The [graphql_hive] settings, where this server's schema publish \
+           stands, and where its usage report stands. Operator only."
         ~typ:(Schema.non_null (Graphql_hive_status.status_type ()))
         ~args:Arg.[]
         ~resolve:(fun info () ->
@@ -16117,18 +16150,8 @@ let execution =
           match authorize_entry info.ctx ~parent:"Query" ~field:"repositories" with
           | Error msg -> Error msg
           | Ok live ->
-              let base_path = live.workspace_config.base_path in
-              (* Reads the repository store file. *)
-              Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-                  Repo_store.load_all ~base_path
-                  |> Result.map
-                       (List.map (fun repository ->
-                            {
-                              repository;
-                              repository_resolved_local_path =
-                                Repo_store.local_path ~base_path repository;
-                            }))
-                  |> Result.map_error Gql_field_error.failed))
+              read_repository_rows ~base_path:live.workspace_config.base_path
+              |> Result.map_error Gql_field_error.failed)
     ; Schema.io_field "mcpClients"
         ~typ:(Schema.non_null mcp_clients_snapshot_typ)
         ~args:Arg.[]
@@ -16427,6 +16450,28 @@ let execution =
                       ~now:(Time_compat.now ())
                       ~config:live.workspace_config
                 })
+    ; Schema.io_field "modelSettings"
+        ~typ:
+          (Schema.non_null
+             (Graphql_models.settings_type
+                ~standing:runtime_standing_typ
+                ~failed_attempt:runtime_failed_attempt_typ))
+        ~args:Arg.[]
+        ~resolve:(fun info () ->
+          match
+            authorize_entry info.ctx ~parent:"Query" ~field:"modelSettings"
+          with
+          | Error msg -> Error msg
+          | Ok live ->
+              (* Reads runtime.toml and the login file of each account, so it
+                 runs on the I/O pool. *)
+              Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+                Models_view.load
+                  ~now:(Time_compat.now ())
+                  ~config:live.workspace_config)
+              |> Result.map (fun view ->
+                Graphql_models.{ generated_at = Masc_domain.now_iso (); view })
+              |> Result.map_error Gql_field_error.failed)
     ; Schema.io_field "personIntegrations"
         ~typ:
           (Schema.non_null (Schema.list (Schema.non_null person_integration_typ)))
@@ -18034,6 +18079,7 @@ type usage_observation = {
   usage_timestamp_ms : int;
   usage_duration_ns : int;
   usage_errors_total : int;
+  usage_client : Graphql_hive_usage_report.client option;
 }
 
 let usage_query observation = observation.usage_query
@@ -18045,10 +18091,24 @@ let usage_weight observation =
     (observation.usage_query
      :: (Option.to_list observation.usage_operation_name
         @ Graphql_hive_coordinates.set_names observation.usage_variables))
+  + Option.fold ~none:0 ~some:Graphql_hive_usage_report.client_bytes observation.usage_client
 
-let usage_sink : (usage_observation -> unit) option Atomic.t = Atomic.make None
-let install_usage_sink add = Atomic.set usage_sink (Some add)
+(* The client bound comes with the sink: both are layer 3's settings, and a
+   request reads a client only while a sink takes it. *)
+type usage_sink = { add : usage_observation -> unit; client_max_bytes : int }
+
+let usage_sink : usage_sink option Atomic.t = Atomic.make None
+
+let install_usage_sink ~client_max_bytes add =
+  Atomic.set usage_sink (Some { add; client_max_bytes })
+
 let remove_usage_sink () = Atomic.set usage_sink None
+
+let usage_client_of_headers header =
+  match Atomic.get usage_sink with
+  | None -> None
+  | Some { client_max_bytes; add = _ } ->
+      Graphql_hive_usage_report.client_of_headers ~max_bytes:client_max_bytes header
 
 (* The entry cache takes the document validation cache's bounds, as the RFC
    fixes them. A problem is logged when it is computed, not on each hit. *)
@@ -18073,7 +18133,7 @@ let usage_record entries observation =
         (Graphql_hive_usage_report.record entry
            ~timestamp_ms:observation.usage_timestamp_ms
            ~duration_ns:observation.usage_duration_ns
-           ~errors_total:observation.usage_errors_total ~client:None)
+           ~errors_total:observation.usage_errors_total ~client:observation.usage_client)
   | Error
       ( Graphql_hive_usage_entries.Unparsable _
       | Graphql_hive_usage_entries.Collect_failed _
@@ -18097,10 +18157,10 @@ let response_errors_total (response : http_response) =
 
 let ms_per_second = 1000.
 
-let observe_usage ~started ~query ~operation_name ~raw_vars response =
+let observe_usage ~started ~client ~query ~operation_name ~raw_vars response =
   match Atomic.get usage_sink with
   | None -> ()
-  | Some add ->
+  | Some { add; client_max_bytes = _ } ->
       add
         {
           usage_query = query;
@@ -18109,11 +18169,12 @@ let observe_usage ~started ~query ~operation_name ~raw_vars response =
           usage_timestamp_ms = Float.to_int (Time_compat.now () *. ms_per_second);
           usage_duration_ns = Int64.to_int (Mtime.Span.to_uint64_ns (Mtime_clock.count started));
           usage_errors_total = response_errors_total response;
+          usage_client = client;
         }
 
 let handle_query_http ~config ~caller ?read_cache_stats ?keeper_costs ?runtime_probe
     ?tool_series ?models_metrics ?reads_keeper
-    ?board_reader ?reads_attachment ?authz_state ?observer_instance_id ?(allow_mutations = true) ?variables_json ?operation_name ~query () :
+    ?board_reader ?reads_attachment ?authz_state ?observer_instance_id ?usage_client ?(allow_mutations = true) ?variables_json ?operation_name ~query () :
     http_response =
   let started = Mtime_clock.counter () in
   let operation_name = normalize_operation_name operation_name in
@@ -18235,7 +18296,7 @@ let handle_query_http ~config ~caller ?read_cache_stats ?keeper_costs ?runtime_p
                             has_errors = true;
                           })))
            in
-           observe_usage ~started ~query:source ~operation_name ~raw_vars response;
+           observe_usage ~started ~client:usage_client ~query:source ~operation_name ~raw_vars response;
            response)
 
 let response_of_http (r : http_response) : response =
@@ -18258,7 +18319,7 @@ let handle_query ~config ~caller ?read_cache_stats ?keeper_costs ?runtime_probe
 
 let handle_request_http ~config ~caller ?read_cache_stats ?keeper_costs
     ?runtime_probe ?tool_series ?models_metrics ?reads_keeper
-    ?board_reader ?reads_attachment ?authz_state ?observer_instance_id body_str :
+    ?board_reader ?reads_attachment ?authz_state ?observer_instance_id ?usage_client body_str :
     http_response =
   match Safe_ops.parse_json_safe ~context:"graphql" body_str with
   | Error msg -> error_http_response `Bad_request msg
@@ -18286,7 +18347,7 @@ let handle_request_http ~config ~caller ?read_cache_stats ?keeper_costs
             | Ok operation_name, Ok () ->
                 let variables_json = List.assoc_opt "variables" fields in
                 handle_query_http ~config ~caller ?read_cache_stats ?keeper_costs
-                  ?runtime_probe ?tool_series ?models_metrics ?reads_keeper ?board_reader ?reads_attachment ?authz_state ?observer_instance_id ~allow_mutations:true ?variables_json ?operation_name ~query
+                  ?runtime_probe ?tool_series ?models_metrics ?reads_keeper ?board_reader ?reads_attachment ?authz_state ?observer_instance_id ?usage_client ~allow_mutations:true ?variables_json ?operation_name ~query
                   ())
        | Some _ ->
            error_http_response `Bad_request "Field \"query\" must be a string")

@@ -60,6 +60,7 @@ type pending_board_event_kind =
   | Work_event of {
       sentence : string;
       outcome : string option;
+      received : string option;
       wake : Keeper_stimulus_wake_policy.stimulus_wake_policy;
     }
       (** A patchbay cable delivered an event to this Keeper
@@ -68,7 +69,8 @@ type pending_board_event_kind =
           sentence about the Work. [outcome] is what a deliberation
           concluded, or the reason a check ended with, when a cable delivered
           that end. The row of a check this Keeper started has none: its
-          sentence ends with the reason. [wake] is the cable's wake, read
+          sentence ends with the reason. [received] is the signed webhook the
+          sentence names, when this Keeper may read it and it is short. [wake] is the cable's wake, read
           back from the queued row's urgency, and [Now] for a check. *)
 
 type pending_board_event =
@@ -163,6 +165,16 @@ let is_answered_ask_event (event : pending_board_event) =
 
 let is_board_context_event event =
   is_board_activity_event event && not (is_answered_ask_event event)
+;;
+
+let webhook_received (event : pending_board_event) =
+  match event.event_kind with
+  | Work_event { received; _ } -> received
+  | Board_post_created _ | Board_post_updated _ | Board_comment_added _
+  | Board_reaction_changed _ | Board_vote_cast _ | Fusion_completed
+  | Delegate_completed _ | Ask_answered_row _ | Composition_completed
+  | Fork_completed _ | Owned_job_completed _ | Schedule_due _ | External_attention _
+  | Completion_authority_rejected _ | Task_outcome _ | Task_cancelled _ -> None
 ;;
 
 let is_scheduled_automation_event (event : pending_board_event) =
@@ -1259,10 +1271,10 @@ let work_event_actor = "work_event"
 
 (* The sentence already says which work, what changed and who did it, so there
    is no title and no author to render beside it. *)
-let pending_board_event_of_work ~post_id ~(arrived_at : float) ~sentence ~outcome ~wake
+let pending_board_event_of_work ~post_id ~(arrived_at : float) ~sentence ~outcome ~received ~wake
   : pending_board_event
   =
-  { event_kind = Work_event { sentence; outcome; wake }
+  { event_kind = Work_event { sentence; outcome; received; wake }
   ; post_id
   ; author = work_event_actor
   ; title = None
@@ -1277,9 +1289,46 @@ let pending_board_event_of_work ~post_id ~(arrived_at : float) ~sentence ~outcom
   }
 ;;
 
+(* Seven days to 2026-12-22 held 14,242 webhook reads by Keepers: half were
+   564 bytes or less and 99% were 732 or less. *)
+let webhook_received_max_bytes = 4096
+
+(* What the Keeper would read by the event ID the sentence names, through the
+   same recipient check. Every failure leaves the row as it was: the ID is
+   still there and the tool says why it cannot be read. *)
+let received_webhook ~base_path ~keeper_name (event : Keeper_event_queue.patchbay_event) =
+  if not (Lane_webhook_ingress_store.is_event_id event.pe_event_id) then None
+  else
+    match
+      Lane_webhook_ingress_store.evidence ~decode:Lane_webhook_wire.payload
+        ~config:(Workspace.default_config base_path)
+        ~access:(Lane_addon_sources.Keeper keeper_name) ~event_id:event.pe_event_id
+    with
+    | Ok None -> None
+    | Ok (Some (row, evidence)) ->
+      (match row.origin.protocol with
+       | Lane_webhook_config.Masc_v1 ->
+         let text = Yojson.Safe.to_string evidence in
+         if String.length text <= webhook_received_max_bytes then Some text else None
+       (* The protocol says who signed, not who wrote. masc_v1 is signed with a
+          key the operator gave a sender, and such a sender can relay an
+          outsider's words (a call, a text message), so the User message is
+          marked as holding an unknown writer's. The others arrive from a
+          service outside, and their bodies stay behind the tool: the Librarian
+          and memory selection read the turn input whole. *)
+       | Standard_v1 | Github_v1 | Stripe_v1 | Slack_v1 | Discord_v1 | Linear_v1
+       | Vercel_v1 | Cloudevents_v1 | Cloudevents_hmac_v1 | Hmac_sha256_v1 | Bearer_v1 -> None)
+    | Error detail ->
+      Log.Keeper.emit Log.Warn ~keeper_name
+        (Printf.sprintf "webhook %s could not be read for its work row: %s" event.pe_event_id detail);
+      None
+;;
+
 (* The row a patchbay cable delivered. The end of a deliberation or of a
-   check also carries the words it ended with. *)
+   check also carries the words it ended with, and a webhook what arrived. *)
 let pending_board_event_of_patchbay_event
+      ~base_path
+      ~keeper_name
       ~post_id
       ~arrived_at
       ~(urgency : Keeper_event_queue.urgency)
@@ -1290,6 +1339,7 @@ let pending_board_event_of_patchbay_event
     ~arrived_at
     ~sentence:event.pe_sentence
     ~outcome:event.pe_outcome
+    ~received:(received_webhook ~base_path ~keeper_name event)
     ~wake:(Keeper_stimulus_wake_policy.stimulus_wake_policy_of_urgency urgency)
 ;;
 
@@ -1304,6 +1354,7 @@ let pending_board_event_of_check_run_finish
     ~arrived_at
     ~sentence:finish.cr_sentence
     ~outcome:None
+    ~received:None
     ~wake:Keeper_stimulus_wake_policy.Now
 ;;
 
@@ -1394,6 +1445,8 @@ let pending_board_event_of_stimulus
     Ok
       (Some
          (pending_board_event_of_patchbay_event
+            ~base_path
+            ~keeper_name:meta.name
             ~post_id:stimulus.post_id
             ~arrived_at:stimulus.arrived_at
             ~urgency:(Keeper_stimulus_wake_policy.effective_urgency stimulus)

@@ -26,6 +26,14 @@ let driver_to_string = function
   | Grok_build -> "grok_build"
 ;;
 
+let driver_label = function
+  | Antigravity -> "Antigravity"
+  | Kimi_code -> "Kimi Code"
+  | Mistral_vibe -> "Mistral Vibe"
+  | Muse_code -> "Muse Code"
+  | Grok_build -> "Grok Build"
+;;
+
 let driver_of_string raw =
   List.find_opt (fun value -> String.equal (driver_to_string value) raw) all_drivers
 ;;

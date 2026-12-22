@@ -35,6 +35,11 @@ val host_stop_failed : host_stop -> bool
     the turn on purpose, and the Keeper settles them as completed or yielded
     turns, so a transport logs them as stops rather than failures. *)
 
+val prefer_host_stop : previous:host_stop -> host_stop -> host_stop
+(** The stop that decides the turn when overlapping calls return more than
+    one: a failed terminal effect first, then a completed one, then a
+    deferral. Of two equal ones, the earlier. *)
+
 type dynamic_tool_result =
   { success : bool
   ; content : string
@@ -87,9 +92,9 @@ type dynamic_tool =
   ; execution_mode : Yojson.Safe.t -> Agent_core.Tool_contract.execution_mode
     (** Producer scheduling contract. Concurrent calls may overlap; Serial calls
         wait for earlier calls and fence later calls until settlement. *)
-  ; call_effect : Yojson.Safe.t -> Agent_core.Tool.call_effect
-      (** Pure, total producer contract for [call], valid even if [call] fails
-          or is cancelled. It may be evaluated more than once before dispatch. *)
+  ; call_effect : Agent_core.Tool.effect_contract
+      (** Producer contract for [call], valid even if [call] fails or is
+          cancelled. It may be evaluated more than once before dispatch. *)
   ; call : call_id:string -> Yojson.Safe.t -> dynamic_tool_result
   }
 

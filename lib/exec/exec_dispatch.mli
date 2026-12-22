@@ -42,6 +42,11 @@ val resolve_arg : Shell_ir.arg -> string
     executing any command or opening a redirect. *)
 
 
+val max_sandbox_stdin_bytes : int
+(** The most standard input a sandboxed command is given: a runner holds it as
+    one string. A larger file named by a [<] redirect is refused, and a caller
+    that passes [stdin_content] checks its own bytes against this. *)
+
 val monotonic_now : unit -> float
 (** Monotonic seconds elapsed since process start ([Mtime_clock.elapsed_ns]),
     used as the default [?started] epoch for invocation timeout budgets so

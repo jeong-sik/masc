@@ -23,6 +23,7 @@ type execute_input = {
   timeout_sec : float option;
   background : bool;
   endpoint : string option;
+  stdin_result : string option;
 }
 
 type validation_error =
@@ -218,6 +219,23 @@ let requested_endpoint (json : Yojson.Safe.t) =
   | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> Ok None
 ;;
 
+(* Only the form of the id is read here. Whether the store holds it is the
+   dispatcher's question, as an [endpoint]'s name is. *)
+let stdin_result_of_fields ~path fields =
+  let open Result.Syntax in
+  let* sha256 = optional_string ~path fields "stdin_result" in
+  match sha256 with
+  | None -> Ok None
+  | Some sha256 ->
+    (match Tool_output.validate_sha256 sha256 with
+     | Ok () -> Ok (Some sha256)
+     | Error invalid ->
+       result_errorf
+         "%s.stdin_result must be the sha256 of a stored result: %s"
+         path
+         (Tool_output.invalid_sha256_to_string invalid))
+;;
+
 let of_json (json : Yojson.Safe.t) =
   let open Result.Syntax in
   let* fields = assoc_fields ~path:"$" json in
@@ -233,6 +251,7 @@ let of_json (json : Yojson.Safe.t) =
         ; "intent"
         ; "run_in_background"
         ; "endpoint"
+        ; "stdin_result"
         ]
       fields
   in
@@ -248,8 +267,9 @@ let of_json (json : Yojson.Safe.t) =
      ([run_in_background] in config/tools/tool_execute.toml), not a guess. *)
   let background = Option.value background ~default:false in
   let* endpoint = endpoint_of_fields ~path:"$" fields in
+  let* stdin_result = stdin_result_of_fields ~path:"$" fields in
   let* source = source_of_fields ~path:"$" fields in
-  Ok { source; cwd; timeout_sec; intent; background; endpoint }
+  Ok { source; cwd; timeout_sec; intent; background; endpoint; stdin_result }
 ;;
 
 let requests_background json =
@@ -298,7 +318,9 @@ let check_exec ~argv ~cwd =
     check_cwd cwd
 ;;
 
-let validate { source; cwd; timeout_sec = _; intent = _; background = _; endpoint = _ } =
+let validate
+      { source; cwd; timeout_sec = _; intent = _; background = _; endpoint = _; stdin_result = _ }
+  =
   let open Result.Syntax in
   let* () = check_cwd cwd in
   match source with
@@ -377,7 +399,7 @@ let command_to_shell ~sandbox ~cwd { shell; text } =
 
 let to_shell_ir_unvalidated
       ?(sandbox = Masc_exec.Sandbox_target.host ())
-      { source; cwd; timeout_sec = _; intent = _; background = _; endpoint = _ }
+      { source; cwd; timeout_sec = _; intent = _; background = _; endpoint = _; stdin_result = _ }
   =
   (* An argv whose program is a
      shell with [-c] is a command line wearing an argv costume: it takes the

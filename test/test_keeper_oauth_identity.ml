@@ -1569,6 +1569,41 @@ let test_a_superseded_publication_writes_nothing () =
      = Keeper_oauth_pending.Publication_superseded);
   Alcotest.(check int) "only the admitted publication wrote its four entries" 4 !writes
 
+(* A call refused with an old token goes again only as the same login. *)
+let test_renewed_since_follows_a_renewal_and_not_a_new_login () =
+  let provider = load_or_fail atlassian_toml in
+  let table = Keeper_oauth_pending.create ~base_path:"isolated-oauth-test" () in
+  let attempt = in_flight_for provider in
+  let _id = remember_held table ~now:0. ~ttl_sec:600. attempt in
+  let capture () =
+    Keeper_oauth_pending.capture_attachment table ~keeper:"oauth-fixture"
+      ~provider_id:provider.Keeper_oauth_provider.id ~account:Keeper_oauth_account.default in
+  let renewed attachment = Option.is_some (Keeper_oauth_pending.renewed_since attachment) in
+  let renew ~write = ignore (Keeper_oauth_pending.publish_renewal (capture ()) ~write) in
+  let first = capture () in
+  check Alcotest.bool "nothing was renewed" false (renewed first);
+  renew ~write:(fun () -> Ok ());
+  renew ~write:(fun () -> Ok ());
+  check Alcotest.bool "two renewals are the same login" true (renewed first);
+  let before_failure = capture () in
+  renew ~write:(fun () -> Error "disk is full");
+  check Alcotest.bool "a renewal that was not stored is none" false (renewed before_failure);
+  let before_login = capture () in
+  let state = attempt.pending.Keeper_oauth_flow.state in
+  check Alcotest.bool "the callback was admitted" true
+    (Keeper_oauth_pending.take table ~now:1. ~state <> None);
+  check Alcotest.bool "the new login is published" true
+    (match Keeper_oauth_pending.publish_credentials table ~state ~write:(fun _ -> Ok ()) with
+     | Published _ -> true
+     | Publication_superseded | Publication_failed _ -> false);
+  check Alcotest.bool "a new login may be another user" false (renewed before_login);
+  let before_detach = capture () in
+  check Alcotest.bool "the connection was detached" true
+    (Result.is_ok (Keeper_oauth_pending.retire_scope table ~keeper:"oauth-fixture"
+       ~provider_id:provider.Keeper_oauth_provider.id ~account:Keeper_oauth_account.default
+       ~local_delete:(fun () -> Ok ())));
+  check Alcotest.bool "a detached connection is not picked up" false (renewed before_detach)
+
 let test_incomplete_publication_preserves_progress () =
   let provider = load_or_fail atlassian_toml in
   List.iter (fun (interrupted, completed) ->
@@ -4114,6 +4149,8 @@ let () =
             test_a_start_for_another_scope_does_not_refuse_an_earlier_one;
           Alcotest.test_case "a superseded publication writes nothing" `Quick
             test_a_superseded_publication_writes_nothing;
+          Alcotest.test_case "a refused call goes again only as the same login" `Quick
+            test_renewed_since_follows_a_renewal_and_not_a_new_login;
           Alcotest.test_case "incomplete publication preserves step progress" `Quick
             test_incomplete_publication_preserves_progress;
           Alcotest.test_case "publication exception preserves progress and unlocks" `Quick

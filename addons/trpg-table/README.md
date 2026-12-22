@@ -94,7 +94,9 @@ before it is written: the action's reply with the rows and the screen's row
 at its widest, `trpg_table` for every seat and for a Keeper not seated, and
 each request the host then lists. While the campaign is played, the write is
 also measured with each end that may follow it on its own: the operator's,
-and each broken one. A write that does not fit is refused and nothing is
+and each broken one. The worker measures the serialized end time and elapsed
+seconds at their widest independently. Neither reserved value is recorded.
+A write that does not fit is refused and nothing is
 written. An answer the host delivers that does not fit is kept as the lines
 that stand for it (a refused narration, or a seat that holds back), and
 else the campaign ends on that line alone, which the write before made sure

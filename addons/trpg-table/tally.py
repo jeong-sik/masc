@@ -113,9 +113,10 @@ def tally_of(number: int, table: Table) -> Tally:
                  table.rounds_closed, table.narrations_refused, table.opened_at, finished_of(table))
 
 
-def tally_to_json(tally: Tally) -> dict[str, object]:
+def tally_to_json(tally: Tally, *, seconds: float | None = None) -> dict[str, object]:
     """A tally as trpg_table answers it and the campaigns rows hold it. A
-    campaign still being played has a null `result`."""
+    campaign still being played has a null `result`. An end measured before
+    its timestamp is known reserves a width for `seconds` independently."""
     finished = tally.finished
     return {
         "number": tally.number, "campaign": tally.campaign_id, "premise": tally.premise, "goal": tally.goal,
@@ -127,5 +128,5 @@ def tally_to_json(tally: Tally) -> dict[str, object]:
         "rounds": tally.rounds, "refused_narrations": tally.refused, "opened_at": tally.opened_at,
         "result": None if finished is None else {
             **ending_to_json(finished.ending), "ended_at": finished.at,
-            "seconds": finished.at - tally.opened_at, "score": finished.score,
+            "seconds": finished.at - tally.opened_at if seconds is None else seconds, "score": finished.score,
             "opens_next": finished.opens_next, "tracks": tracks_to_json(finished.goal, finished.danger)}}

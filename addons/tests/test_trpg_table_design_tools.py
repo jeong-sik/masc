@@ -265,7 +265,7 @@ class Measured(unittest.TestCase):
         low, high = 1, MOST
         while low < high:
             middle = (low + high) // 2
-            low, high = (low, middle) if self.worker(middle).overflow((), 0, designs, ()) is None else (middle + 1, high)
+            low, high = (low, middle) if self.worker(middle).overflow((), designs, ()) is None else (middle + 1, high)
         self.assertRegex(self.worker(low).room((), designs) or "", "would exceed max_reply_bytes once the campaign ends$")
         self.assertIsNone(self.worker(MOST).room((), designs))
 

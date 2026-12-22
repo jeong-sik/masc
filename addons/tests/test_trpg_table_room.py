@@ -371,6 +371,35 @@ class ToolReplyLimits(unittest.TestCase):
         prefix = 'a"\n한'
         return prefix + "x" * (self.table.limit - len(replies.reply(prefix, response)))
 
+    def test_exact_capacity_for_all_ways_the_campaign_can_end(self):
+        table = self.table
+        self.assertEqual(table.act("open", opening((KEEPER, False)))["status"], "confirmed")
+        narration, = table.requests()
+        self.assertFalse(table.deliver(narration["request_id"], scene())["isError"])
+        worker = table.worker
+        current = worker.flow.table()
+        self.assertIsNotNone(current)
+        designs = worker.flow.designs_now()
+        sizes = []
+        # Serialize the present and all possible single-line ends independently
+        # of the admission check. The wire carries text and structured data.
+        ends = {server.ending(current, escape) for escape in endings.ESCAPES}
+        # A wide timestamp near zero can still subtract to a short duration.
+        # A large negative time makes both numbers occupy their full width.
+        times = (0.0, -sys.float_info.min, -sys.float_info.max, sys.float_info.max)
+        for lines in [(), *((e.Ended(end, at),) for end in ends for at in times)]:
+            after, rows, added = worker.served(lines, designs, dict(watch.WIDEST_ROW))
+            sizes.append(table.size(replies.act_result(server.confirmed(lines, rows))))
+            for caller in (STRANGER, KEEPER):
+                view = {**server.exports.view(after, caller), **added}
+                sizes.append(table.size(replies.keeper_reply(view)))
+            for request in worker.flow.listing_of(after):
+                sizes.append(table.size(replies.listing_result([request])))
+        limit = max(sizes)
+        self.assertIsNone(Table(self.root, limit).worker.holds(()))
+        self.assertIsNotNone(Table(self.root, limit - 1).worker.holds(()))
+        self.assertEqual(worker.flow.table(), current)
+
     def test_design_and_note_are_measured_with_the_actual_id(self):
         for tool, payload, view in [
             ("trpg_design", DESIGN, {"proposal": "1-1", "campaign": 1}),

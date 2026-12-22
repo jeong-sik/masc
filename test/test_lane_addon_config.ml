@@ -2116,6 +2116,59 @@ let observed_operator_path () = with_directory (fun root packages directory ->
   let confined = unwrap (Config.load_file ~packages ~workspace:root ~path) in
   check string "canonical revision" next.revision confined.revision)
 
+let add_sibling parent =
+  let previous = (Unix.stat parent).st_mtime in
+  write (Filename.concat parent "sibling") "";
+  (* Ensure a distinct timestamp on filesystems with coarse clocks too. *)
+  Unix.utimes parent previous (previous -. 1.)
+
+let cached_installation_before_linked_source () = with_directory (fun root physical sources ->
+  let data = Filename.concat root "data" in
+  let host = Filename.concat data "masc" in
+  let packages = Filename.concat host "packages" and lanes = Filename.concat data "lanes" in
+  Unix.mkdir data 0o700;
+  Unix.mkdir host 0o700;
+  Unix.symlink physical packages;
+  Unix.symlink sources lanes;
+  let module C = Lane_addon_carried in
+  let id = C.Candle_appraiser in
+  ignore (place_carried physical id);
+  let path = Filename.concat lanes "appraiser.toml" in
+  write path "id=\"appraiser\"\nrun_id=\"memory\"\npackage=\"candle-appraiser\"\n[binding]\nsources=[]\n";
+  ignore (C.installed_manifest ~packages id |> Result.map_error (C.installation_error_to_string id) |> unwrap);
+  (* The installation saw data/ on the way to masc/packages. Only the
+     declaration uses a link immediately inside data/. *)
+  add_sibling data;
+  let check_again () =
+    let found = unwrap (Config.load_file ~packages ~workspace:root ~path) in
+    check string "installed package through independent links" (C.name id) found.package.id in
+  check_again ();
+  check_again ())
+
+let cached_manifest_before_link () = with_directory (fun root packages directory ->
+  let declare id folder =
+    let path = Filename.concat directory (id ^ ".toml") in
+    write path (Printf.sprintf "id=%S\nrun_id=%S\nmanifest_path=%S\n%s" id id
+      ("../packages/" ^ folder ^ "/lane.toml") msx_binding);
+    path in
+  let make name =
+    let folder = Filename.concat packages name in
+    Unix.mkdir folder 0o700;
+    write (Filename.concat folder "lane.toml") (package ~title:name ()) in
+  make "one";
+  let read path = unwrap (Config.load_file ~packages ~workspace:root ~path) in
+  let first = declare "first" "one" in
+  let held = read first in
+  Unix.symlink "one" (Filename.concat packages "current");
+  add_sibling packages;
+  let second = declare "second" "current" in
+  let confirm () =
+    check string "new alias can use the same manifest" "one" (read second).package.title in
+  confirm ();
+  confirm ();
+  check string "previous value" "one" (Sys.opaque_identity held).package.title;
+  ignore (Sys.opaque_identity first))
+
 let cached_package_under_new_parent () = with_directory (fun root packages _ ->
   let live = Filename.concat packages "live" and old = Filename.concat packages "old" in
   let tree path = Filename.concat path "tree" in
@@ -2157,6 +2210,8 @@ let () = run "Lane Add-on declarative composition"
      test_case "a shared name cannot be a folder and a link" `Quick
        (check_schema_group ~linked:true ~mixed:true ~indirect:false);
      test_case "two incomplete workers cannot form one installation" `Quick two_incomplete_workers_never_make_one_package;
+     test_case "cached manifest before a new alias" `Quick cached_manifest_before_link;
+     test_case "cached installation before a linked source" `Quick cached_installation_before_linked_source;
      test_case "cached package moves under a new parent" `Quick cached_package_under_new_parent;
      test_case "declaration agrees with package after replacement" `Quick declaration_moves_with_package;
      test_case "a link cannot replace its previously resolved parent" `Quick link_below_replaced_directory;

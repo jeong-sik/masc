@@ -26,3 +26,8 @@ val current : t list -> bool
 (** Confirm all names and versions, including the parent identities and
     links shared by the opened files. Check both before returning the
     result of a complete read and before reusing it. *)
+
+val composable : t list -> bool
+(** Recheck cached inputs before combining them with a later observation.
+    A new input may traverse a link in any of their parent directories,
+    so each parent must still have the observed version. *)

@@ -101,12 +101,14 @@ let memo read =
         Hashtbl.add results path result;
         result
 
+type use = Complete | Combining_inputs
+
 (* The same lookup may also acquire a different stored spelling during
    a swap. Check the immediate directory of each alias against every
    traversal of it, including canonical paths read before the alias.
    Keep identity-only checks on unrelated ancestors: a sibling change
    elsewhere, e.g. in the system temporary directory, is not an input. *)
-let parent_checks ~(stat : string -> Unix.stats) ~resolves =
+let parent_checks ~use ~(stat : string -> Unix.stats) ~resolves =
   let memberships = lazy (Hashtbl.create 4) in
   let alias path target =
     let dir = stat (Filename.dirname path) in
@@ -118,7 +120,10 @@ let parent_checks ~(stat : string -> Unix.stats) ~resolves =
     match parent with
     | Directory held ->
         entry.st_kind = Unix.S_DIR &&
-        held.st_dev = entry.st_dev && held.st_ino = entry.st_ino
+        (match use with
+         | Complete -> held.st_dev = entry.st_dev && held.st_ino = entry.st_ino
+         | Combining_inputs ->
+             Version.same_version (Version.version_of_stats entry) (Version.version_of_stats held))
     | Link target -> entry.st_kind = Unix.S_LNK && alias path target
     | Spelling target -> entry.st_kind <> Unix.S_LNK && alias path target
   in
@@ -131,10 +136,10 @@ let parent_checks ~(stat : string -> Unix.stats) ~resolves =
   in
   matches, (fun parents -> not (Lazy.is_val memberships) || List.for_all agrees parents)
 
-let current files =
+let validate use files =
   let stat = memo Unix.lstat and resolve = memo Unix.realpath in
   let matches, agrees =
-    parent_checks ~stat ~resolves:(fun path target -> String.equal target (resolve path)) in
+    parent_checks ~use ~stat ~resolves:(fun path target -> String.equal target (resolve path)) in
   let check {path; resolved; version; parents} =
     let source = Option.value resolved ~default:path in
     Option.fold ~none:true ~some:(fun name -> String.equal name (resolve path)) resolved
@@ -143,6 +148,9 @@ let current files =
   in
   try List.for_all check files && List.for_all (fun file -> agrees file.parents) files
   with Unix.Unix_error _ -> false
+
+let current = validate Complete
+let composable = validate Combining_inputs
 
 module Names = Map.Make (String)
 type entry = Folder of entry Names.t | Contents of string

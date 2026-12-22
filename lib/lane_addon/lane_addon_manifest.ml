@@ -180,7 +180,7 @@ let observe ~path =
       Hashtbl.find_opt manifest_cache path)
   in
   match cached with
-  | Some entry when current entry -> Ok entry
+  | Some entry when Files.composable entry.files -> Ok entry
   | Some _ | None ->
     let tracked_files = ref [] in
     let parse () =

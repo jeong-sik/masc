@@ -168,7 +168,7 @@ let observe_installed ~packages id =
   let cached = Stdlib.Mutex.protect installed_cache_mu (fun () ->
     Hashtbl.find_opt installed_cache key) in
   match cached with
-  | Some entry when Files.current entry.inputs -> Ok entry
+  | Some entry when Files.composable entry.inputs -> Ok entry
   | Some _ | None ->
       let+ verified = inspect folder id in
       Stdlib.Mutex.protect installed_cache_mu (fun () ->

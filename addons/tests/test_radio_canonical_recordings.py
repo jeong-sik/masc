@@ -1440,6 +1440,39 @@ class ProviderResolutionTests(unittest.IsolatedAsyncioTestCase):
         await search.cancel_background_tasks()
         self.assertTrue(decider.closed)
 
+    async def test_storefront_plan_rejection_does_not_cache_failed_isrc_lookup(self):
+        program = ScriptedProgram({"556677": "tier_isrc"})
+        search = TrackSearcher(
+            self.store,
+            allow_youtube=False,
+            allow_live_network=True,
+            apple_token_file=self.apple_file,
+            apple_origin="https://radio.example.org",
+            recording_decider=program,
+        )
+        track = {
+            "id": "spotify:track:2222222222222222222222",
+            "source": TrackSource.SPOTIFY,
+            "artist": "Artist",
+            "title": "TransientSong",
+            "seconds": 0,
+            "isrc": "KRA382400088",
+        }
+        recovered = [{
+            "apple_song": "556677", "seconds": 200, "isrc": track["isrc"],
+            "duration_measured": True,
+        }]
+        with (
+            patch.object(program, "plan", return_value={"rejected": "Unmeasured_reference_duration"}) as plan,
+            patch.object(search, "_lookup_apple_by_isrc_checked_sync", side_effect=[None, recovered]) as lookup,
+        ):
+            self.assertIsNone(await search.resolve_apple_song_for_storefront_async(track, country="KR"))
+            plan.assert_awaited_once()
+            self.assertEqual(plan.await_args.args[0]["duration_s"], 0)
+            hit = await search.resolve_apple_song_for_storefront_async({**track, "seconds": 200}, country="KR")
+            self.assertEqual(hit, {"apple_song": "556677", "seconds": 200, "storefront": "kr"})
+            self.assertEqual(lookup.call_count, 2)
+
     async def test_storefront_apple_song_unmeasured_and_isrc_error_not_cached(self):
         search = TrackSearcher(
             self.store,

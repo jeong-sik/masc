@@ -1611,7 +1611,7 @@ class TrackSearcher:
         if plan is None:
             return None, False
         if "rejected" in plan:
-            return None, True
+            return None, not saw_network_error
         us_bridge_query = plan["plan"]["us_bridge_query"]
 
         # Step 2: Exact storefront search in safe_cc.

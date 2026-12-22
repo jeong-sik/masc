@@ -269,6 +269,8 @@ async def _judge(
     winner = answer["winner"]
     if winner is None:
         return Judged(None, None)
+    if winner["id"] in excluded_ids:
+        return None
     chosen = batch.get(winner["id"])
     return Judged(chosen, winner["tier"]) if chosen is not None else None
 

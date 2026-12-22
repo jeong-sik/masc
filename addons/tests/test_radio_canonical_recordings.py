@@ -1410,11 +1410,12 @@ class ProviderResolutionTests(unittest.IsolatedAsyncioTestCase):
                 self.select_calls += 1
                 assert [c["id"] for c in candidates] == ["111", "222"]
                 assert list(excluded_ids) == ["111"]
+                winner_id = "111" if self.select_calls == 1 else "222"
                 m = {
-                    "id": "222", "tier": "tier_1", "rank": 0, "duration_delta_s": 0,
+                    "id": winner_id, "tier": "tier_1", "rank": 0, "duration_delta_s": 0,
                     "artist_evidence": "primary_artist", "title_evidence": "exact_normalized", "isrc": None,
                 }
-                return {"winner": m, "evaluations": [{"id": "222", "accepted": m}]}
+                return {"winner": m, "evaluations": [{"id": winner_id, "accepted": m}]}
 
             async def close(self):
                 self.closed = True
@@ -1433,10 +1434,11 @@ class ProviderResolutionTests(unittest.IsolatedAsyncioTestCase):
             {"apple_song": "222", "artist": "IU", "title": "Palette", "seconds": 217, "isrc": None, "duration_measured": True},
         ]
         with patch.object(search, "_search_apple_catalog_sync", return_value=rows):
+            self.assertIsNone(await search.resolve_apple_song_for_storefront_async(track, country="KR", exclude_song_id="111"))
             res = await search.resolve_apple_song_for_storefront_async(track, country="KR", exclude_song_id="111")
         self.assertEqual(res, {"apple_song": "222", "seconds": 217, "storefront": "kr"})
-        self.assertEqual(decider.plan_calls, 1)
-        self.assertEqual(decider.select_calls, 1)
+        self.assertEqual(decider.plan_calls, 2)
+        self.assertEqual(decider.select_calls, 2)
         await search.cancel_background_tasks()
         self.assertTrue(decider.closed)
 

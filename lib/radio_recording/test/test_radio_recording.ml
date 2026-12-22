@@ -340,6 +340,68 @@ let test_apple_and_spotify_catalog_plan () =
             plan.us_bridge_query)
     [ R.Apple_music; R.Spotify ]
 
+(* Titles and credits heard on the air, with the answer each needs. *)
+let test_same_recording_cases () =
+  let judge ?channel ?isrc ?cand_isrc (artist, title, seconds) (cand_artist, cand_title, cand_seconds) =
+    match
+      R.evaluate_candidate (yt ?channel ?isrc ~artist ~title seconds) ~excluded_ids:[]
+        (cand ?isrc:cand_isrc ~id:"apple:1" ~artist:cand_artist ~title:cand_title cand_seconds)
+    with
+    | R.Accepted _ -> true
+    | R.Rejected _ -> false
+  in
+  let check want reference candidate got =
+    let (artist, title, _), (cand_artist, cand_title, _) = reference, candidate in
+    Alcotest.(check bool) (String.concat " | " [ artist; title; cand_artist; cand_title ]) want got
+  in
+  let same reference candidate = check true reference candidate (judge reference candidate) in
+  let other reference candidate = check false reference candidate (judge reference candidate) in
+  same ("IU", "Palette", 217) ("IU", "Palette (Official Audio)", 218);
+  List.iter
+    (fun title -> other ("IU", "Palette", 217) ("IU", title, 217))
+    [ "Palette (Live)"; "Palette (라이브)"; "Palette (Cover)"; "Palette (커버)"; "Palette (Karaoke)";
+      "Palette (노래방)"; "Palette (Remix)"; "Palette (Acoustic)"; "Palette (Instrumental)"; "Palette (Inst.)";
+      "Palette (Sped Up)"; "(MR)"; "[MR]"; "{MR}"; "Palette (MR)"; "Palette [MR]"; "Palette {MR}"; "Palette MR";
+      "Palette - MR"; "Palette (MR Version)"; "Palette (MR Ver.)"; "Palette (Live MR)"; "Palette (mr/inst)";
+      "Palette (MR 반주)"; "Palette (MR제거)"; "Palette MR 제거"; "Palette MR 포함" ];
+  List.iter
+    (fun title -> same ("Artist", title, 210) ("Artist", title, 210))
+    [ "Me & Mr Jones"; "Amy Winehouse - Me & Mr Jones"; "AMY WINEHOUSE - ME & MR JONES"; "Mr Jones"; "Mr Blue Sky";
+      "Mr. Brightside"; "Mr. Tambourine Man"; "MR. BIG" ];
+  other ("Artist", "A B", 200) ("Artist", "AB", 200);
+  same ("이지금 [IU Official]", "Palette", 217) ("IU", "Palette", 217);
+  other ("Artist [Official]", "Song", 200) ("Official", "Song", 200);
+  same ("Nirvana", "The Man Who Sold The World (MTV Unplugged)", 218)
+    ("Nirvana", "The Man Who Sold the World (Live Acoustic)", 261);
+  same ("Shigeru Umebayashi", "Yumeji's Theme (화양연화)", 142)
+    ("Shigeru Umebayashi", "Yumeji's Theme - Theme from 'In the Mood for Love'", 145);
+  same ("Nile Rodgers & CHIC", "Good Times (Original 12\" Mix)", 487) ("CHIC", "Good Times", 495);
+  (* A YouTube upload may name the song first. A Topic channel never does. *)
+  let reversed = ("Space Song", "Beach House (OFFICIAL AUDIO)", 321) and song = ("Beach House", "Space Song", 321) in
+  check true reversed song (judge ~channel:"IndieVault" reversed song);
+  check false reversed song (judge ~channel:"Space Song - Topic" reversed song);
+  let isrc = isrc_exn "USRIGHT00001" and cand_isrc = isrc_exn "USWRONG00001" in
+  check false reversed song (judge ~channel:"IndieVault" ~isrc ~cand_isrc reversed song)
+
+let test_strip_leading_artist () =
+  List.iter
+    (fun (artist, title, want) -> Alcotest.(check string) title want (R.strip_leading_artist ~artist title))
+    [ ("Henry Mancini", "Henry Mancini \"Moon River\" (Official Visualizer)", "Moon River");
+      ("Henry Mancini", "Henry Mancini \"Moon River\" (Live)", "Moon River (Live)");
+      ("Henry Mancini", "Henry Mancini 'Don't'", "Don't");
+      ("Henry Mancini", "Henry Mancini 'Don't' (Official Audio)", "Don't");
+      ("Henry Mancini", "Henry Mancini 'Don't", "'Don't");
+      ("Bad Company", "Bad Company", "Bad Company");
+      ("Bad Company", "Bad Company (Official Audio)", "Bad Company (Official Audio)");
+      ("옥상달빛 / Okdal", "옥상달빛 OKDAL 「수고했어, 오늘도」", "수고했어, 오늘도");
+      ("옥상달빛 / Okdal", "옥상달빛 / OKDAL 「수고했어, 오늘도」", "수고했어, 오늘도");
+      ("옥상달빛 / Okdal", "옥상달빛/OKDAL『수고했어, 오늘도』", "수고했어, 오늘도");
+      ("옥상달빛 / Okdal", "옥상달빛 - OKDAL 『수고했어, 오늘도』 (Official Video)", "수고했어, 오늘도");
+      ("옥상달빛 / Okdal", "옥상달빛 OKDAL - (Official Audio)", "옥상달빛 OKDAL - (Official Audio)");
+      ("Okdal / 옥상달빛", "Okdal / 옥상달빛", "Okdal / 옥상달빛");
+      ("Okdal", "Okdal-ish Song", "Okdal-ish Song");
+      ("Foo Bar", "Foo Bar - ...", "Foo Bar - ...") ]
+
 let () =
   Alcotest.run "radio_recording"
     [
@@ -352,5 +414,7 @@ let () =
           Alcotest.test_case "adversarial brackets" `Quick test_adversarial_brackets;
           Alcotest.test_case "isrc mismatch and exclusions" `Quick test_isrc_mismatch_and_exclusions;
           Alcotest.test_case "apple and spotify catalog plans" `Quick test_apple_and_spotify_catalog_plan;
+          Alcotest.test_case "same recording or another one" `Quick test_same_recording_cases;
+          Alcotest.test_case "a title that starts with its artist" `Quick test_strip_leading_artist;
         ] );
     ]

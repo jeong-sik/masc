@@ -24,8 +24,7 @@ let dashboard_runtime_probe_force_min_refresh_sec = 10.0
    timeout and let one unreachable runtime stall the whole dashboard for the
    full window ("runtime-probe 한 번 잡히면 모든 게 다 느려짐"); 5s is a ~10x margin
    over observed metadata latency (<500ms) while cutting the worst-case stall
-   by 3x. The completion-probe ([tool_local_runtime_probe]) keeps its own
-   longer timeout because it does run inference.
+   by 3x.
 
    Caveat: this 5s is a total-request cap that also bounds remote provider
    [/models] endpoints (Messages/Chat APIs reached over the public internet),

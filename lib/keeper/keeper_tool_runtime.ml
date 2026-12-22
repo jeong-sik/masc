@@ -168,7 +168,6 @@ let handle_filesystem ?prepared_edit ?prepared_write ctx descriptor args =
   | Tool_masc_fusion_decision
   | Tool_masc_file_dispatch
   | Tool_masc_wiki_dispatch
-  | Tool_masc_local_runtime_dispatch
   | Tool_lane_addon _
   | Tool_analyze_image | Tool_read_image | Tool_generate_image | Tool_music_render -> None
 ;;
@@ -270,7 +269,6 @@ let handle_shell_ir ctx ~(dispatch : Keeper_shell_tool_command.dispatch) ~defer 
   | Tool_masc_fusion_decision
   | Tool_masc_file_dispatch
   | Tool_masc_wiki_dispatch
-  | Tool_masc_local_runtime_dispatch
   | Tool_lane_addon _
   | Tool_analyze_image | Tool_read_image | Tool_generate_image | Tool_music_render -> None
 ;;
@@ -692,17 +690,6 @@ let handle_in_process ctx descriptor args =
       ~keeper_name:ctx.meta.name
       ~name
       ~args
-  | Tool_masc_local_runtime_dispatch ->
-    Some
-      (Keeper_tool_in_process_runtime.handle_masc_local_runtime_with_outcome
-         ~config:ctx.config
-         ~meta:ctx.meta
-         ?continuation_channel:ctx.continuation_channel
-         ?gate_context:ctx.gate_context
-         ?gate_grant:ctx.gate_grant
-         ~name
-         ~args
-         ())
   | Tool_read_image ->
     Some (Keeper_image_read.handle
       ?turn_sandbox_factory:ctx.turn_sandbox_factory

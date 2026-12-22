@@ -191,43 +191,6 @@ let attach_gate_authorization_to_tool_result authorization result =
     result
 ;;
 
-let with_external_gate_tool_result
-      ~config
-      ~(meta : keeper_meta)
-      ?continuation_channel
-      ?gate_context
-      ?gate_grant
-      ~operation
-      ~input
-      ~call_summary
-      continue
-  =
-  match
-    external_gate_decision
-      ~config
-      ~meta
-      ?continuation_channel
-      ?gate_context
-      ?gate_grant
-      ~operation
-      ~input
-      ~call_summary
-      ()
-  with
-  | Ok authorization ->
-    continue () |> attach_gate_authorization_to_tool_result authorization
-  | Error (Gate_deferred deferred) ->
-    Keeper_gate_deferred_payload.to_tool_result
-      ~tool_name:operation
-      ~start_time:(Tool_timing.start ())
-      deferred
-  | Error (Gate_unavailable blocked) ->
-    tool_result_error
-      ~tool_name:operation
-      ~class_:blocked.failure_class
-      blocked.payload
-;;
-
 let with_external_gate_tool_result_option
       ~config
       ~(meta : keeper_meta)
@@ -1347,42 +1310,6 @@ let handle_analyze_image_with_outcome ?complete ?config ?turn_sandbox_factory
         "Provide a non-empty sandbox image path alone, or an artifact or attachment_id \
          without path.")
   | _ -> invalid "Image analysis arguments must be an object."
-;;
-
-let handle_masc_local_runtime_with_outcome
-      ~(config : Workspace.config)
-      ~(meta : keeper_meta)
-      ?continuation_channel
-      ?gate_context
-      ?gate_grant
-      ~name
-      ~args
-      ()
-  =
-  (* The local-runtime leaves behind this authorizer (runtime verify, the
-     Ollama probe) are not host-replayed and declare no call summary, so their
-     approval rows name the tool and nothing else. *)
-  let authorize_external_effect ~operation ~input ~continue =
-    with_external_gate_tool_result
-      ~config
-      ~meta
-      ?continuation_channel
-      ?gate_context
-      ?gate_grant
-      ~operation
-      ~input
-      ~call_summary:None
-      continue
-  in
-  Tool_local_runtime.dispatch
-    { Tool_local_runtime_core.config
-    ; agent_name = meta.name
-    ; caller = Lane_addon_sources.Keeper meta.name
-    ; authorize_external_effect = Some authorize_external_effect
-    }
-    ~name
-    ~args
-  |> dispatch_option_to_execution ~name
 ;;
 
 (* masc_keeper cluster.  [Keeper_tool_surface] lives in lib/

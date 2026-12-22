@@ -192,13 +192,6 @@ let wiki =
     | Tool_schemas_wiki.Create_page | Tool_schemas_wiki.Update_page -> known L.Persists nothing)
 ;;
 
-let local_runtime =
-  of_name Tool_local_runtime.find_operation (function
-    | Tool_schemas_local_runtime.Verify | Tool_schemas_local_runtime.Ollama_probe
-    | Tool_schemas_local_runtime.Systemone_decide ->
-      known L.Within nothing)
-;;
-
 let voice =
   of_name Keeper_tool_voice_runtime.command_of_string (function
     | Keeper_tool_voice_runtime.Speak -> known L.Posts_elsewhere nothing

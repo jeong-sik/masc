@@ -77,9 +77,6 @@ val job : string -> t
 val wiki : string -> t
 (** [Tool_masc_wiki_dispatch]: {!Tool_schemas_wiki.operation}. *)
 
-val local_runtime : string -> t
-(** [Tool_masc_local_runtime_dispatch]: {!Tool_schemas_local_runtime.operation}. *)
-
 val voice : string -> t
 (** [Tool_voice_dispatch]: {!Keeper_tool_voice_runtime.voice_command}. Speaking
     reaches whoever hears the host or the dashboard: [Posts_elsewhere]. A clip

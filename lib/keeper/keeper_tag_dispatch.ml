@@ -18,7 +18,6 @@ let string_of_tag (tag : Tool_dispatch.module_tag) : string =
   | Mod_wiki -> "wiki"
   | Mod_task -> "task"
   | Mod_plan -> "plan"
-  | Mod_local_runtime -> "local_runtime"
   | Mod_run -> "run"
   | Mod_agent -> "agent"
   | Mod_state -> "state"
@@ -61,7 +60,7 @@ let dispatch
   in
   (* Separate *deliberate caller-misuse rejections* (wrong
      client, wrong surface, deprecated tool) from *runtime/dispatch
-     errors* (Tool_local_runtime non-zero exit, try-catch fallback).
+     errors* (try-catch fallback).
      The [workflow_err] sites below answer caller-misuse: keeper
      used a tool from the wrong surface or context.  [err] uses the
      constructor's explicit [Runtime_failure] fallback where the upstream
@@ -79,16 +78,6 @@ let dispatch
     match tag with
     (* ── Tier A: config + agent_name only ──────────────────────── *)
     | Mod_plan -> Tool_plan.dispatch { config; agent_name } ~name ~args
-    | Mod_local_runtime ->
-      Tool_local_runtime.dispatch
-        ({ Tool_local_runtime_core.config
-         ; agent_name
-         ; caller = Lane_addon_sources.Keeper keeper_name
-         ; authorize_external_effect = None
-         }
-         : Tool_local_runtime_core.context)
-        ~name
-        ~args
     | Mod_run ->
       Tool_run.dispatch { Tool_run.config; agent_name = Some agent_name } ~name ~args
     | Mod_agent -> Tool_agent.dispatch { Tool_agent.config; agent_name } ~name ~args

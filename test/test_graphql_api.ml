@@ -293,7 +293,6 @@ let test_enum_exhaustiveness () =
     ; ( "PatchbayToolCategory"
       , [ "PLAN"
         ; "OPERATOR"
-        ; "RUNTIME"
         ; "RUN"
         ; "AGENT"
         ; "TASK"

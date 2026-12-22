@@ -361,14 +361,6 @@ let test_registered_cluster_model_projections_are_explicit () =
          and the screen's only Keeper-specific line is a false "session is not
          bound" warning. The tool stays registered for MCP/HTTP consumers. *)
       "masc_status"
-      (* Completion-backed runtime verification and the native Ollama timing
-         probe are explicit Admin diagnostics, distinct from
-         [/api/v1/dashboard/runtime-probe], which reads metadata only. Both can
-         load a model or change warm/cache state. Registration is unchanged;
-         the metadata-only dashboard route owns separate [CanReadState]
-         authority. *)
-    ; "masc_runtime_verify"
-    ; "masc_runtime_ollama_probe"
       (* #29681 took these off the model surface after two months of zero
          Keeper calls. Pinned here so the surface cannot quietly regrow: the
          plan tools are an operator's editing surface, and heartbeat, check,
@@ -399,19 +391,6 @@ let test_registered_cluster_model_projections_are_explicit () =
     ; "masc_transition", "keeper_task_claim"
     ; "masc_update_priority", "keeper_task_claim"
     ]
-;;
-
-let test_local_runtime_effect_metadata_is_explicit () =
-  let verify = required_internal_descriptor "masc_runtime_verify" in
-  Alcotest.(check (option bool))
-    "verify is not read-only"
-    (Some false)
-    verify.policy.readonly_hint;
-  let probe = required_internal_descriptor "masc_runtime_ollama_probe" in
-  Alcotest.(check (option bool))
-    "native probe is not read-only"
-    (Some false)
-    probe.policy.readonly_hint
 ;;
 
 let test_keeper_management_projection_is_explicit () =
@@ -2127,45 +2106,6 @@ let test_surface_post_schema_copies_agree () =
     (surface_post_block_cap descriptor_schema = Some expected)
 ;;
 
-let test_probe_schema_declares_the_bounds_it_enforces () =
-  (* The probe refuses probe_runs/max_tokens/ps_timeout_sec outside their
-     ranges (#25006). A caller that cannot read those ranges off the schema
-     learns them from a rejection instead, one wasted round trip per knob,
-     and nothing in the type system ties the two together. *)
-  (* Not [tool_schema_for]: the probe is an operator diagnostic, so it is
-     registered but withheld from the keeper model projection that
-     [surface_tools] is. Read it where it is declared. *)
-  let schema =
-    match
-      List.find_opt
-        (fun (definition : Tool_schemas_local_runtime.definition) ->
-          String.equal definition.schema.name "masc_runtime_ollama_probe")
-        Tool_schemas_local_runtime.definitions
-    with
-    | Some definition -> definition.schema.input_schema
-    | None -> Alcotest.fail "masc_runtime_ollama_probe is not declared"
-  in
-  let bound field key expected =
-    let actual =
-      schema
-      |> Yojson.Safe.Util.member "properties"
-      |> Yojson.Safe.Util.member field
-      |> Yojson.Safe.Util.member key
-    in
-    Alcotest.(check string)
-      (Printf.sprintf "%s declares %s" field key)
-      (Yojson.Safe.to_string (`Int expected))
-      (Yojson.Safe.to_string actual)
-  in
-  bound "probe_runs" "minimum" 1;
-  bound "probe_runs" "maximum" 4;
-  bound "max_tokens" "minimum" 1;
-  bound "max_tokens" "maximum" 128;
-  bound "ps_timeout_sec" "minimum" 1;
-  bound "ps_timeout_sec" "maximum" 30;
-  bound "timeout_sec" "minimum" 1
-;;
-
 let () =
   Alcotest.run
     "keeper_tool_descriptor_registry_integrity"
@@ -2239,10 +2179,6 @@ let () =
             "registered cluster model projections are explicit"
             `Quick
             test_registered_cluster_model_projections_are_explicit
-        ; test_case
-            "local runtime effect metadata is explicit"
-            `Quick
-            test_local_runtime_effect_metadata_is_explicit
         ; test_case
             "Keeper management projection is explicit"
             `Quick
@@ -2396,10 +2332,5 @@ let () =
             "endpoint selection reaches the handler of every file tool"
             `Quick
             test_endpoint_selection_reaches_the_handler_of_every_file_tool
-
-        ; test_case
-            "ollama probe schema declares the bounds it enforces"
-            `Quick
-            test_probe_schema_declares_the_bounds_it_enforces
         ] )
     ]

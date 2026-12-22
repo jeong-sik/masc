@@ -134,7 +134,6 @@ type runtime_handler =
   | Tool_masc_fusion_decision
   | Tool_masc_file_dispatch
   | Tool_masc_wiki_dispatch
-  | Tool_masc_local_runtime_dispatch
   | Tool_analyze_image
   | Tool_read_image
   | Tool_generate_image
@@ -276,7 +275,6 @@ let runtime_handler_to_string = function
   | Tool_masc_fusion_decision -> "tool_masc_fusion_decision"
   | Tool_masc_file_dispatch -> "tool_masc_file_dispatch"
   | Tool_masc_wiki_dispatch -> "tool_masc_wiki_dispatch"
-  | Tool_masc_local_runtime_dispatch -> "tool_masc_local_runtime_dispatch"
   | Tool_analyze_image -> "tool_analyze_image"
   | Tool_read_image -> "tool_read_image"
   | Tool_generate_image -> "tool_generate_image"
@@ -349,7 +347,6 @@ let lane_addon_export = function
   | Tool_masc_fusion_decision
   | Tool_masc_file_dispatch
   | Tool_masc_wiki_dispatch
-  | Tool_masc_local_runtime_dispatch
   | Tool_analyze_image
   | Tool_read_image
   | Tool_generate_image
@@ -421,10 +418,9 @@ let reach_of_handler : runtime_handler -> Keeper_tool_reach.t option = function
      start runs a container, job result reads the store; keeper sandbox
      start/stop drives containers, the other keeper tools stay in MASC; misc
      garbage-collects host volumes, lane act runs in an add-on, the rest stays
-     in MASC; local runtime verify and probe check a runtime that may be on
-     this host, while decide runs a model on it. *)
+     in MASC. *)
   | Tool_voice_dispatch | Tool_keeper_fork_dispatch | Tool_keeper_check_dispatch | Tool_keeper_job_dispatch | Tool_masc_keeper_dispatch
-  | Tool_masc_misc_dispatch | Tool_masc_local_runtime_dispatch ->
+  | Tool_masc_misc_dispatch ->
       None
 ;;
 
@@ -696,7 +692,6 @@ let descriptor
       | Tool_masc_fusion_decision
       | Tool_masc_file_dispatch
       | Tool_masc_wiki_dispatch
-      | Tool_masc_local_runtime_dispatch
       | Tool_analyze_image | Tool_read_image | Tool_generate_image | Tool_music_render ) ->
         Ordinary ordinary_execution_mode
   in
@@ -1590,8 +1585,7 @@ let masc_workspace_descriptor
     ()
 ;;
 
-(* Additional cluster descriptor helpers (misc / agent_timeline /
-   local_runtime). *)
+(* Additional cluster descriptor helpers (misc / agent_timeline). *)
 let masc_misc_descriptor
     ?(keeper_model_projection = Internal_name)
     ?ordinary_execution_mode
@@ -1833,40 +1827,6 @@ let masc_wiki_descriptor (definition : Tool_schemas_wiki.definition) =
 
 let masc_wiki_descriptors =
   List.map masc_wiki_descriptor Tool_schemas_wiki.definitions
-;;
-
-let masc_local_runtime_descriptor
-      (definition : Tool_schemas_local_runtime.definition) =
-  let schema = definition.schema in
-  let execution_policy =
-    Tool_schemas_local_runtime.execution_policy definition.operation
-  in
-  let policy =
-    policy ~readonly:execution_policy.read_only ()
-  in
-  (* Operator diagnostics: registered in the catalog, never in the Keeper
-     model's per-turn tool list. Both operations can load a model and need
-     Admin. The metadata-only dashboard runtime probe has its own
-     [CanReadState] route and does not reuse these tool identities. *)
-  in_process_descriptor_with_schema_source
-    ~capability_identity:Internal_name_identity
-    ~keeper_model_projection:Operator_only
-    ~input_schema_source:Canonical_registry
-    ~input_schema:schema.input_schema
-    ~id:
-      ("masc.local_runtime."
-       ^ Tool_schemas_local_runtime.operation_id definition.operation)
-    ~name:schema.name
-    ~description:schema.description
-    ~handler:Tool_masc_local_runtime_dispatch
-    ~policy
-    ()
-;;
-
-let masc_local_runtime_descriptors =
-  List.map
-    masc_local_runtime_descriptor
-    Tool_schemas_local_runtime.definitions
 ;;
 
 let internal_descriptors : t list =
@@ -2720,7 +2680,6 @@ let internal_descriptors : t list =
   ]
   @ masc_board_descriptors
   @ masc_wiki_descriptors
-  @ masc_local_runtime_descriptors
 ;;
 
 let all_descriptors () = public_descriptors @ internal_descriptors

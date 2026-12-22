@@ -541,17 +541,6 @@ val handle_masc_keeper_with_outcome
   -> unit
   -> Keeper_tool_execution.t
 
-val handle_masc_local_runtime_with_outcome
-  :  config:Workspace.config
-  -> meta:Keeper_meta_contract.keeper_meta
-  -> ?continuation_channel:Keeper_continuation_channel.t
-  -> ?gate_context:(unit -> Keeper_gate.causal_context)
-  -> ?gate_grant:Keeper_gate.cycle_grant
-  -> name:string
-  -> args:Yojson.Safe.t
-  -> unit
-  -> Keeper_tool_execution.t
-
 module For_testing : sig
   val discord_live_read_view :
     mode:string -> Yojson.Safe.t -> (Yojson.Safe.t, string) result

@@ -102,14 +102,6 @@ let init_tool = with_required_permission Masc_domain.CanInit mutating_tool
 let reset_tool = with_required_permission Masc_domain.CanReset mutating_tool
 let admin_tool = with_required_permission Masc_domain.CanAdmin mutating_tool
 
-let local_runtime_tool operation =
-  let policy = Local_runtime_tool_policy.execution_policy operation in
-  with_execution_policy
-    ~readonly:policy.read_only
-    ~idempotent:policy.idempotent
-    (default_metadata ~required_permission:policy.required_permission)
-;;
-
 let hidden_runtime_tool reason meta =
   {
     meta with
@@ -312,10 +304,6 @@ let catalog_rows : (string * Keeper_access_scope.column * metadata) list =
     (* Confirming runs the staged action without checking its permission
        again, so it takes the permission staging did. *)
     ("masc_operator_confirm", Resolves_keeper, with_required_permission Masc_domain.CanAdmin broadcast_tool);
-    ("masc_runtime_verify", No_keeper, local_runtime_tool Local_runtime_tool_policy.Verify);
-    ( "masc_runtime_ollama_probe"
-    , No_keeper, local_runtime_tool Local_runtime_tool_policy.Ollama_probe );
-    ("masc_decide", No_keeper, local_runtime_tool Local_runtime_tool_policy.Systemone_decide);
     ("masc_board_hearths", No_keeper, read_state_tool);
     ("masc_board_search", No_keeper, read_state_tool);
     ("masc_board_profile", No_keeper, read_state_tool);

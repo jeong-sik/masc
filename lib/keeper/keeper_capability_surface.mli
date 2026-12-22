@@ -67,7 +67,7 @@ val create
   -> t
 
 val create_with_policy
-  :  masc_enabled:bool
+  :  masc_tools:Keeper_masc_tools.t
   -> tool_deny:string list
   -> sandbox_profile:Keeper_types_profile_sandbox.sandbox_profile
   -> skill_names:string list option
@@ -98,7 +98,7 @@ val create_with_descriptors
   -> t
 
 val create_with_descriptors_policy
-  :  masc_enabled:bool
+  :  masc_tools:Keeper_masc_tools.t
   -> tool_descriptors:Keeper_tool_descriptor.t list
   -> tool_deny:string list
   -> sandbox_profile:Keeper_types_profile_sandbox.sandbox_profile
@@ -109,8 +109,9 @@ val create_with_descriptors_policy
 (** Use the same frozen descriptor objects that projected the Skill catalog
     and inventory. Profile denial is applied here. *)
 
-val masc_enabled : t -> bool
-(** Whether MASC host/built-in tools are permitted on this surface. *)
+val masc_tools : t -> Keeper_masc_tools.t
+(** The set this surface was frozen with. Under [Board_reads] every other
+    tool's row reads [Denied_by_profile] and no Skill is offered. *)
 
 val find_descriptor_by_id : t -> string -> Keeper_tool_descriptor.t option
 val find_descriptor_by_name : t -> string -> Keeper_tool_descriptor.t option

@@ -1403,6 +1403,40 @@ streaming = true
                 true
                 (Masc.Keeper_runtime.autoboot_exclusion_reason cfg "unregistered-keeper"
                  = Some Masc.Keeper_runtime.Autoboot_disabled);
+              (* Which MASC tools a turn gets comes from who owns the Keeper;
+                 the definition cannot widen it. *)
+              let masc_tools ?masc_tools_enabled keeper_name =
+                Masc.Keeper_meta_contract.masc_tools_for ~keeper_name ~masc_tools_enabled
+              in
+              Alcotest.(check bool) "a person's Keeper gets the Board reads" true
+                (masc_tools alice.engine_name = Masc.Keeper_masc_tools.Board_reads
+                 && masc_tools ~masc_tools_enabled:true alice.engine_name
+                    = Masc.Keeper_masc_tools.Board_reads);
+              let delivered ?(effects = Effect_scope.all) tools =
+                Driver.delivers_masc_tools
+                  (Driver.Person_keeper_turn
+                     { owner = alice.user_id
+                     ; keeper_id = alice.keeper_id
+                     ; engine_name = alice.engine_name
+                     ; channel = Channel.Direct
+                     ; stored_scope =
+                         { Authorization_scope.all with allowed_effects = effects }
+                     ; pat = Pat_binding.Not_pat
+                     })
+                  tools
+              in
+              Alcotest.(check (list bool))
+                "her turn gets the Board reads, never a wider set, and none for a \
+                 token that may not read state"
+                [ true; false; false ]
+                [ delivered Masc.Keeper_masc_tools.Board_reads
+                ; delivered Masc.Keeper_masc_tools.Full
+                ; delivered
+                    ~effects:(Effect_scope.only (Effect.Set.singleton Effect.Invoke_model))
+                    Masc.Keeper_masc_tools.Board_reads
+                ];
+              Alcotest.(check bool) "a Keeper the log does not hold gets none" true
+                (masc_tools "unregistered-keeper" = Masc.Keeper_masc_tools.No_tools);
               let standing reading (person : person_fixture) =
                 match
                   Access.patch_owner_standing_of reading (User_id.to_string person.user_id)
@@ -1541,6 +1575,8 @@ streaming = true
                  Alcotest.(check bool) "disabled keeper matches bob" true
                    (Keeper_id.equal keeper_id bob.keeper_id)
                | _ -> Alcotest.fail "expected Owner_disabled after disabling bob");
+              Alcotest.(check bool) "a disabled person's Keeper gets none" true
+                (masc_tools bob.engine_name = Masc.Keeper_masc_tools.No_tools);
               let after = Access.read_once () in
               Alcotest.(check (list string))
                 "a disabled person's patches send no rows; an earlier reading still \

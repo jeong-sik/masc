@@ -1366,7 +1366,8 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
        (a completion review, a Slack guest) runs without them, and a review
        runs under a disposable name that has no TOML to read. A turn that gets
        no masc tool (a runtime without tool support, [tools.masc_enabled =
-       false], a person Keeper turn) gets no declared server either. *)
+       false]) gets no declared server either, and neither does a turn of a
+       Keeper that is not the operator's: it has Board reads and nothing else. *)
     let mcp_servers =
       match input_source, host_dynamic_tools, mcp_servers with
       | Keeper_request_source.Sessionless _, _, _
@@ -1375,6 +1376,12 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
         Log.Keeper.warn
           ~keeper_name
           "declared MCP servers are not launched: this turn has no masc tool";
+        []
+      | Keeper_request_source.Keeper_history _, _ :: _, _ :: _
+        when not (Keeper_meta_contract.is_operator_keeper_or_single_user keeper_name) ->
+        Log.Keeper.warn
+          ~keeper_name
+          "declared MCP servers are not launched: this Keeper is not the operator's";
         []
       | Keeper_request_source.Keeper_history _, _ :: _, _ :: _ -> mcp_servers
     in

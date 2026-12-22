@@ -1454,6 +1454,12 @@ let masc_board_descriptors =
   List.map masc_board_descriptor Tool_name.Board_name.all
 ;;
 
+let board_name (descriptor : t) =
+  if descriptor.runtime_handler == Tool_board_dispatch
+  then Tool_name.Board_name.of_string descriptor.internal_name
+  else None
+;;
+
 let voice_descriptor ?ordinary_execution_mode name ~readonly =
   cluster_descriptor
     ?ordinary_execution_mode

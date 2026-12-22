@@ -33,6 +33,7 @@ type t =
   ; tool_delivery : tool_delivery
   ; native_posture : Runtime_native_tools.posture option
   ; masc_enabled : bool
+        (** Whether the turn gets any MASC tool; {!tools} says which. *)
   ; skill_names : string list option
         (** [None] means all; [Some []] means the profile explicitly selects none. *)
   ; tool_deny : string list
@@ -102,8 +103,8 @@ module For_testing : sig
     (t, projection_error) result
   (** Pure projection seam over one captured turn authority and snapshot. *)
 
-  val project_with_masc_enabled :
-    masc_enabled:bool ->
+  val project_with_masc_tools :
+    masc_tools:Keeper_masc_tools.t ->
     keeper_name:string ->
     runtime_id:string ->
     skills_left_out:string list ->

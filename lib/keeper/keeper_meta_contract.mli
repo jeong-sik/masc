@@ -144,10 +144,21 @@ type keeper_meta = {
   keeper_id : Keeper_id.Uid.t option;
 }
 
-val effective_masc_tools_enabled : keeper_meta -> bool
-(** Whether this Keeper exposes or may dispatch MASC host/built-in tools.
-    Operator Keepers default to [true] when [tools.masc_enabled] is unset;
-    [Multi_account] always fails closed to [false]. *)
+val is_operator_keeper_or_single_user : string -> bool
+(** Whether the Keeper of this name is the operator's. [false] for a person's
+    Keeper, for a name the authorization log does not hold, and while that log
+    cannot be read. *)
+
+val masc_tools_for :
+  keeper_name:string -> masc_tools_enabled:bool option -> Keeper_masc_tools.t
+(** The MASC tools this Keeper's turn gets. An operator's Keeper gets all of
+    them unless [tools.masc_enabled] is [false]. A Keeper whose owner is an
+    active person gets the Board reads, whatever its definition says. Every
+    other Keeper gets none, and so does each while the authorization log
+    cannot be read. *)
+
+val masc_tools : keeper_meta -> Keeper_masc_tools.t
+(** {!masc_tools_for} this Keeper's name and effective setting. *)
 
 (** Sanctioned generic unpause transform. Clears the pause bit together
     with any latched reason. *)

@@ -327,6 +327,28 @@ let keeper_name_of_walk_owner = function
   | Patch_walk { host; patch_id = _; walk_id = _ } -> Some host
   | One_shot_walk -> None
 
+let delivers_masc_tools walk_owner masc_tools =
+  match walk_owner with
+  (* A guest walk has no tools: this gate empties both [tools] and
+     [agent_core_tools]. Tools for the guests of an operator Keeper come
+     with a patch's walk, which runs as a [Patch_walk] (RFC guest walk
+     §3.7). *)
+  | Fork_walk _ | Guest_walk (Person_host _ | Operator_host _) -> false
+  (* A person's Keeper reads the Board, and only for a request that may read
+     state itself: a token without [read_state] cannot read it through the
+     Keeper. Tools built from any wider set are dropped whole. *)
+  | Person_keeper_turn { stored_scope; _ } ->
+    (match masc_tools with
+     | Keeper_masc_tools.Board_reads ->
+       Authz_types.Effect_scope.mem
+         Authz_types.Effect.Read_state
+         stored_scope.Authz_types.Authorization_scope.allowed_effects
+     | Keeper_masc_tools.Full | Keeper_masc_tools.No_tools -> false)
+  (* A patch walk's tools are the closures [run_patch_walk] builds from its
+     walk's declaration, the only way a [Patch_walk] owner is made. *)
+  | Fleet_keeper_turn _ | Patch_walk _ | One_shot_walk -> Keeper_masc_tools.any masc_tools
+;;
+
 let account_request walk_owner ~runtime_id =
   match walk_owner with
   | Fleet_keeper_turn { keeper_name } ->
@@ -2570,7 +2592,7 @@ let run_named
        argument asks nobody. Callers that mean "no system prompt" now say so
        (#33862). *)
     ~system_prompt
-    ?(masc_enabled = true)
+    ?(masc_tools = Keeper_masc_tools.Full)
     ?(tools = [])
     ?(loading_plan = Keeper_official_client_host.All_on_demand)
     ~agent_core_tools
@@ -2667,19 +2689,7 @@ let run_named
     | Fleet_keeper_turn _ | Person_keeper_turn _ | Guest_walk _ | One_shot_walk ->
       required_native_posture
   in
-  let masc_tools_enabled =
-    masc_enabled
-    &&
-    match walk_owner with
-    (* A guest walk has no tools: this gate empties both [tools] and
-       [agent_core_tools]. Tools for the guests of an operator Keeper come
-       with a patch's walk, which runs as a [Patch_walk] (RFC guest walk
-       §3.7). *)
-    | Person_keeper_turn _ | Fork_walk _ | Guest_walk (Person_host _ | Operator_host _) -> false
-    (* A patch walk's tools are the closures [run_patch_walk] builds from its
-       walk's declaration, the only way a [Patch_walk] owner is made. *)
-    | Fleet_keeper_turn _ | Patch_walk _ | One_shot_walk -> true
-  in
+  let masc_tools_enabled = delivers_masc_tools walk_owner masc_tools in
   let tools = if masc_tools_enabled then tools else [] in
   let agent_core_tools = if masc_tools_enabled then agent_core_tools else [] in
   let loading_plan =
@@ -4696,7 +4706,7 @@ let run_fork ~workspace ~recheck ~owner ~runtime_id ~system_prompt ~goal =
     run_named ~runtime_id ~keeper_name ~walk_owner:(Fork_walk {keeper_name=owner}) ~on_checkpoint_prepared
       ~base_path ~media_store:(Tool_blob_media_store.of_base_path ~base_path)
       ~goal ~input_source:Keeper_request_source.(Sessionless Fork_snapshot)
-      ~system_prompt ~masc_enabled:false ~agent_core_tools:[]
+      ~system_prompt ~masc_tools:Keeper_masc_tools.No_tools ~agent_core_tools:[]
       ~required_native_posture:Runtime_native_tools.Native_none
       ~initial_messages:[] ~raw_trace:None ~sw ())
 ;;

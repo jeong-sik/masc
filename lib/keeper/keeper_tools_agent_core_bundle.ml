@@ -405,9 +405,10 @@ let make_tool_bundle_for_capability_surface
   let terminal_effect_state =
     Atomic.make (initial_terminal_effect_state gate_replay_inputs)
   in
-  let masc_tools_enabled =
-    Keeper_meta_contract.effective_masc_tools_enabled meta
-    && Keeper_capability_surface.masc_enabled capability_surface
+  (* Skills, attached services and the loader come with the full set only. *)
+  let full_masc_tools =
+    Keeper_masc_tools.is_full (Keeper_meta_contract.masc_tools meta)
+    && Keeper_masc_tools.is_full (Keeper_capability_surface.masc_tools capability_surface)
   in
   let mark_deferred_tool_result () =
     ignore
@@ -702,7 +703,7 @@ let make_tool_bundle_for_capability_surface
   let attached_service_tools = gated_tools Requires_attached_service in
   let descriptor_tools = List.map fst descriptor_tools_with_loading in
   let* skill_tools_with_loading =
-    if not masc_tools_enabled
+    if not full_masc_tools
     then Ok []
     else
       match listed_instruction_skills with
@@ -763,7 +764,7 @@ let make_tool_bundle_for_capability_surface
      and that set is part of a resumable session's identity, so a listing
      would name tools they can never make callable. *)
   let identity_offered =
-    if not masc_tools_enabled
+    if not full_masc_tools
     then []
     else
       match identity_surface with
@@ -785,7 +786,9 @@ let make_tool_bundle_for_capability_surface
      The listing does not record which source a tool came from, and the model
      is not told. Holding a tool back is a property of the tool. *)
   let deferrable = function
-    | Tool_definition_toml.Deferrable -> true
+    (* Without the full set the turn has no loader, so a tool held back could
+       never be called. *)
+    | Tool_definition_toml.Deferrable -> full_masc_tools
     | Tool_definition_toml.Always_loaded -> false
   in
   let deferred_builtin_tools, always_loaded_builtin_tools =
@@ -816,7 +819,7 @@ let make_tool_bundle_for_capability_surface
     }
   in
   let identity_listing_data =
-    if not masc_tools_enabled
+    if not full_masc_tools
     then None
     else
       match identity_surface with

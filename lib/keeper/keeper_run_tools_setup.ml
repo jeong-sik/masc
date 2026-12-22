@@ -360,10 +360,10 @@ let prepare_agent_setup
             (Skill_catalog_snapshot.identity_to_yojson diagnostic.identity))
          (Keeper_skill_catalog.error_to_string diagnostic.error))
     preparation.diagnostics;
-  let masc_enabled = Keeper_meta_contract.effective_masc_tools_enabled meta in
+  let masc_tools = Keeper_meta_contract.masc_tools meta in
   let capability_surface =
     Keeper_capability_surface.create_with_descriptors_policy
-      ~masc_enabled
+      ~masc_tools
       ~tool_descriptors
       ~tool_deny:profile_defaults.Keeper_types_profile.tool_deny
       ~sandbox_profile:meta.sandbox_profile
@@ -440,7 +440,7 @@ let prepare_agent_setup
      Atlassian before it could start would fail whenever Atlassian was slow,
      for a question whose answer changes about never. *)
   let identity_offering =
-    if masc_enabled
+    if Keeper_masc_tools.is_full masc_tools
     then
       Keeper_identity_tools.for_turn
         ~base_path:config.Workspace.base_path

@@ -15,7 +15,7 @@ let pp_error = Discord_rest_client.pp_error
 
 (* ── Text chunking helpers ────────────────────────────────────────── *)
 
-let send_message ?clock ~token ~channel_id ?reply_to_message_id ~content () =
+let send_message ~authorize ?clock ~token ~channel_id ?reply_to_message_id ~content () =
   let content = Observability_redact.redact_text content in
   let limit = Discord_rest_client.message_content_limit in
   let rec send rest =
@@ -24,7 +24,7 @@ let send_message ?clock ~token ~channel_id ?reply_to_message_id ~content () =
       let chunk, remaining =
         Discord_rest_client.split_at_codepoint rest ~limit
       in
-      match Discord_rest_client.with_rate_limit_wait ?clock (fun () ->
+      match Discord_rest_client.with_rate_limit_wait ~authorize ?clock (fun () ->
         Discord_rest_client.send_message ?clock ~token ~channel_id
           ?reply_to_message_id ~content:chunk ()) with
       | Ok _ -> send remaining
@@ -228,7 +228,7 @@ let review_parts writes =
 let uploads (first : Rich.file) rest =
   first.upload, List.map (fun (file : Rich.file) -> file.upload) rest
 
-let adapter_loop_with_transport ?reply_to_message_id ~events ~post_message
+let adapter_loop_with_transport ?(authorize = fun () -> Ok ()) ?reply_to_message_id ~events ~post_message
     ~edit_message ~delete_message ~send_message ~send_embed
     ?destination ?send_files ?show_activity ?clock ?base_url ?release_reply
     ?now
@@ -237,6 +237,13 @@ let adapter_loop_with_transport ?reply_to_message_id ~events ~post_message
        its value. Tests inject [fresh_nonce]. *)
     ?(fresh_nonce = Discord_rest_client.fresh_nonce)
     ?(on_visible_reply = fun ~answer:_ _ -> ()) ?(on_send_result = fun _ -> ()) () =
+  (* Each closure checks at invocation, including after a provider wait.
+     Keep prior receipts intact if authorization changes between parts. *)
+  let attempt send = Rest.if_authorized ~authorize send in
+  let post_message ~reply_to_message_id ~nonce ~content =
+    attempt (fun () -> post_message ~reply_to_message_id ~nonce ~content) in
+  let edit_message ~message_id ~content =
+    attempt (fun () -> edit_message ~message_id ~content) in
   let pacing = Pacing.create ?now () in
   let limited = ref None in
   let wait =
@@ -250,7 +257,7 @@ let adapter_loop_with_transport ?reply_to_message_id ~events ~post_message
     | Rate_limited { retry_after_sec; _ } ->
       limited := Some error;
       Pacing.defer pacing ~seconds:retry_after_sec
-    | Network _ | Http_status _ | Discord_api _ | Other _ -> ()
+    | Delivery_withdrawn | Delivery_unverified | Network _ | Http_status _ | Discord_api _ | Other _ -> ()
   in
   (* A required write must either wait for the provider or return the
      refusal. It cannot bypass a long Retry-After or block without bound. *)
@@ -282,7 +289,7 @@ let adapter_loop_with_transport ?reply_to_message_id ~events ~post_message
   in
   let post_reply = post_message ~reply_to_message_id in
   let send_reply ~content =
-    after_backoff (fun () -> send_message ~reply_to_message_id ~content)
+    after_backoff (fun () -> attempt (fun () -> send_message ~reply_to_message_id ~content))
   in
   let receipt = ref Connector_laws.No_receipt in
   let record outcome = receipt := Connector_laws.record_part !receipt outcome in
@@ -303,19 +310,27 @@ let adapter_loop_with_transport ?reply_to_message_id ~events ~post_message
     let body, activity = final_parts ~text ~trail in
     let from_selected response = Some response = selected in
     let head content =
-      let patch mid =
-        finally_write (fun () -> edit_message ~message_id:mid ~content)
+      let patch ~may_exist mid =
+        let result = finally_write (fun () -> edit_message ~message_id:mid ~content) in
+        (* The token holder may take back its own draft after a route
+           change. A failed deletion leaves the earlier visibility unknown. *)
+        let deleted = match result with
+          | Error (Rest.Delivery_withdrawn | Rest.Delivery_unverified) ->
+            Result.is_ok (finally_write (fun () -> delete_message ~message_id:mid))
+          | Ok () | Error (Network _ | Http_status _ | Discord_api _ | Rate_limited _ | Other _) ->
+            false
+        in
+        observe ~may_exist:(may_exist && not deleted) result
       in
       match message with
       | Not_requested | Preview_refused -> observe (send_reply ~content)
       | Created { id; held_response; _ } ->
-        observe ~may_exist:(Option.fold ~none:false ~some:from_selected held_response)
-          (patch id)
+        patch ~may_exist:(Option.fold ~none:false ~some:from_selected held_response) id
       | Unanswered retry ->
         (* The nonce can return a shorter draft or a new message containing
            the full text. Only a successful PATCH confirms the head. *)
         match finally_write (fun () -> post_reply ~nonce ~content) with
-        | Ok mid -> observe ~may_exist:true (patch mid)
+        | Ok mid -> patch ~may_exist:true mid
         | Error error ->
           Log.Keeper.warn "keeper_chat_discord: final POST failed: %s"
             (Format.asprintf "%a" Rest.pp_error error);
@@ -382,7 +397,7 @@ let adapter_loop_with_transport ?reply_to_message_id ~events ~post_message
         | Upload (Complete_text, _, _) | Embed _ | Refused _ -> media_only
       in
       let send request =
-        let result = finally_write request in
+        let result = finally_write (fun () -> attempt request) in
         if required then observe result else result
       in
       let refuse error =
@@ -424,7 +439,7 @@ let adapter_loop_with_transport ?reply_to_message_id ~events ~post_message
     match show_activity with
     | None -> ()
     | Some show ->
-        (match show () with
+        (match attempt show with
          | Ok () -> ()
          | Error err when not !activity_error_logged ->
              activity_error_logged := true;
@@ -483,7 +498,7 @@ let adapter_loop_with_transport ?reply_to_message_id ~events ~post_message
           let message =
             match error with
             | Rest.Rate_limited _ -> Pacing.sent pacing; message
-            | Network _ | Http_status _ | Discord_api _ | Other _ ->
+            | Delivery_withdrawn | Delivery_unverified | Network _ | Http_status _ | Discord_api _ | Other _ ->
               if Rest.rejected_before_effect error then refused else Unanswered uncertain
           in
           continue ~ownership ~draft ~message ()
@@ -637,7 +652,7 @@ let adapter_loop_with_transport ?reply_to_message_id ~events ~post_message
             in
             let text = Option.value reply_text ~default:"" in
             if text = "" && parts = [] then Ok ()
-            else Review.release review ~text ~parts ~private_refs:!private_refs
+            else attempt (fun () -> Review.release review ~text ~parts ~private_refs:!private_refs)
         in
         let send_released () =
           let text_result = terminal_step () in
@@ -656,7 +671,8 @@ let adapter_loop_with_transport ?reply_to_message_id ~events ~post_message
         in
         (match released with
          | Ok () -> send_released ()
-         | Error err ->
+         | Error ((Rest.Delivery_withdrawn | Delivery_unverified) as err) -> on_send_result (Error err)
+         | Error ((Network _ | Http_status _ | Discord_api _ | Rate_limited _ | Other _) as err) ->
            withhold ~message ~nonce ~text:Keeper_chat_run_signal.answer_not_sent_notice err);
         Keeper_chat_events.reader_gone events
     | External_effect_completed _ ->
@@ -794,18 +810,26 @@ let adapter_loop_with_transport ?reply_to_message_id ~events ~post_message
            refresh_loop ())
   | _ -> run ()
 
-let adapter_loop ~clock ~token ~channel_id ~base_path ~keeper_name ?reply_to_message_id ~events ?base_url ?release_reply
+let adapter_loop ~clock ~token ~channel_id ~parent_channel_id ~guild_id ~base_path ~keeper_name
+    ?reply_to_message_id ~events ?base_url ?release_reply
     ?on_visible_reply ?(on_send_result = fun _ -> ()) () =
-  adapter_loop_with_transport ?reply_to_message_id ~events
+  let installed () =
+    Rest.permission (Channel_gate_discord_state.current_installation ~base_path ~token) in
+  let authorize () =
+    Result.bind (Channel_gate_discord_state.check_recipient ~base_path ~keeper_name
+      ~channel_id ~parent_channel_id ~guild_id) installed
+  in
+  adapter_loop_with_transport ~authorize ?reply_to_message_id ~events
     ~post_message:(fun ~reply_to_message_id ~nonce ~content ->
       Discord_rest_client.send_message ~clock ~token ~channel_id ~content
         ?reply_to_message_id ~nonce ())
     ~edit_message:(fun ~message_id ~content ->
       edit_message ~clock ~token ~channel_id ~message_id ~content ())
     ~delete_message:(fun ~message_id ->
-      Discord_rest_client.delete_message ~clock ~token ~channel_id ~message_id ())
+      Rest.if_authorized ~authorize:installed (fun () ->
+        Discord_rest_client.delete_message ~clock ~token ~channel_id ~message_id ()))
     ~send_message:(fun ~reply_to_message_id ~content ->
-      send_message ~clock ~token ~channel_id ?reply_to_message_id ~content ())
+      send_message ~authorize ~clock ~token ~channel_id ?reply_to_message_id ~content ())
     ~send_embed:(fun ~reply_to_message_id embed ->
       Discord_rest_client.send_embed_message ~clock ~token ~channel_id ~content:""
         ?reply_to_message_id ~embeds:[embed] ()

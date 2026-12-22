@@ -11,6 +11,7 @@ from pathlib import Path
 import re
 
 from campaigns import Empty, Finish, Open, Over, Picture, Play, Playing, Request, State, next_number
+from designs import FOLDER as DESIGNS, DesignLog
 from endings import Ending
 from events import CampaignOpened, Ended, Event, PictureDrawn, PictureRefused
 from records import LogError
@@ -74,6 +75,7 @@ class Campaigns:
         # The Add-on's folder, which holds the campaign folders and the design log.
         self.state_dir = state
         self.folder = state / FOLDER
+        self.designs = DesignLog(self.folder / DESIGNS, state_dir=state)
         self.root = self.folder / CAMPAIGNS
         self._logs: dict[int, Log] = {}
         # Closed campaigns discard their events. An answer to the last

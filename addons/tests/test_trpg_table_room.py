@@ -25,6 +25,10 @@ PACKAGE = Path(__file__).resolve().parents[1] / "trpg-table"
 sys.path.insert(0, str(PACKAGE))
 sys.path.insert(0, str(PACKAGE.parent))
 from campaign_folders import Campaigns  # noqa: E402
+import designs  # noqa: E402
+from frames import Frames, Page  # noqa: E402
+import table as campaign_log  # noqa: E402
+from test_trpg_table_worker import DESIGN  # noqa: E402
 import endings  # noqa: E402
 import events as e  # noqa: E402
 from flow import Flow, Lines, Prompts  # noqa: E402
@@ -75,7 +79,7 @@ class Table:
         self.state, self.limit = state, limit
         prompts = server.Prompts(server.template_of((PACKAGE / "prompts" / "narrate.md").read_text(encoding="utf-8")),
                                  server.draws.prompt_of((PACKAGE / "prompts" / "draw.md").read_text(encoding="utf-8")))
-        self.worker = server.Worker(state, prompts, limit, self.screen)
+        self.worker = server.Worker(Campaigns(state), prompts, limit, self.screen)
 
     @staticmethod
     def screen() -> dict[str, object]:
@@ -287,6 +291,48 @@ class AppendReceipts(unittest.TestCase):
         other.write_bytes(b'{"n":3}\n{"n":2}\n')
         other.replace(log.path)
         self.assertEqual(log.read(), [3, 2])
+
+    def test_a_design_depends_on_the_synced_number_of_the_next_campaign(self):
+        sync = os.fsync
+        path = self.table.worker.flow.campaigns.log(1).path
+
+        def fail(fd):
+            if path.exists() and os.path.samestat(path.stat(), os.fstat(fd)):
+                raise OSError(errno.EIO, "campaign sync failed")
+            return sync(fd)
+
+        with patch("os.fsync", fail):
+            self.start("outcome_unknown")
+            for view in (self.table, Table(self.root)):
+                reply = view.keeper("gm", "trpg_design", DESIGN)
+                self.assertTrue(reply["isError"])
+                self.assertEqual(reply["_meta"][server.FAILURE]["effect"], "proven_pre_effect")
+                self.assertFalse(view.worker.flow.campaigns.designs.path.exists())
+        proposed = self.table.keeper("gm", "trpg_design", DESIGN)
+        self.assertFalse(proposed["isError"])
+        self.assertEqual(proposed["structuredContent"]["proposal"], "2-1")
+
+    def test_refresh_decodes_at_most_the_lines_added_by_the_worker(self):
+        with patch.object(campaign_log, "step_of_json", wraps=campaign_log.step_of_json) as step, \
+                patch.object(designs, "design_of_json", wraps=designs.design_of_json) as design:
+            table = Table(self.root)
+            campaigns = table.worker.flow.campaigns
+            frames = Frames(campaigns, "shared")
+            frames.refresh()
+            for n, action in enumerate([self.action, {"kind": "then", "then": "next"},
+                                        {"kind": "then", "then": "stop"}]):
+                self.assertEqual(table.act(str(n), action)["status"], "confirmed")
+                reply = table.keeper("gm", "trpg_design", {**DESIGN, "goal": str(n)})
+                self.assertFalse(reply["isError"])
+                step.reset_mock()
+                design.reset_mock()
+                frames.refresh()
+                frames.refresh()
+                self.assertLessEqual(step.call_count, 1)
+                self.assertLessEqual(design.call_count, 1)
+                page = frames.page(0, n + 1)
+                assert isinstance(page, Page)
+                self.assertEqual(page.total, n + 1)
 
     def test_read_failure_before_any_write_is_a_refusal(self):
         with patch.object(self.table.worker.flow, "holds", side_effect=OSError(errno.EIO, "read")):

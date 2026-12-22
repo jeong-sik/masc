@@ -407,7 +407,7 @@ class Screen(unittest.TestCase):
 
     def test_a_frame_names_the_round_of_its_scenes_picture_and_none_in_a_campaign_that_draws_none(self):
         table = Harness(self.state)
-        frames = Frames(self.state, "t")
+        frames = Frames(Campaigns(self.state), "t")
         self.assertEqual([frame["picture"] for frame in self.read(frames).frames], [{"round": None}])
         table.narrate(written())
         table.flow.write(table.flow.resolve(5.0))  # type: ignore[arg-type]
@@ -416,11 +416,11 @@ class Screen(unittest.TestCase):
                          [{"round": 1}, {"round": 1}, {"round": 2}])
         plain = Path(self.temp.name) / "plain"
         Harness(plain, pictures=False).narrate(written())
-        self.assertEqual({str(frame["picture"]) for frame in self.read(Frames(plain, "t")).frames}, {"None"})
+        self.assertEqual({str(frame["picture"]) for frame in self.read(Frames(Campaigns(plain), "t")).frames}, {"None"})
 
     def test_a_picture_that_comes_after_the_next_scene_is_still_the_picture_of_its_own(self):
         table = Harness(self.state)
-        frames = Frames(self.state, "t")
+        frames = Frames(Campaigns(self.state), "t")
         table.narrate(written())
         edition = self.read(frames).edition
         self.assertEqual(frames.picture(edition, 1), Drawing())
@@ -445,7 +445,7 @@ class Screen(unittest.TestCase):
         opened = table.flow.open("request-2", "다음 이야기", "탈출한다", Then.STOP, "ko", (BRIN,), 7.0, pictures=True)
         assert not isinstance(opened, Refused)
         table.flow.write(opened)
-        frames = Frames(self.state, "t")
+        frames = Frames(Campaigns(self.state), "t")
         first = self.read(frames, 1)
         self.assertEqual(frames.picture(first.edition, 1), Drawing())
         # The replay of campaign 1 is kept while the picture is drawn; its log gains the answer.
@@ -458,7 +458,7 @@ class Screen(unittest.TestCase):
     def test_the_screen_answers_a_rounds_picture_by_the_edition_its_frames_came_in(self):
         table = Harness(self.state)
         table.narrate(written())
-        frames = Frames(self.state, "t")
+        frames = Frames(Campaigns(self.state), "t")
         edition = self.read(frames).edition
         watch = Watch(frames, 0, lambda: 100.0)
         watch.start()

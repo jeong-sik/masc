@@ -9,6 +9,7 @@ import json
 from pathlib import Path
 import shutil
 import tempfile
+import tomllib
 from types import ModuleType
 import unittest
 
@@ -17,7 +18,7 @@ from test_trpg_table_worker import CONTEXT, DESIGN, GOAL, PACKAGE, SCENE, Worker
 GM, DESIGNER = "trpg-gm", "trpg-designer"
 OPENED = {"premise": "두 도적이 감옥에서 깨어난다", "goal": GOAL, "language": "ko", "then": "design"}
 # What the package's own lane.toml lets a reply hold.
-MOST = 4194304
+MOST = tomllib.loads((PACKAGE / "lane.toml").read_text(encoding="utf-8"))["resources"]["max_reply_bytes"]
 
 
 def package_server() -> ModuleType:
@@ -251,7 +252,7 @@ class Measured(unittest.TestCase):
     def worker(self, most: int):  # -> server.Worker, a type of the module loaded above
         prompts = server.Prompts(server.template_of((PACKAGE / "prompts" / "narrate.md").read_text(encoding="utf-8")),
                                  server.draws.prompt_of((PACKAGE / "prompts" / "draw.md").read_text(encoding="utf-8")))
-        return server.Worker(self.state, prompts, most, dict)
+        return server.Worker(server.Campaigns(self.state), prompts, most, dict)
 
     def proposed(self) -> object:
         made = self.worker(MOST).flow.propose(DESIGNER, 1.0, DESIGN["premise"], DESIGN["goal"], DESIGN["ruleset"],

@@ -21,7 +21,7 @@ from answers import (Answered, AskResult, Chose, Output, OutputResult, Response,
 from campaign_folders import Campaigns, OpenPicture, request_of
 from campaigns import (Empty, Open, Over, Picture, Play, Playing, State, designs_next, number, opens_next, state_opens_next,
                        transition)
-from designs import FOLDER as DESIGNS, Design, DesignLog, Designs, Noted, ProposalId, Proposed, narrowed, note_problem
+from designs import Design, Designs, Noted, ProposalId, Proposed, narrowed, note_problem
 from designs import proposal_problem, step as design_step
 from endings import Broken, Cause, Ending, StoppedByOperator, Then, said
 from pictures import picture_of
@@ -150,7 +150,6 @@ class Flow:
         self.prompts = prompts
         self.fits = fits
         self.holds = holds
-        self.designs = DesignLog(campaigns.folder / DESIGNS, state_dir=campaigns.state_dir)
 
     def table(self) -> Table | None:
         """The table of the last campaign opened. A log that cannot be read is
@@ -355,10 +354,10 @@ class Flow:
         current = self.campaigns.current()
         if transition(current.state, Open()) is None:
             return Refused(refusal(current.state))
-        found = narrowed(self.designs.read(), current.opens, proposal, RULESETS)
+        found = narrowed(self.campaigns.designs.read(), current.opens, proposal, RULESETS)
         if isinstance(found, str):
             return Refused(found)
-        self.designs.require_synced()
+        self.campaigns.designs.require_synced()
         proposed, rules = found
         return self._opened(current.opens, request_id, proposed.premise, proposed.goal, rules, proposal, then, language,
                             party, now, theme, pictures)
@@ -406,7 +405,7 @@ class Flow:
         """Every proposal and note so far. A design log that cannot be read is
         an error: the design tools and an open from a design stop, and the
         campaigns go on."""
-        return self.designs.read()
+        return self.campaigns.designs.read()
 
     def propose(self, by: str, now: float, premise: str, goal: str, ruleset: str, difficulty: Difficulty,
                 reason: str) -> Proposed | Refused:
@@ -432,8 +431,15 @@ class Flow:
     def write_design(self, design: Design) -> None:
         """Append [design] to the design log. The log refuses a line it would
         not read back, and the fold one out of place."""
+        current = self.campaigns.current()
+        if design.proposal.campaign != current.opens:
+            raise LogError("the design no longer targets the next campaign")
         design_step(self.read_designs(), design)
-        self.designs.append(design)
+        # The proposal number depends on the last campaign. Do not publish
+        # it if recovery could still change which campaign is next.
+        if current.log is not None:
+            current.log.require_synced()
+        self.campaigns.designs.append(design)
 
     def declare(self, seat: str, option: int, intent: str, now: float, round_no: int | None = None) -> Outcome:
         """What one seat sets out to do this round: one of the scene's

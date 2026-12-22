@@ -91,6 +91,9 @@ let mcp_initialize =
   {|{"type":"control_request","request_id":"mcp-init-1","request":{"subtype":"mcp_message","server_name":"masc","message":{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"claude-code-fixture","version":"1"}}}}}|}
 ;;
 
+(* MASC answers this control request like any other. A script that leaves the
+   answer unread reads one answer behind from then on, and ends its turn
+   without waiting for the tool result. *)
 let mcp_initialized_notification =
   {|{"type":"control_request","request_id":"mcp-notify-1","request":{"subtype":"mcp_message","server_name":"masc","message":{"jsonrpc":"2.0","method":"notifications/initialized","params":{}}}}|}
 ;;
@@ -1228,7 +1231,7 @@ let test_keeper_projects_masc_tool () =
     (fun () ->
        with_fixture
          [ Emit_and_read mcp_initialize
-         ; Emit mcp_initialized_notification
+         ; Emit_and_read mcp_initialized_notification
          ; Emit_and_read mcp_list
          ; Emit_and_read mcp_call
          ; Emit (assistant ~turn_id:"turn-tool-1" "MASC_CLAUDE_TOOL")
@@ -1291,7 +1294,7 @@ let test_checkpointless_reads_cross_unified_owner_cycles () =
   in
   let first_lines =
     [ Emit_and_read mcp_initialize
-    ; Emit mcp_initialized_notification
+    ; Emit_and_read mcp_initialized_notification
     ; Emit_and_read mcp_list
     ; Emit_and_read (call "tasks-1")
     ; Emit_and_read (call "tasks-2")
@@ -1301,7 +1304,7 @@ let test_checkpointless_reads_cross_unified_owner_cycles () =
   in
   let second_lines =
     [ Emit_and_read mcp_initialize
-    ; Emit mcp_initialized_notification
+    ; Emit_and_read mcp_initialized_notification
     ; Emit_and_read mcp_list
     ; Emit_and_read (call "tasks-3")
     ; Emit (assistant ~turn_id:"unified-turn-2" "POLL_TURN_TWO_COMPLETE")
@@ -1358,7 +1361,7 @@ let test_keeper_distinguishes_native_and_masc_tool_provenance () =
     (fun () ->
        with_fixture
          [ Emit_and_read mcp_initialize
-         ; Emit mcp_initialized_notification
+         ; Emit_and_read mcp_initialized_notification
          ; Emit_and_read mcp_list
          ; Emit
              (native_tool_call_block
@@ -1478,7 +1481,7 @@ let test_keeper_masc_call_opens_no_native_block () =
     (fun () ->
        with_fixture
          [ Emit_and_read mcp_initialize
-         ; Emit mcp_initialized_notification
+         ; Emit_and_read mcp_initialized_notification
          ; Emit_and_read mcp_list
          ; Emit
              (native_tool_call_block
@@ -1581,7 +1584,7 @@ let test_keeper_streams_text_and_tool_events () =
     (fun () ->
        with_fixture
          [ Emit_and_read mcp_initialize
-         ; Emit mcp_initialized_notification
+         ; Emit_and_read mcp_initialized_notification
          ; Emit_and_read mcp_list
          ; Emit (assistant ~turn_id:"turn-stream-1" "MASC_")
          ; Emit_and_read mcp_call
@@ -2012,7 +2015,7 @@ let test_keeper_adds_no_break_across_a_masc_tool_row () =
     (fun () ->
        with_fixture
          [ Emit_and_read mcp_initialize
-         ; Emit mcp_initialized_notification
+         ; Emit_and_read mcp_initialized_notification
          ; Emit_and_read mcp_list
          ; Emit (response_text ~turn_id:"turn-row-1" ~message_id:"msg-1" "확인할게요.")
          ; Emit_and_read mcp_call
@@ -2791,7 +2794,7 @@ let test_keeper_does_not_retry_context_error_after_tool_effect () =
     (fun () ->
        with_fixture
          [ Emit_and_read mcp_initialize
-         ; Emit mcp_initialized_notification
+         ; Emit_and_read mcp_initialized_notification
          ; Emit_and_read mcp_list
          ; Emit_and_read mcp_call
          ; Emit prompt_too_long_result
@@ -3019,7 +3022,7 @@ let test_keeper_settles_and_resumes () =
     (fun () ->
        with_fixture
          ~system_marker:start_system_marker
-         [ Emit_and_read mcp_initialize; Emit mcp_initialized_notification;
+         [ Emit_and_read mcp_initialize; Emit_and_read mcp_initialized_notification;
            Emit_and_read mcp_list; Emit_and_read mcp_call;
            Emit (assistant ~turn_id:"turn-1" "MASC_CLAUDE_FIRST")
          ; Emit (result ~turn_id:"turn-1" "MASC_CLAUDE_FIRST")
@@ -3445,7 +3448,7 @@ let run_refused_autonomous_cycle
          (fun () ->
             with_fixture
               ([ Emit_and_read mcp_initialize
-               ; Emit mcp_initialized_notification
+               ; Emit_and_read mcp_initialized_notification
                ; Emit_and_read mcp_list
                ]
                @ frames)
@@ -3820,7 +3823,7 @@ let test_quota_after_tool_effect_remains_fenced () =
     (fun () ->
        with_fixture
          [ Emit_and_read mcp_initialize
-         ; Emit mcp_initialized_notification
+         ; Emit_and_read mcp_initialized_notification
          ; Emit_and_read mcp_list
          ; Emit_and_read mcp_call
          ; Emit rate_limit_rejected
@@ -6094,7 +6097,7 @@ let test_turn_spawn_failure_is_pre_dispatch_with_tools () =
 
 let repeated_read_frames =
   [ Emit_and_read mcp_initialize
-  ; Emit mcp_initialized_notification
+  ; Emit_and_read mcp_initialized_notification
   ; Emit_and_read mcp_list
   ; Emit_and_read (mcp_call_with_id "repeat-1")
   ; Emit_and_read (mcp_call_with_id "repeat-2")
@@ -6324,7 +6327,7 @@ let test_typed_terminal_stop_records_pre_result_turn_identity () =
   in
   let terminal_fixture =
     [ Emit parent_tool_assistant; Emit child_tool_assistant; Emit child_tool_result
-    ; Emit_and_read mcp_initialize; Emit mcp_initialized_notification
+    ; Emit_and_read mcp_initialize; Emit_and_read mcp_initialized_notification
     ; Emit_and_read mcp_list; Emit_and_read (mcp_call_with_id "terminal-1") ]
   in
   Fun.protect
@@ -7516,7 +7519,7 @@ let test_rejecting_keeper_accept_preserves_loaded_and_new_originals () =
        tool_name="Execute";arguments=Keeper_client_tool_outbox.Known (`String "no-effect-replay");
        response=`String "PREVIOUS_ORIGINAL_RESULT"} |> get);
     with_fixture_sequence
-      [Emit_and_read mcp_initialize; Emit mcp_initialized_notification;
+      [Emit_and_read mcp_initialize; Emit_and_read mcp_initialized_notification;
        Emit_and_read mcp_list; Emit_and_read mcp_call;
        Emit (assistant ~turn_id:"rejected-after-tool" "TOOL_EXECUTED");
        Emit (result ~turn_id:"rejected-after-tool" "TOOL_EXECUTED")]

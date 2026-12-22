@@ -7046,6 +7046,13 @@ let repository_typ =
           ~typ:(Schema.non_null Schema.string)
           ~args:Arg.[]
           ~resolve:(fun _ (r : repository_row) -> r.repository.id)
+      (* The id of the [repositories.toml] entry. [id] gives the same text
+         until its readers have moved here; then [id] becomes the Relay global
+         id (RFC every-entity-is-a-node §3.6). *)
+      ; Schema.field "repositoryId"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : repository_row) -> r.repository.id)
       ; Schema.field "name"
           ~typ:(Schema.non_null Schema.string)
           ~args:Arg.[]

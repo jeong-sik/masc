@@ -5147,7 +5147,7 @@ let test_repositories_and_repository_pulls_fields () =
   ok_or_fail "save repository" (Repo_store.save_all ~base_path [ repo ]);
   let repos_resp =
     exec_ok ~config
-      "{ repositories { id name syncInterval updatedAt aliases } }"
+      "{ repositories { id repositoryId name syncInterval updatedAt aliases } }"
   in
   Alcotest.(check int) "repositories has no errors" 0
     (match repos_resp |> member "errors" with
@@ -5157,6 +5157,8 @@ let test_repositories_and_repository_pulls_fields () =
   Alcotest.(check int) "one repository returned" 1 (List.length rows);
   let row = List.hd rows in
   Alcotest.(check string) "repo id" "repo-b1b" (row |> member "id" |> to_string);
+  Alcotest.(check string) "repo repositoryId" "repo-b1b"
+    (row |> member "repositoryId" |> to_string);
   Alcotest.(check int) "repo syncInterval" 420
     (row |> member "syncInterval" |> to_int);
   Alcotest.(check (float 0.0)) "repo updatedAt" 1790000123.0

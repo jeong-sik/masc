@@ -12,6 +12,7 @@ type connector_post_replay = Keeper_connector_post_replay.connector_post_replay 
       ; mention_user_ids : string list
       ; document : Discord_document.t option
       ; files : Keeper_surface_post.discord_files
+      ; approved : Keeper_post_uploads.t
       ; reply_to_message_id : string option
       }
   | Replay_discord_ask_post of
@@ -30,6 +31,7 @@ type connector_post_replay = Keeper_connector_post_replay.connector_post_replay 
       ; blocks : Yojson.Safe.t list
       ; mention_user_ids : string list
       ; files : Keeper_surface_post.slack_files
+      ; approved : Keeper_post_uploads.t
       }
 
 include
@@ -1051,49 +1053,27 @@ module Make (Gate : GATE) = struct
       Keeper_surface_post.slack_file_message_blocks_fit
         (slack_post_blocks ~mention_user_ids ~content slack_files blocks)
 
-  let slack_upload_of_attachment store id =
-    match
-      Attachment_store.get_meta store ~id, Attachment_store.get_bytes store ~id
-    with
-    | Error error, (Ok _ | Error _) | Ok _, Error error ->
-      Error
-        (Printf.sprintf "attachment %s: %s" id
-           (Attachment_store.get_error_to_string error))
-    | Ok None, Ok (Some _ | None) | Ok (Some _), Ok None ->
-      Error (Printf.sprintf "attachment %s is not in the attachment store" id)
-    | Ok (Some (meta : Attachment_store.meta)), Ok (Some bytes) ->
-      if String.length bytes = 0 then
-        Error (Printf.sprintf "attachment %s is empty" id)
-      else
-        let filename =
-          match meta.filename with
-          | Some name when String.trim name <> "" -> name
-          | Some _ | None ->
-            let extension =
-              match Attachment_store.sniff_mime bytes with
-              | Some mime -> Attachment_store.extension_of_mime mime
-              | None -> ".bin"
-            in
-            meta.sha256 ^ extension
-        in
-        Ok
-          { Slack_rest_client.filename
-          ; title = meta.filename
-          ; content_type = meta.mime_type
-          ; bytes
-          }
+  let slack_upload_of_attachment ~approved ~index store id =
+    let open Result.Syntax in
+    let* file = Keeper_post_uploads.load approved ~index store ~id in
+    Ok
+      { Slack_rest_client.filename = file.filename
+      ; title = Some file.filename
+      ; content_type = file.mime_type
+      ; bytes = file.bytes
+      }
 
-  let slack_files_prepare ~base_path = function
+  let slack_files_prepare ~base_path ~approved = function
     | Keeper_surface_post.Slack_text_only -> Ok []
     | Keeper_surface_post.Slack_files (first, rest) ->
       let store = Attachment_store.create ~base_path in
-      let rec collect acc = function
+      let rec collect index acc = function
         | [] -> Ok (List.rev acc)
         | id :: more ->
-          Result.bind (slack_upload_of_attachment store id) (fun spec ->
-            collect (spec :: acc) more)
+          Result.bind (slack_upload_of_attachment ~approved ~index store id) (fun spec ->
+            collect (index + 1) (spec :: acc) more)
       in
-      collect [] (first :: rest)
+      collect 1 [] (first :: rest)
 
   (* Whether a question's approved post is still wanted. The question record is
      the authority: only an open question is posted, and a record that cannot be
@@ -1225,8 +1205,8 @@ module Make (Gate : GATE) = struct
       let* request, uploads = Keeper_discord_post_files.prepare_document
         ~base_path ~channel_id ?reply_to_message_id document in
       Ok (Presentation (request, uploads))
-    | Replay_discord_post { document = None; mention_user_ids; _ } ->
-      let* attachments = Keeper_discord_post_files.prepare ~base_path files in
+    | Replay_discord_post { document = None; mention_user_ids; approved; _ } ->
+      let* attachments = Keeper_discord_post_files.prepare ~approved ~base_path files in
       let text, attachments = Keeper_discord_post_files.with_figures ?reply_to_message_id ~mention_user_ids ~content attachments in
       Ok (Ordinary (text, attachments))
     | Replay_discord_ask_post _ -> Ok (Ordinary (content, None))
@@ -1480,7 +1460,7 @@ module Make (Gate : GATE) = struct
          let attachment_ids, uploads = match delivery with
            | Presentation (_, visible) -> List.split visible
            | Ordinary (_, attachments) ->
-             Keeper_discord_post_files.attachment_ids files,
+             Keeper_post_uploads.discord_ids files,
              Option.fold ~none:[] ~some:Keeper_discord_post_files.sent_files attachments
          in
          let sent =
@@ -1548,7 +1528,7 @@ module Make (Gate : GATE) = struct
                  ("message sent, but local chat persistence failed: " ^ detail)
              | Ok () -> succeed connector ())
     | Replay_discord_post
-        { input; channel_id; content; document; mention_user_ids; files; reply_to_message_id } ->
+        { input; channel_id; content; document; mention_user_ids; files; reply_to_message_id; approved = _ } ->
       let content = Option.fold ~none:content ~some:Discord_document.text document in
       discord_post ~still_wanted:(fun () -> Ok None) ~input ~channel_id ~content ~mention_user_ids
         ~files ~reply_to_message_id
@@ -1565,7 +1545,7 @@ module Make (Gate : GATE) = struct
         ~input ~channel_id ~content ~mention_user_ids:[]
         ~files:Keeper_surface_post.Text_only ~reply_to_message_id
     | Replay_slack_post
-        { input; ask_id; channel_id; thread_ts; content; blocks; mention_user_ids; files } ->
+        { input; ask_id; channel_id; thread_ts; content; blocks; mention_user_ids; files; approved } ->
       with_connector_post_gate_execution
         ~config
         ~meta
@@ -1601,7 +1581,7 @@ module Make (Gate : GATE) = struct
            ~effect_disposition:Tool_result.Proven_pre_effect
            (Keeper_surface_post.error_json message)
        | Ok question_token ->
-            (match slack_files_prepare ~base_path:config.Workspace.base_path files with
+            (match slack_files_prepare ~approved ~base_path:config.Workspace.base_path files with
              | Error detail ->
                observe Not_sent;
                fail Keeper_surface_post.slack_label
@@ -1730,10 +1710,7 @@ module Make (Gate : GATE) = struct
                            ()
                        in
                        let stored_blocks =
-                         let attachment_ids = match files with
-                           | Keeper_surface_post.Slack_text_only -> []
-                           | Slack_files (first, other) -> first :: other
-                         in
+                         let attachment_ids = Keeper_post_uploads.slack_ids files in
                          match Keeper_chat_slack.posted_document blocks, sent with
                          | "", _ -> Keeper_chat_blocks.with_sent_files ~attachment_ids content sent
                          | document, [] -> Some (Keeper_chat_blocks.parse_text_to_blocks document)
@@ -2843,12 +2820,17 @@ module Make (Gate : GATE) = struct
       | "" -> None
       | id -> Some id
     in
-    let carries_question_mark =
+    let supplied field =
       match args with
-      | `Assoc fields -> List.mem_assoc Keeper_connector_post_replay.ask_id_field fields
+      | `Assoc fields -> List.mem_assoc field fields
       | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> false
     in
-    if carries_question_mark then
+    if supplied Keeper_post_uploads.field then
+      fail
+        ~class_:Tool_result.Policy_rejection
+        ~effect_disposition:Tool_result.Proven_pre_effect
+        (Keeper_surface_post.error_json (Keeper_post_uploads.field ^ " is assigned by MASC"))
+    else if supplied Keeper_connector_post_replay.ask_id_field then
       fail
         ~class_:Tool_result.Policy_rejection
         ~effect_disposition:Tool_result.Proven_pre_effect
@@ -2947,14 +2929,20 @@ module Make (Gate : GATE) = struct
           ~redact:(Keeper_secret_redaction.redact_json redaction) args in
         let* () = Keeper_discord_post_files.held ~base_path ~keeper:meta.name discord_files in
         let* () = slack_files_held ~base_path ~keeper:meta.name slack_files in
-        Ok document
+        let ids = match document with
+          | Some _ -> []
+          | None -> Keeper_post_uploads.discord_ids discord_files @ Keeper_post_uploads.slack_ids slack_files
+        in
+        let* approved = Keeper_post_uploads.capture ~base_path
+          ~redact:(Keeper_secret_redaction.redact_text redaction) ids in
+        Ok (document, approved)
       with
       | Error message ->
         fail
           ~class_:Tool_result.Policy_rejection
           ~effect_disposition:Tool_result.Proven_pre_effect
           (Keeper_surface_post.error_json message)
-      | Ok document ->
+      | Ok (document, approved) ->
       match
         (if (Keeper_continuation_channel.kind_of_channel_word surface = Keeper_continuation_channel.Kind_discord) then
            Channel_gate_discord_state.bound_targets_result ~keeper_name:meta.name
@@ -3195,7 +3183,7 @@ module Make (Gate : GATE) = struct
               Keeper_discord_post_files.validate_document ~base_path ~channel_id
                 ?reply_to_message_id doc
             | None ->
-              Keeper_discord_post_files.validate_uploads ~base_path ~content:safe_content
+              Keeper_discord_post_files.validate_uploads ~approved ~base_path ~content:safe_content
                 ?reply_to_message_id ~mention_user_ids discord_files
           in
           Keeper_discord_post_files.promoted ~base_path discord_files
@@ -3231,6 +3219,7 @@ module Make (Gate : GATE) = struct
                     ~mention_user_ids
                     ?reply_to_message_id
                     ~discord_files
+                    ~approved
                     ?document
                     ()
               ; channel_id
@@ -3238,6 +3227,7 @@ module Make (Gate : GATE) = struct
               ; mention_user_ids
               ; document
               ; files = discord_files
+              ; approved
               ; reply_to_message_id
               }
         in
@@ -3277,6 +3267,7 @@ module Make (Gate : GATE) = struct
                ?ask_id
                ~blocks:slack_blocks
                ~slack_files
+               ~approved
                ()
            in
            replay_connector_post_with_outcome
@@ -3295,6 +3286,7 @@ module Make (Gate : GATE) = struct
                 ; blocks = slack_blocks
                 ; mention_user_ids
                 ; files = slack_files
+                ; approved
                 })
            |> Keeper_tool_execution.with_surface_post_receipt target)))
   ;;

@@ -10,6 +10,7 @@ open Alcotest
 
 module Store = Masc.Keeper_chat_store
 module SP = Masc.Keeper_surface_post
+module Uploads = Masc.Keeper_post_uploads
 
 (* A 2x1 PNG header and a MIDI header: the store sniffs both by magic bytes. *)
 let tiny_png =
@@ -22,6 +23,17 @@ let tiny_midi = "MThd\x00\x00\x00\x06\x00\x00\x00\x01\x00\x60"
 
 (* A RIFF/WAVE header, which is what the attachment store sniffs as WAV. *)
 let tiny_wav = "RIFF\x24\x00\x00\x00WAVEfmt "
+
+let opaque_bytes = "\x00sample\xff"
+
+let store_opaque ?filename store =
+  match Attachment_store.put_opaque ?filename ~origin:Tool_capture ~created_by:"alice"
+          ~retention:Durable store ~bytes:opaque_bytes with
+  | Ok meta ->
+    check bool "the store kept an opaque binary" true (Attachment_store.is_opaque_binary meta);
+    meta.id
+  | Error error -> fail (Attachment_store.put_error_to_string error)
+;;
 
 let target_pp fmt = function
   | SP.To_native route -> Format.fprintf fmt "To_native{%s}" (Yojson.Safe.to_string (Masc.Keeper_native_origin_reply.to_yojson route))
@@ -457,6 +469,7 @@ let test_replay_connector_post_preserves_discord_and_slack_coordinates () =
            ; mention_user_ids = []
            ; document = None
            ; files = SP.Text_only
+           ; approved = Uploads.positional
            ; reply_to_message_id = None
            }
        in
@@ -491,22 +504,20 @@ let test_replay_connector_post_preserves_discord_and_slack_coordinates () =
        let file_content =
          "악보와 그림이에요\n\n```chart\n{\"title\":\"속도\",\"series\":[{\"label\":\"A\",\"values\":[1,2]}]}\n```"
        in
-       let file_replay ?(content = "악보와 그림이에요") files =
-         Masc.Keeper_tool_in_process_runtime.Replay_discord_post
-           { input =
-               Masc.Keeper_connector_post_replay.connector_post_gate_input
-                 ~connector:"discord" ~channel_id:"discord-thread-9"
-                 ~content ~mention_user_ids:[]
-                 ~reply_to_message_id:"400000000000000001"
-                 ~discord_files:files ()
-           ; channel_id = "discord-thread-9"
-           ; content
-           ; mention_user_ids = []
-           ; document = None
-           ; files
-           ; reply_to_message_id = Some "400000000000000001"
-           }
+       let file_replay ?approved ?(content = "악보와 그림이에요") files =
+         let input =
+           Masc.Keeper_connector_post_replay.connector_post_gate_input
+             ~connector:"discord" ~channel_id:"discord-thread-9"
+             ~content ~mention_user_ids:[]
+             ~reply_to_message_id:"400000000000000001"
+             ~discord_files:files ?approved ()
+         in
+         match Masc.Keeper_connector_post_replay.connector_post_replay_of_gate_input input with
+         | Ok replay -> replay
+         | Error detail -> fail detail
        in
+       let approved = Uploads.capture ~base_path ~redact:Fun.id [png_id; midi_id]
+         |> Result.get_ok in
        let sent_names = ref None and chart_bytes = ref None in
        let file_result =
          Masc.Keeper_tool_in_process_runtime.For_testing.replay_connector_post_with_senders
@@ -525,7 +536,7 @@ let test_replay_connector_post_preserves_discord_and_slack_coordinates () =
                 fail "a file post was sent as a voice message"
               | None -> fail "a file post was sent without its files");
              Ok "discord-msg-2")
-           (file_replay ~content:file_content (SP.Files (png_id, [ midi_id ])))
+           (file_replay ~approved ~content:file_content (SP.Files (png_id, [ midi_id ])))
        in
        check bool "file post completed" true
          (file_result.disposition = Tool_result.Completed ());
@@ -672,6 +683,7 @@ let test_replay_connector_post_preserves_discord_and_slack_coordinates () =
            ; blocks = []
            ; mention_user_ids = []
            ; files = SP.Slack_text_only
+           ; approved = Uploads.positional
            }
        in
        let slack_result =
@@ -2081,11 +2093,29 @@ let test_approved_components () =
   refuse "file must be approved" (decode (changed (`List [Discord_components.file ~url:"attachment://a"])))
 ;;
 
-let replay_approved_document ~config ~base_path ~meta ~hidden_id ~attachment_id =
+let load_upload_approvals ~base_path =
+  match Masc.Keeper_approval_queue.install_persistence ~base_path with
+  | Ok (_ : Masc.Keeper_approval_queue_result.install_report) -> ()
+  | Error error -> fail (Masc.Keeper_approval_queue_result.install_error_to_string error)
+;;
+
+let install_upload_approval ~config ~meta ~base_path =
+  (match Masc.Keeper_meta_store.replace_snapshot config meta with
+   | Ok () -> ()
+   | Error detail -> fail detail);
+  load_upload_approvals ~base_path;
+  (match Masc.Keeper_gate_mode.set config ~actor:"operator" Masc.Keeper_gate_mode.Manual with
+   | Ok (_ : Masc.Keeper_gate_mode.change) -> ()
+   | Error detail -> fail detail)
+;;
+
+let resolve_held_post ~base_path =
   let module Approval = Masc.Keeper_approval_queue in
+  Approval.For_testing.reset_runtime_state ();
+  load_upload_approvals ~base_path;
   let pending = match Approval.list_pending_entries_for_workspace ~base_path with
     | Ok [entry] -> entry
-    | Ok _ | Error _ -> fail "expected one held Discord post" in
+    | Ok _ | Error _ -> fail "expected one persisted connector post" in
   let id = pending.id and continuation_channel = pending.continuation_channel in
   let replay =
     match Masc.Keeper_tool_in_process_runtime.connector_post_replay_of_gate_input pending.input with
@@ -2101,6 +2131,31 @@ let replay_approved_document ~config ~base_path ~meta ~hidden_id ~attachment_id 
     Masc.Keeper_gate.cycle_grant_of_resolution
       { approval_id = id; decision = Hitl_approved; channel = continuation_channel }
     |> Option.get in
+  id, continuation_channel, gate_grant, replay
+;;
+
+let confirmed_uploads ~base_path =
+  let readers = Option.to_list (Masc.External_activity.keeper "alice") in
+  let rows = match Masc.External_activity.page ~base_path ~readers ~before:None with
+    | Error _ -> fail "could not read post activity"
+    | Ok page ->
+      let open Yojson.Safe.Util in
+      Masc.External_activity_message.enrich_page ~base_path page
+      |> member "entries" |> to_list
+      |> List.filter_map (fun row -> match member "state" row with
+        | `String "confirmed" -> Some (member "message" row)
+        | _ -> None) in
+  rows
+;;
+
+let uploaded_names message =
+  Yojson.Safe.Util.(member "attachments" message |> to_list
+    |> List.map (fun file -> member "name" file |> to_string))
+;;
+
+let replay_approved_document ~config ~base_path ~meta ~hidden_id ~attachment_id =
+  let module Approval = Masc.Keeper_approval_queue in
+  let id, continuation_channel, gate_grant, replay = resolve_held_post ~base_path in
   let posted = ref 0 in
   let discord_document_send request =
     let url, _headers, body = Discord_rest_client.build_document_request ~token:"unused" request in
@@ -2139,16 +2194,7 @@ let replay_approved_document ~config ~base_path ~meta ~hidden_id ~attachment_id 
   in
   check (list (pair string (option string))) "history pairs the second upload with its own ID"
     ["file-2.png", Some (Attachment_store.url_of_id attachment_id)] history;
-  let readers = Option.to_list (Masc.External_activity.keeper "alice") in
-  let rows = match Masc.External_activity.page ~base_path ~readers ~before:None with
-    | Error _ -> fail "could not read post activity"
-    | Ok page ->
-      let open Yojson.Safe.Util in
-      Masc.External_activity_message.enrich_page ~base_path page
-      |> member "entries" |> to_list
-      |> List.filter_map (fun row -> match member "state" row with
-        | `String "confirmed" -> Some (member "message" row)
-        | _ -> None) in
+  let rows = confirmed_uploads ~base_path in
   match rows with
   | [ message ] ->
     let visible = Yojson.Safe.Util.(message |> member "text" |> to_string) in
@@ -2156,8 +2202,7 @@ let replay_approved_document ~config ~base_path ~meta ~hidden_id ~attachment_id 
       (String_util.contains_substring visible "분기 매출"
        && String_util.contains_substring visible "증가 추세");
     check (list string) "timeline only shows files with a visible placement" ["file-2.png"]
-      Yojson.Safe.Util.(member "attachments" message |> to_list
-        |> List.map (fun file -> member "name" file |> to_string));
+      (uploaded_names message);
     let encoded = Yojson.Safe.to_string message in
     check bool "timeline retains visible file" true (String_util.contains_substring encoded attachment_id);
     check bool "timeline hides spoiler ID" false (String_util.contains_substring encoded hidden_id)
@@ -2193,15 +2238,7 @@ let staged_post ~rich () =
          | Ok meta -> meta
          | Error detail -> fail detail
        in
-       (match Masc.Keeper_meta_store.replace_snapshot config meta with
-        | Ok () -> ()
-        | Error detail -> fail detail);
-       (match Masc.Keeper_approval_queue.install_persistence ~base_path with
-        | Ok (_ : Masc.Keeper_approval_queue_result.install_report) -> ()
-        | Error error -> fail (Masc.Keeper_approval_queue_result.install_error_to_string error));
-       (match Masc.Keeper_gate_mode.set config ~actor:"operator" Masc.Keeper_gate_mode.Manual with
-        | Ok (_ : Masc.Keeper_gate_mode.change) -> ()
-        | Error detail -> fail detail);
+       install_upload_approval ~config ~meta ~base_path;
        let store = Attachment_store.create ~base_path in
        let ephemeral = Attachment_store.Ephemeral { keeper = "alice" } in
        let put ?filename ?(retention = ephemeral) ~declared_mime bytes =
@@ -2271,7 +2308,37 @@ let staged_post ~rich () =
            ~reason:"UTF-8" [ "as_voice_message", `Bool true ];
          check bool "neither caption requested approval" true
            (Masc.Keeper_approval_queue.list_pending_entries_for_workspace ~base_path = Ok []);
-         stage [id] [])
+         refused "host-only metadata" ~reason:Uploads.field [ Uploads.field, `List [] ];
+         stage [id; store_opaque store] [];
+         let added = put ~retention:Attachment_store.Durable ~filename:"added-after-approval.png"
+           ~declared_mime:"image/png" tiny_png in
+         check (option string) "the same content now has a name" (Some "added-after-approval.png") added.filename;
+         let _, continuation_channel, gate_grant, replay = resolve_held_post ~base_path in
+         (match replay with
+          | Masc.Keeper_connector_post_replay.Replay_discord_post { input = `Assoc fields; _ } ->
+            check bool "new post includes a frozen name" true (List.mem_assoc Uploads.field fields)
+          | _ -> fail "expected a Discord file post");
+         let sent = ref [] in
+         let result =
+           Masc.Keeper_tool_in_process_runtime.For_testing.replay_connector_post_with_senders
+             ~config ~meta ~continuation_channel ~gate_grant
+             ~discord_send:(fun ~channel_id:_ ~content:_ ~reply_to_message_id:_ ~mention_user_ids:_
+                 ~attachments ~on_posted:_ ->
+               (match attachments with
+                | Some (Channel_gate_discord_state.Uploads (file, [binary])) ->
+                  sent := (Discord_rest_client.upload_filename file,
+                           Discord_rest_client.upload_filename binary,
+                           Discord_rest_client.upload_media_type binary) :: !sent
+                | _ -> fail "expected both approved uploads");
+               Ok "377700000000000002") replay
+         in
+         (match result.disposition with
+          | Tool_result.Completed () -> ()
+          | Tool_result.Deferred () | Tool_result.Failed _ -> fail result.raw_output);
+         check (list (triple string string string)) "Discord keeps approved names and opaque MIME"
+           ["file-1.png", "file-2.bin", "application/octet-stream"] !sent;
+         check (list string) "Discord timeline records the approved names" ["file-1.png"; "file-2.bin"]
+           (List.concat_map uploaded_names (confirmed_uploads ~base_path)))
        else (
          (* The raw files fit exactly, leaving no room for JSON or framing. *)
          let padding = Discord_rest_client.max_message_request_bytes - 2 * String.length tiny_png in
@@ -2398,6 +2465,66 @@ let test_approved_discord_input_carries_files () =
   | Error _ -> ()
   | Ok _ -> fail "an approved input with a malformed id decoded"
 
+let test_upload_metadata () =
+  let module Store = Attachment_store in
+  let base_path = Filename.temp_dir "approval-metadata-" "" in
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_path) @@ fun () ->
+  let store = Store.create ~base_path in
+  let put ?filename bytes =
+    match Store.put ?filename ~declared_mime:"text/plain" ~origin:Model_generated
+            ~created_by:"alice" ~retention:Durable store ~bytes with
+    | Ok stored -> stored
+    | Error detail -> fail (Store.put_error_to_string detail)
+  in
+  let first = put ~filename:"private.txt" "first" and second = put "second" in
+  let ids = [first.id; second.id] in
+  let approved = Uploads.capture ~base_path ~redact:(fun _ -> "공유.txt") ids |> Result.get_ok in
+  let fields = Uploads.fields approved in
+  check bool "unredacted file name omitted" false
+    (String_util.contains_substring (Yojson.Safe.to_string (`Assoc fields)) "private.txt");
+  let reopened = Uploads.decode ~ids fields |> Result.get_ok in
+  check (result string string) "redacted name" (Ok "공유.txt") (Uploads.filename reopened ~index:1 first);
+  let second = put ~filename:"new-name.txt" "second" in
+  check (result string string) "same approved bytes after rename" (Ok "file-2.txt")
+    (Uploads.filename reopened ~index:2 second);
+  let old = Uploads.decode ~ids [] |> Result.get_ok in
+  check (result string string) "old records never republish a current name" (Ok "file-1.txt")
+    (Uploads.filename old ~index:1 first);
+  let refused label outcome = check bool label true (Result.is_error outcome) in
+  refused "wrong file" (Uploads.filename reopened ~index:1 second);
+  refused "changed MIME" (Uploads.filename reopened ~index:1 {first with mime_type = "text/csv"});
+  refused "changed length" (Uploads.filename reopened ~index:1 {first with bytes = first.bytes + 1});
+  refused "repeated metadata" (Uploads.decode ~ids (fields @ fields));
+  refused "unexpected metadata" (Uploads.decode ~ids:[] fields);
+  refused "different order" (Uploads.decode ~ids:(List.rev ids) fields);
+  refused "missing upload" (Uploads.decode ~ids:[first.id] fields);
+  refused "wrong type" (Uploads.decode ~ids [Uploads.field, `String "file"]);
+  let raw attrs = [Uploads.field, `List [`Assoc attrs]] in
+  let valid = ["id", `String first.id; "mime_type", `String first.mime_type; "bytes", `Int first.bytes] in
+  let name value = "filename", `String value in
+  List.iter (fun attrs -> refused "invalid name or extra field"
+    (Uploads.decode ~ids:[first.id] (raw (attrs @ valid))))
+    [[name "../escape.txt"]; [name ""]; [name "a"; name "a"]; [name "a"; "unexpected", `Null]];
+  let sidecar = Filename.concat (Store.root_dir store)
+      (Printf.sprintf "meta/%s/%s.json" (String.sub first.sha256 0 2) first.sha256) in
+  let original = Yojson.Safe.from_file sidecar |> Yojson.Safe.Util.to_assoc in
+  let replace key value =
+    Yojson.Safe.to_file sidecar (`Assoc ((key, value) :: List.remove_assoc key original))
+  in
+  let capture () = Uploads.capture ~base_path ~redact:Fun.id [first.id] in
+  List.iter (fun mime ->
+    replace "mime_type" (`String mime);
+    refused "noncanonical MIME before approval" (capture ());
+    let attrs = name "file.txt" :: ("mime_type", `String mime) :: List.remove_assoc "mime_type" valid in
+    refused "noncanonical MIME in approval" (Uploads.decode ~ids:[first.id] (raw attrs)))
+    ["application/unknown"; "image/jpg"; "text/plain; charset=utf-8"; "APPLICATION/OCTET-STREAM"];
+  (* The sidecar and approval agree, but the actual blob is shorter. *)
+  replace "bytes" (`Int (first.bytes + 1));
+  let approved = capture () |> Result.get_ok in
+  refused "an inconsistent approved length cannot reach delivery"
+    (Uploads.load approved ~index:1 store ~id:first.id)
+;;
+
 let test_slack_files_args_and_replay () =
   let id c = "att_" ^ String.make 64 c in
   let decode ?(surface = "slack") fields =
@@ -2429,11 +2556,11 @@ let test_slack_files_args_and_replay () =
      | Ok (SP.Slack_files (_, rest)) -> List.length rest = 9
      | Ok SP.Slack_text_only | Error _ -> false);
   refused "eleventh Slack file" (decode [ distinct 11 ]);
-  let slack_input ?(blocks = []) ?(thread_ts = Some "1700000000.000100") files =
+  let slack_input ?approved ?(blocks = []) ?(thread_ts = Some "1700000000.000100") files =
     Masc.Keeper_connector_post_replay.connector_post_gate_input
       ~connector:"slack" ~channel_id:"CFILES" ~content:"차트 공유해요"
       ~mention_user_ids:[ "U123ABC" ] ?thread_ts
-      ~blocks ~slack_files:files ()
+      ~blocks ?approved ~slack_files:files ()
   in
   let divider = `Assoc [ "type", `String "divider" ] in
   let dividers n = List.init n (fun _ -> divider) in
@@ -2504,8 +2631,10 @@ let test_slack_files_args_and_replay () =
   Masc_test_deps.with_workspace base_path
   @@ fun () ->
   Eio_main.run @@ fun env ->
+  Masc.Keeper_approval_queue.For_testing.reset_runtime_state ();
   Fun.protect
     ~finally:(fun () ->
+      Masc.Keeper_approval_queue.For_testing.reset_runtime_state ();
       Slack_apps.set_keeper_apps ~folder_problems:[] [];
       Fs_compat.remove_tree base_path)
     (fun () ->
@@ -2607,18 +2736,51 @@ let test_slack_files_args_and_replay () =
            ~user_id:"U123ABC"
          |> Result.get_ok
        in
-       let replay ?(blocks = []) ?(thread_ts = Some "1700000000.000100") files =
-         Masc.Keeper_tool_in_process_runtime.Replay_slack_post
-           { input = slack_input ~blocks ~thread_ts files
-           ; ask_id = None
-           ; channel_id = "CFILES"
-           ; thread_ts
-           ; content = "차트 공유해요"
-           ; blocks
-           ; mention_user_ids = [ "U123ABC" ]
-           ; files
-           }
+       let replay ?approved ?(blocks = []) ?(thread_ts = Some "1700000000.000100") files =
+         let input = slack_input ?approved ~blocks ~thread_ts files in
+         match Masc.Keeper_connector_post_replay.connector_post_replay_of_gate_input input with
+         | Ok replay -> replay
+         | Error detail -> fail detail
        in
+       let approved = Uploads.capture ~base_path ~redact:Fun.id [png_id] |> Result.get_ok in
+       let put ?filename () =
+         match Attachment_store.put ?filename ~declared_mime:"text/plain"
+             ~origin:Model_generated ~created_by:"alice" ~retention:Durable store ~bytes:"report" with
+         | Ok stored -> stored
+         | Error error -> fail (Attachment_store.put_error_to_string error)
+       in
+       let unnamed = put () in
+       let binary = store_opaque ~filename:"staging/report.bin" store in
+       install_upload_approval ~config ~meta ~base_path;
+       let waiting = Masc.Keeper_tool_in_process_runtime.handle_surface_post_with_outcome
+           ~config ~meta ~continuation_channel:slack_cont
+           ~args:(`Assoc [ "surface", `String "slack"; "content", `String "보고서"
+                         ; "attachment_ids", `List [`String unnamed.id; `String binary] ]) () in
+       (match waiting.disposition with
+        | Tool_result.Deferred () -> ()
+        | Tool_result.Failed _ | Tool_result.Completed () -> fail waiting.raw_output);
+       let updated = put ~filename:"outside-approval.txt" () in
+       check (option string) "store gained a title" (Some "outside-approval.txt") updated.filename;
+       let _, continuation_channel, gate_grant, request = resolve_held_post ~base_path in
+       (match request with
+        | Masc.Keeper_connector_post_replay.Replay_slack_post {input = `Assoc fields; _} ->
+          check bool "Slack records the approved name" true (List.mem_assoc Uploads.field fields)
+        | _ -> fail "missing Slack file post");
+       let received = ref [] in
+       let posted = Masc.Keeper_tool_in_process_runtime.For_testing.replay_connector_post_with_senders
+          ~config ~meta ~continuation_channel ~gate_grant
+          ~slack_files_send:(fun ~channel_id:_ ~thread_ts:_ ~message:_ ~files ->
+            received := List.map (fun (file : Slack_rest_client.upload_file_spec) ->
+              file.filename, file.title, file.bytes) files;
+            Ok ["F_REPORT"; "F_BINARY"]) request in
+       (match posted.disposition with
+        | Tool_result.Completed () -> ()
+        | Tool_result.Failed _ | Tool_result.Deferred () -> fail posted.raw_output);
+       check (list (triple string (option string) string)) "Slack preserves names, titles and bytes"
+         ["file-1.txt", Some "file-1.txt", "report"; "report.bin", Some "report.bin", opaque_bytes]
+         !received;
+       check (list string) "Slack timeline records the approved names" ["file-1.txt"; "report.bin"]
+         (List.concat_map uploaded_names (confirmed_uploads ~base_path));
        (* A replay executes an approved post, but this one carries no one-shot
           grant, so the Gate decides it again. The workspace is still in the
           default mode, where the replay defers instead of sending. Switch to
@@ -2643,7 +2805,7 @@ let test_slack_files_args_and_replay () =
                            (f.filename, f.content_type))
                         files );
                 Ok [ "F_UPLOADED_1" ])
-           (replay (SP.Slack_files (png_id, [])))
+           (replay ~approved (SP.Slack_files (png_id, [])))
        in
        check bool "Slack file replay succeeded" true
          (res.disposition = Tool_result.Completed ());
@@ -2744,6 +2906,7 @@ let test_a_stopped_post_leaves_its_trace () =
            ; mention_user_ids = []
            ; document = None
            ; files = SP.Text_only
+           ; approved = Uploads.positional
            ; reply_to_message_id = None
            }
        in
@@ -3519,6 +3682,7 @@ let () =
             (staged_post ~rich:true);
           test_case "approved Discord input carries files and voice" `Quick
             test_approved_discord_input_carries_files;
+          test_case "approved file metadata is immutable and ordered" `Quick test_upload_metadata;
           test_case "Slack attachment_ids args, gate input, and file upload replay" `Quick
             test_slack_files_args_and_replay;
           test_case "attachments are held before approval" `Quick

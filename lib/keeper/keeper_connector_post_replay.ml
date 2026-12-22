@@ -41,7 +41,7 @@ let discord_document_of_args ~surface ~content ~mention_user_ids ~files
       | Keeper_surface_post.Voice_message _ ->
         Error "Discord voice messages cannot contain components"
       | Text_only | Files _ ->
-        let attachment_ids = Keeper_discord_post_files.attachment_ids files in
+        let attachment_ids = Keeper_post_uploads.discord_ids files in
         let decode = Discord_document.make ~content ~mention_user_ids ~attachment_ids in
         let* declared = decode components in
         let redacted = redact components in
@@ -51,6 +51,7 @@ let discord_document_of_args ~surface ~content ~mention_user_ids ~files
 
 let connector_post_gate_input ~connector ~channel_id ~content ~mention_user_ids
     ?thread_ts ?ask_id ?blocks ?reply_to_message_id ?document
+    ?(approved = Keeper_post_uploads.positional)
     ?(discord_files = Keeper_surface_post.Text_only)
     ?(slack_files = Keeper_surface_post.Slack_text_only) () =
   let thread_ts_fields =
@@ -87,7 +88,8 @@ let connector_post_gate_input ~connector ~channel_id ~content ~mention_user_ids
         | None -> []
         | Some doc -> [ Field.components, `List (Discord_document.authored doc) ])
      @ reply_fields reply_to_message_id
-     @ attachment_fields)
+     @ attachment_fields
+     @ Keeper_post_uploads.fields approved)
 ;;
 
 (* Marks a question post. Only the native question paths write it, and
@@ -117,6 +119,7 @@ type connector_post_replay =
       ; mention_user_ids : string list
       ; document : Discord_document.t option
       ; files : Keeper_surface_post.discord_files
+      ; approved : Keeper_post_uploads.t
       ; reply_to_message_id : string option
       }
   | Replay_discord_ask_post of
@@ -135,6 +138,7 @@ type connector_post_replay =
       ; blocks : Yojson.Safe.t list
       ; mention_user_ids : string list
       ; files : Keeper_surface_post.slack_files
+      ; approved : Keeper_post_uploads.t
       }
 
 let connector_post_replay_of_gate_input input =
@@ -310,7 +314,7 @@ let connector_post_replay_of_gate_input input =
           reject_unknown
             ~allowed:
               ([ Field.connector; Field.channel_id; Field.content; Field.mention_user_ids
-               ; Field.reply_to_message_id; Field.components
+               ; Field.reply_to_message_id; Field.components; Keeper_post_uploads.field
                ]
                @ Keeper_surface_post.discord_file_keys)
             fields
@@ -322,9 +326,14 @@ let connector_post_replay_of_gate_input input =
         in
         let* document = discord_document_of_args ~surface:connector ~content
           ~mention_user_ids ~files ~question:false ~redact:Fun.id input in
+        let ids = match document with
+          | None -> Keeper_post_uploads.discord_ids files
+          | Some _ -> []
+        in
+        let* approved = Keeper_post_uploads.decode ~ids fields in
         Ok
           (Replay_discord_post
-             { input; channel_id; content; mention_user_ids; document; files; reply_to_message_id })))
+             { input; channel_id; content; mention_user_ids; document; files; approved; reply_to_message_id })))
     else if connector_kind = Keeper_continuation_channel.Kind_slack
     then (
       let* () =
@@ -338,6 +347,7 @@ let connector_post_replay_of_gate_input input =
             ; Field.blocks
             ; Field.mention_user_ids
             ; "attachment_ids"
+            ; Keeper_post_uploads.field
             ]
           fields
       in
@@ -347,6 +357,7 @@ let connector_post_replay_of_gate_input input =
         Keeper_surface_post.slack_files_of_fields fields
         |> Result.map_error (fun detail -> "approved connector_post " ^ detail)
       in
+      let* approved = Keeper_post_uploads.decode ~ids:(Keeper_post_uploads.slack_ids files) fields in
       match
         List.filter_map
           (fun (name, value) ->
@@ -381,6 +392,7 @@ let connector_post_replay_of_gate_input input =
              ; blocks
              ; mention_user_ids
              ; files
+             ; approved
              })
       | [ _ ] ->
         Error "approved connector_post blocks must be an array"

@@ -859,6 +859,7 @@ let test_large_connector_post_preserves_exact_durable_request () =
          ; blocks = decoded_blocks
          ; mention_user_ids
          ; files
+         ; approved = _
          }) ->
     Alcotest.check json "exact durable request retained" input decoded_input;
     Alcotest.check Alcotest.string "channel retained" "C-exact" channel_id;

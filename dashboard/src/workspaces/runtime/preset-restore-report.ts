@@ -2,9 +2,10 @@
  * What a preset restore did, surface by surface (`Prompt_preset.report_to_json`).
  *
  * Prompt overrides take effect at once; keeper instructions at each keeper's
- * next up; runtime.toml routing when the commit lands. Each surface lists what
- * it applied and what it skipped with the server's reason, so a partial
- * restore reads as partial.
+ * next up; runtime.toml when the commit lands. The first two list what was
+ * applied and what was skipped with the server's reason, so a partial restore
+ * reads as partial. runtime.toml changes as a whole, and a restore it refuses
+ * has no report: nothing was changed.
  */
 
 import { html } from '../../lib/html'
@@ -42,18 +43,17 @@ function RuntimeLine({ runtime }: { runtime: RuntimeOutcome }) {
   switch (runtime.status) {
     case 'unchanged':
       return html`<div style=${noteStyle}>runtime.toml 은 그대로입니다.</div>`
-    case 'failed':
-      return html`<div role="alert" className="ap-error">runtime.toml 을 바꾸지 못했습니다: ${runtime.error}</div>`
     case 'committed': {
       const { commit, exact_output_registry: registry } = runtime
       const idleJobs = idleJobsNotice(registry)
       return html`
         <div style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-1)' }}>
-          <div style=${noteStyle}>runtime.toml 의 배정과 lane 을 변경했습니다.</div>
+          <div style=${noteStyle}>runtime.toml 의 배정과 내부 작업을 바꿨습니다.</div>
+          ${runtime.comments_lost && html`<div style=${{ ...noteStyle, color: 'var(--warn-fg)' }}>다시 쓴 설정 안에 있던 주석은 파일에서 사라졌습니다. 되돌려도 돌아오지 않습니다.</div>`}
           ${commit.durability === 'unconfirmed' && html`<div style=${{ ...noteStyle, color: 'var(--warn-fg)' }}>디스크에 남았는지 확인하지 못했습니다: ${commit.durability_detail}</div>`}
           ${commit.warnings.map(w => html`<div key=${w.code} style=${{ ...noteStyle, color: 'var(--warn-fg)' }}>${w.code}: ${w.detail}</div>`)}
           ${idleJobs !== null && html`<div style=${{ ...noteStyle, color: 'var(--warn-fg)' }}>${idleJobs}</div>`}
-          ${registry.status === 'kept' && html`<div style=${{ ...noteStyle, color: 'var(--warn-fg)' }}>exact-output lane 은 이전 선언으로 실행됩니다: ${registry.reason}</div>`}
+          ${registry.status === 'kept' && html`<div style=${{ ...noteStyle, color: 'var(--warn-fg)' }}>내부 작업은 이전 설정으로 돕니다: ${registry.reason}</div>`}
         </div>
       `
     }
@@ -72,16 +72,12 @@ export function DefaultPromptsLine({ defaults }: { defaults: DefaultPrompts }) {
 }
 
 export function restoreSummary(report: RestoreReport) {
-  if (report.runtime.status === 'failed') {
-    return { tone: 'error', border: 'var(--err-border)', text: 'Runtime 반영에 실패했습니다' } as const
-  }
   const skipped = report.prompt_overrides.skipped.length + report.instructions.skipped.length
-    + report.skipped_assignments.length + report.skipped_lanes.length
   const runtime = report.runtime
   if (skipped > 0) {
     return { tone: 'warning', border: 'var(--warn-border)', text: '일부만 복원했습니다' } as const
   }
-  if (runtime.status === 'committed' && (runtime.commit.durability === 'unconfirmed'
+  if (runtime.status === 'committed' && (runtime.commit.durability === 'unconfirmed' || runtime.comments_lost
     || runtime.commit.warnings.length > 0 || runtime.exact_output_registry.status === 'kept'
     || idleJobsNotice(runtime.exact_output_registry) !== null)) {
     return { tone: 'warning', border: 'var(--warn-border)', text: '복원 결과를 확인해 주세요' } as const
@@ -91,10 +87,6 @@ export function restoreSummary(report: RestoreReport) {
 
 export function RestoreReportView({ report, onDismiss }: { report: RestoreReport; onDismiss: () => void }) {
   const summary = restoreSummary(report)
-  const lanes = [
-    ...report.skipped_assignments.map(r => ({ key: `배정 ${r.keeper}`, reason: r.reason })),
-    ...report.skipped_lanes.map(r => ({ key: `lane ${r.lane}`, reason: r.reason })),
-  ]
   return html`
     <div className="wka-card" role="status" data-testid="preset-restore-report" style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)', borderColor: summary.border, flexShrink: 0, maxHeight: '40vh', overflowY: 'auto' }}>
       <div className="wka-h">
@@ -102,18 +94,14 @@ export function RestoreReportView({ report, onDismiss }: { report: RestoreReport
         <button type="button" className="btn-ghost btn-compact" onClick=${onDismiss}>닫기</button>
       </div>
       <div style=${noteStyle}>
-        복원 전 상태는 <span className="mono">${report.autosave}</span> 프리셋에 있습니다. 그 프리셋을 복원하면 프롬프트 override 와 Runtime 배정은 되돌아갑니다.
-        Keeper instructions 와 lane 은 그 프리셋에 있는 것만 다시 씁니다.
+        복원 전 상태는 <span className="mono">${report.autosave}</span> 프리셋에 있습니다. 그 프리셋을 복원하면 프롬프트 override, Runtime 배정, 내부 작업은 되돌아갑니다.
+        Keeper instructions 는 그 프리셋에 있는 것만 다시 씁니다.
       </div>
       <${Part} title="프롬프트 override" when="바로 적용됩니다." part=${report.prompt_overrides} />
       <${Part} title="Keeper instructions" when="각 Keeper 를 다시 올릴 때 적용됩니다." part=${report.instructions} />
       <div style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-1)' }}>
-        <strong style=${{ fontSize: 'var(--fs-13)' }}>Runtime 배정 · lane</strong>
+        <strong style=${{ fontSize: 'var(--fs-13)' }}>Runtime 배정 · 내부 작업</strong>
         <${RuntimeLine} runtime=${report.runtime} />
-        <${Skipped} rows=${lanes} />
-        ${report.preserved_lane_settings.length > 0 && html`
-          <div style=${noteStyle}>프리셋이 기록하지 않아 지금 값을 둔 설정: ${report.preserved_lane_settings.map(s => `${s.lane}.${s.setting}`).join(', ')}</div>
-        `}
       </div>
       <div><${DefaultPromptsLine} defaults=${report.default_prompts} /></div>
     </div>

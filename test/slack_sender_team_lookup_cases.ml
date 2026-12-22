@@ -48,6 +48,7 @@ let a_mention_that_names_no_workspace_gets_it_too () =
     Gw.App_mention
       { channel_id = Rig.channel; thread_ts = None; user_id = linked; user_name = None
       ; text = "look at this"
+      ; figures = []
       ; ts = "1710000000.000403"; bot_id = None; files = []; team_id = Some Rig.host_team
       ; sender_team_id = None }
   in

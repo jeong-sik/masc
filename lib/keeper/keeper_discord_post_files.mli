@@ -17,6 +17,9 @@ val with_figures :
 (** Resolve the same figures as on streamed replies, taking account of the
     explicit file selection. A Discord voice message must stand alone. *)
 
+val attachment_ids : Keeper_surface_post.discord_files -> string list
+(** Ids of explicit, untransformed uploads in wire order. *)
+
 val sent_files :
   Channel_gate_discord_state.post_attachments -> Discord_rest_client.upload list
 (** The files the post uploads, in order, as Discord receives them: a voice

@@ -134,7 +134,7 @@ let both_events_of_a_guest_s_mention_are_one_operation () =
        (rig.submit
           (Gw.App_mention
              { channel_id = Rig.channel; thread_ts = None; user_id = guest; user_name = None
-             ; text = "wake the keeper"; ts; bot_id = None; files = []
+             ; text = "wake the keeper"; figures = []; ts; bot_id = None; files = []
              ; team_id = Some Rig.host_team
              ; sender_team_id = Some Rig.team })));
   rig.drain ();

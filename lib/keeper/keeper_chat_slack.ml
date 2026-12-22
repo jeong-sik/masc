@@ -435,6 +435,32 @@ let limit_blocks_for_slack blocks =
     let keep = max 0 (slack_max_blocks - 1) in
     take keep blocks @ [ omitted_blocks_notice (count - keep) ]
 
+let with_figures ~figures text =
+  (* Only authored text can redeem a code. A code quoted in a figure
+     cannot enter the conversation either. *)
+  let public figure =
+    not (Slack_guest_codes.is_invitation figure || Slack_account.Link_codes.is_link_code figure)
+  in
+  match List.filter public figures with
+  | [] -> text
+  | details ->
+    let rendered = String.concat "\n\n" details in
+    if text = "" || String.equal text rendered then rendered
+    else text ^ "\n\n" ^ rendered
+
+let posted_document blocks =
+  let blocks = limit_blocks_for_slack blocks in
+  (* Slack needs a separate image block for pictures in Markdown. Chat
+     draws them inline. Match the generated picture including its caption
+     so a second use of the URL with a different caption still survives. *)
+  let inline_images = List.concat_map (fun block ->
+    match Json_util.assoc_string_opt "type" block, Json_util.assoc_string_opt "text" block with
+    | Some "markdown", Some text -> media_blocks_of_text text
+    | _ -> []) blocks in
+  blocks
+  |> List.filter (fun block -> not (List.exists (Yojson.Safe.equal block) inline_images))
+  |> Slack_block_text.document
+
 let message_body_json ~channel ~content ~blocks ?thread_ts () =
   let fields =
     [ ("channel", `String channel); ("text", `String content) ]
@@ -574,7 +600,7 @@ let send_message_with_blocks ?clock
       ~channel ~content ~blocks ()
   in
   match Slack_rest_client.post_message_body ?clock ~timeout_sec ~token body_json with
-  | Ok (Some _ | None) -> Ok ()
+  | Ok ts -> Ok ts
   | Error error ->
       Log.Keeper.warn "keeper_chat_slack: post failed: %s"
         (Format.asprintf "%a" pp_error error);
@@ -583,6 +609,7 @@ let send_message_with_blocks ?clock
 let send_message ?clock ?timeout_sec ?thread_ts ~token ~channel ~content () =
   send_message_with_blocks ?clock ?timeout_sec ?thread_ts
     ~token ~channel ~content ~blocks:[] ()
+  |> Result.map ignore
 
 let post_message_with_blocks_ts ?wait ?clock
     ?(timeout_sec = Masc_http_client.default_request_timeout_sec)
@@ -2792,7 +2819,7 @@ let adapter_loop ~clock ~token ~channel ?thread_ts ?recipient
       ~send_blocks:(fun ~content ~blocks ->
         send_message_with_blocks ~clock ?thread_ts ~allow_subteam:(Option.is_none release_reply)
           ~mentionable:(if Option.is_none release_reply then current_mentionable () else []) ~token ~channel ~content
-          ~blocks ())
+          ~blocks () |> Result.map ignore)
       ~post_approval ~update_approval ~approval_context:{ channel_id = channel; thread_ts }
       ~keeper_name ~mentionable ~extra_mentionable ~events ?set_activity_status
       ~session_closed

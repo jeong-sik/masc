@@ -290,8 +290,11 @@ val sent_file : name:string -> mime_type:string -> size_bytes:int -> chat_block
     size that went out, with no source, since no copy of the sent bytes is
     kept. The activity timeline lists these beside the post's text. *)
 
-val with_sent_files : string -> chat_block list -> chat_block list option
-(** The blocks of a post's row. [None] when it sent no file, so the row keeps
+val with_sent_files : ?attachment_ids:string list -> string -> chat_block list -> chat_block list option
+(** [attachment_ids] identifies the explicit upload prefix in provider
+    order. Only a canonical store id can add a local source. Derived plots
+    and transcoded voice files have no such id.
+    The blocks of a post's row. [None] when it sent no file, so the row keeps
     its default text projection. Otherwise the text's blocks come first and
     the files after them, as a reply's do: supplying blocks replaces that
     default projection. *)

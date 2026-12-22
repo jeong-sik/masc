@@ -87,10 +87,13 @@ let upload_evidence () =
   check bool "raw provider text is not retained" false
     (List.exists (Option.exists (String_util.string_contains_substring ~needle:"private")) stored_reports);
   let invalid = {|[{"state":"confirmed","required":true,"count":1,"remote_ids":["https://invalid/"]}]|} in
-  ignore (sql ("UPDATE upload_receipts SET batches='" ^ invalid ^ "'") : string option list);
-  check bool "a broken detail never hides the activity or shows unchecked ids" true
-    (List.for_all (fun row -> J.member "uploads" row = `Null) (entries (page ()))
-     && List.length (entries (page ())) = 6);
+  List.iter (fun stored ->
+    ignore (sql ("UPDATE upload_receipts SET batches='" ^ stored ^ "'") : string option list);
+    let visible = entries (page ()) in
+    check int "a broken receipt never hides the activity" 6 (List.length visible);
+    check bool "unchecked identifiers stay private" true
+      (List.for_all (fun row -> J.member "uploads" row = `Null) visible))
+    [ invalid; "not-json"; "[]"; {|[{"state":"unknown","required":true,"count":1}]|} ];
   List.iter (fun (service, limit) ->
       let set count =
         let json = Printf.sprintf {|[{"state":"confirmed","required":true,"count":%d}]|} count in

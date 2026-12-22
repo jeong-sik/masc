@@ -76,23 +76,34 @@ let decode_batch provider = function
     Some (batch ~count ~required status)
   | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null | `String _ -> None
 
+let unreadable provider =
+  let service = match provider with U.Slack -> "slack" | U.Discord -> "discord" in
+  Log.Keeper.warn "external activity %s upload receipts could not be read" service;
+  []
+;;
+
 let decode provider raw =
   let rec read acc = function
     | [] -> ["uploads", `List (List.rev acc)]
     | item :: rest ->
       (match decode_batch provider item with
        | Some value -> read (value :: acc) rest
-       | None -> [])
+       | None -> unreadable provider)
   in
   match Gate_rest_json.parse ~context:"upload_receipts" raw with
-  | Error _ -> []
+  | Error _ -> unreadable provider
   | Ok json ->
     match Gate_rest_json.to_yojson json with
     | `List (_ :: _ as groups) -> read [] groups
-    | `List [] | `Assoc _ | `Bool _ | `Float _ | `Int _ | `Intlit _ | `Null | `String _ -> []
+    | `List [] | `Assoc _ | `Bool _ | `Float _ | `Int _ | `Intlit _ | `Null | `String _ -> unreadable provider
 
 let fields ~service ~kind column =
-  match service, kind, column with
-  | "slack", ("reply" | "post"), Sqlite3.Data.TEXT raw -> decode U.Slack raw
-  | "discord", ("reply" | "post"), Sqlite3.Data.TEXT raw -> decode U.Discord raw
-  | _, _, (TEXT _ | NULL | NONE | INT _ | FLOAT _ | BLOB _) -> []
+  let read provider = function
+    | Sqlite3.Data.TEXT raw -> decode provider raw
+    | NULL | NONE -> []
+    | INT _ | FLOAT _ | BLOB _ -> unreadable provider
+  in
+  match service, kind with
+  | "slack", ("reply" | "post") -> read U.Slack column
+  | "discord", ("reply" | "post") -> read U.Discord column
+  | _, _ -> []

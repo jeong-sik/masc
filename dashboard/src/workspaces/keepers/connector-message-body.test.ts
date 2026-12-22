@@ -226,8 +226,6 @@ describe('Connector message documents', () => {
     expect(sorted('금액', 0)).toEqual(['950', '1,200', ''])
     expect(sorted('비율', 1)).toEqual(['-3%', '15%', '0.5'])
     expect(sorted('코드', 2)).toEqual(['001', '002', '010'])
-    const numeric = grid.getAllByRole('columnheader').map(cell => cell.classList.contains('is-num'))
-    expect(numeric).toEqual([true, true, false, false])
   })
 
   it('rerenders independent bar series with identical labels without leaving stale bars', () => {

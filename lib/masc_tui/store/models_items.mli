@@ -45,5 +45,9 @@ val items : Wire_models.t -> wanted -> listings -> query:string -> item list
 (** In this order: what the catalog knows, what servers listed, the accounts
     whose server can be asked, and what was typed. *)
 
+val unfit : Wire_models.t -> wanted -> listings -> query:string -> service list
+(** The services whose model of the typed name cannot do what is wanted. {!items}
+    leaves it out. *)
+
 val said_of : listings -> line -> Wire_model_listing.model option
 (** What a server said of the model, whether or not the catalog knows it. *)

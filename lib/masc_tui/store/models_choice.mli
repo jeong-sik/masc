@@ -50,6 +50,10 @@ val suggest :
 (** Puts the cursor on the model, with its effort. *)
 
 val items : Wire_models.t -> t -> item list
+
+val unfit : Wire_models.t -> t -> service list
+(** The services whose model of the typed name cannot do the work. *)
+
 val under_cursor : Wire_models.t -> t -> item option
 
 val current : Wire_models.t -> t -> line option

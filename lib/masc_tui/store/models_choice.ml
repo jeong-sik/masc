@@ -49,14 +49,17 @@ let present = function
   | Everywhere { service; model } | Describe { service; model } -> Some (service, model)
   | Add _ | First_of _ -> None
 
+let wanted settings t =
+  match t.purpose with
+  | Describe { service; model } -> Only { service; model }
+  | Change _ | Add _ | First_of _ | Everywhere _ ->
+      Any { needs = needs settings t.purpose; now = present t.purpose }
+
 let items settings t =
-  let wanted =
-    match t.purpose with
-    | Describe { service; model } -> Only { service; model }
-    | Change _ | Add _ | First_of _ | Everywhere _ ->
-        Any { needs = needs settings t.purpose; now = present t.purpose }
-  in
-  Models_items.items settings wanted t.listings ~query:t.query
+  Models_items.items settings (wanted settings t) t.listings ~query:t.query
+
+let unfit settings t =
+  Models_items.unfit settings (wanted settings t) t.listings ~query:t.query
 
 let clamp ~last value = Int.max 0 (Int.min last value)
 

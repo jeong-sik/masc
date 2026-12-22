@@ -134,6 +134,26 @@ let only settings ~service ~model =
       else [])
     settings.services
 
+(* What the catalog knows of a model goes before what a server says of it. *)
+let unfit (settings : Wire_models.t) wanted listings ~query =
+  match wanted with
+  | Only _ -> []
+  | Any { needs; now } ->
+      let typed = String.trim query in
+      let is_typed = String.equal typed in
+      let cannot (service : service) =
+        match List.find_opt (fun (offer : offer) -> is_typed offer.model) service.offers with
+        | Some offer -> not (List.for_all (meets offer) needs)
+        | None ->
+            List.exists
+              (fun (model : Wire_model_listing.model) ->
+                is_typed model.model && not (List.for_all (may_meet model) needs))
+              (said listings service)
+      in
+      List.filter
+        (fun (service : service) -> now <> Some (service.name, typed) && cannot service)
+        settings.services
+
 let items (settings : Wire_models.t) wanted listings ~query =
   match wanted with
   | Only { service; model } -> only settings ~service ~model

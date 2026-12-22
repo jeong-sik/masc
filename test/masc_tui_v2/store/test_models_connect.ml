@@ -554,6 +554,28 @@ let test_a_server_that_does_not_answer () =
   asks_again (answers (Error (Say.literal "it took too long")) store);
   asks_again (Models_joining.lost ~reason:(Say.literal "the server changed") store)
 
+let test_a_model_that_cannot_do_the_work () =
+  let settings = Fixture.settings in
+  let account = "openrouter-home" in
+  let unfit choice name =
+    Models_choice.unfit settings (Models_choice.type_text name choice)
+    |> List.map (fun (service : service) -> service.name)
+  in
+  let names = Alcotest.(check (list string)) in
+  let for_an_order = Models_choice.start settings (Add (In_order "main")) in
+  let draws = Models_choice.start settings (Add (In_seat Makes_images)) in
+  names "one without tools is not for an order" [ "openrouter" ]
+    (unfit for_an_order "x-ai/grok-image-2");
+  names "a part of its name does not mean it" [] (unfit for_an_order "grok-image");
+  names "where images are made it is on the list" [] (unfit draws "x-ai/grok-image-2");
+  let listed =
+    for_an_order
+    |> Models_choice.ask_account settings ~account
+    |> Models_choice.heard settings ~account (Ok on_the_server)
+  in
+  names "so is what a server says of one the catalog does not know" [ "openrouter" ]
+    (unfit listed "x-ai/grok-9-draws")
+
 (* {1 The connection to the server} *)
 
 let test_a_new_connection () =
@@ -613,6 +635,7 @@ let () =
         [
           case "are listed" test_a_server_is_asked;
           case "are not" test_a_server_that_does_not_answer;
+          case "cannot all do the work" test_a_model_that_cannot_do_the_work;
         ] );
       ("the server", [ case "another connection" test_a_new_connection ]);
     ]

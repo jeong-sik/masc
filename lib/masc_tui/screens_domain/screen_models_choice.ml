@@ -237,8 +237,17 @@ let window view (choice : Models_choice.t) : Window.t =
           ~hint:(say view ~ko:"모델이나 서비스 이름" ~en:"Model or service name")
           choice.query
       in
-      let foot =
+      let unfit =
+        List.map
+          (fun (service : service) ->
+            Models_sentence.calm
+              ~ko:(service.label ^ " 서비스의 이 모델은 이 일을 할 수 없습니다.")
+              ~en:(Printf.sprintf "The one of %s cannot do this." service.label))
+          (Models_choice.unfit view.settings choice)
+      in
+      let under_the_list =
         match Models_choice.under_cursor view.settings choice with
+        | None when unfit <> [] -> []
         | None ->
             [
               T.line
@@ -260,5 +269,5 @@ let window view (choice : Models_choice.t) : Window.t =
         head = head @ [ search ];
         items = List.map (item view) (Models_choice.items view.settings choice);
         cursor = choice.cursor;
-        foot;
+        foot = Window.sentences view ~most:reach_lines unfit @ under_the_list;
       }

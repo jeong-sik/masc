@@ -1623,6 +1623,31 @@ type run_input =
       }
   | Continue_from_checkpoint
 
+(* The runtime suspends on elicitation. Normalize that result once, while
+   the agent span is still open, so finalization sees the same outcome. *)
+let normalize_run_result = function
+  | Ok success -> Ok success
+  | Error (Agent_core.Error.Agent (Agent_core.Error.InputRequired request)) ->
+    Ok (`Input_required request)
+  | Error
+      (( Agent_core.Error.Api _
+       | Agent_core.Error.Provider _
+       | Agent_core.Error.Agent
+           ( Agent_core.Error.UnrecognizedStopReason _
+           | Agent_core.Error.ToolRoundLimitExceeded _
+           | Agent_core.Error.HookExecutionFailed _
+           | Agent_core.Error.TerminalToolEffectFailed _
+           | Agent_core.Error.TerminalToolDurabilityFailed _ )
+       | Agent_core.Error.Mcp _
+       | Agent_core.Error.Config _
+       | Agent_core.Error.Serialization _
+       | Agent_core.Error.Io _
+       | Agent_core.Error.Orchestration _
+       | Agent_core.Error.Media _
+       | Agent_core.Error.Internal _
+       | Agent_core.Error.Internal_carried _ ) as err) -> Error err
+;;
+
 let run_blocks_internal_in_scope
     ~(sw : Eio.Switch.t)
     ~(net : [ `Generic | `Unix ] Eio.Net.ty Eio.Resource.t)
@@ -1681,14 +1706,11 @@ let run_blocks_internal_in_scope
     let result =
       (* The clock [resolve_clock_for_idle] accepted at build: one source. *)
       let clock = Eio_context.get_clock_opt () in
-      Otel_spans.with_span
-        ~name:"llm_call"
-        ~attrs:[
-          "gen_ai.request.model", `String config.model_id;
-          "gen_ai.provider.name", `String (Llm_provider.Provider_config.string_of_provider_kind config.provider_cfg.kind);
-          "masc.runtime_id", `String config.name;
-        ]
-        (fun _trace_id ->
+      Otel_genai.with_agent_run_span
+        ~agent_name:config.name
+        ~error_type:(fun error -> Some Agent_core.Error.(category_label (category error)))
+        (fun () ->
+          normalize_run_result @@
           let boundary_probe = cooperative_yield_probe in
           match boundary_probe with
             | None ->
@@ -1798,7 +1820,7 @@ let run_blocks_internal_in_scope
                | Some _ as sidecar -> sidecar
                | None -> yielded.checkpoint.working_context)
           }
-      | Ok (`Completed _) | Error _ ->
+      | Ok (`Completed _ | `Input_required _) | Error _ ->
         Some
           (build_checkpoint
              ~session_id
@@ -1877,8 +1899,7 @@ let run_blocks_internal_in_scope
         ; runtime_observation = Some runtime_observation
         ; stop_reason
         }
-    | Error
-        (Agent_core.Error.Agent (Agent_core.Error.InputRequired request)) ->
+    | Ok (`Input_required request) ->
       let stop_reason = InputRequired { turns_used = turns; request } in
       let partial_response =
         partial_response_of_stop ~session_id ~text:request.question
@@ -1910,23 +1931,7 @@ let run_blocks_internal_in_scope
         ; runtime_observation = Some runtime_observation
         ; stop_reason
         }
-    | Error
-        (( Agent_core.Error.Api _
-         | Agent_core.Error.Provider _
-         | Agent_core.Error.Agent
-             ( Agent_core.Error.UnrecognizedStopReason _
-             | Agent_core.Error.ToolRoundLimitExceeded _
-             | Agent_core.Error.HookExecutionFailed _
-             | Agent_core.Error.TerminalToolEffectFailed _
-             | Agent_core.Error.TerminalToolDurabilityFailed _ )
-         | Agent_core.Error.Mcp _
-         | Agent_core.Error.Config _
-         | Agent_core.Error.Serialization _
-         | Agent_core.Error.Io _
-         | Agent_core.Error.Orchestration _
-         | Agent_core.Error.Media _
-         | Agent_core.Error.Internal _
-         | Agent_core.Error.Internal_carried _ ) as err) ->
+    | Error err ->
       let detail = Agent_core.Error.to_string err in
       let error_response =
         partial_response_of_stop ~session_id ~text:detail

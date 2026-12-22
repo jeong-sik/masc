@@ -36,8 +36,8 @@ val emit_token_usage
   -> output_tokens:int
   -> unit
 
-(** [model_id] labels the request. No response identity or stream flag is
-    inferred here. Optional counts distinguish a measured zero from absence. *)
+(** A self-contained inference event. [model_id] labels the request.
+    Nothing is inferred from an earlier call in the same trace. *)
 val emit_usage_details
   :  ?input_tokens:int
   -> ?output_tokens:int
@@ -49,6 +49,14 @@ val emit_usage_details
   -> ?finish_reason:string
   -> provider:string
   -> model_id:string
+  -> unit
+  -> unit
+
+(** Supplement a Keeper turn without creating a second provider operation
+    or substituting the runtime label for an observed request model. *)
+val emit_keeper_turn_details
+  :  ?reasoning_output_tokens:int
+  -> finish_reason:string
   -> unit
   -> unit
 

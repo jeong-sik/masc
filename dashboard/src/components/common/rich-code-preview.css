@@ -426,6 +426,8 @@
 
 /* A line, bar or area chart draws in CSS px (structured-chart.ts), so its labels
    take the text tokens as they are. */
+.chat-block-chart-plot { min-width: 0; max-width: 100%; overflow-x: auto; }
+.chat-block-chart-plot > svg { display: block; width: 100%; }
 .chat-block-chart-svg { font-size: var(--fs-11); }
 .chat-block-chart-svg .chat-block-chart-axis-title { font-size: var(--fs-10); }
 

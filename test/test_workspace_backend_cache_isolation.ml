@@ -542,6 +542,62 @@ let gc_with_memory f =
     copy_initial_backlog filesystem memory backend;
     f memory)
 
+let disputed_marker conflict config =
+  let module B = Workspace_broadcast in
+  let deliveries = ref 0 in
+  let previous = B.For_testing.replace_on_broadcast_mention (fun _ ->
+    incr deliveries;
+    B.Deferred Handler_unavailable) in
+  Fun.protect ~finally:(fun () -> B.set_on_broadcast_mention previous) (fun () ->
+    let from_agent = "sender_with_names" and content = "@gemini already delivered" in
+    let request_id = Workspace_request_id.(create () |> to_string) in
+    let send () = B.broadcast_once ~request_id config ~from_agent ~content in
+    ignore (send () |> Result.get_ok);
+    let messages () = Workspace.get_all_messages_raw config ~since_seq:0 in
+    let pending = match messages () with
+      | [message] -> message
+      | _ -> fail "one committed message" in
+    let dir = Workspace_utils.messages_dir config in
+    let path = match Workspace_utils.list_dir config dir
+        |> List.filter (fun name -> Option.is_some (Workspace_utils.message_seq_of_filename name)) with
+      | [name] -> Filename.concat dir name
+      | _ -> fail "one committed filename" in
+    let marker = Filename.concat
+      (Filename.concat (Workspace_utils.masc_dir config) B.mention_outbox_dirname)
+      (request_id ^ ".json") in
+    let rejected = {pending with mention_delivery = Mention_rejected} in
+    let changed, committed = match conflict with
+      | `Number -> {pending with seq = pending.seq + 1}, rejected
+      | `Sender -> {pending with from_agent = "other"}, rejected
+      | `Passive -> pending, {pending with mention_delivery = Mention_passive}
+      | `Origin ->
+          let tagged = {pending with sender_origin = Some External_request} in
+          {tagged with routing = Routing_unrecorded}, {tagged with routing = Exact_keeper}
+      | `Retry -> {pending with routing = Exact_keeper}, pending
+    in
+    let save file message =
+      Workspace_utils.write_json_result config file (Masc_domain.message_to_yojson message)
+      |> Result.get_ok in
+    save path committed;
+    save marker changed;
+    deliveries := 0;
+    let report = B.reconcile_pending_mentions config |> Result.get_ok in
+    if conflict = `Retry then ignore (send ());
+    check int "no disputed wake" 0 !deliveries;
+    check int "reported conflict" 1 report.corrupt_rows;
+    check bool "no new row or status overwrite" true (messages () = [committed]);
+    check int "disputed marker retained" 1
+      (B.reconcile_pending_mentions config |> Result.get_ok).outbox_rows)
+
+let dispute_cases =
+  List.concat_map (fun (name, conflict) ->
+    [ test_case (name ^ " in memory") `Quick (fun () -> gc_with_memory (disputed_marker conflict))
+    ; test_case (name ^ " on disk") `Quick (fun () ->
+        with_workspace (fun _ config -> disputed_marker conflict config))
+    ])
+    ["other sequence", `Number; "other sender", `Sender; "passive receipt", `Passive;
+     "text address at retry", `Origin; "direct retry", `Retry]
+
 let settle_with_divergent_mirror () =
   gc_with_memory (fun config ->
     let module B = Workspace_broadcast in
@@ -667,7 +723,7 @@ let () =
           prepared_reads_follow_the_cached_filesystem_snapshot
       ]
     ; "messages",
-      [ test_case "latest from the selected store" `Quick one_backend_per_message_window
+      dispute_cases @ [ test_case "latest from the selected store" `Quick one_backend_per_message_window
       ; test_case "cursor and filter" `Quick memory_message_cursors
       ; test_case "dashboard observation" `Quick memory_message_overview
       ; test_case "changed message retained" `Quick replacement_while_expiring

@@ -525,6 +525,30 @@ let expected_window ~rows ~rows_end ~end_offset ~from ~max_rows =
     , end_offset ))
 ;;
 
+(* A walk that accepts no row is handed every row before [from] once, the
+   last one first. *)
+let check_walk_back path ~rows ~from =
+  let before =
+    match List.rev (String.split_on_char '\n' (String.sub rows 0 from)) with
+    | [] -> []
+    | (_ : string) :: reversed -> List.rev reversed
+  in
+  let walked = ref [] in
+  let refuse row =
+    walked := row :: !walked;
+    false
+  in
+  match
+    Fs_compat.read_private_jsonl_window_locked_result path ~from ~max_rows:1
+      ~previous_row_wanted:(Nearest_accepted refuse)
+  with
+  | Fs_compat.Private_file_succeeded
+      (Fs_compat.Private_jsonl_window.Window_present { previous_row = None; _ }) ->
+    check bool (Printf.sprintf "every row before %d once, the last one first" from) true
+      (List.equal String.equal before !walked)
+  | _ -> failf "the walk back from %d accepted no row and returned one" from
+;;
+
 let window_row_choices = [| ""; " "; "{\"r\":1}"; String.make 300 'a'; String.make 70_000 'b' |]
 
 let random_window_store state =
@@ -554,6 +578,8 @@ let compare_window_with_rows store =
     |> List.sort_uniq compare
   in
   List.iter (fun from ->
+    if from = 0 || (from <= rows_end && Char.equal rows.[from - 1] '\n')
+    then check_walk_back path ~rows ~from;
     List.iter (fun max_rows ->
       let ((_, starts_row, window_rows, window_end, window_rows_end, window_end_offset) as
            expected)

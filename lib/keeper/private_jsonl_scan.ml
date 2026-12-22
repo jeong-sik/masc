@@ -10,20 +10,34 @@ let error_to_string = function
   | Moved -> "the file was cut, replaced or removed while it was being read"
 ;;
 
-let window ~prefix path ~from ~rows_per_read =
+let window ?previous_row_wanted ~prefix path ~from ~rows_per_read =
+  let failed error =
+    Error (Read_failed { path; detail = Fs_compat.Private_jsonl_rows.error_to_string error })
+  in
+  let read : Fs_compat.Private_jsonl_window.t option -> _ = function
+    | None -> Error Moved
+    | Some Window_missing when Option.is_some prefix -> Error Moved
+    | Some ((Window_present _ | Window_missing) as window) -> Ok window
+  in
+  (* The rows that were read are the answer either way. *)
+  let not_settled failure =
+    Log.Keeper.warn
+      "rows read; descriptor settlement failed path=%s: %s"
+      path
+      (Fs_compat.private_jsonl_operation_failure_to_string failure)
+  in
   match
-    Fs_compat.read_private_jsonl_window_if_prefix_locked_result path
+    Fs_compat.read_private_jsonl_window_if_prefix_locked_result ?previous_row_wanted path
       ~prefix:(Option.value ~default:"" prefix) ~from ~max_rows:rows_per_read
   with
-  | Fs_compat.Private_file_failed error
-  | Fs_compat.Private_file_failed_with_cleanup_failure { error; _ } ->
-    Error (Read_failed { path; detail = Fs_compat.Private_jsonl_rows.error_to_string error })
-  | Fs_compat.Private_file_succeeded window
-  | Fs_compat.Private_file_succeeded_with_cleanup_failure { value = window; _ } ->
-    (match window with
-     | None -> Error Moved
-     | Some Window_missing when Option.is_some prefix -> Error Moved
-     | Some ((Window_present _ | Window_missing) as window) -> Ok window)
+  | Fs_compat.Private_file_succeeded window -> read window
+  | Fs_compat.Private_file_succeeded_with_cleanup_failure { value = window; cleanup_failure } ->
+    not_settled cleanup_failure;
+    read window
+  | Fs_compat.Private_file_failed error -> failed error
+  | Fs_compat.Private_file_failed_with_cleanup_failure { error; cleanup_failure } ->
+    not_settled cleanup_failure;
+    failed error
 ;;
 
 type ('acc, 'stop) step =
@@ -133,20 +147,18 @@ let rows_of_window ~from rows =
 ;;
 
 let fold_from_decoded ?prefix ?(require_row = false) path ~from ~rows_per_read ~decode ~init ~f =
-  let rec through state ~from ~rows ~window_end =
-    if String.equal rows ""
-    then Ok (Reached_end (fst state))
-    else (
-      match fold_window_decoded ~decode ~f state (rows_of_window ~from rows) with
-      | Stop stopped -> Ok (Stopped stopped)
-      | Continue state ->
-        (match window ~prefix path ~from:window_end ~rows_per_read with
-         | Error error -> Error (Scan_failed error)
-         (* The row the last window ended at is gone. *)
-         | Ok (Fs_compat.Private_jsonl_window.Window_missing | Window_present { from_starts_row = false; _ })
-           -> Error (Scan_failed Moved)
-         | Ok (Window_present { from_starts_row = true; rows; window_end = next_end; _ }) ->
-           through state ~from:window_end ~rows ~window_end:next_end))
+  let rec through state ~from ~rows ~window_end ~rows_end =
+    match fold_window_decoded ~decode ~f state (rows_of_window ~from rows) with
+    | Stop stopped -> Ok (Stopped stopped)
+    | Continue state when Int.equal window_end rows_end -> Ok (Reached_end (fst state))
+    | Continue state ->
+      (match window ~prefix path ~from:window_end ~rows_per_read with
+       | Error error -> Error (Scan_failed error)
+       (* The row the last window ended at is gone. *)
+       | Ok (Fs_compat.Private_jsonl_window.Window_missing | Window_present { from_starts_row = false; _ })
+         -> Error (Scan_failed Moved)
+       | Ok (Window_present { from_starts_row = true; rows; window_end = next_end; rows_end; _ }) ->
+         through state ~from:window_end ~rows ~window_end:next_end ~rows_end)
   in
   match window ~prefix path ~from ~rows_per_read with
   | Error error -> Error (Scan_failed error)
@@ -157,8 +169,45 @@ let fold_from_decoded ?prefix ?(require_row = false) path ~from ~rows_per_read ~
     Error (Not_a_row_start { from; length = end_offset })
   | Ok (Window_present { from_starts_row = false; end_offset; _ }) ->
     Error (Not_a_row_start { from; length = end_offset })
-  | Ok (Window_present { from_starts_row = true; rows; window_end; _ }) ->
-    through (init, inline_chunk_bytes) ~from ~rows ~window_end
+  | Ok (Window_present { from_starts_row = true; rows; window_end; rows_end; _ }) ->
+    through (init, inline_chunk_bytes) ~from ~rows ~window_end ~rows_end
+;;
+
+(* At most [rows_per_read] rows before [row_end], the last one first, each
+   with the offset it starts at, and where the earliest of them starts. The
+   window reader hands its predicate one row at a time and asks only whether
+   to go on, so the rows are kept beside it. *)
+let rows_before ~prefix path ~row_end ~rows_per_read =
+  let start = ref row_end and rows_rev = ref [] and taken = ref 0 in
+  let enough row =
+    start := !start - String.length row - 1;
+    rows_rev := (!start, row) :: !rows_rev;
+    incr taken;
+    Int.equal !taken rows_per_read
+  in
+  match
+    window ~previous_row_wanted:(Nearest_accepted enough) ~prefix:(Some prefix) path ~from:row_end
+      ~rows_per_read:1
+  with
+  | Error error -> Error error
+  | Ok (Fs_compat.Private_jsonl_window.Window_missing | Window_present { from_starts_row = false; _ })
+    -> Error Moved
+  | Ok (Window_present { from_starts_row = true; _ }) -> Ok (List.rev !rows_rev, !start)
+;;
+
+let fold_back_decoded path ~prefix ~row_end ~rows_per_read ~decode ~init ~f =
+  let rec back state ~row_end =
+    if Int.equal row_end 0
+    then Ok (Reached_end (fst state))
+    else (
+      match rows_before ~prefix path ~row_end ~rows_per_read with
+      | Error error -> Error error
+      | Ok (rows, start) ->
+        (match fold_window_decoded ~decode ~f state rows with
+         | Stop stopped -> Ok (Stopped stopped)
+         | Continue state -> back state ~row_end:start))
+  in
+  back (init, inline_chunk_bytes) ~row_end
 ;;
 
 (* One loop reads every scan. A file that goes away after the first read is

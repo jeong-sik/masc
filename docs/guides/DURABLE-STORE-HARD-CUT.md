@@ -186,8 +186,9 @@ recovery and request observation start from the turn records that remain.
 ### Official-client turn fragments
 
 The files are `.masc/traces/<trace>/history.jsonl` and
-`history.internal.jsonl`. The first refusal names the file and line. The pair
-is the trace's conversation history and the Librarian's named-turn input.
+`history.internal.jsonl`. The first refusal names the file and the byte its
+line starts at. The pair is the trace's conversation history and the
+Librarian's named-turn input.
 
 ### Keeper queue operations
 

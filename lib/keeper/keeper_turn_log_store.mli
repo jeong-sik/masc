@@ -147,12 +147,14 @@ val fold_from
   -> f:('acc -> scanned -> ('acc, 'stop) Private_jsonl_scan.step)
   -> (('acc, 'stop) Private_jsonl_scan.folded, Private_jsonl_scan.from_error) result
 
-(** A validated log start, its original bytes including the newline,
-    and the file length observed under the same lock. *)
+(** A validated log start, its original bytes including the newline, where
+    the complete lines end and the file length, observed under the same
+    lock. *)
 type reader = private
   { path : string
   ; start : start
   ; prefix : string
+  ; rows_end : int
   ; length : int
   }
 
@@ -168,6 +170,15 @@ val scan_from
   -> init:'acc
   -> f:('acc -> scanned -> ('acc, 'stop) Private_jsonl_scan.step)
   -> (('acc, 'stop) Private_jsonl_scan.folded, Private_jsonl_scan.from_error) result
+
+(** The lines before [reader.rows_end], the last one first, until [f] stops
+    ({!Private_jsonl_scan.fold_back_decoded}). Lines appended since the reader
+    was made are not read. *)
+val scan_back
+  :  reader
+  -> init:'acc
+  -> f:('acc -> scanned -> ('acc, 'stop) Private_jsonl_scan.step)
+  -> (('acc, 'stop) Private_jsonl_scan.folded, Private_jsonl_scan.error) result
 
 (** Revalidate a row before reporting a broken reference or passing
     the row. The predicate sees the same bytes as [scanned.row]. *)

@@ -267,6 +267,7 @@ type reader =
   { path : string
   ; start : start
   ; prefix : string
+  ; rows_end : int
   ; length : int
   }
 
@@ -275,13 +276,18 @@ let read_for_scan path =
   let* first = first_window path in
   match first with
   | Window_missing -> Ok None
-  | Window_present { rows; end_offset; _ } ->
+  | Window_present { rows; rows_end; end_offset; _ } ->
     let* start = start_of_window first in
-    Ok (Option.map (fun start -> { path; start; prefix = rows; length = end_offset }) start)
+    Ok (Option.map (fun start -> { path; start; prefix = rows; rows_end; length = end_offset }) start)
 ;;
 
 let scan_from reader ~from ~require_row ~init ~f =
   Private_jsonl_scan.fold_from_decoded reader.path ~prefix:reader.prefix ~require_row ~from
+    ~rows_per_read:scan_window_rows ~decode:scanned ~init ~f
+;;
+
+let scan_back reader ~init ~f =
+  Private_jsonl_scan.fold_back_decoded reader.path ~prefix:reader.prefix ~row_end:reader.rows_end
     ~rows_per_read:scan_window_rows ~decode:scanned ~init ~f
 ;;
 

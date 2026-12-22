@@ -370,10 +370,51 @@ let test_a_late_call_takes_the_read_back_to_its_turn () =
       [ 2, "open" ] (read ~turns:[ turn_ref 2 ] 35.0))
 ;;
 
-(* More lines than one locked read walks lie between the end and the line the
-   read starts at: the walk carries on from where a read stopped, and the line
-   a read stopped on by its bound is not taken as the start. The forward read
-   stops at the first turn opened at or after until. *)
+(* A line that does not decode refuses the read when the window holds it, by
+   where the first such line starts. One before the turn the window starts in
+   is not read, and one of a turn opened at or after until is past it. *)
+let test_only_a_line_the_window_holds_refuses () =
+  let read_with_broken broken =
+    with_turn_log (fun ~dir ~opened ~closed ~read:_ ->
+      let path = Turn_store.path_for_keepers_dir ~keepers_dir:dir ~keeper_id:"alpha" in
+      let closed_at =
+        List.map
+          (fun n ->
+             let start = float_of_int (20 * n) in
+             let turn = opened start n in
+             let at = Option.get (Fs_compat.file_size path) in
+             closed (start +. 10.0) turn Turn_log.Completed;
+             n, at)
+          [ 1; 2; 3; 4 ]
+      in
+      List.iter
+        (fun n ->
+           Out_channel.with_open_gen [ Open_wronly; Open_binary ] 0o600 path (fun channel ->
+             Out_channel.seek channel (Int64.of_int (List.assoc n closed_at));
+             Out_channel.output_char channel 'x'))
+        broken;
+      match Turns.read ~path ~since:45.0 ~until:80.0 ~turns:[ turn_ref 2; turn_ref 3 ] with
+      | Ok logged ->
+        Ok (List.map (fun (turn_ref, (_ : Turns.logged)) -> Ids.Turn_ref.absolute_turn turn_ref) logged)
+      | Error (Turns.Line_undecodable { offset }) ->
+        Error (List.find_map (fun (n, at) -> if at = offset then Some n else None) closed_at)
+      | Error ((Turns.Log_unread _ | Turns.Log_moved) as error) -> fail (Turns.error_to_string error))
+  in
+  List.iter
+    (fun (what, broken, expected) ->
+       check (result (list int) (option int)) what expected (read_with_broken broken))
+    [ "no broken line", [], Ok [ 2; 3 ]
+    ; "turn 1's end, before the window", [ 1 ], Ok [ 2; 3 ]
+    ; "turn 4's end, past the window", [ 4 ], Ok [ 2; 3 ]
+    ; "turn 2's end", [ 2 ], Error (Some 2)
+    ; "turn 3's end", [ 3 ], Error (Some 3)
+    ; "the first of two", [ 2; 3 ], Error (Some 2)
+    ]
+;;
+
+(* More lines than one locked read takes lie between the end and the line the
+   read starts at: the read carries on from where the last one stopped. The
+   turns opened at or after until are not of the window. *)
 let test_the_walk_back_goes_past_one_locked_read () =
   with_turn_log (fun ~dir:_ ~opened ~closed ~read ->
     closed 20.0 (opened 10.0 1) Turn_log.Completed;
@@ -410,6 +451,8 @@ let () =
             test_the_turn_log_read_starts_at_the_turn_open_then
         ; test_case "a late call takes the read back to its turn" `Quick
             test_a_late_call_takes_the_read_back_to_its_turn
+        ; test_case "only a line the window holds refuses" `Quick
+            test_only_a_line_the_window_holds_refuses
         ; test_case "the walk back goes past one locked read" `Quick
             test_the_walk_back_goes_past_one_locked_read
         ; test_case "a line of another trace is not the start" `Quick

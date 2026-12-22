@@ -229,9 +229,8 @@ module Slack_link : sig
 
   (** Public parameters of the client used to start this particular
       authorization. App-specific selection uses only the verified app ID. *)
-  type source = Shared | App_specific
   type client =
-    { source : source
+    { source : Connector_laws.login_source
     ; client_id : string
     ; redirect_uri : string
     }

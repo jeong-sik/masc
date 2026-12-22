@@ -2475,7 +2475,28 @@ let with_approval_owner f =
   Masc_test_rbac_fixture.with_fixture ~operator_keepers:[ "luna"; "sol" ] @@ fun fixture ->
   List.iter (fun keeper ->
     ignore (Masc_test_rbac_fixture.register_slack_owner fixture ~keeper
+      ~app_id:("A" ^ String.uppercase_ascii keeper)
       ~owner:fixture.admin_user_id ~team:"T123" ~user:"U0OPERATOR")) [ "luna"; "sol" ];
+  let previous = Env_config_slack.connector_state () in
+  Fun.protect ~finally:(fun () ->
+    Slack_apps.set_keeper_apps ~folder_problems:[] [];
+    Env_config_slack.configure_connector previous)
+  @@ fun () ->
+  Env_config_slack.configure_connector Env_config_slack.Enabled;
+  let apps = [ sol_app; luna_app ] in
+  Slack_apps.set_keeper_apps ~folder_problems:[]
+    (List.map (fun (app : G.gateway_app) ->
+      app.keeper_name, Slack_apps.Starting { bot_token = app.bot_token }) apps);
+  List.iter (fun (app : G.gateway_app) ->
+    let bot : Slack_app.bot_identity =
+      { bot_user_id = "U" ^ String.uppercase_ascii app.keeper_name
+      ; team_id = app.team_id; bot_app_id = "A" ^ String.uppercase_ascii app.keeper_name
+      ; bot_name = None; team_name = None }
+    in
+    match Slack_apps.claim_keeper_hello ~keeper_name:app.keeper_name ~bot
+            ~app_id:(Some bot.bot_app_id) with
+    | Ok () -> ()
+    | Error _ -> fail "the verified app did not open") apps;
   f env sw base
 
 let test_tool_approval_authorized_approve_and_deny () =

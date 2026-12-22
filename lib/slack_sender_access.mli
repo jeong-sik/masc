@@ -78,6 +78,8 @@ type decision =
           Slack sends it again. *)
   | No_access_environment
       (** The process published no access to judge with. *)
+  | Wrong_installation
+      (** No verified app matches the Keeper’s owner registration. *)
 
 (** A short code for a log line. It names no person and no text. *)
 val decision_code : decision -> string
@@ -185,3 +187,6 @@ val decide_presser
   -> sender_team_id:string option
   -> sender_user_id:string
   -> presser
+
+(** No access on a disconnected app or a changed installation. *)
+val installed_workspace : Authz_zone.trusted -> keeper:string -> string option

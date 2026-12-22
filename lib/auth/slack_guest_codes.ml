@@ -7,7 +7,7 @@ let lifetime = Ptime.Span.of_int_s (24 * 60 * 60)
 
 type entry =
   { author : User_id.t
-  ; owner_link : Slack_link_id.t
+  ; owner_link : Authz_record.Hash.t
   ; engine_name : Engine_name.t
   ; issued_at : Ptime.t
   }

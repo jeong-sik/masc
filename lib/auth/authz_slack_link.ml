@@ -73,7 +73,7 @@ let link_if zone ~person ~guard ~draw account =
   record_if zone ~person ~guard link_id event
 ;;
 
-let register_owner zone ~person ~engine_name ~guard ~draw identity =
+let register_owner zone ~person ~engine_name ~app_id ~guard ~draw identity =
   let team_id = Oidc_slack.team_id identity in
   let slack_user_id = Oidc_slack.slack_user_id identity in
   (* A prior account link can be reused only by the same verified author.
@@ -86,7 +86,7 @@ let register_owner zone ~person ~engine_name ~guard ~draw identity =
     | None -> Result.map_error (fun e -> Id_not_drawn e) (Slack_link_id.of_string (draw ()))
   in
   let event =
-    Authz_slack_link_event.Registered { engine_name; link_id; user_id = person; team_id; slack_user_id }
+    Authz_slack_link_event.Registered { engine_name; app_id; link_id; user_id = person; team_id; slack_user_id }
   in
   record_if zone ~person ~guard link_id event
 ;;

@@ -8,6 +8,82 @@ Definition register (manager : bool) (previous : binding) : registration :=
   | true, Different_account | false, _ => Refuse
   end.
 
+(** The verified installation and personal links have separate client
+    registries. An absent registration cannot borrow a personal client. *)
+Inductive login_source := Shared_login | Installed_login.
+Inductive login_target (C : Type) :=
+| Personal_link | Owner_registration (local : option C).
+Arguments Personal_link {C}.
+Arguments Owner_registration {C} _.
+
+Definition select_login {C} (shared : option C) (target : login_target C)
+  : option (login_source * C) :=
+  match target with
+  | Owner_registration (Some client) => Some (Installed_login, client)
+  | Owner_registration None => None
+  | Personal_link =>
+    match shared with
+    | Some client => Some (Shared_login, client)
+    | None => None
+    end
+  end.
+
+Theorem personal_login_exact : forall C (shared : option C) source client,
+  select_login shared Personal_link = Some (source, client) <->
+  source = Shared_login /\ shared = Some client.
+Proof. intros C [] source client; simpl; split; intros H; intuition congruence. Qed.
+
+Theorem owner_login_exact : forall C (common local : option C) source client,
+  select_login common (Owner_registration local) = Some (source, client) <->
+  source = Installed_login /\ local = Some client.
+Proof. intros C common [] source client; simpl; split; intros H; intuition congruence. Qed.
+
+Theorem unconfigured_login : forall C (common local : option C),
+  select_login common (Owner_registration local) = None <-> local = None.
+Proof. intros C common []; simpl; intuition discriminate. Qed.
+
+Definition may_exchange (original selected : login_source)
+  (same_id same_redirect same_installation : bool) : bool :=
+  match original, selected with
+  | Installed_login, Installed_login | Shared_login, Shared_login =>
+    andb same_id (andb same_redirect same_installation)
+  | Installed_login, Shared_login | Shared_login, Installed_login => false
+  end.
+
+Theorem exchange_exact : forall original selected id redirect installed,
+  may_exchange original selected id redirect installed = true <->
+    original = selected /\ id = true /\ redirect = true /\ installed = true.
+Proof. intros [] [] [] [] []; simpl; intuition discriminate. Qed.
+
+Theorem owner_login_independent_of_shared : forall C (a b local : option C),
+  select_login a (Owner_registration local) = select_login b (Owner_registration local).
+Proof. intros C a b []; reflexivity. Qed.
+
+(** Guest invitations belong to a continuous registration on one app.
+    Reauthorizing the same account on a replacement app starts a new one. *)
+Definition invitation_scope {K} (current : K) (previous : option K)
+    (same_link same_app : bool) : K :=
+  match previous, same_link, same_app with
+  | Some prior, true, true => prior
+  | _, _, _ => current
+  end.
+
+Theorem invitation_scope_stable : forall K (old new : K),
+  invitation_scope new (Some old) true true = old.
+Proof. reflexivity. Qed.
+
+Theorem invitation_scope_renewed : forall K (old : option K) new link app,
+  (old = None \/ link = false \/ app = false) ->
+  invitation_scope new old link app = new.
+Proof. intros K [] new [] []; simpl; intuition discriminate. Qed.
+
+Definition same_installation (same_app same_workspace : bool) :=
+  andb same_app same_workspace.
+
+Theorem same_installation_exact : forall app workspace,
+  same_installation app workspace = true <-> app = true /\ workspace = true.
+Proof. intros [] []; simpl; intuition discriminate. Qed.
+
 (** The owner link and grant have independent revocation histories. *)
 Inductive invitation := No_code | Another_owner_link | Held | Current.
 Definition guest_permitted (owner_active : bool) (grant : invitation) : bool :=

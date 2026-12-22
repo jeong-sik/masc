@@ -68,6 +68,7 @@ val register_owner
   :  Authz_zone.t
   -> person:Authz_types.User_id.t
   -> engine_name:Authz_types.Engine_name.t
+  -> app_id:Authz_types.Slack_app_id.t
   -> guard:(Authz_state.t -> at_ms:int -> (unit, 'reason) result)
   -> draw:(unit -> string)
   -> Oidc_slack.verified_identity

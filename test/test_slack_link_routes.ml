@@ -237,7 +237,7 @@ let with_installation ?(configured = true) f =
             ; slack =
                 (if configured
                  then
-                   Some { S.clients = { shared = Some slack_client; apps = [] }
+                   Some { S.clients = { shared = Some slack_client; apps = [ "A1", slack_client ] }
                         ; cache = Oidc_slack_exchange.cache () }
                  else None)
             ; installation = (fun _ ->
@@ -402,6 +402,28 @@ let owner_through_a_local_app () =
       (Option.is_some (Authz_state.slack_owner (Z.snapshot t.zone).state keeper)))
 ;;
 
+let owner_login_requires_the_verified_app () =
+  with_installation (fun t ->
+    let keeper = get_ok (Engine_name.of_string "luna") in
+    get_ok (Authz_keeper.register_operator t.zone ~author:Author.Local_operator keeper);
+    let body = {|{"keeper":"luna"}|} in
+    let missing apps =
+      let t = with_app_clients t ~shared:slack_client apps in
+      let response = S.start t.routes (request (Some t.admin)) ~body in
+      Alcotest.(check int) "no client for the verified app" 503 (code response);
+      Alcotest.(check string) "missing setup" "slack_keeper_login_unavailable"
+        Yojson.Safe.Util.(to_string (member "code" (Yojson.Safe.from_string response.R.body)));
+      Alcotest.(check (list string)) "no login transaction" [] (header_values "set-cookie" response);
+      let _, _, personal = started t t.admin in
+      Alcotest.(check (option string)) "personal OAuth still available" (Some client_id)
+        (Uri.get_query_param personal "client_id")
+    in
+    missing [];
+    missing [ "A2", app_client "a-different-app" ];
+    Alcotest.(check bool) "no implicit owner" true
+      (Option.is_none (Authz_state.slack_owner (Z.snapshot t.zone).state keeper)))
+;;
+
 let owner_login_cannot_change_clients () =
   with_installation (fun t ->
     let keeper = get_ok (Engine_name.of_string "luna") in
@@ -412,9 +434,6 @@ let owner_login_cannot_change_clients () =
     let _, _, account = started both t.admin in
     Alcotest.(check (option string)) "personal route stays shared" (Some client_id)
       (Uri.get_query_param account "client_id");
-    let _, _, legacy = started ~body (with_app_clients t ~shared:slack_client [ "A2", local ]) t.admin in
-    Alcotest.(check (option string)) "a different override leaves the shared route available"
-      (Some client_id) (Uri.get_query_param legacy "client_id");
     let exchanged = ref 0 in
     t.slack.during_exchange <- (fun () -> incr exchanged);
     let refused after =
@@ -573,15 +592,70 @@ let owner_recovery_preserves_the_original_workspace () =
     let owner () = Authz_state.slack_owner (Z.snapshot t.zone).state keeper in
     Alcotest.(check int) "first verified sign-in" 200 (login team);
     let previous, _ = Option.get (owner ()) in
-    get_ok (Authz_slack_link.unlink t.zone ~person:t.admin_id previous);
+    get_ok (Authz_slack_link.unlink t.zone ~person:t.admin_id previous.link_id);
     Alcotest.(check int) "same app and user id in another workspace" 403 (login "T0OTHER");
     Alcotest.(check bool) "still suspended" true (Option.is_none (owner ()));
     Alcotest.(check (list string)) "no incidental personal link" [] (accounts t t.admin);
     Alcotest.(check int) "restore original account and workspace" 200 (login team);
     let current, account = Option.get (owner ()) in
-    Alcotest.(check bool) "new grant lifetime" false (Slack_link_id.equal previous current);
+    Alcotest.(check bool) "new grant lifetime" false (Slack_link_id.equal previous.link_id current.link_id);
     Alcotest.(check string) "original workspace" team (Slack_team_id.to_string account.team_id);
     Alcotest.(check string) "original Slack user" user (Slack_user_id.to_string account.slack_user_id))
+;;
+
+let a_registration_does_not_follow_the_app () =
+  with_installation (fun t ->
+    let engine_name = get_ok (Engine_name.of_string "luna") in
+    get_ok (Authz_keeper.register_operator t.zone ~author:Author.Local_operator engine_name);
+    let first = app_client "first" and second = app_client "second" in
+    let current = ref (app "A1" team) in
+    let t = with_app_clients t [ "A1", first; "A2", second ] in
+    let t = { t with routes = { t.routes with installation = (fun _ -> !current) } } in
+    let body = {|{"keeper":"luna"}|} in
+    let owner zone = Option.get (Authz_state.slack_owner (Z.snapshot zone).state engine_name) in
+    let sign_in app_id client =
+      current := app app_id team;
+      t.slack.audience <- Login_client.client_id client;
+      Alcotest.(check int) "the first manager may reauthenticate" 200
+        (code (came_back t (started ~body t t.admin)));
+      let binding, _ = owner t.zone in
+      Alcotest.(check string) "the verified App ID was persisted" app_id
+        (Slack_app_id.to_string binding.app_id);
+      binding
+    in
+    let original = sign_in "A1" first in
+    let team_id = get_ok (Slack_team_id.of_string team) in
+    let slack_user_id = get_ok (Slack_user_id.of_string "U0GUEST") in
+    let invite owner_link =
+      let subject = Authz_slack_guest_event.By_code { team_id; slack_user_id; owner_link } in
+      Authz_slack_guest.grant t.zone ~author:t.admin_id ~engine_name ~subject ~draw
+    in
+    let admitted zone =
+      let trusted = get_ok (Z.read zone) in
+      Result.is_ok (Authz_slack_guest.admits trusted ~engine_name ~team_id ~slack_user_id)
+    in
+    ignore (get_ok (invite original.owner_link));
+    let renewed = sign_in "A1" first in
+    Alcotest.(check bool) "same app and link retain invitations" true
+      (Authz_record.Hash.equal original.owner_link renewed.owner_link && admitted t.zone);
+    Alcotest.(check bool) "same team does not prove same installation" false
+      (Authz_slack_link_state.matches_installation (owner t.zone) ~app_id:"A2" ~team_id:team);
+    let replaced = sign_in "A2" second in
+    Alcotest.(check bool) "the personal account link is unaffected" true
+      (Slack_link_id.equal replaced.link_id original.link_id);
+    Alcotest.(check bool) "guests do not move with the owner" false (admitted t.zone);
+    ignore (sign_in "A1" first);
+    Alcotest.(check bool) "restoring the first app cannot reuse a pending invite" true
+      (Result.is_error (invite original.owner_link));
+    let reopened =
+      get_ok (Z.open_at_start ~changes:None ~now_ms:(fun () -> !(t.clock))
+        ~log_path:t.log_path ~store_path:t.store_path) in
+    Alcotest.(check bool) "replaying the log cannot restore a former grant" false (admitted reopened);
+    let current, _ = owner reopened in
+    Alcotest.(check bool) "the log replays the same scope" true
+      (Authz_record.Hash.equal current.owner_link (fst (owner t.zone)).owner_link);
+    ignore (get_ok (invite current.owner_link));
+    Alcotest.(check bool) "the owner can invite again" true (admitted t.zone))
 ;;
 
 let scoped_oauth_owns_only_the_requested_keeper () =
@@ -987,6 +1061,7 @@ let () =
     [ ( "link"
       , [ Alcotest.test_case "owner OAuth is bound to a verified app and workspace" `Quick owner_checks_the_installation
         ; Alcotest.test_case "owner OAuth in the Keeper app" `Quick owner_through_a_local_app
+        ; Alcotest.test_case "no shared OAuth fallback for the owner" `Quick owner_login_requires_the_verified_app
         ; Alcotest.test_case "owner OAuth client choice is sealed" `Quick owner_login_cannot_change_clients
         ; Alcotest.test_case "owner OAuth rechecks the app at the write" `Quick owner_rechecks_before_writing
         ; Alcotest.test_case "logout before first owner record" `Quick
@@ -999,6 +1074,8 @@ let () =
             (expired_session_cannot_promote_an_existing_link ~when_expired:`Before_write)
         ; Alcotest.test_case "owner recovery after a workspace change" `Quick
             owner_recovery_preserves_the_original_workspace
+        ; Alcotest.test_case "app changes retire invitations even after replay" `Quick
+            a_registration_does_not_follow_the_app
         ; Alcotest.test_case "Keeper OAuth registration and replay" `Quick scoped_oauth_owns_only_the_requested_keeper
         ; Alcotest.test_case "a person links their Slack account" `Quick a_person_links_their_slack_account
         ; Alcotest.test_case "an account linked already is refused" `Quick an_account_linked_already_is_refused

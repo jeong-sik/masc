@@ -52,13 +52,13 @@ let refusal_name : S.refusal -> string = function
 ;;
 
 let apply_ok ?(author = alice) t event =
-  match S.apply t ~author ~is_active event with
+  match S.apply t ~record_hash:Authz_record.Hash.genesis ~author ~is_active event with
   | Ok t -> t
   | Error refusal -> Alcotest.failf "refused: %s" (refusal_name refusal)
 ;;
 
 let check_refused label ?(author = alice) t event expected =
-  match S.apply t ~author ~is_active event with
+  match S.apply t ~record_hash:Authz_record.Hash.genesis ~author ~is_active event with
   | Ok _ -> Alcotest.failf "%s: the event was taken" label
   | Error refusal -> Alcotest.(check string) label expected (refusal_name refusal)
 ;;
@@ -218,8 +218,10 @@ let an_unlink_is_refused () =
 let first_manager_owns_this_keeper () =
   let luna = get (Engine_name.of_string "luna") and sol = get (Engine_name.of_string "sol") in
   let register ?(allowed = true) t author user_id link_id slack_user_id engine_name =
-    S.apply t ~author ~is_active ~manager:(fun _ _ -> allowed)
-      (E.Registered { engine_name; user_id; link_id; team_id = team; slack_user_id })
+    S.apply t ~record_hash:Authz_record.Hash.genesis ~author ~is_active ~manager:(fun _ _ -> allowed)
+      (E.Registered
+         { engine_name; app_id = get (Slack_app_id.of_string "A1"); user_id; link_id
+         ; team_id = team; slack_user_id })
   in
   let refused label result =
     Alcotest.(check bool) label true (result = Error S.Owner_registration_refused)
@@ -233,7 +235,7 @@ let first_manager_owns_this_keeper () =
   refused "unlink never transfers ownership" (register state bob bob_id second slack_bob luna);
   let state = get (register state alice alice_id third slack_alice luna) in
   let owner engine =
-    Option.map (fun (id, _) -> Slack_link_id.to_string id) (S.registration state engine)
+    Option.map (fun ((b : S.binding), _) -> Slack_link_id.to_string b.link_id) (S.registration state engine)
   in
   Alcotest.(check (option string)) "reauthenticated" (Some "link-3") (owner luna);
   Alcotest.(check (option string)) "independent" (Some "link-2") (owner sol)

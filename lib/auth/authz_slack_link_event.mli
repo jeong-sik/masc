@@ -7,8 +7,8 @@
 
     {b Body.} An object whose first member is [event]. A link is
     [{"event":"linked","link_id":...,"user_id":...,"team_id":...,"slack_user_id":...}]
-    and a Keeper registration has event [keeper_owner] and one additional
-    final string member [keeper]. An unlink is [{"event":"unlinked","link_id":...}], with the members in
+    and a Keeper registration has event [keeper_owner] followed by the
+    same account fields, then [keeper] and [app_id]. An unlink is [{"event":"unlinked","link_id":...}], with the members in
     this order and every member a string. [team_id] and [slack_user_id] are
     the ids Slack gives the workspace and the user ({!Authz_types.Slack_team_id},
     {!Authz_types.Slack_user_id}). The labels are on disk and renaming one
@@ -27,6 +27,7 @@ type t =
       }
   | Registered of
       { engine_name : Authz_types.Engine_name.t
+      ; app_id : Authz_types.Slack_app_id.t
       ; link_id : Authz_types.Slack_link_id.t
       ; user_id : Authz_types.User_id.t
       ; team_id : Authz_types.Slack_team_id.t
@@ -50,6 +51,7 @@ type error =
       (** An object, but not exactly the members of one event, in their order,
           each a string. *)
   | Invalid_keeper of Authz_id.error
+  | Invalid_app_id of Authz_id.error
   | Invalid_link_id of Authz_id.error
   | Invalid_user_id of Authz_id.error
   | Invalid_team_id of Authz_id.error

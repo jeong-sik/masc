@@ -144,7 +144,9 @@ type auth_config = {
   slack_apps : (string * login_client) list;  [@default []]
       (** Sign in with Slack clients for Keeper ownership. The keys of
           [slack_apps] are Slack app IDs. Each client has the same fields
-          as [slack]. An absent member gives an empty list. *)
+          as [slack]. Client IDs must be unique within [slack_apps].
+          The personal [slack] login may reuse one of those IDs.
+          An absent member gives an empty list. *)
 }
 [@@deriving show]
 (** [config.json]: the login clients of the installation, and nothing else. *)

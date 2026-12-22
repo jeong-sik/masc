@@ -244,11 +244,12 @@ let login_client_of_json ~context json =
 let slack_apps_of_json json =
   let open Result.Syntax in
   let module App_ids = Set.Make (String) in
+  let module By_client = Map.Make (String) in
   let context = member_context slack_apps_member in
   (* Keep Slack IDs exact, using the same alphabet as Authz_types.Slack_id.
      Only a verified installation can identify which app belongs to a Keeper. *)
   let id_byte = function 'A' .. 'Z' | '0' .. '9' -> true | _ -> false in
-  let rec read seen clients = function
+  let rec read seen by_client clients = function
     | [] -> Ok (List.rev clients)
     | (id, value) :: rest ->
       if String.equal id "" || not (String.for_all id_byte id) then
@@ -257,10 +258,15 @@ let slack_apps_of_json json =
         Error (Printf.sprintf "%s: duplicate Slack app ID %S" context id)
       else
         let* client = login_client_of_json ~context:(Printf.sprintf "%s: app %S" context id) value in
-        read (App_ids.add id seen) ((id, client) :: clients) rest
+        match By_client.find_opt client.client_id by_client with
+        | Some first ->
+          Error (Printf.sprintf "%s: Slack apps %S and %S share a client_id" context first id)
+        | None ->
+          read (App_ids.add id seen) (By_client.add client.client_id id by_client)
+            ((id, client) :: clients) rest
   in
   match json with
-  | `Assoc entries -> read App_ids.empty [] entries
+  | `Assoc entries -> read App_ids.empty By_client.empty [] entries
   | other ->
     Error (Printf.sprintf "%s: expected JSON object, got %s" context (Json_util.kind_name other))
 

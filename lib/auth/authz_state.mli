@@ -160,7 +160,7 @@ val slack_manager : t -> Authz_types.User_id.t -> Authz_types.Engine_name.t -> b
 val slack_owner
   :  t
   -> Authz_types.Engine_name.t
-  -> (Authz_types.Slack_link_id.t * Authz_slack_link_state.link) option
+  -> (Authz_slack_link_state.binding * Authz_slack_link_state.link) option
 
 (** The live Slack links of a person, in the order of their ids, whether or
     not a reduction holds them: what the person's own account page shows. No

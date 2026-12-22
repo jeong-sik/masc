@@ -134,6 +134,10 @@ let delta text =
     "data: {\"id\":\"a\",\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{\"content\":%S},\"finish_reason\":null}]}\n\n"
     text
 
+(* What a provider that thinks before it answers sends first. *)
+let role_only =
+  "data: {\"id\":\"a\",\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\"},\"finish_reason\":null}]}\n\n"
+
 let whole_answer =
   delta "recovered"
   ^ "data: {\"id\":\"a\",\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n"
@@ -145,7 +149,7 @@ let write path content =
 (* A Keeper's first model request, through the HTTP client. The provider sends
    its headers and [first], then says nothing more, and the connection is lost
    at the first event that [lost_at] accepts. A second request is answered in
-   full. Returns the turn, the number of requests and the events. *)
+   full. Returns the turn, the request bodies and the events. *)
 let run_losing_the_first_request ~first ~lost_at =
   Eio_main.run @@ fun env ->
   Eio.Switch.run @@ fun sw ->
@@ -157,12 +161,11 @@ let run_losing_the_first_request ~first ~lost_at =
     Runtime.For_testing.restore runtimes;
     Llm_provider.Catalog_snapshot.publish catalog;
     Eio.Path.rmtree Eio.Path.(env#fs / base_path));
-  let requests = ref 0 in
+  let requests = ref [] in
   let headers = Cohttp.Header.init_with "content-type" "text/event-stream" in
   let callback _connection _request body =
-    ignore (Eio.Buf_read.(of_flow ~max_size:1_000_000 body |> take_all) : string);
-    incr requests;
-    if !requests = 1
+    requests := Eio.Buf_read.(of_flow ~max_size:1_000_000 body |> take_all) :: !requests;
+    if List.length !requests = 1
     then
       Cohttp_eio.Server.respond ~status:`OK ~headers
         ~body:(Exact_output_fixture.stalling_source first) ()
@@ -236,31 +239,36 @@ streaming = true
         ~net:(losing_the_first_connection env#net ~lost)
         ())
   in
-  turn, !requests, List.rev !events
+  turn, !requests, !events
 ;;
 
-let is_connected = function Agent_core.Types.Connected -> true | _ -> false
+let is_message_start = function Agent_core.Types.MessageStart _ -> true | _ -> false
 let is_output = function Agent_core.Types.ContentBlockDelta _ -> true | _ -> false
 
-let test_a_request_lost_after_its_headers_goes_out_again () =
+let test_a_request_lost_before_its_answer_goes_out_again () =
   let turn, requests, events =
-    run_losing_the_first_request ~first:": waiting\n\n" ~lost_at:is_connected
+    run_losing_the_first_request ~first:role_only ~lost_at:is_message_start
   in
   (match turn with
    | Ok answered ->
      check string "the second connection's answer" "recovered"
        (Agent_core.Types.text_of_response answered.Masc.Keeper_turn_driver.run_result.response)
    | Error error -> fail (Agent_core.Error.to_string error));
-  check int "requests" 2 requests;
-  check int "headers of both connections" 2 (List.length (List.filter is_connected events))
+  (match requests with
+   | [ again; lost ] -> check string "the same request" lost again
+   | requests -> failf "%d requests" (List.length requests));
+  check int "message starts" 2 (List.length (List.filter is_message_start events))
 ;;
 
 let test_a_request_lost_inside_its_answer_does_not () =
   let turn, requests, _events =
     run_losing_the_first_request ~first:(delta "begun") ~lost_at:is_output
   in
-  check bool "the turn ends with the loss" true (Result.is_error turn);
-  check int "requests" 1 requests
+  (match turn with
+   | Error (Agent_core.Error.Api (Agent_core.Retry.NetworkError { kind = Http.Timeout; _ })) -> ()
+   | Error error -> fail (Agent_core.Error.to_string error)
+   | Ok _ -> fail "the lost answer was replaced");
+  check int "requests" 1 (List.length requests)
 ;;
 
 let () = run "keeper provider connection recovery"
@@ -271,6 +279,6 @@ let () = run "keeper provider connection recovery"
     test_case "a connection that never opened does not reconnect" `Quick test_connect_failed_does_not_reconnect;
     test_case "fresh failure returns directly" `Quick test_fresh_failure_is_not_replayed;
     test_case "progress during the request revokes reconnect" `Quick test_progress_during_request_revokes_reconnect;
-    test_case "a request lost after its headers goes out again" `Quick test_a_request_lost_after_its_headers_goes_out_again;
+    test_case "a request lost before its answer goes out again" `Quick test_a_request_lost_before_its_answer_goes_out_again;
     test_case "a request lost inside its answer does not" `Quick test_a_request_lost_inside_its_answer_does_not;
   ]]

@@ -370,8 +370,7 @@ let terminal_error ~failure_class detail =
 let classify_http_error (err : Llm_provider.Http_client.http_error) : target_failure_kind =
   match err with
   | Llm_provider.Http_client.Connect_failed _ -> Pre_dispatch_failover
-  (* The connection had opened, so the request may have gone out, whatever
-     ended it. *)
+  (* By the time an open connection fails, the request may have gone out. *)
   | Llm_provider.Http_client.NetworkError _ ->
     Terminal_no_failover Tool_result.Dependency_unavailable
   | Llm_provider.Http_client.HttpError { code; _ } ->

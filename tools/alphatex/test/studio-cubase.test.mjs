@@ -224,17 +224,18 @@ test('a part added in Studio survives a CPR that gained a track in Cubase', asyn
 
 test('the sound of a Cubase track stays with the track of its name when the CPR is put in again', async t => {
   const root = await library(t)
-  const song = (...names) => cubaseProject(4, {}, w => {
-    w.a.put(uint(names.length))
-    for (const name of names) w.track('MInstrumentTrackEvent', name, [() => w.a.object('MMidiPartEvent', () => {
-      w.place(0, 7680); w.midiPart(name, [() => w.note(0, 60, 100, 480)]) })])
+  const song = (...tracks) => cubaseProject(4, {}, w => {
+    w.a.put(uint(tracks.length))
+    for (const [name, firstNote = 0] of tracks) w.track('MInstrumentTrackEvent', name, [() => w.a.object('MMidiPartEvent', () => {
+      w.place(0, 7680); w.midiPart(name, [() => w.note(firstNote, 60, 100, 480)]) })])
   }).toString('base64')
-  const made = await studioCommand(root, { op: 'import', name: 'song.cpr', data: song('Keys', 'Vox', 'Vox') })
+  const made = await studioCommand(root, { op: 'import', name: 'song.cpr', data: song(['Keys'], ['Vox'], ['Vox']) })
   const sounds = Object.fromEntries([4, 53, 54].map((program, index) => [made.tracks[index].id, { program }]))
   const saved = await studioCommand(root, { op: 'save', id: made.id, revision: made.revision, sounds })
-  await studioCommand(root, { op: 'reimport', id: made.id, revision: saved.revision, name: 'song.cpr', data: song('Vox', 'Pad', 'Vox', 'Vox') })
+  await studioCommand(root, { op: 'reimport', id: made.id, revision: saved.revision, name: 'song.cpr', data: song(['Vox', 960], ['Pad'], ['Vox', 480], ['Vox']) })
   const again = await studioCommand(root, { op: 'open', id: made.id })
-  assert.deepEqual(again.tracks.map(track => [track.name, track.sound?.program]), [['Vox', 53], ['Pad', undefined], ['Vox', 54], ['Vox', undefined]])
+  assert.deepEqual(again.tracks.toSorted((a, b) => a.index - b.index).map(track => [track.name, track.sound?.program]),
+    [['Vox', 53], ['Pad', undefined], ['Vox', 54], ['Vox', undefined]])
 })
 
 test('notes that come to overlap in Cubase keep the sound of their track', async t => {

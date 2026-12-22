@@ -3,7 +3,7 @@ import { mkdtemp, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { tmpdir, homedir } from 'node:os'
 import { randomUUID } from 'node:crypto'
-import { newPartSound, normalizeParts, validatePartRoutes } from './studio-performance.mjs'
+import { lacksChannel, newPartSound, normalizeParts, validatePartRoutes } from './studio-performance.mjs'
 import { studioCommand } from './studio-command.mjs'
 import { saveStudioFromTui } from './studio-tui-commands.mjs'
 import { projectClock, playStudio, studioWorker } from './studio-tui-playback.mjs'
@@ -116,6 +116,7 @@ export async function viewStudio(project, options) {
   }
   async function addPart(name, kind) {
     const part = { id: randomUUID(), name, ...newPartSound(current, kind === 'drums', kind === 'bass' ? 33 : 0), notes: [] }
+    if (lacksChannel(current, current.parts, part)) throw new Error(kind === 'drums' ? 'This phrase file has a drum part already' : 'This phrase file has no MIDI channel left for another part')
     await edit({ ...draft, parts: [...draft.parts, part] })
     trackPitches.set(trackId, pitch); trackId = part.id; mode = 'piano'; trackFocus = false
     if (kind === 'drums') pitch = 36

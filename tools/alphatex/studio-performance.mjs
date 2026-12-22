@@ -213,6 +213,9 @@ export function newPartSound({ tracks, parts }, drums, program = 0) {
   const used = new Set([...tracks, ...parts].flatMap(channelsOf))
   return { channel: Array.from({ length: 16 }, (_, channel) => channel).find(channel => channel !== drumChannel && !used.has(channel)) ?? 0, program }
 }
+// A phrase file keeps every part on a MIDI channel of its own, and drums have only one.
+export const lacksChannel = ({ id, kind }, parts, { channel }) =>
+  kind === 'phrase' && id.startsWith('native-') && parts.some(part => part.channel === channel)
 
 const at = (track, route) => track + ' ' + route
 
@@ -303,7 +306,9 @@ export function partSoundAt(settings, part, tick) {
   return hasSound(part) ? { program: file.program, ...neutralSound, ...soundOf(part) } : file
 }
 
-export async function performanceMidi(doc, source, parts, audibleTracks, sounds = {}) {
+// The song lasts until its last note or marker, and until the tick `lasts` where
+// the player needs it longer.
+export async function performanceMidi(doc, source, parts, audibleTracks, sounds = {}, lasts = 0) {
   if (audibleTracks === undefined && parts.some(part => part.solo)) audibleTracks = parts.filter(part => part.solo && !part.muted).map(part => part.id)
   if (audibleTracks !== undefined && (!Array.isArray(audibleTracks) || audibleTracks.some(id => typeof id !== 'string'))) {
     throw new Error('Expected a list of audible track IDs')
@@ -314,7 +319,7 @@ export async function performanceMidi(doc, source, parts, audibleTracks, sounds 
   const { left, copies, instruments, settings, partRoutes } = channelPlan(doc.kind, performance, parts, sounds)
   const resets = [...new Set(performance.events.filter(endsExclusive).map(({ tick }) => tick))]
   const partTrack = part => partEvents(part, partRoutes.get(part.id), resets)
-  if (audibleTracks === undefined && !settings.size && !partRoutes.size) {
+  if (audibleTracks === undefined && !settings.size && !partRoutes.size && !lasts) {
     return exportMidiSource(source, { fallbackTrackNames, additionalTracks: parts.filter(part => !part.muted).map(partTrack) })
   }
   const audible = audibleTracks && new Set(audibleTracks)
@@ -374,7 +379,7 @@ export async function performanceMidi(doc, source, parts, audibleTracks, sounds 
   // Muting changes what sounds, not where the arrangement or its loop ends.
   // Source tracks already carry their own EOT; retain added parts' silent tail
   // on one track when the longest part is omitted from an audition.
-  let horizon = performance.ticks
+  let horizon = Math.max(performance.ticks, lasts)
   for (const part of parts) {
     for (const note of part.notes) horizon = Math.max(horizon, note.tick + note.duration)
     if (audible ? audible.has(part.id) : !part.muted) tracks.push(partTrack(part))

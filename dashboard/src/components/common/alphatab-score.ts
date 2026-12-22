@@ -462,6 +462,8 @@ export function parseSmfBytes(
     }
     return first + channel
   }
+  // A song that plays nothing yet gets its first notes while it plays.
+  synthChannel(0, 0)
   // MidiFile searches back through every later event when one is added out of
   // tick order, as each further track's events are. They wait here and are added
   // in tick order; events of one tick keep the file's order.

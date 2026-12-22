@@ -240,12 +240,13 @@ async function cubaseBacking(name, original, reserved) {
 }
 
 // The tracks of a newer CPR can have other places and channels, so a sound goes
-// to the track of the same name: of several, to the one that has its turn. A
-// layer the older CPR had no need of sounds like the first layer of its track.
+// to the track of the same name: of several, to the one that has its turn in the
+// project. A layer the older CPR had no need of sounds like the first layer of
+// its track.
 function carriedSounds(before, after, layers) {
   const named = tracks => {
     const turns = new Map()
-    return tracks.map(track => {
+    return tracks.toSorted((a, b) => a.index - b.index).map(track => {
       const turn = turns.get(track.name) ?? 0
       turns.set(track.name, turn + 1)
       return [JSON.stringify([track.name, turn]), track]

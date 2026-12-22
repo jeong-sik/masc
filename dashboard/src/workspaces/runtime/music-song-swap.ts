@@ -24,6 +24,10 @@ interface PlayerParts {
   _checkReadyForPlayback(): void
 }
 
+// The player and a seek add the same tempos up in other orders. The two times of
+// one tick are less than this many milliseconds apart.
+const ROUNDING = 1e-6
+
 /**
  * Puts an edited song in the place of the one the player has, at the same moment
  * of it. alphaTab can only load a song from silence, which cuts every note that
@@ -33,16 +37,28 @@ interface PlayerParts {
 export function swapSong(
   engine: typeof AlphaTabNs, synth: AlphaTabNs.synth.AlphaSynth, file: AlphaTabNs.midi.MidiFile,
 ): void {
+  if (synth.state !== engine.synth.PlayerState.Playing) {
+    // Nothing sounds, so it is loaded like any song. What the player has rendered
+    // ahead of the old one is dropped with it.
+    const { playbackRange, timePosition } = synth
+    synth.loadMidiFile(file)
+    synth.playbackRange = playbackRange
+    synth.timePosition = timePosition
+    return
+  }
   const { ControlChangeEvent, ControllerType, NoteEvent, NoteOnEvent, PitchBendEvent, ProgramChangeEvent } = engine.midi
   const player = synth as unknown as PlayerParts
   const { sequencer, synthesizer } = player
+  // How often each key has been struck without a release. A release ends one of them.
   const keysDown = (events: PlayedSong['synthData']) => {
-    const down = new Map<string, AlphaTabNs.midi.NoteEvent>()
+    const down = new Map<string, { readonly channel: number; readonly noteKey: number; strikes: number }>()
     for (const { event } of events) {
       if (!(event instanceof NoteEvent)) continue
-      const key = `${event.channel} ${event.noteKey}`
-      if (event instanceof NoteOnEvent && event.noteVelocity > 0) down.set(key, event)
-      else down.delete(key)
+      const { channel, noteKey } = event, name = `${channel} ${noteKey}`
+      const key = down.get(name) ?? { channel, noteKey, strikes: 0 }
+      down.set(name, key)
+      if (event instanceof NoteOnEvent && event.noteVelocity > 0) key.strikes += 1
+      else if (key.strikes > 0) key.strikes -= 1
     }
     return down
   }
@@ -51,14 +67,17 @@ export function swapSong(
   const range = sequencer.mainPlaybackRange
   const sounding = keysDown(before.synthData.slice(0, before.eventIndex))
   // Just after a seek the events at that tick still wait, although their time has come.
-  const nextTick = before.synthData.slice(before.eventIndex).find(({ isMetronome }) => !isMetronome)?.event.tick ?? Infinity
+  const tickOf = (events: PlayedSong['synthData'], at: 0 | -1) => events.filter(({ isMetronome }) => !isMetronome).at(at)?.event.tick
+  const lastTick = tickOf(before.synthData.slice(0, before.eventIndex), -1) ?? -1
+  const nextTick = tickOf(before.synthData.slice(before.eventIndex), 0) ?? Infinity
   sequencer.loadMidi(file)
   sequencer.mainPlaybackRange = range
   // Loads the instruments the edited song adds.
   player._checkReadyForPlayback()
   const after = sequencer._mainState
   after.currentTime = before.currentTime
-  const next = after.synthData.findIndex(({ event, time }) => event.tick >= nextTick || time >= before.currentTime)
+  const next = after.synthData.findIndex(({ event, time }) =>
+    event.tick >= nextTick || event.tick > lastTick && time > before.currentTime - ROUNDING)
   after.eventIndex = next < 0 ? after.synthData.length : next
   const played = after.synthData.slice(0, after.eventIndex)
 
@@ -75,5 +94,7 @@ export function swapSong(
     }
   }
   const kept = keysDown(played)
-  for (const [key, { channel, noteKey }] of sounding) if (!kept.has(key)) synthesizer.channelNoteOff(channel, noteKey)
+  for (const [name, { channel, noteKey, strikes }] of sounding) {
+    for (let over = strikes - (kept.get(name)?.strikes ?? 0); over > 0; over -= 1) synthesizer.channelNoteOff(channel, noteKey)
+  }
 }

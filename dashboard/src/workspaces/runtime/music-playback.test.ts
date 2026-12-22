@@ -25,6 +25,7 @@ beforeEach(() => {
 afterEach(() => { close?.(); close = undefined; document.body.replaceChildren(); vi.unstubAllGlobals() })
 
 interface Performance {
+  ticks: number
   notes: { id: string; port: number; channel: number; pitch: number }[]
   events: { id?: string; kind: string; port: number; bytes: number[] }[]
 }
@@ -155,6 +156,33 @@ it('plays a new part before it is saved, and gives a phrase file no second drum 
   field('insert').click()
   field('play').click()
   await vi.waitFor(() => expect(heard.at(-1)).toEqual([38, 40]))
+})
+
+it('repeats a range to its end when the notes before it stop earlier', async () => {
+  const notes = [0, 3360].map(tick => ({ id: 'at ' + tick, tick, pitch: 60, duration: 480, velocity: 90 }))
+  const midi = midiSourceFromTracks([[{ tick: 0, kind: 'meta', type: 0x2f, data: [] }]], { ppq: 480 })
+  const { field, files } = await studio({ id: 'song', title: 'Song', revision: 'r1', kind: 'phrase', source: null, midi,
+    ...describePerformance({ kind: 'midi' }, midi), tracks: [], parts: [{ id: 'bass', name: 'Bass', channel: 0, notes }] }, 'Bass')
+  const roll = field('roll').querySelector('canvas')!
+  vi.spyOn(roll, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 862, 333))
+  vi.spyOn(roll, 'getContext').mockReturnValue(null)
+  Object.defineProperty(roll, 'setPointerCapture', { value() {} })
+  field('zoom').value = '16'
+  field('zoom').dispatchEvent(new Event('change'))
+  field('loopB').value = '8'
+  field('loop').click()
+  field('play').click()
+  await vi.waitFor(() => expect(files.at(-1)?.notes).toHaveLength(2))
+  // Sixteen 50px beats after the keys, and C4 in the middle. The last note is on beat seven.
+  roll.dispatchEvent(new PointerEvent('pointerdown', { button: 0, pointerId: 1, clientX: 62 + 7.5 * 50, clientY: 150 }))
+  field('delete').click()
+  await vi.waitFor(() => expect(files.at(-1)?.notes).toHaveLength(1))
+  expect(files.at(-1)?.ticks).toBe(8 * 480)
+  // Played again, the range is still that of the song.
+  field('stop').click()
+  field('play').click()
+  await vi.waitFor(() => expect(files).toHaveLength(3))
+  expect(field('loop').getAttribute('aria-pressed')).toBe('true')
 })
 
 // Beside a band's score each of these has Chrome lay the page out again for 30 ms,

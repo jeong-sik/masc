@@ -31,7 +31,7 @@ function song(...events: Event[]): Uint8Array {
     0x4d, 0x54, 0x72, 0x6b, 0, 0, bytes.length >> 8, bytes.length & 255, ...bytes])
 }
 
-/** A player over a sink for its samples. `run` renders some seconds of it. */
+/** A player over a sink for its samples. `run` plays some seconds of it, `ahead` renders some that are not played yet. */
 function player(bytes: Uint8Array) {
   const emitter = () => {
     const listeners = new Set<(value?: unknown) => void>()
@@ -41,11 +41,11 @@ function player(bytes: Uint8Array) {
       trigger: (value?: unknown) => listeners.forEach(listener => listener(value)),
     }
   }
-  let samples: number[] = []
+  let samples: number[] = [], waiting: number[] = []
   const output = {
     ready: emitter(), samplesPlayed: emitter(), sampleRequest: emitter(), sampleRate,
-    open() { this.ready.trigger() }, activate() {}, play() {}, pause() {}, destroy() {}, resetSamples() {},
-    addSamples(rendered: Float32Array) { samples.push(...rendered) },
+    open() { this.ready.trigger() }, activate() {}, play() {}, pause() {}, destroy() {}, resetSamples() { waiting = [] },
+    addSamples(rendered: Float32Array) { waiting.push(...rendered) },
   }
   const synth = new alphaTab.synth.AlphaSynth(output as unknown as alphaTab.synth.ISynthOutput, 320)
   synth.loadSoundFont(soundFont, false)
@@ -56,11 +56,15 @@ function player(bytes: Uint8Array) {
     swap: (edited: Uint8Array) => swapSong(alphaTab, synth, parseSmfBytes(alphaTab, edited).midiFile),
     run(seconds: number): number[] {
       samples = []
-      for (let rendered = 0; rendered < seconds * sampleRate; rendered += chunk) {
+      for (let played = 0; played < seconds * sampleRate; played += chunk) {
         output.sampleRequest.trigger()
+        samples.push(...waiting.splice(0, chunk * 2))
         output.samplesPlayed.trigger(chunk)
       }
       return samples
+    },
+    ahead(seconds: number) {
+      for (let rendered = 0; rendered < seconds * sampleRate; rendered += chunk) output.sampleRequest.trigger()
     },
   }
 }
@@ -117,4 +121,48 @@ it('starts a repeated range with the first notes of the edited song', () => {
   expect(synth.playbackRange).toEqual({ startTick: 480, endTick: 960 })
   expect(largest(heard.slice(0, beat / 4))).toBeGreaterThan(0.01)
   expect(largest(heard.slice(beat, beat + beat / 4))).toBeGreaterThan(0.01)
+})
+
+it('silences a track whose key was struck twice', () => {
+  // The second strike begins before the first is released.
+  const { run, swap } = player(song([0, 0xc1, 19], [0, 0x91, 60, 90], [480, 0x91, 60, 90], [504, 0x81, 60, 0], [3800, 0x81, 60, 0]))
+  expect(largest(run(1))).toBeGreaterThan(0.01)
+  swap(song([0, 0xc1, 19]))
+  run(0.6)
+  expect(largest(run(0.3))).toBeLessThan(1e-3)
+})
+
+it('is heard in a song that had nothing to play', () => {
+  const { run, swap } = player(song())
+  run(0.2)
+  swap(song([0, 0xc1, 33], ...note(480, 240, 1, 40)))
+  expect(largest(run(1))).toBeGreaterThan(0.01)
+})
+
+it('goes on after a pause with the edited song, also in what was rendered ahead', () => {
+  const { synth, run, ahead, swap } = player(song())
+  run(0.6)
+  ahead(0.3)
+  synth.pause()
+  // At 0.7 seconds.
+  swap(song(...note(672, 960, 1, 72)))
+  synth.play()
+  expect(largest(run(0.4))).toBeGreaterThan(0.01)
+})
+
+it.each(['while it plays', 'in a pause'])('plays a note put exactly where the song was moved to %s', when => {
+  // Events that make no sound, so that the time of a beat is the sum of many steps.
+  const steps: Event[] = Array.from({ length: 270 }, (_, step) => [step * 7, 0xb1, 1, 0])
+  const { synth, run, swap } = player(song(...steps))
+  const missed = Array.from({ length: 32 }, (_, step) => step * 60).filter(tick => {
+    if (when === 'in a pause') synth.pause()
+    synth.tickPosition = tick
+    swap(song(...steps, ...note(tick, 30, 1, 72)))
+    if (when === 'in a pause') synth.play()
+    const heard = largest(run(0.1)) > 0.01
+    swap(song(...steps))
+    run(0.5)
+    return !heard
+  })
+  expect(missed).toEqual([])
 })

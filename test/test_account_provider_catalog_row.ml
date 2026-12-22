@@ -76,7 +76,6 @@ let runtime_toml ?(a = account "claude_a" key_a ~extra:"catalog-provider = \"cla
 
 let with_fixture f =
   Adopted_workspace.with_adopted None @@ fun () ->
-  Masc_test_deps.with_process_env "AGENT_CORE_MODEL_CATALOG" None @@ fun () ->
   Masc_test_deps.with_process_env key_a (Some "synthetic-no-network-a") @@ fun () ->
   Masc_test_deps.with_process_env key_b (Some "synthetic-no-network-b") @@ fun () ->
   let workspace = Filename.temp_dir "account-catalog-row-" "" in

@@ -129,15 +129,14 @@ if os.environ.get('SETUP_CANCEL') == '1':
 Path(os.environ['COMMAND_RECEIPT']).write_text(json.dumps({
     'argv': sys.argv[1:],
     'env': {key: os.environ.get(key) for key in (
-        'MASC_ASSETS_DIR', 'AGENT_CORE_MODEL_CATALOG', 'MASC_RUNTIME_EVENTS')},
+        'MASC_ASSETS_DIR', 'MASC_RUNTIME_EVENTS')},
 }))
 ''')
             binary.chmod(0o755)
             assets = str(unusual / 'assets')
             base = str(unusual / 'workspace')
-            catalog = str(unusual / 'catalog.json')
             variables = {'DEST': str(binary), 'DASHBOARD_ASSETS_DIR': assets,
-                         'BASE_PATH': base, 'AGENT_CORE_MODEL_CATALOG': catalog,
+                         'BASE_PATH': base,
                          'VERSION': 'v9.9.9', 'MASC_PORT': '9876'}
             body = '\n' + ''.join(key + '=' + shlex.quote(value) + '\n'
                                   for key, value in variables.items())
@@ -174,7 +173,6 @@ Path(os.environ['COMMAND_RECEIPT']).write_text(json.dumps({
                         self.assertEqual(observed['argv'], expected_argv)
                         self.assertEqual(observed['env'], {
                             'MASC_ASSETS_DIR': assets,
-                            'AGENT_CORE_MODEL_CATALOG': catalog,
                             'MASC_RUNTIME_EVENTS': runtime_events,
                         })
                         self.assertFalse((root / 'injected').exists())

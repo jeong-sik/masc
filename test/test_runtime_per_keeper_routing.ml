@@ -1772,7 +1772,6 @@ streaming = true
 let test_first_run_writes_the_exact_deadline_on_a_provider_without_one () =
   let snapshot = Runtime.For_testing.snapshot () in
   Fun.protect ~finally:(fun () -> Runtime.For_testing.restore snapshot) @@ fun () ->
-  Masc_test_deps.with_process_env "AGENT_CORE_MODEL_CATALOG" None @@ fun () ->
   with_model_catalog_content runtime_route_model_catalog @@ fun () ->
   with_temp_dir "runtime-first-run-exact-deadline" @@ fun dir ->
   let path = Filename.concat dir "runtime.toml" in
@@ -4763,7 +4762,6 @@ let test_a_verifier_slot_naming_a_lane_is_refused_at_load () =
    naming the lane, the key and the id (Q4). Regression for the 2026-09-24
    typo that loaded and then failed 192 calls on [librarian_exact]. *)
 let test_a_slot_naming_nothing_is_refused_under_the_runtime_bindings () =
-  Masc_test_deps.with_process_env "AGENT_CORE_MODEL_CATALOG" None @@ fun () ->
   List.iter
     (fun lane_id ->
        let config =
@@ -4790,23 +4788,6 @@ let test_a_slot_naming_nothing_is_refused_under_the_runtime_bindings () =
            true
            (string_contains msg "not found among"))
     [ "librarian_exact"; "hitl_auto_judge"; "board_attention_exact" ]
-;;
-
-(* Section 3.2, row "names nothing, replacement catalog": the id is a catalog
-   target the registry admits or drops at publish, so the load takes it. The
-   load reads only the variable, not the file it names. *)
-let test_a_slot_naming_nothing_loads_under_a_replacement_catalog () =
-  Masc_test_deps.with_process_env "AGENT_CORE_MODEL_CATALOG"
-    (Some "/nonexistent/agent-core-models.toml")
-  @@ fun () ->
-  let config =
-    String.trim runtime_config
-    ^ "\n\n[runtime.exact_output_lanes.librarian_exact]\n\
-       slots = [\"catalog.only\"]\n"
-  in
-  match load_lane_config config with
-  | Error msg -> Alcotest.failf "a catalog target under a replacement catalog must load: %s" msg
-  | Ok _ -> ()
 ;;
 
 (* Section 3.2, rows "official client" and "Agent Core": the kind of a slot is
@@ -5017,11 +4998,8 @@ let test_official_client_runtimes_of_one_account_declaring_one_number_load () =
 ;;
 
 (* [librarian_memory] reads each slot's window from its runtime, so a
-   catalog-only id there refuses to load even under a replacement catalog. *)
+   id that names no runtime refuses to load there. *)
 let test_a_librarian_memory_slots_entry_must_name_a_runtime () =
-  Masc_test_deps.with_process_env "AGENT_CORE_MODEL_CATALOG"
-    (Some "/nonexistent/agent-core-models.toml")
-  @@ fun () ->
   let config =
     String.trim runtime_config
     ^ "\n\n[runtime.exact_output_lanes.librarian_memory]\n\
@@ -5575,10 +5553,6 @@ let () =
             "a slot naming nothing is refused under the runtime bindings"
             `Quick
             test_a_slot_naming_nothing_is_refused_under_the_runtime_bindings
-        ; Alcotest.test_case
-            "a slot naming nothing loads under a replacement catalog"
-            `Quick
-            test_a_slot_naming_nothing_loads_under_a_replacement_catalog
         ; Alcotest.test_case
             "a slot's kind comes from the runtime table" `Quick
             test_a_slot_kind_comes_from_the_runtime_table

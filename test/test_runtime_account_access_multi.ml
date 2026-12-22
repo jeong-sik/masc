@@ -866,7 +866,6 @@ let test_multi_account () =
            @ Access.
                [ Api_provider
                ; Files_api
-               ; Replacement_catalog
                ; Web_search
                ; Systemone_cloud
                ; Voice_endpoint
@@ -996,22 +995,6 @@ let test_multi_account () =
             "the Files API reads the key for an Operator Keeper"
             (Some "masc_file requires the DEEPSEEK_API_KEY environment variable")
             (files_error ~keeper_name:op_keeper_name);
-          (* A full replacement catalog carries its own providers and their
-             credentials, so its request-blind registry build stays refused. *)
-          let replacement =
-            with_env
-              Runtime.agent_core_model_catalog_env_var_name
-              (Filename.concat root "replacement-catalog.json")
-              (fun () -> Runtime.exact_output_resolver_catalog ~turned_off_ids:[] ~exact_output_lane_decls:[] [])
-          in
-          (match replacement with
-           | Error (Access.Host_account Access.Replacement_catalog) -> ()
-           | Error refusal ->
-             Alcotest.failf
-               "the replacement catalog was refused for another reason: %s"
-               (Access.refusal_to_string refusal)
-           | Ok (_ : Runtime.exact_output_catalog) ->
-             Alcotest.fail "the replacement catalog was allowed");
           (* TypeSafe AI: a person's turn and Person Keepers' gates are refused
              with Host_account_not_shared; the operator's view of the lane and
              registered Operator Keepers are admitted via host_access_for. *)

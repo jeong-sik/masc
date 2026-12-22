@@ -55,9 +55,8 @@ let catalog_provider_root_prefix raw_id =
 let add_unique r v = if not (List.mem v !r) then r := v :: !r
 
 (* Baseline provider prefixes derived once from the build-time embedded model
-   catalog so a custom/minimal [Catalog_snapshot] publication (for example via
-   [AGENT_CORE_MODEL_CATALOG]) can only strengthen the denylist, never shrink
-   it. *)
+   catalog so a custom/minimal [Catalog_snapshot] publication can only
+   strengthen the denylist, never shrink it. *)
 let embedded_default_prefixes : string list Lazy.Mutexed.t =
   Lazy.Mutexed.from_fun (fun () ->
     match Llm_provider.Model_catalog.load_default () with

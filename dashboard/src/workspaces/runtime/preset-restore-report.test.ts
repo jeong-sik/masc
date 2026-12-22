@@ -21,7 +21,7 @@ const commitFields = committedRuntime.commit
 const settledCommit = {
   ...committedRuntime,
   commit: { ...commitFields, durability: 'durable', durability_detail: null, warnings: [] },
-  exact_output_registry: { status: 'applied', requires_restart: false, targets: 'runtime_bindings' },
+  exact_output_registry: { status: 'applied', requires_restart: false },
 }
 
 describe('restoreSummary', () => {

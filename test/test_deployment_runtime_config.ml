@@ -46,7 +46,6 @@ let with_workspace f =
     Unix.mkdir (lease_root root) 0o700;
     with_env
       [ "MASC_CONFIG_BOOTSTRAP", None
-      ; "AGENT_CORE_MODEL_CATALOG", None
       ; "MASC_BASE_PATH_LEASE_DIR", Some (lease_root root) ]
       (fun () -> f root))
 
@@ -146,49 +145,36 @@ let test_dev_origin_settings exe () = with_workspace (fun root ->
     [" , http://localhost:4173, https://[::1]:5173, "; ""])
 
 (* Boot keeps running a file whose runtime the model catalog does not carry,
-   with that runtime off and the Keeper assigned to it unable to run. The
-   catalog is a replacement named by AGENT_CORE_MODEL_CATALOG, which boot
-   installs before it loads runtime.toml; the helper has to do the same or it
-   judges against another catalog. *)
-let degraded_catalog =
-  {|[[models]]
-model_id = "good"
-provider_name = "fixture"
-base = "openai_chat"
-max_context_tokens = 8192
-max_output_tokens = 1024
-supports_tools = true
-supports_native_streaming = false
-|}
-
+   with that runtime off and the Keeper assigned to it unable to run. *)
 let degraded_runtime_toml =
   {|[runtime]
-default = "fixture.good"
+default = "openai-responses.good"
 [runtime.assignments]
 affected = "fixture.missing"
-healthy = "fixture.good"
+healthy = "openai-responses.good"
+[providers.openai-responses]
+protocol = "openai-compatible-http"
+endpoint = "https://api.openai.com"
+[providers.openai-responses.credentials]
+type = "env"
+key = "OPENAI_API_KEY"
+[models.good]
+api-name = "gpt-5.6-luna"
+[openai-responses.good]
 [providers.fixture]
 protocol = "openai-compatible-http"
 endpoint = "http://127.0.0.1:9"
-[models.good]
-api-name = "good"
-max-context = 8192
-temperature = 0.25
-streaming = false
 [models.missing]
 api-name = "missing"
 max-context = 8192
 streaming = false
-[fixture.good]
 [fixture.missing]
 |}
 
 let test_degraded_boot_refused exe () = with_workspace (fun root ->
   write_runtime_config root degraded_runtime_toml;
-  let catalog = Filename.concat root "catalog.toml" in
-  write catalog degraded_catalog;
   let output =
-    with_env [ "AGENT_CORE_MODEL_CATALOG", Some catalog ] (fun () ->
+    with_env [ "OPENAI_API_KEY", Some "synthetic-no-network" ] (fun () ->
       refuses "a Keeper left without its runtime is refused" (run_helper exe root []))
   in
   reports output "Keeper affected assigned to fixture.missing")

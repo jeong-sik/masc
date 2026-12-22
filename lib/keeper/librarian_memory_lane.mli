@@ -106,9 +106,8 @@ type unavailable =
           declarations carries it. *)
   | Window_unknown of { slot : string }
       (** The first slot, in declared order, whose window cannot be read: an
-          HTTP target the registry froze without a runtime window (a
-          replacement catalog's targets carry none), or a CLI id that names
-          no runtime in the active table. The caller reads this as a lane
+          HTTP target the registry froze without a runtime window, or a
+          CLI id that names no runtime in the active table. The caller reads this as a lane
           with no declaration. *)
 [@@deriving eq, show]
 

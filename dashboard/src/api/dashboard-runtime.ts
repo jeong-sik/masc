@@ -1293,20 +1293,14 @@ export interface CommittedRuntimeConfigKeeperOverlayApplication
 }
 
 // What the commit did to the exact-output registry.
-// - `applied`: rebuilt from the committed text. `targets` says where the
-//   targets came from; under `replacement_catalog` binding fields such as
-//   exact-body-timeout-s do not reach them.
+// - `applied`: rebuilt from the committed text.
 // - `unpublished`: none was published, so exact lanes wait for a restart.
 // - `kept`: neither the committed text nor the file it replaced rebuilds the
 //   registry, so the published one stays; `reason` says why, and
 //   `next_boot_publishes: false` says the file on disk publishes none at the
 //   next boot.
 export type CommittedRuntimeExactOutputRegistryApplication =
-  | {
-      status: 'applied'
-      requires_restart: false
-      targets: 'runtime_bindings' | 'replacement_catalog'
-    }
+  | { status: 'applied'; requires_restart: false }
   | { status: 'unpublished'; requires_restart: true }
   | { status: 'kept'; requires_restart: false; next_boot_publishes: false; reason: string }
 
@@ -2238,12 +2232,11 @@ export function decodeCommittedRuntimeExactOutputRegistry(
   raw: unknown,
 ): CommittedRuntimeExactOutputRegistryApplication | undefined {
   if (
-    hasExactKeys(raw, ['status', 'requires_restart', 'targets'])
+    hasExactKeys(raw, ['status', 'requires_restart'])
     && raw.status === 'applied'
     && raw.requires_restart === false
-    && (raw.targets === 'runtime_bindings' || raw.targets === 'replacement_catalog')
   ) {
-    return { status: 'applied', requires_restart: false, targets: raw.targets }
+    return { status: 'applied', requires_restart: false }
   }
   if (
     hasExactKeys(raw, ['status', 'requires_restart'])

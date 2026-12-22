@@ -783,8 +783,7 @@ connect-timeout-s = 600.0
 # Each visited Exact candidate retains its own deadline. Their HTTP wait can
 # accumulate across sequential candidates; this is not a deadline for the
 # whole Librarian pass, its CLI tail, or Memory processing.
-# AGENT_CORE_MODEL_CATALOG replacements keep their own target body_timeout_s;
-# this key does not set an official-client CLI timeout.
+# This key does not set an official-client CLI timeout.
 # 1200 s is the operator's chosen value; it matches the glm-coding
 # connect-timeout-s below, which was sized from measured exact-output calls.
 exact-body-timeout-s = 1200.0

@@ -111,7 +111,6 @@ type publication = Boot_config | Explicit_file | Captured_observation
    process. *)
 let with_fixture_root f =
   Adopted_workspace.with_adopted None @@ fun () ->
-  Masc_test_deps.with_process_env "AGENT_CORE_MODEL_CATALOG" None @@ fun () ->
   Masc_test_deps.with_process_env "OLLAMA_CLOUD_API_KEY" (Some "synthetic-no-network")
   @@ fun () ->
   let root = Filename.temp_dir "exact-binding-wire-" "" in

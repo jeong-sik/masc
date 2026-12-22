@@ -244,11 +244,8 @@ let test_a_closed_turn_is_asked_committed_and_shown () =
   let config_root =
     Filename.concat (Common.masc_dir_from_base_path ~base_path:root) Config_dir_resolver.config_dirname
   in
-  (* The environment of a server on this base path. A model catalog the
-     shell exported would be read in its place. *)
+  (* The environment of a server on this base path. *)
   Masc_test_deps.with_workspace root
-  @@ fun () ->
-  Masc_test_deps.with_process_env "AGENT_CORE_MODEL_CATALOG" None
   @@ fun () ->
   Masc_test_deps.with_process_env credential_env (Some "synthetic-loopback")
   @@ fun () ->

@@ -77,7 +77,6 @@ let init_runtime path =
 
 let with_registry runtime_text f =
   Adopted_workspace.with_adopted None @@ fun () ->
-  Masc_test_deps.with_process_env "AGENT_CORE_MODEL_CATALOG" None @@ fun () ->
   Masc_test_deps.with_process_env "OPENROUTER_API_KEY" (Some "synthetic-no-network") @@ fun () ->
   let root = Filename.temp_dir "librarian-memory-lane-" "" in
   let previous_runtime = Runtime.For_testing.snapshot () in
@@ -244,7 +243,7 @@ let lane_decl ?(max_output_tokens = Some 8192) slot_ids
   }
 
 (* The same resolver snapshot under other declarations, with no runtime
-   observation beside any target: a replacement catalog's shape. *)
+   observation beside any target. *)
 let republish registry lane =
   match
     Registry.publish ~cli_runtime_ids:[] ~lanes:[ lane ] (Registry.resolver_snapshot registry)

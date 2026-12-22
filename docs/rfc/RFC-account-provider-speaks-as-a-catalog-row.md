@@ -271,7 +271,7 @@ L1 과 L2 는 한 배포로 나간다. L1 만 나가면 키는 받고 뜻은 없
 
 ### 8.1 catalog 파일을 통째로 갈아 끼운다
 
-`AGENT_CORE_MODEL_CATALOG` 로 catalog 전체를 바꾸고 계정마다 provider 행을 더한다.
+환경 변수로 catalog 전체를 바꾸고 계정마다 provider 행을 더한다.
 
 - 장점: 코드를 바꾸지 않는다.
 - 단점: 운영자가 catalog 사본을 따로 들고 원본을 손으로 따라가야 한다. 운영 안내 문서도 없다. 계정이 늘 때마다 catalog 행이 는다.

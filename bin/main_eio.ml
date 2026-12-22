@@ -1521,13 +1521,13 @@ let runtime_default_set_cmd_exit base_path port runtime_id setup_lanes fallback_
   with
   | Error msg -> fail msg
   | Ok () ->
-  (* Validate against the same catalog sources as server startup, before the
+  (* Validate against the same catalog as server startup, before the
      config writer checks deployment-local provider/model bindings. This
      command edits the resolved runtime file, so its sibling overlay must come
      from that same config root. No server services are started. *)
-  match Runtime_model_catalog_boot.configure_agent_core_model_catalog_env () with
-  | exception Env_config_core.Config_error message -> fail message
-  | (_ : string option) ->
+  match Runtime_model_catalog_boot.select_standalone () with
+  | Error message -> fail message
+  | Ok (_ : Llm_provider.Catalog_snapshot.t) ->
   (* With no process holding the workspace lease, the command writes the file
      itself: then nothing else writes it and no reader is waiting to be told. *)
   let write_locally () =

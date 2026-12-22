@@ -32,21 +32,9 @@ type config_commit_error =
 (** A refusal happens before replacement; a write failure here also precedes
     rename. A visible replacement returns a receipt, including uncertain durability. *)
 
-(** Where the exact-output registry's targets come from. *)
-type exact_output_target_source =
-  | Runtime_binding_targets
-      (** The exact-output registry builds its targets from this file's HTTP
-          bindings, so a slot's deadline is its provider's
-          [exact-body-timeout-s]. *)
-  | Replacement_catalog_targets of { path : string }
-      (** [AGENT_CORE_MODEL_CATALOG] names a full replacement catalog; its
-          [[targets]] rows are the whole target set and carry their own
-          [body_timeout_s]. Binding fields in runtime.toml,
-          [exact-body-timeout-s] among them, do not reach those targets. *)
-
 (** What a config commit did to the exact-output registry. *)
 type exact_output_registry_application =
-  | Exact_output_registry_replaced of { origin : exact_output_target_source }
+  | Exact_output_registry_replaced
       (** A registry rebuilt from the committed text was published with the
           write. *)
   | Exact_output_registry_unpublished
@@ -309,14 +297,6 @@ module Assignment_for_testing : sig
      keeper_assignment_cas_error) result
 end
 
-val agent_core_model_catalog_env_var_name : string
-
-val exact_output_target_source :
-  ?env:(string -> string option) -> unit -> exact_output_target_source
-(** One answer for both readers: configuration load decides whether rule 3
-    (exact slot body deadline) applies, and {!exact_output_resolver_catalog}
-    decides which catalog the exact-output registry reads, at boot and on
-    every config commit. A blank value names no file. *)
 
 type missing_catalog_model = Runtime_config_projection.missing_catalog_model =
   { runtime_id : string
@@ -428,7 +408,6 @@ val exact_output_targets
 
 type exact_output_catalog =
   { catalog_input : Agent_core.Exact_output.resolver_catalog_input
-  ; catalog_origin : exact_output_target_source
   ; catalog_description : string  (** A phrase naming it for the publication log. *)
   ; catalog_exact_slots : exact_slot_degradation
         (** What rule 3 leaves out of this build: the gap slots, which are not
@@ -447,13 +426,10 @@ val exact_output_resolver_catalog :
   t list ->
   (exact_output_catalog, Runtime_account_access.refusal) result
 (** The catalog an exact-output resolver snapshot for [runtimes] is built from.
-    {!exact_output_target_source} decides: the full replacement
-    [AGENT_CORE_MODEL_CATALOG] names, or the embedded catalog with
-    {!exact_output_targets} as its targets, less every slot rule 3 leaves out
-    for [exact_output_lane_decls]. The replacement carries the credentials of
-    its own providers, so a process that
-    {!Runtime_account_access.authorize_host_without_request} refuses gets the refusal for it
-    too (plan D4b). Boot, every config commit, the save preview
+    It is the embedded catalog with {!exact_output_targets} as its targets,
+    less every slot rule 3 leaves out for [exact_output_lane_decls]. The
+    refusal is the one {!exact_output_targets} returns. Boot, every config
+    commit, the save preview
     and the on-disk rebuild check read this one derivation, and pass
     [catalog_exact_slots.emptied_lane_ids] as the lanes excused from the
     required set. *)
@@ -512,11 +488,10 @@ val load_exact_output_resolver_snapshot :
     or model has no catalog row. *)
 
 val exact_output_runtime_observations :
-  origin:exact_output_target_source -> t list ->
+  t list ->
   (string * Runtime_exact_output_registry.runtime_observation) list
 (** Frozen observations for CLI slots and the HTTP targets built from
-    these runtimes. A replacement catalog's HTTP targets get none.
-    CLI slots still refer to local runtimes with either catalog. *)
+    these runtimes. *)
 
 val exact_output_cli_runtime_ids : t list -> string list
 (** The runtimes an exact lane calls as CLI slots
@@ -645,10 +620,10 @@ val exact_output_registry_stale : unit -> exact_output_registry_stale option
 val exact_slot_degradation : unit -> exact_slot_degradation
 (** The gaps of the loaded file and the lanes they empty. *)
 
-val exact_slot_lacks_body_deadline : target_source:exact_output_target_source -> t -> bool
+val exact_slot_lacks_body_deadline : t -> bool
 (** Whether this runtime, named as an HTTP slot of an exact-output lane, is a
     rule-3 gap: a configured HTTP runtime whose provider declares no
-    [exact-body-timeout-s], under binding targets. The save refusal and the
+    [exact-body-timeout-s]. The save refusal and the
     runtime listing both read this predicate. *)
 
 val exact_slot_body_deadline_gaps : unit -> exact_slot_body_deadline_gap list
@@ -872,8 +847,8 @@ val turned_off_ids : unit -> string list
 val exact_slot_kind_of_id : string -> Runtime_schema.exact_slot_kind
 (** What an exact-lane slot id is, read from the loaded runtime table (RFC
     exact-lane-walks-one-slot-list §3.2): the kind of the runtime it names,
-    enabled or turned off; an id no binding carries is an HTTP target of a
-    replacement catalog. *)
+    enabled or turned off. Load refuses a slot whose id no binding carries; such
+    an id reads as an HTTP slot here. *)
 (** The immutable declaration list from the same atomic loaded state.
     [None] means no configuration is published; [Some []] is a valid published
     configuration with no media reader declarations. A returned list remains
@@ -1048,10 +1023,8 @@ val save_config_text :
 (** Validate raw runtime.toml and prepare its exact-output replacement without
     changing the active registry: a resolver snapshot built from the catalog
     {!exact_output_resolver_catalog} names for the runtimes this text loads,
-    with every lane admitted against it. When the targets are the runtime
-    bindings, a changed binding field such as [exact-body-timeout-s] is what
-    the replacement carries; under a full replacement catalog it is not, and
-    the receipt says so ([Replacement_catalog_targets]). A text the
+    with every lane admitted against it, so a changed binding field such as
+    [exact-body-timeout-s] is what the replacement carries. A text the
     registry cannot be rebuilt from is refused before the write when the file
     it replaces rebuilds; when that file does not either, the write goes
     through, the published registry is kept, and the receipt carries

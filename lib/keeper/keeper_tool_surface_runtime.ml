@@ -1554,8 +1554,11 @@ module Make (Gate : GATE) = struct
                  Slack_apps.permits_delivery ~keeper_name:meta.name ~token (fun ~app_workspace ->
                    match continuation_channel with
                    | Some (Keeper_continuation_channel.Slack _ as route) ->
-                     Slack_sender_access.may_post_reply
-                       (Runtime_account_access.keeper_access_environment ())
+                     let allowed = match ask_id with
+                       | None -> Slack_sender_access.may_act_from_turn
+                       | Some _ -> Slack_sender_access.may_post_reply
+                     in
+                     allowed (Runtime_account_access.keeper_access_environment ())
                        ~keeper:meta.name ~app_workspace:(Some app_workspace) route
                    | None
                    | Some (Dashboard _ | Discord _ | Telegram _ | Imessage _ | Gate _ | Keeper _ | Unrouted _) ->

@@ -185,6 +185,23 @@ val may_post_reply
 (** A regular reply, preview or file is for the current owner on the
     Keeper's installation. Guests have a separate delivery path. *)
 
+(** An autonomous observation can authorize a gated operator action, never
+    an ordinary reply, approval, question or reader on somebody's behalf. *)
+val may_post_observation
+  :  Runtime_account_access.keeper_access_environment
+  -> keeper:string
+  -> Keeper_continuation_channel.t
+  -> bool
+
+val may_act_from_turn
+  :  Runtime_account_access.keeper_access_environment
+  -> keeper:string
+  -> app_workspace:string option
+  -> Keeper_continuation_channel.t
+  -> bool
+(** Applies the owner check to direct routes and checks the registered
+    operator independently for an observed channel message. *)
+
 val may_post_approval
   :  Runtime_account_access.keeper_access_environment
   -> keeper:string

@@ -628,9 +628,29 @@ class OverStdio(unittest.TestCase):
         copy = self.state / "narrow"
         shutil.copytree(PACKAGE, copy, ignore=shutil.ignore_patterns("__pycache__"))
         manifest = copy / "lane.toml"
-        manifest.write_text(manifest.read_text(encoding="utf-8").replace(
-            "max_reply_bytes = 4194304", f"max_reply_bytes = {max_reply_bytes}"), encoding="utf-8")
+        source = manifest.read_text(encoding="utf-8")
+        old = tomllib.loads(source)["resources"]["max_reply_bytes"]
+        source = source.replace(f"max_reply_bytes = {old}", f"max_reply_bytes = {max_reply_bytes}")
+        self.assertEqual(tomllib.loads(source)["resources"]["max_reply_bytes"], max_reply_bytes)
+        manifest.write_text(source, encoding="utf-8")
         return copy / "server.py"
+
+    def test_protocol_errors_and_tool_lists_fit_the_wire_with_an_escaped_id(self):
+        limit = 1000
+        worker = Worker(self.state, self.narrow(limit))
+        self.addCleanup(worker.close)
+        stdin, stdout = worker.process.stdin, worker.process.stdout
+        assert stdin and stdout
+        for method, params, code in [("tools/list", {}, -32603), ("tools/call", [], -32602)]:
+            # The full error does not fit. The same code with an empty message fits exactly.
+            error = {"jsonrpc": "2.0", "id": '한"\\', "error": {"code": code, "message": ""}}
+            rpc_id = error["id"] + "x" * (limit - len((json.dumps(error, ensure_ascii=False) + "\n").encode()))
+            stdin.write(json.dumps({"jsonrpc": "2.0", "id": rpc_id, "method": method, "params": params}) + "\n")
+            stdin.flush()
+            line = stdout.readline()
+            self.assertEqual(len(line.encode()), limit)
+            self.assertEqual(json.loads(line), {**error, "id": rpc_id})
+        self.assertEqual(worker.rpc("ping", {})["result"], {})
 
     def test_a_declaration_with_text_the_log_cannot_keep_is_refused_and_the_worker_lives(self):
         ask_id = self.scene()

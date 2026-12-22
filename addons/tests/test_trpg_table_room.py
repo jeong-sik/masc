@@ -36,6 +36,7 @@ from records import Log, LogError  # noqa: E402
 from rules import Abilities, Member  # noqa: E402
 import screen  # noqa: E402
 import server  # noqa: E402
+import replies  # noqa: E402
 from trpg_table_scenes import written  # noqa: E402
 import watch  # noqa: E402
 
@@ -72,6 +73,15 @@ def declared(ask_id: str, intent: str, option: str) -> dict[str, object]:
                         {"question_id": f"{ask_id}option", "response": {"kind": "chose", "choice_ids": [option]}}]}
 
 
+def wire_result(worker, params, *, rpc_id=replies.WIDEST_ID):
+    frame = server.call(worker, params, replies.Frame(rpc_id, worker.max_reply_bytes))
+    assert frame is not None and frame.endswith(b"\n")
+    assert len(frame) <= worker.max_reply_bytes
+    answer = json.loads(frame)
+    assert answer["id"] == rpc_id
+    return answer["result"]
+
+
 class Table:
     """One worker in this process, called as the host calls it."""
 
@@ -86,10 +96,10 @@ class Table:
         return watch.row(watch.LANE, "screen", "Screen", 1.0, {"state": "serving", "text": "http://127.0.0.1:19474/"})
 
     def call(self, name: str, arguments: object) -> dict:
-        return server.call(self.worker, {"name": name, "arguments": arguments})
+        return wire_result(self.worker, {"name": name, "arguments": arguments})
 
     def size(self, result: dict) -> int:
-        return len((server.reply(server.WIDEST_ID, result) + "\n").encode("utf-8"))
+        return len(replies.reply(replies.WIDEST_ID, result))
 
     def act(self, request_id: str, action: dict) -> dict:
         return self.call("lane_act", {"context": CONTEXT, "request_id": request_id, "action": action})[
@@ -213,9 +223,9 @@ class AppendReceipts(unittest.TestCase):
     def test_escaped_rpc_id_counts_before_writing(self):
         rpc_id = "\n" * ((LIMIT - 500) // 2)
         args = {"context": CONTEXT, "request_id": "open-1", "action": self.action}
-        reply = server.call(self.table.worker, {"name": "lane_act", "arguments": args}, rpc_id=rpc_id)
+        reply = wire_result(self.table.worker, {"name": "lane_act", "arguments": args}, rpc_id=rpc_id)
         self.assertEqual(list(self.root.rglob("log.jsonl")), [])
-        self.assertLessEqual(server.frame_bytes(rpc_id, reply), LIMIT)
+        self.assertLessEqual(len(replies.reply(rpc_id, reply)), LIMIT)
         self.assertTrue(reply["isError"] or reply["structuredContent"]["status"] == "failed_before_effect")
 
     def test_zero_progress_stops_and_an_explicit_new_attempt_can_write(self):
@@ -306,7 +316,7 @@ class AppendReceipts(unittest.TestCase):
             for view in (self.table, Table(self.root)):
                 reply = view.keeper("gm", "trpg_design", DESIGN)
                 self.assertTrue(reply["isError"])
-                self.assertEqual(reply["_meta"][server.FAILURE]["effect"], "proven_pre_effect")
+                self.assertEqual(reply["_meta"][replies.FAILURE]["effect"], "proven_pre_effect")
                 self.assertFalse(view.worker.flow.campaigns.designs.path.exists())
         proposed = self.table.keeper("gm", "trpg_design", DESIGN)
         self.assertFalse(proposed["isError"])
@@ -338,6 +348,88 @@ class AppendReceipts(unittest.TestCase):
         with patch.object(self.table.worker.flow, "holds", side_effect=OSError(errno.EIO, "read")):
             self.start("failed_before_effect")
         self.assertEqual(list(self.root.rglob("log.jsonl")), [])
+
+
+class ToolReplyLimits(unittest.TestCase):
+    def setUp(self):
+        state = tempfile.TemporaryDirectory()
+        self.addCleanup(state.cleanup)
+        self.root = Path(state.name)
+        self.table = Table(self.root)
+
+    def call(self, name, args, rpc_id):
+        response = wire_result(self.table.worker, {"name": name, "arguments": args}, rpc_id=rpc_id)
+        self.assertLessEqual(len(replies.reply(rpc_id, response)), self.table.limit)
+        return response
+
+    def keeper(self, tool, payload, rpc_id):
+        return self.call("lane_call", {"tool": tool, "arguments": payload,
+                                      "caller": {"kind": "keeper", "name": "gm"}}, rpc_id)
+
+    def fitting_id(self, response):
+        # Quotes, a line feed and non-ASCII all have different wire lengths.
+        prefix = 'a"\n한'
+        return prefix + "x" * (self.table.limit - len(replies.reply(prefix, response)))
+
+    def test_design_and_note_are_measured_with_the_actual_id(self):
+        for tool, payload, view in [
+            ("trpg_design", DESIGN, {"proposal": "1-1", "campaign": 1}),
+            ("trpg_design_note", {"proposal": "1-1", "note": "a note"}, {"proposal": "1-1", "noted": True}),
+        ]:
+            rpc_id = self.fitting_id(replies.keeper_reply(view))
+            log = self.table.worker.flow.campaigns.designs.path
+            before = log.read_bytes() if log.exists() else None
+            too_big = self.keeper(tool, payload, rpc_id + "x")
+            self.assertTrue(too_big["isError"])
+            self.assertEqual(log.read_bytes() if log.exists() else None, before)
+            kept = self.keeper(tool, payload, rpc_id)
+            self.assertFalse(kept["isError"], kept)
+            self.assertEqual(kept["structuredContent"], view)
+
+    def test_an_id_that_cannot_fit_even_an_error_never_dispatches(self):
+        action = {"context": CONTEXT, "request_id": "one", "action": opening()}
+        frame = replies.Frame("한" * LIMIT, self.table.limit)
+        response = server.call(self.table.worker, {"name": "lane_act", "arguments": action}, frame)
+        self.assertIsNone(response)
+        self.assertIsNone(self.table.worker.flow.table())
+
+    def test_too_wide_keeper_call_leaves_no_campaign(self):
+        response = self.keeper("trpg_open", {"premise": "story", "goal": GOAL, "language": "ko"},
+                               self.fitting_id(replies.keeper_reply({"state": "empty"})))
+        self.assertTrue(response["isError"])
+        self.assertIsNone(self.table.worker.flow.table())
+
+    def test_host_delivery_waits_for_an_acknowledgement_that_fits(self):
+        self.table.act("open", opening((KEEPER, False), (OPERATOR, True)))
+        request, = self.table.requests()
+        rpc_id = self.fitting_id(replies.tool_result({"accepted": True}, "consumed"))
+        args = {"request_id": request["request_id"], "result": scene()}
+        too_big = self.call("lane_host_result", args, rpc_id + "x")
+        self.assertTrue(too_big["isError"])
+        self.assertEqual(self.table.requests(), [request])
+        kept = self.call("lane_host_result", args, rpc_id)
+        self.assertEqual(kept["structuredContent"], {"accepted": True})
+        self.assertNotIn(request, self.table.requests())
+
+    def test_host_listing_keeps_the_first_request_that_fits_with_this_id(self):
+        self.table.act("open", {**opening(), "pictures": True})
+        narration, = self.table.requests()
+        self.table.deliver(narration["request_id"], scene())
+        # Advance while the first picture is still outstanding.
+        self.table.act("resolve", {"kind": "resolve"})
+        first, second = self.table.requests()
+        both = replies.tool_result({"requests": [first, second]}, "2 host requests")
+        rpc_id = self.fitting_id(both)
+        smaller = self.call("lane_host_requests", {}, rpc_id + "x")
+        self.assertEqual(smaller["structuredContent"]["requests"], [first])
+        complete = self.call("lane_host_requests", {}, rpc_id)
+        self.assertEqual(complete, both)
+
+    def test_unknown_keeper_write_preserves_effect_metadata_when_detail_is_too_large(self):
+        with patch("os.write", side_effect=OSError(errno.EIO, "x" * LIMIT)):
+            reply = self.keeper("trpg_design", DESIGN, 1)
+        self.assertTrue(reply["isError"])
+        self.assertEqual(reply["_meta"][replies.FAILURE]["effect"], "effect_outcome_unknown")
 
 
 class Room(unittest.TestCase):

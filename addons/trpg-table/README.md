@@ -101,6 +101,14 @@ else the campaign ends on that line alone, which the write before made sure
 fits. An export carries the whole log and is not measured: past the frame it
 is an error reply, and nothing is written.
 
+The worker measures the current UTF-8 reply with its actual JSON-RPC ID and
+trailing newline before appending a Keeper action, a proposal, a note or a
+host answer. Future host requests use the widest integer ID the host can
+issue. An ID that leaves no room for even a minimal error closes the stream
+without dispatch. On a tight frame a Keeper failure retains its effect
+metadata whenever it fits. A protocol error keeps its code and can drop
+its message. A tool list that cannot fit returns a protocol error.
+
 ### Two kinds of table
 
 - **Opened with nobody.** Seats are taken by declaring: the first `trpg_turn`

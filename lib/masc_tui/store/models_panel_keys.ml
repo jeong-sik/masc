@@ -236,7 +236,7 @@ let value settings (value : Models_value.t) text =
   in
   [ on ~key:Enter "Enter" ~ko ~en saves; give_up ]
 
-let bindings settings : Models_panel.t -> Models_binding.t list = function
+let bindings store settings : Models_panel.t -> Models_binding.t list = function
   | Model choice -> model settings choice
   | Keepers finder -> keepers settings finder
   | Orders finder -> orders settings finder
@@ -244,7 +244,7 @@ let bindings settings : Models_panel.t -> Models_binding.t list = function
   | Value { value = which; text } -> value settings which text
   | Connect connect -> Models_connect_keys.connect settings connect
   | Get_in { entry; behind } -> Models_connect_keys.get_in settings entry ~behind
-  | Check check -> Models_check_keys.check settings check
+  | Check check -> Models_check_keys.check store settings check
   | Disconnect { account; cost } -> Models_check_keys.disconnect ~account cost
   | Remove_login { kept; behind; is_sent } ->
       Models_connect_keys.remove_login kept ~behind ~is_sent

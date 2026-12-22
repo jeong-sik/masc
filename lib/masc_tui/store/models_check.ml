@@ -133,10 +133,8 @@ let may_get_in line =
   match line.outcome with
   | Some (Silent { why; _ }) -> (
       match why with
-      | Signed_out | Not_allowed | Key_refused | Used_up | No_such_model | Unreachable
-      | Timed_out | Unnamed ->
-          true
-      | Client_missing | Tools_unused | Not_started -> false)
+      | Signed_out | Not_allowed | Key_refused | No_such_model | Unreachable | Unnamed -> true
+      | Client_missing | Used_up | Timed_out | Tools_unused | Not_started -> false)
   | Some (Answered _ | Cannot_be_asked _) | None -> false
 
 type follow_up = Nothing_left | First_order | Into_order of string

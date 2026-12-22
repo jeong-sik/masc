@@ -79,31 +79,10 @@ let anywhere (store : Models_store.t) (settings : Wire_models.t) =
 
 type all = { on_line : Models_binding.t list; on_screen : Models_binding.t list }
 
-(* Of the account whose window is open. Closing that window first shows what
-   is taken back. *)
-let undo_connecting (store : Models_store.t) (panel : Models_panel.t) =
-  match panel, store.save.undo with
-  | Check { since = Connected _; _ }, Some { again = false; _ } ->
-      let take_back : act =
-       fun t ->
-        let t, requests = Models_store.ask Take_back (Models_store.close t) in
-        (t, Models_request.Hang_up :: requests)
-      in
-      [ on "u" ~ko:"연결 되돌리기" ~en:"Undo connecting it" take_back ]
-  | Check { since = Connected _; _ }, (Some { again = true; _ } | None)
-  | Check { since = Asked_for | Got_into; _ }, _
-  | ( ( Model _ | Keepers _ | Orders _ | Menu _ | Value _ | Connect _ | Get_in _
-      | Disconnect _ | Remove_login _ )
-    , _ ) ->
-      []
-
 let all (store : Models_store.t) =
   match Models_store.over store, Observed.to_option store.settings with
   | Some (settings, panel), _ ->
-      {
-        on_line = Models_panel_keys.bindings settings panel;
-        on_screen = undo_connecting store panel;
-      }
+      { on_line = Models_panel_keys.bindings store settings panel; on_screen = [] }
   | None, None -> { on_line = []; on_screen = [] }
   | None, Some ({ services = []; _ } as settings) ->
       { on_line = stopped store settings @ [ connect ]; on_screen = undo store }

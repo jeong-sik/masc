@@ -102,7 +102,10 @@ let refused refusals = told (Models_store.answered (Ok (Refused refusals)))
 let undo = undo_of_answer [ `Assoc [ ("change", `String "disconnect_account") ] ]
 
 (* The account was connected, and the settings that have it are read. *)
-let connected ~service name ~orders store =
+let connected ?settings ~service name ~orders store =
+  let settings =
+    Option.value settings ~default:(Fixture.with_account ~service name Fixture.settings)
+  in
   let places : Wire_models_answer.places = { orders; jobs = []; seats = [] } in
   let answer =
     Wire_models_answer.Saved
@@ -115,7 +118,7 @@ let connected ~service name ~orders store =
   in
   let store, sent = Models_store.answered (Ok answer) store in
   Alcotest.check requests "the settings are read" [ Settings Read ] sent;
-  read (Fixture.with_account ~service name Fixture.settings) store
+  read settings store
 
 let steps_of name =
   let is_it (o : order) = String.equal o.name name in
@@ -385,6 +388,14 @@ let test_an_order_is_asked () =
     (List.map
        (fun (l : Models_check.line) -> Option.is_some l.outcome)
        (checked store).lines);
+  let used_up : Wire_model_check.outcome =
+    Silent { account = "codex-home"; why = Used_up; message = "used up"; detail = None }
+  in
+  let resting =
+    told (Models_joining.check_told ~attempt:1 { step = 0; outcome = used_up }) store
+  in
+  Alcotest.check requests "an account that only rests is not signed in to again" []
+    (snd (press (letters "l") resting));
   let store, _ = press [ down; down ] store in
   let _, sent = press (letters "l") store in
   Alcotest.check requests "a new key can be given right there" [ Hang_up; Connections ] sent;
@@ -578,6 +589,39 @@ let test_a_model_that_cannot_do_the_work () =
 
 (* {1 The connection to the server} *)
 
+(* Nothing says yet which models it has. *)
+let with_a_server name =
+  let settings = Fixture.settings in
+  let named (service : service) =
+    let account (a : account) = { a with name; label = name } in
+    {
+      service with
+      name; label = name; offers = []; accounts = List.map account service.accounts;
+    }
+  in
+  let is_a_server (service : service) = String.equal service.name "workshop" in
+  let server = named (List.find is_a_server settings.services) in
+  { settings with revision = "r2"; services = settings.services @ [ server ] }
+
+let test_a_server_of_ones_own () =
+  let window, _ = press [ plain End; enter ] (looking Fixture.settings) in
+  let address = "127.0.0.1:8000" and label = "lab" in
+  let typed = letters address @ [ plain Tab ] @ letters label in
+  let store, sent = press (typed @ [ enter ]) window in
+  let target = At_address { address; key = None; label } in
+  Alcotest.check requests "an address and a name connect it"
+    [ Settings (Write { expected_revision = "r1"; changes = Connect { target; call = None } }) ]
+    sent;
+  let settings = with_a_server label in
+  let store, sent = connected ~settings ~service:label label ~orders:[] store in
+  Alcotest.check requests "there is no model to ask yet" [] sent;
+  Alcotest.check requests "nor to ask again" [] (snd (press (letters "t") store));
+  let store, _ = press [ enter ] store in
+  match Models_choice.under_cursor settings (choice store) with
+  | Some (More { account; _ }) ->
+      Alcotest.(check string) "looking for its models comes next" label account.name
+  | Some (Line _) | None -> Alcotest.fail "the cursor is on the new account"
+
 let test_a_new_connection () =
   let lost = Models_joining.lost ~reason:(Say.literal "the server changed") in
   let reading = fst (press (letters "a") (opened Fixture.settings)) in
@@ -610,6 +654,7 @@ let () =
           case "a login that is here" test_a_login_that_is_here;
           case "a service no order calls" test_a_service_no_order_calls;
           case "a key" test_a_key;
+          case "a server of one's own" test_a_server_of_ones_own;
           case "a client with one login" test_a_client_with_one_login;
         ] );
       ( "a login",

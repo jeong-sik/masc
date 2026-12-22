@@ -3,5 +3,5 @@
 
 open Masc_tui_protocol
 
-val check : Wire_models.t -> Models_check.t -> Models_binding.t list
+val check : Models_store.t -> Wire_models.t -> Models_check.t -> Models_binding.t list
 val disconnect : account:string -> Models_panel.cost -> Models_binding.t list

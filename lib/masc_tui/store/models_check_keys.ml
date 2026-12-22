@@ -25,6 +25,8 @@ let put_in settings (check : Models_check.t) (purpose : Models_choice.purpose) =
     match check.since, service with
     | Connected { suggested = Some suggested; _ }, Some service ->
         Models_choice.suggest settings ~service:service.name suggested choice
+    | Connected { suggested = None; _ }, Some service ->
+        Models_choice.look_at settings ~service:service.name choice
     | (Connected { suggested = Some _ | None; _ } | Asked_for | Got_into), (Some _ | None) ->
         choice
   in
@@ -56,22 +58,38 @@ let get_in settings check =
       Option.to_list (Option.bind (Models_check.account_of line) named)
   | Some _ | None -> []
 
-let check settings (check : Models_check.t) =
-  let once_more, closes =
+(* The window closes first, so that what is taken back is seen. *)
+let take_back (store : Models_store.t) (check : Models_check.t) =
+  match check.since, store.save.undo with
+  | Connected _, Some { again = false; _ } ->
+      [
+        on "u" ~ko:"연결 되돌리기" ~en:"Undo connecting it" (fun t ->
+            Models_store.ask Take_back (Models_store.close t));
+      ]
+  | Connected _, (Some { again = true; _ } | None)
+  | (Asked_for | Got_into), (Some _ | None) ->
+      []
+
+let once_more settings (check : Models_check.t) =
+  match Models_check.specs settings check.since check.about with
+  | [] -> []
+  | _ :: _ ->
+      [
+        on "t" ~ko:"다시 불러 보기" ~en:"Try again"
+          (Models_store.try_out check.since check.about);
+      ]
+
+let check store settings (check : Models_check.t) =
+  let asks, closes =
     match check.progress with
     | Asking -> ([], close ~ko:"그만 묻고 닫기" ~en:"Stop and close")
-    | Over | Broken _ ->
-        ( [
-            on "t" ~ko:"다시 불러 보기" ~en:"Try again"
-              (Models_store.try_out check.since check.about);
-          ]
-        , close ~ko:"닫기" ~en:"Close" )
+    | Over | Broken _ -> (once_more settings check, close ~ko:"닫기" ~en:"Close")
   in
   List.concat
     [
       List.map and_stops (next settings check);
-      once_more;
-      List.map and_stops (get_in settings check @ [ closes ]);
+      asks;
+      List.map and_stops (get_in settings check @ take_back store check @ [ closes ]);
     ]
 
 (* {1 Taking an account out} *)

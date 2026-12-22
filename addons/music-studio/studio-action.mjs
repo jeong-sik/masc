@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto'
 import { createInterface } from 'node:readline'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { isDeepStrictEqual } from 'node:util'
 
 const [companion, root] = process.argv.slice(2)
 const load = module => import(pathToFileURL(join(companion, module)))
@@ -43,12 +44,14 @@ function timingAt(doc, tick) {
   const { numerator, denominator } = doc.meters.findLast(event => event.tick <= tick)
   return { tempo_bpm: bpm, meter: { numerator, denominator } }
 }
+const fileSound = track => ({ ...neutralSound, program: track.program ?? 0 })
 // What a track plays with: the musician's settings over those of the file. Drums
 // added to a song with drums name no instrument until they have their own kit.
 function soundOf(doc, track) {
-  const part = doc.parts.includes(track), percussion = track.channel === drumChannel
-  const { program = part ? undefined : track.program ?? 0, level, pan } = { ...neutralSound, ...(part ? track : track.sound) }
-  return { percussion, ...(program === undefined ? {} : { program, instrument: instrumentName(program, percussion) }), level, pan }
+  const part = doc.parts.includes(track), percussion = track.channel === drumChannel, file = fileSound(track)
+  const { program, level, pan } = part ? { ...neutralSound, ...track } : { ...file, ...track.sound }
+  return { percussion, ...(program === undefined ? {} : { program, instrument: instrumentName(program, percussion) }),
+    ...(part || program === file.program ? {} : { file_program: file.program }), level, pan }
 }
 function project(doc, offset = 0) {
   if (doc.kind === 'audio') {
@@ -68,6 +71,11 @@ function trackOf(doc, id) {
   return track
 }
 const editable = (doc, track) => doc.parts.includes(track) || ['midi', 'dawproject'].includes(doc.kind)
+function editableTrackOf(doc, id) {
+  const track = trackOf(doc, id)
+  if (!editable(doc, track)) throw new Error('Choose an editable track ID from inspect')
+  return track
+}
 function timingIn(doc, start, end, offset = 0) {
   const changes = new Set([start])
   for (const events of [doc.tempos, doc.meters]) {
@@ -161,13 +169,15 @@ function phraseDraft(doc, action) {
 // The fields of a save that add, change and remove notes of one track. `changed`
 // holds each note with the one it becomes.
 function notesIn(doc, id, { added, changed = new Map(), removed = [] }) {
-  const track = trackOf(doc, id), gone = new Set(removed)
-  if (!editable(doc, track)) throw new Error('Choose an editable track ID from inspect')
+  const track = editableTrackOf(doc, id), gone = new Set(removed)
   const portAt = tick => track.ports?.findLast(port => port.tick <= tick)?.port ?? 0
-  if (editOverlaps(doc, track, [...removed.map(note => [note, undefined]),
+  const clash = editOverlaps(doc, track, [...removed.map(note => [note, undefined]),
     ...Array.from(changed, ([before, note]) => [before, { ...before, ...note }]),
-    ...added.map(note => [undefined, { ...note, channel: track.channel, port: portAt(note.tick) }])])) {
-    throw new Error('Two notes of one key would sound at once on this MIDI channel. Shorten or move one')
+    ...added.map(note => [undefined, { ...note, channel: track.channel, port: portAt(note.tick) }])])
+  if (clash) {
+    const { note, other } = clash, { name } = [...doc.parts, ...doc.tracks].find(({ notes }) => notes.includes(other)) ?? track
+    throw new Error(`Pitch ${note.pitch} at tick ${note.tick} would sound at once with the one at tick ${other.tick} of ${display(name)}, `
+      + 'on one MIDI channel. Shorten or move one')
   }
   if (doc.parts.includes(track)) {
     const notes = [...track.notes.filter(note => !gone.has(note)).map(note => ({ ...note, ...changed.get(note) })), ...added]
@@ -179,10 +189,10 @@ function notesIn(doc, id, { added, changed = new Map(), removed = [] }) {
 }
 // Makes a range of a track hold exactly the given notes. A note given back at
 // its start and key stays the same note, also with another length or velocity.
-function rangeDraft(doc, { part_id: id, start_tick: start, end_tick: end, notes }) {
+function rangeDraft(doc, { part_id: id, start_tick: start, end_tick: end, notes, remove_count: expected }) {
   if (end <= start) throw new Error('Choose a nonempty tick range')
   if (notes.some(note => note.tick < start || note.tick >= end)) throw new Error('Give only notes that start in the range')
-  const present = Map.groupBy(trackOf(doc, id).notes.filter(note => note.tick >= start && note.tick < end), note => note.tick + ' ' + note.pitch)
+  const present = Map.groupBy(editableTrackOf(doc, id).notes.filter(note => note.tick >= start && note.tick < end), note => note.tick + ' ' + note.pitch)
   const added = [], changed = new Map()
   for (const note of notes.map(noteFields)) {
     const before = present.get(note.tick + ' ' + note.pitch)?.shift()
@@ -190,20 +200,27 @@ function rangeDraft(doc, { part_id: id, start_tick: start, end_tick: end, notes 
     else if (before.duration !== note.duration || before.velocity !== note.velocity) changed.set(before, note)
   }
   const removed = [...present.values()].flat()
+  // Notes that were not read, on another page of the range, are not given back.
+  if (removed.length !== expected) {
+    throw new Error(`remove_count is ${expected}, but ${removed.length} of the notes that start in the range are not given back at their tick and pitch. `
+      + `Give back the ones that stay, or set remove_count to ${removed.length} to take them away`)
+  }
   return { save: notesIn(doc, id, { added, changed, removed }), changes: added.length + changed.size + removed.length > 0,
     receipt: { part_id: id, added: added.length, changed: changed.size, removed: removed.length } }
 }
 function trackDraft(doc, { part_id: id, name, program, level, pan }) {
   const track = trackOf(doc, id)
-  const sound = Object.fromEntries(Object.entries({ program, level, pan }).filter(([, value]) => value !== undefined))
+  const given = Object.fromEntries(Object.entries({ name, program, level, pan }).filter(([, value]) => value !== undefined))
   if (doc.parts.includes(track)) {
-    const changed = { ...track, ...sound, ...(name === undefined ? {} : { name }) }
-    return { save: { parts: doc.parts.map(part => part === track ? changed : part) }, changes: true, receipt: { part_id: id } }
+    const present = { ...neutralSound, ...track }
+    return { save: { parts: doc.parts.map(part => part === track ? { ...track, ...given } : part) },
+      changes: Object.keys(given).some(field => given[field] !== present[field]), receipt: { part_id: id } }
   }
   if (name !== undefined) throw new Error('A track of the imported file keeps its name')
-  // A setting that is as the file says is none.
-  const own = Object.fromEntries(Object.entries({ ...track.sound, ...sound }).filter(([field, value]) => value !== neutralSound[field]))
-  return { save: { sounds: { ...trackSounds(doc.tracks), [id]: own } }, changes: true, receipt: { part_id: id } }
+  // A setting that is as the file says is none, and the file plays all it has.
+  const file = fileSound(track)
+  const own = Object.fromEntries(Object.entries({ ...track.sound, ...given }).filter(([field, value]) => value !== file[field]))
+  return { save: { sounds: { ...trackSounds(doc.tracks), [id]: own } }, changes: !isDeepStrictEqual(own, track.sound ?? {}), receipt: { part_id: id } }
 }
 function removalDraft(doc, { part_id: id }) {
   const part = trackOf(doc, id)
@@ -212,7 +229,6 @@ function removalDraft(doc, { part_id: id }) {
 }
 const drafts = { edit_notes: rangeDraft, edit_track: trackDraft, remove_part: removalDraft }
 async function dispatch(action) {
-  let writing = false
   try {
     if (action.kind === 'count' || action.kind === 'list') {
       const { projects } = await run({ op: 'list' })
@@ -220,11 +236,7 @@ async function dispatch(action) {
       const result = page(projects, action.offset ?? 0, ({ id, title, kind }) => ({ id, title: display(title), kind }))
       return { status: 'confirmed', result }
     }
-    if (action.kind === 'create') {
-      writing = true
-      const doc = await run({ op: 'new', title: action.title })
-      return { status: 'confirmed', result: project(doc) }
-    }
+    if (action.kind === 'create') return { status: 'confirmed', result: project(await run({ op: 'new', title: action.title })) }
     const id = action.project_id
     if (action.kind === 'apply_phrase') {
       const receipt = await savedArrangementRevision(root, id, action.revision, action.draft_part_id)
@@ -248,8 +260,6 @@ async function dispatch(action) {
       if (doc.kind !== 'audio') throw new Error('Choose an audio project')
       const audioEdit = { startFrame: action.start_frame, endFrame: action.end_frame,
         gainDb: action.gain_db, fadeInFrames: action.fade_in_frames, fadeOutFrames: action.fade_out_frames }
-      await run({ op: 'open', id, revision: action.revision, audioEdit })
-      writing = true
       return { status: 'confirmed', result: project(await run({ op: 'save', id, revision: action.revision, audioEdit })) }
     }
     if (doc.kind === 'audio') throw new Error('MIDI notes require a MIDI track')
@@ -259,22 +269,15 @@ async function dispatch(action) {
     if (Object.hasOwn(drafts, action.kind)) {
       const { save, changes, receipt } = drafts[action.kind](doc, action)
       if (!changes) return { status: 'confirmed', result: { id, revision: doc.revision, ...receipt } }
-      const request = { ...save, id, revision: action.revision }
-      await run({ ...request, op: 'open' })
-      writing = true
-      const { revision } = await run({ ...request, op: 'save' })
+      const { revision } = await run({ ...save, op: 'save', id, revision: action.revision })
       return { status: 'confirmed', result: { id, revision, ...receipt } }
     }
     if (!['add_note', 'add_phrase', 'validate_phrase', 'apply_phrase'].includes(action.kind)) throw new Error('Unknown Studio action')
     const { save, partId, count } = phraseDraft(doc, action)
-    // Draft validation exercises the same overlap/routing and native document
-    // rules before entering the writer. A competing publish still loses CAS.
-    const validated = await run({ ...save, op: 'open' })
     if (action.kind === 'validate_phrase') {
-      const { channel } = validated.parts.find(part => part.id === partId)
+      const { channel } = (await run({ ...save, op: 'open' })).parts.find(part => part.id === partId)
       return { status: 'confirmed', result: { channel } }
     }
-    writing = true
     const saved = await run(save)
     const result = action.kind === 'add_note' ? project(saved)
       : { id, revision: saved.revision, part_id: partId, added_notes: count }
@@ -293,9 +296,9 @@ async function dispatch(action) {
       }
     }
     const code = error.studioCode ?? (error.code === 'ENOENT' ? 'missing' : error.code ? 'unavailable' : 'invalid')
-    // A filesystem or process failure can occur after publication. Do not
-    // replay that write or report it as a pre-effect refusal.
-    const status = writing && !['conflict', 'invalid'].includes(error.studioCode) ? 'outcome_unknown' : 'failed_before_effect'
+    // A filesystem failure can occur after publication, which the writer knows.
+    // Do not replay that write or report it as a pre-effect refusal.
+    const status = error.studioSaveDisposition === 'unconfirmed' ? 'outcome_unknown' : 'failed_before_effect'
     return { status, result: { code, message: error.code ? 'Could not access the Music Studio project' : display(error.message) } }
   }
 }

@@ -165,7 +165,7 @@ test('a note goes wherever the page takes it, though others of its key ran toget
   assert.ok(taken > 0)
   // The second of two notes written one over the other.
   const { tracks: [twice], parts } = song([2, 6], [2, 6]), upper = twice.notes[1]
-  assert.equal(editOverlaps({ tracks: [twice], parts }, twice, [[upper, { ...upper, tick: step }]]), false)
+  assert.equal(editOverlaps({ tracks: [twice], parts }, twice, [[upper, { ...upper, tick: step }]]), undefined)
   // A note of no length ends where it starts, and so must not be touched.
   const { source, ...rest } = song([4, 4]), [track] = rest.tracks
   for (const [start, duration] of places) {

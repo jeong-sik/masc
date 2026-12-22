@@ -64,7 +64,7 @@ ACTIONS = {
 }
 TRACK = {"project_id": TEXT, "revision": TEXT, "part_id": TEXT}
 READ_NOTES = closed({**TRACK, "start_tick": OFFSET, "end_tick": OFFSET, "offset": OFFSET, "timing_offset": OFFSET}, list(TRACK))
-EDIT_NOTES = closed({**TRACK, "start_tick": OFFSET, "end_tick": OFFSET, "notes": {"type": "array", "items": NOTE}})
+EDIT_NOTES = closed({**TRACK, "start_tick": OFFSET, "end_tick": OFFSET, "notes": {"type": "array", "items": NOTE}, "remove_count": OFFSET})
 EDIT_TRACK = closed({**TRACK, "name": NAME, "program": MIDI_BYTE, "level": MIDI_BYTE, "pan": MIDI_BYTE}, list(TRACK))
 READ_EVENTS = closed({"project_id": TEXT, "revision": TEXT, "track_index": OFFSET, "start_tick": OFFSET,
                       "end_tick": OFFSET, "offset": OFFSET}, ["project_id", "revision", "track_index"])
@@ -94,6 +94,7 @@ EXPORTS = {
     "music_inspect": ("inspect", arguments_of("inspect"),
                       "Open a shared Studio project to read its title, save revision, tracks with their IDs, instrument, level and pan, PPQ and "
                       "initial meter/tempo or WAV frame settings. An added drum part that names no instrument plays the file's kit. "
+                      "file_program is there where a track of the file has been given another instrument than its own. "
                       "A Cubase project also lists its arrangement tracks under cubase.tracks, paged by track_offset."),
     "music_read_events": ("read_events", READ_EVENTS,
                           "Read one Cubase track's events in project ticks at the inspected revision: audio events with clip, mute, "
@@ -122,14 +123,17 @@ EXPORTS = {
                          "Add MIDI notes in project ticks at the inspected revision. Supply exactly one of part_id or new_part (name plus either General MIDI program 0–127 or percussion:true for drums). For a Guitar Pro score use a new part. On conflict inspect again."),
     "music_edit_notes": ("edit_notes", EDIT_NOTES,
                          "Change, add or remove notes of an editable track: the notes that start in [start_tick,end_tick) become exactly the ones you "
-                         "give. Read that range with music_read_notes first and give back every note that should start in it. One given back "
-                         "at its tick and pitch stays the same note; an empty list removes them all. Notes outside the range stay. On conflict inspect and read again."),
+                         "give. Read that range with music_read_notes first, every page of it, and give back every note that should stay. One given back "
+                         "at its tick and pitch stays the same note, also with another duration or velocity; one that you move or put on another pitch is "
+                         "one taken away and one added. remove_count is how many notes this takes away: with any other number nothing is saved, and the "
+                         "refusal says how many it would be. Notes outside the range stay. On conflict inspect and read again."),
     "music_edit_track": ("edit_track", EDIT_TRACK,
                          "Set how a track sounds at the inspected revision: its General MIDI program 0–127 (a kit number for percussion), "
                          "level 0–127 (100 is as loud as the file says) and pan 0–127 (0 left, 64 where the file says, 127 right). "
+                         "A track of the file given its file_program plays as the file has it again. "
                          "name renames an added part. Give only what should change; music_inspect shows the present settings."),
     "music_remove_part": ("remove_part", closed(TRACK),
-                          "Remove an added part with its notes at the inspected revision. A track of the imported file stays; music_edit_notes can empty it."),
+                          "Remove an added part with its notes at the inspected revision. A track of the imported file cannot be removed; music_edit_notes can empty it."),
     "music_edit_audio": ("edit_audio", arguments_of("edit_audio"),
                          "Set the edit of a shared WAV at its inspected revision. Frame range is [start_frame,end_frame); fades are in frames and gain in dB."),
 }

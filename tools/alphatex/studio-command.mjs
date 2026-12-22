@@ -138,7 +138,7 @@ async function publishProject(root, info, document, { original, backingMidi, wav
     if (backingMidi) await writeFile(join(staging, 'backing.mid'), backingMidi, { mode: 0o600 })
     if (waveform) await writeFile(join(staging, 'waveform.json'), JSON.stringify(waveform), { mode: 0o600 })
     // An I/O failure during the visible rename may lose its receipt.
-    markSaveEffect?.()
+    markSaveEffect()
     await rename(staging, join(root, directoryName(info.id)))
   } finally { await rm(staging, { recursive: true, force: true }) }
 }
@@ -174,7 +174,7 @@ async function createProject(root, request, fork = null, markSaveEffect) {
     const extension = extname(sourceName)
     if (extension.toLowerCase() === '.wav' || extension.toLowerCase() === '.wave') {
       const waveform = await importStudioAudio(original)
-      return createAudioProject(root, basename(sourceName, extension), sourceName, original, waveform, fullAudioEdit(waveform.frames))
+      return createAudioProject(root, basename(sourceName, extension), sourceName, original, waveform, fullAudioEdit(waveform.frames), markSaveEffect)
     }
     backing = extension.toLowerCase() === '.cpr' ? await cubaseBacking(sourceName, original, []) : await importBacking(sourceName, original)
   }
@@ -349,8 +349,9 @@ async function audioCommand(root, state, request, markSaveEffect) {
   return describeAudio(info, waveform, edit, revision)
 }
 
+const publishes = ['new', 'import', 'save', 'save-as', 'reimport']
 export async function studioCommand(projectRoot, request) {
-  if (!['save', 'save-as', 'reimport'].includes(request?.op)) return dispatch(projectRoot, request)
+  if (!publishes.includes(request?.op)) return dispatch(projectRoot, request)
   // A failed publication syscall or a lost receipt after publication can
   // leave the user's edit visible. Keep the boundary local to this invocation.
   let disposition = 'rejected'
@@ -373,7 +374,7 @@ async function dispatch(projectRoot, request, markSaveEffect) {
   if (request.op === 'list') return { projects: await studioList(projectRoot) }
   if (['new', 'import'].includes(request.op)) {
     await mkdir(projectRoot, { recursive: true, mode: 0o700 })
-    return createProject(await directory(projectRoot), request)
+    return createProject(await directory(projectRoot), request, null, markSaveEffect)
   }
   if (!['open', 'save', 'save-as', 'export', 'waveform', 'reimport', 'arrangement', 'waves', 'put_waves', 'levels'].includes(request.op)) {
     throw fault('invalid', 'Unknown Studio command')
@@ -509,7 +510,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
     const code = error.studioCode ?? (error.code === 'ENOENT' ? 'missing' : error.code ? 'unavailable' : 'invalid')
     const message = error.studioCode || !error.code ? error.message : code === 'missing' ? 'Music project not found' : 'Could not access the music project'
     const receipt = { ok: false, code, error: message }
-    if (['save', 'save-as', 'reimport'].includes(request?.op)) receipt.save_disposition = error.studioSaveDisposition ?? 'unconfirmed'
+    if (publishes.includes(request?.op)) receipt.save_disposition = error.studioSaveDisposition ?? 'unconfirmed'
     process.stdout.write(JSON.stringify(receipt) + '\n')
   }
 }

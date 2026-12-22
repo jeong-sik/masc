@@ -57,8 +57,22 @@ for line in sys.stdin:
   Unix.chmod command 0o700;
   command, capture
 
-let runtime_config ~reasoning_effort ~command ~fallback ?(include_fallback = true)
+(* The model half of a runtime id: the step's effort is part of it. *)
+let vision_model ?effort () =
+  match effort with
+  | None -> "vision-request-model"
+  | Some effort -> "vision-request-model-" ^ effort
+
+let runtime_config ?effort ~command ~fallback ?(include_fallback = true)
     ?(vision_input = true) ?vision_reader () =
+  let step account =
+    Printf.sprintf
+      {|steps = [{ service = "codex", model = "vision-request-model", accounts = [%S]%s }]|}
+      account
+      (match effort with
+       | None -> ""
+       | Some effort -> Printf.sprintf ", effort = %S" effort)
+  in
   let media_section =
     match vision_reader with
     | None -> ""
@@ -67,30 +81,29 @@ let runtime_config ~reasoning_effort ~command ~fallback ?(include_fallback = tru
   let fallback_section =
     if include_fallback then
       Printf.sprintf
-        "[providers.fallback]\nprotocol = \"codex-app-server\"\ncommand = %S\n[fallback.vision]\nmax-concurrent = 2\n"
-        fallback
+        "[providers.fallback]\nprotocol = \"codex-app-server\"\ncommand = %S\nmax-concurrent = 2\n[runtime.orders.fallback]\n%s\n"
+        fallback (step "fallback")
     else ""
   in
   Printf.sprintf {|
 [providers.official]
 protocol = "codex-app-server"
 command = %S
-[models.vision]
-api-name = "vision-request-model"
-max-context = 400000
-tools-support = true
-%s
-[models.vision.capabilities]
-supports-image-input = %b
-[official.vision]
 max-concurrent = 2
-%s
 [runtime]
-default = "official.vision"
+default = "main"
+[runtime.orders.main]
+%s
+%s
+[runtime.services.codex.models.vision-request-model]
+max-context = 400000
+[runtime.services.codex.models.vision-request-model.capabilities]
+supports-image-input = %b
 %s
 [runtime.exact_output_lanes.verifier_exact]
-slots = ["official.vision"]
-|} command reasoning_effort vision_input fallback_section media_section
+slots = [%S]
+|} command (step "official") fallback_section vision_input media_section
+    ("official." ^ vision_model ?effort ())
 
 let with_fixture mode test =
   Eio_main.run @@ fun env -> Eio.Switch.run @@ fun sw ->
@@ -114,11 +127,11 @@ let with_fixture mode test =
   Masc_test_deps.with_workspace root @@ fun () ->
   let command, capture = fixture root ~mode in
   let fallback, fallback_capture = fixture root ~mode:"valid" in
-  let load ?(reasoning_effort = "") ?(include_fallback = true) ?(vision_input = true)
+  let load ?effort ?(include_fallback = true) ?(vision_input = true)
       ?vision_reader () =
     let config_path = Filename.concat root "runtime.toml" in
     write config_path
-      (runtime_config ~reasoning_effort ~command ~fallback ~include_fallback
+      (runtime_config ?effort ~command ~fallback ~include_fallback
          ~vision_input ?vision_reader ());
     match Runtime.init_default ~config_path with
     | Ok () -> () | Error detail -> fail detail in
@@ -141,11 +154,11 @@ let records path = In_channel.with_open_bin path In_channel.input_lines
 let request name rows = List.find (fun row -> member "method" row = `String name) rows
 
 let test_response mode = with_fixture mode @@ fun ~root:_ ~load ~run ~execute:_ ~capture ~fallback_capture:_ ->
-  load ~include_fallback:false ~vision_reader:"official.vision" ();
+  load ~include_fallback:false ~vision_reader:"official.vision-request-model" ();
   (match mode, run () with
    | "valid", V.Vo_ok reading ->
      check string "validated text" "A red pixel." reading.text;
-     check string "selected runtime" "official.vision" reading.runtime_id;
+     check string "selected runtime" "official.vision-request-model" reading.runtime_id;
      check string "requested identity" "vision-request-model" reading.requested_model;
      check string "actual response identity" "vision-response-model" reading.response_model
    | ("malformed" | "empty" | "wrong-type"), V.Vo_invalid_structured_response _ -> ()
@@ -178,8 +191,8 @@ let test_selection () = with_fixture "malformed" @@ fun ~root:_ ~load ~run ~exec
   load ~vision_input:false ();
   (match run () with V.Vo_no_runtime _ -> () | _ -> fail "non-vision runtime leaked into vision candidates");
   check bool "no non-vision dispatch" false (Sys.file_exists capture);
-  load ~vision_reader:"official.vision" ();
-  (match run ~runtime_id:"official.vision" () with
+  load ~vision_reader:"official.vision-request-model" ();
+  (match run ~runtime_id:"official.vision-request-model" () with
    | V.Vo_invalid_structured_response _ -> () | _ -> fail "explicit selection unexpectedly succeeded");
   check bool "explicit runtime never falls back" false (Sys.file_exists fallback_capture);
   (match run () with
@@ -189,7 +202,7 @@ let test_selection () = with_fixture "malformed" @@ fun ~root:_ ~load ~run ~exec
     (Sys.file_exists fallback_capture);
   load ();
   (match run () with
-   | V.Vo_ok reading -> check string "auto-discovered fallback succeeds" "fallback.vision" reading.runtime_id
+   | V.Vo_ok reading -> check string "auto-discovered fallback succeeds" "fallback.vision-request-model" reading.runtime_id
    | _ -> fail "invalid output did not advance to auto-discovered fallback")
 
 let test_transport_failure mode = with_fixture mode @@ fun ~root:_ ~load ~run ~execute ~capture ~fallback_capture ->
@@ -197,7 +210,7 @@ let test_transport_failure mode = with_fixture mode @@ fun ~root:_ ~load ~run ~e
   let outcome = run () in
   (match mode, outcome with
    | "no-account", V.Vo_ok reading ->
-     check string "typed auth failure advances" "fallback.vision" reading.runtime_id;
+     check string "typed auth failure advances" "fallback.vision-request-model" reading.runtime_id;
      let rows = records capture in
      check bool "auth failure happened before thread start" false
        (List.exists (fun row -> member "method" row = `String "thread/start") rows);
@@ -207,7 +220,7 @@ let test_transport_failure mode = with_fixture mode @@ fun ~root:_ ~load ~run ~e
      (* The client died answering thread/start, so it submitted no turn and owes
         the walk nothing. Before the exit carried that fact it was classified
         like an exit mid-turn, and one crashed client ended the walk. *)
-     check string "pre-admission exit advances" "fallback.vision" reading.runtime_id;
+     check string "pre-admission exit advances" "fallback.vision-request-model" reading.runtime_id;
      let rows = records capture in
      check bool "the dead client never started a turn" false
        (List.exists (fun row -> member "method" row = `String "turn/start") rows);
@@ -226,8 +239,8 @@ let test_transport_failure mode = with_fixture mode @@ fun ~root:_ ~load ~run ~e
 
 let test_reasoning_metadata_refusal mode =
   with_fixture mode @@ fun ~root:_ ~load ~run ~execute ~capture ~fallback_capture ->
-  let reasoning_effort = "reasoning-effort = \"ultra\"" in
-  load ~reasoning_effort ~include_fallback:false ~vision_reader:"official.vision" ();
+  let effort = "ultra" in
+  load ~effort ~include_fallback:false ~vision_reader:("official." ^ vision_model ~effort ()) ();
   let execution = execute () in
   check bool "metadata refusal is proven before any effect" true
     (execution.failure_effect_disposition = Tool_result.Proven_pre_effect);
@@ -241,10 +254,10 @@ let test_reasoning_metadata_refusal mode =
        [`String "turn/start"; `String "thread/inject_items"]) rows);
   check bool "single candidate never invokes another account" false
     (Sys.file_exists fallback_capture);
-  load ~reasoning_effort ~include_fallback:true ();
+  load ~effort ~include_fallback:true ();
   (match run () with
    | V.Vo_ok reading -> check string "auto-discovered fallback survives metadata refusal"
-       "fallback.vision" reading.runtime_id
+       ("fallback." ^ vision_model ~effort ()) reading.runtime_id
    | _ -> fail "effort metadata refusal did not advance to the auto-discovered fallback");
   let params = request "turn/start" (records fallback_capture) |> member "params" in
   check string "fallback negotiates its own effort ladder" "high"
@@ -272,25 +285,29 @@ command = %S
 [providers.fallback]
 protocol = "codex-app-server"
 command = %S
-[models.vision]
-api-name = "vision-request-model"
-max-context = 400000
-tools-support = true
-[models.vision.capabilities]
-supports-image-input = true
-[claude.vision]
-[fallback.vision]
 max-concurrent = 2
 [runtime]
-default = "claude.vision"
+default = "main"
+[runtime.orders.main]
+steps = [{ service = "claude-code", model = "vision-request-model" }]
+[runtime.orders.fallback]
+steps = [{ service = "codex", model = "vision-request-model" }]
+[runtime.services.claude-code.models.vision-request-model]
+max-context = 400000
+[runtime.services.claude-code.models.vision-request-model.capabilities]
+supports-image-input = true
+[runtime.services.codex.models.vision-request-model]
+max-context = 400000
+[runtime.services.codex.models.vision-request-model.capabilities]
+supports-image-input = true
 [runtime.exact_output_lanes.verifier_exact]
-slots = ["fallback.vision"]
+slots = ["fallback.vision-request-model"]
 |} command fallback in
   let config_path = Filename.concat root "runtime.toml" in
   write config_path config_text;
   (match Runtime.init_default ~config_path with Ok () -> () | Error detail -> fail detail);
   (match run () with
-   | V.Vo_ok reading -> check string "admission failure advances" "fallback.vision" reading.runtime_id
+   | V.Vo_ok reading -> check string "admission failure advances" "fallback.vision-request-model" reading.runtime_id
    | _ -> fail "Claude preflight failure prevented declared Codex fallback");
   let args = In_channel.with_open_bin capture In_channel.input_all
     |> Yojson.Safe.from_string |> Yojson.Safe.Util.to_list in

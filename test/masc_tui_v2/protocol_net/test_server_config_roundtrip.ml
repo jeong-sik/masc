@@ -1055,7 +1055,9 @@ let test_connector_runtime_schema_validation_and_hot_sync () =
                 && field.kind = Wc.Field_float { lower = Some (Wc.Exclusive 0.0); upper = None });
              match field.default_value with
              | Some (Wc.Val_float seconds) when Float.is_finite seconds && seconds > 0. -> ()
-             | Some _ | None -> Alcotest.fail ("missing positive default for " ^ key))
+             | Some Wc.(Val_float _ | Val_bool _ | Val_int _ | Val_string _ | Val_string_list _
+                        | Val_structured _ | Val_secret _ | Val_null)
+             | None -> Alcotest.fail ("missing positive default for " ^ key))
            [ "slack_files.download_deadline_sec"
            ; "slack_files.upload_timeout_sec"
            ; "discord_files.upload_timeout_sec" ];

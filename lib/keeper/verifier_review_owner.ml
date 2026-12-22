@@ -477,7 +477,8 @@ let next_attempt ~store ~verification_id ~installation_id ~package_id ~lookup =
     else
       let* () = retain ~store ~verification_id ~attempt:(V.attempt child)
         ~installation_id ~package_id child |> Result.map_error (function
-          | Original_invalid d | Identity_mismatch d | Retain_store_unavailable d | Already_retained d -> Corrupt_original d) in
+          | Retain_store_unavailable d -> Load_store_unavailable d
+          | Original_invalid d | Identity_mismatch d | Already_retained d -> Corrupt_original d) in
       let* _ = match Progress.phase parent.record.progress with
         | Progress.Subdividing _ -> advance ~store parent (Progress.Successor_observed successor.request_id)
         | Progress.Subdivided _ -> Ok parent

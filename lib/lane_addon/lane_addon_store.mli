@@ -319,8 +319,8 @@ val tool_request_chain_with_bodies : t -> scope:string ->
 (** The records a caller numbers from zero, [request_id_at 0] first, up to the
     first number that has no record, each read as
     {!tool_request_scope_with_bodies} reads it. Only the files of the chain are
-    read. The names in the scope's two directories are still listed, once
-    each. *)
+    read. The names in the scope's two directories are still listed, before and
+    after the read. *)
 type owner_metadata_observation =
   | Published_owner_metadata of string * Yojson.Safe.t
   | Malformed_owner_json

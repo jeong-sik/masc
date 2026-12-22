@@ -1756,8 +1756,8 @@ let run_claimed (runtime : runtime) (key : review_key) turn =
    it reviews. A wake names its verifications. A sweep (boot, a change of the
    reviewers) names none, so every record is asked. What cannot be read is
    logged here and nothing more is done for it in this wake; the others
-   recover. A sweep that meets a file name the store does not know recovers
-   none. *)
+   recover. A sweep that meets a file name the store does not know, or a record
+   it cannot open, recovers none. *)
 let pending_of_scope (runtime : runtime) ~scope =
   let store = Lane_addon_store.of_config runtime.config in
   let terminal_pending = Verifier_review_publication.needs_publication

@@ -443,7 +443,7 @@ let commit t ~at position ~capacity ~source_state question operations =
       read_store db ~among:items_of_an_answer [ Data.TEXT (Yojson.Safe.to_string shown) ]
     in
     let* now = position_of db before in
-    if now <> position
+    if not (String.equal now.id position.id && Int.equal now.answers position.answers)
     then Ok Moved
     else (
       match K.commit ~capacity ~source_state question before operations with

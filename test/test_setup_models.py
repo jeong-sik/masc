@@ -45,6 +45,7 @@ def service(name, label, by, step=None, client=None, installed=None):
     return {'service': name, 'label': label, 'by': by, 'client': client, 'installed': installed,
             'billing': 'LOCAL' if step is None else 'API_KEY' if by == 'KEY' else 'SUBSCRIPTION',
             'page': 'https://example.com/' + label, 'command': None, 'connected': 0,
+            'variable': name.upper() + '_API_KEY' if by == 'KEY' else None,
             'suggested': None if step is None else {'model': step['model'], 'effort': step['effort']}}
 
 
@@ -329,6 +330,39 @@ class Refusals(Screen):
                 self.workspace(found=[ollama('tiny')], serving=serving)
                 self.connect('', '3', goes_on=False)
                 self.assertEqual(self.calls('models', 'connect'), [])
+
+
+class WithoutAScreen(Screen):
+    """`masc setup --connect`, which the installer runs for --provider."""
+
+    def connect_service(self, name):
+        with typing(self, []):
+            return SETUP.connect_service(self.masc, self.root, PORT, name)
+
+    def test_a_service_gets_in_with_its_variable_or_login_and_is_asked(self):
+        for name, way, step in (('openrouter', [{'variable': 'OPENROUTER_API_KEY'}], OPENROUTER),
+                                ('claude-code', [], CLAUDE)):
+            for silent, status in ({}, 0), ({name: 'timed_out'}, 3):
+                with self.subTest(name, status=status):
+                    self.workspace(silent=silent)
+                    self.assertEqual(self.connect_service(name), status)
+                    accounts, changes = self.saved()
+                    self.assertEqual([wanted['with'] for wanted in accounts], way)
+                    self.assertEqual([change['steps'] for change in changes['set_order']], [[step]])
+                    self.assertEqual(self.asked(), [[(step['model'], name)]])
+
+    def test_an_installation_that_reaches_no_model_asks_none(self):
+        self.workspace()
+        with patch.dict(os.environ, MASC_INSTALL_NO_PING='1'):
+            self.assertEqual(self.connect_service('openrouter'), 0)
+        self.assertEqual((len(self.calls('models', 'connect')), self.asked()), (1, []))
+
+    def test_what_a_person_has_to_choose_or_start_is_not_connected(self):
+        self.workspace(found=[ollama('tiny', 'other')])
+        for name in ('ollama', 'nobody'):
+            with self.subTest(name), self.assertRaises(SETUP.Refused):
+                self.connect_service(name)
+        self.assertEqual(self.calls('models', 'connect'), [])
 
 
 class OwnServer(Screen):

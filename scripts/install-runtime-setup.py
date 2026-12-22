@@ -611,6 +611,11 @@ def columns(rows):
     return ['   '.join(cell.ljust(width) for cell, width in zip(row, widths)).rstrip() for row in rows]
 
 
+def with_tools(models):
+    """The models a Keeper can work with. One that does not say is asked once it is loaded."""
+    return [model for model in models if model['takes_tools'] is not False]
+
+
 def model_name(step):
     return ' '.join(filter(None, (step['model'], step.get('effort'))))
 
@@ -745,6 +750,10 @@ class ModelStep:
     def names(self, accounts):
         return [self.accounts[account]['label'] for account in accounts]
 
+    def account_of(self, service):
+        """An account the workspace has of a service, or None."""
+        return next((row['name'] for row in self.found['accounts'] if row['service'] == service), None)
+
     def rows(self):
         """What this computer has that Keepers do not call yet."""
         rows, undecided = [], self.undecided()
@@ -753,8 +762,8 @@ class ModelStep:
             if row['source'] == 'LOCAL_SERVER':
                 rows += [Row((row['label'], model['model'], 'on this computer'), False,
                              partial(self.local_model, row, model['model']))
-                         for model in row['models']
-                         if model['takes_tools'] is not False and (row['service'], model['model']) not in called]
+                         for model in with_tools(row['models'])
+                         if (row['service'], model['model']) not in called]
             elif row['account'] is None or undecided:
                 rows.append(self.account_row(row))
         return rows
@@ -808,8 +817,7 @@ class ModelStep:
                 raise
             [answer] = self.models('listed', {'account': name}, waiting=lambda: 'Asking ' + label)
             models = answer['models']
-        account = self.accounts[name]
-        models = [row for row in models if row['takes_tools'] is not False]
+        account, models = self.accounts[name], with_tools(models)
         if not models:
             raise Refused(account['label'] + ' lists no model that uses tools.')
         row = models[0] if len(models) == 1 else models[pick(
@@ -948,8 +956,26 @@ class ModelStep:
         if not service['installed']:
             self.install(service)
         self.by_hand.add(service['service'])
-        account = next((row['name'] for row in self.found['accounts'] if row['service'] == service['service']), None)
+        account = self.account_of(service['service'])
         return self.suggested(service, None if account else {'own_login': True}, account)
+
+    def at_hand(self, name):
+        """A service by its name, with what this computer already has of it. It asks nothing."""
+        service = self.services.get(name)
+        if service is None:
+            raise Refused('MASC has no service called ' + name + '. It has '
+                          + ', '.join(filter(None, self.services)) + '.')
+        if service['by'] == 'OPEN':
+            models = [(row, model['model']) for row in self.found['found'] if row['service'] == name
+                      for model in with_tools(row['models'])]
+            if not models:
+                raise Refused(service['label'] + ' does not answer on this computer, or has no model that uses tools.')
+            if len(models) > 1:
+                raise Refused(service['label'] + ' has several models. Choose one with masc setup in a terminal.')
+            return self.local_model(*models[0])
+        account = self.account_of(name)
+        way = {'variable': service['variable']} if service['by'] == 'KEY' else {'own_login': True}
+        return self.suggested(service, None if account else way, account)
 
     # --- Saving and asking
 
@@ -1004,6 +1030,15 @@ class ModelStep:
         self.question([account for account in self.answers
                        if self.accounts[account]['service'] in self.by_hand
                        and self.no_answer(account)[1] == SIGN_IN and self.sign_in(account)])
+
+    def answered(self):
+        """Ask, and say whom Keepers call now. Whether one of them can work."""
+        self.ask()
+        working = [account for account in self.first_calls() if self.works(account)]
+        if working:
+            print('Keepers call: ' + terminal_text(', then '.join(self.names(working)))
+                  + '\nChange this any time on the Models screen.', file=sys.stderr)
+        return bool(working)
 
     def question(self, accounts):
         if not accounts:
@@ -1075,11 +1110,7 @@ def connect_models(binary, base_path, port, ask_first=False):
             if not chosen and not step.choose():
                 return False
             chosen = False
-            step.ask()
-            working = [account for account in step.first_calls() if step.works(account)]
-            if working:
-                print('Keepers call: ' + terminal_text(', then '.join(step.names(working)))
-                      + '\nChange this any time on the Models screen.', file=sys.stderr)
+            if step.answered():
                 return True
         except Refused as refused:
             chosen = False
@@ -1087,6 +1118,16 @@ def connect_models(binary, base_path, port, ask_first=False):
             print(paint('✗ ' + terminal_text(refused), 'fail'), file=sys.stderr)
             if not step.look_again():
                 return False
+
+
+def connect_service(binary, base_path, port, name):
+    """Connect one service without a screen, and ask it. The exit status of `masc setup --connect`."""
+    step = ModelStep(binary, base_path, port)
+    step.save([step.at_hand(name)])
+    # Set for an installation that reaches no model.
+    if os.environ.get('MASC_INSTALL_NO_PING') == '1' or step.answered():
+        return 0
+    return SETUP_MODEL_FAILED
 
 
 def workspace_check(binary, base_path):
@@ -1540,6 +1581,7 @@ def quick_sandbox(binary, backend):
 
 # The exit status of `masc setup` when the workspace's model did not pass its
 # check. The reason is already on screen. Any other failure exits 1.
+# scripts/install.sh knows it as MASC_SETUP_NO_ANSWER.
 SETUP_MODEL_FAILED = 3
 
 
@@ -1725,17 +1767,20 @@ def main():
     parser.add_argument('--base-path')
     parser.add_argument('--journey', action='store_true')
     parser.add_argument('--sandbox-step', action='store_true', help='continue saved model setup at the sandbox step')
+    parser.add_argument('--connect', metavar='SERVICE', help='connect one service without a screen')
     parser.add_argument('--resume', action='store_true')
     parser.add_argument('--port', type=int)
     parser.add_argument('--workspace-check', action='store_true')
     args = parser.parse_args()
     try:
-        if sum((args.workspace_check, args.journey, args.sandbox_step)) != 1:
+        if sum((args.workspace_check, args.journey, args.sandbox_step, args.connect is not None)) != 1:
             raise SetupError('choose exactly one setup operation')
         if not args.journey and not args.base_path:
             raise SetupError('--base-path is required for this setup operation')
         if args.sandbox_step:
             raise SystemExit(sandbox_step(args.binary, args.base_path, args.port))
+        if args.connect is not None:
+            raise SystemExit(connect_service(args.binary, args.base_path, args.port, args.connect))
         if args.journey:
             raise SystemExit(journey(args.binary, args.base_path, args.port, args.resume))
         print(json.dumps(workspace_check(args.binary, args.base_path), ensure_ascii=False))

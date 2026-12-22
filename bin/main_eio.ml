@@ -1454,7 +1454,7 @@ let front_door_cmd_exit
   with
   | Masc_front_door.Serve -> serve ()
   | Masc_front_door.Open_tui _ ->
-    Masc_cli_onboarding.run ~base_path ~port:requested_port ~resume:true ~sandbox_step:false
+    Masc_cli_onboarding.run ~base_path ~port:requested_port (Journey { resume = true })
 
 let start_cmd =
   let doc =
@@ -3319,6 +3319,12 @@ let setup_sandbox_selection sandbox_profile microvm_backend =
 let setup_cmd =
   let no_browser = Arg.(value & flag & info ["no-browser"]
     ~doc:"Leave the browser closed at the end and print the command that opens the Patchbay.") in
+  let connect =
+    Arg.(value & opt (some string) None & info ["connect"] ~docv:"SERVICE"
+      ~doc:"Connect this model service with the login or key this computer has, ask it one \
+            short question, and stop. No screen opens. $(b,masc models found) prints the \
+            services.")
+  in
   let sandbox_profile =
     let doc =
       Printf.sprintf
@@ -3337,22 +3343,28 @@ let setup_cmd =
     in
     Arg.(value & opt (some string) None & info [ "microvm-backend" ] ~docv:"BACKEND" ~doc)
   in
-  let run base_path requested_port no_browser sandbox_profile microvm_backend =
-    match setup_sandbox_selection sandbox_profile microvm_backend with
-    | `Error _ as error -> error
-    | `Ok sandbox ->
-      if not no_browser && Option.is_none sandbox && stdio_is_a_terminal () then
-        `Ok (Masc_cli_onboarding.run ~base_path ~port:requested_port ~resume:false ~sandbox_step:false)
+  let run base_path requested_port no_browser connect sandbox_profile microvm_backend =
+    match connect, setup_sandbox_selection sandbox_profile microvm_backend with
+    | (Some _ | None), (`Error _ as error) -> error
+    | Some _, `Ok (Some _) ->
+      `Error (false, "--connect stops after the model: prepare the sandbox with another masc setup")
+    | (Some _ | None), `Ok sandbox ->
+      if Option.is_none connect && not no_browser && Option.is_none sandbox && stdio_is_a_terminal ()
+      then
+        `Ok (Masc_cli_onboarding.run ~base_path ~port:requested_port (Journey { resume = false }))
       else
         match Workspace_root.resolve_current ~flag:base_path with
         | Ok workspace ->
           publish_workspace_root workspace;
           let path = workspace.Workspace_root.root in
-          (match resolve_connection_port (Some path) requested_port with
-           | Ok port ->
+          (match resolve_connection_port (Some path) requested_port, connect with
+           | Ok port, None ->
              `Ok (setup_cmd_exit path (Workspace_connection.to_int port)
                     ~open_browser:(not no_browser) sandbox)
-           | Error error -> `Error (false, Workspace_connection.error_message error))
+           | Ok port, Some service ->
+             `Ok (Masc_cli_onboarding.run ~base_path:(Some path)
+                    ~port:(Some (Workspace_connection.to_int port)) (Connect service))
+           | Error error, (Some _ | None) -> `Error (false, Workspace_connection.error_message error))
         | Error error ->
           `Error (false, Workspace_root.error_message error
                          ^ "\nOr run masc setup in a terminal to choose one.")
@@ -3360,7 +3372,8 @@ let setup_cmd =
   Cmd.v
     (Cmd.info "setup"
        ~doc:"Verify the workspace's model, prepare a sandbox image when asked, and open the Patchbay.")
-    Term.(ret (const run $ run_base_path $ port_argument $ no_browser $ sandbox_profile $ microvm_backend))
+    Term.(ret (const run $ run_base_path $ port_argument $ no_browser $ connect $ sandbox_profile
+               $ microvm_backend))
 
 let setup_gc () = Minor_heap.apply Minor_heap.Tuned
 

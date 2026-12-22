@@ -156,6 +156,21 @@ describe('WebAudioSynthOutput', () => {
     expect(speakers.onsets()[0]! - away).toBeCloseTo(0.875 + 0.03, 1)
   })
 
+  it.each([
+    ['moved during a pause', (synth: alphaTab.synth.AlphaSynth) => { synth.pause(); synth.tickPosition = 4 * BEAT }, 2],
+    ['stopped', (synth: alphaTab.synth.AlphaSynth) => { synth.stop() }, 0.875],
+  ])('plays nothing of the place it left after it was %s', (_, leave, untilKnock) => {
+    const { synth, speakers } = player(knock)
+    synth.play()
+    // The first knock waits by now, and has not been heard.
+    speakers.run(0.7)
+    leave(synth)
+    const again = speakers.currentTime
+    synth.play()
+    speakers.run(untilKnock + 0.5)
+    expect(speakers.onsets().map(at => at - again)).toEqual([expect.closeTo(untilKnock + 0.03, 1)])
+  })
+
   it('goes on when play follows a pause at once', () => {
     const { synth, speakers } = player(knock)
     synth.play()

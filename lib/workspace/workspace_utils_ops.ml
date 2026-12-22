@@ -200,18 +200,34 @@ let parse_json_doc ~context content =
     |> Result.map Option.some
     |> Result.map_error (fun detail -> Json_doc_unparsable detail)
 
-let read_json_doc_local path =
-  match Safe_ops.read_file_result path with
-  | Error (Safe_ops.File_not_found _) -> Ok None
-  | Error (Safe_ops.Read_failed _ as error) ->
-      Error (Json_doc_unreadable (Safe_ops.read_file_error_to_string error))
-  | Ok content -> parse_json_doc ~context:path content
+(* [Sys.file_exists] and some readers collapse inaccessible names and
+   missing targets. Only an absent directory entry is a missing document.
+   A Memory key never borrows the local mirror's presence. *)
+let confirm_document_absence config path =
+  match config.backend with
+  | Memory _ when Option.is_some (key_of_path config path) -> Ok None
+  | Memory _ | FileSystem _ ->
+      match Workspace_document_presence.local_presence path with
+      | Absent -> Ok None
+      | Present -> Error "document entry present but content unavailable"
+      | Unavailable detail -> Error detail
 
 let read_json_doc config path =
+  let missing () =
+    confirm_document_absence config path
+    |> Result.map_error (fun detail -> Json_doc_unreadable detail)
+  in
+  let local () =
+    match Safe_ops.read_file_result path with
+    | Error (Safe_ops.File_not_found _) -> missing ()
+    | Error (Safe_ops.Read_failed _ as error) ->
+        Error (Json_doc_unreadable (Safe_ops.read_file_error_to_string error))
+    | Ok content -> parse_json_doc ~context:path content
+  in
   match key_of_path config path with
   | Some key -> begin
       match config.backend with
-      | FileSystem _ when Sys.file_exists path -> read_json_doc_local path
+      | FileSystem _ when Sys.file_exists path -> local ()
       | Memory _ | FileSystem _ ->
           (match backend_get config ~key with
            | Error e ->
@@ -219,10 +235,10 @@ let read_json_doc config path =
                  (Json_doc_unreadable
                     (Printf.sprintf "backend_get failed for %s: %s"
                        key (Backend_types.show_error e)))
-           | Ok None -> Ok None
+           | Ok None -> missing ()
            | Ok (Some content) -> parse_json_doc ~context:path content)
     end
-  | None -> read_json_doc_local path
+  | None -> local ()
 
 let read_text config path =
   match key_of_path config path with

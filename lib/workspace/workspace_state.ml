@@ -44,12 +44,16 @@ let recover_active_agent_name = function
   | `String name -> String_util.trim_nonempty name
   | _ -> None
 
+let recover_members ~default json =
+  match Safe_ops.json_list_opt "active_agents" json with
+  | Some agents -> List.filter_map recover_active_agent_name agents
+  | None -> default
+
+let recover_started_at ~default json =
+  String_util.option_trim (Safe_ops.json_string_opt "started_at" json)
+  |> Option.value ~default
+
 let recover_workspace_state ~defaults json =
-  let active_agents =
-    match Safe_ops.json_list_opt "active_agents" json with
-    | Some agents -> List.filter_map recover_active_agent_name agents
-    | None -> defaults.active_agents
-  in
   {
     protocol_version =
       String_util.option_trim (Safe_ops.json_string_opt "protocol_version" json)
@@ -57,11 +61,9 @@ let recover_workspace_state ~defaults json =
     project =
       String_util.option_trim (Safe_ops.json_string_opt "project" json)
       |> Option.value ~default:defaults.project;
-    started_at =
-      String_util.option_trim (Safe_ops.json_string_opt "started_at" json)
-      |> Option.value ~default:defaults.started_at;
+    started_at = recover_started_at ~default:defaults.started_at json;
     message_seq = Safe_ops.json_int ~default:defaults.message_seq "message_seq" json;
-    active_agents;
+    active_agents = recover_members ~default:defaults.active_agents json;
   }
 
 (* ============================================ *)
@@ -100,23 +102,26 @@ let state_observation_to_yojson = function
       ; "fault", `String (state_read_fault_to_string fault)
       ]
 
-(* Deciding what an undecodable document means takes the document and the
-   declared defaults, and nothing that can write: the store is not an
-   argument, so this step cannot put a repaired value back (#51419).
-   [defaults] is a thunk because computing it lists the message store, which
-   a document that decodes never needs. *)
-let observe_state_doc ~defaults = function
-  | Ok None -> State_absent (defaults ())
+(* Cache and decode the stored document before choosing what to recover.
+   Membership does not need the message counter. Only a reader of the full
+   state may have to enumerate message files to reconstruct it. *)
+let decode_document = function
+  | Ok None -> Ok None
   | Ok (Some document) ->
     (match workspace_state_of_yojson document with
-     | Ok state -> State_decoded state
-     | Error reason ->
-       State_recovered
-         { state = recover_workspace_state ~defaults:(defaults ()) document
-         ; fault = State_schema_fault { reason; document }
-         })
-  | Error error ->
-    State_recovered { state = defaults (); fault = State_document_fault error }
+     | Ok state -> Ok (Some state)
+     | Error reason -> Error (State_schema_fault { reason; document }))
+  | Error error -> Error (State_document_fault error)
+
+let full_state ~defaults = function
+  | Ok None -> State_absent (defaults ())
+  | Ok (Some state) -> State_decoded state
+  | Error (State_schema_fault { document; _ } as fault) ->
+      State_recovered { state = recover_workspace_state ~defaults:(defaults ()) document; fault }
+  | Error (State_document_fault _ as fault) ->
+      State_recovered { state = defaults (); fault }
+
+let observe_state_doc ~defaults doc = full_state ~defaults (decode_document doc)
 
 type state_file_stamp =
   { sf_dev : int
@@ -167,17 +172,19 @@ let invalidate_state_cache path =
   note_workspace_state_written ();
   Stdlib.Mutex.protect state_cache_mu (fun () -> Hashtbl.remove state_cache path)
 
-let observe_state_uncached config =
-  let path = state_path config in
-  observe_state_doc
-    ~defaults:(fun () -> Workspace_bootstrap.default_workspace_state config)
-    (read_json_doc config path)
+let read_document_uncached config =
+  decode_document (read_json_doc config (state_path config))
+
+let full_state_for config =
+  full_state ~defaults:(fun () -> Workspace_bootstrap.default_workspace_state config)
+
+let observe_state_uncached config = full_state_for config (read_document_uncached config)
 
 (* [state.json] is what [is_initialized] reads, so a read never creates it:
    a workspace without one gets the declared default, unwritten. A document
    that is there but does not decode is not rewritten either: the caller gets
    the recovered value together with the fault. *)
-let observe_state config =
+let read_document config =
   let path = state_path config in
   let use_cache =
     match config.backend with
@@ -200,13 +207,13 @@ let observe_state config =
       | Some _ | None -> None
   in
   match cached with
-  | Some state -> State_decoded state
+  | Some state -> Ok (Some state)
   | None ->
     let now_before = if use_cache then Time_compat.now () else 0.0 in
     let before = if use_cache then stat_state_file_opt path else None in
-    let obs = observe_state_uncached config in
+    let obs = read_document_uncached config in
     (match obs with
-     | State_decoded state when use_cache ->
+     | Ok (Some state) when use_cache ->
        (match before, stat_state_file_opt path with
         | Some s1, Some s2
           when state_stamp_is_settled ~now:now_before s1
@@ -219,8 +226,28 @@ let observe_state config =
             then Hashtbl.clear state_cache;
             Hashtbl.replace state_cache path (gen_before, s2, state))
         | _ -> ())
-     | State_decoded _ | State_absent _ | State_recovered _ -> ());
+     | Ok _ | Error _ -> ());
     obs
+
+let observe_state config = full_state_for config (read_document config)
+
+type membership =
+  { members : string list
+  ; workspace_started_at : string
+  ; recovered : bool
+  }
+
+let observe_membership config =
+  match read_document config with
+  | Ok None -> None
+  | Ok (Some state) ->
+      Some { members = state.active_agents; workspace_started_at = state.started_at; recovered = false }
+  | Error (State_schema_fault { document; _ }) ->
+      Some { members = recover_members ~default:[] document
+           ; workspace_started_at = recover_started_at ~default:(now_iso ()) document
+           ; recovered = true }
+  | Error (State_document_fault _) ->
+      Some { members = []; workspace_started_at = now_iso (); recovered = true }
 
 let read_state config =
   match observe_state config with

@@ -107,6 +107,7 @@ type pending_board_event_kind =
   | Work_event of {
       sentence : string;
       outcome : string option;
+      received : string option;
       wake : Keeper_stimulus_wake_policy.stimulus_wake_policy;
     }
       (** A patchbay cable delivered an event to this Keeper
@@ -115,7 +116,12 @@ type pending_board_event_kind =
           [Now] and whose [outcome] is absent). The row is the one sentence
           about the Work: which Task or Goal, what changed, who did it, and
           [outcome] when the event is an end that came with words: what a
-          deliberation concluded, or the reason a check ended with. It is
+          deliberation concluded, or the reason a check ended with. [received]
+          is what [masc_lane_evidence] answers for the webhook the sentence
+          names. Only a [masc_v1] webhook has it; it is absent when this Keeper
+          may not read that webhook, when
+          the read failed, and when it is longer than
+          {!webhook_received_max_bytes}. The row is
           rendered without the row's id, so the Keeper reads no patchbay
           structure. [wake] is the cable's wake, read back from the queued
           row's urgency: [Now] and [At_tick] rows are reactive input, a
@@ -182,6 +188,8 @@ val is_board_context_event : pending_board_event -> bool
     observations. Answered Ask input alone supplies neither. *)
 
 val is_scheduled_automation_event : pending_board_event -> bool
+val webhook_received : pending_board_event -> string option
+(** The [received] of a {!Work_event}; [None] for every other row. *)
 
 val is_completion_authority_rejection_event : pending_board_event -> bool
 
@@ -495,6 +503,10 @@ val pending_board_event_of_owned_job_completion :
   base_path:string -> keeper_name:string -> arrived_at:float ->
   Keeper_event_queue.owned_job_completion ->
   (pending_board_event, Keeper_owned_job_store.error) result
+
+val webhook_received_max_bytes : int
+(** The longest webhook a work row carries whole. A longer one is not cut: the
+    row names its event ID and the Keeper reads it. *)
 
 val pending_board_event_of_stimulus :
   base_path:string ->

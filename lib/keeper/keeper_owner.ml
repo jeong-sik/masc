@@ -196,12 +196,7 @@ type input_response_error =
 type operation_execution =
   | Operation_deferred
   | Operation_succeeded of { outcome_ref : string }
-  | Operation_failed of
-      { kind : Chat_operation.failure_kind
-      ; detail : string
-      ; issue : Connector_laws.issue option
-      ; outcome_ref : string option
-      }
+  | Operation_failed of Chat_operation.failure
 
 type operation_executor =
   sw:Eio.Switch.t ->
@@ -1360,13 +1355,7 @@ let project_settled_after_recovery t settled =
            (try
               runner.on_execution_settled ~keeper_name:t.keeper_name
                 ~claimed_operation_id:(Some operation_id) ~operations
-                ~execution:
-                  (Operation_failed
-                     { kind = failure.kind
-                     ; detail = failure.detail
-                     ; issue = None
-                     ; outcome_ref = failure.outcome_ref
-                     })
+                ~execution:(Operation_failed failure)
             with
             | Eio.Cancel.Cancelled _ as exn -> raise exn
             | exn -> log_pending ("projection raised: " ^ Printexc.to_string exn))
@@ -2238,10 +2227,11 @@ let start_impl
           | Some { state = Running _ | Succeeded _ | Failed _ | Cancelled _; _ }
           | None -> false)
     in
-    let fail_running_operation ~operation_id ~kind ~detail ~outcome_ref =
+    let fail_running_operation ~operation_id ~kind ~detail ~outcome_ref ~issue ~unresolved =
+      let issue = Connector_laws.settlement_issue issue unresolved in
       run_operation_command t ~label:"fail running Keeper chat operation" (fun () ->
         Chat_operation_store.fail_running
-          t.operation_store
+          ?issue t.operation_store
           ~now:(t.now ())
           ~operation_id
           ~kind
@@ -2380,8 +2370,8 @@ let start_impl
                recorded. *)
             fail_running_operation ~operation_id ~kind:Chat_operation.Turn_invariant
               ~detail:native_call_unknown_effect_success_detail
-              ~outcome_ref:(Some outcome_ref))
-      | Some operation_id, Operation_failed { kind; detail; outcome_ref; _ } ->
+              ~issue:None ~unresolved:true ~outcome_ref:(Some outcome_ref))
+      | Some operation_id, Operation_failed { kind; detail; outcome_ref; issue } ->
         let preparation = match preparation_wait with
           | None -> Ok None
           | Some intent ->
@@ -2417,10 +2407,11 @@ let start_impl
               "keeper_owner: operation %s left Running with an active native call after a reported failure; restart will resume it"
               (Chat_operation.Operation_id.to_string operation_id);
             Ok ()
-          | Native_call_settleable
+          | Native_call_settleable ->
+            fail_running_operation ~operation_id ~kind ~detail ~outcome_ref ~issue ~unresolved:false
           | Native_call_effect_unknown
           | Native_call_closed_without_disposition ->
-            fail_running_operation ~operation_id ~kind ~detail ~outcome_ref))
+            fail_running_operation ~operation_id ~kind ~detail ~outcome_ref ~issue ~unresolved:true))
     in
     (* Owner-fiber-local, like every value below that only the command loop
        reads and writes. [parked_autonomous] is the autonomous turn the Owner
@@ -3859,16 +3850,7 @@ let start_impl
                       | [] -> Some execution
                       | first :: _ ->
                         match first.Chat_operation.state with
-                        | Failed { failure; _ } ->
-                          (* The store owns the verdict. Only the child that
-                             produced this failure can supply its turn notice. *)
-                          let issue = match execution with
-                            | Operation_failed failed when failed.kind = failure.kind -> failed.issue
-                            | Operation_failed _ | Operation_succeeded _ | Operation_deferred -> None
-                          in
-                          Some (Operation_failed
-                            { kind = failure.kind; detail = failure.detail; issue
-                            ; outcome_ref = failure.outcome_ref })
+                        | Failed { failure; _ } -> Some (Operation_failed failure)
                         | Succeeded {outcome_ref;_} -> Some (Operation_succeeded {outcome_ref})
                         | Queued | Cancelled _ -> Some Operation_deferred
                         | Running _ -> None in

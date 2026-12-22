@@ -156,6 +156,8 @@ val combine_effect : effect_evidence -> effect_evidence -> effect_evidence
 
 val all_issues : issue list
 
+val settlement_issue : issue option -> bool -> issue option
+
 val show_approval : role -> bool -> bool -> bool
 
 type delivery =

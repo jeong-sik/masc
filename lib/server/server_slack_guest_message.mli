@@ -104,8 +104,9 @@ type deps =
       -> (string, Server_slack_in_process_gateway.reply_failure) result
         (** Calls [authorize] after the durable answering record and again
             before each network attempt. Posts to the thread for everyone in it: the [ts] of the posted
-            message, or why it was not sent. Only a withdrawn request
-            caused by a refused recheck can safely send the gate's notice. *)
+            message, or a failure. A refusal on recheck can send the gate's
+            notice. A definite failure can send a generic private notice.
+            An unconfirmed post receives no further message. *)
   ; send_ephemeral :
       authorize:(app_workspace:string -> bool)
       -> keeper_name:string

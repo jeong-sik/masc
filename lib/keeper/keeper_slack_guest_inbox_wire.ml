@@ -22,6 +22,7 @@ let failed_reason_to_string = function
   | Executor Executor_failure.Runtime_refused -> "runtime_refused"
   | Executor Executor_failure.Walk_failed -> "walk_failed"
   | Executor Executor_failure.Size_refused -> "size_refused"
+  | Executor Executor_failure.Send_not_applied -> "send_not_applied"
   | Executor Executor_failure.Send_failed -> "send_failed"
   | Executor Executor_failure.Exit_after_answering -> "exit_after_answering"
   | Executor Executor_failure.Executor_raised -> "executor_raised"
@@ -37,6 +38,7 @@ let failed_reason_of_string = function
   | "runtime_refused" -> Some (Executor Executor_failure.Runtime_refused)
   | "walk_failed" -> Some (Executor Executor_failure.Walk_failed)
   | "size_refused" -> Some (Executor Executor_failure.Size_refused)
+  | "send_not_applied" -> Some (Executor Executor_failure.Send_not_applied)
   | "send_failed" -> Some (Executor Executor_failure.Send_failed)
   | "exit_after_answering" -> Some (Executor Executor_failure.Exit_after_answering)
   | "executor_raised" -> Some (Executor Executor_failure.Executor_raised)

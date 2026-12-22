@@ -83,7 +83,8 @@ module Executor_failure : sig
             whose own tools cannot be turned off (§3.3, §3.4). *)
     | Walk_failed  (** The walk ended before it had an answer. *)
     | Size_refused  (** The input was over the runtime's limit (§3.3). *)
-    | Send_failed  (** Sending the answer failed; it may still have arrived. *)
+    | Send_not_applied  (** No answer was posted. *)
+    | Send_failed  (** Delivery could not be confirmed. The answer may have arrived. *)
     | Exit_after_answering
         (** The executor left after [answering] without writing a row; the
             answer may have gone out. *)

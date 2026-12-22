@@ -60,6 +60,7 @@ module Executor_failure = struct
     | Runtime_refused
     | Walk_failed
     | Size_refused
+    | Send_not_applied
     | Send_failed
     | Exit_after_answering
     | Executor_raised

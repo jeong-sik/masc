@@ -240,25 +240,65 @@ let test_oversized_answer_sends_only_the_notice () =
       Error Server_slack_in_process_gateway.Reply_too_long
     in
     answer_all env base_path (deps ~send rig);
-    check_failed "no guest message was posted" base_path 1 (Line.Executor Line.Executor_failure.Send_failed);
+    check_failed "no guest message was posted" base_path 1 (Line.Executor Line.Executor_failure.Send_not_applied);
     check_posted "only the private limit notice" rig [ ephemeral Notice.Answer_too_long ];
     check_no_exchange "no partial exchange" base_path key)
 ;;
 
-let test_a_failed_send_is_failed_and_not_kept () =
+(* The zone could not judge the guest at the moment of the write, or Slack
+   refused it. No answer is in the conversation, and the guest hears so. *)
+let test_an_answer_that_never_left_is_told () =
+  List.iter (fun failure ->
+    with_base_path (fun env base_path ->
+      let key = thread_key (message_ts 1) in
+      receive base_path (message key 1);
+      let rig = rig () in
+      let send ~authorize:_ ~keeper_name:_ ~channel_id:_ ~thread_ts:_ ~text:_ =
+        Error (Server_slack_in_process_gateway.Reply_not_sent failure)
+      in
+      answer_all env base_path (deps ~send rig);
+      check_failed "not posted" base_path 1 (Line.Executor Line.Executor_failure.Send_not_applied);
+      check_posted "only the notice" rig [ ephemeral Notice.Cannot_answer ];
+      check_no_exchange "no exchange" base_path key))
+    Slack_rest_client.
+      [ Delivery_withdrawn; refusal_of_code "restricted_action"; refusal_of_code "no_text" ]
+;;
+
+let test_an_unavailable_app_cannot_deliver_a_notice () =
   with_base_path (fun env base_path ->
+    let key = thread_key (message_ts 1) in
+    receive base_path (message key 1);
+    let rig = rig () in
+    let send ~authorize:_ ~keeper_name:_ ~channel_id:_ ~thread_ts:_ ~text:_ =
+      Error (Server_slack_in_process_gateway.Reply_app_unreachable Slack_app.Slack_disabled)
+    in
+    answer_all env base_path (deps ~send rig);
+    check_failed "no app" base_path 1 (Line.Executor Line.Executor_failure.Send_not_applied);
+    check_posted "no private notice without an app" rig [];
+    check_no_exchange "no exchange" base_path key)
+;;
+
+let test_a_failed_send_is_failed_and_not_kept () =
+  let run failure = with_base_path (fun env base_path ->
     let key = thread_key (message_ts 1) in
     receive base_path (message key 1);
     let rig = rig () in
     let send ~authorize:_ ~keeper_name ~channel_id ~thread_ts ~text =
       record rig (Reply { keeper = keeper_name; channel = channel_id; thread = thread_ts; text });
-      Error (Server_slack_in_process_gateway.Reply_not_sent (Slack_rest_client.Other "missing ts"))
+      Error (Server_slack_in_process_gateway.Reply_not_sent failure)
     in
     answer_all env base_path (deps ~send rig);
     check_kinds "rows" base_path 1 [ "received"; "claimed"; "answering"; "failed" ];
     check_failed "send failed" base_path 1 (Line.Executor Line.Executor_failure.Send_failed);
     check_posted "one try, no notice after it" rig [ reply (answer_of "guest 1") ];
     check_no_exchange "no exchange" base_path key)
+  in
+  let module Rest = Slack_rest_client in
+  List.iter run
+    [ Result.get_error (Rest.require_message_ts None)
+    ; Rest.refusal_of_code "internal_error"
+    ; Rest.Http_status { code = 503; body = "service unavailable" }
+    ]
 ;;
 
 (* The posted ts is read before the exchange is kept: an answer the inbox
@@ -586,6 +626,8 @@ let one_message =
   ; test_case "an oversized guest answer does not enter history" `Quick
       test_oversized_answer_sends_only_the_notice
   ; test_case "a failed send is failed and not kept" `Quick test_a_failed_send_is_failed_and_not_kept
+  ; test_case "an app cannot send while unavailable" `Quick test_an_unavailable_app_cannot_deliver_a_notice
+  ; test_case "an answer that never left is told" `Quick test_an_answer_that_never_left_is_told
   ; test_case
       "an unreadable reply ts keeps no exchange"
       `Quick

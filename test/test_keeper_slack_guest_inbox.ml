@@ -196,6 +196,7 @@ let every_kind_of_row =
   ; Line.Acting { event_id = id }
   ; Line.Answering { event_id = id; text = "an answer" }
   ; Line.Answered { event_id = id; reply_ts = ts "1700000001.000001" }
+  ; Line.Failed { event_id = id; reason = Line.Executor Line.Executor_failure.Send_not_applied }
   ; Line.Failed { event_id = id; reason = Line.Executor Line.Executor_failure.Send_failed }
   ; Line.Failed { event_id = id; reason = Line.Executor Line.Executor_failure.Executor_raised }
   ; Line.Failed { event_id = id; reason = Line.After_acting Line.Before_answer_cause.Zone_uncertain }
@@ -449,6 +450,22 @@ let test_one_received_row_per_event () =
   let after_restart = ok "receive after a restart" (Inbox.receive restarted first) in
   check bool "a resend after a restart is a duplicate" true (after_restart = Inbox.Duplicate);
   check int "one row" 1 (row_count base_path)
+;;
+
+let test_send_outcomes_survive_restart () =
+  List.iter (fun failure ->
+    with_base_path (fun base_path ->
+      let inbox = load base_path in
+      receive inbox (message (thread_key "1700000000.000001") 1);
+      let current = claim_of inbox old_run 1 in
+      ok "answering" (Inbox.answering inbox current ~text:"answer");
+      ok "close delivery" (Inbox.fail inbox current failure);
+      let next, reloaded = restart base_path in
+      let (_ : Inbox.restart_plan) = ok "restart" (Inbox.on_start reloaded new_run) in
+      check bool "the recorded result is preserved" true
+        (last_row next = Line.Failed { event_id = event 1; reason = Line.Executor failure });
+      check (option string) "no automatic second delivery" None (claimed_id reloaded new_run)))
+    Line.Executor_failure.[Send_not_applied; Send_failed]
 ;;
 
 let test_a_conversation_takes_one_message_at_a_time () =
@@ -903,6 +920,7 @@ let () =
       , [ test_case "every load of one file shares one inbox" `Quick
             test_every_load_of_one_file_shares_one_inbox
         ; test_case "one received row per event" `Quick test_one_received_row_per_event
+        ; test_case "send outcomes survive restart" `Quick test_send_outcomes_survive_restart
         ; test_case "a conversation takes one message at a time" `Quick
             test_a_conversation_takes_one_message_at_a_time
         ; test_case "a message that acted is never claimed again" `Quick

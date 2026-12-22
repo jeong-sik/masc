@@ -26,7 +26,7 @@ type open_fence =
 
 type split =
   { text : string
-        (** The text with each chart and table Slack draws taken out, and a note line
+        (** The text without the charts and tables in [visuals], and a note line
             under each chart fence Slack cannot draw. *)
   ; visuals : Yojson.Safe.t list  (** [data_visualization] and [data_table] in source order. *)
   ; visual_fallback : string
@@ -36,16 +36,20 @@ type split =
   }
 
 val split : ?block_budget:int -> open_fence:open_fence -> string -> split
-(** Rectangular tables that meet Slack's data table limits become sortable
-    [data_table] blocks. Other tables retain their Markdown. See
+(** Blocks come after the whole text. A rectangular table at the end of it
+    that meets Slack's data table limits becomes a sortable [data_table]
+    block. A table with text after it keeps its place as Markdown, and goes
+    below the text only when Markdown has no room for it. A table that calls
+    a person in a cell stays Markdown, which shows the name. See
     https://docs.slack.dev/reference/block-kit/blocks/data-table-block/.
     One message takes two charts; a third and later stay code with a note.
     A chart fence whose JSON is not a chart stays code without a note, as
     the server parser keeps it. [split] reads only the text. A stream splits
     each prefix it sends, cut where a word ends, with [Hold], which also
-    holds an unfinished table (including a partial first row) or a fence
-    whose closing line has no line break yet. Prose after a completed table
-    can stream immediately. The end of the turn uses [Keep]. *)
+    holds an unfinished table (including a partial first row), a table that
+    nothing follows yet, or a fence whose closing line has no line break yet.
+    Prose after a completed table streams together with it. The end of the
+    turn uses [Keep]. *)
 
 val table_pages :
   fallback_chars:(string -> int) -> fallback_limit:int ->

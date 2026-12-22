@@ -1095,6 +1095,20 @@ let test_long_tables_reach_the_post_body_intact () =
   let escaped = List.init 100 (fun _ -> String.make 100 '&') in
   post escaped [List.take 79 escaped; List.drop 79 escaped]
 
+let test_a_table_streams_in_its_place () =
+  let tick = ref 0. in
+  let now () = tick := !tick +. 2.; !tick in
+  let table = table_of_values [ "10" ] in
+  check (list string) "with the paragraph after it, and only feedback at the end"
+    [ "start: text 1월"; "append s1: text \n\n" ^ table ^ "\n\n2월"; "stop s1 active: text  끝 +1 blocks" ]
+    (stream_calls_of_run ~now
+       [ said 0 ("1월\n\n" ^ table ^ "\n")
+       ; said 0 "\n2월 "
+       ; said 0 "끝"
+       ; reply_details ("1월\n\n" ^ table ^ "\n\n2월 끝")
+       ; run_finished ])
+
+(* This table is past the Markdown allowance, so it goes below the text. *)
 let test_a_table_streams_the_prose_after_it () =
   let tick = ref 0. in
   let now () = tick := !tick +. 2.; !tick in
@@ -1968,7 +1982,7 @@ let test_unconfirmed_start_only_counts_for_its_text () =
 
 let test_a_refused_table_keeps_its_accessible_text () =
   let table = table_of_values (List.init 60 (fun _ -> String.make 100 'x')) in
-  let answer = table ^ "\n\n결과" in
+  let answer = "결과\n\n" ^ table in
   List.iter (fun live ->
     check (list string) "only the refused table goes in the new notification"
       [ "start: text 결과"; "stop s1 active:  +2 blocks"; "stop s1 active (no wait): "
@@ -4025,6 +4039,7 @@ let () =
             test_an_answer_that_is_only_a_chart_is_posted_once
         ; test_case "long tables reach the post body with all rows" `Quick
             test_long_tables_reach_the_post_body_intact
+        ; test_case "a table streams in its place" `Quick test_a_table_streams_in_its_place
         ; test_case "the paragraph after a table streams immediately" `Quick
             test_a_table_streams_the_prose_after_it
         ; test_case "a paginated table never streams as Markdown" `Quick

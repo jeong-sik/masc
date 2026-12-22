@@ -290,20 +290,29 @@ let process deps ~base_path inbox ~engine_name ({ Inbox.claim; received } : Inbo
           ~thread_ts:(reply_thread received)
           ~text
       in
+      let failed_send failure =
+        Log.Keeper.warn
+          ~keeper_name:engine_name
+          "slack guest answer delivery failed keeper=%s event=%s: %s"
+          engine_name
+          event
+          (Gateway.reply_failure_to_string failure)
+      in
       (match result, !refusal with
        | Error Gateway.Reply_too_long, _ ->
-         close Line.Executor_failure.Send_failed ~notice:(Some Notice.Answer_too_long)
+         close Line.Executor_failure.Send_not_applied ~notice:(Some Notice.Answer_too_long)
        | Error failure, Some (notice, detail) when withdrawn failure ->
          refused ~step:"delivery" ~notice ~detail
-       | Error ((Gateway.Reply_app_unreachable _ | Reply_not_sent _) as failure), _ ->
-         (* It may still have arrived, so nothing more is sent. *)
-         Log.Keeper.warn
-           ~keeper_name:engine_name
-           "slack guest answer not sent keeper=%s event=%s: %s"
-           engine_name
-           event
-           (Gateway.reply_failure_to_string failure);
-         close Line.Executor_failure.Send_failed ~notice:None
+       | Error (Gateway.Reply_app_unreachable _ as failure), _ ->
+         (* An absent app cannot deliver a notice. *)
+         failed_send failure;
+         close Line.Executor_failure.Send_not_applied ~notice:None
+       | Error (Gateway.Reply_not_sent error as failure), _ ->
+         failed_send failure;
+         (match Slack_rest_client.send_effect error with
+          | Not_sent | Refused { code = _ } ->
+            close Line.Executor_failure.Send_not_applied ~notice:(Some Notice.Cannot_answer)
+          | Maybe_sent -> close Line.Executor_failure.Send_failed ~notice:None)
        | Ok posted_ts, _ ->
          let recorded =
            let* reply_ts = Line.Ts.of_string posted_ts in

@@ -18,3 +18,13 @@ let local_names path =
       match local_presence path with
       | Absent -> Ok []
       | Present | Unavailable _ -> Error detail
+
+let local_contents path =
+  match Fs_compat.load_regular_file_opt path with
+  | Ok (Some _ as raw) -> Ok raw
+  | Error error -> Error (Fs_compat.regular_file_read_error_to_string error)
+  | Ok None ->
+      match local_presence path with
+      | Absent -> Ok None
+      | Present -> Error "document entry present but content unavailable"
+      | Unavailable detail -> Error detail

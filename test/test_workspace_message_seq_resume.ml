@@ -235,6 +235,24 @@ let test_counter_bounds () =
     ignore (write_state_with config (-4));
     check int "negative counters recover from filed numbers" 6 (Workspace_state.next_seq config))
 
+let test_fifos_are_not_documents () =
+  with_workspace (fun config _ ->
+    let path = state_path config in
+    Unix.mkfifo path 0o600;
+    (match Workspace_utils_ops.read_json_doc config path with
+     | Error (Workspace_utils_ops.Json_doc_unreadable _) -> ()
+     | _ -> fail "a pipe is an unreadable state document");
+    Unix.unlink path;
+    let dir = Filename.concat (Paths.masc_dir config) Workspace_broadcast.mention_outbox_dirname in
+    Unix.mkdir dir 0o700;
+    let request_id = Workspace_request_id.(create () |> to_string) in
+    let pipe = Filename.concat dir (request_id ^ ".json") in
+    Unix.mkfifo pipe 0o600;
+    (match Bootstrap.default_workspace_state config with
+     | exception Sys_error _ -> ()
+     | _ -> fail "a pipe cannot yield a counter");
+    check bool "marker left for repair" true ((Unix.lstat pipe).st_kind = Unix.S_FIFO))
+
 let test_repeated_counter_stays_available_for_repair () =
   with_workspace (fun config messages ->
     file_a_message messages 7;
@@ -249,6 +267,19 @@ let test_repeated_counter_stays_available_for_repair () =
      | exception Sys_error _ -> ()
      | seq -> failf "issued %d from two counters" seq);
     check string "original data retained" before (raw ()))
+
+let test_wrong_counter_representation_stays_available_for_repair () =
+  with_workspace (fun config messages ->
+    file_a_message messages 5;
+    let path = write_state_with config 900 in
+    List.iter (fun value ->
+      Workspace_utils_ops.write_json config path (`Assoc ["message_seq", value]);
+      let before = In_channel.with_open_bin path In_channel.input_all in
+      (match Workspace_state.next_seq config with
+       | exception Sys_error _ -> ()
+       | issued -> failf "issued %d from %s" issued before);
+      check string "preserved original bytes" before (In_channel.with_open_bin path In_channel.input_all))
+      [`String "900"; `Float 900.; `Intlit "9223372036854775808"])
 
 let test_mirror_failure_keeps_the_issued_number () =
   with_memory (fun config _ _ ->
@@ -390,6 +421,9 @@ let () =
         ; test_case "refused reservation is not published" `Quick test_refused_reservation
         ; test_case "unreadable state stays intact" `Quick test_unreadable_state_cannot_be_overwritten
         ; test_case "counter bounds" `Quick test_counter_bounds
+        ; test_case "pipes never supply workspace documents" `Quick test_fifos_are_not_documents
+        ; test_case "unusable counter keeps its original bytes" `Quick
+            test_wrong_counter_representation_stays_available_for_repair
         ; test_case "repeated counter is never overwritten" `Quick test_repeated_counter_stays_available_for_repair
         ; test_case "failed mirror keeps the issued number" `Quick test_mirror_failure_keeps_the_issued_number
         ; test_case "boot lifts a counter that fell behind" `Quick

@@ -339,6 +339,42 @@ let with_failed_message_commit f =
       ())
     f
 
+let pending_mention config =
+  let content = "@gemini pending at restart" in
+  let pending = with_failed_message_commit (fun () ->
+    Workspace.broadcast ~audience:Workspace_broadcast.System_record config ~from_agent:"claude" ~content
+    |> Result.get_ok) in
+  let dir = Filename.concat (Workspace_utils.masc_dir config)
+      Workspace_broadcast.mention_outbox_dirname in
+  let path = Filename.concat dir (pending.request_id ^ ".json") in
+  content, pending, path
+
+let test_disk_marker_is_only_a_floor_for_memory () =
+  with_test_env (fun config ->
+    let _, pending, path = pending_mention config in
+    let memory = {config with Workspace_utils.backend = Memory (Backend.Memory.create ())} in
+    let replay = Workspace_broadcast.reconcile_pending_mentions memory |> Result.get_ok in
+    Alcotest.(check int) "memory does not adopt a disk marker" 0 replay.outbox_rows;
+    let state = Workspace_bootstrap.default_workspace_state memory in
+    Alcotest.(check int) "still reserves the disk number" pending.seq state.message_seq;
+    Alcotest.(check bool) "no effect on the disk marker" true (Sys.file_exists path))
+
+let test_rejected_retry_agrees_with_outbox_recovery () =
+  with_test_env (fun config ->
+    let content, pending, path = pending_mention config in
+    let original = Workspace_utils.read_json config path in
+    let fields = match original with `Assoc fields -> fields | _ -> Alcotest.fail "marker" in
+    let invalid = `Assoc (("seq", `Int 0) :: List.remove_assoc "seq" fields) in
+    Workspace_utils.write_json config path invalid;
+    let reply = Workspace_broadcast.broadcast_once ~request_id:pending.request_id config
+        ~from_agent:"claude" ~content in
+    let report = Workspace_broadcast.reconcile_pending_mentions config |> Result.get_ok in
+    Alcotest.(check int) "recovery rejects the invalid sequence" 1 report.corrupt_rows;
+    match reply with
+    | Error (Workspace_broadcast.Broadcast_dependency_unavailable _) -> ()
+    | Error error -> Alcotest.fail (Workspace_broadcast.broadcast_error_to_string error)
+    | Ok delivery -> Alcotest.failf "retry returned %d" delivery.seq)
+
 let test_accepted_outbox_reserves_its_sequence () =
   with_test_env (fun config ->
     let open Alcotest in
@@ -987,6 +1023,8 @@ let () =
         test_repeated_mention_delivers_each_canonical_event;
       Alcotest.test_case "failed write suppresses fanout" `Quick
         test_failed_authoritative_write_suppresses_fanout;
+      Alcotest.test_case "disk-only outbox remains a floor" `Quick test_disk_marker_is_only_a_floor_for_memory;
+      Alcotest.test_case "retry agrees with outbox quarantine" `Quick test_rejected_retry_agrees_with_outbox_recovery;
       Alcotest.test_case "accepted outbox reserves its sequence" `Quick
         test_accepted_outbox_reserves_its_sequence;
       Alcotest.test_case "durable outbox defers failed message commit" `Quick

@@ -16,7 +16,10 @@ let decode ~context raw =
   | Ok (`Assoc fields, _) when not (unique_fields fields) ->
       Error (Incompatible "duplicate message field")
   | Ok (json, _) ->
-      Masc_domain.message_of_yojson json |> Result.map_error (fun detail -> Incompatible detail)
+      match Masc_domain.message_of_yojson json with
+      | Error detail -> Error (Incompatible detail)
+      | Ok message when message.seq <= 0 -> Error (Incompatible "a message sequence must be positive")
+      | Ok message -> Ok message
 
 let read config path =
   match config.backend, key_of_path config path with
@@ -24,15 +27,7 @@ let read config path =
   | (FileSystem _, _) | (Memory _, None) ->
       (* A directory listing already supplied the exact leaf. Re-encoding it
          as a colon-separated backend key could select another file. *)
-      match Fs_compat.load_file_opt path with
-      | Some _ as raw -> Ok raw
-      | None ->
-          (match Workspace_document_presence.local_presence path with
-           | Absent -> Ok None
-           | Present -> Error "message entry is present but unreadable"
-           | Unavailable detail -> Error detail)
-      | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
-      | exception exn -> Error (Printexc.to_string exn)
+      Workspace_document_presence.local_contents path
 
 let outbox_dirname = "message-mention-outbox"
 let outbox_dir config = Filename.concat (masc_dir config) outbox_dirname
@@ -59,20 +54,25 @@ let entry name raw : entry =
       | Ok message when not (String.equal message.request_id expected) ->
           Error (Request_identity_mismatch,
             Printf.sprintf "filename_request_id=%s payload_request_id=%s" expected message.request_id)
-      | Ok message when message.seq <= 0 ->
-          Error (Invalid_current_schema, "a message sequence must be positive")
       | Ok message -> Ok message
 
-let fold_outbox config ~init ~f =
-  let dir = outbox_dir config in
-  let* names = list_dir_result config dir in
+let read_outbox config ~request_id =
+  let* raw = read config (file config request_id) in
+  match raw with
+  | None -> Ok None
+  | Some raw ->
+      entry (filename request_id) raw
+      |> Result.map Option.some |> Result.map_error snd
+
+let fold_entries dir ~list ~read ~init ~f =
+  let* names = list dir in
   let rec loop acc = function
     | [] -> Ok acc
     | name :: rest when not (Filename.check_suffix name suffix) -> loop acc rest
     | name :: rest ->
         Eio_guard.fair_yield ();
         let path = Filename.concat dir name in
-        match read config path with
+        match read path with
         | Error detail ->
             Error (Printf.sprintf "workspace mention outbox read failed file=%s: %s" name detail)
         | Ok None ->
@@ -83,7 +83,18 @@ let fold_outbox config ~init ~f =
   in
   loop init names
 
+let fold_outbox config =
+  fold_entries (outbox_dir config) ~list:(list_dir_result config) ~read:(read config)
+
 let reserved_sequence config =
-  fold_outbox config ~init:0 ~f:(fun highest ~name:_ ~raw:_ -> function
-    | Ok message -> Ok (max highest message.seq)
-    | Error _ -> Ok highest)
+  let highest floor ~name:_ ~raw:_ = function
+    | Ok (message : Masc_domain.message) -> Ok (max floor message.seq)
+    | Error _ -> Ok floor in
+  let* floor = fold_outbox config ~init:0 ~f:highest in
+  match config.backend with
+  | FileSystem _ -> Ok floor
+  | Memory _ ->
+      (* Do not merge the stores by name. Their contents can differ, and
+         reserving a number never grants permission to replay the copy. *)
+      fold_entries (outbox_dir config) ~list:Workspace_document_presence.local_names
+        ~read:Workspace_document_presence.local_contents ~init:floor ~f:highest

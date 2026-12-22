@@ -5,12 +5,14 @@ let sequence = function
   | _ -> String_assoc.Missing
 
 let repeated = "workspace state repeats message_seq"
+let unreadable = "workspace message_seq is not a representable integer"
 
 let decode document =
   match sequence document with
   | Duplicate -> Error repeated
   | One (`Int n) when n < 0 -> Error "workspace message_seq is negative"
-  | Missing | One _ -> Masc_domain.workspace_state_of_yojson document
+  | Missing | One (`Int _) -> Masc_domain.workspace_state_of_yojson document
+  | One _ -> Error unreadable
 
 let recover_sequence ~floor document =
   match sequence document with
@@ -20,7 +22,8 @@ let recover_sequence ~floor document =
 let require_writable document =
   match sequence document with
   | Duplicate -> raise (Sys_error repeated)
-  | Missing | One _ -> ()
+  | Missing | One (`Int _) -> ()
+  | One _ -> raise (Sys_error unreadable)
 
 let commit config path document =
   match commit_under_held_lease config path (fun () ->

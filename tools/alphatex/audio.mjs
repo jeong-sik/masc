@@ -4,9 +4,11 @@ import { createMidiAudioExporter } from './engine.mjs'
 import { midiSourcePattern, tempoEvent } from './midi-source.mjs'
 import { scoreMidi } from './score-midi.mjs'
 
+export const waveHeaderBytes = 44
+
 export function waveHeader(dataBytes, sampleRate) {
   if (dataBytes > 0xffffffff - 36) throw new Error('audio exceeds the RIFF WAVE size limit')
-  const header = Buffer.alloc(44)
+  const header = Buffer.alloc(waveHeaderBytes)
   header.write('RIFF', 0)
   header.writeUInt32LE(36 + dataBytes, 4)
   header.write('WAVEfmt ', 8)
@@ -82,13 +84,16 @@ export function exportMidiWave(source, path, { soundfontPath, pattern, cancelled
 // sysexits EX_CANTCREAT: the score plays longer than the file it may make.
 export const exitAudioTooLarge = 73
 
+const tooLarge = what => Object.assign(new Error(`${what}; shorten the score or leave audio out`), { exitCode: exitAudioTooLarge })
+export const audioTooLarge = (maxBytes, seconds) => tooLarge(`the audio passes ${maxBytes} bytes after ${seconds.toFixed(1)} s`)
+export const noRoomForAudio = (bytes, maxBytes) => tooLarge(`the other files take ${bytes} of the ${maxBytes} bytes allowed`)
+
 // [maxBytes] bounds the whole file, header included. Synthesis stops before
 // the chunk that would pass it, so the disk never holds more than that, and
 // the partial file is removed like any unfinished one.
 export function writeExporterWave(exporter, path, { sampleRate = 44100, cancelled = () => false, frames, maxBytes } = {}) {
-  const tooLarge = seconds => Object.assign(new Error(`the audio passes ${maxBytes} bytes after ${seconds.toFixed(1)} s; shorten the score or leave audio out`), { exitCode: exitAudioTooLarge })
-  // Even an empty WAV is its 44-byte header.
-  if (maxBytes !== undefined && 44 > maxBytes) throw tooLarge(0)
+  // Even an empty WAV is its header.
+  if (maxBytes !== undefined && waveHeaderBytes > maxBytes) throw audioTooLarge(maxBytes, 0)
   const fd = openSync(path, 'wx', 0o600)
   let dataBytes = 0
   let peak = 0
@@ -108,12 +113,12 @@ export function writeExporterWave(exporter, path, { sampleRate = 44100, cancelle
         if (sample < -1 || sample > 1) clippedSamples++
         pcm.writeInt16LE(Math.round(Math.max(-1, Math.min(1, sample)) * 32767), i * 2)
       }
-      if (maxBytes !== undefined && 44 + dataBytes + pcm.length > maxBytes) throw tooLarge(dataBytes / (sampleRate * 4))
+      if (maxBytes !== undefined && waveHeaderBytes + dataBytes + pcm.length > maxBytes) throw audioTooLarge(maxBytes, dataBytes / (sampleRate * 4))
       writeSync(fd, pcm)
       dataBytes += pcm.length
       waveHeader(dataBytes, sampleRate) // check the actual container boundary
     }
-    writeSync(fd, waveHeader(dataBytes, sampleRate), 0, 44, 0)
+    writeSync(fd, waveHeader(dataBytes, sampleRate), 0, waveHeaderBytes, 0)
     complete = true
     return { path, durationMs: dataBytes / (sampleRate * 4) * 1000, peak, clippedSamples }
   } finally {

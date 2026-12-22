@@ -74,8 +74,8 @@ arpeggiator or effect transport. See `tools/vst/README.md` for the render contra
 
 The explicit SoundFont entry synthesizes a private temporary PCM WAV by the official engine,
 including its repeat order, instrument changes and note effects. It uses
-the existing `[tui] midi_soundfont` when configured, otherwise the alphaTab
-package's Sonivox SoundFont. Playback uses afplay, ffplay, aplay or SoX play
+the SoundFont given as `--soundfont`, otherwise the alphaTab package's
+Sonivox SoundFont. Playback uses afplay, ffplay, aplay or SoX play
 from PATH, in that order. A player failure is reported in the view. Playback
 stops when the view closes. VST renders and their exact MIDI inputs remain in
 the native state directory with SHA-256 metadata for later comparison; temporary
@@ -104,6 +104,7 @@ To validate or export a file without a terminal:
 node viewer.mjs example.atex --check
 node viewer.mjs example.atex --render score.png --audio score.wav
 node viewer.mjs example.atex --export-midi score.mid
+node viewer.mjs example.atex --audio score.wav --soundfont FluidR3_GM.sf2
 pnpm test
 ```
 
@@ -113,13 +114,26 @@ unbent notes and further ones for notes that bend, slide or shake apart from
 the others. A score that needs more than fifteen beside the drums goes on to
 the next MIDI port, and a player that passes over ports mixes those parts up.
 `--audio` plays the same performance and writes 44.1 kHz stereo WAV, about
-10 MB a minute. `--audio-max-bytes N` stops the WAV before it passes N bytes,
-header included: the partial file is removed and the export exits 73. Each
-prints one JSON line: engine, version, title, tracks and bars. Source that
-does not parse exits 65 with alphaTab's diagnostics on stderr; any other
-failure exits 1. MASC's
-`keeper_music_render` tool runs these exports on the server host and passes
-the largest WAV the attachment store could keep as `--audio-max-bytes`.
+10 MB a minute.
+
+With `--soundfont PATH` the host's `fluidsynth` plays `--audio` with that
+SoundFont: the last note rings out past the last bar, and the loudest sample
+sits at -1 dB. An instrument the SoundFont lacks is played by another one, as
+`fluidsynth` chooses. A note its instrument has no sample for is silent, and
+`unplayed` in the printed line names it, except for a MIDI file with SysEx, which
+can change what its bank numbers mean. Without `--soundfont` alphaTab plays its
+small Sonivox SoundFont and stops at the last bar. `--audio-max-bytes N` stops the WAV
+before the files of the export pass N bytes together: a score that plays longer
+leaves no WAV and exits 73, and a FluidSynth WAV keeps as much of the ring as
+fits.
+
+Each export prints one JSON line: engine, version, title, tracks and bars, and
+after `--audio` what played it. Source that does not parse exits 65 with
+alphaTab's diagnostics on stderr, a SoundFont this host cannot play exits 69,
+and any other failure exits 1. MASC's `keeper_music_render` tool runs these
+exports on the server host. It passes the largest WAV the attachment store
+could keep as `--audio-max-bytes`, and runtime.toml's `[tui] midi_soundfont`
+as `--soundfont`.
 
 Exports refuse to overwrite an existing file. Rendering and synthesis in the
 interactive view run on workers. Only the active generation may replace the
@@ -1435,7 +1449,8 @@ Original SMF/RMID bytes, source edits, tempo maps, SMPTE/drop-frame clocks and
 explicit format-2 pattern choice remain the source authority. Independent MIDI
 ports own independent synth instances. Notes, CC, program/bank, pitch bend,
 channel/poly pressure and engine-supported complete SysEx are passed to the
-actual synth; fragmented/system wire and unhandled SysEx are refused. MIDI2
+actual synth; fragmented/system wire and unhandled SysEx are refused. Bank
+numbers on channel 10 are left out, since they take it off the drum kit. MIDI2
 UMP synthesis is not added here. Engine support does not imply every SF2
 modulator or vendor protocol has an audible implementation.
 

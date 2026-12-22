@@ -60,6 +60,14 @@ test('actual FluidSynth preserves sustain, exact source horizon, frozen SF2 and 
     { kind: 'soundfont-fluid', path: '/font with spaces.sf2' })
 }))
 
+test('channel 10 plays drums when the source names bank 0 for it', () => fixture(async ({ render }) => {
+  const snare = [channel(0, [0x99, 38, 100]), channel(960, [0x89, 38, 0]), meta(1920, 0x2f, [])]
+  const named = [channel(0, [0xb9, 0, 0]), channel(0, [0xb9, 32, 0]), channel(0, [0xc9, 0])]
+  const [a, b] = await Promise.all([['kit', snare], ['named', [...named, ...snare]]]
+    .map(async ([name, events]) => (await render(midiSourceFromEvents(events, { ppq: 960 }), name)).promise))
+  assert.ok((await readFile(b.path)).equals(await readFile(a.path)), 'the snare of both files')
+}))
+
 test('actual independent source ports retain the audible voice when another port mutes the same channel', () => fixture(async ({ render }) => {
   const plan = fluidRenderPlan(source()), port = plan.ports[0]
   const quiet = { port: 1, events: port.events.map(event => ({ ...event, bytes: [...event.bytes] })) }

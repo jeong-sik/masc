@@ -125,6 +125,7 @@ test('every part plays its own instrument, however many there are', () => {
   // leave the kit for a bank number on channel 10.
   const drums = String.raw`\instrument percussion :1 38 | 38{instrument 40} | 38{instrument 25}`
   assert.deepEqual(heard(drums).map(note => note.program), [0, 40, 25])
+  assert.deepEqual(heard(String.raw`\instrument percussion :1 38{instrument 25} | 38`).map(note => note.program), [25, 25])
   assert.ok(midiSourcePattern(scoreMidi(drums)).events.every(({ bytes: [status, number] = [] }) =>
     status !== 0xb9 || number !== 0 && number !== 32))
   // Fast vibrato takes a channel for each note that still rings, and fewer of

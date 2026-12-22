@@ -523,13 +523,20 @@ Each Keeper that talks on Slack has its own Slack app and one app file:
 
 ```toml
 # <base>/.masc/connectors/slack/apps/<keeper>.toml
+app_id = "A..." # Written by the save route from bots.info
 app_token = "xapp-..."
 bot_token = "xoxb-..."
 ```
 
 - The file name is the Keeper's name passed through `safe_filename`, plus
-  `.toml`. Both keys are non-empty TOML strings. The save route below writes
-  the file `0o600` inside a `0o700` `apps/` directory.
+  `.toml`. Both tokens are required, non-empty strings. The save route writes
+  the file `0o600` inside a `0o700` `apps/` directory. It also records the
+  verified `app_id` to reserve that ID through a restart. A different ID from
+  Slack closes the app. The saved ID alone never opens a socket.
+- Older files with just the two tokens still load. During identification of
+  these files, new assignments return `503`. A Keeper can still rotate its
+  existing app's tokens or re-save its unchanged bot token. Re-saving also
+  records the ID for future restarts.
 - The server reads the files of the declared Keepers when it starts and when
   `[slack] enabled` turns on. A file you write by hand is read then. A file
   that names no Keeper is listed in `stray_files`. When the folder or the
@@ -571,6 +578,11 @@ workspace id and name, `error`, `granted_scopes`), with `stray_files` and
 
 **Saving and removing an app (Admin):**
 
+- `GET /api/v1/gate/connector/slack/apps` returns
+  `{"orphan_apps":[{"keeper_name":"ghost","file_name":"ghost.toml"}]}`
+  for app files without a declared Keeper. Only recognizable regular files
+  with a canonical Keeper name are eligible for removal. Other stray files
+  remain visible in the connector status.
 - `POST /api/v1/gate/connector/slack/apps` with the strict JSON body
   `{ "keeper_name", "app_token", "bot_token" }` saves or replaces a Keeper's
   app. It answers `503` while app discovery runs at startup, after a startup
@@ -594,6 +606,10 @@ workspace id and name, `error`, `granted_scopes`), with `stray_files` and
   the Keeper's Socket Mode fiber and drops its app; the Keeper no longer
   reaches Slack. It answers `503` while app discovery runs at startup, `404`
   for an unknown Keeper and `200` with the token-free Slack status JSON.
+  To remove a listed orphan, send `{"keeper_name":"ghost","orphan_only":true}`.
+  The server checks the Keeper again before deletion. A restored Keeper or
+  a lifecycle change in progress returns `409`, and a missing file returns
+  `404`. A successful removal releases its app ID and clears the stale warning.
 - Tokens never appear in a response, an error or a log line. A saved file is
   added to every Keeper's secret redaction list.
 - In the Dashboard an Admin saves, replaces or removes a Keeper's app on that

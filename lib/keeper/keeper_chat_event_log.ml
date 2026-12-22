@@ -112,22 +112,19 @@ let api_usage_of_json json =
   | Type_error (message, _) -> Error ("api_usage: " ^ message)
 ;;
 
-let cache_write_breakdown_of_json json : Agent_core.Types.cache_write_breakdown option =
-  match json with
-  | `Null -> None
-  | `Assoc _ ->
-    let open Yojson.Safe.Util in
-    Some
-      { provider_default_input_tokens = json |> member "provider_default_input_tokens" |> to_int
-      ; one_hour_input_tokens = json |> member "one_hour_input_tokens" |> to_int
-      ; twelve_hour_input_tokens = json |> member "twelve_hour_input_tokens" |> to_int
-      }
-  | `List _ | `String _ | `Int _ | `Intlit _ | `Float _ | `Bool _ -> None
+let opt_member json key decode =
+  match Yojson.Safe.Util.member key json with
+  | `Null -> Ok None
+  | value -> Result.map (fun decoded -> Some decoded) (decode value)
 ;;
 
 let delta_usage_of_json json : (Agent_core.Types.delta_usage, string) result =
   let open Yojson.Safe.Util in
+  let open Result.Syntax in
   try
+    let* cache_write_breakdown =
+      opt_member json "cache_write_breakdown" Agent_core.Types.cache_write_breakdown_of_yojson
+    in
     Ok
       { Agent_core.Types.input_tokens = json |> member "input_tokens" |> to_int_option
       ; output_tokens = json |> member "output_tokens" |> to_int_option
@@ -135,6 +132,8 @@ let delta_usage_of_json json : (Agent_core.Types.delta_usage, string) result =
           json |> member "cache_creation_input_tokens" |> to_int_option
       ; cache_read_input_tokens =
           json |> member "cache_read_input_tokens" |> to_int_option
+      ; cache_snapshot =
+          Option.value ~default:false (json |> member "cache_snapshot" |> to_bool_option)
       ; cost_usd = json |> member "cost_usd" |> to_float_option
       ; reasoning_tokens = json |> member "reasoning_tokens" |> to_int_option
       ; cache_write_lifetime =
@@ -142,16 +141,10 @@ let delta_usage_of_json json : (Agent_core.Types.delta_usage, string) result =
             (json |> member "cache_write_lifetime" |> to_string_option)
             Agent_core.Types.cache_write_lifetime_of_string
       ; gateway_spend = None
-      ; cache_write_breakdown = cache_write_breakdown_of_json (json |> member "cache_write_breakdown")
+      ; cache_write_breakdown
       }
   with
   | Type_error (message, _) -> Error ("delta_usage: " ^ message)
-;;
-
-let opt_member json key decode =
-  match Yojson.Safe.Util.member key json with
-  | `Null -> Ok None
-  | value -> Result.map (fun decoded -> Some decoded) (decode value)
 ;;
 
 let stream_scope_of_json = function

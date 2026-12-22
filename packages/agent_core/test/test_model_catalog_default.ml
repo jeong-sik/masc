@@ -19,7 +19,11 @@ let with_clean_model_catalog_override f =
 (* Exact model declarations used by subscriptions. The second value records
    the former family row: differing runtime slot aliases must now miss. *)
 let subscription_model_rows =
-  [ "claude-opus-5-5", "claude-opus-5-5"
+  [ "claude-opus-5-6", "claude-opus-5-6"
+  ; "claude-sonnet-5-6", "claude-sonnet-5-6"
+  ; "claude-opus-5-6-high", "claude-opus-5-6"
+  ; "claude-sonnet-5-6-medium", "claude-sonnet-5-6"
+  ; "claude-opus-5-5", "claude-opus-5-5"
   ; "claude-fable-5", "claude-fable-5"
     (* Fable 5.1 needs a row of its own even though "claude-fable-5" prefixes
        it: 5.1 reads cached tokens at 0.025x the base input price and 5 reads
@@ -271,7 +275,8 @@ let test_documented_claude_prefill_exclusions () =
           (Result.is_ok (P.Complete.inspect_serialized_request ~stream ~config
             ~messages:(prefill @ [user]) ()))) [false; true])
       ["claude-fable-5"; "claude-fable-5-1"; "claude-fable-5-2"; "claude-mythos-5";
-       "claude-mythos-preview"; "claude-opus-5-5"; "claude-sonnet-5"; "claude-sonnet-5-5"];
+       "claude-mythos-preview"; "claude-opus-5-5"; "claude-sonnet-5"; "claude-sonnet-5-5";
+       "claude-opus-5-6"; "claude-sonnet-5-6"];
     List.iter (fun model_id ->
       check bool (model_id ^ " keeps existing default admission") true
         (Result.is_ok (P.Complete.inspect_serialized_request ~stream:false
@@ -292,6 +297,37 @@ let test_subscription_models_resolve_their_own_rows () =
           (Llm_provider.Model_identifiers.Model_id.to_string entry.model_id)
     else check bool "a runtime alias is not an API model declaration" true
       (Option.is_none found)) subscription_model_rows
+;;
+
+let test_claude_5_6_always_adaptive () =
+  let module P = Llm_provider in
+  let catalog = Model_catalog_test_support.load_repo_model_catalog ~suite:"Claude 5.6 wire" in
+  with_clean_model_catalog_override (fun () ->
+    P.Catalog_snapshot.publish
+      (Agent_core_test_deps.admit_catalogs ~models:(Some catalog) ~providers:None);
+    let messages = [ P.Types.make_message ~role:User [ Text "hello" ] ] in
+    List.iter (fun model_id ->
+      let config ?reasoning_effort enable_thinking =
+        P.Provider_config.make ~kind:Anthropic ~model_id
+          ~base_url:"https://api.anthropic.com" ~max_tokens:1024
+          ~enable_thinking ?reasoning_effort ()
+      in
+      let body =
+        P.Backend_anthropic.build_request ~config:(config ~reasoning_effort:High true) ~messages ()
+        |> Yojson.Safe.from_string
+      in
+      let open Yojson.Safe.Util in
+      check bool (model_id ^ " leaves adaptive thinking on") true
+        (member "thinking" body = `Null);
+      check string (model_id ^ " preserves explicit effort") "high"
+        (body |> member "output_config" |> member "effort" |> to_string);
+      List.iter (fun stream ->
+        check bool (model_id ^ " rejects disabling thinking") true
+          (match P.Complete.inspect_serialized_request ~stream ~config:(config false) ~messages () with
+           | Error (P.Http_client.AcceptRejected {reason}) ->
+             String.ends_with ~suffix:"cannot disable always-on adaptive thinking" reason
+           | Ok _ | Error _ -> false)) [false; true])
+      ["claude-opus-5-6"; "claude-sonnet-5-6"])
 ;;
 
 let test_sonnet_5_5_thinking_modes_reach_the_wire () =
@@ -347,7 +383,8 @@ let test_sonnet_5_5_thinking_modes_reach_the_wire () =
    row under test: a comparison that sources both sides from the catalog passes
    whatever the catalog happens to say, including a row that admits nothing. *)
 let subscription_model_efforts =
-  [ None, "claude-opus-5-5", [ "low"; "medium"; "high"; "xhigh"; "max" ]
+  [ None, "claude-opus-5-6", [ "low"; "medium"; "high"; "xhigh"; "max" ]
+  ; None, "claude-sonnet-5-6", [ "low"; "medium"; "high"; "xhigh"; "max" ]
     (* Probed on /v1/responses 2026-09-07: sol, terra and luna each answer 400
        for "minimal" -- the message names the model -- and 200 for none, low,
        medium, high, xhigh and max. The list this replaces came from the
@@ -446,7 +483,9 @@ let test_responses_sol_rejects_codex_only_ultra () =
    ([supports_extended_cache_ttl]): every model on the pricing table charges
    2x base input for it (checked 2026-11-20). *)
 let anthropic_cache_pricing_rows =
-  [ "claude-opus-5-5", 1.25, 2.0, 0.05
+  [ "claude-opus-5-6", 1.25, 2.0, 0.05
+  ; "claude-sonnet-5-6", 1.25, 2.0, 0.05
+  ; "claude-opus-5-5", 1.25, 2.0, 0.05
   ; "claude-sonnet-5", 1.25, 2.0, 0.1
   ; "claude-sonnet-5-5", 1.25, 2.0, 0.05
   ; "claude-fable-5", 1.25, 2.0, 0.1
@@ -635,7 +674,9 @@ auth = "none"
    checked, so a 5.5 or 5.1 id that fell back to the shorter row would show
    here. *)
 let claude_rows_forced_tool_choice =
-  [ "claude-opus-5-5", false
+  [ "claude-opus-5-6", false
+  ; "claude-sonnet-5-6", false
+  ; "claude-opus-5-5", false
   ; "claude-sonnet-5", true
   ; "claude-sonnet-5-5", false
   ; "claude-fable-5", true
@@ -1995,6 +2036,7 @@ let () =
             "subscription models resolve their own rows"
             `Quick
             test_subscription_models_resolve_their_own_rows
+        ; test_case "Claude 5.6 always thinks adaptively" `Quick test_claude_5_6_always_adaptive
         ; test_case
             "Sonnet 5.5 thinking modes reach the wire"
             `Quick

@@ -228,10 +228,10 @@ let test_real_telemetry_sample_is_an_input () =
   Eio_main.run (fun _env ->
     let sample : Telemetry.sample =
       { provider_id = "fixture-private-provider"; model_id = "fixture-private-model"
-      ; ttfb_ms = 1.0; total_duration_ms = 2.0; serialization_ms = 0.0
+      ; ttfb_ms = None; total_duration_ms = Some 2.; run_duration_ms = Some 19.; serialization_ms = Some 0.
       ; usage_reported = false; input_tokens = None; output_tokens = None
-      ; throughput_tokens_per_s = None; cost_usd = None; cache_hit = None
-      ; status = Success; retry_count = 0 } in
+      ; throughput = None; cost_usd = None; cache_hit = None
+      ; status = Success; retry_count = None } in
     let seen = ref [] and published = ref None in
     let remove = Sse.subscribe_publication_inputs
         (fun wire -> published := Some wire) in
@@ -246,6 +246,29 @@ let test_real_telemetry_sample_is_an_input () =
         let original = match !published with
           | Some wire -> wire
           | None -> fail "the actual sample collector published no event" in
+        let change_sample f =
+          let map name transform fields =
+            List.map (function
+              | field, `Assoc obj when String.equal name field -> field, `Assoc (transform obj)
+              | pair -> pair) fields in
+          match original.ext_payload with
+          | `Assoc fields ->
+            { original with ext_payload = `Assoc (map "payload" (map "sample" f) fields) }
+          | _ -> fail "missing sample payload"
+        in
+        let accepted edit = Option.is_some (Input.of_event (change_sample edit)) in
+        let set key v fields = (key, v) :: List.remove_assoc key fields in
+        check bool "older events omit newer optional signals" true
+          (accepted (fun fields -> fields |> List.remove_assoc "run_duration_ms"
+                                   |> List.remove_assoc "throughput_basis"));
+        check bool "numeric rate and its basis are accepted" true
+          (accepted (fun fields -> fields |> set "throughput_tokens_per_s" (`Float 0.)
+                                   |> set "throughput_basis" (`String "request_average")));
+        check bool "a basis without a rate is inconsistent" false
+          (accepted (set "throughput_basis" (`String "request_average")));
+        check bool "negative duration" false (accepted (set "run_duration_ms" (`Int (-1))));
+        check bool "unreported retry count is not a missing field" false
+          (accepted (List.remove_assoc "retry_count"));
         let malformed = match original.ext_payload with
           | `Assoc fields ->
             let fields = List.map (function

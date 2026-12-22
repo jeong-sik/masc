@@ -600,6 +600,32 @@ let test_message_start_after_stream_progress_remains_invalid () =
   | Ok () -> fail "observed output allowed an implicit retry scope"
 ;;
 
+(* The transport opens a second response when the first was cut before its
+   answer and the request went out again. *)
+let test_a_response_opened_again_keeps_its_own_rows () =
+  List.iter (fun cut ->
+    let t = A.create () in
+    start_runtime_attempt t;
+    A.on_event t Agent_core.Types.Connected;
+    A.on_event t (message_start "cut");
+    List.iter (A.on_event t) cut;
+    A.on_event t Agent_core.Types.Connected;
+    check int "the second response has its own scope" 1 (A.current_stream_scope t);
+    A.on_event t (message_start "again");
+    A.on_event t (start ~index:0 ~tool_id:(Some "call-again") ~tool_name:(Some "Read"));
+    A.on_event t (json_snapshot ~index:0 {|{"path":"a.ml"}|});
+    A.on_event t (stop ~index:0);
+    seal_turn t [ 0 ];
+    check (list tool_call) "only the second response's call is saved"
+      [ { call_id = "call-again"; execution_id = None; call_name = "Read"
+        ; args = {|{"path":"a.ml"}|} } ]
+      (A.to_tool_calls t))
+    [ [ Agent_core.Types.ContentBlockDelta
+          { index = 0; delta = Agent_core.Types.ThinkingDelta "half a thought" } ]
+    ; [ Agent_core.Types.Timeout "no first token" ]
+    ]
+;;
+
 let test_committed_message_replay_is_quarantined () =
   let t = A.create () in
   let emit_message () =
@@ -2040,6 +2066,8 @@ let () =
             test_scope_advances_across_retry_seal_and_attempt
         ; test_case "MessageStart after progress remains invalid" `Quick
             test_message_start_after_stream_progress_remains_invalid
+        ; test_case "a response opened again keeps its own rows" `Quick
+            test_a_response_opened_again_keeps_its_own_rows
         ; test_case "committed MessageStart replay is quarantined" `Quick
             test_committed_message_replay_is_quarantined
         ; test_case "producer occurrence settles once" `Quick

@@ -80,16 +80,22 @@ type refused_step =
   ; asked_for : string list  (** The runtimes the step makes. *)
   }
 
-(* The service tables nobody reads and the jobs nobody answers, and each list of
-   steps with the ones that cannot run. *)
+let knows ~snapshot (config : config) service =
+  Catalog.knows snapshot service
+  || List.exists
+       (fun provider -> Runtime_service.equal (service_of_provider provider) service)
+       config.providers
+;;
+
+let knows_service config service =
+  knows ~snapshot:(Llm_provider.Catalog_snapshot.current ()) config service
+;;
+
+(* The service tables nobody reads, and each list of steps with the ones that
+   cannot run. *)
 let judge (config : config) (runtimes : Runtime_instance.t list) =
   let snapshot = Llm_provider.Catalog_snapshot.current () in
-  let knows service =
-    Catalog.knows snapshot service
-    || List.exists
-         (fun provider -> Runtime_service.equal (service_of_provider provider) service)
-         config.providers
-  in
+  let knows = knows ~snapshot config in
   let services = config.orders.services in
   let described (step : order_step) =
     List.find_opt (fun (service : service) -> Runtime_service.equal service.name step.service) services
@@ -111,9 +117,6 @@ let judge (config : config) (runtimes : Runtime_instance.t list) =
       (fun (service : service) ->
          if knows service.name then None else Some (Refusal.Service_table_unknown service.name))
       services
-    @ List.map
-        (fun job -> Refusal.Job_unanswered job)
-        (Runtime_toml_orders.unanswered_jobs config)
   , List.map
       (fun (place, steps) -> place, steps, List.concat (List.mapi (of_step place) steps))
       (steps_by_place config) )
@@ -123,7 +126,12 @@ let refusals_of refused = List.map (fun { refusal; asked_for = _ } -> refusal) r
 
 let check config runtimes =
   let tables, places = judge config runtimes in
-  match tables @ List.concat_map (fun (_, _, refused) -> refusals_of refused) places with
+  let unanswered =
+    List.map (fun job -> Refusal.Job_unanswered job) (Runtime_toml_orders.unanswered_jobs config)
+  in
+  match
+    tables @ unanswered @ List.concat_map (fun (_, _, refused) -> refusals_of refused) places
+  with
   | [] -> Ok ()
   | _ :: _ as refusals -> Error refusals
 ;;
@@ -132,6 +140,8 @@ type passed =
   { refusals : Refusal.order_refusal list
   ; runtime_ids : string list
   }
+
+let nothing_passed = { refusals = []; runtime_ids = [] }
 
 let pass_over config (runtimes : Runtime_instance.t list) =
   let tables, places = judge config runtimes in
@@ -152,4 +162,38 @@ let pass_over config (runtimes : Runtime_instance.t list) =
   match List.concat_map emptied places with
   | [] -> Ok { refusals = tables @ refusals_of refused; runtime_ids }
   | _ :: _ as refusals -> Error refusals
+;;
+
+(* The step may stand elsewhere by now, and its order may have another name. *)
+let same_fault (left : Refusal.order_refusal) (right : Refusal.order_refusal) =
+  match left, right with
+  | Service_table_unknown left, Service_table_unknown right -> Runtime_service.equal left right
+  | Job_unanswered left, Job_unanswered right -> equal_exact_lane_owner left.owner right.owner
+  | Step_refused left, Step_refused right ->
+    equal_order_step left.step right.step && left.fault = right.fault
+  | ( (Service_table_unknown _ | Job_unanswered _ | Step_refused _)
+    , (Service_table_unknown _ | Job_unanswered _ | Step_refused _) ) -> false
+;;
+
+(* Each known fault answers for one, so a copy of the step is one more. *)
+let beyond known refusals =
+  let _, more =
+    List.fold_left
+      (fun (known, more) refusal ->
+         match List.partition (same_fault refusal) known with
+         | _ :: same, others -> same @ others, more
+         | [], _ -> known, refusal :: more)
+      (known, [])
+      refusals
+  in
+  List.rev more
+;;
+
+let check_change ~on_disk config runtimes =
+  match check config runtimes with
+  | Ok () -> Ok nothing_passed
+  | Error refusals ->
+    (match beyond (on_disk ()) refusals with
+     | [] -> pass_over config runtimes
+     | _ :: _ as added -> Error added)
 ;;

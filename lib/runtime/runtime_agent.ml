@@ -263,9 +263,6 @@ let completed_runtime_observation capture ~usage_scope (config : config) =
     ~usage_scope
     ()
 
-let elapsed_ms_since started_at =
-  Float.max 0.0 ((Unix.gettimeofday () -. started_at) *. 1000.0)
-
 let provider_attempt_error error =
   Llm_provider.Error.to_string (Llm_provider.Error.of_http_error error)
 
@@ -276,8 +273,8 @@ let provider_attempt_error error =
    attempt when it ends, with that error or as cancelled. *)
 let observe_provider_attempt capture ~response_of invoke =
   let attempt = Runtime_observation.open_attempt capture in
-  let started_at = Unix.gettimeofday () in
-  let latency_ms () = int_of_float (elapsed_ms_since started_at) in
+  let started_at = Monotonic_deadline.start () in
+  let latency_ms () = int_of_float (Monotonic_deadline.elapsed_ms started_at) in
   match Runtime_observation.with_attempt_http_counts attempt invoke with
   | outcome ->
     let latency_ms = Some (latency_ms ()) in
@@ -1472,7 +1469,10 @@ let dashboard_status_of_stop_reason = function
   | InputRequired _ ->
       Dashboard_agent_core_bridge.Cancelled { reason = "input_required" }
 
-let record_dashboard_agent_core_response ~config ~total_duration_ms ?serialization_ms
+let dashboard_error err =
+  Dashboard_agent_core_bridge.Error { transient = Agent_core.Error.is_retryable err }
+
+let record_dashboard_agent_core_response ~config ~run_duration_ms
     ~status (response : Agent_core.Types.api_response) =
   try
     (* Dashboard surface = external boundary; redact via SSOT. *)
@@ -1481,7 +1481,7 @@ let record_dashboard_agent_core_response ~config ~total_duration_ms ?serializati
         (Boundary_redaction.to_string Boundary_redaction.runtime_provider_label)
       ~model_id:
         (Boundary_redaction.to_string Boundary_redaction.runtime_model_label)
-      ~total_duration_ms ?serialization_ms ~status response
+      ~run_duration_ms ~status response
   with
   | Eio.Cancel.Cancelled _ as exn -> raise exn
   | exn ->
@@ -1623,6 +1623,31 @@ type run_input =
       }
   | Continue_from_checkpoint
 
+(* The runtime suspends on elicitation. Normalize that result once, while
+   the agent span is still open, so finalization sees the same outcome. *)
+let normalize_run_result = function
+  | Ok success -> Ok success
+  | Error (Agent_core.Error.Agent (Agent_core.Error.InputRequired request)) ->
+    Ok (`Input_required request)
+  | Error
+      (( Agent_core.Error.Api _
+       | Agent_core.Error.Provider _
+       | Agent_core.Error.Agent
+           ( Agent_core.Error.UnrecognizedStopReason _
+           | Agent_core.Error.ToolRoundLimitExceeded _
+           | Agent_core.Error.HookExecutionFailed _
+           | Agent_core.Error.TerminalToolEffectFailed _
+           | Agent_core.Error.TerminalToolDurabilityFailed _ )
+       | Agent_core.Error.Mcp _
+       | Agent_core.Error.Config _
+       | Agent_core.Error.Serialization _
+       | Agent_core.Error.Io _
+       | Agent_core.Error.Orchestration _
+       | Agent_core.Error.Media _
+       | Agent_core.Error.Internal _
+       | Agent_core.Error.Internal_carried _ ) as err) -> Error err
+;;
+
 let run_blocks_internal_in_scope
     ~(sw : Eio.Switch.t)
     ~(net : [ `Generic | `Unix ] Eio.Net.ty Eio.Resource.t)
@@ -1676,19 +1701,16 @@ let run_blocks_internal_in_scope
   | Error e -> Error (run_failure_of_capture execution_capture e)
   | Ok agent ->
   (match agent_ref with Some r -> r := Some agent | None -> ());
-  let run_started_at = Unix.gettimeofday () in
+  let run_started_at = Monotonic_deadline.start () in
   (try
     let result =
       (* The clock [resolve_clock_for_idle] accepted at build: one source. *)
       let clock = Eio_context.get_clock_opt () in
-      Otel_spans.with_span
-        ~name:"llm_call"
-        ~attrs:[
-          "gen_ai.request.model", `String config.model_id;
-          "gen_ai.provider.name", `String (Llm_provider.Provider_config.string_of_provider_kind config.provider_cfg.kind);
-          "masc.runtime_id", `String config.name;
-        ]
-        (fun _trace_id ->
+      Otel_genai.with_agent_run_span
+        ~agent_name:config.name
+        ~error_type:(fun error -> Some Agent_core.Error.(category_label (category error)))
+        (fun () ->
+          normalize_run_result @@
           let boundary_probe = cooperative_yield_probe in
           match boundary_probe with
             | None ->
@@ -1786,7 +1808,7 @@ let run_blocks_internal_in_scope
                   | Ok (Advanced_yielded (reason, yielded, response)) ->
                     Ok (`Yielded (reason, yielded, response)))))
     in
-    let run_total_duration_ms = elapsed_ms_since run_started_at in
+    let run_total_duration_ms = Monotonic_deadline.elapsed_ms run_started_at in
     let checkpoint =
       match result with
       | Ok (`Yielded (_, yielded, _)) ->
@@ -1798,7 +1820,7 @@ let run_blocks_internal_in_scope
                | Some _ as sidecar -> sidecar
                | None -> yielded.checkpoint.working_context)
           }
-      | Ok (`Completed _) | Error _ ->
+      | Ok (`Completed _ | `Input_required _) | Error _ ->
         Some
           (build_checkpoint
              ~session_id
@@ -1821,7 +1843,7 @@ let run_blocks_internal_in_scope
     (match result with
     | Ok (`Completed { Agent_core.Agent.Advanced.response; provider_turn_ordinal }) ->
       record_dashboard_agent_core_response ~config
-        ~total_duration_ms:run_total_duration_ms
+        ~run_duration_ms:run_total_duration_ms
         ~status:Dashboard_agent_core_bridge.Success response;
       let runtime_observation =
         completed_runtime_observation execution_capture config
@@ -1852,7 +1874,7 @@ let run_blocks_internal_in_scope
       in
       record_dashboard_agent_core_response
         ~config
-        ~total_duration_ms:run_total_duration_ms
+        ~run_duration_ms:run_total_duration_ms
         ~status:(dashboard_status_of_stop_reason stop_reason)
         response;
       let runtime_observation =
@@ -1877,15 +1899,14 @@ let run_blocks_internal_in_scope
         ; runtime_observation = Some runtime_observation
         ; stop_reason
         }
-    | Error
-        (Agent_core.Error.Agent (Agent_core.Error.InputRequired request)) ->
+    | Ok (`Input_required request) ->
       let stop_reason = InputRequired { turns_used = turns; request } in
       let partial_response =
         partial_response_of_stop ~session_id ~text:request.question
       in
       record_dashboard_agent_core_response
         ~config
-        ~total_duration_ms:run_total_duration_ms
+        ~run_duration_ms:run_total_duration_ms
         ~status:(dashboard_status_of_stop_reason stop_reason)
         partial_response;
       Log.Runtime_agent.info
@@ -1910,30 +1931,14 @@ let run_blocks_internal_in_scope
         ; runtime_observation = Some runtime_observation
         ; stop_reason
         }
-    | Error
-        (( Agent_core.Error.Api _
-         | Agent_core.Error.Provider _
-         | Agent_core.Error.Agent
-             ( Agent_core.Error.UnrecognizedStopReason _
-             | Agent_core.Error.ToolRoundLimitExceeded _
-             | Agent_core.Error.HookExecutionFailed _
-             | Agent_core.Error.TerminalToolEffectFailed _
-             | Agent_core.Error.TerminalToolDurabilityFailed _ )
-         | Agent_core.Error.Mcp _
-         | Agent_core.Error.Config _
-         | Agent_core.Error.Serialization _
-         | Agent_core.Error.Io _
-         | Agent_core.Error.Orchestration _
-         | Agent_core.Error.Media _
-         | Agent_core.Error.Internal _
-         | Agent_core.Error.Internal_carried _ ) as err) ->
+    | Error err ->
       let detail = Agent_core.Error.to_string err in
       let error_response =
         partial_response_of_stop ~session_id ~text:detail
       in
       record_dashboard_agent_core_response ~config
-        ~total_duration_ms:run_total_duration_ms
-        ~status:(Dashboard_agent_core_bridge.Error { transient = false })
+        ~run_duration_ms:run_total_duration_ms
+        ~status:(dashboard_error err)
         error_response;
       (* Demoted from WARN to DEBUG (task-239): this fires once per runtime,
          but a runtime caller (Keeper_turn_driver.run_named) retries on the
@@ -1961,12 +1966,6 @@ let run_blocks_internal_in_scope
     let error_response =
       partial_response_of_stop ~session_id ~text:detail
     in
-    record_dashboard_agent_core_response ~config
-      ~total_duration_ms:(elapsed_ms_since run_started_at)
-      ~status:(Dashboard_agent_core_bridge.Error { transient = false })
-      error_response;
-    Log.Runtime_agent.error "%s: execution exception: %s\nBacktrace: %s"
-      config.name (Printexc.to_string exn) bt;
     let typed_internal_error =
       Keeper_internal_error.Internal_unhandled_exception
         { site = Keeper_internal_error.runtime_runner_execute_site
@@ -1974,10 +1973,13 @@ let run_blocks_internal_in_scope
         ; transport_error_kind = transport_error_kind_of_exception exn
         }
     in
-    Error
-      (run_failure_of_capture execution_capture
-         (Keeper_internal_error.core_error_of_masc_internal_error
-            typed_internal_error)))
+    let err = Keeper_internal_error.core_error_of_masc_internal_error typed_internal_error in
+    record_dashboard_agent_core_response ~config
+      ~run_duration_ms:(Monotonic_deadline.elapsed_ms run_started_at)
+      ~status:(dashboard_error err) error_response;
+    Log.Runtime_agent.error "%s: execution exception: %s\nBacktrace: %s"
+      config.name (Printexc.to_string exn) bt;
+    Error (run_failure_of_capture execution_capture err))
 
 let run_blocks_internal ~sw ~net ~(config : config) ?agent_core_checkpoint ?on_event
     ?on_yield ?on_resume ?agent_ref ?cooperative_yield_probe ?allow_model_retry ?model_retry_failover ?on_model_retry_attempt ~execution_capture

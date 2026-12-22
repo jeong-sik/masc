@@ -77,6 +77,9 @@ module Mcp_metric_name = struct
 end
 
 module Event_name = struct
+  let client_operation_exception = "gen_ai.client.operation.exception"
+  let keeper_turn_usage = "masc.keeper.turn.usage"
+
   let client_inference_operation_details =
     "gen_ai.client.inference.operation.details"
   ;;
@@ -121,6 +124,23 @@ let tool_execution_attrs ~tool_name =
   ; Attr_key.gen_ai_tool_name, `String tool_name
   ; Mcp_attr_key.mcp_method_name, `String Mcp_value.tools_call_method
   ]
+;;
+
+let agent_run_attrs ~agent_name =
+  [ Attr_key.gen_ai_operation_name, `String "invoke_agent"
+  ; Attr_key.gen_ai_agent_name, `String agent_name
+  ]
+;;
+
+let with_agent_run_span ~agent_name ~error_type f =
+  Otel_spans.with_span ~name:"invoke_agent" ~attrs:(agent_run_attrs ~agent_name)
+    (fun _ ->
+      let result = f () in
+      (match result with
+       | Ok _ -> ()
+       | Error error ->
+         Option.iter (fun error_type -> Otel_spans.mark_error ~error_type) (error_type error));
+      result)
 ;;
 
 let with_keeper_turn_span

@@ -324,12 +324,6 @@ let member_float_fallback json field_names =
   loop field_names
 ;;
 
-let derive_ms token_count tok_per_sec =
-  match token_count, tok_per_sec with
-  | Some n, Some v when v > 0.0 -> Some (float_of_int n /. v *. 1000.0)
-  | Some _, Some _ | Some _, None | None, Some _ | None, None -> None
-;;
-
 (* A finite, non-negative dollar amount. A negative, infinite or non-numeric
    value is not an amount, so the field reads as absent. *)
 let parse_non_negative_cost = function
@@ -369,70 +363,20 @@ let reported_gateway_spend_of_usage usage : Types.reported_gateway_spend option 
 ;;
 
 (* Streaming usage objects are partial updates: an absent counter is not zero. *)
-let delta_usage_of_openai_json json : Types.delta_usage option =
+let delta_usage ~cache_n json : Types.delta_usage option =
   let open Yojson.Safe.Util in
   let usage = json |> member "usage" in
   if usage = `Null then None
   else
-    let prompt_details =
-      match usage |> member "prompt_tokens_details" with
-      | `Assoc _ as details -> Some details
-      | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> None
-    in
     let clamp_opt = Option.map Json_util.clamp_non_negative in
     let input_tokens =
       member_int_fallback usage [ "prompt_tokens"; "input_tokens" ] |> clamp_opt
     in
-    let cached_tokens =
-      match member_int_fallback usage [ "prompt_cache_hit_tokens" ] with
-      | Some _ as count -> clamp_opt count
-      | None ->
-        (match
-           Option.bind prompt_details (fun details ->
-             member_int_fallback details [ "cached_tokens" ])
-         with
-         | Some _ as count -> clamp_opt count
-         | None ->
-           (* llama-server reports KV-cache reuse in top-level [timings.cache_n]
-              without populating [prompt_tokens_details.cached_tokens]; its
-              [usage.prompt_tokens] includes [cache_n], so only admit values in
-              [0 .. prompt_tokens]. *)
-           let raw_cache_n =
-             match json |> member "timings" with
-             | `Assoc _ as timings -> member_int_fallback timings [ "cache_n" ]
-             | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> None
-           in
-           (match raw_cache_n, input_tokens with
-            | Some n, Some pt when n >= 0 && n <= pt -> Some n
-            | Some _, (Some _ | None) | None, (Some _ | None) -> None))
+    let { Types.cache_read_input_tokens = cached_tokens; cache_creation_input_tokens }
+          : Types.reported_cache_usage =
+      Provider_http_codec.Cache_usage.chat ?cache_n usage
     in
-    let cache_creation_input_tokens =
-      Option.bind prompt_details (fun details ->
-        member_int_fallback details [ "cache_write_tokens" ])
-      |> clamp_opt
-    in
-    let cache_write_breakdown =
-      match prompt_details with
-      | Some details ->
-        (match details |> member "cache_write_tokens_details" with
-         | `Assoc _ as ttl_details ->
-           let default_tokens =
-             member_int_fallback ttl_details [ "ttl_30m_tokens" ] |> clamp_opt
-           in
-           let extended_tokens =
-             member_int_fallback ttl_details [ "ttl_12h_tokens" ] |> clamp_opt
-           in
-           (match default_tokens, extended_tokens with
-            | None, None -> None
-            | Some _, _ | _, Some _ ->
-              Some
-                { Types.provider_default_input_tokens = Option.value default_tokens ~default:0
-                ; one_hour_input_tokens = 0
-                ; twelve_hour_input_tokens = Option.value extended_tokens ~default:0
-                })
-         | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> None)
-      | None -> None
-    in
+    let cache_write_breakdown = Provider_http_codec.Cache_usage.chat_breakdown usage in
     let reasoning_tokens =
       match usage |> member "completion_tokens_details" with
       | `Assoc _ as details ->
@@ -472,9 +416,17 @@ let delta_usage_of_openai_json json : Types.delta_usage option =
       ; cost_usd
       ; reasoning_tokens
       ; cache_write_lifetime = None
+      ; cache_snapshot = false
       ; cache_write_breakdown
       ; gateway_spend = reported_gateway_spend_of_usage usage
       }
+;;
+
+let delta_usage_of_openai_stream_json json = delta_usage ~cache_n:None json
+
+let delta_usage_of_openai_json json =
+  let cache_n = Provider_http_codec.Cache_usage.timing_count json in
+  delta_usage ~cache_n json
 ;;
 
 let usage_of_openai_json json : Types.api_usage option =
@@ -495,61 +447,12 @@ let usage_of_openai_json json : Types.api_usage option =
 let telemetry_of_openai_json json =
   let open Yojson.Safe.Util in
   let usage = json |> member "usage" in
-  let usage_int keys = if usage = `Null then None else member_int_fallback usage keys in
   let usage_float keys =
     if usage = `Null then None else member_float_fallback usage keys
   in
   let system_fingerprint = json |> member "system_fingerprint" |> to_string_option in
   let upstream_provider = non_blank_json_string (json |> member "provider") in
-  let t = json |> member "timings" in
-  let prompt_n =
-    first_some
-      (if t = `Null then None else member_int_fallback t [ "prompt_n" ])
-      (usage_int [ "prompt_tokens"; "input_tokens" ])
-  in
-  let prompt_per_second =
-    first_some
-      (if t = `Null
-       then None
-       else member_float_fallback t [ "prompt_per_second"; "prompt_tps" ])
-      (first_some
-         (member_float_fallback json [ "prompt_tps" ])
-         (usage_float [ "prompt_tps"; "prompt_per_second" ]))
-  in
-  let predicted_n =
-    first_some
-      (if t = `Null then None else member_int_fallback t [ "predicted_n" ])
-      (usage_int [ "completion_tokens"; "output_tokens" ])
-  in
-  let predicted_per_second =
-    first_some
-      (if t = `Null
-       then None
-       else member_float_fallback t [ "predicted_per_second"; "generation_tps" ])
-      (first_some
-         (member_float_fallback json [ "generation_tps" ])
-         (usage_float [ "generation_tps"; "predicted_per_second" ]))
-  in
-  let timings =
-    if t = `Null && prompt_per_second = None && predicted_per_second = None
-    then None
-    else
-      Some
-        { Types.prompt_n
-        ; prompt_ms =
-            first_some
-              (if t = `Null then None else member_float_fallback t [ "prompt_ms" ])
-              (derive_ms prompt_n prompt_per_second)
-        ; prompt_per_second
-        ; predicted_n
-        ; predicted_ms =
-            first_some
-              (if t = `Null then None else member_float_fallback t [ "predicted_ms" ])
-              (derive_ms predicted_n predicted_per_second)
-        ; predicted_per_second
-        ; cache_n = (if t = `Null then None else member_int_fallback t [ "cache_n" ])
-        }
-  in
+  let timings = Provider_http_codec.Timing.chat json in
   let reasoning_tokens =
     if usage = `Null
     then None

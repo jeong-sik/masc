@@ -672,7 +672,7 @@ visibilities = ["public", "unlisted"]
 - 이 visibility 의 글은 패키지의 exact output 에 묶인 slot 의 provider 에게 갈 수 있다. `internal` 을 넣기 전에 그 provider 가 내부 글을 받아도 되는지 확인한다.
 - 요청은 `{"kind": "read_records", "request_id", "source_id", "after"}` 다. `after` 는 이전 결과의 `next_cursor` 이거나, 처음부터 읽을 때는 없거나 `null` 이다.
 - 아직 커서가 없는 패키지는 `after` 대신 `since`(Unix 시각, 초)를 보내 그때부터 만든 기록만 읽는다. Board 는 글·댓글을 쓴 시각, `repository` 는 커밋 시각, `github_pulls` 는 그 PR 을 merge 한 커밋의 커밋 시각, `wiki` 는 `log.md` 에 찍힌 분으로 판다. `after` 에 커서를 적고 `since` 도 보내면 그 요청은 잘못된 요청이다. `after` 가 `null` 이면 `since` 와 같이 보내도 된다. 그 시각 뒤로 기록이 없으면 `records` 는 비고 `next_cursor` 는 `null` 이다. 다만 `github_pulls` 는 기록을 내지 않는 커밋을 지나쳤으면 지나친 마지막 커밋을 `next_cursor` 로 준다(아래).
-- 결과는 `{"status": "records", "source_id", "records", "next_cursor", "complete", "sha256"}` 다. 오래된 것부터, frame 에 들어가는 만큼 담는다. Board 기록은 글(id, 작성자, 작성·수정 시각, visibility, 제목, 본문)과 그 글의 댓글(id, 글 id, 작성자, 작성 시각, 본문)이다.
+- 결과는 `{"status": "records", "source_id", "records", "next_cursor", "complete", "sha256"}` 다. 오래된 것부터, frame 에 들어가는 만큼 담는다. 도중에 읽을 수 없는 커밋이나 pull request 를 만나면 그 앞까지 `complete: false` 로 준다. Board 기록은 글(id, 작성자, 작성·수정 시각, visibility, 제목, 본문)과 그 글의 댓글(id, 글 id, 작성자, 작성 시각, 본문)이다.
 - host 는 답하기 전에 `records` 배열을 Lane store 에 blob 으로 보존한다. `sha256` 은 그 blob 이름이라, 나중에 글이 고쳐지거나 만료돼도 인용한 바이트를 확인할 수 있다.
 - 권한이 없는 `source_id` 나 읽을 수 없는 커서는 `not_allowed` 다. host 는 자기가 준 커서를 기억하지 않는다. Board 는 커서의 모양만 보고, 다른 종류가 커서를 보는 방법은 아래에 적었다. Board 를 읽을 수 없으면 최종이 아니고 `source_unavailable` 로 다음 사건을 기다린다.
 
@@ -687,9 +687,9 @@ paths = ["changelog.d/", "CHANGELOG.md"]
 ```
 
 - `paths` 는 저장소 루트 기준 상대 경로다. `/` 로 끝나면 디렉터리, 아니면 파일 하나다. `..` 와 절대 경로는 거절된다.
-- `read_records` 는 기본 브랜치의 first-parent 커밋을 오래된 것부터 준다: SHA, 작성자 이름, 커밋 시각, 제목, 본문, 첫 부모 대비 바뀐 경로. 결과의 `head` 는 읽은 브랜치 끝이고, 커서는 커밋 SHA 다. 그 끝이 닿지 않는 커서는 `not_allowed` 다.
+- `read_records` 는 기본 브랜치의 first-parent 커밋을 오래된 것부터 준다: SHA, 작성자 이름, 커밋 시각, 제목, 본문, 첫 부모 대비 바뀐 경로. 바뀐 경로만 8.25 MiB 를 넘는 커밋은 `paths` 를 비우고 `paths_omitted: true` 를 붙인다. 결과의 `head` 는 읽은 브랜치 끝이고, 커서는 커밋 SHA 다. 그 끝이 닿지 않는 커서는 `not_allowed` 다.
 - `read_file` 은 `{"kind": "read_file", "request_id", "source_id", "commit", "path"}` 다. 기본 브랜치 끝이 닿는 커밋에서, `paths` 안의 파일 하나의 바이트를 `{"status": "file", "source_id", "commit", "path", "encoding", "content", "bytes", "sha256"}` 로 준다. 텍스트면 `encoding` 이 `utf-8`, 아니면 `base64` 다. 바이트는 blob 으로 먼저 보존한다.
-- `paths` 밖의 파일, 기본 브랜치가 닿지 않는 커밋, 그 커밋에 없는 파일은 `not_allowed` 다. 등록되지 않았거나 읽을 수 없는 저장소는 `source_unavailable` 로 기다린다.
+- `paths` 밖의 파일, 기본 브랜치가 닿지 않는 커밋, 그 커밋에 없는 파일은 `not_allowed` 다. 8.25 MiB 를 넘는 파일과 메시지가 그보다 큰 커밋도 읽지 않고 `not_allowed` 로 답한다. 등록되지 않았거나 읽을 수 없는 저장소는 `source_unavailable` 로 기다린다.
 
 `wiki` 권한은 이 workspace 의 wiki 를 읽는다. `source_id` 와 `kind` 말고 다른 키는 없다.
 

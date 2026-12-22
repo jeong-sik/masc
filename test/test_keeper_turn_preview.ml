@@ -921,6 +921,11 @@ let test_reasoning_and_answer_are_two_channels_of_one_response () =
   Alcotest.(check bool) "another physical response clears prior prefill" true
     ((current ()).open_activities =
      [ Preview.Response_open { channel = Preview.No_content; started_at = 7.2; since = 7.2 } ]);
+  Preview.note_stream ~writer ~now:7.3 (thinking_delta "cut short");
+  Preview.note_stream ~writer ~now:7.4 Agent_core.Types.Connected;
+  Alcotest.(check bool) "and prior reasoning" true
+    ((current ()).open_activities =
+     [ Preview.Response_open { channel = Preview.No_content; started_at = 7.4; since = 7.4 } ]);
   Preview.note_stream ~writer ~now:8. (prefill 16);
   Preview.note_stream ~writer ~now:9. (PromptProgress Prompt_progress_superseded);
   Alcotest.(check bool) "a narrower candidate clears prior prefill before it connects" true

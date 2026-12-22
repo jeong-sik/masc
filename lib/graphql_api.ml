@@ -848,6 +848,9 @@ type live_ctx = {
      when the entry point did not supply one; a field that reads the Board
      then fails instead of reading it as anyone. *)
   board_reader : Masc_board_handlers.Board_access.reader option;
+  (* Whether the caller may read one stored attachment. [None] when the entry
+     point did not supply a judge; reading an attachment then fails. *)
+  reads_attachment : (Attachment_store.t -> Attachment_store.meta -> bool) option;
   (* The authorization state the request was judged against. [None] when the
      entry point did not supply it; a field that reads a person's own records
      from it then fails instead of reading no records. *)
@@ -1501,7 +1504,7 @@ let project_goal_activity config goal_links_lookup =
 
 let make_live_ctx ~(config : Workspace_utils.config) ~caller ?read_cache_stats
     ?keeper_costs ?runtime_probe ?tool_series ?models_metrics ?reads_keeper
-    ?board_reader ?authz_state
+    ?board_reader ?reads_attachment ?authz_state
     ?(observer_instance_id = Build_identity.runtime_instance_id) () =
   let tasks_cache = ref None in
   let load_tasks () =
@@ -1530,6 +1533,7 @@ let make_live_ctx ~(config : Workspace_utils.config) ~caller ?read_cache_stats
       models_metrics;
       reads_keeper;
       board_reader;
+      reads_attachment;
       authz_state;
       observer_instance_id;
       sandbox_request = Graphql_sandboxes.create_request ~base_path:config.base_path;
@@ -1779,7 +1783,9 @@ let node_root_field = function
   | Graphql_node_ref.Goal_verification_review_run_node -> "goalVerificationRuns"
   | Graphql_node_ref.Keeper_tool_approval_node -> "keeperToolApprovals"
   | Graphql_node_ref.Wiki_page_node -> "wikiPages"
-  | Graphql_node_ref.Board_post_node | Graphql_node_ref.Board_comment_node ->
+  | Graphql_node_ref.Board_post_node
+  | Graphql_node_ref.Board_comment_node
+  | Graphql_node_ref.Attachment_node ->
       "boardPost"
   | Graphql_node_ref.Board_sub_board_node -> "boardSubBoards"
   | Graphql_node_ref.Keeper_ask_node -> "keeperAsks"
@@ -15592,6 +15598,31 @@ let board_sub_board_node =
   make_board_node_entry Graphql_node_ref.Board_sub_board_node
     ~load:Graphql_board.load_sub_board board_bundle.sub_board_typ
 
+(* Queries reach an attachment through a Board post or comment, so its type
+   check is theirs. The attachment itself is then judged as its HTTP route
+   judges it. *)
+let authorize_attachment ctx =
+  let field = node_root_field Graphql_node_ref.Attachment_node in
+  match authorize_entry ctx ~parent:"Query" ~field, authorize_board ctx ~field with
+  | Error msg, _ | _, Error msg -> Error msg
+  | Ok live, Ok { Graphql_board.base_path; _ } -> (
+      match live.reads_attachment with
+      | None ->
+          Error (Gql_field_error.Failed "Attachment access is not configured")
+      | Some reads_attachment ->
+          Ok
+            { Graphql_board.store = Attachment_store.create ~base_path
+            ; reads_attachment
+            })
+
+let attachment_node =
+  {
+    typ = board_bundle.attachment_typ;
+    as_node = Schema.add_type node_typ board_bundle.attachment_typ;
+    authorize = authorize_attachment;
+    load = Graphql_board.load_attachment;
+  }
+
 let authorize_gate ctx ~parent ~field =
   match authorize_entry ctx ~parent ~field with
   | Error msg -> Error msg
@@ -15812,6 +15843,7 @@ let refetch_node ctx = function
   | Graphql_node_ref.Keeper_ask ask -> answer_node ctx keeper_ask_node ask
   | Graphql_node_ref.Lane_addon (Graphql_node_ref.Ask ask) ->
       answer_node ctx lane_addon_ask_node ask
+  | Graphql_node_ref.Attachment id -> answer_node ctx attachment_node id
 
 let execution =
   Graphql_execution.create ~introspection:Introspection_only
@@ -18081,7 +18113,7 @@ let observe_usage ~started ~query ~operation_name ~raw_vars response =
 
 let handle_query_http ~config ~caller ?read_cache_stats ?keeper_costs ?runtime_probe
     ?tool_series ?models_metrics ?reads_keeper
-    ?board_reader ?authz_state ?observer_instance_id ?(allow_mutations = true) ?variables_json ?operation_name ~query () :
+    ?board_reader ?reads_attachment ?authz_state ?observer_instance_id ?(allow_mutations = true) ?variables_json ?operation_name ~query () :
     http_response =
   let started = Mtime_clock.counter () in
   let operation_name = normalize_operation_name operation_name in
@@ -18153,7 +18185,7 @@ let handle_query_http ~config ~caller ?read_cache_stats ?keeper_costs ?runtime_p
                        make_live_ctx ~config ~caller ?read_cache_stats
                          ?keeper_costs ?runtime_probe ?tool_series
                          ?models_metrics ?reads_keeper ?board_reader
-                         ?authz_state ?observer_instance_id ()
+                         ?reads_attachment ?authz_state ?observer_instance_id ()
                      in
                      let schema = Graphql_execution.schema_for_execution plan in
                      let result =
@@ -18217,16 +18249,16 @@ let response_of_http (r : http_response) : response =
 
 let handle_query ~config ~caller ?read_cache_stats ?keeper_costs ?runtime_probe
     ?tool_series ?models_metrics ?reads_keeper
-    ?board_reader ?authz_state ?observer_instance_id ?allow_mutations ?variables_json ?operation_name ~query () :
+    ?board_reader ?reads_attachment ?authz_state ?observer_instance_id ?allow_mutations ?variables_json ?operation_name ~query () :
     response =
   handle_query_http ~config ~caller ?read_cache_stats ?keeper_costs ?runtime_probe
     ?tool_series ?models_metrics ?reads_keeper
-    ?board_reader ?authz_state ?observer_instance_id ?allow_mutations ?variables_json ?operation_name ~query ()
+    ?board_reader ?reads_attachment ?authz_state ?observer_instance_id ?allow_mutations ?variables_json ?operation_name ~query ()
   |> response_of_http
 
 let handle_request_http ~config ~caller ?read_cache_stats ?keeper_costs
     ?runtime_probe ?tool_series ?models_metrics ?reads_keeper
-    ?board_reader ?authz_state ?observer_instance_id body_str :
+    ?board_reader ?reads_attachment ?authz_state ?observer_instance_id body_str :
     http_response =
   match Safe_ops.parse_json_safe ~context:"graphql" body_str with
   | Error msg -> error_http_response `Bad_request msg
@@ -18254,7 +18286,7 @@ let handle_request_http ~config ~caller ?read_cache_stats ?keeper_costs
             | Ok operation_name, Ok () ->
                 let variables_json = List.assoc_opt "variables" fields in
                 handle_query_http ~config ~caller ?read_cache_stats ?keeper_costs
-                  ?runtime_probe ?tool_series ?models_metrics ?reads_keeper ?board_reader ?authz_state ?observer_instance_id ~allow_mutations:true ?variables_json ?operation_name ~query
+                  ?runtime_probe ?tool_series ?models_metrics ?reads_keeper ?board_reader ?reads_attachment ?authz_state ?observer_instance_id ~allow_mutations:true ?variables_json ?operation_name ~query
                   ())
        | Some _ ->
            error_http_response `Bad_request "Field \"query\" must be a string")
@@ -18263,11 +18295,11 @@ let handle_request_http ~config ~caller ?read_cache_stats ?keeper_costs
 
 let handle_request ~config ~caller ?read_cache_stats ?keeper_costs
     ?runtime_probe ?tool_series ?models_metrics ?reads_keeper
-    ?board_reader ?authz_state ?observer_instance_id body_str :
+    ?board_reader ?reads_attachment ?authz_state ?observer_instance_id body_str :
     response =
   handle_request_http ~config ~caller ?read_cache_stats ?keeper_costs
     ?runtime_probe ?tool_series ?models_metrics ?reads_keeper
-    ?board_reader ?authz_state ?observer_instance_id body_str
+    ?board_reader ?reads_attachment ?authz_state ?observer_instance_id body_str
   |> response_of_http
 
 module For_testing = struct

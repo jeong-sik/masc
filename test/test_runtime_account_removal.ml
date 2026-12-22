@@ -396,6 +396,11 @@ let test_a_job_and_a_seat_keep_the_accounts_they_list () =
   (match refused ~text:(two_clients ^ listing librarian [ opus ]) "claude" with
    | R.Exact_lane_emptied "librarian_exact" -> ()
    | other -> Alcotest.failf "not refused at the job: %s" (R.error_message other));
+  let waiting = listing librarian [ {|service = "kimi", model = "k3"|} ] in
+  let config = loaded (removed ~text:(two_clients ^ waiting) "claude").text in
+  Alcotest.(check (list string)) "a job nobody answered already keeps no account"
+    [ "codex" ]
+    (List.map (fun (account : S.provider) -> account.id) config.providers);
   match refused ~text:(two_clients ^ reads_images opus) "claude" with
   | R.Rejected [ { path = "runtime.media.vision_reader"; _ } ] -> ()
   | other -> Alcotest.failf "not refused at the seat: %s" (R.error_message other)

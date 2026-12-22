@@ -19,6 +19,11 @@ val effort_key : string
 val thinking_key : string
 (** The keys of a step. *)
 
+val request_keys : string list
+(** The keys of a step that are values its request sends. An official client
+    takes the few that say when MASC compacts a conversation and how much of it
+    goes along. *)
+
 val steps_key : string
 
 val place_path : Runtime_schema.step_place -> string

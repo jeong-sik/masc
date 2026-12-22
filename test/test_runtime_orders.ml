@@ -487,6 +487,11 @@ let test_refusals_name_the_step () =
     ~saying:"keep one"
     (own ^ {|, effort = "high", thinking = false|});
   refuse
+    "a value the client's own request has no place for"
+    ~path:(at ".temperature")
+    ~saying:"takes no temperature"
+    {|service = "claude-code", model = "claude-opus-5-6", temperature = 0.2|};
+  refuse
     "a value the account's wire has no field for"
     ~path:(at ".repeat-penalty")
     ~saying:"Ollama"

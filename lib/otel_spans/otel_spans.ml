@@ -351,20 +351,10 @@ let set_status status =
        | None -> ())
 ;;
 
-let record_error ?(attrs = []) ~message ~error_type () =
-  let status =
-    OT.Span_status.make ~message ~code:OT.Span_status.Status_code_error
-  in
-  let span_attrs = ("error.type", `String error_type) :: attrs in
-  set_status status;
-  add_attrs ~attrs:span_attrs ();
-  add_event
-    ~name:"gen_ai.client.operation.exception"
-    ~attrs:
-      [ "exception.message", `String message
-      ; "exception.type", `String error_type
-      ]
-    ()
+let mark_error ~error_type =
+  if enabled () then (
+    set_status (OT.Span_status.make ~message:error_type ~code:OT.Span_status.Status_code_error);
+    add_attrs ~attrs:[ "error.type", `String error_type ] ())
 ;;
 
 let with_test_event_emitter

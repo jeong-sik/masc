@@ -1,11 +1,8 @@
 # Thinking Machines Tinker & Inkling Integration Guide (experimental)
 
-This integration is **experimental**. The provider template is opt-in. Live inference and training depend on an external service, and training creates remote training state and is billed. Offline tests and dry-runs do not establish live-service compatibility or checkpoint quality.
+This integration is **experimental**. The provider template is opt-in. Live inference depends on an external service and is billed. Offline tests and dry-runs do not establish live-service compatibility or checkpoint quality.
 
-MASC integrates with **Thinking Machines Lab's Tinker API** (`https://tinker-docs.thinkingmachines.ai/tinker/`) and the **Inkling** model family (`thinkingmachines/Inkling-2-Small`, `thinkingmachines/Inkling`, `Qwen/Qwen3.8-27B`, `zai-org/GLM-5.3-Flash:peft:262144`) using **loose coupling**:
-
-1. **Inference (`packages/agent_core/models.toml` + `config/runtime.toml`)**: The AGENT_CORE catalog has the `tinker` provider row and the `thinkingmachines/Inkling-2-Small` model row. `runtime.toml` binds them over the existing `openai-compatible-http` protocol. No OCaml code changes.
-2. **Admission training (`scripts/tinker/librarian/`)**: Host-side scripts that generate labelled synthetic keeper-librarian admission requests, measure models on fixed evaluation sets against fixed gates, and train LoRA branches on audited teacher answers (§2). MASC never calls them.
+MASC integrates with **Thinking Machines Lab's Tinker API** (`https://tinker-docs.thinkingmachines.ai/tinker/`) and the **Inkling** model family (`thinkingmachines/Inkling-2-Small`, `thinkingmachines/Inkling`, `Qwen/Qwen3.8-27B`, `zai-org/GLM-5.3-Flash:peft:262144`) using **loose coupling**: the AGENT_CORE catalog (`packages/agent_core/models.toml`) has the `tinker` provider row and the `thinkingmachines/Inkling-2-Small` model row, and `config/runtime.toml` binds them over the existing `openai-compatible-http` protocol. No OCaml code changes. MASC does not train models.
 
 ---
 
@@ -119,27 +116,16 @@ A `tinker://` model still uses `[providers.tinker]`, its credential and an accou
 
 ---
 
-## 2. Training an Admission Checkpoint (`scripts/tinker/librarian/`)
+## 2. Disabling or Removing the Integration
 
-The scripts in `scripts/tinker/librarian/` train a LoRA of `thinkingmachines/Inkling-2-Small:peft:262144` for the keeper-librarian add-on's `admission` output, and decide with fixed pass lines whether the checkpoint may answer that output first. They run on the operator's host with `uv run` and read `TINKER_API_KEY` from the environment. MASC never calls them. `scripts/tinker/librarian/README.md` lists the files, the request shape, the order and the commands.
+### Stop inference
 
-- The evaluation is fixed before training. `pass_lines.json` pins the request shape, the E-real records by digest, the audited E-synth requests by sha256, the gates and the bytes of the harness modules. `eval_admission.py` refuses to run when a pinned file changed, and `train_sft.py` refuses to train unless `pass_lines.json` has the sha256 it names.
-- The scripts read the exact-request store in place. No store content is copied into the repository; committed evidence holds numbers, IDs and verdicts.
-- Every script that calls Tinker takes `--budget`. The sampling scripts stop before a call whose worst-case price would pass it, and `train_sft.py` stops before training when its estimate does. `train_sft.py --dry-run` prints the estimate and trains nothing.
-- `train_sft.py` saves the weights with `save_weights_for_sampler`. Bind the returned `tinker://` path as in the checkpoint section of §1, using the verified sampling window of that checkpoint.
+First move every Keeper and lane selection away from `tinker.tinker-inkling-2-small` and any `tinker://` checkpoint slot. Then comment or remove the Tinker provider/credential/healthcheck tables, all Tinker model tables and the capability tables of `tinker://` profiles, and their `[tinker.<model>]` rows. Save through the server editor, or restart after a disk-only edit. Removing only `[providers.tinker]` while leaving a selected model is not a clean disable.
 
----
-
-## 3. Disabling or Removing the Integration
-
-### Stop inference and training
-
-First move every Keeper and lane selection away from `tinker.tinker-inkling-2-small` and any `tinker://` checkpoint slot. Then comment or remove the Tinker provider/credential/healthcheck tables, all Tinker model tables and the capability tables of `tinker://` profiles, and their `[tinker.<model>]` rows. Save through the server editor, or restart after a disk-only edit. Removing only `[providers.tinker]` while leaving a selected model is not a clean disable. Removing the runtime rows does not stop a training or evaluation script already running on the host.
-
-The scripts in `scripts/tinker/librarian/` are one-shot commands; stop invoking them. Remove `TINKER_API_KEY` from the service environment only when no remaining Tinker consumer needs it. TOML edits do not delete remote training runs or `tinker://` checkpoints; manage those through Tinker separately.
+Remove `TINKER_API_KEY` from the service environment only when no remaining Tinker consumer needs it. TOML edits do not delete remote training runs or `tinker://` checkpoints; manage those through Tinker separately.
 
 ---
 
-## 4. Model selection and pricing
+## 3. Model selection and pricing
 
 Use the provider’s [Models & Pricing](https://tinker-docs.thinkingmachines.ai/tinker/models/models_and_pricing/) table for current model availability, training limits, sampling limits and prices. Check `save_weights_external` support before selecting a model for portable checkpoints.

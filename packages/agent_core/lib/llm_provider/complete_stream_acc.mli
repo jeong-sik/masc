@@ -9,6 +9,9 @@ type stream_acc
 (** Create a shell owning the empty immutable stream snapshot. *)
 val create_stream_acc : unit -> stream_acc
 
+(** Whether the canonical stream has accepted MessageStop. *)
+val message_stopped : stream_acc -> bool
+
 (** [true] after the first typed provider or wire failure. *)
 val stream_failed : stream_acc -> bool
 

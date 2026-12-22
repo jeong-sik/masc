@@ -307,9 +307,9 @@ let open_of_event ~now (preview : t) (event : Agent_core.Types.sse_event) =
   | Agent_core.Types.Connected
   | Agent_core.Types.PromptProgress Prompt_progress_superseded ->
       (match work with
-       | Response_open { channel = Prefill _; _ } :: rest ->
+       | Response_open { channel = Prefill _ | Thinking; _ } :: rest ->
            Response_open (open_response ~channel:No_content ~now) :: rest
-       | Response_open { channel = No_content | Thinking | Text; _ } :: _
+       | Response_open { channel = No_content | Text; _ } :: _
        | Tool_open _ :: _ | [] -> work)
   | Agent_core.Types.MessageStart _ ->
       (match work with

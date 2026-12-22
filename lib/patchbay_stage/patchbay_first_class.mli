@@ -135,7 +135,6 @@ type out_port =
 
 val out_port_to_string : out_port -> string
 val equal_out_port : out_port -> out_port -> bool
-val compare_out_port : out_port -> out_port -> int
 
 type payload_ref_kind =
   | Task_ref
@@ -158,7 +157,6 @@ val all_payload_ref_kinds : payload_ref_kind list
 val payload_ref_kind_to_string : payload_ref_kind -> string
 val payload_ref_kind_of_string : string -> payload_ref_kind option
 val equal_payload_ref_kind : payload_ref_kind -> payload_ref_kind -> bool
-val compare_payload_ref_kind : payload_ref_kind -> payload_ref_kind -> int
 val produced_ref_kinds : out_port -> payload_ref_kind list
 
 type payload_ref = {

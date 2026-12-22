@@ -137,8 +137,9 @@ let deliver_read store sessions (session : Session.t) request result =
   let* digest = Store.keep_page store (`Assoc [ "request", Request.to_json request; "result", result ]) in
   let request_id = Request.request_id request in
   let read = Event.Material_read { session_id = session.session_id; request_id; digest } in
-  (* A file a commit deleted is not a file at that commit. Its refusal is
-     kept as read and skipped; any other refusal ends the session. *)
+  (* A file a commit deleted is not a file at that commit, and the host does
+     not read a file larger than it captures. Such a refusal is kept as read
+     and skipped; any other refusal ends the session. *)
   let refused = match parsed, Request.kind request with
     | Read_result.Answer (Read_result.Refused { reason }), (Request.Kind.Read_records | Request.Kind.Read_result) ->
       Some reason

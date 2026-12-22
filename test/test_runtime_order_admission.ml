@@ -75,7 +75,6 @@ command = "claude"
 display-name = "Codex"
 protocol = "codex-app-server"
 command = "codex"
-max-concurrent = 1
 
 [providers.wire]
 display-name = "Wire"
@@ -427,9 +426,10 @@ let test_a_service_table_nobody_reads () =
     (refused ("[runtime.services.claude_code]\nstart = \"by_keeper\"\n" ^ config [ roomy ]))
 ;;
 
-(* What a save says of a text, and what a server that finds it in its file
-   comes up with. *)
-let with_a_server test =
+(* A new build can come with a catalog that refuses a step the last one took. *)
+let gone = {|service = "claude-code", model = "renamed"|}
+
+let with_file use =
   let loaded = Runtime.For_testing.snapshot () in
   let path = Filename.temp_file "order-admission" ".toml" in
   Fun.protect
@@ -437,23 +437,30 @@ let with_a_server test =
       Runtime.For_testing.restore loaded;
       Sys.remove path)
     (fun () ->
-       test (fun text ->
-         Out_channel.with_open_bin path (fun channel -> output_string channel text);
-         ( Result.is_ok (Runtime.validate_config_text ~runtime_config_path:path text)
-         , Runtime.init_default_degraded_report ~config_path:path )))
+       let write text = Out_channel.with_open_bin path (fun channel -> output_string channel text) in
+       use ~path ~write)
 ;;
 
-let gone = {|service = "claude-code", model = "renamed"|}
+let step_path number key = Printf.sprintf "runtime.orders.main.steps.%d%s" number key
 
-(* A new build can come with a catalog that refuses a step the last one took. A
-   save says so, and a server that comes up walks past the step as long as the
-   order has another. *)
+let passed_over () =
+  List.map
+    (fun refusal -> (Runtime_config_error.error_of_order_refusal refusal).path)
+    (Runtime.steps_passed_over ())
+  |> List.sort String.compare
+;;
+
+(* The server walks past the step as long as the order has another. *)
 let test_a_server_comes_up_past_a_refused_step () =
-  with_a_server (fun come_up ->
-    (match come_up (config [ gone; short ]) with
-     | true, _ -> fail "a save took the step"
-     | false, Error error -> failf "the server did not come up: %s" (Runtime.strict_init_error_to_string error)
-     | false, Ok (Runtime.Initialized | Initialized_degraded _) ->
+  with_file (fun ~path ~write ->
+    let come_up steps =
+      write (config steps);
+      Runtime.init_default_degraded_report ~config_path:path
+    in
+    (match come_up [ gone; short ] with
+     | Error error ->
+       failf "the server did not come up: %s" (Runtime.strict_init_error_to_string error)
+     | Ok (Runtime.Initialized | Initialized_degraded _) ->
        (match Runtime.resolve_assignment "main" with
         | `Lane lane ->
           check
@@ -461,26 +468,34 @@ let test_a_server_comes_up_past_a_refused_step () =
             "the order answers from its next step"
             [ "codex-one.short" ]
             (Runtime_lane.ordered_candidates lane)
-        | `Unavailable _ | `Missing -> fail "the order is gone"));
-    match come_up (config [ gone ]) with
-    | true, _ -> fail "a save took the only step"
-    | false, Ok (Runtime.Initialized | Initialized_degraded _) ->
+        | `Unavailable _ | `Missing -> fail "the order is gone");
+       check
+         (list string)
+         "and the server can say which step it goes past"
+         [ step_path 1 ".model" ]
+         (passed_over ()));
+    match come_up [ gone ] with
+    | Ok (Runtime.Initialized | Initialized_degraded _) ->
       fail "an order with nobody to answer came up"
-    | false, Error error ->
+    | Error error ->
       check
         bool
         "the refusal names the step"
         true
         (String_util.contains_substring
            (Runtime.strict_init_error_to_string error)
-           "runtime.orders.main.steps.1.model"))
+           (step_path 1 ".model")))
 ;;
 
 (* The same for a job and a seat. A job left with nobody to call is unavailable
    by itself, and the others work. A seat has no other step, so the file is
    refused. *)
 let test_a_server_comes_up_without_a_job () =
-  with_a_server (fun come_up ->
+  with_file (fun ~path ~write ->
+    let come_up text =
+      write (config [ roomy ] ^ text);
+      Runtime.init_default_degraded_report ~config_path:path
+    in
     let jobs =
       Printf.sprintf
         {|
@@ -498,20 +513,26 @@ steps = [{ %s }, { %s }]
         gone
         short
     in
-    (match come_up (config [ roomy ] ^ jobs) with
-     | true, _ -> fail "a save took the steps"
-     | false, Error error -> failf "the server did not come up: %s" (Runtime.strict_init_error_to_string error)
-     | false, Ok (Runtime.Initialized | Initialized_degraded _) ->
+    (match come_up jobs with
+     | Error error ->
+       failf "the server did not come up: %s" (Runtime.strict_init_error_to_string error)
+     | Ok (Runtime.Initialized | Initialized_degraded _) ->
        check
          (list string)
          "the job with no other step, and the one no account answers"
          [ "librarian_exact"; "verifier_exact" ]
-         (List.sort String.compare (Runtime.exact_slot_degradation ()).emptied_lane_ids));
-    match come_up (config [ roomy ] ^ Printf.sprintf "\n[runtime.media]\nvision_reader = { %s }\n" gone) with
-    | true, _ -> fail "a save took the seat"
-    | false, Ok (Runtime.Initialized | Initialized_degraded _) ->
+         (List.sort String.compare (Runtime.exact_slot_degradation ()).emptied_lane_ids);
+       check
+         (list string)
+         "the steps it goes past are the ones the catalog refuses"
+         [ "runtime.exact_output_lanes.board_attention_exact.steps.1.model"
+         ; "runtime.exact_output_lanes.librarian_exact.steps.1.model"
+         ]
+         (passed_over ()));
+    match come_up (Printf.sprintf "\n[runtime.media]\nvision_reader = { %s }\n" gone) with
+    | Ok (Runtime.Initialized | Initialized_degraded _) ->
       fail "a seat with nobody to answer came up"
-    | false, Error error ->
+    | Error error ->
       check
         bool
         "the refusal names the seat"
@@ -519,6 +540,43 @@ steps = [{ %s }, { %s }]
         (String_util.contains_substring
            (Runtime.strict_init_error_to_string error)
            "runtime.media.vision_reader.model"))
+;;
+
+(* Every writer of the file commits through one check, so a step it held
+   against a Keeper's assignment would stop them all. *)
+let test_a_save_answers_for_the_faults_it_adds () =
+  with_file (fun ~path ~write ->
+    let save text = Runtime.validate_config_text ~runtime_config_path:path text in
+    let saved label text =
+      match save text with
+      | Ok () -> ()
+      | Error detail -> failf "%s: %s" label detail
+    in
+    let refused label ~names ~not_names text =
+      match save text with
+      | Ok () -> failf "%s was saved" label
+      | Error detail ->
+        let says number = String_util.contains_substring detail (step_path number ".model") in
+        check bool (label ^ " is named: " ^ detail) true (says names);
+        check bool (label ^ " is named alone: " ^ detail) false (says not_names)
+    in
+    let unheard_of = {|service = "codex", model = "unheard-of"|} in
+    write (config [ short ]);
+    refused "a step nobody can run" ~names:1 ~not_names:2 (config [ gone; short ]);
+    write (config [ gone; short ]);
+    saved
+      "a cap, beside a step the file has already"
+      (config ~runtime:"max-context = 200000\n" [ gone; short ]);
+    saved "another place for the step" (config [ short; gone ]);
+    saved "the step's repair" (config [ roomy; short ]);
+    refused "a second one" ~names:3 ~not_names:1 (config [ gone; short; unheard_of ]);
+    let waiting =
+      Printf.sprintf "\n[runtime.exact_output_lanes.librarian_exact]\nsteps = [{ %s }]\n" absent
+    in
+    write (config [ short ] ^ waiting);
+    saved
+      "a cap, beside a job nobody answered already"
+      (config ~runtime:"max-context = 200000\n" [ short ] ^ waiting))
 ;;
 
 (* The shipped catalog, not the one above: what a client offers in the model
@@ -570,6 +628,7 @@ let () =
         ; case "a service table nobody reads" test_a_service_table_nobody_reads
         ; case "a server comes up past a refused step" test_a_server_comes_up_past_a_refused_step
         ; case "a server comes up without a job" test_a_server_comes_up_without_a_job
+        ; case "a save answers for the faults it adds" test_a_save_answers_for_the_faults_it_adds
         ; test_case
             "a model a client offers is a step"
             `Quick

@@ -29,13 +29,15 @@ let delta_usage_partial : Agent_core.Types.delta_usage =
   ; cache_read_input_tokens = None
   ; cost_usd = None
   ; reasoning_tokens = Some 42
-  ; cache_write_lifetime = None
+  ; cache_write_lifetime = Some One_hour
+  ; cache_snapshot = true
   ; gateway_spend = None
   ; cache_write_breakdown =
       Some
         { provider_default_input_tokens = 30
         ; one_hour_input_tokens = 60
         ; twelve_hour_input_tokens = 90
+        ; rejected_fields = [ One_hour_bucket ]
         }
   }
 
@@ -228,6 +230,11 @@ let test_codec_round_trip_all_constructors () =
     Alcotest.(check (float 1e-9)) "live/durable delta encoder reports the charge" charge amount;
     match L.keeper_chat_event_of_json encoded with
     | Ok (E.Agent_core_stream_message_delta {usage=Some usage; _}) ->
+        Alcotest.(check bool) "journal keeps the cache update scope" true usage.cache_snapshot;
+        Alcotest.(check bool) "lifetime survives the journal" true
+          (usage.cache_write_lifetime = delta_usage_partial.cache_write_lifetime);
+        Alcotest.(check bool) "rejected buckets survive the journal" true
+          (usage.cache_write_breakdown = delta_usage_partial.cache_write_breakdown);
         Alcotest.(check (option (float 1e-9))) "delta charge and authoritative zero round-trip"
           (Some charge) usage.cost_usd
     | Ok _ | Error _ -> Alcotest.fail "charged delta must decode") [0.001; 0.0];
@@ -1818,6 +1825,41 @@ let test_autonomous_turn_journal_is_live_and_replayable () =
       Alcotest.(check bool) "no operation identity on autonomous wire" true (member "operation_id" body = `Null)))
 ;;
 
+(* A model call cut while the model was thinking goes out again. A reader of
+   the running turn sees the second response as well. *)
+let test_a_model_call_sent_again_is_readable () =
+  let module Stream = Masc.Keeper_autonomous_stream in
+  let base_dir = temp_base_path "keeper-autonomous-resent" in
+  Fun.protect ~finally:(fun () -> remove_tree base_dir) (fun () ->
+    Eio_main.run (fun _ ->
+      Eio.Switch.run @@ fun sw ->
+      let turn_ref = Ids.Turn_ref.make ~trace_id:"resent-trace" ~absolute_turn:1 in
+      let stream = Stream.create ~sw ~base_path:base_dir ~keeper_name:"k" ~turn_ref in
+      Stream.on_tool_stream_observation stream
+        (Masc.Keeper_hooks_agent_core.Runtime_attempt_started
+           {runtime_id="http:test"; lane_attempt_index=0; checkpoint_owner=Runtime_execution.Masc_agent_core});
+      let message id = Agent_core.Types.MessageStart {id; model="m"; usage=None} in
+      List.iter (Stream.on_event stream)
+        [ Connected; message "cut"
+        ; ContentBlockDelta {index=0; delta=ThinkingDelta "half a thought\n"}
+        ; Connected; message "again"
+        ; ContentBlockDelta {index=0; delta=TextDelta "answer\n"}
+        ; ContentBlockStop {index=0} ];
+      let entries = read_ok (L.read_journal_path_result
+        (L.turn_journal_path ~base_dir ~keeper_name:"k" ~turn_ref)) in
+      let shown = List.filter_map (fun (entry : L.journaled_event) ->
+        match entry.event with
+        | E.Agent_core_thinking_delta _ -> Some "thinking"
+        | E.Model_content_activity {content_scope; state = E.Content_ended; _} ->
+          Some (Printf.sprintf "%d ended" content_scope)
+        | E.Text_delta {text; response = E.Observed_response {response_scope; _}} ->
+          Some (Printf.sprintf "%d:%s" response_scope text)
+        | _ -> None) entries in
+      Stream.finish stream Stream.Cancelled;
+      Alcotest.(check (list string)) "the cut thinking, then the second response"
+        ["thinking"; "0 ended"; "1:answer\n"; "1 ended"] shown))
+;;
+
 let test_text_owner_codec () =
   List.iter (fun response ->
     let event = E.Text_delta {text="part"; response} in
@@ -2024,6 +2066,8 @@ let () =
             test_native_content_cannot_become_assistant_text
         ; Alcotest.test_case "autonomous turn stream is live and replayable" `Quick
             test_autonomous_turn_journal_is_live_and_replayable
+        ; Alcotest.test_case "a model call sent again is readable" `Quick
+            test_a_model_call_sent_again_is_readable
         ; Alcotest.test_case "autonomous turn journal wakes its follower" `Quick
             test_autonomous_turn_journal_wakes_its_follower
         ; Alcotest.test_case

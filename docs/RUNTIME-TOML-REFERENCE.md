@@ -164,7 +164,13 @@ credential naming an absolute path (`oauth_source` for Antigravity); `env` and
   verified. The host does not start with the server's `HOME`: a Keeper's host
   gets `official-clients/<base path SHA-256>/muse-homes/<Keeper name SHA-256>`
   in the user's MASC config directory, kept across starts, and any other host
-  an empty folder removed with it. `XDG_CONFIG_HOME`, `XDG_DATA_HOME`,
+  an empty folder removed with it. In that empty folder muse's bundled
+  skills are a link into `official-clients/muse-unpacked`, which those hosts
+  share and which stays (about 52 MB with muse 1.5). It can be deleted while
+  none of them runs; the next one fills it again. The place of muse's built-in
+  plugins is a link too, and muse writes no plugin through a link: those hosts
+  (Fusion seats and reviewers) run without the plugins, which are skills that
+  work through muse's own tools, and MASC gives those hosts none of them. `XDG_CONFIG_HOME`, `XDG_DATA_HOME`,
   `XDG_STATE_HOME`, `CODEX_HOME`, `CLAUDE_CONFIG_DIR` and
   `TBH_USER_SKILLS_HOME` are removed from its environment, so the operator's
   muse settings (hooks, permission profile, MCP servers), installed plugins,
@@ -653,7 +659,7 @@ steps = [
 | `effort` | optional reasoning level, one the model takes at that service. `none` turns reasoning off: at an HTTP service by the switch of its wire, at a client when the model lists it |
 | `thinking` | bool, optional, HTTP only: the switch by itself, for a model without levels |
 | `accounts` | optional account ids that answer this step, in order. Omitted, the service's accounts answer |
-| request values | `temperature`, `top-p`, `top-k`, `min-p`, `max-tokens`, `preserve-thinking`, `cache-retention`, `disable-parallel-tool-use`, `provider-only`, `provider-ignore`, the Ollama knobs of §4 and the compaction keys of §3, with the meaning they have there |
+| request values | `temperature`, `top-p`, `top-k`, `min-p`, `max-tokens`, `preserve-thinking`, `cache-retention`, `disable-parallel-tool-use`, `provider-only`, `provider-ignore`, the Ollama knobs of §4, `context-rollover-threshold`, `tail-window-messages`, `compaction-keep-ratio` and `agent-compaction-threshold`, as a model or a binding states them. An official client writes its own requests, so its step takes only the last four |
 
 - A step without `effort` and `thinking` sends no reasoning control: the
   provider does what it does on its own.
@@ -664,10 +670,11 @@ steps = [
   refused, unless the catalog knows the model.
 - A step none of whose accounts is on is passed over, and the load logs which
   one. An order with no step anybody answers is refused.
-- A save refuses the file for a step whose service nobody knows, whose window
+- A save refuses a step it adds whose service nobody knows, whose window
   neither the catalog nor a model table states, or whose `effort` the model does
-  not take. A server that comes up under a newer catalog logs such a step and
-  goes past it, unless the order has no other.
+  not take. A step the file has already can come to that under the catalog of a
+  newer build. The server logs it and goes past it, and other changes are still
+  saved. A server does not start on an order that has no other step.
 - Two steps that ask for the same thing share their runtimes, and a walk calls
   each runtime once.
 
@@ -750,10 +757,11 @@ max_output_tokens = 8000
 ```
 
 `[runtime].max-context` caps the window of these runtimes as it does for an
-order. A save refuses an enabled lane when no account that is on answers any of
-its steps; the steps of a disabled lane may wait for one. A server that comes up
-goes past a refused step (§5) and walks the lane's others. A lane left with
-nobody to call is unavailable, and the other lanes and the orders work.
+order. A save refuses to leave an enabled lane without an account that is on for
+any of its steps; the steps of a disabled lane may wait for one. A server that
+comes up goes past a refused step (§5) and walks the lane's others. A lane left
+with nobody to call is unavailable by itself: the other lanes and the orders
+work, and other changes are still saved.
 
 A table may list runtime ids instead:
 
@@ -883,7 +891,7 @@ An uncatalogued Anthropic-dialect endpoint instead states `kind =
 | official client an enabled exact-output lane walks whose account declares no `max-concurrent` | `Exact_lane_cli_slot_seats_undeclared`: the lane cannot bound the client processes it starts (§7); not checked for a disabled lane |
 | `slots` or `thinking` beside `steps` in an exact-output lane table | a step names its model and says how it thinks (§7) |
 | the step of a media seat that no account that is on answers | nobody to call |
-| `steps` of an enabled exact-output lane that no account that is on answers | nobody to call. A save refuses it, and a server that comes up goes on without the lane (§7) |
+| `steps` of an enabled exact-output lane that no account that is on answers | nobody to call. A save refuses a change that comes to this, and a server that comes up goes on without the lane (§7) |
 | `catalog-provider` naming no catalog row, beside the provider's own catalog row id, spelling a row alias, or beside `kind` | `Catalog_provider_refused` (`Names_no_row`, `Beside_own_row`, `Names_alias`, `Beside_kind`): the row must be named unambiguously (§2); checked only for an enabled provider named by an enabled binding |
 
 Discovery (not load-time): an uncatalogued provider with no credentials

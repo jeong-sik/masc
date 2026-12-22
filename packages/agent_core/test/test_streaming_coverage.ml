@@ -237,15 +237,11 @@ let test_acc_message_delta_with_usage () =
   let acc = Streaming.create_stream_acc () in
   let usage : Types.delta_usage option =
     Some
-      { Types.input_tokens = Some 0
+      { Types.empty_delta_usage with
+        input_tokens = Some 0
       ; output_tokens = Some 200
       ; cache_creation_input_tokens = Some 30
       ; cache_read_input_tokens = Some 15
-      ; cost_usd = None
-      ; reasoning_tokens = None
-      ; cache_write_lifetime = None
-              ; gateway_spend = None
-              ; cache_write_breakdown = None
       }
   in
   Streaming.accumulate_event acc (MessageDelta { stop_reason = Some EndTurn; usage });
@@ -262,15 +258,11 @@ let test_acc_message_delta_with_zero_cache () =
   let acc = Streaming.create_stream_acc () in
   let usage : Types.delta_usage option =
     Some
-      { Types.input_tokens = Some 0
+      { Types.empty_delta_usage with
+        input_tokens = Some 0
       ; output_tokens = Some 100
       ; cache_creation_input_tokens = Some 0
       ; cache_read_input_tokens = Some 0
-      ; cost_usd = None
-      ; reasoning_tokens = None
-      ; cache_write_lifetime = None
-              ; gateway_spend = None
-              ; cache_write_breakdown = None
       }
   in
   Streaming.accumulate_event acc (MessageDelta { stop_reason = Some EndTurn; usage });
@@ -575,16 +567,7 @@ let test_full_anthropic_sequence () =
         { stop_reason = Some EndTurn
         ; usage =
             Some
-              { Types.input_tokens = None
-              ; output_tokens = Some 30
-              ; cache_creation_input_tokens = None
-              ; cache_read_input_tokens = None
-              ; cost_usd = None
-              ; reasoning_tokens = None
-              ; cache_write_lifetime = None
-              ; gateway_spend = None
-              ; cache_write_breakdown = None
-              }
+              { Types.empty_delta_usage with output_tokens = Some 30 }
         }
     ; MessageStop
     ]
@@ -641,16 +624,7 @@ let test_full_tool_use_sequence () =
         { stop_reason = Some StopToolUse
         ; usage =
             Some
-              { Types.input_tokens = None
-              ; output_tokens = Some 45
-              ; cache_creation_input_tokens = None
-              ; cache_read_input_tokens = None
-              ; cost_usd = None
-              ; reasoning_tokens = None
-              ; cache_write_lifetime = None
-              ; gateway_spend = None
-              ; cache_write_breakdown = None
-              }
+              { Types.empty_delta_usage with output_tokens = Some 45 }
         }
     ; MessageStop
     ]
@@ -773,15 +747,10 @@ let test_acc_message_delta_cache_update_nonzero () =
        { stop_reason = Some EndTurn
        ; usage =
            Some
-             { Types.input_tokens = None
-             ; output_tokens = Some 100
+             { Types.empty_delta_usage with
+               output_tokens = Some 100
              ; cache_creation_input_tokens = Some 20
              ; cache_read_input_tokens = Some 15
-             ; cost_usd = None
-             ; reasoning_tokens = None
-             ; cache_write_lifetime = None
-              ; gateway_spend = None
-              ; cache_write_breakdown = None
              }
        });
   let resp = finalize_ok acc in

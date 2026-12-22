@@ -655,6 +655,11 @@ val exact_slot_body_deadline_gaps : unit -> exact_slot_body_deadline_gap list
 (** The exact slots the loaded file declares on a provider without
     [exact-body-timeout-s], computed when the file was loaded. Boot does not
     refuse the file for them; the exact-output registry leaves them out. *)
+
+val steps_passed_over : unit -> Runtime_config_error.order_refusal list
+(** The steps the loaded file asks for and this server goes past, because its
+    catalog says they cannot run. *)
+
 val runtimes_and_media : unit -> t list * Runtime_schema.media_overrides
 (** Atomically consistent snapshot of configured runtimes plus optional
     [\[runtime.media\]] overrides. *)
@@ -1086,8 +1091,12 @@ val save_config_text_if_current :
 type models_edit =
   { receipt : config_commit_receipt
   ; undo : Runtime_models_edit.change list option
-    (** The changes that take this one back, or [None] when the file lost
-        something no change can write. *)
+    (** The changes that take this one back. [None] when the file lost a
+        setting no change can write, or when they would bring back what this
+        server refuses to save. *)
+  ; comments_lost : bool
+    (** A comment inside what was rewritten is gone, and [undo] does not bring
+        it back. *)
   ; unapplied : string list
     (** What the file says and the running exact-output registry does not
         follow, in words. *)

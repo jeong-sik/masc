@@ -553,6 +553,28 @@ let find_structural_index pred lines =
   loop 0 outside lines
 ;;
 
+let has_table content ~path =
+  let lines, _trailing = split_lines content in
+  Option.is_some (find_structural_index (is_table ~path) lines)
+;;
+
+(* [scan_line] reads no further into a header, so the comment after one is
+   asked for by itself. *)
+let comment_count content =
+  let lines, _trailing = split_lines content in
+  let count = ref 0 in
+  let on_inline_token _ _ = function
+    | Comment -> incr count
+    | Open_inline | Close_inline | Comma | Equal -> ()
+  in
+  let read state line =
+    if is_structural state && Option.is_some (header_trailing_comment line) then incr count;
+    scan_line ~on_inline_token state line
+  in
+  let (_ : scan) = List.fold_left read outside lines in
+  !count
+;;
+
 (* ── values left open ─────────────────────────────────────────────────── *)
 
 (* A value whose opening the scanner saw and whose end it never reached. Every
@@ -1782,9 +1804,10 @@ type table_rename =
   | Table_rename_refused of refusal
 
 (* Rename one standard table's header, leaving its body and the comments
-   around it where they are. Only the header line changes, so a rename cannot
-   reorder or reformat what the table holds -- which is what makes it safe to
-   apply beside other edits of the same file in one write.
+   around it and behind it where they are. Only the path in the header line
+   changes, so a rename cannot reorder or reformat what the table holds --
+   which is what makes it safe to apply beside other edits of the same file in
+   one write.
 
    The walk is the one {!remove_table} does, for the same reason: a header
    inside a multi-line string is not a header, and [is_structural] is what
@@ -1801,7 +1824,8 @@ let rename_table content ~path ~to_path =
   let rec loop acc ~renamed ~other_conflict state = function
     | [] -> List.rev acc, renamed, other_conflict
     | line :: rest when is_structural state && is_table ~path line ->
-      loop (renamed_header :: acc) ~renamed:true ~other_conflict
+      let comment = Option.value (header_trailing_comment line) ~default:"" in
+      loop ((renamed_header ^ comment) :: acc) ~renamed:true ~other_conflict
         (scan_line state line) rest
     | line :: rest ->
       let other_conflict =

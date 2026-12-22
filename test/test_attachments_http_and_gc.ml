@@ -796,6 +796,54 @@ let test_opaque_serve_and_ephemeral_scope () =
       |> split_response
     in
     Alcotest.(check int) "worker refused operator-keeper ephemeral 403" 403 st_other;
+    (* [node(id:)] over HTTP asks the same judge for the same callers. *)
+    let graphql_router =
+      Http.Router.create ()
+      |> Server_route.add
+           Server_route.Ready_read_signed_in
+           ~path:"/graphql"
+           ~methods:[ `GET ]
+           Server_routes_http_pages.handle_graphql
+    in
+    let node_errors auth_headers =
+      let query =
+        Printf.sprintf
+          "{ node(id: %S) { ... on Attachment { attachmentId } } }"
+          Masc.Graphql_node_ref.(encode (Attachment eph_meta.id))
+      in
+      let status, _, body =
+        dispatch_in_eio
+          ~router:graphql_router
+          ~meth:"GET"
+          ~path:("/graphql?query=" ^ Uri.pct_encode ~component:`Query_value query)
+          ~auth_headers
+          ~body:""
+          ()
+        |> split_response
+      in
+      Alcotest.(check int) "GraphQL answers 200" 200 status;
+      let open Yojson.Safe.Util in
+      let json = Yojson.Safe.from_string body in
+      let messages =
+        match member "errors" json with
+        | `Null -> []
+        | errors -> to_list errors |> List.map (fun e -> member "message" e |> to_string)
+      in
+      let attachment_id =
+        match json |> member "data" |> member "node" with
+        | `Null -> None
+        | node -> node |> member "attachmentId" |> to_string_option
+      in
+      messages, attachment_id
+    in
+    Alcotest.(check (pair (list string) (option string)))
+      "node: admin reads operator-keeper ephemeral"
+      ([], Some eph_meta.id)
+      (node_errors admin);
+    Alcotest.(check (pair (list string) (option string)))
+      "node: worker refused operator-keeper ephemeral"
+      ([ "ephemeral attachment belongs to another keeper" ], None)
+      (node_errors worker);
     let st_other_meta, _, _ =
       dispatch_in_eio ~router ~meth:"GET" ~path:("/api/v1/attachments/" ^ eph_meta.id ^ "/meta") ~auth_headers:worker ~body:"" ()
       |> split_response

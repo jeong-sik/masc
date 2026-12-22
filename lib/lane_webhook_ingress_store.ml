@@ -205,7 +205,7 @@ let prepare_auto_vacuum db =
        | Some _ | None -> Ok ())
   | Some _ | None -> Ok ()
 
-let with_db_at ~path ~mode ~missing ?(after_commit = fun _ -> ()) run =
+let transaction_at ~path ~mode ~missing ?(after_commit = fun _ -> ()) run =
   Eio_guard.run_in_systhread ~label:"lane-webhook-inbox" (fun () ->
     try
       let* exists = present path in
@@ -253,6 +253,22 @@ let with_db_at ~path ~mode ~missing ?(after_commit = fun _ -> ()) run =
     | Unix.Unix_error (code,operation,_) -> Error (sql_error ~operation ~detail:(Unix.error_message code))
     | Sys_error detail | Sqlite3.Error detail | Sqlite3.SqliteError detail
     | Sqlite3.DataTypeError detail | Sqlite3.InternalError detail -> Error (Storage_error detail))
+
+(* Every write opens its own connection, and SQLite stops waiting for another
+   connection's transaction after five seconds. When one write took longer
+   than that, every arrival behind it was refused and lost. One server
+   process writes this file, so its writes wait for one another here instead,
+   as fibers and without a limit. [use_ro] opens the line again when a write
+   raises; its connection is closed by then, which rolls the write back.
+   Outside an Eio loop a free mutex is taken without an effect; a write there
+   must not meet one that is taken, because it has no fiber to suspend. *)
+let writers = Eio.Mutex.create ()
+
+let with_db_at ~path ~mode ~missing ?after_commit run =
+  let transaction () = transaction_at ~path ~mode ~missing ?after_commit run in
+  match mode with
+  | Read -> transaction ()
+  | Admit | Acknowledge | Prune -> Eio.Mutex.use_ro writers transaction
 
 let with_db ~config ~mode ~missing ?after_commit run =
   with_db_at ~path:(database_path config) ~mode ~missing ?after_commit run

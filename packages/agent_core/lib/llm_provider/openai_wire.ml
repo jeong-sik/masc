@@ -299,7 +299,8 @@ let openai_parse_failed ~raw reason = Openai_parse_failed { reason; raw }
     particular, [delta.tool_calls] is one atomic protocol batch: one malformed
     member rejects the whole chunk, so no valid sibling can be executed after a
     malformed sibling was silently discarded. *)
-let parse_openai_sse_chunk ?on_usage_json ~streaming_reasoning data_str : openai_sse_parse_result =
+let parse_openai_sse_chunk ?(after_message_stop = false) ?on_payload ?on_timings
+    ~streaming_reasoning data_str : openai_sse_parse_result =
   if String.equal data_str openai_done_sentinel
   then Openai_done
   else (
@@ -313,9 +314,15 @@ let parse_openai_sse_chunk ?on_usage_json ~streaming_reasoning data_str : openai
        | `Assoc _ ->
          (match openai_provider_error_of_json ~raw:data_str json with
           | Some provider_error -> provider_error
+          | None when after_message_stop
+                      && not (Provider_http_codec.Token_usage.chat_metadata_only json) ->
+            (* Check the envelope before either observer can replace the
+               completed response's evidence with a conflicting reading. *)
+            openai_parse_failed ~raw:data_str "message_after_message_stop"
           | None ->
             let open Yojson.Safe.Util in
             (try
+               Option.iter (fun observe -> observe json) on_payload;
                let chunk_id = Cli_common_json.member_str "id" json in
                let chunk_model = Cli_common_json.member_str "model" json in
                let chunk_upstream_provider =
@@ -334,39 +341,17 @@ let parse_openai_sse_chunk ?on_usage_json ~streaming_reasoning data_str : openai
                in
                (* [usage] is top-level, not under a choice, so it is read even
                   for the final [choices=[]] usage chunk. *)
-               let chunk_usage = Backend_openai_parse.delta_usage_of_openai_json json in
-               if Option.is_some chunk_usage then Option.iter (fun observe -> observe json) on_usage_json;
-               (* llama-server attaches a top-level [timings] object to the
-                  final chunk (the one with [finish_reason]) without opt-in;
-                  [cache_n] is the prompt-token count reused from the slot KV
-                  cache. Cloud OpenAI-compatible providers do not send it. *)
-               let chunk_timings =
-                 let t = json |> member "timings" in
-                 if t = `Null
-                 then None
-                 else (
-                   let int_field name = t |> member name |> to_int_option in
-                   let float_field name =
-                     match t |> member name with
-                     | `Float f -> Some f
-                     | `Int i -> Some (float_of_int i)
-                     | `Intlit s -> float_of_string_opt s
-                     | _ -> None
-                   in
-                   Some
-                     { Types.prompt_n = int_field "prompt_n"
-                     ; prompt_ms = float_field "prompt_ms"
-                     ; prompt_per_second = float_field "prompt_per_second"
-                     ; predicted_n = int_field "predicted_n"
-                     ; predicted_ms = float_field "predicted_ms"
-                     ; predicted_per_second = float_field "predicted_per_second"
-                     ; cache_n = int_field "cache_n"
-                     })
-               in
+               let chunk_usage = Backend_openai_parse.delta_usage_of_openai_stream_json json in
+               let chunk_timings = Provider_http_codec.Timing.chat json in
+               Option.iter (fun observe -> Option.iter observe chunk_timings) on_timings;
                match Json_util.assoc_member_opt "choices" json with
                | Some (`List []) ->
                  (match chunk_usage with
                   | None -> Openai_empty
+                  | Some _ when after_message_stop || Provider_http_codec.Token_usage.chat_metadata_only json ->
+                    (* Metadata was observed above. No reported counter or
+                       choice calls for a message event. *)
+                    Openai_empty
                   | Some _ ->
                     Openai_chunk
                       { chunk_id

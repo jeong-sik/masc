@@ -101,14 +101,9 @@ val add_event :
     No-op when OTel is disabled or when no ambient span exists. *)
 val add_attrs : ?attrs:Opentelemetry.key_value list -> unit -> unit
 
-(** [record_error ~message ~error_type] marks the active span as errored and
-    emits the GenAI exception event. *)
-val record_error :
-  ?attrs:Opentelemetry.key_value list ->
-  message:string ->
-  error_type:string ->
-  unit ->
-  unit
+(** Mark the current operation as failed once its result is known.
+    An individual attempt may still recover inside that operation. *)
+val mark_error : error_type:string -> unit
 
 (** Temporarily override event emission for focused tests. *)
 val with_test_event_emitter :

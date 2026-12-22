@@ -45,6 +45,8 @@
   masc.agent_core.llm_provider
   masc.mcp_transport_protocol
   masc.masc_core
+  masc.monotonic_deadline
+  masc.sample_rank
   masc.masc_types
   uri
   masc.masc_log
@@ -86,6 +88,7 @@
   masc_random_id
   masc.masc_process
   masc.otel_spans
+  masc.otel_genai
   tls-eio)
  (preprocess
   (pps ppx_deriving_yojson ppx_deriving.show ppx_deriving.eq ppx_enumerate)))

@@ -998,12 +998,13 @@ let immediate_patchbay stimulus =
 ;;
 
 let immediate_patchbay_pending ~(ctx : _ context) ~keeper_name =
+  let opens_a_turn = Keeper_person_wake.opens_a_turn ~keeper_name in
   match
     Keeper_registry_event_queue.peek_when_result
       ~base_path:ctx.config.base_path
       keeper_name
       ~now:(Time_compat.now ())
-      ~ready:immediate_patchbay
+      ~ready:(fun row -> opens_a_turn row && immediate_patchbay row)
   with
   | Ok (Some _) -> true
   | Ok None -> false

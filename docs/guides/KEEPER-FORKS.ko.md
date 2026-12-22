@@ -239,4 +239,4 @@ python3 -B addons/tests/keeper_fork_station.py _build/default/test/test_keeper_f
 출연 성과에는 실제 송출 기록을 사용합니다. 개인 작업은 채택한 결과와 승인한 과업을 기준으로
 소요 시간과 전체 토큰 사용량을 비교합니다.
 
-[설계와 검증 범위](KEEPER-FORKS.md) · [동일 Keeper의 여러 턴 관찰](KEEPER-TEMPORAL-CONTINUITY.md)
+[설계와 검증 범위](KEEPER-FORKS.md)

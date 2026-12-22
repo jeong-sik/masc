@@ -359,7 +359,9 @@ let admit_lane_slots resolver_snapshot admitted_by_id ~cli_runtime_ids
                 rest))
   in
   match lane.slot_ids with
-  | [] when lane.enabled -> Error (Empty_lane { lane_id })
+  (* Steps no account answers come to no slot. That lane is published with
+     nothing to run, as one whose every slot is rejected is. *)
+  | [] when lane.enabled && List.is_empty lane.steps -> Error (Empty_lane { lane_id })
   | slot_ids -> loop 1 String_set.empty admitted_by_id [] [] slot_ids
 ;;
 

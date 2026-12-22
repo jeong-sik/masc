@@ -94,13 +94,15 @@ type turn_fsm_transition_record =
   ; turn_fsm_wall_clock_at : float
   }
 
-let completed_turn_outcome_to_json = function
-  | Turn_substantive -> `String "substantive"
-  | Turn_deferred -> `String "deferred"
-  | Turn_rested -> `String "rested"
-  | Turn_failed -> `String "failed"
-  | Turn_cancelled -> `String "cancelled"
+let completed_turn_outcome_to_string = function
+  | Turn_substantive -> "substantive"
+  | Turn_deferred -> "deferred"
+  | Turn_rested -> "rested"
+  | Turn_failed -> "failed"
+  | Turn_cancelled -> "cancelled"
 ;;
+
+let completed_turn_outcome_to_json outcome = `String (completed_turn_outcome_to_string outcome)
 
 let completed_turn_outcome_of_json = function
   | `String "substantive" -> Some Turn_substantive

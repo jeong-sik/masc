@@ -931,10 +931,14 @@ let cache_write_lifetime_of_string : string -> cache_write_lifetime option = fun
   | _ -> None
 ;;
 
+type cache_write_field = Write_total | Default_bucket | One_hour_bucket | Twelve_hour_bucket
+[@@deriving show, yojson]
+
 type cache_write_breakdown =
   { provider_default_input_tokens : int
   ; one_hour_input_tokens : int
   ; twelve_hour_input_tokens : int
+  ; rejected_fields : cache_write_field list [@default []]
   }
 [@@deriving show, yojson]
 
@@ -957,6 +961,9 @@ type delta_usage =
   ; output_tokens : int option
   ; cache_creation_input_tokens : int option
   ; cache_read_input_tokens : int option
+  ; cache_snapshot : bool [@default false]
+    (** Replace the entire cache observation, including explicit withdrawals.
+        Older events update only the fields they carry. *)
   ; cost_usd : float option [@default None]
     (** Optional provider-reported cumulative charge; zero is authoritative. *)
   ; reasoning_tokens : int option [@default None]
@@ -978,16 +985,27 @@ type api_usage =
   }
 [@@deriving show, yojson]
 
-let delta_usage_of_api_usage (u : api_usage) : delta_usage =
-  { input_tokens = Some u.input_tokens
-  ; output_tokens = Some u.output_tokens
-  ; cache_creation_input_tokens = Some u.cache_creation_input_tokens
-  ; cache_read_input_tokens = Some u.cache_read_input_tokens
-  ; cost_usd = u.cost_usd
+let empty_delta_usage : delta_usage =
+  { input_tokens = None
+  ; output_tokens = None
+  ; cache_creation_input_tokens = None
+  ; cache_read_input_tokens = None
+  ; cache_snapshot = false
+  ; cost_usd = None
   ; reasoning_tokens = None
   ; cache_write_lifetime = None
   ; cache_write_breakdown = None
   ; gateway_spend = None
+  }
+;;
+
+let delta_usage_of_api_usage (u : api_usage) : delta_usage =
+  { empty_delta_usage with
+    input_tokens = Some u.input_tokens
+  ; output_tokens = Some u.output_tokens
+  ; cache_creation_input_tokens = Some u.cache_creation_input_tokens
+  ; cache_read_input_tokens = Some u.cache_read_input_tokens
+  ; cost_usd = u.cost_usd
   }
 ;;
 
@@ -1073,8 +1091,6 @@ let output_token_receipt_to_yojson = Output_token_wire_internal.receipt_to_yojso
 let output_token_receipt_of_yojson = Output_token_wire_internal.receipt_of_yojson
 let equal_output_token_receipt = Output_token_wire_internal.equal_receipt
 
-(** Per-call inference telemetry.
-    Parsed from the raw API response; never computed by downstream. *)
 (** Native Responses output-item boundaries, referencing the existing content
     partition rather than copying provider payloads. No phase belongs to the
     flattened canonical assistant message. *)
@@ -1388,6 +1404,8 @@ end
 type reported_model =
   | Provider_reported_model of string
   | Provider_model_not_reported
+  | Unpaired_stream_model of string
+  | Conflicting_stream_models
 [@@deriving show, yojson]
 
 type reported_token_usage =
@@ -1531,10 +1549,94 @@ type api_response =
   }
 [@@deriving show]
 
-let reported_model_id (response : api_response) =
-  match Option.bind response.telemetry (fun telemetry -> telemetry.reported_model) with
-  | Some (Provider_reported_model id) when String.trim id <> "" -> Some id
-  | Some (Provider_reported_model _ | Provider_model_not_reported) | None -> None
+let observed_model (response : api_response) =
+  Option.bind response.telemetry (fun telemetry -> telemetry.reported_model)
+;;
+
+let nonblank_model id = if String.trim id = "" then None else Some id
+
+let reported_model_id response =
+  match observed_model response with
+  | Some (Provider_reported_model id) -> nonblank_model id
+  | Some (Provider_model_not_reported | Unpaired_stream_model _ | Conflicting_stream_models)
+  | None -> None
+;;
+
+let usage_model_id response =
+  match observed_model response with
+  | Some (Provider_reported_model id | Unpaired_stream_model id) -> nonblank_model id
+  | Some (Provider_model_not_reported | Conflicting_stream_models) | None -> None
+;;
+
+let reported_tokens (resp : api_response) =
+  let valid = function Some n when n >= 0 -> Some n | Some _ | None -> None in
+  let counts input output =
+    { reported_input_tokens = valid input; reported_output_tokens = valid output }
+  in
+  match resp.telemetry, resp.usage with
+  | Some { reported_token_usage = Some reported; _ }, _ ->
+    counts reported.reported_input_tokens reported.reported_output_tokens
+  | _, Some usage -> counts (Some usage.input_tokens) (Some usage.output_tokens)
+  | _, None -> counts None None
+;;
+
+type throughput =
+  | Native_decode of float
+  | Timed_decode of float
+  | Request_average of float
+
+let tokens_per_second ~tokens ~ms =
+  match tokens, ms with
+  | Some n, Some elapsed when n >= 0 && elapsed > 0. && Float.is_finite elapsed ->
+    let rate = float_of_int n *. 1000. /. elapsed in
+    if Float.is_finite rate then Some rate else None
+  | _ -> None
+;;
+
+let observed_throughput ~output_tokens ~request_ms (telemetry : inference_telemetry option) =
+  let request () =
+    Option.map (fun x -> Request_average x) (tokens_per_second ~tokens:output_tokens ~ms:request_ms)
+  in
+  match telemetry with
+  | None | Some { timings = None; _ } -> request ()
+  | Some { timings = Some t; provider_kind; _ } ->
+    (* The Ollama adapter computes its compatibility rate from the native
+       count and duration. Keep its origin even if the rate is present. *)
+    match t.predicted_per_second with
+    | Some x when Float.is_finite x && x >= 0. && provider_kind <> Some Provider_kind.Ollama ->
+      Some (Native_decode x)
+    | Some _ | None ->
+      match tokens_per_second ~tokens:t.predicted_n ~ms:t.predicted_ms with
+      | Some x -> Some (Timed_decode x)
+      | None -> request ()
+;;
+
+let cache_read_from_timing ~input_tokens ~cache_n =
+  match input_tokens, cache_n with
+  | Some input, Some n when n >= 0 && n <= input -> Some n
+  | _ -> None
+;;
+
+let cache_hit (response : api_response) =
+  let count =
+    match response.telemetry with
+    | Some { reported_cache_usage = Some reported; _ } -> reported.cache_read_input_tokens
+    | Some _ | None ->
+      let cache_n =
+        match response.telemetry with
+        | Some { timings = Some { cache_n = Some _ as count; _ }; _ } -> count
+        | Some _ | None ->
+          (* Older typed transports provide only the inclusive usage.
+             Their zero-filled field cannot distinguish a missing count. *)
+          match response.usage with
+          | Some usage when usage.cache_read_input_tokens > 0 -> Some usage.cache_read_input_tokens
+          | Some _ | None -> None
+      in
+      cache_read_from_timing ~input_tokens:(reported_tokens response).reported_input_tokens ~cache_n
+  in
+  match count with
+  | Some n when n >= 0 -> Some (n > 0)
+  | Some _ | None -> None
 ;;
 
 let reported_cache_creation_input_tokens (resp : api_response) =
@@ -1794,9 +1896,28 @@ let undeclared_reasoning_member_reason ~declared ~member =
 ;;
 
 let sse_event_starts_answer = function
-  | Connected | Ping | MessageStart _ | PromptProgress _ | Timeout _ -> false
-  | ContentBlockStart _ | ContentBlockDelta _ | ContentBlockStop _
-  | MessageDelta _ | InlineContentReplay _ | ResponsesOutputItems _ | MessageStop
+  | Connected | Ping | MessageStart _ | PromptProgress _ | Timeout _
+  (* Token counts, which some providers repeat with every chunk. *)
+  | MessageDelta { stop_reason = None; _ }
+  | ContentBlockStart
+      { content_type = "thinking" | "redacted_thinking" | "reasoning_details"; _ }
+  | ContentBlockDelta
+      { delta =
+          ( ThinkingDelta _ | ThinkingSnapshot _ | ThinkingSignatureDelta _
+          | RedactedThinkingSnapshot _ | ReasoningDetailsDelta _ )
+      ; _
+      }
+  (* It ends a block whose start or deltas were judged above. *)
+  | ContentBlockStop _ -> false
+  | ContentBlockStart _
+  | ContentBlockDelta
+      { delta =
+          ( TextDelta _ | TextSnapshot _ | InputJsonDelta _ | InputJsonSnapshot _
+          | MediaDelta _ )
+      ; _
+      }
+  | MessageDelta { stop_reason = Some _; _ }
+  | InlineContentReplay _ | ResponsesOutputItems _ | MessageStop
   | SSEError _ | NDJSONError _ | SSEParseFailed _ | SSEUndeclaredReasoningMember _ | NDJSONParseFailed _
   | SSEUnknownEventType _ | SSEUnsupportedPart _ | SSEUnsupportedResponse _
   | StreamIncomplete _ -> true

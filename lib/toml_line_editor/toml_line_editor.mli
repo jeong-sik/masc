@@ -46,6 +46,15 @@ val is_table : path:string -> string -> bool
 (** Return [true] when [line] opens the standard table [[path]], compared by
     the key path the grammar reads from each. *)
 
+val has_table : string -> path:string -> bool
+(** Whether a header opens the standard table [[path]]. Dotted keys, a value
+    written inside its parent and the headers of its children can hold a table
+    too. None of them gives an editor a section to add to or to take out. *)
+
+val comment_count : string -> int
+(** How many comments the text holds. No edit here writes one, so what an edit
+    leaves fewer of went with the value or the table it replaced. *)
+
 val split_at : int -> 'a list -> 'a list * 'a list
 (** Split a list at [n], returning [(prefix, suffix)]. *)
 

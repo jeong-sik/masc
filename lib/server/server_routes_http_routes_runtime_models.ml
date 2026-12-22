@@ -18,7 +18,15 @@ let request_of_body body =
 ;;
 
 (* What the save left behind the file. The write itself has landed. *)
-let warnings ({ receipt; unapplied; undo = _ } : Runtime.models_edit) skills =
+let warnings ({ receipt; unapplied; comments_lost; undo = _ } : Runtime.models_edit) skills =
+  let comments =
+    if comments_lost
+    then
+      [ "Comments inside the settings that were rewritten are gone from the file. Taking the \
+         change back does not bring them back."
+      ]
+    else []
+  in
   let disk =
     match receipt.durability with
     | Durable -> []
@@ -36,7 +44,7 @@ let warnings ({ receipt; unapplied; undo = _ } : Runtime.models_edit) skills =
     | Ok (Server_skill_snapshot_runtime.Applied _ | Superseded _) -> []
     | Error _ -> [ "The Skill settings of the file were not applied." ]
   in
-  disk @ locks @ unapplied @ skills
+  comments @ disk @ locks @ unapplied @ skills
 ;;
 
 let handle_post state agent_name request reqd body =
@@ -75,7 +83,7 @@ let handle_post state agent_name request reqd body =
          ~code:Code.Revision_conflict
          "runtime.toml changed since it was read; read the model settings again"
      | Error (Models_edit_failed detail) -> refused ~status:`Bad_request detail
-     | Ok ({ receipt; undo; unapplied = _ } as edit) ->
+     | Ok ({ receipt; undo; comments_lost = _; unapplied = _ } as edit) ->
        let observation = receipt.observation in
        (* The file is replaced: a client that leaves now must not stop the
           Skill snapshot or the audit row from following it. *)
@@ -119,7 +127,3 @@ let add_routes router =
        (fun state agent_name request reqd ->
           Http.Request.read_body_async reqd (handle_post state agent_name request reqd))
 ;;
-
-module For_testing = struct
-  let handle_post = handle_post
-end

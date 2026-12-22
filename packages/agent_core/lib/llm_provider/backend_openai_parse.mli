@@ -27,7 +27,10 @@ val image_source_of_openai_image_item
     [content] part list. *)
 val image_sources_of_openai_json : Yojson.Safe.t -> (string * Types.media_source) list
 
-(** Parse a partial streaming usage update without filling absent counters. *)
+(** Partial stream counters. Cache timing is resolved only after the last
+    usage frame and cannot replace an explicit count on another frame. *)
+val delta_usage_of_openai_stream_json : Yojson.Safe.t -> Types.delta_usage option
+
 val delta_usage_of_openai_json : Yojson.Safe.t -> Types.delta_usage option
 
 val usage_of_openai_json : Yojson.Safe.t -> Types.api_usage option

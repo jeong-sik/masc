@@ -22,6 +22,13 @@ let stated fields json key read =
   | Some _ -> Result.map (fun value -> Some (Some value)) (read json key)
 ;;
 
+(* A key of a change that replaces the whole value: leaving it out would take
+   the value away and not say so. *)
+let stated_or_null fields json key read =
+  let* value = stated fields json key read in
+  Option.to_result ~none:(Printf.sprintf "%s: state it, or null to take it out of the file" key) value
+;;
+
 let effort_field json key =
   let* raw = nonempty json key in
   Option.to_result
@@ -56,10 +63,9 @@ let request_value (key, (json : Yojson.Safe.t)) : (string * Schema.request_value
    same step read from the file. *)
 let request_field json key =
   let* request = Fields.required_object_field json key in
-  let* values =
-    Fields.decode_list key request_value (Yojson.Safe.Util.to_assoc request)
-  in
-  Ok (List.sort (fun (left, _) (right, _) -> String.compare left right) values)
+  let* values = fields ~context:key Runtime_toml_orders.request_keys request in
+  let+ values = Fields.decode_list key request_value values in
+  List.sort (fun (left, _) (right, _) -> String.compare left right) values
 ;;
 
 let step_keys = [ "service"; "model"; "effort"; "thinking"; "accounts"; "request" ]
@@ -99,6 +105,11 @@ let replacement_field json : (replacement, string) result =
   { service; model; effort; thinking; request = Option.map (Option.value ~default:[]) request }
 ;;
 
+let keepers_field json =
+  let* names = Fields.require_string_list json "keepers" in
+  Fields.decode_list "keepers" Keeper_id.Keeper_name.of_string names
+;;
+
 let start_field json =
   let* raw = nonempty json "start" in
   List.find_opt
@@ -130,10 +141,10 @@ let change json =
   let only keys = fields ~context:kind ("change" :: keys) json in
   match kind with
   | "set_order" ->
-    let* _ = only [ "order"; "steps"; "max_context" ] in
+    let* fields = only [ "order"; "steps"; "max_context" ] in
     let* id = nonempty json "order" in
     let* steps = steps_field json "steps" in
-    let+ max_context = Fields.optional_int_field json "max_context" in
+    let+ max_context = stated_or_null fields json "max_context" Fields.required_int_field in
     Set_order { id; steps; max_context }
   | "rename_order" ->
     let* _ = only [ "order"; "to" ] in
@@ -146,7 +157,7 @@ let change json =
     Remove_order order
   | "set_default" ->
     let* _ = only [ "order" ] in
-    let+ order = Fields.required_nullable_nonblank_string_field json "order" in
+    let+ order = nonempty json "order" in
     Set_default order
   | "set_spare" ->
     let* _ = only [ "order" ] in
@@ -154,27 +165,35 @@ let change json =
     Set_spare order
   | "assign" ->
     let* _ = only [ "keepers"; "order" ] in
-    let* keepers = Fields.require_string_list json "keepers" in
+    let* keepers = keepers_field json in
     let+ order = Fields.required_nullable_nonblank_string_field json "order" in
     Assign { keepers; order }
   | "replace_model" ->
     let* fields = only [ "service"; "model"; "effort"; "with" ] in
     let* service = service_field json in
     let* model = nonempty json "model" in
-    let* effort = stated fields json "effort" effort_field in
+    (* A null here would not say whether it means every effort or a step that
+       states none. *)
+    let* effort =
+      if List.mem_assoc "effort" fields
+      then Result.map Option.some (effort_field json "effort")
+      else Ok None
+    in
     let+ by = replacement_field json in
-    Replace_model { service; model; effort = Option.join effort; by }
+    Replace_model { service; model; effort; by }
   | "set_service" ->
     let* fields = only [ "service"; "accounts"; "start" ] in
     let* service = service_field json in
-    let* accounts = stated fields json "accounts" Fields.require_string_list in
+    let* accounts = stated_or_null fields json "accounts" Fields.require_string_list in
     let+ start = start_field json in
-    Set_service { service; accounts = Option.join accounts; start }
+    Set_service { service; accounts; start }
   | "describe_model" ->
-    let* _ = only [ "service"; "model"; "max_context"; "tools_support" ] in
+    let* fields = only [ "service"; "model"; "max_context"; "tools_support" ] in
     let* service = service_field json in
     let* model = nonempty json "model" in
-    let* max_context = Fields.optional_int_field json "max_context" in
+    let* max_context = stated_or_null fields json "max_context" Fields.required_int_field in
+    (* A client's model says nothing of tools, and the loader asks for it of
+       any other. *)
     let+ tools_support = Fields.optional_bool_field json "tools_support" in
     Describe_model { service; model; max_context; tools_support }
   | "forget_model" ->
@@ -199,8 +218,7 @@ let change json =
   | "set_media" ->
     let* fields = only [ "seat"; "step" ] in
     let* seat = seat_field json in
-    let* step = stated fields json "step" step_field in
-    let+ step = Option.to_result ~none:"step: state one, or null for none" step in
+    let+ step = stated_or_null fields json "step" step_field in
     Set_media { seat; step }
   | "set_context_cap" ->
     let* _ = only [ "tokens" ] in
@@ -271,9 +289,13 @@ let change_fields : change -> string * json_fields = function
       ] )
   | Rename_order { order; name } -> "rename_order", [ "order", text order; "to", text name ]
   | Remove_order order -> "remove_order", [ "order", text order ]
-  | Set_default order -> "set_default", [ "order", nullable text order ]
+  | Set_default order -> "set_default", [ "order", text order ]
   | Set_spare order -> "set_spare", [ "order", nullable text order ]
-  | Assign { keepers; order } -> "assign", [ "keepers", texts keepers; "order", nullable text order ]
+  | Assign { keepers; order } ->
+    ( "assign"
+    , [ "keepers", texts (List.map Keeper_id.Keeper_name.to_string keepers)
+      ; "order", nullable text order
+      ] )
   | Replace_model { service; model; effort; by } ->
     ( "replace_model"
     , [ "service", service_json service; "model", text model ]
@@ -293,8 +315,10 @@ let change_fields : change -> string * json_fields = function
       ] )
   | Describe_model { service; model; max_context; tools_support } ->
     ( "describe_model"
-    , [ "service", service_json service; "model", text model ]
-      @ said "max_context" whole max_context
+    , [ "service", service_json service
+      ; "model", text model
+      ; "max_context", nullable whole max_context
+      ]
       @ said "tools_support" flag tools_support )
   | Forget_model { service; model } ->
     "forget_model", [ "service", service_json service; "model", text model ]

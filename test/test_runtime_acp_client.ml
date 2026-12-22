@@ -669,6 +669,17 @@ let test_muse_argv_and_environment () =
 
 (* A stand-in [muse] reads a fixture inventory and reports one hook per
    plugin. As an ACP host it records the arguments it starts with. *)
+let with_variable name value f =
+  let previous = Sys.getenv_opt name in
+  Unix.putenv name value;
+  Fun.protect
+    ~finally:(fun () ->
+      match previous with
+      | Some value -> Unix.putenv name value
+      | None -> Unix.unsetenv name)
+    f
+;;
+
 let muse_stand_in_host ~dir =
   let script = Filename.concat dir "muse" in
   Out_channel.with_open_text script (fun oc -> output_string oc
@@ -677,7 +688,10 @@ import json, os, sys
 with open(sys.argv[1], "w") as out:
     json.dump(sys.argv[2:], out)
 with open(sys.argv[1] + ".env", "w") as out:
-    json.dump({"HOME": os.environ.get("HOME")}, out)
+    data = os.path.expanduser("~/.local/share/muse/")
+    unpacked = [data + name for name in ("skills/bundled", "plugins/cache/builtin")]
+    json.dump({"HOME": os.environ.get("HOME"),
+               "unpacked": [os.readlink(p) if os.path.islink(p) else None for p in unpacked]}, out)
 for line in sys.stdin:
     request = json.loads(line)
     if "id" in request:
@@ -694,6 +708,7 @@ for line in sys.stdin:
 let test_muse_start_spawns_the_host_with_the_posture_toolset () =
   let cwd = Filename.temp_dir "muse-toolset-" "" in
   Fun.protect ~finally:(fun () -> Fs_compat.remove_tree cwd) (fun () ->
+    with_variable "XDG_CONFIG_HOME" cwd @@ fun () ->
     let script = muse_stand_in_host ~dir:cwd and argv_file = Filename.concat cwd "argv" in
     Eio_main.run @@ fun env ->
     let clock = Eio.Stdenv.clock env in
@@ -1515,6 +1530,7 @@ for line in sys.stdin:
                   if method == "initialize" else {"sessionId": "muse-1", "configOptions": [effort]})
         print(json.dumps({"jsonrpc": "2.0", "id": request["id"], "result": result}), flush=True)
 |});
+    with_variable "XDG_CONFIG_HOME" cwd @@ fun () ->
     Eio_main.run @@ fun env ->
     let clock = Eio.Stdenv.clock env in
     let proc_mgr = Runtime_acp_client.foreground_process_mgr ~clock () in
@@ -6112,6 +6128,55 @@ let test_muse_home_links_to_the_operator_sign_in () =
     (Result.is_error (Runtime_muse_home.prepare ~home with_xdg))
 ;;
 
+(* A HOME made for one start would have muse unpack its own skills and
+   plugins again, thousands of files, only for them to be deleted with it. *)
+let test_muse_hosts_share_what_muse_unpacks () =
+  let root = Filename.temp_dir "masc-muse-unpacked-" "" in
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree root) @@ fun () ->
+  let config_dir = Filename.concat root "config/masc" in
+  let made name =
+    let home = Filename.concat root name in
+    Unix.mkdir home 0o700;
+    home
+  in
+  let share home = Runtime_muse_home.share_unpacked ~home ~config_dir in
+  let skills home = Filename.concat home ".local/share/muse/skills/bundled" in
+  let first = made "first" and second = made "second" in
+  check (result unit string) "the first host shares" (Ok ()) (share first);
+  check (result unit string) "a second start keeps its links" (Ok ()) (share first);
+  check (result unit string) "and so does another host" (Ok ()) (share second);
+  Out_channel.with_open_bin (Filename.concat (skills first) "SKILL.md") ignore;
+  Fs_compat.remove_tree first;
+  check (array string) "what the first unpacked outlives its HOME" [| "SKILL.md" |]
+    (Sys.readdir (skills second));
+  check int "in a folder of the user alone" 0o700
+    ((Unix.stat (skills second)).Unix.st_perm land 0o777);
+  let third = made "third" in
+  Fs_compat.mkdir_p (skills third);
+  check bool "a folder where a link goes is refused" true (Result.is_error (share third));
+  let plugins home = Filename.concat home ".local/share/muse/plugins/cache/builtin" in
+  let absent path =
+    match Unix.lstat path with
+    | (_ : Unix.stats) -> false
+    | exception Unix.Unix_error (Unix.ENOENT, _, _) -> true
+  in
+  (* Placing the second link is what fails here, after the first is in. *)
+  check bool "and the link placed before it is gone" true (absent (plugins third));
+  let fourth = made "fourth" in
+  check (result unit string) "a host that shares" (Ok ()) (share fourth);
+  (* The second shared folder is what cannot be used here. *)
+  let shared_skills = Filename.concat config_dir "official-clients/muse-unpacked/skills" in
+  Fs_compat.remove_tree shared_skills;
+  Out_channel.with_open_bin shared_skills ignore;
+  let fifth = made "fifth" in
+  List.iter
+    (fun home ->
+       check bool "a shared folder that is a file is refused" true (Result.is_error (share home));
+       check bool "without the plugins link" true (absent (plugins home));
+       check bool "and without the skills link" true (absent (skills home)))
+    [ fourth; fifth ]
+;;
+
 let test_muse_host_environment () =
   let env =
     Runtime_muse_home.host_environment
@@ -6163,6 +6228,96 @@ let test_muse_host_starts_in_the_home_it_is_given () =
   check bool "the sign-in link is in it" true
     ((Unix.lstat (Filename.concat muse_home ".config/muse/auth.json")).Unix.st_kind
      = Unix.S_LNK)
+;;
+
+(* Starts a stand-in host with no [muse_home] under [config_home], the user's
+   config folder. The answer is the HOME made for it and where its two folders
+   for what muse unpacks led. *)
+let muse_host_given_no_home ?native_posture ~config_home () =
+  with_variable "XDG_CONFIG_HOME" config_home @@ fun () ->
+  let cwd = Filename.temp_dir "masc-muse-made-home-" "" in
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree cwd) @@ fun () ->
+  let script = muse_stand_in_host ~dir:cwd and argv_file = Filename.concat cwd "argv" in
+  Eio_main.run @@ fun env ->
+  let clock = Eio.Stdenv.clock env in
+  let proc_mgr = Runtime_acp_client.foreground_process_mgr ~clock () in
+  let config =
+    { (Runtime_acp_client.default_config ~driver:Muse_code ~cwd) with
+      cli_path = script
+    ; args = [ argv_file ]
+    }
+  in
+  Eio.Switch.run (fun sw ->
+    match
+      Runtime_acp_client.start ~sw ~proc_mgr ~clock ~fs:(Eio.Stdenv.fs env) ~config
+        ?native_posture ()
+    with
+    | Error err -> fail (Runtime_acp_client.error_to_string err)
+    | Ok client -> Runtime_acp_client.close client);
+  let seen = Yojson.Safe.from_file (argv_file ^ ".env") in
+  ( Yojson.Safe.Util.(member "HOME" seen |> to_string)
+  , Yojson.Safe.Util.(member "unpacked" seen |> to_list |> List.map to_string_option) )
+;;
+
+let test_muse_host_given_no_home_leaves_only_what_muse_unpacked () =
+  let config_home = Filename.temp_dir "masc-muse-config-" "" in
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree config_home) @@ fun () ->
+  let shared name = Filename.concat config_home ("masc/official-clients/muse-unpacked/" ^ name) in
+  let home, unpacked = muse_host_given_no_home ~config_home () in
+  check (list (option string)) "the host found the shared folders"
+    [ Some (shared "skills"); Some (shared "plugins") ] unpacked;
+  check bool "the HOME made for the host is gone" false (Sys.file_exists home);
+  check bool "the shared skills folder stays" true (Sys.is_directory (shared "skills"));
+  let _, unpacked =
+    muse_host_given_no_home ~native_posture:Runtime_native_tools.Native_full ~config_home () in
+  check (list (option string)) "a host whose tools write anywhere has its own copy"
+    [ None; None ] unpacked
+;;
+
+(* A switch cancelled while the host's HOME is prepared forks no host, so there
+   is none to wait for. The wait for a host to be reaped is longer than
+   [no_wait_seconds]. *)
+let test_a_start_on_a_cancelled_switch_waits_for_no_host () =
+  let no_wait_seconds = 5.0 in
+  let config_home = Filename.temp_dir "masc-muse-config-" "" in
+  let cwd = Filename.temp_dir "masc-muse-cancelled-" "" in
+  Fun.protect ~finally:(fun () -> List.iter Fs_compat.remove_tree [ config_home; cwd ])
+  @@ fun () ->
+  with_variable "XDG_CONFIG_HOME" config_home @@ fun () ->
+  let config =
+    { (Runtime_acp_client.default_config ~driver:Muse_code ~cwd) with
+      cli_path = muse_stand_in_host ~dir:cwd
+    ; args = [ Filename.concat cwd "argv" ]
+    }
+  in
+  Eio_main.run @@ fun env ->
+  let clock = Eio.Stdenv.clock env in
+  let proc_mgr = Runtime_acp_client.foreground_process_mgr ~clock () in
+  let host_events = ref 0 in
+  let asked_at = Eio.Time.now clock in
+  (match
+     Eio.Switch.run @@ fun sw ->
+     Eio.Fiber.both
+       (fun () ->
+          ignore
+            (Runtime_acp_client.start ~sw ~proc_mgr ~clock ~fs:(Eio.Stdenv.fs env) ~config
+               ~on_host_event:(fun _ -> incr host_events) ()))
+       (fun () -> Eio.Switch.fail sw Exit)
+   with
+   | () -> fail "a start on a cancelled switch must not return"
+   | exception Exit -> ());
+  check int "no host began" 0 !host_events;
+  check bool "and none was waited for" true (Eio.Time.now clock -. asked_at < no_wait_seconds)
+;;
+
+let test_muse_host_starts_where_nothing_can_be_shared () =
+  let config_home = Filename.temp_dir "masc-muse-config-" "" in
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree config_home) @@ fun () ->
+  Fs_compat.mkdir_p (Filename.concat config_home "masc");
+  Out_channel.with_open_bin (Filename.concat config_home "masc/official-clients") ignore;
+  let home, unpacked = muse_host_given_no_home ~config_home () in
+  check (list (option string)) "the host started and unpacks its own copy" [ None; None ] unpacked;
+  check bool "the HOME made for the host is gone" false (Sys.file_exists home)
 ;;
 
 let test_grok_home_environment () =
@@ -9196,16 +9351,7 @@ for line in sys.stdin:
     (python_bool sends_occupancy)
 ;;
 
-let with_xdg_data_home dir f =
-  let previous = Sys.getenv_opt "XDG_DATA_HOME" in
-  Unix.putenv "XDG_DATA_HOME" dir;
-  Fun.protect
-    ~finally:(fun () ->
-      match previous with
-      | Some value -> Unix.putenv "XDG_DATA_HOME" value
-      | None -> Unix.unsetenv "XDG_DATA_HOME")
-    f
-;;
+let with_xdg_data_home dir f = with_variable "XDG_DATA_HOME" dir f
 
 (* One prompt to the mock host. Returns the prompt result and the sessions
    directory under the Keeper HOME the host was given. The server's own
@@ -9673,6 +9819,7 @@ for line in sys.stdin:
   Out_channel.with_open_text mock_script (fun oc -> output_string oc script_body);
   Fun.protect ~finally:(fun () -> rm_rf tmp) (fun () ->
     with_xdg_data_home data_home (fun () ->
+      with_variable "XDG_CONFIG_HOME" tmp @@ fun () ->
       Eio_main.run (fun env ->
         let clock = Eio.Stdenv.clock env in
         let proc_mgr =
@@ -9816,9 +9963,17 @@ let () =
         ; test_case "Grok Build profile" `Quick test_grok_build_profile
         ; test_case "Muse HOME links to the operator's sign-in" `Quick
             test_muse_home_links_to_the_operator_sign_in
+        ; test_case "Muse hosts share what muse unpacks" `Quick
+            test_muse_hosts_share_what_muse_unpacks
         ; test_case "Muse host environment" `Quick test_muse_host_environment
         ; test_case "Muse host starts in the HOME it is given" `Quick
             test_muse_host_starts_in_the_home_it_is_given
+        ; test_case "Muse host given no HOME" `Quick
+            test_muse_host_given_no_home_leaves_only_what_muse_unpacked
+        ; test_case "a start on a cancelled switch waits for no host" `Quick
+            test_a_start_on_a_cancelled_switch_waits_for_no_host
+        ; test_case "Muse host starts where nothing can be shared" `Quick
+            test_muse_host_starts_where_nothing_can_be_shared
         ; test_case "Grok Build HOME and GROK_HOME" `Quick test_grok_home_environment
         ; test_case "Grok Build HOME files" `Quick test_grok_home_files
         ; test_case "Grok Build profile tools by posture" `Quick test_grok_profile_tools_by_posture

@@ -407,21 +407,32 @@ let boots_with_a_lane_left_empty ?mixed_slots ~path ~emptied_slots () =
   publishes_without ~path ~emptied ~keyed;
   emptied
 
-(* No save writes steps that nobody answers, but an account can be taken out of
-   the file by hand. *)
+(* No save leaves a lane that is on without an answer, but an account can be
+   taken out of the file by hand. An install and the next save go on without
+   the lane as boot does. *)
 let test_a_mandatory_lane_nobody_answers_is_excused () =
-  with_runtime_fixture @@ fun ~path ~boot:_ ~save:_ ->
+  with_runtime_fixture @@ fun ~path ~boot:_ ~save ->
   let emptied, keyed = two_mandatory_lanes () in
-  Fs_compat.save_file path
-    (mixed_runtime_toml
-       ~emptied_step:{|{ service = "codex", model = "gpt-5.6-luna" }|}
-       ~mixed_slots:[ "openai-responses.probe" ]
-       ~emptied ~keyed ());
+  let text =
+    mixed_runtime_toml
+      ~emptied_step:{|{ service = "codex", model = "gpt-5.6-luna" }|}
+      ~mixed_slots:[ "openai-responses.probe" ]
+      ~emptied ~keyed ()
+  in
+  Fs_compat.save_file path text;
   (match Runtime.init_default_degraded_report ~config_path:path with
    | Ok (Runtime.Initialized | Initialized_degraded _) -> ()
    | Error error ->
      failf "boot must not refuse the file: %s" (Runtime.strict_init_error_to_string error));
-  publishes_without ~path ~emptied ~keyed
+  publishes_without ~path ~emptied ~keyed;
+  Server_runtime_bootstrap.check_exact_output_registry ~config_root:(Filename.dirname path) ();
+  match save (text ^ "# an unrelated edit\n") with
+  | Ok { Runtime.exact_output_registry = Exact_output_registry_replaced _; _ } ->
+    let registry = Registry.current () |> require_ok "registry after the save" in
+    check bool "the lane is unavailable after the save too" true
+      (lane_unavailable registry emptied)
+  | Ok _ -> fail "the save did not reach the registry"
+  | Error detail -> failf "a save beside the lane was refused: %s" detail
 
 let test_a_mandatory_lane_of_a_gap_and_a_turned_off_slot_is_excused () =
   with_runtime_fixture @@ fun ~path ~boot:_ ~save:_ ->

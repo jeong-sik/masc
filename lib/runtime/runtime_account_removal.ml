@@ -411,10 +411,16 @@ let remove text ~id =
     @ List.map (fun (keeper, runtime) -> Assignment { keeper; runtime }) assignments
   in
   let* after = Result.map_error (fun errors -> Rejected errors) (Runtime_toml.parse_string edited) in
+  let unanswered file =
+    List.map
+      (fun (job : S.exact_output_lane_decl) -> job.owner)
+      (Runtime_toml_orders.unanswered_jobs file)
+  in
+  let waited owner = List.exists (S.equal_exact_lane_owner owner) (unanswered config) in
   let* () =
-    match Runtime_toml_orders.unanswered_jobs after with
-    | [] -> Ok ()
-    | job :: _ -> Error (Exact_lane_emptied (S.exact_lane_key job.owner))
+    match List.find_opt (fun owner -> not (waited owner)) (unanswered after) with
+    | None -> Ok ()
+    | Some owner -> Error (Exact_lane_emptied (S.exact_lane_key owner))
   in
   (* The saved configuration must match the original with exactly the
      changes described by the plan. *)

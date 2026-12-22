@@ -406,6 +406,8 @@ type materialized_config =
           the binding or its provider), and the ones of the steps this server
           came up past. An exact-lane slot naming one is dropped, not refused
           (RFC exact-lane-walks-one-slot-list §3.2 Q5). *)
+  ; steps_passed_over : order_refusal list
+      (** What the steps of the file ask for that this server goes past. *)
   }
 
 let degrade_loaded_for_missing_catalog
@@ -530,29 +532,38 @@ let degrade_loaded_for_missing_catalog
 
 (* Who asks for the file. [Strict] judges every declaration here. [Save] and
    [Boot] leave a runtime's own declarations to [prepare_degraded_loaded], which
-   first takes out what the catalog has no row for. They part on a step that
-   cannot run and on a job nobody answers: a save refuses the file, and a server
-   that comes up goes past them. *)
+   first takes out what the catalog has no row for. A server that comes up goes
+   past a step that cannot run and a job nobody answers. A save goes past the
+   ones the file on disk has already, and refuses the ones it adds. *)
 type purpose =
   | Strict
-  | Save
+  | Save of { on_disk : unit -> order_refusal list }
   | Boot
 
+let warn_steps_passed_over refusals =
+  List.iter
+    (fun refusal ->
+       let { path; message } : Runtime_toml.parse_error = error_of_order_refusal refusal in
+       Log.Server.warn "%s: %s. This server goes past it" path message)
+    refusals
+;;
+
+(* The runtimes the walks call, and the steps gone past. *)
 let runtimes_that_answer ~purpose cfg runtimes =
-  (match purpose with
-   | Strict | Save ->
-     Runtime_order_admission.check cfg runtimes |> Result.map (fun () -> runtimes, [])
-   | Boot ->
-     Runtime_order_admission.pass_over cfg runtimes
-     |> Result.map (fun { Runtime_order_admission.refusals; runtime_ids } ->
-       List.iter
-         (fun refusal ->
-            let { path; message } : Runtime_toml.parse_error = error_of_order_refusal refusal in
-            Log.Server.warn "%s: %s. This server goes past it" path message)
-         refusals;
-       ( List.filter (fun (r : t) -> not (List.mem r.id runtime_ids)) runtimes
-       , List.map (fun id -> id, Passed_over) runtime_ids )))
-  |> Result.map_error (fun refusals -> Orders_refused refusals)
+  let* passed =
+    (match purpose with
+     | Strict ->
+       Runtime_order_admission.check cfg runtimes
+       |> Result.map (fun () -> Runtime_order_admission.nothing_passed)
+     | Save { on_disk } -> Runtime_order_admission.check_change ~on_disk cfg runtimes
+     | Boot ->
+       let+ passed = Runtime_order_admission.pass_over cfg runtimes in
+       warn_steps_passed_over passed.Runtime_order_admission.refusals;
+       passed)
+    |> Result.map_error (fun refusals -> Orders_refused refusals)
+  in
+  let runs (r : t) = not (List.mem r.id passed.Runtime_order_admission.runtime_ids) in
+  Ok (List.filter runs runtimes, passed)
 ;;
 
 let materialize_config
@@ -567,8 +578,12 @@ let materialize_config
      binding makes a runtime the operator declared not exist, and the messages
      below can only describe an id something else referenced. *)
   let* () = validate_no_dangling_bindings ~dropped_bindings in
-  let* runtimes, passed_over = runtimes_that_answer ~purpose cfg runtimes in
-  let dropped_bindings = passed_over @ dropped_bindings in
+  let* runtimes, { Runtime_order_admission.refusals = steps_passed_over; runtime_ids } =
+    runtimes_that_answer ~purpose cfg runtimes
+  in
+  let dropped_bindings =
+    List.map (fun id -> id, Passed_over) runtime_ids @ dropped_bindings
+  in
   let assignments = cfg.keeper_assignments in
   (* Assignments name a declared lane or a runtime, so they are
      validated with the materialized lanes, like every other route id (#25394).
@@ -692,7 +707,7 @@ let materialize_config
     | Strict ->
       let* () = validate_runtime_max_context runtimes in
       validate_runtime_thinking_requests runtimes
-    | Save | Boot -> Ok ()
+    | Save _ | Boot -> Ok ()
   in
   (* Every runtime on one provider account must declare the account's
      allowance alike: admission keeps one allowance per account. *)
@@ -756,6 +771,7 @@ let materialize_config
           (fun (id, (_ : drop_reason)) ->
              if walked_past ~dropped_bindings id then Some id else None)
           dropped_bindings
+    ; steps_passed_over
     }
   in
   Ok (loaded, cfg.exact_output_lane_decls)
@@ -884,6 +900,8 @@ type loaded_state =
            leaves them out and the startup report names them. *)
   ; turned_off_ids : string list
         (* [materialized_config.turned_off_ids] of the loaded text. *)
+  ; steps_passed_over : order_refusal list
+        (* [materialized_config.steps_passed_over] of the loaded text. *)
   }
 
 let empty_loaded_state : loaded_state =
@@ -907,6 +925,7 @@ let empty_loaded_state : loaded_state =
   ; startup_degradation = None
   ; exact_slots = { gaps = []; emptied_lane_ids = [] }
   ; turned_off_ids = []
+  ; steps_passed_over = []
   }
 
 let loaded_state_ref : loaded_state Atomic.t = Atomic.make empty_loaded_state
@@ -1194,6 +1213,7 @@ let set_loaded
           runtimes
           exact_output_lane_decls
     ; turned_off_ids = loaded.turned_off_ids
+    ; steps_passed_over = loaded.steps_passed_over
     };
   Runtime_typesafeai_policy.publish loaded.typesafeai;
   Runtime_startup_state.note_runtime_loaded ()
@@ -1571,6 +1591,7 @@ let startup_degradation () = (runtime_state ()).startup_degradation
 let startup_degraded () = Option.is_some (startup_degradation ())
 let exact_slot_degradation () = (runtime_state ()).exact_slots
 let exact_slot_body_deadline_gaps () = (exact_slot_degradation ()).gaps
+let steps_passed_over () = (runtime_state ()).steps_passed_over
 
 let default_runtime_id_or_fail () =
   match (runtime_state ()).default_runtime with
@@ -2406,6 +2427,33 @@ let runtime_parse_errors_to_string errs =
   |> String.concat "; "
 ;;
 
+let order_faults (config : Runtime_schema.config) =
+  let runtimes, _ = partition_bindings config config.bindings in
+  match Runtime_order_admission.check config runtimes with
+  | Ok () -> []
+  | Error refusals -> refusals
+;;
+
+(* The clients the jobs of the file would start with no number to keep to. *)
+let undeclared_seats (config : Runtime_schema.config) =
+  let runtimes, _ = partition_bindings config config.bindings in
+  List.filter
+    (fun (job : Runtime_schema.exact_output_lane_decl) -> job.enabled)
+    config.exact_output_lane_decls
+  |> exact_lane_cli_slot_seat_gaps ~runtimes
+;;
+
+(* A file on disk that cannot be read or parsed offers nothing to compare
+   against, so every fault of the new text counts as added. *)
+let order_faults_on_disk ~config_path () =
+  match load_file_result config_path with
+  | Error _ -> []
+  | Ok text ->
+    (match Runtime_toml.parse_string text with
+     | Error _ -> []
+     | Ok config -> order_faults config)
+;;
+
 let materialize_runtime_config_text ~config_path content =
   let* cfg =
     Runtime_toml.parse_string content
@@ -2415,7 +2463,7 @@ let materialize_runtime_config_text ~config_path content =
         config_path
         (runtime_parse_errors_to_string errs))
   in
-  materialize_config ~purpose:Save cfg
+  materialize_config ~purpose:(Save { on_disk = order_faults_on_disk ~config_path }) cfg
   |> Result.map_error (to_diagnostic_text ~config_path)
 ;;
 
@@ -4470,6 +4518,7 @@ let remove_runtime_lane_if_revision ?runtime_config_path ~expected_source_revisi
 type models_edit =
   { receipt : config_commit_receipt
   ; undo : Runtime_models_edit.change list option
+  ; comments_lost : bool
   ; unapplied : string list
   }
 
@@ -4480,7 +4529,7 @@ type models_edit_error =
 
 (* What the loader says of the new text that a screen can point at: a key with
    its path, or a step with its fault. The commit judges the rest. *)
-let admitted_config text =
+let admitted_config ~on_disk text =
   let refused refusals = Models_refused refusals in
   let refused_at errors =
     refused
@@ -4491,16 +4540,14 @@ let admitted_config text =
   in
   let* config = Runtime_toml.parse_string text |> Result.map_error refused_at in
   let runtimes, _ = partition_bindings config config.bindings in
-  let* () =
-    Runtime_order_admission.check config runtimes
+  let* (_ : Runtime_order_admission.passed) =
+    Runtime_order_admission.check_change ~on_disk:(fun () -> on_disk) config runtimes
     |> Result.map_error (fun refusals ->
       refused (List.map (fun refusal -> Runtime_models_edit.Step_at_fault refusal) refusals))
   in
-  match
-    List.filter (fun (job : Runtime_schema.exact_output_lane_decl) -> job.enabled)
-      config.exact_output_lane_decls
-    |> exact_lane_cli_slot_seat_gaps ~runtimes
-  with
+  (* The loader refuses a client without a number whoever asks for the file, so
+     one the file on disk has already is named here like a new one. *)
+  match undeclared_seats config with
   | [] -> Ok config
   | gaps ->
     (* Jobs may call several models of one account, and one number answers for
@@ -4533,13 +4580,34 @@ let edit_models ?runtime_config_path ~expected_source_revision changes =
         Runtime_toml.parse_string content
         |> Result.map_error (fun errors -> failed (runtime_parse_errors_to_string errors))
       in
-      let* { Runtime_models_edit.text; undo } =
+      let* { Runtime_models_edit.text; undo; comments_lost } =
         Runtime_models_edit.plan ~content config changes
         |> Result.map_error (fun refusals -> Models_refused refusals)
       in
-      let* { exact_output_lane_decls = lanes; _ } = admitted_config text in
-      let+ receipt = commit_runtime_config_text ~path text |> Result.map_error failed in
-      { receipt; undo; unapplied = unapplied_exact_lanes ~lanes receipt.exact_output_registry })
+      let on_disk = order_faults config in
+      let* after = admitted_config ~on_disk text in
+      let+ receipt =
+        commit_checked_text_locked ~runtime_config_path:path text
+        |> Result.map_error (function
+          | Config_commit_refused message ->
+            Models_refused [ Runtime_models_edit.Invalid { path = ""; message } ]
+          | Config_commit_write_failed failure ->
+            failed (Fs_compat.atomic_replace_failure_to_string failure))
+      in
+      (* Taking back a repair would add the fault, and a save refuses that. *)
+      let undo =
+        match
+          Runtime_order_admission.beyond (order_faults after) on_disk, undeclared_seats config
+        with
+        | [], [] -> undo
+        | _ :: _, _ | [], _ :: _ -> None
+      in
+      { receipt
+      ; undo
+      ; comments_lost
+      ; unapplied =
+          unapplied_exact_lanes ~lanes:after.exact_output_lane_decls receipt.exact_output_registry
+      })
     |> Result.map_error failed
   in
   match locked.value with

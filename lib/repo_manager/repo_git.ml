@@ -274,7 +274,37 @@ let run_git_raw ~cwd ?(env = []) ?timeout_sec args : (string, string) result =
 let run_git ~cwd ?(env = []) ?timeout_sec args : (string list, string) result =
   Result.map split_lines (run_git_raw ~cwd ~env ?timeout_sec args)
 
-let run_git_read_only_raw ~cwd args = run_git_raw ~cwd ~env:read_only_git_env args
+type exact_read_error =
+  | Git_failed of string
+  | Output_too_large of string
+
+let run_git_read_only_raw ~cwd args =
+  let status, stdout, stderr =
+    Process_eio.run_argv_with_status_split_captured_stdout
+      ~env:(git_env read_only_git_env)
+      (git_argv ~cwd args)
+  in
+  match status with
+  | Unix.WEXITED 0 ->
+    (match stdout with
+     | Process_eio.Untruncated_stdout output -> Ok output
+     | Process_eio.Truncated_stdout _ ->
+       Error
+         (Output_too_large
+            (Printf.sprintf "git %s printed more than one process capture keeps"
+               (String.concat " " args))))
+  | Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _ ->
+    Error (Git_failed (git_failure_detail args status ~stderr))
+
+let run_git_yes_or_no ~cwd args =
+  let status, _stdout, stderr =
+    Process_eio.run_argv_with_status_split ~env:(git_env read_only_git_env) (git_argv ~cwd args)
+  in
+  match status with
+  | Unix.WEXITED 0 -> Stdlib.Ok true
+  | Unix.WEXITED 1 -> Stdlib.Ok false
+  | Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _ ->
+    Stdlib.Error (git_failure_detail args status ~stderr)
 
 let clone ~repository =
   let open Result.Syntax in

@@ -150,10 +150,13 @@ type definition_refusal =
 
 (** Whether an operator's editor opens the definition file of the Keeper of
     engine name [keeper]: the configuration schema and patch, the group
-    assignment, the configuration export and the purge. Their gate admits an Admin and knows no Keeper, and
-    [Operator_admin] on a Person Keeper is nobody's ({!check}), so they ask
-    here. A definition the log names no Keeper for stays open: an operator may
-    have to repair it before it is registered. *)
+    assignment, the configuration export and the purge. Their gate admits an
+    Admin and knows no Keeper, and [Operator_admin] on a Person Keeper is
+    nobody's ({!check}), so they ask here. The waiting inventory asks too: it
+    gives every reader one answer, so it quotes a patch's sentence only in the
+    row of a Keeper whose definition is open here. A definition the log names
+    no Keeper for stays open: an operator may have to repair it before it is
+    registered. *)
 val operator_edits_definition : keeper:string -> (unit, definition_refusal) result
 
 (** One sentence, without a final period, that names [keeper]. *)

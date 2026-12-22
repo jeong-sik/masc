@@ -32,10 +32,11 @@ val valid_tail_order_strings : string list
 
     The answer is what [keeper_caller] may read of the Keeper. Without
     [Private_read] it says whether the Keeper runs, when it last did and how it
-    is set; without [Sandbox_or_stop] it leaves out where the Keeper runs on
-    this host. [withheld] names the parts left out, one inside
-    another as [proactive.last_reason]. A call without a caller is
-    judged by {!Keeper_access.default_in_process_caller}. *)
+    is set; without [Sandbox_or_stop] it leaves out [sandbox_live] and
+    [execution_context], and the internal history and evidence paths of
+    [storage_paths], whose other paths follow [Private_read]. [withheld] names the parts left
+    out, one inside another as [proactive.last_reason]. A call without a caller
+    is judged by {!Keeper_access.default_in_process_caller}. *)
 val handle_keeper_status_config :
   ?keeper_caller:Keeper_access.caller ->
   config:Workspace.config -> agent_name:string -> Yojson.Safe.t -> tool_result

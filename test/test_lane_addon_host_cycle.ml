@@ -1664,6 +1664,108 @@ let test_a_repository_is_read_by_first_parent_commits () =
     let after = member "records" (result_of "g2" worker) |> Yojson.Safe.Util.to_list |> List.map (text "subject") in
     check (list string) "a cursor reads only later commits" [ "add code"; "add the second fragment" ] after)
 
+(* One git process answers many commits, so each shape of commit has to end
+   where the next one begins. *)
+let test_commits_of_every_shape_keep_their_fields () =
+  with_installation ~declaration:repository_granted (fun clock _config worker _ root ->
+    let _first, _second, third = repository root in
+    let dir = Filename.concat root "repos/masc" in
+    let odd = "\nodd name.md" in
+    ignore (git dir [ "commit"; "-q"; "--allow-empty"; "-m"; "change nothing" ]);
+    ignore (git dir [ "merge"; "-q"; "--no-ff"; "-m"; "merge side\n\nwith a body"; "side" ]);
+    write (Filename.concat dir odd) "odd\n";
+    write (Filename.concat dir "plain.md") "plain\n";
+    ignore (git dir [ "add"; "--"; odd; "plain.md" ]);
+    ignore (git dir [ "commit"; "-q"; "-m"; "add two files" ]);
+    worker.listing := [ read ~after:third "s1" "masc-repo" ];
+    publish_lane_change ();
+    await clock (fun () -> delivered "s1" worker);
+    let shape record =
+      ( text "subject" record, text "body" record
+      , member "paths" record |> Yojson.Safe.Util.to_list |> List.map Yojson.Safe.Util.to_string ) in
+    check (list (triple string string (list string))) "subject, body and first-parent paths"
+      [ "change nothing", "", []
+      ; "merge side", "with a body\n", [ "changelog.d/1.md" ]
+      ; "add two files", "", [ odd; "plain.md" ] ]
+      (member "records" (result_of "s1" worker) |> Yojson.Safe.Util.to_list |> List.map shape))
+
+(* A commit without a time, which [git log] prints and nothing can date. It is
+   read by the same git process as the one before it. *)
+let test_an_unreadable_commit_ends_the_page_before_it () =
+  with_installation ~declaration:repository_granted (fun clock config worker _ root ->
+    let _first, _second, third = repository root in
+    let dir = Filename.concat root "repos/masc" in
+    ignore (git dir [ "commit"; "-q"; "--allow-empty"; "-m"; "readable" ]);
+    let readable = git dir [ "rev-parse"; "HEAD" ] in
+    let content = Filename.concat root "commit-without-a-time" in
+    write content
+      (Printf.sprintf
+         "tree %s\nparent %s\nauthor A <a@example.com> 1 +0000\ncommitter A <a@example.com>\n\nno time\n"
+         (git dir [ "rev-parse"; "HEAD^{tree}" ]) readable);
+    ignore (git dir [ "update-ref"; "refs/heads/main"; git dir [ "hash-object"; "-t"; "commit"; "-w"; "--literally"; content ] ]);
+    worker.listing := [ read ~after:third "before" "masc-repo"; read ~after:readable "at" "masc-repo" ];
+    publish_lane_change ();
+    await clock (fun () -> delivered "before" worker && member "waiting" (host_requests config) <> `List []);
+    let page = result_of "before" worker in
+    check (list string) "the commit before it" [ "readable" ]
+      (member "records" page |> Yojson.Safe.Util.to_list |> List.map (text "subject"));
+    check string "the cursor stops there" readable (text "next_cursor" page);
+    check bool "and more is left" true (member "complete" page = `Bool false);
+    check bool "a read that starts at it waits" false (delivered "at" worker);
+    match member "waiting" (host_requests config) with
+    | `List [ waiting ] ->
+      check string "which one" "at" (text "request_id" waiting);
+      check string "and why" "source_unavailable" (text "reason" (member "reason" waiting))
+    | _ -> fail "a read whose first commit cannot be read must wait")
+
+(* A commit whose changed paths alone are more than one process capture keeps:
+   a tree of 2,200 names of 4,000 bytes, written as git stores a tree. *)
+let test_a_commit_of_too_many_paths_comes_without_them () =
+  with_installation ~declaration:repository_granted (fun clock _config worker _ root ->
+    let _first, _second, third = repository root in
+    let dir = Filename.concat root "repos/masc" in
+    let blob = git dir [ "rev-parse"; "HEAD:changelog.d/1.md" ] in
+    let raw_id = String.init 20 (fun i -> Char.chr (int_of_string ("0x" ^ String.sub blob (2 * i) 2))) in
+    let tree = Filename.concat root "tree-of-many-names" in
+    write tree
+      (String.concat ""
+         (List.init 2200 (fun i -> Printf.sprintf "100644 %04d%s\000%s" i (String.make 3996 'n') raw_id)));
+    let tree = git dir [ "hash-object"; "-t"; "tree"; "-w"; "--literally"; tree ] in
+    let many = git dir [ "commit-tree"; tree; "-p"; third; "-m"; "touch many files" ] in
+    let later = git dir [ "commit-tree"; tree; "-p"; many; "-m"; "touch none" ] in
+    ignore (git dir [ "update-ref"; "refs/heads/main"; later ]);
+    worker.listing := [ read ~after:third "p1" "masc-repo" ];
+    publish_lane_change ();
+    await clock (fun () -> delivered "p1" worker);
+    check (list (triple string bool bool)) "the record says that its paths are left out"
+      [ "touch many files", true, true; "touch none", true, false ]
+      (member "records" (result_of "p1" worker) |> Yojson.Safe.Util.to_list
+       |> List.map (fun record ->
+         text "subject" record, member "paths" record = `List [], member "paths_omitted" record = `Bool true)))
+
+(* An object git needs and cannot find stands for any trouble of git's own. It
+   is no answer about the commit or the file, so both reads wait for it. *)
+let test_a_read_waits_while_git_fails () =
+  with_installation ~declaration:repository_granted (fun clock config worker _ root ->
+    let first, second, third = repository root in
+    let dir = Filename.concat root "repos/masc" in
+    let object_file id =
+      Filename.concat dir (Printf.sprintf ".git/objects/%s/%s" (String.sub id 0 2) (String.sub id 2 (String.length id - 2))) in
+    let away = List.map object_file [ second; git dir [ "rev-parse"; third ^ ":changelog.d/2.md" ] ] in
+    List.iter (fun path -> Unix.rename path (path ^ ".away")) away;
+    worker.listing := [ read ~after:first "w1" "masc-repo"; read_file "w2" ~commit:third ~path:"changelog.d/2.md" ];
+    let before = cycles config in
+    publish_lane_change ();
+    await clock (fun () -> cycles config > before);
+    check (list string) "neither is refused" []
+      (List.filter (fun id -> delivered id worker) [ "w1"; "w2" ]);
+    List.iter (fun path -> Unix.rename (path ^ ".away") path) away;
+    publish_lane_change ();
+    await clock (fun () -> delivered "w1" worker && delivered "w2" worker);
+    check (list string) "the cursor was a commit of the branch" [ "add code"; "add the second fragment" ]
+      (member "records" (result_of "w1" worker) |> Yojson.Safe.Util.to_list |> List.map (text "subject"));
+    check string "the file was there" "second fragment\n" (text "content" (result_of "w2" worker)))
+
 let test_a_since_read_compares_commit_times () =
   with_installation ~declaration:repository_granted (fun clock _config worker _ root ->
     let first, _second, third = repository root in
@@ -1686,9 +1788,11 @@ let test_a_file_under_the_grant_is_read_at_a_commit () =
     worker.listing := [ read_file "h1" ~commit:first ~path:"changelog.d/1.md"
                       ; read_file "h2" ~commit:second ~path:"lib/x.ml"
                       ; read_file "h3" ~commit:!side ~path:"changelog.d/1.md"
-                      ; read_file "h4" ~commit:first ~path:"changelog.d/2.md" ];
+                      ; read_file "h4" ~commit:first ~path:"changelog.d/2.md"
+                      ; read_file "h5" ~commit:first ~path:"changelog.d/"
+                      ; read_file "h6" ~commit:first ~path:"changelog.d//1.md" ];
     publish_lane_change ();
-    await clock (fun () -> List.length !(worker.delivered) >= 4);
+    await clock (fun () -> List.length !(worker.delivered) >= 6);
     let file = result_of "h1" worker in
     check string "the file" "file" (text "status" file);
     check string "its bytes" "first fragment\n" (text "content" file);
@@ -1696,7 +1800,9 @@ let test_a_file_under_the_grant_is_read_at_a_commit () =
     check string "retained" (Lane_addon_store.digest "first fragment\n") (text "sha256" file);
     check string "a path outside the grant" "not_allowed" (text "status" (result_of "h2" worker));
     check string "a commit the branch does not reach" "not_allowed" (text "status" (result_of "h3" worker));
-    check string "a file that did not exist then" "not_allowed" (text "status" (result_of "h4" worker)))
+    check string "a file that did not exist then" "not_allowed" (text "status" (result_of "h4" worker));
+    check string "a directory" "not_allowed" (text "status" (result_of "h5" worker));
+    check string "a name git would tidy" "not_allowed" (text "status" (result_of "h6" worker)))
 
 let test_an_unregistered_repository_waits () =
   with_installation ~declaration:repository_granted (fun clock config worker _ _root ->
@@ -2574,6 +2680,13 @@ let () =
     ; ( "repository reads"
       , [ test_case "a repository is read by first-parent commits" `Quick
             test_a_repository_is_read_by_first_parent_commits
+        ; test_case "commits of every shape keep their fields" `Quick
+            test_commits_of_every_shape_keep_their_fields
+        ; test_case "an unreadable commit ends the page before it" `Quick
+            test_an_unreadable_commit_ends_the_page_before_it
+        ; test_case "a commit of too many paths comes without them" `Quick
+            test_a_commit_of_too_many_paths_comes_without_them
+        ; test_case "a read waits while git fails" `Quick test_a_read_waits_while_git_fails
         ; test_case "a since read compares commit times" `Quick test_a_since_read_compares_commit_times
         ; test_case "a file under the grant is read at a commit" `Quick test_a_file_under_the_grant_is_read_at_a_commit
         ; test_case "an unregistered repository waits" `Quick test_an_unregistered_repository_waits

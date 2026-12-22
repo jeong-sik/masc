@@ -114,6 +114,10 @@ module Token_usage : sig
       using the same cumulative reading as final response accounting. *)
   val anthropic_event : observation -> Yojson.Safe.t -> observation * Types.delta_usage
 
+  val empty_usage_object : Yojson.Safe.t -> bool
+  (** True only for one explicitly empty [usage] object. Duplicate fields
+      and objects containing a counter, including zero, are not empty. *)
+
   val cache_changed : t -> before:observation -> observation -> bool
   (** An apparently empty packet can adjust a timing-derived cache read or
       invalidate a write total or a lifetime. *)

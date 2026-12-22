@@ -579,6 +579,12 @@ module Token_usage = struct
   let invalid =
     { input = Invalid; output = Invalid; reasoning = Invalid; cache = Cache_usage.invalid; timing = Invalid }
 
+  let empty_usage_object json =
+    match member "usage" json with
+    | Reported (`Assoc []) -> true
+    | Absent | Invalid | Reported _ -> false
+  ;;
+
   let details json name = nested json name "reasoning_tokens"
 
   let frame codec json =

@@ -342,6 +342,10 @@ let parse_openai_sse_chunk ?on_payload ?on_timings ~streaming_reasoning data_str
                | Some (`List []) ->
                  (match chunk_usage with
                   | None -> Openai_empty
+                  | Some _ when Provider_http_codec.Token_usage.empty_usage_object json ->
+                    (* Metadata was observed above. No reported counter or
+                       choice calls for a message event. *)
+                    Openai_empty
                   | Some _ ->
                     Openai_chunk
                       { chunk_id

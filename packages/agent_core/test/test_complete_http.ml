@@ -6240,7 +6240,10 @@ let test_stream_non_cached_401_budget_and_knob_labels () =
   (* 1. Non-cached streaming 401 retry deducts first-attempt elapsed time from first_event_timeout_s *)
   Eio_main.run (fun env ->
     try
+      Eio.Time.with_timeout_exn env#clock 5.0 @@ fun () ->
       Eio.Switch.run (fun sw ->
+        let clock = Eio_mock.Clock.make () in
+        let first_event_timeout_s = 0.35 in
         let cached_token = ref (Some "fixture-stale-noncached") in
         let invalidations = ref 0 in
         let gen_calls = ref 0 in
@@ -6253,19 +6256,17 @@ let test_stream_non_cached_401_budget_and_knob_labels () =
           in
           if String.equal auth "Bearer fixture-stale-noncached"
           then (
-            Eio.Time.sleep env#clock 0.20;
+            Eio_mock.Clock.set_time clock 0.20;
             Cohttp_eio.Server.respond_string
               ~status:`Unauthorized
               ~body:{|{"error":{"code":401,"message":"expired"}}|}
               ())
           else (
-            Eio.Time.sleep env#clock 0.28;
-            let body =
-              "data: "
-              ^ {|{"candidates":[{"content":{"role":"model","parts":[{"text":"too-late"}]},"finishReason":"STOP"}]}|}
-              ^ "\n\n"
-            in
-            Cohttp_eio.Server.respond_string ~status:`OK ~body ())
+            (* The retry reached the server, so the first request has
+               already spent part of the turn budget. Fire the actual
+               deadline the client armed, keeping these headers pending. *)
+            Eio_mock.Clock.advance clock;
+            Eio.Fiber.await_cancel ())
         in
         let socket =
           Eio.Net.listen env#net ~sw ~backlog:8 ~reuse_addr:true
@@ -6304,8 +6305,8 @@ let test_stream_non_cached_401_budget_and_knob_labels () =
           (Complete.complete_stream
              ~sw
              ~net:env#net
-             ~clock:env#clock
-             ~first_event_timeout_s:0.35
+             ~clock
+             ~first_event_timeout_s
              ~config
              ~messages
              ~on_event:(fun _ -> ())
@@ -6318,6 +6319,8 @@ let test_stream_non_cached_401_budget_and_knob_labels () =
         (match res with
          | Error (Http_client.TimeoutError { phase = Http_client.First_token; _ }) -> ()
          | _ -> fail "non-cached stream 401 retry must deduct elapsed time and time out");
+        check (float 1e-9) "the retry kept the turn's first-event deadline"
+          first_event_timeout_s (Eio.Time.now clock);
         check int "non-cached 401 invalidated once" 1 !invalidations;
         check int "non-cached 401 retried once before hitting deducted budget" 2 !gen_calls;
         Eio.Switch.fail sw Exit)
@@ -7196,19 +7199,14 @@ let test_split_chat_cache () =
     {|"usage":{"prompt_tokens":10,"completion_tokens":2}|} (Some 10) (Some 6)
 ;;
 
-let test_timing_after_done () =
+let chat_after_done trailer verify =
   let body =
     {|data: {"id":"c","model":"m","choices":[{"index":0,"delta":{"content":"ok"},"finish_reason":"stop"}],"usage":{"prompt_tokens":10,"completion_tokens":2}}
 
 data: [DONE]
 
-data: {"choices":[],"timings":{"cache_n":6}}
-
-|}
+data: |} ^ trailer ^ "\n\n"
   in
-  (* The closed event log describes what was known at MessageStop. Keep
-     the trailing timing in the returned receipt without reopening the log
-     or holding back the stop until the socket drains. *)
   Eio_main.run @@ fun env ->
   try Eio.Switch.run @@ fun sw ->
     let url = start_mock_server ~sw ~net:env#net body in
@@ -7220,18 +7218,41 @@ data: {"choices":[],"timings":{"cache_n":6}}
     in
     let result = Complete.complete_stream ~sw ~net:env#net ~config:(make_openai_config url)
         ~messages ~on_event () in
-    (match result.Completion_outcome.result, Complete_stream_acc.finalize_stream_acc replay with
-     | Ok response, Ok events ->
-       check bool "delivered MessageStop" true (Complete_stream_acc.message_stopped replay);
-       check bool "no event after MessageStop" false !after_stop;
-       check (option int) "not reported at stop" None (Types.reported_cache_read_input_tokens events);
-       check (option int) "timing on final receipt" (Some 6)
-         (Types.reported_cache_read_input_tokens response);
-       check (option int) "cache on returned usage" (Some 6)
-         (Option.map (fun (u : Types.api_usage) -> u.cache_read_input_tokens) response.usage)
-     | _ -> fail "a timing after DONE lost the completed response");
+    check bool "delivered MessageStop" true (Complete_stream_acc.message_stopped replay);
+    verify !after_stop result.Completion_outcome.result (Complete_stream_acc.finalize_stream_acc replay);
     Eio.Switch.fail sw Exit
   with Exit -> ()
+;;
+
+let test_timing_after_done () =
+  (* The closed event log describes what was known at MessageStop. Keep
+     the trailing timing in the returned receipt without reopening the log
+     or holding back the stop until the socket drains. *)
+  let verify after_stop result replay =
+    match result, replay with
+    | Ok response, Ok events ->
+      check bool "no event after MessageStop" false after_stop;
+      check (option int) "not reported at stop" None (Types.reported_cache_read_input_tokens events);
+      check (option int) "timing on final receipt" (Some 6)
+        (Types.reported_cache_read_input_tokens response);
+      check (option int) "cache on returned usage" (Some 6)
+        (Option.map (fun (u : Types.api_usage) -> u.cache_read_input_tokens) response.usage)
+    | _ -> fail "a timing after DONE lost the completed response"
+  in
+  List.iter (fun trailer -> chat_after_done trailer verify)
+    [ {|{"choices":[],"timings":{"cache_n":6}}|}
+    ; {|{"choices":[],"usage":{},"timings":{"cache_n":6}}|}
+    ; {|{"choices":[],"usage":null,"timings":{"cache_n":6}}|} ]
+;;
+
+let test_message_after_done () =
+  let verify _ result _ =
+    match result with Error _ -> () | Ok _ -> fail "accepted a message after DONE"
+  in
+  List.iter (fun trailer -> chat_after_done trailer verify)
+    [ {|{"choices":[],"usage":{"completion_tokens":0},"timings":{"cache_n":6}}|}
+    ; {|{"choices":[],"usage":{},"usage":{"completion_tokens":0}}|}
+    ; {|{"choices":[{"index":0,"delta":{"content":"late"}}]}|} ]
 ;;
 
 let test_last_cache_frame () =
@@ -8393,6 +8414,7 @@ let () =
         ; test_case "stream cache observations" `Quick (test_chat_cache_observations true)
         ; test_case "split cache" `Quick test_split_chat_cache
         ; test_case "timing after DONE preserves completed Chat" `Quick test_timing_after_done
+        ; test_case "real usage or content after DONE still fails" `Quick test_message_after_done
         ; test_case "last cache evidence reaches replay" `Quick test_last_cache_frame
         ; test_case "Anthropic cache observations" `Quick test_anthropic_cache_observations
         ; test_case "split Gemini token counters" `Quick test_split_gemini_usage

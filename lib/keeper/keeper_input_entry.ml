@@ -35,7 +35,11 @@ let speaker_writer ~accounts_off ~dashboard_sender ~surface ~reply_to = function
     (match dashboard_sender with
      | Some person -> Spoken (Laws.Masc_person person)
      | None -> Spoken (if accounts_off () then Laws.Operator_console else Laws.Unknown_writer))
+  (* A guest wrote in the same chat as any other account, so the writer
+     comes from the same account facts. *)
   | Keeper_input_speaker.External
+      { Keeper_input_speaker.user_id; channel = (_ : string); user_name = (_ : string option) }
+  | Keeper_input_speaker.Guest
       { Keeper_input_speaker.user_id; channel = (_ : string); user_name = (_ : string option) } ->
     (match surface, user_id with
      | Surface_ref.Slack _, (Some _ | None) ->
@@ -136,7 +140,8 @@ let reply_value (channel : Channel.t) =
 let speaker_value = function
   | Keeper_input_speaker.Person Keeper_input_speaker.Owner -> "local_request"
   | Keeper_input_speaker.Person
-      (Keeper_input_speaker.Keeper _ | Keeper_input_speaker.External _ | Keeper_input_speaker.Agent_session _)
+      ( Keeper_input_speaker.Keeper _ | Keeper_input_speaker.External _
+      | Keeper_input_speaker.Guest _ | Keeper_input_speaker.Agent_session _ )
   | Keeper_input_speaker.Host_prompt _ as speaker ->
     Keeper_input_speaker.header_value (Keeper_input_speaker.Present speaker)
 

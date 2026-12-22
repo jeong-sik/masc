@@ -914,8 +914,8 @@ let accept_event ~app ~bot_user_id ~context_cache ~dispatch_for_delivery ~clock
       Slack_observability.Ignored;
     None
   | Gw.App_mention
-      { channel_id; thread_ts; user_id; text; ts; bot_id = None; files; team_id = event_team_id
-      ; sender_team_id } ->
+      { channel_id; thread_ts; user_id; user_name; text; ts; bot_id = None; files
+      ; team_id = event_team_id; sender_team_id } ->
     let written_text = text in
     let text = Gw.text_with_files ~text ~files in
     Slack_observability.record_gateway_event ~route:Slack_observability.Triggered
@@ -923,7 +923,7 @@ let accept_event ~app ~bot_user_id ~context_cache ~dispatch_for_delivery ~clock
     Some
       (accept_inbound ~app ~bot_user_id ~context_cache ~dispatch_for_delivery ~clock
          ~base_dir ~team_id ~event_team_id ~channel_id
-         ~thread_ts ~user_id ~sender_team_id ~user_name:None ~text ~written_text ~files ~ts
+         ~thread_ts ~user_id ~sender_team_id ~user_name ~text ~written_text ~files ~ts
          ~mentions_bot:true
          ~is_app_mention:true
          ~conversation:None ~context_entities:[])
@@ -955,7 +955,10 @@ let resolve_event_identity ?user_directory (ev : Gw.slack_event) =
   | Gw.Message_create ({ user_id; user_name; _ } as message) ->
     Gw.Message_create
       { message with user_name = resolved_user_name ?user_directory ~user_id user_name }
-  | Gw.App_mention _ | Gw.Reaction_added _ | Gw.Agent_session_stopped _
+  | Gw.App_mention ({ user_id; user_name; _ } as mention) ->
+    Gw.App_mention
+      { mention with user_name = resolved_user_name ?user_directory ~user_id user_name }
+  | Gw.Reaction_added _ | Gw.Agent_session_stopped _
   | Gw.Feedback_given _ | Gw.Tool_approval_action _ | Gw.App_home_opened _
   | Gw.App_context_changed _ | Gw.Agent_session_title_changed _
   | Gw.Ignored_event _ -> ev
@@ -1037,7 +1040,10 @@ let remember_resolved_names ~base_dir (ev : Gw.slack_event) =
   | Gw.Message_create ({ user_id; user_name; _ } as message) ->
     Gw.Message_create
       { message with user_name = remembered_user_name ~base_dir ~user_id user_name }
-  | Gw.App_mention _ | Gw.Reaction_added _ | Gw.Agent_session_stopped _
+  | Gw.App_mention ({ user_id; user_name; _ } as mention) ->
+    Gw.App_mention
+      { mention with user_name = remembered_user_name ~base_dir ~user_id user_name }
+  | Gw.Reaction_added _ | Gw.Agent_session_stopped _
   | Gw.Feedback_given _ | Gw.Tool_approval_action _ | Gw.App_home_opened _
   | Gw.App_context_changed _ | Gw.Agent_session_title_changed _
   | Gw.Ignored_event _ -> ev

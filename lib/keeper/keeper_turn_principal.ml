@@ -24,6 +24,24 @@ let slack_route_decision ~keeper_name (route : Keeper_continuation_channel.t opt
   | None -> None
 ;;
 
+type chat_writer = Authz_types.User_id.t Slack_turn_admission_laws.writer
+
+let chat_writer ~keeper_name route : chat_writer =
+  match slack_route_decision ~keeper_name route with
+  | None -> Slack_turn_admission_laws.Not_slack
+  | Some (Slack_sender_access.Linked_and_allowed person) -> Slack_turn_admission_laws.Allowed person
+  | Some (Slack_sender_access.Guest { grant = _; linked = _ }) -> Slack_turn_admission_laws.Guest
+  | Some
+      ( Slack_sender_access.Not_linked
+      | Slack_sender_access.Linked_not_allowed (_ : Slack_sender_access.refusal)
+      | Slack_sender_access.Guest_refused { linked = _; refusal = _ } ) ->
+    Slack_turn_admission_laws.Refused
+  | Some (Slack_sender_access.Zone_uncertain (_ : Authz_zone.uncertain)) ->
+    Slack_turn_admission_laws.Zone_unreadable
+  | Some Slack_sender_access.Links_not_in_force -> Slack_turn_admission_laws.Links_off
+  | Some Slack_sender_access.No_access_environment -> Slack_turn_admission_laws.No_environment
+;;
+
 let speaker ~(walk_owner : Keeper_turn_driver.walk_owner)
     ~(input_speaker : Keeper_input_speaker.t) ~dashboard_sender ~accounts_off ~channel_person
   : Authz_types.User_id.t Laws.speaker
@@ -38,6 +56,9 @@ let speaker ~(walk_owner : Keeper_turn_driver.walk_owner)
      | Keeper_input_speaker.Person Keeper_input_speaker.Owner -> Laws.Dashboard (Some owner, false)
      | Keeper_input_speaker.Person (Keeper_input_speaker.External _) ->
        Laws.Linked_channel_person owner
+     (* A guest is no person of the account log that this turn may act
+        for, whatever its link: the turn has nobody to act for. *)
+     | Keeper_input_speaker.Person (Keeper_input_speaker.Guest _) -> Laws.Unverified_channel_person
      | Keeper_input_speaker.Person (Keeper_input_speaker.Keeper _) -> Laws.Keeper_sender Laws.Nobody
      | Keeper_input_speaker.Person (Keeper_input_speaker.Agent_session _) -> Laws.Agent_session)
   | Keeper_turn_driver.Fleet_keeper_turn _ | Keeper_turn_driver.Fork_walk _
@@ -56,6 +77,7 @@ let speaker ~(walk_owner : Keeper_turn_driver.walk_owner)
        (match channel_person () with
         | Some person -> Laws.Linked_channel_person person
         | None -> Laws.Unverified_channel_person)
+     | Keeper_input_speaker.Person (Keeper_input_speaker.Guest _) -> Laws.Unverified_channel_person
      | Keeper_input_speaker.Person (Keeper_input_speaker.Keeper _) -> Laws.Keeper_sender Laws.Nobody
      | Keeper_input_speaker.Person (Keeper_input_speaker.Agent_session _) -> Laws.Agent_session)
 ;;
@@ -97,19 +119,16 @@ type turn_speaker =
   | Spoke of Keeper_input_speaker.t
   | Resumes of Keeper_input_speaker.t
 
-let of_turn ~keeper_name ~walk_owner ~turn_speaker ~dashboard_sender ~continuation_channel =
+let of_turn ~walk_owner ~turn_speaker ~dashboard_sender ~chat_writer =
   let channel_person () =
-    match slack_route_decision ~keeper_name continuation_channel with
-    | Some (Slack_sender_access.Linked_and_allowed person) -> Some person
-    | Some
-        ( Slack_sender_access.Not_linked
-        | Slack_sender_access.Linked_not_allowed (_ : Slack_sender_access.refusal)
-        | Slack_sender_access.Guest { grant = _; linked = _ }
-        | Slack_sender_access.Guest_refused { linked = _; refusal = _ }
-        | Slack_sender_access.Links_not_in_force
-        | Slack_sender_access.Zone_uncertain (_ : Authz_zone.uncertain)
-        | Slack_sender_access.No_access_environment )
-    | None -> None
+    match Lazy.force chat_writer with
+    | Slack_turn_admission_laws.Allowed person -> Some person
+    | Slack_turn_admission_laws.Guest
+    | Slack_turn_admission_laws.Refused
+    | Slack_turn_admission_laws.Zone_unreadable
+    | Slack_turn_admission_laws.Links_off
+    | Slack_turn_admission_laws.No_environment
+    | Slack_turn_admission_laws.Not_slack -> None
   in
   let dashboard_sender = dashboard_sender_now dashboard_sender in
   let principal_of_speaker input_speaker =

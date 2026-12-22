@@ -130,6 +130,7 @@ val handle_keeper_msg_admitted :
   ?approval_gate:Keeper_tool_approval_gate.t ->
   ?event_bus:Agent_core.Event_bus.t ->
   ?continuation_channel:Keeper_continuation_channel.t ->
+  chat_writer:Keeper_turn_principal.chat_writer ->
   _ Keeper_types_profile.context ->
   Keeper_invocation_contract.direct_message ->
   dispatch
@@ -141,7 +142,9 @@ val handle_keeper_msg_admitted :
     has chosen a runtime, and ends before any runtime runs when it cannot
     (RFC a-turn-that-read-others-text-asks-before-acting-outward §3.5).
     [input_marker] is the mark the host lines of its rendered input open
-    with; the turn names it in the Admitted Request Source. *)
+    with; the turn names it in the Admitted Request Source. [chat_writer] is
+    the chat writer the route judged when it built [input_speaker]; the turn
+    owner and the principal read that same judgment. *)
 
 (** Stop a running keeper agent. *)
 val handle_keeper_down :

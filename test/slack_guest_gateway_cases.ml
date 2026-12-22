@@ -193,7 +193,7 @@ let a_guest_s_message_is_written_once () =
     (Rig.receipt_label
        (rig.submit
           (Gw.App_mention
-             { channel_id = Rig.channel; thread_ts = None; user_id = guest
+             { channel_id = Rig.channel; thread_ts = None; user_id = guest; user_name = None
              ; text = "wake the keeper"; ts; bot_id = None; files = []; team_id = Some Rig.host_team
              ; sender_team_id = Some Rig.team })));
   rig.drain ();

@@ -397,12 +397,14 @@ let dm_route ?(sender_team_id = Some team) account =
 ;;
 
 (* The owner check of a queued Slack message's turn, which carries no
-   dashboard person. *)
+   dashboard person. The writer is read the way the server reads it when it
+   prepares the turn. *)
 let turn_owner ?route keeper =
   match
     Keeper_agent_run.resolve_turn_walk_owner ~keeper_name:keeper
       ~turn_kind:Turn_record.Direct ~wake_reason:(Some Keeper_registry.Chat_request)
-      ~person_caller:None ~continuation_channel:route
+      ~person_caller:None
+      ~chat_writer:(lazy (Keeper_turn_principal.chat_writer ~keeper_name:keeper route))
   with
   | Ok (Keeper_turn_driver.Person_keeper_turn { owner; _ }) ->
     "person " ^ Authz_types.User_id.to_string owner
@@ -446,8 +448,8 @@ let an_unlink_while_the_message_waits_stops_the_turn () =
     check string "unlinked before it started" "refused" (turn_owner ~route person_keeper))
 ;;
 
-(* A guest is answered outside the Keeper's turns: a queued message of an
-   account that is now a guest starts no turn. *)
+(* A person Keeper does not take a guest's turn yet: a queued message of an
+   account that is now its guest starts no turn. *)
 let a_guest_s_message_starts_no_turn () =
   with_installation (fun t ->
     grant t ~author:t.worker_user_id ~keeper:person_keeper (person_subject "U0STRANGER");
@@ -456,10 +458,76 @@ let a_guest_s_message_starts_no_turn () =
     check string "the turn" "refused" (turn_owner ~route:(dm_route "U0STRANGER") person_keeper))
 ;;
 
-let an_operator_keeper_s_turn_does_not_read_the_route () =
+(* An Operator Keeper reads its writer too (RFC
+   a-slack-guest-speaks-in-the-keepers-chat-queue §3.4): a writer it allows
+   and its guest run its turn, and a writer it refuses starts none. A turn
+   with no chat route runs as before. *)
+let an_operator_keeper_s_turn_reads_its_writer () =
+  with_installation (fun t ->
+    check string "the Admin's DM" "fleet" (turn_owner ~route:(dm_route "U0ADMIN1") operator_keeper);
+    check string "a member it refuses" "refused"
+      (turn_owner ~route:(dm_route "U0MEMBER1") operator_keeper);
+    check string "a stranger" "refused" (turn_owner ~route:(dm_route "U0STRANGER") operator_keeper);
+    check string "no route" "fleet" (turn_owner operator_keeper);
+    grant t ~author:t.admin_user_id ~keeper:operator_keeper (person_subject "U0STRANGER");
+    check string "the stranger, now its guest" "fleet"
+      (turn_owner ~route:(dm_route "U0STRANGER") operator_keeper);
+    (match
+       Authz_slack_guest.revoke t.zone ~author:t.admin_user_id
+         (get (Authz_types.Slack_guest_grant_id.of_string ("grant-" ^ operator_keeper)))
+     with
+     | Ok () -> ()
+     | Error error -> failf "the revoke was refused: %s" (Authz_slack_guest.error_to_string error));
+    check string "the guest's grant revoked before the turn" "refused"
+      (turn_owner ~route:(dm_route "U0STRANGER") operator_keeper))
+;;
+
+(* An Operator Keeper that cannot read the zone does not know whether the
+   writer is its guest, so it refuses the turn as uncertain. A turn with no
+   chat writer to judge runs as before. *)
+let an_operator_keeper_refuses_a_turn_it_cannot_place () =
   with_installation (fun t ->
     ignore (t : F.t);
-    check string "the Admin's DM" "fleet" (turn_owner ~route:(dm_route "U0ADMIN1") operator_keeper))
+    let judged writer =
+      match
+        Keeper_agent_run.resolve_turn_walk_owner ~keeper_name:operator_keeper
+          ~turn_kind:Turn_record.Direct ~wake_reason:(Some Keeper_registry.Chat_request)
+          ~person_caller:None ~chat_writer:(Lazy.from_val writer)
+      with
+      | Ok (Keeper_turn_driver.Fleet_keeper_turn _) -> "fleet"
+      | Ok (_ : Keeper_turn_driver.walk_owner) -> "another walk"
+      | Error error -> Agent_core.Error.to_string error
+    in
+    let uncertain =
+      Agent_core.Error.to_string
+        (Keeper_turn_driver.account_refused
+           (Runtime_account_access.Turn_refused
+              (Authz_keeper_turn.Denied Authz_decision.Authorization_uncertain)))
+    in
+    check string "a zone it cannot read" uncertain (judged Slack_turn_admission_laws.Zone_unreadable);
+    check string "no chat writer" "fleet" (judged Slack_turn_admission_laws.Not_slack);
+    check bool "an Autonomous turn reads no writer" true
+      (match
+         Keeper_agent_run.resolve_turn_walk_owner ~keeper_name:operator_keeper
+           ~turn_kind:Turn_record.Autonomous ~wake_reason:(Some Keeper_registry.Proactive_tick)
+           ~person_caller:None
+           ~chat_writer:(lazy (fail "an Autonomous turn forced the chat writer"))
+       with
+       | Ok (Keeper_turn_driver.Fleet_keeper_turn _) -> true
+       | Ok (_ : Keeper_turn_driver.walk_owner) | Error (_ : Agent_core.Error.t) -> false))
+;;
+
+(* A person Keeper's turn with no masc person and a route that is not
+   Slack's names nobody it could run as. *)
+let a_person_keeper_s_turn_from_another_connector_starts_no_turn () =
+  with_installation (fun t ->
+    ignore (t : F.t);
+    let route =
+      get
+        (Keeper_continuation_channel.discord ~guild_id:(Some "G1") ~channel_id:"C1"
+           ~parent_channel_id:None ~thread_id:None ~user_id:"D0MEMBER1" ())
+    in
+    check string "a Discord route" "refused" (turn_owner ~route person_keeper))
 ;;
 
 (* ---- who wrote: Outside_text_writer on the same zone ---- *)
@@ -770,6 +838,11 @@ let slack_speaker account =
        { channel = "slack"; user_id = Some account; user_name = None })
 ;;
 
+let guest_speaker account =
+  Keeper_input_speaker.Person
+    (Keeper_input_speaker.Guest { channel = "slack"; user_id = Some account; user_name = None })
+;;
+
 (* Who spoke decides the principal without a zone. A case that needs
    neither the console nor a channel's person does not ask for them. *)
 let the_speaker_decides_the_principal () =
@@ -833,10 +906,10 @@ let the_speaker_decides_the_principal () =
 ;;
 
 let turn_principal ?resumes ?dashboard_sender ~route ~input_speaker keeper =
+  let chat_writer = lazy (Keeper_turn_principal.chat_writer ~keeper_name:keeper (Some route)) in
   match
     Keeper_agent_run.resolve_turn_walk_owner ~keeper_name:keeper ~turn_kind:Turn_record.Direct
-      ~wake_reason:(Some Keeper_registry.Chat_request) ~person_caller:None
-      ~continuation_channel:(Some route)
+      ~wake_reason:(Some Keeper_registry.Chat_request) ~person_caller:None ~chat_writer
   with
   | Error (_ : Agent_core.Error.t) -> "refused"
   | Ok walk_owner ->
@@ -846,8 +919,7 @@ let turn_principal ?resumes ?dashboard_sender ~route ~input_speaker keeper =
       | None -> Keeper_turn_principal.Spoke input_speaker
     in
     principal_label
-      (Keeper_turn_principal.of_turn ~keeper_name:keeper ~walk_owner ~turn_speaker
-         ~dashboard_sender ~continuation_channel:(Some route))
+      (Keeper_turn_principal.of_turn ~walk_owner ~turn_speaker ~dashboard_sender ~chat_writer)
 ;;
 
 (* An Operator Keeper's turn whose speaker has no Slack route to judge. *)
@@ -858,24 +930,29 @@ let fleet_principal
     ()
   =
   principal_label
-    (Keeper_turn_principal.of_turn ~keeper_name:operator_keeper
+    (Keeper_turn_principal.of_turn
        ~walk_owner:(Keeper_turn_driver.Fleet_keeper_turn { keeper_name = operator_keeper })
-       ~turn_speaker:(turn_speaker input_speaker) ~dashboard_sender ~continuation_channel:None)
+       ~turn_speaker:(turn_speaker input_speaker) ~dashboard_sender
+       ~chat_writer:(lazy Slack_turn_admission_laws.Not_slack))
 ;;
 
 (* A Slack turn of an Operator Keeper works for the person the link names
-   when that person may talk to the Keeper, and for nobody otherwise. The
-   owner's Slack turn of their own Keeper works for the owner. *)
+   when that person may talk to the Keeper. A writer it refuses opens no
+   turn, and its guest's turn works for nobody. The owner's Slack turn of
+   their own Keeper works for the owner. *)
 let a_slack_turn_works_for_the_linked_person () =
   with_installation (fun t ->
-    let slack_turn account keeper =
-      turn_principal ~route:(dm_route account) ~input_speaker:(slack_speaker account) keeper
+    let slack_turn ?(input_speaker = slack_speaker) account keeper =
+      turn_principal ~route:(dm_route account) ~input_speaker:(input_speaker account) keeper
     in
     check string "the Admin, an Operator Keeper" (person t.admin_user_id)
       (slack_turn "U0ADMIN1" operator_keeper);
-    check string "a member the Operator Keeper refuses" "nobody"
+    check string "a member the Operator Keeper refuses" "refused"
       (slack_turn "U0MEMBER1" operator_keeper);
-    check string "a stranger" "nobody" (slack_turn "U0STRANGER" operator_keeper);
+    check string "a stranger" "refused" (slack_turn "U0STRANGER" operator_keeper);
+    grant t ~author:t.admin_user_id ~keeper:operator_keeper (person_subject "U0STRANGER");
+    check string "the stranger, now a guest" "nobody"
+      (slack_turn ~input_speaker:guest_speaker "U0STRANGER" operator_keeper);
     check string "the owner, their Keeper" (person t.worker_user_id)
       (slack_turn "U0MEMBER1" person_keeper))
 ;;
@@ -959,8 +1036,10 @@ let the_dashboard_sender_travels_with_the_operation () =
 ;;
 
 (* An official-client resume works for the principal of the turn it
-   continues, judged again: a link removed in between leaves it nobody.
-   Without that turn's speaker it works for nobody. *)
+   continues, judged again. A link removed in between refuses the turn on
+   an Operator Keeper (RFC a-slack-guest-speaks-in-the-keepers-chat-queue
+   §3.4); a writer who is now its guest resumes it for nobody. Without that
+   turn's speaker it works for nobody. *)
 let a_resume_works_for_the_turn_it_continues () =
   with_installation (fun t ->
     let resume = Keeper_input_speaker.Host_prompt Keeper_input_speaker.Official_client_resume in
@@ -978,7 +1057,9 @@ let a_resume_works_for_the_turn_it_continues () =
      with
      | Ok () -> ()
      | Error error -> failf "the unlink was refused: %s" (Authz_slack_link.error_to_string error));
-    check string "the Admin unlinked before the resume" "nobody" (resume_admin ()))
+    check string "the Admin unlinked before the resume" "refused" (resume_admin ());
+    grant t ~author:t.admin_user_id ~keeper:operator_keeper (person_subject "U0ADMIN1");
+    check string "the unlinked Admin, now a guest" "nobody" (resume_admin ()))
 ;;
 
 let () =
@@ -1004,7 +1085,10 @@ let () =
         ; test_case "anyone else" `Quick an_account_that_is_not_the_owner_starts_no_turn
         ; test_case "unlinked while queued" `Quick an_unlink_while_the_message_waits_stops_the_turn
         ; test_case "a guest" `Quick a_guest_s_message_starts_no_turn
-        ; test_case "an Operator Keeper" `Quick an_operator_keeper_s_turn_does_not_read_the_route
+        ; test_case "an Operator Keeper" `Quick an_operator_keeper_s_turn_reads_its_writer
+        ; test_case "an unreadable zone" `Quick an_operator_keeper_refuses_a_turn_it_cannot_place
+        ; test_case "another connector" `Quick
+            a_person_keeper_s_turn_from_another_connector_starts_no_turn
         ] )
     ; ( "writer"
       , [ test_case "a mixed thread" `Quick a_mixed_thread_names_each_writer

@@ -1254,6 +1254,31 @@ let test_a_host_prompt_does_not_become_the_intent () =
   check string "the intent is the person's request" "ask w#1" anchor.active_intent
 ;;
 
+(* A guest's request is a person's request too (RFC
+   a-slack-guest-speaks-in-the-keepers-chat-queue §3.2): a guest asking in
+   the middle of the owner's work becomes the intent, as a short word of the
+   owner's would. *)
+let test_a_guest_request_becomes_the_intent () =
+  with_pool
+  @@ fun () ->
+  with_keepers_dir
+  @@ fun keepers_dir ->
+  let guest =
+    Keeper_input_speaker.Person
+      (Keeper_input_speaker.Guest
+         { Keeper_input_speaker.channel = "slack"; user_id = Some "U042"; user_name = None })
+  in
+  let history =
+    agent_core_turn ~turn:"g#1" ~prompt:"ask g#1" ~answer:"answer g#1" ()
+    @ [ message ~metadata:(said_by guest "g#2") Agent_core.Types.User
+          [ Agent_core.Types.Text "guest asks g#2" ]
+      ; message Agent_core.Types.Assistant [ Agent_core.Types.Text "answer g#2" ]
+      ]
+  in
+  let anchor = committed (compact ~keepers_dir ~keeper_id:"guest-intent" ~prefix:4 history) in
+  check string "the guest's request is the intent" "guest asks g#2" anchor.active_intent
+;;
+
 (* D2: a batch with no person request reads the archive, newest first,
    instead of carrying the previous anchor's string on. *)
 let test_the_intent_comes_from_the_archive_when_a_batch_has_none () =
@@ -2729,6 +2754,8 @@ let () =
             test_epoch_listener_receives_the_workspace
         ; test_case "a host prompt does not become the intent" `Quick
             test_a_host_prompt_does_not_become_the_intent
+        ; test_case "a guest request becomes the intent" `Quick
+            test_a_guest_request_becomes_the_intent
         ; test_case "the intent comes from the archive when a batch has none" `Quick
             test_the_intent_comes_from_the_archive_when_a_batch_has_none
         ; test_case "an unattributed input does not become the intent" `Quick

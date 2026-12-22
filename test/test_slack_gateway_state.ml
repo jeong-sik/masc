@@ -213,6 +213,7 @@ let test_app_mention_is_a_mention () =
       { channel_id = "C1"
       ; thread_ts = None
       ; user_id = "U1"
+      ; user_name = None
       ; text = "hey"
       ; ts = "1"
       ; bot_id = None
@@ -236,7 +237,8 @@ let test_user_only_narrows_an_app_mention () =
       (S.Envelope_received
          (env_events_api ~envelope_id:"E4"
             (S.App_mention
-               { channel_id = "C1"; thread_ts = None; user_id = user; text = "<@UBOT> hi"
+               { channel_id = "C1"; thread_ts = None; user_id = user; user_name = None
+               ; text = "<@UBOT> hi"
                ; ts = "1"; bot_id = None; files = []; team_id = None; sender_team_id = None
                })))
   in

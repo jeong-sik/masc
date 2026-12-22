@@ -12,7 +12,9 @@ val make :
 (** [content] becomes the first Text Display. Mention and attachment IDs
     are supplied by the surface after its ordinary validation. A component
     refers to an approved file as [attachment://<attachment_id>]. Unplaced
-    uploads are displayed at the end. The whole post must fit one message. *)
+    uploads are displayed at the end. The whole post must fit one message.
+    Validation errors locate malformed fields in the authored layout,
+    before the generated message prefix and file displays. *)
 
 val authored : t -> Yojson.Safe.t list
 (** The exact component argument for approval, excluding generated fields. *)

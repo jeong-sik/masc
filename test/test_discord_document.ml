@@ -70,6 +70,30 @@ let callbacks () =
   refused (present [ display "\xff" ])
 ;;
 
+let shape_diagnostics () =
+  let reports input detail =
+    match make (json input) with
+    | Ok _ -> fail "malformed document was accepted"
+    | Error actual -> check string "only the schema and location are reported"
+        ("Discord components: " ^ detail) actual
+  in
+  reports {|[{"type":14},{"type":17,"components":[
+    {"type":10,"content":"private","content":"again"}]}]|}
+    "components[1].components[0] (type 10) — duplicate field content";
+  reports {|[{"type":12,"items":[{"media":{"url":"https://example.org"}},
+    {"media":{"url":"https://example.org","private-key":"private-value"}}]}]|}
+    "components[0].items[1].media (type 12) — unknown field #2. Allowed fields are url";
+  reports {|[{"type":9,"components":[{"type":10,"content":"a"}],
+    "accessory":{"type":11,"media":{"url":"a","url":"b"}}}]|}
+    "components[0].accessory.media (type 11) — duplicate field url";
+  reports {|[{"type":1,"components":[{"type":2,"style":5,"style":2}]}]|}
+    "components[0].components[0] (type 2) — duplicate field style";
+  reports {|[{"type":17,"components":[{"type":10,"type":11}]}]|}
+    "components[0].components[0] — duplicate field type";
+  reports {|[{"type":17,"components":[{"type":1234567}]}]|}
+    "components[0].components[0] — missing or unsupported component type"
+;;
+
 let text_boundary () =
   let value n = String.concat "" (List.init n (fun _ -> "봄")) in
   let present n = present ~users:["9"] ~content:"제목" [display (value n)] in
@@ -138,6 +162,7 @@ let () =
     [ "layout",
       [ test_case "visible text and declared links" `Quick projection
       ; test_case "invalid placements and response controls" `Quick callbacks
+      ; test_case "field errors locate the component without echoing input" `Quick shape_diagnostics
       ; test_case "text limit includes prefixed mentions" `Quick text_boundary
       ; test_case "component limit includes nested children and files" `Quick component_boundary
       ; test_case "menu entries across groups" `Quick overflow ]

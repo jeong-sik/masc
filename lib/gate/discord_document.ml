@@ -13,7 +13,21 @@ type usage =
   ; refs : (string * placement) list }
 
 let empty = { nodes = 0; characters = 0; actions = 0; refs = [] }
-let error detail = Error ("Discord components: " ^ detail)
+(* Keep diagnostics relative to the authored array, before the generated
+   summary and file displays. Only schema names enter a path. *)
+type subject = Field | Unknown_type | Component of int
+type problem = { path : string list; subject : subject; detail : string }
+let error detail = Error { path = []; subject = Field; detail }
+let at key issue = { issue with path = key :: issue.path }
+let explain check =
+  Result.map_error (fun { path; subject; detail } ->
+    let location = match subject with
+      | Field | Unknown_type -> String.concat "." path
+      | Component n -> Printf.sprintf "%s (type %d)" (String.concat "." path) n
+    in
+    "Discord components: " ^ (if location = "" then detail else location ^ " — " ^ detail))
+    (check ())
+;;
 let ensure ok detail = if ok then Ok () else error detail
 
 let merge a b =
@@ -29,16 +43,24 @@ let within ~limit text =
   String.trim text <> "" && String_util.is_valid_utf8 text && String_util.utf8_length text <= limit
 ;;
 
+let repeated key = error ("duplicate field " ^ key)
+
 let shape allowed = function
   | `Assoc fields ->
-    let rec unique remaining = function
+    let rec unique position remaining = function
       | [] -> Ok ()
       | (key, _) :: tail ->
-        if List.mem key remaining
-        then unique (List.filter (fun k -> not (String.equal key k)) remaining) tail
-        else error "unexpected or repeated field"
+        if List.mem key remaining then
+          unique (position + 1) (List.filter (fun k -> not (String.equal key k)) remaining) tail
+        else
+          (* The unexpected name itself may contain a private value. *)
+          match List.find_opt (String.equal key) allowed with
+          | Some name -> repeated name
+          | None ->
+            error (Printf.sprintf "unknown field #%d. Allowed fields are %s"
+                     position (String.concat ", " allowed))
     in
-    unique allowed fields
+    unique 1 allowed fields
   | _ -> error "expected an object"
 ;;
 
@@ -59,23 +81,25 @@ let integer lo hi = function `Int n -> lo <= n && n <= hi | _ -> false
 let short limit = function `String value -> within ~limit value | _ -> false
 let description = function `Null -> true | other -> short C.description_limit other
 
-let many ~limit values f =
+let many ~key ~limit values f =
   match values with
   | `List (_ :: _ as items) when List.compare_length_with items limit <= 0 ->
-    let rec loop used = function
+    let rec loop index used = function
       | [] -> Ok used
       | item :: rest ->
-        let* current = f item in
+        let* current =
+          Result.map_error (fun err -> at (Printf.sprintf "%s[%d]" key index) err) (f item)
+        in
         let* next = merge used current in
-        loop next rest
+        loop (index + 1) next rest
     in
-    loop empty items
+    loop 0 empty items
   | _ -> error (Printf.sprintf "expected a list with 1 to %d entries" limit)
 ;;
 
 let children ?(limit = C.max_components) key node f =
   match W.field key node with
-  | Some values -> many ~limit values f
+  | Some values -> many ~key ~limit values f
   | None -> error ("missing " ^ key)
 ;;
 
@@ -99,8 +123,8 @@ let media_ref use key node =
   match W.field key node with
   | None -> error ("missing " ^ key)
   | Some media ->
-    let* () = shape [ "url" ] media in
-    let* url = string "url" media in
+    let* () = Result.map_error (at key) (shape [ "url" ] media) in
+    let* url = Result.map_error (at key) (string "url" media) in
     match attachment_id url with
     | Some id -> Ok { empty with refs = [ id, use ] }
     | None ->
@@ -129,12 +153,37 @@ let link kind node =
 
 let media_keys = [ "media"; "description"; "spoiler" ]
 
+let misplaced kind node =
+  (* [Wire.field] intentionally returns None for a repeated discriminator.
+     Distinguish it from a missing one once [can_place] has refused it. *)
+  let ambiguous key =
+    match node with
+    | `Assoc fields -> List.mem_assoc key fields && Option.is_none (W.field key node)
+    | _ -> false
+  in
+  if kind = Unsupported then
+    if ambiguous "type" then repeated "type" else error "missing or unsupported component type"
+  else if kind = Callback then
+    if ambiguous "style" then repeated "style" else error "callbacks require masc_ask"
+  else error "component not allowed here"
+;;
+
 let rec inspect slot node =
   let kind = C.kind node in
-  let* () = ensure (can_place slot kind)
-    "invalid component, position or callback (use masc_ask for decisions)" in
-  let* used = body kind node in
-  merge { empty with nodes = 1 } used
+  let checked =
+    if not (can_place slot kind) then misplaced kind node
+    else
+      let* used = body kind node in
+      merge { empty with nodes = 1 } used
+  in
+  Result.map_error (fun err ->
+    (* Never echo an unrecognised type or replace a child's type. *)
+    match err.subject with
+    | Unknown_type | Component _ -> err
+    | Field ->
+      match W.field "type" node with
+      | Some (`Int n) when kind <> Unsupported -> { err with subject = Component n }
+      | Some _ | None -> { err with subject = Unknown_type }) checked
 
 and body kind node =
   let fields keys = shape ("type" :: keys) node in
@@ -148,7 +197,7 @@ and body kind node =
     let* accessory =
       match W.field "accessory" node with
       | None -> error "a section requires an accessory"
-      | Some item -> inspect As_accessory item
+      | Some item -> Result.map_error (at "accessory") (inspect As_accessory item)
     in
     merge text accessory
   | Text_display ->
@@ -221,14 +270,15 @@ let distinct xs =
 ;;
 
 let make ~content ~mention_user_ids:users ~attachment_ids:ids components =
+  explain @@ fun () ->
   let* () = ensure (distinct ids) "duplicate attachment ID" in
   let* authored = match components with
     | `List (_ :: _ as items) -> Ok items
     | _ -> error "expected a nonempty array"
   in
   let lead = C.display (C.with_mentions ~user_ids:users content) in
-  let* first = inspect At_root lead in
-  let* rest = many ~limit:C.max_components components (inspect At_root) in
+  let* first = Result.map_error (at "content") (inspect At_root lead) in
+  let* rest = many ~key:"components" ~limit:C.max_components components (inspect At_root) in
   let* used = merge first rest in
   let* () = ensure (List.for_all (fun (id, _) -> List.mem id ids) used.refs)
     "a referenced attachment must appear in attachment_ids" in
@@ -260,6 +310,7 @@ let rec wire_value bindings : Yojson.Safe.t -> Yojson.Safe.t = function
 ;;
 
 let fields t ~uploads =
+  explain @@ fun () ->
   let* () = ensure (List.map (fun (id, _, _) -> id) uploads = t.ids)
     "uploads do not match approved attachment_ids" in
   let* () = ensure (distinct (List.map (fun (_, filename, _) -> filename) uploads))

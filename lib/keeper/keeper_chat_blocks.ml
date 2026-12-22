@@ -541,7 +541,7 @@ let line_to_block line : chat_block option =
 
 let push_text_fragment acc fragment =
   fragment
-  |> String.split_on_char '\n'
+  |> Keeper_chat_outline.lines
   |> List.fold_left
        (fun acc line ->
           match line_to_block line with
@@ -555,6 +555,7 @@ type markdown_replacement =
   | Code_fence of { lang : string option; source : string }
   | Chart_in_progress
   | Table_rows of table_block option
+  | Outline of chat_block
 
 type markdown_span =
   { first : int
@@ -664,7 +665,20 @@ let table_of_markdown source =
   | _ -> None
 ;;
 
-let top_level_spans ~length doc =
+let outline_block : Keeper_chat_outline.t -> chat_block = function
+  | Keeper_chat_outline.Heading text -> Heading { html = escape_html text }
+  | Bullets items -> Unordered_list { items = List.map escape_html items }
+  | Callout { tone; text } ->
+    let severity =
+      match tone with
+      | Info -> Severity_info
+      | Warn -> Severity_warn
+      | Bad -> Severity_bad
+    in
+    Callout { severity = Some severity; html = escape_html text }
+;;
+
+let top_level_spans ?(outline = fun _ -> None) ~length doc =
   let add acc meta replacement =
     match markdown_span ~length meta replacement with
     | Some span -> span :: acc
@@ -683,7 +697,11 @@ let top_level_spans ~length doc =
         (match lang, Cmarkit.Block.Code_block.layout code with
          | Some "chart", `Fenced _ -> add acc meta Chart_in_progress
          | (Some _ | None), (`Fenced _ | `Indented) -> acc)
-    | _ -> acc
+    | block ->
+      (match outline block with
+       | Some { Keeper_chat_outline.first; stop; part } ->
+         { first; stop; replacement = Outline (outline_block part) } :: acc
+       | None -> acc)
   in
   walk [] (Cmarkit.Doc.block doc) |> List.rev
 ;;
@@ -813,22 +831,24 @@ let visual_spans text =
     | Code_fence { lang = Some "chart"; source } ->
       Some (Closed_chart { first; stop; chart = parse_chart_fence_json source })
     | Table_rows table -> Some (Pipe_table { first; stop; table })
-    | Inline_image _ | Code_fence _ -> None)
+    | Inline_image _ | Code_fence _ | Outline _ -> None)
 ;;
 
-let parse_text_to_blocks text : chat_block list =
+let document_spans ?outline text =
   let length = String.length text in
   let doc = Cmarkit.Doc.of_string ~strict:false ~locs:true text in
   (* Definitions and byte offsets belong to the same complete document. *)
-  let spans =
-    List.rev_append
-      (collect_inline_images ~length doc)
-      (top_level_spans ~length doc |> List.filter (fun { replacement; _ } ->
-         match replacement with
-         | Chart_in_progress | Table_rows None -> false
-         | Inline_image _ | Table_rows (Some _) | Code_fence _ -> true))
-    |> List.sort (fun a b -> Int.compare a.first b.first)
-  in
+  List.rev_append
+    (collect_inline_images ~length doc)
+    (top_level_spans ?outline ~length doc |> List.filter (fun { replacement; _ } ->
+       match replacement with
+       | Chart_in_progress | Table_rows None -> false
+       | Inline_image _ | Table_rows (Some _) | Code_fence _ | Outline _ -> true))
+  |> List.sort (fun a b -> Int.compare a.first b.first)
+;;
+
+let render_spans text spans =
+  let length = String.length text in
   let acc, cursor =
     List.fold_left
       (fun (acc, cursor) { first; stop; replacement } ->
@@ -842,6 +862,7 @@ let parse_text_to_blocks text : chat_block list =
                let cap = if String.trim alt = "" then None else Some alt in
                Image { src = url; cap; mime_type = None } :: acc
              | Table_rows (Some table) -> Table table :: acc
+             | Outline block -> block :: acc
              | Inline_image _ | Chart_in_progress | Table_rows None ->
                push_text_fragment acc (String.sub text first (stop - first))
              | Code_fence { lang; source } -> fenced_chat_block lang source :: acc
@@ -851,6 +872,26 @@ let parse_text_to_blocks text : chat_block list =
       spans
   in
   List.rev (push_text_fragment acc (String.sub text cursor (length - cursor)))
+;;
+
+let parse_text_to_blocks text = render_spans text (document_spans text)
+
+type document =
+  { written : chat_block list
+  ; outlined : unit -> chat_block list
+  }
+
+let parse_document text =
+  let spans = document_spans ~outline:(Keeper_chat_outline.of_block text) text in
+  let plain = List.filter (fun { replacement; _ } ->
+    match replacement with
+    | Outline _ -> false
+    | Chart_in_progress | Inline_image _ | Table_rows _ | Code_fence _ -> true) spans in
+  let written = render_spans text plain in
+  let outlined () =
+    if List.compare_lengths plain spans = 0 then written else render_spans text spans
+  in
+  { written; outlined }
 ;;
 
 let block_to_yojson = function

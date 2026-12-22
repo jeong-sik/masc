@@ -67,7 +67,8 @@ let preview raw =
 type presentation = Feed | Full_text
 
 let present mode raw =
-  match mode with Feed -> preview raw | Full_text -> raw, false
+  let shown = Rich.display_text raw in
+  match mode with Feed -> preview shown | Full_text -> shown, false
 
 let message ~mode ~redact ~media row items =
   match List.filter (same_place row) items with

@@ -462,6 +462,7 @@ let test_float_settings_reach_their_boot_consumers_exactly () =
         ; "lane_addons.control_command_timeout_sec", "5.1234567"
         ; "transport.rate_limit_per_sec", "10.1234567"
         ; "transport.agent_rate_limit_per_sec", "20.1234567"
+        ; "transport.connector_preview_interval_sec", "1.7234567"
         ; "transport.rate_limit_cleanup_interval_sec", "60.1234567"
         ; "transport.rate_limit_entry_max_age_sec", "300.1234567"
         ; "transport.rate_limit_full_entry_max_age_sec", "30.1234567"
@@ -542,6 +543,8 @@ let test_float_settings_reach_their_boot_consumers_exactly () =
         (Env_config_runtime.Lane_addon_control.command_timeout_sec ());
       exact "client address rate" 10.1234567 (Env_config_runtime.Rate_bucket.rate ());
       exact "agent rate" 20.1234567 (Env_config_runtime.Rate_bucket.agent_rate ());
+      exact "connector preview interval" 1.7234567
+        (Env_config_runtime.Transport.connector_preview_interval_sec ());
       exact "bucket cleanup interval" 60.1234567
         (Env_config_runtime_services.RateLimit.cleanup_interval_seconds ());
       exact "bucket max age" 300.1234567

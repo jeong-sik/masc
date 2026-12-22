@@ -1080,27 +1080,14 @@ let aggregate_window_hours hours : (Summary.t, Keeper_tool_call_log.index_error)
                    store_key
                    { cws_kept = kept; cws_stamps = stamps });
                Ok kept
-             | Error (Dated_jsonl.Io_error { operation = Dated_jsonl.Read_file; _ }) ->
+             | Error detail ->
                clear_window_cache base_dir;
-               Error `Fallback
-             | Error
-                 (( Dated_jsonl.Invalid_offset _
-                  | Dated_jsonl.Invalid_date_range _
-                  | Dated_jsonl.Not_a_directory _
-                  | Dated_jsonl.Invalid_layout_entry _
-                  | Dated_jsonl.Non_regular_file _
-                  | Dated_jsonl.Io_error
-                      { operation =
-                          Dated_jsonl.Inspect
-                          | Dated_jsonl.List_directory
-                          | Dated_jsonl.Open_file
-                      ; _
-                      } ) as detail) ->
-               clear_window_cache base_dir;
-               Error
-                 (`Index
-                    (Keeper_tool_call_log.Index_unavailable
-                       (Dated_jsonl.read_error_to_string detail))))
+               if Dated_jsonl.needs_fresh_window detail then Error `Fallback
+               else
+                 Error
+                   (`Index
+                      (Keeper_tool_call_log.Index_unavailable
+                         (Dated_jsonl.read_error_to_string detail))))
         in
         (match kept_result with
          | Error `Fallback -> fallback ()

@@ -15,7 +15,9 @@ open Alcotest
 (* Instants chosen so a non-UTC reader lands on a different calendar day than
    the writer: both sides of UTC midnight, and both sides of the KST offset. *)
 let instants =
-  [ "epoch", 0.0
+  [ "fraction immediately before the epoch", -0.1
+  ; "fraction immediately before a negative midnight", -86_400.5
+  ; "epoch", 0.0
   ; "2025-07-31 23:59:59Z — already 08-01 in KST", 1754006399.0
   ; "2025-08-01 00:00:00Z", 1754006400.0
   ; "2025-08-01 00:00:01Z", 1754006401.0
@@ -38,6 +40,10 @@ let test_key_matches_the_path () =
 ;;
 
 let test_key_shape () =
+  check string "a fraction before the epoch" "1969-12-31"
+    (Jsonl_writer.day_key ~ts:(-0.1));
+  check string "a fraction before a negative midnight" "1969-12-30"
+    (Jsonl_writer.day_key ~ts:(-86_400.5));
   check string "epoch" "1970-01-01" (Jsonl_writer.day_key ~ts:0.0);
   check
     string

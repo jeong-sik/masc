@@ -77,16 +77,20 @@ let day_file_parts name =
         | Some _ | None -> None
     else None
 
+let compare_parts (left_day, left_sequence) (right_day, right_sequence) =
+  let day_order = String.compare left_day right_day in
+  if day_order <> 0 then day_order
+  else
+    match left_sequence, right_sequence with
+    | None, None -> 0
+    | None, Some _ -> 1
+    | Some _, None -> -1
+    | Some left, Some right -> Int.compare left right
+;;
+
 let compare_day_files left right =
   match day_file_parts left, day_file_parts right with
-  | Some (left_day, left_sequence), Some (right_day, right_sequence) ->
-      let day_order = String.compare left_day right_day in
-      if day_order <> 0 then day_order else
-      (match left_sequence, right_sequence with
-       | None, None -> 0
-       | None, Some _ -> 1
-       | Some _, None -> -1
-       | Some left, Some right -> Int.compare left right)
+  | Some left, Some right -> compare_parts left right
   | None, None -> String.compare left right
   | None, Some _ -> -1
   | Some _, None -> 1
@@ -134,10 +138,26 @@ let day_number_is_valid ~year ~month day_text =
   | None, _ | _, None -> false
 ;;
 
-let day_file_name_is_valid ~year ~month name =
+let valid_parts ~year ~month name =
   match day_file_parts name with
-  | Some (day, _) -> day_number_is_valid ~year ~month day
-  | None -> false
+  | Some (day, _) as parts when day_number_is_valid ~year ~month day -> parts
+  | Some _ | None -> None
+;;
+
+let day_file_name_is_valid ~year ~month name =
+  Option.is_some (valid_parts ~year ~month name)
+;;
+
+let selected_day_files ~year ~month ~include_day names =
+  (* A completed segment's decimal sequence is parsed once, even if sorting
+     compares it with many other entries in the directory. *)
+  names
+  |> List.filter_map (fun name ->
+    match valid_parts ~year ~month name with
+    | Some ((day, _) as parts) when include_day day -> Some (parts, name)
+    | Some _ | None -> None)
+  |> List.sort (fun (a, _) (b, _) -> compare_parts a b)
+  |> List.map snd
 ;;
 
 (* A name this layout can never produce is a foreign file, not a corrupted

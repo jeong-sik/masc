@@ -324,6 +324,65 @@ let test_how_a_row_reads () =
      | E.Event _ | E.Unreadable_loop_row | E.Not_a_loop_row -> false)
 ;;
 
+let with_task_log f =
+  let base_path = Filename.temp_dir "masc-task-loop-rotation-" "" in
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_path) @@ fun () ->
+  let config = Masc.Workspace.default_config base_path in
+  let location =
+    Dated_jsonl.Store.at (Masc.Workspace.dated_store_root config) Dated_jsonl.Store.Root.Events
+  in
+  let store = Dated_jsonl.open_store location in
+  let ts = t0 -. 60.0 in
+  let path = (Dated_jsonl.Store.dated_path location ~ts).path in
+  if not (String.starts_with ~prefix:(Unix.realpath base_path ^ "/")
+            (Fs_compat.realpath_lenient path)) then Alcotest.fail "expected an isolated event log";
+  let event = `Assoc
+       [ "type", `String "task_completion_verdict"
+       ; "task_id", `String "rotated"
+       ; "verdict", `String "approved"
+       ; "ts", `String (Masc_domain.iso8601_of_unix_seconds ts)
+       ] in
+  let read () =
+    match L.read config ~window_start:(t0 -. 600.0) ~window_end:t0 with
+    | Ok reading -> reading
+    | Error error -> Alcotest.fail (Dated_jsonl.read_error_to_string error)
+  in
+  f ~store ~ts ~path ~event ~read
+;;
+
+let test_unterminated_verdict () =
+  with_task_log @@ fun ~store ~ts ~path ~event ~read ->
+  Dated_jsonl.append_at store ~ts (`Assoc []);
+  Fs_compat.invalidate_cached_writer path;
+  let write bytes =
+    Out_channel.with_open_gen [Open_binary; Open_append; Open_wronly] 0 path
+      (fun output -> output_string output bytes)
+  in
+  write (Yojson.Safe.to_string event);
+  let pending = read () in
+  Alcotest.(check int) "unterminated verdict is still pending" 0 pending.L.loop.approved;
+  Alcotest.(check int) "visible as an incomplete row" 1 pending.unreadable_rows;
+  write "\n";
+  Alcotest.(check int) "newline commits the verdict once" 1 (read ()).L.loop.approved
+;;
+
+let test_read_during_rotation () =
+  with_task_log @@ fun ~store ~ts ~path ~event ~read ->
+  Dated_jsonl.append_at store ~ts event;
+  let day_prefix = Dated_jsonl.Layout.day_number_of_day_file_name (Filename.basename path) in
+  let segment = Filename.concat (Filename.dirname path)
+      (Dated_jsonl.Layout.rotated_segment_name ~day_prefix ~sequence:1) in
+  let before_open () =
+    Fs_compat.invalidate_cached_writer path;
+    Unix.rename path segment
+  in
+  let reading =
+    Dated_jsonl.For_testing.with_before_file_open ~path ~before_open read
+  in
+  Alcotest.(check bool) "rotation ran before the next file existed" true (Sys.file_exists segment);
+  Alcotest.(check int) "read the moved verdict once" 1 reading.L.loop.approved
+;;
+
 let test_read_caches_settled_log_and_sees_appends_and_faults () =
   let base_path = Filename.temp_dir "masc-task-loop-cache-" "" in
   Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_path) @@ fun () ->
@@ -438,6 +497,8 @@ let () =
         ; case "the report as JSON" test_the_report_as_json
         ] )
     ; "rows", [ case "how a row reads" test_how_a_row_reads ]
-    ; "store", [ case "settled read caches and invalidates on append or fault" test_read_caches_settled_log_and_sees_appends_and_faults ]
+    ; "store", [ case "rotation before a new file exists" test_read_during_rotation
+               ; case "a verdict requires a committed line" test_unterminated_verdict
+               ; case "settled read caches and invalidates on append or fault" test_read_caches_settled_log_and_sees_appends_and_faults ]
     ]
 ;;

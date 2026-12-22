@@ -10,7 +10,9 @@
 
     The value is immutable: {!refresh} returns a new one and leaves the one it
     was given as it was, so a reader that fails or is cancelled keeps the
-    last whole reading. *)
+    last whole reading. When the ordered files, days, cursors and folded
+    values are unchanged, {!refresh} returns the original object. Readers
+    may reuse projections only for this same immutable input. *)
 
 type day =
   { date : string  (** ["YYYY-MM-DD"], as the store names the day. *)
@@ -40,7 +42,12 @@ val refresh :
 (** Fold what each day file of [days] gained since the given value read it,
     every row of a file it has not read, and drop the files of any other
     day. [f] sees every physical row of a file once, a malformed one as
-    {!Dated_jsonl.Malformed_json}. A store that does not exist is empty. *)
+    {!Dated_jsonl.Malformed_json}. A store that does not exist is empty.
+    Refresh lists only months containing requested days. Unselected days
+    are never opened, even within a selected month. If the selected files
+    change during a fold, [Io_error] tells the caller to discard its
+    partial result. [f] can run before an error and must leave previously
+    returned accumulators unchanged. *)
 
 val fold : 'a t -> init:'b -> f:('b -> day -> 'a -> 'b) -> 'b
 (** Every kept file's fold with its day, oldest day first. *)

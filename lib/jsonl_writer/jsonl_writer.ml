@@ -3,7 +3,9 @@
    local time while the other stays UTC — the reader then looks in a different
    file than the writer wrote, for the hours where the two calendars disagree. *)
 let utc_calendar_day ~ts =
-  let tm = Unix.gmtime ts in
+  (* [gmtime] discards the fraction toward zero. Just before a negative
+     UTC midnight that would put the row in the following day's file. *)
+  let tm = Unix.gmtime (Float.floor ts) in
   tm.Unix.tm_year + 1900, tm.Unix.tm_mon + 1, tm.Unix.tm_mday
 ;;
 

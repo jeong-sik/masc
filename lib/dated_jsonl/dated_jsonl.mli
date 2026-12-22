@@ -18,6 +18,8 @@ type read_operation =
   | List_directory
   | Open_file
   | Read_file
+  | Check_selection
+  | Check_terminator
 
 type layout_entry_kind =
   | Month_directory
@@ -61,11 +63,16 @@ type recent_entry =
       ; detail : string
       }
 
+val needs_fresh_window : read_error -> bool
+(** Only an invalidated selection or an unfinished row calls for a new
+    window. Listing, inspection, permission and data I/O errors propagate. *)
+
 val read_error_to_string : read_error -> string
 (** Render a typed storage read failure for operator-facing diagnostics. *)
 
 module Store = Dated_jsonl_store
 (** The closed list of stores and where each one lives. *)
+
 module Layout = Dated_jsonl_layout
 (** Shared calendar and numeric rotation ordering for read continuations. *)
 
@@ -519,6 +526,12 @@ type append_cursor
 (** File identities, observed sizes and complete-line boundaries from one
     successful strict incremental read. Owned by this module. *)
 
+val check_append_cursor : append_cursor -> (unit, read_error) result
+(** Reinspect the paths behind a completed read before publishing a group
+    of file cursors. A later append is compatible. Replacement, shrinkage,
+    a same-size edit or an inspection failure invalidates the observation.
+    No rows are decoded or replayed. *)
+
 type 'a appended_read =
   | Appended of 'a * append_cursor
   | Cursor_invalidated
@@ -565,6 +578,13 @@ val fold_file_appended_entries_result :
     an error; rotation, shrinkage and same-size edits invalidate the cursor.
     Appended bytes are read only once. The same append-only contract applies:
     in-place prefix edits combined with growth are outside that contract. *)
+
+val fold_selected_file_appended_entries_result :
+  string -> cursor:append_cursor option -> init:'a ->
+  f:('a -> recent_entry -> 'a) -> ('a appended_read, read_error) result
+(** As {!fold_file_appended_entries_result}, for a file already selected
+    from a dated store. A missing or replaced selection is a [Check_selection]
+    failure. The caller may enumerate again with a fresh accumulator. *)
 
 val fold_file_appended_complete_entries_result :
   string -> cursor:append_cursor option -> init:'a ->
@@ -653,6 +673,12 @@ val iter_range_entries_result :
     returned explicitly. Entries that are not valid dated paths are outside
     the requested range and do not gate the read. Files outside the requested
     day range are not opened. *)
+
+val iter_committed_range_entries_result :
+  t -> since:string -> until:string -> (recent_entry -> unit) -> (unit, read_error) result
+(** Enumerate a fresh window, bounded by the observed lengths. Report an
+    unterminated non-blank tail as [Malformed_json] even if it parses. The
+    caller must discard its accumulator on error. No callback is replayed. *)
 
 val iter_range : t -> since:string -> until:string -> (Yojson.Safe.t -> unit) -> unit
 (** Streaming variant of {!read_range}. Invalid dates iterate zero rows. *)
@@ -774,6 +800,11 @@ module Reader : sig
 end
 
 module For_testing : sig
+  val with_before_file_open :
+    path:string -> before_open:(unit -> unit) -> (unit -> 'a) -> 'a
+  (** Observe each open of this exact file after selecting the range
+      and before opening the input for the reader. *)
+
   val with_settled_read_contention : path:string -> contended:(unit -> unit) ->
     acquired:(unit -> unit) -> (unit -> 'a) -> 'a
   (** Report a conflicting writer lock and the acquired read lock before fstat. *)

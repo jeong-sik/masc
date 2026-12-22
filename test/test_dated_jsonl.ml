@@ -1301,6 +1301,29 @@ let test_fold_range_appended_sees_only_new_rows () =
 (* [range_day_file_paths] names files without opening them, and it must name
    exactly the files [iter_range] would read -- a path it omits is a row an
    incremental caller would never see again. *)
+let test_range_selects_valid_segments_in_numeric_order () =
+  Eio_main.run @@ fun env ->
+  Fs_compat.set_fs (Eio.Stdenv.fs env);
+  let store = Dated_jsonl.open_store (temp_store "dated_jsonl_range_rotation") in
+  let directory = Filename.concat (Dated_jsonl.base_dir store) "2024-02" in
+  Fs_compat.mkdir_p directory;
+  let names =
+    [ "29.jsonl"; "28.1000.jsonl"; "29.002.jsonl"; "29.001.jsonl"
+    ; "28.999.jsonl"; "28.jsonl"; "28.0001.jsonl"; "27.jsonl"
+    ; "29.000.jsonl"; "30.jsonl"; "other"; "29.1.jsonl" ]
+  in
+  List.iter (fun name ->
+    Out_channel.with_open_bin (Filename.concat directory name) (fun _ -> ())) names;
+  let selected =
+    Dated_jsonl.range_day_file_paths_result store
+      ~since:"2024-02-28" ~until:"2024-02-29"
+    |> Result.get_ok |> List.map Filename.basename
+  in
+  check (list string) "valid segments then current file on each day"
+    [ "28.999.jsonl"; "28.1000.jsonl"; "28.jsonl"
+    ; "29.001.jsonl"; "29.002.jsonl"; "29.jsonl" ] selected
+;;
+
 let test_range_day_file_paths_matches_iter_range () =
   Eio_main.run @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
@@ -1546,6 +1569,46 @@ let test_iter_range_entries_result_reads_only_requested_days () =
     failf
       "expected malformed + parsed requested-day stream, got %d entries"
       (List.length entries)
+;;
+
+let test_committed_range_tail_and_lines () =
+  let location = temp_store "dated_range_uncommitted" in
+  let dir = Dated_jsonl.Store.dir location in
+  write_dated_file dir "2026-02" "01" [];
+  let path = Filename.concat dir "2026-02/01.jsonl" in
+  let store = Dated_jsonl.open_store location in
+  Out_channel.with_open_bin path (fun ch ->
+    output_string ch "\n{\"i\":1}\nnot-json\n{\"i\":2}");
+  let read iter =
+    let seen = ref [] in
+    let accept = function
+      | Dated_jsonl.Parsed row -> seen := json_i row :: !seen
+      | Dated_jsonl.Malformed_json { line_number = Some n; _ } -> seen := -n :: !seen
+      | Dated_jsonl.Malformed_json _ -> fail "missing physical line number"
+    in
+    match iter store ~since:"2026-02-01" ~until:"2026-02-01" accept with
+    | Ok () -> List.rev !seen
+    | Error error -> fail (Dated_jsonl.read_error_to_string error)
+  in
+  check (list int) "general iteration includes a valid final value" [1; -3; 2]
+    (read Dated_jsonl.iter_range_entries_result);
+  check (list int) "a window only accepts committed rows" [1; -3; -4]
+    (read Dated_jsonl.iter_committed_range_entries_result);
+  Out_channel.with_open_gen [Open_wronly; Open_append; Open_binary] 0 path
+    (fun ch -> output_char ch '\n');
+  check (list int) "the window sees the final row after commit" [1; -3; 2]
+    (read Dated_jsonl.iter_committed_range_entries_result)
+;;
+
+let test_window_read_error_policy () =
+  let open Dated_jsonl in
+  let check_operation expected operation =
+    let error = Io_error { operation; path = "day"; detail = "same detail" } in
+    check bool "only selection and tail checks are repeatable" expected
+      (needs_fresh_window error)
+  in
+  List.iter (check_operation true) [Check_selection; Check_terminator];
+  List.iter (check_operation false) [Inspect; List_directory; Open_file; Read_file]
 ;;
 
 let test_iter_range_entries_result_rejects_invalid_range () =
@@ -2385,6 +2448,8 @@ let () =
           test_case "today range non-empty" `Quick test_read_range;
           test_case "fold_range_appended sees only new rows" `Quick
             test_fold_range_appended_sees_only_new_rows;
+          test_case "numeric segment selection across leap day" `Quick
+            test_range_selects_valid_segments_in_numeric_order;
           test_case "range_day_file_paths matches iter_range" `Quick
             test_range_day_file_paths_matches_iter_range;
           test_case "malformed dates safe" `Quick test_read_range_malformed;
@@ -2401,6 +2466,9 @@ let () =
             test_snapshot_file_reads_only_observed_identity_and_extent;
           test_case "strict range reads only requested days" `Quick
             test_iter_range_entries_result_reads_only_requested_days;
+          test_case "committed range keeps line numbers and waits for a newline" `Quick
+            test_committed_range_tail_and_lines;
+          test_case "window retry uses the operation" `Quick test_window_read_error_policy;
           test_case "strict range rejects invalid range" `Quick
             test_iter_range_entries_result_rejects_invalid_range;
           test_case "iter_range chronological" `Quick test_iter_range_chronological;

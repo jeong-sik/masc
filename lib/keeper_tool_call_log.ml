@@ -1696,7 +1696,7 @@ let read_window_result ?keeper_name ~(window_hours : float) () :
       in
       let acc = ref [] in
       match
-        Dated_jsonl.iter_range_entries_result
+        Dated_jsonl.iter_committed_range_entries_result
           store
           ~since:since_date
           ~until:until_date

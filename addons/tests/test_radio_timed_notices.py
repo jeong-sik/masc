@@ -649,7 +649,7 @@ class TimedNotices(test_radio_reserve.ReserveStation):
         self.assertIs(reading.world.head, Head.READY)
         self.assertFalse(reading.asked_ahead)
 
-    async def test_private_panel_releases_the_question_when_booking_permission_is_withdrawn(self):
+    async def test_scheduled_campaign_survives_a_withdrawn_music_plan(self):
         self.configure(before_panel=True)
         await self.waiting_panel()
         self.air.reserve._configure()
@@ -658,13 +658,50 @@ class TimedNotices(test_radio_reserve.ReserveStation):
         line = self.store.next_queued("main")
         reading = self.observe()
         self.assertIs(self.air.reserve.plan, plan)
-        # The model sees a scheduled occurrence independent of the Python
-        # before_panel setting (RFC #60381 sections 3.5 and 6.1).
         self.assertTrue(reading.world.occurrence.paid)
         await self.air.tick()
-        self.assertEqual(self.store.current_segment()["id"], line["id"])
+        self.assertEqual(self.store.current_segment()["audio_file"], "campaign.mp3")
+        self.assertEqual(self.store.next_queued("main")["id"], line["id"])
+        self.assertIs(reading.world.head, Head.NONE)
+        self.assertTrue(reading.asked_ahead)
+
+    async def test_a_withdrawn_campaign_releases_the_question(self):
+        await self.waiting_panel()
+        line = self.store.next_queued("main")
+        self.reel()
+        reading = self.observe()
+        await self.air.tick()
+        self.assertIsNone(reading.world.occurrence)
         self.assertIs(reading.world.head, Head.READY)
         self.assertFalse(reading.asked_ahead)
+        self.assertEqual(self.store.current_segment()["id"], line["id"])
+
+    async def test_first_reply_review_keeps_the_booking_outside_the_reserve_channels(self):
+        self.configure(before_panel=True, channels=["cinema"])
+        await self.waiting_panel(review=True)
+        line = self.store.next_queued("main")
+        ask = self.store.question_for_segment(line["id"])
+        self.assertEqual(ask["turn_index"], 1)
+        self.assertIsNotNone(ask["reply_review_id"])
+        reading = self.observe()
+        self.assertTrue(reading.world.occurrence.paid)
+        self.assertTrue(reading.asked_ahead)
+        await self.air.tick()
+        current = self.store.current_segment()
+        self.assertIsNotNone(current)
+        self.assertEqual(current["audio_file"], "campaign.mp3")
+        self.assertEqual(self.store.next_queued("main")["id"], line["id"])
+        self.assertEqual(self.store.get_panel_ask(ask["id"])["state"], AskState.OPEN)
+        self.assertEqual(self.store.last_station_slot("main"), reading.world.occurrence.slot)
+        self.assertFalse(self.air.reserve.prepared)
+
+    async def test_a_clip_with_its_own_minute_needs_no_song_reserve(self):
+        await self.waiting_panel(review=True, timed=False)
+        reading = self.observe()
+        self.assertTrue(reading.world.occurrence.paid)
+        await self.air.tick()
+        self.assertEqual(self.store.current_segment()["audio_file"], "campaign.mp3")
+        self.assertIsNone(self.observe().world.occurrence)
 
     async def test_private_panel_accounts_for_the_invitation_cancelled_before_its_cut(self):
         self.configure(before_panel=True)

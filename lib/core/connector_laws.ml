@@ -374,6 +374,19 @@ let all_issues =
     Busy) :: ((Explain Interrupted) :: ((Explain Unavailable) :: ((Explain
     No_answer) :: (Check_effect :: (Already_done :: [])))))))))
 
+(** val settlement_issue : issue option -> bool -> issue option **)
+
+let settlement_issue current = function
+| true ->
+  (match current with
+   | Some i ->
+     (match i with
+      | Explain _ -> Some Check_effect
+      | Check_effect -> Some Check_effect
+      | Already_done -> Some Already_done)
+   | None -> Some Check_effect)
+| false -> current
+
 (** val show_approval : role -> bool -> bool -> bool **)
 
 let show_approval who operator private_room =

@@ -233,17 +233,12 @@ type error =
 type operation_execution =
   | Operation_deferred
   | Operation_succeeded of { outcome_ref : string }
-  | Operation_failed of
-      { kind : Chat_operation.failure_kind
-      ; detail : string
-      ; issue : Connector_laws.issue option
-          (** The current execution's own classified turn failure, if published.
-              An Owner failure or a restart carries no such evidence. *)
-      ; outcome_ref : string option
-          (** An existing producer reference is retained. When absent, Owner
-              preserves the unambiguous original turn observed by this actual
-              invocation, including exception/cancellation settlement. *)
-      }
+  | Operation_failed of Chat_operation.failure
+      (** The same facts are read back from the accepted operation on
+          settlement and recovery. Before committing them, the Owner fills
+          an absent outcome reference from this invocation's unambiguous
+          turn. The store considers native call evidence when recording the
+          public issue for this operation. *)
 
 type operation_executor =
   sw:Eio.Switch.t ->
@@ -284,7 +279,10 @@ type operation_runner =
     must not re-enter this Owner or look up a new
     admission capability. It projects retained facts idempotently; its failure
     cannot undo them. Failed operations are available through
-    {!failed_operations_at_start} for restart projection recovery. Deferred
+    {!failed_operations_at_start} for restart projection recovery. If a store
+    outage obscures the commit or its readback, availability recovery keeps
+    the leader's identity until it can read and project the accepted batch.
+    Deferred
     executions may have no terminal and must not be projected as completed.
 
     [on_queued_operation_cancelled] runs after {!cancel_queued_operation}

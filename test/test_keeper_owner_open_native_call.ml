@@ -138,12 +138,19 @@ let await_terminal ~clock owner id =
 
 let native_state owner id = owner_ok (Owner.direct_native_call owner ~operation_id:id)
 
-let failed_kind (operation : Chat_operation.t) =
+let failure_of (operation : Chat_operation.t) =
   match operation.state with
-  | Chat_operation.Failed { failure; _ } -> failure.kind
+  | Chat_operation.Failed { failure; _ } -> failure
   | Chat_operation.Queued | Chat_operation.Running _ | Chat_operation.Succeeded _
   | Chat_operation.Cancelled _ ->
     fail ("operation did not fail: " ^ Chat_operation.state_to_string operation.state)
+;;
+
+let failed_kind operation = (failure_of operation).kind
+
+let check_unresolved operation =
+  check bool "the public notice requires checking the effect" true
+    ((failure_of operation).issue = Some Connector_laws.Check_effect)
 ;;
 
 let cancelled_by_turn =
@@ -323,6 +330,7 @@ let test_raised_exception_closes_the_call () =
   submit owner id "runner raises";
   let settled = await_terminal ~clock owner id in
   check bool "fails as an exception" true (failed_kind settled = Chat_operation.Turn_exception);
+  check_unresolved settled;
   check bool "the unknown effect stays on record" true (is_unknown_effect (native_state owner id));
   (match Eio.Promise.peek finished with
    | Some (Error (reported, _trace)) ->
@@ -353,7 +361,8 @@ let test_reported_failure_closes_the_call_and_the_queue_moves () =
       Owner.Operation_failed
         { kind = Chat_operation.Turn_exception
         ; detail = "continuation could not be loaded"
-        ; issue = None; outcome_ref = None
+        ; issue = Some (Connector_laws.Explain Timeout)
+        ; outcome_ref = None
         })
     else Owner.Operation_succeeded { outcome_ref = "later" }
   in
@@ -369,6 +378,7 @@ let test_reported_failure_closes_the_call_and_the_queue_moves () =
   let settled = await_terminal ~clock owner id in
   check bool "fails with the runner's own kind" true
     (failed_kind settled = Chat_operation.Turn_exception);
+  check_unresolved settled;
   check bool "the unknown effect stays on record" true (is_unknown_effect (native_state owner id));
   check bool "the Owner is not fenced" false (Owner.operation_projection owner).store_unavailable;
   let ran = await_terminal ~clock owner next in
@@ -438,6 +448,7 @@ let test_success_without_a_disposition_is_not_recorded () =
   let settled = await_terminal ~clock owner id in
   check bool "recorded as an invariant failure, not a success" true
     (failed_kind settled = Chat_operation.Turn_invariant);
+  check_unresolved settled;
   check bool "the Owner is not fenced" false (Owner.operation_projection owner).store_unavailable;
   check bool "the unknown effect stays on record" true (is_unknown_effect (native_state owner id))
 ;;
@@ -475,8 +486,117 @@ let test_success_over_an_unknown_effect_receipt_is_not_recorded () =
   let settled = await_terminal ~clock owner id in
   check bool "recorded as an invariant failure, not a success" true
     (failed_kind settled = Chat_operation.Turn_invariant);
+  check_unresolved settled;
   check bool "the Owner is not fenced" false (Owner.operation_projection owner).store_unavailable;
   check bool "the unknown effect stays on record" true (is_unknown_effect (native_state owner id))
+;;
+
+(* The terminal can already be durable when the Owner loses its receipt or
+   the read that follows it. With no Running row left, the next recovery
+   must still project both members of this execution exactly once. *)
+let test_recovery_projects_committed_batch fault () =
+  let module Fault = Store.For_testing in
+  Eio_main.run @@ fun env ->
+  Eio.Switch.run @@ fun sw ->
+  Eio.Switch.on_release sw Fault.clear_commit_fault;
+  let head = operation_id "open-native-batch-head" in
+  let member = operation_id "open-native-batch-member" in
+  let owner_cell = ref None in
+  let ready = ref false in
+  let executed = ref [] in
+  let projected = ref [] in
+  let finished, notify_finished = Eio.Promise.create () in
+  let execute ~sw:_ ~keeper_name:_ ~claim =
+    report_fixture_failure notify_finished @@ fun () ->
+    let operation = match owner_ok (claim ()) with
+      | Some operation -> operation
+      | None -> fail "the executor claimed nothing" in
+    executed := operation.Chat_operation.operation_id :: !executed;
+    bind_active_call (Option.get !owner_cell) operation;
+    (match fault with
+     | `Recovery_commit | `Recovery_inventory ->
+       (* Refuse the child's close, leaving the native call Active. *)
+       Fault.fail_next_commit Fail_before_commit
+     | `Child_batch -> Fault.fail_next_batch_read ());
+    cancelled_by_turn
+  in
+  let on_execution_settled ~keeper_name:_ ~claimed_operation_id ~operations ~execution =
+    projected := (claimed_operation_id, operations, execution) :: !projected
+  in
+  let owner =
+    start_owner ~sw ~path:(fresh_store_path ~sw) ~name:"open-native-batch"
+      ~runner:{ (runner ~ready execute) with on_execution_settled }
+  in
+  owner_cell := Some owner;
+  let thread_id = "keeper:open-native-batch" in
+  let continuation_channel = Keeper_continuation_channel.dashboard ~thread_id |> Result.get_ok in
+  let source =
+    Keeper_chat_operation_payload.source_to_json ~submitted_by:"alice" ~thread_id
+      ~continuation_channel ~surface:Surface_ref.Agent ~channel:"" ~channel_user_id:""
+      ~channel_user_name:"" ~channel_workspace_id:"" ~conversation_id:None
+      ~external_message_id:None ~workspace_id:None ~extra_mentions:[]
+      ~sender_keeper:None ~user_row_origin:Keeper_chat_store.Needs_append
+    |> Result.get_ok
+  in
+  let enqueue operation_id message =
+    let input = Keeper_chat_operation_payload.input_to_json ~message ~user_blocks:[]
+      ~turn_instructions:None ~surface_context:None ~attachments:[] in
+    Owner.submit_operation owner ~operation_id ~source ~input
+  in
+  ignore (owner_ok (enqueue head "first"));
+  ignore (owner_ok (enqueue member "second"));
+  Owner.For_testing.observe_state_changes ~sw (fun () ->
+    if !executed <> [] && Option.is_none (Owner.turn_in_flight owner)
+    then ignore (Eio.Promise.try_resolve notify_finished (Ok ())));
+  ready := true;
+  owner_ok (Owner.wake_operation_drain owner);
+  (match Eio.Time.with_timeout_exn env#clock settle_deadline_s
+           (fun () -> Eio.Promise.await finished) with
+   | Ok () -> ()
+   | Error (exn, trace) -> Printexc.raise_with_backtrace exn trace);
+  check bool "child settlement left the store fenced" true
+    (Owner.operation_projection owner).store_unavailable;
+  check bool "no premature projection" true (!projected = []);
+  let expected_kind = match fault with
+    | `Child_batch -> Chat_operation.Turn_cancelled
+    | (`Recovery_commit | `Recovery_inventory) as recovery ->
+      check bool "the failed close left its operation Running" true
+        (is_running (operation_of owner head));
+      (match recovery with
+       | `Recovery_commit -> Fault.fail_next_recovery_commit Fail_after_commit
+       | `Recovery_inventory -> Fault.fail_next_inventory_read ());
+      (match Owner.wake_operation_drain owner with
+       | Error (Owner.Store_fenced _) -> ()
+       | Error error -> fail (Owner.error_to_string error)
+       | Ok () -> fail "recovery acknowledged the injected failure");
+      Chat_operation.Store_unavailable
+  in
+  let durable = owner_ok (Owner.batch_operations owner head) in
+  let leader = match durable with
+    | [first; second]
+      when Chat_operation.Operation_id.equal first.operation_id head
+        && Chat_operation.Operation_id.equal second.operation_id member -> first
+    | _ -> fail "the committed batch lost its members or their order"
+  in
+  List.iter (fun op ->
+    check bool "committed failure kind" true (failed_kind op = expected_kind);
+    check_unresolved op) durable;
+  check bool "the effect remains unknown" true (is_unknown_effect (native_state owner head));
+  let recover () =
+    owner_ok (Owner.wake_operation_drain owner);
+    check bool "the store is available" false (Owner.operation_projection owner).store_unavailable;
+    check bool "the batch ran once" true (!executed = [head]);
+    check bool "the runner received the exact committed batch once" true
+      (!projected = [Some head, durable, Owner.Operation_failed (failure_of leader)])
+  in
+  recover ();
+  (* A later outage must not project earlier failures again. *)
+  Fault.fail_next_commit Fail_before_commit;
+  (match enqueue (operation_id "open-native-unrelated") "unrelated" with
+   | Error (Owner.Store_unavailable _) -> ()
+   | Error error -> fail (Owner.error_to_string error)
+   | Ok _ -> fail "the unrelated submission did not roll back");
+  recover ()
 ;;
 
 (* An Owner that is stopping leaves the Active call alone. The next process
@@ -810,6 +930,12 @@ let () =
         ; test_case "foreign original operation scope refuses input wait" `Quick (test_owned_input_wait Foreign_scope)
         ; test_case "stopping Owner leaves the call for restart recovery" `Quick
             test_stopping_owner_leaves_the_active_call_for_restart_recovery
+        ; test_case "lost recovery commit acknowledgement projects the failed batch once" `Quick
+            (test_recovery_projects_committed_batch `Recovery_commit)
+        ; test_case "lost inventory after recovery projects the failed batch once" `Quick
+            (test_recovery_projects_committed_batch `Recovery_inventory)
+        ; test_case "lost batch read after child settlement projects the failed batch once" `Quick
+            (test_recovery_projects_committed_batch `Child_batch)
         ] )
     ]
 ;;

@@ -196,12 +196,7 @@ type input_response_error =
 type operation_execution =
   | Operation_deferred
   | Operation_succeeded of { outcome_ref : string }
-  | Operation_failed of
-      { kind : Chat_operation.failure_kind
-      ; detail : string
-      ; issue : Connector_laws.issue option
-      ; outcome_ref : string option
-      }
+  | Operation_failed of Chat_operation.failure
 
 type operation_executor =
   sw:Eio.Switch.t ->
@@ -571,6 +566,9 @@ type t =
            the gap: the store is fenced, or the drain is gone. Set before
            the row's readers are told, never cleared. *)
   ; operation_error : operation_fault option ref
+  ; pending_projection : Chat_operation.Operation_id.t option ref
+        (* Owner-fiber-local. The only leader whose final batch could not be
+           read before an operation store availability fence. *)
   ; child_cancel : child_cancel option Atomic.t
   ; stopping_waiters : ((unit, error) result Eio.Promise.u) list ref
   ; shutdown_idle_waiters : ((unit, error) result Eio.Promise.u) list ref
@@ -1223,6 +1221,7 @@ let reopen_operation_store_if_missing t =
                 Error error
               | Ok projection ->
                 t.operation_store <- operation_store;
+                t.pending_projection := None;
                 t.operation_error := None;
                 publish_operation_projection t projection;
                 Ok ()))))
@@ -1334,46 +1333,53 @@ let project_interrupted_at_start ~operation_runner ~keeper_name operation_store 
      | Ok operations -> project_interrupted_by_restart ~operation_runner ~keeper_name operations)
 ;;
 
-(* [settled] are the rows as read before settlement, still Running. Each batch
-   is read back as committed, so the hook sees the Failed rows it projects.
-   A projection that does not land is logged and stays retryable: the Failed
-   row is immutable and every start projects all Failed rows again. *)
-let project_settled_after_recovery t settled =
+let accepted_execution (operation : Chat_operation.t) =
+  match operation.state with
+  | Failed { failure; _ } -> Some (Operation_failed failure)
+  | Succeeded { outcome_ref; _ } -> Some (Operation_succeeded { outcome_ref })
+  | Queued | Cancelled _ -> Some Operation_deferred
+  | Running _ -> None
+;;
+
+let project_execution t ~claimed_operation_id ~operations execution =
   match t.operation_runner with
   | None -> ()
   | Some runner ->
-    List.iter (fun (interrupted : Chat_operation.t) ->
-      let operation_id = interrupted.operation_id in
-      let log_pending detail =
-        Log.Keeper.error ~keeper_name:t.keeper_name
-          "chat operation projection pending operation=%s: %s"
-          (Chat_operation.Operation_id.to_string operation_id) detail in
-      match
-        run_operation_store ~label:"read store recovery settlement" (fun () ->
-          Chat_operation_store.batch_operations t.operation_store ~operation_id)
-        |> Result.map_error (record_operation_error t)
-      with
-      | Error error -> log_pending (error_to_string error)
-      | Ok operations ->
-        (match operations with
-         | { Chat_operation.state = Failed { failure; _ }; _ } :: _ ->
-           (try
-              runner.on_execution_settled ~keeper_name:t.keeper_name
-                ~claimed_operation_id:(Some operation_id) ~operations
-                ~execution:
-                  (Operation_failed
-                     { kind = failure.kind
-                     ; detail = failure.detail
-                     ; issue = None
-                     ; outcome_ref = failure.outcome_ref
-                     })
-            with
-            | Eio.Cancel.Cancelled _ as exn -> raise exn
-            | exn -> log_pending ("projection raised: " ^ Printexc.to_string exn))
-         | [] -> log_pending "its batch has no rows after settlement"
-         | { Chat_operation.state = Queued | Running _ | Succeeded _ | Cancelled _; _ } :: _ ->
-           log_pending "it is not Failed after settlement"))
-      settled
+    (try runner.on_execution_settled ~keeper_name:t.keeper_name
+       ~claimed_operation_id ~operations ~execution
+     with
+     | Eio.Cancel.Cancelled _ as exn -> raise exn
+     | exn -> Log.Keeper.error ~keeper_name:t.keeper_name
+         "operation projection raised: %s" (Printexc.to_string exn))
+;;
+
+(* The store allows one Running leader. Until recovery lifts the fence no
+   other child can claim it. A second recovery may find no Running row if the
+   first commit actually landed. Keep only the identity, never an assumed
+   failure or the operation's input. *)
+let remember_projection t claimed =
+  match t.operation_runner, claimed with
+  | Some _, Some id -> t.pending_projection := Some id
+  | None, _ | Some _, None -> ()
+;;
+
+let remember_if_fenced t claimed =
+  match !(t.operation_error) with
+  | Some (Operation_availability_failure _) -> remember_projection t claimed
+  | None | Some (Operation_integrity_failure _) -> ()
+;;
+
+let read_pending_projection store operation_id =
+  let open Result.Syntax in
+  let* operations = Chat_operation_store.batch_operations store ~operation_id in
+  match operations with
+  | [] -> Error (Chat_operation_store.Integrity_error "recovery found an empty operation batch")
+  | leader :: _ ->
+    match accepted_execution leader with
+    | Some (Operation_failed _ | Operation_succeeded _ as execution) ->
+      Ok (Some (operation_id, operations, execution))
+    | Some Operation_deferred -> Ok None
+    | None -> Error (Chat_operation_store.Integrity_error "operation still Running after recovery")
 ;;
 
 (* Recovery runs before the command it guards touches the store, so whatever
@@ -1417,45 +1423,51 @@ let recover_operation_availability t =
      | Error error -> Error (fenced_by_recovery t error)
      | Ok operation_store ->
        t.operation_store <- operation_store;
-       (match Chat_operation_store.block_preparing_operations operation_store ~now:(t.now ()) with
+       let recover () =
+         let open Result.Syntax in
+         let* () = Chat_operation_store.block_preparing_operations operation_store ~now:(t.now ()) in
+         (* No chat child is in flight. An active native call may have been
+            left by an outage while closing it. Store recovery closes it as
+            unknown, while a durable continuation may return to the queue. *)
+         let* running =
+           run_operation_store ~label:"read operation before store recovery" (fun () ->
+             Chat_operation_store.running_operation_id operation_store)
+         in
+         remember_projection t running;
+         let* settled =
+           run_operation_store ~label:"settle Keeper chat operations after store recovery"
+             (fun () ->
+               Chat_operation_store.settle_running_without_executor operation_store
+                 ~cause:Chat_operation_store.After_store_recovery ~now:(t.now ()))
+         in
+         let* projection = read_current_projection t operation_store ~now:(t.now ()) in
+         match projection.running_operation_id with
+         | Some operation_id ->
+           Error (Chat_operation_store.Integrity_error
+             (Printf.sprintf "operation %s is still Running after store recovery settled it"
+                (Chat_operation.Operation_id.to_string operation_id)))
+         | None ->
+           let* pending = match !(t.pending_projection) with
+             | None -> Ok None
+             | Some id ->
+               run_operation_store ~label:"read store recovery settlement" (fun () ->
+                 read_pending_projection operation_store id)
+           in
+           Ok (projection, pending, List.length settled)
+       in
+       (match recover () with
         | Error error -> Error (fenced_by_recovery t error)
-        | Ok () ->
-       (* No Chat_operation child is in flight, so nothing in this process
-          will commit a Running row: either the outage refused its child's
-          terminal commit, or the child left its native call Active. A row
-          with a durable continuation goes back to the queue and resumes. An
-          Active call does not: this process ran it, and the refused commit
-          may be this Owner closing it, so the store closes it as an unknown
-          effect. Those rows and the rest fail as [Store_unavailable], which
-          names what took the result away without claiming completion or that
-          no external effect happened. *)
-       (match
-          run_operation_store ~label:"settle Keeper chat operations after store recovery"
-            (fun () ->
-              Chat_operation_store.settle_running_without_executor operation_store
-                ~cause:Chat_operation_store.After_store_recovery ~now:(t.now ()))
-        with
-        | Error error -> Error (fenced_by_recovery t error)
-        | Ok settled ->
-       (match read_current_projection t operation_store ~now:(t.now ()) with
-        | Error error -> Error (fenced_by_recovery t error)
-        | Ok projection ->
-          (match projection.running_operation_id with
-           | Some operation_id ->
-             Error
-               (fenced_by_recovery t
-                  (Chat_operation_store.Integrity_error
-                     (Printf.sprintf
-                        "operation %s is still Running after store recovery settled it"
-                        (Chat_operation.Operation_id.to_string operation_id))))
-           | None ->
-             t.operation_error := None;
-             publish_operation_projection t projection;
-             project_settled_after_recovery t settled;
-             Log.Keeper.info ~keeper_name:t.keeper_name
-               "keeper Owner operation store recovered queued=%d settled=%d"
-               projection.queued_count (List.length settled);
-             Ok ())))))
+        | Ok (projection, pending, count) ->
+          t.pending_projection := None;
+          t.operation_error := None;
+          publish_operation_projection t projection;
+          Option.iter (fun (operation_id, operations, execution) ->
+            project_execution t ~claimed_operation_id:(Some operation_id) ~operations execution)
+            pending;
+          Log.Keeper.info ~keeper_name:t.keeper_name
+            "keeper Owner operation store recovered queued=%d settled=%d"
+            projection.queued_count count;
+          Ok ()))
 ;;
 
 (* Remove the retained files that the store's confirmed commits released.
@@ -1852,6 +1864,7 @@ let start_impl
     ; metadata_error = ref None
     ; meta_write_unsettled = Atomic.make false
     ; operation_error = ref None
+    ; pending_projection = ref None
     ; child_cancel = Atomic.make None
     ; autonomous_offers = Atomic.make 0
     ; stopping_waiters = ref []
@@ -2238,10 +2251,10 @@ let start_impl
           | Some { state = Running _ | Succeeded _ | Failed _ | Cancelled _; _ }
           | None -> false)
     in
-    let fail_running_operation ~operation_id ~kind ~detail ~outcome_ref =
+    let fail_running_operation ~operation_id ~kind ~detail ~outcome_ref ~issue =
       run_operation_command t ~label:"fail running Keeper chat operation" (fun () ->
         Chat_operation_store.fail_running
-          t.operation_store
+          ?issue t.operation_store
           ~now:(t.now ())
           ~operation_id
           ~kind
@@ -2380,8 +2393,8 @@ let start_impl
                recorded. *)
             fail_running_operation ~operation_id ~kind:Chat_operation.Turn_invariant
               ~detail:native_call_unknown_effect_success_detail
-              ~outcome_ref:(Some outcome_ref))
-      | Some operation_id, Operation_failed { kind; detail; outcome_ref; _ } ->
+              ~issue:None ~outcome_ref:(Some outcome_ref))
+      | Some operation_id, Operation_failed { kind; detail; outcome_ref; issue } ->
         let preparation = match preparation_wait with
           | None -> Ok None
           | Some intent ->
@@ -2420,7 +2433,7 @@ let start_impl
           | Native_call_settleable
           | Native_call_effect_unknown
           | Native_call_closed_without_disposition ->
-            fail_running_operation ~operation_id ~kind ~detail ~outcome_ref))
+            fail_running_operation ~operation_id ~kind ~detail ~outcome_ref ~issue))
     in
     (* Owner-fiber-local, like every value below that only the command loop
        reads and writes. [parked_autonomous] is the autonomous turn the Owner
@@ -3837,6 +3850,7 @@ let start_impl
               let settled = finish_operation_child claimed_operation_id execution ~ended in
               (match settled with
                | Error error as failed ->
+                 remember_if_fenced t claimed_operation_id;
                  Log.Keeper.error ~keeper_name:t.keeper_name
                    "chat operation settlement refused operation=%s: %s"
                    (match claimed_operation_id with
@@ -3852,35 +3866,15 @@ let start_impl
                          Chat_operation_store.batch_operations t.operation_store ~operation_id) in
                  (match operations with
                   | Error error ->
+                    remember_if_fenced t claimed_operation_id;
                     Log.Keeper.error ~keeper_name:t.keeper_name
                       "chat operation projection pending: %s" (error_to_string error)
                   | Ok operations ->
                     let accepted = match operations with
                       | [] -> Some execution
-                      | first :: _ ->
-                        match first.Chat_operation.state with
-                        | Failed { failure; _ } ->
-                          (* The store owns the verdict. Only the child that
-                             produced this failure can supply its turn notice. *)
-                          let issue = match execution with
-                            | Operation_failed failed when failed.kind = failure.kind -> failed.issue
-                            | Operation_failed _ | Operation_succeeded _ | Operation_deferred -> None
-                          in
-                          Some (Operation_failed
-                            { kind = failure.kind; detail = failure.detail; issue
-                            ; outcome_ref = failure.outcome_ref })
-                        | Succeeded {outcome_ref;_} -> Some (Operation_succeeded {outcome_ref})
-                        | Queued | Cancelled _ -> Some Operation_deferred
-                        | Running _ -> None in
-                    (match operation_runner, accepted with
-                     | None, _ | Some _, None -> ()
-                     | Some runner, Some execution ->
-                       (try runner.on_execution_settled ~keeper_name:t.keeper_name
-                          ~claimed_operation_id ~operations ~execution
-                        with
-                        | Eio.Cancel.Cancelled _ as exn -> raise exn
-                        | exn -> Log.Keeper.error ~keeper_name:t.keeper_name
-                            "operation projection raised: %s" (Printexc.to_string exn))));
+                      | first :: _ -> accepted_execution first
+                    in
+                    Option.iter (project_execution t ~claimed_operation_id ~operations) accepted);
                  Ok ())
             | Autonomous_child_finished { outcome; resolve = autonomous_resolve } ->
               let response =

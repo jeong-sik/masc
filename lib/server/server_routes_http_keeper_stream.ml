@@ -3826,7 +3826,7 @@ let settled_run_end ~keeper_name (operation : Keeper_chat_operation.t) =
     Some
       ( completed_at
       , Ag_ui.run_error ~timestamp:completed_at
-          ~message:(Keeper_chat_operation.public_failure_message failure.kind)
+          ~message:(Keeper_chat_operation.public_failure_detail failure)
           ~code:(Keeper_chat_operation.failure_kind_to_string failure.kind) () )
 
 let operation_run_end ~keeper_name operation =
@@ -3904,20 +3904,18 @@ let on_operation_execution_settled ~base_path ~keeper_name ~claimed_operation_id
       let operation_id =
         Keeper_chat_operation.Operation_id.to_string operation.operation_id
       in
-      let issue = match execution with
-        | Keeper_owner.Operation_failed { detail; issue; _ } ->
-          Log.Keeper.warn ~keeper_name "keeper_chat_error incident_id=%s detail=%s"
-            operation_id (Keeper_secret_redaction.redact_text redaction detail);
-          issue
-        | Keeper_owner.Operation_succeeded _ | Keeper_owner.Operation_deferred -> None
-      in
+      (match execution with
+       | Keeper_owner.Operation_failed { detail; _ } ->
+         Log.Keeper.warn ~keeper_name "keeper_chat_error incident_id=%s detail=%s"
+           operation_id (Keeper_secret_redaction.redact_text redaction detail)
+       | Keeper_owner.Operation_succeeded _ | Keeper_owner.Operation_deferred -> ());
       let log_pending error =
         Log.Keeper.error ~keeper_name
           "chat operation projection pending operation=%s: %s"
           operation_id
           (Keeper_chat_failure_projection.error_to_string error) in
       let turn_failure_seq =
-        match Keeper_chat_failure_projection.persist ?issue ~base_path ~keeper_name operation with
+        match Keeper_chat_failure_projection.persist ~base_path ~keeper_name operation with
         | Error error -> log_pending error; None
         | Ok Not_failed -> None
         | Ok (Projected { transcript; journal }) ->

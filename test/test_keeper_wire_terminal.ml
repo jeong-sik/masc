@@ -93,7 +93,7 @@ let operation_record keeper_name operation_id state : Keeper_chat_operation.t =
 
 let failed_operation ?(kind = Keeper_chat_operation.Turn_cancelled) keeper_name operation_id =
   operation_record keeper_name operation_id
-    (Failed {completed_at=42.; failure={kind;detail="cancelled";outcome_ref=None}})
+    (Failed {completed_at=42.; failure={kind;detail="cancelled";issue=None;outcome_ref=None}})
 
 let op_id value = Keeper_chat_operation.Operation_id.of_string value |> Result.get_ok
 
@@ -151,7 +151,7 @@ let test_the_record_builds_the_run_end_once_settled () =
   finished "succeeded" (Succeeded { completed_at = 43.; outcome_ref = "ref" }) "success" 43.;
   finished "cancelled" (Cancelled { completed_at = 44. }) "cancelled" 44.;
   match run_end (Failed { completed_at = 45.
-                        ; failure = { kind = Turn_exception; detail = "secret detail"; outcome_ref = None } }) with
+                        ; failure = { kind = Turn_exception; detail = "secret detail"; issue = None; outcome_ref = None } }) with
   | None -> fail "failed has no end"
   | Some json ->
     check string "failed is RUN_ERROR" "RUN_ERROR" (json |> field "type" |> to_string);
@@ -1633,6 +1633,9 @@ let test_classified_turn_survives_owner_settlement () =
   ignore (owner_ok (Owner.submit_operation owner ~operation_id:id ~source:(operation_source keeper_name)
     ~input:(`Assoc [ "message", `String "perform the action" ])));
   let operations = Eio.Promise.await settled in
+  (match operations with
+   | [ { Keeper_chat_operation.state = Failed { failure = { issue = Some Already_done; _ }; _ }; _ } ] -> ()
+   | _ -> fail "the accepted operation lost the publisher's evidence");
   let failures frames =
     let open Yojson.Safe.Util in
     List.filter_map (fun json ->
@@ -1656,6 +1659,69 @@ let test_classified_turn_survives_owner_settlement () =
     [ committed ] (replay (From_seq 5));
   ignore (Keeper_chat_failure_projection.persist_all ~base_path ~keeper_name operations);
   check_frames "a later recovery preserves the settled issue" [ committed ] (replay (From_seq 5))
+
+(* The failed operation committed but the journal could not append its
+   settlement. Nothing from the publisher survives the database reopen.
+   An earlier untagged segment cannot be used to guess the settled issue. *)
+let test_recover_classification_without_settlement () =
+  with_workspace @@ fun base_path ->
+  let module Store = Keeper_chat_operation_store in
+  let module Projection = Keeper_chat_failure_projection in
+  let keeper_name = "classified-restart" and operation_id = "op-classified-restart" in
+  let id = op_id operation_id and issue = Connector_laws.Already_done in
+  let expected = Keeper_chat_notice.message issue in
+  let db = Filename.concat base_path "classified-restart.sqlite3" in
+  let ok = function Ok v -> v | Error e -> fail (Store.error_to_string e) in
+  let with_store open_store f =
+    let store = ok (open_store ~path:db) in
+    Fun.protect ~finally:(fun () -> ok (Store.close store)) (fun () -> f store)
+  in
+  let journal = Journal.open_journal ~base_dir:base_path ~keeper_name ~operation_id () in
+  append_event journal ~seq:0 ~ts:1.
+    (Events.event_error ~issue:Keeper_chat_notice.interrupted "previous turn");
+  let path = Journal.journal_path ~base_dir:base_path ~keeper_name ~operation_id in
+  with_store Store.open_or_create (fun store ->
+    ignore (ok (Store.submit store ~now:1. ~operation_id:id ~source:(operation_source keeper_name)
+      ~input:(`Assoc [ "message", `String "send once" ])));
+    ignore (ok (Store.claim_next store ~now:2.));
+    let failed = ok (Store.fail_running ~issue store ~now:3. ~operation_id:id
+      ~kind:Keeper_chat_operation.Turn_exception ~detail:"private incident" ~outcome_ref:None) in
+    Unix.rename path (path ^ ".before");
+    Unix.mkdir path 0o700;
+    Fun.protect ~finally:(fun () -> Unix.rmdir path; Unix.rename (path ^ ".before") path)
+      (fun () ->
+        match Projection.persist ~base_path ~keeper_name failed with
+        | Ok (Projection.Projected { transcript = Ok (); journal = Error (Journal_unavailable _) }) -> ()
+        | _ -> fail "the interrupted settlement must have no journal receipt"));
+  let operations = with_store Store.open_existing (fun store -> ok (Store.list_failed store)) in
+  let recovered = match operations with
+    | [ operation ] -> operation
+    | _ -> fail "expected one durable failure" in
+  (match Stream.For_testing.operation_run_end ~keeper_name recovered with
+   | Some event ->
+     let open Yojson.Safe.Util in
+     check string "the run warns even without a journal" expected
+       (Ag_ui.event_to_json event |> member "message" |> to_string)
+   | None -> fail "the durable failure needs a run end");
+  let recover () =
+    match Projection.persist_all ~base_path ~keeper_name operations with
+    | [ _, Ok (Projected { transcript = Ok (); journal = Ok receipt }) ] -> receipt
+    | _ -> fail "recovery failed to restore both projections" in
+  (match recover () with
+   | Journal.Recorded_terminal_error { seq = 1; _ } -> ()
+   | _ -> fail "the settlement did not follow the earlier segment");
+  (match recover () with
+   | Journal.Existing_terminal_error { seq = 1; _ } -> ()
+   | _ -> fail "recovery duplicated a terminal");
+  match Stream.For_testing.journal_replay_frames ~base_path ~keeper_name ~operation_id
+          ~resume:(Server_keeper_chat_replay.From_seq 1) with
+  | [ _, event ] ->
+    let open Yojson.Safe.Util in
+    let value = Ag_ui.event_to_json event |> member "value" in
+    check string "the new settlement carries its own classification" "effect_committed"
+      (value |> member "code" |> to_string);
+    check string "only public detail reaches replay" expected (value |> member "message" |> to_string)
+  | _ -> fail "a resumed reader must receive exactly one failure"
 
 let test_restart_does_not_adopt_prior_effect () =
   with_workspace @@ fun base_path ->
@@ -1779,6 +1845,8 @@ let () =
             test_dashboard_and_unrouted_buses_skip_the_recorder_projection
         ; test_case "classified turn survives Owner settlement and resume" `Quick
             test_classified_turn_survives_owner_settlement
+        ; test_case "restart repairs a classified failure after settlement append failed" `Quick
+            test_recover_classification_without_settlement
         ; test_case "restart does not adopt an earlier effect" `Quick
             test_restart_does_not_adopt_prior_effect
         ; test_case "connector bus masks internal event error detail" `Quick

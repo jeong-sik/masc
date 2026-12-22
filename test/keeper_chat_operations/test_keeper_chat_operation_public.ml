@@ -18,15 +18,23 @@ let operation state : Operation.t =
 let member name = Yojson.Safe.Util.member name
 
 let test_failed_operation_public_boundary () =
-  List.iter (fun kind ->
+  let check_failure kind issue =
     let original = operation (Operation.Failed
       { completed_at = 101.
-      ; failure = { kind; detail = diagnostic; outcome_ref = Some target } }) in
+      ; failure = { kind; detail = diagnostic; outcome_ref = Some target; issue } }) in
     let public = Operation.to_public_json original in
     check string "closed typed failure code" (Operation.failure_kind_to_string kind)
       Yojson.Safe.Util.(public |> member "failure_kind" |> to_string);
-    check string "fixed public message" (Operation.public_failure_message kind)
+    let message = match issue with
+      | Some issue -> Connector_notice.message issue
+      | None -> Operation.public_failure_message kind
+    in
+    check string "fixed public message" message
       Yojson.Safe.Util.(public |> member "failure_detail" |> to_string);
+    check (option string) "only a recorded issue is public"
+      (Option.map Connector_notice.to_wire issue)
+      (List.assoc_opt "issue" (Yojson.Safe.Util.to_assoc public)
+       |> Option.map Yojson.Safe.Util.to_string);
     check string "actual operation joins operator diagnostics" "public-error-incident"
       Yojson.Safe.Util.(public |> member "incident_id" |> to_string);
     check bool "diagnostic reference is not public error content" true
@@ -42,8 +50,10 @@ let test_failed_operation_public_boundary () =
     check string "operator facts retain the exact diagnostic" diagnostic
       Yojson.Safe.Util.(internal |> member "failure_detail" |> to_string);
     check string "operator facts retain the exact reference" target
-      Yojson.Safe.Util.(internal |> member "outcome_ref" |> to_string))
-    Operation.all_failure_kinds
+      Yojson.Safe.Util.(internal |> member "outcome_ref" |> to_string)
+  in
+  List.iter (fun kind -> check_failure kind None) Operation.all_failure_kinds;
+  List.iter (fun issue -> check_failure Operation.Turn_exception (Some issue)) Connector_laws.all_issues
 ;;
 
 let test_nonfailure_operation_projection_is_unchanged () =
@@ -66,7 +76,8 @@ let test_status_projection_keeps_state_and_drops_the_request () =
     List.map (fun kind ->
       Operation.Failed
         { completed_at = 101.
-        ; failure = { kind; detail = diagnostic; outcome_ref = Some target } })
+        ; failure = { kind; detail = diagnostic; outcome_ref = Some target
+                    ; issue = Some Connector_laws.Check_effect } })
       Operation.all_failure_kinds
   in
   let states =
@@ -81,7 +92,7 @@ let test_status_projection_keeps_state_and_drops_the_request () =
   in
   let carried_fact_names =
     [ "operation_id"; "created_at"; "state"; "started_at"; "completed_at"
-    ; "outcome_ref"; "failure_kind"; "failure_detail"; "batch_execution_id" ]
+    ; "outcome_ref"; "failure_kind"; "failure_detail"; "issue"; "batch_execution_id" ]
   in
   List.iter (fun batch_membership ->
     List.iter (fun state ->
@@ -133,7 +144,8 @@ let test_state_word_reads_back () =
     ; Succeeded { completed_at = 101.; outcome_ref = "trace-1" }
     ; Failed
         { completed_at = 101.
-        ; failure = { kind = Operation.Turn_cancelled; detail = diagnostic; outcome_ref = None } }
+        ; failure = { kind = Operation.Turn_cancelled; detail = diagnostic
+                    ; outcome_ref = None; issue = None } }
     ; Cancelled { completed_at = 101. } ];
   List.iter (fun word ->
     check bool (word ^ " is not a state word") true

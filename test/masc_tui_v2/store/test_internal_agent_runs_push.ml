@@ -9,9 +9,6 @@ module Runs = Sse_event.Internal_agent_runs
 let t0 = Clock.Mono.of_ns 1_000_000_000L
 let t1 = Clock.Mono.of_ns 2_000_000_000L
 
-let no_runs : Wire_runtime.verifier_runs_snapshot =
-  { generated_at = ""; count = 0; runs = [] }
-
 let detail : Wire_runtime.exact_lane_run_detail =
   {
     run_id = "run-42";
@@ -29,15 +26,11 @@ let detail : Wire_runtime.exact_lane_run_detail =
     raw_json = `Null;
   }
 
-(* Every run slot holds a fresh answer, as after one visit to the tab. *)
+(* The run list holds a fresh answer, as after one visit to the tab. *)
 let seeded (m : Model.t) =
   {
     m with
-    Model.runtime =
-      m.runtime
-      |> Runtime_store.apply_exact_lane_runs ~observed_at:t0 []
-      |> Runtime_store.apply_verification_runs ~observed_at:t0 no_runs
-      |> Runtime_store.apply_goal_verification_runs ~observed_at:t0 no_runs;
+    Model.runtime = Runtime_store.apply_exact_lane_runs ~observed_at:t0 [] m.runtime;
   }
 
 let initial () =
@@ -67,12 +60,6 @@ let asks wanted cmds =
     cmds
 
 let is_exact_runs = function Cmd.Get_exact_lane_runs _ -> true | _ -> false
-let is_verification_runs = function Cmd.Get_verification_runs -> true | _ -> false
-
-let is_goal_verification_runs = function
-  | Cmd.Get_goal_verification_runs -> true
-  | _ -> false
-
 let is_verifications = function Cmd.Get_verifications _ -> true | _ -> false
 
 let is_run_detail = function
@@ -122,59 +109,7 @@ let decoder_cases =
       d2_unknown_registry_is_not_an_event;
   ]
 
-(* Failover tab *)
-
-let failover () = initial () |> on_runtime_tab Nav.Runtime_failover_lanes
-
-let u1_verification_on_failover () =
-  let m, cmds = push (failover ()) Runs.Verification in
-  let rt = runtime_of m in
-  check_bool "verification_runs stale" true
-    (Observed.is_stale rt.Runtime_store.verification_runs);
-  check_bool "exact_lane_runs stale" true
-    (Observed.is_stale rt.Runtime_store.exact_lane_runs);
-  check_bool "reads verifier runs" true (asks is_verification_runs cmds);
-  check_bool "reads run list" true (asks is_exact_runs cmds)
-
-let u2_verification_leaves_goal_slot () =
-  let m, cmds = push (failover ()) Runs.Verification in
-  check_bool "goal slot fresh" false
-    (Observed.is_stale (runtime_of m).Runtime_store.goal_verification_runs);
-  check_bool "no goal read" false (asks is_goal_verification_runs cmds)
-
-let u3_goal_verification_on_failover () =
-  let m, cmds = push (failover ()) Runs.Goal_verification in
-  let rt = runtime_of m in
-  check_bool "goal slot stale" true
-    (Observed.is_stale rt.Runtime_store.goal_verification_runs);
-  check_bool "reads goal runs" true (asks is_goal_verification_runs cmds);
-  check_bool "verification slot fresh" false
-    (Observed.is_stale rt.Runtime_store.verification_runs);
-  check_bool "no verification read" false (asks is_verification_runs cmds)
-
-let u4_exact_lane_on_failover () =
-  let m, cmds = push (failover ()) Runs.Exact_lane in
-  let rt = runtime_of m in
-  check_bool "run list stale" true
-    (Observed.is_stale rt.Runtime_store.exact_lane_runs);
-  check_bool "reads run list" true (asks is_exact_runs cmds);
-  check_bool "verification slot fresh" false
-    (Observed.is_stale rt.Runtime_store.verification_runs);
-  check_bool "goal slot fresh" false
-    (Observed.is_stale rt.Runtime_store.goal_verification_runs);
-  check_bool "no verification read" false (asks is_verification_runs cmds);
-  check_bool "no goal read" false (asks is_goal_verification_runs cmds)
-
-let tab_cases =
-  [
-    Alcotest.test_case "verification on Failover" `Quick
-      u1_verification_on_failover;
-    Alcotest.test_case "verification leaves the goal slot" `Quick
-      u2_verification_leaves_goal_slot;
-    Alcotest.test_case "goal_verification on Failover" `Quick
-      u3_goal_verification_on_failover;
-    Alcotest.test_case "exact_lane on Failover" `Quick u4_exact_lane_on_failover;
-  ]
+let on_job_runs () = initial () |> on_runtime_tab Nav.Runtime_job_runs
 
 (* Other screens *)
 
@@ -188,7 +123,7 @@ let u6_other_workspace_only_marks_stale () =
 
 let u7_opening_the_tab_later_reads () =
   let m, _ = push (initial () |> on_workspace Nav.Knowledge) Runs.Exact_lane in
-  let m = on_runtime_tab Nav.Runtime_failover_lanes m in
+  let m = on_runtime_tab Nav.Runtime_job_runs m in
   check_bool "planner reads run list" true
     (asks is_exact_runs (View_fetches.fetches_for_current_view m))
 
@@ -210,7 +145,7 @@ let u9_exact_lane_on_work_leaves_queue () =
 
 let other_runtime_tabs =
   [
-    Nav.Runtime_quotas_credits;
+    Nav.Runtime_models;
     Nav.Runtime_efficiency_spend;
     Nav.Runtime_tools_usage;
     Nav.Runtime_connectors;
@@ -220,9 +155,9 @@ let other_runtime_tabs =
 (* Names the tab in a failure message. Closed on purpose: a new tab must be
    named here before this file compiles. *)
 let runtime_tab_name = function
-  | Nav.Runtime_quotas_credits -> "quotas_credits"
+  | Nav.Runtime_models -> "models"
   | Nav.Runtime_efficiency_spend -> "efficiency_spend"
-  | Nav.Runtime_failover_lanes -> "failover_lanes"
+  | Nav.Runtime_job_runs -> "job_runs"
   | Nav.Runtime_tools_usage -> "tools_usage"
   | Nav.Runtime_connectors -> "connectors"
   | Nav.Runtime_addons_browser -> "addons_browser"
@@ -258,7 +193,7 @@ let other_screen_cases =
 
 let with_run_detail () =
   let m, _ =
-    Update_nav.open_inspector (failover ()) (Nav.Exact_run_inspector "run-42")
+    Update_nav.open_inspector (on_job_runs ()) (Nav.Exact_run_inspector "run-42")
   in
   {
     m with
@@ -274,7 +209,7 @@ let u10_open_detail_is_reread () =
   check_bool "reads detail" true (asks is_run_detail cmds)
 
 let u11_closed_detail_is_not_read () =
-  let m = failover () in
+  let m = on_job_runs () in
   let m =
     {
       m with
@@ -314,7 +249,6 @@ let () =
   Alcotest.run "internal_agent_runs_push"
     [
       ("decoder", decoder_cases);
-      ("failover tab", tab_cases);
       ("other screens", other_screen_cases);
       ("run detail", detail_cases);
     ]

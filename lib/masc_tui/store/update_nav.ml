@@ -1592,16 +1592,12 @@ let open_inline_modal (m : Model.t) kind =
     | Nav.Goal_confirmation_proof
     | Nav.Memory_act_form
     | Nav.Wiki_edit_form
-    | Nav.Runtime_assign_form
     | Nav.Setup_account_key_form
     | Nav.Setup_login_start_form
     | Nav.Board_comment _
     | Nav.Github_token_form _
     | Nav.Code_finder_form
     | Nav.Code_search_form
-    | Nav.Runtime_lane_create
-    | Nav.Runtime_lane_edit _
-    | Nav.Runtime_lane_delete _
     | Nav.Task_create_form
     | Nav.Task_transition_form _
     | Nav.Task_link_goal _
@@ -1621,8 +1617,6 @@ let open_inline_modal (m : Model.t) kind =
     | Nav.Prompt_override_form _
     | Nav.Preset_create_form
     | Nav.Runtime_param_set_form _
-    | Nav.Default_route_edit
-    | Nav.Lane_rename_form _
     | Nav.Addon_decl_form _
     | Nav.Addon_act_form _
     | Nav.Browser_interact_form _ ->
@@ -1715,33 +1709,7 @@ let open_palette (m : Model.t) mode =
   let next =
     { m with nav; drafts; config; palette; inline_modal = None; ask_modal }
   in
-  let extra_cmds =
-    match mode with
-    | Model.Palette_models ->
-        let resolved_cmd =
-          match m.runtime.runtime_resolved with
-          | Observed.Value { freshness = Observed.Fresh; _ } -> []
-          | Observed.Loading _
-          | Observed.Value { freshness = Observed.Stale; _ }
-          | Observed.Absent
-          | Observed.Unreported
-          | Observed.Failed _ ->
-              [ Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_runtime_resolved } ]
-        in
-        let raw_cmd =
-          match m.runtime.runtime_config_raw with
-          | Observed.Value { freshness = Observed.Fresh; _ } -> []
-          | Observed.Loading _
-          | Observed.Value { freshness = Observed.Stale; _ }
-          | Observed.Absent
-          | Observed.Unreported
-          | Observed.Failed _ ->
-              [ Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_runtime_config_raw } ]
-        in
-        resolved_cmd @ raw_cmd
-    | Model.Palette_commands | Model.Palette_keepers | Model.Palette_discord_replies _ -> []
-  in
-  (next, extra_cmds)
+  (next, [])
 
 let cycle_sub_tab (m : Model.t) dir =
   match m.nav.overlay with
@@ -2078,19 +2046,6 @@ let palette_filtered_keepers (m : Model.t) =
     List.filter
       (fun (k : Wire_fleet.keeper_summary) ->
         contains_ci ~needle:q k.name || contains_ci ~needle:q k.company)
-      all
-
-let palette_filtered_models (m : Model.t) =
-  let q = String.trim m.palette.query in
-  let all = Runtime_store.runtime_options m.runtime in
-  if String.equal q "" then all
-  else
-    List.filter
-      (fun (r : Wire_runtime.runtime_option) ->
-        contains_ci ~needle:q r.id
-        || contains_ci ~needle:q r.provider
-        ||
-        match r.model with Some mdl -> contains_ci ~needle:q mdl | None -> false)
       all
 
 let palette_entries_with_overflow (m : Model.t) :
@@ -2538,7 +2493,6 @@ let palette_discord_sources (m : Model.t) =
         sources
   | Model.Palette_commands
   | Model.Palette_keepers
-  | Model.Palette_models
   | Model.Palette_discord_replies _ ->
       []
 
@@ -2546,7 +2500,6 @@ let palette_len (m : Model.t) =
   match m.palette.mode with
   | Model.Palette_commands -> List.length (palette_entries m)
   | Model.Palette_keepers -> List.length (palette_filtered_keepers m)
-  | Model.Palette_models -> List.length (palette_filtered_models m)
   | Model.Palette_discord_replies _ -> List.length (palette_discord_sources m)
 
 let resolve_target_keeper (m : Model.t) =
@@ -4232,7 +4185,6 @@ type enter_plan =
     }
   | Enter_open_inspector of Nav.inspector
   | Enter_attention of Attention.entry
-  | Enter_toggle_unreported_accounts
   | Enter_fetch_memory_diff
   | Enter_open_memory_reading of Knowledge_store.memory_reading_entry
   | Enter_scope_memory of string option
@@ -4404,7 +4356,6 @@ let keeper_enter_action ~name ~tab (m : Model.t) =
   | Enter_open_machine_stream _
   | Enter_open_inspector _
   | Enter_attention _
-  | Enter_toggle_unreported_accounts
   | Enter_fetch_memory_diff
   | Enter_open_memory_reading _
   | Enter_scope_memory _
@@ -4660,16 +4611,10 @@ let enter_plan (m : Model.t) : enter_plan =
                 | Some (Knowledge_store.Left_conflict _) | None -> diff_plan ()))
       | Nav.Runtime -> (
           match m.runtime.active_tab with
-          | Nav.Runtime_quotas_credits ->
-              if
-                m.nav.pane_index = 1
-                && Runtime_store.is_unreported_toggle_row_selected
-                     ~now_unix:m.freshness.last_wall_unix m.runtime
-              then Enter_toggle_unreported_accounts
-              else Enter_noop
-          | Nav.Runtime_failover_lanes -> (
-              match Runtime_store.selected_lane m.runtime with
-              | Some _ -> Enter_toggle_zoom
+          | Nav.Runtime_models -> Enter_noop
+          | Nav.Runtime_job_runs -> (
+              match Runtime_store.selected_job_run m.runtime with
+              | Some run -> Enter_open_inspector (Nav.Exact_run_inspector run.run_id)
               | None -> Enter_noop)
           | Nav.Runtime_efficiency_spend -> (
               match Runtime_store.selected_keeper_spend_row m.runtime with
@@ -5015,14 +4960,6 @@ let dive_selected (m : Model.t) =
       ({ m with runtime = Runtime_store.open_machine_view ~instance_id source m.runtime }, [])
   | Enter_open_inspector insp -> open_inspector m insp
   | Enter_attention entry -> dive_attention_entry m entry
-  | Enter_toggle_unreported_accounts ->
-      ( {
-          m with
-          runtime =
-            Runtime_store.toggle_unreported_accounts
-              ~now_unix:m.freshness.last_wall_unix m.runtime;
-        }
-      , [] )
   | Enter_fetch_memory_diff ->
       ( m
       , [
@@ -5212,7 +5149,7 @@ let enter_hint (m : Model.t) =
     | Enter_pin_memory_diff _
     | Enter_expand_company _
     | Enter_keeper_action _ | Enter_fetch_tool_result _ | Enter_dispatch _
-    | Enter_open_inspector _ | Enter_attention _ | Enter_toggle_unreported_accounts
+    | Enter_open_inspector _ | Enter_attention _
     | Enter_fetch_memory_diff
     | Enter_scope_memory _ | Enter_toggle_fact_category _
     | Enter_code_toggle_dir _ | Enter_code_open_file _
@@ -5306,7 +5243,7 @@ let estimated_viewport_rows (m : Model.t) =
           | Nav.Runtime_connectors
           | Nav.Runtime_addons_browser ->
               max 4 (rows - 14)
-          | Nav.Runtime_quotas_credits | Nav.Runtime_failover_lanes ->
+          | Nav.Runtime_models | Nav.Runtime_job_runs ->
               max 4 (rows - 11))
       | Nav.Infra -> max 4 (rows - 12))
 
@@ -8242,12 +8179,6 @@ let runtime_tools_quality_pane0_max_scroll (m : Model.t) =
         in
         max 0 (total_lines - lc.h)
 
-let runtime_preview_warning_lines ~width runtime =
-  Runtime_store.raw_preview_warnings runtime
-  |> List.concat_map (fun warning ->
-       Chat_transcript.scrub_secrets_in_text warning
-       |> Chat_transcript.wrap_plain_lines ~width:(max 1 width))
-
 let runtime_detail_max_scroll (m : Model.t) =
   let bp = ui_bp m in
   let br = ui_body_rect m in
@@ -8271,79 +8202,7 @@ let runtime_detail_max_scroll (m : Model.t) =
            ~left_ratio:eff_ratio ~top_ratio bp r)
   in
   match m.runtime.active_tab with
-  | Nav.Runtime_quotas_credits ->
-      let left_rect, _ =
-        let left_ratio =
-          Model.effective_split_ratio_for_width ~total_w:body_rect.w ~base:0.46 m
-        in
-        Masc_tui_ui.Layout.adaptive_split_2 ~stack_on_compact:true
-          ~left_ratio ~top_ratio:0.48 bp body_rect
-      in
-      let total =
-        Runtime_store.subscription_window_count m.runtime
-      in
-      let top_sub_h =
-        Masc_tui_ui.Layout.adaptive_list_height ~items:total ~overhead:4
-          ~min_h:5
-          ~max_h:(max 5 (left_rect.h * 52 / 100))
-          ()
-      in
-      let sub_rect =
-        if left_rect.h >= 11 then
-          match
-            Masc_tui_ui.Layout.split_v_bp bp left_rect
-              [ Masc_tui_ui.Layout.Fixed top_sub_h; Masc_tui_ui.Layout.Flex 1 ]
-          with
-          | [ a; _ ] -> a
-          | _ -> left_rect
-        else left_rect
-      in
-      let content = ui_card_inner sub_rect |> ui_pad_content ~bp in
-      if Rect.is_empty content then 0
-      else
-        let vis = content.h in
-        let truncated = total > vis && vis >= 2 in
-        let visible_limit = if truncated then vis - 1 else vis in
-        max 0 (total - visible_limit)
-  | Nav.Runtime_failover_lanes ->
-      let right_rect =
-        detail_rect_for ~left_ratio:0.56 ~top_ratio:0.54 body_rect
-      in
-      let insp_rect =
-        match
-          Masc_tui_ui.Layout.split_v_bp bp right_rect
-            [ Masc_tui_ui.Layout.Ratio 0.52; Masc_tui_ui.Layout.Flex 1 ]
-        with
-        | [ a; _ ] -> a
-        | _ -> right_rect
-      in
-      let insp_inner = ui_card_inner insp_rect in
-      let content = ui_pad_content ~bp insp_inner in
-      if Rect.is_empty insp_inner then 0
-      else if Runtime_store.raw_preview_warnings m.runtime <> [] then
-        if Rect.is_empty content then 0
-        else
-          let lines = runtime_preview_warning_lines ~width:content.w m.runtime in
-          max 0 (List.length lines - content.h)
-      else
-        (match Runtime_store.selected_lane m.runtime with
-         | None -> 0
-         | Some lane when m.infra.show_raw_json ->
-             if Rect.is_empty content then 0
-             else max 0 (4 + List.length lane.runtime_ids - max 1 content.h)
-         | Some lane ->
-             let band_h = if insp_inner.h >= 6 then 2 else 1 in
-             let body_area =
-               Rect.make ~x:insp_inner.x ~y:(insp_inner.y + band_h)
-                 ~w:insp_inner.w ~h:(max 0 (insp_inner.h - band_h))
-               |> ui_pad_content ~bp
-             in
-             if Rect.is_empty body_area then 0
-             else
-               (* gauge (1) + optional spacer (0|1) + divider (1) before slot probes *)
-               let spacer = if body_area.h >= 6 then 1 else 0 in
-               let avail_slot_rows = max 1 (body_area.h - 2 - spacer) in
-               max 0 (List.length lane.runtime_ids - avail_slot_rows))
+  | Nav.Runtime_models | Nav.Runtime_job_runs -> 0
   | Nav.Runtime_tools_usage -> (
       match m.runtime.tools_subview with
       | Runtime_store.Tools_keeper_skills -> (
@@ -8720,9 +8579,9 @@ let runtime_pane_max_scroll ~pane_index (m : Model.t) =
         | Runtime_store.Tools_catalog_tree
         | Runtime_store.Tools_prompts_presets ->
             runtime_detail_max_scroll m)
-    | Nav.Runtime_quotas_credits
+    | Nav.Runtime_models
     | Nav.Runtime_efficiency_spend
-    | Nav.Runtime_failover_lanes
+    | Nav.Runtime_job_runs
     | Nav.Runtime_connectors
     | Nav.Runtime_addons_browser ->
         runtime_detail_max_scroll m
@@ -8782,8 +8641,7 @@ let clamp_for_pane (m : Model.t) =
               {
                 m with
                 runtime =
-                  Runtime_store.move_selection
-                    ~now_unix:m.freshness.last_wall_unix ~pane_index:eff_pane
+                  Runtime_store.move_selection ~pane_index:eff_pane
                     ~viewport_rows ~max_detail_scroll ~delta:0 rt;
               }
           | Nav.Knowledge ->

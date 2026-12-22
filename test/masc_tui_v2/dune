@@ -6,6 +6,11 @@
  (libraries masc_tui_core masc_tui_protocol))
 
 (library
+ (name tui_models_fixture)
+ (modules tui_models_fixture)
+ (libraries masc_tui_protocol yojson))
+
+(library
  (name tui_sandbox_fixture)
  (modules tui_sandbox_fixture)
  (libraries masc_tui_core masc_tui_protocol))

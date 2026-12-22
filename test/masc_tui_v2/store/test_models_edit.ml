@@ -1,0 +1,323 @@
+(* What a person changes on the Models screen becomes the request that asks
+   for exactly that, and nothing a step already said is lost on the way. *)
+
+open Masc_tui_protocol
+open Masc_tui_store
+open Wire_models
+open Wire_models_write
+module Fixture = Tui_models_fixture
+
+let changes =
+  Alcotest.testable
+    (fun ppf changes ->
+      Yojson.Safe.pretty_print ppf (body ~expected_revision:"" (Edit changes)))
+    ( = )
+
+let made settings edit =
+  match Models_edit.changes settings edit with
+  | Ok made -> made
+  | Error _ -> Alcotest.fail "the change cannot be made on these settings"
+
+let order_named (settings : Wire_models.t) name =
+  List.find (fun (o : order) -> String.equal o.name name) settings.orders
+
+let specs settings name =
+  List.map (fun (s : step) -> s.spec) (order_named settings name).steps
+
+let at settings order step : Models_edit.at =
+  { owner = In_order order; step; was = List.nth (specs settings order) step }
+
+(* What is sent for a choice nothing more has to be said about. *)
+let sent_for settings choice =
+  match Models_decision.decide settings choice with
+  | Save edit -> made settings edit
+  | Ask_first _ | Same_as_now | Nothing_chosen | No_window | No_tools ->
+      Alcotest.fail "the choice can be saved as it is"
+
+let on_order (settings : Wire_models.t) name edit =
+  let orders =
+    List.map
+      (fun (o : order) -> if String.equal o.name name then edit o else o)
+      settings.orders
+  in
+  { settings with orders }
+
+let test_a_moved_step_keeps_what_it_says () =
+  let settings = Fixture.settings in
+  let own = List.nth (specs settings "quick-answers") 0 in
+  let next = List.nth (specs settings "quick-answers") 1 in
+  Alcotest.(check bool) "the step names its account and sends a value" true
+    (own.accounts <> None && own.request <> []);
+  Alcotest.check changes "both steps and the window of the order go back whole"
+    [
+      Set_order
+        { order = "quick-answers"; steps = [ next; own ]; max_context = Some 200_000 };
+    ]
+    (made settings (Move_step { at = at settings "quick-answers" 0; by = Later }))
+
+let test_a_step_at_the_end_does_not_move () =
+  let settings = Fixture.settings in
+  Alcotest.check changes "the first step cannot be earlier" []
+    (made settings (Move_step { at = at settings "main" 0; by = Earlier }));
+  Alcotest.check changes "the last step cannot be later" []
+    (made settings (Move_step { at = at settings "main" 2; by = Later }))
+
+(* Through the picker, as a person does it. *)
+let test_another_effort_keeps_the_rest () =
+  let settings = Fixture.settings in
+  let at = at settings "quick-answers" 0 in
+  let choice = Models_choice.start settings (Change at) in
+  let next = List.nth (specs settings "quick-answers") 1 in
+  Alcotest.check changes "only the effort is another one"
+    [
+      Set_order
+        {
+          order = "quick-answers";
+          steps = [ { at.was with effort = Some Effort_medium }; next ];
+          max_context = Some 200_000;
+        };
+    ]
+    (sent_for settings (Models_choice.turn_manner settings 1 choice))
+
+let test_only_models_that_can_do_it_are_offered () =
+  let settings = Fixture.settings in
+  let is_offered model purpose =
+    List.exists
+      (fun (line : Models_choice.line) ->
+        match line with
+        | Offered { offer; _ } -> String.equal offer.model model
+        | Written _ -> false)
+      (Models_choice.lines settings (Models_choice.start settings purpose))
+  in
+  let draws = "x-ai/grok-image-2" in
+  Alcotest.(check bool) "an order needs tools" false
+    (is_offered draws (Add (In_order "main")));
+  Alcotest.(check bool) "and so does whatever takes the place of its model" false
+    (is_offered draws (Everywhere { service = "claude-code"; model = "claude-opus-5-6" }))
+
+(* A value a step sends along was written for its service. *)
+let test_no_value_goes_to_another_service () =
+  let settings = Fixture.settings in
+  let at = at settings "quick-answers" 0 in
+  let next = List.nth (specs settings "quick-answers") 1 in
+  let sol : spec =
+    {
+      service = "codex"; model = "gpt-6.2-sol"; effort = Some Effort_low; thinking = None;
+      accounts = None; request = [];
+    }
+  in
+  let changed_to model =
+    Models_choice.start settings (Change at) |> Models_choice.type_text model |> sent_for settings
+  in
+  let quick step =
+    [
+      Set_order
+        { order = "quick-answers"; steps = [ step; next ]; max_context = Some 200_000 };
+    ]
+  in
+  Alcotest.check changes "neither the value nor the account goes along" (quick sol)
+    (changed_to sol.model);
+  Alcotest.check changes "both stay with the service"
+    (quick { at.was with model = "claude-haiku-5-5" })
+    (changed_to "claude-haiku-5-5")
+
+let test_a_model_replaced_everywhere_drops_values_when_asked () =
+  let settings = Fixture.settings in
+  let sonnet : Models_choice.purpose =
+    Everywhere { service = "claude-code"; model = "claude-sonnet-5-6" }
+  in
+  let choice =
+    Models_choice.start settings sonnet |> Models_choice.type_text "claude-haiku-5-5"
+  in
+  let replaced drops_request =
+    [
+      Replace_model
+        {
+          service = "claude-code";
+          model = "claude-sonnet-5-6";
+          with_ =
+            {
+              service = "claude-code"; model = "claude-haiku-5-5"; effort = Keep;
+              thinking = Clear; drops_request;
+            };
+        };
+    ]
+  in
+  Alcotest.check changes "each step keeps what it sends" (replaced false)
+    (sent_for settings choice);
+  Alcotest.check changes "until the person says otherwise" (replaced true)
+    (sent_for settings (Models_choice.turn_values choice))
+
+let test_a_step_is_found_where_it_went () =
+  let before = Fixture.settings in
+  let at = at before "main" 1 in
+  let after =
+    on_order before "main" (fun o -> { o with steps = List.rev o.steps @ [ List.hd o.steps ] })
+  in
+  let kept = List.filter (fun spec -> not (equal_spec spec at.was)) (specs after "main") in
+  Alcotest.check changes "the same step is removed from its new place"
+    [ Set_order { order = "main"; steps = kept; max_context = None } ]
+    (made after (Remove_step at));
+  let gone =
+    on_order before "main" (fun o -> { o with steps = [ List.hd o.steps ] })
+  in
+  Alcotest.(check bool) "a step that is gone is not replaced by its neighbour" true
+    (Models_edit.changes gone (Remove_step at) = Error (Step_missing at))
+
+let test_keepers_on_the_default_follow_it () =
+  let settings = Fixture.settings in
+  Alcotest.check changes "another order is assigned by name"
+    [ Assign { keepers = [ "planner" ]; order = Some "reviewers" } ]
+    (made settings (Put_keepers { keepers = [ "planner" ]; order = "reviewers" }));
+  Alcotest.check changes "the default is followed"
+    [ Assign { keepers = [ "novelist" ]; order = None } ]
+    (made settings (Put_keepers { keepers = [ "novelist" ]; order = "main" }))
+
+(* The default is not an order, and one Keeper was given something else too. *)
+let on_no_order (settings : Wire_models.t) =
+  let is_off (k : keeper) = k.follows_default || String.equal k.name "novelist" in
+  let off (k : keeper) =
+    if is_off k then { k with order = None; next = None; skipped = [] } else k
+  in
+  { settings with default_order = None; keepers = List.map off settings.keepers }
+
+let test_keepers_on_no_order_take_the_default_along () =
+  let settings = on_no_order Fixture.settings in
+  let all = List.map (fun (k : keeper) -> k.name) (Models_rows.without_order settings) in
+  Alcotest.check changes "one of them is assigned by name"
+    [ Assign { keepers = [ "planner" ]; order = Some "main" } ]
+    (made settings (Put_keepers { keepers = [ "planner" ]; order = "main" }));
+  Alcotest.check changes "all of them go on following the default"
+    [
+      Setting (Set_default { order = "main" });
+      Assign { keepers = [ "novelist" ]; order = None };
+    ]
+    (made settings (Put_keepers { keepers = all; order = "main" }))
+
+let test_the_first_order_takes_no_keeper_away () =
+  let spec = List.hd (specs Fixture.settings "reviewers") in
+  let first (settings : Wire_models.t) =
+    made
+      { settings with orders = []; default_order = None }
+      (New_order { name = "main"; call = { spec; describe = None } })
+  in
+  let order = Set_order { order = "main"; steps = [ spec ]; max_context = None } in
+  Alcotest.check changes "with nobody to answer it is the default"
+    [ order; Setting (Set_default { order = "main" }) ]
+    (first { Fixture.settings with keepers = [] });
+  Alcotest.check changes "what answers the Keepers now goes on answering them" [ order ]
+    (first (on_no_order Fixture.settings))
+
+let test_an_order_everybody_uses () =
+  let settings = Fixture.settings in
+  let assigned =
+    List.filter_map
+      (fun (k : keeper) -> if k.follows_default then None else Some k.name)
+      settings.keepers
+  in
+  Alcotest.check changes "it becomes the default and nobody keeps another"
+    [ Setting (Set_default { order = "reviewers" }); Assign { keepers = assigned; order = None } ]
+    (made settings (For_everybody "reviewers"))
+
+let test_the_users_of_a_removed_order_move_first () =
+  let settings = Fixture.settings in
+  Alcotest.check changes "the default moves on with those who follow it"
+    [ Setting (Set_default { order = "reviewers" }); Remove_order { order = "main" } ]
+    (made settings (Remove_order { order = "main"; keepers_to = Some "reviewers" }));
+  Alcotest.check changes "assigned Keepers are named"
+    [
+      Assign { keepers = [ "novelist" ]; order = None }; Remove_order { order = "긴 글" };
+    ]
+    (made settings (Remove_order { order = "긴 글"; keepers_to = Some "main" }))
+
+let test_a_service_without_an_order_gets_one () =
+  let settings = Fixture.undecided in
+  let spec =
+    {
+      service = "kimi_code"; model = "kimi-for-coding"; effort = None; thinking = None;
+      accounts = None; request = [];
+    }
+  in
+  Alcotest.check changes "the accounts are put in order in the same request"
+    [
+      Set_service
+        { service = "kimi_code"; accounts = [ "kimi-home"; "kimi-team-a" ]; start = First };
+      Set_order
+        { order = "main"; steps = specs settings "main" @ [ spec ]; max_context = None };
+    ]
+    (made settings
+       (Add_step { owner = In_order "main"; call = { spec; describe = None } }))
+
+(* A model the catalog does not know, through a service with a key, and its
+   context. *)
+let unknown settings owner =
+  let typed = Models_choice.start settings (Add owner) |> Models_choice.type_text "glm-6" in
+  let is_glm : Models_choice.line -> bool = function
+    | Written { service; _ } -> String.equal service.name "glm-coding"
+    | Offered _ -> false
+  in
+  let index = List.find_index is_glm (Models_choice.lines settings typed) in
+  match
+    Models_decision.decide settings (Models_choice.move settings (Option.get index) typed)
+  with
+  | Ask_first asked -> Models_choice.type_text "262k" asked
+  | Save _ | Same_as_now | Nothing_chosen | No_window | No_tools ->
+      Alcotest.fail "a model nobody knows asks for its window first"
+
+let glm_6 : spec =
+  {
+    service = "glm-coding"; model = "glm-6"; effort = None; thinking = None; accounts = None;
+    request = [];
+  }
+
+let test_a_model_nobody_knows_is_described_with_the_step () =
+  let settings = Fixture.settings in
+  Alcotest.check changes "its window goes along, and tools are not a question for an order"
+    [
+      Setting
+        (Describe_model
+           {
+             service = "glm-coding"; model = "glm-6"; max_context = 262_000;
+             tools_support = Some true;
+           });
+      Set_order
+        { order = "main"; steps = specs settings "main" @ [ glm_6 ]; max_context = None };
+    ]
+    (sent_for settings (unknown settings (In_order "main")))
+
+let () =
+  Alcotest.run "models edit"
+    [
+      ( "a step",
+        [
+          Alcotest.test_case "moved" `Quick test_a_moved_step_keeps_what_it_says;
+          Alcotest.test_case "at the end" `Quick test_a_step_at_the_end_does_not_move;
+          Alcotest.test_case "another effort" `Quick test_another_effort_keeps_the_rest;
+          Alcotest.test_case "models that cannot do it" `Quick
+            test_only_models_that_can_do_it_are_offered;
+          Alcotest.test_case "to another service" `Quick
+            test_no_value_goes_to_another_service;
+          Alcotest.test_case "values sent along" `Quick
+            test_a_model_replaced_everywhere_drops_values_when_asked;
+          Alcotest.test_case "moved by somebody else" `Quick
+            test_a_step_is_found_where_it_went;
+        ] );
+      ( "Keepers",
+        [
+          Alcotest.test_case "moved" `Quick test_keepers_on_the_default_follow_it;
+          Alcotest.test_case "on no order" `Quick
+            test_keepers_on_no_order_take_the_default_along;
+          Alcotest.test_case "the first order" `Quick
+            test_the_first_order_takes_no_keeper_away;
+          Alcotest.test_case "all of them" `Quick test_an_order_everybody_uses;
+          Alcotest.test_case "of a removed order" `Quick
+            test_the_users_of_a_removed_order_move_first;
+        ] );
+      ( "in one request",
+        [
+          Alcotest.test_case "the order of a service" `Quick
+            test_a_service_without_an_order_gets_one;
+          Alcotest.test_case "a model nobody knows" `Quick
+            test_a_model_nobody_knows_is_described_with_the_step;
+        ] );
+    ]

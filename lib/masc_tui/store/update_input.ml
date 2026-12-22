@@ -303,16 +303,12 @@ let dispatch_settings_overlay_key ~now (m : Model.t)
   | Keymap.Input.Char "1" when is_printable_key norm ->
       Some (Update_nav.select_settings_tab m Nav.Settings_general_ui)
   | Keymap.Input.Char "2" when is_printable_key norm ->
-      Some (Update_nav.select_settings_tab m Nav.Settings_providers_models)
-  | Keymap.Input.Char "3" when is_printable_key norm ->
-      Some (Update_nav.select_settings_tab m Nav.Settings_routing_failover)
-  | Keymap.Input.Char "4" when is_printable_key norm ->
       Some (Update_nav.select_settings_tab m Nav.Settings_keepers_companies)
-  | Keymap.Input.Char "5" when is_printable_key norm ->
+  | Keymap.Input.Char "3" when is_printable_key norm ->
       Some (Update_nav.select_settings_tab m Nav.Settings_sandbox_ssh)
-  | Keymap.Input.Char "6" when is_printable_key norm ->
+  | Keymap.Input.Char "4" when is_printable_key norm ->
       Some (Update_nav.select_settings_tab m Nav.Settings_voice_integrations)
-  | Keymap.Input.Char "7" when is_printable_key norm ->
+  | Keymap.Input.Char "5" when is_printable_key norm ->
       Some (Update_nav.select_settings_tab m Nav.Settings_board_memory_candle)
   | Keymap.Input.Char _
   | Keymap.Input.Enter
@@ -768,14 +764,10 @@ let dispatch_incidents_overlay_key ~now (m : Model.t)
               Some
                 (Update_nav.jump_to_workspace ~pane_index:1 ~zoomed
                    ~return_from:m m' Nav.Infra)
-          | Health.Source_runtime lane_id ->
-              let runtime =
-                m.runtime
-                |> Runtime_store.set_tab Nav.Runtime_failover_lanes
-                |> Runtime_store.select_lane_by_id lane_id
-              in
+          | Health.Source_runtime _ ->
+              let runtime = Runtime_store.set_tab Nav.Runtime_models m.runtime in
               Some
-                (Update_nav.jump_to_workspace ~pane_index:1 ~zoomed:false
+                (Update_nav.jump_to_workspace ~pane_index:0 ~zoomed:false
                    ~return_from:m { m with runtime } Nav.Runtime)
           | Health.Source_client_http | Health.Source_stream ->
               if m.incidents.zoomed then Some (m, [])
@@ -1844,29 +1836,6 @@ let dispatch_contextual_hotkey ~now (m : Model.t)
             match m.nav.workspace with
             | Nav.Runtime -> (
                 match printable_char with
-                | Some "R"
-                  when Nav.equal_runtime_tab m.runtime.active_tab
-                         Nav.Runtime_failover_lanes -> (
-                    match Runtime_store.selected_lane m.runtime with
-                    | Some lane when Wire_runtime.is_named_routing_lane lane.id
-                      ->
-                        Update_nav.open_inline_modal m
-                          (Nav.Lane_rename_form { lane = lane.id })
-                    | Some _ ->
-                        ( Model.with_toast ~now ~level:Model.Toast_warning
-                            (Say.make ~ko:"일반 레인 이름만 변경할 수 있습니다"
-                               ~en:"Only named lanes can be renamed")
-                            m
-                        , [] )
-                    | None -> (m, []))
-                | Some "D"
-                  when Nav.equal_runtime_tab m.runtime.active_tab
-                         Nav.Runtime_failover_lanes -> (
-                    match Observed.to_option m.runtime.exact_lane_runs with
-                    | Some (first :: _) ->
-                        Update_nav.open_inspector m
-                          (Nav.Exact_run_inspector first.run_id)
-                    | Some [] | None -> (m, []))
                 | Some "O"
                   when Nav.equal_runtime_tab m.runtime.active_tab
                          Nav.Runtime_addons_browser -> (
@@ -3116,7 +3085,6 @@ let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
                         | Nav.Goal_confirmation_proof
                         | Nav.Memory_act_form
                         | Nav.Wiki_edit_form
-                        | Nav.Runtime_assign_form
                         | Nav.Setup_account_key_form
                         | Nav.Setup_login_start_form
                         | Nav.Ma_provider_login_form
@@ -3142,14 +3110,9 @@ let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
                         | Nav.Prompt_override_form _
                         | Nav.Preset_create_form
                         | Nav.Runtime_param_set_form _
-                        | Nav.Default_route_edit
-                        | Nav.Lane_rename_form _
                         | Nav.Addon_decl_form _
                         | Nav.Addon_act_form _
                         | Nav.Browser_interact_form _
-                        | Nav.Runtime_lane_create
-                        | Nav.Runtime_lane_edit _
-                        | Nav.Runtime_lane_delete _
                         | Nav.Task_create_form
                         | Nav.Task_transition_form _
                         | Nav.Task_link_goal _
@@ -3251,19 +3214,6 @@ let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
                         let choices = target_ids (Model.modal_field_value ~key:"connector" modal) in
                         if is_picker_id choices value then set_from_choices choices value
                         else None
-                    | Nav.Runtime_lane_create, Some { key = "lane_kind"; value; _ } -> (
-                        match
-                          cycle_in [ "failover"; "exact_output" ]
-                            (String.lowercase_ascii (String.trim value))
-                        with
-                        | Some next_kind ->
-                            let next_modal =
-                              Model.modal_update_active_field
-                                (fun _ -> next_kind)
-                                modal
-                            in
-                            Some ({ m with inline_modal = Some next_modal }, [])
-                        | None -> None)
                     | Nav.Task_transition_form _, Some { key = "task_action"; value; _ } -> (
                         match
                           cycle_in
@@ -3368,7 +3318,6 @@ let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
                             Some ({ m with inline_modal = Some next_modal }, [])
                         | None -> None)
                     | ( ( Nav.Connector_form
-                        | Nav.Runtime_lane_create
                         | Nav.Task_transition_form _
                         | Nav.Goal_upsert_form _
                         | Nav.Keeper_lifecycle_form _
@@ -3388,7 +3337,6 @@ let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
                         | Nav.Goal_confirmation_proof
                         | Nav.Memory_act_form
                         | Nav.Wiki_edit_form
-                        | Nav.Runtime_assign_form
                         | Nav.Setup_account_key_form
                         | Nav.Setup_login_start_form
                         | Nav.Ma_provider_login_form
@@ -3412,13 +3360,9 @@ let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
                         | Nav.Prompt_override_form _
                         | Nav.Preset_create_form
                         | Nav.Runtime_param_set_form _
-                        | Nav.Default_route_edit
-                        | Nav.Lane_rename_form _
                         | Nav.Addon_decl_form _
                         | Nav.Addon_act_form _
                         | Nav.Browser_interact_form _
-                        | Nav.Runtime_lane_edit _
-                        | Nav.Runtime_lane_delete _
                         | Nav.Task_create_form
                         | Nav.Task_link_goal _
                         | Nav.Board_delete_post _
@@ -3950,6 +3894,8 @@ let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
                     if Model.sidebar_has_focus m then None
                     else if Model.personal_memory_confirming m then
                       Some (dispatch_personal_memory_reason_key ~now m norm)
+                    else if Model.models_takes_keys m then
+                      Update_models.press norm m
                     else if
                       Model.is_keeper_config_active m
                       && not (Drafts.is_focused m.drafts)
@@ -4447,7 +4393,7 @@ let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
                       | Keymap.Close_doc_tab
                       | Keymap.Step_context_item _
                       | Keymap.Find_or_show_facts
-                      | Keymap.Toggle_unreported
+                      | Keymap.Upvote_board_target
                       | Keymap.Unbind_connector
                       | Keymap.Entity_approve_or_assign
                       | Keymap.Entity_reject_or_cancel
@@ -4677,7 +4623,6 @@ let apply_paste ~now (m : Model.t) text =
                   | Nav.Goal_confirmation_proof
                   | Nav.Memory_act_form
                   | Nav.Wiki_edit_form
-                  | Nav.Runtime_assign_form
                   | Nav.Setup_account_key_form
                   | Nav.Setup_login_start_form
                   | Nav.Ma_provider_login_form
@@ -4703,14 +4648,9 @@ let apply_paste ~now (m : Model.t) text =
                   | Nav.Prompt_override_form _
                   | Nav.Preset_create_form
                   | Nav.Runtime_param_set_form _
-                  | Nav.Default_route_edit
-                  | Nav.Lane_rename_form _
                   | Nav.Addon_decl_form _
                   | Nav.Addon_act_form _
                   | Nav.Browser_interact_form _
-                  | Nav.Runtime_lane_create
-                  | Nav.Runtime_lane_edit _
-                  | Nav.Runtime_lane_delete _
                   | Nav.Task_create_form
                   | Nav.Task_transition_form _
                   | Nav.Task_link_goal _
@@ -4800,6 +4740,9 @@ let apply_paste ~now (m : Model.t) text =
         | Nav.System_gate Nav.Media_viewer ) ->
         (m, [])
     | None ->
+        match Update_models.paste (strip_newlines text) m with
+        | Some next -> (next, [])
+        | None ->
         if m.nav.filter_focused then
           let prev_q = Update_nav.current_filter_query m in
           let q = prev_q ^ strip_newlines text in

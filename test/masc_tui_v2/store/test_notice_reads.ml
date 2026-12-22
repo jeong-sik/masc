@@ -38,8 +38,15 @@ let reads_runtime_resolved cmds =
       | _ -> false)
     (Cmd.flatten cmds)
 
-(* The Pulse quota strip reads the same standings as Quotas. A usage report
-   moves the account windows, not the runtime document. *)
+(* Where the accounts are drawn: Pulse, and the account window over Runtime. *)
+let account_views ?auth_session () =
+  let runtime = on_workspace ?auth_session Nav.Runtime in
+  [
+    on_workspace ?auth_session Nav.Pulse;
+    { runtime with nav = { runtime.nav with overlay = Some Nav.Account } };
+  ]
+
+(* A usage report moves the account windows, not the runtime document. *)
 let test_provider_notices_read_runtime_resolved () =
   let standing = `Provider_standing in
   Alcotest.(check bool)
@@ -49,7 +56,7 @@ let test_provider_notices_read_runtime_resolved () =
     "Keepers still reads runtime/resolved" true
     (reads_runtime_resolved (after_notice standing (on_workspace Nav.Keepers)));
   Alcotest.(check bool)
-    "Runtime still reads runtime/resolved" true
+    "Runtime reads its own screen only" false
     (reads_runtime_resolved (after_notice standing (on_workspace Nav.Runtime)));
   List.iter
     (fun ws ->
@@ -86,16 +93,17 @@ let test_usage_notices_read_accounts_for_admins_only () =
   List.iter
     (fun dataset ->
       List.iter
-        (fun ws ->
+        (fun m ->
           Alcotest.(check bool)
             "an admin session re-reads the accounts" true
-            (reads_runtime_accounts (after_notice dataset (on_workspace ws)));
+            (reads_runtime_accounts (after_notice dataset m)))
+        (account_views ());
+      List.iter
+        (fun m ->
           Alcotest.(check bool)
             "a worker session never asks for the accounts" false
-            (reads_runtime_accounts
-               (after_notice dataset
-                  (on_workspace ~auth_session:Rbac.worker_session ws))))
-        [ Nav.Pulse; Nav.Runtime ])
+            (reads_runtime_accounts (after_notice dataset m)))
+        (account_views ~auth_session:Rbac.worker_session ()))
     [ `Provider_usage; `Runtime_config; `Provider_standing ];
   Alcotest.(check bool)
     "a forced Pulse plan reads the accounts for an admin" true
@@ -128,18 +136,6 @@ let workspace_name = function
   | Nav.Runtime -> "Runtime"
   | Nav.Infra -> "Infra"
 
-(* The composer completes /model from the runtime options on every workspace,
-   so the start-up reads include runtime/resolved whatever view comes first. *)
-let test_start_up_reads_runtime_resolved_on_every_workspace () =
-  List.iter
-    (fun ws ->
-      Alcotest.(check bool)
-        ("start-up on " ^ workspace_name ws ^ " reads runtime/resolved")
-        true
-        (reads_runtime_resolved
-           (View_fetches.bootstrap_fetches (on_workspace ws))))
-    Nav.all_workspaces
-
 (* Layer 2. The server sends model_metrics with each decision or cost row it
    writes, and after a row leaves the 24-hour window. In the measured minute
    telemetry came five times as often as model_metrics, and each re-read was
@@ -167,22 +163,22 @@ let observe topic m =
    both. *)
 let test_runtime_document_observation_leaves_the_accounts_alone () =
   List.iter
-    (fun ws ->
-      let _, cmds = observe `Runtime_resolved (on_workspace ws) in
+    (fun m ->
+      let _, cmds = observe `Runtime_resolved m in
       Alcotest.(check bool) "the observation re-reads runtime/resolved" true
         (reads_runtime_resolved cmds);
       Alcotest.(check bool) "the observation leaves the accounts alone" false
         (reads_runtime_accounts cmds);
-      let _, cmds = deliver_notice Wire_observer.Runtime_config_changed (on_workspace ws) in
+      let _, cmds = deliver_notice Wire_observer.Runtime_config_changed m in
       Alcotest.(check bool) "a config commit re-reads the accounts for an admin" true
-        (reads_runtime_accounts cmds);
-      let _, cmds =
-        deliver_notice Wire_observer.Runtime_config_changed
-          (on_workspace ~auth_session:Rbac.worker_session ws)
-      in
+        (reads_runtime_accounts cmds))
+    (account_views ());
+  List.iter
+    (fun m ->
+      let _, cmds = deliver_notice Wire_observer.Runtime_config_changed m in
       Alcotest.(check bool) "a config commit asks a worker for no accounts" false
         (reads_runtime_accounts cmds))
-    [ Nav.Pulse; Nav.Runtime ]
+    (account_views ~auth_session:Rbac.worker_session ())
 
 let one_account : Wire_runtime.provider_usage_windows =
   {
@@ -198,7 +194,6 @@ let one_account : Wire_runtime.provider_usage_windows =
           state = Wire_runtime.Account_not_reported_since_start;
           cost_state = Format_val.Unreported;
           standing = None;
-          account_fact_noted_at = None;
         };
       ];
   }
@@ -1043,7 +1038,7 @@ let test_mcp_clients_filter_preserves_snapshot_and_read_failures () =
     (Runtime_store.mcp_client_read_failures rt)
 
 let test_clients_notice_on_another_tab_waits () =
-  let m = with_runtime_tab Nav.Runtime_quotas_credits (on_workspace Nav.Runtime) in
+  let m = with_runtime_tab Nav.Runtime_models (on_workspace Nav.Runtime) in
   let m =
     {
       m with
@@ -1086,10 +1081,8 @@ let test_account_emails_notice_reads_where_they_are_drawn () =
     [
       ("the Account overlay", account_overlay);
       ("Keepers", on_workspace Nav.Keepers);
-      ( "Quotas",
-        with_runtime_tab Nav.Runtime_quotas_credits (on_workspace Nav.Runtime) );
-      ( "Failover lanes",
-        with_runtime_tab Nav.Runtime_failover_lanes (on_workspace Nav.Runtime) );
+      ( "Models",
+        with_runtime_tab Nav.Runtime_models (on_workspace Nav.Runtime) );
     ]
 
 let test_account_emails_notice_elsewhere_only_marks_stale () =
@@ -1107,9 +1100,11 @@ let test_account_emails_notice_elsewhere_only_marks_stale () =
     [
       ( "Connectors",
         with_runtime_tab Nav.Runtime_connectors (on_workspace Nav.Runtime) );
+      ( "the job runs",
+        with_runtime_tab Nav.Runtime_job_runs (on_workspace Nav.Runtime) );
       ("personal Keepers", personal);
-      ( "a worker session on Quotas",
-        with_runtime_tab Nav.Runtime_quotas_credits
+      ( "a worker session on Models",
+        with_runtime_tab Nav.Runtime_models
           (on_workspace ~auth_session:Rbac.worker_session Nav.Runtime) );
     ]
 
@@ -1240,9 +1235,9 @@ let test_keeper_costs_notice_reads_where_they_are_drawn () =
     [
       ("Pulse", 1, on_workspace Nav.Pulse);
       ("Keepers", 1, on_workspace Nav.Keepers);
-      ( "Quotas",
-        1,
-        with_runtime_tab Nav.Runtime_quotas_credits (on_workspace Nav.Runtime) );
+      ( "Models",
+        0,
+        with_runtime_tab Nav.Runtime_models (on_workspace Nav.Runtime) );
       ( "Efficiency and spend",
         1,
         with_runtime_tab Nav.Runtime_efficiency_spend (on_workspace Nav.Runtime) );
@@ -1653,7 +1648,6 @@ let test_tool_metric_reads_follow_the_visible_scope () =
     check (label ^ " after notice") expected (snd (observe `Tool_metrics m))
   in
   let day = [24, None] in
-  both "quotas" day (tab Nav.Runtime_quotas_credits);
   both "Pulse" day (on_workspace Nav.Pulse);
   both "efficiency" day (tab Nav.Runtime_efficiency_spend);
   let calls = tab Nav.Runtime_tools_usage in
@@ -1675,11 +1669,11 @@ let test_tool_metric_reads_follow_the_visible_scope () =
   List.iter (fun k ->
     Alcotest.(check int) "a hidden tool screen reads nothing" 0
       (get_count (fun _ -> true) (snd (observe `Tool_metrics (tab k)))))
-    [Nav.Runtime_failover_lanes; Nav.Runtime_connectors; Nav.Runtime_addons_browser];
+    [Nav.Runtime_models; Nav.Runtime_job_runs; Nav.Runtime_connectors; Nav.Runtime_addons_browser];
   let stream = { calls with freshness =
       { calls.freshness with view_stream = Some (Health.Live {last_event_ns = t0; revision = 1}) } } in
   check "the live stream supplies the daily answer" [] (snd (observe `Tool_metrics stream));
-  let sent, _ = observe `Tool_metrics (tab Nav.Runtime_quotas_credits) in
+  let sent, _ = observe `Tool_metrics (tab Nav.Runtime_efficiency_spend) in
   check "join the pending daily read" [] (View_fetches.fetches_for_current_view sent);
   check "manual refresh still asks" day (View_fetches.fetches_for_current_view ~force:true sent)
 
@@ -1840,9 +1834,6 @@ let () =
             `Quick test_the_pulse_plan_reads_runtime_resolved;
           Alcotest.test_case "Keepers reads runtime/resolved when it has none"
             `Quick test_keepers_reads_runtime_resolved_when_it_has_none;
-          Alcotest.test_case
-            "start-up reads runtime/resolved on every workspace" `Quick
-            test_start_up_reads_runtime_resolved_on_every_workspace;
         ] );
       ( "Keeper row notifications",
         [ Alcotest.test_case "read scope follows the notice and bootstrap" `Quick test_keeper_notice_reads_one_row;

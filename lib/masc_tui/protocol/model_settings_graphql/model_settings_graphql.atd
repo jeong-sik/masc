@@ -1,0 +1,152 @@
+(* TUI read model for GraphQL [Query.modelSettings].
+
+   Source of truth for the fields TUI selects from [schema.graphql].
+   Run [python3 scripts/gen_tui_graphql_query.py] after editing this file to
+   regenerate [model_settings_graphql_query.ml] and
+   [model_settings_graphql_query.mli].
+
+   The whole Models screen reads this one document: the orders, the accounts,
+   and where each Keeper is answered now. An enum is read as its string here
+   and closed by [Wire_models], which names the field an unknown value came
+   from. *)
+
+type standing_until = {
+  at : float;
+  by : string;
+}
+
+type standing <graphql fragment="RuntimeStanding"> = {
+  state : string;
+  cause : string nullable;
+  until : standing_until nullable;
+}
+
+type position <graphql fragment="ModelPosition"> = {
+  step : int;
+  account : string;
+  runtime_id <json name="runtimeId"> : string;
+}
+
+type request_value = {
+  key : string;
+  value_json <json name="valueJson"> : string;
+}
+
+type call = {
+  account : string;
+  runtime_id <json name="runtimeId"> : string;
+  enabled : bool;
+  standing : standing nullable;
+}
+
+type step <graphql fragment="ModelStep"> = {
+  service : string;
+  model : string;
+  effort : string nullable;
+  thinking : bool nullable;
+  own_accounts <json name="ownAccounts"> : string list nullable;
+  request : request_value list;
+  window : int nullable;
+  calls : call list;
+  refusal : string nullable;
+}
+
+type order = {
+  name : string;
+  context_limit <json name="contextLimit"> : int nullable;
+  window : int nullable;
+  steps : step list;
+  answers_now <json name="answersNow"> : position nullable;
+  resumes_at <json name="resumesAt"> : float nullable;
+  fusion_seats <json name="fusionSeats"> : string list;
+  spare_unreached <json name="spareUnreached"> : int list;
+}
+
+type usage = {
+  window : string;
+  minutes : int nullable;
+  label : string nullable;
+  used_fraction <json name="usedFraction"> : float nullable;
+  remaining : float nullable;
+  currency : string nullable;
+  resets_at <json name="resetsAt"> : float nullable;
+}
+
+type account = {
+  name : string;
+  label : string;
+  place : int nullable;
+  enabled : bool;
+  billing : string;
+  login : string nullable;
+  same_login_as <json name="sameLoginAs"> : string list;
+  standing : standing nullable;
+  account_fact_noted_at <json name="accountFactNotedAt"> : float nullable;
+  usage : usage list;
+  max_concurrent <json name="maxConcurrent"> : int nullable;
+}
+
+type offer = {
+  model : string;
+  window : int nullable;
+  efforts : string list nullable;
+  thinking_switch <json name="thinkingSwitch"> : bool;
+  takes_tools <json name="takesTools"> : bool;
+  described : bool;
+}
+
+type service = {
+  name : string;
+  label : string;
+  kind : string;
+  start : string;
+  accounts : account list;
+  undecided : bool;
+  offers : offer list;
+}
+
+type keeper_position = {
+  order : string;
+  step : int;
+  account : string;
+  runtime_id <json name="runtimeId"> : string;
+}
+
+type skip = {
+  order : string;
+  step : int;
+  account : string;
+  standing : standing;
+}
+
+type last_answer = {
+  runtime_id <json name="runtimeId"> : string;
+  model : string nullable;
+  effort : string nullable;
+  at : float;
+}
+
+type keeper = {
+  name : string;
+  order : string nullable;
+  follows_default <json name="followsDefault"> : bool;
+  next : keeper_position nullable;
+  resumes_at <json name="resumesAt"> : float nullable;
+  skipped : skip list;
+  last_answered <json name="lastAnswered"> : last_answer nullable;
+}
+
+type model_settings = {
+  revision : string;
+  changed_revision <json name="changedRevision"> : string nullable;
+  context_cap <json name="contextCap"> : int nullable;
+  default_order <json name="defaultOrder"> : string nullable;
+  spare_order <json name="spareOrder"> : string nullable;
+  orders : order list;
+  services : service list;
+  keepers : keeper list;
+}
+
+type query_root = {
+  model_settings <json name="modelSettings"> : model_settings;
+}

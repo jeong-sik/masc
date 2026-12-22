@@ -9,12 +9,6 @@ module Connector_names_map = Map.Make (struct
   let compare = Stdlib.compare
 end)
 
-type partitioned_accounts = {
-  exhausted_and_credits : Wire_runtime.account_usage list;
-  active_subscriptions : Wire_runtime.account_usage list;
-  unreported : Wire_runtime.account_usage list;
-}
-
 type api_unreported_kind =
   | Api_local_runtime
   | Api_no_credential_required
@@ -151,7 +145,6 @@ type t = {
   models_metrics : Wire_runtime.models_metrics_snapshot Observed.t;
   runtime_metrics : Wire_runtime.runtime_metrics_snapshot Observed.t;
   runtime_resolved : Wire_runtime.runtime_resolved_snapshot Observed.t;
-  runtime_standings : Wire_runtime_standing.t String_map.t;
   runtime_config_raw : Wire_runtime.runtime_config_raw_meta Observed.t;
   setup_inventory : Wire_runtime.setup_inventory Observed.t;
   setup_login : setup_login option;
@@ -163,12 +156,8 @@ type t = {
       (* The number of the latest login start this TUI sent. A login stream's
          receipts, output and input acks count only while they carry it, so a
          stream the user left behind cannot rewrite the login now shown. *)
-  runtime_probe : Wire_runtime.runtime_probe_snapshot Observed.t;
   exact_lane_runs : Wire_runtime.exact_lane_run list Observed.t;
   exact_run_detail : (string * Wire_runtime.exact_lane_run_detail) Observed.t;
-  verification_runs : Wire_runtime.verifier_runs_snapshot Observed.t;
-  goal_verification_runs : Wire_runtime.verifier_runs_snapshot Observed.t;
-  runtime_raw_preview : Wire_runtime.runtime_raw_preview_result Observed.t;
   addon_declaration_doc :
     (string * Wire_runtime.addon_declaration_document) Observed.t;
   pending_addon_decl_path : string option;
@@ -178,6 +167,7 @@ type t = {
   browser_scene : (int * Wire_runtime.browser_scene_snapshot) Observed.t;
   browser_screenshot : (int * Wire_runtime.browser_screenshot_meta) Observed.t;
   browser_last_receipt : Wire_runtime.browser_op_receipt Observed.t;
+  models : Models_store.t;
   tool_usage : Tool_usage.t;
   tools_dashboard : Tool_dashboard.t;
   tool_quality : Wire_runtime.tool_quality_snapshot Observed.t;
@@ -240,12 +230,8 @@ type t = {
     (string * Wire_runtime.addon_package_preview) Observed.t;
   mcp_clients : Wire_runtime.mcp_clients_snapshot Observed.t;
   keeper_companies : string String_map.t;
-  show_outside_lane_probes : bool;
-  show_unreported_accounts : bool;
-  pending_lane_id : string option;
   selected_index : int;
   scroll_offset : int;
-  quota_scroll_offset : int;
   connector_selected_index : int;
   connector_scroll_offset : int;
   connector_binding_selected_index : int;
@@ -313,14 +299,13 @@ let equal_prompts_presets_section a b =
 
 let empty =
   {
-    active_tab = Nav.Runtime_quotas_credits;
+    active_tab = Nav.Runtime_models;
     usage_windows = Observed.unreported;
     keeper_costs = Observed.unreported;
     efficiency = Observed.unreported;
     models_metrics = Observed.unreported;
     runtime_metrics = Observed.unreported;
     runtime_resolved = Observed.unreported;
-    runtime_standings = String_map.empty;
     runtime_config_raw = Observed.unreported;
     setup_inventory = Observed.unreported;
     setup_login = None;
@@ -329,12 +314,8 @@ let empty =
     setup_login_input_ready = false;
     setup_login_output_lines = [];
     setup_login_attempt = 0;
-    runtime_probe = Observed.unreported;
     exact_lane_runs = Observed.unreported;
     exact_run_detail = Observed.absent;
-    verification_runs = Observed.unreported;
-    goal_verification_runs = Observed.unreported;
-    runtime_raw_preview = Observed.absent;
     addon_declaration_doc = Observed.absent;
     pending_addon_decl_path = None;
     addon_last_action_receipt = Observed.absent;
@@ -343,6 +324,7 @@ let empty =
     browser_scene = Observed.absent;
     browser_screenshot = Observed.absent;
     browser_last_receipt = Observed.absent;
+    models = Models_store.empty;
     tool_usage = Tool_usage.empty;
     tools_dashboard = Tool_dashboard.empty;
     tool_quality = Observed.unreported;
@@ -402,12 +384,8 @@ let empty =
     addon_package_preview = Observed.absent;
     mcp_clients = Observed.unreported;
     keeper_companies = String_map.empty;
-    show_outside_lane_probes = false;
-    show_unreported_accounts = false;
-    pending_lane_id = None;
     selected_index = 0;
     scroll_offset = 0;
-    quota_scroll_offset = 0;
     connector_selected_index = 0;
     connector_scroll_offset = 0;
     connector_binding_selected_index = 0;
@@ -522,7 +500,6 @@ let set_tab active_tab t =
     pending_addon_decl_path = None;
     selected_index = 0;
     scroll_offset = 0;
-    quota_scroll_offset = 0;
     connector_selected_index = 0;
     connector_scroll_offset = 0;
     connector_binding_selected_index = 0;
@@ -634,32 +611,11 @@ let apply_runtime_metrics ~observed_at runtime_metrics t =
   |> sync_efficiency_cache_pct
 
 let apply_runtime_resolved ~observed_at (snap : Wire_runtime.runtime_resolved_snapshot) t =
-  let base =
-    {
-      t with
-      runtime_resolved =
-        Observed.settle (Observed.answer ~observed_at snap) t.runtime_resolved;
-    }
-  in
-  match base.pending_lane_id with
-  | None -> base
-  | Some lane_id ->
-      let rec find i = function
-        | [] -> None
-        | (l : Wire_runtime.failover_lane) :: rest ->
-            if String.equal l.id lane_id then Some i else find (i + 1) rest
-      in
-      (match find 0 snap.lanes with
-      | Some idx ->
-          {
-            base with
-            pending_lane_id = None;
-            filter_query = "";
-            selected_index = idx;
-            scroll_offset = Store_scroll.adjust_scroll ~scroll:base.scroll_offset idx;
-            detail_scroll_offset = 0;
-          }
-      | None -> { base with pending_lane_id = None })
+  {
+    t with
+    runtime_resolved =
+      Observed.settle (Observed.answer ~observed_at snap) t.runtime_resolved;
+  }
 
 let apply_runtime_config_raw ~observed_at meta t =
   {
@@ -753,13 +709,6 @@ let apply_setup_login_output ~text ~auth_url ~device_code t =
 let mark_setup_login_input_ready ready t =
   { t with setup_login_input_ready = ready }
 
-let apply_runtime_probe ~observed_at probe t =
-  {
-    t with
-    runtime_probe =
-      Observed.settle (Observed.answer ~observed_at probe) t.runtime_probe;
-  }
-
 let apply_exact_lane_runs ~observed_at runs t =
   {
     t with
@@ -770,6 +719,7 @@ let apply_exact_lane_runs ~observed_at runs t =
 let daily_tool_usage t = Tool_usage.observation Tool_usage.daily t.tool_usage
 let selected_tool_usage t = Tool_usage.selected_summary t.tool_usage
 let map_tool_usage f t = { t with tool_usage = f t.tool_usage }
+let map_models f t = { t with models = f t.models }
 
 let apply_tools_dashboard ~observed_at
     (snap : Wire_runtime.tools_dashboard_snapshot) t =
@@ -1295,18 +1245,6 @@ let toggle_browser_right_focus t =
   in
   { t with browser_right_focus }
 
-let active_and_outside_probes t =
-  match
-    Observed.to_option t.runtime_resolved, Observed.to_option t.runtime_probe
-  with
-  | Some resolved, Some probe ->
-      Wire_runtime.partition_probe_by_active_lanes ~lanes:resolved.lanes probe
-  | None, Some probe -> ([], probe.providers)
-  | Some _, None | None, None -> ([], [])
-
-let toggle_outside_lane_probes t =
-  { t with show_outside_lane_probes = not t.show_outside_lane_probes }
-
 let runtime_options t =
   match Observed.to_option t.runtime_resolved with
   | Some snap -> snap.runtimes
@@ -1383,120 +1321,6 @@ let max_subscription_pct (acc : Wire_runtime.account_usage) =
   | Wire_runtime.Account_reported_no_windows _ ->
       0.0
 
-let credit_remaining_ratio (acc : Wire_runtime.account_usage) =
-  match acc.state with
-  | Wire_runtime.Account_reported windows ->
-      List.find_map
-        (fun (w : Wire_runtime.usage_window) ->
-          match w.utilization with
-          | Wire_runtime.Util_credit_balance { total = Some tot; remaining; _ }
-            when tot > 0.0 ->
-              Some (remaining /. tot)
-          | Wire_runtime.Util_credit_balance { total = None; remaining; _ } ->
-              Some (if remaining <= 0.0 then 0.0 else 1.0)
-          | Wire_runtime.Util_credit_balance { total = Some _; remaining; _ } ->
-              Some (if remaining <= 0.0 then 0.0 else 1.0)
-          | Wire_runtime.Util_usd { used; limit = Some lim } when lim > 0.0 ->
-              Some (Float.max 0.0 ((lim -. used) /. lim))
-          | Wire_runtime.Util_usd _
-          | Wire_runtime.Util_fraction _
-          | Wire_runtime.Util_percent _
-          | Wire_runtime.Util_credit_unlimited
-          | Wire_runtime.Util_credit_overage _
-          | Wire_runtime.Util_credit_retracted ->
-              None)
-        windows
-      |> Option.value ~default:1.0
-  | Wire_runtime.Account_not_reported_since_start
-  | Wire_runtime.Account_reported_no_windows _ ->
-      1.0
-
-let filtered_accounts t =
-  let all = all_accounts t in
-  let q = String.trim t.filter_query in
-  if String.equal q "" then all
-  else
-    List.filter
-      (fun (acc : Wire_runtime.account_usage) ->
-        List.exists
-          (fun (p : Wire_runtime.usage_provider_ref) ->
-            contains_ci ~needle:q p.id || contains_ci ~needle:q p.display_name)
-          acc.providers
-        || contains_ci ~needle:q acc.scope
-        || contains_ci ~needle:q acc.scope_id
-        || contains_ci ~needle:q (account_display_name t acc)
-        || contains_ci ~needle:q
-             (Wire_runtime.credential_source_line acc.credential_source))
-      all
-
-let partition_accounts t =
-  let accounts = filtered_accounts t in
-  let credits = ref [] in
-  let subs = ref [] in
-  let unreported = ref [] in
-  List.iter
-    (fun (acc : Wire_runtime.account_usage) ->
-      match acc.cost_state with
-      | Format_val.Exhausted_zero
-      | Format_val.Amount _
-      | Format_val.Credit_amount _ ->
-          credits := acc :: !credits
-      | Format_val.Subscription_zero | Format_val.Overage _ ->
-          subs := acc :: !subs
-      | Format_val.Unreported -> unreported := acc :: !unreported)
-    accounts;
-  let sort_credits =
-    List.stable_sort
-      (fun (a : Wire_runtime.account_usage) (b : Wire_runtime.account_usage) ->
-        let rank (x : Wire_runtime.account_usage) =
-          match x.cost_state with
-          | Format_val.Exhausted_zero -> 0
-          | Format_val.Credit_amount _ | Format_val.Amount _ -> 1
-          | Format_val.Overage _ | Format_val.Subscription_zero -> 2
-          | Format_val.Unreported -> 3
-        in
-        let r = Int.compare (rank a) (rank b) in
-        if r <> 0 then r
-        else
-          let cr =
-            Float.compare (credit_remaining_ratio a) (credit_remaining_ratio b)
-          in
-          if cr <> 0 then cr
-          else
-            let amount_of = function
-              | Format_val.Amount v -> Some v
-              | Format_val.Credit_amount { remaining; _ } -> Some remaining
-              | Format_val.Exhausted_zero | Format_val.Subscription_zero
-              | Format_val.Overage _ | Format_val.Unreported ->
-                  None
-            in
-            match (amount_of a.cost_state, amount_of b.cost_state) with
-            | Some va, Some vb -> Float.compare va vb
-            | Some _, None | None, Some _ | None, None ->
-                String.compare a.scope b.scope)
-      (List.rev !credits)
-  in
-  let sort_subs =
-    List.stable_sort
-      (fun (a : Wire_runtime.account_usage) (b : Wire_runtime.account_usage) ->
-        let c =
-          Float.compare (max_subscription_pct b) (max_subscription_pct a)
-        in
-        if c <> 0 then c else String.compare a.scope b.scope)
-      (List.rev !subs)
-  in
-  let sort_unrep =
-    List.stable_sort
-      (fun (a : Wire_runtime.account_usage) (b : Wire_runtime.account_usage) ->
-        String.compare (account_display_name t a) (account_display_name t b))
-      (List.rev !unreported)
-  in
-  {
-    exhausted_and_credits = sort_credits;
-    active_subscriptions = sort_subs;
-    unreported = sort_unrep;
-  }
-
 let valid_now_unix = function
   | Some now when Float.is_finite now && now > 0.0 -> Some now
   | Some _ | None -> None
@@ -1522,9 +1346,6 @@ let is_window_spent_at ~now_unix (w : Wire_runtime.usage_window) =
   in
   if not raw_spent then false else not (is_window_reset_elapsed ~now_unix w)
 
-let window_spent ~now_unix w =
-  is_window_spent_at ~now_unix:(valid_now_unix (Some now_unix)) w
-
 let meter_awaits_observation ~now_unix (w : Wire_runtime.usage_window) =
   match w.role, w.utilization with
   | Wire_runtime.Role_unclassified_limit,
@@ -1536,31 +1357,6 @@ let meter_awaits_observation ~now_unix (w : Wire_runtime.usage_window) =
     | Wire_runtime.Util_credit_unlimited | Wire_runtime.Util_credit_overage _
     | Wire_runtime.Util_credit_retracted ) ->
       false
-
-let window_reset_for_display ~now_unix (w : Wire_runtime.usage_window) =
-  match w.resets_at_unix with
-  | Some t when t <= now_unix && window_spent ~now_unix w -> None
-  | reset -> reset
-
-let gates_spent_at ~now_unix (acct : Wire_runtime.account_usage) =
-  match acct.state with
-  | Wire_runtime.Account_not_reported_since_start
-  | Wire_runtime.Account_reported_no_windows _ ->
-      false
-  | Wire_runtime.Account_reported windows ->
-      let is_spent (w : Wire_runtime.usage_window) =
-        match w.utilization with
-        | Wire_runtime.Util_fraction _ | Wire_runtime.Util_percent _ ->
-            is_window_spent_at ~now_unix w
-        | Wire_runtime.Util_usd _ | Wire_runtime.Util_credit_balance _
-        | Wire_runtime.Util_credit_unlimited | Wire_runtime.Util_credit_overage _
-        | Wire_runtime.Util_credit_retracted ->
-            false
-      in
-      Wire_runtime.spent_gating_windows ~is_spent windows <> []
-
-let subscription_gates_spent ~now_unix acct =
-  gates_spent_at ~now_unix:(valid_now_unix (Some now_unix)) acct
 
 let matching_runtimes_of t (acct : Wire_runtime.account_usage) =
   match Observed.to_option t.runtime_resolved with
@@ -1665,13 +1461,6 @@ let account_usability t (acct : Wire_runtime.account_usage) =
         | Format_val.Overage { in_use } -> Usable_overage { in_use }
         | Format_val.Unreported -> Usable_api_unreported (api_kind_of t acct))
 
-let is_account_usable t acct =
-  match account_usability t acct with
-  | Usable_credit | Usable_overage _ | Usable_subscription
-  | Usable_api_unreported _ ->
-      true
-  | Held_back _ | No_runtime -> false
-
 (* When the server says a held-back account's last rest ends, if that is
    still ahead. A block that waits on a fix has no such time. *)
 let held_until ~now_unix (standing : Wire_runtime_standing.t option) =
@@ -1684,7 +1473,6 @@ let held_until ~now_unix (standing : Wire_runtime_standing.t option) =
 
 let partition_accounts_by_usability ?now_unix t =
   let now_unix = valid_now_unix now_unix in
-  let accounts = filtered_accounts t in
   let credits = ref [] in
   let subs = ref [] in
   let api_ready = ref [] in
@@ -1697,7 +1485,7 @@ let partition_accounts_by_usability ?now_unix t =
       | Usable_api_unreported _ -> api_ready := acc :: !api_ready
       | Held_back standing -> unusable := (acc, Some standing) :: !unusable
       | No_runtime -> unusable := (acc, None) :: !unusable)
-    accounts;
+    (all_accounts t);
   let sort_credits =
     List.stable_sort
       (fun (a : Wire_runtime.account_usage) (b : Wire_runtime.account_usage) ->
@@ -1881,47 +1669,6 @@ let summarize_credit_balances_of_partition ?now_unix (p : usability_partition) =
       String_map.empty p.usable_credits
   in
   format_currency_totals_map totals
-
-let summarize_credit_balances_by_currency ?now_unix t =
-  let p = partition_accounts_by_usability ?now_unix t in
-  summarize_credit_balances_of_partition ?now_unix p
-
-let visible_credit_accounts ?now_unix t =
-  let p = partition_accounts_by_usability ?now_unix t in
-  let usable = p.usable_credits @ p.usable_subscriptions @ p.usable_api_ready in
-  if t.show_unreported_accounts then usable @ List.map fst p.unusable
-  else usable
-
-let selected_credit_account ?now_unix t =
-  let p = partition_accounts_by_usability ?now_unix t in
-  let usable = p.usable_credits @ p.usable_subscriptions @ p.usable_api_ready in
-  let usable_len = List.length usable in
-  let total_len =
-    usable_len
-    +
-    match p.unusable with
-    | [] -> 0
-    | xs -> if t.show_unreported_accounts then 1 + List.length xs else 1
-  in
-  if total_len <= 0 then None
-  else
-    let idx = Int.max 0 (Int.min (total_len - 1) t.selected_index) in
-    if idx < usable_len then List.nth_opt usable idx
-    else if idx = usable_len then None
-    else if t.show_unreported_accounts then
-      List.nth_opt (List.map fst p.unusable) (idx - usable_len - 1)
-    else None
-
-let is_unreported_toggle_row_selected ?now_unix t =
-  let p = partition_accounts_by_usability ?now_unix t in
-  p.unusable <> []
-  &&
-  let header_idx =
-    List.length p.usable_credits
-    + List.length p.usable_subscriptions
-    + List.length p.usable_api_ready
-  in
-  Int.equal t.selected_index header_idx
 
 let effective_cache_hit_pct t =
   best_cache_hit_pct_of ~models_metrics:t.models_metrics
@@ -2310,21 +2057,6 @@ let company_spend_rollups t =
   |> List.sort (fun a b ->
          let c = Float.compare b.cost_usd a.cost_usd in
          if c <> 0 then c else String.compare a.company b.company)
-
-let filtered_lanes t =
-  let lanes =
-    match Observed.to_option t.runtime_resolved with
-    | Some snap -> snap.lanes
-    | None -> []
-  in
-  let q = String.trim t.filter_query in
-  if String.equal q "" then lanes
-  else
-    List.filter
-      (fun (l : Wire_runtime.failover_lane) ->
-        contains_ci ~needle:q l.id
-        || List.exists (fun rid -> contains_ci ~needle:q rid) l.runtime_ids)
-      lanes
 
 let tool_entry ~name t =
   Option.bind (Observed.to_option (Tool_dashboard.catalog t.tools_dashboard)) (fun dashboard ->
@@ -2782,36 +2514,13 @@ let apply_browser_tabs ~observed_at ~client_id resp t =
       browser_tab_scroll_offset = scroll;
     }
 
-let selected_lane t =
-  let lanes = filtered_lanes t in
-  List.nth_opt lanes (clamp_index (List.length lanes) t.selected_index)
+let job_runs t =
+  Job_runs.matching ~query:t.filter_query
+    (Option.value ~default:[] (Observed.to_option t.exact_lane_runs))
 
-let select_lane_by_id lane_id t =
-  let find_idx lanes =
-    let rec loop i = function
-      | [] -> None
-      | (l : Wire_runtime.failover_lane) :: rest ->
-          if String.equal l.id lane_id then Some i else loop (i + 1) rest
-    in
-    loop 0 lanes
-  in
-  let t0, idx_opt =
-    match find_idx (filtered_lanes t) with
-    | Some i -> (t, Some i)
-    | None ->
-        let cleared = { t with filter_query = "" } in
-        (cleared, find_idx (filtered_lanes cleared))
-  in
-  match idx_opt with
-  | Some idx ->
-      {
-        t0 with
-        pending_lane_id = None;
-        selected_index = idx;
-        scroll_offset = Store_scroll.adjust_scroll ~scroll:t0.scroll_offset idx;
-        detail_scroll_offset = 0;
-      }
-  | None -> { t0 with pending_lane_id = Some lane_id }
+let selected_job_run t =
+  let runs = job_runs t in
+  List.nth_opt runs (clamp_index (List.length runs) t.selected_index)
 
 let selected_connector t =
   let cs = filtered_connectors t in
@@ -2848,51 +2557,6 @@ let apply_connectors ~observed_at connectors t =
       Int.min t.connector_binding_scroll_offset connector_binding_selected_index;
   }
 
-let subscription_window_count t =
-  let accounts =
-    List.filter
-      (fun acc -> t.show_unreported_accounts || is_account_usable t acc)
-      (filtered_accounts t)
-  in
-  List.fold_left
-    (fun acc (acc_row : Wire_runtime.account_usage) ->
-      match acc_row.state with
-      | Wire_runtime.Account_reported ws ->
-          let sub_n =
-            List.fold_left
-              (fun n (w : Wire_runtime.usage_window) ->
-                match w.utilization with
-                | Wire_runtime.Util_fraction _
-                | Wire_runtime.Util_percent _
-                | Wire_runtime.Util_credit_unlimited
-                | Wire_runtime.Util_credit_overage _ ->
-                    n + 1
-                | Wire_runtime.Util_usd _
-                | Wire_runtime.Util_credit_balance _
-                | Wire_runtime.Util_credit_retracted ->
-                    n)
-              0 ws
-          in
-          acc + sub_n
-      | Wire_runtime.Account_not_reported_since_start
-      | Wire_runtime.Account_reported_no_windows _ ->
-          acc)
-    0 accounts
-
-let credits_list_len ?now_unix t =
-  let p = partition_accounts_by_usability ?now_unix t in
-  let base =
-    List.length p.usable_credits
-    + List.length p.usable_subscriptions
-    + List.length p.usable_api_ready
-  in
-  let extra =
-    match p.unusable with
-    | [] -> 0
-    | xs -> if t.show_unreported_accounts then 1 + List.length xs else 1
-  in
-  base + extra
-
 let visual_row_for_selection t ~selected_index =
   match t.active_tab with
   | Nav.Runtime_efficiency_spend ->
@@ -2908,55 +2572,18 @@ let visual_row_for_selection t ~selected_index =
             else walk (vis_row + 1 + n) (item_idx + n) rest
       in
       walk 0 0 groups
-  | Nav.Runtime_failover_lanes ->
-      let lanes = filtered_lanes t in
-      let rec walk vis_row idx = function
-        | [] -> (vis_row, vis_row)
-        | (lane : Wire_runtime.failover_lane) :: rest ->
-            let slot_n = List.length lane.runtime_ids in
-            if idx >= selected_index then (vis_row, vis_row + slot_n)
-            else walk (vis_row + 1 + slot_n) (idx + 1) rest
-      in
-      walk 0 0 lanes
+  | Nav.Runtime_models
+  | Nav.Runtime_job_runs
   | Nav.Runtime_tools_usage
-  | Nav.Runtime_quotas_credits
   | Nav.Runtime_connectors
   | Nav.Runtime_addons_browser ->
       (selected_index, selected_index)
 
 let reset_detail_scroll t = { t with detail_scroll_offset = 0 }
 
-let move_selection ?now_unix ?(pane_index = 0) ?viewport_rows ?max_detail_scroll
-    ~delta t =
+let move_selection ?(pane_index = 0) ?viewport_rows ?max_detail_scroll ~delta t =
   match t.active_tab with
-  | Nav.Runtime_quotas_credits ->
-      if pane_index = 0 then
-        let total = subscription_window_count t in
-        let max_scroll =
-          match max_detail_scroll with
-          | Some ms -> max 0 ms
-          | None ->
-              let vis =
-                max 1
-                  (Option.value viewport_rows
-                     ~default:Store_scroll.default_viewport_rows)
-              in
-              let truncated = total > vis && vis >= 2 in
-              let visible_limit = if truncated then vis - 1 else vis in
-              max 0 (total - visible_limit)
-        in
-        let quota_scroll_offset =
-          Store_scroll.clamp_scroll ~max_scroll (t.quota_scroll_offset + delta)
-        in
-        { t with quota_scroll_offset }
-      else
-        let len = credits_list_len ?now_unix t in
-        let selected_index = clamp_index len (t.selected_index + delta) in
-        let scroll_offset =
-          Store_scroll.adjust_scroll ?viewport_rows ~scroll:t.scroll_offset
-            selected_index
-        in
-        { t with selected_index; scroll_offset }
+  | Nav.Runtime_models -> map_models (Models_keys.scroll delta) t
   | Nav.Runtime_efficiency_spend ->
       let len = List.length (keeper_spend_display_rows t) in
       let selected_index = clamp_index len (t.selected_index + delta) in
@@ -2966,37 +2593,9 @@ let move_selection ?now_unix ?(pane_index = 0) ?viewport_rows ?max_detail_scroll
           vis_row
       in
       { t with selected_index; scroll_offset }
-  | Nav.Runtime_failover_lanes ->
-      if pane_index = 1 then
-        let max_scroll =
-          match max_detail_scroll with
-          | Some ms -> max 0 ms
-          | None -> (
-              match selected_lane t with
-              | Some lane ->
-                  let vis = max 1 (Option.value viewport_rows ~default:6) in
-                  max 0 (List.length lane.runtime_ids - vis)
-              | None -> 0)
-        in
-        let detail_scroll_offset =
-          Store_scroll.clamp_scroll ~max_scroll
-            (t.detail_scroll_offset + delta)
-        in
-        { t with detail_scroll_offset }
-      else
-        let len = List.length (filtered_lanes t) in
-        let selected_index = clamp_index len (t.selected_index + delta) in
-        let header_row, vis_row = visual_row_for_selection t ~selected_index in
-        let scroll_offset =
-          adjust_grouped_scroll ?viewport_rows ~scroll:t.scroll_offset
-            ~header_row vis_row
-        in
-        let detail_scroll_offset =
-          if Int.equal selected_index t.selected_index then
-            t.detail_scroll_offset
-          else 0
-        in
-        { t with selected_index; scroll_offset; detail_scroll_offset }
+  | Nav.Runtime_job_runs ->
+      let runs = job_runs t in
+      { t with selected_index = clamp_index (List.length runs) (t.selected_index + delta) }
   | Nav.Runtime_tools_usage -> (
       match t.tools_subview with
       | Tools_usage_calls ->
@@ -3286,33 +2885,12 @@ let move_selection ?now_unix ?(pane_index = 0) ?viewport_rows ?max_detail_scroll
         in
         { t with addon_selected_index; addon_scroll_offset }
 
-let set_show_unreported_accounts ?now_unix show_unreported_accounts t =
-  let next = { t with show_unreported_accounts } in
-  let len = credits_list_len ?now_unix next in
-  let selected_index = clamp_index len next.selected_index in
-  let scroll_offset =
-    if selected_index < next.scroll_offset then selected_index
-    else next.scroll_offset
-  in
-  let max_quota_scroll =
-    Int.max 0 (subscription_window_count next - 1)
-  in
-  let quota_scroll_offset =
-    Store_scroll.clamp_scroll ~max_scroll:max_quota_scroll
-      next.quota_scroll_offset
-  in
-  { next with selected_index; scroll_offset; quota_scroll_offset }
-
-let toggle_unreported_accounts ?now_unix t =
-  set_show_unreported_accounts ?now_unix (not t.show_unreported_accounts) t
-
 let set_filter filter_query t =
   {
     t with
     filter_query;
     selected_index = 0;
     scroll_offset = 0;
-    quota_scroll_offset = 0;
     connector_selected_index = 0;
     connector_scroll_offset = 0;
     connector_binding_selected_index = 0;
@@ -3345,12 +2923,8 @@ let mark_stale_all ~now t =
     runtime_resolved = Observed.invalidate t.runtime_resolved;
     runtime_config_raw = Observed.invalidate t.runtime_config_raw;
     setup_inventory = Observed.invalidate t.setup_inventory;
-    runtime_probe = Observed.invalidate t.runtime_probe;
     exact_lane_runs = Observed.invalidate t.exact_lane_runs;
     exact_run_detail = Observed.invalidate t.exact_run_detail;
-    verification_runs = Observed.invalidate t.verification_runs;
-    goal_verification_runs = Observed.invalidate t.goal_verification_runs;
-    runtime_raw_preview = Observed.invalidate t.runtime_raw_preview;
     addon_declaration_doc = Observed.invalidate t.addon_declaration_doc;
     pending_addon_decl_path = None;
     addon_last_action_receipt =
@@ -3359,6 +2933,7 @@ let mark_stale_all ~now t =
     browser_scene = Observed.invalidate t.browser_scene;
     browser_screenshot = Observed.invalidate t.browser_screenshot;
     browser_last_receipt = Observed.invalidate t.browser_last_receipt;
+    models = Models_store.invalidate t.models;
     tool_usage = Tool_usage.invalidate ~now t.tool_usage;
     tools_dashboard = Tool_dashboard.invalidate ~now t.tools_dashboard;
     tool_quality = Observed.invalidate t.tool_quality;
@@ -3534,38 +3109,6 @@ let keeper_waiting_inventory_for ~keeper t =
     | Some (k, inv) when String.equal k keeper -> Some inv
     | Some _ | None -> None
 
-let apply_runtime_standings entries t =
-  let runtime_standings =
-    List.fold_left
-      (fun acc (rid, st) -> String_map.add rid st acc)
-      String_map.empty entries
-  in
-  { t with runtime_standings }
-
-let standing_for ~runtime_id t =
-  String_map.find_opt runtime_id t.runtime_standings
-
-type runtime_readiness =
-  | Runtime_clear of Wire_runtime_standing.t
-  | Runtime_held of Wire_runtime_standing.t
-  | Runtime_standing_unread
-
-let runtime_readiness ~runtime_id t =
-  match standing_for ~runtime_id t with
-  | Some standing ->
-      if Wire_runtime_standing.holds_calls_back standing then
-        Runtime_held standing
-      else Runtime_clear standing
-  | None -> Runtime_standing_unread
-
-let held_back_runtimes t =
-  String_map.fold
-    (fun rid st acc ->
-      if Wire_runtime_standing.holds_calls_back st then (rid, st) :: acc
-      else acc)
-    t.runtime_standings []
-  |> List.rev
-
 let apply_mcp_tools_list ~observed_at tools t =
   {
     t with
@@ -3604,37 +3147,6 @@ let exact_run_detail_for ~run_id t =
   match Observed.to_option t.exact_run_detail with
   | Some (id, d) when String.equal id run_id -> Some d
   | Some _ | None -> None
-
-let apply_verification_runs ~observed_at snap t =
-  {
-    t with
-    verification_runs =
-      Observed.settle (Observed.answer ~observed_at snap) t.verification_runs;
-  }
-
-let apply_goal_verification_runs ~observed_at snap t =
-  {
-    t with
-    goal_verification_runs =
-      Observed.settle (Observed.answer ~observed_at snap) t.goal_verification_runs;
-  }
-
-let raw_preview_warnings t =
-  match Observed.to_option t.runtime_raw_preview with
-  | Some res -> res.exact_output_warnings
-  | None -> []
-
-let dismiss_runtime_raw_preview t =
-  { t with runtime_raw_preview = Observed.absent; detail_scroll_offset = 0 }
-
-let apply_runtime_raw_preview ~observed_at res t =
-  {
-    t with
-    runtime_raw_preview =
-      Observed.settle (Observed.answer ~observed_at res) t.runtime_raw_preview;
-    detail_scroll_offset =
-      (if res.exact_output_warnings = [] then t.detail_scroll_offset else 0);
-  }
 
 let apply_addon_declaration_doc ~observed_at ~source_path doc t =
   {

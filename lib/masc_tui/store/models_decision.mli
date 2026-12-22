@@ -1,0 +1,27 @@
+(** What is saved of a choice on the Models screen, or what a person has to say
+    first. *)
+
+open Masc_tui_protocol
+
+type tools =
+  | Its_own  (** An official client brings its own. *)
+  | Has_to_have  (** An order calls it, and no Keeper can do without tools. *)
+  | Not_known  (** Somebody has to say it. *)
+
+val tools : Wire_models.t -> Models_choice.t -> Models_choice.line -> tools
+(** What is known of the tools of a model nobody describes. *)
+
+val new_name : Wire_models.t -> string option -> Models_choice.line -> string
+(** What a new order that starts with the line is called: a name no other
+    order has. *)
+
+type decision =
+  | Save of Models_edit.t
+  | Ask_first of Models_choice.t
+      (** The question has to be answered before this is saved. *)
+  | Same_as_now
+  | Nothing_chosen
+  | No_window  (** What was typed is no number of tokens. *)
+  | No_tools  (** Nobody said whether the model takes tools. *)
+
+val decide : Wire_models.t -> Models_choice.t -> decision

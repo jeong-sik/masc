@@ -10,8 +10,9 @@ val document :
   (string * Yojson.Safe.t) list
 (** Use only after the read-time mask. Plain text matching the preview's
     source needs no blocks. Keep a distinct visible body even if it is all
-    text, as with a Slack section and its notification summary. Lists and
-    callouts carry escaped text only. No HTML or private block renderer is
+    text, as with a Slack section and its notification summary. The text
+    around a figure is laid out in its headings, bullet lists and callouts.
+    They carry escaped text only. No HTML or private block renderer is
     needed on the public timeline. An address with a query or a fragment
     is a paragraph that stops before it, not a link. *)
 

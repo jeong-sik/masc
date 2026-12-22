@@ -23,6 +23,42 @@ let test_plain_text_becomes_escaped_text_block () =
     [ `Assoc [ ("t", `String "p"); ("html", `String "hello &lt;world&gt;") ] ]
     (blocks_to_json_list blocks)
 
+(* The timeline draws text as text. What a Keeper writes as a list reaches
+   it as a list. *)
+let test_a_document_names_its_lists_and_callouts () =
+  let block kind field value = `Assoc [ ("t", `String kind); (field, value) ] in
+  let line text = block "p" "html" (`String text) in
+  let read text = blocks_to_json_list (B.parse_document (String.concat "\n" text)) in
+  let check label expected text =
+    Alcotest.(check (list yojson_testable)) label expected (read text)
+  in
+  check "headings, bullets, a callout and what stays a line"
+    [ block "h4" "html" (`String "결과")
+    ; line "세 가지예요."
+    ; block "ul" "items"
+        (`List [ `String "첫째 &lt;b&gt;\n이어서"; `String "둘째\n- 안쪽\n  - 더 안쪽"; `String "[ ] 할 일" ])
+    ; line "1. 번호"
+    ; `Assoc
+        [ ("t", `String "callout"); ("html", `String "배포 전이에요.\n- 확인 필요")
+        ; ("severity", `String "warn") ]
+    ; line "&gt; 그냥 인용"
+    ]
+    [ "## 결과 ##"; "세 가지예요."; "- 첫째 <b>"; "  이어서"; "- 둘째"; "  - 안쪽"; "    - 더 안쪽"
+    ; "- [ ] 할 일"; ""; "1. 번호"; ""; "> [!WARNING]"; "> 배포 전이에요."; "> - 확인 필요"; ""
+    ; "> 그냥 인용" ];
+  let keeps label text =
+    Alcotest.(check (list yojson_testable)) label
+      (blocks_to_json_list (B.parse_text_to_blocks text))
+      (blocks_to_json_list (B.parse_document text))
+  in
+  keeps "an image stays an image, and nothing empty is drawn"
+    "- ![그림](https://example.com/a.png)\n\n-\n\n#\n\n> [!NOTE]";
+  keeps "an address under an item stays a link"
+    "- 결제\nhttps://example.com/doc\n- 화면\n  https://example.com/a.png";
+  Alcotest.(check (list yojson_testable)) "a chat keeps the Markdown lines it renders"
+    [ line "- 첫째"; line "- 둘째" ]
+    (blocks_to_json_list (B.parse_text_to_blocks "- 첫째\n- 둘째"))
+
 let test_markdown_image_and_surrounding_text () =
   let blocks = B.parse_text_to_blocks "before ![alt text](https://example.com/a.png) after" in
   Alcotest.(check (list yojson_testable))
@@ -1014,6 +1050,8 @@ let () =
             test_a_json_reply_with_a_schema_key_reads_as_text;
           Alcotest.test_case "markdown image and surrounding text" `Quick
             test_markdown_image_and_surrounding_text;
+          Alcotest.test_case "a document names its lists and callouts" `Quick
+            test_a_document_names_its_lists_and_callouts;
           Alcotest.test_case "bare image url on own line" `Quick
             test_bare_image_url_on_own_line;
           Alcotest.test_case "standalone non-image url becomes link" `Quick

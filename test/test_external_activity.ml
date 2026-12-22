@@ -1139,6 +1139,30 @@ let outgoing_messages () =
        (String_util.contains_substring (Yojson.Safe.to_string first) "do-not-")
    | _ -> fail "expected three rich messages")
 
+let written_documents () =
+  let content = {|## 결과
+
+- 첫째
+- 둘째
+
+> [!WARNING]
+> 아직 배포 전이에요.
+
+| 이름 | 수 |
+| --- | --- |
+| A | 2 ||} in
+  let kinds blocks =
+    match List.assoc_opt "blocks" (External_activity_rich.document ~content blocks) with
+    | Some (`List blocks) -> List.map Yojson.Safe.Util.(fun block -> block |> member "t" |> to_string) blocks
+    | Some _ | None -> [] in
+  let sent = Keeper_chat_blocks.sent_file ~name:"notes.txt" ~mime_type:"text/plain" ~size_bytes:1 in
+  let drawn = ["h4"; "ul"; "callout"; "table"] in
+  check (list string) "a message known by its text" drawn (kinds None);
+  check (list string) "a post that also sent a file" drawn
+    (kinds (Keeper_chat_blocks.with_sent_files content [sent]));
+  check bool "a list without a figure stays in the preview" true
+    (External_activity_rich.document ~content:"- 첫째\n- 둘째" None = [])
+
 let prune_and_auto_vacuum () =
   in_workspace @@ fun base_path directory ->
   let path = Filename.concat directory "external-activity.sqlite3" in
@@ -1195,6 +1219,7 @@ let () =
                  test_case "first reference table left to older binaries" `Quick first_reference_table_untouched;
                  test_case "chat messages from their record" `Quick chat_messages;
                  test_case "outgoing messages from the conversation" `Quick outgoing_messages;
+                 test_case "lists and callouts around a table" `Quick written_documents;
                  test_case "inbound files beside the written text" `Quick inbound_files;
                  test_case "Slack files join only matching accepted messages" `Quick slack_inbound_files;
                  test_case "one event id in two workspaces" `Quick same_event_in_two_workspaces;

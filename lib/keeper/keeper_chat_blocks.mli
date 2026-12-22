@@ -292,6 +292,11 @@ val redacted_http_url_opt :
 
 val parse_text_to_blocks : string -> chat_block list
 
+val parse_document : string -> chat_block list
+(** {!parse_text_to_blocks} that also names headings, bullet lists and
+    callouts ({!Keeper_chat_outline}), for a surface that draws text as text.
+    One that renders Markdown lays the lines out itself. *)
+
 val escape_html : string -> string
 (** The one layer of escaping that text in an [html] field has. *)
 

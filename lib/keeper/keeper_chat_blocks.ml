@@ -521,11 +521,14 @@ let float_list_of_yojson = function
   | _ -> None
 ;;
 
+(* A line of its own that is drawn as a link or an image. *)
+let is_address trimmed = standalone_url_re trimmed && is_http_url trimmed
+
 let line_to_block line : chat_block option =
   let trimmed = String.trim line in
   if trimmed = ""
   then None
-  else if standalone_url_re trimmed && is_http_url trimmed
+  else if is_address trimmed
   then (
     if is_image_url trimmed
     then Some (Image { src = trimmed; cap = None; mime_type = None })
@@ -555,6 +558,7 @@ type markdown_replacement =
   | Code_fence of { lang : string option; source : string }
   | Chart_in_progress
   | Table_rows of table_block option
+  | Outline of chat_block
 
 type markdown_span =
   { first : int
@@ -664,7 +668,20 @@ let table_of_markdown source =
   | _ -> None
 ;;
 
-let top_level_spans ~length doc =
+let outline_block : Keeper_chat_outline.t -> chat_block = function
+  | Keeper_chat_outline.Heading text -> Heading { html = escape_html text }
+  | Bullets items -> Unordered_list { items = List.map escape_html items }
+  | Callout { tone; text } ->
+    let severity =
+      match tone with
+      | Info -> Severity_info
+      | Warn -> Severity_warn
+      | Bad -> Severity_bad
+    in
+    Callout { severity = Some severity; html = escape_html text }
+;;
+
+let top_level_spans ?(outline = fun _ -> None) ~length doc =
   let add acc meta replacement =
     match markdown_span ~length meta replacement with
     | Some span -> span :: acc
@@ -683,7 +700,11 @@ let top_level_spans ~length doc =
         (match lang, Cmarkit.Block.Code_block.layout code with
          | Some "chart", `Fenced _ -> add acc meta Chart_in_progress
          | (Some _ | None), (`Fenced _ | `Indented) -> acc)
-    | _ -> acc
+    | block ->
+      (match outline block with
+       | Some { Keeper_chat_outline.first; stop; part } ->
+         { first; stop; replacement = Outline (outline_block part) } :: acc
+       | None -> acc)
   in
   walk [] (Cmarkit.Doc.block doc) |> List.rev
 ;;
@@ -813,20 +834,20 @@ let visual_spans text =
     | Code_fence { lang = Some "chart"; source } ->
       Some (Closed_chart { first; stop; chart = parse_chart_fence_json source })
     | Table_rows table -> Some (Pipe_table { first; stop; table })
-    | Inline_image _ | Code_fence _ -> None)
+    | Inline_image _ | Code_fence _ | Outline _ -> None)
 ;;
 
-let parse_text_to_blocks text : chat_block list =
+let parse ?outline text : chat_block list =
   let length = String.length text in
   let doc = Cmarkit.Doc.of_string ~strict:false ~locs:true text in
   (* Definitions and byte offsets belong to the same complete document. *)
   let spans =
     List.rev_append
       (collect_inline_images ~length doc)
-      (top_level_spans ~length doc |> List.filter (fun { replacement; _ } ->
+      (top_level_spans ?outline ~length doc |> List.filter (fun { replacement; _ } ->
          match replacement with
          | Chart_in_progress | Table_rows None -> false
-         | Inline_image _ | Table_rows (Some _) | Code_fence _ -> true))
+         | Inline_image _ | Table_rows (Some _) | Code_fence _ | Outline _ -> true))
     |> List.sort (fun a b -> Int.compare a.first b.first)
   in
   let acc, cursor =
@@ -842,6 +863,7 @@ let parse_text_to_blocks text : chat_block list =
                let cap = if String.trim alt = "" then None else Some alt in
                Image { src = url; cap; mime_type = None } :: acc
              | Table_rows (Some table) -> Table table :: acc
+             | Outline block -> block :: acc
              | Inline_image _ | Chart_in_progress | Table_rows None ->
                push_text_fragment acc (String.sub text first (stop - first))
              | Code_fence { lang; source } -> fenced_chat_block lang source :: acc
@@ -851,6 +873,24 @@ let parse_text_to_blocks text : chat_block list =
       spans
   in
   List.rev (push_text_fragment acc (String.sub text cursor (length - cursor)))
+;;
+
+let parse_text_to_blocks text = parse text
+
+(* An address right under a list item belongs to the item, and one line of
+   text cannot show it as a link. Such a part keeps its lines. *)
+let parse_document text =
+  let holds_address { Keeper_chat_outline.first; stop; part = _ } =
+    String.sub text first (stop - first)
+    |> String.split_on_char '\n'
+    |> List.exists (fun line -> is_address (String.trim line))
+  in
+  let outline block =
+    match Keeper_chat_outline.of_block text block with
+    | Some span when holds_address span -> None
+    | (Some _ | None) as span -> span
+  in
+  parse ~outline text
 ;;
 
 let block_to_yojson = function

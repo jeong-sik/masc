@@ -66,14 +66,28 @@ let public_block = function
   | Svg _ | Trace _ | Thinking _ | Status _ | Fusion _ -> None
 ;;
 
+let rec after ~prefix body =
+  match prefix, body with
+  | [], rest -> Some rest
+  | wanted :: prefix, block :: body when wanted = block -> after ~prefix body
+  | _ :: _, ([] | _ :: _) -> None
+;;
+
+(* A stored body keeps the text's lines, which a chat renders as Markdown.
+   Here they are only text, so its lists, headings and callouts are read
+   from the text again. *)
 let document ~content blocks =
   let project body = List.filter_map public_block body in
-  let from_content () = project (B.parse_text_to_blocks content) in
-  let shown, explicit = match blocks with
-    | Some (_ :: _ as body) -> project body, true
-    | Some [] | None -> from_content (), false in
-  if List.exists fst shown || (explicit && shown <> [] && shown <> from_content ())
-  then [ "blocks", `List (List.map snd shown) ]
+  let written = B.parse_text_to_blocks content in
+  let body, explicit = match blocks with
+    | Some (_ :: _ as body) -> body, true
+    | Some [] | None -> written, false in
+  let shown = project body in
+  if List.exists fst shown || (explicit && shown <> [] && shown <> project written) then
+    let shown = match after ~prefix:written body with
+      | Some rest -> project (B.parse_document content @ rest)
+      | None -> shown in
+    [ "blocks", `List (List.map snd shown) ]
   else []
 ;;
 

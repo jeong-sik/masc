@@ -97,6 +97,7 @@ describe('Connector message documents', () => {
     expect(plot.getByTestId('structured-chart').getAttribute('data-chart-type')).toBe('bar')
     fireEvent.click(plot.getByRole('button', { name: '원본 값' }))
     expect(plot.getByRole('table', { name: '회수율 원본 값' })).toBeTruthy()
+    expect(plot.queryByRole('combobox')).toBeNull()
     expect(plot.getByText('34')).toBeTruthy()
     fireEvent.input(page.getByRole('searchbox', { name: '메시지 표에서 찾기' }), { target: { value: '부산' } })
     const data = within(page.getByRole('table', { name: '메시지 표' }))
@@ -188,6 +189,57 @@ describe('Connector message documents', () => {
     }
     fireEvent.input(page.getByRole('searchbox'), { target: { value: '0' } })
     expect(column()).toEqual(['0'])
+  })
+
+  it('lets the reader sort one Markdown column numerically without changing the source, search or open message', () => {
+    const blocks = [{ t: 'table', head: ['금액', '비율', '코드'], rows: [
+      ['1,200', '1.25', '서울 001'], ['950', '1.5', '서울 010'], ['2', '1', '부산 004'],
+    ] }]
+    const feed = rows(item(1, 'a', { blocks }))
+    const page = render(html`<${ConnectorTimeline} sources=${[]} rows=${feed} sourcesReady renderResult=${() => null} />`)
+    fireEvent.click(page.getByRole('button', { name: '목록' }))
+    fireEvent.click(page.getByRole('button', { name: '표 보기' }))
+    const query = page.getByRole('searchbox', { name: '메시지 표에서 찾기' })
+    fireEvent.input(query, { target: { value: '서울' } })
+    const choose = page.getByRole('combobox', { name: '메시지 표 숫자 정렬 열' })
+    const grid = () => within(page.getByRole('table', { name: '메시지 표' }))
+    const amounts = () => grid().getAllByRole('row').slice(1).map(row => within(row).getAllByRole('cell')[0]?.textContent)
+    expect(grid().getAllByRole('columnheader').some(h => h.classList.contains('is-num'))).toBe(false)
+    choose.focus()
+    for (const key of ['ArrowDown', 'ArrowUp', 'Home', 'End', 'Enter', 'j', 'k']) {
+      expect(fireEvent.keyDown(choose, { key, code: key })).toBe(true)
+    }
+    fireEvent.change(choose, { target: { value: '0' } })
+    expect(document.activeElement).toBe(choose)
+    expect(amounts()).toEqual(['950', '1,200'])
+    expect(grid().getAllByRole('columnheader')[0]?.getAttribute('aria-sort')).toBe('ascending')
+    fireEvent.click(grid().getByRole('button', { name: '금액' }))
+    expect(amounts()).toEqual(['1,200', '950'])
+    fireEvent.change(choose, { target: { value: '1' } })
+    expect(amounts()).toEqual(['1,200', '950'])
+    expect(grid().getAllByRole('columnheader').map(h => h.classList.contains('is-num'))).toEqual([false, true, false])
+    fireEvent.input(query, { target: { value: '1,2' } })
+    expect(amounts()).toEqual(['1,200'])
+    fireEvent.change(choose, { target: { value: '' } })
+    expect(amounts()).toEqual(['1,200'])
+    fireEvent.input(query, { target: { value: '' } })
+    expect(amounts()).toEqual(['1,200', '950', '2'])
+    expect(grid().getByText('서울 001')).toBeTruthy()
+    expect(page.getByRole('button', { name: '표 접기' }).getAttribute('aria-expanded')).toBe('true')
+  })
+
+  it('keeps blanks and unsupported notation last in either direction without changing typed columns', () => {
+    const values = ['1,02', '1,234.50', '-1.25', '', '15%', '0.5', '2e1', '9007199254740993']
+    const page = body(shown({ blocks: [{ t: 'table', head: ['수치', '수치'],
+      rows: values.map((v, i) => [{ v: String(i), num: true }, v]) }] }))
+    const choose = page.getByRole('combobox')
+    expect(within(choose).getAllByRole('option')).toHaveLength(2)
+    fireEvent.change(choose, { target: { value: '1' } })
+    const grid = within(page.getByRole('table'))
+    const column = () => grid.getAllByRole('row').slice(1).map(row => within(row).getAllByRole('cell')[1]?.textContent)
+    expect(column()).toEqual(['-1.25', '15%', '0.5', '2e1', '1,234.50', '1,02', '', '9007199254740993'])
+    fireEvent.click(grid.getAllByRole('button', { name: '수치' })[1]!)
+    expect(column()).toEqual(['1,234.50', '2e1', '0.5', '15%', '-1.25', '1,02', '', '9007199254740993'])
   })
 
   it('sorts only typed numbers by value and preserves textual codes and mixed columns', () => {

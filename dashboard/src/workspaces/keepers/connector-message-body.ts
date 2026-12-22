@@ -16,8 +16,8 @@ interface Column extends DataTableColumn<Row> {
   readonly accessor: (row: Row) => string | number | undefined
 }
 
-// Only a typed number has a numerical sort key. Leave Markdown strings,
-// identifiers and explicit num:false cells as supplied.
+// Both declared numbers and a reader-selected text column use this grammar.
+// Display and search always use the original spelling.
 function numberKey(value: string): number | undefined {
   const parts = /^([+-]?(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d+)?(?:[eE][+-]?\d+)?)(%?)$/.exec(value.trim())
   if (!parts) return undefined
@@ -37,6 +37,16 @@ function numericColumn(table: ReceiptTable, index: number): boolean {
   return filled
 }
 
+function numericOrder(accessor: Column['accessor']) {
+  return {
+    numeric: true, sortUndefined: 'last' as const,
+    sortValue: (row: Row) => {
+      const value = accessor(row)
+      return typeof value === 'string' ? numberKey(value) : value
+    },
+  }
+}
+
 function column(
   id: number, header: string, numeric: boolean, accessor: Column['accessor'],
   muted?: (row: Row) => boolean | undefined, headerMuted = false,
@@ -44,10 +54,7 @@ function column(
   return {
     id: String(id), header, headerMuted, sortable: true, numeric, accessor,
     cell: row => html`<bdi className=${muted?.(row) ? 'ct-cell-muted' : undefined}>${accessor(row)}</bdi>`,
-    ...(numeric && { sortUndefined: 'last', sortValue: (row: Row) => {
-      const value = accessor(row)
-      return typeof value === 'string' ? numberKey(value) : value
-    } }),
+    ...(numeric && numericOrder(accessor)),
   }
 }
 
@@ -68,7 +75,14 @@ function tableData(block: ChatChartBlock | ReceiptTable) {
 
 function Table({ block, title }: { block: ReceiptTable | ChatChartBlock; title: string }) {
   const [query, setQuery] = useState('')
+  const [choice, setChoice] = useState<Pick<Column, 'id' | 'header'>>()
+  const hint = useId()
   const { rows, columns } = useMemo(() => tableData(block), [block])
+  const textColumns = block.t === 'table' ? columns.filter(col => !col.numeric) : []
+  const chosen = textColumns.find(col => col.id === choice?.id && col.header === choice.header)
+  const ordered = useMemo(() => chosen
+    ? columns.map(col => col === chosen ? { ...col, ...numericOrder(col.accessor) } : col)
+    : columns, [columns, chosen])
   const visible = useMemo(() => {
     const needle = query.trim().toLowerCase()
     return needle ? rows.filter(row => columns.some(col => String(col.accessor(row) ?? '').toLowerCase().includes(needle))) : rows
@@ -78,8 +92,24 @@ function Table({ block, title }: { block: ReceiptTable | ChatChartBlock; title: 
       <span aria-live="polite">${query.trim() && visible.length + ' / '}${rows.length}행 · ${columns.length}열</span>
       <input type="search" aria-label=${title + '에서 찾기'} placeholder="표에서 찾기" value=${query}
         onInput=${(e: { currentTarget: HTMLInputElement }) => setQuery(e.currentTarget.value)} />
+      ${textColumns.length > 0 && html`<label className="ct-number-order">
+        숫자 정렬
+        <select className="ap-select" aria-label=${title + ' 숫자 정렬 열'} aria-describedby=${hint}
+          value=${chosen?.id ?? ''} onChange=${(e: { currentTarget: HTMLSelectElement }) => {
+            const next = textColumns.find(col => col.id === e.currentTarget.value)
+            setChoice(next && { id: next.id, header: next.header })
+          }}>
+          <option value="">원래 형식</option>
+          ${textColumns.map(col => html`<option key=${col.id} value=${col.id}>${Number(col.id) + 1}열 · ${col.header}</option>`)}
+        </select>
+      </label>`}
+      ${textColumns.length > 0 && html`<small id=${hint} className="ct-number-rule" hidden=${!chosen}>
+        천 단위는 쉼표, 소수점은 마침표로 씁니다. 1,200.5와 15%(0.15), 2e3(2,000)을 지원합니다.
+        빈칸과 숫자로 읽을 수 없는 값은 끝에 표시합니다.
+      </small>`}
     </div>
-    <${DataTable} data=${visible} columns=${columns} caption=${title}
+    <${DataTable} key=${chosen?.id ?? 'original'} initialSort=${chosen && { id: chosen.id }}
+      data=${visible} columns=${ordered} caption=${title}
       className="connector-grid" maxHeight="min(45dvh, 25rem)" emptyLabel="일치하는 행이 없습니다" />
   </section>`
 }

@@ -1,6 +1,7 @@
 (** Process-local MSX worker. The host owns installation lifetime and authority;
     this process owns one machine and its MCP tool implementations. *)
 module S = Mcp_protocol.Mcp_types
+module Observation = Machine_worker_observation.Make (Msx_lane)
 module Server = Mcp_protocol_eio.Server
 module Machine = Msx_machine_tools
 
@@ -172,14 +173,10 @@ let definition tool (schema : Masc_domain.tool_schema) =
     }
   | Error message -> invalid_arg message
 
-let reply_of data =
-  {S.content=[S.TextContent {type_="text";text=Yojson.Safe.to_string data;annotations=None}];
-   is_error=Some false;structured_content=Some data;_meta=None}
-
 let create ~base_path ~max_reply_bytes ~slot_cap () =
   (* No reply carries more samples than this, so the machine keeps no more
      waiting for one, whoever observes it and however rarely. *)
-  Msx_lane.install_sound_keep (Some (Msx_worker_sound.most_samples ~max_reply_bytes));
+  Msx_lane.install_sound_keep (Some (Machine_worker_observation.most_samples ~max_reply_bytes));
   let history = Machine_input_history.create ~encode:Msx_lane.entry_json () in
   let server = Server.create ~name:"masc-msx-addon" ~version:Build_version.current () in
   let schemas = schemas () in
@@ -215,21 +212,7 @@ let create ~base_path ~max_reply_bytes ~slot_cap () =
       contain_message ~what:"Input history read" (fun () ->
         Machine_input_history.read history ~arguments:(Option.value ~default:`Null arguments)
         |> Result.map (fun data -> {S.content=[];is_error=Some false;structured_content=Some data;_meta=None}))) server in
-  (* The clip the last reply carried for its mark. Msx_lane seals one clip a
-     mark; this keeps the part of it that fitted, so a second observation of
-     the mark answers with the same WAV unless the rest of the reply grew. *)
-  let last_sound = ref None in
-  let observed_sound ~screen packet = function
-    | None -> Result.map reply_of
-        (Machine_observation_packet.encode ~screen ~sound:Machine_observation_packet.Sound.off packet)
-    | Some ((mark : Msx_lane.change_mark), clip) ->
-        let clip = match !last_sound with
-          | Some ((seen : Msx_lane.change_mark), kept)
-            when seen.count = mark.count && String.equal seen.incarnation mark.incarnation -> kept
-          | Some _ | None -> clip in
-        let reply sound = Result.map reply_of (Machine_observation_packet.encode ~screen ~sound packet) in
-        Result.map (fun (kept, answer) -> last_sound := Some (mark, kept); answer)
-          (Msx_worker_sound.fit ~max_reply_bytes ~reply clip) in
+  let observed_sound = Observation.create ~max_reply_bytes ~run:(fun work -> work ()) in
   Server.tool "lane_observe" ~description:"Read this worker's MSX screen without advancing the machine."
     ~input_schema:(`Assoc ["type", `String "object"; "properties", `Assoc [
       "binding", `Assoc ["type", `String "object"];

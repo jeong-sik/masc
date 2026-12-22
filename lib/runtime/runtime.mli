@@ -158,9 +158,7 @@ val config_lock_warning_of_yojson : Yojson.Safe.t -> (config_lock_warning, strin
 
 (** The [commit] object of the server's answer to a runtime.toml save: the
     commit's identity, durability and lock warnings, without the
-    configuration text. The server writes it and the TUI and CLI read it back
-    through this one codec. A setup batch answer writes a shorter commit
-    object of its own, with warning codes and no details. *)
+    configuration text. *)
 module Config_commit_wire : sig
   type t = private
     { source_revision : config_source_revision
@@ -555,11 +553,6 @@ module For_testing : sig
       declarations and their unpublished/published distinction, and the
       credential refusal table ({!Runtime_credential_refusal}). That table is
       keyed by credential, so every case on one fixture credential shares it. *)
-
-  val with_config_lock_observed_with_release_failure :
-    release_failure:File_lock_eio.durable_lock_error -> runtime_config_path:string ->
-    (unit -> 'a) -> ('a config_lock_receipt, string) result
-  (** Real writer lock and journal admission, with an injected release result. *)
 
   val with_config_lock_with_journal_sync_parent :
     sync_parent:(string -> unit) -> runtime_config_path:string ->

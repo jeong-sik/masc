@@ -52,7 +52,7 @@ let silence_of failure =
   { code = Verification.failure_code failure
   ; message = Verification.failure_message failure
   ; detail = Verification.failure_detail failure
-  ; used_up = Runtime_setup_batch.usage_limit failure
+  ; used_up = Verification.usage_limit failure
   }
 ;;
 

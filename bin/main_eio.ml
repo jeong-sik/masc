@@ -1506,267 +1506,11 @@ let runtime_config_path_for_base_path base_path =
   in
   Filename.concat config_root Config_dir_resolver.runtime_toml_filename
 
-let runtime_default_id =
-  let doc = "Concrete runtime id to write into [runtime].default" in
-  Arg.(required & pos 0 (some string) None & info [] ~docv:"RUNTIME_ID" ~doc)
-
-let runtime_default_set_cmd_exit base_path port runtime_id setup_lanes fallback_runtime_ids =
-  let fail msg = Printf.eprintf "runtime-default-set failed: %s\n" msg; 1 in
-  let runtime_config_path = runtime_config_path_for_base_path base_path in
-  match
-    if setup_lanes then Ok ()
-    else if fallback_runtime_ids <> [] then Error "--fallback-runtime requires --setup-lanes"
-    else Ok ()
-  with
-  | Error msg -> fail msg
-  | Ok () ->
-  (* Validate against the same catalog as server startup, before the
-     config writer checks deployment-local provider/model bindings. This
-     command edits the resolved runtime file, so its sibling overlay must come
-     from that same config root. No server services are started. *)
-  match Runtime_model_catalog_boot.select_standalone () with
-  | Error message -> fail message
-  | Ok (_ : Llm_provider.Catalog_snapshot.t) ->
-  (* With no process holding the workspace lease, the command writes the file
-     itself: then nothing else writes it and no reader is waiting to be told. *)
-  let write_locally () =
-    let result =
-      try
-        if setup_lanes then
-          Runtime.set_first_run_runtime ~runtime_config_path ~fallback_runtime_ids ~runtime_id ()
-        else Runtime.set_runtime_default ~runtime_config_path ~runtime_id ()
-      with Env_config_core.Config_error message -> Error message
-    in
-    match result with
-    | Ok _receipt ->
-        Printf.printf "set [runtime].default = \"%s\" in %s\n" runtime_id
-          runtime_config_path;
-        0
-    | Error msg -> fail msg
-  in
-  match Unix.realpath base_path with
-  | exception Unix.Unix_error _ -> write_locally ()
-  | real_base_path ->
-    let route =
-      Masc_cli_runtime_config_remote.with_client (fun ~clock ->
-        match
-          Masc_cli_runtime_config_remote.find_to_save ~clock ~base_path:real_base_path ~port
-        with
-        | Error message -> `Refused message
-        | Ok Masc_cli_runtime_config_remote.No_server -> `Local
-        | Ok (Masc_cli_runtime_config_remote.Running_server server) ->
-          (* RFC-0482 §3.2: the running server is the writer. The edit is the
-             one the local write commits, made to the text the server holds;
-             the server validates the whole file again when it saves. *)
-          let edit text =
-            try
-              if setup_lanes then
-                Runtime.first_run_runtime_text ~fallback_runtime_ids ~runtime_id text
-              else Runtime.runtime_default_text ~runtime_id text
-            with Env_config_core.Config_error message -> Error message
-          in
-          `Through_server (Masc_cli_runtime_config_remote.save ~clock server ~edit))
-    in
-    (match route with
-     | `Refused message -> fail message
-     | `Local -> write_locally ()
-     | `Through_server (Error message) -> fail message
-     | `Through_server (Ok Masc_cli_runtime_config_remote.Unchanged) ->
-         Printf.printf "[runtime].default is already \"%s\" in the running server's runtime.toml\n"
-           runtime_id;
-         0
-     | `Through_server (Ok (Masc_cli_runtime_config_remote.Saved { path })) ->
-         Printf.printf "set [runtime].default = \"%s\" in %s through the running server\n"
-           runtime_id path;
-         0)
-
-let runtime_default_set_cmd =
-  let doc =
-    "Validate and update [runtime].default in runtime.toml using the runtime \
-     config writer. While a server holds this workspace and announces the \
-     port, the edit is saved through that server; with nothing holding the \
-     workspace the command writes the file; any other holder stops it."
-  in
-  let info = Cmd.info "runtime-default-set" ~doc in
-  let setup_lanes = Arg.(value & flag & info ["setup-lanes"]
-    ~doc:"Use this primary runtime for the default and internal model lanes; persist selected fallbacks in its declared lane.") in
-  let fallback_runtime_ids = Arg.(value & opt_all string [] & info ["fallback-runtime"]
-    ~docv:"RUNTIME_ID" ~doc:"Append an enabled runtime to the primary lane in option order. Requires --setup-lanes; internal exact-output lanes stay primary-only.") in
-  Cmd.v info Term.(const runtime_default_set_cmd_exit $ base_path $ port $ runtime_default_id $ setup_lanes $ fallback_runtime_ids)
-
-let runtime_wizard_field ~field value =
-  if String.exists (Char.equal '\000') value
-  then Error (Printf.sprintf "runtime-wizard-catalog field %s contains a NUL byte" field)
-  else Ok value
-
-let runtime_wizard_fields fields =
-  let rec loop acc = function
-    | [] -> Ok (List.rev acc)
-    | (field, value) :: rest ->
-        (match runtime_wizard_field ~field value with
-         | Error _ as err -> err
-         | Ok value -> loop (value :: acc) rest)
-  in
-  loop [] fields
-
-let runtime_wizard_credential_key (provider : Runtime_schema.provider) =
-  match provider.credentials with
-  | None -> Ok ""
-  | Some (Runtime_schema.Env key) -> Ok key
-  | Some (Runtime_schema.File _ | Runtime_schema.Inline _) ->
-      Error
-        (Printf.sprintf
-           "provider %s uses a non-env credential; the setup wizard reports only \
-            environment-variable keys"
-           provider.id)
-
-let runtime_wizard_binding_for_provider = Runtime_wizard_inventory.binding_for_provider
-
-let runtime_wizard_provider_record cfg (provider : Runtime_schema.provider) =
-  match provider.transport with
-  | Runtime_schema.Cli command ->
-      (* A subscription runtime is reached through its own CLI (Claude Code /
-         Codex / Antigravity), not an HTTP endpoint and not an .env key: the
-         wizard offers it as a subscription and lets that CLI own the login.
-         [command] is the binary the installer probes for with `command -v`;
-         whether that CLI is actually signed in is a later, probe-based step. *)
-      (match runtime_wizard_binding_for_provider cfg provider with
-       | Error _ as err -> err
-       | Ok binding ->
-           runtime_wizard_fields
-             [ "kind", "subscription"
-             ; "id", provider.id
-             ; "display_name", provider.display_name
-             ; "command", command
-             ; "runtime_id", Runtime_schema.binding_key binding
-             ])
-  | Runtime_schema.Http endpoint ->
-      (match
-         ( runtime_wizard_credential_key provider
-         , runtime_wizard_binding_for_provider cfg provider )
-       with
-       | Error msg, _ | _, Error msg -> Error msg
-       | Ok credential_key, Ok binding ->
-           let runtime_id = Runtime_schema.binding_key binding in
-           runtime_wizard_fields
-             [ "kind", "provider"
-             ; "id", provider.id
-             ; "display_name", provider.display_name
-             ; "credential_key", credential_key
-             ; "endpoint", endpoint
-             ; ( "healthcheck_url"
-               , match provider.healthcheck with
-                 | None -> ""
-                 | Some healthcheck ->
-                     Runtime_schema.healthcheck_probe_url healthcheck ~endpoint )
-             ; "runtime_id", runtime_id
-             ])
-
-let runtime_wizard_default_record (cfg : Runtime_schema.config) =
-  match cfg.default_runtime_id with
-  | None -> Ok None
-  | Some runtime_id ->
-      (match
-         List.find_opt
-           (fun (binding : Runtime_schema.binding) ->
-              String.equal (Runtime_schema.binding_key binding) runtime_id)
-           cfg.bindings
-       with
-       | Some binding ->
-           (match
-              runtime_wizard_fields
-                [ "kind", "default-provider"; "id", binding.provider_id ]
-            with
-            | Error _ as err -> err
-            | Ok record -> Ok (Some record))
-       | None ->
-           (match
-              runtime_wizard_fields
-                [ "kind", "default-runtime-missing"; "runtime_id", runtime_id ]
-            with
-            | Error _ as err -> err
-            | Ok record -> Ok (Some record)))
-
-let runtime_wizard_catalog_records (cfg : Runtime_schema.config) =
-  (* One provider the wizard cannot represent -- a CLI-transport runtime with no
-     endpoint, or ambiguous bindings it will not guess -- is skipped with a
-     warning rather than failing the whole catalog. The wizard offers what it
-     can and stays silent about what it cannot, so a single misconfigured or
-     out-of-scope provider does not deny every other one. *)
-  let rec provider_records acc = function
-    | [] -> List.rev acc
-    | provider :: rest ->
-        (match runtime_wizard_provider_record cfg provider with
-         | Error msg ->
-             Printf.eprintf "runtime-wizard-catalog: skipping provider %s: %s\n"
-               provider.id msg;
-             provider_records acc rest
-         | Ok record -> provider_records (record :: acc) rest)
-  in
-  let enabled_providers =
-    List.filter (fun (provider : Runtime_schema.provider) -> provider.enabled) cfg.providers
-  in
-  match provider_records [] enabled_providers with
-  | [] ->
-      Error
-        "runtime.toml has no provider the setup wizard can offer (every enabled \
-         provider was CLI-transport, credential-less, or had ambiguous bindings)"
-  | records ->
-      (match runtime_wizard_default_record cfg with
-       | Error _ as err -> err
-       | Ok None -> Ok records
-       | Ok (Some default_record) -> Ok (records @ [ default_record ]))
-
-let runtime_wizard_print_record fields =
-  List.iter
-    (fun field ->
-       output_string stdout field;
-       output_char stdout '\000')
-    fields
-
-let runtime_wizard_parse_errors errors =
-  errors
-  |> List.map (fun (err : Runtime_toml.parse_error) ->
-    Printf.sprintf "%s: %s" err.path err.message)
-  |> String.concat "; "
-
-let runtime_wizard_catalog_cmd_exit base_path json private_credentials =
-  let runtime_config_path = runtime_config_path_for_base_path base_path in
-  match Runtime_toml.parse_file runtime_config_path with
-  | Error errors ->
-      Printf.eprintf "runtime-wizard-catalog failed: %s\n"
-        (runtime_wizard_parse_errors errors);
-      1
-  | Ok cfg when json ->
-      print_endline (Yojson.Safe.to_string (Runtime_wizard_inventory.to_json
-        ~include_credential_references:private_credentials cfg)); 0
-  | Ok cfg ->
-      (match runtime_wizard_catalog_records cfg with
-       | Error msg ->
-           Printf.eprintf "runtime-wizard-catalog failed: %s\n" msg;
-           1
-       | Ok records ->
-           List.iter runtime_wizard_print_record records;
-           0)
-
-let runtime_wizard_catalog_cmd =
-  let doc =
-    "Print the typed provider catalog used by the first-run install wizard."
-  in
-  let info = Cmd.info "runtime-wizard-catalog" ~doc in
-  let json = Arg.(value & flag & info [ "json" ] ~doc:"Print every enabled provider/model binding as JSON.") in
-  let private_credentials = Arg.(value & flag & info ["private-credentials"]
-    ~doc:"Local setup only: include protected credential file references in JSON, never their values.") in
-  Cmd.v info Term.(const runtime_wizard_catalog_cmd_exit $ base_path $ json $ private_credentials)
-
 (* A subscription runtime signs in through its own CLI. This asks whether it is
    signed in *right now*, reusing the same login checks the server's official-
    client probe uses -- [Runtime_claude_code.probe_subscription] /
    [Runtime_codex_app_server.probe_subscription], which measure the login
-   without submitting a model turn. The install wizard calls this to upgrade a
-   subscription from "installed" (command -v) to "signed in". A CLI probe has no
-   drift-safe shell equivalent, which is why it lives here rather than in
-   install.sh.
+   without submitting a model turn.
 
    Output contract (stdout first word, then exit code) so a shell caller can
    read either: authenticated (0) / not-authenticated (1) / not-a-subscription
@@ -3041,18 +2785,6 @@ let with_official_cli_path client ~command run =
     prerr_endline (Runtime_official_cli_install.path_error_message error);
     1
 
-let runtime_codex_models_cmd =
-  let cli = Arg.(value & opt string "codex" & info ["cli-path"] ~docv:"EXECUTABLE") in
-  let account_home = Arg.(value & opt (some string) None & info ["account-home"]
-    ~docv:"DIRECTORY" ~doc:"Selected CODEX_HOME for metadata discovery.") in
-  let run base_path cli_path account_home =
-    with_official_cli_path Codex ~command:cli_path (fun cli_path ->
-      Masc_cli_codex_models.run ~base_path ~cli_path
-        ~account_home ~timeout_s:runtime_probe_subscription_timeout_s)
-  in
-  Cmd.v (Cmd.info "runtime-codex-models" ~doc:"Refresh selected Codex model metadata in an isolated connection home without a model turn. The workspace decides whether the operator may start Codex on the account.")
-    Term.(const run $ base_path $ cli $ account_home)
-
 let runtime_account_login_cmd =
   let client = Arg.(required & opt (some (enum
       [ "codex", Runtime_setup_login_client.Codex_home; "claude", Runtime_setup_login_client.Claude_home ])) None
@@ -3072,78 +2804,27 @@ let runtime_account_login_cmd =
     ~doc:"Run the official sign-in for a declared Codex or Claude Code account home with the environment /login gives that client.")
     Term.(const run $ client $ cli $ account_home)
 
-let runtime_setup_render_cmd =
-  let spec = Arg.(required & opt (some string) None & info ["spec"] ~doc:"Private setup JSON file.") in
-  let workspace = Arg.(value & opt (some string) None & info ["base-path"]
-    ~doc:"Resolve an existing account from this workspace before rendering its model identity.") in
-  Cmd.v (Cmd.info "runtime-setup-render" ~doc:"Render a native runtime specification for local setup.")
-    Term.(const (fun base_path spec_path -> Masc_cli_runtime_setup.render ~base_path ~spec_path) $ workspace $ spec)
-
-let runtime_setup_inventory_cmd =
-  Cmd.v (Cmd.info "runtime-setup-inventory" ~doc:"Read setup choices and their configuration revision together, from the server that holds the workspace and announces the port while there is one.")
-    Term.(const (fun base_path port -> Masc_cli_runtime_setup.inventory ~base_path ~port)
-      $ base_path $ port)
-
-let runtime_setup_batch_cmd =
-  let request = Arg.(required & opt (some string) None & info ["request"] ~doc:"Private setup selection JSON file.") in
-  Cmd.v (Cmd.info "runtime-setup-batch" ~doc:"Validate and save the selected runtimes against their original revision.")
-    Term.(const (fun base_path port request_path ->
-        Masc_cli_runtime_setup.configure ~base_path ~port ~request_path)
-      $ base_path $ port $ request)
-
-let with_model_connection path run =
-  let module Discovery = Runtime_model_discovery in
-  let fail error = prerr_endline (Discovery.error_message error); 1 in
-  match Runtime_model_catalog_boot.select_standalone () with
-  | Error message -> prerr_endline message; 1
-  | Ok _ ->
-    let connection =
-      try Discovery.connection_of_json (Yojson.Safe.from_file path)
-      with Sys_error _ | Yojson.Json_error _ -> Error Discovery.Invalid_connection
-    in
-    match connection with
-    | Error error -> fail error
-    | Ok connection ->
-      Eio_main.run (fun env -> Eio.Switch.run (fun sw ->
-        match run ~sw ~net:(Eio.Stdenv.net env) connection with
-        | Ok result -> print_endline (Yojson.Safe.to_string result); 0
-        | Error error -> fail error))
-;;
-
-let runtime_discover_models_cmd =
-  let spec = Arg.(required & opt (some string) None & info ["spec"]
-    ~doc:"Private JSON connection specification containing credential references, never raw secrets.") in
-  let run path = with_model_connection path Runtime_model_discovery.discover in
-  Cmd.v (Cmd.info "runtime-discover-models" ~doc:"Read account or server model metadata without creating a runtime.")
-    Term.(const run $ spec)
-
-let runtime_store_credential_cmd =
-  let run () =
-    if Unix.isatty Unix.stdin then (
-      prerr_endline "Use the hidden API-key field in masc setup. This command accepts a private stdin pipe.";
-      1)
-    else
-      match Runtime_setup_credentials.save ~secret:(In_channel.input_all stdin) () with
-      | Error error -> prerr_endline (Runtime_setup_credentials.error_message error); 1
-      | Ok pending ->
-        let path = Runtime_setup_credentials.reference_path pending in
-        (* The local setup caller owns the returned pending reference and
-           removes it if no configuration transaction commits it. *)
-        Runtime_setup_credentials.retain pending;
-        print_endline (Yojson.Safe.to_string (`Assoc [
-          "schema", `String "masc.private_credential_reference.v1";
-          "credential_file", `String path]));
-        0 in
-  Cmd.v (Cmd.info "runtime-store-credential" ~doc:"Save an API key from a private stdin pipe for local setup.")
-    Term.(const run $ const ())
-
 let runtime_serving_context_cmd =
   let spec = Arg.(required & opt (some string) None & info ["spec"] ~doc:"Private connection JSON with credential references.") in
   let model = Arg.(required & opt (some string) None & info ["model"] ~doc:"Exact selected model ID.") in
   let load = Arg.(value & flag & info ["load"] ~doc:"Preload only the selected Ollama model before observing its running context.") in
   let run path model load =
-    with_model_connection path (fun ~sw ~net connection ->
-      Runtime_serving_context.observe ~sw ~net connection ~model ~load)
+    let module Discovery = Runtime_model_discovery in
+    let fail error = prerr_endline (Discovery.error_message error); 1 in
+    match Runtime_model_catalog_boot.select_standalone () with
+    | Error message -> prerr_endline message; 1
+    | Ok _ ->
+      let connection =
+        try Discovery.connection_of_json (Yojson.Safe.from_file path)
+        with Sys_error _ | Yojson.Json_error _ -> Error Discovery.Invalid_connection
+      in
+      match connection with
+      | Error error -> fail error
+      | Ok connection ->
+        Eio_main.run (fun env -> Eio.Switch.run (fun sw ->
+          match Runtime_serving_context.observe ~sw ~net:(Eio.Stdenv.net env) connection ~model ~load with
+          | Ok observed -> print_endline (Yojson.Safe.to_string observed); 0
+          | Error error -> fail error))
   in
   Cmd.v (Cmd.info "runtime-serving-context" ~doc:"Observe a selected Ollama or llama.cpp serving window with its protected credential.")
     Term.(const run $ spec $ model $ load)
@@ -3525,8 +3206,6 @@ let cmd =
     ; schema_observe_cmd
     ; login_cmd
     ; mcp_config_cmd
-    ; runtime_default_set_cmd
-    ; runtime_wizard_catalog_cmd
     ; runtime_probe_cmd
     ; runtime_token_sample_cmd
     ; runtime_token_sample_status_cmd
@@ -3539,13 +3218,7 @@ let cmd =
     ; voice_local_setup_cmd
     ; web_search_setup_cmd
     ; config_cmd
-    ; runtime_codex_models_cmd
     ; runtime_account_login_cmd
-    ; runtime_setup_render_cmd
-    ; runtime_setup_inventory_cmd
-    ; runtime_setup_batch_cmd
-    ; runtime_discover_models_cmd
-    ; runtime_store_credential_cmd
     ; runtime_serving_context_cmd
     ; Masc_cli_models.cmd ~base_path ~port
     ; schedule_prune_cmd

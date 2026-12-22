@@ -5193,6 +5193,49 @@ type ModelCall {
   failedAttempt: RuntimeFailedAttempt
 }
 
+enum ModelConnectBy {
+  LOGIN
+  TERMINAL
+  KEY
+  ADDRESS
+  OPEN
+}
+
+type ModelConnectableService {
+  service: String
+  label: String!
+  billing: ModelBilling!
+  by: ModelConnectBy!
+  command: String
+  installed: Boolean
+  page: String
+  connected: Int!
+  suggested: ModelSuggestion
+  offers: [ModelOffer!]!
+}
+
+type ModelConnections {
+  found: [ModelFoundAccount!]!
+  services: [ModelConnectableService!]!
+}
+
+type ModelFoundAccount {
+  service: String!
+  label: String!
+  source: ModelFoundSource!
+  keptLogin: String
+  variable: String
+  login: String
+  sameLoginAs: [String!]!
+}
+
+enum ModelFoundSource {
+  OWN_LOGIN
+  KEPT_LOGIN
+  ENVIRONMENT
+  LOCAL_SERVER
+}
+
 type ModelJob {
   name: String!
   required: Boolean!
@@ -5331,6 +5374,11 @@ type ModelStep {
   window: Int
   calls: [ModelCall!]!
   refusal: String
+}
+
+type ModelSuggestion {
+  model: String!
+  effort: String
 }
 
 type ModelUsage {
@@ -6814,6 +6862,7 @@ type Query {
   runtimeDefaults: RuntimeDefaultsSnapshot!
   runtimeResolved: RuntimeResolved!
   modelSettings: ModelSettings!
+  modelConnections: ModelConnections!
   personIntegrations: [PersonIntegration!]!
   personalKeepers: [PersonalKeeper!]!
   providerAccounts: ProviderAccounts!

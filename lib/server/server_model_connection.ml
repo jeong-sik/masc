@@ -148,15 +148,8 @@ type failure =
   | Refused of refusal
   | Not_saved of Runtime.models_edit_error
 
-let installer : Runtime_service.t -> Runtime_official_cli_install.client option = function
-  | Claude_code -> Some Claude
-  | Codex -> Some Codex
-  | Acp driver -> Some (Runtime_acp_client.install_client_of_driver driver)
-  | Http _ -> None
-;;
-
 let has_client (row : Services.t) =
-  match installer row.service with
+  match Runtime_setup_login_client.official_client row.service with
   | None -> Ok ()
   | Some client ->
     let command = Runtime_official_cli_install.name client in
@@ -179,7 +172,7 @@ let kept_home ~base_path (row : Services.t) account_id =
   in
   let* config = settings ~base_path in
   let runtime_root = Common.masc_dir_from_base_path ~base_path in
-  let declared = Server_setup_unused_accounts.declared_homes config in
+  let declared = Homes.declared config in
   match
     Eio_guard.run_in_systhread ~label:"kept-login" (fun () ->
       Homes.unused_home ~runtime_root ~declared client ~account_id)

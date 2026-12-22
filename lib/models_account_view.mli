@@ -58,6 +58,15 @@ type t =
   ; offers : Runtime_model_offers.t list
   }
 
+type logins = (string * (Runtime_account_email.account, Runtime_account_email.missing) result) list
+
+val logins : Runtime_schema.provider list -> logins
+(** Whom each account is signed in as, by its id. One that keeps no login
+    masc can read is left out. The login files are read now. *)
+
+val signed_in_as : logins -> Runtime_account_email.login -> string list
+(** The accounts of the login: they spend one limit. *)
+
 val load : now:float -> Runtime_schema.config -> t list
 (** Every service an account answers for or a table names. The login files are
     read again on each call. *)

@@ -18,6 +18,24 @@ let client_of_string name =
   List.find_opt (fun client -> String.equal (Layout.client_dir client) name) clients
 ;;
 
+(* An account that names no home runs on the one its client inherits from the
+   environment of this server. *)
+let declared (config : Runtime_schema.config) =
+  let runs_on client (provider : Runtime_schema.provider) =
+    Runtime_official_account.resolve_home ~client ~declaration:provider.account_home
+    |> Result.to_list
+  in
+  List.concat_map
+    (fun (provider : Runtime_schema.provider) ->
+       Option.to_list provider.account_home
+       @
+       match Runtime_schema.service_of_provider provider with
+       | Codex -> runs_on Runtime_official_account.Codex provider
+       | Claude_code -> runs_on Runtime_official_account.Claude_code provider
+       | Acp _ | Http _ -> [])
+    config.providers
+;;
+
 let real_path path =
   match Unix.realpath path with
   | real -> Some real

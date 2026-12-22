@@ -112,6 +112,7 @@ let field_permissions : (string * string * field_gate) list =
   (* The accounts, their logins and the limits they have used, as
      runtimeAccounts is. *)
   ; ("Query", "modelSettings", Holds Masc_domain.CanAdmin)
+  ; ("Query", "modelConnections", Holds Masc_domain.CanAdmin)
   ; ("Query", "runtimeAccounts", Holds Masc_domain.CanAdmin)
   (* The operator's Hive settings, schema publish and usage report state (RFC
      the-registry-knows-who-reads-each-field stages 1c and 3b): the
@@ -11122,6 +11123,11 @@ let runtime_failed_attempt_typ =
             Runtime_candidate_backpressure.recorder_keeper_name recorded_by)
       ]
 
+let model_types =
+  Graphql_models.types
+    ~standing:runtime_standing_typ
+    ~failed_attempt:runtime_failed_attempt_typ
+
 let runtime_resolved_runtime_typ =
   Schema.obj "RuntimeResolvedRuntime"
     ~fields:
@@ -16471,11 +16477,7 @@ let execution =
                       ~config:live.workspace_config
                 })
     ; Schema.io_field "modelSettings"
-        ~typ:
-          (Schema.non_null
-             (Graphql_models.settings_type
-                ~standing:runtime_standing_typ
-                ~failed_attempt:runtime_failed_attempt_typ))
+        ~typ:(Schema.non_null model_types.settings)
         ~args:Arg.[]
         ~resolve:(fun info () ->
           match
@@ -16491,6 +16493,22 @@ let execution =
                   ~config:live.workspace_config)
               |> Result.map (fun view ->
                 Graphql_models.{ generated_at = Masc_domain.now_iso (); view })
+              |> Result.map_error Gql_field_error.failed)
+    ; Schema.io_field "modelConnections"
+        ~typ:(Schema.non_null model_types.connections)
+        ~args:Arg.[]
+        ~resolve:(fun info () ->
+          match
+            authorize_entry info.ctx ~parent:"Query" ~field:"modelConnections"
+          with
+          | Error msg -> Error msg
+          | Ok live ->
+              (* Reads login files on the I/O pool and asks the model servers
+                 of this computer for their lists. *)
+              Models_view.settings ()
+              |> Result.map
+                   (Models_connect_view.load
+                      ~base_path:live.workspace_config.base_path)
               |> Result.map_error Gql_field_error.failed)
     ; Schema.io_field "personIntegrations"
         ~typ:

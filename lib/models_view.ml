@@ -595,6 +595,11 @@ let source
               errors)))
 ;;
 
+let settings () =
+  source (Runtime.dashboard_runtime_resolved_snapshot ()) (Runtime.load_config_observation ())
+  |> Result.map (fun ((_ : Runtime.config_source_revision), _, settings) -> settings)
+;;
+
 let load ~now ~(config : Workspace.config) =
   let snapshot = Runtime.dashboard_runtime_resolved_snapshot () in
   let on_disk = Runtime.load_config_observation () in

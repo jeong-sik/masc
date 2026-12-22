@@ -1,7 +1,8 @@
 (* Query.modelSettings: who answers each order and each internal job now, what
    every Keeper calls next and what it passes over (RFC
-   models-are-accounts-and-orders, D7). The screens show these answers and work
-   none of them out again. *)
+   models-are-accounts-and-orders, D7). Query.modelConnections: what of this
+   computer can be connected (D10). The screens show these answers and work none
+   of them out again. *)
 
 open Alcotest
 open Masc
@@ -192,18 +193,19 @@ let query =
     } }|}
 ;;
 
-let answer ?(caller = Masc_test_deps.operator_caller ()) config =
+let answer ?(caller = Masc_test_deps.operator_caller ()) ?(query = query) config =
   let response = Graphql_api.handle_query ~config ~caller ~allow_mutations:false ~query () in
   Yojson.Safe.from_string response.body
 ;;
 
-let settings config =
-  let json = answer config in
+let read field json =
   (match member "errors" json with
    | `Null -> ()
    | errors -> failf "the query answered with errors: %s" (Yojson.Safe.to_string errors));
-  json |> member "data" |> member "modelSettings"
+  json |> member "data" |> member field
 ;;
+
+let settings config = read "modelSettings" (answer config)
 
 let named name rows =
   match
@@ -808,6 +810,144 @@ let test_only_the_operator_reads_it () =
      |> List.map (fun error -> error |> member "extensions" |> member "code" |> to_string))
 ;;
 
+(* --- What can be connected --- *)
+
+let connections_query =
+  {|{ modelConnections {
+      found { service label source keptLogin variable login sameLoginAs }
+      services { service label billing by command installed page connected
+        suggested { model effort } offers { model } }
+    } }|}
+;;
+
+(* The folder a login of Claude Code leaves. *)
+let sign_in folder ~person =
+  Unix.mkdir folder 0o700;
+  write
+    (Filename.concat folder ".claude.json")
+    (Printf.sprintf
+       {|{"oauthAccount":{"emailAddress":"%s@example.com","accountUuid":"%s","organizationUuid":"team"}}|}
+       person
+       person)
+;;
+
+let program folder name =
+  let path = Filename.concat folder name in
+  write path "#!/bin/sh\n";
+  Unix.chmod path 0o700
+;;
+
+let test_what_this_computer_has_can_be_connected () =
+  let computer = temp_dir () in
+  let folder name = Filename.concat computer name in
+  let bin = folder "bin" in
+  Unix.mkdir bin 0o700;
+  List.iter (program bin) [ "claude"; "muse" ];
+  sign_in (folder "declared") ~person:"ann";
+  sign_in (folder "inherited") ~person:"ann";
+  let text =
+    with_part
+      {|account-home = "/nowhere/first"|}
+      (Printf.sprintf "account-home = %S" (folder "declared"))
+    ^ {|
+[providers.openrouter]
+display-name = "OpenRouter"
+protocol = "openai-compatible-http"
+endpoint = "https://openrouter.ai/api/v1"
+
+[providers.openrouter.credentials]
+type = "env"
+key = "OPENROUTER_API_KEY"
+|}
+  in
+  let set = Masc_test_deps.with_process_env in
+  set "PATH" (Some (bin ^ ":" ^ Option.value (Sys.getenv_opt "PATH") ~default:""))
+  @@ fun () ->
+  set "HOME" (Some computer)
+  @@ fun () ->
+  set "CLAUDE_CONFIG_DIR" (Some (folder "inherited"))
+  @@ fun () ->
+  set "OPENROUTER_API_KEY" (Some "not-a-real-key-1")
+  @@ fun () ->
+  set "DEEPSEEK_API_KEY" (Some "not-a-real-key-2")
+  @@ fun () ->
+  set "ZAI_API_KEY" (Some "not-a-real-key-3")
+  @@ fun () ->
+  with_settings ~text
+  @@ fun ~config ~config_path:_ ->
+  let kept =
+    List.fold_left
+      (fun parent name ->
+         Fs_compat.mkdir_p parent;
+         Unix.mkdir (Filename.concat parent name) 0o700;
+         Filename.concat parent name)
+      (Common.masc_dir_from_base_path ~base_path:config.Workspace.base_path)
+      [ Runtime_account_home_layout.clients_dir; "claude" ]
+  in
+  sign_in (Filename.concat kept "bobs") ~person:"bob";
+  let connections = read "modelConnections" (answer ~query:connections_query config) in
+  let found source =
+    connections
+    |> member "found"
+    |> to_list
+    |> List.filter (fun row -> String.equal (row |> member "source" |> to_string) source)
+    |> List.map (fun row ->
+      `List
+        (List.map (Fun.flip member row) [ "service"; "keptLogin"; "variable"; "login"; "sameLoginAs" ]))
+  in
+  check (list json) "the login of a client, and the account that is the same person"
+    [ parsed {|["claude-code", null, null, "ann@example.com", ["first"]]|} ]
+    (found "OWN_LOGIN");
+  check (list json) "a login made here that nothing uses"
+    [ parsed {|["claude-code", "bobs", null, "bob@example.com", []]|} ]
+    (found "KEPT_LOGIN");
+  check (list json) "a key of the environment, once, unless an account has it"
+    [ parsed {|["glm-coding", null, "ZAI_API_KEY", null, []]|}
+    ; parsed {|["deepseek", null, "DEEPSEEK_API_KEY", null, []]|}
+    ]
+    (found "ENVIRONMENT");
+  let services = connections |> member "services" |> to_list in
+  let row service =
+    match List.find_opt (fun row -> Yojson.Safe.equal (member "service" row) service) services with
+    | Some row -> row
+    | None -> failf "%s is not listed" (Yojson.Safe.to_string service)
+  in
+  List.iter
+    (fun (service, expected) ->
+       let row = row service in
+       check json (Yojson.Safe.to_string service) (parsed expected)
+         (`Assoc
+             (List.map
+                (fun key -> key, member key row)
+                [ "billing"; "by"; "command"; "installed"; "connected" ])))
+    [ ( `String "claude-code"
+      , {|{"billing":"SUBSCRIPTION","by":"LOGIN","command":null,"installed":true,"connected":4}|} )
+    ; ( `String "muse_code"
+      , {|{"billing":"SUBSCRIPTION","by":"TERMINAL","command":"muse login","installed":true,"connected":0}|} )
+    ; ( `String "kimi_code"
+      , {|{"billing":"SUBSCRIPTION","by":"LOGIN","command":null,"installed":false,"connected":0}|} )
+    ; ( `String "glm-coding"
+      , {|{"billing":"SUBSCRIPTION","by":"KEY","command":null,"installed":null,"connected":0}|} )
+    ; ( `String "openrouter"
+      , {|{"billing":"API_KEY","by":"KEY","command":null,"installed":null,"connected":1}|} )
+    ; ( `String "ollama"
+      , {|{"billing":"LOCAL","by":"OPEN","command":null,"installed":null,"connected":0}|} )
+    ; `Null, {|{"billing":"LOCAL","by":"ADDRESS","command":null,"installed":null,"connected":1}|}
+    ];
+  List.iter
+    (fun row ->
+       match member "suggested" row with
+       | `Null -> ()
+       | suggested ->
+         let model = suggested |> member "model" |> to_string in
+         check bool (model ^ " can be picked") true
+           (row
+            |> member "offers"
+            |> to_list
+            |> List.exists (fun offer -> String.equal (offer |> member "model" |> to_string) model)))
+    services
+;;
+
 let () =
   run
     "graphql_models"
@@ -885,6 +1025,12 @@ let () =
             `Quick
             test_a_file_changed_outside_says_so
         ; test_case "only the operator reads it" `Quick test_only_the_operator_reads_it
+        ] )
+    ; ( "modelConnections"
+      , [ test_case
+            "what this computer has can be connected"
+            `Quick
+            test_what_this_computer_has_can_be_connected
         ] )
     ]
 ;;

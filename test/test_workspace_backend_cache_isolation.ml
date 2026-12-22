@@ -341,16 +341,19 @@ let competing_rename_keeps_the_newer_primary () =
     check bool "late settlement keeps the already decoded newer primary" true
       (Option.fold ~none:false ~some:(( == ) latest) !newer))
 
-let write_message config seq content =
+let message_path config seq =
+  let file = Printf.sprintf "%09d_sender%s" seq Workspace_utils.committed_message_suffix in
+  Filename.concat (Workspace_utils.messages_dir config) file
+
+let write_message ?(timestamp = "2022-01-01T00:00:00Z") config seq content =
   let message : Masc_domain.message =
     { request_id = Printf.sprintf "message-%d" seq
     ; seq; from_agent = "sender"; sender_origin = None; msg_type = "broadcast"; content
     ; mention = None; routing = Resolve_mentions []; workspace_only = false
-    ; mention_delivery = Mention_passive; timestamp = "2022-01-01T00:00:00Z"
+    ; mention_delivery = Mention_passive; timestamp
     ; trace_context = None; expires_at = None }
   in
-  let file = Printf.sprintf "%09d_sender%s" seq Workspace_utils.committed_message_suffix in
-  let path = Filename.concat (Workspace_utils.messages_dir config) file in
+  let path = message_path config seq in
   let json = Masc_domain.message_to_yojson message in
   match config.backend with
   | Memory backend -> put_memory config backend path (Yojson.Safe.to_string json)
@@ -393,6 +396,174 @@ let memory_message_overview () =
     | Workspace_observed { recent_messages; _ } ->
         check (list string) "overview selects the backend before the window" ["memory-only"]
           (contents recent_messages))
+
+let replacement_while_expiring () =
+  let t = Backend.Memory.create () in
+  let key = "messages:1" in
+  let store value =
+    match Backend.Memory.set t key value with
+    | Ok () -> ()
+    | Error error -> fail (Backend_types.show_error error)
+  in
+  store "old";
+  store "replacement";
+  check bool "changed document retained" false (Backend.Memory.delete_if_value t key ~expected:"old");
+  check bool "current snapshot removable" true (Backend.Memory.delete_if_value t key ~expected:"replacement");
+  check bool "absence is not a deletion" false (Backend.Memory.delete_if_value t key ~expected:"replacement")
+
+let gc_uses_the_selected_store () =
+  with_message_backends (fun filesystem memory ->
+    write_message filesystem 1 "different document at the same path";
+    write_message memory 3 "without a local mirror";
+    let path = message_path memory 4 in
+    write_message memory 4 "has a local mirror";
+    Workspace_utils.write_json memory path (Workspace_utils.read_json memory path);
+    check bool "dual writer created the mirror" true (Sys.file_exists path);
+    ignore (Workspace.gc memory ~days:1 ());
+    check (list string) "authoritative old messages gone" []
+      (contents (Workspace.get_all_messages_raw memory ~since_seq:0));
+    check bool "matching mirror removed" false (Sys.file_exists path);
+    check (list string) "local-only and conflicting files retained"
+      ["different document at the same path"; "disk-only"]
+      (contents (Workspace.get_all_messages_raw filesystem ~since_seq:0)))
+
+let gc_requires_a_message_and_recorded_time () =
+  with_workspace (fun _env config ->
+    write_message config 1 "eligible";
+    write_message ~timestamp:"0" config 2 "no recorded instant";
+    let path = Filename.concat (Workspace_utils.messages_dir config) "unrelated.json" in
+    let payload = Workspace_utils.read_json config (message_path config 1) in
+    Workspace_utils.write_json config path payload;
+    let mismatched = message_path config 3 in
+    Workspace_utils.write_json config mismatched payload;
+    let linked = message_path config 4 in
+    Unix.symlink path linked;
+    let ambiguous = message_path config 5 in
+    (match payload with
+     | `Assoc fields ->
+         let stamp = List.assoc "timestamp" fields in
+         let fields = List.remove_assoc "seq" fields in
+         Workspace_utils.write_json config ambiguous
+           (`Assoc (("seq", `Int 5) :: ("timestamp", stamp) :: fields))
+     | _ -> fail "expected message");
+    write_message config 6 "corrupted!";
+    let corrupted = message_path config 6 in
+    let bytes = In_channel.with_open_bin corrupted In_channel.input_all in
+    Out_channel.with_open_bin corrupted (fun oc ->
+      Out_channel.output_string oc (String.map (function '!' -> '\xff' | c -> c) bytes));
+    ignore (Workspace.gc config ~days:1 ());
+    check bool "repaired text retained" true (Sys.file_exists corrupted);
+    check bool "identity mismatch retained" true (Sys.file_exists mismatched);
+    check bool "duplicate time retained" true (Sys.file_exists ambiguous);
+    check string "link retained" path (Unix.readlink linked);
+    check bool "committed old message removed" false (Sys.file_exists (message_path config 1));
+    check bool "invalid time is not evidence of age" true (Sys.file_exists (message_path config 2));
+    check bool "unrelated JSON retained" true (Sys.file_exists path))
+
+let gc_retains_delivery_evidence config =
+  let module B = Workspace_broadcast in
+  let deliveries = ref 0 in
+  let previous = B.For_testing.replace_on_broadcast_mention (fun _ ->
+    incr deliveries;
+    B.Deferred Handler_unavailable)
+  in
+  Fun.protect ~finally:(fun () -> B.set_on_broadcast_mention previous) (fun () ->
+    let receipt = Workspace.broadcast ~audience:B.System_record config
+        ~from_agent:"sender" ~content:"@gemini retain the receipt" |> Result.get_ok in
+    let only_message () =
+      match Workspace.get_all_messages_raw config ~since_seq:0 with
+      | [message] -> message
+      | _ -> fail "a single committed message is required"
+    in
+    let message = only_message () in
+    check bool "pending" true (message.mention_delivery = Mention_pending);
+    let path = match Workspace_utils.list_dir config (Workspace_utils.messages_dir config)
+                     |> List.filter (fun name -> Option.is_some (Workspace_utils.message_seq_of_filename name)) with
+      | [name] -> Filename.concat (Workspace_utils.messages_dir config) name
+      | _ -> fail "no unique committed filename"
+    in
+    (* A crash after writing the terminal status but before removing the
+       older outbox marker must not turn a rejection into a second delivery. *)
+    let old = {message with timestamp = "2022-01-01T00:00:00Z"; mention_delivery = Mention_rejected} in
+    Workspace_utils.write_json config path (Masc_domain.message_to_yojson old);
+    deliveries := 0;
+    ignore (Workspace.gc config ~days:1 ());
+    let report = B.reconcile_pending_mentions config |> Result.get_ok in
+    check int "the original marker is settled" 1 report.outbox_rows;
+    check int "no second delivery" 0 !deliveries;
+    let kept = only_message () in
+    check string "the actual receipt" receipt.request_id kept.request_id;
+    check bool "rejected" true (kept.mention_delivery = Mention_rejected);
+    check int "marker cleared" 0 (B.reconcile_pending_mentions config |> Result.get_ok).outbox_rows;
+    ignore (Workspace.gc config ~days:1 ());
+    check (list string) "settled history can expire" []
+      (contents (Workspace.get_all_messages_raw config ~since_seq:0)))
+
+let gc_with_memory f =
+  with_workspace (fun _env filesystem ->
+    let memory, backend = memory_config filesystem in
+    let state = Workspace_utils.state_path filesystem in
+    put_memory memory backend state (In_channel.with_open_bin state In_channel.input_all);
+    copy_initial_backlog filesystem memory backend;
+    f memory)
+
+let gc_keeps_open_task_messages () =
+  gc_with_memory (fun config ->
+    let task_id = create_task config "retain the evidence" in
+    let text = "keep this for " ^ task_id in
+    let recent = contents (Workspace.get_all_messages_raw config ~since_seq:0) in
+    write_message config 2 text;
+    write_message config 3 "unrelated old record";
+    ignore (Workspace.gc config ~days:1 ());
+    check (list string) "the open task's evidence and recent announcements" (recent @ [text])
+      (contents (Workspace.get_all_messages_raw config ~since_seq:0)))
+
+let gc_rejects_ambiguous_message_locations () =
+  gc_with_memory (fun config ->
+    let directory = Workspace_utils.messages_dir config in
+    let target = directory ^ ".other" in
+    write_message config 1 "confirmed";
+    let path = message_path config 1 in
+    Workspace_utils.write_json config path (Workspace_utils.read_json config path);
+    Unix.rename directory target;
+    Unix.symlink target directory;
+    Fun.protect ~finally:(fun () -> Unix.unlink directory; Unix.rename target directory) (fun () ->
+      ignore (Workspace.gc config ~days:1 ());
+      check bool "local message preserved" true (Sys.file_exists path);
+      check (list string) "a refused directory is not an absent mirror" ["confirmed"]
+        (contents (Workspace.get_all_messages_raw config ~since_seq:0))))
+
+let gc_skips_disputed_names_and_interrupted_removals () =
+  with_workspace (fun _env config ->
+    write_message config 1 "disputed";
+    write_message config 2 "incomplete";
+    write_message config 3 "ordinary";
+    let id = Workspace_request_id.create () |> Workspace_request_id.to_string in
+    let dir = Workspace_utils.messages_dir config in
+    let disputed = Filename.concat dir ("000000001_sender_" ^ id ^ Workspace_utils.committed_message_suffix) in
+    Unix.rename (message_path config 1) disputed;
+    let incomplete = message_path config 2 in
+    let held = Filename.chop_suffix incomplete Workspace_utils.committed_message_suffix ^ ".retiring" in
+    Fs_compat.save_file held "interrupted";
+    ignore (Workspace.gc config ~days:1 ());
+    check bool "a current filename cannot authorize someone else's message" true (Sys.file_exists disputed);
+    check bool "public message retained" true (Sys.file_exists incomplete);
+    check string "previous capture unchanged" "interrupted" (Fs_compat.load_file held);
+    check bool "unrelated expiry can still finish" false (Sys.file_exists (message_path config 3)))
+
+let gc_in_linked_workspace () =
+  with_workspace (fun _env config ->
+    let root = Workspace_utils.masc_dir config in
+    let runtime = Filename.concat config.base_path "runtime" in
+    Unix.rename root runtime;
+    Unix.symlink runtime root;
+    Fun.protect ~finally:(fun () -> Unix.unlink root; Unix.rename runtime root) (fun () ->
+      write_message config 1 "in linked workspace";
+      let path = message_path config 1 in
+      check bool "record written" true (Sys.file_exists path);
+      ignore (Workspace.gc config ~days:1 ());
+      check bool "expired at the recorded root" false (Sys.file_exists path);
+      check string "workspace link unchanged" runtime (Unix.readlink root)))
 
 let initialization_observes_external_removal () =
   with_workspace (fun _env config ->
@@ -447,6 +618,15 @@ let () =
       [ test_case "latest from the selected store" `Quick one_backend_per_message_window
       ; test_case "cursor and filter" `Quick memory_message_cursors
       ; test_case "dashboard observation" `Quick memory_message_overview
+      ; test_case "changed message retained" `Quick replacement_while_expiring
+      ; test_case "retention follows the selected store" `Quick gc_uses_the_selected_store
+      ; test_case "outbox receipt in memory" `Quick (fun () -> gc_with_memory gc_retains_delivery_evidence)
+      ; test_case "outbox receipt on disk" `Quick (fun () -> with_workspace (fun _ config -> gc_retains_delivery_evidence config))
+      ; test_case "messages for open tasks" `Quick gc_keeps_open_task_messages
+      ; test_case "refused mirror directory" `Quick gc_rejects_ambiguous_message_locations
+      ; test_case "disputed filename and prior capture" `Quick gc_skips_disputed_names_and_interrupted_removals
+      ; test_case "linked workspace" `Quick gc_in_linked_workspace
+      ; test_case "expiry requires a committed time" `Quick gc_requires_a_message_and_recorded_time
       ]
     ; "initialization",
       [ test_case "gate follows the selected backend" `Quick initialization_gate_uses_the_selected_backend

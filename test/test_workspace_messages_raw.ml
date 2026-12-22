@@ -3,22 +3,12 @@ module Types = Masc_domain
 open Masc
 
 let with_test_env ?(agent_name = Some "claude") f =
-  let tmp_dir = Filename.concat (Filename.get_temp_dir_name ())
-    (Printf.sprintf "masc_messages_%d_%d" (Unix.getpid ())
-       (int_of_float (Unix.gettimeofday () *. 1000.))) in
-  Unix.mkdir tmp_dir 0o755;
   Eio_main.run @@ fun env ->
-  Fs_compat.set_fs (Eio.Stdenv.fs env);
-  let config = Workspace.default_config tmp_dir in
-  let _ = Workspace.init config ~agent_name in
-  try
-    f config;
-    let _ = Workspace.reset config in
-    Unix.rmdir tmp_dir
-  with e ->
-    let _ = Workspace.reset config in
-    Unix.rmdir tmp_dir;
-    raise e
+  let fs = Eio.Stdenv.fs env in
+  Fs_compat.set_fs fs;
+  Workspace.with_scratch_config ~fs @@ fun config ->
+  ignore (Workspace.init config ~agent_name);
+  f config
 
 let test_postcommit_observer_failure_keeps_durable_receipt () =
   with_test_env (fun config ->

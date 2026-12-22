@@ -146,6 +146,50 @@ let remove_regular_files ?older_than directory names =
   in
   loop 0 names
 
+external open_entry : Unix.file_descr -> string -> Unix.file_descr
+  = "caml_masc_owned_entry_open"
+
+external rename_noreplace : Unix.file_descr -> string -> Unix.file_descr -> string -> unit
+  = "caml_masc_rename_noreplace_at"
+
+let remove_if_unchanged directory name ~capture:staged ~owner_uid ~device ~inode ~expected =
+  leaf name;
+  leaf staged;
+  if String.equal name staged then invalid_arg "capture must differ from the source";
+  let matches (stat : Unix.stats) =
+    stat.st_kind = Unix.S_REG && stat.st_nlink = 1 && stat.st_uid = owner_uid
+    && stat.st_dev = device && stat.st_ino = inode
+    && stat.st_size = String.length expected
+  in
+  directory.io.run (fun () ->
+    let dir = descriptor directory in
+    let inspect leaf f =
+      match open_entry dir leaf with
+      | exception Unix.Unix_error ((Unix.ENOENT | Unix.EINVAL | Unix.ELOOP), _, _) -> false
+      | fd -> Fun.protect ~finally:(fun () -> Unix.close fd) (fun () ->
+          matches (Unix.fstat fd) && f fd)
+    in
+    (* Avoid moving a known replacement. This check alone is insufficient:
+       compare the object at the private name after claiming it as well. *)
+    inspect name (fun _ ->
+      match rename_noreplace dir name dir staged with
+      | exception Unix.Unix_error ((Unix.ENOENT | Unix.EEXIST), _, _) -> false
+      | () ->
+          let restore () = rename_noreplace dir staged dir name in
+          match
+            inspect staged (fun fd ->
+              match Fd_read_exact.read fd ~length:(String.length expected) with
+              | Some current -> String.equal expected current && matches (Unix.fstat fd)
+              | None -> false)
+            && unlink_entry_at dir staged
+          with
+          | true -> true
+          | false -> restore (); false
+          | exception exn ->
+              let bt = Printexc.get_raw_backtrace () in
+              restore ();
+              Printexc.raise_with_backtrace exn bt))
+
 let unlink_entry directory name =
   leaf name;
   directory.io.run (fun () -> unlink_entry_at (descriptor directory) name)

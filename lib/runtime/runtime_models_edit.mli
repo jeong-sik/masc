@@ -75,7 +75,21 @@ type change =
         account back: its login or key is not something a request holds. *)
   | Set_context_cap of int option
 
+(** A step for the end of an order that is to call the new account. *)
+type call =
+  { order : string
+  ; model : string
+  ; effort : Llm_provider.Reasoning_effort.t option
+  }
+
+type connection =
+  { account : Runtime_new_account.t
+  ; call : call option
+  }
+
 type refusal =
+  | Already_connected of string
+    (** The account of the file that gets in the same way. *)
   | Order_absent of string
   | Order_exists of string
     (** The name is taken: by an order, by a lane, or by a runtime that a route
@@ -117,14 +131,12 @@ type plan =
         not bring it back. *)
   }
 
-val plan :
-  content:string ->
-  ?connecting:Runtime_new_account.t ->
-  Runtime_schema.config ->
-  change list ->
-  (plan, refusal list) result
-(** [config] is [content] as the loader reads it. An account being connected is
-    put in before the changes, the last of its service, and [undo] disconnects
-    it. The new text parses and says what the changes come to. What the catalog
-    says of its steps is not looked at here. A route may name what the loader
-    takes there: an order, a lane, or one runtime by its id. *)
+val plan : content:string -> Runtime_schema.config -> change list -> (plan, refusal list) result
+(** [config] is [content] as the loader reads it. The new text parses and says
+    what the changes come to. What the catalog says of its steps is not looked
+    at here. A route may name what the loader takes there: an order, a lane, or
+    one runtime by its id. *)
+
+val connect : content:string -> Runtime_schema.config -> connection -> (plan, refusal list) result
+(** The account as the last to answer for its service, so every order that
+    calls the service calls it too. [undo] disconnects it. *)

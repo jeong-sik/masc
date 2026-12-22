@@ -189,6 +189,11 @@ let change json =
     let* label = given fields json "label" nonempty in
     let+ max_concurrent = stated fields json "max_concurrent" Fields.required_int_field in
     Set_account { account; enabled; label; max_concurrent }
+  | "disconnect_account" ->
+    let* _ = only [ "account"; "with_steps" ] in
+    let* account = nonempty json "account" in
+    let+ with_steps = Fields.required_bool_field json "with_steps" in
+    Disconnect_account { account; with_steps }
   | "set_context_cap" ->
     let* _ = only [ "tokens" ] in
     let+ tokens = Fields.required_nullable_int_field json "tokens" in
@@ -293,6 +298,8 @@ let change_fields : change -> string * json_fields = function
       @ said "enabled" flag enabled
       @ said "label" text label
       @ said "max_concurrent" (nullable whole) max_concurrent )
+  | Disconnect_account { account; with_steps } ->
+    "disconnect_account", [ "account", text account; "with_steps", flag with_steps ]
   | Set_context_cap tokens -> "set_context_cap", [ "tokens", nullable whole tokens ]
 ;;
 
@@ -332,6 +339,7 @@ let fault_fields : Runtime_config_error.step_fault -> string * json_fields = fun
 ;;
 
 let refusal_fields : refusal -> string * json_fields = function
+  | Already_connected account -> "already_connected", [ "account", text account ]
   | Order_absent order -> "order_absent", [ "order", text order ]
   | Order_exists order -> "order_exists", [ "order", text order ]
   | Order_in_use { order; references } ->
@@ -368,6 +376,7 @@ let refusal_to_yojson refusal : Yojson.Safe.t =
 ;;
 
 let refusal_text : refusal -> string = function
+  | Already_connected account -> Printf.sprintf "account %S gets in the same way" account
   | Order_absent order -> Printf.sprintf "no order is called %S" order
   | Order_exists order -> Printf.sprintf "an order called %S is there already" order
   | Order_in_use { order; references } ->

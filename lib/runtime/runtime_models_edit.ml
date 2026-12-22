@@ -70,7 +70,19 @@ type change =
       }
   | Set_context_cap of int option
 
+type call =
+  { order : string
+  ; model : string
+  ; effort : Llm_provider.Reasoning_effort.t option
+  }
+
+type connection =
+  { account : Runtime_new_account.t
+  ; call : call option
+  }
+
 type refusal =
+  | Already_connected of string
   | Order_absent of string
   | Order_exists of string
   | Order_in_use of
@@ -611,12 +623,23 @@ let set_account ~account ~enabled ~label ~max_concurrent state =
       ] )
 ;;
 
+let both undo later =
+  match undo, later with
+  | Some undo, Some later -> Some (undo @ later)
+  | None, (Some _ | None) | Some _, None -> None
+;;
+
 (* Its table goes to the end of the file, and it answers last. A service whose
    one account the file did not name gets both named: of two the loader asks
    which comes first. *)
-let connect_account connecting state =
-  let provider = New_account.provider connecting in
+let connect_account { account; call } state =
+  let provider = New_account.provider account in
   let service = Schema.service_of_provider provider in
+  let* () =
+    match New_account.connected_already state.config account with
+    | Some known -> Error [ Already_connected known.id ]
+    | None -> Ok ()
+  in
   let before = find_service state service in
   let services =
     match before with
@@ -632,14 +655,14 @@ let connect_account connecting state =
   in
   let state =
     { state with
-      text = text ^ "\n" ^ New_account.table connecting
+      text = text ^ "\n" ^ New_account.table account
     ; config =
         with_accounts
           (with_services state.config services)
           (state.config.providers @ [ provider ])
     }
   in
-  let+ state, back =
+  let* state, back =
     match before with
     | None | Some { accounts = Nobody; _ } -> Ok (state, Some [])
     | Some { accounts = Only first; start; _ } ->
@@ -647,16 +670,25 @@ let connect_account connecting state =
     | Some { accounts = In_order known | Undecided known; start; _ } ->
       set_service ~service ~accounts:(Some (known @ [ provider.id ])) ~start state
   in
+  let+ state, called_back =
+    match call with
+    | None -> Ok (state, Some [])
+    | Some { order; model; effort } ->
+      let* order = existing_order state order in
+      let step : Schema.order_step =
+        { service; model; effort; thinking = None; accounts = None; request = [] }
+      in
+      set_order { order with steps = order.steps @ [ step ] } state
+  in
   ( state
-  , Option.map
-      (fun back -> back @ [ Disconnect_account { account = provider.id; with_steps = false } ])
-      back )
+  , both
+      called_back
+      (both back (Some [ Disconnect_account { account = provider.id; with_steps = false } ])) )
 ;;
 
 (* The table and every table under it, wherever each stands. *)
 let without_tables text segments =
-  let depth = List.length segments in
-  let is_under path = List.equal String.equal (List.take depth path) segments in
+  let is_under = List_util.is_prefix ~equal:String.equal segments in
   let rec without text =
     match List.find_opt is_under (Editor.table_paths text) with
     | None -> Ok text
@@ -824,10 +856,7 @@ and make_all state changes =
        let* state, undo = made in
        let+ next, back = make state change in
        let back = if String.equal next.text state.text then Some [] else back in
-       ( next
-       , match back, undo with
-         | Some back, Some later -> Some (back @ later)
-         | None, (Some _ | None) | Some _, None -> None ))
+       next, both back undo)
     (Ok (state, Some []))
     changes
 ;;
@@ -948,26 +977,17 @@ let read_back state =
            }))
 ;;
 
-let plan ~content ?connecting (config : Schema.config) changes =
+let state_of ~content (config : Schema.config) =
   let orders = List.map stated_order config.orders.declared in
-  let state =
-    { text = content
-    ; config = without_order_lanes config
-    ; orders
-    ; known = List.concat_map (fun (order : order) -> order.steps) orders
-    }
-  in
-  let* state, disconnected =
-    match connecting with
-    | None -> Ok (state, Some [])
-    | Some account -> connect_account account state
-  in
-  let* state, undo = make_all state changes in
-  let undo =
-    match undo, disconnected with
-    | Some undo, Some disconnected -> Some (undo @ disconnected)
-    | None, (Some _ | None) | Some _, None -> None
-  in
+  { text = content
+  ; config = without_order_lanes config
+  ; orders
+  ; known = List.concat_map (fun (order : order) -> order.steps) orders
+  }
+;;
+
+(* What no single change can judge, since a later one may mend it. *)
+let planned ~content (state, undo) =
   let written = written_steps state in
   match undecided state @ List.concat_map (unanswered ~written state) state.orders with
   | [] ->
@@ -978,4 +998,12 @@ let plan ~content ?connecting (config : Schema.config) changes =
     ; comments_lost = Editor.comment_count state.text < Editor.comment_count content
     }
   | _ :: _ as refusals -> Error refusals
+;;
+
+let plan ~content config changes =
+  Result.bind (make_all (state_of ~content config) changes) (planned ~content)
+;;
+
+let connect ~content config connection =
+  Result.bind (connect_account connection (state_of ~content config)) (planned ~content)
 ;;

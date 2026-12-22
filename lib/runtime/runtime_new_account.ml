@@ -18,6 +18,56 @@ type entry =
 let provider account = account.provider
 let table account = account.table
 
+(* --- The same way in --- *)
+
+(* A key can be in a variable for one account and in a file for the other. *)
+let same_key (left : Schema.provider) (right : Schema.provider) =
+  let key_of (provider : Schema.provider) =
+    Option.bind provider.credentials (fun credential ->
+      Runtime_credential_selection.resolve_explicit credential |> Result.to_option)
+    |> Fun.flip Option.bind Llm_provider.Secret.identity
+  in
+  Option.equal Schema.equal_credential left.credentials right.credentials
+  ||
+  match key_of left, key_of right with
+  | Some left, Some right -> Llm_provider.Secret.equal_identity left right
+  | None, (Some _ | None) | Some _, None -> false
+;;
+
+let same_home client (left : Schema.provider) (right : Schema.provider) =
+  let home_of (provider : Schema.provider) =
+    Runtime_official_account.resolve_home ~client ~declaration:provider.account_home
+    |> Result.to_option
+  in
+  match home_of left, home_of right with
+  | Some left, Some right -> String.equal left right
+  | None, (Some _ | None) | Some _, None -> false
+;;
+
+let same_place (left : Schema.provider) (right : Schema.provider) =
+  match left.transport, right.transport with
+  | Http left, Http right ->
+    String.equal
+      (Host_address.trim_trailing_slashes left)
+      (Host_address.trim_trailing_slashes right)
+  | Http _, Cli _ | Cli _, Http _ -> false
+  | Cli _, Cli _ ->
+    let service = Schema.service_of_provider left in
+    Runtime_service.equal service (Schema.service_of_provider right)
+    &&
+    (match service with
+     | Claude_code -> same_home Runtime_official_account.Claude_code left right
+     | Codex -> same_home Runtime_official_account.Codex left right
+     (* An ACP client keeps one login for this computer. *)
+     | Acp _ | Http _ -> true)
+;;
+
+let connected_already (config : Schema.config) { provider; table = _ } =
+  List.find_opt
+    (fun known -> same_place known provider && same_key known provider)
+    config.providers
+;;
+
 (* --- The table as text --- *)
 
 (* The editor's spelling, so a number the loader reads is the one written. *)

@@ -30,5 +30,9 @@ val of_address :
 
 val provider : t -> Runtime_schema.provider
 
+val connected_already : Runtime_schema.config -> t -> Runtime_schema.provider option
+(** The account that gets in with the same login, or with the same key at the
+    same address: the two would spend one limit and fail together. *)
+
 val table : t -> string
 (** Its lines of TOML, with the tables under it. *)

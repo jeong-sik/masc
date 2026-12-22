@@ -66,13 +66,6 @@ let usage_window_name = function
   | Other -> "OTHER"
 ;;
 
-let service_label service =
-  match Runtime_service.label service with
-  | Some label -> label
-  | None ->
-    Runtime_http_provider_addition.display_name_of_catalog_id (Runtime_service.name service)
-;;
-
 let enum name name_of all =
   Schema.enum name ~values:(List.map (fun v -> Schema.enum_value (name_of v) ~value:v) all)
 ;;
@@ -206,7 +199,7 @@ let settings_type ~standing ~failed_attempt =
     Schema.obj "ModelService"
       ~fields:
         [ field "name" (req string) (fun (row : Accounts.t) -> Runtime_service.name row.service)
-        ; field "label" (req string) (fun (row : Accounts.t) -> service_label row.service)
+        ; field "label" (req string) (fun (row : Accounts.t) -> row.label)
         ; field
             "kind"
             (req (enum "ModelServiceKind" service_kind_name all_of_service_kind))

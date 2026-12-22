@@ -51,6 +51,9 @@ val has_table : string -> path:string -> bool
     written inside its parent and the headers of its children can hold a table
     too. None of them gives an editor a section to add to or to take out. *)
 
+val table_paths : string -> string list list
+(** The key path of every standard table a header opens, in file order. *)
+
 val comment_count : string -> int
 (** How many comments the text holds. No edit here writes one, so what an edit
     leaves fewer of went with the value or the table it replaced. *)

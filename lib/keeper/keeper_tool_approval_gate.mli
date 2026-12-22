@@ -37,7 +37,10 @@ type origin =
 
 val origin_of_channel : keeper_name:string -> Keeper_continuation_channel.t -> origin
 (** Capture the source once. Resolve its permissions again when the gate
-    opens a wait, consumes a remembered answer or releases an approval. *)
+    opens a wait, consumes a remembered answer or releases an approval.
+    A verification in progress can suspend these checks, never a denial.
+    The wait is cancellable and uses the Slack request timeout or a shorter
+    configured approval timeout. A timeout here cannot create a late ask. *)
 
 val create :
   origin:origin ->

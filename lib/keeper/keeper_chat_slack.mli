@@ -143,7 +143,7 @@ type outgoing_file =
   ; content_type : string
   ; size_bytes : int
   ; stand_in : Keeper_chat_review.block option
-      (** The description of the fallback shown if the upload fails. *)
+      (** The description of an upload substitute, when one is selected. *)
   }
 
 (** All a run leaves for the channel, before any of it is sent. *)
@@ -226,22 +226,18 @@ val adapter_loop :
     [base_url] is used to build public voice-audio URLs; when omitted the
     configured {!Env_config_core.masc_http_base_url} is used.
 
-    With [Some release] as [release_reply], nothing the run makes reaches the
-    channel before [release] lets it (RFC
-    connector-requests-and-human-approval §3.5): no stream, no
-    task card and no approval prompt, whatever [recipient] and
-    [interactive_tool_approval] say. When the run finishes, [release] is
-    asked once about all it leaves, and is not asked when it leaves nothing.
-    [Ok ()] sends it. [Error detail] sends none of it, drops the files and
-    settles [on_send_result] with [Other detail]. An exception from [release]
-    has the same result with a generic failure description. Cancellation
-    propagates. Neither refusal nor failure calls [on_visible_reply].
-    The status of a turn that waits is not sent at all. What such a
-    turn already made is asked about, since the run that goes on after the
-    wait does not have it. A terminal error's notice is the host's own text
-    and goes out as it does with [None]. The adapter's fiber runs [release],
-    so cancelling the adapter cancels it. With [None] the reply goes out as
-    the run makes it.
+    With [Some release] as [release_reply], the channel receives only the
+    settled public answer and its selected attachments, once [release]
+    approves their joint snapshot. The channel sees no drafts, session
+    metadata, task cards, approval or rating buttons, status, missing-file
+    notices or failure diagnostics. A checkpoint may release its own
+    media without its status. An empty turn asks nothing of [release].
+    Refusal settles [on_send_result] with [Other detail] and produces no
+    visible receipt. An exception from [release] has the same result with
+    a generic failure description. Cancellation interrupts the review with
+    the adapter and propagates to its caller.
+    Reviewed prose never adds remote image blocks or mentions. An uncertain
+    post is never repeated.
 
     [on_visible_reply] observes the transport result of an answer, status,
     rich message or terminal error notice. Intermediate diagnostics, discarded

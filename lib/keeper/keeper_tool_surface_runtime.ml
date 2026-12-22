@@ -1172,7 +1172,8 @@ module Make (Gate : GATE) = struct
 
   (* Tools invoked outside Slack are authorized by the external action gate.
      For a Slack turn the originating owner's access must also still be live. *)
-  let authorize_slack_tool ?(check = Slack_sender_access.authorize_action) ~keeper ~token ~continuation_channel () =
+  let authorize_slack_tool ?(check = Slack_sender_access.authorize_reply)
+      ~keeper ~token ~continuation_channel () =
     match continuation_channel with
     | Some (Keeper_continuation_channel.Slack _ as route) ->
       check ~keeper ~token route ()
@@ -2338,7 +2339,8 @@ module Make (Gate : GATE) = struct
           | Ok token ->
             (match
                Slack_rest_client.add_reaction
-                 ~authorize:(authorize_slack_tool ~keeper:meta.name ~token ~continuation_channel)
+                 ~authorize:(authorize_slack_tool ~check:Slack_sender_access.authorize_action
+                                ~keeper:meta.name ~token ~continuation_channel)
                  ?clock:(Eio_context.get_clock_opt ())
                  ~token
                  ~channel_id
@@ -2624,7 +2626,8 @@ module Make (Gate : GATE) = struct
            | Some send -> send
            | None ->
              default_slack_session_exec
-               ~authorize:(authorize_slack_tool ~keeper:meta.name ~token ~continuation_channel)
+               ~authorize:(authorize_slack_tool ~check:Slack_sender_access.authorize_action
+                                ~keeper:meta.name ~token ~continuation_channel)
          in
          (match exec ~token control with
           | Ok () ->

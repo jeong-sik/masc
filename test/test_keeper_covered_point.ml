@@ -120,50 +120,47 @@ let test_a_history_shorter_than_the_view_is_unresolved () =
     (placed ~unread_lines:not_asked history (view (List.length history + 1)))
 ;;
 
-let naming key ?(trace = trace_id) ~turn role body =
+let naming key ~turn role body =
   T.make_message
-    ~metadata:[ key, `String (Ids.Turn_ref.to_string (Ids.Turn_ref.make ~trace_id:trace ~absolute_turn:turn)) ]
+    ~metadata:[ key, `String (Ids.Turn_ref.to_string (Ids.Turn_ref.make ~trace_id ~absolute_turn:turn)) ]
     ~role
     [ T.Text body ]
 ;;
 
-(* A turn as the list carries it from each of its two stores. *)
-let bridged_turn turn =
+(* The rows of a turn an official client answered. *)
+let clients_turn turn =
   let row = naming Keeper_turn_ref_metadata.bridged_key ~turn in
   [ row T.User "Run the tests."; row T.Assistant "The tests passed." ]
-;;
-
-let canonical_turn ?trace turn =
-  let row = naming Keeper_turn_ref_metadata.canonical_key ?trace ~turn in
-  [ row T.User "Publish the patch."; row T.Assistant "The patch is published." ]
 ;;
 
 let test_the_rows_of_read_turns_are_passed () =
   let through turn messages =
     placed ~unread_lines:(read_through turn) messages (view (List.length read_turn))
   in
-  let first = read_turn @ bridged_turn 3 in
-  let both = first @ canonical_turn 4 in
+  let first = read_turn @ clients_turn 3 in
+  let both = first @ clients_turn 4 in
   check string "rows of turns the writer read" (covered_to both) (through 4 both);
   check string "a turn past the last one read goes out" (covered_to first) (through 3 both);
   check string "no row's turn is read" (covered_to read_turn) (through 2 both);
   check string "a unit that closed no turn passes no row" (covered_to read_turn)
-    (placed both (view (List.length read_turn)));
-  let rotated = read_turn @ canonical_turn ~trace:"earlier-trace" 2 @ bridged_turn 3 in
-  check string "an earlier trace's turn has a lower number" (covered_to rotated)
-    (through 3 rotated)
+    (placed both (view (List.length read_turn)))
 ;;
 
-(* A turn on Agent Core that saved in its middle and closed nothing: only its
-   input names it, and the writer reads what follows once a save closes it. *)
-let test_a_turn_that_left_open_messages_is_not_passed () =
-  let input = naming Keeper_turn_ref_metadata.canonical_key ~turn:4 T.User "Publish the patch." in
-  let before = read_turn @ bridged_turn 3 in
-  let messages = before @ [ input; text T.Assistant "Publishing it now." ] @ bridged_turn 5 in
-  check string "the request starts at the turn's input" (covered_to before)
-    (placed ~unread_lines:(read_through 5) messages (view (List.length read_turn)));
-  check string "an input nothing follows was read whole" (covered_to (before @ [ input ]))
-    (placed ~unread_lines:(read_through 5) (before @ [ input ]) (view (List.length read_turn)))
+(* The other messages that name a turn. The writer read the unit turn 4
+   closed, and what it read holds none of them. *)
+let test_a_message_that_only_names_a_read_turn_is_not_passed () =
+  let named = naming Keeper_turn_ref_metadata.canonical_key ~turn:4 in
+  let before = read_turn @ clients_turn 3 in
+  let starts_at_the_input label after =
+    let messages = before @ (named T.User "Publish the patch." :: after) in
+    check string label (covered_to before)
+      (placed ~unread_lines:(read_through 5) messages (view (List.length read_turn)))
+  in
+  starts_at_the_input "an input its turn saved nothing after" [];
+  starts_at_the_input "an input its turn left open messages after"
+    (text T.Assistant "Publishing it now." :: clients_turn 5);
+  starts_at_the_input "a turn put back from the canonical store"
+    [ named T.Assistant "The patch is published." ]
 ;;
 
 (* A tool result belongs to the atom of the call. A count that ends on it
@@ -545,8 +542,8 @@ let () =
         ; test_case "a count that ends on a tool result gives its atom" `Quick
             test_a_count_that_ends_on_a_tool_result_gives_its_atom
         ; test_case "the rows of read turns are passed" `Quick test_the_rows_of_read_turns_are_passed
-        ; test_case "a turn that left open messages is not passed" `Quick
-            test_a_turn_that_left_open_messages_is_not_passed
+        ; test_case "a message that only names a read turn is not passed" `Quick
+            test_a_message_that_only_names_a_read_turn_is_not_passed
         ; test_case "part-read units verify their stored partition" `Quick
             test_partial_unit_requires_the_original_partition
         ; test_case "same-log cut and reset" `Quick

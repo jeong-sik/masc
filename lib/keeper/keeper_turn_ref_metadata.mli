@@ -17,7 +17,3 @@ val bridged_key : string
 val turn_of_message : Agent_core.Types.message -> Ids.Turn_id.t option
 (** The non-blank {!canonical_key} string of the message, else its non-blank
     {!bridged_key} string. A value of another JSON type names no turn. *)
-
-val turn_number_of_message : Agent_core.Types.message -> int option
-(** The number of the turn {!turn_of_message} names; [None] too when the value
-    is no turn reference. *)

@@ -174,17 +174,18 @@ let test_real_dispatch_preserves_pair_across_refusal () =
     (request_start ~config)
 ;;
 
+(* A message whose metadata [key] names turn [turn]. *)
+let naming key turn role body =
+  T.make_message
+    ~metadata:[ key, `String (Ids.Turn_ref.to_string (Ids.Turn_ref.make ~trace_id ~absolute_turn:turn)) ]
+    ~role
+    [ T.Text body ]
+
 (* The turn an official client answered closed no message. Its rows follow
    the stored history and name it, and the writer read it from the session's
    history files, so the request leaves them out with the turn before it. *)
 let test_an_official_clients_read_turn_stays_home () =
   with_dispatch_fixture @@ fun ~sw ~net ~config ~base_path ~refused:_ ~accepted ->
-  let naming key turn role body =
-    T.make_message
-      ~metadata:[ key, `String (Ids.Turn_ref.to_string (Ids.Turn_ref.make ~trace_id ~absolute_turn:turn)) ]
-      ~role
-      [ T.Text body ]
-  in
   let row = naming Keeper_turn_ref_metadata.bridged_key 2 in
   let input = naming Keeper_turn_ref_metadata.canonical_key 3 T.User pending in
   let closed_messages = List.length covered in
@@ -206,6 +207,31 @@ let test_an_official_clients_read_turn_stays_home () =
   check bool "and so does its answer" false (has_content sent "The tests passed.");
   check string "nothing the request leaves out is unread"
     {|{"kind":"not_behind","sends_from":4,"rows_before":{"from":2,"last_turn":2},"read_end":2,"read_through":2}, W2 off|}
+    (request_start ~config)
+;;
+
+(* A turn that saved its input, got no usable answer and left the job to the
+   next turn. The writer read its unit, which holds no message. The next turn
+   goes on from the input and says it nowhere else. *)
+let test_an_input_left_open_goes_out_after_its_turn_is_read () =
+  with_dispatch_fixture @@ fun ~sw ~net ~config ~base_path ~refused:_ ~accepted ->
+  let closed_messages = List.length covered in
+  (match write_turn_log ~config [ closed_messages; closed_messages ] with
+   | [ (_ : Masc_test_deps.turn_log_closing); turn_without_an_answer ] ->
+     commit_a_read ~config ~working_state:Librarian_answer.Keep turn_without_an_answer
+   | _ -> fail "the fixture's turn log has two completed turns");
+  let (_ : Librarian_writer.view) = start_writer ~sw ~config in
+  let (_ : (string * Agent_core.Error.t) list) =
+    dispatch ~sw ~net ~base_path
+      ~initial_messages:
+        (covered @ [ naming Keeper_turn_ref_metadata.canonical_key 2 T.User pending ])
+      ()
+  in
+  let sent = request_messages accepted in
+  check bool "the open input goes out" true (has_content sent pending);
+  check bool "the turn before stays home" false (has_content sent "The build passed.");
+  check string "the request starts at the input"
+    {|{"kind":"not_behind","sends_from":2,"rows_before":null,"read_end":2,"read_through":2}, W2 off|}
     (request_start ~config)
 ;;
 
@@ -421,7 +447,9 @@ let () = run "continuity HTTP dispatch"
   ["real peer", [test_case "the writer's read end survives provider refusal and failover" `Quick
     test_real_dispatch_preserves_pair_across_refusal;
     test_case "an official client's turn the writer read stays home" `Quick
-    test_an_official_clients_read_turn_stays_home];
+    test_an_official_clients_read_turn_stays_home;
+    test_case "an input left open goes out after its turn is read" `Quick
+    test_an_input_left_open_goes_out_after_its_turn_is_read];
    "no read end", [
     test_case "without a Memory writer the turn starts at the turn start" `Quick
       test_without_a_memory_writer_the_turn_starts_at_the_turn_start;

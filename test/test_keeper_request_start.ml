@@ -62,11 +62,10 @@ let test_the_place_names_the_turn_rows_left_out () =
       ~role
       [ T.Text body ]
   in
-  let bridged = row Keeper_turn_ref_metadata.bridged_key 3
-  and canonical = row Keeper_turn_ref_metadata.canonical_key 4 in
+  let clients = row Keeper_turn_ref_metadata.bridged_key in
   let rows =
-    [ bridged T.User "ask 2"; bridged T.Assistant "answer 2"
-    ; canonical T.User "ask 3"; canonical T.Assistant "answer 3"
+    [ clients 3 T.User "ask 2"; clients 3 T.Assistant "answer 2"
+    ; clients 4 T.User "ask 3"; clients 4 T.Assistant "answer 3"
     ]
   in
   let place messages ~first_atom =
@@ -80,8 +79,9 @@ let test_the_place_names_the_turn_rows_left_out () =
   check places "every row" (8, Some (4, 4)) (place (exchanges @ rows) ~first_atom:8);
   check places "the first turn's rows" (6, Some (4, 3)) (place (exchanges @ rows) ~first_atom:6);
   check places "no row" (4, None) (place (exchanges @ rows) ~first_atom:4);
-  check places "only the rows after a message that names no turn" (9, Some (5, 4))
-    (place (exchanges @ [ text T.Assistant "still open" ] @ rows) ~first_atom:9)
+  let input = row Keeper_turn_ref_metadata.canonical_key 2 T.User "still open" in
+  check places "only the rows after another turn's input" (9, Some (5, 4))
+    (place (exchanges @ (input :: rows)) ~first_atom:9)
 ;;
 
 let test_a_pinned_message_does_not_move_it () =

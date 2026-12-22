@@ -1,24 +1,15 @@
 module Window = Runtime_model_input_tail_window
 
+(* The number of the turn whose row opens [atom]. *)
 let turn_at openings atom =
-  Option.bind (Window.opening_message openings atom) Keeper_turn_ref_metadata.turn_number_of_message
+  Option.bind (Window.opening_message openings atom) Keeper_turn_bridge.bridged_turn_ref_of_message
+  |> Option.map Ids.Turn_ref.absolute_turn
 ;;
 
-let first_unread openings ~read_through ~from =
-  let atom_count = Window.openings_atom_count openings in
-  let rec end_of turn atom =
-    if Option.equal Int.equal (turn_at openings atom) (Some turn)
-    then end_of turn (atom + 1)
-    else atom
-  in
-  let rec pass atom =
-    match turn_at openings atom with
-    | Some turn when turn <= read_through ->
-      let next = end_of turn (atom + 1) in
-      if next < atom_count && Option.is_none (turn_at openings next) then atom else pass next
-    | Some _ | None -> atom
-  in
-  pass from
+let rec first_unread openings ~read_through ~from =
+  match turn_at openings from with
+  | Some turn when turn <= read_through -> first_unread openings ~read_through ~from:(from + 1)
+  | Some _ | None -> from
 ;;
 
 type run =

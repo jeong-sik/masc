@@ -973,6 +973,29 @@ type pending_media_upload =
   ; fallback_block : Yojson.Safe.t option
   }
 
+type outgoing_file =
+  { filename : string
+  ; title : string option
+  ; content_type : string
+  ; size_bytes : int
+  ; stand_in : Yojson.Safe.t option
+  }
+
+type outgoing_reply =
+  { text : string
+  ; blocks : Yojson.Safe.t list
+  ; files : outgoing_file list
+  }
+
+let outgoing_file ({ filename; title; content_type; bytes; fallback_block; dedup_key = _ }
+                   : pending_media_upload) =
+  { filename
+  ; title
+  ; content_type
+  ; size_bytes = String.length bytes
+  ; stand_in = fallback_block
+  }
+
 let local_media_url_prefix = "/api/v1/media/"
 let max_pending_media_uploads = Slack_rest_client.max_files_per_upload
 
@@ -1313,7 +1336,16 @@ let adapter_loop_with_transport
     ?base_path
     ?upload_file
     ?base_url
+    ?release_reply
     ?(on_visible_reply = fun ~answer:_ _ -> ()) ?(on_send_result = fun _ -> ()) () =
+  (* A reply that has to be released leaves whole, once it is. Until then the
+     channel is shown nothing of the run: no text as it is written, no card
+     and no approval prompt. *)
+  let stream_transport, post_approval, update_approval, approval_context =
+    match release_reply with
+    | None -> stream_transport, post_approval, update_approval, approval_context
+    | Some (_ : outgoing_reply -> (unit, string) result) -> None, None, None, None
+  in
   let tool_trail = ref (Keeper_chat_tool_trail.create ()) in
   let cards = ref (Keeper_chat_slack_cards.create ()) in
   let initial_stream =
@@ -1458,6 +1490,37 @@ let adapter_loop_with_transport
      delivered it, so the links, images and audio the turn produced stay out
      of this channel too. *)
   let settled_by_effect = ref false in
+  (* What the run leaves for this channel. A reply that has to be released is
+     what the turn made: that the turn waits is no part of one. *)
+  let final_reply () =
+    let final = Keeper_chat_reply_draft.final !draft in
+    match release_reply with
+    | None -> final
+    | Some _ ->
+      (match final with
+       | Some (Keeper_chat_blocks.Connector_status _) -> None
+       | Some
+           ( Keeper_chat_blocks.Connector_text _
+           | Keeper_chat_blocks.Connector_no_visible_reply )
+       | None -> final)
+  in
+  let released final =
+    match release_reply with
+    | None -> Ok ()
+    | Some _ when !settled_by_effect -> Ok ()
+    | Some release ->
+      let text =
+        match final with
+        | Some (Keeper_chat_blocks.Connector_text reply) -> redact reply
+        | Some
+            ( Keeper_chat_blocks.Connector_status _
+            | Keeper_chat_blocks.Connector_no_visible_reply )
+        | None -> ""
+      in
+      (match text, List.rev !acc_blocks, List.rev_map outgoing_file !acc_media with
+       | "", [], [] -> Ok ()
+       | text, blocks, files -> release { text; blocks; files })
+  in
   let awaiting_approval = ref false in
   let open_approvals = ref [] in
   let approval_messages : posted_approval String_map.t ref =
@@ -2530,17 +2593,24 @@ let adapter_loop_with_transport
         loop ()
     | Run_finished { run_id = _ } ->
         settle_open_approval_messages ~outcome_label:"실행 종료로 취소됨" ();
+        let final = final_reply () in
+        let release = released final in
         let media_fallbacks, uploaded_media, first_media_error =
-          if !settled_by_effect then (
+          match release with
+          | Error _ ->
+            drop_pending_media ~because:"the reply they go with was not released";
+            ([], false, None)
+          | Ok () when !settled_by_effect ->
             drop_pending_media
               ~because:"keeper_surface_post ended the turn; that post names the files it sends";
-            ([], false, None))
-          else flush_pending_media ()
+            ([], false, None)
+          | Ok () -> flush_pending_media ()
         in
         let event_blocks = List.rev !acc_blocks @ media_fallbacks in
         let result, visible =
-          match Keeper_chat_reply_draft.final !draft with
-          | Some (Keeper_chat_blocks.Connector_text reply) ->
+          match release, final with
+          | Error detail, _ -> Error (Other detail), false
+          | Ok (), Some (Keeper_chat_blocks.Connector_text reply) ->
             (* The answer, and only the answer, can be rated. *)
             let feedback =
               match !answer_turn with
@@ -2555,11 +2625,11 @@ let adapter_loop_with_transport
                    [])
             in
             deliver_reply ~reply ~event_blocks ~feedback, true
-          | Some (Keeper_chat_blocks.Connector_status status) ->
+          | Ok (), Some (Keeper_chat_blocks.Connector_status status) ->
             (* The status stands in for the turn's text as a block of its
                own. *)
             deliver_blocks ~blocks:(event_blocks @ [ status_block_json status ]), true
-          | Some Keeper_chat_blocks.Connector_no_visible_reply | None ->
+          | Ok (), (Some Keeper_chat_blocks.Connector_no_visible_reply | None) ->
             (match !settled_by_effect, event_blocks, uploaded_media, first_media_error with
              | false, _ :: _, _, _ ->
                (* Links, images and audio the turn produced still go out,
@@ -2906,7 +2976,7 @@ let make_initial_title_status_sender ?initial_session_title ~send () =
 let adapter_loop ~clock ~token ~channel ?thread_ts ?recipient
     ?initial_session_title ?(interactive_tool_approval = false) ~keeper_name
     ~mentionable ?(extra_mentionable = fun () -> []) ~events ?base_path
-    ?base_url ?on_visible_reply ?on_send_result () =
+    ?base_url ~release_reply ?on_visible_reply ?on_send_result () =
   let current_mentionable () =
     merge_mentionable mentionable (extra_mentionable ())
   in
@@ -2994,7 +3064,8 @@ let adapter_loop ~clock ~token ~channel ?thread_ts ?recipient
       ?approval_context
       ~keeper_name ~mentionable ~extra_mentionable ~events ?set_activity_status
       ~session_closed
-      ?base_path ?upload_file ?base_url ?on_visible_reply ?on_send_result ())
+      ?base_path ?upload_file ?base_url ?release_reply ?on_visible_reply
+      ?on_send_result ())
 
 module For_testing = struct
   type nonrec stream_transport = stream_transport =
@@ -3036,7 +3107,7 @@ module For_testing = struct
       ?stream_transport ~send_plain
       ~send_blocks ?post_approval ?update_approval ?approval_channel_id
       ?set_activity_status ?session_closed ?now ?base_path ?upload_file
-      ?base_url ?on_visible_reply ?on_send_result () =
+      ?base_url ?release_reply ?on_visible_reply ?on_send_result () =
     let approval_context =
       Option.map
         (fun channel_id -> { channel_id; thread_ts = None })
@@ -3046,5 +3117,5 @@ module For_testing = struct
       ~events ?stream_transport
       ~send_plain ~send_blocks ?post_approval ?update_approval
       ?approval_context ?set_activity_status ?session_closed ?now ?base_path
-      ?upload_file ?base_url ?on_visible_reply ?on_send_result ()
+      ?upload_file ?base_url ?release_reply ?on_visible_reply ?on_send_result ()
 end

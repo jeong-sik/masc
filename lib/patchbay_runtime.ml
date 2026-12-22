@@ -625,6 +625,8 @@ let keeper_note ~event_id ~(fact : Patchbay_signal.trigger_fact) ~refs ~subject
            (Keeper_check_ending.Event.text ending))
   | Patchbay_signal.Guest_message ->
       seen "A Slack guest's message opened a turn"
+  | Patchbay_signal.Guest_answer ->
+      seen "A turn's answer was about to go to a Slack guest"
 
 (* What happened, in one sentence. *)
 let note_sentence = function
@@ -819,6 +821,7 @@ let operator_note_sentence_ko (envelope : Patchbay_signal.trigger_envelope) =
         started
         (check_ending_event_ko ending)
   | Patchbay_signal.Guest_message -> "Slack 손님 말로 턴 시작."
+  | Patchbay_signal.Guest_answer -> "Slack 손님에게 보낼 답이 나옴."
 
 (* ------------------------------------------------------------------------- *)
 (* Keeper delivery (stages RFC §7.7)                                         *)
@@ -2150,7 +2153,7 @@ let on_keeper_idle ~(config : Workspace.config) ?now ~keeper_name () : unit =
           ())
 
 (* ------------------------------------------------------------------------- *)
-(* A Slack guest's message                                                   *)
+(* A Slack guest's message, and the answer to it                             *)
 (* ------------------------------------------------------------------------- *)
 
 type guest_path_shut =
@@ -2178,8 +2181,7 @@ let withheld_from_guests (patch : Patchbay_toml.patch_doc) ~keeper_name =
   | Withhold reason -> Some (fst (withheld_because reason))
   | Await -> Some Patchbay_passage.Keeper_owner_unread
 
-let guest_path ~keeper_name patches =
-  match Patchbay_guest_path.message_path ~keeper_name patches with
+let guest_path ~keeper_name = function
   | Patchbay_guest_path.Not_wired -> Error Guest_path_not_wired
   | Turned_off patch -> Error (Guest_path_off { patch_id = patch.id })
   | Carried { patch; cable } ->
@@ -2188,8 +2190,13 @@ let guest_path ~keeper_name patches =
 let not_vouched (patch : Patchbay_toml.patch_doc) reason =
   Guest_path_not_vouched { patch_id = patch.id; reason }
 
+(* The two halves of a path are in one patch, so what shuts one shuts the
+   other. *)
 let guest_path_shut ~keeper_name patches =
-  match guest_path ~keeper_name patches with
+  match
+    guest_path ~keeper_name
+      (Patchbay_guest_path.message_path ~keeper_name patches)
+  with
   | Error shut -> Some shut
   | Ok (patch, (_ : Patchbay_signal.cable), withheld) ->
       Option.map (not_vouched patch) withheld
@@ -2231,11 +2238,13 @@ let subscribe_guest_paths_changed changed =
   Authz_zone.subscribe (fun publication ->
       if changes_guest_paths publication then changed ())
 
+let active_patches config =
+  (Patchbay_toml.scan_dir ~config_root:(config_root_of config)).active_patches
+
 let follow_guest_message ~(config : Workspace.config) ~keeper_name ~arrived =
   match
     guest_path ~keeper_name
-      (Patchbay_toml.scan_dir ~config_root:(config_root_of config))
-        .active_patches
+      (Patchbay_guest_path.message_path ~keeper_name (active_patches config))
   with
   | Error shut -> Error shut
   | Ok (patch, cable, withheld) ->
@@ -2257,6 +2266,74 @@ let follow_guest_message ~(config : Workspace.config) ~keeper_name ~arrived =
       (match withheld with
       | None -> Ok ()
       | Some reason -> Error (not_vouched patch reason))
+
+type guest_answer_refusal =
+  | Review_blocked of Patch_walk_laws.block_reason
+  | Review_failed of Patch_walk_laws.failure
+  | Guest_not_receiving
+  | Guest_standing_unread
+
+type guest_answer_held =
+  | Guest_answer_path_shut of guest_path_shut
+  | Guest_answer_refused of guest_answer_refusal
+
+type guest_standing = Guest_let_in | Guest_let_out | Guest_unread
+
+(* What the cable's passage line says of a refused answer, in the words the
+   log has for a walk's end. It holds nothing of the answer: the whole
+   workspace reads the line. *)
+let guest_answer_refusal_ko = function
+  | Review_blocked reason -> "검토 차단: " ^ walk_block_reason_ko reason
+  | Review_failed failure -> "검토 실패: " ^ walk_failure_ko failure
+  | Guest_not_receiving -> "손님 허락이 끊김"
+  | Guest_standing_unread -> "손님 허락을 읽지 못함"
+
+let follow_guest_answer ~ground ~(config : Workspace.config) ~keeper_name
+    ~operation_id ~event ~draft ~standing =
+  match
+    guest_path ~keeper_name
+      (Patchbay_guest_path.answer_path ~keeper_name (active_patches config))
+  with
+  | Error shut -> Error (Guest_answer_path_shut shut)
+  | Ok (patch, cable, withheld) ->
+      let settled outcome result =
+        record_passage ~config ~now:(Time_compat.now ()) ~patch_id:patch.id
+          ~cable_id:cable.id
+          ~ends:(Patchbay_signal.ends_of_cable cable)
+          ~envelope:(Patchbay_guest_path.answer_event ~keeper_name ~operation_id)
+          ~receiver:(Patchbay_passage.Guest_reply { keeper = keeper_name })
+          outcome;
+        Workspace_dataset_event.announce Workspace_dataset_event.Patchbay;
+        result
+      in
+      let refused refusal =
+        settled
+          (Patchbay_passage.Refused { detail = guest_answer_refusal_ko refusal })
+          (Error (Guest_answer_refused refusal))
+      in
+      match (withheld, Patchbay_guest_path.answer_reviewer patch cable) with
+      | Some reason, (Ok _ | Error _) ->
+          settled
+            (Patchbay_passage.Not_delivered reason)
+            (Error (Guest_answer_path_shut (not_vouched patch reason)))
+      | None, Error (_ : Patchbay_first_class.slug) ->
+          refused (Review_failed Patch_walk_laws.Review_error)
+      | None, Ok reviewer -> (
+          match
+            Patchbay_walk_host.guest_answer ~ground ~config ~patch_id:patch.id
+              ~reviewer ~operation_id ~event ~draft
+          with
+          | Patch_walk_laws.Blocked reason -> refused (Review_blocked reason)
+          | Patch_walk_laws.Failed failure -> refused (Review_failed failure)
+          | Patch_walk_laws.Answered (_ : string)
+          | Patch_walk_laws.Answered_reviewed (_ : string) -> (
+              match standing () with
+              | Guest_let_in ->
+                  settled
+                    (Patchbay_passage.Delivered { row_id = Some operation_id })
+                    (Ok ())
+              | Guest_let_out -> refused Guest_not_receiving
+              | Guest_unread -> refused Guest_standing_unread))
 
 (* ------------------------------------------------------------------------- *)
 (* Lifecycle hook wiring                                                     *)

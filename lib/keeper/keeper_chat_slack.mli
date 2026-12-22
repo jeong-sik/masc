@@ -130,6 +130,27 @@ val initial_session_title_of_turn :
     blank prompts return [None] so existing session titles are never
     overwritten. *)
 
+(** A file a reply carries, as the channel will show it. *)
+type outgoing_file =
+  { filename : string
+  ; title : string option
+  ; content_type : string
+  ; size_bytes : int
+  ; stand_in : Yojson.Safe.t option
+      (** The block that goes out in its place when Slack does not take the
+          file. *)
+  }
+
+(** All a run leaves for the channel, before any of it is sent. *)
+type outgoing_reply =
+  { text : string
+      (** The answer, redacted as it is sent. Empty for a run that ended
+          without one. *)
+  ; blocks : Yojson.Safe.t list
+      (** The links, images and audio the run showed, as Slack blocks. *)
+  ; files : outgoing_file list
+  }
+
 val adapter_loop :
   clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
   token:string ->
@@ -144,6 +165,7 @@ val adapter_loop :
   events:Keeper_chat_events.t ->
   ?base_path:string ->
   ?base_url:string ->
+  release_reply:(outgoing_reply -> (unit, string) result) option ->
   ?on_visible_reply:(answer:Ids.Turn_ref.t option -> (unit, error) result -> unit) ->
   ?on_send_result:((unit, error) result -> unit) ->
   unit ->
@@ -198,6 +220,21 @@ val adapter_loop :
 
     [base_url] is used to build public voice-audio URLs; when omitted the
     configured {!Env_config_core.masc_http_base_url} is used.
+
+    With [Some release] as [release_reply], nothing the run makes reaches the
+    channel before [release] lets it (RFC
+    a-slack-guest-turn-passes-through-patchbay-jacks §3.5): no stream, no
+    task card and no approval prompt, whatever [recipient] and
+    [interactive_tool_approval] say. When the run finishes, [release] is
+    asked once about all it leaves, and is not asked when it leaves nothing.
+    [Ok ()] sends it. [Error detail] sends none of it, drops the files and
+    settles [on_send_result] with [Other detail]; [on_visible_reply] is not
+    called. The status of a turn that waits is not sent at all. What such a
+    turn already made is asked about, since the run that goes on after the
+    wait does not have it. A terminal error's notice is the host's own text
+    and goes out as it does with [None]. The adapter's fiber runs [release],
+    so cancelling the adapter cancels it. With [None] the reply goes out as
+    the run makes it.
 
     [on_visible_reply] observes the transport result of an answer, status,
     rich message or terminal error notice. Intermediate diagnostics, discarded
@@ -330,6 +367,7 @@ module For_testing : sig
        bytes:string ->
        (string, error) result) ->
     ?base_url:string ->
+    ?release_reply:(outgoing_reply -> (unit, string) result) ->
     ?on_visible_reply:(answer:Ids.Turn_ref.t option -> (unit, error) result -> unit) ->
     ?on_send_result:((unit, error) result -> unit) ->
     unit ->

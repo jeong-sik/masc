@@ -93,7 +93,7 @@ let test_scalar_remove () =
    and the float keeps its decimal point so a float reader takes it back. *)
 let test_float_edit_on_a_quoted_table () =
   let content =
-    "[\"providers\".\"setup_x\"]\n\"endpoint\" = \"http://h/v1\"\n\n[models.m]\n"
+    "[\"providers\".\"setup_x\"]\n\"endpoint\" = \"http://h/v1\"\n\n[runtime.media]\n"
   in
   let out =
     Editor.edit_table_float content ~path:"providers.setup_x"

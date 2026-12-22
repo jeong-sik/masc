@@ -32,8 +32,8 @@ let initialize_runtime ~base_path (server : Exact_output_fixture.test_server) =
     (Filename.concat (Filename.concat base_path Common.masc_dirname) "config")
     "runtime.toml" in
   save path (Printf.sprintf
-    "[runtime]\ndefault = \"fixture.sample\"\n[providers.fixture]\nprotocol = \"openai-compatible-http\"\nendpoint = %S\n[models.sample]\napi-name = %S\nmax-context = 1048576\nstreaming = true\n[fixture.sample]\n"
-    server.Exact_output_fixture.base_url model_id);
+    "[runtime]\ndefault = \"main\"\n[providers.fixture]\nprotocol = \"openai-compatible-http\"\nendpoint = %S\n[runtime.orders.main]\nsteps = [{ service = \"fixture\", model = %S }]\n[runtime.services.fixture.models.%S]\nmax-context = 1048576\ntools-support = false\n"
+    server.Exact_output_fixture.base_url model_id model_id);
   match Runtime.init_default_degraded_report ~config_path:path with
   | Ok Runtime.Initialized -> ()
   | Ok (Runtime.Initialized_degraded _) -> failwith "fixture runtime is degraded"

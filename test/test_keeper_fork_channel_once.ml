@@ -20,7 +20,7 @@ let decision = Yojson.Safe.to_string (`Assoc ["decision",`String "reply";"text",
    checks before it still run, through [recheck]. *)
 let walk ~base_path:_ ~recheck (_ : Keeper_fork.input) =
   Result.map (fun () ->
-      ({text=decision;runtime=route;input_tokens=None;output_tokens=None} : Keeper_fork.draft))
+      ({text=decision;runtime=runtime_id;input_tokens=None;output_tokens=None} : Keeper_fork.draft))
     (recheck ())
 ;;
 

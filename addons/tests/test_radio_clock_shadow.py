@@ -21,6 +21,7 @@ from clock_shadow import LOG_NAME, ClockShadow
 from clock_state import playing, station_air, taken, world
 from models import ControlCommand, FillSource, LiveConfig, PlayPurpose, SegmentKind, TrackSource
 from store import RadioStore
+from voice import DialogueChime
 
 
 class MaterialTests(unittest.TestCase):
@@ -526,6 +527,18 @@ class ClockShadowTests(unittest.IsolatedAsyncioTestCase):
         last = self.lines()[-1]
         self.assertEqual((last["python"], last["world"]["head"], last["world"]["air"]),
                          ("queue", "continues", "nothing"))
+
+    async def test_a_question_waits_for_its_answer_after_the_chime(self):
+        self.air.dialogue_chime = DialogueChime(b"station-id", 3.0)
+        await self.air.speak(actor="host-a", channel="main", text="그날은 어땠나요?", consent=True, ask_guest="guest-c")
+        await self.air.tick()
+        for _ in range(2):  # The question, then its chime.
+            self.now = self.store.current_segment("main")["ends_at"]
+            await self.air.tick()
+        self.assertIsNone(self.store.current_segment("main"))
+        self.assertEqual(self.store.count_open_panel_asks("main"), 1)
+        last = self.lines()[-1]
+        self.assertEqual((last["python"], last["world"]["panel"], last["world"]["air"]), ("silence", "waiting", "nothing"))
 
     async def test_a_start_never_waits_for_the_answer(self):
         on_air = []

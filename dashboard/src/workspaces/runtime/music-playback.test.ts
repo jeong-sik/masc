@@ -211,6 +211,9 @@ it('starts where the page stands, and over again where nothing is left to play',
   field('play').click()
   expect(field('play').textContent).toBe('일시정지')
   expect(players[0]!.tickPosition).toBe(480)
+  // Placed before the range, the player would play it once and then nothing.
+  goTo('0')
+  expect(players[0]!.tickPosition).toBe(480)
 
   // After the range in the pause, which is then taken off.
   field('play').click()

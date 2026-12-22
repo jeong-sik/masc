@@ -398,8 +398,12 @@ export function mountStudio(host, bridge) {
   }
   // What plays: the range that repeats, or the whole song.
   const played = () => loop ?? { startTick: 0, endTick: maxTick }
-  // The player finishes by playing the last tick. After it, it would wait for sound that never comes.
-  const standAt = (synth, value) => { synth.tickPosition = Math.min(value, played().endTick - 1) }
+  // The player finishes by playing the last tick. After it, it would wait for sound that never
+  // comes. Before a range that repeats, it would play that once and miss its end.
+  const standAt = (synth, value) => {
+    const { startTick, endTick } = played()
+    synth.tickPosition = Math.min(Math.max(value, startTick), endTick - 1)
+  }
   function seek(value) {
     entry = null
     if (transport) standAt(transport, value)

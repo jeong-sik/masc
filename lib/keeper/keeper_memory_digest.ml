@@ -44,27 +44,20 @@ let provenance_tag (basis : Types.basis) =
     Printf.sprintf " [derived(%s) from %d premise(s)]" rules premise_count
 ;;
 
-let basis_rank = function
-  | Types.Derived _ -> 0
-  | Types.Observed _ -> 1
-;;
-
 (* Versions what the cached fields mean, the inputs of the hash included. *)
-let format_version = 4
+let format_version = 5
 
+(* A block is filled from the front of this list, so the order decides what a
+   turn is told. A group that always came first, such as the derived facts, could fill
+   the bound by itself and keep every other fact out for good. Ordered by the
+   time a fact was last seen, no group does. *)
 let canonical_facts facts =
   facts
   |> List.filter Types.is_ordinary
   |> List.map (fun fact -> Types.memory_id fact, fact)
   |> List.sort (fun (a_id, (a : Types.fact)) (b_id, (b : Types.fact)) ->
-    let by_basis = Int.compare (basis_rank a.basis) (basis_rank b.basis) in
-    if by_basis <> 0
-    then by_basis
-    else
-      let by_category =
-        String.compare (Types.category_to_string a.category) (Types.category_to_string b.category)
-      in
-      if by_category <> 0 then by_category else String.compare a_id b_id)
+    let latest_first = Float.compare b.last_seen a.last_seen in
+    if latest_first <> 0 then latest_first else String.compare a_id b_id)
 ;;
 
 let in_digest_order = canonical_facts
@@ -149,6 +142,28 @@ let content_sha256 ~fragments ~max_bytes ~keeper_id ~revision facts =
   Sha256.get ctx |> Sha256.to_hex
 ;;
 
+(* Room for the line that counts the rows left out is kept only when a row is,
+   so rows that fit together are all shown. A row that does not fit is passed
+   over: stopping at it would let one claim longer than the bound keep every
+   row after it out. *)
+let rows_that_fit ~max_bytes ~reserve ~header_bytes ~row_bytes rows =
+  let after used row = used + 1 + row_bytes row in
+  let room =
+    if List.fold_left after header_bytes rows <= max_bytes
+    then max_bytes
+    else max_bytes - reserve
+  in
+  let (_ : int), shown =
+    List.fold_left
+      (fun (used, shown) row ->
+         let next = after used row in
+         if next <= room then next, row :: shown else used, shown)
+      (header_bytes, [])
+      rows
+  in
+  List.rev shown, List.length rows - List.length shown
+;;
+
 (* What the default overflow pointer and its newline have always been given.
    Keeping it keeps the listed facts the same. *)
 let minimum_footer_reserve = 96
@@ -172,27 +187,24 @@ let render_bounded_lines ~fragments ~header ~max_bytes facts =
     max minimum_footer_reserve (1 + String.length longest_overflow_line)
   in
   let budget = max (String.length header + footer_reserve) max_bytes in
-  let rec loop acc rows used remaining =
-    match remaining with
-    | [] -> List.rev acc, List.rev rows
-    | ((id, (fact : Types.fact)) as row) :: rest ->
-      let line =
-        Printf.sprintf "- [%s memory_id=%s] %s%s"
-          (Types.category_to_string fact.category)
-          id
-          fact.claim
-          (provenance_tag fact.basis)
-      in
-      let next_used = used + 1 + String.length line in
-      let reserve_needed = if rest = [] then 0 else footer_reserve in
-      if next_used + reserve_needed <= budget
-      then loop (line :: acc) (row :: rows) next_used rest
-      else
-        let omitted = 1 + List.length rest in
-        List.rev (overflow_line omitted :: acc), List.rev rows
+  let text_of (id, (fact : Types.fact)) =
+    Printf.sprintf "- [%s memory_id=%s] %s%s"
+      (Types.category_to_string fact.category)
+      id
+      fact.claim
+      (provenance_tag fact.basis)
   in
-  let lines, rows = loop [] [] (String.length header) facts in
-  header ^ "\n" ^ String.concat "\n" lines, rows
+  let shown, omitted =
+    List.map (fun row -> row, text_of row) facts
+    |> rows_that_fit
+         ~max_bytes:budget
+         ~reserve:footer_reserve
+         ~header_bytes:(String.length header)
+         ~row_bytes:(fun (_, text) -> String.length text)
+  in
+  let lines = List.map snd shown in
+  let lines = if omitted = 0 then lines else lines @ [ overflow_line omitted ] in
+  header ^ "\n" ^ String.concat "\n" lines, List.map fst shown
 ;;
 
 (* An epoch without facts has no rows to leave out, so the sentence under the

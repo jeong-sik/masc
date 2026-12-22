@@ -228,12 +228,21 @@ let test_the_memory_is_read_from_the_committed_snapshot () =
 ;;
 
 (* Facts past the bound are counted, not shown, and the block stays inside
-   the bound with its last line. *)
+   the bound with its last line. A claim longer than the bound does not keep
+   the facts after it out. *)
 let test_the_memory_block_is_bounded () =
   load_shipped_prompts ();
   let total = 60 in
+  let longer_than_the_block =
+    { (memory_fact (String.make Keeper_memory_digest.default_max_rendered_bytes 'y')) with
+      last_seen = 200.0
+    }
+  in
+  let seen_last = { (memory_fact "fact seen last") with last_seen = 150.0 } in
   let facts =
-    List.init total (fun index ->
+    longer_than_the_block
+    :: seen_last
+    :: List.init (total - 2) (fun index ->
       memory_fact (Printf.sprintf "fact %03d %s" index (String.make 300 'x')))
   in
   let memory = Memory.render ~facts in
@@ -241,6 +250,8 @@ let test_the_memory_block_is_bounded () =
     List.filter (String.starts_with ~prefix:"- fact ") (fact_lines memory) |> List.length
   in
   check bool "some facts are shown and some are not" true (shown > 0 && shown < total);
+  check (option string) "the one seen last comes first" (Some "- fact seen last")
+    (List.nth_opt (fact_lines memory) 0);
   check bool "the block stays inside the bound" true
     (String.length memory.text <= Keeper_memory_digest.default_max_rendered_bytes);
   (* The wording config/prompts ships, so a line a missing section leaves

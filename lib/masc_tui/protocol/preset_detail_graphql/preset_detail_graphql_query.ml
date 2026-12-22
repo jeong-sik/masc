@@ -5,10 +5,10 @@
 let operation_name = "TuiPresetDetailQuery"
 
 let query =
-  "query TuiPresetDetailQuery($name: String!) {\n  preset(name: $name) {\n    __typename\n    ... on PresetDetailFound {\n      preset {\n        name\n        description\n        createdAt\n        promptOverrides {\n          key\n        }\n        instructions {\n          keeperFile\n        }\n        assignments {\n          keeper\n          runtime\n        }\n        lanes {\n          laneId\n        }\n      }\n      directory\n      savedSettings {\n        status\n        reason\n      }\n      defaultPrompts {\n        status\n        changes {\n          key\n        }\n      }\n    }\n    ... on PresetDetailNotFound {\n      name\n    }\n    ... on PresetDetailUnavailable {\n      name\n      reason\n    }\n  }\n}\n"
+  "query TuiPresetDetailQuery($name: String!) {\n  preset(name: $name) {\n    __typename\n    ... on PresetDetailFound {\n      preset {\n        name\n        description\n        createdAt\n        promptOverrides {\n          key\n        }\n        instructions {\n          keeperFile\n        }\n        assignments {\n          keeper\n          runtime\n        }\n        lanes {\n          laneId\n        }\n      }\n      directory\n      savedSettings {\n        status\n        reason\n      }\n      jobsBackToDefault\n      defaultPrompts {\n        status\n        changes {\n          key\n        }\n      }\n    }\n    ... on PresetDetailNotFound {\n      name\n    }\n    ... on PresetDetailUnavailable {\n      name\n      reason\n    }\n  }\n}\n"
 
 let compact_query =
-  "query TuiPresetDetailQuery($name:String!){preset(name:$name){__typename ... on PresetDetailFound{preset{name description createdAt promptOverrides{key}instructions{keeperFile}assignments{keeper runtime}lanes{laneId}}directory savedSettings{status reason}defaultPrompts{status changes{key}}}... on PresetDetailNotFound{name}... on PresetDetailUnavailable{name reason}}}"
+  "query TuiPresetDetailQuery($name:String!){preset(name:$name){__typename ... on PresetDetailFound{preset{name description createdAt promptOverrides{key}instructions{keeperFile}assignments{keeper runtime}lanes{laneId}}directory savedSettings{status reason}jobsBackToDefault defaultPrompts{status changes{key}}}... on PresetDetailNotFound{name}... on PresetDetailUnavailable{name reason}}}"
 
 let get_path ~name =
   let variables =
@@ -18,4 +18,4 @@ let get_path ~name =
           ("name", `String name);
          ])
   in
-  "/graphql?query=query%20TuiPresetDetailQuery%28%24name%3AString%21%29%7Bpreset%28name%3A%24name%29%7B__typename%20...%20on%20PresetDetailFound%7Bpreset%7Bname%20description%20createdAt%20promptOverrides%7Bkey%7Dinstructions%7BkeeperFile%7Dassignments%7Bkeeper%20runtime%7Dlanes%7BlaneId%7D%7Ddirectory%20savedSettings%7Bstatus%20reason%7DdefaultPrompts%7Bstatus%20changes%7Bkey%7D%7D%7D...%20on%20PresetDetailNotFound%7Bname%7D...%20on%20PresetDetailUnavailable%7Bname%20reason%7D%7D%7D&variables=" ^ Wire_common.percent_encode variables
+  "/graphql?query=query%20TuiPresetDetailQuery%28%24name%3AString%21%29%7Bpreset%28name%3A%24name%29%7B__typename%20...%20on%20PresetDetailFound%7Bpreset%7Bname%20description%20createdAt%20promptOverrides%7Bkey%7Dinstructions%7BkeeperFile%7Dassignments%7Bkeeper%20runtime%7Dlanes%7BlaneId%7D%7Ddirectory%20savedSettings%7Bstatus%20reason%7DjobsBackToDefault%20defaultPrompts%7Bstatus%20changes%7Bkey%7D%7D%7D...%20on%20PresetDetailNotFound%7Bname%7D...%20on%20PresetDetailUnavailable%7Bname%20reason%7D%7D%7D&variables=" ^ Wire_common.percent_encode variables

@@ -1,33 +1,10 @@
 (** Prompt presets (#32777): a named snapshot of prompt overrides, keeper
-    instructions, and runtime.toml routing (keeper assignments and the
-    exact-output lanes), saved under [<base>/.masc/presets/<name>/] and
-    restored from there.
+    instructions, and what runtime.toml says of the Keepers' orders and the
+    internal jobs, saved under [<base>/.masc/presets/<name>/] and restored
+    from there.
 
     Prompt overrides are the surface a preset carries, not the managed
     prompt files: boot re-syncs those from the binary. *)
-
-type 'a saved_setting =
-  | Unrecorded
-      (** The snapshot did not record this setting. Restore keeps the current
-          declaration, including its absence, and does not invent a value. *)
-  | Recorded of 'a option
-      (** [Recorded None] explicitly removes the declaration; [Recorded (Some v)]
-          restores [v]. Newly captured snapshots always record both settings. *)
-
-type lane_owner =
-  | Current_lane of Runtime_schema.exact_lane_owner
-  | Unavailable_lane of string
-      (** Preserved for inspection and re-saving, never written to runtime.toml. *)
-
-val lane_key : lane_owner -> string
-
-type lane =
-  { owner : lane_owner
-  ; enabled : bool
-  ; slots : string list
-  ; max_output_tokens : int saved_setting
-  ; thinking : bool saved_setting
-  }
 
 type snapshot =
   { name : string
@@ -37,10 +14,11 @@ type snapshot =
   ; instructions : (string * string) list
       (** keeper TOML file name, instructions. {!capture} takes the operator's
           Keepers only; a preset saved earlier or by hand may name others. *)
-  ; assignments : (string * string) list  (** keeper name, runtime id *)
-  ; lanes : lane list
-      (** A job that lists steps is not here, and a restore does not change
-          it: a preset keeps runtime ids. *)
+  ; assignments : (string * string) list
+      (** keeper name, and the order or the runtime it walks *)
+  ; lanes : Runtime_models_edit.job list
+      (** The internal jobs the file says something of, none of them by
+          runtime id. *)
   ; default_revisions : (string * string) list option
       (** Default body SHA-256 by prompt key. [None] means no recorded baseline. *)
   }
@@ -68,12 +46,12 @@ type part_result =
   }
 
 type runtime_result =
-  | Runtime_unchanged  (** No accepted routing change; the file was not touched.
-                          Exclusions may still make this a partial restore. *)
+  | Runtime_unchanged
+      (** The file says already what the preset holds, and was not touched. *)
   | Runtime_committed of Runtime.config_commit_receipt
       (** The replacement is visible. Retains durability, lock warnings and
           exact-output registry application; it is not a request to retry. *)
-  | Runtime_failed of string
+  | Runtime_failed of string  (** Why nothing of it was written. *)
 
 type default_comparison =
   | Defaults_unknown
@@ -91,15 +69,6 @@ type restore_report =
   ; instructions_result : part_result  (** takes effect at each keeper's next up *)
   ; runtime_result : runtime_result
   ; default_comparison : default_comparison
-  ; preserved_lane_settings : (string * string) list
-      (** Lane id and setting not recorded in the target, kept as currently declared. *)
-  ; skipped_lanes : (string * string) list
-      (** Lanes unavailable or refused by the runtime writer. Their current
-          declarations and saved contents remain intact. *)
-  ; skipped_assignments : (string * string) list
-      (** Keeper assignments unavailable under the current capability catalog
-          or refused by the runtime writer. The current
-          assignment, including its absence, is preserved. *)
   }
 
 val autosave_name : string
@@ -113,12 +82,12 @@ val is_valid_name : string -> bool
 val capture :
   base_path:string -> name:string -> description:string -> (snapshot, string) result
 (** The live state as a snapshot. Fails when the name is invalid, the
-    runtime.toml under [base_path] does not parse, or the authorization
-    records cannot say whose Keepers these are. A keeper TOML that does not
-    load, or declares no instructions, contributes no entry. Neither does one
-    of a Keeper the log does not name the operator's: everyone who reads the
-    workspace state reads a preset, and a person's instructions are private
-    to them ({!Keeper_access.check}). *)
+    runtime.toml under [base_path] does not parse or names the runtimes of a
+    job, or the authorization records cannot say whose Keepers these are. A
+    keeper TOML that does not load, or declares no instructions, contributes
+    no entry. Neither does one of a Keeper the log does not name the
+    operator's: everyone who reads the workspace state reads a preset, and a
+    person's instructions are private to them ({!Keeper_access.check}). *)
 
 val save : base_path:string -> snapshot -> (unit, string) result
 (** Writes the preset directory, replacing a preset of the same name. *)
@@ -158,36 +127,36 @@ val restore : base_path:string -> string -> (restore_report, string) result
     processes from target loading through the last surface. The autosave of a
     later restore therefore cannot capture another restore's intermediate state.
     Restoring {!autosave_name} undoes the latest restore for the prompt
-    overrides and the runtime assignments, which a restore sets exactly.
-    Keeper instructions and exact-output lanes are written only for the
-    keepers and lanes a preset holds, so a keeper that had no instructions
-    keeps what the latest restore gave it, and a lane that restore added
-    stays. The autosave then holds the state the undo replaced. An entry for a
-    Keeper {!capture} leaves out is skipped with the reason. So is one whose
-    definition does not load, or whose instructions changed after the autosave
-    was taken: a restore writes over no instructions the autosave lacks.
+    overrides, the runtime assignments and the jobs of MASC, which a restore
+    sets exactly ({!jobs_back_to_default}). Keeper instructions and the jobs of
+    add-ons are written only for those a preset holds, so a keeper that had no
+    instructions keeps what the latest restore gave it. The autosave then holds
+    the state the undo replaced.
+    An entry for a Keeper {!capture} leaves out is skipped with the reason. So
+    is one whose definition does not load, or whose instructions changed after
+    the autosave was taken: a restore writes over no instructions the autosave
+    lacks.
     Lock admission, loading and the autosave can fail the whole call; each surface
     reports what it applied and what it skipped. An override that no
     longer renders under the prompt's current contract is skipped with that
     reason, as the boot-time restore would refuse it. One written against an
-    older default body is applied. Runtime assignments and lane declarations
-    that the current runtime writer refuses, and assignments unavailable under
-    the current capability catalog, are reported separately and keep
-    their current values. Accepted declarations still restore; no replacement
-    runtime is inferred. A completed report survives a lock-release warning,
-    which is logged; that warning must not cause the restore to be replayed. *)
+    older default body is applied. Assignments and jobs are one save of the
+    model settings, judged as a save from the models screen is: when one of
+    them is refused the file stays as it was, and the reason says which.
+    A completed report survives a lock-release warning, which is logged; that
+    warning must not cause the restore to be replayed. *)
 
 module For_testing : sig
   val restore_lock_path : base_path:string -> string
   (** The production restore's stable workspace lock. Tests use its actual
       holder/waiter observation to coordinate overlapping calls. *)
   val commit_runtime_restore :
-    observation:Runtime.config_observation -> string ->
+    observation:Runtime.config_observation -> Runtime_models_edit.change list ->
     (Runtime.config_commit_receipt, string) result
   (** The production conditional writer used by preset restore. *)
 
   val restore_with_config_commit :
-    commit:(observation:Runtime.config_observation -> string ->
+    commit:(observation:Runtime.config_observation -> Runtime_models_edit.change list ->
       (Runtime.config_commit_receipt, string) result) ->
     base_path:string -> string -> (restore_report, string) result
   (** The production restore path with an injected runtime writer. Tests use
@@ -207,32 +176,13 @@ val delete : base_path:string -> string -> (unit, delete_error) result
 
 val delete_error_to_string : delete_error -> string
 
-val runtime_text_with :
-  current_assignments:(string * string) list ->
-  current_lanes:lane list ->
-  assignments:(string * string) list ->
-  lanes:lane list ->
-  string ->
-  (string, string) result
-(** The runtime.toml text with [\[runtime.assignments\]] set to
-    [assignments] (rows for keepers in [current_assignments] but not in
-    [assignments] are removed) and the [enabled] / [slots] /
-    [max_output_tokens] / [thinking] of every lane whose values differ from
-    [current_lanes] rewritten. A request setting the preset declares none of is
-    removed from the lane table; an [Unrecorded] setting is kept unchanged.
-    Unavailable lanes are skipped. A setting that already holds is not rewritten. Every other line is
-    kept, including comment lines inside the arrays of lanes left alone.
-    An edit that cannot be applied returns [Error]. Exposed for tests. *)
-
-val runtime_of_text : string -> ((string * string) list * lane list, string) result
-(** [\[runtime.assignments\]] and the exact-output lanes of a runtime.toml
-    text, or the parse errors joined. Exposed for tests. *)
+val runtime_of_text :
+  string -> ((string * string) list * Runtime_models_edit.job list, string) result
+(** The assignments of a runtime.toml text and what it says of the internal
+    jobs, or why they cannot be kept. Exposed for tests. *)
 
 val manifest_of_snapshot : snapshot -> manifest
 val manifest_to_json : manifest -> Yojson.Safe.t
-
-val preserved_lane_settings : lane list -> (string * string) list
-val skipped_lanes : lane list -> (string * string) list
 
 val snapshot_to_json : snapshot -> Yojson.Safe.t
 (** Everything a preset would change, named rather than counted.
@@ -243,18 +193,18 @@ val snapshot_to_json : snapshot -> Yojson.Safe.t
 val report_to_json : restore_report -> Yojson.Safe.t
 
 val same_settings : snapshot -> snapshot -> bool
-(** [same_settings saved current] compares the saved restore intent on the left
-    with the current captured declarations on the right. An [Unrecorded]
-    setting in [saved] accepts the current declaration; all other settings,
-    including the complete set of currently supported lanes, must match.
-    Unavailable lanes are excluded from comparison and reported as skipped.
-    This is directional when
-    the saved snapshot contains unrecorded settings. Snapshot metadata is ignored. *)
+(** Whether both hold the same overrides, instructions, assignments and jobs,
+    in any order. *)
+
 val source_directory : base_path:string -> snapshot -> string
 val matches_saved_settings : base_path:string -> snapshot -> (bool, string) result
 (** Compare fresh durable override, Keeper TOML and runtime files, over the
     Keepers {!capture} takes. An unreadable
     input makes the comparison unavailable. Does not change the live registry. *)
+
+val jobs_back_to_default : base_path:string -> snapshot -> (string list, string) result
+(** The jobs of MASC that runtime.toml says something of and the snapshot does
+    not hold, by name. Restoring it takes their tables out of the file. *)
 
 val presets_dirname : string
 (** The preset directory below [<base>/.masc]. *)

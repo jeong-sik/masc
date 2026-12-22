@@ -1,5 +1,5 @@
 (* Prompt presets (#32777): capture, save, load, list, and restore over a
-   temp base path, plus the pure runtime.toml text transform. *)
+   temp base path. *)
 
 module Preset = Masc.Prompt_preset
 module Profile = Masc.Keeper_types_profile
@@ -59,65 +59,110 @@ let keeper_toml instructions =
   Printf.sprintf "[keeper]\nname = \"alpha\"\ninstructions = \"%s\"\n" instructions
 ;;
 
-let runtime_provider_fixture =
-  {|[providers.runpod_mtp]
-display-name = "RunPod"
-protocol = "openai-compatible-http"
-endpoint = "https://runpod.example/v1"
-# Both providers back exact-output slots below; a save adding a slot whose
-# provider declares no exact-body-timeout-s is refused (#38779).
-exact-body-timeout-s = 120.0
+let account_and_orders =
+  {|[providers.desk]
+display-name = "Desk"
+protocol = "claude-code"
+command = "claude"
+max-concurrent = 2
 
-[providers.openai]
-display-name = "OpenAI"
-protocol = "openai-compatible-http"
-endpoint = "https://api.openai.example/v1"
-exact-body-timeout-s = 120.0
+[runtime.services.claude-code.models.claude-opus-5-6]
+max-context = 1000000
+
+[runtime.services.claude-code.models.claude-haiku-5-5]
+max-context = 200000
 
 [runtime.orders.main]
-steps = [{ service = "runpod_mtp", model = "qwen" }]
+steps = [{ service = "claude-code", model = "claude-opus-5-6" }]
 
-[runtime.orders.other]
-steps = [{ service = "openai", model = "gpt" }]
-
-[runtime.services.runpod_mtp.models.qwen]
-max-context = 128000
-tools-support = true
-streaming = true
-
-[runtime.services.openai.models.gpt]
-max-context = 64000
-tools-support = true
-streaming = true
-
-[runtime.exact_output_lanes.librarian_exact]
-slots = ["openai.gpt", "runpod_mtp.qwen"]
-
-[runtime.exact_output_lanes.hitl_auto_judge]
-slots = [
-  # judge note inside the array
-  "openai.gpt",
-]
+[runtime.orders.light]
+steps = [{ service = "claude-code", model = "claude-haiku-5-5" }]
 |}
 ;;
 
-let runtime_fixture =
-  {|# operator note that must survive a restore
-[runtime]
-default = "main"
+(* What a file can say of a job: its steps, that it is off, its output limit
+   alone. The last is a job of an add-on. *)
+let jobs_table =
+  {|[runtime.exact_output_lanes.librarian_exact]
+steps = [
+  { service = "claude-code", model = "claude-opus-5-6", effort = "low", accounts = ["desk"] },
+  { service = "claude-code", model = "claude-haiku-5-5" },
+]
 
-[runtime.assignments]
-routingtest = "other"
-# a second keeper the preset will drop
-budgettest = "other"
+[runtime.exact_output_lanes.verifier_exact]
+enabled = false
 
+[runtime.exact_output_lanes.hitl_auto_judge]
+max_output_tokens = 4096
+
+[runtime.addon_exact_lanes."team.quiz".author]
+steps = [{ service = "claude-code", model = "claude-opus-5-6" }]
 |}
-  ^ runtime_provider_fixture
+;;
+
+let step ?effort ?accounts service model : Runtime_schema.order_step =
+  { service = Runtime_service.of_name service
+  ; model
+  ; effort
+  ; thinking = None
+  ; accounts
+  ; request = []
+  }
+;;
+
+let job ?(enabled = true) ?max_output_tokens ?steps owner : Runtime_models_edit.job =
+  { owner; enabled; max_output_tokens; steps; names_runtimes = false }
+;;
+
+(* The jobs of [jobs_table]. *)
+let jobs =
+  let author = Runtime_schema.addon_lane ~declaration_id:"team.quiz" ~output:"author" in
+  [ job
+      (Builtin Librarian)
+      ~steps:
+        [ step "claude-code" "claude-opus-5-6" ~effort:Low ~accounts:[ "desk" ]
+        ; step "claude-code" "claude-haiku-5-5"
+        ]
+  ; job (Builtin Verifier) ~enabled:false
+  ; job (Builtin Hitl_auto_judge) ~max_output_tokens:4096
+  ; job (Addon (Result.get_ok author)) ~steps:[ step "claude-code" "claude-opus-5-6" ]
+  ]
+;;
+
+let same_jobs =
+  let show out job =
+    Format.pp_print_string out (Yojson.Safe.to_string (Runtime_models_wire.job_to_yojson job))
+  in
+  Alcotest.(check (list (testable show Runtime_models_edit.equal_job)))
+;;
+
+(* [assignments] is a part of the [runtime] table or a table of its own. *)
+let runtime_toml ?(jobs = jobs_table) assignments =
+  String.concat
+    "\n"
+    [ "# operator note that must survive a restore"
+    ; "[runtime]"
+    ; "default = \"main\""
+    ; assignments
+    ; account_and_orders
+    ; jobs
+    ]
+;;
+
+let runtime_fixture =
+  runtime_toml
+    {|
+[runtime.assignments]
+routingtest = "light"
+# a second keeper the preset will drop
+budgettest = "light"
+|}
 ;;
 
 (* A base path with one keeper TOML, a runtime.toml, and a prompt registry
    loaded from a temp markdown dir. *)
 let with_base f =
+  let runtimes = Runtime.For_testing.snapshot () in
   let base_path = test_dir () in
   let masc = Filename.concat base_path ".masc" in
   let config = Filename.concat masc "config" in
@@ -130,6 +175,7 @@ let with_base f =
   write_file (Filename.concat prompts_dir (prompt_key ^ ".md")) prompt_fixture;
   Fun.protect
     ~finally:(fun () ->
+      Runtime.For_testing.restore runtimes;
       Prompt_registry.clear ();
       cleanup_dir base_path)
     (fun () ->
@@ -143,25 +189,6 @@ let or_fail = function
   | Ok value -> value
   | Error message -> Alcotest.fail message
 ;;
-
-(* The fixtures here close every value, so a writer's refusal fails the case. *)
-module Edited = struct
-  let edited = function
-    | Ok text -> text
-    | Error refusal -> Alcotest.fail (Toml_line_editor.refusal_message refusal)
-
-  let edit_table_bool text ~path ~key ~value =
-    edited (Toml_line_editor.edit_table_bool text ~path ~key ~value)
-
-  let edit_table_int text ~path ~key ~value =
-    edited (Toml_line_editor.edit_table_int text ~path ~key ~value)
-
-  let edit_table_multiline_array text ~path ~key ~values =
-    edited (Toml_line_editor.edit_table_multiline_array text ~path ~key ~values)
-
-  let runtime_text_with ~current_assignments ~current_lanes ~assignments ~lanes text =
-    or_fail (Preset.runtime_text_with ~current_assignments ~current_lanes ~assignments ~lanes text)
-end
 
 let set_override ~base_path value =
   match Prompt_registry.set_override_persisted ~base_path prompt_key value with
@@ -188,11 +215,9 @@ let test_capture_save_load_round_trip () =
       [ "alpha", "Do the alpha work." ]
       snapshot.Preset.instructions;
     check (list (pair string string)) "the assignments are captured"
-      [ "routingtest", "other"; "budgettest", "other" ]
+      [ "routingtest", "light"; "budgettest", "light" ]
       snapshot.Preset.assignments;
-    check (list string) "the exact-output lanes are captured"
-      [ "librarian_exact"; "hitl_auto_judge" ]
-      (List.map (fun (l : Preset.lane) -> (Preset.lane_key l.owner)) snapshot.Preset.lanes);
+    same_jobs "what the file says of its jobs is captured" jobs snapshot.Preset.lanes;
     or_fail (Preset.save ~base_path snapshot);
     let loaded = or_fail (Preset.load ~base_path "morning") in
     check string "description survives" "as of 09:00" loaded.Preset.description;
@@ -200,9 +225,7 @@ let test_capture_save_load_round_trip () =
       loaded.Preset.instructions;
     check (list (pair string string)) "assignments survive" snapshot.Preset.assignments
       loaded.Preset.assignments;
-    check (list string) "lane slots survive"
-      [ "openai.gpt"; "runpod_mtp.qwen"; "openai.gpt" ]
-      (List.concat_map (fun (l : Preset.lane) -> l.Preset.slots) loaded.Preset.lanes);
+    same_jobs "the jobs survive" jobs loaded.Preset.lanes;
     check string "the override value survives" "Overridden body."
       (List.hd loaded.Preset.prompt_overrides).Override.value;
     let listing = Preset.list ~base_path in
@@ -814,196 +837,13 @@ let test_a_manifest_naming_another_preset_does_not_load () =
       (List.map fst listing.Preset.unreadable))
 ;;
 
-let test_runtime_text_transform () =
-  let open Alcotest in
-  let text =
-    Edited.runtime_text_with
-      ~current_assignments:[ "routingtest", "other"; "budgettest", "other" ]
-      ~current_lanes:
-        [ { Preset.owner = Preset.Current_lane (Runtime_schema.Builtin Standalone_lane.Librarian); enabled = true; slots = [ "openai.gpt"; "runpod_mtp.qwen" ]; max_output_tokens = Preset.Recorded None; thinking = Preset.Recorded None }
-        ; { Preset.owner = Preset.Current_lane (Runtime_schema.Builtin Standalone_lane.Hitl_auto_judge); enabled = true; slots = [ "openai.gpt" ]; max_output_tokens = Preset.Recorded None; thinking = Preset.Recorded None }
-        ]
-      ~assignments:[ "routingtest", "main" ]
-      ~lanes:
-        [ { Preset.owner = Preset.Current_lane (Runtime_schema.Builtin Standalone_lane.Librarian); enabled = true; slots = [ "runpod_mtp.qwen" ]; max_output_tokens = Preset.Recorded None; thinking = Preset.Recorded None }
-        ; { Preset.owner = Preset.Current_lane (Runtime_schema.Builtin Standalone_lane.Hitl_auto_judge); enabled = true; slots = [ "openai.gpt" ]; max_output_tokens = Preset.Recorded None; thinking = Preset.Recorded None }
-        ]
-      runtime_fixture
-  in
-  let has needle = contains_substring text needle in
-  check bool "a lane whose slots already match keeps its inner comment" true
-    (has "  # judge note inside the array");
-  check bool "the operator note survives" true (has "# operator note that must survive");
-  check bool "the dropped keeper's row is gone" false (has "budgettest");
-  check bool "the provider tables survive" true (has "[providers.openai]");
-  check bool "the lane slots are rewritten" true (has "  \"runpod_mtp.qwen\",");
-  check bool "the old lane slot is gone" false (has "\"openai.gpt\", \"runpod_mtp.qwen\"");
-  (match Preset.runtime_of_text text with
-   | Ok (assignments, lanes) ->
-     check (list (pair string string)) "the result parses to the preset's assignments"
-       [ "routingtest", "main" ] assignments;
-     check (list string) "the result parses to the preset's lane slots"
-       [ "runpod_mtp.qwen"; "openai.gpt" ]
-       (List.concat_map (fun (l : Preset.lane) -> l.Preset.slots) lanes)
-   | Error message -> fail ("transformed runtime.toml does not parse: " ^ message))
-;;
-
-(* RFC operator-quiz §4.3 K1: a preset captures an add-on lane like a
-   built-in one and writes it back into its own [runtime.addon_exact_lanes]
-   table. *)
-let test_runtime_text_carries_addon_lanes () =
-  let open Alcotest in
-  List.iter (fun (declaration_id, header) ->
-  let author = Runtime_schema.Addon (Result.get_ok (Runtime_schema.addon_lane ~declaration_id ~output:"author")) in
-  let source =
-    runtime_fixture ^ "\n" ^ header ^ "\nslots = [\"openai.gpt\"]\n"
-  in
-  let captured =
-    match Preset.runtime_of_text source with
-    | Ok (_, lanes) -> lanes
-    | Error message -> fail ("runtime.toml with an add-on lane does not parse: " ^ message)
-  in
-  check bool "capture includes the add-on lane" true
-    (List.exists (fun (lane : Preset.lane) ->
-         lane.Preset.owner = Preset.Current_lane author) captured);
-  let text =
-    Edited.runtime_text_with ~current_assignments:[] ~current_lanes:captured ~assignments:[]
-      ~lanes:[ { Preset.owner = Preset.Current_lane author; enabled = false; slots = [ "runpod_mtp.qwen" ]; max_output_tokens = Preset.Recorded None; thinking = Preset.Recorded None } ]
-      source
-  in
-  match Preset.runtime_of_text text with
-  | Error message -> fail ("restored runtime.toml does not parse: " ^ message)
-  | Ok (_, lanes) ->
-    (match List.find_opt (fun (lane : Preset.lane) ->
-         lane.Preset.owner = Preset.Current_lane author) lanes with
-     | Some lane ->
-       check (list string) (declaration_id ^ ": the add-on table takes the preset's slots")
-         [ "runpod_mtp.qwen" ] lane.Preset.slots;
-       check bool (declaration_id ^ ": and its activity") false lane.Preset.enabled
-     | None -> fail (declaration_id ^ ": the add-on lane is gone after restore")))
-    [ "operator-quiz", "[runtime.addon_exact_lanes.operator-quiz.author]";
-      "team.quiz", "[runtime.addon_exact_lanes.\"team.quiz\".author]" ]
-;;
-
-(* The runtime ids of such a job come from its steps. A preset that kept them
-   as slots would write them beside the steps. *)
-let test_a_job_that_lists_steps_is_not_captured () =
-  let source =
-    runtime_fixture
-    ^ "\n[runtime.exact_output_lanes.verifier_exact]\n\
-       steps = [{ service = \"openai\", model = \"other\" }]\n"
-  in
-  match Preset.runtime_of_text source with
-  | Error message -> Alcotest.fail message
-  | Ok (_, lanes) ->
-    Alcotest.(check (list string)) "only the jobs that list slots"
-      [ "librarian_exact"; "hitl_auto_judge" ]
-      (List.map (fun (lane : Preset.lane) -> Preset.lane_key lane.owner) lanes)
-;;
-
-(* A recorded request setting restores its value or explicit absence. A setting
-   the snapshot did not record is left alone, and surrounding lane notes stay. *)
-let recorded_value = function
-  | Preset.Recorded value -> value
-  | Preset.Unrecorded -> Alcotest.fail "expected a recorded declaration"
-;;
-
-let test_runtime_text_carries_the_lane_request_settings () =
-  let open Alcotest in
-  let lane ~max_output_tokens ~thinking =
-    { Preset.owner = Preset.Current_lane (Runtime_schema.Builtin Standalone_lane.Librarian)
-    ; enabled = true
-    ; slots = [ "openai.gpt"; "runpod_mtp.qwen" ]
-    ; max_output_tokens = Preset.Recorded max_output_tokens
-    ; thinking = Preset.Recorded thinking
-    }
-  in
-  let apply ~current ~wanted content =
-    let text =
-      Edited.runtime_text_with
-        ~current_assignments:[]
-        ~current_lanes:[ current ]
-        ~assignments:[]
-        ~lanes:[ wanted ]
-        content
-    in
-    match Preset.runtime_of_text text with
-    | Ok (_, lanes) ->
-      (match List.find_opt (fun (l : Preset.lane) -> l.Preset.owner = Preset.Current_lane (Runtime_schema.Builtin Standalone_lane.Librarian)) lanes with
-       | Some found -> text, found
-       | None -> fail "the lane is gone after the edit")
-    | Error message -> fail ("edited runtime.toml does not parse: " ^ message)
-  in
-  let declared = lane ~max_output_tokens:(Some 4096) ~thinking:(Some false) in
-  let undeclared = lane ~max_output_tokens:None ~thinking:None in
-  (* A lane table that declares neither: the preset's values are added. *)
-  let text, found = apply ~current:undeclared ~wanted:declared runtime_fixture in
-  check (option int) "the budget is written" (Some 4096) (recorded_value found.Preset.max_output_tokens);
-  check (option bool) "thinking is written" (Some false) (recorded_value found.Preset.thinking);
-  check bool "the operator note survives" true
-    (contains_substring text "# operator note that must survive");
-  (* The file holds them, the preset declares none: they are removed, so the
-     restored file reads back as the preset captured it. *)
-  let text, found = apply ~current:declared ~wanted:undeclared text in
-  check (option int) "the budget is removed" None (recorded_value found.Preset.max_output_tokens);
-  check (option bool) "thinking is removed" None (recorded_value found.Preset.thinking);
-  check bool "the budget line is gone from the text" false
-    (contains_substring text "max_output_tokens");
-  (* A different value replaces the old one. *)
-  let text, _ = apply ~current:undeclared ~wanted:declared runtime_fixture in
-  let _, found =
-    apply ~current:declared
-      ~wanted:(lane ~max_output_tokens:(Some 8192) ~thinking:(Some true)) text
-  in
-  check (option int) "the budget is replaced" (Some 8192) (recorded_value found.Preset.max_output_tokens);
-  check (option bool) "thinking is replaced" (Some true) (recorded_value found.Preset.thinking);
-  (* A setting that already holds is not rewritten: the integer writer replaces
-     the whole line, so rewriting an unchanged budget would drop its comment. *)
-  let commented =
-    Edited.edit_table_int runtime_fixture
-      ~path:"runtime.exact_output_lanes.librarian_exact" ~key:"max_output_tokens" ~value:4096
-    |> fun text ->
-    let marker = "max_output_tokens = 4096" in
-    let i =
-      let rec find i = if String.sub text i (String.length marker) = marker then i else find (i + 1) in
-      find 0
-    in
-    String.sub text 0 (i + String.length marker) ^ " # provider cap, do not raise"
-    ^ String.sub text (i + String.length marker) (String.length text - i - String.length marker)
-  in
-  let text, found =
-    apply ~current:declared
-      ~wanted:(lane ~max_output_tokens:(Some 4096) ~thinking:(Some true))
-      (Edited.edit_table_bool commented
-         ~path:"runtime.exact_output_lanes.librarian_exact" ~key:"thinking" ~value:false)
-  in
-  check (option int) "the unchanged budget still reads 4096" (Some 4096) (recorded_value found.Preset.max_output_tokens);
-  check (option bool) "the changed flag is rewritten" (Some true) (recorded_value found.Preset.thinking);
-  check bool "the unchanged budget keeps its trailing comment" true
-    (contains_substring text "max_output_tokens = 4096 # provider cap, do not raise")
-;;
-
-let with_runtime_catalog f =
-  let previous_catalog = Llm_provider.Catalog_snapshot.current () in
-  let previous_runtime = Runtime.For_testing.snapshot () in
-  let catalog = or_fail (Llm_provider.Model_catalog.of_toml_string ~source:"preset activity fixture"
-    "[[models]]\nmodel_id = \"qwen\"\nprovider_name = \"runpod_mtp\"\nbase = \"openai_chat\"\nmax_context_tokens = 128000\n\n[[models]]\nmodel_id = \"gpt\"\nprovider_name = \"openai\"\nbase = \"openai_chat\"\nmax_context_tokens = 64000\n") in
-  Fun.protect ~finally:(fun () ->
-    Runtime.For_testing.restore previous_runtime;
-    Llm_provider.Catalog_snapshot.publish previous_catalog) @@ fun () ->
-  (Llm_provider.Catalog_snapshot.publish (Masc_test_deps.admit_catalogs ~models:(Some (catalog)) ~providers:(None)));
-  f ()
-;;
-
 let test_restore_edits_assignments_in_their_original_toml_layout () =
-  with_runtime_catalog @@ fun () ->
   List.iter (fun rows ->
     with_base (fun ~base_path ~keepers:_ ~config ->
       let path = Filename.concat config "runtime.toml" in
-      write_file path
-        ("[runtime]\ndefault = \"main\"\n" ^ rows ^ "\n" ^ runtime_provider_fixture);
+      write_file path (runtime_toml rows);
       let before = or_fail (Preset.capture ~base_path ~name:"target" ~description:"") in
-      let assignments = [ "routingtest", "main"; "newkeeper", "other" ] in
+      let assignments = [ "routingtest", "main"; "newkeeper", "light" ] in
       or_fail (Preset.save ~base_path { before with assignments });
       let restored = or_fail (Preset.restore ~base_path "target") in
       (match restored.runtime_result with
@@ -1016,331 +856,114 @@ let test_restore_edits_assignments_in_their_original_toml_layout () =
       let autosave = or_fail (Preset.load ~base_path restored.autosave) in
       Alcotest.(check (list (pair string string))) "autosave keeps the preceding routing"
         (List.sort compare before.assignments) (List.sort compare autosave.assignments)))
-    [ "assignments.routingtest = \"other\"\nassignments.budgettest = \"other\"\n"
-    ; "assignments = { routingtest = \"other\", budgettest = \"other\" }\n"
+    [ "assignments.routingtest = \"light\"\nassignments.budgettest = \"light\"\n"
+    ; "assignments = { routingtest = \"light\", budgettest = \"light\" }\n"
     ]
 ;;
 
-let test_restore_keeps_refused_runtime_declarations ~accepted_siblings () =
-  with_runtime_catalog @@ fun () ->
+let test_restore_brings_back_what_the_file_said_of_its_jobs () =
   with_base (fun ~base_path ~keepers:_ ~config ->
     let path = Filename.concat config "runtime.toml" in
-    let baseline = runtime_fixture in
-    write_file path baseline;
-    let current = or_fail (Preset.capture ~base_path ~name:"old-routing" ~description:"") in
-    let assignments =
-      if accepted_siblings then
-        ["routingtest", "removed"; "newkeeper", "removed"; "acceptedkeeper", "main"]
-      else ["routingtest", "removed"; "budgettest", "other"] in
-    let lanes = List.map (fun (lane : Preset.lane) ->
-      match Preset.lane_key lane.owner with
-      | "librarian_exact" -> {lane with slots = lane.slots @ ["removed.cli"]}
-      | "hitl_auto_judge" when accepted_siblings -> {lane with slots = ["runpod_mtp.qwen"]}
-      | _ -> lane) current.lanes in
-    let target = {current with assignments; lanes} in
-    or_fail (Preset.save ~base_path target);
-    let saved_path = Filename.concat (Preset.source_directory ~base_path target) "runtime.json" in
-    let original = Fs_compat.load_file saved_path in
-    let report = or_fail (Preset.restore ~base_path target.name) in
-    (match report.runtime_result, accepted_siblings with
-     | Preset.Runtime_committed _, true | Preset.Runtime_unchanged, false -> ()
-     | Preset.Runtime_failed reason, _ -> Alcotest.fail reason
-     | Preset.Runtime_unchanged, true -> Alcotest.fail "valid sibling settings were not committed"
-     | Preset.Runtime_committed _, false -> Alcotest.fail "refused declarations changed the current file");
-    Alcotest.(check bool) "refused assignment is explicitly reported" true
-      (List.mem_assoc "routingtest" report.skipped_assignments);
-    Alcotest.(check bool) "refused complete lane is explicitly reported" true
-      (List.mem_assoc "librarian_exact" report.skipped_lanes);
-    let after = or_fail (Preset.capture ~base_path ~name:"after" ~description:"") in
-    Alcotest.(check (option string)) "refused route keeps the current assignment"
-      (Some "other") (List.assoc_opt "routingtest" after.assignments);
-    Alcotest.(check (option string)) "refused absent route remains absent"
-      None (List.assoc_opt "newkeeper" after.assignments);
-    let lane snapshot id = List.find (fun (lane : Preset.lane) ->
-      Preset.lane_key lane.owner = id) snapshot.Preset.lanes in
-    Alcotest.(check bool) "refused lane keeps its complete current declaration" true
-      (lane current "librarian_exact" = lane after "librarian_exact");
-    if accepted_siblings then begin
-      Alcotest.(check (option string)) "valid assignment still restores"
-        (Some "main") (List.assoc_opt "acceptedkeeper" after.assignments);
-      Alcotest.(check (option string)) "assignment absent from saved snapshot is removed"
-        None (List.assoc_opt "budgettest" after.assignments);
-      Alcotest.(check (list string)) "valid lane still restores"
-        ["runpod_mtp.qwen"] (lane after "hitl_auto_judge").slots
-    end else
-      Alcotest.(check string) "refused declarations leave the runtime file byte-identical"
-        baseline (Fs_compat.load_file path);
-    Alcotest.(check string) "restoration preserves the original saved bytes"
-      original (Fs_compat.load_file saved_path))
-;;
-
-let test_restore_preserves_a_healthy_assignment_when_saved_catalog_row_is_missing () =
-  with_runtime_catalog @@ fun () ->
-  with_base (fun ~base_path ~keepers:_ ~config ->
-    let path = Filename.concat config "runtime.toml" in
-    (* Only a runtime a table of its own declares loads without a catalog row. *)
-    let baseline = runtime_fixture ^
-      "\n[models.removed]\napi-name = \"removed\"\nmax-context = 64000\n[openai.removed]\n" in
-    write_file path baseline;
-    let current = or_fail (Preset.capture ~base_path ~name:"missing-catalog" ~description:"") in
-    let target = { current with assignments =
-      ["routingtest", "openai.removed"; "budgettest", "other"] } in
-    let candidate = Edited.runtime_text_with ~current_assignments:current.assignments
-      ~current_lanes:current.lanes ~assignments:target.assignments ~lanes:target.lanes baseline in
-    or_fail (Runtime.validate_config_text ~runtime_config_path:path candidate);
-    or_fail (Preset.save ~base_path target);
-    let report = or_fail (Preset.restore ~base_path target.name) in
-    (match report.runtime_result with
-     | Preset.Runtime_unchanged -> ()
-     | Preset.Runtime_committed _ -> Alcotest.fail "an unavailable saved route replaced the healthy route"
-     | Preset.Runtime_failed reason -> Alcotest.fail reason);
-    Alcotest.(check bool) "the unavailable saved assignment is reported" true
-      (List.mem_assoc "routingtest" report.skipped_assignments);
-    Alcotest.(check string) "the healthy current route and source remain untouched"
-      baseline (Fs_compat.load_file path))
-;;
-
-let test_saved_lane_request_settings_shape () =
-  with_runtime_catalog @@ fun () ->
-  with_base (fun ~base_path ~keepers:_ ~config ->
-    let path = Filename.concat config "runtime.toml" in
-    let librarian = "runtime.exact_output_lanes.librarian_exact" in
+    or_fail (Preset.save ~base_path (or_fail (Preset.capture ~base_path ~name:"jobs" ~description:"")));
     write_file path
-      (Edited.edit_table_bool
-         (Edited.edit_table_int runtime_fixture ~path:librarian
-            ~key:"max_output_tokens" ~value:4096)
-         ~path:librarian ~key:"thinking" ~value:false);
-    let saved = or_fail (Preset.capture ~base_path ~name:"settings" ~description:"") in
-    let lane_of (snapshot : Preset.snapshot) id =
-      List.find (fun (l : Preset.lane) -> Preset.lane_key l.Preset.owner = id) snapshot.Preset.lanes
-    in
-    Alcotest.(check (option int)) "capture reads the budget" (Some 4096)
-      (recorded_value (lane_of saved "librarian_exact").Preset.max_output_tokens);
-    Alcotest.(check (option bool)) "capture reads thinking" (Some false)
-      (recorded_value (lane_of saved "librarian_exact").Preset.thinking);
-    Alcotest.(check (option int)) "a lane that declares none captures none" None
-      (recorded_value (lane_of saved "hitl_auto_judge").Preset.max_output_tokens);
-    or_fail (Preset.save ~base_path saved);
-    let loaded = or_fail (Preset.load ~base_path "settings") in
-    Alcotest.(check bool) "the lanes read back as saved" true
-      (loaded.Preset.lanes = saved.Preset.lanes);
-    (* A lane that declares none is saved as null, not left out. *)
-    let runtime_json_path = Filename.concat (Preset.source_directory ~base_path saved) "runtime.json" in
-    let saved_lane id =
-      match Yojson.Safe.from_file runtime_json_path with
-      | `Assoc fields ->
-        (match List.assoc_opt "exact_output_lanes" fields with
-         | Some (`Assoc lanes) ->
-           (match List.assoc_opt id lanes with
-            | Some (`Assoc lane_fields) -> lane_fields
-            | _ -> Alcotest.failf "saved lane %s is missing" id)
-         | _ -> Alcotest.fail "saved lanes must be an object")
-      | _ -> Alcotest.fail "saved runtime must be an object"
-    in
-    Alcotest.(check bool) "an undeclared budget is written as null" true
-      (List.assoc_opt "max_output_tokens" (saved_lane "hitl_auto_judge") = Some `Null);
-    Alcotest.(check bool) "an undeclared thinking flag is written as null" true
-      (List.assoc_opt "thinking" (saved_lane "hitl_auto_judge") = Some `Null);
-    (* Missing settings preserve current declarations. Null still clears them;
-       malformed present values remain errors. *)
-    let runtime_json = Filename.concat (Preset.source_directory ~base_path saved) "runtime.json" in
-    let original = Yojson.Safe.from_file runtime_json in
-    let with_lane_fields change =
-      match original with
-      | `Assoc fields ->
-        `Assoc (List.map (fun (key, value) ->
-          if key <> "exact_output_lanes" then key, value else
-          key, (match value with
-            | `Assoc lanes -> `Assoc (List.map (fun (id, lane) ->
-              id, (match lane with
-                | `Assoc lane_fields -> `Assoc (change lane_fields)
-                | _ -> Alcotest.fail "saved lane must be an object")) lanes)
-            | _ -> Alcotest.fail "saved lanes must be an object")) fields)
-      | _ -> Alcotest.fail "saved runtime must be an object" in
-    List.iter (fun key ->
-      Yojson.Safe.to_file runtime_json
-        (with_lane_fields (fun fields -> List.remove_assoc key fields));
-      let loaded = or_fail (Preset.load ~base_path "settings") in
-      let lane = lane_of loaded "librarian_exact" in
-      Alcotest.(check bool) ("missing " ^ key ^ " is unrecorded") true
-        (if key = "max_output_tokens" then lane.max_output_tokens = Preset.Unrecorded
-         else lane.thinking = Preset.Unrecorded);
-      (* Listing, inspection and applying an old save all use the same reader. *)
-      Alcotest.(check bool) "the preset is selectable" true
-        (List.exists (fun (row : Preset.manifest) -> row.preset_name = "settings")
-          (Preset.list ~base_path).presets);
-      let original_bytes = Fs_compat.load_file runtime_json in
-      write_file path
-        (Edited.edit_table_bool
-          (Edited.edit_table_int runtime_fixture ~path:librarian
-             ~key:"max_output_tokens" ~value:8192)
-          ~path:librarian ~key:"thinking" ~value:true);
-      let report = or_fail (Preset.restore ~base_path "settings") in
-      (match report.runtime_result with
-       | Preset.Runtime_committed _ -> ()
-       | Preset.Runtime_unchanged -> Alcotest.fail "the recorded sibling drift must commit"
-       | Preset.Runtime_failed detail -> Alcotest.fail detail);
-      Alcotest.(check bool) "restore reports the preserved setting" true
-        (List.mem ("librarian_exact", key) report.preserved_lane_settings);
-      let current = or_fail (Preset.capture ~base_path ~name:"after" ~description:"") in
-      let current_lane = lane_of current "librarian_exact" in
-      Alcotest.(check bool) "missing setting keeps its current declaration" true
-        (if key = "max_output_tokens" then current_lane.max_output_tokens = Preset.Recorded (Some 8192)
-         else current_lane.thinking = Preset.Recorded (Some true));
-      Alcotest.(check bool) "recorded sibling restores its saved declaration" true
-        (if key = "max_output_tokens" then current_lane.thinking = Preset.Recorded (Some false)
-         else current_lane.max_output_tokens = Preset.Recorded (Some 4096));
-      Alcotest.(check bool) "restored saved intent matches durable settings" true
-        (or_fail (Preset.matches_saved_settings ~base_path loaded));
-      Alcotest.(check string) "restore leaves the original preset bytes intact"
-        original_bytes (Fs_compat.load_file runtime_json);
-      (* Re-saving a loaded snapshot must not turn 'not recorded' into null. *)
-      or_fail (Preset.save ~base_path loaded);
-      let reloaded = or_fail (Preset.load ~base_path "settings") in
-      Alcotest.(check bool) "save/load keeps the snapshot's intent" true
-        (reloaded.lanes = loaded.lanes))
-      [ "max_output_tokens"; "thinking" ];
-    List.iter (fun (label, key, bad) ->
-      Yojson.Safe.to_file runtime_json
-        (with_lane_fields (fun fields -> (key, bad) :: List.remove_assoc key fields));
-      match Preset.load ~base_path "settings" with
-      | Error detail ->
-        Alcotest.(check bool) (label ^ " is refused naming the key") true
-          (contains_substring detail key)
-      | Ok _ -> Alcotest.failf "%s was accepted" label)
-      [ "a string budget", "max_output_tokens", `String "4096"
-      ; "a zero budget", "max_output_tokens", `Int 0
-      ; "a negative budget", "max_output_tokens", `Int (-1)
-      ; "a string thinking flag", "thinking", `String "false"
-      ; "a cli_slots list beside slots", "cli_slots", `List [ `String "codex.codex" ] ])
-;;
+      (runtime_toml
+         ~jobs:
+           {|[runtime.exact_output_lanes.librarian_exact]
+enabled = false
 
-let test_unavailable_saved_lane_is_visible_and_skipped () =
-  with_base (fun ~base_path ~keepers:_ ~config ->
-    let snapshot = or_fail (Preset.capture ~base_path ~name:"with-unavailable" ~description:"") in
-    let unavailable =
-      { Preset.owner = Preset.Unavailable_lane "not_in_this_runtime"
-      ; enabled = true; slots = ["gone.model"]
-      ; max_output_tokens = Preset.Unrecorded; thinking = Preset.Recorded (Some false) } in
-    let snapshot = { snapshot with lanes = unavailable :: snapshot.lanes } in
-    or_fail (Preset.save ~base_path snapshot);
-    let loaded = or_fail (Preset.load ~base_path snapshot.name) in
-    Alcotest.(check bool) "unavailable contents survive save/load" true
-      (loaded.lanes = snapshot.lanes);
-    let before = Fs_compat.load_file (Filename.concat config "runtime.toml") in
-    let report = or_fail (Preset.restore ~base_path snapshot.name) in
-    Alcotest.(check bool) "unavailable lane is reported" true
-      (List.mem_assoc "not_in_this_runtime" report.skipped_lanes);
+[runtime.exact_output_lanes.verifier_exact]
+steps = [{ service = "claude-code", model = "claude-haiku-5-5" }]
+max_output_tokens = 2048
+|}
+         "assignments = { routingtest = \"light\", budgettest = \"light\" }\n");
+    let report = or_fail (Preset.restore ~base_path "jobs") in
     (match report.runtime_result with
-     | Preset.Runtime_unchanged -> ()
-     | Preset.Runtime_committed _ -> Alcotest.fail "unavailable lane must not trigger a write"
-     | Preset.Runtime_failed detail -> Alcotest.fail detail);
-    Alcotest.(check string) "runtime declarations remain byte-identical" before
-      (Fs_compat.load_file (Filename.concat config "runtime.toml"));
-    Alcotest.(check bool) "supported saved settings still match" true
-      (or_fail (Preset.matches_saved_settings ~base_path loaded)))
+     | Preset.Runtime_committed _ -> ()
+     | Preset.Runtime_failed reason -> Alcotest.fail reason
+     | Preset.Runtime_unchanged -> Alcotest.fail "the jobs of the file are not those of the preset");
+    let (_ : (string * string) list), restored =
+      or_fail (Preset.runtime_of_text (Fs_compat.load_file path))
+    in
+    same_jobs "every job is as the preset has it" jobs restored)
 ;;
 
-(* Schema version 2 names a lane's slots in one list. A version 1 preset
-   wrote a [cli_slots] key on every lane, so its manifest version is refused
-   before any lane key is read, naming the version it has and the one this
-   build reads. *)
-let test_a_version_1_preset_is_refused_naming_both_versions () =
+(* The job of the add-on is one the undo has no word on either. It stays: a
+   preset is not what puts an add-on there. *)
+let test_the_autosave_takes_back_the_jobs_a_restore_wrote () =
+  with_base (fun ~base_path ~keepers:_ ~config ->
+    let path = Filename.concat config "runtime.toml" in
+    or_fail (Preset.save ~base_path (or_fail (Preset.capture ~base_path ~name:"jobs" ~description:"")));
+    write_file path
+      (runtime_toml
+         ~jobs:"[runtime.exact_output_lanes.librarian_exact]\nenabled = false\n"
+         "assignments = { routingtest = \"light\", budgettest = \"light\" }\n");
+    let (_ : Preset.restore_report) = or_fail (Preset.restore ~base_path "jobs") in
+    let autosave = or_fail (Preset.load ~base_path Preset.autosave_name) in
+    Alcotest.(check (list string)) "the jobs named before the undo"
+      [ "hitl_auto_judge"; "verifier_exact" ]
+      (List.sort String.compare (or_fail (Preset.jobs_back_to_default ~base_path autosave)));
+    let undo = or_fail (Preset.restore ~base_path Preset.autosave_name) in
+    (match undo.runtime_result with
+     | Preset.Runtime_committed _ -> ()
+     | Preset.Runtime_failed reason -> Alcotest.fail reason
+     | Preset.Runtime_unchanged -> Alcotest.fail "the undo has jobs to take out");
+    let (_ : (string * string) list), left =
+      or_fail (Preset.runtime_of_text (Fs_compat.load_file path))
+    in
+    let of_an_addon (job : Runtime_models_edit.job) =
+      match job.owner with
+      | Addon _ -> true
+      | Builtin _ -> false
+    in
+    same_jobs "what the file said before, and the job of the add-on"
+      (job (Builtin Librarian) ~enabled:false :: List.filter of_an_addon jobs)
+      left)
+;;
+
+let test_a_refused_restore_leaves_the_file_as_it_was () =
+  List.iter (fun (label, refused, refusal) ->
+    with_base (fun ~base_path ~keepers:_ ~config ->
+      let saved = or_fail (Preset.capture ~base_path ~name:"refused" ~description:"") in
+      (* A change the file can take goes with the one it cannot. *)
+      or_fail (Preset.save ~base_path (refused { saved with assignments = [ "routingtest", "main" ] }));
+      let report = or_fail (Preset.restore ~base_path "refused") in
+      (match report.runtime_result with
+       | Preset.Runtime_failed reason ->
+         Alcotest.(check string) (label ^ " is the reason")
+           (Runtime_models_wire.refusal_text refusal) reason
+       | Preset.Runtime_committed _ | Preset.Runtime_unchanged ->
+         Alcotest.failf "%s was not refused" label);
+      Alcotest.(check string) (label ^ " leaves the file as it was") runtime_fixture
+        (Fs_compat.load_file (Filename.concat config "runtime.toml"))))
+    [ ( "an order the file does not have"
+      , (fun (saved : Preset.snapshot) ->
+          { saved with assignments = ("newkeeper", "gone") :: saved.assignments })
+      , Runtime_models_edit.Order_absent "gone" )
+    ; ( "a job no account answers"
+      , (fun saved ->
+          { saved with lanes = [ job (Builtin Librarian) ~steps:[ step "codex" "gpt-6.2-sol" ] ] })
+      , Nobody_answers { place = Job (Builtin Librarian); step = None } )
+    ]
+;;
+
+(* Version 3 keeps the steps of a job. The one before kept runtime ids. *)
+let test_a_version_2_preset_is_refused_naming_both_versions () =
   with_base (fun ~base_path ~keepers:_ ~config:_ ->
     let snapshot = or_fail (Preset.capture ~base_path ~name:"before-cut" ~description:"") in
     or_fail (Preset.save ~base_path snapshot);
     let manifest = Filename.concat (Preset.source_directory ~base_path snapshot) "manifest.json" in
     (match Yojson.Safe.from_file manifest with
      | `Assoc fields ->
-       Alcotest.(check bool) "this build writes schema_version 2" true
-         (List.assoc_opt "schema_version" fields = Some (`Int 2));
        Yojson.Safe.to_file manifest
-         (`Assoc (("schema_version", `Int 1) :: List.remove_assoc "schema_version" fields))
+         (`Assoc (("schema_version", `Int 2) :: List.remove_assoc "schema_version" fields))
      | _ -> Alcotest.fail "a saved manifest must be an object");
     match Preset.load ~base_path "before-cut" with
-    | Ok _ -> Alcotest.fail "a schema_version 1 preset loaded"
+    | Ok _ -> Alcotest.fail "a schema_version 2 preset loaded"
     | Error detail ->
       Alcotest.(check bool) "names the version it has" true
-        (contains_substring detail "schema_version 1");
+        (contains_substring detail "schema_version 2");
       Alcotest.(check bool) "names the version this build reads" true
-        (contains_substring detail "reads 2"))
-;;
-
-let test_saved_lane_activity_shape () =
-  with_base (fun ~base_path ~keepers:_ ~config:_ ->
-    let snapshot = or_fail (Preset.capture ~base_path ~name:"activity-shape" ~description:"") in
-    or_fail (Preset.save ~base_path snapshot);
-    let path = Filename.concat (Preset.source_directory ~base_path snapshot) "runtime.json" in
-    let original = Yojson.Safe.from_file path in
-    let with_activity enabled =
-      match original with
-      | `Assoc fields -> `Assoc (List.map (fun (key, value) ->
-        if key <> "exact_output_lanes" then key, value else
-        key, (match value with
-          | `Assoc lanes -> `Assoc (List.map (fun (id, lane) ->
-            id, (match lane with
-              | `Assoc fields -> `Assoc (enabled @ List.remove_assoc "enabled" fields)
-              | _ -> Alcotest.fail "saved lane must be an object")) lanes)
-          | _ -> Alcotest.fail "saved lanes must be an object")) fields)
-      | _ -> Alcotest.fail "saved runtime must be an object" in
-    (* Every schema_version 2 lane carries [enabled]: one without it is
-       refused naming the key, not read as live. *)
-    Yojson.Safe.to_file path (with_activity []);
-    (match Preset.load ~base_path "activity-shape" with
-     | Error detail ->
-       Alcotest.(check bool) "a lane without activity is refused naming the key" true
-         (contains_substring detail "enabled")
-     | Ok _ -> Alcotest.fail "a lane without activity loaded");
-    (* A present value that is not a boolean is still refused, not coerced. *)
-    Yojson.Safe.to_file path (with_activity ["enabled", `String "false"]);
-    match Preset.load ~base_path "activity-shape" with
-    | Error _ -> ()
-    | Ok _ -> Alcotest.fail "mistyped activity was coerced")
-;;
-
-let test_restore_preserves_lane_activity_and_autosave () =
-  let open Alcotest in
-  with_runtime_catalog @@ fun () ->
-  List.iter (fun saved_enabled ->
-    with_base (fun ~base_path ~keepers:_ ~config ->
-      let path = Filename.concat config "runtime.toml" in
-      let fixture = Edited.edit_table_multiline_array
-        runtime_fixture
-        ~path:"runtime.exact_output_lanes.librarian_exact" ~key:"slots"
-        ~values:["openai.gpt"; "runpod_mtp.qwen"] in
-      let rec add_note = function
-        | line :: rest when String.trim line = "slots = [" ->
-          line :: "  # retained candidate note" :: rest
-        | line :: rest -> line :: add_note rest
-        | [] -> fail "fixture has no candidate array" in
-      let fixture = String.concat "\n" (add_note (String.split_on_char '\n' fixture)) in
-      let set_activity enabled =
-        write_file path (Edited.edit_table_bool fixture
-          ~path:"runtime.exact_output_lanes.librarian_exact" ~key:"enabled" ~value:enabled)
-      in
-      set_activity saved_enabled;
-      let saved = or_fail (Preset.capture ~base_path ~name:"activity" ~description:"") in
-      or_fail (Preset.save ~base_path saved);
-      let loaded = or_fail (Preset.load ~base_path "activity") in
-      let librarian lanes = List.find (fun (lane : Preset.lane) -> (Preset.lane_key lane.owner) = "librarian_exact") lanes in
-      check bool "saved activity survives preset JSON" saved_enabled (librarian loaded.lanes).enabled;
-      set_activity (not saved_enabled);
-      check bool "same candidates with changed activity are a drift" false
-        (or_fail (Preset.matches_saved_settings ~base_path loaded));
-      let report = or_fail (Preset.restore ~base_path "activity") in
-      (match report.runtime_result with
-       | Preset.Runtime_committed _ -> ()
-       | Preset.Runtime_unchanged -> fail "activity drift must commit"
-       | Preset.Runtime_failed error -> fail error);
-      let restored = or_fail (Preset.capture ~base_path ~name:"restored" ~description:"") in
-      check bool "restore reinstates the saved activity" saved_enabled (librarian restored.lanes).enabled;
-      check bool "activity-only restore preserves candidate notes" true
-        (contains_substring (Fs_compat.load_file path) "# retained candidate note");
-      check (list string) "restore retains exactly the candidates"
-        (librarian saved.lanes).slots (librarian restored.lanes).slots;
-      let autosave = or_fail (Preset.load ~base_path report.autosave) in
-      check bool "autosave retains pre-restore activity" (not saved_enabled)
-        (librarian autosave.lanes).enabled)) [false; true]
+        (contains_substring detail "reads 3"))
 ;;
 
 (* The overrides file is read through [Fs_compat], so inside Eio the read runs
@@ -1524,11 +1147,7 @@ let test_default_baseline_missing_or_invalid () =
    and finish, after which the first overwrites only its runtime routing. *)
 let test_overlapping_restores_preserve_the_full_preceding_state () =
   let open Alcotest in
-  with_runtime_catalog @@ fun () ->
-  with_base (fun ~base_path ~keepers:_ ~config ->
-    let runtime_config_path = Filename.concat config "runtime.toml" in
-    write_file runtime_config_path
-      runtime_fixture;
+  with_base (fun ~base_path ~keepers:_ ~config:_ ->
     set_override ~base_path "Initial prompt.";
     let initial = or_fail (Preset.capture ~base_path ~name:"initial" ~description:"") in
     let snapshot ~name ~prompt ~instructions ~runtime =
@@ -1539,7 +1158,7 @@ let test_overlapping_restores_preserve_the_full_preceding_state () =
     let first_target = snapshot ~name:"first" ~prompt:"First prompt."
       ~instructions:"First keeper." ~runtime:"main" in
     let second_target = snapshot ~name:"second" ~prompt:"Second prompt."
-      ~instructions:"Second keeper." ~runtime:"other" in
+      ~instructions:"Second keeper." ~runtime:"light" in
     or_fail (Preset.save ~base_path first_target);
     or_fail (Preset.save ~base_path second_target);
     let mutex = Mutex.create () and changed = Condition.create () in
@@ -1549,12 +1168,12 @@ let test_overlapping_restores_preserve_the_full_preceding_state () =
       Atomic.set flag true;
       Mutex.protect mutex (fun () -> Condition.broadcast changed)
     in
-    let commit ~(observation : Runtime.config_observation) text =
+    let commit ~observation changes =
       Mutex.protect mutex (fun () ->
         writer_entered := true;
         Condition.broadcast changed;
         while not !release_writer do Condition.wait changed mutex done);
-      Runtime.save_config_text ~runtime_config_path:observation.path text
+      Preset.For_testing.commit_runtime_restore ~observation changes
     in
     let first = Domain.spawn (fun () ->
       Fun.protect ~finally:(finished first_done) (fun () ->
@@ -1597,18 +1216,15 @@ let test_overlapping_restores_preserve_the_full_preceding_state () =
 ;;
 
 let test_restore_preserves_concurrent_runtime_edit () =
-  with_runtime_catalog @@ fun () ->
   with_base (fun ~base_path ~keepers:_ ~config ->
     let path = Filename.concat config "runtime.toml" in
-    let initial = runtime_fixture in
-    write_file path initial;
     let target = or_fail (Preset.capture ~base_path ~name:"race" ~description:"") in
     or_fail (Preset.save ~base_path
       { target with Preset.assignments = ["routingtest", "main"] });
-    let concurrent = initial ^ "\n# an edit made while restore was preparing\n" in
-    let commit ~observation text =
+    let concurrent = runtime_fixture ^ "\n# an edit made while restore was preparing\n" in
+    let commit ~observation changes =
       ignore (or_fail (Runtime.edit_config_text ~runtime_config_path:path (fun _ -> concurrent)));
-      Preset.For_testing.commit_runtime_restore ~observation text
+      Preset.For_testing.commit_runtime_restore ~observation changes
     in
     let report = or_fail (Preset.For_testing.restore_with_config_commit ~commit ~base_path "race") in
     (match report.runtime_result with
@@ -1623,27 +1239,25 @@ let test_restore_preserves_concurrent_runtime_edit () =
    neither that warning nor a decoder error may replay the restore. *)
 let test_restore_retains_visible_commit_observation ~sync_fails () =
   let open Alcotest in
-  with_runtime_catalog @@ fun () ->
   with_base (fun ~base_path ~keepers:_ ~config ->
     let path = Filename.concat config "runtime.toml" in
-    let baseline = runtime_fixture in
-    write_file path baseline;
     let target = or_fail (Preset.capture ~base_path ~name:"commit-proof" ~description:"") in
     or_fail (Preset.save ~base_path target);
-    let drifted = Edited.runtime_text_with
-      ~current_assignments:target.assignments ~current_lanes:target.lanes
-      ~assignments:["routingtest", "main"] ~lanes:target.lanes baseline in
+    let drifted = runtime_toml "assignments = { routingtest = \"main\" }\n" in
     ignore (or_fail (Runtime.save_config_text ~runtime_config_path:path drifted));
     let before = or_fail (Preset.capture ~base_path ~name:"before" ~description:"") in
     let calls = ref 0 and syncs = ref 0 and observed = ref None in
-    let commit ~(observation : Runtime.config_observation) text =
+    let commit ~(observation : Runtime.config_observation) changes =
       incr calls;
       let outcome =
         if sync_fails then
+          let content = Fs_compat.load_file observation.path in
+          let current = Result.get_ok (Runtime_toml.parse_string content) in
+          let plan = Result.get_ok (Runtime_models_edit.plan ~content current changes) in
           Runtime.For_testing.save_config_text_with_sync_parent ~runtime_config_path:observation.path
             ~sync_parent:(fun _ -> incr syncs;
-              raise (Unix.Unix_error (Unix.EIO, "fsync", "preset commit fixture"))) text
-        else Runtime.save_config_text ~runtime_config_path:observation.path text
+              raise (Unix.Unix_error (Unix.EIO, "fsync", "preset commit fixture"))) plan.text
+        else Preset.For_testing.commit_runtime_restore ~observation changes
       in
       (match outcome with Ok receipt -> observed := Some receipt | Error _ -> ());
       outcome
@@ -1665,7 +1279,7 @@ let test_restore_retains_visible_commit_observation ~sync_fails () =
       | Runtime.Durable, true | Runtime.Durability_unconfirmed _, false ->
         fail "durability must match actual sync outcome"
     in
-    check (option string) "visible replacement publishes saved routing" (Some "other")
+    check (option string) "visible replacement publishes saved routing" (Some "light")
       (Runtime.runtime_id_for_keeper "routingtest");
     check (list (pair string string)) "new file has saved assignments" target.assignments
       (or_fail (Preset.runtime_of_text (Fs_compat.load_file path)) |> fst);
@@ -1745,12 +1359,8 @@ let () =
         ; Alcotest.test_case "unreadable baseline cannot block preset capture or restore" `Quick
             test_unreadable_default_does_not_block_preset_operations
         ; Alcotest.test_case "missing baseline is unknown; corrupt hashes are refused" `Quick test_default_baseline_missing_or_invalid
-        ; Alcotest.test_case "missing or mistyped lane activity is refused" `Quick test_saved_lane_activity_shape
-        ; Alcotest.test_case "a schema_version 1 preset is refused naming both versions" `Quick
-            test_a_version_1_preset_is_refused_naming_both_versions
-        ; Alcotest.test_case "unavailable saved lane stays visible without mutation" `Quick
-            test_unavailable_saved_lane_is_visible_and_skipped
-        ; Alcotest.test_case "activity restore and autosave roundtrip" `Quick test_restore_preserves_lane_activity_and_autosave
+        ; Alcotest.test_case "a schema_version 2 preset is refused naming both versions" `Quick
+            test_a_version_2_preset_is_refused_naming_both_versions
         ; Alcotest.test_case "capture, save, load, list round trip" `Quick
             test_capture_save_load_round_trip
         ; Alcotest.test_case "an invalid name is refused" `Quick test_invalid_name_is_refused
@@ -1774,24 +1384,14 @@ let () =
             test_a_restore_spares_instructions_the_autosave_lacks
         ; Alcotest.test_case "preset restores dotted and inline assignments" `Quick
             test_restore_edits_assignments_in_their_original_toml_layout
+        ; Alcotest.test_case "restore brings back what the file said of its jobs" `Quick
+            test_restore_brings_back_what_the_file_said_of_its_jobs
+        ; Alcotest.test_case "the autosave takes back the jobs a restore wrote" `Quick
+            test_the_autosave_takes_back_the_jobs_a_restore_wrote
+        ; Alcotest.test_case "a refused restore leaves the file as it was" `Quick
+            test_a_refused_restore_leaves_the_file_as_it_was
         ; Alcotest.test_case "restore preserves manifest while journal retained" `Quick
             test_restore_preserves_manifest_while_journal_retained
-        ; Alcotest.test_case "the runtime.toml text transform keeps every other line" `Quick
-            test_runtime_text_transform
-        ; Alcotest.test_case "the runtime.toml text carries add-on lanes" `Quick
-            test_runtime_text_carries_addon_lanes
-        ; Alcotest.test_case "a job that lists steps is not captured" `Quick
-            test_a_job_that_lists_steps_is_not_captured
-        ; Alcotest.test_case "the runtime.toml text carries the lane request settings" `Quick
-            test_runtime_text_carries_the_lane_request_settings
-        ; Alcotest.test_case "saved lane settings restore; unrecorded settings preserve current values" `Quick
-            test_saved_lane_request_settings_shape
-        ; Alcotest.test_case "refused routes preserve current values while valid siblings restore" `Quick
-            (test_restore_keeps_refused_runtime_declarations ~accepted_siblings:true)
-        ; Alcotest.test_case "refused routes alone do not change the runtime file" `Quick
-            (test_restore_keeps_refused_runtime_declarations ~accepted_siblings:false)
-        ; Alcotest.test_case "catalog-missing saved route cannot replace a healthy assignment" `Quick
-            test_restore_preserves_a_healthy_assignment_when_saved_catalog_row_is_missing
         ; Alcotest.test_case "an override written against an older default still restores" `Quick
             test_override_written_against_an_older_default_still_restores
         ; Alcotest.test_case "an override that cannot render is skipped with the reason" `Quick

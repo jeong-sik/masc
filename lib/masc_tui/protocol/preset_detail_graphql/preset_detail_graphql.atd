@@ -67,6 +67,7 @@ type preset_detail_found = {
   preset : preset_snapshot;
   directory : string;
   saved_settings <json name="savedSettings"> : preset_saved_settings;
+  jobs_back_to_default <json name="jobsBackToDefault"> : string list nullable;
   default_prompts <json name="defaultPrompts"> : preset_default_prompts;
 }
 

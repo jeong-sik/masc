@@ -5709,12 +5709,18 @@ type preset_detail = {
   keeper_files : string list;
   assignments : (string * string) list;
   lane_ids : string list;
+  jobs_back_to_default : string list option;
 }
+
+type preset_runtime_outcome =
+  | Preset_runtime_unchanged
+  | Preset_runtime_committed
+  | Preset_runtime_failed of string
 
 type preset_restore_report = {
   restored : string;
   autosave : string;
-  runtime_status : string;
+  runtime_outcome : preset_runtime_outcome;
   overrides_applied_count : int;
   instructions_applied_count : int;
   skipped_count : int;
@@ -5876,6 +5882,7 @@ let decode_preset_detail_read json =
              keeper_files;
              assignments;
              lane_ids;
+             jobs_back_to_default = found.jobs_back_to_default;
            })
 
 let decode_preset_detail json =
@@ -5886,6 +5893,18 @@ let decode_preset_detail json =
       Error (Printf.sprintf "preset %S not found" name)
   | Preset_detail_unavailable { name; reason } ->
       Error (Printf.sprintf "preset %S unavailable: %s" name reason)
+
+let preset_runtime_outcome rep =
+  let* runtime = required_object_field rep "runtime" in
+  let* status = required_nonblank_string runtime "status" in
+  match status with
+  | "unchanged" -> Ok Preset_runtime_unchanged
+  | "committed" -> Ok Preset_runtime_committed
+  | "failed" ->
+      let* reason = required_nonblank_string runtime "error" in
+      Ok (Preset_runtime_failed reason)
+  | other ->
+      Error (Printf.sprintf "runtime.status: a restore does not end in %S" other)
 
 let decode_preset_restore_report json =
   let* _, body = unwrap_v2_or_raw json in
@@ -5901,14 +5920,7 @@ let decode_preset_restore_report json =
     | Ok (Some s) -> s
     | Ok None | Error _ -> "_autosave"
   in
-  let runtime_status =
-    match optional_object_field rep "runtime" with
-    | Ok (Some rt) -> (
-        match optional_nonblank_string rt "status" with
-        | Ok (Some s) -> s
-        | Ok None | Error _ -> "unknown")
-    | Ok None | Error _ -> "unknown"
-  in
+  let* runtime_outcome = preset_runtime_outcome rep in
   let part_counts key =
     match optional_object_field rep key with
     | Ok (Some obj) ->
@@ -5927,24 +5939,14 @@ let decode_preset_restore_report json =
   in
   let ov_app, ov_skp = part_counts "prompt_overrides" in
   let in_app, in_skp = part_counts "instructions" in
-  let sk_lanes =
-    match optional_list_field rep "skipped_lanes" with
-    | Ok xs -> List.length xs
-    | Error _ -> 0
-  in
-  let sk_asgn =
-    match optional_list_field rep "skipped_assignments" with
-    | Ok xs -> List.length xs
-    | Error _ -> 0
-  in
   Ok
     {
       restored;
       autosave;
-      runtime_status;
+      runtime_outcome;
       overrides_applied_count = ov_app;
       instructions_applied_count = in_app;
-      skipped_count = ov_skp + in_skp + sk_lanes + sk_asgn;
+      skipped_count = ov_skp + in_skp;
     }
 
 type runtime_param_item = {

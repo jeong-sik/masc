@@ -1582,12 +1582,20 @@ type preset_detail = {
   keeper_files : string list;
   assignments : (string * string) list;
   lane_ids : string list;
+  jobs_back_to_default : string list option;
+    (** The jobs whose settings a restore takes away. [None] when the server
+        could not read runtime.toml. *)
 }
+
+type preset_runtime_outcome =
+  | Preset_runtime_unchanged
+  | Preset_runtime_committed
+  | Preset_runtime_failed of string  (** Why the file stands as it was. *)
 
 type preset_restore_report = {
   restored : string;
   autosave : string;
-  runtime_status : string;
+  runtime_outcome : preset_runtime_outcome;
   overrides_applied_count : int;
   instructions_applied_count : int;
   skipped_count : int;

@@ -10027,16 +10027,19 @@ let test_wave4_layer3_wire_codecs () =
                     "lanes": [{ "laneId": "verifier_exact" }]
                   },
                   "directory": "/tmp/.masc/presets/baseline",
-                  "savedSettings": { "status": "MATCHES", "reason": null },
+                  "savedSettings": { "status": "DIFFERS", "reason": null },
+                  "jobsBackToDefault": ["librarian_exact"],
                   "defaultPrompts": { "status": "MATCHES", "changes": [] }
                 }
               }
             }|}))
   in
-  Alcotest.(check string) "preset detail saved_settings" "matches"
+  Alcotest.(check string) "preset detail saved_settings" "differs"
     pdet.saved_settings_status;
   Alcotest.(check (list string)) "preset detail lane_ids" [ "verifier_exact" ]
     pdet.lane_ids;
+  Alcotest.(check (option (list string))) "the jobs a restore sets back"
+    (Some [ "librarian_exact" ]) pdet.jobs_back_to_default;
   let prep =
     expect_ok "decode_preset_restore_report"
       (Wire_runtime.decode_preset_restore_report
@@ -10048,14 +10051,13 @@ let test_wave4_layer3_wire_codecs () =
                 "autosave": "_autosave",
                 "prompt_overrides": { "applied": ["a"], "skipped": [] },
                 "instructions": { "applied": ["alpha"], "skipped": [] },
-                "runtime": { "status": "committed" },
-                "skipped_lanes": [],
-                "skipped_assignments": []
+                "runtime": { "status": "failed", "error": "no order is called \"gone\"" }
               }
             }|}))
   in
-  Alcotest.(check string) "preset restore runtime_status" "committed"
-    prep.runtime_status;
+  Alcotest.(check bool) "preset restore says why the file was left" true
+    (prep.runtime_outcome
+    = Wire_runtime.Preset_runtime_failed "no order is called \"gone\"");
   (* 6. Runtime params *)
   let params =
     expect_ok "decode_runtime_params"

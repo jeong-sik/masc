@@ -10,7 +10,8 @@
      operator's: everyone who reads the workspace state reads a preset, and
      that text is its owner's.
    - [\[runtime.assignments\]] and [\[runtime.exact_output_lanes.*\]] of
-     runtime.toml — keeper routing, and the librarian / judge lanes.
+     runtime.toml — keeper routing, and what the file says of the internal
+     jobs.
 
    A preset lives under [<base>/.masc/presets/<name>/]: [manifest.json],
    [prompt_overrides.json] (the same envelope as the live file),
@@ -18,35 +19,16 @@
 
    A restore writes the three surfaces through their existing paths, so they
    take effect at three different moments; the report names each:
-   overrides at once, instructions at the keeper's next up, runtime through
-   the runtime.toml commit path (whose receipt separately reports exact-output
+   overrides at once, instructions at the keeper's next up, runtime as one
+   save of the model settings (whose receipt separately reports exact-output
    registry application). The current state is saved first as [_autosave], over the one
    the previous restore left. *)
 
 open Result.Syntax
 
 module Override = Prompt_override_persistence
-
-type 'a saved_setting = Unrecorded | Recorded of 'a option
-
-type lane_owner =
-  | Current_lane of Runtime_schema.exact_lane_owner
-  | Unavailable_lane of string
-
-let lane_key = function
-  | Current_lane owner -> Runtime_schema.exact_lane_key owner
-  | Unavailable_lane key -> key
-;;
-
-(* A saved null removes a declaration. A setting the snapshot never recorded
-   leaves the current declaration alone; it is not an instruction to clear it. *)
-type lane =
-  { owner : lane_owner
-  ; enabled : bool
-  ; slots : string list
-  ; max_output_tokens : int saved_setting
-  ; thinking : bool saved_setting
-  }
+module Models = Runtime_models_edit
+module Wire = Runtime_models_wire
 
 type snapshot =
   { name : string
@@ -55,7 +37,7 @@ type snapshot =
   ; prompt_overrides : Override.entry list
   ; instructions : (string * string) list
   ; assignments : (string * string) list
-  ; lanes : lane list
+  ; lanes : Models.job list
   ; default_revisions : (string * string) list option
   }
 
@@ -97,16 +79,11 @@ type restore_report =
   ; instructions_result : part_result
   ; runtime_result : runtime_result
   ; default_comparison : default_comparison
-  ; preserved_lane_settings : (string * string) list
-  ; skipped_lanes : (string * string) list
-  ; skipped_assignments : (string * string) list
   }
 
-(* 2: a lane names its slots in one list (RFC
-   exact-lane-walks-one-slot-list). A version 1 [runtime.json] carries a
-   [cli_slots] key on every lane, so its [manifest.json] version is refused
-   before the lane keys are read. *)
-let schema_version = 2
+(* Raised with every change of what the files of a preset say. A preset of
+   another version is refused by its [manifest.json], before the rest is read. *)
+let schema_version = 3
 let manifest_file = "manifest.json"
 let runtime_file = "runtime.json"
 let instructions_dir = "instructions"
@@ -244,38 +221,12 @@ let manifest_to_json (m : manifest) : Yojson.Safe.t =
     ]
 ;;
 
+let lanes_to_json lanes : Yojson.Safe.t = `List (List.map Wire.job_to_yojson lanes)
+
 (* Everything a preset would change, so an operator can read one before
    applying it. The manifest counts things; this names them. Restoring
    without being able to look is how a preset with ten keepers gets applied
    over a workspace that has fourteen. *)
-let setting_field key encode = function
-  | Unrecorded -> []
-  | Recorded value -> [key, Json_util.option_to_yojson encode value]
-;;
-
-let preserved_lane_settings lanes =
-  List.concat_map (fun lane ->
-    let id = lane_key lane.owner in
-    (match lane.max_output_tokens with Unrecorded -> [id, "max_output_tokens"] | Recorded _ -> [])
-    @ (match lane.thinking with Unrecorded -> [id, "thinking"] | Recorded _ -> [])) lanes
-;;
-
-let preserved_settings_json settings =
-  `List (List.map (fun (lane, setting) ->
-    `Assoc ["lane", `String lane; "setting", `String setting]) settings)
-;;
-
-let skipped_lanes lanes =
-  List.filter_map (fun lane -> match lane.owner with
-    | Current_lane _ -> None
-    | Unavailable_lane id -> Some (id, "lane is unavailable in this runtime; no declaration is changed")) lanes
-;;
-
-let skipped_lanes_json rows =
-  `List (List.map (fun (lane, reason) ->
-    `Assoc ["lane", `String lane; "reason", `String reason]) rows)
-;;
-
 let snapshot_to_json (s : snapshot) : Yojson.Safe.t =
   `Assoc
     [ "schema_version", `Int schema_version
@@ -283,8 +234,6 @@ let snapshot_to_json (s : snapshot) : Yojson.Safe.t =
     ; "description", `String s.description
     ; "created_at", `String s.created_at
     ; "default_revisions", default_revisions_json s.default_revisions
-    ; "preserved_lane_settings", preserved_settings_json (preserved_lane_settings s.lanes)
-    ; "skipped_lanes", skipped_lanes_json (skipped_lanes s.lanes)
     ; ( "prompt_overrides"
       , `List
           (List.map
@@ -313,19 +262,7 @@ let snapshot_to_json (s : snapshot) : Yojson.Safe.t =
              (fun (keeper, runtime) ->
                `Assoc [ "keeper", `String keeper; "runtime", `String runtime ])
              s.assignments) )
-    ; ( "lanes"
-      , `List
-          (List.map
-             (fun (l : lane) ->
-               `Assoc
-                 ([ "id", `String (lane_key l.owner)
-                 ; "available", `Bool (match l.owner with Current_lane _ -> true | Unavailable_lane _ -> false)
-                 ; "enabled", `Bool l.enabled
-                 ; "slots", strings l.slots
-                 ]
-                 @ setting_field "max_output_tokens" (fun n -> `Int n) l.max_output_tokens
-                 @ setting_field "thinking" (fun flag -> `Bool flag) l.thinking))
-             s.lanes) )
+    ; "lanes", lanes_to_json s.lanes
     ]
 ;;
 
@@ -390,18 +327,7 @@ let runtime_to_json ~assignments ~lanes : Yojson.Safe.t =
   `Assoc
     [ ( "assignments"
       , `Assoc (List.map (fun (keeper, runtime_id) -> keeper, `String runtime_id) assignments) )
-    ; ( "exact_output_lanes"
-      , `Assoc
-          (List.map
-             (fun lane ->
-               ( lane_key lane.owner
-               , `Assoc
-                   ([ "enabled", `Bool lane.enabled
-                   ; "slots", strings lane.slots
-                   ]
-                   @ setting_field "max_output_tokens" (fun n -> `Int n) lane.max_output_tokens
-                   @ setting_field "thinking" (fun flag -> `Bool flag) lane.thinking) ))
-             lanes) )
+    ; "exact_output_lanes", lanes_to_json lanes
     ]
 ;;
 
@@ -425,66 +351,9 @@ let runtime_of_json (json : Yojson.Safe.t) =
     in
     let* lanes =
       match List.assoc_opt "exact_output_lanes" fields with
-      | Some (`Assoc pairs) ->
-        List.fold_left
-          (fun acc (id, value) ->
-            let* acc = acc in
-            match value with
-            | `Assoc lane_fields ->
-              (* A lane names its slots in one list, and the runtime table
-                 says what each one is, so a key outside these is refused
-                 rather than read as something else. *)
-              let* () =
-                match
-                  List.find_opt
-                    (fun (key, _) ->
-                       not (List.mem key [ "enabled"; "slots"; "max_output_tokens"; "thinking" ]))
-                    lane_fields
-                with
-                | None -> Ok ()
-                | Some (key, _) ->
-                  Error
-                    (Printf.sprintf
-                       "lane %s has unknown key %S; expected enabled, slots, max_output_tokens or thinking"
-                       id
-                       key)
-              in
-              (* Every schema_version 2 lane carries [enabled]. *)
-              let* enabled =
-                match List.assoc_opt "enabled" lane_fields with
-                | Some (`Bool enabled) -> Ok enabled
-                | None -> Error ("lane " ^ id ^ " has no enabled")
-                | Some _ -> Error ("lane " ^ id ^ " enabled must be a boolean")
-              in
-              let* slots = string_list_field lane_fields "slots" in
-              let owner =
-                match Runtime_schema.exact_lane_owner_of_key id with
-                | Some owner -> Current_lane owner
-                | None -> Unavailable_lane id
-              in
-              (* Missing, null and a value have distinct restore intentions.
-                 Malformed present values are still refused. *)
-              let* max_output_tokens =
-                match List.assoc_opt "max_output_tokens" lane_fields with
-                | None -> Ok Unrecorded
-                | Some `Null -> Ok (Recorded None)
-                | Some (`Int n) when n > 0 -> Ok (Recorded (Some n))
-                | Some _ ->
-                  Error ("lane " ^ id ^ " max_output_tokens must be a positive integer or null")
-              in
-              let* thinking =
-                match List.assoc_opt "thinking" lane_fields with
-                | None -> Ok Unrecorded
-                | Some `Null -> Ok (Recorded None)
-                | Some (`Bool flag) -> Ok (Recorded (Some flag))
-                | Some _ -> Error ("lane " ^ id ^ " thinking must be a boolean or null")
-              in
-              Ok ({ owner; enabled; slots; max_output_tokens; thinking } :: acc)
-            | _ -> Error ("lane " ^ id ^ " must be an object"))
-          (Ok [])
-          pairs
-        |> Result.map List.rev
-      | Some _ -> Error "exact_output_lanes must be an object"
+      | Some (`List items) ->
+        Json_decode_fields.decode_list "exact_output_lanes" Wire.job_of_yojson items
+      | Some _ -> Error "exact_output_lanes must be a list"
       | None -> Error "exact_output_lanes missing"
     in
     Ok (assignments, lanes)
@@ -530,10 +399,6 @@ let report_to_json (r : restore_report) : Yojson.Safe.t =
     ; "instructions", part_to_json ~timing:"keeper_restart" r.instructions_result
     ; "runtime", runtime
     ; "default_prompts", default_comparison_to_json r.default_comparison
-    ; "preserved_lane_settings", preserved_settings_json r.preserved_lane_settings
-    ; "skipped_lanes", skipped_lanes_json r.skipped_lanes
-    ; "skipped_assignments", `List (List.map (fun (keeper, reason) ->
-        `Assoc ["keeper", `String keeper; "reason", `String reason]) r.skipped_assignments)
     ]
 ;;
 
@@ -608,35 +473,22 @@ let parse_error_line (e : Runtime_toml.parse_error) =
   e.Runtime_toml.path ^ ": " ^ e.Runtime_toml.message
 ;;
 
+(* A job that names runtimes has no steps to keep. Leaving it out would say
+   that the file has nothing on it. *)
 let runtime_of_text text =
-  match Runtime_toml.parse_string text with
-  | Error errors -> Error (String.concat "; " (List.map parse_error_line errors))
-  | Ok (config : Runtime_schema.config) ->
-    let lanes =
-      List.filter_map
-        (* Every field of the declaration is named, so a field added to it is a
-           compile error here until the preset decides how to keep it. *)
-        (fun
-          ({ Runtime_schema.owner
-           ; enabled
-           ; steps = _
-           ; slot_ids
-           ; max_output_tokens
-           ; thinking
-           } as job)
-        ->
-          match Runtime_schema.models_of_job job with
-          (* The runtime ids of such a job come from its steps, or from those
-             of the default order. Saved as slots, they would be written beside
-             the steps on restore, or in place of following the order. *)
-          | Steps _ -> None
-          | Runtime_ids _ | No_model ->
-            Some
-              { owner = Current_lane owner; enabled; slots = slot_ids
-              ; max_output_tokens = Recorded max_output_tokens; thinking = Recorded thinking })
-        config.Runtime_schema.exact_output_lane_decls
-    in
-    Ok (config.Runtime_schema.keeper_assignments, lanes)
+  let* config =
+    Runtime_toml.parse_string text
+    |> Result.map_error (fun errors ->
+      "it does not parse: " ^ String.concat "; " (List.map parse_error_line errors))
+  in
+  let lanes = Models.stated_jobs config in
+  match List.filter (fun (job : Models.job) -> job.names_runtimes) lanes with
+  | [] -> Ok (config.keeper_assignments, lanes)
+  | _ :: _ as unkept ->
+    let table (job : Models.job) = Runtime_schema.exact_lane_table_name job.owner in
+    Error
+      ("a preset keeps the steps of a job, and these name runtimes: "
+       ^ String.concat ", " (List.map table unkept))
 ;;
 
 let capture_runtime ~base_path =
@@ -644,9 +496,7 @@ let capture_runtime ~base_path =
   match Fs_compat.load_file_opt path with
   | None -> Ok ([], [])
   | Some text ->
-    Result.map_error
-      (fun message -> "runtime.toml at " ^ path ^ " does not parse: " ^ message)
-      (runtime_of_text text)
+    Result.map_error (Printf.sprintf "runtime.toml at %s: %s" path) (runtime_of_text text)
 ;;
 
 let capture ~base_path ~name ~description =
@@ -1179,219 +1029,76 @@ let restore_instructions ~base_path ~saved instructions =
   |> finish
 ;;
 
-
-let setting_holds ~current = function
-  | Unrecorded -> true
-  | Recorded _ as wanted -> current = wanted
-;;
-
-let lane_holds ~current_lanes lane =
-  match List.find_opt (fun current -> current.owner = lane.owner) current_lanes with
-  | Some current ->
-      current.enabled = lane.enabled && current.slots = lane.slots
-      && setting_holds ~current:current.max_output_tokens lane.max_output_tokens
-      && setting_holds ~current:current.thinking lane.thinking
-  | None -> false
-;;
-
-let remove_unsaved_runtime_assignments ~current_assignments ~assignments content =
-  List.fold_left
-    (fun content (keeper_name, _) ->
-      let* content = content in
-      if List.mem_assoc keeper_name assignments
-      then Ok content
-      else Runtime_config_text.edit_runtime_assignment_text content
-        ~keeper_name ~runtime_id:None)
-    (Ok content)
-    current_assignments
-;;
-
-(* Line-level edits of the two tables, so every other line of runtime.toml,
-   comments included, survives. Assignment rows go through the runtime's own
-   editor, so it can reach both dotted and inline assignments. Keepers
-   assigned now but absent from the preset lose their assignment; lanes present in
-   the file but absent from the preset are left alone. A lane whose slots
-   already match is not rewritten either: the array writer drops comment
-   lines inside the block, and the live file keeps its lane notes there. *)
-let runtime_text_with ~current_assignments ~current_lanes ~assignments ~lanes content =
-  let* content =
-    remove_unsaved_runtime_assignments ~current_assignments ~assignments content
+(* The jobs a restore takes out of runtime.toml. The file said nothing of them
+   when the preset was saved, which leaves a job as MASC has it by default. A job
+   of an add-on is there by its table alone, so it stays. *)
+let back_to_default ~held current =
+  let is_held owner =
+    List.exists
+      (fun (job : Models.job) -> Runtime_schema.equal_exact_lane_owner job.owner owner)
+      held
   in
-  let* content =
-    List.fold_left
-      (fun content (keeper_name, runtime_id) ->
-        let* content = content in
-        if List.assoc_opt keeper_name current_assignments = Some runtime_id
-        then Ok content
-        else Runtime_config_text.edit_runtime_assignment_text content ~keeper_name
-          ~runtime_id:(Some runtime_id))
-      (Ok content)
+  List.filter_map
+    (fun (job : Models.job) ->
+       match job.owner with
+       | Builtin _ when not (is_held job.owner) -> Some job.owner
+       | Builtin _ | Addon _ -> None)
+    current
+;;
+
+(* The changes that make runtime.toml say what the preset holds, and none for
+   what it says already. A Keeper the preset does not assign loses its
+   assignment. *)
+let runtime_changes ~current_assignments ~current_lanes ~assignments ~lanes =
+  let unassigned =
+    List.filter_map
+      (fun (keeper, (_ : string)) ->
+         if List.mem_assoc keeper assignments then None else Some (keeper, None))
+      current_assignments
+  in
+  let assigned =
+    List.filter_map
+      (fun ((keeper, runtime_id) as assignment) ->
+         if List.mem assignment current_assignments then None else Some (keeper, Some runtime_id))
       assignments
   in
-  List.fold_left
-    (fun content lane ->
-      let* content = content in
-      match lane.owner with
-      | Unavailable_lane _ -> Ok content
-      | Current_lane owner ->
-      if lane_holds ~current_lanes lane
-      then Ok content
-      else (
-        let path = Runtime_schema.exact_lane_table_name owner in
-        let current = List.find_opt (fun current -> current.owner = lane.owner) current_lanes in
-        let* content = Toml_line_editor.edit_table_bool content ~path ~key:"enabled" ~value:lane.enabled in
-        (* A request setting is written only where it differs, like the slots
-           below: the integer writer replaces the whole line, so rewriting an
-           unchanged budget would drop its trailing comment. *)
-        let* content =
-          if setting_holds ~current:(Option.fold ~none:Unrecorded
-               ~some:(fun l -> l.max_output_tokens) current) lane.max_output_tokens
-          then Ok content
-          else (
-            match lane.max_output_tokens with
-            | Unrecorded -> Ok content
-            | Recorded (Some value) -> Toml_line_editor.edit_table_int content ~path ~key:"max_output_tokens" ~value
-            | Recorded None -> Toml_line_editor.edit_table_scalar content ~path ~key:"max_output_tokens" ~value:None)
-        in
-        let* content =
-          if setting_holds ~current:(Option.fold ~none:Unrecorded
-               ~some:(fun l -> l.thinking) current) lane.thinking
-          then Ok content
-          else (
-            match lane.thinking with
-            | Unrecorded -> Ok content
-            | Recorded (Some value) -> Toml_line_editor.edit_table_bool content ~path ~key:"thinking" ~value
-            | Recorded None -> Toml_line_editor.edit_table_scalar content ~path ~key:"thinking" ~value:None)
-        in
-        match current with
-        | Some current when current.slots = lane.slots -> Ok content
-        | Some _ | None ->
-          Toml_line_editor.edit_table_multiline_array
-            content ~path ~key:Runtime_schema.exact_lane_slots_key ~values:lane.slots))
-    (Ok content)
-    lanes
-  |> Result.map_error Toml_line_editor.refusal_message
-;;
-
-let compare_string_pair (k1, v1) (k2, v2) =
-  let c = String.compare k1 k2 in
-  if c <> 0 then c else String.compare v1 v2
-;;
-
-(* The preset's routing already holds in the file: the same assignment
-   rows, and every preset lane present with the same slots. Compared on the
-   parsed values, not the text — the writers reformat rows they touch. *)
-let routing_holds ~current_assignments ~current_lanes ~assignments ~lanes =
-  let sorted = List.sort compare_string_pair in
-  sorted current_assignments = sorted assignments
-  && List.for_all (fun lane -> match lane.owner with
-       | Unavailable_lane _ -> true
-       | Current_lane _ -> lane_holds ~current_lanes lane) lanes
-;;
-
-(* The writer permits keeping a declared-but-catalog-missing assignment in a
-   degraded configuration. A preset must not introduce such an unavailable
-   route merely because that save is legal. Read the same materialized binding
-   and capability lookup used by Runtime's degraded-startup report. *)
-let unavailable_assignments content assignments =
-  match Runtime_toml.parse_string content with
-  | Error errors -> Error (String.concat "; " (List.map parse_error_line errors))
-  | Ok config ->
-    let runtimes, _dropped = Runtime_instance.partition_bindings config config.bindings in
-    Ok (List.filter_map (fun (keeper, id) ->
-      if List.exists (fun (lane : Runtime_schema.lane_decl) -> String.equal lane.id id) config.lane_decls
-      then None (* A declared lane takes precedence over a same-named binding. *)
-      else
-      match List.find_opt (fun (runtime : Runtime_instance.t) -> String.equal runtime.id id) runtimes with
-      | None -> None (* Undeclared or dropped bindings are judged by the writer. *)
-      | Some runtime ->
-        match runtime.execution, Runtime_instance.capabilities_for_runtime runtime with
-        | (Runtime_execution.Codex_app_server _ | Claude_code _
-          | Acp _), _ -> None
-        | Runtime_execution.Agent_core _, Some _ -> None
-        | Runtime_execution.Agent_core sealed, None ->
-          let provider_config = Runtime_account_access.api_declaration sealed in
-          let missing : Runtime.missing_catalog_model =
-            { runtime_id = runtime.id; provider_id = runtime.provider.id
-            ; provider_label = Llm_provider.Provider_config.capability_provider_label provider_config
-            ; model_id = provider_config.model_id } in
-          Some (keeper, Runtime.missing_catalog_model_to_string missing)) assignments)
+  let stands job = List.exists (Models.equal_job job) current_lanes in
+  let jobs =
+    List.map (fun owner -> Models.Forget_job owner) (back_to_default ~held:lanes current_lanes)
+    @ List.map Models.stating (List.filter (fun job -> not (stands job)) lanes)
+  in
+  List.fold_right
+    (fun (keeper, order) changes ->
+       let* changes = changes in
+       let+ name =
+         Keeper_id.Keeper_name.of_string keeper
+         |> Result.map_error (Printf.sprintf "assignment %S: %s" keeper)
+       in
+       Models.Assign { keepers = [ name ]; order } :: changes)
+    (unassigned @ assigned)
+    (Ok jobs)
 ;;
 
 let restore_runtime ~commit ~base_path ~assignments ~lanes =
   let path = runtime_toml_path ~base_path in
-  let failed message = Runtime_failed message, [], skipped_lanes lanes in
-  match guard (fun () -> Ok (Fs_compat.load_file_opt path)) with
-  | Error message -> failed message
-  | Ok None -> failed ("runtime.toml missing at " ^ path)
-  | Ok (Some content) ->
-    (match runtime_of_text content with
-     | Error message -> failed ("current runtime.toml does not parse: " ^ message)
-     | Ok (current_assignments, current_lanes) ->
-       match unavailable_assignments content assignments with
-       | Error reason -> failed reason
-       | Ok unavailable ->
-       let assignments = List.filter_map (fun (keeper, runtime_id) ->
-         if List.mem_assoc keeper unavailable then
-           Option.map (fun current -> keeper, current) (List.assoc_opt keeper current_assignments)
-         else Some (keeper, runtime_id)) assignments in
-       if routing_holds ~current_assignments ~current_lanes ~assignments ~lanes
-       then Runtime_unchanged, unavailable, skipped_lanes lanes
-       else (
-       let validate = Runtime.validate_config_text ~runtime_config_path:path in
-       match runtime_text_with ~current_assignments ~current_lanes ~assignments ~lanes content with
-       | Error detail -> failed detail
-       | Ok text ->
-       let accepted =
-         match validate text with
-         | Ok () -> Ok (text, unavailable, skipped_lanes lanes)
-         | Error _ ->
-           (* Use the writer's complete precondition, including catalog-only
-              slots and CLI capabilities. A rejected saved declaration keeps
-              its current value; it does not choose a substitute or discard a
-              subset of a lane's ordered candidates. *)
-           let* base =
-             remove_unsaved_runtime_assignments ~current_assignments ~assignments content in
-           let text, skipped_assignments = List.fold_left
-             (fun (text, skipped) (keeper_name, runtime_id) ->
-               if List.assoc_opt keeper_name current_assignments = Some runtime_id
-               then text, skipped
-               else (
-               match Runtime_config_text.edit_runtime_assignment_text
-                 text ~keeper_name ~runtime_id:(Some runtime_id) with
-               | Error detail -> text, (keeper_name, detail) :: skipped
-               | Ok candidate ->
-               match validate candidate with
-               | Ok () -> candidate, skipped
-               | Error reason -> text, (keeper_name, reason) :: skipped))
-             (base, []) assignments in
-           let text, skipped_runtime_lanes = List.fold_left
-             (fun (text, skipped) lane -> match lane.owner with
-               | Unavailable_lane _ -> text, skipped
-               | Current_lane _ ->
-                 if lane_holds ~current_lanes lane then text, skipped
-                 else (
-                 match runtime_text_with ~current_assignments:[]
-                   ~current_lanes ~assignments:[] ~lanes:[lane] text with
-                 | Error detail -> text, (lane_key lane.owner, detail) :: skipped
-                 | Ok candidate ->
-                 match validate candidate with
-                 | Ok () -> candidate, skipped
-                 | Error reason -> text, (lane_key lane.owner, reason) :: skipped))
-             (text, []) lanes in
-           Ok (text, unavailable @ List.rev skipped_assignments,
-             skipped_lanes lanes @ List.rev skipped_runtime_lanes)
-       in
-       match accepted with
-       | Error detail -> failed detail
-       | Ok (accepted_text, skipped_assignments, skipped_runtime_lanes) ->
-       let result =
-         if String.equal accepted_text content then Runtime_unchanged
-         else match commit ~observation:(Runtime.config_observation ~path content) accepted_text with
-           | Ok receipt -> Runtime_committed receipt
-           | Error message -> Runtime_failed message
-       in
-       result, skipped_assignments, skipped_runtime_lanes))
+  let restored =
+    let* content =
+      let* content = guard (fun () -> Ok (Fs_compat.load_file_opt path)) in
+      Option.to_result ~none:("runtime.toml missing at " ^ path) content
+    in
+    let* current_assignments, current_lanes =
+      Result.map_error (Printf.sprintf "runtime.toml at %s: %s" path) (runtime_of_text content)
+    in
+    let* changes = runtime_changes ~current_assignments ~current_lanes ~assignments ~lanes in
+    match changes with
+    | [] -> Ok Runtime_unchanged
+    | _ :: _ ->
+      let+ receipt = commit ~observation:(Runtime.config_observation ~path content) changes in
+      Runtime_committed receipt
+  in
+  match restored with
+  | Ok result -> result
+  | Error message -> Runtime_failed message
 ;;
 
 let restore_locked_with_config_commit ~commit ~base_path name =
@@ -1406,12 +1113,17 @@ let restore_locked_with_config_commit ~commit ~base_path name =
   let* () = save ~base_path current in
   let prompt_overrides_result = restore_prompt_overrides ~base_path target.prompt_overrides in
   let instructions_result = restore_instructions ~base_path ~saved:current.instructions target.instructions in
-  let runtime_result, skipped_assignments, skipped_lanes =
+  let runtime_result =
     restore_runtime ~commit ~base_path ~assignments:target.assignments ~lanes:target.lanes
   in
-  Ok { restored = name; autosave; prompt_overrides_result; instructions_result; runtime_result; default_comparison
-     ; preserved_lane_settings = preserved_lane_settings target.lanes
-     ; skipped_lanes; skipped_assignments }
+  Ok
+    { restored = name
+    ; autosave
+    ; prompt_overrides_result
+    ; instructions_result
+    ; runtime_result
+    ; default_comparison
+    }
 ;;
 
 (* Keep this inode outside the preset directories save/delete replace. The
@@ -1431,16 +1143,21 @@ let restore_with_config_commit ~commit ~base_path name =
     value
 ;;
 
-let commit_runtime_restore ~(observation : Runtime.config_observation) text =
-  Runtime.save_config_text_if_current
-    ~runtime_config_path:observation.path
-    ~expected_source_path:observation.path
-    ~expected_source_revision:(Runtime.config_source_revision_to_string observation.source_revision)
-    text
-  |> Result.map_error (function
-    | Runtime.Config_edit_failed detail -> detail
-    | Runtime.Config_source_conflict _ ->
-      "runtime.toml changed during preset restore. Reload its current configuration before restoring again.")
+let commit_runtime_restore ~(observation : Runtime.config_observation) changes =
+  match
+    Runtime.edit_models
+      ~runtime_config_path:observation.path
+      ~expected_source_revision:
+        (Runtime.config_source_revision_to_string observation.source_revision)
+      changes
+  with
+  | Ok edit -> Ok edit.receipt
+  | Error (Models_refused refusals) ->
+    Error (String.concat "; " (List.map Wire.refusal_text refusals))
+  | Error (Models_source_conflict _) ->
+    Error
+      "runtime.toml changed during preset restore. Reload its current configuration before restoring again."
+  | Error (Models_edit_failed detail) -> Error detail
 ;;
 
 let restore ~base_path name =
@@ -1508,6 +1225,11 @@ let delete_error_to_string = function
     Printf.sprintf "preset %s could not be removed: %s" name reason
 ;;
 
+let compare_string_pair (k1, v1) (k2, v2) =
+  let c = String.compare k1 k2 in
+  if c <> 0 then c else String.compare v1 v2
+;;
+
 let compare_override_entry (a : Override.entry) (b : Override.entry) =
   let c = String.compare a.key b.key in
   if c <> 0 then c
@@ -1519,46 +1241,29 @@ let compare_override_entry (a : Override.entry) (b : Override.entry) =
       if c <> 0 then c else List.compare String.compare a.template_variables b.template_variables
 ;;
 
-let standalone_lane_rank = function
-  | Standalone_lane.Librarian -> 0
-  | Standalone_lane.Hitl_auto_judge -> 1
-  | Standalone_lane.Board_attention -> 2
-  | Standalone_lane.Verifier -> 3
-  | Standalone_lane.Candle_appraiser -> 5
-  | Standalone_lane.Librarian_memory -> 6
-  | Standalone_lane.Workspace_memory_curator -> 7
-;;
-
-let compare_lane_owner (a : lane_owner) (b : lane_owner) =
-  match a, b with
-  | Current_lane (Runtime_schema.Builtin a), Current_lane (Runtime_schema.Builtin b) ->
-    Int.compare (standalone_lane_rank a) (standalone_lane_rank b)
-  | Current_lane (Runtime_schema.Builtin _),
-    (Current_lane (Runtime_schema.Addon _) | Unavailable_lane _) -> -1
-  | (Current_lane (Runtime_schema.Addon _) | Unavailable_lane _),
-    Current_lane (Runtime_schema.Builtin _) -> 1
-  | Current_lane (Runtime_schema.Addon a), Current_lane (Runtime_schema.Addon b) ->
-    let c = String.compare a.declaration_id b.declaration_id in
-    if c <> 0 then c else String.compare a.output b.output
-  | Current_lane (Runtime_schema.Addon _), Unavailable_lane _ -> -1
-  | Unavailable_lane _, Current_lane (Runtime_schema.Addon _) -> 1
-  | Unavailable_lane a, Unavailable_lane b -> String.compare a b
+let compare_lane (a : Models.job) (b : Models.job) =
+  String.compare
+    (Runtime_schema.exact_lane_key a.owner)
+    (Runtime_schema.exact_lane_key b.owner)
 ;;
 
 let same_settings (left : snapshot) (right : snapshot) =
   let ordered_overrides rows = List.sort compare_override_entry rows in
   let ordered_pairs rows = List.sort compare_string_pair rows in
-  let ordered_lanes lanes =
-    List.filter (fun lane -> match lane.owner with Current_lane _ -> true | Unavailable_lane _ -> false) lanes
-    |> List.sort (fun left right -> compare_lane_owner left.owner right.owner)
-  in
+  let ordered_lanes lanes = List.sort compare_lane lanes in
   ordered_overrides left.prompt_overrides = ordered_overrides right.prompt_overrides
   && ordered_pairs left.instructions = ordered_pairs right.instructions
   && ordered_pairs left.assignments = ordered_pairs right.assignments
-  && List.equal (fun saved current -> lane_holds ~current_lanes:[current] saved)
-       (ordered_lanes left.lanes) (ordered_lanes right.lanes)
+  && List.equal Models.equal_job (ordered_lanes left.lanes) (ordered_lanes right.lanes)
+;;
 
 let source_directory ~base_path snapshot = preset_dir ~base_path snapshot.name
+
+let jobs_back_to_default ~base_path (snapshot : snapshot) =
+  guard (fun () ->
+    let+ (_ : (string * string) list), current = capture_runtime ~base_path in
+    back_to_default ~held:snapshot.lanes current |> List.map Runtime_schema.exact_lane_key)
+;;
 
 let matches_saved_settings ~base_path snapshot =
   guard (fun () ->

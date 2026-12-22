@@ -10,6 +10,18 @@ module Keeper_name = Keeper_id.Keeper_name
 module Ns = Runtime_toml_namespace
 open Result.Syntax
 
+(* A job the file says something of ({!says_nothing}). *)
+type job =
+  { owner : Schema.exact_lane_owner
+  ; enabled : bool
+  ; max_output_tokens : int option
+  ; steps : Schema.order_step list option
+  ; names_runtimes : bool
+    (* It lists runtime ids, or says how all of them think. No change writes
+       either. *)
+  }
+[@@deriving eq]
+
 type order =
   { id : string
   ; steps : Runtime_schema.order_step list
@@ -130,18 +142,6 @@ type plan =
   ; comments_lost : bool
   ; order_names : (string * string) list
   }
-
-(* A job the file says something of ({!says_nothing}). *)
-type job =
-  { owner : Schema.exact_lane_owner
-  ; enabled : bool
-  ; max_output_tokens : int option
-  ; steps : Schema.order_step list option
-  ; names_runtimes : bool
-    (* It lists runtime ids, or says how all of them think. No change writes
-       either. *)
-  }
-[@@deriving eq]
 
 (* A media seat the file fills. [None] for one that names a runtime id, which
    no change writes. *)
@@ -525,23 +525,22 @@ let set_job ~job ~steps ~enabled ~max_output_tokens state =
           ] ))
 ;;
 
+let stating ({ owner; enabled; max_output_tokens; steps; names_runtimes = _ } : job) =
+  Set_job
+    { job = owner
+    ; steps = Some steps
+    ; enabled = Some enabled
+    ; max_output_tokens = Some max_output_tokens
+    }
+;;
+
 let forget_job job state =
   match List.find_opt (is_job job) state.jobs with
   | None -> Ok (state, Some [])
-  | Some { owner = _; enabled; max_output_tokens; steps; names_runtimes } ->
+  | Some known ->
     let+ text = remove_section state.text ~path:(Orders.place_path (Job job)) in
     ( { state with text; jobs = other_jobs state job }
-    , if names_runtimes
-      then None
-      else
-        Some
-          [ Set_job
-              { job
-              ; steps = Some steps
-              ; enabled = Some enabled
-              ; max_output_tokens = Some max_output_tokens
-              }
-          ] )
+    , if known.names_runtimes then None else Some [ stating known ] )
 ;;
 
 let set_media ~seat ~step state =
@@ -1222,6 +1221,10 @@ let stated_job (job : Schema.exact_output_lane_decl) : job =
   }
 ;;
 
+let stated_jobs (config : Schema.config) =
+  that_say_something (List.map stated_job config.exact_output_lane_decls)
+;;
+
 let stated_seat media seat : seat option =
   match Schema.models_of_seat media seat with
   | Steps steps ->
@@ -1246,7 +1249,7 @@ let state_of ~text (config : Schema.config) =
     { text
     ; config = without_order_lanes config
     ; orders = List.map stated_order config.orders.declared
-    ; jobs = that_say_something (List.map stated_job config.exact_output_lane_decls)
+    ; jobs = stated_jobs config
     ; seats = List.filter_map (stated_seat config.media) Schema.all_of_media_seat
     ; known = []
     ; names = List.map (fun (order : Schema.order) -> order.id, order.id) config.orders.declared

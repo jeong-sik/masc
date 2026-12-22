@@ -6,18 +6,18 @@
  *   the overrides exactly, so an override in force now that the preset does
  *   not hold is listed as one the restore clears. Until the catalog is read
  *   it says it cannot tell what the restore clears.
- * - Keeper instructions, runtime assignments and exact-output lanes are listed
- *   as the preset would write them. A lane setting the preset did not record
- *   keeps its current value on restore; a recorded `null` removes it.
+ * - Keeper instructions, runtime assignments and internal jobs are listed as
+ *   the preset would write them.
  * - Restore and delete ask once more inline before sending. Restore names the
  *   `_autosave` preset it overwrites, and says what restoring `_autosave`
- *   does not undo (`Prompt_preset.restore`): keeper instructions and lanes
- *   are written only for what that preset holds. It also names the Prompts
- *   view's unsaved drafts, which outlast the restore and would overwrite what
- *   it set if saved. Delete says it cannot be undone.
- * - A restore sets the runtime assignments to the preset's list exactly
- *   (`runtime_text_with`), so the assignments section says a keeper missing
- *   from it loses its assignment.
+ *   does not undo (`Prompt_preset.restore`): keeper instructions are written
+ *   only for the keepers that preset holds. It names the jobs whose settings
+ *   it takes away, and the Prompts view's unsaved drafts, which outlast the
+ *   restore and would overwrite what it set if saved. Delete says it cannot be
+ *   undone.
+ * - A restore sets the runtime assignments and the jobs of MASC to what the
+ *   preset holds exactly, so their sections say what happens to a keeper or a
+ *   job missing from it.
  */
 
 import { html } from '../../lib/html'
@@ -54,14 +54,6 @@ export const presetDetailQuery = graphql`
           name
           description
           createdAt
-          preservedLaneSettings {
-            lane
-            setting
-          }
-          skippedLanes {
-            lane
-            reason
-          }
           promptOverrides {
             key
             value
@@ -79,23 +71,26 @@ export const presetDetailQuery = graphql`
           }
           lanes {
             laneId
-            available
             enabled
-            slots
-            maxOutputTokens {
-              state
-              value
+            steps {
+              service
+              model
+              effort
+              thinking
+              ownAccounts
+              request {
+                key
+                valueJson
+              }
             }
-            thinking {
-              state
-              value
-            }
+            maxOutputTokens
           }
         }
         savedSettings {
           status
           reason
         }
+        jobsBackToDefault
         defaultPrompts {
           status
           changes {
@@ -120,41 +115,20 @@ function decodeError(message: string): ApiError {
   return { kind: 'decode', status: null, code: 'decode', message, retryable: false }
 }
 
-function mapIntSetting(
-  setting: { readonly state: string; readonly value: number | null | undefined },
-  context: string,
-): Result<number | null | undefined, ApiError> {
-  switch (setting.state) {
-    case 'UNRECORDED':
-      return ok(undefined)
-    case 'CLEARED':
-      return ok(null)
-    case 'VALUE':
-      if (typeof setting.value !== 'number' || !Number.isSafeInteger(setting.value)) {
-        return err(decodeError(`${context}.value must be a safe integer when state is VALUE`))
-      }
-      return ok(setting.value)
-    default:
-      return err(decodeError(`Unknown ${context}.state: ${setting.state}`))
-  }
-}
+type FoundPreset = Extract<PresetDetailQuery$data['preset'], { readonly __typename: 'PresetDetailFound' }>['preset']
+type FoundStep = NonNullable<FoundPreset['lanes'][number]['steps']>[number]
+type PresetStep = NonNullable<PresetSnapshot['lanes'][number]['steps']>[number]
 
-function mapBoolSetting(
-  setting: { readonly state: string; readonly value: boolean | null | undefined },
-  context: string,
-): Result<boolean | null | undefined, ApiError> {
-  switch (setting.state) {
-    case 'UNRECORDED':
-      return ok(undefined)
-    case 'CLEARED':
-      return ok(null)
-    case 'VALUE':
-      if (typeof setting.value !== 'boolean') {
-        return err(decodeError(`${context}.value must be a boolean when state is VALUE`))
-      }
-      return ok(setting.value)
-    default:
-      return err(decodeError(`Unknown ${context}.state: ${setting.state}`))
+function mapStep(step: FoundStep): PresetStep {
+  return {
+    service: step.service,
+    model: step.model,
+    ...(typeof step.effort === 'string' && { effort: step.effort }),
+    ...(typeof step.thinking === 'boolean' && { thinking: step.thinking }),
+    ...(step.ownAccounts && { accounts: [...step.ownAccounts] }),
+    ...(step.request.length > 0 && {
+      request: Object.fromEntries(step.request.map(({ key, valueJson }): [string, unknown] => [key, JSON.parse(valueJson)])),
+    }),
   }
 }
 
@@ -217,39 +191,16 @@ export function mapPresetDetailResult(
         default:
           return err(decodeError(`Unknown PresetDefaultPromptsStatus: ${String(result.defaultPrompts.status)}`))
       }
-      const lanes: PresetSnapshot['lanes'][number][] = []
-      for (let i = 0; i < result.preset.lanes.length; i += 1) {
-        const lane = result.preset.lanes[i]!
-        const maxTokens = mapIntSetting(lane.maxOutputTokens, `preset.lanes[${i}].maxOutputTokens`)
-        if (!maxTokens.ok) return maxTokens
-        const thinking = mapBoolSetting(lane.thinking, `preset.lanes[${i}].thinking`)
-        if (!thinking.ok) return thinking
-        lanes.push({
-          id: lane.laneId,
-          available: lane.available,
-          enabled: lane.enabled,
-          slots: [...lane.slots],
-          ...(maxTokens.value !== undefined ? { max_output_tokens: maxTokens.value } : {}),
-          ...(thinking.value !== undefined ? { thinking: thinking.value } : {}),
-        })
-      }
       return ok({
         ok: true,
         directory: result.directory,
         saved_settings: savedSettings,
+        jobs_back_to_default: result.jobsBackToDefault ?? null,
         default_prompts: defaultPrompts,
         preset: {
           name: result.preset.name,
           description: result.preset.description,
           created_at: result.preset.createdAt,
-          preserved_lane_settings: result.preset.preservedLaneSettings.map((s) => ({
-            lane: s.lane,
-            setting: s.setting,
-          })),
-          skipped_lanes: result.preset.skippedLanes.map((s) => ({
-            lane: s.lane,
-            reason: s.reason,
-          })),
           prompt_overrides: result.preset.promptOverrides.map((o) => ({
             key: o.key,
             value: o.value,
@@ -265,7 +216,12 @@ export function mapPresetDetailResult(
             keeper: a.keeper,
             runtime: a.runtime,
           })),
-          lanes,
+          lanes: result.preset.lanes.map((lane) => ({
+            job: lane.laneId,
+            enabled: lane.enabled,
+            steps: lane.steps?.map(mapStep) ?? null,
+            max_output_tokens: lane.maxOutputTokens ?? null,
+          })),
         },
       })
     }
@@ -367,10 +323,15 @@ function Overrides({ preset, catalog }: { preset: PresetSnapshot; catalog: Promp
   `
 }
 
-function laneSetting(value: number | boolean | null | undefined): string {
-  if (value === undefined) return '지금 값 유지'
-  if (value === null) return '지움'
-  return String(value)
+/** A step on one line: the model and how hard it thinks, then who answers and what goes along with a call. */
+function stepWords(step: PresetStep): string {
+  const thinking = step.thinking === undefined ? null : step.thinking ? '생각 켬' : '생각 끔'
+  return [
+    [step.model, step.effort, thinking].filter(Boolean).join(' '),
+    step.service,
+    step.accounts && `계정 ${step.accounts.join(', ')}`,
+    ...Object.entries(step.request ?? {}).map(([key, value]) => `${key} ${JSON.stringify(value)}`),
+  ].filter(Boolean).join(' · ')
 }
 
 function Body({ show, catalog }: { show: PresetShow; catalog: PromptCatalog | null }) {
@@ -391,19 +352,34 @@ function Body({ show, catalog }: { show: PresetShow; catalog: PromptCatalog | nu
         ${preset.assignments.map(a => html`<${Fragment} key=${a.keeper}><span className="mono">${a.keeper}</span><span className="mono" style=${{ overflowWrap: 'anywhere' }}>${a.runtime}</span><//>`)}
       </div>
     </${Section}>
-    <${Section} title="Exact-output lane" count=${preset.lanes.length}>
+    <${Section} title="내부 작업" count=${preset.lanes.length}>
+      <div style=${noteStyle}>여기 없는 작업은 복원하면 설정을 지워 기본으로 돌아갑니다. Add-on 의 작업은 그대로 둡니다.</div>
       ${preset.lanes.map(l => html`
-        <div key=${l.id} style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-0)', fontSize: 'var(--fs-12)' }}>
+        <div key=${l.job} data-testid="preset-job" style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-0)', fontSize: 'var(--fs-12)' }}>
           <div style=${{ display: 'flex', gap: 'var(--sp-1)', alignItems: 'center', flexWrap: 'wrap' }}>
-            <span className="mono">${l.id}</span>
+            <span className="mono">${l.job}</span>
             <${Chip} tone=${l.enabled ? 'ok' : 'neutral'}>${l.enabled ? '켜짐' : '꺼짐'}</${Chip}>
-            ${!l.available && html`<${Chip} tone="warn" title="이 runtime 에 없는 lane 이라 복원해도 바꾸지 않습니다">없는 lane</${Chip}>`}
+            ${l.max_output_tokens !== null && html`<${Chip} tone="neutral">답 길이 ${l.max_output_tokens} 토큰</${Chip}>`}
           </div>
-          <div className="mono" style=${{ ...noteStyle, overflowWrap: 'anywhere' }}>slots: ${l.slots.join(', ') || '—'}</div>
-          <div style=${noteStyle}>max_output_tokens: ${laneSetting(l.max_output_tokens)} · thinking: ${laneSetting(l.thinking)}</div>
+          ${l.steps === null
+            ? html`<div style=${noteStyle}>기본 순서를 따릅니다.</div>`
+            : html`
+              <ol className="mono" style=${{ ...noteStyle, margin: 0, paddingLeft: 'var(--sp-5)', overflowWrap: 'anywhere' }}>
+                ${l.steps.map((step, index) => html`<li key=${index}>${stepWords(step)}</li>`)}
+              </ol>
+            `}
         </div>
       `)}
     </${Section}>
+  `
+}
+
+function JobsBackToDefault({ jobs }: { jobs: PresetShow['jobs_back_to_default'] }) {
+  if (jobs?.length === 0) return null
+  return html`
+    <br /><span data-testid="preset-jobs-back-to-default">${jobs === null
+      ? '지금 runtime.toml 을 읽지 못해서, 어떤 내부 작업이 기본으로 돌아가는지 알 수 없습니다.'
+      : html`내부 작업 ${jobs.length}개는 설정을 지워 기본으로 돌아갑니다: <span className="mono">${jobs.join(', ')}</span>`}</span>
   `
 }
 
@@ -466,8 +442,9 @@ export function PresetDetail({ name, catalog, promptDrafts, canEdit, busy, onRes
           <div className="ap-inline-panel" data-testid="preset-restore-confirm" role="alert">
             <span style=${noteStyle}>
               지금 상태를 <span className="mono">${AUTOSAVE_PRESET}</span>에 저장하고(이전 <span className="mono">${AUTOSAVE_PRESET}</span>는 덮어씁니다) <span className="mono">${name}</span>을 적용합니다.
-              프롬프트 override 와 Runtime 배정은 이 프리셋대로 맞추고, Keeper instructions 는 각 Keeper 를 다시 올릴 때 적용됩니다.
-              ${isAutosave && html`<br />Keeper instructions 와 lane 은 이 프리셋에 있는 것만 다시 씁니다. 마지막 복원이 새로 준 instructions 와 새로 더한 lane 은 남습니다.`}
+              프롬프트 override, Runtime 배정, 내부 작업은 이 프리셋대로 맞추고, Keeper instructions 는 각 Keeper 를 다시 올릴 때 적용됩니다.
+              ${show !== null && html`<${JobsBackToDefault} jobs=${show.jobs_back_to_default} />`}
+              ${isAutosave && html`<br />Keeper instructions 는 이 프리셋에 있는 것만 다시 씁니다. 마지막 복원이 새로 준 instructions 는 남습니다.`}
               ${promptDrafts.length > 0 && html`
                 <br /><span data-testid="preset-restore-drafts">「프롬프트」 화면에서 저장하지 않은 초안 ${promptDrafts.length}개는 그대로 남습니다(<span className="mono">${promptDrafts.join(', ')}</span>). 복원한 뒤 그 초안을 저장하면 복원한 override 를 덮어씁니다.</span>
               `}

@@ -15,7 +15,9 @@ export const SLACK_GUEST_WORDS = Object.freeze({
   withdrawConfirm: '폐기 확인',
   withdrawing: '폐기하는 중…',
   withdrawn: '초대 코드를 폐기했습니다.',
-  codeLead: '손님 코드를 받은 사람이 이 Keeper의 Slack 앱에 DM으로 코드를 보내면 손님이 됩니다. ID를 몰라도 됩니다.',
+  codeLead: '초대받은 사람이 이 앱에 DM으로 코드만 보내면 손님이 됩니다. 이 Keeper의 대화와 기억은 다른 대화에도 쓰일 수 있습니다.',
+  reviewTools: '패치베이 열기 (새 탭)',
+  personalRules: '개인 Keeper는 초대만으로 승인 규칙이 생기지 않습니다. 운영자가 패치베이에서 승인이 필요한 작업을 고르고 패치를 켜서 저장해야 합니다.',
   takeCode: '손님 코드 만들기',
   takeAnotherCode: '새 코드 만들기',
   takingCode: '코드를 만드는 중…',
@@ -78,7 +80,9 @@ export function slackGuestFailureWords(act: SlackGuestAct, error: ApiError): str
     case 'unauthorized':
       return SIGNED_OUT
     case 'forbidden':
-      return FORBIDDEN
+      return act === 'read' || act === 'register'
+        ? '이 Keeper를 관리할 권한을 확인해 주세요.'
+        : FORBIDDEN
     case 'not_found':
       return NOT_FOUND_WORDS[act]
     case 'conflict_cas':

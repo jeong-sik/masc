@@ -560,7 +560,8 @@ describe('SlackConnectorSection', () => {
     )
 
     expect(view.getByTestId('slack-status-pill').textContent?.trim()).toBe('연결됨')
-    expect(view.getByTestId('slack-setup-guide').textContent).toContain('Slack Agent 앱(agent_view) 3단계 만들기 가이드')
+    const setup = view.getByTestId('slack-setup-guide')
+    expect(setup.textContent).toContain('https://<host>/auth/slack/link/callback')
     const agentNote = view.getByTestId('slack-agent-features-note').textContent ?? ''
     expect(agentNote).toContain('chat.startStream')
     expect(agentNote).toContain('plan')

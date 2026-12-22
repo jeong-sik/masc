@@ -136,7 +136,7 @@ function SlackBotSectionBody({ keeperName, routeSection }: KeeperSlackBotSection
           <p className="kp-roster-sub kp-wrap-text" data-testid="keeper-slack-bot-none">
             ${slackApps === null
               ? '서버가 전용 봇 상태를 보고하지 않았습니다.'
-              : `등록된 전용 봇이 없습니다. 등록하면 ${keeperName}가 자기 이름의 Slack 앱으로 DM·스레드에서 답합니다.`}
+              : `등록된 전용 봇이 없습니다. 봇 등록과 주인 인증을 마치면 ${keeperName}가 DM과 스레드에서 답합니다.`}
           </p>
         `
     }

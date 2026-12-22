@@ -35,9 +35,6 @@ let document number (table : Key.table) value =
   let key = Key.name number in
   let line = key ^ " = " ^ value in
   let at wanted = if Key.equal_table wanted table then [ line ] else [] in
-  let unless_tested tested_number tested_table base =
-    if Key.equal number tested_number && Key.equal_table table tested_table then [] else [ base ]
-  in
   let provider =
     match table with
     | Provider_usage_read ->
@@ -70,13 +67,16 @@ let document number (table : Key.table) value =
     ([ "[providers.p]" ]
      @ provider
      @ [ "[models.m]"; {|api-name = "m-model"|} ]
-     @ unless_tested Max_context Model "max-context = 8192"
+     @ (if Key.equal number Max_context && Key.equal_table table Model
+        then []
+        else [ "max-context = 8192" ])
      @ at Model
      @ [ "[models.m.capabilities]"; "supports-top-k = true"; "supports-min-p = true" ]
      @ at Model_capabilities
      @ [ "[p.m]" ]
-     (* A run limit orders the queue of bindings that declare max-concurrent. *)
-     @ unless_tested Max_concurrent Binding "max-concurrent = 1"
+     (* A run limit orders the queue of bindings that declare max-concurrent.
+        An account and its binding do not state two numbers. *)
+     @ (if Key.equal number Max_concurrent then [] else [ "max-concurrent = 1" ])
      @ at Binding
      @ [ "[runtime]"; {|default = "p.m"|}; "" ])
 ;;

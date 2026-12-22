@@ -81,7 +81,7 @@ let tables = function
   | Compaction_keep_ratio
   | Agent_compaction_threshold -> [ Model ]
   | Max_output_tokens -> [ Model_capabilities ]
-  | Max_concurrent
+  | Max_concurrent -> [ Provider; Binding ]
   | Max_tokens
   | Price_input
   | Price_output

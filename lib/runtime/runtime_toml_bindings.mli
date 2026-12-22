@@ -9,6 +9,15 @@ val reject_obsolete_top_level_namespaces :
 
 val is_toml_table : Otoml.t -> bool
 
+val parse_binding_row :
+  path:string -> table_key:string option -> string -> string -> Otoml.t ->
+  (Runtime_schema.binding list, parse_error list) result
+(** {!parse_binding_fields} for a table that stands at [path]. *)
+
+val parse_effort_string :
+  path:string -> key:string -> string ->
+  (Llm_provider.Reasoning_effort.t, parse_error list) result
+
 val parse_binding_fields :
   table_key:string option -> string -> string -> Otoml.t ->
   (Runtime_schema.binding list, parse_error list) result
@@ -26,6 +35,11 @@ val parse_bindings :
   declared_models:string list ->
   Otoml.t ->
   (Runtime_schema.binding list, parse_error list) result
+
+val ollama_only_refusals :
+  path:string -> Runtime_schema.provider -> Runtime_schema.binding -> parse_error list
+(** The [repeat-penalty] and [repeat-last-n] of a binding whose provider speaks
+    another wire than Ollama's, each refused under [path]. *)
 
 val resolve_antigravity_pools :
   providers:Runtime_schema.provider list ->

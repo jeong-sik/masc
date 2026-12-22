@@ -133,7 +133,8 @@ let validate_lanes
   let unresolved id = not (runtime_exists id || turned_off ~dropped_bindings id) in
   let rec first_refused = function
     | [] -> None
-    | { Runtime_schema.id = lane_id; candidate_ids; _ } :: rest ->
+    | ({ Runtime_schema.id = lane_id; _ } as lane : Runtime_schema.lane_decl) :: rest ->
+      let candidate_ids = Runtime_schema.lane_runtime_ids lane in
       (match List.find_opt unresolved candidate_ids with
        | Some id -> Some (lane_id, id)
        | None ->
@@ -154,11 +155,31 @@ let validate_lanes
 
 let turned_off_lane_candidates ~dropped_bindings (lane_decls : Runtime_schema.lane_decl list) =
   List.filter_map
-    (fun ({ Runtime_schema.id; candidate_ids; _ } : Runtime_schema.lane_decl) ->
-       match List.filter (turned_off ~dropped_bindings) candidate_ids with
+    (fun (lane : Runtime_schema.lane_decl) ->
+       match List.filter (turned_off ~dropped_bindings) (Runtime_schema.lane_runtime_ids lane) with
        | [] -> None
-       | turned -> Some (id, turned))
+       | turned -> Some (lane.id, turned))
     lane_decls
+;;
+
+(* A step nobody is there to answer: its service has no account that is on, or
+   no account has a service of that name. A walk goes past it. *)
+let steps_nobody_answers (orders : Runtime_schema.orders) =
+  let silent (step : Runtime_schema.order_step) =
+    match Runtime_schema.accounts_of_step ~services:orders.services step with
+    | Nobody | In_order [] -> true
+    | In_order (_ :: _) | Only _ | Undecided _ -> false
+  in
+  let of_order (order : Runtime_schema.order) =
+    List.mapi
+      (fun index ({ step; _ } : Runtime_schema.answered_step) ->
+         if silent step
+         then Some (Runtime_toml_orders.step_path ~order:order.id index, step.service)
+         else None)
+      order.steps
+    |> List.filter_map Fun.id
+  in
+  List.concat_map of_order orders.declared
 ;;
 
 (* A lane is exactly the candidates it declares that run: a keeper reaches
@@ -174,8 +195,8 @@ let lanes_of_decls
   let runs id = List.exists (fun (r : t) -> String.equal r.id id) runtimes in
   Ok
     (List.map
-       (fun ({ Runtime_schema.id; candidate_ids; order } : Runtime_schema.lane_decl) ->
-          Runtime_lane.make ~order ~id (List.filter runs candidate_ids))
+       (fun ({ Runtime_schema.id; steps } : Runtime_schema.lane_decl) ->
+          Runtime_lane.filter ~keep:runs (Runtime_lane.of_steps ~id steps))
        lane_decls)
 ;;
 
@@ -230,6 +251,18 @@ let validate_runtime_max_context (runtimes : t list)
      | Some failure -> Error failure)
 ;;
 
+(* A model nobody describes reasons no more than its wire's defaults say, and
+   those say it does not. Admission then finds nothing to switch off, and a
+   request told to stop the reasoning goes out without the switch. *)
+let reasoning_unsaid (r : t) provider_config =
+  match r.model.thinking_support, r.has_catalog_model_row with
+  | Some _, (true | false) | None, true -> false
+  | None, false ->
+    let caps = Llm_provider.Input_budget.capabilities_of_config provider_config in
+    (not caps.supports_reasoning)
+    && caps.thinking_control_format = Llm_provider.Capabilities.No_thinking_control
+;;
+
 (* A row that decides its thinking request decides it for every turn on the
    runtime: the turn applies the same seed and meets the same admission before
    it sends anything. When admission refuses that request, the runtime loads,
@@ -247,14 +280,19 @@ let validate_runtime_thinking_requests (runtimes : t list)
         Runtime_thinking_seed.apply (Runtime_thinking_seed.of_model r.model) provider_config
       in
       (match Llm_provider.Complete_common.request_admission request with
-       | Ok () -> None
-       | Error reason ->
+       | Ok () when reasoning_unsaid r provider_config ->
          Some
-           { runtime_id = r.id
-           ; execution_model = provider_config.Llm_provider.Provider_config.model_id
-           ; declared_model = r.model.id
-           ; reason
-           })
+           "nothing says whether the model reasons, so the request would go out without \
+            the switch. State its thinking-support, or the thinking-control-format of its \
+            capabilities"
+       | Ok () -> None
+       | Error reason -> Some reason)
+      |> Option.map (fun reason ->
+        { runtime_id = r.id
+        ; execution_model = provider_config.Llm_provider.Provider_config.model_id
+        ; declared_model = r.model.id
+        ; reason
+        })
     | Runtime_execution.Agent_core _, None
     | ( ( Runtime_execution.Codex_app_server _
         | Runtime_execution.Claude_code _

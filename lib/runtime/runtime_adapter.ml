@@ -1355,7 +1355,10 @@ let provider_config_from_declared_provider ?person_account ?binding_max_context 
             (* Paired with the effort above: on a wire that turns reasoning on when the
                request carries no control, one of the two has to be said. This is the
                row saying it rides the provider default on purpose. *)
-            ~reasoning_uncontrolled:spec.reasoning_uncontrolled
+            ~reasoning_uncontrolled:
+              (match spec.thinking_control with
+               | Uncontrolled -> true
+               | As_supported | Switched _ -> false)
             ?keep_alive
             ?num_ctx
             ?repeat_penalty
@@ -1426,7 +1429,7 @@ let http_model_declares_tools
 (* Materialize the exact HTTP binding and its credential authority together. *)
 let materialize_provider_binding_with ~person_account ~construction (cfg : Runtime_schema.config) (binding : Runtime_schema.binding)
     : (provider_materialization, string) result =
-  match Runtime_schema.model_of_id cfg binding.model_id with
+  match Runtime_schema.model_of_binding cfg binding with
   | None -> Error (Printf.sprintf "model not found: %s" binding.model_id)
   | Some spec ->
     let spec = Runtime_binding_effort.apply binding spec in
@@ -1787,7 +1790,7 @@ let official_execution_materialization result =
 
 let materialize_execution ~construction (cfg : Runtime_schema.config) (binding : Runtime_schema.binding)
     : (execution_materialization, string) result =
-  match Runtime_schema.model_of_id cfg binding.model_id with
+  match Runtime_schema.model_of_binding cfg binding with
   | None -> Error (Printf.sprintf "model not found: %s" binding.model_id)
   | Some spec ->
     let spec = Runtime_binding_effort.apply binding spec in
@@ -1822,7 +1825,7 @@ let materialize_person_execution
     (binding : Runtime_schema.binding)
   : (execution_materialization, string) result
   =
-  match Runtime_schema.model_of_id cfg binding.model_id with
+  match Runtime_schema.model_of_binding cfg binding with
   | None -> Error (Printf.sprintf "model not found: %s" binding.model_id)
   | Some spec ->
     let spec = Runtime_binding_effort.apply binding spec in

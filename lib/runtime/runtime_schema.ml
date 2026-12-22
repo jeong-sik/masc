@@ -266,6 +266,9 @@ type provider =
   ; credentials : credential option
   ; max_context : int option
     (** Provider context default; a binding override takes precedence, then the model default. *)
+  ; max_concurrent : int option
+    (** How many calls this account may have running at once, over all its
+        runtimes. A binding that states another number is refused. *)
   ; account_home : string option
   ; capabilities : capabilities option
   ; healthcheck : healthcheck option
@@ -320,6 +323,20 @@ let catalog_provider_key = "catalog-provider"
 
 let catalog_provider_id (provider : provider) =
   Option.value provider.catalog_provider ~default:provider.id
+;;
+
+let service_of_provider (provider : provider) : Runtime_service.t =
+  match provider.api_format, provider.acp with
+  | Claude_code_runtime, _ -> Claude_code
+  | Codex_app_server_runtime, _ -> Codex
+  | Acp_runtime, Some options -> Acp options.driver
+  | Acp_runtime, None
+  | ( ( Messages_api
+      | Chat_completions_api
+      | Ollama_api
+      | Gemini_api
+      | Vertex_gemini_api )
+    , _ ) -> Http (catalog_provider_id provider)
 ;;
 
 (** {1 Layer 2: Model — what it can do} *)
@@ -434,6 +451,14 @@ module Antigravity_pool = struct
   let name = function Gemini -> "gemini" | Third_party -> "3p"
 end
 
+(** What a runtime asks of its service about reasoning, apart from a level.
+    What the model can do is [thinking_support]. *)
+type thinking_control =
+  | As_supported
+  | Uncontrolled
+  | Switched of bool
+[@@deriving show, eq]
+
 (** [models.<id>] — capability declaration. A requested model id resolves by
     exact [api_name] equality; there is no longest-prefix matcher. *)
 type model_spec =
@@ -467,13 +492,14 @@ type model_spec =
     (** [min_p] — per-model minimum probability sampling value forwarded through
         the materialized AGENT_CORE [Provider_config]. [None] leaves the caller/AGENT_CORE
         profile unchanged. *)
-  ; reasoning_uncontrolled : bool
-    (** [reasoning-uncontrolled] — this lane sends no thinking control at all
-        and takes whatever the provider does on its own. Only a wire that
-        enables reasoning without a control needs it said: there, a row that
-        declares neither an effort nor this is refused, because silence and a
-        deliberate provider default make the same request and nothing else
-        tells them apart. Default [false]. *)
+  ; thinking_control : thinking_control
+    (** [Uncontrolled] is [reasoning-uncontrolled = true], or a step of an
+        order that says nothing about reasoning: no control is sent and the
+        provider does what it does on its own. Only a wire that enables
+        reasoning without a control needs it said: there, a row that declares
+        neither an effort nor this is refused, because silence and a deliberate
+        provider default make the same request and nothing else tells them
+        apart. *)
   ; reasoning_effort : Llm_provider.Reasoning_effort.t option
        [@equal fun a b -> a = b]
     (* Reasoning_effort.t is a plain variant with no derived [equal];
@@ -521,14 +547,15 @@ type model_spec =
   }
 [@@deriving show, eq]
 
-(* [reasoning-uncontrolled] sends no thinking control at all, so the row's
-   [thinking-support] stays a statement about the model and never becomes an
-   enable or disable request. Every request built from a model row reads this,
-   not [thinking_support]. *)
+(* [thinking_support] stays a statement about the model. A request that
+   replaced it with what a step asks for would tell the wire that a model
+   switched off never reasoned, and the switch would go unsent. Every request
+   built from a model row reads this. *)
 let thinking_request (model : model_spec) =
-  match model.reasoning_uncontrolled with
-  | true -> None
-  | false -> model.thinking_support
+  match model.thinking_control with
+  | Uncontrolled -> None
+  | Switched on -> Some on
+  | As_supported -> model.thinking_support
 ;;
 
 (** {1 Layer 3: Binding — provider × model} *)
@@ -608,6 +635,9 @@ type binding =
         [repeat_penalty] looks back over. *)
   ; return_progress : bool option
   ; effort : Llm_provider.Reasoning_effort.t option
+  ; spec : model_spec option
+    (** The model a step of an order made this binding for. [None] for a
+        binding table, whose model is the row [model_id] names. *)
   }
 [@@deriving show, eq]
 
@@ -619,11 +649,152 @@ type binding =
 
 type lane_decl =
   { id : string
-  ; candidate_ids : string list
-  ; order : Runtime_lane.order
+  ; steps : Runtime_lane.step list
   }
 [@@deriving show, eq]
 
+let lane_runtime_ids (lane : lane_decl) =
+  List.concat_map (fun (step : Runtime_lane.step) -> step.runtime_ids) lane.steps
+;;
+
+(** {1 Orders}
+
+    [\[runtime.orders.<id>\]] — which model answers first, and which one next
+    when it cannot. A step names a service and a model; the accounts of the
+    service answer it one after another. *)
+
+(** A value a step sends with its request, as runtime.toml spells it. *)
+type request_value =
+  | Text of string
+  | Whole of int
+  | Fraction of float
+  | Flag of bool
+  | Texts of string list
+[@@deriving show, eq]
+
+(** A step as runtime.toml writes it. *)
+type order_step =
+  { service : Runtime_service.t
+  ; model : string  (** The name the service calls the model. *)
+  ; effort : Llm_provider.Reasoning_effort.t option
+    (** [None] leaves the depth to the service. *)
+  ; thinking : bool option
+    (** The on/off switch of an HTTP model that has one. [None] sends none. *)
+  ; accounts : string list option
+    (** The accounts this step alone uses, called as written whatever [start]
+        the service has. [None] uses the service's own order ({!service}). *)
+  ; request : (string * request_value) list
+    (** The other values the step sends, by key. *)
+  }
+[@@deriving show, eq]
+
+(** One account answering a step: the runtime it calls. *)
+type step_call =
+  { account : string
+  ; runtime_id : string
+  }
+[@@deriving show, eq]
+
+(** A step with the accounts that answer it. *)
+type answered_step =
+  { step : order_step
+  ; start : Runtime_lane.order  (** Which call a walk starts the step from. *)
+  ; calls : step_call list
+    (** In the order a walk makes them. Empty when no account answers for the
+        service yet, or when an earlier step already makes each of them. *)
+  }
+[@@deriving show, eq]
+
+(** A turn carries one conversation down its steps, so the narrowest window
+    among them sizes the turn: a window is the order's to state, not a
+    step's. *)
+type order =
+  { id : string
+  ; steps : answered_step list
+  ; max_context : int option
+    (** The most this order takes up, in place of the cap of all orders. *)
+  }
+[@@deriving show, eq]
+
+(** A model the catalog does not describe: one on the operator's own server,
+    one an ACP client serves, or one newer than the catalog. It is described
+    once for the service, since each of its accounts answers with the same
+    model. *)
+type service_model =
+  { spec : model_spec
+  ; price_input : float option
+  ; price_output : float option
+  }
+[@@deriving show, eq]
+
+(** Which accounts answer the steps of a service that name none themselves. *)
+type service_accounts =
+  | In_order of string list
+    (** [accounts = \[...\]]. An account left out answers only the steps that
+        name it. *)
+  | Only of string  (** The one account that is on. The file need not name it. *)
+  | Nobody  (** No account of the service is on. *)
+  | Undecided of string list
+    (** Several accounts are on, and the file does not say which of them
+        answer. A step cannot call the service until it does. *)
+[@@deriving show, eq]
+
+(** [\[runtime.services.<service>\]] — what holds for every step of the
+    service. *)
+type service =
+  { name : Runtime_service.t
+  ; accounts : service_accounts
+  ; start : Runtime_lane.order
+  ; models : service_model list
+    (** [\[runtime.services.<service>.models."<name>"\]]. *)
+  }
+[@@deriving show, eq]
+
+type orders =
+  { declared : order list
+  ; services : service list
+    (** Every service an account answers for or a table names. *)
+  ; context_cap : int option
+    (** [\[runtime\].max-context] — the window an order stays within unless it
+        states its own. *)
+  }
+[@@deriving show, eq]
+
+let no_orders =
+  { declared = []; services = []; context_cap = None }
+;;
+
+let reasoning_of_step (step : order_step) =
+  match step.service, step.effort with
+  | Http _, Some None_ -> None, Some false
+  | Http _, (None | Some (Minimal | Low | Medium | High | XHigh | Max | Ultra))
+  | (Claude_code | Codex | Acp _), (None | Some _) -> step.effort, step.thinking
+;;
+
+(* A step that names its accounts is answered by those, and any other by the
+   accounts of its service. *)
+let accounts_of_step ~services (step : order_step) : service_accounts =
+  match step.accounts with
+  | Some accounts -> In_order accounts
+  | None ->
+    List.find_opt
+      (fun (service : service) -> Runtime_service.equal service.name step.service)
+      services
+    |> Option.fold ~none:Nobody ~some:(fun (service : service) -> service.accounts)
+;;
+
+(* An order walks as a lane does: one lane step for each of its steps. *)
+let lane_of_order (order : order) : lane_decl =
+  { id = order.id
+  ; steps =
+      List.map
+        (fun (step : answered_step) ->
+           { Runtime_lane.runtime_ids = List.map (fun call -> call.runtime_id) step.calls
+           ; order = step.start
+           })
+        order.steps
+  }
+;;
 
 (* A declaration id may be any non-blank string, so it can hold a slash; an
    output name cannot (it is a-z, 0-9 and _ only), so the key splits at its last slash.
@@ -777,8 +948,10 @@ type config =
     (** Optional [\[runtime.media\]] overrides ([vision_reader], [image_generator]).
         Each present id must resolve to a configured runtime at load. *)
   ; media_readers : media_reader_decl list
+  ; orders : orders
   ; lane_decls : lane_decl list
-    (** [\[runtime.lanes.<id>\]] — ordered failover candidate lists.
+    (** [\[runtime.lanes.<id>\]] — ordered failover candidate lists — and the
+        lane each order of [orders] walks as.
         Declarations are resolved against materialized runtimes at load time;
         an unknown candidate id is rejected like [\[runtime\].default]. *)
   ; exact_output_lane_decls : exact_output_lane_decl list
@@ -829,6 +1002,12 @@ let provider_of_id (cfg : config) (id : string) : provider option =
 
 let model_of_id (cfg : config) (id : string) : model_spec option =
   List.find_opt (fun (m : model_spec) -> String.equal m.id id) cfg.models
+;;
+
+let model_of_binding (cfg : config) (binding : binding) : model_spec option =
+  match binding.spec with
+  | Some _ as spec -> spec
+  | None -> model_of_id cfg binding.model_id
 ;;
 
 let exec_ssh_endpoint (cfg : config) (name : string) : Exec_ssh_endpoint.t option =

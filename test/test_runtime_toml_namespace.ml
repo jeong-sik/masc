@@ -545,7 +545,8 @@ candidates = [
     Alcotest.(check (option string)) "binding effort override" (Some "xhigh")
       (Option.map Llm_provider.Reasoning_effort.to_string single_binding.effort);
     let lane = List.hd cfg.lane_decls in
-    Alcotest.(check (list string)) "lane candidate ids" [ "p.base"; "p.single" ] lane.candidate_ids;
+    Alcotest.(check (list string)) "lane candidate ids" [ "p.base"; "p.single" ]
+      (Runtime_schema.lane_runtime_ids lane);
     (* Fail-closed on invalid effort *)
     let invalid_effort =
       {|[providers.p]

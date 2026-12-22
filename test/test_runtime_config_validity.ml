@@ -1160,7 +1160,7 @@ let test_model_reasoning_uncontrolled_parses_into_the_spec () =
          bool
          "reasoning-uncontrolled true reaches the model spec"
          true
-         model.Runtime_schema.reasoning_uncontrolled
+         (Runtime_schema.equal_thinking_control Uncontrolled model.thinking_control)
      | _ -> fail "exactly one model must parse")
 
 let test_model_declaring_both_reasoning_controls_is_rejected () =
@@ -1190,8 +1190,8 @@ let test_model_without_reasoning_uncontrolled_stays_silent () =
        check
          bool
          "an undeclared reasoning-uncontrolled is false, not a declaration"
-         false
-         model.Runtime_schema.reasoning_uncontrolled
+         true
+         (Runtime_schema.equal_thinking_control As_supported model.thinking_control)
      | _ -> fail "exactly one model must parse")
 
 let test_model_with_turn_timeout_fails_to_load () =
@@ -1478,7 +1478,8 @@ let test_lane_order_parsing_and_rejection () =
    | Ok cfg ->
      let find_order id =
        match List.find_opt (fun (d : Runtime_schema.lane_decl) -> String.equal d.id id) cfg.lane_decls with
-       | Some decl -> decl.order
+       | Some { steps = [ step ]; _ } -> step.order
+       | Some _ -> failf "lane %S is not one step" id
        | None -> failf "expected lane %S" id
      in
      check lane_order_testable "omitted order defaults to Fixed"
@@ -5094,6 +5095,7 @@ let test_of_binding_reports_an_undeclared_provider () =
     ; keeper_assignments = []
     ; media = Runtime_schema.empty_media_overrides
     ; lane_decls = []
+    ; orders = Runtime_schema.no_orders
     ; exact_output_lane_decls = []
     ; exec_ssh_endpoints = []; exec_ssh_endpoint_notes = []
     ; browser = Browser_configuration.none; machines = Machine_configuration.default; operator_keeper_readers = Runtime_keeper_readers.Admins; spare_lane_id = None; media_readers = []; typesafeai = Masc_test_deps.shipped_typesafeai ()
@@ -5124,6 +5126,7 @@ let test_of_binding_reports_an_undeclared_provider () =
   ; repeat_last_n = None
     ; return_progress = None
     ; effort = None
+    ; spec = None
     }
   in
   match Runtime_instance.of_binding cfg binding with

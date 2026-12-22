@@ -60,6 +60,9 @@ type error =
   | Default_runtime of string  (** [runtime].default is this runtime. *)
   | Lane_emptied of string  (** This lane routes only to the account. *)
   | Exact_lane_emptied of string
+  | Listed_in of string list
+      (** These lists of the file name the account: the accounts of its service
+          or of a step. *)
   | Unsupported_layout of string
       (** The account or something routing to it is written where the line
           editor cannot remove it. The editor is the way to remove it. *)

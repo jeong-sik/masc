@@ -70,7 +70,10 @@ let of_config (config : Runtime_schema.config) =
   let* providers = index ~id:(fun (p : Runtime_schema.provider) -> p.id) config.providers in
   let* models = index ~id:(fun (m : Runtime_schema.model_spec) -> m.id) config.models in
   let* bindings = map_result (fun (b : Runtime_schema.binding) ->
-    match Names.find_opt b.provider_id providers, Names.find_opt b.model_id models with
+    let declared = match b.spec with
+      | Some _ as stated -> stated
+      | None -> Names.find_opt b.model_id models in
+    match Names.find_opt b.provider_id providers, declared with
     | Some provider, Some model ->
         let context = Runtime_context_window.declared ~binding:b ~provider ~model in
         Ok {model=model.id; provider=provider.id; api_name=model.api_name;

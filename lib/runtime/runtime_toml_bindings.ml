@@ -145,10 +145,9 @@ let parse_effort_list ~(path : string) ~(key : string) (raw_values : string list
 
 module Pool = Runtime_schema.Antigravity_pool
 
-let parse_binding_fields ~(table_key : string option) (provider_id : string) (model_id : string) (tbl : Otoml.t)
+let parse_binding_row ~(path : string) ~(table_key : string option) (provider_id : string) (model_id : string) (tbl : Otoml.t)
   : (Runtime_schema.binding list, parse_error list) result
   =
-  let path = Runtime_binding_key.make ~provider_id ~model_id in
   (* The keys a binding declares are the keys this function reads: every read
      below goes through these two readers, which note the key. Anything else
      under [<provider>.<model>] is refused, a nested table included -- a
@@ -448,6 +447,7 @@ let parse_binding_fields ~(table_key : string option) (provider_id : string) (mo
     ; repeat_last_n
     ; return_progress
     ; effort
+    ; spec = None
     }
   in
   match efforts with
@@ -465,6 +465,11 @@ let parse_binding_fields ~(table_key : string option) (provider_id : string) (mo
         effort_list
     in
     Ok (if Option.value include_base ~default:false then base_binding :: expanded else expanded)
+;;
+
+let parse_binding_fields ~table_key provider_id model_id tbl =
+  let path = Runtime_binding_key.make ~provider_id ~model_id in
+  parse_binding_row ~path ~table_key provider_id model_id tbl
 ;;
 
 (* Parse one provider table ([<provider>.*]) into its bindings. Each direct
@@ -696,6 +701,54 @@ let api_models models =
     Names.empty models
 ;;
 
+(* The API model a binding calls: its own spec's, else the row it names. *)
+let api_model names (b : Runtime_schema.binding) =
+  match b.spec with
+  | Some spec -> Some (Runtime_acp_client.model_selection_of_string spec.api_name)
+  | None -> Names.find_opt b.model_id names
+;;
+
+(* [repeat-penalty] and [repeat-last-n] are fields of Ollama's own
+   [/api/chat] [options] object. No other request builder has a field to put
+   them in, so on any other wire the declaration was accepted, dropped without
+   a word, and the operator was left believing the knob was live -- while the
+   repetition loop it exists to stop kept running.
+
+   Probed 2026-08-25 against ollama.com/v1/chat/completions with
+   deepseek-v4-flash:0731 at seed 7: repeat_penalty=1.15 returned 65 completion
+   tokens against a 63-token baseline, so the OpenAI-compatible endpoint ignores
+   the name rather than honouring it under a different one. That endpoint's own
+   repetition controls are [frequency_penalty] / [presence_penalty], which are
+   different functions of the token history and not this value under another
+   spelling -- so there is nothing to translate to, and the declaration is
+   refused rather than silently reinterpreted. *)
+let ollama_only_refusals ~path (provider : Runtime_schema.provider) (binding : Runtime_schema.binding) =
+  match provider.api_format with
+  | Ollama_api -> []
+  | ( Messages_api
+    | Chat_completions_api
+    | Gemini_api
+    | Vertex_gemini_api
+    | Codex_app_server_runtime
+    | Claude_code_runtime
+    | Acp_runtime ) as api_format ->
+    let refuse key =
+      error
+        (path ^ "." ^ key)
+        (Printf.sprintf
+           "%s is an Ollama /api/chat option and provider %S speaks %s, whose \
+            request has no field for it -- the value would be dropped without a \
+            trace. Remove it, or bind this model to a provider declared with \
+            protocol = \"ollama-http\"."
+           key
+           provider.id
+           (Runtime_schema.show_api_format api_format))
+    in
+    let refused key = Option.fold ~none:[] ~some:(fun _ -> refuse key) in
+    refused Runtime_number_key.(name Repeat_penalty) binding.repeat_penalty
+    @ refused Runtime_number_key.(name Repeat_last_n) binding.repeat_last_n
+;;
+
 let pool_error (b : Runtime_schema.binding) detail =
   let key = Option.value ~default:b.model_id b.table_key in
   Error (error (String.concat "." [ b.provider_id; key; Pool.key ]) detail)
@@ -708,7 +761,7 @@ let declared_pools (names : Runtime_acp_client.model_selection Names.t) bindings
       match b.antigravity_quota_pool with
       | None -> gather pools rest
       | Some pool ->
-        match Names.find_opt b.model_id names with
+        match api_model names b with
         | None -> pool_error b "no model declared for this binding"
         | Some Keep_cli_default -> pool_error b "the CLI default has no fixed model ID"
         | Some (Explicit_model name) ->
@@ -769,7 +822,7 @@ let resolve_antigravity_pools ~providers ~models bindings =
     let resolve binding =
       if not (applies binding) then binding
       else
-        match Names.find_opt binding.model_id names with
+        match api_model names binding with
         | None | Some Keep_cli_default -> binding
         | Some (Explicit_model name) ->
           { binding with antigravity_quota_pool = Names.find_opt name pools }

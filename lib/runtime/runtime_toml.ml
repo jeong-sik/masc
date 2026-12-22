@@ -164,6 +164,15 @@ let parse_runtime_section (toml : Otoml.t) : (runtime_section, parse_error list)
            | "lanes" ->
              (* Parsed by [parse_lanes] after the runtime section is shaped. *)
              section, errs
+           | _
+             when List.exists
+                    (String.equal key)
+                    [ Runtime_toml_orders.orders_key
+                    ; Runtime_toml_orders.max_context_key
+                    ; Runtime_toml_services.services_key
+                    ] ->
+             (* Parsed by [Runtime_toml_orders.expand], which needs the providers. *)
+             section, errs
            | "exact_output_lanes" | "addon_exact_lanes" ->
              (* Parsed separately as raw AGENT_CORE target references. *)
              section, errs
@@ -177,7 +186,8 @@ let parse_runtime_section (toml : Otoml.t) : (runtime_section, parse_error list)
                @ error
                    (Ns.(path Runtime) key)
                    (Printf.sprintf
-                      "unknown [runtime] key %S; expected default, spare, \
+                      "unknown [runtime] key %S; expected default, spare, max-context, \
+                       [runtime.orders], [runtime.services], \
                        [runtime.media], [runtime.lanes], \
                        [runtime.exact_output_lanes], [runtime.addon_exact_lanes], \
                        [runtime.assignments], or a table-valued [runtime.<profile>]"
@@ -264,8 +274,8 @@ let parse_lane ~(id : string) (tbl : Otoml.t)
   in
   match unknown_key_errors, candidate_ids_result, order_result with
   | [], Ok [], Ok _ -> Error (error path "lane must have at least one candidate")
-  | [], Ok (_ :: _ as candidate_ids), Ok order ->
-    Ok { Runtime_schema.id; candidate_ids; order }
+  | [], Ok (_ :: _ as runtime_ids), Ok order ->
+    Ok { Runtime_schema.id; steps = [ { Runtime_lane.runtime_ids; order } ] }
   | ([] | _ :: _), (Ok _ | Error _), (Ok _ | Error _) ->
     let candidate_errors =
       match candidate_ids_result with
@@ -545,68 +555,26 @@ let parse_addon_exact_output_lanes (toml : Otoml.t)
     not_a_table table_path "[runtime.addon_exact_lanes]"
 ;;
 
-(* [repeat-penalty] and [repeat-last-n] are fields of Ollama's own
-   [/api/chat] [options] object. No other request builder has a field to put
-   them in, so on any other wire the declaration was accepted, dropped without
-   a word, and the operator was left believing the knob was live -- while the
-   repetition loop it exists to stop kept running.
-
-   Probed 2026-08-25 against ollama.com/v1/chat/completions with
-   deepseek-v4-flash:0731 at seed 7: repeat_penalty=1.15 returned 65 completion
-   tokens against a 63-token baseline, so the OpenAI-compatible endpoint ignores
-   the name rather than honouring it under a different one. That endpoint's own
-   repetition controls are [frequency_penalty] / [presence_penalty], which are
-   different functions of the token history and not this value under another
-   spelling -- so there is nothing to translate to, and the declaration is
-   refused rather than silently reinterpreted.
-
-   A binding whose provider is not declared is not judged here: those are
-   dropped downstream by design, and naming them at this Gate would report the
-   wrong defect. *)
+(* What a binding table asks and its account's wire has no field for. A step of
+   an order is asked the same where it is read. A binding whose provider is not
+   declared is not judged here: those are dropped downstream by design, and
+   naming them at this Gate would report the wrong defect. *)
 let validate_ollama_only_binding_fields
       (providers : Runtime_schema.provider list)
       (bindings : Runtime_schema.binding list)
   : parse_error list
   =
-  let api_format_of_provider provider_id =
-    List.find_map
-      (fun (provider : Runtime_schema.provider) ->
-         if String.equal provider.id provider_id
-         then Some provider.api_format
-         else None)
-      providers
-  in
   List.concat_map
     (fun (binding : Runtime_schema.binding) ->
-       match api_format_of_provider binding.provider_id with
-       | None | Some Runtime_schema.Ollama_api -> []
-       | Some
-           (( Runtime_schema.Messages_api
-            | Runtime_schema.Chat_completions_api
-            | Runtime_schema.Gemini_api
-            | Runtime_schema.Vertex_gemini_api
-            | Runtime_schema.Codex_app_server_runtime
-            | Runtime_schema.Claude_code_runtime
-            | Runtime_schema.Acp_runtime ) as api_format) ->
-         let path = Runtime_schema.binding_key binding in
-         let refuse key =
-           error
-             (path ^ "." ^ key)
-             (Printf.sprintf
-                "%s is an Ollama /api/chat option and provider %S speaks %s, whose \
-                 request has no field for it -- the value would be dropped without a \
-                 trace. Remove it, or bind this model to a provider declared with \
-                 protocol = \"ollama-http\"."
-                key
-                binding.provider_id
-                (Runtime_schema.show_api_format api_format))
-         in
-         (match binding.repeat_penalty with
-          | Some _ -> refuse Runtime_number_key.(name Repeat_penalty)
-          | None -> [])
-         @ (match binding.repeat_last_n with
-            | Some _ -> refuse Runtime_number_key.(name Repeat_last_n)
-            | None -> []))
+       let provider =
+         List.find_opt
+           (fun (provider : Runtime_schema.provider) -> String.equal provider.id binding.provider_id)
+           providers
+       in
+       match binding.spec, provider with
+       | None, Some provider ->
+         ollama_only_refusals ~path:(Runtime_schema.binding_key binding) provider binding
+       | None, None | Some _, (Some _ | None) -> [])
     bindings
 ;;
 
@@ -956,6 +924,84 @@ let shipped_typesafeai () =
     (parse_typesafeai_entries ~path)
 ;;
 
+(* An order walks as a lane does, so the two share one set of names: an
+   assignment that names it has to mean one of them. *)
+let with_order_lanes lanes (orders : Runtime_schema.orders) =
+  let taken (order : Runtime_schema.order) =
+    if List.exists (fun (lane : Runtime_schema.lane_decl) -> String.equal lane.id order.id) lanes
+    then
+      error
+        (Ns.(path Runtime) (Runtime_toml_orders.orders_key ^ "." ^ order.id))
+        "a lane of [runtime.lanes] has this name"
+    else []
+  in
+  match List.concat_map taken orders.declared with
+  | [] -> Ok (lanes @ List.map Runtime_schema.lane_of_order orders.declared)
+  | errors -> Error errors
+;;
+
+let provider_of_binding providers (binding : Runtime_schema.binding) =
+  List.find_opt
+    (fun (provider : Runtime_schema.provider) -> String.equal provider.id binding.provider_id)
+    providers
+;;
+
+(* The table of an account limits all of its runtimes, so a binding of that
+   account may repeat the number and not state another. A number only a binding
+   states holds for the runtimes that state it: on an HTTP account the steps of
+   an order would call past it. The seats of an official client are counted by
+   account, whichever of its tables states them. *)
+let account_limit_refusals providers ~made (declared : Runtime_schema.binding list) =
+  let called (provider : Runtime_schema.provider) =
+    List.exists
+      (fun (binding : Runtime_schema.binding) -> String.equal binding.provider_id provider.id)
+      made
+  in
+  let refusal (binding : Runtime_schema.binding) =
+    match binding.max_concurrent, provider_of_binding providers binding with
+    | None, _ | Some _, None -> []
+    | Some stated, Some provider ->
+      let key = Runtime_number_key.(name Max_concurrent) in
+      let account = Ns.(path Providers) provider.id in
+      let refuse reason =
+        error
+          (dotted [ provider.id; Option.value binding.table_key ~default:binding.model_id; key ])
+          reason
+      in
+      (match provider.max_concurrent, Runtime_schema.service_of_provider provider with
+       | Some limit, _ when Int.equal limit stated -> []
+       | Some limit, _ ->
+         refuse
+           (Printf.sprintf
+              "is %d, and [%s] limits the account to %d; keep the account's and remove this one"
+              stated
+              account
+              limit)
+       | None, Http _ when called provider ->
+         refuse
+           (Printf.sprintf
+              "limits this runtime only, and an order calls the account too; state %s = %d at [%s] \
+               instead"
+              key
+              stated
+              account)
+       | None, (Http _ | Claude_code | Codex | Acp _) -> [])
+  in
+  List.concat_map refusal declared
+;;
+
+let with_account_limit providers (binding : Runtime_schema.binding) =
+  match binding.max_concurrent with
+  | Some _ -> binding
+  | None ->
+    { binding with
+      max_concurrent =
+        Option.bind
+          (provider_of_binding providers binding)
+          (fun (provider : Runtime_schema.provider) -> provider.max_concurrent)
+    }
+;;
+
 let parse_table ~home (toml : Otoml.t) : (Runtime_schema.config, parse_error list) result =
   let obsolete_namespaces_result = reject_obsolete_top_level_namespaces toml in
   let providers_result = parse_providers ~home toml in
@@ -1057,7 +1103,14 @@ let parse_table ~home (toml : Otoml.t) : (Runtime_schema.config, parse_error lis
       extract_after_all_errors_guard ~label:(Ns.key Ns.Keeper_readers) operator_keeper_readers_result
     in
     let ( let* ) = Result.bind in
-    let* bindings = resolve_antigravity_pools ~providers ~models bindings in
+    let* made = Runtime_toml_orders.expand ~providers ~declared_bindings:bindings toml in
+    let* lane_decls = with_order_lanes lane_decls made.orders in
+    let* () = no_errors (account_limit_refusals providers ~made:made.bindings bindings) in
+    let* bindings =
+      bindings @ made.bindings
+      |> List.map (with_account_limit providers)
+      |> resolve_antigravity_pools ~providers ~models
+    in
     let config =
       { Runtime_schema.providers
       ; models
@@ -1067,6 +1120,7 @@ let parse_table ~home (toml : Otoml.t) : (Runtime_schema.config, parse_error lis
       ; keeper_assignments
       ; media = runtime_section.media
       ; media_readers
+      ; orders = made.orders
       ; lane_decls
       ; exact_output_lane_decls
       ; exec_ssh_endpoints

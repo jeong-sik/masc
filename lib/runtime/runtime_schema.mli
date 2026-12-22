@@ -205,6 +205,9 @@ type provider =
   ; credentials : credential option
   ; max_context : int option
     (** Provider context default; a binding override takes precedence, then the model default. *)
+  ; max_concurrent : int option
+    (** How many calls this account may have running at once, over all its
+        runtimes. A binding that states another number is refused. *)
   ; account_home : string option
     (** Absolute, operator-owned CLI state directory for Claude Code or Codex;
         when omitted they resolve their native account environment. *)
@@ -268,6 +271,9 @@ val catalog_provider_id : provider -> string
     scope, runtime ids and rest cells keep [id], so two accounts of one
     catalog row stay apart (RFC account-provider-speaks-as-a-catalog-row
     §3.2). *)
+
+val service_of_provider : provider -> Runtime_service.t
+(** The service an account answers for. *)
 
 (** {1 Layer 2: Model} *)
 
@@ -379,6 +385,17 @@ module Antigravity_pool : sig
   val name : t -> string
 end
 
+(** What a runtime asks of its service about reasoning, apart from a level.
+    What the model can do is [thinking_support]. *)
+type thinking_control =
+  | As_supported  (** Ask for what [thinking_support] says; it says nothing, ask nothing. *)
+  | Uncontrolled
+      (** Ask for nothing and take the provider's own default:
+          [reasoning-uncontrolled = true], or a step of an order that says
+          nothing about reasoning. *)
+  | Switched of bool  (** A step of an order turns it on or off. *)
+[@@deriving show, eq]
+
 type model_spec =
   { id : string
   ; table_id : string
@@ -399,12 +416,11 @@ type model_spec =
   ; top_p : float option
   ; top_k : int option
   ; min_p : float option
-  ; reasoning_uncontrolled : bool
-        (** [reasoning-uncontrolled] — this lane deliberately sends no thinking
-            control and takes the provider's own default. A wire that enables
-            reasoning without a control refuses a reasoning-capable row that
-            declares neither this nor an effort: the two requests are identical
-            and only this says the silence was meant. Default [false]. *)
+  ; thinking_control : thinking_control
+        (** A wire that enables reasoning without a control refuses a
+            reasoning-capable row that declares neither an effort nor
+            [Uncontrolled]: the two requests are identical and only this says
+            the silence was meant. *)
   ; reasoning_effort : Llm_provider.Reasoning_effort.t option
        [@equal fun a b -> a = b]
   ; context_rollover_threshold : float option
@@ -421,9 +437,9 @@ type model_spec =
 [@@deriving show, eq]
 
 val thinking_request : model_spec -> bool option
-(** The thinking request a model row asks for: [thinking_support], except
-    [None] on a [reasoning_uncontrolled] row, which sends no thinking control
-    at all. Every request built from a model row reads this. *)
+(** The thinking request a runtime makes, by its {!thinking_control}. [None]
+    sends no thinking control at all. Every request built from a model row
+    reads this, not [thinking_support]. *)
 
 (** {1 Layer 3: Binding} *)
 
@@ -525,6 +541,10 @@ type binding =
         Overrides [model_spec.reasoning_effort] when set, allowing one model
         declaration to serve multiple effort levels without duplicating
         [[models.<m>-<effort>]] triples. *)
+  ; spec : model_spec option
+    (** The model a step of an order made this binding for. [None] for a
+        binding table, whose model is the row [model_id] names. Read it
+        through {!model_of_binding}. *)
   }
 [@@deriving show, eq]
 
@@ -536,10 +556,131 @@ type binding =
 
 type lane_decl =
   { id : string
-  ; candidate_ids : string list
-  ; order : Runtime_lane.order
+  ; steps : Runtime_lane.step list
   }
 [@@deriving show, eq]
+
+val lane_runtime_ids : lane_decl -> string list
+(** Every runtime id the lane names, in the order it names them. *)
+
+(** {1 Orders}
+
+    [\[runtime.orders.<id>\]] — which model answers first, and which one next
+    when it cannot. A step names a service and a model; the accounts of the
+    service answer it one after another. *)
+
+(** A value a step sends with its request, as runtime.toml spells it. *)
+type request_value =
+  | Text of string
+  | Whole of int
+  | Fraction of float
+  | Flag of bool
+  | Texts of string list
+[@@deriving show, eq]
+
+(** A step as runtime.toml writes it. *)
+type order_step =
+  { service : Runtime_service.t
+  ; model : string  (** The name the service calls the model. *)
+  ; effort : Llm_provider.Reasoning_effort.t option
+    (** [None] leaves the depth to the service. *)
+  ; thinking : bool option
+    (** The on/off switch of an HTTP model that has one. [None] sends none. *)
+  ; accounts : string list option
+    (** The accounts this step alone uses, called as written whatever [start]
+        the service has. [None] uses the service's own order ({!service}). *)
+  ; request : (string * request_value) list
+    (** The other values the step sends, by key. *)
+  }
+[@@deriving show, eq]
+
+(** One account answering a step: the runtime it calls. *)
+type step_call =
+  { account : string
+  ; runtime_id : string
+  }
+[@@deriving show, eq]
+
+(** A step with the accounts that answer it. *)
+type answered_step =
+  { step : order_step
+  ; start : Runtime_lane.order  (** Which call a walk starts the step from. *)
+  ; calls : step_call list
+    (** In the order a walk makes them. Empty when no account answers for the
+        service yet, or when an earlier step already makes each of them. *)
+  }
+[@@deriving show, eq]
+
+(** A turn carries one conversation down its steps, so the narrowest window
+    among them sizes the turn: a window is the order's to state, not a
+    step's. *)
+type order =
+  { id : string
+  ; steps : answered_step list
+  ; max_context : int option
+    (** The most this order takes up, in place of the cap of all orders. *)
+  }
+[@@deriving show, eq]
+
+(** A model the catalog does not describe: one on the operator's own server,
+    one an ACP client serves, or one newer than the catalog. It is described
+    once for the service, since each of its accounts answers with the same
+    model. *)
+type service_model =
+  { spec : model_spec
+  ; price_input : float option
+  ; price_output : float option
+  }
+[@@deriving show, eq]
+
+(** Which accounts answer the steps of a service that name none themselves. *)
+type service_accounts =
+  | In_order of string list
+    (** [accounts = \[...\]]. An account left out answers only the steps that
+        name it. *)
+  | Only of string  (** The one account that is on. The file need not name it. *)
+  | Nobody  (** No account of the service is on. *)
+  | Undecided of string list
+    (** Several accounts are on, and the file does not say which of them
+        answer. A step cannot call the service until it does. *)
+[@@deriving show, eq]
+
+(** [\[runtime.services.<service>\]] — what holds for every step of the
+    service. *)
+type service =
+  { name : Runtime_service.t
+  ; accounts : service_accounts
+  ; start : Runtime_lane.order
+  ; models : service_model list
+    (** [\[runtime.services.<service>.models."<name>"\]]. *)
+  }
+[@@deriving show, eq]
+
+type orders =
+  { declared : order list
+  ; services : service list
+    (** Every service an account answers for or a table names. *)
+  ; context_cap : int option
+    (** [\[runtime\].max-context] — the window an order stays within unless it
+        states its own. *)
+  }
+[@@deriving show, eq]
+
+val no_orders : orders
+
+val reasoning_of_step :
+  order_step -> Llm_provider.Reasoning_effort.t option * bool option
+(** The level and the switch a request of the step carries. [none] is a level
+    to an official client. On an HTTP wire it is the switch turned off, which
+    each wire has its own way to say; sent as a level, a wire whose levels do
+    not include it would refuse it. *)
+
+val accounts_of_step : services:service list -> order_step -> service_accounts
+(** Which accounts are to answer a step: the ones it names itself, or else
+    those of its service. *)
+
+val lane_of_order : order -> lane_decl
+(** The lane a walk of the order takes: one lane step for each of its steps. *)
 
 (** Who owns an exact-output lane. The owner, not a free string, names the
     lane's table under [runtime] and its registry key, so a reader that needs
@@ -711,8 +852,10 @@ type config =
   ; media_readers : media_reader_decl list
     (** [\[\[media_readers\]\]] — complete declarations in source order.
         Absence and an explicit empty list both mean no declared readers. *)
+  ; orders : orders
   ; lane_decls : lane_decl list
-    (** [\[runtime.lanes.<id>\]] — ordered failover candidate lists.
+    (** [\[runtime.lanes.<id>\]] — ordered failover candidate lists — and the
+        lane each order of [orders] walks as.
         Declarations are resolved against materialized runtimes at load time;
         an unknown candidate id is rejected like [\[runtime\].default]. *)
   ; exact_output_lane_decls : exact_output_lane_decl list
@@ -756,6 +899,10 @@ type config =
 
 val provider_of_id : config -> string -> provider option
 val model_of_id : config -> string -> model_spec option
+
+val model_of_binding : config -> binding -> model_spec option
+(** The model a binding runs: the one its step stated, else the [\[models\]]
+    row it names. *)
 
 (** Registry lookup by [\[exec.ssh.endpoints.<name>\]] key. *)
 val exec_ssh_endpoint : config -> string -> Exec_ssh_endpoint.t option

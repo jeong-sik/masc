@@ -437,24 +437,17 @@ let degrade_loaded_for_missing_catalog
   let kept_lanes_rev, dropped_lane_candidates_rev, dropped_lanes_rev =
     List.fold_left
       (fun (kept, dropped_candidates, dropped_lanes) (lane : Runtime_lane.t) ->
-         let kept_candidates_rev, dropped_candidates_for_lane_rev =
-           List.fold_left
-             (fun (kept_ids, dropped_ids) runtime_id ->
-                if is_missing runtime_id
-                then kept_ids, runtime_id :: dropped_ids
-                else runtime_id :: kept_ids, dropped_ids)
-             ([], [])
-             (Runtime_lane.ordered_candidates lane)
+         let kept_lane = Runtime_lane.filter ~keep:(fun id -> not (is_missing id)) lane in
+         let dropped_candidates_for_lane =
+           List.filter is_missing (Runtime_lane.ordered_candidates lane)
          in
-         let kept_candidates = List.rev kept_candidates_rev
-         and dropped_candidates_for_lane = List.rev dropped_candidates_for_lane_rev in
          let dropped_candidates =
            match dropped_candidates_for_lane with
            | [] -> dropped_candidates
            | runtime_ids ->
              { lane_id = Runtime_lane.id lane; runtime_ids } :: dropped_candidates
          in
-         match kept_candidates with
+         match Runtime_lane.steps kept_lane with
          | [] ->
            ( kept
            , dropped_candidates
@@ -462,12 +455,8 @@ let degrade_loaded_for_missing_catalog
              ; runtime_ids = Runtime_lane.ordered_candidates lane
              }
              :: dropped_lanes )
-         | _ ->
-           ( Runtime_lane.make
-               ~order:(Runtime_lane.order lane)
-               ~id:(Runtime_lane.id lane)
-               kept_candidates
-             :: kept
+         | _ :: _ ->
+           ( kept_lane :: kept
            , dropped_candidates
            , dropped_lanes ))
       ([], [], [])
@@ -562,6 +551,11 @@ let materialize_config
        Log.Server.info "runtime lane %S walks without %s: turned off in runtime.toml"
          lane_id (String.concat ", " turned_off))
     (turned_off_lane_candidates ~dropped_bindings cfg.lane_decls);
+  List.iter
+    (fun (step, service) ->
+       Log.Server.warn "%s is passed over: no account that is on answers for %S" step
+         (Runtime_service.name service))
+    (steps_nobody_answers cfg.orders);
   (* The default is two facts, not one. [default_route] is what the file says,
      and it is what a keeper with no assignment is routed by -- the same string
      an assignment holds, resolved the same way. [rt] is the runtime that route

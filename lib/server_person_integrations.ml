@@ -45,7 +45,7 @@ let official_verdict
       (provider : Runtime_schema.provider)
       (binding : Runtime_schema.binding)
   =
-  match Runtime_schema.model_of_id config binding.model_id with
+  match Runtime_schema.model_of_binding config binding with
   | None -> Error Model_undeclared
   | Some model ->
     (match Runtime_verification.model_refusal model with
@@ -60,7 +60,7 @@ let http_verdict
       (provider : Runtime_schema.provider)
       (binding : Runtime_schema.binding)
   =
-  match Runtime_schema.model_of_id config binding.model_id with
+  match Runtime_schema.model_of_binding config binding with
   | None -> Error Model_undeclared
   | Some model ->
     (match Runtime_adapter.http_model_declares_tools provider model with

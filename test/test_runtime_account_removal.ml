@@ -127,7 +127,7 @@ let loaded text =
 
 let lane config id =
   match List.find_opt (fun (lane : S.lane_decl) -> lane.id = id) config.S.lane_decls with
-  | Some lane -> lane.candidate_ids
+  | Some lane -> S.lane_runtime_ids lane
   | None -> Alcotest.failf "lane %s is gone" id
 
 let test_the_account_and_what_routes_to_it_go () =
@@ -347,6 +347,33 @@ let test_what_has_no_replacement_is_refused () =
       Alcotest.(check string) what (R.error_message expected) (R.error_message e))
     cases
 
+(* An order calls the accounts of a service without naming their runtimes, so
+   an account goes unless a list of the orders still names it. *)
+let test_an_order_keeps_the_accounts_it_lists () =
+  let sol = {|service = "codex", model = "gpt-6.2-sol"|} in
+  let order steps = "\n[runtime.orders.main]\nsteps = [" ^ String.concat ", " (List.map (Printf.sprintf "{ %s }") steps) ^ "]\n" in
+  let listed lists text =
+    Alcotest.(check string) "the refusal names the lists to edit"
+      (R.error_message (R.Listed_in lists))
+      (R.error_message (refused ~text "codex_acct1"))
+  in
+  listed [ "runtime.services.codex.accounts" ]
+    (fixture ^ "\n[runtime.services.codex]\naccounts = [\"codex_acct1\", \"codex_subscription\"]\n"
+     ^ order [ sol ]);
+  listed [ "runtime.orders.main.steps.1.accounts" ]
+    (fixture ^ order [ sol ^ {|, accounts = ["codex_acct1"]|} ]);
+  let only_claude =
+    "[providers.claude]\nprotocol = \"claude-code\"\ncommand = \"claude\"\n\n\
+     [providers.codex]\nprotocol = \"codex-app-server\"\ncommand = \"codex\"\n"
+  in
+  let opus = {|service = "claude-code", model = "claude-opus-5-6"|} in
+  let config = loaded (removed ~text:(only_claude ^ order [ opus; sol ]) "claude").text in
+  Alcotest.(check (list string)) "the step stays, and the next one answers"
+    [ "codex.gpt-6.2-sol" ] (lane config "main");
+  (match refused ~text:(only_claude ^ order [ opus ]) "claude" with
+   | R.Rejected [ { path = "runtime.orders.main"; _ } ] -> ()
+   | other -> Alcotest.failf "not refused at the order: %s" (R.error_message other))
+
 (* A default or an assignment names a lane before a runtime, so a lane
    spelled like one of the account's runtimes is not the account's. *)
 let test_a_lane_named_like_its_runtime_keeps_its_routes () =
@@ -444,6 +471,8 @@ let () =
             test_remove_an_account_sharing_an_api_name_with_acp
         ; Alcotest.test_case "an add-on exact lane loses the account" `Quick
             test_an_addon_exact_lane_loses_the_account
+        ; Alcotest.test_case "an order keeps the accounts it lists" `Quick
+            test_an_order_keeps_the_accounts_it_lists
         ; Alcotest.test_case "what has no replacement is refused" `Quick
             test_what_has_no_replacement_is_refused
         ; Alcotest.test_case "a lane named like its runtime keeps its routes" `Quick

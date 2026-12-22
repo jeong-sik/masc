@@ -200,6 +200,19 @@ val await_delivery_token :
     on startup failure, a missing or refused app file, or closure.
     Interactive calls keep using the nonblocking {!bot_token_for}. *)
 
+type verification = App_ready | App_unavailable | Verification_timed_out
+
+val await_verified_app :
+  keeper_name:string ->
+  clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
+  timeout_sec:float option ->
+  verification
+(** Wait only during discovery or a new hello. The Slack request limit
+    bounds the wait even if human approval has no deadline. [App_ready]
+    only means a bot is open. Recheck the original registration, token
+    and sender before using it. Keep this wait outside socket handlers,
+    registry locks and cancellation protection. *)
+
 val keeper_app_problems : unit -> string list
 (** The folder problems, then one line per Keeper app file that did not
     start or whose app closed, by Keeper name (RFC

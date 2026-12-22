@@ -105,6 +105,7 @@
   masc.masc_random_id
   ; Voice message waveforms travel as base64 in payload_json.
   base64
+  masc.watched_work
   masc.http_client
   masc.masc_log
   masc.secret_patterns

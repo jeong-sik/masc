@@ -87,12 +87,13 @@ val note_read_without_reset_at : now:float -> scope:scope -> unit
     publish a later answer before this rest reaches the store. *)
 
 val note_read_room_left_at : now:float -> scope:scope -> unit
-(** A usage read found room at [now]. An earlier read that found the window
-    spent no longer holds, and it explained the calls refused until its rest
-    ended: both leave [unanswered] in {!read}. A call refused after that rest
-    stays, because this read may be the one it prompted, and so does a refusal
-    with no spent read behind it: an account out of credits can have room in
-    every usage window. The rest keeps its end, so no walk order changes. *)
+(** A usage read found room at [now]. If an earlier read found the window
+    spent, that read no longer holds. It also explained every call refused
+    before its rest ended, even one refused before the read itself, so all of
+    them leave [unanswered] in {!read}. A call refused after that rest stays,
+    because this read may be the one it prompted. When no spent read is held,
+    every refusal stays: an account out of credits can have room in every
+    usage window. The rest keeps its end, so no walk order changes. *)
 
 val note_observed_exhausted_at : now:float -> scope:scope -> source:refusal -> unit
 (** {!note_observed_exhausted} with the moment of observation given as [now]

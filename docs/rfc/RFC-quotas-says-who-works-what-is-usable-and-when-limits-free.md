@@ -230,7 +230,7 @@ Keeper       확인된 계정 없음 e
 
 | 순서 | 상태 | 조건 | 화면 |
 |---|---|---|---|
-| 1 | 막힘 (계정) | 그 계정의 사실이 모든 런타임을 막는다. `credential_state` 가 `missing`·`unconfigured`(키 없음), `credential_refused_at` 이 있다(인증 거절, quota scope 단위, `server_dashboard_runtime_resolved_json.ml:194`), 날짜 없는 결제·창 소진이 남아 있다(거절로 왔든 usage-read 로 왔든 같다), 또는 최소 요청까지 이유 없이 거절됐다(`Every_request_refused`, Q1). 그 scope 의 답이 오거나 날짜 있는 창이 적히면 지워진다. usage-read 가 말한 소진은 뒤의 usage-read 가 여유를 찾아도 지워진다 | 원인(키 없음·인증·결제·사용 창·모든 요청 거절)과 시각, 「다시 확인 HH:MM」(쉼이 남았을 때), 계정 설정 링크 |
+| 1 | 막힘 (계정) | 그 계정의 사실이 모든 런타임을 막는다. `credential_state` 가 `missing`·`unconfigured`(키 없음), `credential_refused_at` 이 있다(인증 거절, quota scope 단위, `server_dashboard_runtime_resolved_json.ml:194`), 날짜 없는 결제·창 소진이 남아 있다(거절로 왔든 usage-read 로 왔든 같다), 또는 최소 요청까지 이유 없이 거절됐다(`Every_request_refused`, Q1). 그 scope 의 답이 오거나 날짜 있는 창이 적히면 지워진다. usage-read 가 말한 소진과 그 쉼이 끝나기 전의 거절은 뒤의 usage-read 가 여유를 찾아도 지워진다 | 원인(키 없음·인증·결제·사용 창·모든 요청 거절)과 시각, 「다시 확인 HH:MM」(쉼이 남았을 때), 계정 설정 링크 |
 | 2 | 미룸 | 디스패처의 부류가 `Told_to_rest` 다. 제공사가 날짜를 밝힌 scope 의 쉼(사용 창·결제)이나 런타임의 429 쉼이 지금 남아 있다(`runtime_candidate_standing.ml:62-68`). 계정의 거절은 끝났는데 MASC 가 정한 쉼이 남은 scope 도 여기다 | 원인 갈래, 「HH:MM 까지 다른 후보 먼저」, 그 시각을 누가 정했는지 |
 | 3 | 막힘 | 디스패처의 부류가 `Failed_without_rest` 다. 걸음이 남긴 실패 표시가 그대로 있다(아래 표의 「막힘」 원인) | 원인과 그 시각 |
 | 4 | 확인됨 | 마지막 성공이 있다 | 그 시각 |

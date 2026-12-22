@@ -1179,8 +1179,9 @@ let remove_implicit_parents lines doc ~path ~declaration =
 ;;
 
 (* Prefer an existing assignment, including one inside an inline table.
-   A dotted declaration can be extended from its nearest parent section.
-   A new section is legal only when the document has no such table yet. *)
+   A table the document does not have gets a section of its own, at the end.
+   One that only dotted keys declare cannot have a section: it is extended
+   from its nearest parent section. *)
 let rewrite_nested lines ~doc ~path ~key ~value =
   let insert ancestor =
     match value with
@@ -1190,7 +1191,7 @@ let rewrite_nested lines ~doc ~path ~key ~value =
       Error Unreachable_table
     | Some text ->
       let assignment keys = render_path keys ^ " = " ^ text in
-      if ancestor = [] && Option.is_none (Otoml.find_opt doc Fun.id path) then
+      if Option.is_none (Otoml.find_opt doc Fun.id path) then
         append_table_section lines ~table:path ~key
           ~section:[ "[" ^ render_path path ^ "]"; assignment [ key ] ]
         |> Result.map_error (fun _ -> Unreachable_table)

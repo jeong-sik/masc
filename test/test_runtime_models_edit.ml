@@ -46,6 +46,9 @@ endpoint = "https://example.invalid/v1"
 [runtime.services.claude-code]
 accounts = ["first", "second"]
 
+[runtime.services.claude-code.models.claude-opus-5-6]
+max-context = 1000000
+
 [runtime.services.own.models."big/model:1"]
 max-context = 262144
 tools-support = true
@@ -350,11 +353,20 @@ let test_an_account_may_leave_a_step_empty () =
   let off account =
     Edit.Set_account { account; enabled = Some false; label = None; max_concurrent = None }
   in
-  let made = planned [ off "first"; off "second" ] in
-  match (loaded made.text).orders.declared with
+  let config = loaded (planned [ off "first"; off "second" ]).text in
+  let on (step : Schema.answered_step) =
+    List.filter
+      (fun (call : Schema.step_call) ->
+         List.exists
+           (fun (account : Schema.provider) ->
+              account.enabled && String.equal account.id call.account)
+           config.providers)
+      step.calls
+  in
+  match config.orders.declared with
   | { id = "main"; steps = [ waiting; answering ]; _ } :: _ ->
-    check int "nobody answers the first step" 0 (List.length waiting.calls);
-    check int "the next one does" 1 (List.length answering.calls)
+    check int "nobody answers the first step" 0 (List.length (on waiting));
+    check int "the next one does" 1 (List.length (on answering))
   | _ -> fail "the order lost a step"
 ;;
 
@@ -407,7 +419,9 @@ let with_file text use =
        use ~path ~write ~read)
 ;;
 
-let revision text = Digestif.SHA256.(to_hex (digest_string text))
+let revision text =
+  Runtime.(config_source_revision_to_string (config_source_revision_of_text text))
+;;
 
 let test_a_save_is_on_the_revision_it_was_made_on () =
   Eio_main.run
@@ -417,6 +431,11 @@ let test_a_save_is_on_the_revision_it_was_made_on () =
       Runtime.edit_models ~runtime_config_path:path ~expected_source_revision:(revision on) changes
     in
     let narrow = [ Edit.Set_context_cap (Some 300000) ] in
+    let failure = function
+      | Runtime.Models_refused refusals -> refusals_text refusals
+      | Models_edit_failed detail -> detail
+      | Models_source_conflict _ -> "the revision was not the one on disk"
+    in
     let saved =
       match edit ~on:file narrow with
       | Ok { receipt; undo; unapplied } ->
@@ -428,7 +447,7 @@ let test_a_save_is_on_the_revision_it_was_made_on () =
           (Runtime.config_source_revision_to_string receipt.observation.source_revision);
         check (option int) "the cap is in the file" (Some 300000) (loaded (read ())).orders.context_cap;
         Option.get undo
-      | Error _ -> fail "the change was refused"
+      | Error error -> failf "the change was refused: %s" (failure error)
     in
     let text = read () in
     (match edit ~on:file narrow with
@@ -445,14 +464,12 @@ let test_a_save_is_on_the_revision_it_was_made_on () =
          (Models_refused
             [ Step_at_fault (Step_refused { order = "main"; index = 0; fault = Unknown_window; _ }) ])
        -> ()
-     | Error (Models_refused refusals) -> failf "refused otherwise: %s" (refusals_text refusals)
-     | Error (Models_edit_failed detail) -> failf "failed: %s" detail
-     | Error (Models_source_conflict _) -> fail "the revision was the one on disk"
+     | Error error -> failf "refused otherwise: %s" (failure error)
      | Ok _ -> fail "a model whose window nobody states was saved");
     check string "a refused change writes nothing" text (read ());
     (match edit ~on:text saved with
      | Ok _ -> check bool "the undo takes it back" true (settings (read ()) = settings file)
-     | Error _ -> fail "the undo was refused");
+     | Error error -> failf "the undo was refused: %s" (failure error));
     (* Somebody edits the file by hand: no change at all loads it. *)
     let by_hand = String.concat "" [ read (); "\n# by hand\n" ] in
     write by_hand;
@@ -460,7 +477,7 @@ let test_a_save_is_on_the_revision_it_was_made_on () =
     | Ok { receipt; undo = Some []; unapplied = _ } ->
       check string "the text by hand is the one in force" by_hand receipt.observation.source_text
     | Ok { undo = Some (_ :: _) | None; _ } -> fail "no change has something to take back"
-    | Error _ -> fail "the file as it is was refused")
+    | Error error -> failf "the file as it is was refused: %s" (failure error))
 ;;
 
 let () =

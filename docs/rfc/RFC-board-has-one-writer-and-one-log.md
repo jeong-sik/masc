@@ -152,7 +152,7 @@ Board 는 이미 한 프로세스, 한 store, 잠금 하나로 쓴다.
 
 | 사건 | 지금의 연산 | 담는 것 |
 |---|---|---|
-| `Post_created` | `create_post*`, `create_post_once_by_fusion_run_id` | 글 기록 전체 |
+| `Post_created` | `create_post*` | 글 기록 전체 |
 | `Post_edited` | `update_post_with_outcome` | 작성자, 제목, 본문, meta, audience, 내용 시각 |
 | `Post_marked` | `set_pinned`, `set_closed`, `reopen` | 글 id, 바뀐 표지 하나 |
 | `Comment_added` | `add_comment*` | 댓글 기록 전체 |
@@ -176,7 +176,6 @@ Board 는 이미 한 프로세스, 한 store, 잠금 하나로 쓴다.
 
 모델을 바꾸는 쪽이 writer 하나뿐이다. 그래서 정한 뒤 반영하기 전에 모델이 바뀌지 않는다.
 다시 검사하기, 거절된 행 지우기, 메모리 되돌리기가 모두 없어진다.
-fusion 중복 생성을 막던 `origin_create_mutex`(`lib/board/board_core_persist.ml:1194`)도 정하기 안의 `posts_by_run_id` 조회로 바뀐다.
 
 수신자 lookup 처럼 Keeper 쪽에 묻는 일은 writer 밖에서 먼저 한다.
 writer 안에서는 그 답을 만든 글이 그대로인지만 본다.

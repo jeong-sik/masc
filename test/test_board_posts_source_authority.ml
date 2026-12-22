@@ -880,47 +880,6 @@ let test_nonwrite_cleanup_preserves_reload base_path _workspace =
   check_observed_bytes store;
   ignore (reloaded base_path 2)
 
-let create_fusion_once store run_id =
-  let origin : Board.post_origin =
-    { turn_ref = Some (Ids.Turn_ref.make ~trace_id:run_id ~absolute_turn:1)
-    ; source = Some "fusion"
-    ; fusion_run_id = Some run_id
-    ; fusion_producer = Some (Result.get_ok (Board.Agent_id.of_string "source-writer")) } in
-  Board.create_post_once_by_fusion_run_id store ~lookup:Recipient_lookup.none_declared
-    ~fusion_run_id:run_id ~author:"source-writer" ~content:("exact fusion request " ^ run_id)
-    ~post_kind:Board.Human_post ~visibility:Board.Internal ~ttl_hours:0 ~origin ()
-
-let test_fusion_cleanup_preserves_origin_mutex base_path _workspace =
-  let store, armed, _, fired, _ = fault_store base_path in
-  load_posts store 0;
-  let create_once = create_fusion_once store in
-  let run_id = "b1-cleanup-original" in
-  armed := Some Timeout_close;
-  expect_reserved Timeout_close (fun () -> ignore (create_once run_id));
-  Alcotest.(check int) "Fusion cleanup failed once" 1 !fired;
-  check_known_settlement store;
-  check_observed_bytes store;
-  let post = match Board.find_post_by_run_id store ~run_id with
-    | Some post -> post
-    | None -> Alcotest.fail "committed Fusion post lost its typed origin index" in
-  let bytes = read_bytes (Board.persist_path store) in
-  (match require_post (create_once run_id) with
-   | Board.Post_already_present replay ->
-     Alcotest.(check string) "exact Fusion replay returns the original identity"
-       (Board.Post_id.to_string post.id) (Board.Post_id.to_string replay.id)
-   | Board.Post_created _ -> Alcotest.fail "exact Fusion replay created another post");
-  Alcotest.(check string) "exact replay adds no persisted row" bytes
-    (read_bytes (Board.persist_path store));
-  let next = match require_post (create_once "b1-cleanup-next") with
-    | Board.Post_created creation -> creation.post
-    | Board.Post_already_present _ -> Alcotest.fail "new Fusion run reused the old post" in
-  let fresh = reloaded base_path 2 in
-  Alcotest.(check string) "original Fusion post survives the next run"
-    post.body (current fresh post).body;
-  Alcotest.(check string) "new Fusion run commits after reserved cleanup"
-    next.body (current fresh next).body;
-  Alcotest.(check int) "Fusion cleanup remains one-shot" 1 !fired
-
 let counting_io calls : Fs_compat.private_jsonl_transaction_io_for_testing =
   { before_sync_parent = (fun _ -> incr calls)
   ; close_fd = (fun fd -> incr calls; Unix.close fd) }
@@ -1418,8 +1377,7 @@ let () =
         ; case "parent-sync unknown cannot be cleared by reading" test_unknown_rewrite_cannot_be_read_clear
         ; case "flush cleanup preserves all later batch work" test_flush_cleanup_preserves_later_work
         ; case "delete cleanup preserves dependent deletion" test_delete_cleanup_preserves_dependents
-        ; case "known nonwrite cleanup leaves reload usable" test_nonwrite_cleanup_preserves_reload
-        ; case "Fusion cleanup leaves the origin mutex usable" test_fusion_cleanup_preserves_origin_mutex ]
+        ; case "known nonwrite cleanup leaves reload usable" test_nonwrite_cleanup_preserves_reload ]
     ; "stale observation recovery",
         [ case "another writer's append is reobserved once" test_stale_observation_is_reobserved
         ; case "Dispatch reobserves before pinning and checks the current author"

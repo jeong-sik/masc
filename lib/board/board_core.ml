@@ -55,22 +55,14 @@ let read_comment_and_post store ~comment_id
              | Some post -> Ok (comment, post))))
 ;;
 
-(* Exact O(1) index lookups, mirroring [read_post] by
-   primary key. The index is keyed on the full join string (turn_ref =
-   "trace#turn", or the fusion run_id) — never a meta_json substring or a
-   time-window heuristic. A miss returns [None] (no scan, no false positive). *)
+(* Exact O(1) index lookup, mirroring [read_post] by
+   primary key. The index is keyed on the full join string ("trace#turn")
+   — never a meta_json substring or a time-window heuristic. A miss returns
+   [None] (no scan, no false positive). *)
 let find_post_by_turn_ref store ~turn_ref : post option =
   maybe_sweep store;
   with_lock store (fun () ->
     match Hashtbl.find_opt store.posts_by_turn_ref turn_ref with
-    | None -> None
-    | Some pid -> Hashtbl.find_opt store.posts pid)
-;;
-
-let find_post_by_run_id store ~run_id : post option =
-  maybe_sweep store;
-  with_lock store (fun () ->
-    match Hashtbl.find_opt store.posts_by_run_id run_id with
     | None -> None
     | Some pid -> Hashtbl.find_opt store.posts pid)
 ;;

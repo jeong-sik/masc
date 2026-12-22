@@ -140,21 +140,16 @@ type post_kind =
 (** Typed provenance of a board post — which keeper turn produced
     it and through which channel.  [source] is the channel's
     [Surface_ref.lane_label] string (not the typed [Surface_ref.t], which lives
-    in the [masc] umbrella that depends on [masc_board]).  [turn_ref] and
-    [fusion_run_id] are distinct.  Fusion run identity requires its original producer; other sub-fields are optional;
-    an all-[None] origin is represented as [origin = None]. *)
+    in the [masc] umbrella that depends on [masc_board]).  Both sub-fields are
+    optional; an all-[None] origin is represented as [origin = None]. *)
 type post_origin = {
   turn_ref : Ids.Turn_ref.t option;
   source : string option;
-  fusion_run_id : string option;
-  fusion_producer : Agent_id.t option;
-  (** Actual Fusion caller, immutable with the origin even when post.author changes. *)
 }
 
 val keeper_authored_origin :
   ?turn_ref:Ids.Turn_ref.t -> source:string -> unit -> post_origin
 (** Build the [origin] of a keeper-authored board post.
-    [fusion_run_id] is always [None] (fusion has its own origin at the sink);
     [source] names the producing channel; [turn_ref] is the turn-level join key
     and is [None] only when no mint-once-safe reference is reachable. *)
 
@@ -1245,7 +1240,6 @@ type store = {
   mutable last_sweep : float;
   mutex : Eio.Mutex.t;
   persist_mutex : Eio.Mutex.t;
-  origin_create_mutex : Eio.Mutex.t;
   mutable karma_cache : ((string * int) list * (string * (string * int) list) list) option;
   (** [None] = stale. *)
   mutable hot_post_index : Hot_post_set.t;
@@ -1271,7 +1265,4 @@ type store = {
   posts_by_turn_ref : (string, string) Hashtbl.t;
   (** [Ids.Turn_ref.to_string] -> post id. Maintained on
       create, rebuilt on load. *)
-  posts_by_run_id : (string, string) Hashtbl.t;
-  (** Fusion run_id -> post id. Maintained on create, rebuilt
-      on load. *)
 }

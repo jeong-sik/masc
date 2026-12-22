@@ -288,8 +288,6 @@ type BoardPostNotFound {
 type BoardPostOrigin {
   turnRef: String
   source: String
-  fusionRunId: String
-  fusionProducer: String
 }
 
 union BoardPostResult = BoardPostFound | BoardPostInvalidPage | BoardPostNotFound | BoardPostUnavailable

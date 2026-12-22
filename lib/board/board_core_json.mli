@@ -5,10 +5,10 @@ open Board_types
 val post_to_yojson : post -> Yojson.Safe.t
 
 val post_origin_to_yojson : post_origin -> Yojson.Safe.t
-(** Encode the typed post origin (turn_ref / source /
-    fusion_run_id) as a JSON object. Shared with the dashboard board
-    serializer ({!Board_votes.post_to_yojson_with_karma}) so the wire shape
-    matches {!post_to_yojson}. *)
+(** Encode the typed post origin (turn_ref / source) as a JSON object. Shared
+    with the dashboard board serializer
+    ({!Board_votes.post_to_yojson_with_karma}) so the wire shape matches
+    {!post_to_yojson}. *)
 
 val post_close_state_to_yojson : post_close_state -> Yojson.Safe.t
 (** task-1758/#39356: encode the typed close state (closed_by / closed_at /

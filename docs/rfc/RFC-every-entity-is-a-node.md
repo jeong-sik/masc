@@ -379,7 +379,7 @@ Dashboard 가 새 Node 를 쓰는 일(refetchable fragment, 투영 타입 지우
 4. **PersonIntegration 과 SetupIntegration 은 같은 실체인가.** 같다면 한 타입으로 합친 뒤 Node 로 올린다. 다르면 둘 다 Node 가 아닌 것(§3.4)에 더한다. SetupIntegration 은 층 5 에서 다른 다섯과 같이 `id` 이름을 바꾼다. PersonIntegration 은 runtime.toml provider 를 사람에게 보이는 꼴로 옮긴 것이다(`lib/person_integrations_view.ml:107-111`). 그래서 `integrationId` 는 provider id 를 가리키는 값으로 그대로 둔다.
 5. **턴의 id.** `KeeperFailedTurn` 의 `traceId`·`turnId` 는 nullable 이고 `KeeperTurnRecords` 는 `absoluteTurn` 을 쓴다. 턴은 실체지만 id 가 하나가 아니다.
 6. **AsyncRequest 를 누가 읽나.** 루트는 관리자, 저장소는 제출자만 허용한다.
-7. **FusionRun.** 실체지만 GraphQL 타입과 읽기 권한이 없다. `BoardPostOrigin.fusionRunId` 가 가리킨다.
+7. **FusionRun.** 실체지만 GraphQL 타입과 읽기 권한이 없다. Patchbay 사건의 `fusion_run` 포인터가 가리킨다.
 8. **KeeperToolCall, 메모리 fact, Skill, LaneAddonPackage.** `executionId` 가 nullable 이다. fact 는 아홉 타입에 흩어져 있다. Skill 은 id 가 세 칸이다. Package 의 id 에는 호스트 절대 경로가 들어간다.
 9. **DashboardGate 승인은 KeeperToolApproval 과 같은 승인인가.** `DashboardGatePendingApproval` 과 `DashboardGateResolvedApproval` 은 `approvalId` 를 쓴다. 출처는 `Rules_types.pending_approval` 과 결정 기록이다(`lib/graphql_dashboard_gate.ml:118-119,434`). `KeeperToolApproval` 은 `Keeper_tool_approval_registry.pending` 에서 온다(`lib/graphql_api.ml:7027-7093`). 같은 승인이면 §3.2 의 여섯째다. 지금 보이는 고장이면 층 1 에, 아니면 그 실체를 Node 로 올리는 층에 넣는다(§3.2 표 아래). `DashboardGateApprovalRule`(`ruleId`)을 Node 로 올릴지도 같이 정한다.
 10. **재지 않은 실체.** `VerificationRequest`(`requestId`)와 `WorldMemoryClaim`(`claimId`, `revision`)은 id 로 찾는 함수와 권한을 재지 않았다.

@@ -107,6 +107,12 @@ let undescribed_kind ~identity_tool_index tool_name =
   else Unknown
 ;;
 
+let undescribed_effect ~identity_tool_index ~tool_name =
+  match undescribed_kind ~identity_tool_index tool_name with
+  | Control -> Outside_text_laws.Within
+  | Attached_service | Unknown -> Outside_text_laws.Writes_outside
+;;
+
 let verdict_for ~identity_tool_index ~tool_name ~input =
   match descriptor_for tool_name with
   | None ->

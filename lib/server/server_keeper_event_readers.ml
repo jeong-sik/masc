@@ -64,6 +64,20 @@ let reads_keeper admission ~keeper =
   | Error (_ : Authz_id.error) -> false
 ;;
 
+let gate_reviewer { request } ~keeper =
+  judged_now ~missing:None (fun trusted now_ms ->
+    match authenticated_on ~trusted ~now_ms (Route_access.Token_permission Masc_domain.CanAdmin) request with
+    | None -> None
+    | Some caller ->
+      let state = (trusted :> Authz_zone.snapshot).Authz_zone.state in
+      match caller.Auth_gate.binding, caller.principal with
+      | Session _, Human user
+        when Server_auth_context.check_keeper_access ~state ~caller ~scope:Private_mutate ~keeper ->
+        Some user
+      | (Session _ | Pat _ | Service_credential _ | Player_credential _), (Human _ | Service _) ->
+        None)
+;;
+
 let manages_operator { request } ~keeper =
   judged_now ~missing:false (fun trusted now_ms ->
     let access = Route_access.Private_token_permission Masc_domain.CanAdmin in

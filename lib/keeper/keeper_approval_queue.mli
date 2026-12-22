@@ -328,7 +328,22 @@ val resolve_with_policy :
   unit ->
   (resolution_result, resolve_error) result
 (** [source] is required: who decided is audit identity, and a default would
-    mint [Human_operator] for callers that never named one. *)
+    mint [Human_operator] for callers that never named one. A caller-supplied
+    name does not authorize a human-only operation. *)
+
+val resolve_as_reviewer :
+  base_path:string ->
+  id:string ->
+  decision:decision ->
+  reviewer:(keeper:string -> Authz_types.User_id.t option) ->
+  ?remember_rule:bool ->
+  ?rule_expires_at:float ->
+  unit ->
+  (resolution_result, resolve_error) result
+(** Ask [reviewer] for the authenticated human currently allowed to decide
+    the stored Keeper's request, including a repeated delivery. The check
+    runs outside the queue lock. A refusal reveals no approval ([Not_found]).
+    Human-only operations require this path and reject remembered rules. *)
 
 (** {1 Moments} *)
 

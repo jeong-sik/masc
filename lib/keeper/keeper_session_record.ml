@@ -112,13 +112,13 @@ let numbered rows =
     List.mapi (fun index text -> index + 1, decode text) (List.rev reversed)
 ;;
 
-let read_lines ~session_dir =
+let read_optional_lines ~session_dir =
   let path = path ~session_dir in
   let of_rows = function
-    | Fs_compat.Private_jsonl_rows.Rows_missing -> Ok []
+    | Fs_compat.Private_jsonl_rows.Rows_missing -> Ok None
     | Fs_compat.Private_jsonl_rows.Rows_present
         { rows; rows_end = (_ : int); end_offset = (_ : int) } ->
-      Ok (numbered rows)
+      Ok (Some (numbered rows))
   in
   let settled cleanup_failure =
     Log.Keeper.warn
@@ -142,6 +142,10 @@ let read_lines ~session_dir =
   | Fs_compat.Private_file_failed_with_cleanup_failure { error; cleanup_failure } ->
     settled cleanup_failure;
     unreadable error
+;;
+
+let read_lines ~session_dir =
+  Result.map (Option.value ~default:[]) (read_optional_lines ~session_dir)
 ;;
 
 let event = function
@@ -179,12 +183,19 @@ let holds held writer = Laws.mem_identity Authz_types.User_id.equal String.equal
    lines: the next read may succeed and show a record without these writers,
    so it refuses. Only lines that read and cannot start a record (no [Started]
    first, a line that does not decode) leave it unrecorded for good. *)
-let enter ~session_dir writers =
+let enter_checked ~session_dir ~can_start writers =
   under_session_lock ~session_dir (fun path ->
-    match read_lines ~session_dir with
-    | Error detail -> Error detail
-    | Ok lines ->
-    match record_of_lines lines with
+    let open Result.Syntax in
+    let* lines = read_optional_lines ~session_dir in
+    let* record =
+      match lines with
+      | Some lines -> Ok (record_of_lines lines)
+      | None when can_start () ->
+        let* () = append_unlocked ~path Started in
+        Ok (Laws.Recorded (Laws.session_step [] Laws.New_session))
+      | None -> Ok Laws.Unrecorded
+    in
+    match record with
     | Laws.Unrecorded -> Ok ()
     | Laws.Recorded held ->
       let missing =
@@ -199,4 +210,48 @@ let enter ~session_dir writers =
        | [] -> Ok ()
        | (_ : Outside_text_writer.identity) :: (_ : Outside_text_writer.identity list) ->
          append_unlocked ~path (Entered missing)))
+;;
+
+let enter ~session_dir writers =
+  enter_checked ~session_dir ~can_start:(Fun.const false) writers
+;;
+
+(* The trace checkpoint alone is insufficient. An earlier Keeper with
+   this name can still supply canonical turns, a compaction anchor or
+   an official client's conversation, including a parked runtime.
+   Check the cheap count first so missing records on long-lived sessions
+   do not load their whole checkpoint at every turn. *)
+let empty_history ~base_path ~keeper_name ~session_dir ~session_id =
+  let module Checkpoint = Keeper_checkpoint_store in
+  let empty_checkpoint =
+    match Checkpoint.canonical_message_count ~session_dir ~session_id with
+    | Ok (Some 0) ->
+      (match Checkpoint.load_agent_core ~session_dir ~session_id with
+       | Ok { agent_name; session_id = trace; messages = []; turn_count = 0;
+              working_context = None; pending_input = None; _ } ->
+         String.equal trace session_id && String.equal agent_name keeper_name
+       | Ok _ | Error _ -> false)
+    | Ok (Some _ | None) | Error _ -> false
+  in
+  empty_checkpoint
+  && (match Keeper_official_client_session_store.retained_bindings ~base_path ~keeper_name with
+      | Ok [] -> true
+      | Ok (_ :: _) | Error _ -> false)
+  && (let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
+      match Keeper_canonical_turn_store.load_handoff_context ~keepers_dir ~keeper_id:keeper_name with
+      | Ok { anchor = None; turns_after_anchor = []; messages = [] } -> true
+      | Ok _ | Error _ -> false)
+;;
+
+(* Only the initial checkpoint producer and the Owner before an original
+   input may establish the boundary. A tool call or a continuation partway
+   through execution cannot prove what the running turn already read. *)
+let enter_turn ~base_path ~keeper_name ~trace_id writers =
+  let session_id = Keeper_id.Trace_id.to_string trace_id in
+  let session_dir = Filename.concat (Keeper_fs.session_store_path_for_base_path base_path) session_id in
+  let can_start () =
+    Eio_guard.run_in_systhread ~label:"keeper-session-initial-history" (fun () ->
+      empty_history ~base_path ~keeper_name ~session_dir ~session_id)
+  in
+  enter_checked ~session_dir ~can_start writers
 ;;

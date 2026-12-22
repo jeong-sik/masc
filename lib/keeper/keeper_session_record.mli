@@ -17,10 +17,9 @@
 
 type line =
   | Started
-      (** The session's stored conversation is empty from here: a history
-          clear kept no message and reset what the Keeper's name carries
-          into its next turn (the official-client binding and the turn
-          store). Text that comes back into a later turn from elsewhere
+      (** The stored conversation is empty. A history clear can establish
+          this boundary, as can {!enter_turn} on a confirmed empty session.
+          Text that comes back into a later turn from elsewhere
           (recent work, the official-client bridge) enters with its own
           line. *)
   | Entered of Outside_text_writer.identity list
@@ -43,8 +42,19 @@ val record :
   (Outside_text_writer.person, string) Outside_text_laws.record_state
 (** [Recorded] when the first line is [Started] and every line decodes.
     [Unrecorded] when there is no file, the file cannot be read, a line does
-    not decode, or the first line is not [Started]: a session no clear has
-    started yet. *)
+    not decode, or the first line is not [Started]. *)
+
+val enter_turn :
+  base_path:string ->
+  keeper_name:string ->
+  trace_id:Keeper_id.Trace_id.t ->
+  Outside_text_writer.identity list ->
+  (unit, string) result
+(** At creation or before a fresh input under the Keeper Owner. Start a
+    missing record only when the matching checkpoint is empty and no
+    history can be resumed by keeper name. Preserve every existing file,
+    including partial and malformed records. Then enter the input writers
+    under the same session lock. *)
 
 val enter : session_dir:string -> Outside_text_writer.identity list -> (unit, string) result
 (** Text these writers wrote is about to enter the session. Under the session

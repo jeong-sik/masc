@@ -2,6 +2,10 @@ type verdict =
   | Ask of { because : string }
   | Run
 
+val undescribed_effect :
+  identity_tool_index:Keeper_identity_tool_index.t ->
+  tool_name:string -> Outside_text_laws.effect_kind
+
 val verdict_for
   :  identity_tool_index:Keeper_identity_tool_index.t
   -> tool_name:string

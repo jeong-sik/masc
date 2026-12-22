@@ -1079,12 +1079,17 @@ let run_turn
       ~agent_name:meta.name
       ~created_at:meta.created_at
   in
+  let outside_text =
+    Keeper_outside_text.create ~config ~config_root ~meta ~principal
+      ~continuation:continuation_channel
+  in
   let setup = match native_scope with
     | Error detail -> Error (checkpoint_persistence_error ~keeper_name:meta.name ~detail)
     | Ok () -> Keeper_turn_preview.with_preparation_result
       ~writer:preview ~turn_ref:(Some turn_ref)
       ~phase:Keeper_turn_preview.Tool_preparation (fun () ->
       Keeper_run_tools_setup.prepare_agent_setup
+      ~outside_text
       ~workspace_root:ctx.workspace_root
       ~approval_admission
       ~principal
@@ -1152,6 +1157,10 @@ let run_turn
   | Ok s ->
     let approval_gate = Option.map
       (fun (gate : Keeper_tool_approval_gate.t) ->
+        let gate =
+          Keeper_tool_approval_gate.attach gate outside_text
+            ~identity_tool_index:s.Keeper_run_tools_hooks.identity_tool_index
+        in
         let pre_tool_use ~identity_tool_index event =
           let decision = gate.pre_tool_use ~identity_tool_index event in
           (match decision with
@@ -1203,11 +1212,7 @@ let run_turn
                ~tool_name:request.tool_name);
           decision
         in
-        { Keeper_tool_approval_gate.identity_tool_index =
-            s.Keeper_run_tools_hooks.identity_tool_index
-        ; pre_tool_use
-        ; tool_approval
-        })
+        { gate with pre_tool_use; tool_approval })
       approval_gate in
     let original_gate_message = user_message in
     let prepared_gate_input = s.Keeper_run_tools_hooks.model_message in

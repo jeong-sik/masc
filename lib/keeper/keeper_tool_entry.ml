@@ -109,6 +109,13 @@ let record_native_reads ~base_path ~input_source ~declared_servers posture =
          (Keeper_internal_error.guidance_preparation_unavailable ~field:"session_record")
 ;;
 
+let record_turn_writers ~config ~(meta : Keeper_meta_contract.keeper_meta) writers =
+  Keeper_session_record.enter_turn ~base_path:config.Workspace.base_path
+    ~keeper_name:meta.name ~trace_id:meta.runtime.trace_id writers
+  |> Result.map_error
+       (Keeper_internal_error.guidance_preparation_unavailable ~field:"session_record")
+;;
+
 let record_input_writers ~config ~meta writers =
   match writers with
   | [] -> Ok ()

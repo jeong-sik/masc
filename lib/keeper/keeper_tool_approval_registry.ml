@@ -9,9 +9,12 @@ let decision_to_string = function
 
 let decision_of_string s = List.find_opt (fun v -> String.equal (decision_to_string v) s) all_of_decision
 
+type reviewer_status = Authorized | Unauthorized | Obsolete
+
 type outcome =
   | Answered of decision
   | Timed_out
+  | Invalidated
   | Displaced
 
 (* Reused provider call IDs displace the old wait within the same workspace.
@@ -39,7 +42,7 @@ type waiter =
   { key : key
   ; entry : pending
   ; resolve : outcome Eio.Promise.u
-  ; accepts : (Outside_text_writer.identity -> bool) option
+  ; check_reviewer : (Outside_text_writer.identity -> reviewer_status) option
   ; reviewed_by : Outside_text_writer.identity option ref
   }
 
@@ -99,7 +102,7 @@ let take_locked t matches =
       t.waiters;
   !taken
 
-let wait ~reviewed_by ?base_path ?accepts ?(on_timed_out = Fun.id) ?timeout_sec t ~clock ~on_registered ~keeper_name
+let wait ~reviewed_by ?base_path ?check_reviewer ?(on_timed_out = Fun.id) ?timeout_sec t ~clock ~on_registered ~keeper_name
     ~tool_call_id ~approval_id ~tool_name ~args ~question ~because =
   let key =
     { key_base_path = base_path
@@ -123,7 +126,7 @@ let wait ~reviewed_by ?base_path ?accepts ?(on_timed_out = Fun.id) ?timeout_sec 
   let displaced =
     Stdlib.Mutex.protect t.mutex (fun () ->
         let displaced = take_locked t (fun waiter -> same_key waiter.key key) in
-        t.waiters <- t.waiters @ [ { key; entry; resolve; accepts; reviewed_by } ];
+        t.waiters <- t.waiters @ [ { key; entry; resolve; check_reviewer; reviewed_by } ];
         displaced)
   in
   (* A second wait on the same id means the id is not naming one call. The
@@ -189,23 +192,23 @@ let wait ~reviewed_by ?base_path ?accepts ?(on_timed_out = Fun.id) ?timeout_sec 
                Eio.Promise.resolve ready_resolve ())
              on_timed_out;
            Timed_out)
-      | (Displaced | Answered _) as outcome -> outcome)
+      | (Displaced | Invalidated | Answered _) as outcome -> outcome)
   with
   | Timed_out ->
     Keeper_tool_approval_broadcast.waits_changed ~keeper_name;
     Timed_out
-  | (Displaced | Answered _) as outcome -> outcome
+  | (Displaced | Invalidated | Answered _) as outcome -> outcome
   | exception exn ->
     let backtrace = Printexc.get_raw_backtrace () in
     Eio.Cancel.protect (fun () ->
       Keeper_tool_approval_broadcast.waits_changed ~keeper_name);
     Printexc.raise_with_backtrace exn backtrace
 
-let await_reviewed ?base_path ?accepts ?on_timed_out ?timeout_sec t ~clock ~on_registered
+let await_reviewed ?base_path ?check_reviewer ?on_timed_out ?timeout_sec t ~clock ~on_registered
     ~keeper_name ~tool_call_id ~approval_id ~tool_name ~args ~question ~because =
   let reviewed_by = ref None in
   let outcome =
-    wait ~reviewed_by ?base_path ?accepts ?on_timed_out ?timeout_sec t ~clock
+    wait ~reviewed_by ?base_path ?check_reviewer ?on_timed_out ?timeout_sec t ~clock
       ~on_registered ~keeper_name ~tool_call_id ~approval_id ~tool_name ~args ~question ~because
   in
   outcome, !reviewed_by
@@ -230,18 +233,21 @@ let settle ?base_path ?reviewer t ~keeper_name ~tool_call_id ~approval_id decisi
   let candidate =
     Stdlib.Mutex.protect t.mutex (fun () -> List.find_opt matches t.waiters)
   in
-  let accepted =
+  let status =
     match candidate with
-    | None -> false
-    | Some { accepts = None; _ } -> true
-    | Some { accepts = Some accepts; _ } -> Option.fold ~none:false ~some:accepts reviewer
+    | None -> Unauthorized
+    | Some { check_reviewer = None; _ } -> Authorized
+    | Some { check_reviewer = Some check; _ } ->
+      Option.fold ~none:Unauthorized ~some:check reviewer
   in
   let checked waiter =
-    accepted && Option.fold ~none:false ~some:(fun current -> waiter == current) candidate
+    status <> Unauthorized
+    && Option.fold ~none:false ~some:(fun current -> waiter == current) candidate
   in
   let action =
     Stdlib.Mutex.protect t.mutex (fun () ->
       match take_locked t checked with
+      | Some waiter when status = Obsolete -> `Invalidated waiter
       | Some waiter ->
         (* Counted atomically under [t.mutex] on the resolved answer: the wait
            this removes is an answer reaching an operator's call either way. *)
@@ -262,6 +268,10 @@ let settle ?base_path ?reviewer t ~keeper_name ~tool_call_id ~approval_id decisi
   | `Absent -> false
   | `Timing_out ready ->
     Eio.Promise.await ready;
+    false
+  | `Invalidated waiter ->
+    Eio.Promise.resolve waiter.resolve Invalidated;
+    Keeper_tool_approval_broadcast.waits_changed ~keeper_name;
     false
   | `Taken waiter ->
     waiter.reviewed_by := reviewer;

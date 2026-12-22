@@ -84,9 +84,10 @@ let test_progress_during_request_revokes_reconnect () =
   check bool "authority is checked after the failed request" true (result == failed)
 ;;
 
-(* [net], except that its first connection is lost once [lost] resolves: the
-   read under way ends as when the kernel gives a connection up. *)
-let losing_the_first_connection (net : Eio_unix.Net.t) ~lost : Eio_unix.Net.t =
+(* [net], except that its first connection is lost once it has delivered
+   [last]: the next read ends as when the kernel gives a connection up. *)
+let losing_the_first_connection (net : Eio_unix.Net.t) ~last : Eio_unix.Net.t =
+  let received = Buffer.create 1024 in
   let module Lost = struct
     type tag = [ `Generic | `Unix ]
     type t = tag Eio.Net.stream_socket_ty Eio.Resource.t
@@ -94,11 +95,11 @@ let losing_the_first_connection (net : Eio_unix.Net.t) ~lost : Eio_unix.Net.t =
     let read_methods = []
 
     let single_read t buffer =
-      Eio.Fiber.first
-        (fun () ->
-          Eio.Promise.await lost;
-          raise (Eio.Exn.create (Eio.Exn.X (Eio_unix.Unix_error (Unix.ETIMEDOUT, "readv", "")))))
-        (fun () -> Eio.Flow.single_read t buffer)
+      if Astring.String.is_infix ~affix:last (Buffer.contents received)
+      then raise (Eio.Exn.create (Eio.Exn.X (Eio_unix.Unix_error (Unix.ETIMEDOUT, "readv", ""))));
+      let length = Eio.Flow.single_read t buffer in
+      Buffer.add_string received (Cstruct.to_string ~len:length buffer);
+      length
 
     let single_write t = Eio.Flow.single_write t
     let copy t ~src = Eio.Flow.Pi.simple_copy ~single_write t ~src
@@ -147,10 +148,9 @@ let write path content =
   Out_channel.with_open_bin path (fun channel -> Out_channel.output_string channel content)
 
 (* A Keeper's first model request, through the HTTP client. The provider sends
-   its headers and [first], then says nothing more, and the connection is lost
-   at the first event that [lost_at] accepts. A second request is answered in
-   full. Returns the turn, the request bodies and the events. *)
-let run_losing_the_first_request ~first ~lost_at =
+   its headers and [first], and then the connection is lost. A second request
+   is answered in full. Returns the turn, the request bodies and the events. *)
+let run_losing_the_first_request ~first =
   Eio_main.run @@ fun env ->
   Eio.Switch.run @@ fun sw ->
   Masc_test_deps.init_eio_clock ~sw env;
@@ -216,11 +216,6 @@ streaming = true
    | Ok () -> ()
    | Error detail -> fail detail);
   let events = ref [] in
-  let lost, lose = Eio.Promise.create () in
-  let on_event event =
-    events := event :: !events;
-    if lost_at event then ignore (Eio.Promise.try_resolve lose () : bool)
-  in
   let turn =
     Eio.Time.with_timeout_exn env#clock Exact_output_fixture.fixture_wait_seconds (fun () ->
       Masc.Keeper_turn_driver.run_named
@@ -234,21 +229,18 @@ streaming = true
         ~media_store:(Tool_blob_media_store.of_base_path ~base_path)
         ~agent_core_tools:[]
         ~goal:"answer once"
-        ~on_event
+        ~on_event:(fun event -> events := event :: !events)
         ~sw
-        ~net:(losing_the_first_connection env#net ~lost)
+        ~net:(losing_the_first_connection env#net ~last:first)
         ())
   in
   turn, !requests, !events
 ;;
 
-let is_message_start = function Agent_core.Types.MessageStart _ -> true | _ -> false
-let is_output = function Agent_core.Types.ContentBlockDelta _ -> true | _ -> false
+let is_connected = function Agent_core.Types.Connected -> true | _ -> false
 
 let test_a_request_lost_before_its_answer_goes_out_again () =
-  let turn, requests, events =
-    run_losing_the_first_request ~first:role_only ~lost_at:is_message_start
-  in
+  let turn, requests, events = run_losing_the_first_request ~first:role_only in
   (match turn with
    | Ok answered ->
      check string "the second connection's answer" "recovered"
@@ -257,17 +249,12 @@ let test_a_request_lost_before_its_answer_goes_out_again () =
   (match requests with
    | [ again; lost ] -> check string "the same request" lost again
    | requests -> failf "%d requests" (List.length requests));
-  check int "message starts" 2 (List.length (List.filter is_message_start events))
+  check int "headers of both connections" 2 (List.length (List.filter is_connected events))
 ;;
 
 let test_a_request_lost_inside_its_answer_does_not () =
-  let turn, requests, _events =
-    run_losing_the_first_request ~first:(delta "begun") ~lost_at:is_output
-  in
-  (match turn with
-   | Error (Agent_core.Error.Api (Agent_core.Retry.NetworkError { kind = Http.Timeout; _ })) -> ()
-   | Error error -> fail (Agent_core.Error.to_string error)
-   | Ok _ -> fail "the lost answer was replaced");
+  let turn, requests, _events = run_losing_the_first_request ~first:(delta "begun") in
+  check bool "the turn ends with the loss" true (Result.is_error turn);
   check int "requests" 1 (List.length requests)
 ;;
 

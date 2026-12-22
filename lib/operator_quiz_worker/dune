@@ -10,6 +10,7 @@
  (name operator_quiz_worker)
  (public_name masc.operator_quiz_worker)
  (libraries
+  masc.lane_worker_reply
   base64
   digestif
   eio

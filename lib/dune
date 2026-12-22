@@ -231,6 +231,7 @@
   masc.keeper_client_tool_outbox_codec
   masc.browser_lane
   masc.machine_configuration
+  masc.lane_worker_reply
   masc.lane_addon_tool_result masc.lane_addon_call_context
   masc.native_addon_lease
   masc.resource_requirement

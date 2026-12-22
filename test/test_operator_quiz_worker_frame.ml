@@ -53,10 +53,51 @@ let a_request_that_does_not_fit_with_the_ones_before_is_skipped_not_a_stop state
     (List.map (fun ask -> str (get "prompt" (one "question" (items (get "questions" ask))))) listed);
   Alcotest.(check bool) "fits" true (Worker.Reply.bytes (Worker.Reply.listing listed) <= frame)
 
-(* The line the transport writes for this reply, with an id the host sends. *)
-let wire_bytes result =
-  String.length (Yojson.Safe.to_string (`Assoc [ "jsonrpc", `String "2.0"; "id", `Int 2;
-                                                 "result", S.tool_result_to_yojson result ])) + 1
+let wire_bytes ?(id = 2) result =
+  let line = Mcp_protocol.Jsonrpc.make_response_json ~id:(Mcp_protocol.Jsonrpc.Int id)
+    ~result:(S.tool_result_to_yojson result) in
+  String.length (Yojson.Safe.to_string line ^ "\n")
+
+let listing_size requests = wire_bytes ~id:min_int (Worker.Reply.listing requests)
+
+let packing_boundaries () =
+  let module Reply = Worker.Reply in
+  let item i =
+    `Assoc [ "id", `Int i; "body", `String "가나다\n\\\"\127\000";
+             "since", `Float (1_750_000_000. +. float_of_int i) ] in
+  let first = item 0 in
+  let result = Reply.listing [first] in
+  let size = listing_size [first] in
+  Alcotest.(check int) "widest integer id and newline" size (Reply.bytes result);
+  Alcotest.(check int) "single request" size (Reply.listing_bytes first);
+  List.iter (fun id ->
+    Alcotest.(check bool) "id is covered" true (wire_bytes ~id result <= size))
+    [min_int; -1; 0; 1; max_int];
+  List.iter (fun count ->
+    let requests = List.init count item in
+    let check limit expected =
+      let selected = Reply.select ~max_reply_bytes:limit requests in
+      if not (List.equal Yojson.Safe.equal expected selected) then
+        Alcotest.failf "wrong selection for %d items at %d bytes" count limit in
+    let exact = listing_size requests in
+    check exact requests;
+    if count > 0 then check (exact - 1) (List.take (count - 1) requests))
+    [0; 1; 2; 9; 10; 99; 100; 999; 1000]
+
+let packing_matches_full_encoding () =
+  let random = Random.State.make [| 314 |] in
+  for _trial = 1 to 128 do
+    let requests = List.init (1 + Random.State.int random 24) (fun index ->
+      let body = String.make (Random.State.int random 128) (Char.chr (Random.State.int random 128)) in
+      `Assoc ["id", `Int index; "inputs", `List [`Bool true; `Null; `String body]]) in
+    let max_reply_bytes = Random.State.int random (listing_size requests + 1) in
+    let expected = List.fold_left (fun kept request ->
+      let candidate = kept @ [request] in
+      if listing_size candidate <= max_reply_bytes then candidate else kept) [] requests in
+    let actual = Worker.Reply.select ~max_reply_bytes requests in
+    if not (List.equal Yojson.Safe.equal expected actual) then
+      Alcotest.failf "selection differs from full encoding at %d bytes" max_reply_bytes
+  done
 
 (* One post of [count] DEL characters. Yojson writes each as \u007f, six
    bytes, where the 0.6.x Python worker's json.dumps wrote one, so a
@@ -120,6 +161,8 @@ let () =
   let case name test = Alcotest.test_case name `Quick (with_dir test) in
   Alcotest.run "operator_quiz_worker_frame" [
     "frame", [
+      Alcotest.test_case "id, escaping and decimal boundaries" `Quick packing_boundaries;
+      Alcotest.test_case "selection matches full serialization" `Quick packing_matches_full_encoding;
       case "an ask that cannot fit is recorded" author_delivery_records_an_ask_that_cannot_fit_the_listing;
       case "a request that does not fit is skipped, not a stop"
         a_request_that_does_not_fit_with_the_ones_before_is_skipped_not_a_stop;

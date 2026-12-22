@@ -32,6 +32,8 @@ type refusal =
   | Deadline_missing of { account : string }
       (** The same for how long an answer may take. The Models screen does not
           set it. *)
+  | Limit_missing of { job : string }
+      (** The job runs only once the length of its answers is set. *)
   | Answer_form_unstated of { place : place; service : string; model : string }
       (** Nothing says that the model answers in a set form, as an internal job
           needs. *)

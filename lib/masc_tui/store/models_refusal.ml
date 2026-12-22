@@ -96,6 +96,9 @@ let refusal settings = function
              "An internal job has to know how long to wait for %s. Press Ctrl+E and set \
               exact-body-timeout-s under [providers.%s]."
              account.en name)
+  | Limit_missing _ ->
+      Say.make ~ko:"답 길이를 먼저 정해 주세요. 이 작업은 답 길이 한도가 있어야 돕니다."
+        ~en:"Set its answer length first. This job runs only with a limit."
   | Answer_form_unstated { model; _ } ->
       Say.make
         ~ko:

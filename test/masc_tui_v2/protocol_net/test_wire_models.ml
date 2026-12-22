@@ -185,6 +185,7 @@ let test_a_refusal_names_its_step () =
        {"code":"nobody_answers","seat":"makes_images"},
        {"code":"count_missing","account":"codex-home","job":"verifier_exact"},
        {"code":"deadline_missing","account":"glm-home","job":"verifier_exact"},
+       {"code":"limit_missing","job":"librarian_memory"},
        {"code":"cannot_judge","job":"verifier_exact","step":0,"service":"s","model":"m",
         "detail":"why"},
        {"code":"answer_form_unstated","job":"verifier_exact","step":0,"service":"s",
@@ -214,6 +215,7 @@ let test_a_refusal_names_its_step () =
               Nobody_answers { place = seat Makes_images };
               Count_missing { account = "codex-home" };
               Deadline_missing { account = "glm-home" };
+              Limit_missing { job = "librarian_memory" };
               Cannot_judge { place = first; service = "s"; model = "m" };
               Answer_form_unstated { place = first; service = "s"; model = "m" };
               Service_does_no_jobs { place = first; service = "s"; model = "m" };

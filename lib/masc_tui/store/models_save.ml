@@ -125,7 +125,7 @@ let unable = function
       Some (service, model)
   | Unknown_service _ | Unknown_window _ | Effort_not_taken _ | Window_too_small _
   | Request_refused _ | Nobody_answers _ | Count_missing _ | Deadline_missing _
-  | Reads_no_images _ | Makes_no_images _ | Accounts_undecided _ | Order_in_use _
+  | Limit_missing _ | Reads_no_images _ | Makes_no_images _ | Accounts_undecided _ | Order_in_use _
   | Order_exists _ | Order_absent _ | Model_in_use _ | Already_connected _
   | Login_not_finished | Not_on_this_computer _ | Not_a_key | Key_refused
   | Not_a_model_server _ | Invalid _ ->

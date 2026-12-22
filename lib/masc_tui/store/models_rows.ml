@@ -170,6 +170,7 @@ let of_refusal settings = function
   | Order_in_use { order; _ } | Order_exists { order } | Order_absent { order } ->
       Some (Order order)
   | Model_in_use { service; model; _ } -> Some (Described { service; model })
+  | Limit_missing { job } -> Some (Job job)
   | Count_missing { account } | Deadline_missing { account } | Already_connected { account }
     ->
       Option.map

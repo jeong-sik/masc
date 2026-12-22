@@ -22,6 +22,7 @@ type refusal =
   | Nobody_answers of { place : place }
   | Count_missing of { account : string }
   | Deadline_missing of { account : string }
+  | Limit_missing of { job : string }
   | Answer_form_unstated of { place : place; service : string; model : string }
   | Service_does_no_jobs of { place : place; service : string; model : string }
   | Cannot_judge of { place : place; service : string; model : string }
@@ -132,6 +133,9 @@ let refusal json =
   | "deadline_missing" ->
       let* account = required_string_field json "account" in
       Ok (Deadline_missing { account })
+  | "limit_missing" ->
+      let* job = required_string_field json "job" in
+      Ok (Limit_missing { job })
   | "answer_form_unstated" ->
       let* place, service, model = called json in
       Ok (Answer_form_unstated { place; service; model })

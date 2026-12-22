@@ -232,6 +232,23 @@ let matches_review review (delivery : persisted_delivery) =
             review.reviewed_entry.continuation_channel)
 ;;
 
+(* A reviewer check can yield to a wake or to another request for review.
+   Publish only the outstanding work observed after that check. *)
+let human_wait_id review =
+  let entry = review.reviewed_entry in
+  let base_path = entry.audit_base_path in
+  with_pending_store_lock (fun () ->
+    match approved_delivery_unlocked ~base_path ~id:entry.id with
+    | Error _ as error -> error
+    | Ok (Approved_delivery_unconsumed delivery) ->
+      Ok (if matches_review (Some review) delivery then Some entry.id else None)
+    | Ok (Approved_delivery_consumed _) ->
+      Ok (Keeper_approval_queue_state.find_pending_id_in_map (Atomic.get pending)
+            ~base_path ~keeper_name:entry.keeper_name ~tool_name:entry.tool_name
+            ~input_hash:entry.input_hash ~origin:entry.origin ~task_id:entry.task_id
+            ~goal_id:entry.goal_id ~continuation_channel:entry.continuation_channel))
+;;
+
 let consume
       ~review
       ~base_path

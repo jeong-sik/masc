@@ -37,6 +37,11 @@ val approved_human_review :
   base_path:string -> id:string -> keeper_name:string ->
   channel:Keeper_continuation_channel.t -> (human_review option, grant_error) result
 
+val human_wait_id : human_review -> (string option, grant_error) result
+(** Recheck a folded submission after its caller yielded. Return the original
+    approval while unspent, or the exact pending replacement if another
+    caller has already retired the approval. No wait remains after execution. *)
+
 val consume_human_review : human_review -> (grant_consumption, grant_error) result
 
 (** End the exact review when its recipient turn has settled, whether

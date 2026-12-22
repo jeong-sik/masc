@@ -511,7 +511,37 @@ let test_dashboard_review_checks_the_pending_keeper () =
     | _ -> Alcotest.fail "the signed-in operator's decision was lost")
 ;;
 
-let test_human_duplicate_wake_during_review () =
+let test_human_replacement_during_review ~authorized () =
+  with_workspace (fun config keeper_name ->
+    let call = human_request config keeper_name in
+    let base_path = call.base_path in
+    let original = ask call in
+    resolve_human ~base_path original;
+    let replacement = ref None in
+    (* A second submission closes the old review before the first
+       authorization check returns. Only the new question can be answered. *)
+    let authorize ~reviewer:_ ~approved_input:_ =
+      let expired ~reviewer:_ ~approved_input:_ = false in
+      match Gate.decide_human ~authorize:expired call with
+      | Ok (Gate.Deferred { approval_id; reason = Human_requested; _ }) ->
+        replacement := Some approval_id;
+        authorized
+      | Ok _ | Error _ -> Alcotest.fail "the competing submission should replace the review"
+    in
+    let waiting =
+      match Gate.decide_human ~authorize call with
+      | Ok (Gate.Deferred { approval_id; reason = Human_requested; _ }) -> approval_id
+      | Ok _ | Error _ -> Alcotest.fail "wait for the competing submission's question"
+    in
+    Alcotest.(check (option string)) "the same replacement" !replacement (Some waiting);
+    Alcotest.(check bool) "the original review is closed" false (String.equal original waiting);
+    reload base_path;
+    match AQ.list_pending_entries_for_workspace ~base_path |> get storage_error with
+    | [entry] -> Alcotest.(check string) "one visible question" waiting entry.id
+    | _ -> Alcotest.fail "expected exactly one pending question")
+;;
+
+let test_human_duplicate_wake_during_review ~resuming () =
   with_workspace (fun config keeper_name ->
     let call = { (human_request config keeper_name) with continuation_channel = None } in
     let base_path = call.base_path in
@@ -542,10 +572,14 @@ let test_human_duplicate_wake_during_review () =
         matches ~reviewer ~approved_input
       | _ -> Alcotest.fail "the competing wake should spend this review"
     in
-    match Gate.decide_human ~cycle_grant:(wake ()) ~authorize call with
+    let cycle_grant = if resuming then Some (wake ()) else None in
+    match Gate.decide_human ?cycle_grant ~authorize call with
     | Error Gate.Approval_not_applicable ->
-      Alcotest.(check int) "the competing wake released one effect" 1 !executions
-    | Error _ | Ok _ -> Alcotest.fail "one approval must not release two effects")
+      Alcotest.(check int) "the competing wake released one effect" 1 !executions;
+      reload base_path;
+      Alcotest.(check int) "no new question after execution" 0
+        (List.length (AQ.list_pending_entries_for_workspace ~base_path |> get storage_error))
+    | Error _ | Ok _ -> Alcotest.fail "a spent review cannot be executed or awaited")
 ;;
 
 let () =
@@ -562,7 +596,13 @@ let () =
         ; Alcotest.test_case "the session may decide the stored Keeper" `Quick
             test_dashboard_review_checks_the_pending_keeper
         ; Alcotest.test_case "two wakes can spend a review only once" `Quick
-            test_human_duplicate_wake_during_review ] )
+            (test_human_duplicate_wake_during_review ~resuming:true)
+        ; Alcotest.test_case "a competing wake spends the review before deferral" `Quick
+            (test_human_duplicate_wake_during_review ~resuming:false)
+        ; Alcotest.test_case "two expired checks share one replacement" `Quick
+            (test_human_replacement_during_review ~authorized:false)
+        ; Alcotest.test_case "a successful check notices a concurrent replacement" `Quick
+            (test_human_replacement_during_review ~authorized:true) ] )
     ; ( "external services lane in Manual"
       , [ Alcotest.test_case "workspace drain" `Quick test_workspace_drain_leaves_the_external_call
         ; Alcotest.test_case "boot recovery" `Quick test_boot_recovery_leaves_the_external_call

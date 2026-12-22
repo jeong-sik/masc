@@ -418,15 +418,23 @@ let defer_human ~authorize ~channel (request : request) =
     | Error error -> human_grant_unavailable error
     | Ok None -> Error Approval_not_applicable
     | Ok (Some review) ->
+      let remaining () =
+        match Grants.human_wait_id review with
+        | Error error -> human_grant_unavailable error
+        | Ok None -> Error Approval_not_applicable
+        | Ok (Some id) ->
+          Ok (Deferred { operation = request.operation; approval_id = id
+                       ; reason = Human_requested; audit_receipts = [] })
+      in
       if authorize ~reviewer:review.reviewer ~approved_input:review.reviewed_entry.input then
-        pending ()
+        remaining ()
       else
         (* Close the stale grant using the durable one-shot transition. No
            effect is released. Concurrent submissions share the replacement. *)
         match Grants.consume_human_review review with
         | Error error -> human_grant_unavailable error
-        | Ok (Consumption_not_matching | Consumption_already_committed) ->
-          Error Approval_not_applicable
+        | Ok Consumption_not_matching -> Error Approval_not_applicable
+        | Ok Consumption_already_committed -> remaining ()
         | Ok (Consumption_committed _) -> Ok (defer request Human_requested)
 ;;
 

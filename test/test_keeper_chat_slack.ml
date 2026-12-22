@@ -3561,8 +3561,8 @@ let test_local_media_delivery () =
            ; Masc.Keeper_chat_events.Run_finished { run_id = "r4" }
            ]
        in
-       check bool "a later image block does not undo the file notice" true
-         (merged_outcomes = [Ok ()]);
+       check bool "a later image block preserves the original upload error" true
+         (merged_outcomes = [ Error refusal ]);
        check (list (option string)) "title merged from later Image_block"
          [ Some "Merged caption" ] !merged_titles;
        check bool "a duplicate reference cannot post the local URL" false

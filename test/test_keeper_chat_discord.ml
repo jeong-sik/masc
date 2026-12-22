@@ -1627,7 +1627,7 @@ let test_uploads_resolve_at_the_keeper_boundary () =
     in
     check int "never retry a share after a lost response" 1 !uploads;
     check (list string) "tell only what is known, once"
-      ["Here."; "전송 여부를 확인하지 못한 첨부 파일이 있습니다."] (List.rev !posts);
+      ["Here."; "파일 1개가 올라갔는지 확인하지 못했습니다."] (List.rev !posts);
     check bool "an untold omission keeps its original failure" true
       (outcomes = [if notice_delivered then Ok () else Error lost]))
     [true; false];

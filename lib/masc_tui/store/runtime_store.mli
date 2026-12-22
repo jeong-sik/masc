@@ -156,13 +156,6 @@ type machine_view = {
   screen_read : machine_screen_read;
 }
 
-(** A setup login the TUI started or polled, with whose login it is: its
-    status, input and cancel go to the route that started it. *)
-type setup_login = {
-  login_owner : Wire_runtime.setup_login_owner;
-  login_receipt : Wire_runtime.setup_login_receipt;
-}
-
 type t = {
   active_tab : Nav.runtime_tab;
   usage_windows : Wire_runtime.provider_usage_windows Observed.t;
@@ -171,9 +164,9 @@ type t = {
   models_metrics : Wire_runtime.models_metrics_snapshot Observed.t;
   runtime_metrics : Wire_runtime.runtime_metrics_snapshot Observed.t;
   runtime_resolved : Wire_runtime.runtime_resolved_snapshot Observed.t;
-  runtime_config_raw : Wire_runtime.runtime_config_raw_meta Observed.t;
   setup_inventory : Wire_runtime.setup_inventory Observed.t;
-  setup_login : setup_login option;
+  setup_login : Wire_runtime.setup_login_receipt option;
+      (** The latest receipt of the login that this person started or polled. *)
   setup_login_auth_url : string option;
   setup_login_device_code : string option;
   setup_login_input_ready : bool;
@@ -307,22 +300,12 @@ val apply_runtime_metrics :
   observed_at:Clock.Mono.t -> Wire_runtime.runtime_metrics_snapshot -> t -> t
 val apply_runtime_resolved :
   observed_at:Clock.Mono.t -> Wire_runtime.runtime_resolved_snapshot -> t -> t
-val apply_runtime_config_raw :
-  observed_at:Clock.Mono.t -> Wire_runtime.runtime_config_raw_meta -> t -> t
 val apply_setup_inventory :
   observed_at:Clock.Mono.t -> Wire_runtime.setup_inventory -> t -> t
-val setup_login_receipt : t -> Wire_runtime.setup_login_receipt option
-(** The latest setup login receipt, of either owner. *)
+val is_setup_login : login_id:string -> t -> bool
+(** Whether the latest receipt is of the login [login_id]. *)
 
-val setup_login_owner :
-  login_id:string -> t -> Wire_runtime.setup_login_owner option
-(** Whose login [login_id] is, while it is the latest one. *)
-
-val apply_setup_login_receipt :
-  owner:Wire_runtime.setup_login_owner ->
-  Wire_runtime.setup_login_receipt ->
-  t ->
-  t
+val apply_setup_login_receipt : Wire_runtime.setup_login_receipt -> t -> t
 val apply_setup_login_output :
   text:string ->
   auth_url:string option ->
@@ -338,13 +321,9 @@ val begin_setup_login : t -> int * t
 val is_current_setup_login_attempt : attempt:int -> t -> bool
 (** Whether [attempt] numbers the latest login start. *)
 
-val active_setup_login :
-  t -> (Wire_runtime.setup_login_owner * string) option
-(** [Some (owner, login_id)] when the latest setup login receipt is
-    non-terminal. *)
-
 val active_setup_login_id : t -> string option
-(** The [login_id] of {!active_setup_login}. *)
+(** The [login_id] of the latest receipt while that login still runs. *)
+
 val apply_exact_lane_runs :
   observed_at:Clock.Mono.t -> Wire_runtime.exact_lane_run list -> t -> t
 val daily_tool_usage : t -> Tool_usage.slot
@@ -395,9 +374,6 @@ val account_usability : t -> Wire_runtime.account_usage -> account_usability
     not, the account's kind from its reported windows and how it signs in.
     A spent window does not make an account held back here: only the
     standing does (D4). *)
-
-val meter_awaits_observation : now_unix:float -> Wire_runtime.usage_window -> bool
-(** A display-only share meter reset after the last provider report. *)
 
 val partition_accounts_by_usability : ?now_unix:float -> t -> usability_partition
 (** Usability-first partition for Pulse:

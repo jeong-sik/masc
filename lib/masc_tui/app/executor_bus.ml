@@ -150,7 +150,6 @@ let get_request_keys ~epoch ~path ~requested_at (req : Cmd.get_request) =
   | Cmd.Get_model_connections
   | Cmd.Get_model_login _
   | Cmd.Get_runtime_accounts
-  | Cmd.Get_runtime_config_raw
   | Cmd.Get_setup_inventory
   | Cmd.Get_setup_login_status _
   | Cmd.Get_exact_lane_runs _

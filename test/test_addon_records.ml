@@ -790,7 +790,8 @@ let pieces_are_assembled_by_summaries dir =
       Alcotest.(check bool) "changed piece or marker" true (Result.is_error (cursor ()));
       Alcotest.(check bool) "do not reopen changed material" true
         (Result.is_error (R.Pages.material pages held [ board ])));
-    Alcotest.(check bool) "whole restored" true (every = ok "restored" (current ())))
+    Alcotest.(check bool) "whole restored" true (every = ok "restored" (current ()));
+    Alcotest.(check bool) "cursor verifies the restored bytes" true (every = ok "cursor" (cursor ())))
     (marker :: pieces);
   Alcotest.(check bool) "a piece of a read never in pieces" true
     (contains (refused "piece alone" (summaries pieces)) "a piece of r1, which was not read in pieces")

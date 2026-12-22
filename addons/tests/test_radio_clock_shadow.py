@@ -17,8 +17,8 @@ from air import AirEngine
 from clock_decider import Decider
 from clock_model import Action, Air, Deadline, Head, Occurrence, Request, names_line
 from clock_shadow import LOG_NAME, ClockShadow
-from clock_state import station_air, taken, world
-from models import ControlCommand, LiveConfig, PlayPurpose, SegmentKind, TrackSource
+from clock_state import playing, station_air, taken, world
+from models import ControlCommand, FillSource, LiveConfig, PlayPurpose, SegmentKind, TrackSource
 from store import RadioStore
 
 
@@ -303,6 +303,24 @@ class ClockShadowTests(unittest.IsolatedAsyncioTestCase):
                            r["started"]["id"], r["started"]["station"]) for r in rows],
                          [(10, True, "a", "ad"), (10, True, "b", "bumper"), (10, False, "b", "bumper"),
                           (20, False, "b", "bumper"), (20, False, "c", "bumper")])
+
+    def test_the_store_distinguishes_a_station_fill_from_an_ordinary_spot(self):
+        for index, (fill, file, expected) in enumerate((
+                (None, "custom.mp3", Air.QUEUE),
+                (FillSource.STANDBY, "spot-1.mp3", Air.TIMED),
+                (FillSource.STATION, "spot-2.mp3", Air.TIMED))):
+            with self.subTest(fill=fill):
+                sid = f"spot-{index}"
+                at = self.now + 10 * index
+                self.store.enqueue_segment(seg_id=sid, kind=SegmentKind.SPOT, duration=5,
+                                           speaker="station", audio_file=file, now=at)
+                self.store.start_segment(sid, at, fill=fill)
+                segment = self.store.current_segment()
+                try:
+                    self.assertEqual(segment["id"], sid)
+                    self.assertIs(playing(self.air, segment).air, expected)
+                finally:
+                    self.store.finish_segment(sid, now=at + 5)
 
     async def test_choice_and_material_come_from_one_station_play(self):
         shadow = self.air.shadow

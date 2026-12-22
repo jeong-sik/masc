@@ -56,6 +56,12 @@ def narrated(output: object) -> dict[str, object]:
     return {"status": "answered", "output": output, "slot": SLOT}
 
 
+def declared(ask_id: str, intent: str, option: str) -> dict[str, object]:
+    return {"status": "answered", "responder": {"name": "operator"}, "answered_at": 3.0,
+            "answers": [{"question_id": f"{ask_id}intent", "response": {"kind": "wrote", "text": intent}},
+                        {"question_id": f"{ask_id}option", "response": {"kind": "chose", "choice_ids": [option]}}]}
+
+
 class Worker:
     def __init__(self, state: Path, server: Path = SERVER):
         self.process = subprocess.Popen([sys.executable, str(server), "--state-dir", str(state), "--screen-port", "0"],
@@ -148,6 +154,55 @@ class OverStdio(unittest.TestCase):
         self.state = Path(self.temp.name)
         self.worker = Worker(self.state)
         self.addCleanup(self.worker.close)
+
+    def test_only_rpc_requests_reach_the_table(self):
+        stdin, stdout = self.worker.process.stdin, self.worker.process.stdout
+        assert stdin and stdout
+        # Even binding the worker to the wrong context is an effect.
+        params = {"name": "lane_act", "arguments": {
+            "context": {**CONTEXT, "incarnation": "wrong"}, "request_id": "open", "action": OPEN}}
+        for version in ({}, {"jsonrpc": "1.0"}):
+            stdin.write(json.dumps({**version, "id": "wrong", "method": "tools/call", "params": params}) + "\n")
+            stdin.flush()
+            answer = json.loads(stdout.readline())
+            self.assertEqual(answer["id"], "wrong")
+            self.assertEqual(answer["error"]["code"], -32600)
+        # Neither a notification nor a late response may reach dispatch or send a reply.
+        stdin.write(json.dumps({"jsonrpc": "2.0", "method": "tools/call", "params": params}) + "\n")
+        stdin.write(json.dumps({"jsonrpc": "2.0", "id": "late", "result": {}}) + "\n")
+        self.assertEqual(self.worker.requests(), [])
+        self.assertEqual(self.worker.act("open", OPEN)["status"], "confirmed")
+
+    def test_invalid_answer_times_leave_the_same_question_pending(self):
+        ask_id = self.scene()
+        pending = self.worker.requests()
+        valid = declared(ask_id, "열쇠를 찾는다", "2")
+        stdin, stdout = self.worker.process.stdin, self.worker.process.stdout
+        assert stdin and stdout
+        for time in ("1e999", "1" + "0" * 399):
+            result = {**valid, "answered_at": "time-token"}
+            params = {"name": "lane_host_result", "arguments": {"request_id": ask_id, "result": result}}
+            request = {"jsonrpc": "2.0", "id": "answer", "method": "tools/call", "params": params}
+            stdin.write(json.dumps(request).replace('"time-token"', time) + "\n")
+            stdin.flush()
+            reply = json.loads(stdout.readline())
+            self.assertTrue(reply["result"]["isError"])
+            self.assertEqual(self.worker.requests(), pending)
+        self.assertTrue(self.worker.deliver(ask_id, valid))
+        self.assertEqual(self.worker.requests(), [])
+
+    def test_nonrepresentable_log_time_is_a_read_error(self):
+        self.assertEqual(self.worker.act("open", OPEN)["status"], "confirmed")
+        path = self.state / "trpg-table" / "campaigns" / "1" / "log.jsonl"
+        kept = path.read_bytes()
+        entry = json.loads(kept)
+        entry["events"][0]["at"] = 10 ** 399
+        path.write_text(json.dumps(entry) + "\n", encoding="utf-8")
+        rejected = self.worker.call("lane_host_requests", {})
+        self.assertTrue(rejected["isError"])
+        self.assertEqual(self.worker.rpc("ping", {})["result"], {})
+        path.write_bytes(kept)
+        self.assertEqual(len(self.worker.requests()), 1)
 
     def test_the_tools_and_an_empty_table(self):
         listed = self.worker.rpc("tools/list", {})["result"]["tools"]

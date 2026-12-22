@@ -15,7 +15,11 @@ from typing import Any, Callable
 
 
 class InvalidInput(ValueError):
-    pass
+    rpc_code = -32602
+
+
+class InvalidRequest(InvalidInput):
+    rpc_code = -32600
 
 
 class UnknownMethod(ValueError):
@@ -309,13 +313,27 @@ def reply_id(value: Any) -> str | int | float | None:
         try:
             value.encode("utf-8")
         except UnicodeEncodeError as error:
-            raise InvalidInput("JSON-RPC ID must be valid UTF-8") from error
+            raise InvalidRequest("JSON-RPC ID must be valid UTF-8") from error
         return value
     if isinstance(value, bool) or not isinstance(value, (int, float)):
-        raise InvalidInput("JSON-RPC ID must be a string, number or null")
+        raise InvalidRequest("JSON-RPC ID must be a string, number or null")
     if isinstance(value, float) and not math.isfinite(value):
-        raise InvalidInput("JSON-RPC ID must be finite")
+        raise InvalidRequest("JSON-RPC ID must be finite")
     return value
+
+
+def request_method(request: dict[str, Any]) -> str | None:
+    """Select requests that may dispatch. A late sampling result can already
+    be queued when its nested host request was refused. Neither a response nor
+    a notification is a new call, and neither should start a response loop."""
+    if request.get("jsonrpc") != "2.0":
+        raise InvalidRequest("expected a JSON-RPC 2.0 request")
+    if "method" not in request and ("result" in request or "error" in request):
+        return None
+    method = request.get("method")
+    if not isinstance(method, str):
+        raise InvalidRequest("expected a JSON-RPC 2.0 request")
+    return method if "id" in request else None
 
 
 def encode_output(value: Any) -> str:
@@ -340,17 +358,8 @@ def serve(name: str, observe: Callable[[dict, tuple[Source, ...]], dict],
         try:
             request = object_value(decode_json(line.decode("utf-8")), "request")
             request_id = reply_id(request.get("id"))
-            method = request.get("method")
-            if request.get("jsonrpc") != "2.0":
-                raise InvalidInput("expected a JSON-RPC 2.0 request")
-            if "method" not in request and ("result" in request or "error" in request):
-                # A sampling completion can already be queued when its nested
-                # host request is refused. Responses are not new requests and
-                # must not produce either a tool answer or a response loop.
-                continue
-            if not isinstance(method, str):
-                raise InvalidInput("expected a JSON-RPC 2.0 request")
-            if "id" not in request:
+            method = request_method(request)
+            if method is None:
                 continue
             params = object_value(request.get("params", {}), "params")
             if method == "initialize":
@@ -399,7 +408,7 @@ def serve(name: str, observe: Callable[[dict, tuple[Source, ...]], dict],
                         "error": {"code": -32700, "message": "Parse error"}}
         except InvalidInput as error:
             response = {"jsonrpc": "2.0", "id": request_id,
-                        "error": {"code": -32602, "message": str(error)}}
+                        "error": {"code": error.rpc_code, "message": str(error)}}
         except RecursionError:
             response = {"jsonrpc": "2.0", "id": request_id,
                         "error": {"code": -32602, "message": "JSON nesting exceeds the decoder limit"}}

@@ -805,16 +805,17 @@ let test_extra_system_context_preserves_typed_blocks () =
        [Prompt_block_id.Memory_os_recall,repeated;Prompt_block_id.Memory_os_recall,repeated]])
     [None;Some "";Some repeated]
 
-let observe_span ~expected f =
-  let errors = ref [] and marked = ref 0 in
+let observe_span ~expected ~outcome f =
+  let errors = ref [] and marked = ref 0 and outcomes = ref [] in
   let value =
     Otel_spans.with_test_event_emitter
       ~enabled:true
       ~emit_event:(fun ~name:_ ~attrs:_ -> ())
       ~emit_attrs:(fun ~attrs ->
-        match List.assoc_opt "error.type" attrs with
-        | Some (`String label) -> errors := label :: !errors
-        | Some _ | None -> Alcotest.fail "missing typed error category")
+        match List.assoc_opt "error.type" attrs, List.assoc_opt "masc.turn.outcome" attrs with
+        | Some (`String label), None -> errors := label :: !errors
+        | None, Some (`String label) -> outcomes := label :: !outcomes
+        | _ -> Alcotest.fail "unexpected terminal attributes")
       ~set_status:(fun status ->
         Alcotest.(check bool) "span error status" true
           (status.Opentelemetry.Span_status.code = Opentelemetry.Span_status.Status_code_error);
@@ -823,6 +824,9 @@ let observe_span ~expected f =
   in
   Alcotest.(check int) "status writes" (Option.fold ~none:0 ~some:(fun _ -> 1) expected) !marked;
   Alcotest.(check (list string)) "terminal categories" (Option.to_list expected) !errors;
+  Alcotest.(check (list string)) "recorded disposition"
+    (List.map Keeper_transition_audit.completed_turn_outcome_to_string (Option.to_list outcome))
+    !outcomes;
   value
 ;;
 
@@ -832,10 +836,19 @@ let test_settlement_span () =
   let error = Agent_core.Error.Internal "private detail" in
   let label = Agent_core.Error.(category_label (category error)) in
   let check expected settled =
-    let result = observe_span ~expected (fun () ->
-      Keeper_unified_turn_execution.with_turn_span ~meta ~runtime_id:"selected"
-        ~max_context:4096 ~channel:Keeper_world_observation.Scheduled_autonomous
-        (fun _ -> settled)) in
+    let outcome =
+      match fst settled with
+      | Error _ -> Some Keeper_transition_audit.Turn_failed
+      | Ok success -> Turn.completed_outcome success
+    in
+    let finishes = ref [] in
+    let record observed = finishes := observed :: !finishes in
+    let result = observe_span ~expected ~outcome (fun () ->
+      Keeper_turn_span.finish ~record (fun () ->
+        Keeper_unified_turn_execution.with_turn_span ~meta ~runtime_id:"selected"
+          ~max_context:4096 ~channel:Keeper_world_observation.Scheduled_autonomous
+          ~on_success:Turn.completed_outcome (fun _ -> settled))) in
+    Alcotest.(check bool) "one matching registry outcome" true (!finishes = [outcome]);
     Alcotest.(check bool) "outcome and lane state pass through intact" true (result == settled)
   in
   check None (Ok (Turn.Turn_completed { meta }), None);
@@ -858,9 +871,14 @@ let test_direct_dispatch_span () =
   let tool_name = "masc_keeper_msg" and start_time = Tool_timing.start () in
   let settled result = Keeper_turn.Turn_settled { result; reply_capture = None } in
   let check ?(continuation_committed = false) expected outcome dispatch =
-    let actual = observe_span ~expected (fun () ->
-      Keeper_turn.For_testing.observe_dispatch ~continuation_committed dispatch) in
-    Alcotest.(check bool) "registry and span agree" true (outcome = actual)
+    let finishes = ref [] in
+    let actual = observe_span ~expected ~outcome:(Some outcome) (fun () ->
+      Keeper_turn.For_testing.run_observed_dispatch ~name:"direct"
+        ~continuation_committed:(fun () -> continuation_committed)
+        ~finish:(fun result -> finishes := result :: !finishes)
+        (fun () -> dispatch)) in
+    Alcotest.(check bool) "dispatch passes through" true (actual == dispatch);
+    Alcotest.(check bool) "registry and span agree" true (!finishes = [outcome])
   in
   check None Audit.Turn_substantive (settled (Tool_result.make_ok ~tool_name ~start_time ()));
   check None Audit.Turn_deferred (settled (Tool_result.make_deferred ~tool_name ~start_time ()));
@@ -875,12 +893,78 @@ let test_direct_dispatch_span () =
   check ~continuation_committed:true None Audit.Turn_deferred failed
 ;;
 
+let test_exceptional_turns () =
+  let module Audit = Keeper_transition_audit in
+  let meta = make_meta "raised-turn" in
+  let exercise ~direct ~commit ~outcome cause =
+    let finishes = ref [] and committed = ref false and closed = ref false in
+    let source = ref None in
+    let fail () =
+      committed := commit;
+      let bt = Printexc.get_callstack 1 in
+      source := Some bt;
+      Printexc.raise_with_backtrace cause bt
+    in
+    let record observed = finishes := observed :: !finishes in
+    let expected =
+      if outcome = Audit.Turn_failed then
+        Some Agent_core.Error.(category_label Internal_category)
+      else None
+    in
+    let invoke () =
+      if direct then
+        ignore (Keeper_turn.For_testing.run_observed_dispatch ~name:meta.name
+          ~continuation_committed:(fun () -> !committed)
+          ~finish:(fun result -> record (Some result)) fail)
+      else
+        ignore (Keeper_turn_span.finish ~record (fun () ->
+          let captured =
+            Keeper_unified_turn_execution.with_turn_span ~meta ~runtime_id:"selected"
+              ~max_context:4096 ~channel:Keeper_world_observation.Scheduled_autonomous
+              ~on_success:Keeper_unified_turn.completed_outcome (fun _ -> fail ())
+          in
+          closed := true;
+          captured))
+    in
+    observe_span ~expected ~outcome:(Some outcome) (fun () ->
+      match invoke () with
+      | () -> Alcotest.fail "expected the original exception"
+      | exception exn ->
+        let bt = Printexc.get_raw_backtrace () in
+        Alcotest.(check bool) "original exception object" true (exn == cause);
+        Alcotest.(check bool) "cleanup before propagation" true (!finishes = [Some outcome]);
+        if not direct then Alcotest.(check bool) "callback closed normally" true !closed;
+        let first stack = Printexc.get_raw_backtrace_slot stack 0 in
+        Alcotest.(check bool) "original raising frame" true
+          (first bt = first (Option.get !source)))
+  in
+  let saved = Printexc.backtrace_status () in
+  Fun.protect ~finally:(fun () -> Printexc.record_backtrace saved) (fun () ->
+    Printexc.record_backtrace true;
+    let fault = Failure "projection failed" in
+    let stop = Keeper_owner_signals.Stop_active_child in
+    let cancel = Eio.Cancel.Cancelled Keeper_registry_types.Operator_interrupt in
+    List.iter (fun direct ->
+      let run = exercise ~direct ~commit:false in
+      run ~outcome:Audit.Turn_failed fault;
+      run ~outcome:Audit.Turn_cancelled stop;
+      run ~outcome:Audit.Turn_cancelled cancel;
+      run ~outcome:Audit.Turn_failed (Eio.Cancel.Cancelled fault);
+      run ~outcome:Audit.Turn_failed
+        (Eio.Exn.Multiple [ stop, Printexc.get_callstack 0; fault, Printexc.get_callstack 0 ]))
+      [false; true];
+    let after_commit = exercise ~direct:true ~commit:true ~outcome:Audit.Turn_deferred in
+    after_commit fault;
+    after_commit cancel)
+;;
+
 let () =
   Alcotest.run "keeper_runtime_observation_boundaries"
   [
     ( "terminal span",
       [ Alcotest.test_case "final result independent of pending lane" `Quick test_settlement_span
       ; Alcotest.test_case "direct turn and committed continuation" `Quick test_direct_dispatch_span
+      ; Alcotest.test_case "exceptions close the span before propagation" `Quick test_exceptional_turns
       ] );
     ( "terminal to registry to status",
       List.map

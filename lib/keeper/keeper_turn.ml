@@ -237,8 +237,20 @@ let observe_dispatch ~continuation_committed dispatch =
               (Keeper_request_failure.failure_kind failure))
 ;;
 
+let run_observed_dispatch ~name ~continuation_committed ~finish invoke =
+  Keeper_turn_span.finish ~continuation_committed ~record:(Option.iter finish) (fun () ->
+    with_span
+      ~name:"keeper_turn"
+      ~attrs:[ "keeper.name", `String name; "masc.turn_type", `String "direct" ]
+      (fun _trace_id ->
+         Keeper_turn_span.observe ~continuation_committed
+           ~on_return:(fun dispatch ->
+             Some (observe_dispatch ~continuation_committed:(continuation_committed ()) dispatch))
+           invoke))
+;;
+
 module For_testing = struct
-  let observe_dispatch = observe_dispatch
+  let run_observed_dispatch = run_observed_dispatch
   let gate_ending = gate_ending
   let resolve_direct_turn_runtime_id = resolve_direct_turn_runtime_id
   let direct_owner_conversation = direct_owner_conversation
@@ -1470,24 +1482,8 @@ let run_keeper_invocation_turn_admitted
       ~direct_message
       ctx
   in
-  match
-    with_span
-      ~name:"keeper_turn"
-      ~attrs:[ "keeper.name", `String name; "masc.turn_type", `String "direct" ]
-      (fun _trace_id ->
-         let dispatch = invoke () in
-         let outcome = observe_dispatch ~continuation_committed:!continuation_committed dispatch in
-         dispatch, outcome)
-  with
-  | result, outcome ->
-    finish outcome;
-    result
-  | exception exn ->
-    let backtrace = Printexc.get_raw_backtrace () in
-    finish
-      (if !continuation_committed then Keeper_transition_audit.Turn_deferred
-       else Keeper_transition_audit.completed_turn_outcome_of_raised exn);
-    Printexc.raise_with_backtrace exn backtrace
+  run_observed_dispatch ~name
+    ~continuation_committed:(fun () -> !continuation_committed) ~finish invoke
 ;;
 
 let handle_keeper_msg_admitted

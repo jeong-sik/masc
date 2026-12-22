@@ -76,7 +76,7 @@ let run_provider_dispatch_if_authorized ~before_dispatch_authority dispatch =
 (* The provider walk can still turn into a normal rest, or a failed commit.
    Keep the turn trace active through that decision. The pending retry is
    independent of the outcome of this turn. *)
-let with_turn_span ~(meta : keeper_meta) ~runtime_id ~max_context ~channel f =
+let with_turn_span ~(meta : keeper_meta) ~runtime_id ~max_context ~channel ~on_success f =
   Otel_genai.with_keeper_turn_span
     ~keeper_name:meta.name
     ~agent_name:meta.name
@@ -86,12 +86,14 @@ let with_turn_span ~(meta : keeper_meta) ~runtime_id ~max_context ~channel f =
     ~channel:(Keeper_world_observation.channel_to_string channel)
     ~current_task_id:(Option.map Keeper_id.Task_id.to_string meta.current_task_id)
     (fun trace_link ->
-       let (result, _) as settled = f trace_link in
-       (match result with
-        | Ok _ -> ()
-        | Error error ->
-          Otel_spans.mark_error ~error_type:Agent_core.Error.(category_label (category error)));
-       settled)
+       Keeper_turn_span.observe
+         ~on_return:(fun (result, _) ->
+           match result with
+           | Ok success -> on_success success
+           | Error error ->
+             Otel_spans.mark_error ~error_type:Agent_core.Error.(category_label (category error));
+             Some Keeper_transition_audit.Turn_failed)
+         (fun () -> f trace_link))
 ;;
 
 (** [run] operates on the immutable [Keeper_unified_turn_types.turn_state]
@@ -506,8 +508,9 @@ let run (ctx : ctx)
         Keeper_autonomous_stream.finish live_stream Keeper_autonomous_stream.Cancelled);
       Printexc.raise_with_backtrace exn bt
     | exn ->
+      let backtrace = Printexc.get_raw_backtrace () in
       Keeper_autonomous_stream.finish live_stream (Keeper_autonomous_stream.Failed (Printexc.to_string exn));
-      raise exn
+      Printexc.raise_with_backtrace exn backtrace
   in
   (* Common tool visibility is optional. Bind the actual turn and its complete
      prepared approval vector before the existing store appends any row. *)

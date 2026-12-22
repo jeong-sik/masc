@@ -277,6 +277,8 @@ module Ring : sig
       A failed append or flush closes the channel; later entries still
       attempt to reopen this configured sink. The failed batch is not
       replayed because some of its bytes may already have been written.
+      The log call that met the failure returns, also when stderr cannot take
+      the notice about it, as when both are files on a full disk.
       On opening a regular file, a nonempty tail without a newline is sealed
       with a newline before any new record. Existing bytes are preserved:
       malformed JSON rows remain visible on disk and the JSONL reader skips

@@ -7394,6 +7394,34 @@ let test_fresh_lifetimes_after_flat_count () =
     ~total:12 ~priced:true (5, 7)
 ;;
 
+let test_malformed_lifetime_does_not_rollback_sibling () =
+  exercise_anthropic_lifetimes
+    ~start:{|"cache_creation":{"ephemeral_5m_input_tokens":5}|}
+    ~middle:{|"cache_creation":{"ephemeral_5m_input_tokens":6,"ephemeral_1h_input_tokens":-1}|}
+    ~update:{|"cache_creation":{"ephemeral_1h_input_tokens":7}|}
+    ~total:13 ~priced:true (6, 7)
+;;
+
+let test_valid_lifetimes_after_invalid_flat () =
+  exercise_anthropic_lifetimes
+    ~start:{|"cache_creation_input_tokens":-1|}
+    ~update:{|"cache_creation":{"ephemeral_5m_input_tokens":5,"ephemeral_1h_input_tokens":7}|}
+    ~total:12 ~priced:true (5, 7)
+;;
+
+let test_chat_invalidates_prior_cache_write () =
+  let body =
+    {|data: {"id":"c","model":"m","choices":[{"index":0,"delta":{"content":"ok"},"finish_reason":"stop"}],"usage":{"prompt_tokens":10,"prompt_tokens_details":{"cache_write_tokens":5}}}
+
+data: {"id":"c","model":"m","choices":[],"usage":{"completion_tokens":2,"prompt_tokens_details":{"cache_write_tokens":-1}}}
+
+data: [DONE]
+
+|} in
+  exercise_token_usage ~cache_evidence:(None, None) true "invalid Chat write"
+    make_openai_config body [ Some 10, Some 2 ]
+;;
+
 let test_anthropic_cache_observations () =
   let body =
     {|event: message_start
@@ -7959,6 +7987,9 @@ let () =
         ; test_case "partial lifetime preserves total" `Quick test_partial_lifetime_preserves_total
         ; test_case "invalid lifetime preserves subtotal" `Quick test_invalid_lifetime_preserves_subtotal
         ; test_case "both updated lifetimes replace flat count" `Quick test_fresh_lifetimes_after_flat_count
+        ; test_case "invalid lifetime keeps the sibling update" `Quick test_malformed_lifetime_does_not_rollback_sibling
+        ; test_case "lifetimes replace invalid flat count" `Quick test_valid_lifetimes_after_invalid_flat
+        ; test_case "invalid Chat write removes prior count" `Quick test_chat_invalidates_prior_cache_write
         ; test_case "sync cache observations" `Quick (test_chat_cache_observations false)
         ; test_case "stream cache observations" `Quick (test_chat_cache_observations true)
         ; test_case "split cache" `Quick test_split_chat_cache

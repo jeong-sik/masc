@@ -246,11 +246,11 @@ module Cache_usage = struct
   (* A flat total is a snapshot. A single newer lifetime cannot replace it.
      Retain which bucket arrived since that snapshot until the other arrives,
      possibly on another frame. A new flat count starts a fresh comparison. *)
-  let merge_creation codec previous next : int field * Types.cache_write_lifetime option =
-    let creation = replace codec previous.creation next.creation in
+  let merge_creation previous next : int field * Types.cache_write_lifetime option =
+    let creation = replace Anthropic_messages previous.creation next.creation in
     match creation, next.creation with
-    | (Absent | Invalid), _ | Reported _, Reported _ -> creation, None
-    | Reported _, (Absent | Invalid) ->
+    | Absent, _ | (Invalid | Reported _), Reported _ -> creation, None
+    | (Invalid | Reported _), (Absent | Invalid) ->
       let updated field lifetime =
         match field with
         | Reported _ -> true
@@ -265,18 +265,22 @@ module Cache_usage = struct
 
   let merge codec previous next =
     let read = replace codec previous.read next.read in
-    let creation, newer_lifetime = merge_creation codec previous next in
-    let counts =
+    match codec with
+    | Anthropic_messages ->
+      (* An unusable update must not erase an established subtotal or discard
+         the other lifetime's new value. Keep the two updates independent. *)
+      let lifetime prior update =
+        match update with
+        | Invalid when Option.is_some (value (total_creation previous)) -> prior
+        | Absent | Invalid | Reported _ -> replace codec prior update
+      in
+      let creation, newer_lifetime = merge_creation previous next in
       { read; creation; newer_lifetime
-      ; short = replace codec previous.short next.short
-      ; long = replace codec previous.long next.long
+      ; short = lifetime previous.short next.short
+      ; long = lifetime previous.long next.long
       }
-    in
-    (* An invalid update may also invalidate a derived subtotal. Only an
-       actual new count can replace the subtotal already sent to consumers. *)
-    match total_creation counts, total_creation previous with
-    | Invalid, Reported _ -> { previous with read }
-    | Invalid, (Absent | Invalid) | (Reported _ | Absent), _ -> counts
+    | Openai_chat | Glm_chat | Openai_responses | Gemini_generate_content | Ollama_chat ->
+      { empty with read; creation = replace codec previous.creation next.creation }
   ;;
 
   let resolve ?input_tokens ?cache_n fields : Types.reported_cache_usage =

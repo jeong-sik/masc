@@ -266,7 +266,7 @@ let prepare_run_context
       in
       let canonical_hydrated =
         match
-          Keeper_canonical_turn_store.hydrate_missing_turns
+          Keeper_canonical_hydrate.missing_turns
             ~keepers_dir
             ~keeper_id:meta.name
             ~existing_messages:

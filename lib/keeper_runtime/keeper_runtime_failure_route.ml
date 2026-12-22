@@ -435,12 +435,21 @@ let route_of_provider_error (p : Llm_provider.Error.provider_error) =
   | Llm_provider.Error.ProviderTerminal _ ->
     exhaust Provider_integration
 
-let route_of_error_family (err : Agent_core.Error.t) : route =
+let route_of_error_family ~has_backup_candidates (err : Agent_core.Error.t) : route =
   match err with
   | Agent_core.Error.Api api -> route_of_api_error api
   | Agent_core.Error.Provider p -> route_of_provider_error p
   | Agent_core.Error.Mcp _ -> exhaust Protocol_error
-  | Agent_core.Error.Config _ -> exhaust Config_mismatch
+  (* This host does not have the key the candidate's account declares, so no
+     request went out. The next candidate has an account of its own. With none
+     left, the operator has to set the key. *)
+  | Agent_core.Error.Config
+      (Agent_core.Error.MissingEnvVar _ | Agent_core.Error.CredentialUnavailable _) ->
+    if has_backup_candidates then rotate Admission else exhaust Config_mismatch
+  | Agent_core.Error.Config
+      ( Agent_core.Error.UnsupportedProvider _
+      | Agent_core.Error.InvalidConfig _
+      | Agent_core.Error.SensitiveValueInConfig _ ) -> exhaust Config_mismatch
   | Agent_core.Error.Agent _
   | Agent_core.Error.Serialization _
   | Agent_core.Error.Io _
@@ -520,8 +529,8 @@ let route_of_error ?(has_backup_candidates = false) ~boundary (err : Agent_core.
        | Keeper_internal_error.Gate_replay_repair_required _ ) as internal) ->
     (match boundary with
      | Masc_execution -> route_of_masc_internal ~has_backup_candidates internal
-     | Agent_core_execution -> route_of_error_family err)
-  | None -> route_of_error_family err
+     | Agent_core_execution -> route_of_error_family ~has_backup_candidates err)
+  | None -> route_of_error_family ~has_backup_candidates err
 
 (* How long a path rests after a provider refused it (RFC-provider-path-rest).
    The rest belongs to the path that received the answer, so its length comes

@@ -262,7 +262,9 @@ val route_of_error
     [Rotate_now { rotate = Admission }] so the lane walk can try backup
     candidates, falling back to
     [Exhausted_visible_alive { terminal = Session_claim_refused }] when no
-    backup candidates remain. MASC-internal typed envelopes are decoded only at
+    backup candidates remain. A key that a candidate's account declares and
+    this host does not have rotates the same way, and is [Config_mismatch] on
+    the last candidate. MASC-internal typed envelopes are decoded only at
     [Masc_execution], except [Terminal_effect_failed], the two effect fences
     ([Provider_attempt_effect_fenced], [Tool_correction_lost]),
     [Runtime_connection_closed],

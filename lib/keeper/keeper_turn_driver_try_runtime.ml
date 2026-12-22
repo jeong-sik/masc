@@ -50,7 +50,9 @@ let api_error_of_error = function
    model it does not have, so the walk moves on to one that can.
    [Keeper_runtime_failure_route] already routes [NotFound] to
    [Model_unavailable]; the walk predicate must agree, or the lane stops on a
-   candidate whose model does not exist instead of trying the next one.
+   candidate whose model does not exist instead of trying the next one. A key
+   the account declares and this host does not have is the same kind of fact,
+   known before the request.
 
    The predicate now reads the one closed [Candidate_fault] judgment
    (RFC-one-slot-fault-judgment-for-every-walk.md, #38472) instead of
@@ -95,9 +97,14 @@ let candidate_access_should_try_next error =
         | Some (Keeper_provider_refusal.Key_refused _ | Keeper_provider_refusal.Account_busy _) ->
           true
         | Some (Keeper_provider_refusal.Spawn_refused _) | None -> false)
+     | Agent_core.Error.Config
+         (Agent_core.Error.MissingEnvVar _ | Agent_core.Error.CredentialUnavailable _) -> true
+     | Agent_core.Error.Config
+         ( Agent_core.Error.UnsupportedProvider _
+         | Agent_core.Error.InvalidConfig _
+         | Agent_core.Error.SensitiveValueInConfig _ )
      | Agent_core.Error.Agent _
      | Agent_core.Error.Mcp _
-     | Agent_core.Error.Config _
      | Agent_core.Error.Serialization _
      | Agent_core.Error.Io _
      | Agent_core.Error.Orchestration _

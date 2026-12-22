@@ -168,7 +168,13 @@ let changes : (Sent.change * Edit.change) list =
     (Setting (Set_context_cap { tokens = None }), Set_context_cap None);
     ( Setting
         (Describe_model
-           { service = "own"; model; max_context = 262_144; tools_support = Some true })
+           {
+             service = "own";
+             model;
+             max_context = 262_144;
+             tools_support = Some true;
+             efforts = None;
+           })
     , Describe_model
         { service = http; model; max_context = Some 262_144; tools_support = Some true } );
     ( Setting (Forget_model { service = "own"; model })

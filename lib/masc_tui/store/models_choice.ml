@@ -82,17 +82,27 @@ let manner_of (spec : spec) =
   | None, Some on -> Thinks on
   | None, None -> Up_to_service
 
+(* The efforts it takes, and whether its thinking can be turned off. *)
+let said_of_effort = function
+  | Offered { offer = { efforts; thinking_switch; _ }; _ }
+  | Listed { model = { efforts; thinking_switch; _ }; _ } ->
+      (efforts, thinking_switch)
+  | Written _ -> (None, false)
+
+let nobody_says line =
+  match (service_of line).kind, said_of_effort line with
+  | Api, (None, false) -> true
+  | Api, ((Some _ | None), true | Some _, false) | Client, _ -> false
+
 let manners t line =
   let taken =
-    match line with
-    | Offered { offer = { efforts = Some efforts; _ }; _ } when efforts <> [] ->
+    match said_of_effort line with
+    | Some (_ :: _ as efforts), (true | false) ->
         List.map (fun effort -> Reasons effort) efforts
-    | Offered { offer = { thinking_switch = true; _ }; _ } ->
-        [ Thinks true; Thinks false ]
-    | Offered { offer = { efforts = Some _; _ }; _ } -> []
-    | Offered { offer = { efforts = None; _ }; _ } | Listed _ | Written _ ->
-        (* The service does not say, so a person who knows can. *)
-        List.map (fun effort -> Reasons effort) all_efforts
+    | (Some [] | None), true -> [ Thinks true; Thinks false ]
+    | Some [], false -> []
+    (* Nobody says, so a person who knows can. *)
+    | None, false -> List.map (fun effort -> Reasons effort) all_efforts
   in
   let plain = if taken = [] then [] else Up_to_service :: taken in
   match t.purpose with
@@ -108,11 +118,37 @@ let names_manner manners =
   if List.exists is_switch manners then Say.make ~ko:"생각하기" ~en:"Thinking"
   else Say.make ~ko:"추론 강도" ~en:"Effort"
 
+(* With an effort of [none] a step turns the thinking off, also of a model that
+   only has the switch for it. *)
+let among taken = function
+  | Reasons Effort_none when List.mem (Thinks false) taken -> Thinks false
+  | (As_each_step_says | Up_to_service | Reasons _ | Thinks _) as manner -> manner
+
 let manner t line =
   match manners t line with
   | [] -> None
   | first :: _ as taken ->
-      Some (if List.mem t.manner taken then t.manner else first)
+      let asked = among taken t.manner in
+      Some (if List.mem asked taken then asked else first)
+
+let keeps_manner t line was =
+  manner t line = Some (among (manners t line) (manner_of was))
+
+let efforts_to_state settings t line =
+  let chosen =
+    match manner t line, t.purpose with
+    | Some (Reasons effort), _ -> [ effort ]
+    | Some As_each_step_says, Everywhere { service; model } ->
+        let steps = Models_edit.steps_calling settings ~service ~model in
+        let says effort (at : Models_edit.at) = at.was.effort = Some effort in
+        List.filter (fun effort -> List.exists (says effort) steps) all_efforts
+    | Some As_each_step_says, (Change _ | Add _ | First_of _ | Describe _)
+    | (Some (Up_to_service | Thinks _) | None), _ ->
+        []
+  in
+  match chosen with
+  | _ :: _ when nobody_says line -> Some chosen
+  | [] | _ :: _ -> None
 
 (* {1 Who answers} *)
 

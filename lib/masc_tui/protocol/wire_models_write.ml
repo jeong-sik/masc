@@ -20,6 +20,7 @@ type setting =
       model : string;
       max_context : int;
       tools_support : bool option;
+      efforts : effort list option;
     }
   | Forget_model of { service : string; model : string }
   | Enable_account of { account : string; enabled : bool }
@@ -138,13 +139,14 @@ let setting_json = function
   | Set_spare { order } -> named "set_spare" [ always "order" (or_null text order) ]
   | Set_context_cap { tokens } ->
       named "set_context_cap" [ always "tokens" (or_null int tokens) ]
-  | Describe_model { service; model; max_context; tools_support } ->
+  | Describe_model { service; model; max_context; tools_support; efforts } ->
       named "describe_model"
         [
           always "service" (text service);
           always "model" (text model);
           always "max_context" (int max_context);
           given "tools_support" bool tools_support;
+          given "efforts" (fun efforts -> `List (List.map effort_json efforts)) efforts;
         ]
   | Forget_model { service; model } ->
       named "forget_model"

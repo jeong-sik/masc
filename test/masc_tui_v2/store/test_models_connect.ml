@@ -542,12 +542,15 @@ let test_a_login_no_account_is_on () =
 
 (* {1 The models of a server} *)
 
-let on_the_server : Wire_model_listing.model list =
+let on_the_server =
+  let says ?window ?takes_tools ?efforts model : Wire_model_listing.model =
+    { model; window; takes_tools; efforts; thinking_switch = false }
+  in
   [
-    { model = "x-ai/grok-4.7"; window = Some 500_000; takes_tools = Some true };
-    { model = "x-ai/grok-9"; window = Some 2_000_000; takes_tools = Some true };
-    { model = "x-ai/grok-9-draws"; window = Some 64_000; takes_tools = Some false };
-    { model = "x-ai/grok-9-mini"; window = None; takes_tools = None };
+    says "x-ai/grok-4.7" ~window:500_000 ~takes_tools:true;
+    says "x-ai/grok-9" ~window:2_000_000 ~takes_tools:true ~efforts:[ Effort_high ];
+    says "x-ai/grok-9-draws" ~window:64_000 ~takes_tools:false;
+    says "x-ai/grok-9-mini";
   ]
 
 let choice store =
@@ -584,7 +587,8 @@ let test_a_server_is_asked () =
                 service = "openrouter"; model = "x-ai/grok-9"; effort = None; thinking = None;
                 accounts = None; request = [];
               };
-            describe = Some { max_context = 2_000_000; tools_support = Some true };
+            describe =
+              Some { max_context = 2_000_000; tools_support = Some true; efforts = None };
           };
       }
   in

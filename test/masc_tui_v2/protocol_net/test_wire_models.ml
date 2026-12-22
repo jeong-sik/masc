@@ -122,6 +122,28 @@ let test_a_job_gives_its_steps_up () =
     [ Set_job_steps { job = "verifier_exact"; steps = None } ]
     {|[{"change":"set_job","job":"verifier_exact","steps":null}]|}
 
+let test_a_model_is_described_as_far_as_it_is_known () =
+  let service = "workshop" and model = "house-1" and max_context = 32_768 in
+  is_sent "what nobody said is left out"
+    [
+      Setting
+        (Describe_model
+           { service; model; max_context; tools_support = None; efforts = None });
+    ]
+    {|[{"change":"describe_model","service":"workshop","model":"house-1",
+        "max_context":32768}]|};
+  is_sent "the efforts are those it takes"
+    [
+      Setting
+        (Describe_model
+           {
+             service; model; max_context; tools_support = Some true;
+             efforts = Some [ Effort_low; Effort_high ];
+           });
+    ]
+    {|[{"change":"describe_model","service":"workshop","model":"house-1",
+        "max_context":32768,"tools_support":true,"efforts":["low","high"]}]|}
+
 let test_what_is_not_said_stays_unsaid () =
   let settings = settings () in
   let order = List.hd settings.orders in
@@ -275,6 +297,8 @@ let () =
             test_a_replacement_says_what_it_takes_away;
           Alcotest.test_case "a job without its own steps" `Quick
             test_a_job_gives_its_steps_up;
+          Alcotest.test_case "a described model" `Quick
+            test_a_model_is_described_as_far_as_it_is_known;
         ] );
       ( "the answer to a save",
         [

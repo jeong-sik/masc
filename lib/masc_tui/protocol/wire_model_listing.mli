@@ -1,10 +1,14 @@
 (** Which models one account can call, as its own server lists them:
     [POST /api/v1/runtime/models/listed]. *)
 
+open Wire_models
+
 type model = {
   model : string;
   window : int option;
   takes_tools : bool option;
+  efforts : effort list option;  (** As in {!Wire_models.offer}. *)
+  thinking_switch : bool;
 }
 (** [None] is what the server does not say. *)
 

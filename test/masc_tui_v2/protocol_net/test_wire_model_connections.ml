@@ -272,17 +272,40 @@ let test_a_login_is_followed () =
     (Result.is_error (read "resumed" "{}"))
 
 let test_an_account_lists_its_models () =
-  Alcotest.(check bool) "what its server does not say is not made up" true
-    (Wire_model_listing.decode
-       (json
-          {|{"models":[{"model":"a/b","window":262144,"takes_tools":true},
-                       {"model":"c","window":null,"takes_tools":null}]}|})
+  let read rest =
+    Wire_model_listing.decode
+      (json (Printf.sprintf {|{"models":[{"model":"a/b",%s}]}|} rest))
+  in
+  Alcotest.(check bool) "what its server says" true
+    (read
+       {|"window":262144,"takes_tools":true,"efforts":["low","high"],"thinking_switch":false|}
      = Ok
          (Models
             [
-              { model = "a/b"; window = Some 262_144; takes_tools = Some true };
-              { model = "c"; window = None; takes_tools = None };
+              {
+                model = "a/b";
+                window = Some 262_144;
+                takes_tools = Some true;
+                efforts = Some [ Effort_low; Effort_high ];
+                thinking_switch = false;
+              };
             ]));
+  Alcotest.(check bool) "what it does not say is not made up" true
+    (read {|"window":null,"takes_tools":null,"efforts":null,"thinking_switch":true|}
+     = Ok
+         (Models
+            [
+              {
+                model = "a/b";
+                window = None;
+                takes_tools = None;
+                efforts = None;
+                thinking_switch = true;
+              };
+            ]));
+  Alcotest.(check bool) "an effort nobody knows is not passed over" true
+    (Result.is_error
+       (read {|"window":null,"takes_tools":null,"efforts":["huge"],"thinking_switch":false|}));
   let declined text = Wire_model_listing.decode_declined (json text) in
   Alcotest.(check bool) "why there is no list is read as why a change is not saved" true
     (declined

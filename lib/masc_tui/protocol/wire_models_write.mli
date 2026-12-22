@@ -30,6 +30,9 @@ type setting =
       model : string;
       max_context : int;
       tools_support : bool option;  (** Asked of an HTTP model only. *)
+      efforts : effort list option;
+          (** Those the model takes. What is written of them stays when nothing
+              is said. *)
     }
   | Forget_model of { service : string; model : string }
   | Enable_account of { account : string; enabled : bool }

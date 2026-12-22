@@ -193,7 +193,7 @@ let workshop : service =
     undecided = false;
     accounts =
       [ account "workshop" "작업실" failed ~place:0 ~billing:Local ~lists_models:true ];
-    offers = [ offer "inkling-2-mini" ~window:262_144 ~efforts:[] ];
+    offers = [ offer "inkling-2-mini" ~window:262_144 ~described:true ];
   }
 
 let deepseek : service =

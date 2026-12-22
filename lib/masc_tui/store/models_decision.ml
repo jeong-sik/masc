@@ -13,20 +13,24 @@ let tools settings choice line =
 
 (* What has to be written down along with a model. *)
 type described =
-  | In_the_catalog
-  | As_its_server_says of Models_edit.description
+  | Nothing_new
+  | Goes_along of Models_edit.description
   | Has_to_be_asked
 
 let described settings choice line =
+  let efforts = efforts_to_state settings choice line in
   match line, listed_as choice line with
-  | Offered { offer = { window = Some _; _ }; _ }, _ -> In_the_catalog
+  | Offered { offer = { window = Some max_context; takes_tools; _ }; _ }, _ -> (
+      match efforts with
+      | None -> Nothing_new
+      | Some _ -> Goes_along { max_context; tools_support = Some takes_tools; efforts })
   | (Offered _ | Listed _ | Written _), (None | Some { window = None; _ }) -> Has_to_be_asked
   | (Offered _ | Listed _ | Written _), Some { window = Some max_context; takes_tools; _ }
     -> (
       match tools settings choice line, takes_tools with
-      | Its_own, _ -> As_its_server_says { max_context; tools_support = None }
+      | Its_own, _ -> Goes_along { max_context; tools_support = None; efforts }
       | (Has_to_have | Not_known), Some _ ->
-          As_its_server_says { max_context; tools_support = takes_tools }
+          Goes_along { max_context; tools_support = takes_tools; efforts }
       | (Has_to_have | Not_known), None -> Has_to_be_asked)
 
 let new_name (settings : Wire_models.t) named line =
@@ -71,7 +75,7 @@ let spec_of (choice : Models_choice.t) line : spec =
   let accounts = caller choice line in
   match choice.purpose with
   | Change { was; _ } when String.equal was.service service ->
-      if String.equal was.model model && manner choice line = Some (manner_of was) then
+      if String.equal was.model model && keeps_manner choice line was then
         { was with accounts }
       else { was with model; effort; thinking; accounts }
   | Change _ | Add _ | First_of _ | Everywhere _ | Describe _ ->
@@ -118,20 +122,22 @@ let save settings (choice : Models_choice.t) line describe =
   | Describe { service; model } -> (
       match describe with
       | None -> Same_as_now
-      | Some { max_context; tools_support } ->
-          Save (Set (Describe_model { service; model; max_context; tools_support })))
+      | Some { max_context; tools_support; efforts } ->
+          Save
+            (Set (Describe_model { service; model; max_context; tools_support; efforts })))
 
 let decide settings (choice : Models_choice.t) =
   match current settings choice, choice.question with
   | None, (Some _ | None) -> Nothing_chosen
   | Some line, None -> (
       match described settings choice line with
-      | In_the_catalog -> save settings choice line None
-      | As_its_server_says description -> save settings choice line (Some description)
+      | Nothing_new -> save settings choice line None
+      | Goes_along description -> save settings choice line (Some description)
       | Has_to_be_asked -> Ask_first (ask ?said:(listed_as choice line) choice))
   | Some line, Some { window; tools = said } -> (
+      let efforts = efforts_to_state settings choice line in
       let with_tools max_context tools_support =
-        save settings choice line (Some { max_context; tools_support })
+        save settings choice line (Some { max_context; tools_support; efforts })
       in
       match Models_words.read_tokens window, tools settings choice line, said with
       | None, (Its_own | Has_to_have | Not_known), (Some _ | None) -> No_window

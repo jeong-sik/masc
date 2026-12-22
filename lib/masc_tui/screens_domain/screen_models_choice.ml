@@ -145,10 +145,23 @@ let values view (choice : Models_choice.t) line =
 (* What the change does, in at most this many lines. *)
 let reach_lines = 3
 
-let reach view choice line =
-  let says = List.map (Say.resolve view.lang) (Models_reach.choice view.settings choice line) in
-  T.whole_sentences reach_lines ~width:(view.width - margin - 1) says
+let reach ?(first = []) view choice line =
+  let says = first @ Models_reach.choice view.settings choice line in
+  List.map (Say.resolve view.lang) says
+  |> T.whole_sentences reach_lines ~width:(view.width - margin - 1)
   |> List.map (fun words -> T.line [ T.gap margin; T.text Soft words ])
+
+(* Said where the effort is chosen. *)
+let about_efforts line =
+  if Models_choice.nobody_says line then
+    [
+      Say.make
+        ~ko:"이 서버는 이 모델의 추론 강도를 알려 주지 않습니다. 고른 값을 그대로 보냅니다."
+        ~en:
+          "This server does not say which efforts the model takes. The one you choose is sent as \
+           it is.";
+    ]
+  else []
 
 (* {1 What the server of an account has} *)
 
@@ -262,7 +275,7 @@ let window view (choice : Models_choice.t) : Window.t =
             List.concat
               [
                 manners view choice line; accounts view choice line; values view choice line;
-                reach view choice line;
+                reach ~first:(about_efforts line) view choice line;
               ]
       in
       {

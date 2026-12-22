@@ -84,6 +84,9 @@ val decode_saved : changes -> Yojson.Safe.t -> (answer, string) result
 
 val refusal : Yojson.Safe.t -> (refusal, string) result
 
+val efforts : Yojson.Safe.t -> string -> (effort list, string) result
+(** The list under this key. *)
+
 val decode_declined : Yojson.Safe.t -> (answer, string) result
 (** The body of a refusal or a conflict. Any other body is an [Error], so the
     caller reports the response it came in. *)

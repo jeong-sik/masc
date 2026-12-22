@@ -65,9 +65,6 @@ val current : Wire_models.t -> t -> line option
 val needs_tools : Wire_models.t -> t -> bool
 (** Whether an order calls the model: no Keeper can do without tools. *)
 
-val manner_of : spec -> manner
-(** What a step asks of its model now. *)
-
 val manners : t -> line -> manner list
 (** What the model takes. Empty when it has nothing to choose. *)
 
@@ -77,6 +74,17 @@ val names_manner : manner list -> Say.t
 val manner : t -> line -> manner option
 (** The one that is saved with the line: what was asked for when the model
     takes it, and the first choice when it does not. *)
+
+val keeps_manner : t -> line -> spec -> bool
+(** Whether it is what the step asks for now. *)
+
+val nobody_says : line -> bool
+(** Whether neither the catalog nor the server says how hard the model can
+    think. An official client judges that for itself. *)
+
+val efforts_to_state : Wire_models.t -> t -> line -> effort list option
+(** What a person says with the choice: the efforts that go out with the line,
+    where {!nobody_says} that the model takes them. *)
 
 val callers : t -> line -> string list option list
 (** Which accounts can answer. [None] is the service's own order. Empty when

@@ -4,7 +4,13 @@ open Wire_models_write
 
 type at = { owner : owner; step : int; was : spec }
 type direction = Earlier | Later
-type description = { max_context : int; tools_support : bool option }
+
+type description = {
+  max_context : int;
+  tools_support : bool option;
+  efforts : effort list option;
+}
+
 type call = { spec : spec; describe : description option }
 
 type t =
@@ -169,8 +175,8 @@ let on_account settings ~service ~account edit =
 
 let describing ~service ~model = function
   | None -> []
-  | Some { max_context; tools_support } ->
-      [ Setting (Describe_model { service; model; max_context; tools_support }) ]
+  | Some { max_context; tools_support; efforts } ->
+      [ Setting (Describe_model { service; model; max_context; tools_support; efforts }) ]
 
 let ordering settings name =
   match service_named settings name with

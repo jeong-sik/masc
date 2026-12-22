@@ -91,6 +91,10 @@ let places json =
   let* seats = decode_list "seats" (token_of ~field:"seats" seat_of_token) tokens in
   Ok { orders; jobs; seats }
 
+let efforts json key =
+  let* tokens = require_string_list json key in
+  decode_list key (token_of ~field:key effort_of_token) tokens
+
 (* The step that is refused, and what it calls. *)
 let called json =
   let* place = place json in
@@ -110,10 +114,7 @@ let refusal json =
       Ok (Unknown_window { place; service; model })
   | "effort_not_taken" ->
       let* place = place json in
-      let* tokens = require_string_list json "takes" in
-      let* takes =
-        decode_list "takes" (token_of ~field:"takes" effort_of_token) tokens
-      in
+      let* takes = efforts json "takes" in
       Ok (Effort_not_taken { place; takes })
   | "window_too_small" ->
       let* place = place json in

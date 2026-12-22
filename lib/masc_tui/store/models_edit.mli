@@ -22,6 +22,7 @@ type direction =
 type description = {
   max_context : int;
   tools_support : bool option;
+  efforts : effort list option;
 }
 (** What a person says of a model the catalog does not know. *)
 

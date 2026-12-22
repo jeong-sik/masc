@@ -782,7 +782,11 @@ let a_damaged_approval_queue_stops_reviewed_replies () =
 let the_reviewer_reads_all_the_guest_would_be_shown () =
   with_keeper (fun keeper ->
     save_patch keeper ~name:"guests" ~reviewed:true ();
-    let block title = Keeper_chat_review.Link { title; description = None } in
+    let block title =
+      Keeper_chat_review.Link
+        { destination = Keeper_chat_review.destination "https://example.org/plan"
+        ; title; description = None }
+    in
     let file : Keeper_chat_slack.outgoing_file =
       { filename = "plan.mp3"
       ; title = Some "the spoken plan"
@@ -829,8 +833,11 @@ let the_reviewer_never_receives_channel_resources () =
     in
     let reply : Keeper_chat_slack.outgoing_reply =
       { text = "See <https://example.org/result?sig=secret-query|the result>"
-      ; blocks = [ Image { caption = Some "Coverage /api/v1/media/private-image" }
-                 ; Link { title = "Plan"; description = Some "Authorization: Bearer private-header" } ]
+      ; blocks =
+          [ Image { destination = Keeper_chat_review.destination "attachment://private-source"
+                  ; caption = Some "Coverage /api/v1/media/private-image" }
+          ; Link { destination = Keeper_chat_review.destination "https://user:pass@example.org/plan?d=agenda"
+                 ; title = "Plan"; description = Some "Authorization: Bearer private-header" } ]
       ; files = [ file ]
       }
     in
@@ -838,11 +845,14 @@ let the_reviewer_never_receives_channel_resources () =
     match !read with
     | [ (event, draft) ] ->
       check bool "the request label remains" true (Astring.String.is_infix ~affix:"the agenda" event);
+      check bool "request destination remains" true
+        (Astring.String.is_infix ~affix:"https://example.org/input?sig=[REDACTED]" event);
       List.iter (fun affix -> check bool "visible detail" true (Astring.String.is_infix ~affix draft))
-        [ "the result"; "Coverage"; "Plan"; "Narration"; "audio/mpeg"; "182"; "Summary" ];
+        [ "the result"; "Coverage"; "Plan"; "Narration"; "audio/mpeg"; "182"; "Summary"
+        ; "https://example.org/result?sig=[REDACTED]"; "https://example.org/plan?d=agenda" ];
       List.iter
         (fun affix -> check bool "private resource" false (Astring.String.is_infix ~affix (event ^ draft)))
-        [ "secret-input"; "example.org"; "secret-query"; "private-audio"; "private-image"
+        [ "secret-input"; "user:pass"; "secret-query"; "private-audio"; "private-image"; "private-source"
         ; "private-header"; "internal-storage"; String.make 64 'd' ]
     | _ -> fail "one complete review was expected")
 ;;

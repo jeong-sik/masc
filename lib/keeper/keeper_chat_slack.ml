@@ -1164,7 +1164,7 @@ let resolve_https_image_url ~base_url raw_url =
 
 let fallback_image_block_opt ~base_url ~url ~caption =
   Option.map
-    (fun url -> { wire = image_block_json ~url ~caption; shown = Image { caption } })
+    (fun url -> { wire = image_block_json ~url ~caption; shown = Image { destination = Keeper_chat_review.destination url; caption } })
     (resolve_https_image_url ~base_url url)
 
 let extract_local_media_token_from_url ?base_url raw_url =
@@ -1326,6 +1326,14 @@ let approval_settlement_label = function
   | Keeper_chat_events.Displaced -> "대체되어 취소됨"
   | Keeper_chat_events.Cancelled -> "취소됨"
   | Keeper_chat_events.Failed -> "실패로 중단됨"
+
+(* Catch only the review callback. The ordinary refusal path settles the
+   delivery once, even when the review fails after yielding. *)
+let request_release release (reply : outgoing_reply) =
+  match release reply with
+  | result -> result
+  | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
+  | exception _ -> Error "Slack reply review failed"
 
 let adapter_loop_with_transport
     ~keeper_name
@@ -1537,7 +1545,7 @@ let adapter_loop_with_transport
        | "", [], [] -> Ok ()
        | text, blocks, files ->
          let hide = Keeper_chat_review.hide_refs !private_refs in
-         release
+         request_release release
            { text = hide text
            ; blocks = List.rev_map (shown hide) blocks
            ; files = List.rev_map (outgoing_file hide) files
@@ -2905,7 +2913,7 @@ let adapter_loop_with_transport
         acc_blocks :=
           add_block !acc_blocks
             { wire = link_block_json ~url ~title ~description
-            ; shown = Link { title; description }
+            ; shown = Link { destination = Keeper_chat_review.destination url; title; description }
             };
         loop ()
     | Attachment_emitted { attachment_id; role; tool_call_id = _; caption } ->

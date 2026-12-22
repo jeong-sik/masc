@@ -2974,8 +2974,11 @@ let test_review_keeps_the_words_and_slack_keeps_the_destinations () =
     reviewed := true;
     check bool "no playback token in text" false (contains reply.text token);
     match reply.blocks, reply.files with
-    | [ Link { title; description }; Image { caption } ],
+    | [ Link { destination = Public link_url; title; description }
+      ; Image { destination = Public image_url; caption } ],
       [ { filename; title = spoken; content_type; size_bytes; stand_in = Some (Audio { message_text }) } ] ->
+      check string "reviewable link" "https://example.org/hidden?sig=[REDACTED]" link_url;
+      check string "reviewable image" image image_url;
       check string "link title" "Report" title;
       check (option string) "link description" (Some "Monthly totals") description;
       check (option string) "image caption" (Some "Map") caption;
@@ -3033,6 +3036,24 @@ let test_a_waiting_turn_shows_no_status_before_release () =
     ; "a file alone", [ picture ], "asked:  + 0 blocks + files [made.png]"
     ; "a link alone", [ link_block ], "asked:  + 1 blocks + files []"
     ]
+
+let test_review_exception_settles_without_a_write () =
+  with_made_picture @@ fun ~base_path picture ->
+  let reviews = ref 0 in
+  let review _ =
+    incr reviews;
+    Eio.Fiber.yield ();
+    failwith "reviewer-only detail"
+  in
+  let calls, outcomes, _ =
+    run_to_release ~base_path ~review ~release:(Ok ()) (working_run picture)
+  in
+  check int "one review" 1 !reviews;
+  check (list string) "no upload, post or visible receipt" [] calls;
+  match outcomes with
+  | [ Error (Masc.Keeper_chat_slack.Other detail) ] ->
+    check bool "reviewer details are private" false (contains detail "reviewer-only detail")
+  | _ -> fail "the interrupted review must settle once as a failure"
 
 (* The stop button fails the switch the adapter runs on, and a review may take
    long: whoever is asked is stopped with the turn. *)
@@ -3258,6 +3279,8 @@ let () =
             test_review_keeps_the_words_and_slack_keeps_the_destinations
         ; test_case "a waiting turn shows no status" `Quick
             test_a_waiting_turn_shows_no_status_before_release
+        ; test_case "a failed review settles once without publishing" `Quick
+            test_review_exception_settles_without_a_write
         ; test_case "a stopped turn ends the wait" `Quick
             test_a_stopped_turn_ends_the_wait_for_release
         ] )

@@ -3,7 +3,8 @@ module Review = Keeper_chat_review
 type part = Review.part
 
 let embed (value : Discord_rest_client.embed) : part =
-  Embed { has_link = Option.is_some value.url; has_image = Option.is_some value.image
+  Embed { link = Option.map Review.destination value.url
+        ; image = Option.map Review.destination value.image
         ; title = value.title; description = value.description
         ; fields = List.map (fun (name, text, _) -> name, text) value.fields }
 

@@ -1,16 +1,22 @@
-(** The channel-visible words and media descriptions considered by a reply
-    reviewer. Transport destinations and upload data stay with the adapter. *)
+(** What a reviewer may read before an answer is released. The adapter keeps
+    the wire payload and file data. *)
+
+type destination = private Public of string | Private
+
+val destination : string -> destination
+(** Public web destinations retain their path and ordinary parameters.
+    Credentials, signed values and private resource paths stay out. *)
 
 type block =
-  | Link of { title : string; description : string option }
-  | Image of { caption : string option }
+  | Link of { destination : destination; title : string; description : string option }
+  | Image of { destination : destination; caption : string option }
   | Audio of { message_text : string }
 
 type part =
   | Block of block
   | Embed of
-      { has_link : bool
-      ; has_image : bool
+      { link : destination option
+      ; image : destination option
       ; title : string
       ; description : string option
       ; fields : (string * string) list
@@ -30,7 +36,7 @@ val hide_refs : string list -> string -> string
 
 val map_block : (string -> string) -> block -> block
 val text : string -> string
-(** Remove resource links, stored file identifiers and credentials from
-    the request or the draft before giving either to a reviewer. *)
+(** Show public destinations and labels in requests and drafts while hiding
+    private resources, stored file identifiers and credentials. *)
 
 val draft : private_refs:string list -> text:string -> parts:part list -> string

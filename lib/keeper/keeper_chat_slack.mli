@@ -146,7 +146,7 @@ type outgoing_reply =
       (** The visible answer with private file references removed. Empty
           for a run that ended without one. *)
   ; blocks : Keeper_chat_review.block list
-      (** Descriptions of the links, images and audio without transport URLs. *)
+      (** Descriptions and public destinations without transport credentials. *)
   ; files : outgoing_file list
   }
 
@@ -227,8 +227,10 @@ val adapter_loop :
     [interactive_tool_approval] say. When the run finishes, [release] is
     asked once about all it leaves, and is not asked when it leaves nothing.
     [Ok ()] sends it. [Error detail] sends none of it, drops the files and
-    settles [on_send_result] with [Other detail]; [on_visible_reply] is not
-    called. The status of a turn that waits is not sent at all. What such a
+    settles [on_send_result] with [Other detail]. An exception from [release]
+    has the same result with a generic failure description. Cancellation
+    propagates. Neither refusal nor failure calls [on_visible_reply].
+    The status of a turn that waits is not sent at all. What such a
     turn already made is asked about, since the run that goes on after the
     wait does not have it. A terminal error's notice is the host's own text
     and goes out as it does with [None]. The adapter's fiber runs [release],

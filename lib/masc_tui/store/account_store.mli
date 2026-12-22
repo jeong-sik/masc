@@ -20,32 +20,6 @@ type token_editor = {
   error : string option;
 }
 
-(** A row of the overlay's account list: the person's own provider account by
-    [provider_account_id], or an operator account by its usage [scope_id]
-    (RFC operator-quota-under-accounts §4.3). *)
-type account_row =
-  | Own_account of string
-  | Operator_account of string
-
-val equal_account_row : account_row -> account_row -> bool
-
-(** Where the overlay's cursor is: on a list row, or in an operator account's
-    detail, which the account's row opens with Enter. *)
-type cursor =
-  | On_row of account_row
-  | Operator_detail of string
-
-(** Removing an operator account from its detail (RFC
-    operator-quota-under-accounts §4.3): [d] reads what the removal changes,
-    and [d] again removes it at the revision that preview was read at. *)
-type removal_phase =
-  | Removal_reading  (** the preview is asked for *)
-  | Removal_read of Wire_runtime.account_removal_preview
-  | Removal_removing of Wire_runtime.account_removal_preview
-      (** the removal of this preview is sent *)
-
-type operator_removal = { removal_scope_id : string; removal_phase : removal_phase }
-
 type verification_request = private {
   subject : Wire_account.provider_account;
   model : string;
@@ -66,15 +40,9 @@ type t = {
   integrations : Wire_account.person_integrations_snapshot Observed.t;
   own_provider_forbidden : string option;
   verification : verification;
-  cursor : cursor option;
-      (** [None] is the first visible row. A row that is gone from the list
-          also reads as the first visible row. *)
-  scroll_offset : int;
-  operator_removal_sequence : int;
-      (** Latest local preview occurrence in this session. The confirmation reuses it. *)
-  operator_removal : operator_removal option;
-      (** Opening or closing a detail clears previews. An already-sent removal
-          remains pending until its reply or a session reset. *)
+  selected : string option;
+      (** The [provider_account_id] under the cursor. [None], and an account
+          that is gone from the list, read as the first account. *)
 }
 
 val empty : t
@@ -138,14 +106,10 @@ val mark_stale : t -> t
 
 val accounts_list : t -> Wire_account.provider_account list
 val integrations_list : t -> Wire_account.person_integration list
-val selected_row : rows:account_row list -> t -> account_row option
-(** The cursor's row among [rows], the overlay's visible rows in order. When a
-    refresh dropped that row, the first row of [rows]. *)
 
-val selected_provider_account :
-  rows:account_row list -> t -> Wire_account.provider_account option
-(** The person's own account on {!selected_row}; [None] while that row is an
-    operator account. *)
+val selected_provider_account : t -> Wire_account.provider_account option
+(** The account under the cursor: the first one when a refresh dropped the
+    account the cursor was on. *)
 
 val runtimes_for_account :
   provider_account_id:string -> t -> Wire_account.provider_runtime list
@@ -167,16 +131,5 @@ type offer =
 
 val offer_of : integration_id:string -> t -> offer
 
-val move_selection : rows:account_row list -> delta:int -> t -> t
-(** Move the cursor [delta] rows within [rows], clamped to the ends. *)
-
-val open_operator_detail : rows:account_row list -> t -> t option
-(** Open the detail of the operator account under the cursor; [None] when the
-    cursor is not on an operator account. *)
-
-val close_operator_detail : rows:account_row list -> t -> t option
-(** Return from an operator account's detail to its row; [None] when no detail
-    of a row in [rows] is open. *)
-
-val operator_detail : rows:account_row list -> t -> string option
-(** The [scope_id] whose detail is open, while [rows] still has its row. *)
+val move_selection : delta:int -> t -> t
+(** Move the cursor [delta] accounts, clamped to the ends of the list. *)

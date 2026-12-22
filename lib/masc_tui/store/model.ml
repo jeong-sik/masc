@@ -167,7 +167,6 @@ type inline_modal_state = {
   submitting : bool;
   submission_id : int;
   board_attachments : Drafts.board_attachments;
-  setup_key_scope_id : string option;
   skill_target_at_open : Yojson.Safe.t option;
   skill_preview_id : int option;
   note_prefill_id : int option;
@@ -3111,9 +3110,7 @@ let inline_modal_for kind =
         ]
     | Nav.Goal_confirmation_proof
     | Nav.Memory_act_form
-    | Nav.Wiki_edit_form
-    | Nav.Setup_account_key_form
-    | Nav.Setup_login_start_form ->
+    | Nav.Wiki_edit_form ->
         []
     | Nav.Ma_provider_login_form ->
         [
@@ -3781,8 +3778,6 @@ let inline_modal_for kind =
     | Nav.Goal_confirmation_proof
     | Nav.Memory_act_form
     | Nav.Wiki_edit_form
-    | Nav.Setup_account_key_form
-    | Nav.Setup_login_start_form
     | Nav.Ma_provider_login_form
     | Nav.Ma_provider_key_add_form
     | Nav.Ma_provider_key_replace_form _
@@ -3829,7 +3824,6 @@ let inline_modal_for kind =
     submitting = false;
     submission_id = 0;
     board_attachments = Drafts.empty_board_attachments;
-    setup_key_scope_id = None;
     skill_target_at_open = None;
     skill_preview_id = None;
     note_prefill_id = None;
@@ -3994,16 +3988,6 @@ let modal_field_help ~key =
         (Say.make
            ~ko:"개인 키퍼로 보낼 메시지 (UTF-8 최대 4096바이트 · 응답 최대 120초)"
            ~en:"Message to personal keeper (UTF-8 max 4096 bytes · up to 120s)")
-  | "setup_key_integration" ->
-      Some
-        (Say.make
-           ~ko:"예: anthropic, openai, gemini, openrouter"
-           ~en:"e.g. anthropic, openai, gemini, openrouter")
-  | "setup_login_integration" ->
-      Some
-        (Say.make
-           ~ko:"예: claude-code, codex, vibe_acp, kimi_acp"
-           ~en:"e.g. claude-code, codex, vibe_acp, kimi_acp")
   | "confirm_request_id" ->
       Some
         (Say.make
@@ -4696,7 +4680,6 @@ let open_wiki_edit_modal_for_detail (d : Wire_knowledge.wiki_page_detail) m =
       submitting = false;
       submission_id = 0;
       board_attachments = Drafts.empty_board_attachments;
-      setup_key_scope_id = None;
       skill_target_at_open = None;
       skill_preview_id = None;
       note_prefill_id = None;
@@ -5336,10 +5319,7 @@ let active_view_ssot_mode m =
                       observer = m.freshness.observer;
                       observed_at =
                         latest_observed_at
-                          [
-                            observed_at_opt m.runtime.runtime_config_raw;
-                            observed_at_opt m.config.schema;
-                          ];
+                          [ observed_at_opt m.config.schema ];
                     }
               | Nav.Keeper_identity ->
                   let ks =

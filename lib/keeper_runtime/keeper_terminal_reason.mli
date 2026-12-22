@@ -106,9 +106,8 @@ type failure_class =
   (** The provider answered, and MASC's accept contract found nothing usable
       in the answer. *)
   | Terminal_effect_failed
-  (** The tool that ends the turn by producing an external artifact failed or
-      returned no typed receipt. Whether the artifact left the process is
-      unknown. *)
+  (** The closing tool failed or its result could not be recorded durably.
+      Its effect is confirmed or uncertain. Check the effect before replay. *)
   | Internal_error
   (** An internal error without a MASC envelope, an unhandled or bridge
       exception, a contract rejection, or a host stop. *)

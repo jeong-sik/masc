@@ -854,6 +854,48 @@ let applied_lane =
   { EC.next_runtime = "runtime-2"; fallback_reason = EC.Rate_limit }
 ;;
 
+(* The terminal tool can succeed before the pipeline loses the durable
+   acknowledgement. A previous runtime switch says nothing about that write. *)
+let () =
+  let module E = Agent_core.Error in
+  let module T = Agent_core.Tool_contract in
+  List.iter
+    (fun effect_disposition ->
+       let invocation =
+         T.Invocation.create
+           ~tool_use_id:"artifact-1"
+           ~turn:1
+           ~schedule:{ planned_index = 0; batch_index = 0; batch_size = 1; execution_mode = T.Serial }
+           ~completion:(T.Terminal_after_success (E.terminal_effect_disposition effect_disposition))
+       in
+       let error =
+         E.Agent
+           (E.TerminalToolDurabilityFailed
+              { invocation; effect_disposition; detail = "receipt persistence failed" })
+       in
+       List.iter
+         (fun (degraded_retry_applied, runtime_fallback_applied) ->
+            let receipt =
+              { base_receipt with
+                terminal_reason = Tr.Failed error
+              ; runtime_outcome = R.Runtime_failed
+              ; degraded_retry_applied
+              ; runtime_fallback_applied
+              }
+            in
+            let row = R.to_json receipt in
+            check
+              "a lost terminal tool receipt requires checking the effect before another attempt"
+              (R.receipt_operator_disposition row
+               = Some (R.Disp_effect_review_required, R.Reason_terminal_effect_failed));
+            check
+              "the receipt keeps the failed invocation and its effect disposition"
+              (Json_util.get_string_nonempty row "terminal_reason_code"
+               = Some (Tr.code_of_core_error error)))
+         [ None, false; None, true; Some applied_lane, false ])
+    [ E.proven_post_terminal_effect; E.unknown_terminal_effect ]
+;;
+
 let deferred_lane =
   { EC.next_runtime = "runtime-3"; fallback_reason = EC.Deferred_runtime_lane }
 ;;

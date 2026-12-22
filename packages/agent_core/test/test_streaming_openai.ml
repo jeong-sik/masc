@@ -513,18 +513,6 @@ let test_gateway_spend_reaches_stream_telemetry () =
   | Error _ -> Alcotest.fail "expected the stream to finalize"
 ;;
 
-let empty_delta_usage : delta_usage =
-  { input_tokens = None
-  ; output_tokens = None
-  ; cache_creation_input_tokens = None
-  ; cache_read_input_tokens = None
-  ; cost_usd = None
-  ; reasoning_tokens = None
-  ; cache_write_lifetime = None
-  ; cache_write_breakdown = None
-  ; gateway_spend = None
-  }
-
 (* A delta that carries only the gateway spend must not be dropped as empty,
    and a later delta without it must not erase it: the wire repeats counters
    cumulatively but sends the gateway object once. *)

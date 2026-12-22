@@ -53,14 +53,12 @@ let responses_delta_usage_of_response response : Types.delta_usage option =
       | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> None
     in
     Some
-      { input_tokens
+      { Types.empty_delta_usage with
+        input_tokens
       ; output_tokens
       ; cache_creation_input_tokens
       ; cache_read_input_tokens
-      ; cost_usd = None
       ; reasoning_tokens
-      ; cache_write_lifetime = None
-      ; gateway_spend = None
       ; cache_write_breakdown = Provider_http_codec.Cache_usage.responses_breakdown usage
       }
   | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> None

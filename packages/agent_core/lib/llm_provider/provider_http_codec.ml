@@ -670,6 +670,7 @@ module Token_usage = struct
       ; cache_write_lifetime = (if creation then writes.inferred_write_lifetime else None)
       ; cache_write_breakdown = (if creation then writes.cache_write_breakdown else None)
       ; reasoning_tokens = None
+      ; cache_snapshot = false
       ; gateway_spend = None
       ; cost_usd = None
       }
@@ -677,13 +678,27 @@ module Token_usage = struct
     observed, delta
   ;;
 
+  let openai_cache codec observed =
+    Cache_usage.resolve ?cache_n:(value observed.timing) ?input_tokens:(value observed.input)
+      codec observed.cache
+  ;;
+
+  let cache_read_changed codec ~before observed =
+    before != observed
+    && (openai_cache codec before).cache_read_input_tokens
+       <> (openai_cache codec observed).cache_read_input_tokens
+  ;;
+
   let project_event codec observed (event : Types.sse_event) =
     match event with
     | MessageDelta ({ usage = Some delta; _ } as frame) ->
       (match codec with
        | Openai_chat | Glm_chat | Openai_responses ->
+         let cache = openai_cache codec observed in
          let usage = { delta with
-           cache_creation_input_tokens = value observed.cache.creation
+           cache_creation_input_tokens = cache.cache_creation_input_tokens
+         ; cache_read_input_tokens = cache.cache_read_input_tokens
+         ; cache_snapshot = observed.timing <> Absent || observed.cache <> Cache_usage.empty
          ; cache_write_breakdown = Cache_usage.openai_allocation observed.cache }
          in
          Types.MessageDelta { frame with usage = Some usage }
@@ -728,7 +743,7 @@ module Token_usage = struct
         let timings = Option.map (fun (t : Types.inference_timings) -> { t with cache_n })
             base.timings in
         timings,
-        Some (Cache_usage.resolve ?cache_n ?input_tokens:(value observed.input) codec observed.cache)
+        Some (openai_cache codec observed)
       | Anthropic_messages | Openai_responses | Gemini_generate_content ->
         base.timings, Some (Cache_usage.resolve codec observed.cache)
     in

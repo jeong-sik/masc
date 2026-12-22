@@ -7262,7 +7262,7 @@ let test_split_chat_cache () =
       ^ first ^ "}\n\ndata: {\"id\":\"c\",\"model\":\"m\",\"choices\":[]," ^ last ^
       "}\n\ndata: [DONE]\n\n"
     in
-    exercise_token_usage ~cache_evidence:(None, expected)
+    exercise_token_usage ~cache_priced:true ~cache_evidence:(None, expected)
       ~cache:(Option.value expected ~default:0) true label make_openai_config body [ tokens, Some 2 ]
   in
   run "explicit miss before timing"
@@ -7274,6 +7274,24 @@ let test_split_chat_cache () =
     {|"usage":{"prompt_tokens":10,"completion_tokens":2}|} (Some 10) None;
   run "split timing" {|,"timings":{"cache_n":6}|}
     {|"usage":{"prompt_tokens":10,"completion_tokens":2}|} (Some 10) (Some 6)
+;;
+
+let test_last_cache_frame () =
+  let run start last expected =
+    let body =
+      {|data: {"id":"c","model":"m","choices":[{"index":0,"delta":{"content":"ok"},"finish_reason":"stop"}],"usage":{"prompt_tokens":10,"completion_tokens":2,|}
+      ^ start ^ "}}\n\ndata: {\"id\":\"c\",\"model\":\"m\",\"choices\":[]," ^ last ^
+      "}\n\ndata: [DONE]\n\n"
+    in
+    exercise_token_usage ~cache_priced:true ~cache_evidence:(None, expected)
+      ~cache:(Option.value expected ~default:0) true "final cache reading"
+      make_openai_config body [ Some 10, Some 2 ]
+  in
+  run {|"prompt_tokens_details":{}|} {|"timings":{"cache_n":6}|} (Some 6);
+  run {|"prompt_tokens_details":{"cached_tokens":6}|}
+    {|"usage":{"prompt_tokens_details":{"cached_tokens":-1}}|} None;
+  run {|"prompt_tokens_details":{"cached_tokens":6}|}
+    {|"usage":{"prompt_tokens_details":{"cached_tokens":0}}|} (Some 0)
 ;;
 
 let test_sparse_timing_observations () =
@@ -8261,6 +8279,7 @@ let () =
         ; test_case "sync cache observations" `Quick (test_chat_cache_observations false)
         ; test_case "stream cache observations" `Quick (test_chat_cache_observations true)
         ; test_case "split cache" `Quick test_split_chat_cache
+        ; test_case "last cache evidence reaches replay" `Quick test_last_cache_frame
         ; test_case "Anthropic cache observations" `Quick test_anthropic_cache_observations
         ; test_case "split Gemini token counters" `Quick test_split_gemini_usage
         ; test_case "Ollama terminal zero" `Quick test_replaced_ollama_usage

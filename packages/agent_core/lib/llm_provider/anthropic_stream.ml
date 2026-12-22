@@ -176,14 +176,8 @@ let parse_events ?on_start ?observe_usage event_type raw =
         { stop_reason = None
         ; usage =
             Some
-              { input_tokens = None
-              ; output_tokens = None
-              ; cache_creation_input_tokens = None
-              ; cache_read_input_tokens = None
-              ; cost_usd = None
-              ; reasoning_tokens = None
-              ; cache_write_lifetime = frame.cache_write_lifetime
-              ; gateway_spend = None
+              { Types.empty_delta_usage with
+                cache_write_lifetime = frame.cache_write_lifetime
               ; cache_write_breakdown = frame.cache_write_breakdown
               }
         }

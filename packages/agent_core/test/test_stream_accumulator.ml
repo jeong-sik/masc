@@ -380,16 +380,7 @@ let test_accumulate_message_delta () =
            (* The classic wire shape: the final delta reports only the
               cumulative output counter. *)
            Some
-             { Types.input_tokens = None
-             ; output_tokens = Some 75
-             ; cache_creation_input_tokens = None
-             ; cache_read_input_tokens = None
-             ; cost_usd = None
-             ; reasoning_tokens = None
-             ; cache_write_lifetime = None
-             ; gateway_spend = None
-             ; cache_write_breakdown = None
-             }
+             { Types.empty_delta_usage with output_tokens = Some 75 }
        });
   match Streaming.finalize_stream_acc acc with
   | Ok { stop_reason = EndTurn; usage = Some usage; _ } ->
@@ -416,15 +407,10 @@ let test_accumulate_message_delta_cache_update () =
        { stop_reason = Some EndTurn
        ; usage =
            Some
-             { Types.input_tokens = None
-             ; output_tokens = Some 50
+             { Types.empty_delta_usage with
+               output_tokens = Some 50
              ; cache_creation_input_tokens = Some 25
              ; cache_read_input_tokens = Some 10
-             ; cost_usd = None
-             ; reasoning_tokens = None
-             ; cache_write_lifetime = None
-             ; gateway_spend = None
-             ; cache_write_breakdown = None
              }
        });
   match Streaming.finalize_stream_acc acc with
@@ -501,16 +487,7 @@ let test_finalize_text_response () =
         { stop_reason = Some EndTurn
         ; usage =
             Some
-              { Types.input_tokens = None
-              ; output_tokens = Some 50
-              ; cache_creation_input_tokens = None
-              ; cache_read_input_tokens = None
-              ; cost_usd = None
-              ; reasoning_tokens = None
-              ; cache_write_lifetime = None
-             ; gateway_spend = None
-             ; cache_write_breakdown = None
-              }
+              { Types.empty_delta_usage with output_tokens = Some 50 }
         }
     ];
   match Streaming.finalize_stream_acc acc with
@@ -1464,19 +1441,6 @@ let terminal_usage_of_events events =
   | State.Failed error -> fail_unexpected_stream_error error
 ;;
 
-let empty_delta_usage : delta_usage =
-  { input_tokens = None
-  ; output_tokens = None
-  ; cache_creation_input_tokens = None
-  ; cache_read_input_tokens = None
-  ; cost_usd = None
-  ; reasoning_tokens = None
-  ; cache_write_lifetime = None
-             ; gateway_spend = None
-             ; cache_write_breakdown = None
-  }
-;;
-
 let test_usage_empty_delta_is_unreported () =
   terminal_usage_of_events
     [ MessageStart { id = "m"; model = "m"; usage = None }
@@ -1488,15 +1452,12 @@ let test_usage_empty_delta_is_unreported () =
 
 let test_usage_explicit_zero_is_reported () =
   let usage : delta_usage =
-    { input_tokens = Some 0
+    { Types.empty_delta_usage with
+      input_tokens = Some 0
     ; output_tokens = Some 0
     ; cache_creation_input_tokens = Some 0
     ; cache_read_input_tokens = Some 0
     ; cost_usd = Some 0.0
-    ; reasoning_tokens = None
-    ; cache_write_lifetime = None
-             ; gateway_spend = None
-             ; cache_write_breakdown = None
     }
   in
   match terminal_usage_of_events
@@ -1541,15 +1502,12 @@ let test_usage_cost_only_zero_survives_omission () =
 let test_usage_replayed_prelude_keeps_newer_cumulative_fields () =
   let start = MessageStart { id = "m"; model = "m"; usage = Some (make_usage 100 0) } in
   let first : delta_usage =
-    { input_tokens = Some 120
+    { Types.empty_delta_usage with
+      input_tokens = Some 120
     ; output_tokens = Some 8
     ; cache_creation_input_tokens = Some 3
     ; cache_read_input_tokens = Some 5
     ; cost_usd = Some 0.0
-    ; reasoning_tokens = None
-    ; cache_write_lifetime = None
-             ; gateway_spend = None
-             ; cache_write_breakdown = None
     }
   in
   let last : delta_usage = { empty_delta_usage with output_tokens = Some 9 } in

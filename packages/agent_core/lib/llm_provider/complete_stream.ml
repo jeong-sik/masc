@@ -1145,6 +1145,7 @@ let complete_stream_http
                                observe_wire_chunk data;
                                events
                              | Provider_http_codec.Openai_chat | Provider_http_codec.Glm_chat ->
+                               let before = !observed_usage in
                                let parsed =
                                  Openai_wire.parse_openai_sse_chunk ~on_payload ~on_timings:observe_chat_timings
                                    ~streaming_reasoning
@@ -1160,9 +1161,22 @@ let complete_stream_http
                                 | Openai_wire.Openai_provider_error _
                                 | Openai_wire.Openai_parse_failed _
                                 | Openai_wire.Openai_undeclared_reasoning_member _ -> ());
-                               Streaming.openai_sse_parse_result_to_events
-                                 (get_state ())
-                                 parsed
+                               let events, telemetry =
+                                 Streaming.openai_sse_parse_result_to_events (get_state ()) parsed
+                               in
+                               (match parsed with
+                                | (Openai_wire.Openai_empty | Openai_wire.Openai_chunk { chunk_usage = None; _ })
+                                  when Usage.cache_read_changed http_codec ~before !observed_usage ->
+                                  (* A late timing can affect a known prompt without
+                                     carrying its own usage object or response id. *)
+                                  let delta = Types.MessageDelta
+                                    { stop_reason = None; usage = Some Types.empty_delta_usage } in
+                                  events @ [ delta ], telemetry
+                                | Openai_wire.Openai_chunk _ | Openai_wire.Openai_empty
+                                | Openai_wire.Openai_done | Openai_wire.Openai_provider_error _
+                                | Openai_wire.Openai_parse_failed _
+                                | Openai_wire.Openai_undeclared_reasoning_member _ ->
+                                  events, telemetry)
                              | Provider_http_codec.Gemini_generate_content ->
                                (match parse_gemini data with
                                 | Gemini_wire.Gemini_chunk chunk ->

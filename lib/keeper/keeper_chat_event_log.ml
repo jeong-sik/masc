@@ -132,6 +132,8 @@ let delta_usage_of_json json : (Agent_core.Types.delta_usage, string) result =
           json |> member "cache_creation_input_tokens" |> to_int_option
       ; cache_read_input_tokens =
           json |> member "cache_read_input_tokens" |> to_int_option
+      ; cache_snapshot =
+          Option.value ~default:false (json |> member "cache_snapshot" |> to_bool_option)
       ; cost_usd = json |> member "cost_usd" |> to_float_option
       ; reasoning_tokens = json |> member "reasoning_tokens" |> to_int_option
       ; cache_write_lifetime =

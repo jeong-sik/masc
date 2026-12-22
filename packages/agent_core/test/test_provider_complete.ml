@@ -1977,16 +1977,7 @@ let test_stream_acc_text () =
         { stop_reason = Some EndTurn
         ; usage =
             Some
-              { input_tokens = None
-              ; output_tokens = Some 5
-              ; cache_creation_input_tokens = None
-              ; cache_read_input_tokens = None
-              ; cost_usd = None
-              ; reasoning_tokens = None
-              ; cache_write_lifetime = None
-              ; gateway_spend = None
-              ; cache_write_breakdown = None
-              }
+              { empty_delta_usage with output_tokens = Some 5 }
         }
     ; MessageStop
     ]

@@ -300,7 +300,8 @@ let update_block index f state =
    counter the start event already carried. *)
 let overlay_delta_usage current (delta : Types.delta_usage) =
   if
-    Option.is_none delta.input_tokens
+    (not delta.cache_snapshot || Option.is_none current)
+    && Option.is_none delta.input_tokens
     && Option.is_none delta.output_tokens
     && Option.is_none delta.cache_creation_input_tokens
     && Option.is_none delta.cache_read_input_tokens
@@ -317,31 +318,26 @@ let overlay_delta_usage current (delta : Types.delta_usage) =
       let reported_or_previous reported previous =
         match reported with Some _ -> reported | None -> previous
       in
-      let rejected_total (usage : Types.delta_usage) =
-        match usage.cache_write_breakdown with
-        | Some parts -> List.mem Types.Write_total parts.rejected_fields
-        | None -> false
+      (* A resolved snapshot can withdraw an earlier reading. Sparse
+         provider updates still keep every field the packet omitted. *)
+      let cache_field reported prior =
+        if delta.cache_snapshot then reported else reported_or_previous reported prior
       in
-      (* An explicit rejection revokes a previously usable total. Once a
-         provider corrects that total, do not replay its stale rejection.
-         A sparse delta with neither observation keeps the previous value. *)
       let merged : Types.delta_usage =
         { input_tokens = reported_or_previous delta.input_tokens previous.input_tokens
         ; output_tokens = reported_or_previous delta.output_tokens previous.output_tokens
+        ; cache_snapshot = delta.cache_snapshot || previous.cache_snapshot
         ; cache_creation_input_tokens =
-            if rejected_total delta then None
-            else reported_or_previous delta.cache_creation_input_tokens previous.cache_creation_input_tokens
+            cache_field delta.cache_creation_input_tokens previous.cache_creation_input_tokens
         ; cache_read_input_tokens =
-            reported_or_previous delta.cache_read_input_tokens previous.cache_read_input_tokens
+            cache_field delta.cache_read_input_tokens previous.cache_read_input_tokens
         ; cost_usd = reported_or_previous delta.cost_usd previous.cost_usd
         ; reasoning_tokens =
             reported_or_previous delta.reasoning_tokens previous.reasoning_tokens
         ; cache_write_lifetime =
-            reported_or_previous delta.cache_write_lifetime previous.cache_write_lifetime
+            cache_field delta.cache_write_lifetime previous.cache_write_lifetime
         ; cache_write_breakdown =
-            if Option.is_some delta.cache_creation_input_tokens && rejected_total previous
-            then delta.cache_write_breakdown
-            else reported_or_previous delta.cache_write_breakdown previous.cache_write_breakdown
+            cache_field delta.cache_write_breakdown previous.cache_write_breakdown
         ; gateway_spend = reported_or_previous delta.gateway_spend previous.gateway_spend
         }
       in

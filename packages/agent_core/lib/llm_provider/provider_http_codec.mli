@@ -114,6 +114,10 @@ module Token_usage : sig
       using the same cumulative reading as final response accounting. *)
   val anthropic_event : observation -> Yojson.Safe.t -> observation * Types.delta_usage
 
+  val cache_read_changed : t -> before:observation -> observation -> bool
+  (** A timing-only frame can revise a previously observed prompt. Compare
+      effective readings, including invalidation and measured zero. *)
+
   val project_event : t -> observation -> Types.sse_event -> Types.sse_event
   (** Include accumulated OpenAI allocations in the same delta used by
       stream consumers and the response accumulator. *)

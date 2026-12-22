@@ -961,6 +961,9 @@ type delta_usage =
   ; output_tokens : int option
   ; cache_creation_input_tokens : int option
   ; cache_read_input_tokens : int option
+  ; cache_snapshot : bool [@default false]
+    (** Replace the entire cache observation, including explicit withdrawals.
+        Older events update only the fields they carry. *)
   ; cost_usd : float option [@default None]
     (** Optional provider-reported cumulative charge; zero is authoritative. *)
   ; reasoning_tokens : int option [@default None]
@@ -982,16 +985,27 @@ type api_usage =
   }
 [@@deriving show, yojson]
 
-let delta_usage_of_api_usage (u : api_usage) : delta_usage =
-  { input_tokens = Some u.input_tokens
-  ; output_tokens = Some u.output_tokens
-  ; cache_creation_input_tokens = Some u.cache_creation_input_tokens
-  ; cache_read_input_tokens = Some u.cache_read_input_tokens
-  ; cost_usd = u.cost_usd
+let empty_delta_usage : delta_usage =
+  { input_tokens = None
+  ; output_tokens = None
+  ; cache_creation_input_tokens = None
+  ; cache_read_input_tokens = None
+  ; cache_snapshot = false
+  ; cost_usd = None
   ; reasoning_tokens = None
   ; cache_write_lifetime = None
   ; cache_write_breakdown = None
   ; gateway_spend = None
+  }
+;;
+
+let delta_usage_of_api_usage (u : api_usage) : delta_usage =
+  { empty_delta_usage with
+    input_tokens = Some u.input_tokens
+  ; output_tokens = Some u.output_tokens
+  ; cache_creation_input_tokens = Some u.cache_creation_input_tokens
+  ; cache_read_input_tokens = Some u.cache_read_input_tokens
+  ; cost_usd = u.cost_usd
   }
 ;;
 

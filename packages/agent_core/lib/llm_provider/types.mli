@@ -727,6 +727,9 @@ type delta_usage =
   ; output_tokens : int option
   ; cache_creation_input_tokens : int option
   ; cache_read_input_tokens : int option
+  ; cache_snapshot : bool [@default false]
+    (** Replace the entire cache observation, including explicit withdrawals.
+        Older events update only the fields they carry. *)
   ; cost_usd : float option [@default None]
     (** Optional provider-reported cumulative charge; zero is authoritative. *)
   ; reasoning_tokens : int option [@default None]
@@ -768,6 +771,9 @@ type api_usage =
 
 (** All-fields-present projection for producers whose terminal usage report
     is a complete {!api_usage} (OpenAI-format final usage chunk). *)
+val empty_delta_usage : delta_usage
+(** An empty incremental update. *)
+
 val delta_usage_of_api_usage : api_usage -> delta_usage
 
 type inference_timings =

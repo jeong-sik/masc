@@ -288,16 +288,19 @@ let prepare ~original_text ~expected_revision ~specs ~selected =
   let added = String.concat "" (List.map (fun (r:Runtime_setup_spec.rendered) -> r.runtime_toml) additions) in
   (* Freeze the wizard's already resolved choice before adding candidates.
      A sole enabled binding (or the provider-owned workspace default) was a
-     real choice without a flag; expansion must not make it ambiguous. *)
+     real choice without a flag; expansion must not make it ambiguous. A
+     runtime a step of an order made has no table to carry the flag, and
+     writing one would declare the runtime a second time. *)
   let* preserved = List.fold_left (fun result (provider:Runtime_schema.provider) ->
     let* text = result in
     if not (List.mem provider.id added_providers) then Ok text else
     match Runtime_wizard_inventory.binding_for_provider parsed provider with
-    | Ok binding when not binding.wizard_default ->
-        Toml_line_editor.edit_nested_scalar text ~path:[binding.provider_id; binding.model_id]
+    | Ok { wizard_default = false; spec = None; provider_id; model_id; _ } ->
+        Toml_line_editor.edit_nested_scalar text ~path:[provider_id; model_id]
           ~key:"wizard-default" ~value:(Some (Bool true))
         |> Result.map_error (fun _ -> Invalid_configuration)
-    | Ok _ | Error _ -> Ok text) (Ok original_text) parsed.providers in
+    | Ok { wizard_default = true; _ } | Ok { spec = Some _; _ } | Error _ ->
+        Ok text) (Ok original_text) parsed.providers in
   let runtime_text = preserved ^ (if added="" then "" else "\n" ^ added) in
   Ok { runtime_text; specs; existing; previous_primary }
 

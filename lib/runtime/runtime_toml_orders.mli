@@ -16,8 +16,9 @@ val max_context_key : string
 type expansion =
   { orders : Runtime_schema.orders
   ; bindings : Runtime_schema.binding list
-      (** The runtimes the steps came to, each once and in the order the
-          file asks for them, with the model in [spec]. *)
+      (** The runtimes the steps came to, each once, with the model in
+          [spec]. The accounts of one step come as [\[providers\]] lists
+          them; a walk goes by [orders]. *)
   }
 
 val expand :

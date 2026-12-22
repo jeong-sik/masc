@@ -116,7 +116,7 @@ val materialize_provider_binding
 
     Resolution chain (no routing):
     - [binding.provider_id] -> {!Runtime_schema.provider_of_id}
-    - [binding.model_id] -> {!Runtime_schema.model_of_id}
+    - [binding] -> {!Runtime_schema.model_of_binding}
     - provider transport + model spec -> {!Llm_provider.Provider_config.make}
 
     Context declarations resolve binding > provider > model; a genuine catalog

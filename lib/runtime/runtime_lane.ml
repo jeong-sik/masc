@@ -1,9 +1,10 @@
 (** Runtime lane — ordered list of candidate runtime ids for keeper turn routing.
 
     A lane is an opaque routing label (the lane id) plus an ordered list of
-    steps, each the runtime ids that answer with one model.  When a keeper assignment resolves to a lane, the
-    keeper turn driver resolves each id to a materialized {!Runtime_instance.t} and
-    attempts them sequentially until one succeeds or the lane is exhausted.
+    steps, each the runtime ids that answer with one model.  When a keeper
+    assignment resolves to a lane, the keeper turn driver resolves each id to a
+    materialized {!Runtime_instance.t} and attempts them sequentially until one
+    succeeds or the lane is exhausted.
     Keeping ids here breaks the [Runtime <-> Runtime_lane] module cycle. *)
 
 type order =

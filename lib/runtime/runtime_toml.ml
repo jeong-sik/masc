@@ -555,68 +555,26 @@ let parse_addon_exact_output_lanes (toml : Otoml.t)
     not_a_table table_path "[runtime.addon_exact_lanes]"
 ;;
 
-(* [repeat-penalty] and [repeat-last-n] are fields of Ollama's own
-   [/api/chat] [options] object. No other request builder has a field to put
-   them in, so on any other wire the declaration was accepted, dropped without
-   a word, and the operator was left believing the knob was live -- while the
-   repetition loop it exists to stop kept running.
-
-   Probed 2026-08-25 against ollama.com/v1/chat/completions with
-   deepseek-v4-flash:0731 at seed 7: repeat_penalty=1.15 returned 65 completion
-   tokens against a 63-token baseline, so the OpenAI-compatible endpoint ignores
-   the name rather than honouring it under a different one. That endpoint's own
-   repetition controls are [frequency_penalty] / [presence_penalty], which are
-   different functions of the token history and not this value under another
-   spelling -- so there is nothing to translate to, and the declaration is
-   refused rather than silently reinterpreted.
-
-   A binding whose provider is not declared is not judged here: those are
-   dropped downstream by design, and naming them at this Gate would report the
-   wrong defect. *)
+(* What a binding table asks and its account's wire has no field for. A step of
+   an order is asked the same where it is read. A binding whose provider is not
+   declared is not judged here: those are dropped downstream by design, and
+   naming them at this Gate would report the wrong defect. *)
 let validate_ollama_only_binding_fields
       (providers : Runtime_schema.provider list)
       (bindings : Runtime_schema.binding list)
   : parse_error list
   =
-  let api_format_of_provider provider_id =
-    List.find_map
-      (fun (provider : Runtime_schema.provider) ->
-         if String.equal provider.id provider_id
-         then Some provider.api_format
-         else None)
-      providers
-  in
   List.concat_map
     (fun (binding : Runtime_schema.binding) ->
-       match api_format_of_provider binding.provider_id with
-       | None | Some Runtime_schema.Ollama_api -> []
-       | Some
-           (( Runtime_schema.Messages_api
-            | Runtime_schema.Chat_completions_api
-            | Runtime_schema.Gemini_api
-            | Runtime_schema.Vertex_gemini_api
-            | Runtime_schema.Codex_app_server_runtime
-            | Runtime_schema.Claude_code_runtime
-            | Runtime_schema.Acp_runtime ) as api_format) ->
-         let path = Runtime_schema.binding_key binding in
-         let refuse key =
-           error
-             (path ^ "." ^ key)
-             (Printf.sprintf
-                "%s is an Ollama /api/chat option and provider %S speaks %s, whose \
-                 request has no field for it -- the value would be dropped without a \
-                 trace. Remove it, or bind this model to a provider declared with \
-                 protocol = \"ollama-http\"."
-                key
-                binding.provider_id
-                (Runtime_schema.show_api_format api_format))
-         in
-         (match binding.repeat_penalty with
-          | Some _ -> refuse Runtime_number_key.(name Repeat_penalty)
-          | None -> [])
-         @ (match binding.repeat_last_n with
-            | Some _ -> refuse Runtime_number_key.(name Repeat_last_n)
-            | None -> []))
+       let provider =
+         List.find_opt
+           (fun (provider : Runtime_schema.provider) -> String.equal provider.id binding.provider_id)
+           providers
+       in
+       match binding.spec, provider with
+       | None, Some provider ->
+         ollama_only_refusals ~path:(Runtime_schema.binding_key binding) provider binding
+       | None, None | Some _, (Some _ | None) -> [])
     bindings
 ;;
 

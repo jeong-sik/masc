@@ -36,6 +36,11 @@ val parse_bindings :
   Otoml.t ->
   (Runtime_schema.binding list, parse_error list) result
 
+val ollama_only_refusals :
+  path:string -> Runtime_schema.provider -> Runtime_schema.binding -> parse_error list
+(** The [repeat-penalty] and [repeat-last-n] of a binding whose provider speaks
+    another wire than Ollama's, each refused under [path]. *)
+
 val resolve_antigravity_pools :
   providers:Runtime_schema.provider list ->
   models:Runtime_schema.model_spec list ->

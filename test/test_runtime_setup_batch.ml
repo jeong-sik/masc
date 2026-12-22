@@ -196,6 +196,35 @@ wizard-default = true
   Alcotest.(check bool) "new binding names the original provider" true
     (List.exists (fun (binding:Runtime_schema.binding) ->
        Runtime_schema.binding_key binding=id && binding.provider_id="operator_account") after.bindings))
+(* The account's one runtime is a step's, so there is no table to mark. *)
+let test_a_model_joins_an_account_only_an_order_uses () = fixture (fun base runtime binary spec _original ->
+  let configured = {|
+[providers.operator_account]
+protocol = "codex-app-server"
+command = "codex"
+[runtime]
+default = "main"
+[runtime.orders.main]
+steps = [ { service = "codex", model = "old-model" } ]
+[runtime.services.codex.models."old-model"]
+max-context = 300000
+|} in
+  save runtime configured;
+  fake base binary "pass";
+  let parsed = Runtime_toml.parse_file runtime |> Result.get_ok in
+  let raw = spec "added-fallback" in
+  let added = Runtime_setup_spec.resolve_provider raw parsed.providers |> Result.get_ok
+    |> Runtime_setup_spec.render in
+  (match apply base binary [raw] [added.runtime_id] (get (Batch.observe ~base_path:base)) false with
+   | Ok _ -> ()
+   | Error error ->
+     Alcotest.failf "%s%s" (Batch.error_message error)
+       (Option.fold ~none:"" ~some:(fun text -> "\n" ^ text) (Batch.error_detail error)));
+  match Runtime_toml.parse_file runtime with
+  | Ok after -> Alcotest.(check (slist string String.compare)) "the order's runtime stays beside the new one"
+      ["operator_account.old-model"; added.runtime_id]
+      (List.map Runtime_schema.binding_key after.bindings)
+  | Error _ -> Alcotest.fail "the saved file no longer reads")
 let test_existing_provider_wizard_default_survives_expansion () =
   List.iter (fun (name, provider_fields, declaration, expected_model, expected_context) ->
     fixture (fun base runtime binary spec _original ->
@@ -772,6 +801,7 @@ let () = Alcotest.run "runtime setup batch" ["workspace",[
   Alcotest.test_case "repeated named runtime IDs require identical selections" `Quick test_named_duplicate_runtime_requires_identical_selection;
   Alcotest.test_case "named provider cannot collapse different credential selections" `Quick test_named_provider_conflicting_accounts_are_refused;
   Alcotest.test_case "extending a provider preserves its wizard choice" `Quick test_existing_provider_wizard_default_survives_expansion;
+  Alcotest.test_case "a model joins an account only an order uses" `Quick test_a_model_joins_an_account_only_an_order_uses;
   Alcotest.test_case "native batch reuses custom account" `Quick test_custom_account_new_model;
   Alcotest.test_case "an error summary is one line and names the signal" `Quick test_error_summary_is_one_line;
   Alcotest.test_case "ordered multi-selection and existing bytes" `Quick test_batch;

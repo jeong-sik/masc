@@ -70,11 +70,20 @@ let request_value ~path : Otoml.t -> (Schema.request_value, parse_error list) re
 type stated =
   { path : string
   ; step : Schema.order_step
-    (** As the file states it: [start] and [runtime_ids] come from the
-        accounts, later. *)
   ; model_values : Schema.model_spec
   ; binding_values : Schema.binding
   }
+
+(* An effort says how hard to think, and [none] says not to. A switch that
+   says the opposite would win over it without a word. *)
+let reasoning_contradiction ~effort ~thinking =
+  match (effort : Llm_provider.Reasoning_effort.t option), thinking with
+  | Some None_, Some true
+  | Some (Minimal | Low | Medium | High | XHigh | Max | Ultra), Some false -> true
+  | Some None_, (Some false | None)
+  | Some (Minimal | Low | Medium | High | XHigh | Max | Ultra), (Some true | None)
+  | None, (Some _ | None) -> false
+;;
 
 let parse_step ~providers ~path value =
   let* fields = table_fields ~path ~what:"a step" value in
@@ -102,7 +111,26 @@ let parse_step ~providers ~path value =
               (Runtime_service.name service)))
     | (Claude_code | Codex | Acp _), None | Http _, (Some _ | None) -> Ok ()
   in
+  let* () =
+    if reasoning_contradiction ~effort ~thinking
+    then
+      Error
+        (error
+           (dotted [ path; thinking_key ])
+           "one of effort and thinking turns reasoning on and the other turns it off; keep one")
+    else Ok ()
+  in
   let* accounts = Services.account_names ~path ~providers ~service value in
+  let* () =
+    match accounts with
+    | Some [] ->
+      Error
+        (error
+           (dotted [ path; Services.accounts_key ])
+           "name the accounts of this step, one at least, or leave the key out to use the accounts \
+            of the service")
+    | Some (_ :: _) | None -> Ok ()
+  in
   let valued keys = List.filter (fun (key, _) -> List.mem key keys) fields in
   let* request =
     partition_results
@@ -137,8 +165,6 @@ let parse_step ~providers ~path value =
         ; thinking
         ; accounts
         ; request = List.sort (fun (left, _) (right, _) -> String.compare left right) request
-        ; start = Runtime_lane.Fixed
-        ; runtime_ids = []
         }
     ; model_values
     ; binding_values
@@ -190,14 +216,6 @@ let parse_orders ~providers toml =
 
 (* --- Runtimes --- *)
 
-let id_text text =
-  String.map
-    (function
-      | ('A' .. 'Z' | 'a' .. 'z' | '0' .. '9' | '.' | '_' | '-') as kept -> kept
-      | _ -> '-')
-    text
-;;
-
 let value_text : Schema.request_value -> string = function
   | Text text -> text
   | Whole number -> Int.to_string number
@@ -211,7 +229,7 @@ let value_text : Schema.request_value -> string = function
    states for itself. *)
 let model_id_of_step ~window (step : Schema.order_step) =
   let stated key text = Option.fold ~none:[] ~some:(fun value -> [ key; text value ]) in
-  id_text
+  Runtime_binding_key.model_id_of_name
     (String.concat
        "-"
        ((step.model :: Option.to_list (Option.map Llm_provider.Reasoning_effort.to_string step.effort))
@@ -246,7 +264,8 @@ let binding_of_account ~cap ~described ~model_id stated (provider : Schema.provi
          ~path
          ~capabilities:facts.capabilities
          ~top_k:model_values.top_k
-         ~min_p:model_values.min_p)
+         ~min_p:model_values.min_p
+       @ Runtime_toml_bindings.ollama_only_refusals ~path provider binding_values)
   in
   let spec =
     { model_values with
@@ -271,7 +290,6 @@ let binding_of_account ~cap ~described ~model_id stated (provider : Schema.provi
       provider_id = provider.id
     ; model_id
     ; max_context = narrower cap (narrower provider.max_context facts.max_context)
-    ; max_concurrent = provider.max_concurrent
     ; price_input = Option.bind described (fun model -> model.price_input)
     ; price_output = Option.bind described (fun model -> model.price_output)
     ; effort = step.effort
@@ -307,11 +325,12 @@ let add_binding ~declared_ids ~path made (binding : Schema.binding) =
 
 (* The accounts of a step, and where a walk enters them. *)
 let answering ~service { path; step; _ } =
-  match step.accounts, (service : Services.t option) with
+  match step.accounts, (service : Schema.service option) with
   | Some accounts, _ -> Ok (accounts, Runtime_lane.Fixed)
-  | None, None -> Ok ([], Runtime_lane.Fixed)
-  | None, Some { service; unstated = [] } -> Ok (service.accounts, service.start)
-  | None, Some { service = { name; _ }; unstated = _ :: _ as unstated } ->
+  | None, (None | Some { accounts = Nobody; _ }) -> Ok ([], Runtime_lane.Fixed)
+  | None, Some { accounts = Only account; start; _ } -> Ok ([ account ], start)
+  | None, Some { accounts = In_order accounts; start; _ } -> Ok (accounts, start)
+  | None, Some { name; accounts = Undecided several; _ } ->
     let name = Runtime_service.name name in
     Error
       (error
@@ -319,7 +338,7 @@ let answering ~service { path; step; _ } =
          (Printf.sprintf
             "accounts %s all answer for %S; [%s] has to say which of them answer, in order: %s = \
              [...]"
-            (String.concat ", " unstated)
+            (String.concat ", " several)
             name
             (dotted
                [ Ns.(path Runtime) Services.services_key; Toml_line_editor.render_key name ])
@@ -330,36 +349,44 @@ let expand_step ~providers ~services ~declared_ids ~window ~cap (made, walked) s
   let { path; step; _ } = stated in
   let service =
     List.find_opt
-      (fun (known : Services.t) -> Runtime_service.equal known.service.name step.service)
+      (fun (service : Schema.service) -> Runtime_service.equal service.name step.service)
       services
   in
   let* accounts, start = answering ~service stated in
   let described =
-    Option.bind service (fun (known : Services.t) ->
+    Option.bind service (fun (service : Schema.service) ->
       List.find_opt
         (fun (model : Schema.service_model) -> String.equal model.spec.api_name step.model)
-        known.service.models)
+        service.models)
   in
   let model_id = model_id_of_step ~window step in
-  let* bindings =
+  (* The accounts are asked the same thing, so the first refusal speaks for
+     the step. *)
+  let* made =
     providers
     |> List.filter (fun (provider : Schema.provider) -> List.mem provider.id accounts)
-    |> List.map (binding_of_account ~cap ~described ~model_id stated)
-    |> partition_results
-  in
-  let* made =
-    List.fold_left
-      (fun made binding -> Result.bind made (fun made -> add_binding ~declared_ids ~path made binding))
-      (Ok made)
-      bindings
+    |> List.fold_left
+         (fun made provider ->
+            let* made = made in
+            let* binding = binding_of_account ~cap ~described ~model_id stated provider in
+            add_binding ~declared_ids ~path made binding)
+         (Ok made)
   in
   (* A walk calls a runtime once, so an account an earlier step already
      called with the same model is left out here. *)
-  let runtime_ids =
-    List.map (fun provider_id -> Runtime_binding_key.make ~provider_id ~model_id) accounts
-    |> List.filter (fun id -> not (Names.mem id walked))
+  let calls =
+    List.map
+      (fun account ->
+         { Schema.account
+         ; runtime_id = Runtime_binding_key.make ~provider_id:account ~model_id
+         })
+      accounts
+    |> List.filter (fun (call : Schema.step_call) -> not (Names.mem call.runtime_id walked))
   in
-  Ok ((made, Names.add_seq (List.to_seq runtime_ids) walked), { step with start; runtime_ids })
+  let walked =
+    List.fold_left (fun walked (call : Schema.step_call) -> Names.add call.runtime_id walked) walked calls
+  in
+  Ok ((made, walked), { Schema.step; start; calls })
 ;;
 
 (* Each step in turn, with what the steps before it came to. *)
@@ -379,14 +406,16 @@ let expand_order ~expand_step ~context_cap made { id; path; steps; max_context }
   let* (made, _), steps =
     in_turn (expand_step ~window:max_context ~cap) (made, Names.empty) [] steps
   in
-  if List.for_all (fun (step : Schema.order_step) -> List.is_empty step.runtime_ids) steps
+  if List.for_all (fun (answered : Schema.answered_step) -> List.is_empty answered.calls) steps
   then
     Error
       (error
          path
          (Printf.sprintf
-            "no account answers any step; connect one of %s"
-            (List.map (fun (step : Schema.order_step) -> Runtime_service.name step.service) steps
+            "no account that is on answers any step; connect or turn on one of %s"
+            (List.map
+               (fun (answered : Schema.answered_step) -> Runtime_service.name answered.step.service)
+               steps
              |> List.sort_uniq String.compare
              |> String.concat ", ")))
   else Ok (made, { Schema.id; steps; max_context })
@@ -398,6 +427,12 @@ type expansion =
   }
 
 let expand ~providers ~declared_bindings toml =
+  let runtime_has key = Option.is_some (Otoml.find_opt toml Fun.id [ Ns.(key Runtime); key ]) in
+  let* () =
+    if runtime_has orders_key || runtime_has Services.services_key
+    then no_errors (Services.client_name_refusals ~providers)
+    else Ok ()
+  in
   let* services = Services.parse ~providers toml in
   let* context_cap =
     match Otoml.find_opt toml Fun.id [ Ns.(key Runtime) ] with
@@ -405,6 +440,15 @@ let expand ~providers ~declared_bindings toml =
     | Some table -> max_context_of ~path:(Ns.key Ns.Runtime) table
   in
   let* stated = parse_orders ~providers toml in
+  let* () =
+    match context_cap, stated with
+    | Some _, [] ->
+      Error
+        (error
+           (Ns.(path Runtime) max_context_key)
+           "caps the window of [runtime.orders], and the file has none")
+    | Some _, _ :: _ | None, _ -> Ok ()
+  in
   let declared_ids = Names.of_list (List.map Schema.binding_key declared_bindings) in
   let* made, declared =
     in_turn
@@ -414,11 +458,7 @@ let expand ~providers ~declared_bindings toml =
       stated
   in
   Ok
-    { orders =
-        { declared
-        ; services = List.map (fun (known : Services.t) -> known.service) services
-        ; context_cap
-        }
+    { orders = { declared; services; context_cap }
     ; bindings = List.rev made.rev_bindings
     }
 ;;

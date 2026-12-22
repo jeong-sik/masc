@@ -1612,11 +1612,8 @@ class TrackSearcher:
         return self._recording_decider is not None and self._recording_decider.running
 
     def start_recording_decider(self) -> None:
-        """Start it with the worker, so that a program that cannot run is logged before the first question."""
         if self._recording_decider is not None:
-            task = asyncio.create_task(self._recording_decider.start())
-            self._bg_tasks.add(task)
-            task.add_done_callback(self._bg_tasks.discard)
+            self._recording_decider.start()
 
     async def cancel_background_tasks(self) -> None:
         tasks = list(self._bg_tasks)

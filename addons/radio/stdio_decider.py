@@ -89,6 +89,10 @@ class StdioLineProcess(Generic[RefusalT]):
         """It has named its keys and has not stopped answering since."""
         return self._process is not None
 
+    def start(self) -> None:
+        """Begin now, so that a program that cannot run is logged before the first question."""
+        self._ensure_start()
+
     def _ensure_start(self) -> asyncio.Task[None] | None:
         pending = self._transition
         if pending is not None and not pending.done():

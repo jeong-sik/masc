@@ -1716,7 +1716,7 @@ class ProviderResolutionTests(unittest.IsolatedAsyncioTestCase):
                 self.assertFalse(search.has_recording_decider())
                 with nullcontext() if runs else self.assertLogs("radio.recording", "ERROR"):
                     search.start_recording_decider()
-                    await asyncio.gather(*search._bg_tasks)
+                    await search._recording_decider._transition
                 self.assertEqual(search.has_recording_decider(), runs)
 
     def test_editions_compatible_equivalence_laws(self):

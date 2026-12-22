@@ -53,8 +53,8 @@ let check_discord_binding ~keeper ~parent (address : D.address) =
   | Error why -> Error (Discord.binding_lookup_error_to_string why)
 ;;
 
-(* The journal read comes last. A stop that commits during the other checks
-   is then still seen. *)
+(* Check the journal after the Keeper's profile and channel binding, so
+   a stop committed during those reads is seen. *)
 let may_send ~base_path (row : Store.row) ~binding =
   let* runner = Keeper_fork_workspace.find ~base_path
       |> Option.to_result ~none:"the fork supervisor is no longer serving" in
@@ -66,21 +66,38 @@ let may_send ~base_path (row : Store.row) ~binding =
   check allowed "the fork reservation is no longer active"
 ;;
 
+let authorize_slack ~keeper ~token continuation_channel () =
+  Slack_apps.permits_delivery ~keeper_name:keeper ~token (fun ~app_workspace ->
+    Slack_sender_access.may_post_reply (Runtime_account_access.keeper_access_environment ())
+      ~keeper ~app_workspace:(Some app_workspace) continuation_channel)
+;;
+
+let send_once ~check ~binding send =
+  match check ~binding with
+  | Error why -> Error (Runner.Not_applied why)
+  | Ok () -> send ()
+;;
+
 (* Slack can still be loading its app files. Wait for the token before the
    intent is durable, where a stop ends the wait. *)
-let sender ~clock ~keeper (address : D.address) wire =
+let sender ~clock ~keeper ~continuation_channel (address : D.address) wire =
   let channel_id = address.channel in
   match address.route with
   | Slack { root; _ } ->
     let* token = Server_slack_delivery_token.await ~keeper_name:keeper
       |> Result.map_error Slack_app.token_error_to_string in
-    Ok ((fun () -> Ok ()), (fun () ->
-      Slack_rest_client.send_message ~clock ~token ~channel_id ~text:wire ~thread_ts:root ()
-      |> Result.map_error slack_failure))
+    Ok (fun ~check ->
+      let authorize () =
+        Result.is_ok (check ~binding:(fun () -> Ok ()))
+        && authorize_slack ~keeper ~token continuation_channel ()
+      in
+      Slack_rest_client.send_message ~authorize ~clock ~token ~channel_id ~text:wire ~thread_ts:root ()
+      |> Result.map_error slack_failure)
   | Discord { parent; _ } ->
-    Ok ((fun () -> check_discord_binding ~keeper ~parent address), (fun () ->
-      Discord.send_message ~clock ~channel_id ~content:wire ~reply_to_message_id:address.message ()
-      |> Result.map_error discord_failure))
+    Ok (fun ~check ->
+      send_once ~check ~binding:(fun () -> check_discord_binding ~keeper ~parent address) (fun () ->
+        Discord.send_message ~clock ~channel_id ~content:wire ~reply_to_message_id:address.message ()
+        |> Result.map_error discord_failure))
 ;;
 
 let observer ~base_path (row : Store.row) (d : D.t) =
@@ -92,19 +109,17 @@ let observer ~base_path (row : Store.row) (d : D.t) =
     | Discord _ -> Discord { guild_id = Some d.address.workspace } in
   let observe = Capture.chat ~base_path ~keeper ?room:(Capture.room source.surface)
       ~key:row.id channel in
-  Ok (fun ?source:record outcome -> observe ?source:record (External_activity.Reply outcome))
+  Ok (source.continuation_channel,
+      fun ?source:record outcome -> observe ?source:record (External_activity.Reply outcome))
 ;;
 
 let reply ~sender ~base_path (row : Store.row) (d : D.t) (decided : Fork.draft) =
   let keeper = row.input.keeper in
   let* text, wire = compose ~base_path ~keeper d.address decided.text in
-  let* binding, send = sender ~keeper d.address wire in
-  let* observe = observer ~base_path row d in
+  let* continuation_channel, observe = observer ~base_path row d in
+  let* send = sender ~keeper ~continuation_channel d.address wire in
   let issue sending =
-    match may_send ~base_path sending ~binding with
-    | Error why -> Runner.Not_applied why
-    | Ok () ->
-      match send () with
+      match send ~check:(may_send ~base_path sending) with
       | Error (Runner.Unconfirmed _ as unknown) -> observe Unconfirmed; unknown
       | Error ((Not_applied _ | Confirmed _) as settled) -> settled
       | Ok posted ->
@@ -149,8 +164,9 @@ module For_testing = struct
   let compose = compose
   let slack_failure = slack_failure
   let discord_failure = discord_failure
+  let authorize_slack = authorize_slack
 
   let reply ~base_path ~send =
-    reply ~base_path ~sender:(fun ~keeper:_ address wire ->
-      Ok ((fun () -> Ok ()), (fun () -> send address wire)))
+    reply ~base_path ~sender:(fun ~keeper:_ ~continuation_channel:_ address wire ->
+      Ok (fun ~check -> send_once ~check ~binding:(fun () -> Ok ()) (fun () -> send address wire)))
 end

@@ -101,7 +101,8 @@ let with_keeper f =
       Keeper_meta_store.replace_snapshot config meta |> require Fun.id;
       let clock = (Eio_mock.Clock.make () :> float Eio.Time.clock_ty Eio.Resource.t) in
       let told = ref [] and ready = ref false in
-      let post ~keeper_name { Reactions.channel_id; thread_ts; _ } ~text =
+      let post ~keeper_name ~token:_ ~authorize { Reactions.channel_id; thread_ts; _ } ~text =
+        check bool "the notice is still authorized" true (authorize ());
         told :=
           String.concat " | "
             [ keeper_name; channel_id; Option.value thread_ts ~default:"no thread"; text ]
@@ -899,7 +900,8 @@ let a_late_notice_belongs_to_the_original_invitation () =
     let old = queued keeper "1710000000.000981" in
     let started, start = Eio.Promise.create () and resume, release = Eio.Promise.create () in
     let drained, finish = Eio.Promise.create () and posted = ref [] in
-    let post ~keeper_name:_ _ ~text =
+    let post ~keeper_name:_ ~token:_ ~authorize _ ~text =
+      check bool "authorized when dispatched" true (authorize ());
       if String.equal text "first" then (
         Eio.Promise.resolve start ();
         Eio.Promise.await resume);

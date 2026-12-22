@@ -15,6 +15,7 @@ let slack_api_error_of_string = function
   | other -> Unknown other
 
 type slack_call_error =
+  | Call_withdrawn
   | Network of string
   | Rate_limited
   | Server_error of int
@@ -23,6 +24,7 @@ type slack_call_error =
   | Malformed_response of string
 
 let call_error_of_rest : Slack_rest_client.error -> slack_call_error = function
+  | Delivery_withdrawn -> Call_withdrawn
   | Network failure -> Network (Masc_http_client.failure_to_string failure)
   | Http_status { code; body = _ } when code = Slack_rest_client.http_too_many_requests ->
     Rate_limited
@@ -35,7 +37,7 @@ let retryable = function
   | Network _ | Rate_limited | Server_error _ | Slack_api (Transient _) -> true
   | Http_status _
   | Slack_api (Auth_rejected _ | Missing_scope | Unknown _)
-  | Malformed_response _ ->
+  | Call_withdrawn | Malformed_response _ ->
     false
 
 let slack_api_error_to_string = function
@@ -43,6 +45,7 @@ let slack_api_error_to_string = function
   | Missing_scope -> "missing_scope"
 
 let call_error_to_string = function
+  | Call_withdrawn -> "Slack call no longer authorized"
   | Network detail -> "network: " ^ detail
   | Rate_limited -> "HTTP 429"
   | Server_error code -> Printf.sprintf "HTTP %d" code
@@ -72,14 +75,14 @@ let slack_api_error_equal a b =
 let call_error_equal a b =
   match a, b with
   | Network a, Network b | Malformed_response a, Malformed_response b -> String.equal a b
-  | Rate_limited, Rate_limited -> true
+  | Call_withdrawn, Call_withdrawn | Rate_limited, Rate_limited -> true
   | Server_error a, Server_error b -> Int.equal a b
   | Http_status a, Http_status b -> Int.equal a.code b.code && String.equal a.body b.body
   | Slack_api a, Slack_api b -> slack_api_error_equal a b
   | ( ( Network _ | Rate_limited | Server_error _ | Http_status _ | Slack_api _
-      | Malformed_response _ )
+      | Call_withdrawn | Malformed_response _ )
     , ( Network _ | Rate_limited | Server_error _ | Http_status _ | Slack_api _
-      | Malformed_response _ ) ) ->
+      | Call_withdrawn | Malformed_response _ ) ) ->
     false
 
 let identity_rejection_equal a b =

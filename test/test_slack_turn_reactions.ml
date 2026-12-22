@@ -86,25 +86,23 @@ let test_a_running_batch_shows_every_member_working () =
        ; row "m1" (Op.Succeeded { completed_at = 0.; outcome_ref = "turn" })
        ])
 
-let slack_source ?(direct = true) ~external_message_id () =
+let slack_source ~direct ~external_message_id =
   let thread_ts = "1712345678.000001" in
-  let channel =
-    if direct then
-      Keeper_continuation_channel.slack_direct_message ~sender_team_id:None
-        ~direct_messages_team_id:"T123" ~team_id:(Some "T123") ~channel_id:"D777"
-        ~thread_ts:(Some thread_ts) ~user_id:"U1"
-    else
-      Keeper_continuation_channel.slack ~sender_team_id:(Some "T123")
-        ~team_id:(Some "T123") ~channel_id:"D777" ~thread_ts:(Some thread_ts) ~user_id:"U1"
+  let channel_id = if direct then "D777" else "C777" in
+  let make =
+    if direct then Keeper_continuation_channel.slack_direct_message ~direct_messages_team_id:"T123"
+    else Keeper_continuation_channel.slack
   in
-  Result.bind channel
+  Result.bind
+    (make ~sender_team_id:(Some "T123") ~team_id:(Some "T123")
+       ~channel_id ~thread_ts:(Some thread_ts) ~user_id:"U1")
     (fun continuation_channel ->
        Masc.Keeper_chat_operation_payload.source_to_json ~submitted_by:"slack-user"
          ~thread_id:"keeper:haneul" ~continuation_channel
          ~surface:
            (Masc.Surface_ref.Slack
               { team_id = Some "T123"
-              ; channel_id = "D777"
+              ; channel_id
               ; channel_name = None
               ; thread_ts = Some thread_ts
               })
@@ -113,22 +111,24 @@ let slack_source ?(direct = true) ~external_message_id () =
          ~workspace_id:(Some "T123") ~extra_mentions:[] ~sender_keeper:None
          ~user_row_origin:Masc.Keeper_chat_store.Needs_append)
 
-let a_notice_belongs_only_to_the_requester () =
-  let audience direct =
-    match slack_source ~direct ~external_message_id:None () with
+let test_notice_recipient () =
+  let notice direct =
+    match slack_source ~direct ~external_message_id:(Some "1712345678.000100") with
     | Error detail -> fail detail
     | Ok source ->
       match Reactions.conversation_of_source source with
-      | None -> fail "no conversation"
-      | Some conversation -> conversation.audience
+      | None -> fail "missing conversation"
+      | Some conversation ->
+        check (option string) "keep the original thread" (Some "1712345678.000001")
+          conversation.thread_ts;
+        conversation.audience
   in
-  check bool "DM" true (audience true = Reactions.Direct_message);
-  check bool "a channel or group DM, regardless of the channel id" true
-    (audience false = Reactions.Ephemeral "U1")
-;;
+  check bool "direct notices stay in the DM" true (notice true = Reactions.Direct_message);
+  check bool "a shared thread addresses only the requester" true
+    (notice false = Reactions.Ephemeral "U1")
 
 let test_a_slack_source_names_its_message () =
-  (match slack_source ~external_message_id:(Some "1712345678.000100") () with
+  (match slack_source ~direct:true ~external_message_id:(Some "1712345678.000100") with
    | Error detail -> fail detail
    | Ok source ->
      (match Reactions.target_of_source source with
@@ -136,7 +136,7 @@ let test_a_slack_source_names_its_message () =
         check string "channel" "D777" channel_id;
         check string "the message's ts" "1712345678.000100" message_ts
       | None -> fail "a Slack source with its ts has a target"));
-  (match slack_source ~external_message_id:None () with
+  (match slack_source ~direct:true ~external_message_id:None with
    | Error detail -> fail detail
    | Ok source ->
      check bool "no ts, no message to mark" true
@@ -158,7 +158,6 @@ let () =
     ; ( "target"
       , [ test_case "a Slack source names its message" `Quick
             test_a_slack_source_names_its_message
-        ; test_case "a notice reaches only its requester" `Quick
-            a_notice_belongs_only_to_the_requester
+        ; test_case "a notice goes only to the original writer" `Quick test_notice_recipient
         ] )
     ]

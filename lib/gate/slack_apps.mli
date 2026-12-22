@@ -153,6 +153,12 @@ val open_keeper_bot : keeper_name:string -> (Slack_app.bot_identity * string) op
 (** Verified identity and bot token of exactly this [Open] Keeper app, read
     atomically. Never expose to status readers. *)
 
+val permits_delivery :
+  keeper_name:string -> token:string -> (app_workspace:string -> bool) -> bool
+(** Check a pending delivery against the same Keeper's still-current
+    verified token. The caller decides using the installation workspace.
+    A token rotation prevents a write through the previous installation. *)
+
 val bot_token_for : keeper_name:string -> (string, Slack_app.token_error) result
 (** The bot token a Keeper writes with (RFC a-keeper-has-its-own-slack-app
     §3.8): its own app's once [hello] opened it. Never in a status reader's

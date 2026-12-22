@@ -47,23 +47,25 @@ val target_of_source : Yojson.Safe.t -> target option
 (** [None] for a source that does not decode, that is not a Slack turn, or
     that carries no message [ts]. *)
 
-(** Where the host writes a text of its own: the conversation a message came
-    from. *)
 type audience = Direct_message | Ephemeral of string
 
+(** A refusal goes to the original writer. Outside a one-to-one DM,
+    [Ephemeral user_id] keeps the notice private even in a shared thread. *)
 type conversation = private
   { channel_id : string
-  ; route : Keeper_continuation_channel.t
   ; audience : audience
+  ; route : Keeper_continuation_channel.t
   ; thread_ts : string option  (** [None] for a message outside a thread. *)
   }
 
 val conversation_of_source : Yojson.Safe.t -> conversation option
 (** [None] for a source that does not decode or that is not a Slack turn. *)
 
-type post = keeper_name:string -> conversation -> text:string -> (unit, string) result
-(** Delivery is private to the requester. An ordinary post is used only
-    inside a direct message. The host checks the admission at delivery. *)
+type post =
+  keeper_name:string -> token:string -> authorize:(unit -> bool) ->
+  conversation -> text:string -> (unit, string) result
+(** Posts a fixed host notice. Check [authorize] before every attempt,
+    including retries after a rate limit. *)
 
 type t
 
@@ -90,5 +92,4 @@ val tell : t -> keeper_name:string -> Keeper_chat_operation.t -> string -> unit
     behind what was asked before it: what the writer of a turn that does not
     run is told lands before the message's [Failed]. Posted once at most: a
     text Slack refuses is logged, and one still queued when the server stops
-    is lost. An operation that is no Slack turn gets none. Never waits on
-    Slack. *)
+    is lost. Only the admitted requester may receive the notice. Never waits on Slack. *)

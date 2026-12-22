@@ -1537,6 +1537,33 @@ module Make (Gate : GATE) = struct
                  Result.map_error Slack_app.token_error_to_string
                    (Slack_apps.bot_token_for ~keeper_name:meta.name)
                in
+               (* A Slack question can close while its approval or a retry
+                  is waiting. Verify its current content, then the live app
+                  and the writer of the originating Slack turn. *)
+               let authorize token () =
+                 let question_open =
+                   match ask_id with
+                   | None -> true
+                   | Some _ ->
+                     match slack_question_token ~base_path:config.Workspace.base_path
+                             ~keeper_name:meta.name ~ask_id ~channel_id ~thread_ts ~content ~blocks with
+                     | Ok (Some live) -> String.equal live token
+                     | Error _ | Ok None -> false
+                 in
+                 question_open &&
+                 Slack_apps.permits_delivery ~keeper_name:meta.name ~token (fun ~app_workspace ->
+                   match continuation_channel with
+                   | Some (Keeper_continuation_channel.Slack _ as route) ->
+                     let allowed = match ask_id with
+                       | None -> Slack_sender_access.may_act_from_turn
+                       | Some _ -> Slack_sender_access.may_post_reply
+                     in
+                     allowed (Runtime_account_access.keeper_access_environment ())
+                       ~keeper:meta.name ~app_workspace:(Some app_workspace) route
+                   | None
+                   | Some (Dashboard _ | Discord _ | Telegram _ | Imessage _ | Gate _ | Keeper _ | Unrouted _) ->
+                     true)
+               in
                let send_result =
                  sending ~stopped:(fun () -> observe Unconfirmed) @@ fun () ->
                  match prepared_files with
@@ -1545,14 +1572,14 @@ module Make (Gate : GATE) = struct
                     | Some send, _ ->
                       Ok (send ~thread_ts ~channel:channel_id ~content ~blocks ~mention_user_ids)
                     | None, Some token ->
-                      Ok (Keeper_chat_slack.post_message_with_blocks_ts
+                      Ok (Keeper_chat_slack.post_message_with_blocks_ts ~authorize:(authorize token)
                             ?clock:(Eio_context.get_clock_opt ()) ?thread_ts ~token
                             ~channel:channel_id ~content ~blocks ()
                           |> Result.map Option.some)
                     | None, None ->
                       Result.map
                         (fun token ->
-                           Keeper_chat_slack.send_message_with_blocks
+                           Keeper_chat_slack.send_message_with_blocks ~authorize:(authorize token)
                              ?clock:(Eio_context.get_clock_opt ())
                              ?thread_ts
                              ~allow_subteam:true
@@ -1583,7 +1610,7 @@ module Make (Gate : GATE) = struct
                     | None ->
                       Result.map
                         (fun token ->
-                           Slack_rest_client.upload_files
+                           Slack_rest_client.upload_files ~authorize:(authorize token)
                              ?clock:(Eio_context.get_clock_opt ())
                              ~timeout_sec:(Env_config_slack.upload_timeout_sec ())
                              ~token

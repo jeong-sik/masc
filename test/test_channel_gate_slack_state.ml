@@ -170,6 +170,12 @@ let test_a_startup_failure_refuses_keeper_app_tokens () =
     open_sol ();
     let open_bot () = Option.is_some (Slack_apps.open_keeper_bot ~keeper_name:"sol") in
     check bool "verified bot is available" true (open_bot ());
+    let permit token =
+      Slack_apps.permits_delivery ~keeper_name:"sol" ~token
+        (fun ~app_workspace -> String.equal app_workspace sol_bot.team_id)
+    in
+    check bool "a stale token cannot deliver" false (permit "old-token");
+    check bool "the current app's token can deliver" true (permit "xoxb-sol");
     Env_config_slack.configure_connector Env_config_slack.Disabled;
     check bool "disabled connector hides the open bot" false (open_bot ());
     Env_config_slack.configure_connector (Env_config_slack.Invalid_configuration "invalid fixture");
@@ -187,7 +193,8 @@ let test_a_startup_failure_refuses_keeper_app_tokens () =
      | Ok _ -> fail "a startup failure gave out a Keeper app's token"
      | Error (Slack_app.Slack_disabled | Slack_app.App_unreachable _) ->
        fail "expected Slack_config_invalid");
-    check bool "a startup error hides the open bot" false (open_bot ()))
+    check bool "a startup error hides the open bot" false (open_bot ());
+    check bool "a startup failure suspends delivery" false (permit "xoxb-sol"))
 ;;
 
 (* A startup error decides availability, so a change of it tells readers and a

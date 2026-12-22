@@ -136,14 +136,14 @@ type rate_limit_wait = Slack_rest_client.rate_limit_wait =
   | Wait_once
   | Return_at_once
 
-let call ?clock ?(timeout_sec = Slack_rest_client.default_http_timeout_sec) ~wait
+let call ?authorize ?clock ?(timeout_sec = Slack_rest_client.default_http_timeout_sec) ~wait
     ~token ~meth fields =
   let headers =
     ("Content-Type", "application/json") :: Slack_rest_client.auth_headers ~token
   in
   let body = Yojson.Safe.to_string (`Assoc fields) in
   match
-    Slack_rest_client.send ?clock ~wait ~timeout_sec
+    Slack_rest_client.send ?authorize ?clock ~wait ~timeout_sec
       (Slack_web_method.url meth, headers, body)
   with
   | Error error -> Error (Transport error)
@@ -159,12 +159,12 @@ let start_fields ~channel_id ~thread_ts ~recipient ?task_display_mode ~chunks ()
   @ task_display_mode_field task_display_mode
   @ chunks_field chunks
 
-let start ?clock ?timeout_sec ~wait ~token ~channel_id ~thread_ts ~recipient
+let start ?authorize ?clock ?timeout_sec ~wait ~token ~channel_id ~thread_ts ~recipient
     ?task_display_mode ~chunks () =
   let fields =
     start_fields ~channel_id ~thread_ts ~recipient ?task_display_mode ~chunks ()
   in
-  match call ?clock ?timeout_sec ~wait ~token ~meth:Slack_web_method.Chat_start_stream fields with
+  match call ?authorize ?clock ?timeout_sec ~wait ~token ~meth:Slack_web_method.Chat_start_stream fields with
   | Error _ as error -> error
   | Ok json ->
     (match Gate_rest_json.string_field "ts" json with
@@ -175,12 +175,12 @@ let start ?clock ?timeout_sec ~wait ~token ~channel_id ~thread_ts ~recipient
             (Slack_rest_client.Other
                "chat.startStream answered ok=true without the message ts")))
 
-let append ?clock ?timeout_sec ~wait ~token ~channel_id ~ts ~chunks () =
+let append ?authorize ?clock ?timeout_sec ~wait ~token ~channel_id ~ts ~chunks () =
   let fields = [ "channel", `String channel_id; "ts", `String ts ] @ chunks_field chunks in
   Result.map ignore
-    (call ?clock ?timeout_sec ~wait ~token ~meth:Slack_web_method.Chat_append_stream fields)
+    (call ?authorize ?clock ?timeout_sec ~wait ~token ~meth:Slack_web_method.Chat_append_stream fields)
 
-let stop ?clock ?timeout_sec ~wait ~token ~channel_id ~ts ~chunks ~blocks
+let stop ?authorize ?clock ?timeout_sec ~wait ~token ~channel_id ~ts ~chunks ~blocks
     ~session_status () =
   let blocks_field =
     match blocks with
@@ -196,7 +196,7 @@ let stop ?clock ?timeout_sec ~wait ~token ~channel_id ~ts ~chunks ~blocks
     @ blocks_field
   in
   Result.map ignore
-    (call ?clock ?timeout_sec ~wait ~token ~meth:Slack_web_method.Chat_stop_stream fields)
+    (call ?authorize ?clock ?timeout_sec ~wait ~token ~meth:Slack_web_method.Chat_stop_stream fields)
 
 let set_session_status_fields ~channel_id ~thread_ts ?title ~status () =
   let title_field =
@@ -215,13 +215,13 @@ let set_session_status_fields ~channel_id ~thread_ts ?title ~status () =
 let build_set_session_status_body ~channel_id ~thread_ts ?title ~status () =
   `Assoc (set_session_status_fields ~channel_id ~thread_ts ?title ~status ())
 
-let set_session_status ?clock ?timeout_sec ~wait ~token ~channel_id ~thread_ts
+let set_session_status ?authorize ?clock ?timeout_sec ~wait ~token ~channel_id ~thread_ts
     ?title ~status () =
   let fields =
     set_session_status_fields ~channel_id ~thread_ts ?title ~status ()
   in
   Result.map ignore
-    (call ?clock ?timeout_sec ~wait ~token ~meth:Slack_web_method.Agents_sessions_set_status fields)
+    (call ?authorize ?clock ?timeout_sec ~wait ~token ~meth:Slack_web_method.Agents_sessions_set_status fields)
 
 let rename_session_fields ~channel_id ~thread_ts ~title =
   [ "channel_id", `String channel_id

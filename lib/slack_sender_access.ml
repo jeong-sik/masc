@@ -278,21 +278,120 @@ let decide_presser environment ~keeper ~sender_team_id ~sender_user_id =
        })
 ;;
 
-let may_post_approval environment ~keeper ~app_workspace route =
+let route_matches ~workspace ~direct_messages_team_id ~team_id =
+  let here = String.equal workspace in
+  match direct_messages_team_id, team_id with
+  | None, None -> false
+  | Some team, None | None, Some team -> here team
+  | Some direct, Some team -> here direct && here team
+;;
+
+let same_workspace ~workspace ~sender_team_id ~direct_messages_team_id ~team_id =
+  Option.equal String.equal sender_team_id (Some workspace)
+  && route_matches ~workspace ~direct_messages_team_id ~team_id
+;;
+
+let may_post_guest_reply environment ~keeper ~app_workspace route =
+  match (route : Keeper_continuation_channel.t), app_workspace with
+  | Slack { user_id; sender_team_id; direct_messages_team_id; team_id; channel_id; registration; _ },
+    Some workspace ->
+    let place =
+      match direct_messages_team_id with
+      | Some _ -> Direct_message
+      | None -> Channel { team_id; channel_id }
+    in
+    let decision = decide environment ~keeper ~sender_team_id ~sender_user_id:user_id ~place in
+    Connector_laws.permit_delivery (role decision)
+      (route_matches ~workspace ~direct_messages_team_id ~team_id)
+      (Isolated_answer (Option.is_some registration && same_invitation ~keeper registration decision))
+  | Slack _, None
+  | (Dashboard _ | Discord _ | Telegram _ | Imessage _ | Gate _ | Keeper _ | Unrouted _), _ ->
+    false
+;;
+
+let may_deliver purpose environment ~keeper ~app_workspace route =
   match (route : Keeper_continuation_channel.t) with
   | Slack { registration = Some _; _ } -> false
   | Slack { user_id; sender_team_id; direct_messages_team_id; team_id; registration = None; _ } ->
-    let private_room =
-      match direct_messages_team_id, app_workspace with
-      | Some direct, Some app ->
-        String.equal direct app
-        && (match team_id with None -> true | Some team -> String.equal team app)
-      | None, _ | Some _, None -> false
+    let same_app =
+      match app_workspace with
+      | None -> false
+      | Some workspace ->
+        same_workspace ~workspace ~sender_team_id ~direct_messages_team_id ~team_id
     in
     let { decision; operator_keeper } =
       decide_presser environment ~keeper ~sender_team_id ~sender_user_id:user_id
     in
-    Connector_laws.show_approval (role decision) operator_keeper private_room
+    let delivery =
+      match purpose with
+      | `Answer -> Connector_laws.Ordinary_answer
+      | `Approval -> Approval_prompt (operator_keeper, Option.is_some direct_messages_team_id)
+    in
+    Connector_laws.permit_delivery (role decision) same_app delivery
   | Dashboard _ | Discord _ | Telegram _ | Imessage _ | Gate _ | Keeper _ | Unrouted _ ->
     false
 ;;
+
+let may_post_approval = may_deliver `Approval
+let may_post_reply = may_deliver `Answer
+
+let may_reach_writer environment ~keeper ~app_workspace route =
+  match (route : Keeper_continuation_channel.t) with
+  | Slack { registration = Some _; _ } ->
+    may_post_guest_reply environment ~keeper ~app_workspace route
+  | Slack { registration = None; _ } ->
+    may_post_reply environment ~keeper ~app_workspace route
+  | Dashboard _ | Discord _ | Telegram _ | Imessage _ | Gate _ | Keeper _ | Unrouted _ ->
+    false
+;;
+
+let may_post_notice = may_reach_writer
+
+(* An observed channel message wakes the operator, never a person.
+   Check the operator's ability to post without making the observation a
+   direct request. Only the account in the current registration can qualify.
+   The workspace of a Slack Connect author never comes from the envelope. *)
+let may_post_observation environment ~keeper route =
+  match environment, (route : Keeper_continuation_channel.t) with
+  | Runtime_account_access.Multi_account_zone zone,
+    Slack { team_id = Some received; direct_messages_team_id = None
+          ; sender_team_id = None; user_id; _ } ->
+    let ( let* ) = Option.bind in
+    let allowed =
+      let* trusted = Result.to_option (Authz_zone.read zone) in
+      let* workspace = installed_workspace trusted ~keeper in
+      let* engine = Result.to_option (Authz_types.Engine_name.of_string keeper) in
+      let state = (trusted :> Authz_zone.snapshot).state in
+      let* _, owner = Authz_state.slack_owner state engine in
+      let team = Authz_types.Slack_team_id.to_string owner.team_id in
+      let decision =
+        judge_link trusted ~keeper ~sender_team_id:(Some team) ~sender_user_id:user_id
+      in
+      Some
+        (String.equal workspace received && String.equal team workspace
+         && Keeper_access.check ~state ~caller:Keeper_access.Operator_keeper_turn
+              ~scope:Keeper_access_scope.Private_mutate ~keeper
+         && Connector_laws.route_for (role decision) Observation = Owner_turn)
+    in
+    Option.value allowed ~default:false
+  | (No_keeper_access | Test_operator_access), Slack _
+  | Multi_account_zone _, Slack _
+  | _, (Dashboard _ | Discord _ | Telegram _ | Imessage _ | Gate _ | Keeper _ | Unrouted _) -> false
+;;
+
+let may_act_from_turn environment ~keeper ~app_workspace route =
+  match (route : Keeper_continuation_channel.t), app_workspace with
+  | Slack { sender_team_id = None; team_id = Some received; _ }, Some workspace ->
+    String.equal received workspace && may_post_observation environment ~keeper route
+  | Slack _, (Some _ | None)
+  | (Dashboard _ | Discord _ | Telegram _ | Imessage _ | Gate _ | Keeper _ | Unrouted _), _ ->
+    may_post_reply environment ~keeper ~app_workspace route
+;;
+
+let authorize check ~keeper ~token route () =
+  Slack_apps.permits_delivery ~keeper_name:keeper ~token (fun ~app_workspace ->
+    check (Runtime_account_access.keeper_access_environment ())
+      ~keeper ~app_workspace:(Some app_workspace) route)
+;;
+
+let authorize_read = authorize may_reach_writer

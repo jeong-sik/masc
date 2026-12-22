@@ -176,6 +176,48 @@ val decide_presser
 (** No access on a disconnected app or a changed installation. *)
 val installed_workspace : Authz_zone.trusted -> keeper:string -> string option
 
+val may_post_reply
+  :  Runtime_account_access.keeper_access_environment
+  -> keeper:string
+  -> app_workspace:string option
+  -> Keeper_continuation_channel.t
+  -> bool
+(** A regular reply, preview or file is for the current owner on the
+    Keeper's installation. Guests have a separate delivery path. *)
+
+val may_post_guest_reply
+  :  Runtime_account_access.keeper_access_environment
+  -> keeper:string
+  -> app_workspace:string option
+  -> Keeper_continuation_channel.t
+  -> bool
+(** Only the answer approved for an invited writer uses this check. *)
+
+val may_post_notice
+  :  Runtime_account_access.keeper_access_environment
+  -> keeper:string
+  -> app_workspace:string option
+  -> Keeper_continuation_channel.t
+  -> bool
+(** A fixed host notice for the original requester on the same app. *)
+
+(** An autonomous observation can authorize a gated operator action, never
+    an ordinary reply, approval, question or reader on somebody's behalf. *)
+val may_post_observation
+  :  Runtime_account_access.keeper_access_environment
+  -> keeper:string
+  -> Keeper_continuation_channel.t
+  -> bool
+
+val may_act_from_turn
+  :  Runtime_account_access.keeper_access_environment
+  -> keeper:string
+  -> app_workspace:string option
+  -> Keeper_continuation_channel.t
+  -> bool
+(** Applies the owner check to direct routes and checks the registered
+    operator independently for an observed channel message. *)
+
 val may_post_approval
   :  Runtime_account_access.keeper_access_environment
   -> keeper:string
@@ -184,3 +226,12 @@ val may_post_approval
   -> bool
 (** Tool approval details can be posted only in the registered owner's DM
     with this Operator Keeper's live app. Check anew at prompt time. *)
+
+val authorize_read
+  :  keeper:string
+  -> token:string
+  -> Keeper_continuation_channel.t
+  -> unit
+  -> bool
+(** Recheck the app token and the message's original writer before reading
+    a file. An invitation must still be the one that admitted the message. *)

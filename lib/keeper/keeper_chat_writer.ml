@@ -41,14 +41,15 @@ type no_posts =
   | To_someone_unread
 
 let takes_posts ~keeper_name route =
-  match (route : Keeper_continuation_channel.t option) with
-  | Some (Slack { sender_team_id = None; registration = None; _ }) | None
-  | Some (Dashboard _ | Discord _ | Telegram _ | Imessage _ | Gate _ | Keeper _ | Unrouted _) -> Ok ()
-  | Some (Slack _) ->
-    (match of_route ~keeper_name route with
-     | Laws.Allowed (_ : Authz_types.User_id.t) | Laws.Links_off
-     | Laws.Not_slack -> Ok ()
-     | Laws.Guest -> Error To_a_guest
-     | Laws.Refused -> Error To_someone_refused
-     | Laws.Zone_unreadable | Laws.No_environment -> Error To_someone_unread)
+  match of_route ~keeper_name route with
+  | Laws.Allowed _ | Laws.Links_off | Laws.Not_slack -> Ok ()
+  | Laws.Guest -> Error To_a_guest
+  | Laws.Refused ->
+    (match route with
+     | Some origin when
+         Slack_sender_access.may_post_observation
+           (Runtime_account_access.keeper_access_environment ()) ~keeper:keeper_name origin ->
+       Ok ()
+     | None | Some _ -> Error To_someone_refused)
+  | Laws.Zone_unreadable | Laws.No_environment -> Error To_someone_unread
 ;;

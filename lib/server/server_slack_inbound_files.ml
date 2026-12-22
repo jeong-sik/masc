@@ -86,6 +86,7 @@ let request_error = function
     "network: " ^ Masc_http_client.failure_to_string failure
   | Slack_rest_client.Http_status { code; body = _ } -> Printf.sprintf "http %d" code
   | Slack_rest_client.Slack_api { error; _ } -> "slack api: " ^ error
+  | Slack_rest_client.Delivery_withdrawn -> "Slack delivery no longer authorized"
   | Slack_rest_client.Other detail -> detail
 ;;
 
@@ -272,15 +273,21 @@ let load_files ~base_path ~clock ~keeper_name (source : Payload.decoded_source) 
          let remaining = Lazy.force deadline -. Eio.Time.now clock in
          if remaining <= 0. then Error Deadline_exceeded else request ~timeout_sec:remaining
        in
+       let authorize token =
+         Slack_sender_access.authorize_read ~keeper:keeper_name ~token source.continuation_channel
+       in
        let describe ~token ~file_id =
          within_deadline (fun ~timeout_sec ->
-           Slack_rest_client.files_info ~clock ~timeout_sec ~token ~file_id ()
+           Slack_rest_client.files_info ~authorize:(authorize token) ~clock ~timeout_sec ~token ~file_id ()
            |> Result.map_error (fun error -> Details_unavailable (request_error error)))
        in
        let download ~token ~url ~max_bytes =
          within_deadline (fun ~timeout_sec ->
-           Slack_rest_client.download_private_file ~clock ~timeout_sec ~token ~url ~max_bytes ()
-           |> Result.map_error (fun error -> Download_failed (request_error error)))
+           match Slack_rest_client.download_private_file ~authorize:(authorize token)
+                   ~clock ~timeout_sec ~token ~url ~max_bytes () with
+           | Ok file when authorize token () -> Ok file
+           | Ok _ -> Error (Token_unavailable (request_error Slack_rest_client.Delivery_withdrawn))
+           | Error error -> Error (Download_failed (request_error error)))
        in
        resolve ~token ~describe ~download ~store:(Attachment_store.create ~base_path) ~created_by:user_id
          files

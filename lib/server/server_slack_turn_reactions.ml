@@ -136,8 +136,8 @@ type audience = Direct_message | Ephemeral of string
 
 type conversation =
   { channel_id : string
-  ; route : Keeper_continuation_channel.t
   ; audience : audience
+  ; route : Keeper_continuation_channel.t
   ; thread_ts : string option
   }
 
@@ -148,37 +148,46 @@ let conversation_of_source source =
     (match continuation_channel with
      | Keeper_continuation_channel.Slack
          { channel_id; thread_ts; direct_messages_team_id; user_id; _ } ->
-       let audience =
-         match direct_messages_team_id with Some _ -> Direct_message | None -> Ephemeral user_id
+       let audience = match direct_messages_team_id with
+         | Some _ -> Direct_message
+         | None -> Ephemeral user_id
        in
-       Some { channel_id; thread_ts; route = continuation_channel; audience }
+       Some { channel_id; thread_ts; audience; route = continuation_channel }
      | Keeper_continuation_channel.Dashboard _ | Keeper_continuation_channel.Discord _
      | Keeper_continuation_channel.Telegram _ | Keeper_continuation_channel.Imessage _
      | Keeper_continuation_channel.Gate _ | Keeper_continuation_channel.Keeper _
      | Keeper_continuation_channel.Unrouted _ -> None)
 ;;
 
-type post = keeper_name:string -> conversation -> text:string -> (unit, string) result
+type post =
+  keeper_name:string -> token:string -> authorize:(unit -> bool) ->
+  conversation -> text:string -> (unit, string) result
 
-let still_admitted ~keeper_name { route; _ } =
-  match Keeper_chat_writer.for_queued_turn ~keeper_name route with
-  | Allowed _ | Guest | Links_off -> true
-  | Not_slack | Refused | Zone_unreadable | No_environment -> false
+let post_to_slack ~clock ~keeper_name:_ ~token ~authorize
+    { channel_id; thread_ts; audience; _ } ~text =
+  (match audience with
+   | Direct_message ->
+     Slack_rest_client.send_message ~authorize ~clock ~token ~channel_id ~text ?thread_ts ()
+     |> Result.map (fun (_ : string) -> ())
+   | Ephemeral user_id ->
+     Slack_rest_client.post_ephemeral ~authorize ~clock ~token ~channel_id ~user_id ~text ?thread_ts ())
+  |> Result.map_error (Format.asprintf "%a" Slack_rest_client.pp_error)
 ;;
 
-let post_to_slack ~clock ~keeper_name ({ channel_id; thread_ts; audience; _ } as conversation) ~text =
+(* A notice can wait behind reactions or a rate limit. Check the current
+   app and writer on every attempt, including a retry. *)
+let post_notice ~(post : post) ~keeper_name (conversation : conversation) ~text =
   match Server_slack_delivery_token.await ~keeper_name with
   | Error error -> Error (Slack_app.token_error_to_string error)
   | Ok token ->
-    let authorize () = still_admitted ~keeper_name conversation in
-    (match audience with
-     | Direct_message ->
-       Slack_rest_client.send_message ~authorize ~clock ~token ~channel_id ~text ?thread_ts ()
-       |> Result.map (fun (_ : string) -> ())
-     | Ephemeral user_id ->
-       Slack_rest_client.post_ephemeral ~authorize ~clock ~token ~channel_id ~user_id ~text
-         ?thread_ts ())
-    |> Result.map_error (Format.asprintf "%a" Slack_rest_client.pp_error)
+    let authorize () =
+      Slack_apps.permits_delivery ~keeper_name ~token (fun ~app_workspace ->
+        Slack_sender_access.may_post_notice
+          (Runtime_account_access.keeper_access_environment ())
+          ~keeper:keeper_name ~app_workspace:(Some app_workspace) conversation.route)
+    in
+    if authorize () then post ~keeper_name ~token ~authorize conversation ~text
+    else Ok ()
 ;;
 
 type work =
@@ -200,12 +209,11 @@ let apply ~clock ~(post : post) { keeper_name; work } =
        record_failure ~keeper_name ~target ~mark (Slack_app.token_error_to_string error)
      | Ok token -> replace ~clock ~token ~keeper_name target mark)
   | Tell (conversation, text) ->
-    if still_admitted ~keeper_name conversation then (
-      match post ~keeper_name conversation ~text with
-      | Ok () -> ()
-      | Error detail ->
-        Log.Server.warn "slack host text not posted (keeper=%s channel=%s): %s" keeper_name
-          conversation.channel_id detail)
+    (match post_notice ~post ~keeper_name conversation ~text with
+     | Ok () -> ()
+     | Error detail ->
+       Log.Server.warn "slack host text not posted (keeper=%s channel=%s): %s" keeper_name
+         conversation.channel_id detail)
 ;;
 
 (* Unbounded on purpose: [project] and [tell] run inside a Keeper's Owner,

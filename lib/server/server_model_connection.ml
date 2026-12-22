@@ -200,7 +200,7 @@ let kept_login_of_body body =
 
 let name_of_target = function
   | Service { row; _ } -> Runtime_service.name row.service
-  | Own_server { label; _ } -> label
+  | Own_server _ -> New_account.own_server_name
 ;;
 
 (* --- Ways in --- *)

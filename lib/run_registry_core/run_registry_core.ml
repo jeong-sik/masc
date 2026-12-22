@@ -166,7 +166,6 @@ type live_compaction_result =
   | Compacted
   | Nothing_to_compact
   | Skipped_volatile
-  | Skipped_retained_history
   | Skipped_unbounded_retention
   | Skipped_incomplete_startup of replay_report
   | Skipped_unterminated_tail
@@ -233,17 +232,12 @@ module Make (Payload : Payload) = struct
     ; evicted : string list
     }
 
-  type observer_index = { device:int; inode:int; boundary:int; modified:float; changed:float;
-    line_no:int; rows:entry Id_map.t; retired:unit Id_map.t }
-
   type t =
     { state : snapshot Atomic.t
     ; path : string option
     ; mutation_mutex : Cross_context_mutex.t
     ; replay_status : replay_status
     ; retired_ids : string list
-    ; retain_completed_history : bool
-    ; mutable observer_index : observer_index option
     }
 
   type event =
@@ -480,10 +474,8 @@ module Make (Payload : Payload) = struct
     { state = Atomic.make empty_snapshot
     ; path
     ; mutation_mutex = Cross_context_mutex.create ()
-    ; observer_index = None
     ; replay_status = Not_replayed
     ; retired_ids = []
-    ; retain_completed_history = false
     }
 
   let replay_status t = t.replay_status
@@ -1042,8 +1034,7 @@ module Make (Payload : Payload) = struct
       | Some path, (Log_absent | Replayed _) ->
         (* Track every active and retired registration identity to reject
            unrelated orphan completions while recognizing paired retired rows,
-           and retain full payloads only for the requested id.
-           Never reuse the append-only index as current-source authority. *)
+           and retain full payloads only for the requested id. *)
         let folded = Fs_compat.fold_private_jsonl_locked_result path
           ~init:(Ok (Id_map.empty, Id_map.empty, None), 1)
           ~f:(fun (reading, line_no) line ->
@@ -1214,68 +1205,13 @@ module Make (Payload : Payload) = struct
           in
           let payload_shed = reg_shed || comp_shed in
           ignore (replace_entry_locked t ~payload_shed {entry with registration=shed_reg;status});
-          t.observer_index <- None;
           Ok value) with
     | result -> result
     | exception ((Sys_error _ | Unix.Unix_error _) as exn) ->
       Error (Publication_failed {detail=Printexc.to_string exn;state=Durability_unknown})
   ;;
 
-  let completed_from_log t ~id =
-    Cross_context_mutex.with_lock t.mutation_mutex (fun () ->
-      match t.path with
-      | None -> Ok None
-      | Some path ->
-        try
-          let before = Unix.stat path in
-          let cached = match t.observer_index with
-            | Some index when index.device = before.Unix.st_dev && index.inode = before.Unix.st_ino
-                && before.Unix.st_size >= index.boundary
-                && (before.Unix.st_size > index.boundary
-                    || (index.modified = before.Unix.st_mtime && index.changed = before.Unix.st_ctime)) -> Some index
-            | Some _ | None -> None in
-          let from, rows, retired, line_no = match cached with
-            | Some index -> index.boundary, index.rows, index.retired, index.line_no
-            | None -> 0, Id_map.empty, Id_map.empty, 1 in
-          let (reading, line_no), boundary = Fs_compat.fold_appended_lines
-            ~path ~from ~init:(Ok (rows, retired), line_no)
-            ~f:(fun (reading, line_no) line ->
-              let reading = Result.bind reading (fun (rows, retired) ->
-                match parse_event_line ~path ~line_no line with
-                | Error detail -> Error detail
-                | Ok (Some (Live (Register r))) ->
-                  Ok
-                    ( Id_map.add r.id {id=r.id;started_at=r.started_at;
-                        registration=r.registration;status=Running} rows
-                    , Id_map.remove r.id retired )
-                | Ok (Some (Retired_register r)) ->
-                  Ok (Id_map.remove r.id rows, Id_map.add r.id () retired)
-                | Ok (Some (Live (Complete c))) ->
-                  (match Id_map.find_opt c.id rows with
-                   | Some entry ->
-                     Ok (Id_map.add c.id {entry with status=Completed c.completion} rows, retired)
-                   | None ->
-                     if Id_map.mem c.id retired then Ok (rows, retired)
-                     else Error "completion has no matching registration")
-                | Ok None -> Ok (rows, retired)) in
-              reading, line_no + 1) in
-          let after = Unix.stat path in
-          if before.Unix.st_dev <> after.Unix.st_dev || before.Unix.st_ino <> after.Unix.st_ino
-             || before.Unix.st_size <> after.Unix.st_size || boundary <> after.Unix.st_size
-             || before.Unix.st_mtime <> after.Unix.st_mtime || before.Unix.st_ctime <> after.Unix.st_ctime
-          then Error "run history contains an incomplete or changing tail"
-          else Result.map (fun (rows, retired) ->
-            t.observer_index <- Some {device=after.Unix.st_dev;inode=after.Unix.st_ino;boundary;
-              modified=after.Unix.st_mtime;changed=after.Unix.st_ctime;line_no;rows;retired};
-            match Id_map.find_opt id rows with
-            | Some ({status=Completed _;_} as entry) -> Some entry
-            | Some {status=Running;_} | None -> None) reading
-        with
-        | Eio.Cancel.Cancelled _ as exn -> raise exn
-        | exn -> Error (Printexc.to_string exn))
-  ;;
-
-  let fold_replay_entries ?(retain_completed_history = false) path =
+  let fold_replay_entries path =
     let unread =
       { retained_snapshot = empty_snapshot
       ; retained_entries = []
@@ -1295,30 +1231,25 @@ module Make (Payload : Payload) = struct
     then unread
     else (
       try
-        let (snap, rows, retired_rows, _registered, retired, malformed, retired_registrations, retired_completions, line_no), boundary =
+        let (snap, rows, retired_rows, retired, malformed, retired_registrations, retired_completions, line_no), boundary =
           Fs_compat.fold_appended_lines
             ~path
             ~from:0
-            ~init:(empty_snapshot, Id_map.empty, [], Id_map.empty, Id_map.empty, [], 0, 0, 1)
-            ~f:(fun (snap, rows, retired_rows, registered, retired, malformed, retired_registrations, retired_completions, line_no) line ->
+            ~init:(empty_snapshot, Id_map.empty, [], Id_map.empty, [], 0, 0, 1)
+            ~f:(fun (snap, rows, retired_rows, retired, malformed, retired_registrations, retired_completions, line_no) line ->
               match parse_event_line ~path ~line_no line with
               | Ok None ->
-                snap, rows, retired_rows, registered, retired, malformed, retired_registrations, retired_completions, line_no + 1
+                snap, rows, retired_rows, retired, malformed, retired_registrations, retired_completions, line_no + 1
               | Ok (Some (Retired_register { id; _ })) ->
-                let snap = remove_existing_id snap id in
-                let rows = if retain_completed_history then Id_map.empty else Id_map.remove id rows in
-                let retired_rows = if retain_completed_history then [] else line_no :: retired_rows in
-                ( snap
-                , rows
-                , retired_rows
-                , Id_map.remove id registered
+                ( remove_existing_id snap id
+                , Id_map.remove id rows
+                , line_no :: retired_rows
                 , Id_map.add id () retired
                 , malformed
                 , retired_registrations + 1
                 , retired_completions
                 , line_no + 1 )
               | Ok (Some (Live (Register { id; started_at; registration }))) ->
-                let registered = Id_map.add id () registered in
                 let retired = Id_map.remove id retired in
                 let shed_reg = Payload.shed_registration registration in
                 let entry =
@@ -1330,79 +1261,59 @@ module Make (Payload : Payload) = struct
                 in
                 let snap, _delta =
                   upsert_snapshot
-                    ~enforce_retention:retain_completed_history
+                    ~enforce_retention:false
                     ~payload_shed:(shed_reg != registration)
                     snap
                     entry
                 in
                 let rows =
-                  if retain_completed_history
-                  then Id_map.empty
-                  else Id_map.add id { registration_row = line_no; completion_row = None } rows
+                  Id_map.add id { registration_row = line_no; completion_row = None } rows
                 in
-                snap, rows, retired_rows, registered, retired, malformed, retired_registrations, retired_completions, line_no + 1
+                snap, rows, retired_rows, retired, malformed, retired_registrations, retired_completions, line_no + 1
               | Ok (Some (Live (Complete { id; completion }))) ->
-                (* Track all valid registrations, independently of projection
-                   retention. Paired retired completions are preserved in-place
-                   and counted separately; a true orphan prevents
+                (* The fold evicts nothing, so [snap] holds every registration
+                   read so far. Paired retired completions are preserved
+                   in-place and counted separately; a true orphan prevents
                    compaction/sweep and cannot disappear before a later strict
                    conditional transaction. *)
-                if Id_map.mem id registered
-                then (
-                  let snap =
-                    match Id_map.find_opt id snap.by_id with
-                    | Some stored ->
-                      let shed_comp = Payload.shed_completion completion in
-                      let updated =
-                        { stored.entry with
-                          status = Completed shed_comp
-                        }
-                      in
-                      fst
-                        (upsert_snapshot
-                           ~enforce_retention:retain_completed_history
-                           ~preserve_seq:true
-                           ~payload_shed:(stored.payload_shed || shed_comp != completion)
-                           snap
-                           updated)
-                    | None ->
-                      Log.Misc.warn "%s: replay skipped completion for unknown id %s" Payload.name id;
-                      snap
-                  in
-                  let rows =
-                    if retain_completed_history
-                    then Id_map.empty
-                    else
-                      Id_map.update
-                        id
-                        (Option.map (fun source -> { source with completion_row = Some line_no }))
-                        rows
-                  in
-                  snap, rows, retired_rows, registered, retired, malformed, retired_registrations, retired_completions, line_no + 1)
-                else if Id_map.mem id retired
-                then (
-                  let retired_rows = if retain_completed_history then [] else line_no :: retired_rows in
-                  ( snap
-                  , rows
-                  , retired_rows
-                  , registered
-                  , retired
-                  , malformed
-                  , retired_registrations
-                  , retired_completions + 1
-                  , line_no + 1 ))
-                else (
-                  let malformed =
-                    Printf.sprintf "%s:%d: completion has no matching registration" path line_no
-                    :: malformed
-                  in
-                  Log.Misc.warn "%s: replay skipped completion for unknown id %s" Payload.name id;
-                  snap, rows, retired_rows, registered, retired, malformed, retired_registrations, retired_completions, line_no + 1)
+                (match Id_map.find_opt id snap.by_id with
+                 | Some stored ->
+                   let shed_comp = Payload.shed_completion completion in
+                   let snap, _delta =
+                     upsert_snapshot
+                       ~enforce_retention:false
+                       ~preserve_seq:true
+                       ~payload_shed:(stored.payload_shed || shed_comp != completion)
+                       snap
+                       { stored.entry with status = Completed shed_comp }
+                   in
+                   let rows =
+                     Id_map.update
+                       id
+                       (Option.map (fun source -> { source with completion_row = Some line_no }))
+                       rows
+                   in
+                   snap, rows, retired_rows, retired, malformed, retired_registrations, retired_completions, line_no + 1
+                 | None when Id_map.mem id retired ->
+                   ( snap
+                   , rows
+                   , line_no :: retired_rows
+                   , retired
+                   , malformed
+                   , retired_registrations
+                   , retired_completions + 1
+                   , line_no + 1 )
+                 | None ->
+                   let malformed =
+                     Printf.sprintf "%s:%d: completion has no matching registration" path line_no
+                     :: malformed
+                   in
+                   Log.Misc.warn "%s: replay skipped completion for unknown id %s" Payload.name id;
+                   snap, rows, retired_rows, retired, malformed, retired_registrations, retired_completions, line_no + 1)
               | Error message ->
                 ( snap
                 , rows
                 , retired_rows
-                , registered
                 , retired
                 , message :: malformed
                 , retired_registrations
@@ -1451,9 +1362,9 @@ module Make (Payload : Payload) = struct
         unread)
   ;;
 
-  let replay_with_policy ~retain_completed_history path =
+  let replay path =
     let existed = Fs_compat.file_exists path in
-    let snapshot = fold_replay_entries ~retain_completed_history path in
+    let snapshot = fold_replay_entries path in
     if snapshot.retired_registrations > 0 || snapshot.retired_completions > 0
     then
       Log.Misc.info
@@ -1469,16 +1380,14 @@ module Make (Payload : Payload) = struct
          Payload.name
          (List.length errors)
          first);
-    if not retain_completed_history && snapshot.reached_end && snapshot.malformed = [] && Payload.completed_retention <> `All
+    if snapshot.reached_end && snapshot.malformed = [] && Payload.completed_retention <> `All
     then (
       (* See [compact_replay_log]: it reports failure; replay still publishes the parsed state. *)
       ignore (compact_replay_log path snapshot));
     { state = Atomic.make snapshot.retained_snapshot
     ; path = Some path
     ; mutation_mutex = Cross_context_mutex.create ()
-    ; observer_index = None
     ; retired_ids = snapshot.retired_ids
-    ; retain_completed_history
     ; replay_status =
         if not existed then Log_absent
         else Replayed
@@ -1492,17 +1401,11 @@ module Make (Payload : Payload) = struct
     }
   ;;
 
-  let replay path = replay_with_policy ~retain_completed_history:false path
-  let replay_with_retained_history path =
-    replay_with_policy ~retain_completed_history:true path
-
   let compact_live_log_locked t =
     match t.path with
     | None -> Skipped_volatile
     | Some path ->
-      if t.retain_completed_history
-      then Skipped_retained_history
-      else if Payload.completed_retention = `All
+      if Payload.completed_retention = `All
       then Skipped_unbounded_retention
       else (
         match t.replay_status with
@@ -1637,7 +1540,6 @@ module Make (Payload : Payload) = struct
                        in
                        match write_result with
                        | Ok () ->
-                         t.observer_index <- None;
                          Fs_compat.invalidate_cached_writer path;
                          Compacted
                        | Error failure ->
@@ -1645,7 +1547,6 @@ module Make (Payload : Payload) = struct
                            match failure.Fs_compat.stage with
                            | Fs_compat.Before_rename -> false
                            | Fs_compat.After_rename ->
-                             t.observer_index <- None;
                              Fs_compat.invalidate_cached_writer path;
                              true
                          in

@@ -41,7 +41,6 @@ ROUTES: list[tuple[str, str, str]] = [
     ("Gate", "#approvals", "06-gate"),
     ("Schedule", "#schedule", "07-schedule"),
     ("Board", "#board", "08-board"),
-    ("Fusion", "#fusion", "09-fusion"),
     ("Logs", "#logs", "10-logs"),
     ("IDE", "#code?section=ide-shell", "11-ide"),
     ("Connectors", "#connectors?section=connector-status", "12-connectors"),

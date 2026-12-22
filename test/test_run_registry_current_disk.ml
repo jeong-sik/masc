@@ -78,11 +78,7 @@ let test_readiness () = with_path (fun _ path ->
   let unopened = R.create ~path () in
   register unopened (`String "real bytes"); complete unopened (`String "real result");
   check_error "create cannot borrow disk authority from its live projection" "not initialized"
-    (R.read_current_from_log unopened ~id:"original");
-  check bool "legacy completion lookup preserves its create contract" true
-    (match R.completed_from_log unopened ~id:"original" with
-     | Ok (Some entry) -> (match entry.status with R.Completed _ -> true | Running -> false)
-     | Ok None | Error _ -> false))
+    (R.read_current_from_log unopened ~id:"original"))
 
 let test_missing_is_read_only () = with_path (fun directory path ->
   let registry = R.replay path in
@@ -122,7 +118,7 @@ let test_disk_running_is_not_replay_projection () = with_path (fun _ path ->
   let registry = R.replay path in
   register registry (`String "retained input");
   let bytes = load path in
-  let restarted = R.replay_with_retained_history path in
+  let restarted = R.replay path in
   (match R.get_metadata restarted ~id:"original" with
    | Some {status=R.Completed _;_} -> ()
    | Some {status=R.Running;_} | None -> fail "fixture did not create a restart projection");
@@ -132,13 +128,12 @@ let test_disk_running_is_not_replay_projection () = with_path (fun _ path ->
 let test_prefix_rewrite_is_fresh () = with_path (fun _ path ->
   let registry = R.replay path in
   register registry (`String "first"); complete registry (`String "answer");
-  ignore (R.completed_from_log registry ~id:"original");
   ignore (selected registry);
   let inode = (Unix.stat path).st_ino in
   write path (register_row "original" (`String "other") ^ complete_row "original" (`String "answer")
     ^ register_row "another" `Null);
   check int "fixture rewrites and extends the same inode" inode (Unix.stat path).st_ino;
-  check json "fresh read does not reuse an append-prefix cache" (`String "other") (selected registry).registration)
+  check json "the read follows the rewritten bytes" (`String "other") (selected registry).registration)
 
 let test_io_is_not_absence () = with_path (fun directory path ->
   write path "regular parent";
@@ -199,15 +194,6 @@ let test_startup_orphan_cannot_be_compacted_away () = with_path (fun _ path ->
      | Ok () | Error (Current_source_unavailable (Volatile_store | Not_initialized | Non_regular_history _
          | Invalid_history _ | Incomplete_history | Snapshot_changed | Read_failed _ | Read_cleanup_failed _)
          | Decision_refused _ | Invalid_change _ | Publication_failed _) -> false))
-let test_retained_history_late_terminal_has_original_registration () = with_path (fun _ path ->
-  let module B = Run_registry_core.Make (struct include Payload let completed_retention=`Latest 1 end) in
-  write path (register_row "old" `Null ^ complete_row "old" `Null
-    ^ register_row "new" `Null ^ complete_row "new" `Null ^ complete_row "old" (`String "late"));
-  let registry=B.replay_with_retained_history path in
-  check bool "retention eviction is not an orphaned lifecycle" true
-    (match B.replay_status registry with
-     | Run_registry_core.Replayed report -> report.malformed_lines=0 && report.reached_end
-     | Not_replayed | Log_absent -> false))
 
 module Retired_payload = struct
   include Payload
@@ -345,24 +331,16 @@ let test_retired_pair_is_counted_and_compacted_while_preserving_active () = with
   check bool "reboot emits no per-id unknown completion warning" false
     (contains_substring ~needle:"replay skipped completion for unknown id" second_logs))
 
-let test_retired_pair_with_retained_history_allows_strict_reads () = with_path (fun _ path ->
+let test_retired_pair_allows_strict_reads () = with_path (fun _ path ->
   write path
     (register_row "retired-1" (retired_reg "workspace_memory_curator")
      ^ register_row "active-1" (active_reg "a1")
      ^ complete_row "active-1" (`String "out-1"));
-  let registry = RT.replay_with_retained_history path in
-  (match RT.completed_from_log registry ~id:"active-1" with
-   | Ok (Some { status = RT.Completed (`String "out-1"); _ }) -> ()
-   | _ -> fail "active-1 completion should be readable before retired completion arrives");
-  (* Append retired completion later to exercise incremental observer_index.retired *)
+  let registry = RT.replay path in
+  (* The retired completion arrives after the replay. *)
   let channel = open_out_gen [Open_append; Open_binary] 0o600 path in
   output_string channel (complete_row "retired-1" (`String "late-retired-out"));
   close_out channel;
-  check bool "retired completion returns Ok None in completed_from_log" true
-    (RT.completed_from_log registry ~id:"retired-1" = Ok None);
-  (match RT.completed_from_log registry ~id:"active-1" with
-   | Ok (Some { status = RT.Completed (`String "out-1"); _ }) -> ()
-   | _ -> fail "active-1 completion remains readable after retired completion");
   check bool "retired id returns Ok None in read_current_from_log" true
     (RT.read_current_from_log registry ~id:"retired-1" = Ok None);
   check bool "reconcile_current confirms active-1 despite retained retired rows" true
@@ -489,10 +467,6 @@ let test_live_compaction_preserves_retired_pairs () = with_path (fun _ path ->
     ^ complete_row "active-2" (`String "out-2")
   in
   write path (retired_rows ^ active_1_rows ^ active_2_rows);
-  let retained = RT.replay_with_retained_history path in
-  (match RT.compact_retained_log retained with
-   | Run_registry_core.Skipped_retained_history -> ()
-   | _ -> fail "replay_with_retained_history must refuse live compaction");
   let registry = RT.replay path in
   RT.register registry ~id:"active-3" ~started_at:4. ~registration:(active_reg "a3");
   (match RT.complete registry ~id:"active-3" ~completion:(`String "out-3") with
@@ -557,18 +531,17 @@ let test_live_compaction_refuses_unsafe_states () =
 let () = run "strict current registry disk observation" ["current history",[
   test_case "live compaction drops evicted and preserves running and retained rows" `Quick
     test_live_compaction_drops_evicted_and_preserves_running_and_retained;
-  test_case "live compaction preserves retired pairs and respects retained history" `Quick
+  test_case "live compaction preserves retired pairs" `Quick
     test_live_compaction_preserves_retired_pairs;
   test_case "live compaction refuses volatile, unbounded, incomplete, torn, and malformed logs" `Quick
     test_live_compaction_refuses_unsafe_states;
   test_case "registration order is not the clock's" `Quick test_registration_order_is_not_the_clocks;
   test_case "startup orphan cannot disappear before strict publication" `Quick test_startup_orphan_cannot_be_compacted_away;
-  test_case "retention eviction does not orphan a valid late terminal" `Quick test_retained_history_late_terminal_has_original_registration;
   test_case "retired registration and completion pairs are counted and compacted cleanly" `Quick test_retired_pair_is_counted_and_compacted_while_preserving_active;
-  test_case "retained retired rows allow strict reads and incremental observer lookup" `Quick test_retired_pair_with_retained_history_allows_strict_reads;
+  test_case "retained retired rows allow strict reads" `Quick test_retired_pair_allows_strict_reads;
   test_case "true orphans and corrupted retired rows remain malformed" `Quick test_true_orphan_and_corrupted_retired_row_remain_malformed;
   test_case "full registration, terminal, reset and available null" `Quick test_full_lifecycle;
-  test_case "volatile/uninitialized and legacy lookup contracts" `Quick test_readiness;
+  test_case "volatile and uninitialized stores are refused" `Quick test_readiness;
   test_case "absent and empty reads never create or chmod" `Quick test_missing_is_read_only;
   test_case "unrelated damage and partial tails refuse without repair" `Quick test_current_damage_refuses_all;
   test_case "incomplete startup remains explicit" `Quick test_incomplete_startup_is_not_erased;

@@ -524,8 +524,7 @@ val init_default_strict : config_path:string -> (unit, string) result
 (** Fail-closed startup entry point: {!init_default} plus the capability check
     on the materialized runtime list. Rejects ([Error]) a binding whose model
     the AGENT_CORE catalog does not carry and whose runtime block declares no
-    capabilities of its own. Used by strict validation callers such as fusion
-    run. *)
+    capabilities of its own. *)
 
 val init_default_strict_report :
   config_path:string -> (unit, strict_init_error) result
@@ -1377,8 +1376,6 @@ val rename_runtime_lane :
     What the rename does not reach:
     - A Fusion run already in progress resolves each seat when it reaches it,
       so a rename during the run can fail that run's judge.
-    - Routes passed as Fusion tool arguments are not in runtime.toml and are
-      not rewritten.
     - A rewritten seat line loses its trailing comment, as any value
       {!Fusion_config_writer} rewrites does. *)
 

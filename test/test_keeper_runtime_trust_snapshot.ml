@@ -399,6 +399,94 @@ let test_older_legacy_decision () =
   check_effect_turn ~turn:7 ~code:"success" (observe ())
 ;;
 
+let test_side_events_do_not_close_turns () =
+  let name = "activity-after-receipt" in
+  with_turn_sources name @@ fun config trace append observe ->
+  write_completed_decision config name ~trace 6 ~ts:1_700_000_000.;
+  append (effect_receipt ~trace ~turn:7 ~ended_at:"2026-06-01T00:00:07Z"
+    ~reason:"terminal_effect_failed" ~code:"hold");
+  List.iter
+    (fun event ->
+      Masc.Keeper_types_support.append_decision_record config name
+        (`Assoc [ "event", `String event; "ts_unix", `Float 2_000_000_000.
+                ; "keeper_turn_id", `Int 8; "trace_id", `String trace ]);
+      let pair = observe () in
+      check_effect_turn ~turn:7 ~code:"hold" pair;
+      Alcotest.(check int) "the latest decision is a turn" 6
+        Yojson.Safe.Util.(snd pair |> member "latest_decision" |> member "turn_id" |> to_int))
+    [ "memory_search"; "tool_exec"; "post_turn_eval"; "future_event" ]
+;;
+
+let test_decision_review_without_receipt () =
+  let name = "decision-only-effect" in
+  with_turn_sources name @@ fun config trace append observe ->
+  append (effect_receipt ~trace ~turn:7 ~ended_at:"2026-06-01T00:00:07Z"
+    ~reason:"terminal_effect_failed" ~code:"prior");
+  let terminal =
+    Masc.Keeper_turn_terminal.of_disposition ~source:"typed_error"
+      (Masc.Keeper_turn_disposition.Effect_review_required
+         { reason = Tool_correction_lost; code = "current" })
+  in
+  Masc.Keeper_types_support.append_decision_record config name
+    (`Assoc [ "event", `String "turn"; "ts_unix", `Float 2_000_000_000.
+            ; "trace_id", `String trace; "turn_id", `Int 8
+            ; "terminal_reason", Masc.Keeper_turn_terminal.to_json terminal ]);
+  let summary, full = observe () in
+  let open Yojson.Safe.Util in
+  List.iter (fun json ->
+    Alcotest.(check string) "an explicit decision review keeps its alert" "Alert"
+      (json |> member "disposition" |> to_string);
+    Alcotest.(check bool) "the decision carries no receipt" true
+      (json |> member "operator_disposition" = `Null);
+    Alcotest.(check bool) "actionable" true (json |> member "needs_attention" |> to_bool))
+    [summary; full];
+  check_effect_turn ~turn:8 ~code:"current" (summary, full)
+;;
+
+let test_precision_of_legacy_clock () =
+  let name = "two-clocks" in
+  with_turn_sources name @@ fun config trace append observe ->
+  let ended_at = "2026-06-01T00:00:07Z" in
+  let second = Option.get (Masc_domain.parse_iso8601_opt ended_at) in
+  write_completed_decision config name 5 ~ts:(second +. 0.5);
+  append (effect_receipt ~trace ~turn:7 ~ended_at ~reason:"terminal_effect_failed" ~code:"held");
+  check_effect_turn ~turn:7 ~code:"held" (observe ())
+;;
+
+let test_ambiguous_receipt_turn () =
+  let name = "ambiguous-number" in
+  with_turn_sources name @@ fun config trace append observe ->
+  write_completed_decision config name ~trace 7 ~ts:1_700_000_000.;
+  append (("turn_count", `Int 6) ::
+    effect_receipt ~trace ~turn:8 ~ended_at:"2026-06-01T00:00:08Z"
+      ~reason:"terminal_effect_failed" ~code:"held");
+  let summary, full = observe () in
+  let open Yojson.Safe.Util in
+  List.iter (fun json ->
+    Alcotest.(check string) "an ambiguous number cannot hide the later alert" "Alert"
+      (json |> member "disposition" |> to_string)) [summary; full];
+  Alcotest.(check bool) "no invented current number" true (member "turn_id" full = `Null);
+  full |> member "causal_timeline" |> to_list |> List.iter (fun event ->
+    Alcotest.(check bool) "no ambiguous number in the timeline" true
+      (member "keeper_turn_id" event = `Null))
+;;
+
+let test_old_trace_is_history () =
+  let name = "keeper-recreated" in
+  with_turn_sources name @@ fun config _ append observe ->
+  write_completed_decision config name ~trace:"retired" 7 ~ts:1_700_000_000.;
+  append (effect_receipt ~trace:"retired" ~turn:8 ~ended_at:"2026-06-01T00:00:08Z"
+    ~reason:"terminal_effect_failed" ~code:"earlier");
+  let _, full = observe () in
+  let open Yojson.Safe.Util in
+  Alcotest.(check bool) "a new trace has no observed model" true (member "active_model" full = `Null);
+  Alcotest.(check bool) "a new trace has no observed number" true (member "turn_id" full = `Null);
+  Alcotest.(check bool) "a retired trace cannot supply a current terminal result"
+    true (member "latest_terminal_reason" full = `Null);
+  Alcotest.(check string) "the previous trace remains available" "retired"
+    (full |> member "latest_receipt" |> member "trace_id" |> to_string)
+;;
+
 let test_active_blocker_overrides_success_until_cleared () =
   Eio_main.run @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
@@ -1731,6 +1819,11 @@ let () =
             (test_new_decision_wins ~during_pending:true)
         ; Alcotest.test_case "a receipt without its terminal code" `Quick test_missing_review_code
         ; Alcotest.test_case "legacy rows use recorded time" `Quick test_older_legacy_decision
+        ; Alcotest.test_case "side events do not close a turn" `Quick test_side_events_do_not_close_turns
+        ; Alcotest.test_case "the decision alone carries the review" `Quick test_decision_review_without_receipt
+        ; Alcotest.test_case "clock precision on legacy rows" `Quick test_precision_of_legacy_clock
+        ; Alcotest.test_case "no decision from duplicate identity" `Quick test_ambiguous_receipt_turn
+        ; Alcotest.test_case "a previous trace is history" `Quick test_old_trace_is_history
         ; Alcotest.test_case "historical candidate evidence survives trust and compact projections"
             `Quick test_historical_runtime_observation_projections
         ; Alcotest.test_case "trust follows structured blocker state" `Quick

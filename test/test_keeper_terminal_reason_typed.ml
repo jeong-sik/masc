@@ -1828,6 +1828,8 @@ streaming = true
            (* The fallback receipt projection must agree even if no decision
               row was retained. The full stop cause remains separately visible. *)
            let receipt = { base_receipt with keeper_name = name; outcome = `Ok;
+             trace_id = Keeper_id.Trace_id.to_string updated.runtime.trace_id;
+             turn_count = Some 1;
              runtime_outcome = R.Runtime_completed; stop_reason = Some stop_reason;
              terminal_reason = R.terminal_reason_of_stop_reason stop_reason } in
            let json = R.to_json receipt in

@@ -243,7 +243,7 @@ let report_decision_log_read_drop ~reason ~path ~detail =
     ~path
     ~detail
 
-(* The newest object row in the tail of the Keeper's decision record, read
+(* The newest turn in the tail of the Keeper's mixed decision record, read
    from the file. This is the read of the kept row
    ([Keeper_row_facts.newest_decision]): it fails rather than answer [None]
    for a file it could not read. *)
@@ -274,6 +274,7 @@ let latest_decision_result ~(config : Workspace.config) ~(keeper_name : string) 
        |> List.find_map (fun (index, line) ->
          match Keeper_row_facts.decision_line line with
          | Keeper_row_facts.Decision_row json -> Some json
+         | Keeper_row_facts.Other_event -> None
          | Keeper_row_facts.Not_json detail ->
            let reason =
              match index, completion with
@@ -413,7 +414,7 @@ let approval_queue_unavailable_timeline_event ~observed_at_unix
             ("observation_only", `Bool false);
           ])
 
-let execution_summary_json ~(meta : Keeper_meta_contract.keeper_meta) ~(turn : Turn.t) =
+let execution_summary_json ~(meta : Keeper_meta_contract.keeper_meta) ~(turn : Turn.t) ~receipt_row =
   let latest_receipt = Option.map (fun row -> row.Keeper_execution_receipt.json) turn.receipt in
   let sandbox_kind =
     match latest_receipt with
@@ -484,9 +485,11 @@ let execution_summary_json ~(meta : Keeper_meta_contract.keeper_meta) ~(turn : T
     [
       ("completion_contract_result", Json_util.string_opt_to_json completion_contract_result);
       ( "runtime_lane_observation",
-        match turn.receipt with
+        (* A prior lane observation carries its own trace and turn, even
+           when it cannot supply a model for the current trace. *)
+        match receipt_row with
         | None -> `Null
-        | Some row ->
+        | Some (row : Keeper_execution_receipt.observed_row) ->
             Keeper_execution_receipt.runtime_lane_observation_to_yojson (Lazy.force row.lane) );
       ( "provider_attempt_count",
         match runtime_attempt_count with
@@ -580,7 +583,7 @@ type 'entries raw_observations =
   ; turn : Turn.t
   ; latest_decision : Yojson.Safe.t option
   ; latest_tool_call : Yojson.Safe.t option
-  ; latest_receipt : Yojson.Safe.t option
+  ; receipt_row : Keeper_execution_receipt.observed_row option
   ; latest_approval_audit : Yojson.Safe.t option
   ; pending_approval_projection : 'entries pending_approval_projection
   ; runtime_blocker : Keeper_status_bridge.runtime_blocker_observation option
@@ -617,9 +620,6 @@ let collect_raw_observations ~read_pending ~read_approval_audit
   let { Keeper_status_bridge.blocker = runtime_blocker; fault; keepalive_running; receipt } =
     Keeper_status_bridge.read_runtime config meta ~registry_entry
   in
-  let latest_receipt =
-    Option.map (fun row -> row.Keeper_execution_receipt.json) receipt.row
-  in
   let turn =
     Turn.select ~trace_id:(Keeper_id.Trace_id.to_string meta.runtime.trace_id)
       ~decision:latest_decision ~receipt:receipt.row
@@ -637,7 +637,7 @@ let collect_raw_observations ~read_pending ~read_approval_audit
     ; turn
     ; latest_decision
     ; latest_tool_call
-    ; latest_receipt
+    ; receipt_row = receipt.row
     ; latest_approval_audit
     ; pending_approval_projection
     ; runtime_blocker
@@ -678,7 +678,7 @@ let project_turn ~meta (raw : _ raw_observations) =
     trust_model_json_fields model
     @ [ "approval_queue_state", raw.pending_approval_projection.state
       ; "approval", approval
-      ; "execution", execution_summary_json ~meta ~turn:raw.turn
+      ; "execution", execution_summary_json ~meta ~turn:raw.turn ~receipt_row:raw.receipt_row
       ; "latest_terminal_reason", Option.fold ~none:`Null ~some:Keeper_turn_terminal.to_json terminal
       ; "latest_next_action", Json_util.string_opt_to_json next_action
       ]
@@ -934,7 +934,7 @@ let snapshot_json_of_raw ~(meta : keeper_meta) (raw : raw_snapshot) =
        ; ( "latest_tool_call"
          , Option.value ~default:`Null observations.latest_tool_call )
        ; ( "latest_receipt"
-         , Option.value ~default:`Null observations.latest_receipt )
+         , Option.fold ~none:`Null ~some:(fun row -> row.Keeper_execution_receipt.json) observations.receipt_row )
        ; ("latest_causal_event", latest_causal_event)
        ; ("causal_timeline", causal_timeline)
        ; ( "last_event_bus_correlation"

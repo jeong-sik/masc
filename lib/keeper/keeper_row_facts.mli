@@ -1,12 +1,12 @@
 (** The facts of a Keeper's row that are kept in memory beside a file that is
     not a [Dated_jsonl] store (RFC "Keeper row facts are kept in memory by
-    their writers", section 3.2). There is one: the newest row of the
-    Keeper's decision record.
+    their writers", section 3.2). There is one: the newest turn decision in the
+    Keeper's mixed event record.
 
     {1 The newest decision row}
 
     The value is what the record's reader answers from the file: the newest
-    row that is a JSON object within the record's last
+    turn decision within the record's last
     {!decision_window_lines} lines and {!decision_window_bytes} bytes, and
     [None] when there is none or no file.
 
@@ -27,9 +27,16 @@ val decision_window_bytes : int
 val decision_window_lines : int
 (** How many of the record's last lines its reader looks at. *)
 
+(** A missing or repeated field provides no identity, even if both
+    occurrences of the same key carry the same value. *)
+val unique_member : string -> Yojson.Safe.t -> Yojson.Safe.t option
+val turn_number : string -> Yojson.Safe.t -> int option
+val trace_id : Yojson.Safe.t -> string option
+
 (** One line of the record, as its reader takes it. *)
 type decision_line =
-  | Decision_row of Yojson.Safe.t  (** A JSON object. *)
+  | Decision_row of Yojson.Safe.t  (** A turn, including an untagged legacy turn. *)
+  | Other_event  (** An auxiliary row, for example a tool call or a memory search. *)
   | Not_json of string  (** What the parser said. *)
   | Not_an_object
 
@@ -64,7 +71,7 @@ val appending_decision : path:string -> row:string -> (unit -> appended) -> unit
     around it. [row] is the text that goes to disk.
 
     The cell is seen before [append] runs and settled after it. A filled
-    cell takes the row when the row is a JSON object that, with its newline,
+    cell takes the row when the row is a turn decision that, with its newline,
     is at least one byte shorter than the reader's window: that is the
     newest row a read then finds. For any other row the cell is forgotten and the next reader reads
     the file. Blank rows and literal line breaks raise [Invalid_argument]

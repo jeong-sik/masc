@@ -387,8 +387,8 @@ let receipt_timeline_event receipt =
       in
       Some
         (timeline_event_json
-           ?trace_id:(json_string_opt_member "trace_id" receipt)
-           ?keeper_turn_id:(json_int_opt_member "turn_count" receipt)
+           ?trace_id:(Keeper_row_facts.trace_id receipt)
+           ?keeper_turn_id:(Keeper_row_facts.turn_number "turn_count" receipt)
            ?task_id:(json_string_opt_member "current_task_id" receipt)
            ~goal_ids:(goal_ids_of_json receipt)
            ~ts_unix ~kind:"execution_receipt"

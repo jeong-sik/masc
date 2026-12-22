@@ -143,12 +143,16 @@ let link
     Exchange.identity ~get ~post cache ~now:instant ~now_ms client ~code ~nonce:taken.nonce
     |> Result.map_error (fun error -> Exchange_failed error)
   in
-  (* The exchange took up to three requests to Slack. The zone checks the
-     person when it writes the link, and not the session, so the session is
-     judged again here: one that ended meanwhile writes no link. *)
+  (* Stop early after a slow exchange. Drawing a link id, waiting for
+     the writer and settling a previous record may all follow. The writer
+     therefore checks the same session against its own state and clock. *)
   let* () = still_bound zone ~now_ms:(ms_of (now ())) taken ~browser in
+  let guard state ~at_ms =
+    Result.map_error (fun cause -> Not_bound cause)
+      (bound state ~now_ms:at_ms taken ~browser)
+  in
   let record result =
-    Result.map_error (fun error -> Link_refused error) result
+    Result.map_error (fun error -> Link_refused error) result |> Result.join
   in
   let* (_ : Authz_types.Slack_link_id.t) =
     match taken.return_to with
@@ -165,13 +169,15 @@ let link
         check (Authz_types.Slack_team_id.equal expected.team_id (Oidc_slack.team_id identity))
           Workspace_differs
       in
-      let* registered =
-        record (Authz_slack_link.register_owner zone ~person:taken.person ~engine_name
-                  ~installation_matches ~draw identity)
+      let guard_owner state ~at_ms =
+        let* () = guard state ~at_ms in
+        check (installation_matches ()) Installation_changed
       in
-      Option.to_result ~none:Installation_changed registered
+      record (Authz_slack_link.register_owner zone ~person:taken.person ~engine_name
+                ~guard:guard_owner ~draw identity)
     | Transaction.Slack_link.Page | Transaction.Slack_link.Dashboard ->
-      record (Authz_slack_link.link zone ~person:taken.person ~draw (Slack_account.of_id_token identity))
+      record (Authz_slack_link.link_if zone ~person:taken.person ~guard ~draw
+                (Slack_account.of_id_token identity))
   in
   Ok ()
 ;;

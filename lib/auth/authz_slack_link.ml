@@ -37,7 +37,7 @@ let commit zone ~person event =
 (* An id that the snapshot already names, live or unlinked, is drawn again. On
    the last attempt it goes to the zone all the same, which refuses it as
    used. *)
-let link zone ~person ~draw account =
+let prepare_link zone ~person ~draw account =
   let team_id = Slack_account.team_id account in
   let slack_user_id = Slack_account.slack_user_id account in
   let rec go left =
@@ -48,17 +48,32 @@ let link zone ~person ~draw account =
     if Authz_slack_link_state.mem slack_links link_id && left > 1
     then go (left - 1)
     else
-      Result.map
-        (fun (_ : Authz_zone.committed) -> link_id)
-        (commit
-           zone
-           ~person
-           (Authz_slack_link_event.Linked { link_id; user_id = person; team_id; slack_user_id }))
+      Ok (link_id, Authz_slack_link_event.Linked { link_id; user_id = person; team_id; slack_user_id })
   in
   go attempts
 ;;
 
-let register_owner zone ~person ~engine_name ~installation_matches ~draw identity =
+let link zone ~person ~draw account =
+  let* link_id, event = prepare_link zone ~person ~draw account in
+  let* (_ : Authz_zone.committed) = commit zone ~person event in
+  Ok link_id
+;;
+
+let record_if zone ~person ~guard link_id event =
+  let* draft = draft ~person event in
+  let* checked =
+    Authz_zone.commit_if zone ~guard draft
+    |> Result.map_error (fun error -> Commit_failed error)
+  in
+  Ok (Result.map (fun (_ : Authz_zone.committed) -> link_id) checked)
+;;
+
+let link_if zone ~person ~guard ~draw account =
+  let* link_id, event = prepare_link zone ~person ~draw account in
+  record_if zone ~person ~guard link_id event
+;;
+
+let register_owner zone ~person ~engine_name ~guard ~draw identity =
   let team_id = Oidc_slack.team_id identity in
   let slack_user_id = Oidc_slack.slack_user_id identity in
   (* A prior account link can be reused only by the same verified author.
@@ -73,12 +88,7 @@ let register_owner zone ~person ~engine_name ~installation_matches ~draw identit
   let event =
     Authz_slack_link_event.Registered { engine_name; link_id; user_id = person; team_id; slack_user_id }
   in
-  let* draft = draft ~person event in
-  let* committed =
-    Authz_zone.commit_if zone ~guard:installation_matches draft
-    |> Result.map_error (fun error -> Commit_failed error)
-  in
-  Ok (Option.map (fun (_ : Authz_zone.committed) -> link_id) committed)
+  record_if zone ~person ~guard link_id event
 ;;
 
 let unlink zone ~person link_id =

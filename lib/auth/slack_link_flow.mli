@@ -80,18 +80,18 @@ type opened =
     ({!Authz_browser_session.authenticate}) except the secret, which the
     callback cannot read. It exchanges the code for the Slack account
     ({!Oidc_slack_exchange.identity}), checks the session again on a new
-    snapshot, and links the account to the sealed person
-    ({!Authz_slack_link.link}).
+    snapshot, and links the account to the sealed person only if the
+    session is still active at the record time.
 
-    The first check comes before the exchange, so a session that ended
-    spends no code. The second comes after it, because the zone checks the
-    person when it writes the link and not the session: a session that ended
-    during the exchange writes no link. An ordinary link refuses a
-    duplicate. A Keeper registration may reuse this person's own live
-    link after the dedicated sign-in. The zone checks the manager and
-    first-owner constraints again while committing the record. It checks
-    [installation] again just before the first write, so this lookup must
-    be a local read without blocking, yielding or taking locks.
+    The first check avoids spending a code after logout. A second check
+    catches changes during the exchange. The final guard runs with the
+    writer locks held so that a session that ended while waiting for the
+    writer cannot create a link or reserve a Keeper. An ordinary link
+    refuses a duplicate. A Keeper registration may reuse this person's
+    own live link after the dedicated sign-in. The zone checks the manager
+    and first-owner constraints again while committing the record.
+    [installation] must be a local read without blocking, yielding or
+    taking locks because it too runs in the final guard.
 
     [browser] is the person whose session cookie came with the callback, if
     one came and acts; another person is {!Browser_of_another}. Slack sends

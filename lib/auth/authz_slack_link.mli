@@ -49,19 +49,29 @@ val link
   -> Slack_account.t
   -> (Authz_types.Slack_link_id.t, error) result
 
+(** For a sign-in callback, check the sealed session under the writer
+    locks ({!Authz_zone.commit_if}). [Ok (Error reason)] means the guard
+    refused the write. A personal sign-in cannot claim a Keeper. *)
+val link_if
+  :  Authz_zone.t
+  -> person:Authz_types.User_id.t
+  -> guard:(Authz_state.t -> at_ms:int -> (unit, 'reason) result)
+  -> draw:(unit -> string)
+  -> Slack_account.t
+  -> ((Authz_types.Slack_link_id.t, 'reason) result, error) result
+
 (** Atomic first ownership of this Keeper through the verified Slack OIDC
     callback. A generic account link or a DM linking code cannot claim it.
-    [installation_matches] is a nonblocking check of the sealed installation
-    under the writer locks ({!Authz_zone.commit_if}). [Ok None] means that
-    the installation changed and no registration or link was written. *)
+    [guard] checks both the installation and the sealed session under the
+    writer locks, including when reusing an existing personal link. *)
 val register_owner
   :  Authz_zone.t
   -> person:Authz_types.User_id.t
   -> engine_name:Authz_types.Engine_name.t
-  -> installation_matches:(unit -> bool)
+  -> guard:(Authz_state.t -> at_ms:int -> (unit, 'reason) result)
   -> draw:(unit -> string)
   -> Oidc_slack.verified_identity
-  -> (Authz_types.Slack_link_id.t option, error) result
+  -> ((Authz_types.Slack_link_id.t, 'reason) result, error) result
 
 (** [unlink zone ~person link_id] ends a live link of [person], as the human
     principal [person]. *)

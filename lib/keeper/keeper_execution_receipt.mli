@@ -163,6 +163,7 @@ type operator_disposition_kind =
       [Reason_unmapped_runtime_state] and counts
       [ReceiptUnmappedDisposition]. *)
 
+val all_of_operator_disposition_kind : operator_disposition_kind list
 val operator_disposition_kind_to_string : operator_disposition_kind -> string
 val operator_disposition_kind_of_string : string -> operator_disposition_kind option
 
@@ -251,6 +252,7 @@ type operator_disposition_reason =
       [Reason_tool_correction_lost]; only the label differs. *)
   | Reason_unmapped_runtime_state
 
+val all_of_operator_disposition_reason : operator_disposition_reason list
 val operator_disposition_reason_to_string : operator_disposition_reason -> string
 (** The [operator_disposition_reason] field of the receipt JSON. *)
 
@@ -262,8 +264,9 @@ val receipt_operator_disposition :
   Yojson.Safe.t ->
   (operator_disposition_kind * operator_disposition_reason) option
 (** Parse the typed disposition and reason from a receipt JSON record.
-    Returns [Some (kind, reason)] when both are present and recognized;
-    [None] when either field is missing, null, or unrecognized. *)
+    Each field must occur exactly once. Only pairs that the writer can
+    produce are recognized. Missing, malformed and contradictory evidence
+    has no authority over the next turn. *)
 
 type intervention =
   | Review_effect of Keeper_terminal_reason.effect_review_reason

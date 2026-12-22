@@ -1078,18 +1078,33 @@ let disp_pair_to_string (d, r) =
     (R.operator_disposition_reason_to_string r)
 ;;
 
-let operator_disposition_kinds =
-  [ R.Disp_pass
-  ; R.Disp_fail_open_next_runtime
-  ; R.Disp_retry_later
-  ; R.Disp_pass_next_model
-  ; R.Disp_operator_action_required
-  ; R.Disp_effect_review_required
-  ; R.Disp_user_cancelled
-  ; R.Disp_skipped
-  ; R.Disp_unknown
-  ]
+let test_receipt_pair kind reason extras =
+  R.receipt_operator_disposition
+    (`Assoc ([ "operator_disposition", `String kind
+             ; "operator_disposition_reason", `String reason ] @ extras))
 ;;
+
+let () =
+  List.iter (fun (kind, reason) ->
+    check ("inconsistent receipt: " ^ kind ^ "/" ^ reason)
+      (test_receipt_pair kind reason [] = None))
+    [ "pass", "terminal_effect_failed"
+    ; "effect_review_required", "healthy"
+    ; "operator_action_required", "tool_correction_lost"
+    ; "retry_later", "authorization_refused"
+    ; "unknown", "healthy" ];
+  List.iter (fun (field, duplicate) ->
+    check ("duplicate " ^ field ^ " is ambiguous")
+      (test_receipt_pair "pass" "healthy" [field, `String duplicate] = None))
+    [ "operator_disposition", "pass"
+    ; "operator_disposition", "effect_review_required"
+    ; "operator_disposition_reason", "healthy"
+    ; "operator_disposition_reason", "terminal_effect_failed" ]
+;;
+
+(* The frozen classifier and the separate session-refusal cases give
+   an independent set of attainable pairs for the receipt reader. *)
+let expected_pairs = Hashtbl.create (List.length R.all_of_operator_disposition_reason)
 
 let () =
   List.iter
@@ -1104,7 +1119,7 @@ let () =
             "operator_disposition_kind_of_string round-trips %s"
             label)
          (parsed = Some label))
-    operator_disposition_kinds;
+    R.all_of_operator_disposition_kind;
   check
     "operator_disposition_kind_of_string rejects legacy blocked_runtime"
     (R.operator_disposition_kind_of_string "blocked_runtime" = None)
@@ -1152,6 +1167,7 @@ let () =
                                      let got =
                                        R.operator_disposition receipt
                                      in
+                                     Hashtbl.replace expected_pairs want ();
                                      if want <> got
                                      then (
                                        incr mismatches;
@@ -3876,6 +3892,7 @@ let () =
            ; runtime_outcome = R.Runtime_not_dispatched
            }
        in
+       Hashtbl.replace expected_pairs (expected_disposition refusal) ();
        check
          (Printf.sprintf "%s takes its own receipt pair" code)
          (disposition = expected_disposition refusal);
@@ -3887,6 +3904,23 @@ let () =
     "every refusal has its own code"
     (List.length (List.sort_uniq String.compare (List.map Refusal.code Refusal.all))
      = List.length Refusal.all)
+;;
+
+let () =
+  List.iter (fun kind ->
+    List.iter (fun reason ->
+      let pair = kind, reason in
+      let read =
+        test_receipt_pair (R.operator_disposition_kind_to_string kind)
+          (R.operator_disposition_reason_to_string reason) []
+      in
+      let expected = if Hashtbl.mem expected_pairs pair then Some pair else None in
+      check ("receipt round trip " ^ disp_pair_to_string pair) (read = expected))
+      R.all_of_operator_disposition_reason)
+    R.all_of_operator_disposition_kind;
+  Printf.printf "receipt pairs checked=%d attainable=%d\n"
+    (List.length R.all_of_operator_disposition_kind * List.length R.all_of_operator_disposition_reason)
+    (Hashtbl.length expected_pairs)
 ;;
 
 let () =

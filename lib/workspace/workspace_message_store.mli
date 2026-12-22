@@ -13,6 +13,16 @@ val decode : context:string -> string -> (Masc_domain.message, decode_error) res
 val read : config -> string -> (string option, string) result
 (** Read from the selected store. Only absence yields [Ok None]. *)
 
+val committed_request : string -> string option
+(** The final request identifier in a committed filename. Sender names
+    may contain underscores. *)
+
+val committed_names :
+  config -> string list -> (string -> string String_assoc.occurrence, string) result
+(** Index only the requested identities in one pass over the selected
+    store. The empty set needs no listing. A repeated request never elects
+    one of its rows. Read the selected document again before using it. *)
+
 val outbox_dirname : string
 val filename : string -> string
 val file : config -> string -> string
@@ -54,8 +64,9 @@ val remove_quarantined : config -> name:string -> raw:string -> (unit, string) r
 (** Remove the literal leaf only if the quarantine evidence matches. *)
 
 val same_submission : marker:Masc_domain.message -> committed:Masc_domain.message -> bool
-(** A pending submission can gain an exact route on retry, and a terminal
-    delivery status. Its recorded recipients and other fields must agree. *)
+(** Only a pending legacy row with no recorded addressing mode or sender
+    origin can gain an exact route on retry. An addressed submission
+    can be accepted or rejected, never converted to a passive message. *)
 
 val remove_settled : config -> Masc_domain.message -> (unit, string) result
 (** A settled receipt can retire only its own marker. *)

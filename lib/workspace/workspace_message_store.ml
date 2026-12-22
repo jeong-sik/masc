@@ -29,6 +29,30 @@ let read config path =
          as a colon-separated backend key could select another file. *)
       Workspace_document_presence.local_contents path
 
+let committed_request name =
+  if not (Filename.check_suffix name committed_message_suffix) then None
+  else
+    let stop = String.length name - String.length committed_message_suffix in
+    match String.rindex_from_opt name (stop - 1) '_' with
+    | None -> None
+    | Some i -> Some (String.sub name (i + 1) (stop - i - 1))
+
+let committed_names config requested =
+  match requested with
+  | [] -> Ok (fun _ -> String_assoc.Missing)
+  | _ :: _ ->
+      let* names = list_dir_result config (messages_dir config) in
+      let table = Hashtbl.create (List.length requested) in
+      List.iter (fun id -> Hashtbl.replace table id String_assoc.Missing) requested;
+      List.iter (fun name ->
+        match committed_request name with
+        | None -> ()
+        | Some id ->
+            match Hashtbl.find_opt table id with
+            | None -> ()
+            | Some old -> Hashtbl.replace table id (String_assoc.observe old name)) names;
+      Ok (fun id -> Hashtbl.find table id)
+
 let outbox_dirname = "message-mention-outbox"
 let outbox_dir config = Filename.concat (masc_dir config) outbox_dirname
 let suffix = ".json"
@@ -182,10 +206,15 @@ let remove_quarantined config ~name ~raw =
 
 let same_submission ~(marker : Masc_domain.message) ~(committed : Masc_domain.message) =
   let can_bind = marker.mention_delivery = Mention_pending
+    && Option.is_some marker.mention && marker.sender_origin = None
     && marker.routing = Routing_unrecorded && committed.routing = Exact_keeper in
+  let status_agrees = match marker.mention_delivery, committed.mention_delivery with
+    | Mention_pending, (Mention_pending | Mention_accepted | Mention_rejected) -> true
+    | Mention_pending, Mention_passive -> false
+    | (Mention_passive | Mention_accepted | Mention_rejected), _ ->
+        marker.mention_delivery = committed.mention_delivery in
   (marker.routing = committed.routing || can_bind)
-  && (marker.mention_delivery = Mention_pending
-      || marker.mention_delivery = committed.mention_delivery)
+  && status_agrees
   && {marker with routing = committed.routing; mention_delivery = committed.mention_delivery}
      = committed
 

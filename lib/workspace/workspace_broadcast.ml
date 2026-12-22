@@ -533,14 +533,8 @@ let expire_if_settled config ~root ~name (message : Masc_domain.message) ~remove
       | Error _ ->
           (* A legacy passive row has no current identity in either place.
              A current filename with somebody else's body is disputed. *)
-          let stem = Filename.chop_suffix name committed_message_suffix in
-          let current =
-            match String.rindex_opt stem '_' with
-            | None -> false
-            | Some i ->
-                let id = String.sub stem (i + 1) (String.length stem - i - 1) in
-                Result.is_ok (Workspace_request_id.of_string id)
-          in
+          let current = Store.committed_request name
+            |> Option.exists (fun id -> Result.is_ok (Workspace_request_id.of_string id)) in
           if message.mention_delivery = Mention_passive && not current
           then expire () else `Unconfirmed
 
@@ -558,6 +552,24 @@ let read_committed_message config path
       match Store.decode ~context:path raw with
       | Ok message -> Ok (Some message)
       | Error (Malformed detail | Incompatible detail) -> Error (Committed_message_corrupt detail)
+
+(* The sender and sequence in a marker are supplied by the document we
+   are checking. A different filename for this request is a conflict,
+   not permission to publish a second row. *)
+let read_claim config ~request_id = function
+  | String_assoc.Missing -> Ok None
+  | Duplicate ->
+      Error (Committed_message_corrupt "multiple committed messages share one request identity")
+  | One name ->
+      let path = Filename.concat (messages_dir config) name in
+      match read_committed_message config path with
+      | Error _ as error -> error
+      | Ok None -> Error (Committed_message_unavailable "committed Broadcast row disappeared")
+      | Ok (Some message) ->
+          if String.equal request_id message.request_id
+             && String.equal path (message_file config message)
+          then Ok (Some message)
+          else Error (Committed_message_corrupt "committed Broadcast filename and content disagree")
 
 let rematerialize_committed_message config message =
   match
@@ -615,6 +627,8 @@ let reconcile_pending_mentions_unlocked ?before_seq config =
           messages
       , List.rev receipts ))
   in
+  let* claims = Store.committed_names config
+    (List.map (fun ((item : Masc_domain.message), _) -> item.request_id) current) in
   let initial_report =
     { empty_reconciliation_report with
       outbox_rows = List.length current + List.length quarantine_receipts
@@ -632,23 +646,20 @@ let reconcile_pending_mentions_unlocked ?before_seq config =
              | Some name ->
                  (name, scope) :: List.filter (fun (other, _) -> not (same_target name other)) blocked_targets
            in
-           let committed_path = message_file config outbox_message in
-             let committed =
-               match read_committed_message config committed_path with
-               | Ok None ->
-                 (* A marker can be settled by another process after the
-                    directory listing. A stale copy is not authority to
-                    recreate a message which has since expired. *)
-                 (match Store.read_outbox config ~request_id:outbox_message.request_id with
-                  | Ok (Some current) when current = outbox_message ->
-                      rematerialize_committed_message config current
-                      |> Result.map_error (fun detail -> Committed_message_unavailable detail)
-                  | Ok (Some _) | Ok None ->
-                      Error (Committed_message_unavailable "outbox changed during recovery")
-                  | Error detail -> Error (Committed_message_unavailable detail))
-               | Ok (Some message) -> Ok message
-               | Error failure -> Error failure
-             in
+           let request_id = outbox_message.request_id in
+           let committed =
+             let* row = read_claim config ~request_id (claims request_id) in
+             match Store.read_outbox config ~request_id with
+             | Ok (Some marker) when marker = outbox_message ->
+                 (match row with
+                  | Some message -> Ok message
+                  | None ->
+                      rematerialize_committed_message config marker
+                      |> Result.map_error (fun detail -> Committed_message_unavailable detail))
+             | Ok (Some _) | Ok None ->
+                 Error (Committed_message_unavailable "outbox changed during recovery")
+             | Error detail -> Error (Committed_message_unavailable detail)
+           in
              (match committed with
               | Error (Committed_message_unavailable detail) ->
                 Log.Misc.error
@@ -913,19 +924,16 @@ let find_broadcast_message ~recipient ~request_id config ~from_agent ~content =
     | Ok _ -> Ok ()
     | Error _ -> Error (Broadcast_policy_rejected "invalid Broadcast request identity") in
   let lookup () =
-    let* names = list_dir_result config (messages_dir config)
+    let* claims = Store.committed_names config [request_id]
       |> Result.map_error (fun detail -> Broadcast_dependency_unavailable detail) in
-    let suffix = "_" ^ request_id ^ committed_message_suffix in
-    match List.filter (fun name -> Filename.check_suffix name suffix) names with
-    | [] -> Ok None
-    | [name] ->
-        let* message = match read_committed_message config (Filename.concat (messages_dir config) name) with
-          | Ok (Some message) -> Ok message
-          | Ok None -> Error (Broadcast_dependency_unavailable "committed Broadcast row disappeared")
-          | Error (Committed_message_unavailable detail | Committed_message_corrupt detail) ->
-              Error (Broadcast_dependency_unavailable detail) in
-        if not (String.equal message.request_id request_id
-          && String.equal message.from_agent from_agent
+    let* row = read_claim config ~request_id (claims request_id)
+      |> Result.map_error (function
+        | Committed_message_unavailable detail | Committed_message_corrupt detail ->
+            Broadcast_dependency_unavailable detail) in
+    match row with
+    | None -> Ok None
+    | Some message ->
+        if not (String.equal message.from_agent from_agent
           && String.equal message.content content
           && message_kind_of_string message.msg_type = Some Msg_broadcast) then
           Error (Broadcast_policy_rejected "Broadcast request identity already names different content")
@@ -946,8 +954,7 @@ let find_broadcast_message ~recipient ~request_id config ~from_agent ~content =
             | Mention_passive -> Passive | Mention_pending -> Pending
             | Mention_accepted -> Already_accepted
             | Mention_rejected -> Rejected Invalid_request in
-          Ok (Some (message, {delivery with mention_delivery}))
-    | _ -> Error (Broadcast_dependency_unavailable "multiple committed messages share one request identity") in
+          Ok (Some (message, {delivery with mention_delivery})) in
   lookup ()
 
 let find_mention_outbox_message ~request_id config ~from_agent ~content =
@@ -1109,6 +1116,16 @@ type keeper_delivery =
   ; result : (broadcast_delivery, broadcast_error) result
   }
 
+let confirm_pending_marker config (message : Masc_domain.message) =
+  match message.mention_delivery with
+  | Mention_accepted | Mention_passive | Mention_rejected -> Ok ()
+  | Mention_pending ->
+      match Store.read_outbox config ~request_id:message.request_id with
+      | Ok None -> Ok ()
+      | Ok (Some marker) when Store.same_submission ~marker ~committed:message -> Ok ()
+      | Ok (Some _) -> Error (Broadcast_dependency_unavailable "disputed mention outbox marker")
+      | Error detail -> Error (Broadcast_dependency_unavailable detail)
+
 let broadcast_once_internal ?explicit_mention ?(fleet_delivery=Immediate_fleet) ~request_id config ~from_agent ~content =
   let audience = Fleet_conversation in
   let open Result.Syntax in
@@ -1145,6 +1162,7 @@ let broadcast_once_internal ?explicit_mention ?(fleet_delivery=Immediate_fleet) 
       let unavailable detail = Broadcast_dependency_unavailable detail in
       match current with
       | Some (Committed_broadcast (m, delivery)) when needs_route current ->
+        let* () = confirm_pending_marker config m in
         let* updated = rematerialize_committed_message config {m with routing}
           |> Result.map_error unavailable in
         Ok (Some (Committed_broadcast (updated, {delivery with routing})))
@@ -1175,7 +1193,7 @@ let broadcast_once_internal ?explicit_mention ?(fleet_delivery=Immediate_fleet) 
         (* A producer may have bound this row since an ordinary retry read
            it. That retry cannot overwrite the newly established route. *)
         let* message, delivery =
-          if message.routing <> Routing_unrecorded || message.mention_delivery <> Mention_pending
+          if message.mention_delivery <> Mention_pending
           then Ok (message, delivery)
           else
             let* current = find_broadcast_message ~recipient:explicit_mention ~request_id
@@ -1184,6 +1202,7 @@ let broadcast_once_internal ?explicit_mention ?(fleet_delivery=Immediate_fleet) 
             | Some row -> Ok row
             | None -> Error (Broadcast_dependency_unavailable "Pending broadcast disappeared")
         in
+        let* () = confirm_pending_marker config message in
         (* A retry of a queued row cannot overtake an earlier pending
            delivery or reconcile its own outbox entry twice. *)
         let blocked = match message.mention_delivery with

@@ -42,7 +42,7 @@ let how = function
       | Terminal _ -> Say.make ~ko:"터미널에서 로그인" ~en:"Sign in from a terminal"
       | Key -> Say.make ~ko:"키 붙여 넣기" ~en:"Paste its key"
       | Open -> Say.make ~ko:"키 없이 연결" ~en:"Asks for no key")
-  | Own_server _ -> Say.make ~ko:"주소 적기" ~en:"Enter its address"
+  | Own_server _ -> Say.make ~ko:"주소 적기" ~en:"Type its address"
 
 let may_be_connected = function
   | Known (Listed { takes_another; installed; _ }) -> takes_another && installed <> Some false

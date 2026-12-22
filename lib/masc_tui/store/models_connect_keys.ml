@@ -47,8 +47,7 @@ let to_its_account settings service : act =
 let install page : act =
  fun t ->
   let says =
-    Say.make ~ko:"설치 안내를 열었습니다. 설치한 뒤 Tab을 눌러 다시 찾으세요."
-      ~en:"The guide is open in your browser. Install it, then press Tab to look again."
+    Say.make ~ko:"설치 안내를 열었습니다." ~en:"Its install guide is open in your browser."
   in
   (Models_store.tell says t, [ Models_request.Open_page page ])
 
@@ -61,12 +60,12 @@ let go settings connections page (next : Models_connect.next) =
   | Page ((Placing _ | Choosing _) as page) ->
       enter ~ko:"순서 고르기" ~en:"Choose an order" (show (Connect (window page)))
   | Page (Own _ as page) ->
-      enter ~ko:"주소 적기" ~en:"Enter its address" (show (Connect (window page)))
+      enter ~ko:"주소 적기" ~en:"Type its address" (show (Connect (window page)))
   | Joins joining ->
       enter ~ko:"연결" ~en:"Connect"
         (Models_store.ask_from (Some (Connect behind)) (Connect joining))
   | Enters ({ way = Key _ | Login _; _ } as entry) ->
-      enter ~ko:"키 넣기" ~en:"Enter a key" (get_in entry)
+      enter ~ko:"키 넣기" ~en:"Paste its key" (get_in entry)
   | Enters ({ way = Command _; _ } as entry) ->
       enter ~ko:"로그인 방법 보기" ~en:"How to sign in" (get_in entry)
   | Signs_in fresh ->

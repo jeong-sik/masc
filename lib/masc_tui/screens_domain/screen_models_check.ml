@@ -8,6 +8,10 @@ module Words = Models_check_words
 let most_above = 4
 let most_below = 3
 
+(* Room for every answer, so that the columns stay where they are while the
+   answers come. *)
+let answer_width = 22
+
 let window view (check : Models_check.t) =
   let resolve says = Say.resolve view.lang says in
   let settings = view.settings in
@@ -18,7 +22,10 @@ let window view (check : Models_check.t) =
   in
   let who = List.map (fun line -> resolve (Words.who settings line)) check.lines in
   let model_width = column ~least:12 ~most:(if is_wide view then 44 else 30) models in
-  let who_width = column ~least:8 ~most:(if is_wide view then 36 else 20) who in
+  let around = margin + 1 + 2 + 2 + 2 in
+  let who_width =
+    column ~least:8 ~most:(view.width - around - model_width - answer_width) who
+  in
   let verdicts = List.map (Words.line settings check) check.lines in
   let line model (who, (verdict : Words.verdict)) =
     T.line

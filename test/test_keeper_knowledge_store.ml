@@ -23,13 +23,13 @@ let all_open (_ : K.source) = K.Open
 let roomy (_ : K.scope) = 1_000
 let public row = { K.row; private_to = None }
 
-let commit ?(answers = 0) store question operations =
+let commit ?(answers = 0) ?(capacity = roomy) store question operations =
   ok
     (Store.commit
        store
        ~at:1.5
        ~answers
-       ~capacity:roomy
+       ~capacity
        ~source_state:all_open
        question
        operations)
@@ -95,6 +95,28 @@ let answers_are_kept path =
     (ok (Store.answers again))
 ;;
 
+(* The question need not show an item for it to fill the core. *)
+let an_item_not_shown_still_counts path =
+  let store = ok (Store.open_ ~path) in
+  let capacity (_ : K.scope) = 40 in
+  let create letter =
+    [ K.Create
+        { kind = Constraint
+        ; scope = Keeper_wide
+        ; binding = Standing
+        ; text = text (String.make 20 letter)
+        ; cites = [ "7:0" ]
+        }
+    ]
+  in
+  let question = { K.shown = []; rows = [ public "7:0" ]; upto = 8 } in
+  same "the first" Store.Committed (commit ~capacity store question (create 'a'));
+  same
+    "the second"
+    (Store.Rejected [ 0, K.Core_full ])
+    (commit ~answers:1 ~capacity store question (create 'b'))
+;;
+
 let pick rng values = List.nth values (Random.State.int rng (List.length values))
 let one_in rng n = Random.State.int rng n = 0
 let some rng most make = List.init (Random.State.int rng (most + 1)) (fun _ -> make ())
@@ -154,10 +176,12 @@ let random_answer rng (store : K.store) =
   { K.shown; rows; upto = store.read_to + 1 + Random.State.int rng 5 }, some rng 3 operation
 ;;
 
-(* After each answer the file holds the store that the extracted functions
-   give in memory, and its log the answers that were applied. *)
+(* The file gives the laws only the items an answer can depend on. After each
+   answer it must hold what they make of the whole store in memory, and its
+   log the answers that were applied. *)
 let the_file_follows_the_laws () =
-  let changed = ref 0 and refused = ref 0 and late = ref 0 and ended = ref 0 in
+  let changed = ref 0 and refused = ref 0 and full = ref 0 in
+  let late = ref 0 and ended = ref 0 in
   for seed = 1 to 16 do
     with_path
       (fun path ->
@@ -168,8 +192,8 @@ let the_file_follows_the_laws () =
            Option.value (Hashtbl.find_opt states source) ~default:K.Open
          in
          let capacity = function
-           | K.Keeper_wide -> 400
-           | Actor _ -> 150
+           | K.Keeper_wide -> 100
+           | Actor _ -> 60
          in
          let expected = ref K.empty and log = ref [] in
          for step = 1 to 30 do
@@ -195,9 +219,10 @@ let the_file_follows_the_laws () =
               match K.commit ~capacity ~source_state question before operations with
               | Error refusals ->
                 same what (Store.Rejected refusals) found;
-                incr refused
+                incr refused;
+                if List.exists (fun (_, why) -> why = K.Core_full) refusals then incr full
               | Ok after ->
-                same what (Store.Committed after) found;
+                same what Store.Committed found;
                 if operations <> [] then incr changed;
                 log
                 := { Store.number = before.answers; at; read_to = after.read_to; operations }
@@ -215,7 +240,12 @@ let the_file_follows_the_laws () =
   done;
   List.iter
     (fun (what, count) -> if !count = 0 then Alcotest.failf "no %s was tried" what)
-    [ "change", changed; "refusal", refused; "late answer", late; "ending", ended ]
+    [ "change", changed
+    ; "refusal", refused
+    ; "full core", full
+    ; "late answer", late
+    ; "ending", ended
+    ]
 ;;
 
 let refused what path =
@@ -327,6 +357,10 @@ let () =
     "keeper_knowledge_store"
     [ ( "store"
       , [ Alcotest.test_case "answers are kept" `Quick (with_path answers_are_kept)
+        ; Alcotest.test_case
+            "an item not shown still counts"
+            `Quick
+            (with_path an_item_not_shown_still_counts)
         ; Alcotest.test_case "the file follows the laws" `Quick the_file_follows_the_laws
         ; Alcotest.test_case "wrong stores are refused" `Quick wrong_stores_are_refused
         ; Alcotest.test_case

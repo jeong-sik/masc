@@ -58,8 +58,8 @@ let statement db sql values f =
 
 let run db sql values = statement db sql values (fun stmt -> check db (Sql.step stmt))
 
-let select db sql decode =
-  statement db sql [] (fun stmt ->
+let select db sql values decode =
+  statement db sql values (fun stmt ->
     let rc, rows =
       Sql.fold stmt ~init:(Ok []) ~f:(fun rows row ->
         let* rows = rows in
@@ -222,19 +222,43 @@ let by_owner rows =
   fun owner -> Option.value (By_id.find_opt owner owners) ~default:[]
 ;;
 
-let read_store db =
+let every_item = "SELECT id FROM items"
+
+(* The items an answer can depend on: those its question showed, the only
+   ones an operation may name, and those that count toward a capacity. The
+   laws get no others, because the time they take for one operation grows
+   with the square of the items they get. *)
+let items_of_an_answer =
+  Printf.sprintf
+    {|SELECT value FROM json_each(?)
+UNION
+SELECT id FROM items
+WHERE ended_in IS NULL AND task IS NULL AND goal IS NULL AND kind IN ('%s', '%s')|}
+    (kind_name Constraint)
+    (kind_name Preference)
+;;
+
+(* The store with the items whose ids the query [among] gives. *)
+let read_store db ~among values =
   let* evidence =
-    select db "SELECT item, row, private_to FROM evidence ORDER BY item, place" (fun row ->
-      let* item = number row.(0) in
-      let* name = words row.(1) in
-      let* private_to = optional words row.(2) in
-      Ok (item, { K.row = name; private_to }))
+    select
+      db
+      ("SELECT item, row, private_to FROM evidence WHERE item IN (" ^ among ^ ") ORDER BY item, place")
+      values
+      (fun row ->
+         let* item = number row.(0) in
+         let* name = words row.(1) in
+         let* private_to = optional words row.(2) in
+         Ok (item, { K.row = name; private_to }))
   in
   let evidence = by_owner evidence in
   let* items =
     select
       db
-      "SELECT id, kind, actor, task, goal, words, superseded_by, ended_in FROM items ORDER BY id"
+      ("SELECT id, kind, actor, task, goal, words, superseded_by, ended_in FROM items WHERE id IN ("
+       ^ among
+       ^ ") ORDER BY id")
+      values
       (fun row ->
          let* id = number row.(0) in
          let* kind = Result.bind (words row.(1)) kind_of_name in
@@ -249,18 +273,25 @@ let read_store db =
          Ok
            { K.id; kind; scope = scope_of_actor actor; binding; text; evidence = evidence id; status })
   in
-  let* last =
-    select db "SELECT number, read_to FROM answers ORDER BY number DESC LIMIT 1" (fun row ->
+  let* last_item =
+    select db "SELECT id FROM items ORDER BY id DESC LIMIT 1" [] (fun row -> number row.(0))
+  in
+  let* last_answer =
+    select db "SELECT number, read_to FROM answers ORDER BY number DESC LIMIT 1" [] (fun row ->
       let* answer = number row.(0) in
       let* read_to = number row.(1) in
-      Ok (answer + 1, read_to))
+      Ok (answer, read_to))
+  in
+  let next_id =
+    match last_item with
+    | [] -> 0
+    | id :: _ -> id + 1
   in
   let answers, read_to =
-    match last with
+    match last_answer with
     | [] -> 0, 0
-    | position :: _ -> position
+    | (answer, read_to) :: _ -> answer + 1, read_to
   in
-  let next_id = List.fold_left (fun next (item : K.item) -> Int.max next (item.id + 1)) 0 items in
   Ok { K.next_id; answers; read_to; items }
 ;;
 
@@ -362,16 +393,19 @@ let writing t f =
          transaction db ~start:"BEGIN IMMEDIATE" (fun () -> f db)))
 ;;
 
-let read t = reading t read_store
+let read t = reading t (fun db -> read_store db ~among:every_item [])
 
 type outcome =
-  | Committed of K.store
+  | Committed
   | Rejected of (int * K.refusal) list
   | Moved
 
 let commit t ~at ~answers ~capacity ~source_state question operations =
   writing t (fun db ->
-    let* before = read_store db in
+    let shown = `List (List.map (fun id -> `Int id) question.K.shown) in
+    let* before =
+      read_store db ~among:items_of_an_answer [ Data.TEXT (Yojson.Safe.to_string shown) ]
+    in
     if before.answers <> answers
     then Ok Moved
     else (
@@ -382,7 +416,7 @@ let commit t ~at ~answers ~capacity ~source_state question operations =
           write_answer db ~number:before.answers ~at ~read_to:after.read_to operations
         in
         let* () = write_items db before after in
-        Ok (Committed after)))
+        Ok Committed))
 ;;
 
 type answer =
@@ -401,13 +435,13 @@ let operation_of_text text =
 let answers t =
   reading t (fun db ->
     let* operations =
-      select db "SELECT answer, operation FROM operations ORDER BY answer, place" (fun row ->
+      select db "SELECT answer, operation FROM operations ORDER BY answer, place" [] (fun row ->
         let* answer = number row.(0) in
         let* operation = Result.bind (words row.(1)) operation_of_text in
         Ok (answer, operation))
     in
     let operations = by_owner operations in
-    select db "SELECT number, at, read_to FROM answers ORDER BY number" (fun row ->
+    select db "SELECT number, at, read_to FROM answers ORDER BY number" [] (fun row ->
       let* answer = number row.(0) in
       let* at = time row.(1) in
       let* read_to = number row.(2) in
@@ -454,15 +488,15 @@ let publish path =
 ;;
 
 let check_version db =
-  let* found = select db "PRAGMA user_version" (fun row -> number row.(0)) in
-  let* journal = select db "PRAGMA journal_mode" (fun row -> words row.(0)) in
+  let* found = select db "PRAGMA user_version" [] (fun row -> number row.(0)) in
+  let* journal = select db "PRAGMA journal_mode" [] (fun row -> words row.(0)) in
   if found = [ version ] && journal = [ "wal" ]
   then Ok ()
   else Error (Refused (Printf.sprintf "it is not version %d with a WAL journal" version))
 ;;
 
 let check_references db =
-  let* tables = select db "PRAGMA foreign_key_check" (fun row -> words row.(0)) in
+  let* tables = select db "PRAGMA foreign_key_check" [] (fun row -> words row.(0)) in
   match tables with
   | [] -> Ok ()
   | table :: _ -> Error (Refused ("a row of " ^ table ^ " refers to one that is not there"))
@@ -478,7 +512,7 @@ let open_ ~path =
       writing t (fun db ->
         let* () = check_version db in
         let* () = check_references db in
-        read_store db)
+        read_store db ~among:every_item [])
     in
     if K.valid store then Ok t else Error (Refused "its items do not hold together"))
 ;;

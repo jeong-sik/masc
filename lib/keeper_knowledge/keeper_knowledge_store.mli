@@ -3,8 +3,8 @@
 
     The file holds the items and, append-only, the operations of every
     committed answer. {!Keeper_knowledge.commit} decides what an answer
-    changes. This module reads the store it needs and writes the change in
-    one transaction. Every call blocks on the file. *)
+    changes. This module gives it the items that the answer can depend on and
+    writes the change, in one transaction. Every call blocks on the file. *)
 
 type t
 
@@ -23,7 +23,7 @@ val open_ : path:string -> (t, error) result
 val read : t -> (Keeper_knowledge.store, error) result
 
 type outcome =
-  | Committed of Keeper_knowledge.store
+  | Committed
   | Rejected of (int * Keeper_knowledge.refusal) list
   | Moved
   (** Another answer was committed after the question was made, so this one

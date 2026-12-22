@@ -73,6 +73,11 @@ type gate_ending =
       }
 
 module For_testing : sig
+  (** Record the failure on the current span, if any, and return the
+      same disposition used to close the registry observation. *)
+  val observe_dispatch :
+    continuation_committed:bool -> dispatch -> Keeper_transition_audit.completed_turn_outcome
+
   (** [failed_run_end] is {!Keeper_direct_gate_continuation.failed_run_end}
       applied to the run's error; a test passes its own to read a session
       record that cannot be loaded. *)

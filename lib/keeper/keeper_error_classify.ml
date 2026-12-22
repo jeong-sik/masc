@@ -617,22 +617,7 @@ let extract_input_required (err : Agent_core.Error.t)
 
 (** [true] when the error is an AGENT_CORE [InputRequired] — the agent paused
     to request human input.  Not a failure; a special stop condition. *)
-let is_input_required_error (err : Agent_core.Error.t) : bool =
-  match err with
-  | Agent_core.Error.Agent (Agent_core.Error.InputRequired _) -> true
-  | Agent_core.Error.Agent (UnrecognizedStopReason _)
-  | Agent_core.Error.Agent (ToolRoundLimitExceeded _)
-  | Agent_core.Error.Agent (HookExecutionFailed _)
-  | Agent_core.Error.Agent (TerminalToolEffectFailed _)
-  | Agent_core.Error.Agent (TerminalToolDurabilityFailed _) -> false
-  | Agent_core.Error.Api _
-  | Agent_core.Error.Provider _
-  | Agent_core.Error.Mcp _
-  | Agent_core.Error.Config _
-  | Agent_core.Error.Serialization _
-  | Agent_core.Error.Io _
-  | Agent_core.Error.Orchestration _ | Agent_core.Error.Media _
-  | Agent_core.Error.Internal _ | Agent_core.Error.Internal_carried { message = _; _ } -> false
+let is_input_required_error err = Option.is_some (extract_input_required err)
 
 (** [true] when an error represents terminal runtime exhaustion. Accept
     rejection is an accept-contract result; no-progress accept rejection is

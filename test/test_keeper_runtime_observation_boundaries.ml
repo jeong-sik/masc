@@ -805,9 +805,77 @@ let test_extra_system_context_preserves_typed_blocks () =
        [Prompt_block_id.Memory_os_recall,repeated;Prompt_block_id.Memory_os_recall,repeated]])
     [None;Some "";Some repeated]
 
+let observe_span ~expected f =
+  let errors = ref [] and marked = ref 0 in
+  let value =
+    Otel_spans.with_test_event_emitter
+      ~enabled:true
+      ~emit_event:(fun ~name:_ ~attrs:_ -> ())
+      ~emit_attrs:(fun ~attrs ->
+        match List.assoc_opt "error.type" attrs with
+        | Some (`String label) -> errors := label :: !errors
+        | Some _ | None -> Alcotest.fail "missing typed error category")
+      ~set_status:(fun status ->
+        Alcotest.(check bool) "span error status" true
+          (status.Opentelemetry.Span_status.code = Opentelemetry.Span_status.Status_code_error);
+        incr marked)
+      f
+  in
+  Alcotest.(check int) "status writes" (Option.fold ~none:0 ~some:(fun _ -> 1) expected) !marked;
+  Alcotest.(check (list string)) "terminal categories" (Option.to_list expected) !errors;
+  value
+;;
+
+let test_settlement_span () =
+  let error = Agent_core.Error.Internal "sensitive provider detail" in
+  let label = Agent_core.Error.(category_label (category error)) in
+  let attempt = Keeper_agent_run.not_dispatched error in
+  let pending : EC.degraded_retry =
+    { next_runtime = "next"; fallback_reason = EC.Provider_capacity }
+  in
+  let check expected settlement =
+    let result = observe_span ~expected (fun () ->
+      Keeper_unified_turn_execution.observe_settlement settlement) in
+    Alcotest.(check bool) "settlement is returned intact" true (result == settlement)
+  in
+  check (Some label) attempt;
+  check None { attempt with degraded_retry_deferred = Some pending };
+  check (Some label) { attempt with degraded_retry_applied = Some pending };
+  let input = Agent_core.Error.Agent
+    (InputRequired { request_id = "wait"; participant_name = None; question = "Continue?"
+                   ; schema = None; timeout_s = None; created_at = 1. }) in
+  check None (Keeper_agent_run.not_dispatched input)
+;;
+
+let test_direct_dispatch_span () =
+  let module Audit = Keeper_transition_audit in
+  let tool_name = "masc_keeper_msg" and start_time = Tool_timing.start () in
+  let settled result = Keeper_turn.Turn_settled { result; reply_capture = None } in
+  let check ?(continuation_committed = false) expected outcome dispatch =
+    let actual = observe_span ~expected (fun () ->
+      Keeper_turn.For_testing.observe_dispatch ~continuation_committed dispatch) in
+    Alcotest.(check bool) "registry and span agree" true (outcome = actual)
+  in
+  check None Audit.Turn_substantive (settled (Tool_result.make_ok ~tool_name ~start_time ()));
+  check None Audit.Turn_deferred (settled (Tool_result.make_deferred ~tool_name ~start_time ()));
+  let class_ = Tool_result.Runtime_failure in
+  let result = Tool_result.make_err ~tool_name ~start_time ~class_ "private detail" in
+  check (Some (Tool_result.tool_failure_class_to_string class_)) Audit.Turn_failed (settled result);
+  let failure = Keeper_request_failure.of_core_error (Agent_core.Error.Internal "not a label") in
+  let failed = Keeper_turn.Turn_failed { result; failure; turn_ref = None } in
+  let label = Keeper_request_failure.Failure_kind.to_wire
+    (Keeper_request_failure.failure_kind failure) in
+  check (Some label) Audit.Turn_failed failed;
+  check ~continuation_committed:true None Audit.Turn_deferred failed
+;;
+
 let () =
   Alcotest.run "keeper_runtime_observation_boundaries"
   [
+    ( "terminal span",
+      [ Alcotest.test_case "applied and pending lanes" `Quick test_settlement_span
+      ; Alcotest.test_case "direct turn and committed continuation" `Quick test_direct_dispatch_span
+      ] );
     ( "terminal to registry to status",
       List.map
         (fun (name, error, expected, expected_timeout_prefix) ->

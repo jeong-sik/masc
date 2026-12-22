@@ -73,6 +73,17 @@ let run_provider_dispatch_if_authorized ~before_dispatch_authority dispatch =
   | Ok () -> dispatch ()
 ;;
 
+(* Only the receipt knows whether the lane walk recovered, queued another
+   runtime, or exhausted the available routes. A consumed retry can fail. *)
+let observe_settlement (settlement : Keeper_agent_run.turn_settlement) =
+  (match settlement.result, settlement.degraded_retry_deferred with
+   | Ok _, _ | Error _, Some _ -> ()
+   | Error error, None ->
+     if not (Keeper_error_classify.is_input_required_error error) then
+       Otel_spans.mark_error ~error_type:Agent_core.Error.(category_label (category error)));
+  settlement
+;;
+
 (** [run] operates on the immutable [Keeper_unified_turn_types.turn_state]
     accumulator instead of casual [ref] cells. *)
 
@@ -210,7 +221,7 @@ let run (ctx : ctx)
     let turn_state =
       { turn_state with last_execution = Some execution }
     in
-    let authorized_settlement =
+    let settlement =
       Otel_genai.with_keeper_turn_span
         ~keeper_name:run_meta.name
         ~agent_name:run_meta.name
@@ -224,7 +235,8 @@ let run (ctx : ctx)
              Keeper_id.Task_id.to_string
              run_meta.current_task_id)
         (fun trace_link ->
-           run_provider_dispatch_if_authorized
+           observe_settlement @@
+           match run_provider_dispatch_if_authorized
              ~before_dispatch_authority
              (fun () ->
             Ok (
@@ -311,15 +323,11 @@ let run (ctx : ctx)
                  ?trace_link:(trace_link ())
                  ~on_checkpoint_stage:
                    (fun _stage -> Keeper_checkpoint_progress.reach_stage checkpoint_progress)
-                 ())))
-    in
-    let settlement : Keeper_agent_run.turn_settlement =
-      match authorized_settlement with
-      | Ok settlement -> settlement
-      (* Authority rejected the dispatch, so no provider ran, no receipt was
-         written, and neither lane settled. *)
-      | Error err ->
-        Keeper_agent_run.not_dispatched err
+                 ()))
+           with
+           | Ok settlement -> settlement
+           (* Authority rejection leaves neither a receipt nor a pending lane. *)
+           | Error err -> Keeper_agent_run.not_dispatched err)
     in
     (* The receipt's own verdict rides up on [turn_state] so the decision
        record below reports it rather than deciding again. *)

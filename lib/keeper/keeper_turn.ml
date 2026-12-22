@@ -217,7 +217,28 @@ let gate_ending ~failed_run_end ~gate_resume ~run_result =
      | Error detail -> Gate_ended { run_error; ending = Error detail })
   | Some _, Ok _ | None, (Ok _ | Error _) -> Gate_continues
 
+(* The Owner's acknowledged continuation wins even when a later projection
+   fails. Decide once, before leaving the span, and carry that same outcome
+   to registry cleanup. *)
+let observe_dispatch ~continuation_committed dispatch =
+  let fail error_type =
+    Otel_spans.mark_error ~error_type;
+    Keeper_transition_audit.Turn_failed
+  in
+  if continuation_committed then Keeper_transition_audit.Turn_deferred
+  else
+    match dispatch with
+    | Turn_settled { result = Tool_result.Completed _; _ } -> Keeper_transition_audit.Turn_substantive
+    | Turn_settled { result = Tool_result.Deferred _; _ } -> Keeper_transition_audit.Turn_deferred
+    | Turn_settled { result = Tool_result.Failed error; _ } ->
+      fail (Tool_result.tool_failure_class_to_string error.class_)
+    | Turn_failed { failure; _ } ->
+      fail (Keeper_request_failure.Failure_kind.to_wire
+              (Keeper_request_failure.failure_kind failure))
+;;
+
 module For_testing = struct
+  let observe_dispatch = observe_dispatch
   let gate_ending = gate_ending
   let resolve_direct_turn_runtime_id = resolve_direct_turn_runtime_id
   let direct_owner_conversation = direct_owner_conversation
@@ -411,13 +432,6 @@ let run_keeper_invocation_turn_admitted_inner
   : dispatch
   =
   let request = Keeper_invocation_contract.direct_message_request direct_message in
-  with_span
-    ~name:"keeper_turn"
-    ~attrs:[
-      "keeper.name", `String (Keeper_invocation_contract.target_name request);
-      "masc.turn_type", `String "direct";
-    ]
-    (fun _trace_id ->
   let on_event =
     match on_event with
     | Some cb -> Some cb
@@ -1344,7 +1358,7 @@ let run_keeper_invocation_turn_admitted_inner
                  dispatch_ok ?reply_capture:settlement.reply_capture
                    (tool_result_ok_data reply_json)))
 
-)))))
+))))
 
 (* Turn-observation boundary for the chat lane.
 
@@ -1427,9 +1441,6 @@ let run_keeper_invocation_turn_admitted
   let first_request_turn = ref None in
   let on_first_request_built turn_ref = first_request_turn := Some turn_ref in
   let finish outcome =
-    let outcome =
-      if !continuation_committed then Keeper_transition_audit.Turn_deferred else outcome
-    in
     (try
        Eio.Cancel.protect (fun () ->
          Keeper_registry.mark_turn_finished ~outcome ~observation_token ~base_path name)
@@ -1439,7 +1450,7 @@ let run_keeper_invocation_turn_admitted
     Patchbay_runtime.on_keeper_turn_finished ~config:ctx.config ~keeper_name:name
       ~turn:!first_request_turn
   in
-  match
+  let invoke () =
     run_keeper_invocation_turn_admitted_inner
       ~on_continuation_committed
       ~on_first_request_built
@@ -1458,20 +1469,24 @@ let run_keeper_invocation_turn_admitted
       ?continuation_channel
       ~direct_message
       ctx
+  in
+  match
+    with_span
+      ~name:"keeper_turn"
+      ~attrs:[ "keeper.name", `String name; "masc.turn_type", `String "direct" ]
+      (fun _trace_id ->
+         let dispatch = invoke () in
+         let outcome = observe_dispatch ~continuation_committed:!continuation_committed dispatch in
+         dispatch, outcome)
   with
-  | result ->
-    let outcome =
-      match result with
-      | Turn_settled { result = Tool_result.Completed _; _ } -> Keeper_transition_audit.Turn_substantive
-      | Turn_settled { result = Tool_result.Deferred _; _ } -> Keeper_transition_audit.Turn_deferred
-      | Turn_settled { result = Tool_result.Failed _; _ } | Turn_failed _ ->
-        Keeper_transition_audit.Turn_failed
-    in
+  | result, outcome ->
     finish outcome;
     result
   | exception exn ->
     let backtrace = Printexc.get_raw_backtrace () in
-    finish (Keeper_transition_audit.completed_turn_outcome_of_raised exn);
+    finish
+      (if !continuation_committed then Keeper_transition_audit.Turn_deferred
+       else Keeper_transition_audit.completed_turn_outcome_of_raised exn);
     Printexc.raise_with_backtrace exn backtrace
 ;;
 

@@ -144,6 +144,9 @@ type t =
   ; media : seat list  (** Every seat, but one that names a runtime id. *)
   }
 
+val settings : unit -> (Runtime_schema.config, string) result
+(** What {!load} shows: the settings the server runs, or before it runs any,
+    the ones on disk. [Error] says why neither can be read. *)
+
 val load : now:float -> config:Workspace.config -> (t, string) result
-(** The settings the server runs, or before it runs any, the ones on disk.
-    [Error] says why neither can be read. *)
+(** {!settings}, with who answers now. *)

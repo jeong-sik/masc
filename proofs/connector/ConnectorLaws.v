@@ -1024,6 +1024,26 @@ Section UploadReceipts.
   Definition record_upload_visibility prior (report : upload_status R) :=
     combine_effect prior (upload_effect report).
 
+  (** Discord can replace a rejected upload with the approved rows.
+      An acknowledged or ambiguous upload must never be repeated as text. *)
+  Definition restore_table (withdrawn : bool) (report : upload_status R) : bool :=
+    match report with
+    | Unshared => negb withdrawn
+    | Share_unknown | Shared _ => false
+    end.
+
+  Theorem restore_table_exact withdrawn (report : upload_status R) :
+    restore_table withdrawn report = true <->
+    withdrawn = false /\ report = Unshared.
+  Proof. destruct report, withdrawn; simpl; intuition discriminate. Qed.
+
+  Theorem unconfirmed_table_after_summary reviewed withdrawn :
+    let table : upload_status R := Share_unknown in
+    record_upload true Reply_complete table = Reply_failed Possibly_visible /\
+    restore_table withdrawn table = false /\
+    may_report_missing reviewed false (body_complete Reply_complete) = negb reviewed.
+  Proof. destruct reviewed; repeat split; reflexivity. Qed.
+
   Theorem upload_reference_exact (report : upload_status R) :
     upload_effect report = Committed <-> exists id, report = Shared id.
   Proof.

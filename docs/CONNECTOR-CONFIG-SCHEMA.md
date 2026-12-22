@@ -860,6 +860,13 @@ that arrived and one supplementary file awaiting confirmation.
 
 Each `count` is the number of files in the group. A group marked
 `required` carries part of the answer, such as the only copy of a table.
+A Discord table can put its rows in a required attachment. A rejected
+file can be replaced by the original rows. If the upload might have
+succeeded, MASC leaves the answer unconfirmed and never repeats the rows.
+After all text, including any fallback rows, has arrived, an unreviewed
+reply can explain a missing file. File-only replies have no text to wait
+for. A withdrawn delivery or a reviewed reply gets no extra notice.
+
 A supplementary group can fail while the answer succeeds. For a confirmed
 group, `remote_ids` may contain a Slack file ID per file or one Discord
 message ID for the entire group. The field is absent if the service did

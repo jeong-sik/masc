@@ -316,3 +316,5 @@ val record_upload :
 
 val record_upload_visibility :
   effect_evidence -> 'a1 upload_status -> effect_evidence
+
+val restore_table : bool -> 'a1 upload_status -> bool

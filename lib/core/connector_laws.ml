@@ -788,3 +788,10 @@ let record_upload required prior report =
 
 let record_upload_visibility prior report =
   combine_effect prior (upload_effect report)
+
+(** val restore_table : bool -> 'a1 upload_status -> bool **)
+
+let restore_table withdrawn = function
+| Unshared -> negb withdrawn
+| Share_unknown -> false
+| Shared _ -> false

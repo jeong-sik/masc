@@ -23,5 +23,6 @@ val settle :
   (unit, 'error) result ->
   (unit, 'error) result
 (** A separate notice may follow only an unreviewed file-only answer or
-    a fully delivered unreviewed body. Preserve the primary failure, or
-    the supplemental failure if the channel could not be told. *)
+    an unreviewed answer with all text confirmed, including any fallback
+    rows. A required attachment can still be unconfirmed. Preserve the
+    primary failure, or the supplemental failure if no notice arrived. *)

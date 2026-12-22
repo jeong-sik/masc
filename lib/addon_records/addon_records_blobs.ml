@@ -70,7 +70,7 @@ let load blobs digest =
   let* text = contents digest file in
   Ok { digest; text }
 
-let fingerprint { text; _ } = Digestif.SHA256.(digest_string text |> to_raw_string)
+let fingerprint { text; _ } = Digest.BLAKE256.string text
 
 let decode { digest; text } =
   match Json.of_string text with

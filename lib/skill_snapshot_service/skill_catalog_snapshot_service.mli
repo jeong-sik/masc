@@ -45,14 +45,21 @@ val refresh :
 (** Serialize the complete config observation, scan, reduction, and publish
     transaction for one workspace. It is one job of the domain pool, when the
     process has a pool. [read_config] runs in that job after the workspace lock
-    is acquired, so an older observation cannot arrive after and replace a
-    newer one. Cancellation abandons the transaction and releases
-    the lock without publishing.
+    is acquired: when it reads the file there, an older reading never replaces
+    a newer one. A cancelled caller waits for a job that has started. The job
+    publishes everything or nothing, and that caller does not learn which.
 
     Every publication, from here or from [update_additional_sources], is
     logged by one rule: the first one logs the config state it publishes, and
     a later one logs only a change of config state, judged against the
     snapshot it replaced. *)
+
+val refresh_reading :
+  workspace:workspace ->
+  user_home:string option ->
+  read_config:(unit -> (config_observation, 'error) result) ->
+  (publication, 'error) result
+(** {!refresh} with a reading that can fail. Nothing is published then. *)
 
 val install_publication_observer : (unit -> unit) -> unit
 (** Install the process-wide observer called after every [Published]

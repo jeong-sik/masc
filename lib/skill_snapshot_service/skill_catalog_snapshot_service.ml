@@ -434,12 +434,13 @@ let in_refresh_job ~name workspace f =
     Cross_context_mutex.with_lock workspace.slot.refresh_lock f)
 ;;
 
-let refresh ~workspace ~user_home ~read_config =
+let refresh_reading ~workspace ~user_home ~read_config =
   in_refresh_job ~name:__FUNCTION__ workspace (fun () ->
     match Atomic.get workspace.slot.state with
-    | Retired -> Workspace_retired
+    | Retired -> Ok Workspace_retired
     | Active _ ->
-      let observation = read_config () in
+      let open Result.Syntax in
+      let+ observation = read_config () in
       let input =
         { user_home
         ; observation
@@ -454,6 +455,16 @@ let refresh ~workspace ~user_home ~read_config =
       Atomic.set workspace.slot.additional_diagnostics diagnostics;
       publish workspace ~config_path:observation.path candidate)
 ;;
+
+type no_read_error = |
+
+let refresh ~workspace ~user_home ~read_config =
+  let read_config () : (_, no_read_error) result = Ok (read_config ()) in
+  match refresh_reading ~workspace ~user_home ~read_config with
+  | Ok publication -> publication
+  | Error _ -> .
+;;
+
 let additional_source_diagnostics ~workspace = Atomic.get workspace.slot.additional_diagnostics
 
 let has_additional_sources ~workspace =

@@ -109,6 +109,16 @@ let error_to_string = function
     Config_dir_resolver.canonical_base_path_error_to_string error
 ;;
 
+let refresh ~base_path =
+  let open Result.Syntax in
+  let* workspace = workspace base_path |> Result.map_error error_to_string in
+  Skill_catalog_snapshot_service.refresh_reading
+    ~workspace
+    ~user_home:Config_dir_resolver.initial_env_home
+    ~read_config:(fun () ->
+      Runtime.load_config_observation () |> Result.map observation_input)
+;;
+
 let publish_lane_skills ~config exports =
   let open Result.Syntax in
   let* workspace = workspace config.Workspace.base_path |> Result.map_error error_to_string in

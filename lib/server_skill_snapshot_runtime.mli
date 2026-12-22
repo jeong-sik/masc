@@ -26,9 +26,16 @@ val refresh_from_observation :
   Runtime.config_observation ->
   (Skill_catalog_snapshot_service.publication, error) result
 (** Publish the Skill snapshot for runtime.toml as [observation] read it, with
-    [observation]'s path. Boot, the Skill refresh route, the Skill editor and
-    Keeper Skill publication all come here; the publication logs itself
+    [observation]'s path. Boot comes here with the reading the runtime started
+    from; the publication logs itself
     ({!Skill_catalog_snapshot_service.refresh}). *)
+
+val refresh :
+  base_path:string -> (Skill_catalog_snapshot_service.publication, string) result
+(** Publish the Skill snapshot for runtime.toml as it is on disk. The file is
+    read once this refresh has the workspace to itself, so of two refreshes the
+    later one never publishes the older file. The Skill refresh route, the
+    Skill editor and Keeper Skill publication come here. *)
 
 val apply_commit :
   base_path:string ->

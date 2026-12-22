@@ -419,6 +419,18 @@ let test_a_refresh_waiting_for_a_worker_holds_no_lock () =
       ])
 ;;
 
+let test_a_failed_reading_publishes_nothing () =
+  with_workspace @@ fun base_path ->
+  let workspace = workspace base_path in
+  (match
+     Service.refresh_reading ~workspace ~user_home:None ~read_config:(fun () ->
+       Error "unreadable")
+   with
+   | Ok _ -> fail "a failed reading was published"
+   | Error reason -> check string "the reading's own error" "unreadable" reason);
+  check bool "nothing is published" true (Option.is_none (Service.current ~workspace))
+;;
+
 let () =
   run
     "skill_catalog_snapshot_service"
@@ -449,6 +461,8 @@ let () =
             test_a_refresh_runs_on_the_pool
         ; test_case "a refresh waiting for a worker holds no lock" `Quick
             test_a_refresh_waiting_for_a_worker_holds_no_lock
+        ; test_case "a failed reading publishes nothing" `Quick
+            test_a_failed_reading_publishes_nothing
         ] )
     ]
 ;;

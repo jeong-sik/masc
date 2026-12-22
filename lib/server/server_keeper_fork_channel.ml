@@ -45,38 +45,68 @@ let discord_failure (error : Discord.send_error) =
   | Rest_error _ | Partially_posted _ -> Runner.Unconfirmed detail
 ;;
 
-let check_discord_binding ~keeper ~parent (address : D.address) =
-  match Discord.resolve_keeper_for_recorded_channel_result ~channel_id:address.channel
-          ~parent_channel_id:parent ~guild_id:(Some address.workspace) with
-  | Ok (Some binding) when String.equal binding.keeper_name keeper -> Ok ()
-  | Ok (Some _ | None) -> Error "the Discord channel no longer belongs to this Keeper"
-  | Error why -> Error (Discord.binding_lookup_error_to_string why)
+(* Keep the private store diagnostic at the read site. Only a fixed,
+   caller-safe reason may reach the fork journal or a failed turn. *)
+let unverifiable subject detail =
+  Log.Server.warn "fork %s check failed: %s" subject detail;
+  Discord_rest_client.Unverifiable, "the fork " ^ subject ^ " could not be verified"
+;;
+
+let authorize_discord ~base_path ~keeper ~parent (address : D.address) ~check:reservation () =
+  let binding () =
+    Discord.check_recipient ~base_path ~keeper_name:keeper ~channel_id:address.channel
+      ~parent_channel_id:parent ~guild_id:(Some address.workspace)
+    |> Result.map_error (function
+      | Discord_rest_client.Withdrawn as why ->
+        why, "the Discord channel no longer belongs to this Keeper"
+      | Unverifiable as why -> why, "the Discord channel binding could not be verified")
+  in
+  let* () = reservation ~binding in
+  (* The workspace or channel may have changed while the journal was read. *)
+  binding ()
+;;
+
+(* One provider call can check several times, including after a 429. A
+   denial ends that call. It cannot replace a provider error or hide an
+   already posted part. *)
+let send_discord ~check send =
+  let denied = ref None in
+  let authorize () =
+    check () |> Result.map_error (fun (why, detail) -> denied := Some detail; why)
+  in
+  let outcome = send ~authorize in
+  match outcome, !denied with
+  | Ok posted, _ -> Ok posted
+  | Error (Discord.Rest_error _), Some reason -> Error (Runner.Not_applied reason)
+  | Error (Discord.Rest_error _ as error), None
+  | Error ((Missing_token | Partially_posted _) as error), _ -> Error (discord_failure error)
 ;;
 
 (* Check the journal after the Keeper's profile and channel binding, so
    a stop committed during those reads is seen. *)
 let may_send ~base_path (row : Store.row) ~binding =
   let* runner = Keeper_fork_workspace.find ~base_path
-      |> Option.to_result ~none:"the fork supervisor is no longer serving" in
-  let* _ = Access.recheck ~base_path row.input in
+      |> Option.to_result ~none:(Discord_rest_client.Withdrawn, "the fork supervisor is no longer serving") in
+  let* _ = Access.recheck ~base_path row.input |> Result.map_error (unverifiable "profile") in
   let* () = binding () in
   let* allowed = Eio_guard.run_in_systhread ~label:"keeper-fork-intent" (fun () ->
       Store.can_issue (Runner.store runner) row Authorized)
-    |> Result.map_error Store.describe in
-  check allowed "the fork reservation is no longer active"
+    |> Result.map_error (fun error -> unverifiable "journal" (Store.describe error)) in
+  if allowed then Ok ()
+  else Error (Discord_rest_client.Withdrawn, "the fork reservation is no longer active")
 ;;
 
 let authorize_slack = Slack_sender_access.authorize_reply
 
 let send_once ~check ~binding send =
   match check ~binding with
-  | Error why -> Error (Runner.Not_applied why)
+  | Error (_, why) -> Error (Runner.Not_applied why)
   | Ok () -> send ()
 ;;
 
 (* Slack can still be loading its app files. Wait for the token before the
    intent is durable, where a stop ends the wait. *)
-let sender ~clock ~keeper ~continuation_channel (address : D.address) wire =
+let sender ~clock ~base_path ~keeper ~continuation_channel (address : D.address) wire =
   let channel_id = address.channel in
   match address.route with
   | Slack { root; _ } ->
@@ -91,9 +121,10 @@ let sender ~clock ~keeper ~continuation_channel (address : D.address) wire =
       |> Result.map_error slack_failure)
   | Discord { parent; _ } ->
     Ok (fun ~check ->
-      send_once ~check ~binding:(fun () -> check_discord_binding ~keeper ~parent address) (fun () ->
-        Discord.send_message ~clock ~channel_id ~content:wire ~reply_to_message_id:address.message ()
-        |> Result.map_error discord_failure))
+      let check = authorize_discord ~base_path ~keeper ~parent address ~check in
+      send_discord ~check (fun ~authorize ->
+        Discord.send_message ~authorize ~clock ~channel_id ~content:wire
+          ~reply_to_message_id:address.message ()))
 ;;
 
 let observer ~base_path (row : Store.row) (d : D.t) =
@@ -156,7 +187,7 @@ let settled reactions (row : Store.row) =
 
 let channel ~sw ~clock ~base_path : Keeper_fork_service.channel =
   let reactions = Reactions.start ~sw ~clock in
-  { reply = reply ~sender:(sender ~clock) ~base_path; settled = settled reactions }
+  { reply = reply ~sender:(sender ~clock ~base_path) ~base_path; settled = settled reactions }
 ;;
 
 module For_testing = struct
@@ -164,6 +195,8 @@ module For_testing = struct
   let slack_failure = slack_failure
   let discord_failure = discord_failure
   let authorize_slack = authorize_slack
+  let authorize_discord = authorize_discord
+  let send_discord = send_discord
 
   let reply ~base_path ~send =
     reply ~base_path ~sender:(fun ~keeper:_ ~continuation_channel:_ address wire ->

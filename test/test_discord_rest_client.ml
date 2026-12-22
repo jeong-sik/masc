@@ -460,9 +460,10 @@ let test_429_carries_discords_wait () =
   | Error (R.Discord_api { http_status = 429; _ }) -> ()
   | _ -> fail "a 429 without retry_after keeps Discord's envelope"
 
-let test_only_a_4xx_is_a_refusal () =
+let test_only_proven_refusals_are_safe () =
   let refused = R.rejected_before_effect in
   let api status = R.Discord_api { request_id = "t"; http_status = status; code = 0 } in
+  check bool "local withdrawal" true (refused R.Delivery_withdrawn);
   check bool "403" true (refused (api 403));
   check bool "429" true (refused (R.Rate_limited { request_id = "t"; retry_after_sec = 1.0 }));
   check bool "408" false (refused (api 408));
@@ -487,7 +488,27 @@ let test_rate_limited_request_is_sent_once_more () =
   (match R.with_rate_limit_wait limited_once with
    | Error (R.Rate_limited _) -> ()
    | _ -> fail "without a clock there is nothing to wait with");
-  check int "sent once" 1 !calls
+  check int "sent once" 1 !calls;
+  calls := 0;
+  let live = ref true in
+  let authorize () = R.permission !live in
+  let limited () = live := false; limited_once () in
+  (match R.with_rate_limit_wait ~authorize ~clock limited with
+   | Error R.Delivery_withdrawn -> ()
+   | Error _ | Ok _ -> fail "the second send lost its authority");
+  check int "no retry after a 429 if the channel was rebound" 1 !calls;
+  (match R.with_rate_limit_wait ~authorize ~clock limited_once with
+   | Error R.Delivery_withdrawn -> ()
+   | Error _ | Ok _ -> fail "the first send also checks authority");
+  calls := 0;
+  let unreadable () = if !calls = 0 then Ok () else Error R.Unverifiable in
+  (match R.with_rate_limit_wait ~authorize:unreadable ~clock limited_once with
+   | Error R.Delivery_unverified -> ()
+   | Ok _ | Error _ -> fail "the binding could not be read after waiting");
+  check bool "no request on failed verification" true (R.rejected_before_effect R.Delivery_unverified);
+  check string "public error excludes private evidence"
+    "Discord delivery authorization could not be verified" (Format.asprintf "%a" R.pp_error R.Delivery_unverified);
+  check int "no new sends until the binding is verified" 1 !calls
 
 (* ---------------------------------------------------------------- *)
 (* embed_to_json                                                     *)
@@ -1013,7 +1034,7 @@ let () =
         ] )
     ; ( "send outcomes"
       , [ test_case "429 carries retry_after" `Quick test_429_carries_discords_wait
-        ; test_case "only a 4xx is a refusal" `Quick test_only_a_4xx_is_a_refusal
+        ; test_case "local withdrawal or a definite HTTP refusal" `Quick test_only_proven_refusals_are_safe
         ; test_case "header and body rate-limit deadlines" `Quick test_retry_after_header
         ; test_case "a rate-limited request is sent once more" `Quick
             test_rate_limited_request_is_sent_once_more

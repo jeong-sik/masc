@@ -125,6 +125,8 @@ module Make (Gate : GATE) = struct
   let discord_rest_error (error : Discord_rest_client.error) =
     let code =
       match error with
+      | Delivery_withdrawn -> Tool_args.Permission_denied
+      | Delivery_unverified -> Tool_args.Internal_error
       | Network _ -> Tool_args.External_service_unavailable
       | Rate_limited _ -> Tool_args.Rate_limited
       | Http_status { code = status; _ }
@@ -172,6 +174,12 @@ module Make (Gate : GATE) = struct
       (Tool_args.error_response_typed ~code message)
   ;;
 
+  let discord_binding_failure detail =
+    Log.Keeper.warn "Discord binding lookup: %s"
+      (Channel_gate_discord_state.binding_lookup_error_to_string detail);
+    "the Discord channel binding could not be verified"
+  ;;
+
   (* A thread is allowed when its parent is bound, whether the gateway has
      registered the thread or [conversation] says (thread, parent). A channel
      of a bound server is allowed once Discord has named its guild. *)
@@ -182,7 +190,7 @@ module Make (Gate : GATE) = struct
     | Error detail ->
       Error
         (Binding_lookup_failed
-           (Channel_gate_discord_state.binding_lookup_error_to_string detail))
+           (discord_binding_failure detail))
     | Ok { Channel_gate_discord_state.channels = bound_channels; servers } ->
       let in_server channel_id =
         Channel_gate_discord_state.server_covers ~servers ~channel_id
@@ -1091,17 +1099,30 @@ module Make (Gate : GATE) = struct
   let open_question ~base_path ~keeper_name ~ask_id =
     match Keeper_ask_store.rows_result ~base_path ~keeper_name with
     | Error err ->
-      Error ("the question record could not be read: " ^ Keeper_ask_store.read_error_to_string err)
+      Log.Keeper.warn "question record read failed: %s" (Keeper_ask_store.read_error_to_string err);
+      Error (Discord_rest_client.Unverifiable, "the question record could not be read")
     | Ok Keeper_ask_store.Missing_log ->
-      Error (Printf.sprintf "question %s is not recorded; nothing was posted" ask_id)
+      Error (Discord_rest_client.Withdrawn, Printf.sprintf "question %s is not recorded; nothing was posted" ask_id)
     | Ok (Keeper_ask_store.Stored_rows rows) ->
       (match List.assoc_opt ask_id rows with
-       | None -> Error (Printf.sprintf "question %s is not recorded; nothing was posted" ask_id)
+       | None -> Error (Discord_rest_client.Withdrawn, Printf.sprintf "question %s is not recorded; nothing was posted" ask_id)
        | Some (ask, Keeper_ask.Open) -> Ok ask
        | Some (_, Keeper_ask.Answered_by _) ->
-         Error (Printf.sprintf "question %s was answered before its post was approved; nothing was posted" ask_id)
+         Error (Discord_rest_client.Withdrawn, Printf.sprintf "question %s was answered before its post was approved; nothing was posted" ask_id)
        | Some (_, Keeper_ask.Withdrawn_because _) ->
-         Error (Printf.sprintf "question %s was withdrawn before its post was approved; nothing was posted" ask_id))
+         Error (Discord_rest_client.Withdrawn, Printf.sprintf "question %s was withdrawn before its post was approved; nothing was posted" ask_id))
+
+  let discord_recipient ~base_path ~keeper_name ~continuation_channel ~channel_id () =
+    match continuation_channel with
+    | Some (Keeper_continuation_channel.Discord route)
+      when String.equal channel_id route.channel_id ->
+      Channel_gate_discord_state.check_recipient ~base_path ~keeper_name ~channel_id
+        ~parent_channel_id:route.parent_channel_id ~guild_id:route.guild_id
+    | Some (Discord _ | Slack _ | Dashboard _ | Telegram _ | Imessage _ | Gate _ | Keeper _ | Unrouted _)
+    | None ->
+      Channel_gate_discord_state.check_post_location ~base_path ~keeper_name ~channel_id
+      |> Result.map ignore
+  ;;
 
   let discord_question_valid ~base_path ~keeper_name ~ask_id ~channel_id ~reply_to_message_id ~input =
     let open Result.Syntax in
@@ -1110,12 +1131,14 @@ module Make (Gate : GATE) = struct
       match ask.continuation with
       | Discord route when String.equal route.channel_id channel_id
                            && route.reply_to_message_id = reply_to_message_id ->
-        (match Channel_gate_discord_state.resolve_keeper_for_recorded_channel_result
-                 ~channel_id ~parent_channel_id:route.parent_channel_id ~guild_id:route.guild_id with
-         | Ok (Some binding) when String.equal binding.keeper_name keeper_name -> Ok ()
-         | Ok (Some _ | None) | Error _ -> Error "the Discord question channel is no longer bound")
+        Channel_gate_discord_state.check_recipient ~base_path ~keeper_name
+          ~channel_id ~parent_channel_id:route.parent_channel_id ~guild_id:route.guild_id
+        |> Result.map_error (function
+          | Discord_rest_client.Withdrawn as why ->
+            why, "the Discord question channel is no longer bound"
+          | Unverifiable as why -> why, "the Discord question binding could not be verified")
       | Discord _ | Dashboard _ | Slack _ | Telegram _ | Imessage _ | Gate _ | Keeper _ | Unrouted _ ->
-        Error "the approved question belongs to a different Discord conversation"
+        Error (Discord_rest_client.Withdrawn, "the approved question belongs to a different Discord conversation")
     in
     let redaction = Keeper_secret_redaction.snapshot ~base_path ~keeper_name in
     (* Preserve an existing dashboard-only approval. Never add a component
@@ -1132,7 +1155,7 @@ module Make (Gate : GATE) = struct
     let expected = Keeper_connector_post_replay.discord_ask_post_gate_input
       ~ask_id ~channel_id ~content ?reply_to_message_id ?question () in
     if Yojson.Safe.equal input expected then Ok (Option.map (fun q -> ask_id, q) question)
-    else Error "the Discord question content or controls no longer match the approval"
+    else Error (Discord_rest_client.Withdrawn, "the Discord question content or controls no longer match the approval")
 
   (* Dashboard text still reveals the question. Only a current owner can
      receive it, even when native controls cannot represent the question or
@@ -1164,7 +1187,7 @@ module Make (Gate : GATE) = struct
     | None -> Ok None
     | Some ask_id ->
       let open Result.Syntax in
-      let* ask = open_question ~base_path ~keeper_name ~ask_id in
+      let* ask = open_question ~base_path ~keeper_name ~ask_id |> Result.map_error snd in
       let redaction = Keeper_secret_redaction.snapshot ~base_path ~keeper_name in
       (match Slack_apps.open_keeper_bot ~keeper_name with
        | None -> Error "the Keeper's Slack app is unavailable for this question"
@@ -1309,10 +1332,12 @@ module Make (Gate : GATE) = struct
       let observe =
         post (External_activity_capture.post_channel `Discord ~channel_id continuation_channel) in
       match still_wanted () with
-      | Error detail ->
+      | Error (why, detail) ->
         observe Not_sent;
-        Keeper_tool_execution.failure
-          ~class_:Tool_result.Workflow_rejection
+        let class_ = match why with
+          | Discord_rest_client.Withdrawn -> Tool_result.Workflow_rejection
+          | Unverifiable -> Tool_result.Runtime_failure in
+        Keeper_tool_execution.failure ~class_
           ~effect_disposition:Tool_result.Proven_pre_effect
           (Keeper_surface_post.error_json detail)
       | Ok question ->
@@ -1364,25 +1389,34 @@ module Make (Gate : GATE) = struct
         sending ~stopped:(fun () -> ignore (record_unfinished () : (unit, string) result))
         @@ fun () ->
         let content = wire_content and attachments = wire_attachments in
+        let authorize =
+          match replay with
+          | Replay_discord_post _ ->
+            discord_recipient ~base_path:config.Workspace.base_path ~keeper_name:meta.name
+              ~continuation_channel ~channel_id
+          | Replay_discord_ask_post _ ->
+            (fun () -> still_wanted () |> Result.map ignore |> Result.map_error fst)
+          | Replay_slack_post _ | Replay_native_post _ -> (fun () -> Error Discord_rest_client.Withdrawn)
+        in
         match discord_send, attachments, question with
         | Some send, _, _ ->
           send ~channel_id ~content ~reply_to_message_id ~mention_user_ids ~attachments ~on_posted
         | None, None, Some (_, question) ->
-          Channel_gate_discord_state.send_question ?clock:(Eio_context.get_clock_opt ())
+          Channel_gate_discord_state.send_question ~authorize ?clock:(Eio_context.get_clock_opt ())
             ~channel_id ?reply_to_message_id question
           |> Result.map_error (fun error -> Channel_gate_discord_state.Send_failed error)
         | None, None, None ->
-          Channel_gate_discord_state.send_message
+          Channel_gate_discord_state.send_message ~authorize
             ?clock:(Eio_context.get_clock_opt ()) ~channel_id ~content
             ?reply_to_message_id ~mention_user_ids ~on_posted ()
           |> Result.map_error (fun error -> Channel_gate_discord_state.Send_failed error)
         | None, Some (Channel_gate_discord_state.Uploads (first, rest)), _ ->
-          Channel_gate_discord_state.send_files
+          Channel_gate_discord_state.send_files ~authorize
             ?clock:(Eio_context.get_clock_opt ()) ~channel_id ~content
             ?reply_to_message_id ~mention_user_ids ~on_posted ~files:(first, rest) ()
           |> Result.map_error (fun error -> Channel_gate_discord_state.Send_failed error)
         | None, Some (Channel_gate_discord_state.Voice clip), _ ->
-          Channel_gate_discord_state.send_voice_message
+          Channel_gate_discord_state.send_voice_message ~authorize
             ?clock:(Eio_context.get_clock_opt ()) ~channel_id ~content
             ?reply_to_message_id ~mention_user_ids ~on_posted ~clip ()
       in
@@ -1722,7 +1756,7 @@ module Make (Gate : GATE) = struct
      of the conversation in hand, else the only bound one. *)
   let discord_reaction_channel ~meta ?continuation_channel requested =
     let conversation_channel, conversation =
-      match Option.map normalize_discord_continuation_channel continuation_channel with
+      match continuation_channel with
       | Some
           (Keeper_continuation_channel.Discord { channel_id; parent_channel_id; _ }) ->
         ( Some channel_id
@@ -2281,12 +2315,20 @@ module Make (Gate : GATE) = struct
     | Channel_gate_discord_state.Partially_posted _ -> Tool_result.Effect_outcome_unknown
   ;;
 
-  let replay_connector_reaction_with_outcome
+  let discord_react ~authorize ~channel_id ~message_id ~emoji =
+    Channel_gate_discord_state.add_reaction ~authorize ?clock:(Eio_context.get_clock_opt ())
+      ~channel_id ~message_id ~emoji ()
+  ;;
+
+  (* Both entry points capture the conversation's parent before the Gate. A
+     retry must check that same route even if the gateway registry changes. *)
+  let replay_connector_reaction
         ~config
         ~(meta : keeper_meta)
         ?continuation_channel
         ?gate_context
         ?gate_grant
+        ~discord_react
         (reaction : Keeper_surface_reaction.reaction)
     =
     let fail ~class_ ~effect_disposition message =
@@ -2314,12 +2356,12 @@ module Make (Gate : GATE) = struct
        | Error selection_error -> channel_selection_refusal selection_error
        | Ok (_ : string) ->
          (match
-            Channel_gate_discord_state.add_reaction
-              ?clock:(Eio_context.get_clock_opt ())
+            discord_react
+              ~authorize:(discord_recipient ~base_path:config.Workspace.base_path
+                ~keeper_name:meta.name ~continuation_channel ~channel_id:requested)
               ~channel_id
               ~message_id
               ~emoji
-              ()
           with
           | Ok () ->
             Keeper_tool_execution.success (Keeper_surface_reaction.result_json reaction)
@@ -2366,6 +2408,21 @@ module Make (Gate : GATE) = struct
                  ("slack reaction failed: " ^ detail))))
   ;;
 
+  let replay_connector_reaction_with_sender
+        ~config ~meta ?continuation_channel ?gate_context ?gate_grant ~discord_react reaction =
+    let continuation_channel = match reaction with
+      | Keeper_surface_reaction.Discord _ ->
+        Option.map normalize_discord_continuation_channel continuation_channel
+      | Keeper_surface_reaction.Slack _ -> continuation_channel
+    in
+    replay_connector_reaction ~config ~meta ?continuation_channel ?gate_context ?gate_grant
+      ~discord_react reaction
+  ;;
+
+  let replay_connector_reaction_with_outcome =
+    replay_connector_reaction_with_sender ~discord_react
+  ;;
+
   let resolve_reaction ~meta ~continuation_channel ~args =
     let refuse message =
       Error (Keeper_tool_execution.failure ~class_:Tool_result.Policy_rejection
@@ -2375,6 +2432,7 @@ module Make (Gate : GATE) = struct
     match Keeper_surface_reaction.request_of_args args with
     | Error message -> refuse message
     | Ok (Keeper_surface_reaction.Discord_request { channel_id; message_id; emoji }) ->
+      let continuation_channel = Option.map normalize_discord_continuation_channel continuation_channel in
       (match discord_reaction_channel ~meta ?continuation_channel channel_id with
        | Error selection_error -> Error (channel_selection_refusal selection_error)
        | Ok channel_id ->
@@ -2465,8 +2523,14 @@ module Make (Gate : GATE) = struct
     match discord_thread_start_channel ~meta ?continuation_channel (Some channel_id) with
     | Error selection_error -> channel_selection_refusal selection_error
     | Ok (_ : string) ->
+      let authorize () =
+        let open Result.Syntax in
+        let* () = discord_recipient ~base_path:config.Workspace.base_path ~keeper_name:meta.name
+            ~continuation_channel ~channel_id () in
+        Discord_rest_client.permission (not (Channel_gate_discord_state.is_known_thread ~channel_id))
+      in
       (match
-         Channel_gate_discord_state.start_thread
+         Channel_gate_discord_state.start_thread ~authorize
            ?clock:(Eio_context.get_clock_opt ())
            ~channel_id:thread.channel_id
            ~message_id:thread.message_id
@@ -2871,7 +2935,7 @@ module Make (Gate : GATE) = struct
           ~class_:Tool_result.Runtime_failure
           ~effect_disposition:Tool_result.Proven_pre_effect
           (Keeper_surface_post.error_json
-             (Channel_gate_discord_state.binding_lookup_error_to_string detail))
+             (discord_binding_failure detail))
       | Ok { Channel_gate_discord_state.channels = bound_discord_channels
            ; servers = bound_discord_servers } ->
         (* Only a Keeper with a server row has a coverage question to ask. *)
@@ -3228,6 +3292,8 @@ module Make (Gate : GATE) = struct
   ;;
 
   module For_testing = struct
+    let replay_connector_reaction_with_sender = replay_connector_reaction_with_sender
+
     let discord_live_read_view ~mode data =
       match surface_read_mode_of_args (`Assoc [ "mode", `String mode ]) with
       | Error message -> Error message

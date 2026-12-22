@@ -4,7 +4,12 @@
    build_request and parse_response helpers so the wire-format
    contract can be unit-tested without a network round trip. *)
 
+type denial = Withdrawn | Unverifiable
+type authorization = unit -> (unit, denial) result
+
 type error =
+  | Delivery_withdrawn
+  | Delivery_unverified
   | Network of string
   | Http_status of { request_id : string; code : int; body_bytes : int }
   | Discord_api of { request_id : string; http_status : int; code : int }
@@ -12,6 +17,8 @@ type error =
   | Other of { request_id : string; reason : string; body_bytes : int }
 
 let pp_error fmt = function
+  | Delivery_withdrawn -> Format.pp_print_string fmt "Discord delivery no longer authorized"
+  | Delivery_unverified -> Format.pp_print_string fmt "Discord delivery authorization could not be verified"
   | Network msg -> Format.fprintf fmt "network: %s" msg
   | Http_status { request_id; code; body_bytes } ->
       Format.fprintf fmt "http request=%s status=%d body_bytes=%d"
@@ -30,12 +37,21 @@ let http_too_many_requests = 429
 let http_request_timeout = 408
 
 let rejected_before_effect = function
-  | Rate_limited _ -> true
+  | Delivery_withdrawn | Delivery_unverified | Rate_limited _ -> true
   | Http_status { code = status; _ } | Discord_api { http_status = status; _ } ->
     status >= 400 && status < 500 && status <> http_request_timeout
   | Network _ | Other _ -> false
 
-let with_rate_limit_wait ?clock send =
+let permission allowed = if allowed then Ok () else Error Withdrawn
+
+let if_authorized ~authorize send =
+  match authorize () with
+  | Ok () -> send ()
+  | Error Withdrawn -> Error Delivery_withdrawn
+  | Error Unverifiable -> Error Delivery_unverified
+
+let with_rate_limit_wait ?(authorize = fun () -> Ok ()) ?clock request =
+  let send () = if_authorized ~authorize request in
   match send () with
   | Ok value -> Ok value
   | Error (Rate_limited { retry_after_sec; _ } as limited) ->
@@ -46,7 +62,7 @@ let with_rate_limit_wait ?clock send =
        Eio.Time.sleep clock retry_after_sec;
        send ()
      | Some _ | None -> Error limited)
-  | Error ((Network _ | Http_status _ | Discord_api _ | Other _) as error) -> Error error
+  | Error ((Delivery_withdrawn | Delivery_unverified | Network _ | Http_status _ | Discord_api _ | Other _) as error) -> Error error
 
 let request_sequence = Atomic.make 0
 
@@ -476,7 +492,7 @@ let with_retry_after ~request_id ~status ~headers result =
       let retry_after_sec =
         match error with
         | Rate_limited { retry_after_sec; _ } -> max seconds retry_after_sec
-        | Network _ | Http_status _ | Discord_api _ | Other _ -> seconds
+        | Delivery_withdrawn | Delivery_unverified | Network _ | Http_status _ | Discord_api _ | Other _ -> seconds
       in
       Error (Rate_limited { request_id; retry_after_sec })
 ;;
@@ -497,7 +513,7 @@ let question_fields ~reply_to_message_id fields =
   :: add_message_reference reply_to_message_id fields
 ;;
 
-let post_question ?clock ~token ~channel_id ?reply_to_message_id question =
+let post_question ~authorize ?clock ~token ~channel_id ?reply_to_message_id question =
   let reply =
     match reply_to_message_id with
     | None -> Ok None
@@ -512,12 +528,12 @@ let post_question ?clock ~token ~channel_id ?reply_to_message_id question =
       ([ "nonce", `String (nonce_to_string (fresh_nonce ())); "enforce_nonce", `Bool true ]
        @ Discord_question.fields question) |> fun fields -> Yojson.Safe.to_string (`Assoc fields) in
     (* Reuse the same nonce if Discord requests a rate-limit retry. *)
-    with_rate_limit_wait ?clock (fun () ->
+    with_rate_limit_wait ~authorize ?clock (fun () ->
       request ?clock ~url ~headers ~body ~method_:`POST
         ~request_id:(next_request_id "question") parse_response)
 ;;
 
-let settle_question ~clock ~token ~channel_id ~message_id ~body ~notice =
+let settle_question ~authorize ~clock ~token ~channel_id ~message_id ~body ~notice =
   match snowflake_of_string channel_id, snowflake_of_string message_id with
   | Error detail, _ | _, Error detail -> Error (Network detail)
   | Ok channel, Ok message ->
@@ -526,7 +542,7 @@ let settle_question ~clock ~token ~channel_id ~message_id ~body ~notice =
     let headers = ("Content-Type", "application/json") :: auth_headers ~token in
     let fields = question_fields ~reply_to_message_id:None (Discord_question.settled ~body ~notice) in
     let body = Yojson.Safe.to_string (`Assoc fields) in
-    with_rate_limit_wait ~clock (fun () ->
+    with_rate_limit_wait ~authorize ~clock (fun () ->
       request ~clock ~url ~headers ~body ~method_:`PATCH
         ~request_id:(next_request_id "settle") parse_empty_response)
 ;;

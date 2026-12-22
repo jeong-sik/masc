@@ -3489,7 +3489,8 @@ let operation_executor ~state ~clock ~turn_reactions : Keeper_owner.operation_ex
                  in
                  loop ~terminal_seen:false
                    (resumed_projections ~base_path ~keeper_name ~first_seq member_ids))
-             | Keeper_continuation_channel.Discord { channel_id; guild_id; reply_to_message_id; _ } ->
+             | Keeper_continuation_channel.Discord
+                 { channel_id; parent_channel_id; guild_id; reply_to_message_id; _ } ->
                (match Env_config_discord.bot_token_opt () with
                 | Some token ->
                   fork_adapter (fun () ->
@@ -3502,7 +3503,7 @@ let operation_executor ~state ~clock ~turn_reactions : Keeper_owner.operation_ex
                         ~route:operation_payload.source.continuation_channel
                         ~tell:ignore
                     in
-                    Keeper_chat_discord.adapter_loop ~base_path ~keeper_name
+                    Keeper_chat_discord.adapter_loop ~base_path ~keeper_name ~parent_channel_id ~guild_id
                       ?release_reply
                       ~on_visible_reply:(observe_connector_reply (Discord { guild_id }))
                       ~clock

@@ -1383,20 +1383,20 @@ let test_reaction_channel_comes_from_the_conversation () =
        in
        (* The approval queue holds the channel that was chosen, so a reaction
           in a thread that pinned its parent would show here. *)
-       let queued_channels () =
+       let pending () =
          match
            Masc.Keeper_approval_queue.list_pending_dashboard_json_for_workspace
              ~base_path:config.base_path
          with
          | Error error ->
            fail (Masc.Keeper_approval_queue_result.storage_error_to_string error)
-         | Ok entries ->
-           List.sort String.compare
-             (List.map
-                (fun entry ->
-                   Yojson.Safe.Util.(
-                     entry |> member "input" |> member "channel_id" |> to_string))
-                entries)
+         | Ok entries -> entries
+       in
+       let queued_channel entry =
+         Yojson.Safe.Util.(entry |> member "input" |> member "channel_id" |> to_string)
+       in
+       let queued_channels () =
+         List.map queued_channel (pending ()) |> List.sort String.compare
        in
        waits "a reaction in the conversation's thread"
          (react ~continuation_channel:thread []);
@@ -1428,12 +1428,26 @@ let test_reaction_channel_comes_from_the_conversation () =
        (* A thread the gateway registered under a bound channel takes a post,
           and no thread starts inside it. *)
        let registered = "723456789012345678" in
+       let before_registration =
+         Keeper_continuation_channel.discord
+           ~guild_id:(Some "523456789012345678") ~channel_id:registered
+           ~parent_channel_id:None ~thread_id:None ~user_id:"623456789012345678" ()
+         |> Result.get_ok
+       in
        Channel_gate_discord_state.register_thread ~thread_id:registered
          ~parent_channel_id:"223456789012345678";
        Fun.protect
          ~finally:(fun () ->
            Channel_gate_discord_state.unregister_thread ~thread_id:registered)
          (fun () ->
+            waits "a reaction in the newly registered thread"
+              (react ~continuation_channel:before_registration []);
+            let entry = List.find (fun entry -> queued_channel entry = registered) (pending ()) in
+            let route = Yojson.Safe.Util.member "continuation_channel" entry
+                        |> Keeper_continuation_channel.of_yojson |> Result.get_ok in
+            check bool "the approval keeps the learned parent" true
+              (route = Keeper_continuation_channel.discord_thread_parent before_registration
+                         ~parent_channel_id:"223456789012345678");
             waits "a post into a registered thread"
               (Masc.Keeper_tool_in_process_runtime.handle_surface_post_with_outcome ~config
                  ~meta
@@ -1467,12 +1481,12 @@ let test_reaction_channel_comes_from_the_conversation () =
        (match Masc.Keeper_gate_mode.set config ~actor:"operator" Masc.Keeper_gate_mode.Always_allow with
         | Ok (_ : Masc.Keeper_gate_mode.change) -> ()
         | Error detail -> fail detail);
-       let approved =
+       let approved_reaction channel_id =
          match
            Masc.Keeper_surface_reaction.of_gate_input
              (`Assoc
                 [ "connector", `String "discord"
-                ; "channel_id", `String "123456789012345678"
+                ; "channel_id", `String channel_id
                 ; "message_id", `String "400000000000000001"
                 ; "emoji", `String "👀"
                 ])
@@ -1480,6 +1494,31 @@ let test_reaction_channel_comes_from_the_conversation () =
          | Ok reaction -> reaction
          | Error detail -> fail detail
        in
+       let module State = Channel_gate_discord_state in
+       let module Rest = Discord_rest_client in
+       State.register_thread ~thread_id:registered ~parent_channel_id:"223456789012345678";
+       Fun.protect ~finally:(fun () -> State.unregister_thread ~thread_id:registered) (fun () ->
+         let attempts = ref 0 in
+         let discord_react ~authorize ~channel_id ~message_id:_ ~emoji:_ =
+           check string "the reaction goes to the thread" registered (Rest.snowflake_to_string channel_id);
+           Rest.with_rate_limit_wait ~authorize ~clock:(Eio.Stdenv.clock env) (fun () ->
+             incr attempts;
+             (* Both parents belong to alice. A retry must still keep the first one. *)
+             State.register_thread ~thread_id:registered ~parent_channel_id:"123456789012345678";
+             Error (Rest.Rate_limited { request_id = "first"; retry_after_sec = 0. }))
+           |> Result.map_error (fun error -> State.Rest_error error)
+         in
+         let replay =
+           Masc.Keeper_tool_in_process_runtime.For_testing.replay_connector_reaction_with_sender
+             ~config ~meta ~continuation_channel:before_registration ~discord_react
+             (approved_reaction registered)
+         in
+         check int "the learned parent authorizes only the first attempt" 1 !attempts;
+         (match replay.disposition, replay.failure_effect_disposition with
+          | Tool_result.Failed _, Tool_result.Proven_pre_effect -> ()
+          | (Tool_result.Completed () | Tool_result.Deferred () | Tool_result.Failed _), _ ->
+            fail "the conflicting parent did not withdraw the retry before sending"));
+       let approved = approved_reaction "123456789012345678" in
        Fs_compat.save_file bindings
          (discord_channel_bindings_json [ "223456789012345678", "alice" ]);
        refused "a channel unbound since approval" ~reason:"is not bound to keeper"

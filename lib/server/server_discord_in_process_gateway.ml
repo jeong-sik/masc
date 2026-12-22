@@ -359,6 +359,8 @@ let classify_directory_rest_failure = function
   | Discord_rest_client.Discord_api { http_status = 403; _ }
   | Discord_rest_client.Discord_api { code = 50001 | 50013; _ } ->
     Directory_permission_denied
+  | Discord_rest_client.Delivery_withdrawn
+  | Discord_rest_client.Delivery_unverified
   | Discord_rest_client.Network _
   | Discord_rest_client.Http_status _
   | Discord_rest_client.Discord_api _
@@ -986,12 +988,12 @@ let message_author_name ~author_name = function
 (* The mark a message gets when its Keeper's queue takes it. *)
 let receipt_emoji = Discord_rest_client.reaction_emoji_of_string "👀"
 
-let react_with_receipt ~channel_id ~message_id =
+let react_with_receipt ~authorize ~channel_id ~message_id =
   let ( let* ) = Result.bind in
   let* channel_id = Discord_rest_client.snowflake_of_string channel_id in
   let* message_id = Discord_rest_client.snowflake_of_string message_id in
   let* emoji = receipt_emoji in
-  State.add_reaction ?clock:(Eio_context.get_clock_opt ()) ~channel_id ~message_id
+  State.add_reaction ~authorize:(fun () -> Discord_rest_client.permission (authorize ())) ?clock:(Eio_context.get_clock_opt ()) ~channel_id ~message_id
     ~emoji ()
   |> Result.map_error (Format.asprintf "%a" State.pp_send_error)
 ;;
@@ -1000,7 +1002,7 @@ type model_routing =
   { menu : Model_menu.t
   ; select : model_choice:Keeper_chat_operation_payload.discord_selection ->
       delivery:Gate_keeper_backend.connector_delivery -> Channel_gate.dispatch_fn
-  ; post : channel_id:string -> reply_to_message_id:string -> content:string ->
+  ; post : authorize:(unit -> bool) -> channel_id:string -> reply_to_message_id:string -> content:string ->
       (string, State.send_error) result
   }
 
@@ -1008,8 +1010,8 @@ type reply_purpose = Ordinary_turn | Model_control of (string -> unit)
 
 type model_control = Plain | Claimed | Reserved of model_routing
 
-let post_reply ~channel_id ~reply_to_message_id ~content =
-  State.send_message ?clock:(Eio_context.get_clock_opt ()) ~channel_id
+let post_reply ~authorize ~channel_id ~reply_to_message_id ~content =
+  State.send_message ~authorize:(fun () -> Discord_rest_client.permission (authorize ())) ?clock:(Eio_context.get_clock_opt ()) ~channel_id
     ~content ~reply_to_message_id ()
 ;;
 
@@ -1026,7 +1028,7 @@ let post_reply ~channel_id ~reply_to_message_id ~content =
    said, and splitting them here would hide half of it. *)
 let accept_message_create
       ~(resolution : State.keeper_binding_resolution)
-      ~dispatch_for_delivery ~control ~post
+      ~dispatch_for_delivery ~control ~current_installation ~post ~react
       ~(channel_id : string) ~(message_id : string)
       ~(guild_id : string option)
       ~base_dir
@@ -1044,6 +1046,14 @@ let accept_message_create
       ~(message_reference_message_id : string option)
       ~(referenced_message_author_id : string option) () =
     let keeper_name = resolution.State.keeper_name in
+    (* The host's ingress lane survives gateway restarts. After the binding
+       read, both replies and receipts must still belong to this gateway. *)
+    let authorize () =
+      State.current_recipient ~base_path:base_dir ~keeper_name ~channel_id
+        ~guild_id ~parent_channel_id:resolution.parent_channel_id
+      && current_installation ()
+    in
+    let post = post ~authorize in
     let render = render_for_keeper ~base_dir ~bot_user_id ~keeper_name ~resolved_mentions in
     let authored_content = render raw_content in
     let Discord_gateway_state.{ text; content; rich_omitted } =
@@ -1246,7 +1256,7 @@ let accept_message_create
      | Ok { message_request = Some request; _ } ->
        (* The queue took the message and [content] only says so; the turn posts
           its answer when it runs. The sender's message is marked instead. *)
-       (match react_with_receipt ~channel_id ~message_id with
+       (match react ~authorize ~channel_id ~message_id with
         | Ok () ->
           Discord_observability.record_inbound_dispatch
             Discord_observability.Receipt_reacted
@@ -1582,7 +1592,8 @@ let submit_ingress ingress ~lane ~event_id run =
 (* A message resolves its binding once, guild included, and that one answer
    decides the turn, the record or the drop. [passed_connector_policy] is the
    state machine's verdict; it also counts a message no row answers for. *)
-let submit_message ?deliver ~models ingress ~dispatch_for_delivery ~passive_owner ~base_dir
+let submit_message ?deliver ?(react = react_with_receipt) ~current_installation
+      ~models ingress ~dispatch_for_delivery ~passive_owner ~base_dir
       ~passed_connector_policy (ev : Gw.gateway_event) =
   match ev with
   | Gw.Message_create
@@ -1648,7 +1659,8 @@ let submit_message ?deliver ~models ingress ~dispatch_for_delivery ~passive_owne
        then (
          let post = match models with Some routing -> routing.post | None -> post_reply in
          match
-           accept_message_create ~resolution ~dispatch_for_delivery ~control ~post ~channel_id
+           accept_message_create ~resolution ~dispatch_for_delivery ~control
+             ~current_installation ~post ~react ~channel_id
              ~message_id ~author_id ~guild_id ~base_dir ~author_name
              ~guild_nickname ~rich_content ~raw_content ~resolved_mentions ~bot_user_id
              ~attachments ~mentions_bot ~explicit_mentions_bot
@@ -1860,22 +1872,26 @@ let replay_pending_passive ~base_dir =
       keepers
 ;;
 
-let submit_triggered_event ?deliver ~models ~passive_owner ingress ~dispatch_for_delivery ~base_dir ev =
-  submit_message ?deliver ~models ingress ~dispatch_for_delivery ~passive_owner ~base_dir
+let submit_triggered_event ?deliver ?react ~current_installation ~models ~passive_owner
+      ingress ~dispatch_for_delivery ~base_dir ev =
+  submit_message ?deliver ?react ~current_installation ~models ingress
+    ~dispatch_for_delivery ~passive_owner ~base_dir
     ~passed_connector_policy:true ev
 ;;
 
-let submit_ambient_event ?deliver ~models ~passive_owner ingress ~dispatch_for_delivery ~base_dir ev =
-  submit_message ?deliver ~models ingress ~dispatch_for_delivery ~passive_owner ~base_dir
+let submit_ambient_event ?deliver ~current_installation ~models ~passive_owner
+      ingress ~dispatch_for_delivery ~base_dir ev =
+  submit_message ?deliver ~current_installation ~models ingress
+    ~dispatch_for_delivery ~passive_owner ~base_dir
     ~passed_connector_policy:false ev
 ;;
 
 module For_testing = struct
   let receipt_emoji = receipt_emoji
-  let submit_triggered_event ?deliver ?models =
-    submit_triggered_event ?deliver ~models ~passive_owner
+  let submit_triggered_event ?deliver ?(current_installation = fun () -> false) ?react ?models =
+    submit_triggered_event ?deliver ?react ~current_installation ~models ~passive_owner
   let submit_ambient_event ?deliver ?models =
-    submit_ambient_event ?deliver ~models ~passive_owner
+    submit_ambient_event ?deliver ~current_installation:(fun () -> false) ~models ~passive_owner
   let discord_channel_directory_entry = discord_channel_directory_entry
   let discord_channel_directory_entries = discord_channel_directory_entries
   let discord_member_directory_page = discord_member_directory_page
@@ -1983,31 +1999,36 @@ let respond_to_interaction ~clock ~token ~base_path interaction =
           ~guild_id:submission.guild_id
       | None -> State.resolve_keeper_for_channel_result ~channel_id ~guild_id:submission.guild_id
     in
-    let outcome =
+    let current () = State.current_installation ~base_path ~token in
+    let recheck keeper_name () =
+      if not (current ()) then Ok false
+      else
+        match binding () with
+        | Error error ->
+          log_binding_lookup_failure ~channel_id error;
+          Error ()
+        | Ok None -> Ok false
+        | Ok (Some active) -> Ok (String.equal active.keeper_name keeper_name && current ())
+    in
+    let outcome, authorize =
       match binding () with
       | Error error ->
         log_binding_lookup_failure ~channel_id error;
-        Answer.Retry
-      | Ok None -> Answer.Not_this_message
-      | Ok (Some current) ->
-        let keeper_name = current.keeper_name in
-        let bound () =
-          match binding () with
-          | Error error ->
-            log_binding_lookup_failure ~channel_id error;
-            Error ()
-          | Ok None -> Ok false
-          | Ok (Some active) -> Ok (String.equal active.keeper_name keeper_name)
-        in
-        Answer.discord ~base_path ~keeper_name ~bound ~now:(Eio.Time.now clock) submission
+        Answer.Retry, (fun () -> false)
+      | Ok None -> Answer.Not_this_message, (fun () -> false)
+      | Ok (Some route) ->
+        let keeper_name = route.keeper_name in
+        let bound = recheck keeper_name in
+        Answer.discord ~base_path ~keeper_name ~bound ~now:(Eio.Time.now clock) submission,
+        (fun () -> Result.value ~default:false (bound ()))
     in
     let notice = Answer.notice outcome in
     let notify () =
-      if not (Discord_interaction.notify ~clock interaction ~text:notice)
+      if current () && not (Discord_interaction.notify ~clock interaction ~text:notice)
       then Log.Discord.warn "Discord question notice failed"
     in
     if Answer.closed outcome then (
-      match Discord_rest_client.settle_question ~clock ~token ~channel_id
+      match Discord_rest_client.settle_question ~authorize:(fun () -> Discord_rest_client.permission (authorize ())) ~clock ~token ~channel_id
               ~message_id:submission.message_id ~body:submission.body ~notice with
       | Ok () ->
         if not (Discord_question.notice_fits ~body:submission.body ~notice) then notify ()
@@ -2039,6 +2060,9 @@ let start_supervised_gateway (host : host_runtime) ~token =
             ~model_choice ~delivery ~clock:host.clock ~config
         in
         Some { menu; select; post = post_reply }
+      in
+      let current_installation config () =
+        State.current_installation ~base_path:config.Workspace.base_path ~token
       in
       let dispatch_for_config config delivery =
         Gate_keeper_backend.accept_connector ~delivery ~clock:host.clock ~config
@@ -2111,6 +2135,7 @@ let start_supervised_gateway (host : host_runtime) ~token =
                           ~on_event:(fun ev ->
                             let config = Mcp_server.workspace_config host.state in
                             submit_triggered_event
+                              ~current_installation:(current_installation config)
                               ~models:(models_for_config config)
                               ~passive_owner ingress
                               ~dispatch_for_delivery:(dispatch_for_config config)
@@ -2128,6 +2153,7 @@ let start_supervised_gateway (host : host_runtime) ~token =
                           ~on_ambient:(fun ev ->
                             let config = Mcp_server.workspace_config host.state in
                             submit_ambient_event
+                              ~current_installation:(current_installation config)
                               ~models:(models_for_config config)
                               ~passive_owner ingress
                               ~dispatch_for_delivery:(dispatch_for_config config)

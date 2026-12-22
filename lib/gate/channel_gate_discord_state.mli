@@ -106,6 +106,7 @@ type keeper_binding_resolution = {
 
 type binding_lookup_error =
   | Binding_store_read_failed of Channel_gate_binding_store.binding_store_error
+  | Workspace_read_failed of Unix.error
 
 val pp_binding_lookup_error : Format.formatter -> binding_lookup_error -> unit
 val binding_lookup_error_to_string : binding_lookup_error -> string
@@ -132,6 +133,33 @@ val resolve_keeper_for_recorded_channel_result :
     Exact current bindings still win. The recorded parent covers archives
     and gateway restarts, when the live thread registry may be empty. A
     conflicting live parent refuses the resolution. *)
+
+val current_installation : base_path:string -> token:string -> bool
+(** The recorded workspace is still active with this bot token. *)
+
+val check_recipient :
+  base_path:string -> keeper_name:string -> channel_id:string ->
+  parent_channel_id:string option -> guild_id:string option -> (unit, Discord_rest_client.denial) result
+
+val current_recipient :
+  base_path:string -> keeper_name:string -> channel_id:string ->
+  parent_channel_id:string option -> guild_id:string option -> bool
+(** Resolve a recorded route again, including a thread's original parent.
+    A workspace change or an unreadable binding refuses this delivery. *)
+
+type post_location = {
+  guild_id : string option;
+  parent_channel_id : string option;
+}
+
+val check_post_location :
+  base_path:string -> keeper_name:string -> channel_id:string ->
+  (post_location, Discord_rest_client.denial) result
+
+val current_post_target :
+  base_path:string -> keeper_name:string -> channel_id:string -> bool
+(** Resolve a new post by its exact channel, live parent and known guild,
+    with the same precedence as a received message. *)
 
 val bound_channels :
   keeper_name:string ->
@@ -284,12 +312,16 @@ type send_error =
 
 val pp_send_error : Format.formatter -> send_error -> unit
 
+(** Questions, sends, thread creation and reactions recheck the bot
+    token and [authorize] before each part and each retry after a 429. *)
 val send_question :
+  authorize:Discord_rest_client.authorization ->
   ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
   channel_id:string -> ?reply_to_message_id:string -> Discord_question.t ->
   (string, send_error) result
 
 val send_message :
+  authorize:Discord_rest_client.authorization ->
   ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
   channel_id:string ->
   content:string ->
@@ -315,6 +347,7 @@ val send_message :
     client uses the piaf-backed http pool). *)
 
 val send_files :
+  authorize:Discord_rest_client.authorization ->
   ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
   channel_id:string ->
   content:string ->
@@ -347,6 +380,7 @@ type post_error =
 val pp_post_error : Format.formatter -> post_error -> unit
 
 val send_voice_message :
+  authorize:Discord_rest_client.authorization ->
   ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
   channel_id:string ->
   content:string ->
@@ -368,6 +402,7 @@ type post_attachments =
 (** What a Keeper's Discord post carries besides its text. *)
 
 val start_thread :
+  authorize:Discord_rest_client.authorization ->
   ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
   channel_id:Discord_rest_client.snowflake ->
   message_id:Discord_rest_client.snowflake ->
@@ -378,6 +413,7 @@ val start_thread :
     that channel and returns its id. *)
 
 val add_reaction :
+  authorize:Discord_rest_client.authorization ->
   ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
   channel_id:Discord_rest_client.snowflake ->
   message_id:Discord_rest_client.snowflake ->

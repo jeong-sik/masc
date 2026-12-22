@@ -5,7 +5,7 @@ module D = Masc.Keeper_chat_discord.For_testing
 let contains haystack needle =
   String_util.contains_substring haystack needle
 
-let run_adapter ?release_reply ?destination ?send_files ?base_url ?on_visible_reply ?show_activity ?now ?sleep ?fresh_nonce ?reply_to_message_id
+let run_adapter ?release_reply ?authorize ?destination ?send_files ?base_url ?on_visible_reply ?show_activity ?now ?sleep ?fresh_nonce ?reply_to_message_id
     ?(real_clock = false)
     ?(note_target = fun _ -> ()) ?(send_embed = fun ~reply_to_message_id:_ _ -> Ok ())
     ?(delete_message = fun ~message_id -> failf "unexpected delete of %s" message_id)
@@ -19,7 +19,7 @@ let run_adapter ?release_reply ?destination ?send_files ?base_url ?on_visible_re
   (* The turn closes its bus when it returns; the adapter reads to that close. *)
   Masc.Keeper_chat_events.close stream;
   let outcomes = ref [] in
-  D.adapter_loop ?release_reply ?destination ?send_files ?base_url ?reply_to_message_id ~events:stream ~edit_message ~delete_message
+  D.adapter_loop ?release_reply ?authorize ?destination ?send_files ?base_url ?reply_to_message_id ~events:stream ~edit_message ~delete_message
     ~send_embed
     ~post_message:(fun ~reply_to_message_id ~nonce ~content ->
       note_target reply_to_message_id;
@@ -1028,13 +1028,21 @@ let test_combined_figure_lengths () =
 let test_table_upload_is_part_of_answer () =
   let module Rest = Discord_rest_client in
   let body = "| A | B |\n| --- | --- |\n| " ^ String.make Rest.message_content_limit 'x' ^ " | 1 |" in
-  let run ?release_reply ~upload ~expected_answer notices =
+  let run ?release_reply ?deny_upload ~upload ~expected_answer notices =
+    let denial = ref None in
+    let authorize () =
+      match !denial with
+      | None -> Ok ()
+      | Some reason -> denial := None; Error reason
+    in
     let receipts = ref [] and posts = ref [] and uploads = ref 0 in
     let result =
-      run_adapter ?release_reply ~post_message:(fun ~nonce:_ ~content:_ -> fail "no draft")
+      run_adapter ?release_reply ~authorize ~post_message:(fun ~nonce:_ ~content:_ -> fail "no draft")
         ~edit_message:(fun ~message_id:_ ~content:_ -> fail "no edit")
         ~send_message:(fun ~content -> posts := content :: !posts; Ok ())
-        ~send_embed:(fun ~reply_to_message_id:_ _ -> Error (Rest.Network "optional embed"))
+        ~send_embed:(fun ~reply_to_message_id:_ _ ->
+          denial := deny_upload;
+          Error (Rest.Network "optional embed"))
         ~send_files:(fun ~reply_to_message_id:_ ~files:(file, rest) ->
           incr uploads;
           check (list string) "the body goes in this upload" [ "text/plain" ]
@@ -1046,7 +1054,7 @@ let test_table_upload_is_part_of_answer () =
         ; reply_finished ]
     in
     check_single_network_error "first rich failure is reported" "optional embed" result;
-    check int "the table is uploaded once" 1 !uploads;
+    check int "at most one authorized upload" (if Option.is_some deny_upload then 0 else 1) !uploads;
     (match List.rev !posts with
      | summary :: rest ->
        check bool "the post is a summary" true (contains summary "A · B (1)");
@@ -1064,6 +1072,10 @@ let test_table_upload_is_part_of_answer () =
   run ~upload:lost ~expected_answer:false ["전송 여부를 확인하지 못한 첨부 파일이 있습니다."];
   run ~upload:refused ~expected_answer:false ["전송되지 않은 첨부 파일이 있습니다."];
   run ~release_reply:(fun ~draft:_ -> Ok ()) ~upload:lost ~expected_answer:false [];
+  (* The next authorization would succeed. A withdrawn upload cannot
+     produce a notice, even when an earlier embed failed first. *)
+  run ~deny_upload:Rest.Withdrawn ~upload:(Error Rest.Delivery_withdrawn) ~expected_answer:false [];
+  run ~deny_upload:Rest.Unverifiable ~upload:(Error Rest.Delivery_unverified) ~expected_answer:false [];
   run ~upload:(Ok ()) ~expected_answer:true []
 ;;
 
@@ -1287,6 +1299,73 @@ let test_uploads_resolve_at_the_keeper_boundary () =
 
 let limited_for retry_after_sec =
   Error (Discord_rest_client.Rate_limited { request_id = "limited"; retry_after_sec })
+
+let test_rebinding_retires_writes_after_a_wait () =
+  let image = Masc.Keeper_chat_events.Image_block
+      { url = "https://example.com/image.png"; caption = None } in
+  let live = ref true and receipts = ref [] and time = ref 0. in
+  let results =
+    run_adapter ~authorize:(fun () -> Discord_rest_client.permission !live) ~now:(fun () -> !time)
+      ~sleep:(fun seconds -> time := !time +. seconds; live := false)
+      ~post_message:(fun ~nonce:_ ~content:_ -> limited_for 2.)
+      ~edit_message:(fun ~message_id:_ ~content:_ -> fail "no posted draft")
+      ~send_embed:(fun ~reply_to_message_id:_ _ -> fail "embed reached the new binding")
+      ~send_message:(fun ~content:_ -> fail "text reached the new binding")
+      ~on_visible_reply:(fun ~answer:_ result -> receipts := result :: !receipts)
+      [ reply_started; reply_text "a "; image; reply_details "complete"; reply_finished ]
+  in
+  check bool "the withdrawal follows the wait" false !live;
+  check bool "no request reached the new channel" true
+    (results = [Error Discord_rest_client.Delivery_withdrawn]);
+  check bool "no part was delivered" true (!receipts = [Error Connector_laws.Nothing_visible])
+;;
+
+(* The channel passes to another Keeper while the answer is being written.
+   The rest may not go there, and the half already there is taken back. *)
+let test_rebinding_takes_back_the_draft () =
+  let run ~delete ~receipt ending =
+    let live = ref true and deleted = ref [] and receipts = ref [] in
+    let results =
+      run_adapter ~authorize:(fun () -> Discord_rest_client.permission !live)
+        ~post_message:(fun ~nonce:_ ~content:_ -> live := false; Ok "draft")
+        ~edit_message:(fun ~message_id:_ ~content:_ -> fail "an edit reached the new binding")
+        ~send_message:(fun ~content:_ -> fail "text reached the new binding")
+        ~delete_message:(fun ~message_id -> deleted := message_id :: !deleted; delete)
+        ~on_visible_reply:(fun ~answer:_ result -> receipts := result :: !receipts)
+        [ reply_started; reply_text "same "; ending ]
+    in
+    check bool "the answer was withdrawn" true
+      (results = [Error Discord_rest_client.Delivery_withdrawn]);
+    check (list string) "the draft is deleted once" ["draft"] !deleted;
+    check bool "what may still be visible" true (!receipts = [Error receipt])
+  in
+  run ~delete:(Ok ()) ~receipt:Connector_laws.Nothing_visible reply_finished;
+  run ~delete:(Error (Discord_rest_client.Network "reset"))
+    ~receipt:Connector_laws.Possibly_visible reply_finished;
+  run ~delete:(Error Discord_rest_client.Delivery_withdrawn)
+    ~receipt:Connector_laws.Possibly_visible reply_finished;
+  run ~delete:(Ok ()) ~receipt:Connector_laws.Nothing_visible
+    (Masc.Keeper_chat_events.event_error "stopped")
+;;
+
+let test_rebinding_after_first_part_preserves_the_receipt () =
+  let live = ref true and receipts = ref [] in
+  let answer = String.make Discord_rest_client.message_content_limit 'a' ^ " tail" in
+  let results =
+    run_adapter ~authorize:(fun () -> Discord_rest_client.permission !live)
+      ~post_message:(fun ~nonce:_ ~content:_ -> fail "no preview")
+      ~edit_message:(fun ~message_id:_ ~content:_ -> fail "no patch")
+      ~send_message:(fun ~content:_ ->
+        if not !live then fail "a continuation escaped";
+        live := false; Ok ())
+      ~on_visible_reply:(fun ~answer:_ result -> receipts := result :: !receipts)
+      [ reply_started; reply_details answer; reply_finished ]
+  in
+  check bool "no follow-up after withdrawal" true
+    (results = [Error Discord_rest_client.Delivery_withdrawn]);
+  check bool "an earlier visible part cannot be retried" true
+    (!receipts = [Error Connector_laws.Possibly_visible])
+;;
 
 let test_draft_and_rich_messages_share_backoff () =
   let image = Masc.Keeper_chat_events.Image_block
@@ -2307,14 +2386,16 @@ let test_review_freezes_the_selected_files () =
                          ; tool_call_id = None; caption = Some "Report attachment" }
   in
   let answer = "Please read this.\n\n```ocaml\nlet x = 7\n```" in
-  let run ~allow =
-    let sent = ref [] and reviews = ref [] in
+  let run ~allow ~authorized =
+    let sent = ref [] and reviews = ref [] and live = ref true in
     let record value = sent := value :: !sent in
     let outcomes =
       run_adapter ~destination:{ base_path; keeper_name = "atlas" }
+        ~authorize:(fun () -> Discord_rest_client.permission !live)
         ~release_reply:(fun ~draft ->
           reviews := draft :: !reviews;
           record "review";
+          live := authorized;
           if allow then Ok () else Error "blocked")
         ~post_message:(fun ~nonce:_ ~content:_ -> fail "draft escaped")
         ~edit_message:(fun ~message_id:_ ~content:_ -> fail "draft edited")
@@ -2333,14 +2414,17 @@ let test_review_freezes_the_selected_files () =
        List.iter (fun value -> check bool "no raw material in review" false (contains draft value))
          [ id; filename; bytes ]
      | _ -> fail "one release for text, embed and deduplicated attachment");
-    check (list string) "only an approved answer can be delivered"
-      (if allow then ["review"; answer; "embed"; "upload"]
+    check (list string) "only the approved installation can write"
+      (if not authorized then ["review"]
+       else if allow then ["review"; answer; "embed"; "upload"]
        else ["review"; not_sent])
       (List.rev !sent);
-    check (list bool) "one settlement" [allow] (List.map Result.is_ok outcomes)
+    check (list bool) "one settlement" [allow && authorized] (List.map Result.is_ok outcomes)
   in
-  run ~allow:true;
-  run ~allow:false
+  run ~allow:true ~authorized:true;
+  run ~allow:false ~authorized:true;
+  run ~allow:false ~authorized:false;
+  run ~allow:true ~authorized:false
 ;;
 
 let () =
@@ -2353,7 +2437,7 @@ let () =
         ; test_case "no second notice after an unconfirmed write" `Quick test_review_notice_unconfirmed
         ; test_case "review standalone media" `Quick test_review_sees_safe_media_without_text
         ; test_case "review cancellation propagates" `Quick test_review_cancellation_propagates
-        ; test_case "one review of files before sending" `Quick test_review_freezes_the_selected_files
+        ; test_case "one review of files before sending to the same installation" `Quick test_review_freezes_the_selected_files
         ; test_case "show public destinations" `Quick test_review_link_and_image
         ; test_case "omit private values" `Quick test_review_masks_confidential_text
         ] )
@@ -2465,6 +2549,11 @@ let () =
             test_refused_retirement_keeps_the_original_deadline
         ; test_case "a possibly applied PATCH needs retirement" `Quick
             test_ambiguous_patch_requires_retirement
+        ; test_case "rebind during a provider wait" `Quick
+            test_rebinding_retires_writes_after_a_wait
+        ; test_case "rebind after one reply part" `Quick
+            test_rebinding_after_first_part_preserves_the_receipt
+        ; test_case "withdrawal takes back a draft" `Quick test_rebinding_takes_back_the_draft
         ; test_case "draft and rich message POSTs share backoff" `Quick
             test_draft_and_rich_messages_share_backoff
         ; test_case "zero delay POST still batches previews" `Quick

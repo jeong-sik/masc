@@ -140,6 +140,44 @@ let slack_retry () =
     Authz_slack_link.unlink fixture.zone ~person:fixture.admin_user_id link |> Result.get_ok)
 ;;
 
+let discord_workspace base_path =
+  let module State = Channel_gate_discord_state in
+  let module Rest = Discord_rest_client in
+  let room = discord_room () in
+  let channel_id = room.channel and actor_name = "test" in
+  let install () =
+    State.bind ~channel_id ~keeper_name:keeper ~actor_name |> Result.get_ok |> ignore
+  in
+  let attempt journal =
+    let check ~binding = Result.bind (binding ()) journal in
+    let check = Channel.authorize_discord ~base_path ~keeper ~parent:None room ~check in
+    Channel.send_discord ~check (fun ~authorize ->
+      Rest.with_rate_limit_wait ~authorize (fun () -> Ok "posted")
+      |> Result.map_error (fun error -> State.Rest_error error))
+  in
+  Masc_test_deps.with_workspace base_path @@ fun () ->
+  install ();
+  check "the reservation and channel still agree" (attempt (fun () -> Ok ()) = Ok "posted");
+  check "a stopped reservation retains its reason"
+    (attempt (fun () -> Error (Rest.Withdrawn, "stopped")) = Error (Runner.Not_applied "stopped"));
+  check "a journal read failure is distinct from a changed route"
+    (attempt (fun () -> Error (Rest.Unverifiable, "journal unreadable"))
+       = Error (Runner.Not_applied "journal unreadable"));
+  let withdrawn = Error (Runner.Not_applied "the Discord channel no longer belongs to this Keeper") in
+  let other = Filename.concat base_path "other" in
+  Fs_compat.mkdir_p other;
+  Masc_test_deps.with_workspace other (fun () ->
+    install ();
+    check "another workspace with the same Keeper and channel cannot send for this fork"
+      (attempt (fun () -> Ok ()) = withdrawn));
+  let withdraw () =
+    State.unbind ~channel_id ~actor_name |> Result.get_ok |> ignore;
+    Ok ()
+  in
+  check "the channel was withdrawn during the journal read"
+    (attempt withdraw = withdrawn)
+;;
+
 let failures () =
   let nothing_posted = function
     | Runner.Not_applied _ -> true
@@ -164,7 +202,7 @@ let failures () =
   let discord error = nothing_posted (Channel.discord_failure error) in
   check "no Discord token" (discord Channel_gate_discord_state.Missing_token);
   List.iter (fun error -> check "Discord refused the post" (discord (Rest_error error)))
-    Discord_rest_client.[ Discord_api {request_id="r"; http_status=403; code=50013}
+    Discord_rest_client.[ Delivery_withdrawn; Delivery_unverified; Discord_api {request_id="r"; http_status=403; code=50013}
                         ; Rate_limited {request_id="r"; retry_after_sec=1.} ];
   List.iter (fun error -> check "Discord may have posted" (not (discord (Rest_error error))))
     Discord_rest_client.[ Network "reset"; Http_status {request_id="r"; code=500; body_bytes=0}
@@ -177,5 +215,7 @@ let () =
                ; Alcotest.test_case "the room that the fork reads" `Quick (with_base room)
                ; Alcotest.test_case "one message, secrets removed" `Quick (with_base compose)
                ; Alcotest.test_case "Slack retry checks the same app and owner" `Quick slack_retry
+               ; Alcotest.test_case "Discord checks the fork workspace and route" `Quick
+                   (with_base discord_workspace)
                ; Alcotest.test_case "what a failed send proves" `Quick failures ] ]
 ;;

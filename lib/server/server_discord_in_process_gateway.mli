@@ -82,7 +82,7 @@ type model_routing =
   { menu : Server_discord_model_menu.t
   ; select : model_choice:Keeper_chat_operation_payload.discord_selection ->
       delivery:Gate_keeper_backend.connector_delivery -> Channel_gate.dispatch_fn
-  ; post : channel_id:string -> reply_to_message_id:string -> content:string ->
+  ; post : authorize:(unit -> bool) -> channel_id:string -> reply_to_message_id:string -> content:string ->
       (string, Channel_gate_discord_state.send_error) result
   }
 (** Local menu, trusted submission and the send receipt for this gateway. *)
@@ -109,6 +109,9 @@ module For_testing : sig
 
   val submit_triggered_event :
     ?deliver:(unit -> unit) ->
+    ?current_installation:(unit -> bool) ->
+    ?react:(authorize:(unit -> bool) -> channel_id:string -> message_id:string ->
+            (unit, string) result) ->
     ?models:model_routing ->
     Connector_ingress_lane.t ->
     dispatch_for_delivery:
@@ -117,7 +120,8 @@ module For_testing : sig
     Discord_gateway_client.gateway_event ->
     unit
   (** An event whose message passed the connector policy. [deliver] replaces
-      the admitted reply delivery. *)
+      the admitted reply delivery. [react] replaces just the receipt request.
+      Without [current_installation] no network attempt is authorized. *)
 
   val submit_ambient_event :
     ?deliver:(unit -> unit) ->

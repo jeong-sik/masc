@@ -40,8 +40,11 @@ let read_recent_audit ~limit = Store.read_recent_audit binding_store ~limit
 
 type binding_lookup_error =
   | Binding_store_read_failed of Store.binding_store_error
+  | Workspace_read_failed of Unix.error
 
 let pp_binding_lookup_error formatter = function
+  | Workspace_read_failed code ->
+    Format.fprintf formatter "Discord workspace lookup failed: %s" (Unix.error_message code)
   | Binding_store_read_failed detail ->
     Format.fprintf
       formatter
@@ -123,14 +126,13 @@ let register_guild_channels ~guild_id ~channel_ids =
 let guild_of_channel ~channel_id = Guild_registry.find guild_registry ~channel_id
 
 (* A thread is in its parent's guild when no message named it yet. *)
+let known_guild ~channel_id ~parent_channel_id =
+  match guild_of_channel ~channel_id with
+  | Some _ as known -> known
+  | None -> Option.bind parent_channel_id (fun channel_id -> guild_of_channel ~channel_id)
+
 let server_covers ~servers ~channel_id =
-  let guild_of id = guild_of_channel ~channel_id:id in
-  let guild =
-    match guild_of channel_id with
-    | Some _ as known -> known
-    | None -> Option.bind (parent_channel_of_thread ~channel_id) guild_of
-  in
-  match guild with
+  match known_guild ~channel_id ~parent_channel_id:(parent_channel_of_thread ~channel_id) with
   | Some guild -> List.exists (String.equal guild) servers
   | None -> false
 
@@ -561,6 +563,46 @@ let resolve_keeper_for_recorded_channel_result ~channel_id ~parent_channel_id ~g
   | Some live_parent when parent_channel_id <> Some live_parent -> Ok None
   | Some _ | None -> resolve_keeper_binding ~channel_id ~parent_channel_id ~guild_id
 
+let same_workspace ~base_path =
+  try Ok (String.equal (Unix.realpath base_path) (Unix.realpath (Env_config_core.base_path ())))
+  with Unix.Unix_error (code, _, _) -> Error (Workspace_read_failed code)
+
+let current_token token = Option.equal String.equal (bot_token_opt ()) (Some token)
+
+let current_installation ~base_path ~token =
+  same_workspace ~base_path = Ok true && current_token token
+
+let current_binding ~base_path ~channel_id ~parent_channel_id ~guild_id =
+  match same_workspace ~base_path with
+  | Ok true -> resolve_keeper_for_recorded_channel_result ~channel_id ~parent_channel_id ~guild_id
+  | Ok false -> Ok None
+  | Error _ as failure -> failure
+
+let check_recipient ~base_path ~keeper_name ~channel_id ~parent_channel_id ~guild_id =
+  match current_binding ~base_path ~channel_id ~parent_channel_id ~guild_id with
+  | Ok (Some binding) -> Discord_rest_client.permission (String.equal binding.keeper_name keeper_name)
+  | Ok None -> Error Discord_rest_client.Withdrawn
+  | Error error ->
+    Log.Gate.warn "Discord recipient check: %s" (binding_lookup_error_to_string error);
+    Error Discord_rest_client.Unverifiable
+
+let current_recipient ~base_path ~keeper_name ~channel_id ~parent_channel_id ~guild_id =
+  Result.is_ok (check_recipient ~base_path ~keeper_name ~channel_id ~parent_channel_id ~guild_id)
+
+type post_location = {
+  guild_id : string option;
+  parent_channel_id : string option;
+}
+
+let check_post_location ~base_path ~keeper_name ~channel_id =
+  let parent_channel_id = current_thread_parent ~channel_id in
+  let guild_id = known_guild ~channel_id ~parent_channel_id in
+  check_recipient ~base_path ~keeper_name ~channel_id ~parent_channel_id ~guild_id
+  |> Result.map (fun () -> { guild_id; parent_channel_id })
+
+let current_post_target ~base_path ~keeper_name ~channel_id =
+  Result.is_ok (check_post_location ~base_path ~keeper_name ~channel_id)
+
 let keeper_for_channel_result ~channel_id =
   resolve_keeper_for_channel_result ~channel_id ~guild_id:None
   |> Result.map
@@ -700,9 +742,13 @@ let message_chunks_with_mentions ~limit ~content ~mention_user_ids =
       @ (text_chunks ~limit content
          |> List.map (fun content -> { content; allowed_user_mentions = [] }))
 
-let rest_chunk ?clock ~token ~channel_id ?reply_to_message_id
+(* A route or approval lookup may wait. Test the token after that wait. *)
+let check_post token authorize () =
+  Result.bind (authorize ()) (fun () -> Discord_rest_client.permission (current_token token))
+
+let rest_chunk ~authorize ?clock ~token ~channel_id ?reply_to_message_id
     (message : outbound_message) =
-  Discord_rest_client.with_rate_limit_wait ?clock (fun () ->
+  Discord_rest_client.with_rate_limit_wait ~authorize:(check_post token authorize) ?clock (fun () ->
     Discord_rest_client.send_message ?clock ~token ~channel_id
       ~content:message.content ?reply_to_message_id
       ~allowed_user_mentions:message.allowed_user_mentions ())
@@ -716,15 +762,15 @@ let no_chunk_error () =
        ; body_bytes = 0
        })
 
-let send_question ?clock ~channel_id ?reply_to_message_id question =
+let send_question ~authorize ?clock ~channel_id ?reply_to_message_id question =
   match bot_token_opt () with
   | None -> Error Missing_token
   | Some token ->
-    Discord_rest_client.post_question ?clock ~token ~channel_id ?reply_to_message_id question
+    Discord_rest_client.post_question ~authorize:(check_post token authorize) ?clock ~token ~channel_id ?reply_to_message_id question
     |> Result.map_error (fun error -> Rest_error error)
 ;;
 
-let send_message ?clock ~channel_id ~content ?reply_to_message_id
+let send_message ~authorize ?clock ~channel_id ~content ?reply_to_message_id
     ?(mention_user_ids = []) ?(on_posted = ignore) () =
   match bot_token_opt () with
   | None -> Error Missing_token
@@ -741,7 +787,7 @@ let send_message ?clock ~channel_id ~content ?reply_to_message_id
       | (message : outbound_message) :: rest ->
         let ref_id = if first then reply_to_message_id else None in
         (match
-           rest_chunk ?clock ~token ~channel_id ?reply_to_message_id:ref_id message
+           rest_chunk ~authorize ?clock ~token ~channel_id ?reply_to_message_id:ref_id message
          with
          | Ok message_id ->
            on_posted message.content;
@@ -752,7 +798,7 @@ let send_message ?clock ~channel_id ~content ?reply_to_message_id
 
 (* The files ride on the last text chunk, so they sit under the end of the
    text they illustrate; earlier chunks go out as [send_message] does. *)
-let send_files ?clock ~channel_id ~content ?reply_to_message_id
+let send_files ~authorize ?clock ~channel_id ~content ?reply_to_message_id
     ?(mention_user_ids = []) ?(on_posted = ignore) ~files () =
   match bot_token_opt () with
   | None -> Error Missing_token
@@ -764,7 +810,7 @@ let send_files ?clock ~channel_id ~content ?reply_to_message_id
         (* No request timeout for an upload: its duration grows with the
            files, and a cancelled upload leaves the outcome unknown. The clock
            is only for a rate limit's wait. *)
-        Discord_rest_client.with_rate_limit_wait ?clock (fun () ->
+        Discord_rest_client.with_rate_limit_wait ~authorize:(check_post token authorize) ?clock (fun () ->
           Discord_rest_client.send_files ~token ~channel_id
             ?content:(match last.content with "" -> None | text -> Some text)
             ?reply_to_message_id:(if first then reply_to_message_id else None)
@@ -772,7 +818,7 @@ let send_files ?clock ~channel_id ~content ?reply_to_message_id
         |> Result.map_error (fun e -> after_posted posted (Rest_error e))
       | message :: rest ->
         (match
-           rest_chunk ?clock ~token ~channel_id
+           rest_chunk ~authorize ?clock ~token ~channel_id
              ?reply_to_message_id:(if first then reply_to_message_id else None)
              message
          with
@@ -819,19 +865,19 @@ let post_text_then_voice ~on_posted ~send_text ~send_voice chunks =
      | Error error, Some text_message_id ->
        Error (Voice_failed_after_text { text_message_id; error }))
 
-let send_voice_message ?clock ~channel_id ~content ?reply_to_message_id
+let send_voice_message ~authorize ?clock ~channel_id ~content ?reply_to_message_id
     ?(mention_user_ids = []) ?(on_posted = ignore) ~clip () =
   match bot_token_opt () with
   | None -> Error (Send_failed Missing_token)
   | Some token ->
     let send_text ~first (message : outbound_message) =
-      rest_chunk ?clock ~token ~channel_id
+      rest_chunk ~authorize ?clock ~token ~channel_id
         ?reply_to_message_id:(if first then reply_to_message_id else None)
         message
     in
     let send_voice () =
       (* As for files: no request timeout on an upload. *)
-      Discord_rest_client.with_rate_limit_wait ?clock (fun () ->
+      Discord_rest_client.with_rate_limit_wait ~authorize:(check_post token authorize) ?clock (fun () ->
         Discord_rest_client.send_voice_message ~token ~channel_id ~clip ())
       |> Result.map_error (fun e -> Rest_error e)
     in
@@ -853,11 +899,11 @@ type post_attachments =
   | Uploads of Discord_rest_client.upload * Discord_rest_client.upload list
   | Voice of Discord_rest_client.voice_clip
 
-let start_thread ?clock ~channel_id ~message_id ~name () =
+let start_thread ~authorize ?clock ~channel_id ~message_id ~name () =
   match bot_token_opt () with
   | None -> Error Missing_token
   | Some token ->
-    Discord_rest_client.with_rate_limit_wait ?clock (fun () ->
+    Discord_rest_client.with_rate_limit_wait ~authorize:(check_post token authorize) ?clock (fun () ->
       Discord_rest_client.start_thread_from_message ?clock ~token ~channel_id
         ~message_id ~name ())
     |> Result.map_error (fun error -> Rest_error error)
@@ -869,11 +915,11 @@ let start_thread ?clock ~channel_id ~message_id ~name () =
         ~parent_channel_id:(Discord_rest_client.snowflake_to_string channel_id);
       thread_id)
 
-let add_reaction ?clock ~channel_id ~message_id ~emoji () =
+let add_reaction ~authorize ?clock ~channel_id ~message_id ~emoji () =
   match bot_token_opt () with
   | None -> Error Missing_token
   | Some token ->
-    Discord_rest_client.with_rate_limit_wait ?clock (fun () ->
+    Discord_rest_client.with_rate_limit_wait ~authorize:(check_post token authorize) ?clock (fun () ->
       Discord_rest_client.create_reaction ?clock ~token ~channel_id ~message_id ~emoji ())
     |> Result.map_error (fun error -> Rest_error error)
 

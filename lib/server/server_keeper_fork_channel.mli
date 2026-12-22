@@ -9,6 +9,8 @@ val channel :
     It uses the bot that an ordinary reply in the room uses. Every Slack
     attempt, including one after a rate limit, checks the reservation, the
     original writer's authority and the current app against that same token.
+    Each Discord attempt checks the fork's workspace and channel recipient
+    on both sides of the journal read.
     A refusal by the service proves that nothing was posted. A lost
     answer proves nothing, and that send is not repeated. The connector
     timeline records the send when it happens; a confirmed answer points
@@ -29,6 +31,21 @@ module For_testing : sig
   val authorize_slack :
     keeper:string -> token:string -> Keeper_continuation_channel.t -> unit -> bool
   (** The per-attempt app and writer check for a validated channel reply. *)
+
+  val authorize_discord :
+    base_path:string -> keeper:string -> parent:string option ->
+    Keeper_fork_dialogue.address ->
+    check:(binding:(unit -> (unit, Discord_rest_client.denial * string) result) ->
+      (unit, Discord_rest_client.denial * string) result) ->
+    unit -> (unit, Discord_rest_client.denial * string) result
+  (** The Discord attempt with [check] standing in for the supervisor's
+      profile, binding and journal checks. *)
+
+  val send_discord :
+    check:(unit -> (unit, Discord_rest_client.denial * string) result) ->
+    (authorize:Discord_rest_client.authorization ->
+       (string, Channel_gate_discord_state.send_error) result) ->
+    (string, Keeper_fork_runner.effect_result) result
 
   val reply :
     base_path:string ->

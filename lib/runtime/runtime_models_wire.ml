@@ -206,7 +206,7 @@ let change json =
     let* fields = only [ "account"; "enabled"; "label"; "max_concurrent" ] in
     let* account = nonempty json "account" in
     let* enabled = given fields json "enabled" Fields.required_bool_field in
-    let* label = given fields json "label" nonempty in
+    let* label = given fields json "label" Fields.required_string_field in
     let+ max_concurrent = stated fields json "max_concurrent" Fields.required_int_field in
     Set_account { account; enabled; label; max_concurrent }
   | "set_job" ->
@@ -225,6 +225,11 @@ let change json =
     let* seat = seat_field json in
     let+ step = stated_or_null fields json "step" step_field in
     Set_media { seat; step }
+  | "disconnect_account" ->
+    let* _ = only [ "account"; "with_steps" ] in
+    let* account = nonempty json "account" in
+    let+ with_steps = Fields.required_bool_field json "with_steps" in
+    Disconnect_account { account; with_steps }
   | "set_context_cap" ->
     let* _ = only [ "tokens" ] in
     let+ tokens = Fields.required_nullable_int_field json "tokens" in
@@ -340,6 +345,8 @@ let change_fields : change -> string * json_fields = function
   | Forget_job job -> "forget_job", [ "job", text (Schema.exact_lane_key job) ]
   | Set_media { seat; step } ->
     "set_media", [ "seat", text (seat_name seat); "step", nullable step_json step ]
+  | Disconnect_account { account; with_steps } ->
+    "disconnect_account", [ "account", text account; "with_steps", flag with_steps ]
   | Set_context_cap tokens -> "set_context_cap", [ "tokens", nullable whole tokens ]
 ;;
 
@@ -405,6 +412,7 @@ let fault_fields : Runtime_config_error.step_fault -> string * json_fields = fun
 ;;
 
 let refusal_fields : refusal -> string * json_fields = function
+  | Already_connected account -> "already_connected", [ "account", text account ]
   | Order_absent order -> "order_absent", [ "order", text order ]
   | Order_exists order -> "order_exists", [ "order", text order ]
   | Order_in_use { order; references } ->
@@ -441,6 +449,7 @@ let refusal_to_yojson refusal : Yojson.Safe.t =
 let at_its_key ({ path; message } : Runtime_toml.parse_error) = path ^ ": " ^ message
 
 let refusal_text : refusal -> string = function
+  | Already_connected account -> Printf.sprintf "account %S gets in the same way" account
   | Order_absent order -> Printf.sprintf "no order is called %S" order
   | Order_exists order -> Printf.sprintf "an order called %S is there already" order
   | Order_in_use { order; references } ->
@@ -459,12 +468,12 @@ let refusal_text : refusal -> string = function
       "accounts %s all answer for %S; say which of them answer, in order"
       (String.concat ", " accounts)
       (Runtime_service.name service)
-  | Nobody_answers { place; step } ->
+  | Nobody_answers { place; step = None } ->
+    Printf.sprintf "no step of %s can be called" (Runtime_toml_orders.place_path place)
+  | Nobody_answers { place; step = Some index } ->
     Printf.sprintf
       "no account that is on answers %s"
-      (match step with
-       | None -> Runtime_toml_orders.place_path place
-       | Some index -> Runtime_toml_orders.step_path place index)
+      (Runtime_toml_orders.step_path place index)
   | Count_missing lack -> at_its_key (Runtime_config_error.error_of_undeclared_seats lack)
   | Deadline_missing gap -> at_its_key (Runtime_config_error.error_of_absent_deadline gap)
   | Limit_missing lane ->

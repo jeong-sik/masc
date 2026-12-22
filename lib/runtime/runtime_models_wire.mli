@@ -14,5 +14,8 @@ val request_value_to_yojson : Runtime_schema.request_value -> Yojson.Safe.t
 val refusal_to_yojson : Runtime_models_edit.refusal -> Yojson.Safe.t
 (** What was refused and where, as typed fields. A step counts from 0. *)
 
+val places_fields : Runtime_schema.step_place list -> (string * Yojson.Safe.t) list
+(** [orders], [jobs] and [seats], each with the names of its own. *)
+
 val refusal_text : Runtime_models_edit.refusal -> string
 (** One English line for a log or a plain error field. *)

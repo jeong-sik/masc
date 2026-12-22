@@ -4,6 +4,10 @@
     removed. Each is named by its client ([codex] or [claude], the directory
     under [official-clients]) and its account id. *)
 
+val declared_homes : Runtime_schema.config -> string list
+(** The homes the accounts run on, those they inherit from the environment of
+    the server among them. *)
+
 val list : base_path:string -> Httpun.Request.t -> Http_reqd.t -> unit
 (** [GET /api/v1/setup/host-accounts/unused]: [accounts], newest first, each
     with [client], [account_id], [modified_at], [integration_id] and

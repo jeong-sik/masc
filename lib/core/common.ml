@@ -68,6 +68,10 @@ let patch_templates_dirname = "patch-templates"
    in place for the same reason as patch templates. *)
 let slack_templates_dirname = "slack-templates"
 
+(* The services an account can be connected to. Read from the binary in place
+   for the same reason as patch templates. *)
+let model_services_file = "model-services.toml"
+
 (* Keeper OAuth provider declarations and shared setup guides are converged on
    server boot by Managed_asset_sync (with SHA-256 manifests and override
    promotion), so fresh-root seeding does not drop unmanaged copies without a
@@ -97,6 +101,7 @@ let seeds_into_fresh_config_root rel =
   (not (String.equal (Filename.basename rel) "dune"))
   && (not (String.equal (Filename.basename rel) "keeper.env"))
   && (not (String.equal rel workspace_connection_file))
+  && (not (String.equal rel model_services_file))
   && (not (String.equal first_segment patch_templates_dirname))
   && (not (String.equal first_segment slack_templates_dirname))
   && (not (String.equal first_segment identity_dirname))

@@ -43,31 +43,20 @@ class Piece {
   stop() { this.taken = true }
 }
 
-/**
- * Speakers that run at 48 kHz unless the page asks for another rate. `run` moves their clock.
- * As in Safari and Firefox, `state` changes only after the page's own code has run.
- */
+/** Speakers that run at 48 kHz unless the page asks for another rate. `run` moves their clock. */
 class Speakers {
   static opened: Speakers
   readonly destination = {}
   readonly heard: number[] = []
   readonly sampleRate: number
   currentTime = 0
-  state = 'running'
   pump = () => {}
-  private standing = false
   private pieces: Piece[] = []
   constructor(options?: AudioContextOptions) {
     this.sampleRate = options?.sampleRate ?? 48_000
     Speakers.opened = this
   }
-  async suspend() { await this.stand(true) }
-  async resume() { await this.stand(false) }
-  private async stand(still: boolean) {
-    this.standing = still
-    await null
-    this.state = still ? 'suspended' : 'running'
-  }
+  async resume() {}
   async close() {}
   createBuffer(channels: number, frames: number) {
     const data = Array.from({ length: channels }, () => new Float32Array(frames))
@@ -80,7 +69,7 @@ class Speakers {
   }
   run(seconds: number) {
     const last = this.currentTime + seconds
-    while (!this.standing && this.currentTime < last) {
+    while (this.currentTime < last) {
       const now = this.currentTime + 0.045
       const pieces = this.pieces
       this.pieces = []
@@ -143,17 +132,21 @@ describe('WebAudioSynthOutput', () => {
     expect(speakers.onsets()).toHaveLength(4)
   })
 
-  it('goes on after a pause where the sound stopped', () => {
+  it('goes on after a pause where the sound stopped, to the end of the song', () => {
     const { synth, speakers } = player(knock)
+    const finished = vi.fn()
+    synth.finished.on(finished)
     synth.play()
     speakers.run(0.5)
     synth.pause()
     const paused = speakers.currentTime
+    expect(synth.timePosition).toBeCloseTo((paused - 0.03) * 1000, 0)
     speakers.run(0.5)
     const away = speakers.currentTime - paused
     synth.play()
-    speakers.run(1)
-    expect(speakers.onsets()[0]! - away).toBeCloseTo(0.875 + 0.03, 1)
+    speakers.run(5)
+    expect(speakers.onsets().map(at => at - away)).toEqual([expect.closeTo(0.875 + 0.03, 1), expect.closeTo(4 + 0.03, 1)])
+    expect(finished).toHaveBeenCalledOnce()
   })
 
   it.each([

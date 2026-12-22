@@ -18,6 +18,7 @@ from clock_model import Deadline, Head
 from clock_state import world
 from models import AskState, SegmentKind, SegmentStatus, TrackSource
 from script_desk import State, Verdict
+from song_rotation import original_history
 from station_breaks import Rotation, StationBreaks, StationClip, StationService
 from store import RadioStore
 
@@ -78,6 +79,55 @@ class TimedNotices(test_radio_reserve.ReserveStation):
 
     def songs(self, started):
         return [s["track_id"] for s in started if s["kind"] == SegmentKind.TRACK]
+
+    def past_broadcasts(self, count):
+        """Two months ago: a question nobody answered, a song, a booked notice, a signal and a relief offer each minute."""
+        rows = [{"row": n - count, "n": n, "at": self.now - 60 * 86400 + 60 * n} for n in range(count)]
+        with self.store.transaction():
+            for n in range(count):
+                self.store.upsert_track(track_id=f"PAST{n:07d}", source=TrackSource.YOUTUBE,
+                                        artist="가수 0", title=f"지난 노래 {n}", seconds=200)
+            for part in ("""segments(rowid,id,channel,kind,status,speaker,thread_id,duration,created_at,started_at,ends_at)
+                            VALUES(4*:row,'line'||:n,'main','voice','finished','host-a','talk'||:n,9,:at,:at,:at+9)""",
+                         """segments(rowid,id,channel,kind,status,speaker,track_id,duration,created_at,started_at,ends_at)
+                            VALUES(4*:row+1,'song'||:n,'main','track','finished','host-a',printf('PAST%07d',:n),20,
+                                   :at+10,:at+10,:at+30)""",
+                         """segments(rowid,id,channel,kind,status,speaker,audio_file,duration,created_at,started_at,ends_at)
+                            VALUES(4*:row+2,'spot'||:n,'main','spot','finished','station','past.mp3',20,
+                                   :at+30,:at+30,:at+50)""",
+                         """segments(rowid,id,channel,kind,status,speaker,audio_file,duration,created_at,started_at,ends_at)
+                            VALUES(4*:row+3,'sign'||:n,'main','spot','finished','station','sign.mp3',8,
+                                   :at+51,:at+51,:at+59)""",
+                         "track_air_credits(segment_id,artist,title) VALUES('song'||:n,'가수 0','지난 노래 '||:n)",
+                         "interludes(segment_id,music_at) VALUES('spot'||:n,:at+32)",
+                         "station_plays(segment_id,channel,category,slot) VALUES('spot'||:n,'main','ad',:at)",
+                         "station_plays(segment_id,channel,category) VALUES('sign'||:n,'main','signal')",
+                         """panel_asks(id,channel,thread_id,host,guest,prompt,turn_index,ask_segment_id,state,created_at,updated_at)
+                            VALUES('ask'||:n,'main','talk'||:n,'host-a','guest-c','질문',1,'line'||:n,'expired',:at,:at)""",
+                         """standby_offers(id,channel,slot_start,primary_host,relief_host,state,created_at,expires_at,updated_at)
+                            VALUES('offer'||:n,'main',CAST(:at AS INTEGER),'host-a','host-b','expired',:at,:at+60,:at+60)"""):
+                self.store.db.executemany("INSERT INTO " + part, rows)
+
+    async def test_a_tick_reads_no_more_after_months_of_broadcasts(self):
+        self.use(timed_minutes=[0, 30], song_cooldown_hours=30)
+        await self.stock(*[200] * 8)
+
+        async def read():
+            steps = []
+            for _ in range(60):
+                self.now += STEP_SECONDS
+                await self.prepare()
+                self.store.db.set_progress_handler(lambda: steps.append(1), 100)
+                await self.air.tick()
+                self.observe()
+                original_history(self.store, self.config.station, self.air.breaks, "main", self.now)
+                self.store.db.set_progress_handler(None, 0)
+            return len(steps)
+
+        before = await read()
+        self.past_broadcasts(2000)
+        # One statement that scans one of these tables on every tick would triple the total.
+        self.assertLess(await read(), 2 * before)
 
     async def test_a_window_airs_its_notice_before_the_next_of_many_songs(self):
         self.use(timed_minutes=[0, 30])

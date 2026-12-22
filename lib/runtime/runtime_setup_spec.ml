@@ -510,23 +510,6 @@ let resolve_provider spec providers =
      | [], [] ->
        if List.exists (fun (p:Runtime_schema.provider) -> p.id=generated) providers
        then invalid "generated provider identity is already declared" else Ok spec)
-let model_id_character decoded =
-  let c = Uchar.utf_decode_uchar decoded in
-  if Uchar.is_char c then
-    match Uchar.to_char c with
-    | 'a' .. 'z' | 'A' .. 'Z' | '0' .. '9' | '.' | '_' | '-' as kept -> kept
-    | _ -> '-'
-  else '-'
-let model_id_text model =
-  let text = Buffer.create (String.length model) in
-  let rec copy index =
-    if index < String.length model then begin
-      let decoded = String.get_utf_8_uchar model index in
-      Buffer.add_char text (model_id_character decoded);
-      copy (index + Uchar.utf_decode_length decoded)
-    end in
-  copy 0;
-  Buffer.contents text
 let[@warning "+9"] model_hash_input
     ({ choice = _
      ; model
@@ -683,9 +666,10 @@ let render ?include_provider ?(include_model=true) ?wizard_default spec =
     | None,Some named -> Option.value named.wizard_default ~default:false in
   let provider = provider_id spec in
   let model_stem = match spec.reasoning_effort with
-    | None -> model_id_text spec.model
+    | None -> Runtime_binding_key.model_id_of_name spec.model
     | Some effort ->
-      model_id_text spec.model ^ "-" ^ Llm_provider.Reasoning_effort.to_string effort in
+      Runtime_binding_key.model_id_of_name spec.model
+      ^ "-" ^ Llm_provider.Reasoning_effort.to_string effort in
   (* Content-address generated model tables by model declaration alone (never
      by provider/account_home) so multiple accounts running the same model
      share one [models.<model_key>] table instead of duplicating per account. *)

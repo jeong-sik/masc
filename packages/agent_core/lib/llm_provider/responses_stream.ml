@@ -26,18 +26,12 @@ let responses_usage_of_response response =
   | `Assoc _ as usage ->
     let input_tokens = responses_member_int_default "input_tokens" usage in
     let output_tokens = responses_member_int_default "output_tokens" usage in
-    let cache_creation_input_tokens, cache_read_input_tokens =
-      match usage |> member "input_tokens_details" with
-      | `Assoc _ as details ->
-        ( responses_member_int_default "cache_write_tokens" details
-        , responses_member_int_default "cached_tokens" details )
-      | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> 0, 0
-    in
+    let cache = Provider_http_codec.Cache_usage.responses usage in
     Some
       { input_tokens
       ; output_tokens
-      ; cache_creation_input_tokens
-      ; cache_read_input_tokens
+      ; cache_creation_input_tokens = Option.value cache.cache_creation_input_tokens ~default:0
+      ; cache_read_input_tokens = Option.value cache.cache_read_input_tokens ~default:0
       ; cost_usd = None
       }
   | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> None
@@ -74,12 +68,9 @@ let responses_delta_usage_of_response response : Types.delta_usage option =
   | `Assoc _ as usage ->
     let input_tokens = responses_member_int_opt "input_tokens" usage in
     let output_tokens = responses_member_int_opt "output_tokens" usage in
-    let cache_creation_input_tokens, cache_read_input_tokens =
-      match usage |> member "input_tokens_details" with
-      | `Assoc _ as details ->
-        ( responses_member_int_opt "cache_write_tokens" details
-        , responses_member_int_opt "cached_tokens" details )
-      | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> None, None
+    let { Types.cache_creation_input_tokens; cache_read_input_tokens }
+          : Types.reported_cache_usage =
+      Provider_http_codec.Cache_usage.responses usage
     in
     let reasoning_tokens =
       match usage |> member "output_tokens_details" with

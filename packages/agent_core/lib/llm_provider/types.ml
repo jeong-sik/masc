@@ -1562,6 +1562,25 @@ let reported_tokens (resp : api_response) =
   | _, None -> counts None None
 ;;
 
+let cache_read_from_timing ~input_tokens ~cache_n =
+  match input_tokens, cache_n with
+  | Some input, Some n when n >= 0 && n <= input -> Some n
+  | _ -> None
+;;
+
+let cache_hit (response : api_response) =
+  let count =
+    match response.telemetry with
+    | Some { reported_cache_usage = Some reported; _ } -> reported.cache_read_input_tokens
+    | Some { timings = Some { cache_n; _ }; _ } ->
+      cache_read_from_timing ~input_tokens:(reported_tokens response).reported_input_tokens ~cache_n
+    | Some _ | None -> None
+  in
+  match count with
+  | Some n when n >= 0 -> Some (n > 0)
+  | Some _ | None -> None
+;;
+
 let reported_cache_creation_input_tokens (resp : api_response) =
   match resp.usage, resp.telemetry with
   | Some _, Some { reported_cache_usage = Some reported; _ } ->

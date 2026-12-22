@@ -137,24 +137,8 @@ let parse_cache_creation_usage (u : Yojson.Safe.t) : cache_creation_breakdown =
     ; cache_write_breakdown = None
     }
   else (
-    let flat_total = u |> member "cache_creation_input_tokens" |> to_int_option in
-    let nested = u |> member "cache_creation" in
-    let ephemeral_5m_input_tokens, ephemeral_1h_input_tokens =
-      match nested with
-      | `Assoc _ ->
-        ( nested |> member "ephemeral_5m_input_tokens" |> to_int_option
-        , nested |> member "ephemeral_1h_input_tokens" |> to_int_option )
-      | `List _ | `String _ | `Int _ | `Intlit _ | `Float _ | `Bool _ | `Null ->
-        None, None
-    in
-    let total_input_tokens =
-      match flat_total with
-      | Some _ as v -> v
-      | None ->
-        (match ephemeral_5m_input_tokens, ephemeral_1h_input_tokens with
-         | None, None -> None
-         | m5, h1 ->
-           Some (Option.value m5 ~default:0 + Option.value h1 ~default:0))
+    let total_input_tokens, ephemeral_5m_input_tokens, ephemeral_1h_input_tokens =
+      Provider_http_codec.Cache_usage.anthropic_creation u
     in
     let inferred_write_lifetime =
       match ephemeral_1h_input_tokens, ephemeral_5m_input_tokens with
@@ -223,7 +207,7 @@ let parse_response json =
     then None, None
     else
       ( cache_breakdown.total_input_tokens
-      , u |> member "cache_read_input_tokens" |> to_int_option )
+      , Provider_http_codec.Cache_usage.anthropic_read u )
   in
   let usage =
     if u = `Null

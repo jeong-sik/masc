@@ -990,23 +990,12 @@ let usage_of_response_json json =
     in
     let input_tokens = member_int "input_tokens" |> Option.value ~default:0 in
     let output_tokens = member_int "output_tokens" |> Option.value ~default:0 in
-    let cache_write_tokens, cached_tokens =
-      match List.assoc_opt "input_tokens_details" fields with
-      | Some (`Assoc detail_fields) ->
-        ( opt_bind (List.assoc_opt "cache_write_tokens" detail_fields) json_int_opt
-          |> Option.map Json_util.clamp_non_negative
-          |> Option.value ~default:0
-        , opt_bind (List.assoc_opt "cached_tokens" detail_fields) json_int_opt
-          |> Option.map Json_util.clamp_non_negative
-          |> Option.value ~default:0 )
-      | Some (`List _ | `String _ | `Int _ | `Intlit _ | `Float _ | `Bool _ | `Null)
-      | None -> 0, 0
-    in
+    let cache = Provider_http_codec.Cache_usage.responses (`Assoc fields) in
     Some
       { input_tokens
       ; output_tokens
-      ; cache_creation_input_tokens = cache_write_tokens
-      ; cache_read_input_tokens = cached_tokens
+      ; cache_creation_input_tokens = Option.value cache.cache_creation_input_tokens ~default:0
+      ; cache_read_input_tokens = Option.value cache.cache_read_input_tokens ~default:0
       ; cost_usd = None
       }
   | Some (`List _ | `String _ | `Int _ | `Intlit _ | `Float _ | `Bool _ | `Null) | None ->
@@ -1048,15 +1037,9 @@ let telemetry_of_response_json json =
       | Some (`List _ | `String _ | `Int _ | `Intlit _ | `Float _ | `Bool _ | `Null)
       | None -> None
     in
-    let cache_creation_input_tokens, cache_read_input_tokens =
-      match List.assoc_opt "input_tokens_details" fields with
-      | Some (`Assoc detail_fields) ->
-        ( opt_bind (List.assoc_opt "cache_write_tokens" detail_fields) json_int_opt
-          |> Option.map Json_util.clamp_non_negative
-        , opt_bind (List.assoc_opt "cached_tokens" detail_fields) json_int_opt
-          |> Option.map Json_util.clamp_non_negative )
-      | Some (`List _ | `String _ | `Int _ | `Intlit _ | `Float _ | `Bool _ | `Null)
-      | None -> None, None
+    let { Types.cache_creation_input_tokens; cache_read_input_tokens }
+          : Types.reported_cache_usage =
+      Provider_http_codec.Cache_usage.responses (`Assoc fields)
     in
     Some
       (Types.with_reported_cache_usage

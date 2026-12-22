@@ -308,6 +308,30 @@ let test_cache_observation () =
   Alcotest.(check (option bool)) "observed hit" (Some true) (read ~cache_read:1 ())
 ;;
 
+let test_cache_precedence () =
+  let timing cache_n : Agent_core.Types.inference_timings =
+    { prompt_n = None; prompt_ms = None; prompt_per_second = None;
+      predicted_n = None; predicted_ms = None; predicted_per_second = None;
+      cache_n = Some cache_n }
+  in
+  let usage = make_usage ~input:10 ~output:5 () in
+  let sample ?cache_read n =
+    observed_sample ~usage ?cache_read ~timings:(timing n) (Some 10) (Some 5)
+  in
+  let check = Alcotest.(check (option bool)) in
+  check "wire miss outranks timing" (Some false) (sample ~cache_read:0 7).cache_hit;
+  check "unreported cannot be recovered" None (sample 7).cache_hit;
+  check "rejected timing cannot be recovered" None (sample 11).cache_hit;
+  check "cache-only zero" (Some false) (observed_sample ~cache_read:0 None None).cache_hit;
+  let legacy n =
+    let telemetry = make_telemetry ~timings:(timing n) () in
+    DOB.sample_of_response ~provider_id:"p" ~model_id:"m" ~status:DOB.Success
+      (make_response ~usage ~telemetry ())
+  in
+  check "bounded native timing" (Some true) (legacy 10).cache_hit;
+  check "out-of-range timing" None (legacy 11).cache_hit
+;;
+
 let test_sample_of_response_uses_usage_and_native_telemetry () =
   let usage = make_usage ~input:11 ~output:5 ~cache_read:7 ~cost:0.12 () in
   let timings : Agent_core.Types.inference_timings =
@@ -620,6 +644,7 @@ let () =
       , [ Alcotest.test_case "independent token directions" `Quick test_partial_usage
         ; Alcotest.test_case "wire zero without usage" `Quick test_wire_zero_without_compatibility_usage
         ; Alcotest.test_case "cache evidence" `Quick test_cache_observation
+        ; Alcotest.test_case "cache precedence" `Quick test_cache_precedence
         ; Alcotest.test_case
             "usage + native telemetry"
             `Quick

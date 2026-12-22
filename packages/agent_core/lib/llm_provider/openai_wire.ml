@@ -335,7 +335,7 @@ let parse_openai_sse_chunk ?on_model_json ?on_usage_json ~streaming_reasoning da
                in
                (* [usage] is top-level, not under a choice, so it is read even
                   for the final [choices=[]] usage chunk. *)
-               let chunk_usage = Backend_openai_parse.delta_usage_of_openai_json json in
+               let chunk_usage = Backend_openai_parse.delta_usage_of_openai_stream_json json in
                if Option.is_some chunk_usage then Option.iter (fun observe -> observe json) on_usage_json;
                (* llama-server attaches a top-level [timings] object to the
                   final chunk (the one with [finish_reason]) without opt-in;

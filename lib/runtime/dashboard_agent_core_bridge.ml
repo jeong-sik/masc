@@ -163,18 +163,6 @@ let ttfb_from_response (response : Agent_core.Types.api_response) =
   | Some telemetry -> Option.value ~default:default_ttfb_ms (ttfb_from_telemetry telemetry)
   | _ -> default_ttfb_ms
 
-let cache_hit_from_response (response : Agent_core.Types.api_response) =
-  let observed = function Some n when n >= 0 -> Some (n > 0) | Some _ | None -> None in
-  let wire = observed (Llm_provider.Types.reported_cache_read_input_tokens response) in
-  let timing = match response.telemetry with
-    | Some { timings = Some timings; _ } -> observed timings.cache_n
-    | None | Some _ -> None
-  in
-  match wire, timing with
-  | Some true, _ | _, Some true -> Some true
-  | Some false, _ | _, Some false -> Some false
-  | None, None -> None
-
 let throughput_from_response ~output_tokens ~ttfb_ms
     ~total_duration_ms (response : Agent_core.Types.api_response) =
   match response.telemetry with
@@ -215,7 +203,7 @@ let sample_of_response ~provider_id ~model_id ?total_duration_ms
     cost_usd =
       Option.bind usage (fun (usage : Agent_core.Types.api_usage) ->
           usage.cost_usd);
-    cache_hit = cache_hit_from_response response;
+    cache_hit = Llm_provider.Types.cache_hit response;
     status;
     retry_count;
   }

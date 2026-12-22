@@ -116,17 +116,10 @@ let%test "kind owns codec; path and model strings do not infer it" =
     cases
 ;;
 
-module Token_usage = struct
+module Field = struct
   type 'a field = Absent | Invalid | Reported of 'a
 
-  type observation =
-    { input : int field
-    ; output : int field
-    ; reasoning : int field
-    }
-
-  let empty = { input = Absent; output = Absent; reasoning = Absent }
-  let invalid = { input = Invalid; output = Invalid; reasoning = Invalid }
+  let value = function Reported v -> Some v | Invalid | Absent -> None
 
   (* A duplicate key is ambiguous even when its two values agree. Distinct
      aliases may coexist when they report exactly the same count. *)
@@ -152,21 +145,118 @@ module Token_usage = struct
     | Invalid | Reported _ -> Invalid
   ;;
 
-  let aliases json first second =
-    match count json first, count json second with
+  let agree a b =
+    match a, b with
     | Absent, value | value, Absent -> value
     | Reported a, Reported b when a = b -> Reported a
     | Invalid, _ | _, Invalid | Reported _, Reported _ -> Invalid
   ;;
 
-  let details json name =
+  let aliases json first second = agree (count json first) (count json second)
+
+  let nested json name key =
     match member name json with
     | Absent -> Absent
     | Invalid -> Invalid
-    | Reported fields -> count fields "reasoning_tokens"
+    | Reported fields -> count fields key
   ;;
 
   let replace previous = function Absent -> previous | (Reported _ | Invalid) as n -> n
+end
+
+module Cache_usage = struct
+  open Field
+
+  type counts = { read : int field; creation : int field }
+
+  let empty = { read = Absent; creation = Absent }
+  let invalid = { read = Invalid; creation = Invalid }
+
+  let chat_fields usage =
+    { read = agree (count usage "prompt_cache_hit_tokens")
+               (nested usage "prompt_tokens_details" "cached_tokens")
+    ; creation = nested usage "prompt_tokens_details" "cache_write_tokens"
+    }
+  ;;
+
+  let responses_fields usage =
+    { read = nested usage "input_tokens_details" "cached_tokens"
+    ; creation = nested usage "input_tokens_details" "cache_write_tokens"
+    }
+  ;;
+
+  let anthropic_fields usage =
+    let short = nested usage "cache_creation" "ephemeral_5m_input_tokens" in
+    let long = nested usage "cache_creation" "ephemeral_1h_input_tokens" in
+    let creation =
+      match count usage "cache_creation_input_tokens" with
+      | (Reported _ | Invalid) as total -> total
+      | Absent ->
+        (match short, long with
+         | Invalid, _ | _, Invalid -> Invalid
+         | Absent, n | n, Absent -> n
+         | Reported a, Reported b -> Reported (Json_util.saturating_add_non_negative a b))
+    in
+    creation, short, long
+  ;;
+
+  let anthropic_read_field usage = count usage "cache_read_input_tokens"
+
+  let observe codec previous usage =
+    let next =
+      match codec with
+      | Openai_chat | Glm_chat -> chat_fields usage
+      | Openai_responses -> responses_fields usage
+      | Anthropic_messages ->
+        let creation, _, _ = anthropic_fields usage in
+        { read = anthropic_read_field usage; creation }
+      | Gemini_generate_content ->
+        { read = count usage "cachedContentTokenCount"; creation = Absent }
+      | Ollama_chat -> empty
+    in
+    { read = replace previous.read next.read
+    ; creation = replace previous.creation next.creation
+    }
+  ;;
+
+  let resolve ?input_tokens ?cache_n fields : Types.reported_cache_usage =
+    let cache_read_input_tokens =
+      match fields.read with
+      | Absent -> Types.cache_read_from_timing ~input_tokens ~cache_n
+      | (Invalid | Reported _) as field -> value field
+    in
+    { cache_read_input_tokens; cache_creation_input_tokens = value fields.creation }
+  ;;
+
+  let chat ?cache_n usage =
+    let input_tokens = value (aliases usage "prompt_tokens" "input_tokens") in
+    resolve ?input_tokens ?cache_n (chat_fields usage)
+  ;;
+
+  let responses usage = resolve (responses_fields usage)
+
+  let anthropic_creation usage =
+    let total, short, long = anthropic_fields usage in
+    value total, value short, value long
+  ;;
+
+  let anthropic_read usage = value (anthropic_read_field usage)
+end
+
+module Token_usage = struct
+  open Field
+
+  type observation =
+    { input : int field
+    ; output : int field
+    ; reasoning : int field
+    ; cache : Cache_usage.counts
+    }
+
+  let empty = { input = Absent; output = Absent; reasoning = Absent; cache = Cache_usage.empty }
+  let invalid = { input = Invalid; output = Invalid; reasoning = Invalid; cache = Cache_usage.invalid }
+
+  let details json name = nested json name "reasoning_tokens"
 
   let observe codec previous json =
     let envelope =
@@ -185,25 +275,30 @@ module Token_usage = struct
     | Absent | Reported `Null -> previous
     | Invalid -> invalid
     | Reported fields ->
+      let cache = Cache_usage.observe codec previous.cache fields in
       (match codec with
        | Openai_chat | Glm_chat ->
-         { input = replace previous.input (aliases fields "prompt_tokens" "input_tokens")
+         { cache
+         ; input = replace previous.input (aliases fields "prompt_tokens" "input_tokens")
          ; output = replace previous.output (aliases fields "completion_tokens" "output_tokens")
          ; reasoning = replace previous.reasoning (details fields "completion_tokens_details")
          }
        | Anthropic_messages | Openai_responses ->
-         { input = replace previous.input (count fields "input_tokens")
+         { cache
+         ; input = replace previous.input (count fields "input_tokens")
          ; output = replace previous.output (count fields "output_tokens")
          ; reasoning = replace previous.reasoning (details fields "output_tokens_details")
          }
        | Gemini_generate_content ->
-         { input = replace previous.input (count fields "promptTokenCount")
+         { cache
+         ; input = replace previous.input (count fields "promptTokenCount")
          ; output = replace previous.output (count fields "candidatesTokenCount")
          ; reasoning = replace previous.reasoning (count fields "thoughtsTokenCount")
          }
        | Ollama_chat ->
          (* Each reading is a snapshot, including a cache-only one. *)
-         { input = count fields "prompt_eval_count"
+         { cache
+         ; input = count fields "prompt_eval_count"
          ; output = count fields "eval_count"
          ; reasoning = Absent
          })
@@ -227,8 +322,29 @@ module Token_usage = struct
       | Reported n -> Some n
       | Invalid | Absent -> None
     in
-    { response with telemetry =
-        Some { base with reported_token_usage = Some reported_token_usage; reasoning_tokens } }
+    let usage, reported_cache_usage =
+      match codec with
+      | Ollama_chat ->
+        (* Ollama_wire resolves inclusive and exclusive cache counts from a
+           whole reading. Its evidence may exist without an api_usage. *)
+        response.usage, base.reported_cache_usage
+      | Openai_chat | Glm_chat ->
+        let cache_n = Option.bind base.timings (fun timings -> timings.Types.cache_n) in
+        let captured =
+          Cache_usage.resolve ?cache_n ?input_tokens:reported_token_usage.reported_input_tokens
+            observed.cache
+        in
+        let usage = Option.map (fun (u : Types.api_usage) ->
+          { u with cache_read_input_tokens = Option.value captured.cache_read_input_tokens ~default:0
+                 ; cache_creation_input_tokens = Option.value captured.cache_creation_input_tokens ~default:0 })
+          response.usage in
+        usage, Some captured
+      | Anthropic_messages | Openai_responses | Gemini_generate_content ->
+        response.usage, Some (Cache_usage.resolve observed.cache)
+    in
+    { response with usage; telemetry =
+        Some { base with reported_token_usage = Some reported_token_usage; reasoning_tokens
+                       ; reported_cache_usage } }
   ;;
 
   let subtotal (response : Types.api_response) =
@@ -259,7 +375,7 @@ module Stream_model = struct
   ;;
 
   let observe_response current json =
-    match Token_usage.member "model" json with
+    match Field.member "model" json with
     | Reported (`String name) -> observe current name
     | Reported `Null | Absent -> current
     | Reported _ | Invalid -> Conflict

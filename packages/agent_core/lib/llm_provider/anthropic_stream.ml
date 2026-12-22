@@ -51,11 +51,7 @@ let parse_frame ?on_start ?on_usage_json event_type data_str =
                |> Json_util.clamp_non_negative
              in
              let cache_read_input_tokens =
-               u
-               |> member "cache_read_input_tokens"
-               |> to_int_option
-               |> Option.value ~default:0
-               |> Json_util.clamp_non_negative
+               Option.value (Provider_http_codec.Cache_usage.anthropic_read u) ~default:0
              in
              let output_tokens =
                Cli_common_json.member_int "output_tokens" u
@@ -165,12 +161,7 @@ let parse_frame ?on_start ?on_usage_json event_type data_str =
              let cache_creation_input_tokens =
                Option.map Json_util.clamp_non_negative cache_breakdown.total_input_tokens
              in
-             let cache_read_input_tokens =
-               u
-               |> member "cache_read_input_tokens"
-               |> to_int_option
-               |> Option.map Json_util.clamp_non_negative
-             in
+             let cache_read_input_tokens = Provider_http_codec.Cache_usage.anthropic_read u in
              let input_tokens =
                u
                |> member "input_tokens"

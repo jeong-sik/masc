@@ -45,6 +45,16 @@ val json_schema_wire
 (** Whether this wire codec has a concrete JSON-mode serializer. *)
 val supports_json_mode : t -> bool
 
+(** Shared by sync and stream decoders. A missing count and an invalid
+    explicit count both project to [None], but only absence permits an
+    independently measured timing to supply the value. *)
+module Cache_usage : sig
+  val chat : ?cache_n:int -> Yojson.Safe.t -> Types.reported_cache_usage
+  val responses : Yojson.Safe.t -> Types.reported_cache_usage
+  val anthropic_creation : Yojson.Safe.t -> int option * int option * int option
+  val anthropic_read : Yojson.Safe.t -> int option
+end
+
 (** Presence of unambiguous provider counters, independent of the historical
     zero-filled [api_usage] representation. *)
 module Token_usage : sig

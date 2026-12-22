@@ -135,9 +135,7 @@ let install ~state ~sw ~mono_clock =
             (* A writer may use a symlink or a relative spelling. Resolving
                that owner is deferred until this switch-owned publication;
                it must not suspend an already-committed store mutation. *)
-            if is_current ()
-               && String.equal (Fs_compat.realpath_lenient written_owner)
-                    (Fs_compat.realpath_lenient base_path)
+            if is_current () && Fs_compat.same_path written_owner base_path
             then publish payload)
       in
       let unsubscribe_commits = Commit.subscribe enqueue in

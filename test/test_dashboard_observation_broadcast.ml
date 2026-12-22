@@ -382,6 +382,27 @@ let test_roster_change_names_the_runtime_document () =
        notices)
 ;;
 
+(* The publisher here never suspends. *)
+let test_a_change_joins_a_key_that_still_waits () =
+  let module Notices = Server_workspace_invalidation.Make (String) in
+  Eio_main.run (fun env ->
+    Eio.Switch.run (fun sw ->
+      let order = ref [] in
+      let note entry = order := entry :: !order in
+      let enqueue =
+        Notices.start ~sw ~mono_clock:(Eio.Stdenv.mono_clock env)
+          ~publish:(fun key -> note ("publish " ^ key))
+      in
+      List.iter enqueue [ "a"; "b"; "c" ];
+      Eio.Fiber.fork ~sw (fun () ->
+        Eio.Fiber.yield ();
+        note "write b";
+        enqueue "b");
+      Eio.Time.sleep (Eio.Stdenv.clock env) 0.05;
+      check (list string) "the writer runs between two publications, and its key goes out once"
+        [ "publish a"; "write b"; "publish b"; "publish c" ] (List.rev !order)))
+;;
+
 let () = run "dashboard commit observation"
   ["production paths", [
     test_case "leaf commit is visible when its notice arrives" `Quick
@@ -400,5 +421,7 @@ let () = run "dashboard commit observation"
     test_case "a Gate mode change names the queue read" `Quick
       test_gate_mode_names_the_queue_read;
     test_case "a roster change names the runtime document" `Quick
-      test_roster_change_names_the_runtime_document]]
+      test_roster_change_names_the_runtime_document;
+    test_case "a change joins a key that still waits" `Quick
+      test_a_change_joins_a_key_that_still_waits]]
 ;;

@@ -121,8 +121,9 @@ SoundFont: the last note rings out past the last bar, and the loudest sample
 sits at -1 dB. An instrument the SoundFont lacks is played by another one, as
 `fluidsynth` chooses. Without `--soundfont` alphaTab plays its small Sonivox
 SoundFont and stops at the last bar. `--audio-max-bytes N` stops the WAV
-before it passes N bytes, header included: a score that plays longer leaves no
-file and exits 73, and a FluidSynth WAV keeps as much of the ring as fits.
+before the files of the export pass N bytes together: a score that plays longer
+leaves no WAV and exits 73, and a FluidSynth WAV keeps as much of the ring as
+fits.
 
 Each export prints one JSON line: engine, version, title, tracks and bars, and
 after `--audio` what played it. Source that does not parse exits 65 with

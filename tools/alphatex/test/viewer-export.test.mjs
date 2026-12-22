@@ -153,6 +153,7 @@ test('--soundfont plays the WAV with fluidsynth and lets the last note ring out'
     const end = (wav.length - 44) / (44100 * 4)
     assert.ok(end > riffSeconds, `the WAV ends at ${end} s`)
     const whole = loudest(wav, 0, end)
+    assert.ok(Math.abs(20 * Math.log10(whole / 32767) + 1) < 0.01, 'the loudest sample sits at -1 dB')
     assert.ok(loudest(wav, riffSeconds, end) > whole / 100, 'the last note still sounds after the last bar')
     assert.ok(loudest(wav, end - 0.001, end) <= whole / 1000, 'the file ends when the note has died away')
     assert.deepEqual(readdirSync(directory).sort(), ['riff.atex', 'riff.wav'])
@@ -168,20 +169,33 @@ test('without --soundfont alphaTab plays the WAV and the export says so', () => 
 })
 
 test('--audio-max-bytes shortens the ring of a fluidsynth WAV but refuses to cut the score', () => {
-  const limited = limit => exportScore(directory => ['--audio', join(directory, 'riff.wav'),
-    '--soundfont', font, '--audio-max-bytes', String(limit)])
+  const limited = (limit, ...flags) => exportScore(directory => ['--audio', join(directory, 'riff.wav'),
+    '--soundfont', font, '--audio-max-bytes', String(limit), ...flags])
   const roomForTheScore = wavBytes(riffSeconds) + 1000
   const kept = limited(roomForTheScore)
   try {
     assert.equal(kept.run.status, 0, kept.run.stderr)
-    const { size } = statSync(join(kept.directory, 'riff.wav'))
-    assert.ok(size >= wavBytes(riffSeconds) && size <= roomForTheScore, `a WAV of ${size} bytes`)
+    const wav = readFileSync(join(kept.directory, 'riff.wav')), end = (wav.length - 44) / (44100 * 4)
+    assert.ok(wav.length >= wavBytes(riffSeconds) && wav.length <= roomForTheScore, `a WAV of ${wav.length} bytes`)
+    assert.ok(loudest(wav, end - 0.0005, end) < loudest(wav, 0, end) / 50, 'the shortened ring fades out')
   } finally { rmSync(kept.directory, { recursive: true, force: true }) }
   const refused = limited(wavBytes(riffSeconds) - 1000)
   try {
     assert.equal(refused.run.status, 73, refused.run.stderr)
     assert.deepEqual(readdirSync(refused.directory), ['riff.atex'])
   } finally { rmSync(refused.directory, { recursive: true, force: true }) }
+})
+
+test('--audio-max-bytes counts the picture and the MIDI file of the same export', () => {
+  const limit = wavBytes(riffSeconds) + 50_000
+  const { directory, run } = exportScore(directory => ['--render', join(directory, 'riff.png'),
+    '--export-midi', join(directory, 'riff.mid'), '--audio', join(directory, 'riff.wav'),
+    '--soundfont', font, '--audio-max-bytes', String(limit)])
+  try {
+    assert.equal(run.status, 0, run.stderr)
+    const bytes = ['riff.png', 'riff.mid', 'riff.wav'].reduce((sum, name) => sum + statSync(join(directory, name)).size, 0)
+    assert.ok(bytes <= limit && bytes > limit - 4, `files of ${bytes} bytes`)
+  } finally { rmSync(directory, { recursive: true, force: true }) }
 })
 
 test('a SoundFont this host cannot play exits 69 and writes no file', () => {
@@ -206,6 +220,20 @@ test('a SoundFont this host cannot play exits 69 and writes no file', () => {
     assert.match(withoutPlayer.run.stderr, /fluidsynth, which plays the SoundFont, is not on PATH/)
     assert.deepEqual(readdirSync(withoutPlayer.directory), ['riff.atex'])
   } finally { rmSync(withoutPlayer.directory, { recursive: true, force: true }) }
+})
+
+test('sound that fluidsynth cut short, as on a full disk, makes no WAV', () => {
+  const bin = mkdtempSync(join(tmpdir(), 'alphatex-bin-'))
+  try {
+    writeFileSync(join(bin, 'fluidsynth'), '#!/bin/sh\nexit 0\n', { mode: 0o755 })
+    const { directory, run } = exportScore(directory => ['--audio', join(directory, 'riff.wav'), '--soundfont', font],
+      { env: { ...process.env, PATH: `${bin}:${process.env.PATH}` } })
+    try {
+      assert.equal(run.status, 1, run.stderr)
+      assert.match(run.stderr, /wrote only part of the sound/)
+      assert.deepEqual(readdirSync(directory), ['riff.atex'])
+    } finally { rmSync(directory, { recursive: true, force: true }) }
+  } finally { rmSync(bin, { recursive: true, force: true }) }
 })
 
 // A muted part leaves about -114 dB, which raising the loudest sample to a set

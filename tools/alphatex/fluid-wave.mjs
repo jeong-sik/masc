@@ -18,9 +18,12 @@ const channels = 2
 const frameBytes = channels * Int16Array.BYTES_PER_ELEMENT
 const blockFrames = 4096
 const stderrMaxLength = 4096
-// Twelve parts of six-note chords ring with more than 1024 voices at once, and
-// fluidsynth's own 256 cuts notes off from six such parts on.
-const voices = 2048
+// fluidsynth's own 256 cuts notes off from six parts of full chords on. With
+// fifteen such parts this many still loses some, 32 dB under the music, and
+// losing none would take twice the time.
+const voices = 1024
+// The default action of these ends the process without its `finally` blocks.
+const stopSignals = ['SIGINT', 'SIGTERM', 'SIGHUP']
 
 const decibels = db => 10 ** (db / 20)
 // FluidSynth's own level depends on the SoundFont and on how many parts sound
@@ -65,7 +68,7 @@ function portFiles({ events, ticks, timing }) {
   ], { ppq: timing.ppq })))
 }
 
-function play(midiPath, samplesPath, soundfontPath, home) {
+function play(midiPath, samplesPath, soundfontPath, home, stopped) {
   return new Promise((resolve, reject) => {
     const child = spawn('fluidsynth', ['-q', '-n', '-i', '-r', String(sampleRate),
       '-O', 'float', '-o', 'audio.file.endian=little', '-T', 'raw', '-F', samplesPath,
@@ -78,7 +81,7 @@ function play(midiPath, samplesPath, soundfontPath, home) {
       '-o', 'synth.default-soundfont=',
       soundfontPath, midiPath],
     // ~/.fluidsynth may load further fonts, which would play over this one.
-    { stdio: ['ignore', 'ignore', 'pipe'], env: { ...process.env, HOME: home } })
+    { stdio: ['ignore', 'ignore', 'pipe'], env: { ...process.env, HOME: home }, signal: stopped, killSignal: 'SIGKILL' })
     let stderr = ''
     child.stderr.setEncoding('utf8').on('data', text => { stderr = (stderr + text).slice(0, stderrMaxLength) })
     child.on('error', error => reject(unplayable(error.code === 'ENOENT'
@@ -125,14 +128,22 @@ export async function exportFluidWave(source, path, { soundfontPath, pattern, ma
   // Beside the output, so a caller that stops the export and removes its folder
   // leaves nothing.
   const directory = mkdtempSync(join(resolve(dirname(path)), '.fluid-wave-'))
+  const stopping = new AbortController()
+  const stop = signal => {
+    stopping.abort()
+    rmSync(directory, { recursive: true, force: true })
+    process.kill(process.pid, signal)
+  }
+  for (const signal of stopSignals) process.once(signal, stop)
   try {
     const played = [], messages = []
     for (const [index, bytes] of portFiles(performance).entries()) {
       const midiPath = join(directory, `${index}.mid`), samplesPath = join(directory, `${index}.raw`)
       writeFileSync(midiPath, bytes)
-      const message = await play(midiPath, samplesPath, font, directory)
+      const message = await play(midiPath, samplesPath, font, directory, stopping.signal)
       // fluidsynth ends with 0 on a full disk too.
-      if (statSync(samplesPath).size < written * channels * Float32Array.BYTES_PER_ELEMENT) {
+      const bytesPlayed = statSync(samplesPath, { throwIfNoEntry: false })?.size ?? 0
+      if (bytesPlayed < written * channels * Float32Array.BYTES_PER_ELEMENT) {
         throw new Error(`fluidsynth wrote only part of the sound: ${message}`)
       }
       messages.push(message)
@@ -160,5 +171,8 @@ export async function exportFluidWave(source, path, { soundfontPath, pattern, ma
         return { samples }
       } }, path, { sampleRate, frames, maxBytes })
     } finally { blocks.return() }
-  } finally { rmSync(directory, { recursive: true, force: true }) }
+  } finally {
+    for (const signal of stopSignals) process.off(signal, stop)
+    rmSync(directory, { recursive: true, force: true })
+  }
 }

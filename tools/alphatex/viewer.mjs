@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { TerminalScreen } from './terminal-screen.mjs'
-import { readFileSync, mkdtempSync, rmSync, writeFileSync, chmodSync } from 'node:fs'
+import { readFileSync, mkdtempSync, rmSync, statSync, writeFileSync, chmodSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, basename, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
@@ -65,7 +65,7 @@ if (values.help) {
     + '  --devices lists CoreAudio devices and CoreMIDI inputs/outputs on macOS.\n'
     + '  --check validates; --render output.png, --audio output.wav and --export-midi output.mid export using alphaTab 1.8.4.\n'
     + '  --soundfont PATH makes --audio play that SoundFont with fluidsynth; without it alphaTab plays its own.\n'
-    + '  --audio-max-bytes N stops --audio before the WAV passes N bytes and exits 73.')
+    + '  --audio-max-bytes N stops --audio before the files of this export pass N bytes together and exits 73.')
   process.exit(0)
 }
 
@@ -166,7 +166,10 @@ try {
         const { exportMidiSource } = await import('./midi-source.mjs')
         writeFileSync(values['export-midi'], exportMidiSource(midi), { flag: 'wx', mode: 0o600 })
       }
-      if (values.audio) ({ audio } = await exportAudio(midi, { maxBytes: audioMaxBytes }))
+      if (values.audio) {
+        const others = [values.render, values['export-midi']].filter(Boolean).reduce((bytes, path) => bytes + statSync(path).size, 0)
+        ;({ audio } = await exportAudio(midi, { maxBytes: audioMaxBytes === undefined ? undefined : audioMaxBytes - others }))
+      }
     }
     console.log(JSON.stringify({ engine: 'alphaTab', version: engineVersion, title: score.title, tracks: score.tracks.length, bars: score.masterBars.length, audio }))
   } else {

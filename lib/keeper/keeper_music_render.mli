@@ -9,7 +9,7 @@
 
 type output =
   | Score  (** PNG of the whole score: staff and tab, as the score declares. *)
-  | Midi  (** Standard MIDI File, format 0. *)
+  | Midi  (** Standard MIDI File with a track for each part. *)
   | Audio  (** WAV, 44.1 kHz stereo 16-bit. *)
 
 val all_outputs : output list

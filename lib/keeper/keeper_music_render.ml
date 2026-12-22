@@ -183,13 +183,13 @@ let render ~executable ~soundfont ~dir request =
   | exception Sys_error detail -> Error (Render_failed ("score write failed: " ^ detail))
   | () ->
     (* WAV grows with the music, so its limit goes to masc-alphatex, which
-       stops writing at it. A WAV alone must fit one attachment and the
+       takes the PNG and MIDI of the same call off it and stops writing the
+       WAV there. The WAV must fit one attachment, and the files together the
        Keeper's temporary budget, so the limit is the smaller of the two; the
-       store would refuse a larger file anyway. Whether it also fits beside
-       the PNG and MIDI of the same call is checked after rendering. The
-       option goes only with audio, so a score or MIDI render does not depend
-       on a masc-alphatex that knows it. Nor does it depend on the host's
-       SoundFont, which goes only with audio too. *)
+       store would refuse more anyway. The option goes only with audio, so a
+       score or MIDI render does not depend on a masc-alphatex that knows it.
+       Nor does it depend on the host's SoundFont, which goes only with audio
+       too. *)
     let audio_options =
       if audio then
         [ "--audio-max-bytes"; string_of_int (audio_max_bytes ()) ]

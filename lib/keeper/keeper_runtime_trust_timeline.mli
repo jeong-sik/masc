@@ -75,6 +75,13 @@ val pending_approval_json_with_reader :
   keeper_name:string ->
   (Yojson.Safe.t list, Keeper_approval_queue_result.storage_error) result
 
-val sort_timeline_events : Yojson.Safe.t list -> Yojson.Safe.t list
+val sort_timeline_events :
+  ?completed_turn:Yojson.Safe.t list ->
+  ?latest_tool_call:Yojson.Safe.t ->
+  Yojson.Safe.t list ->
+  Yojson.Safe.t list
+(** Put terminal events before the call they completed, even when
+    recorded at whole-second precision. The call must be a ledger row
+    with the same explicit trace and Keeper turn. Preserve event times. *)
 
 val latest_causal_from_timeline : Yojson.Safe.t -> Yojson.Safe.t

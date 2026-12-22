@@ -493,22 +493,38 @@ let pending_approval_json_with_reader
                   (Safe_ops.json_float ~default:0.0 "requested_at" right)
                   (Safe_ops.json_float ~default:0.0 "requested_at" left)))
 
-let sort_timeline_events events =
-  List.stable_sort
-    (fun left right ->
-      match
-        Bool.compare
-          (json_bool_opt_member "observation_only" left
-           |> Option.value ~default:false)
-          (json_bool_opt_member "observation_only" right
-           |> Option.value ~default:false)
-      with
-      | 0 ->
-          Float.compare
-            (json_float_opt_member "ts_unix" right |> Option.value ~default:0.0)
-            (json_float_opt_member "ts_unix" left |> Option.value ~default:0.0)
-      | cmp -> cmp)
-    events
+let sort_timeline_events ?(completed_turn = []) ?latest_tool_call events =
+  let trace = Keeper_row_facts.trace_id in
+  let number = Keeper_row_facts.turn_number "keeper_turn_id" in
+  let latest = Option.bind latest_tool_call (fun row ->
+    match trace row, number row, json_float_opt_member "ts" row with
+    | Some id, Some n, Some ts when Float.is_finite ts -> Some (id, n, ts)
+    | _ -> None)
+  in
+  (* A receipt ends the turn. Its whole-second timestamp is a lower
+     bound. A call from precisely that turn in the same second supplies
+     a tighter bound. Use a sort key, never a pairwise exception to the
+     timestamp comparison (which would not be transitive). *)
+  let key ~completed event =
+    let only = Option.value ~default:false (json_bool_opt_member "observation_only" event) in
+    let at = Option.value ~default:0. (json_float_opt_member "ts_unix" event) in
+    let at =
+      match latest with
+      | Some (id, n, ts) when completed && Float.equal at (Float.floor ts)
+                               && trace event = Some id && number event = Some n -> ts
+      | _ -> at
+    in
+    only, at, event
+  in
+  let compare (only_a, a, _) (only_b, b, _) =
+    match Bool.compare only_a only_b with
+    | 0 -> Float.compare b a
+    | by_kind -> by_kind
+  in
+  List.map (key ~completed:true) completed_turn @ List.map (key ~completed:false) events
+  |> List.stable_sort compare
+  |> List.map (fun (_, _, event) -> event)
+;;
 
 let latest_causal_from_timeline = function
   | `List items -> (

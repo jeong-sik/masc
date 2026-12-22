@@ -600,25 +600,50 @@ let test_parallel_approval_events () =
 
 let with_tool_rows f =
   let name = "simultaneous-tool-calls" in
-  with_turn_sources name @@ fun config trace _ observe ->
+  with_turn_sources name @@ fun config trace receipt observe ->
   let module Log = Masc.Keeper_tool_call_log in
   Log.reset_for_testing ();
   Log.init ~base_path:config.base_path ();
   Fun.protect ~finally:Log.reset_for_testing @@ fun () ->
   let store = Option.get (Log.store ()) in
-  let append keeper task ts =
+  let append ?(ids = []) ?(trace_id = trace) keeper task ts =
     Dated_jsonl.append store
-      (`Assoc [ "keeper", `String keeper; "trace_id", `String trace; "ts", `Float ts
+      (`Assoc (ids @ [ "keeper", `String keeper; "trace_id", `String trace_id; "ts", `Float ts
               ; "tool", `String "work"; "task_id", `String task
               ; "execution_id", `String task; "disposition", `String "completed"
               ; "mcp_view", `String "not-in-model-status"
-              ; "mcp_images", `List [ `String "not-in-model-status" ] ])
+              ; "mcp_images", `List [ `String "not-in-model-status" ] ]))
   in
-  f name append observe
+  f name trace append receipt observe
+;;
+
+let test_tool_then_receipt () =
+  with_tool_rows @@ fun name trace append receipt observe ->
+  let ended_at = "2026-06-01T00:00:07Z" in
+  let second = Option.get (Masc_domain.parse_iso8601_opt ended_at) in
+  let turn n = [ "keeper_turn_id", `Int n ] in
+  receipt (effect_receipt ~trace ~turn:3 ~ended_at ~reason:"terminal_effect_failed" ~code:"opaque");
+  let check ?trace_id ids fraction terminal =
+    append ~ids ?trace_id name (string_of_float fraction) (second +. fraction);
+    let summary, full = observe () in
+    List.iter (fun json ->
+      let open Yojson.Safe.Util in
+      let event = json |> member "latest_causal_event" in
+      Alcotest.(check (option string)) "receipt precision cannot undo the accepted turn order"
+        (if terminal then Some "review_effect_before_retry" else None)
+        (event |> member "next_human_action" |> to_string_option))
+      [summary; full]
+  in
+  check (turn 3) 0.125 true;
+  check (turn 4) 0.250 false;
+  check ~trace_id:"unrelated" (turn 3) 0.375 false;
+  check [ "turn_id", `Int 3 ] 0.500 false;
+  check (turn 3 @ turn 3) 0.625 false;
+  check (turn 3) 1.125 false
 ;;
 
 let test_tools_in_one_second () =
-  with_tool_rows @@ fun name append observe ->
+  with_tool_rows @@ fun name _ append _ observe ->
   append name "earlier" 1_700_000_000.125;
   append name "later" 1_700_000_000.750;
   let summary, full = observe () in
@@ -638,7 +663,7 @@ let test_tools_in_one_second () =
 ;;
 
 let test_latest_outside_global_tail () =
-  with_tool_rows @@ fun name append observe ->
+  with_tool_rows @@ fun name _ append _ observe ->
   append name "own" 1_700_000_000.;
   for i = 1 to 25 do append "neighbor" (string_of_int i) (1_700_000_000. +. float_of_int i) done;
   let _, full = observe () in
@@ -1995,6 +2020,7 @@ let () =
         ; Alcotest.test_case "current decision events" `Quick test_current_decision_events
         ; Alcotest.test_case "action on equal timestamps" `Quick test_terminal_event_wins_equal_times
         ; Alcotest.test_case "same-second approval requests" `Quick test_parallel_approval_events
+        ; Alcotest.test_case "direct turn completion and fractional tool times" `Quick test_tool_then_receipt
         ; Alcotest.test_case "same-second tool calls" `Quick test_tools_in_one_second
         ; Alcotest.test_case "a quiet Keeper outside the shared tail" `Quick test_latest_outside_global_tail
         ; Alcotest.test_case "historical candidate evidence survives trust and compact projections"

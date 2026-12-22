@@ -83,7 +83,7 @@ let cut text =
 
 module String_set = Set.Make (String)
 
-(* A queued value and the document bytes it is counted with. *)
+(* A queued value and the bytes of text it is counted with. *)
 type 'a weighed =
   { weight : int
   ; value : 'a

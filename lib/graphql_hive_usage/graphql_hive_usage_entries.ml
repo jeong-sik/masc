@@ -2,10 +2,12 @@ module Coordinates = Graphql_hive_coordinates
 module Report = Graphql_hive_usage_report
 
 type problem =
+  | Unparsable of string
   | Collect_failed of Coordinates.error
   | No_coordinates
 
 let problem_to_string = function
+  | Unparsable reason -> "the query does not parse again: " ^ reason
   | Collect_failed error -> "coordinates: " ^ Coordinates.error_to_string error
   | No_coordinates -> "the operation reached no coordinate"
 ;;
@@ -17,6 +19,7 @@ type t =
   { lock : Mutex.t
   ; max_entries : int
   ; max_query_bytes : int
+  ; parse : string -> (Graphql_parser.document, string) result
   ; schema : Coordinates.schema
   ; on_problem : problem -> unit
   ; entries : (key, (Report.entry, problem) result) Hashtbl.t
@@ -27,10 +30,11 @@ type t =
   ; long_order : string Queue.t
   }
 
-let create ~max_entries ~max_query_bytes ~on_problem schema =
+let create ~max_entries ~max_query_bytes ~parse ~on_problem schema =
   { lock = Mutex.create ()
   ; max_entries
   ; max_query_bytes
+  ; parse
   ; schema
   ; on_problem
   ; entries = Hashtbl.create max_entries
@@ -40,13 +44,17 @@ let create ~max_entries ~max_query_bytes ~on_problem schema =
   }
 ;;
 
-let compute t ~operation_name variables document =
+let compute t ~query ~operation_name variables =
   let result =
-    match Coordinates.collect t.schema variables document with
-    | Error error -> Error (Collect_failed error)
-    | Ok coordinates ->
-      Option.to_result ~none:No_coordinates
-        (Report.entry ~request_operation_name:operation_name ~document ~coordinates)
+    let open Result.Syntax in
+    let* document = Result.map_error (fun reason -> Unparsable reason) (t.parse query) in
+    let* coordinates =
+      Result.map_error
+        (fun error -> Collect_failed error)
+        (Coordinates.collect t.schema variables document)
+    in
+    Option.to_result ~none:No_coordinates
+      (Report.entry ~request_operation_name:operation_name ~document ~coordinates)
   in
   Result.iter_error t.on_problem result;
   result
@@ -73,12 +81,12 @@ let long_key ~query ~operation_name set_names =
 
 (* A long query is counted every time it succeeds; a failure is kept so it
    is computed, and heard, once. *)
-let long_entry t ~query ~operation_name variables document =
+let long_entry t ~query ~operation_name variables =
   let digest = long_key ~query ~operation_name (Coordinates.set_names variables) in
   match Mutex.protect t.lock (fun () -> Hashtbl.find_opt t.long_failures digest) with
   | Some problem -> Error problem
   | None ->
-    let value = compute t ~operation_name variables document in
+    let value = compute t ~query ~operation_name variables in
     Result.iter_error
       (fun problem ->
         Mutex.protect t.lock (fun () ->
@@ -87,9 +95,9 @@ let long_entry t ~query ~operation_name variables document =
     value
 ;;
 
-let entry t ~query ~operation_name ~variables document =
+let entry t ~query ~operation_name ~variables =
   if String.length query > t.max_query_bytes
-  then long_entry t ~query ~operation_name variables document
+  then long_entry t ~query ~operation_name variables
   else (
     let key = query, operation_name, Coordinates.set_names variables in
     match Mutex.protect t.lock (fun () -> Hashtbl.find_opt t.entries key) with
@@ -97,7 +105,7 @@ let entry t ~query ~operation_name ~variables document =
     | None ->
       (* Counted outside the lock: two first requests may both count, and
          the first to finish is kept. *)
-      let value = compute t ~operation_name variables document in
+      let value = compute t ~query ~operation_name variables in
       keep t key value;
       value)
 ;;

@@ -105,8 +105,8 @@ val create :
     makes no record; [yield] runs before each item is prepared. *)
 
 val add : ('item, 'stamp) t -> bytes:int -> 'item -> unit
-(** [bytes] is what the item holds, its document length. An item over the
-    whole byte bound is not kept and counts alone as "buffer full". *)
+(** [bytes] is the text the item holds. An item over the whole byte bound is
+    not kept and counts alone as "buffer full". *)
 
 val tick : ('item, 'stamp) t -> 'stamp mode option
 (** One interval: prepare, read the record, then send at most one batch

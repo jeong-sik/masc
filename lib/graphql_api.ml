@@ -17552,7 +17552,7 @@ type validated_document = {
   plan : ctx Graphql_execution.plan;
   source : string;
       (* The document text. A cached document keeps the cache key's copy,
-         so requests with the same text share one string and one AST. *)
+         so requests with the same text share one string. *)
 }
 
 type validated_doc_entry = { vdc_seq : int; validated : validated_document }
@@ -17933,18 +17933,29 @@ let error_http_response status message : http_response =
 (* RFC the-registry-knows-who-reads-each-field §3.4: layer 3 usage. The
    server installs a sink only when layer 3 is on; without one a request does
    no usage work. A request only hands over what it already holds; the
-   sending fiber counts coordinates later through [usage_record]. *)
+   sending fiber parses the text and counts coordinates later through
+   [usage_record]. The parsed document stays out: a long one is not in the
+   validation cache, and its AST takes many times the bytes of its text, so
+   the buffer's byte bound would not hold. *)
 type usage_observation = {
   usage_query : string;
   usage_operation_name : string option;
   usage_variables : Graphql_hive_coordinates.variables;
-  usage_document : Graphql_parser.document;
   usage_timestamp_ms : int;
   usage_duration_ns : int;
   usage_errors_total : int;
 }
 
 let usage_query observation = observation.usage_query
+
+let usage_weight observation =
+  List.fold_left
+    (fun sum text -> sum + String.length text)
+    0
+    (observation.usage_query
+     :: (Option.to_list observation.usage_operation_name
+        @ Graphql_hive_coordinates.set_names observation.usage_variables))
+
 let usage_sink : (usage_observation -> unit) option Atomic.t = Atomic.make None
 let install_usage_sink add = Atomic.set usage_sink (Some add)
 let remove_usage_sink () = Atomic.set usage_sink None
@@ -17955,6 +17966,7 @@ let usage_entries () =
   Graphql_hive_usage_entries.create
     ~max_entries:validated_doc_cache_max_entries
     ~max_query_bytes:validated_doc_cache_max_query_bytes
+    ~parse:parse_query_safe
     ~on_problem:(fun problem ->
       Log.Server.warn "graphql_hive: usage not recorded: %s"
         (Graphql_hive_usage_entries.problem_to_string problem))
@@ -17964,7 +17976,7 @@ let usage_record entries observation =
   match
     Graphql_hive_usage_entries.entry entries ~query:observation.usage_query
       ~operation_name:observation.usage_operation_name
-      ~variables:observation.usage_variables observation.usage_document
+      ~variables:observation.usage_variables
   with
   | Ok entry ->
       Some
@@ -17972,7 +17984,10 @@ let usage_record entries observation =
            ~timestamp_ms:observation.usage_timestamp_ms
            ~duration_ns:observation.usage_duration_ns
            ~errors_total:observation.usage_errors_total ~client:None)
-  | Error (Graphql_hive_usage_entries.Collect_failed _ | Graphql_hive_usage_entries.No_coordinates) ->
+  | Error
+      ( Graphql_hive_usage_entries.Unparsable _
+      | Graphql_hive_usage_entries.Collect_failed _
+      | Graphql_hive_usage_entries.No_coordinates ) ->
       None
 
 (* [has_errors] decides; the count comes from the body when it has a list. *)
@@ -17992,7 +18007,7 @@ let response_errors_total (response : http_response) =
 
 let ms_per_second = 1000.
 
-let observe_usage ~started ~query ~operation_name ~raw_vars doc response =
+let observe_usage ~started ~query ~operation_name ~raw_vars response =
   match Atomic.get usage_sink with
   | None -> ()
   | Some add ->
@@ -18001,7 +18016,6 @@ let observe_usage ~started ~query ~operation_name ~raw_vars doc response =
           usage_query = query;
           usage_operation_name = operation_name;
           usage_variables = Graphql_hive_coordinates.variables raw_vars;
-          usage_document = doc;
           usage_timestamp_ms = Float.to_int (Time_compat.now () *. ms_per_second);
           usage_duration_ns = Int64.to_int (Mtime.Span.to_uint64_ns (Mtime_clock.count started));
           usage_errors_total = response_errors_total response;
@@ -18131,7 +18145,7 @@ let handle_query_http ~config ~caller ?read_cache_stats ?keeper_costs ?runtime_p
                             has_errors = true;
                           })))
            in
-           observe_usage ~started ~query:source ~operation_name ~raw_vars doc response;
+           observe_usage ~started ~query:source ~operation_name ~raw_vars response;
            response)
 
 let response_of_http (r : http_response) : response =

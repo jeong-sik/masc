@@ -92,6 +92,9 @@ let test_which_requests_count () =
         | [ (_, errors) ] -> Alcotest.(check int) "a coercion failure counts with its error" 1 errors
         | got -> Alcotest.failf "one record for the coercion failure, got %d" (List.length got));
        ask ~variables_json:(`Assoc [ "n", `String "Query" ]) typed;
+       Alcotest.(check (list int)) "weight: the text and the set variable's name"
+         [ String.length typed + String.length "n" ]
+         (List.map Graphql_api.usage_weight !observations);
        (match taken () with
         | [ (fields, 0) ] ->
           Alcotest.(check bool) "a set variable gives !" true

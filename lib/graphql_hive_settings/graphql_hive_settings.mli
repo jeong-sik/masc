@@ -103,8 +103,8 @@ type usage =
   ; interval_seconds : int
   ; buffer_records : int
   ; buffer_bytes : int
-      (** Document bytes the buffer holds at most, each record counted with
-          its own document length. *)
+      (** The most bytes of text the usage buffer holds. A record counts the
+          length of its document, operation name and set variable names. *)
   ; send_timeout_seconds : int
   }
 

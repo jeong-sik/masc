@@ -550,7 +550,7 @@ module S = Graphql_hive_settings
 
 let settings_text ?(drop = "") () =
   let lines =
-    [ "registry_url", {|"https://api.graphql-hive.com/graphql"|}
+    [ "registry_url", {|"https://app.graphql-hive.com/graphql"|}
     ; "publish_retry_seconds", "300"
     ; "publish_timeout_seconds", "55"
     ; "usage_url", {|"https://app.graphql-hive.com/usage/"|}
@@ -623,16 +623,17 @@ let test_entry_cache () =
       ]
   in
   let problems = ref 0 in
+  let parsed = ref 0 in
   let cache =
     Graphql_hive_usage_entries.create ~max_entries:2 ~max_query_bytes:64
+      ~parse:(fun query ->
+        incr parsed;
+        Graphql_parser.parse query)
       ~on_problem:(fun _ -> incr problems) schema
   in
   let ask ?(variables = []) query =
-    match Graphql_parser.parse query with
-    | Error message -> Alcotest.fail message
-    | Ok document ->
-      Graphql_hive_usage_entries.entry cache ~query ~operation_name:None
-        ~variables:(Graphql_hive_coordinates.variables variables) document
+    Graphql_hive_usage_entries.entry cache ~query ~operation_name:None
+      ~variables:(Graphql_hive_coordinates.variables variables)
   in
   let fields result =
     match result with
@@ -650,6 +651,7 @@ let test_entry_cache () =
   Alcotest.(check int) "kept" 1 (Graphql_hive_usage_entries.cached cache);
   Alcotest.(check (list string)) "same key, same entry" unset (fields (ask q));
   Alcotest.(check int) "still one" 1 (Graphql_hive_usage_entries.cached cache);
+  Alcotest.(check int) "a kept entry is not parsed again" 1 !parsed;
   let set = fields (ask ~variables:[ "t", `String "x" ] q) in
   Alcotest.(check bool) "a set variable is another key" true (List.mem "Query.ping.text!" set);
   Alcotest.(check bool) "unset has no !" false (List.mem "Query.ping.text!" unset);
@@ -662,7 +664,8 @@ let test_entry_cache () =
   let failed () =
     match ask "{ nope }" with
     | Error (Graphql_hive_usage_entries.Collect_failed _) -> ()
-    | Error Graphql_hive_usage_entries.No_coordinates | Ok _ -> Alcotest.fail "collect fails"
+    | Error (Graphql_hive_usage_entries.Unparsable _ | Graphql_hive_usage_entries.No_coordinates)
+    | Ok _ -> Alcotest.fail "collect fails"
   in
   failed ();
   failed ();
@@ -671,11 +674,17 @@ let test_entry_cache () =
   let long_failed () =
     match ask ("{ nope " ^ String.make 64 ' ' ^ "}") with
     | Error (Graphql_hive_usage_entries.Collect_failed _) -> ()
-    | Error Graphql_hive_usage_entries.No_coordinates | Ok _ -> Alcotest.fail "collect fails"
+    | Error (Graphql_hive_usage_entries.Unparsable _ | Graphql_hive_usage_entries.No_coordinates)
+    | Ok _ -> Alcotest.fail "collect fails"
   in
   long_failed ();
   long_failed ();
-  Alcotest.(check int) "a long failure heard once" 2 !problems
+  Alcotest.(check int) "a long failure heard once" 2 !problems;
+  (match ask "{" with
+   | Error (Graphql_hive_usage_entries.Unparsable _) -> ()
+   | Error (Graphql_hive_usage_entries.Collect_failed _ | Graphql_hive_usage_entries.No_coordinates)
+   | Ok _ -> Alcotest.fail "the text does not parse");
+  Alcotest.(check int) "text that does not parse is a problem" 3 !problems
 ;;
 
 (* The request path only calls [add]. While a send is out, [add] on a full

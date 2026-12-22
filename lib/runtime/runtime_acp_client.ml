@@ -170,6 +170,7 @@ type config =
   ; strip_env : string list
   ; skills_dirs : string list
   ; contributor_mode : contributor_mode
+  ; start_effort : Llm_provider.Reasoning_effort.t option
   ; cwd : string
   ; oauth_source : string option
   ; dangerously_skip_permissions : bool
@@ -185,6 +186,7 @@ let default_config ~driver ~cwd =
   ; strip_env = profile.default_strip_env
   ; skills_dirs = []
   ; contributor_mode = default_contributor_mode
+  ; start_effort = None
   ; cwd
   ; oauth_source = None
   ; dangerously_skip_permissions = false
@@ -2831,6 +2833,7 @@ type activity_mark =
 
 type t =
   { driver : driver
+  ; start_effort : Llm_provider.Reasoning_effort.t option
   ; mutable capabilities : agent_capabilities
   ; mutable init_latency_ms : int
   ; managed_schema_root : (string * string) option
@@ -3585,6 +3588,19 @@ let muse_required_args =
    used multiple times", 2026-11-25), so an operator [args] must not set it. *)
 let muse_contributor_args mode = [ "--contributor-mode"; contributor_mode_to_string mode ]
 
+(* The value of [-c] is JSON. muse acp 1.5.1 exits with status 2 on a second
+   [-c reasoning_effort], even one with the same level ("refusing run: one
+   setting, one occurrence", 2026-12-22), so an operator [args] that sets it
+   beside a declared effort stops the host with that message. *)
+let muse_effort_args = function
+  | None -> []
+  | Some effort ->
+    [ "-c"
+    ; "reasoning_effort="
+      ^ Yojson.Safe.to_string (`String (Llm_provider.Reasoning_effort.to_string effort))
+    ]
+;;
+
 (* muse acp 1.4.25 runs its read tool in every mode tried, and workspace
    writes and sandboxed shell commands in the modes tried, without a
    session/request_permission frame, so refusing permission requests cannot
@@ -3693,6 +3709,7 @@ let build_argv
     (config.cli_path :: base_args)
     @ muse_required_args
     @ muse_contributor_args config.contributor_mode
+    @ muse_effort_args config.start_effort
     @ compaction_point_args profile config.agent_compaction
     @ muse_toolset_args ?mcp_server native_posture
 ;;
@@ -3962,6 +3979,7 @@ let start ?(on_initialize_error = ignore) ~sw ~proc_mgr ~clock ?fs ~(config : co
                 in
                 let t =
                   { driver = config.driver
+                  ; start_effort = config.start_effort
                   ; capabilities =
                       { load_session = false
                       ; resume_session = false
@@ -4463,9 +4481,8 @@ let apply_session_options
       (info : session_info)
       ~mode
       ~(model : model_selection option)
-      ~(effort : Llm_provider.Reasoning_effort.t option)
+      ~(effort : (string * Llm_provider.Reasoning_effort.t) option)
   =
-  let profile = profile_of_driver t.driver in
   let initial_choice =
     Option.map (fun (option : config_option) -> option.id, option_model option)
       (find_model_option ~driver:t.driver info.config_options) in
@@ -4555,10 +4572,10 @@ let apply_session_options
   let* session =
     match effort with
     | None -> Ok selected
-    | Some requested ->
+    | Some (config_id, requested) ->
       let options = selected.config_options in
       let option =
-        match Option.bind profile.effort_config_id (find_option options) with
+        match find_option options config_id with
         | Some _ as found -> found
         | None -> List.find_opt (fun (opt : config_option) -> is_effort_category opt.category) options
       in
@@ -4584,13 +4601,32 @@ let apply_session_options
   Ok session
 ;;
 
-let check_requested_effort t effort =
-  validate_session_effort ~driver:t.driver effort
-  |> Result.map_error (fun detail -> Invalid_config detail)
+(* What a session call has to set for [effort], with the id of the option it
+   goes to. A host that took its effort at its start runs every session at that
+   one: the same effort leaves nothing to set, and another is refused here,
+   before the call sends its request. *)
+let session_effort t effort =
+  match (profile_of_driver t.driver).effort_channel, effort with
+  | (Effort_in_session _ | Effort_at_start), None -> Ok None
+  | Effort_in_session { config_id }, Some requested -> Ok (Some (config_id, requested))
+  | Effort_at_start, Some requested ->
+    let module Effort = Llm_provider.Reasoning_effort in
+    if Option.equal Effort.equal t.start_effort (Some requested)
+    then Ok None
+    else
+      Error
+        (Invalid_config
+           (Printf.sprintf
+              "%s takes reasoning effort only when its process starts; this one started %s and cannot run a session at %s"
+              (driver_to_string t.driver)
+              (match t.start_effort with
+               | Some started -> "at " ^ Effort.to_string started
+               | None -> "without a declared effort")
+              (Effort.to_string requested)))
 ;;
 
 let reconfigure_session t info ?mode ?model ?effort () =
-  let* () = check_requested_effort t effort in
+  let* effort = session_effort t effort in
   apply_session_options t info ~mode ~model ~effort
 ;;
 
@@ -4625,7 +4661,7 @@ let new_session
       ?effort
       ()
   =
-  let* () = check_requested_effort t effort in
+  let* effort = session_effort t effort in
   register_stderr_secrets t mcp_server;
   let profile = profile_of_driver t.driver in
   let meta_fields =
@@ -4681,7 +4717,7 @@ let attach_existing_session
       ?effort
       ()
   =
-  let* () = check_requested_effort t effort in
+  let* effort = session_effort t effort in
   register_stderr_secrets t mcp_server;
   let extra_dir_fields = extra_dir_fields_for_client t additional_directories in
   let params =

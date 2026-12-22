@@ -9,10 +9,11 @@ open Alcotest
 open Masc
 
 (* Answers [initialize], [session/new] and [session/prompt], and anything
-   else with an empty result. At [session/new] it writes its working folder
-   to its first argument. With "lock" as its second, it then makes a
-   [locked] folder there that no removal can empty: a file in a folder whose
-   mode is 0o500. *)
+   else with an empty result. It starts by writing the arguments after its
+   own three to [<first argument>.argv]. At [session/new] it writes its
+   working folder to its first argument. With "lock" as its second, it then
+   makes a [locked] folder there that no removal can empty: a file in a
+   folder whose mode is 0o500. *)
 let mock_agent =
   {|#!/usr/bin/env python3
 import json, os, signal, sys, time
@@ -21,6 +22,8 @@ cwd_marker = sys.argv[1]
 lock = sys.argv[2] == "lock"
 scenario = sys.argv[3]
 recovering = False
+with open(cwd_marker + ".argv", "w") as started:
+    json.dump(sys.argv[4:], started)
 
 def stamp(event):
     with open(cwd_marker + ".events", "a") as log:
@@ -200,19 +203,20 @@ let expect_answer (outcome : Keeper_official_client_attempt.outcome) =
   | Error error -> failf "the turn failed: %s" (Agent_core.Error.to_string error)
 ;;
 
-let run_turn ?(scenario = "answer") ?(check_attempt = expect_answer) ?host
+let run_turn ?(driver = Runtime_acp_client.Antigravity) ?effort
+      ?(scenario = "answer") ?(check_attempt = expect_answer) ?host
       ?input_source ?on_guidance_prepared ?hooks ?on_memory_capacity_refusal ?fork_history
       ?(on_transmitted_model_input=ignore)
       ?(tools = []) ?on_official_client_tool_boundary
       ~env ~base_path ~keeper_name ~script ~cwd_marker ~lock ~posture host_switch =
   let config : Runtime_execution.acp_client =
-    { driver = Runtime_acp_client.Antigravity
+    { driver
     ; cli_path = "python3"
     ; args = [ script; cwd_marker; (if lock then "lock" else "keep"); scenario ]
     ; strip_env = []
     ; skills_dirs = []
     ; model = Runtime_acp_client.keep_cli_default
-    ; effort = None
+    ; effort
     ; mode = None
     ; contributor_mode = Runtime_acp_client.default_contributor_mode
     ; oauth_source = None
@@ -237,7 +241,7 @@ let run_turn ?(scenario = "answer") ?(check_attempt = expect_answer) ?host
         ~read_retained_media:None
         ~outbox_viewer:Keeper_client_tool_outbox.Unowned_only
         ~host
-        ~configured_reasoning_effort:None
+        ~configured_reasoning_effort:effort
         ~input_source:(Option.value input_source
            ~default:(Keeper_request_source.Keeper_history { trace_id = keeper_name }))
         ?on_guidance_prepared ?on_memory_capacity_refusal ?fork_history
@@ -388,6 +392,35 @@ let test_the_keepers_folder_stays host_switch () =
       check string "the host ran in the Keeper's folder" (Unix.realpath keeper_folder)
         (read_file cwd_marker);
       check bool "the Keeper's folder stays" true (exists keeper_folder)))
+;;
+
+(* A Muse Code host takes effort only when it starts and refuses a turn that
+   asks for another. The turn asks for its runtime's effort, so the answer
+   and the argument show both ways of making a host start at it. *)
+let test_a_muse_host_starts_at_the_runtimes_effort host_switch () =
+  let keeper_name = "effort-" ^ host_switch_name host_switch in
+  with_keeper keeper_name (fun ~config_dir:_ ~base_path ~script ~cwd_marker ->
+    Eio_main.run (fun env ->
+      ignore
+        (run_turn
+           ~driver:Runtime_acp_client.Muse_code
+           ~effort:Llm_provider.Reasoning_effort.Low
+           ~env
+           ~base_path
+           ~keeper_name
+           ~script
+           ~cwd_marker
+           ~lock:false
+           ~posture:Runtime_native_tools.Native_none
+           host_switch
+         : Runtime_acp_client.close_outcome);
+      let started =
+        Yojson.Safe.from_file (cwd_marker ^ ".argv")
+        |> Yojson.Safe.Util.to_list
+        |> List.map Yojson.Safe.Util.to_string
+      in
+      check (list string) "the effort the host started with" [ {|reasoning_effort="low"|} ]
+        (List.filter (String.starts_with ~prefix:"reasoning_effort=") started)))
 ;;
 
 (* RFC-a-keeper-built-in-tool-reads-only-its-own-folder §2.2: a declared
@@ -736,6 +769,8 @@ let () =
                 (test_an_isolated_host_folder_left_is_named host_switch)
             ; test_case "the Keeper's folder stays" `Quick
                 (test_the_keepers_folder_stays host_switch)
+            ; test_case "a Muse Code host starts at the runtime's effort" `Quick
+                (test_a_muse_host_starts_at_the_runtimes_effort host_switch)
             ; test_case "initialize refusal precedes eviction" `Quick
                 (test_setup_refusal host_switch "initialize")
             ; test_case "session refusal precedes eviction" `Quick

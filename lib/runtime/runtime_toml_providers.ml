@@ -234,10 +234,7 @@ let parse_acp_options ~home ~(path : string) (tbl : Otoml.t)
          | Ok None -> Ok None
          | Ok (Some raw) ->
            (match Runtime_acp_client.effort_of_driver_string ~driver raw with
-            | Some eff ->
-              (match Runtime_acp_client.validate_session_effort ~driver (Some eff) with
-               | Ok () -> Ok (Some eff)
-               | Error detail -> Error (error (path ^ ".effort") detail))
+            | Some _ as effort -> Ok effort
             | None ->
               Error
                 (error

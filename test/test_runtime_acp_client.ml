@@ -523,7 +523,8 @@ let test_muse_profile_and_native_none () =
   check (list string) "muse pins onRequest under none and read, allowAll under full"
     [ "onRequest"; "onRequest"; "allowAll" ]
     [ muse.mode_for_native_none; muse.mode_for_native_read; muse.mode_for_native_full ];
-  check (option string) "muse has no effort config option" None muse.effort_config_id;
+  check bool "muse takes effort when its process starts" true
+    (muse.effort_channel = Runtime_acp_client.Effort_at_start);
   List.iter
     (fun driver ->
        check bool
@@ -650,6 +651,10 @@ let test_muse_argv_and_environment () =
      @ toolset {|["mcp__masc__*"]|})
     (argv ~native_posture:Runtime_native_tools.Native_none ~mcp_server:masc
        { cfg with contributor_mode = Runtime_acp_client.Contributor_on });
+  check (list string) "a declared effort is a setting of the process"
+    (trusted @ [ "-c"; {|reasoning_effort="low"|} ] @ toolset {|["mcp__masc__*"]|})
+    (argv ~native_posture:Runtime_native_tools.Native_none ~mcp_server:masc
+       { cfg with start_effort = Some Llm_provider.Reasoning_effort.Low });
   let env =
     Runtime_acp_client.For_testing.build_environment
       ~base_env:[| "PATH=/usr/bin"; "MUSE_NO_AUTO_UPDATE=0"; "META_API_KEY=key" |]
@@ -1376,7 +1381,19 @@ let test_muse_bridge_tool_call_frame_opens_no_native_block () =
   check (list string) "no bridge call is recorded as a native tool" [] native_calls
 ;;
 
-let test_muse_toml_row_and_effort () =
+(* The effort settings in the argv of a host started for [exec]. *)
+let effort_settings (exec : Runtime_execution.acp_client) =
+  let config =
+    { (Runtime_acp_client.default_config ~driver:exec.driver ~cwd:"/tmp") with
+      args = exec.args
+    ; start_effort = exec.effort
+    }
+  in
+  Runtime_acp_client.For_testing.build_argv config ~temp_gemini_dir:None
+  |> List.filter (String.starts_with ~prefix:"reasoning_effort=")
+;;
+
+let test_muse_toml_row () =
   let source =
     {|
 [providers.muse_test]
@@ -1405,53 +1422,37 @@ default = "muse_test.m_muse"
   in
   let runtimes, dropped = Runtime_instance.partition_bindings cfg cfg.bindings in
   check int "zero dropped" 0 (List.length dropped);
-  (match runtimes with
-   | [ ({ execution = Runtime_execution.Acp exec; _ } as runtime) ] ->
-     check bool "muse driver" true
-       (Runtime_acp_client.equal_driver Runtime_acp_client.Muse_code exec.driver);
-     check bool "a row without contributor-mode runs the host with it off" true
-       (Runtime_acp_client.equal_contributor_mode Runtime_acp_client.Contributor_off
-          exec.contributor_mode);
-     check (list string) "operator args are kept as written"
-       [ "acp"; "-c"; "reasoning_effort=\"low\"" ] exec.args;
-     check (option string) "model id" (Some "muse-ember-1.0")
-       (Runtime_execution.model_id (Runtime_execution.Acp exec));
-     check bool "quota is scoped per ACP driver" true
-       (Runtime_quota_window.scope_equal
-          (Runtime_instance.quota_scope_of_runtime runtime)
-          (Runtime_quota_window.scope_of_acp_driver ~driver:Runtime_acp_client.Muse_code))
-   | _ -> fail "expected a single materialized muse_code runtime");
-  let with_effort =
-    {|
-[providers.muse_eff]
-protocol = "acp"
-driver = "muse_code"
-command = "muse"
-effort = "low"
-[models.m]
-api-name = "m"
-max-context = 1000
-[muse_eff.m]
-[runtime]
-default = "muse_eff.m"
-|}
-  in
-  match Runtime_toml.parse_string with_effort with
-  | Error (err :: _) ->
-    check string "error path identifies the effort key" "providers.muse_eff.effort" err.path
-  | Error [] -> fail "expected a non-empty error list for muse_code effort"
-  | Ok _ -> fail "muse_code has no effort option, so effort must be refused at parse time"
+  match runtimes with
+  | [ ({ execution = Runtime_execution.Acp exec; _ } as runtime) ] ->
+    check bool "muse driver" true
+      (Runtime_acp_client.equal_driver Runtime_acp_client.Muse_code exec.driver);
+    check bool "a row without contributor-mode runs the host with it off" true
+      (Runtime_acp_client.equal_contributor_mode Runtime_acp_client.Contributor_off
+         exec.contributor_mode);
+    check (list string) "operator args are kept as written"
+      [ "acp"; "-c"; "reasoning_effort=\"low\"" ] exec.args;
+    check (list string) "a row that declares no effort adds none to the operator's"
+      [ {|reasoning_effort="low"|} ] (effort_settings exec);
+    check (option string) "model id" (Some "muse-ember-1.0")
+      (Runtime_execution.model_id (Runtime_execution.Acp exec));
+    check bool "quota is scoped per ACP driver" true
+      (Runtime_quota_window.scope_equal
+         (Runtime_instance.quota_scope_of_runtime runtime)
+         (Runtime_quota_window.scope_of_acp_driver ~driver:Runtime_acp_client.Muse_code))
+  | _ -> fail "expected a single materialized muse_code runtime"
 ;;
 
-let test_muse_binding_effort_admission () =
-  let parse ~driver ~model_fields ~binding_model ~binding_fields =
+(* Wherever an effort is declared, the host starts with it: the nearest
+   declaration wins, as for the drivers that take it per session. *)
+let test_muse_declared_effort_reaches_the_host () =
+  let parse ~provider_fields ~model_fields ~binding ~binding_fields =
     Runtime_toml.parse_string
       (Printf.sprintf
          {|[providers.p]
 protocol = "acp"
-driver = "%s"
-command = "cli"
-args = ["acp", "-c", "reasoning_effort=\"low\""]
+driver = "muse_code"
+command = "muse"
+%s
 [models.m]
 api-name = "m"
 max-context = 1000
@@ -1460,31 +1461,50 @@ max-context = 1000
 %s
 [runtime]
 default = "p.%s"
-|} driver model_fields binding_model binding_fields binding_model)
+|} provider_fields model_fields binding binding_fields binding)
   in
-  let rejects label model_fields binding_model binding_fields key =
-    match parse ~driver:"muse_code" ~model_fields ~binding_model ~binding_fields with
-    | Error [ e ] -> check string label key e.path
-    | Error _ -> fail (label ^ ": expected one binding diagnostic")
-    | Ok _ -> fail (label ^ ": unsupported session effort was accepted")
+  let starts_at label expected ?(provider_fields = "") ?(model_fields = "")
+      ?(binding_fields = "") binding =
+    match parse ~provider_fields ~model_fields ~binding ~binding_fields with
+    | Error errs ->
+      failf "%s: %s" label
+        (String.concat "; "
+           (List.map (fun (e : Runtime_toml.parse_error) -> e.path ^ ": " ^ e.message) errs))
+    | Ok cfg ->
+      (match Runtime_instance.partition_bindings cfg cfg.bindings with
+       | [ { execution = Runtime_execution.Acp exec; _ } ], [] ->
+         check (list string) label [ Printf.sprintf "reasoning_effort=%S" expected ]
+           (effort_settings exec)
+       | _, _ -> failf "%s: expected one materialized muse_code runtime" label)
   in
-  rejects "model effort" {|reasoning-effort = "high"|} "m" "" "p.m";
-  rejects "binding effort" "" "m" {|effort = "none"|} "p.m";
-  rejects "expanded model effort" {|efforts = ["low"]|} "m-low" "" "p.m-low";
-  rejects "expanded binding effort" {|efforts = ["low"]|} "m" {|efforts = ["low"]|} "p.m-low";
-  check bool "Muse accepts its process effort without a session override" true
-    (Result.is_ok (parse ~driver:"muse_code" ~model_fields:"" ~binding_model:"m" ~binding_fields:""));
-  check bool "a driver with session effort accepts the same model declaration" true
-    (Result.is_ok (parse ~driver:"kimi_code" ~model_fields:{|reasoning-effort = "high"|}
-       ~binding_model:"m" ~binding_fields:""))
+  let low = {|effort = "low"|} and model_high = {|reasoning-effort = "high"|} in
+  starts_at "provider effort" "low" ~provider_fields:low "m";
+  starts_at "model effort over the provider's" "high" ~provider_fields:low
+    ~model_fields:model_high "m";
+  starts_at "binding effort over the model's" "none" ~provider_fields:low
+    ~model_fields:model_high ~binding_fields:{|effort = "none"|} "m";
+  starts_at "effort variant of the model" "max" ~model_fields:{|efforts = ["max"]|} "m-max";
+  (* [muse acp] starts with any string there, so MASC has to refuse it. *)
+  match
+    parse ~provider_fields:{|effort = "off"|} ~model_fields:"" ~binding:"m" ~binding_fields:""
+  with
+  | Error (err :: _) ->
+    check string "a level Muse Code does not know is refused at load" "providers.p.effort"
+      err.path
+  | Error [] -> fail "the unknown level was refused without a diagnostic"
+  | Ok _ -> fail "an unknown level reached the host"
 ;;
 
-let test_muse_turn_effort_refused_before_session_rpc () =
+(* A Muse Code host runs every session at the effort it started with, though
+   it offers an effort option: what is set there stays with the session. *)
+let test_muse_session_effort_is_the_one_the_host_started_with () =
   let cwd = Filename.temp_dir "muse-effort-rpc-" "" in
   Fun.protect ~finally:(fun () -> Fs_compat.remove_tree cwd) (fun () ->
     let script = Filename.concat cwd "host.py" and trace = Filename.concat cwd "methods" in
     Out_channel.with_open_text script (fun oc -> output_string oc
       {|import json, sys
+effort = {"id": "reasoning_effort", "category": "thought_level", "currentValue": "medium",
+          "options": [{"value": level} for level in ("low", "medium", "high")]}
 for line in sys.stdin:
     request = json.loads(line)
     method = request["method"]
@@ -1492,36 +1512,50 @@ for line in sys.stdin:
         trace.write(method + "\n")
     if "id" in request:
         result = ({"protocolVersion": 1, "agentCapabilities": {"loadSession": True}}
-                  if method == "initialize" else {"sessionId": "muse-1", "configOptions": []})
+                  if method == "initialize" else {"sessionId": "muse-1", "configOptions": [effort]})
         print(json.dumps({"jsonrpc": "2.0", "id": request["id"], "result": result}), flush=True)
 |});
     Eio_main.run @@ fun env ->
-    Eio.Switch.run @@ fun sw ->
     let clock = Eio.Stdenv.clock env in
     let proc_mgr = Runtime_acp_client.foreground_process_mgr ~clock () in
-    let config = { (Runtime_acp_client.default_config ~driver:Muse_code ~cwd) with
-                   cli_path = muse_python_shim ~dir:cwd; args = [script; trace] } in
+    let methods () = In_channel.with_open_text trace In_channel.input_lines in
     let unwrap = function
       | Ok value -> value
       | Error err -> fail (Runtime_acp_client.error_to_string err) in
-    let client = Runtime_acp_client.start ~sw ~proc_mgr ~clock ~fs:(Eio.Stdenv.fs env)
-        ~config ~native_posture:Runtime_native_tools.Native_read () |> unwrap in
-    Fun.protect ~finally:(fun () -> Runtime_acp_client.close client) (fun () ->
-      let session = Runtime_acp_client.new_session client ~cwd () |> unwrap in
-      let methods () = In_channel.with_open_text trace In_channel.input_lines in
+    let with_session ~start_effort f =
+      Eio.Switch.run @@ fun sw ->
+      let config = { (Runtime_acp_client.default_config ~driver:Muse_code ~cwd) with
+                     cli_path = muse_python_shim ~dir:cwd; args = [script; trace]; start_effort } in
+      let client = Runtime_acp_client.start ~sw ~proc_mgr ~clock ~fs:(Eio.Stdenv.fs env)
+          ~config ~native_posture:Runtime_native_tools.Native_read () |> unwrap in
+      Fun.protect ~finally:(fun () -> Runtime_acp_client.close client) (fun () ->
+        f client (Runtime_acp_client.new_session client ~cwd () |> unwrap)) in
+    let calls client (session : Runtime_acp_client.session_info) effort =
+      let session_id = session.session_id in
+      [ "new", (fun () -> Runtime_acp_client.new_session client ~cwd ~effort ())
+      ; "resume", (fun () -> Runtime_acp_client.resume_session client ~session_id ~cwd ~effort ())
+      ; "load", (fun () -> Runtime_acp_client.load_session client ~session_id ~cwd ~effort ())
+      ; "reuse", (fun () -> Runtime_acp_client.reconfigure_session client session ~effort ())
+      ] in
+    let refuses client session effort =
       let before = methods () in
-      let effort = Llm_provider.Reasoning_effort.High in
-      let refusal = match Runtime_acp_client.validate_session_effort ~driver:Muse_code (Some effort) with
-        | Error detail -> Runtime_acp_client.Invalid_config detail
-        | Ok () -> fail "Muse must reject the session effort" in
-      let refused label = function
-        | Error err -> check bool (label ^ " returned the configuration refusal") true (err = refusal)
-        | Ok _ -> fail (label ^ " accepted an unsupported turn effort") in
-      refused "new" (Runtime_acp_client.new_session client ~cwd ~effort ());
-      refused "resume" (Runtime_acp_client.resume_session client ~session_id:session.session_id ~cwd ~effort ());
-      refused "load" (Runtime_acp_client.load_session client ~session_id:session.session_id ~cwd ~effort ());
-      refused "reuse" (Runtime_acp_client.reconfigure_session client session ~effort ());
-      check (list string) "rejected efforts issued no session RPC" before (methods ())))
+      List.iter
+        (fun (label, call) ->
+           match call () with
+           | Error (Runtime_acp_client.Invalid_config _) -> ()
+           | Error err -> failf "%s: %s" label (Runtime_acp_client.error_to_string err)
+           | Ok _ -> failf "%s ran at an effort the host did not start with" label)
+        (calls client session effort);
+      check (list string) "a refused effort sent no request" before (methods ()) in
+    let module E = Llm_provider.Reasoning_effort in
+    with_session ~start_effort:(Some E.Low) (fun client session ->
+      List.iter
+        (fun (_, call) -> ignore (unwrap (call ()) : Runtime_acp_client.session_info))
+        (calls client session E.Low);
+      check bool "the host's own effort is not set on a session" false
+        (List.mem "session/set_config_option" (methods ()));
+      refuses client session E.High);
+    with_session ~start_effort:None (fun client session -> refuses client session E.High))
 ;;
 
 let test_unknown_driver_rejected () =
@@ -1730,14 +1764,8 @@ default = "kimi_prov.m_high"
     check int "zero dropped for layered ACP effort TOML" 0 (List.length dropped);
     (match runtimes with
      | [ ({ execution = Runtime_execution.Acp exec; _ } as rt) ] ->
-       check_effort "provider default stays Low" (Some E.Low) exec.effort;
        check_effort "binding effort overrides model reasoning_effort" (Some E.Max) rt.model.reasoning_effort;
-       check_effort "SSOT resolver picks binding/model over provider default"
-         (Some E.Max)
-         (Runtime_acp_client.resolve_effective_effort
-            ?model_effort:rt.model.reasoning_effort
-            ?provider_effort:exec.effort
-            ())
+       check_effort "the runtime runs at its binding's effort" (Some E.Max) exec.effort
      | _ -> fail "expected single materialized kimi_prov runtime")
 ;;
 
@@ -4137,11 +4165,13 @@ let test_typed_tool_call_classification_and_schema_boundary () =
          ~requested:Llm_provider.Reasoning_effort.None_
          ~option:vibe_thinking_opt);
     let kimi_profile = Runtime_acp_client.profile_of_driver Kimi_code in
-    check (option string) "Kimi effort_config_id matches live wire id" (Some "thinking")
-      kimi_profile.effort_config_id;
+    check bool "Kimi effort option matches its live wire id" true
+      (kimi_profile.effort_channel
+       = Runtime_acp_client.Effort_in_session { config_id = "thinking" });
     let agy_profile = Runtime_acp_client.profile_of_driver Antigravity in
-    check (option string) "Antigravity effort_config_id matches live wire id" (Some "thought_level")
-      agy_profile.effort_config_id)
+    check bool "Antigravity effort option matches its live wire id" true
+      (agy_profile.effort_channel
+       = Runtime_acp_client.Effort_in_session { config_id = "thought_level" }))
 ;;
 
 let test_set_model_toolcall_correlation_and_quiet_agent () =
@@ -5811,7 +5841,9 @@ let test_grok_build_profile () =
   check (list string) "grok stays in its ask mode at every posture"
     [ "default"; "default"; "default" ]
     [ grok.mode_for_native_none; grok.mode_for_native_read; grok.mode_for_native_full ];
-  check (option string) "grok effort option" (Some "reasoning_effort") grok.effort_config_id;
+  check bool "grok effort option" true
+    (grok.effort_channel
+     = Runtime_acp_client.Effort_in_session { config_id = "reasoning_effort" });
   let env =
     Runtime_acp_client.For_testing.build_environment
       ~base_env:
@@ -7695,6 +7727,18 @@ let test_layer4_classify_prompt_error_usage_context_and_process_config_hash () =
     (not (String.equal h_base (h_compaction 0.95)));
   check bool "process_config_sha256 changes with the compaction point" true
     (not (String.equal (h_compaction 0.95) (h_compaction 0.9)));
+  let h_muse effort =
+    Keeper_acp_runtime.For_testing.process_config_sha256
+      ~native_posture:Runtime_native_tools.Native_none
+      ~skills_dirs:[]
+      ~agent_compaction:None
+      { base_cfg with driver = Runtime_acp_client.Muse_code; effort }
+  in
+  check int "one Keeper's Muse Code hosts at two efforts, and at none, are three processes" 3
+    (List.length
+       (List.sort_uniq String.compare
+          Llm_provider.Reasoning_effort.
+            [ h_muse None; h_muse (Some Low); h_muse (Some High) ]));
   (* 6. hydrate_start_messages ~prefer_handoff:true preserves appended before_turn nudges *)
   let tmp = Filename.temp_dir ~perms:0o700 "masc-acp-l4-nudge-" "" in
   Fun.protect ~finally:(fun () -> rm_rf tmp) (fun () ->
@@ -9719,8 +9763,8 @@ let () =
             test_muse_profile_and_native_none
         ; test_case "muse rejects unsupported config before spawn" `Quick
             test_muse_refuses_unsupported_config_before_spawn
-        ; test_case "Muse turn effort is refused before session RPC" `Quick
-            test_muse_turn_effort_refused_before_session_rpc
+        ; test_case "Muse session effort is the one the host started with" `Quick
+            test_muse_session_effort_is_the_one_the_host_started_with
         ] )
     ; ( "environment"
       , [ test_case "env strip and override" `Quick test_build_environment
@@ -9923,9 +9967,9 @@ let () =
             "a compaction point on a host without one drops the binding"
             `Quick
             test_compaction_point_on_a_host_without_one_drops_the_binding
-        ; test_case "muse_code row materializes and refuses effort" `Quick
-            test_muse_toml_row_and_effort
-        ; test_case "Muse model and binding effort admission" `Quick test_muse_binding_effort_admission
+        ; test_case "muse_code row materializes" `Quick test_muse_toml_row
+        ; test_case "a declared effort reaches the Muse host" `Quick
+            test_muse_declared_effort_reaches_the_host
         ; test_case "unknown driver rejected" `Quick test_unknown_driver_rejected
         ; test_case "typed ACP effort and default model_selection TOML boundary" `Quick
             test_typed_acp_effort_and_model_selection_toml

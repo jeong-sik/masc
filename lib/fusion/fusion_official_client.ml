@@ -721,12 +721,6 @@ let run_with_images ?(on_usage = fun _ -> ()) ?(host_tools = No_host_tool) ~call
       authorize_host ~caller (Runtime_account_access.Acp_client execution.driver)
     in
     let profile = Runtime_acp_client.profile_of_driver execution.driver in
-    let effective_effort =
-      Runtime_acp_client.resolve_effective_effort
-        ?model_effort:runtime.model.reasoning_effort
-        ?provider_effort:execution.effort
-        ()
-    in
     within_declared_deadline
       ~expired:(fun secs ->
         acp_failed
@@ -745,6 +739,7 @@ let run_with_images ?(on_usage = fun _ -> ()) ?(host_tools = No_host_tool) ~call
          ; strip_env = execution.strip_env
          ; skills_dirs = []
          ; contributor_mode = execution.contributor_mode
+         ; start_effort = execution.effort
          ; cwd = isolated_cwd
          ; oauth_source = execution.oauth_source
          ; dangerously_skip_permissions = false
@@ -813,7 +808,7 @@ let run_with_images ?(on_usage = fun _ -> ()) ?(host_tools = No_host_tool) ~call
                      ?system_prompt_append
                      ~mode
                      ~model:execution.model
-                     ?effort:effective_effort
+                     ?effort:execution.effort
                      ()
                  with
                  | Error err -> acp_failed err

@@ -184,6 +184,11 @@ type pending =
   ; timeout_sec : float option
   }
 
+val is_pending :
+  t -> base_path:string -> keeper_name:string -> tool_call_id:string -> approval_id:string -> bool
+(** Check the exact workspace and question before displaying a new control.
+    A timeout in progress and a remembered decision have no live waiter. *)
+
 val pending : ?base_path:string -> t -> pending list
 (** Every wait currently open (optionally scoped to [base_path]), oldest first. *)
 

@@ -295,6 +295,18 @@ let settle ?base_path ?reviewer t ~keeper_name ~tool_call_id ~approval_id decisi
   | Settled -> true
   | Reviewer_unauthorized | Claim_lost | Question_obsolete | No_waiter -> false
 
+let is_pending t ~base_path ~keeper_name ~tool_call_id ~approval_id =
+  let key =
+    { key_base_path = Some base_path
+    ; key_keeper_name = keeper_name
+    ; key_tool_call_id = tool_call_id
+    }
+  in
+  Stdlib.Mutex.protect t.mutex (fun () ->
+    List.exists (fun waiter ->
+      same_key waiter.key key && String.equal waiter.entry.approval_id approval_id)
+      t.waiters)
+
 let pending ?base_path t =
   Stdlib.Mutex.protect t.mutex (fun () ->
       t.waiters

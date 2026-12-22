@@ -4385,6 +4385,93 @@ let test_replaced_approval_prompt_cannot_be_claimed () =
     check bool "the replacement late click remains available" true
       (A.claim_late_settlement ~now:2. ~prompt:current))
 
+let test_approval_buttons_only_for_a_live_question () =
+  let module Gate = Masc.Keeper_tool_approval_gate in
+  let module Registry = Masc.Keeper_tool_approval_registry in
+  let module Late = Masc.Keeper_late_approval in
+  let module E = Masc.Keeper_chat_events in
+  Eio_main.run @@ fun env ->
+  let clock = Eio.Stdenv.clock env and events = E.create () in
+  let registry = Registry.create () and late_approvals = Late.create () in
+  let keeper_name = feedback_keeper and registration = "original" in
+  let base_path = Filename.temp_dir "slack-approval-" "" and tool_call_id = "reused" in
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_path) @@ fun () ->
+  let invocation =
+    Agent_core.Tool_contract.Invocation.create ~tool_use_id:tool_call_id ~turn:1
+      ~schedule:{ planned_index = 0; batch_index = 0; batch_size = 1
+                ; execution_mode = Agent_core.Tool_contract.Serial }
+      ~completion:Agent_core.Tool_contract.Continue_after_success
+  in
+  let outcomes = ref [] in
+  let ask ?(issued = ignore) timeout_sec =
+    let publish event =
+      E.publish events event;
+      match event with
+      | E.Tool_approval_requested { approval_id; _ } -> issued approval_id
+      | E.Tool_approval_settled { outcome; _ } -> outcomes := outcome :: !outcomes
+      | _ -> ()
+    in
+    let gate = Gate.create ~registry ~late_approvals ~clock ~keeper_name ~base_path
+        ~origin:(Gate.Slack { registration = Some registration; authorize = (fun () -> true) })
+        ~publish ~redact_text:Fun.id ~timeout_sec in
+    gate.tool_approval { invocation; tool_name = "Edit"; input = `Assoc []
+                       ; prompt = { question = "Allow?"; because = "operator" } }
+  in
+  (* Delay the Slack reader until the same provider call ID has been
+     cancelled, timed out, retried from memory and genuinely asked again. *)
+  let cancelled, signal = Eio.Promise.create () in
+  Eio.Fiber.first
+    (fun () -> ignore (ask ~issued:(Eio.Promise.resolve signal) None); fail "unexpected answer")
+    (fun () -> ignore (Eio.Promise.await cancelled));
+  let expired = ref None in
+  check bool "first wait expires" true
+    (ask ~issued:(fun id -> expired := Some id) (Some 0.) = Agent_core.Hooks.Timed_out);
+  let approval_id = Option.get !expired in
+  (match Late.remember_late late_approvals ~base_path ~keeper_name ~tool_call_id ~approval_id
+           ~actor:"owner" Registry.Approve () with
+   | Late.Remembered _ -> ()
+   | No_matching_ask -> fail "the expired question should accept a late answer");
+  check bool "the retry uses the remembered decision" true (ask (Some 0.) = Agent_core.Hooks.Approved);
+  Eio.Switch.run @@ fun sw ->
+  let live, issued = Eio.Promise.create () in
+  let call = Eio.Fiber.fork_promise ~sw (fun () ->
+    Fun.protect ~finally:(fun () -> E.close events) (fun () ->
+      ask ~issued:(Eio.Promise.resolve issued) (Some 1.))) in
+  let current = Eio.Fiber.first
+      (fun () -> Eio.Promise.await live)
+      (fun () -> ignore (Eio.Promise.await_exn call); fail "missing fresh request") in
+  let pending = Registry.is_pending registry ~base_path ~keeper_name ~tool_call_id in
+  check bool "the same call ID does not revive the first question" false (pending ~approval_id);
+  let exact = Registry.is_pending registry ~approval_id:current in
+  check bool "other workspaces cannot borrow this wait" false
+    (exact ~base_path:(Filename.concat base_path "other") ~keeper_name ~tool_call_id);
+  check bool "other Keepers cannot borrow this wait" false
+    (exact ~base_path ~keeper_name:"other" ~tool_call_id);
+  check bool "other calls cannot borrow this wait" false
+    (exact ~base_path ~keeper_name ~tool_call_id:"other");
+  let posts = ref 0 and edits = ref 0 in
+  S.adapter_loop ~keeper_name ~events ~base_path ~approval_registry:registry
+    ~approval_registration:registration ~approval_channel_id:session_channel
+    ~send_plain:(fun ~content:_ -> Ok ()) ~send_blocks:(fun ~content:_ ~blocks:_ -> Ok ())
+    ~post_approval:(fun ~wait:_ ~content:_ ~blocks:_ ->
+      incr posts;
+      check bool "only the live question has buttons" true
+        (Option.is_some (Slack_tool_approval.find_prompt ~now:(Eio.Time.now clock) ~approval_id:current));
+      check bool "the live answer applies" true
+        (Registry.settle ~base_path registry ~keeper_name ~tool_call_id ~approval_id:current Registry.Deny);
+      Ok "1700000100.000057")
+    ~update_approval:(fun ~ts ~content:_ ~blocks:_ ->
+      check bool "editing does not require a live wait" false (pending ~approval_id:current);
+      check string "edit the only posted card" "1700000100.000057" ts;
+      incr edits;
+      Ok ()) ();
+  check bool "the last call got its own decision" true (Eio.Promise.await_exn call = Agent_core.Hooks.Denied);
+  check bool "the journal still records all four outcomes" true
+    (List.rev !outcomes = [ E.Cancelled; E.Timed_out; E.Remembered_approve; E.Answered_deny ]);
+  check int "one live prompt" 1 !posts;
+  check int "one retirement" 1 !edits
+;;
+
 let test_approval_card_waits_for_its_registration () =
   Eio_mock.Backend.run_full @@ fun env ->
   let keeper_name = feedback_keeper and token = session_token in
@@ -5665,6 +5752,8 @@ let () =
             test_stream_plan_mode_and_session_title_builders
         ; test_case "production wiring selects plan mode, consumes initial title once, and derives root DM title" `Quick
             test_production_wiring_task_display_mode_initial_title_and_dm_derivation
+        ; test_case "only the live approval receives Slack buttons" `Quick
+            test_approval_buttons_only_for_a_live_question
         ; test_case "a settled card waits for its original app" `Quick
             test_approval_card_waits_for_its_registration
         ; test_case "tool approval posts interactive buttons and updates on settlement" `Quick

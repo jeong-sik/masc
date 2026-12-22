@@ -3901,7 +3901,10 @@ let declaration_binding_projection binding =
       `Assoc (("sources", `List (List.map source_json sources)) :: records_field)
   | Error _, (Ok _ | Error _) | Ok _, Error _ -> `Null
 
-let configuration_json m ~access =
+(* [Brief] leaves out what one instance's own read holds: its package and its
+   binding. Why a declaration does not run stays in either form. *)
+type configuration_detail = Whole | Brief
+let configuration_json ?(detail = Whole) m ~access =
   match m.configuration_status with
   | None -> `Null
   | Some reading ->
@@ -3934,10 +3937,11 @@ let configuration_json m ~access =
           "desired_revision", `String d.revision;
           "applied_revision", nullable (Option.bind active (fun e -> Option.map (fun owner -> owner.revision) e.configuration));
           "instance_id", nullable (Option.map (fun (e : entry) -> e.instance_id) active);
-          "package", package_to_json d.package;
           "visibility", visibility;
-          "binding", binding;
           "application", Lane_addon_application.to_json application]
+          @ (match detail with
+             | Whole -> ["package", package_to_json d.package; "binding", binding]
+             | Brief -> [])
           @ (if webhook_outputs = [] then [] else ["webhook_outputs", `List (List.map (fun s -> `String s) webhook_outputs)])
           @ (if webhook_actions = [] then [] else ["webhook_actions", `List (List.map (fun s -> `String s) webhook_actions)])
           @ (match d.package.ui_category with None -> []
@@ -4021,26 +4025,7 @@ let live_listing m ~access =
       "phase", phase_to_json (Lifecycle.project e.state); "stopping", `Bool e.stopping;
       "rows_count", `Int (List.length e.output.rows);
       "takes_actions", `Bool (Option.is_some e.package.action_tool)] in
-  let configuration = match m.configuration_status with
-    | None -> `Null
-    | Some reading ->
-        let operator = match access with
-          | Lane_addon_sources.Operator_configuration -> true
-          | Keeper _ | Unauthenticated -> false in
-        let visible = reads_declaration m ~access in
-        `Assoc ["directory", `String reading.directory; "complete", `Bool reading.snapshot.complete;
-          "issues", `List (reading.issues
-            |> List.filter (fun (issue : Lane_addon_config.issue) -> operator || Option.exists visible issue.id)
-            |> List.map (fun (issue : Lane_addon_config.issue) ->
-              `Assoc ["source_path", `String issue.source_path;
-                "id", Option.fold ~none:`Null ~some:(fun id -> `String id) issue.id;
-                "message", `String issue.message]));
-          "declarations", `List (reading.snapshot.declarations
-            |> List.filter (fun (d : Lane_addon_config.declaration) -> visible d.id)
-            |> List.map (fun (d : Lane_addon_config.declaration) ->
-              `Assoc ["id", `String d.id; "title", `String d.package.title; "enabled", `Bool d.enabled;
-                "run_id", `String d.run_id; "source_path", `String d.source_path]))] in
-  `Assoc ["instances", `List (List.map instance readable); "configuration", configuration]
+  `Assoc ["instances", `List (List.map instance readable); "configuration", configuration_json ~detail:Brief m ~access]
 (* An unreadable record has no recorded reader, so it cannot be shown to
    anyone but the operator. Every caller still learns that the reading is
    incomplete. *)

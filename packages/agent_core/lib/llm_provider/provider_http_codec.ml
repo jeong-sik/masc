@@ -687,10 +687,11 @@ module Token_usage = struct
       Cache_usage.resolve codec observed.cache
   ;;
 
-  let cache_read_changed codec ~before observed =
+  let cache_changed codec ~before observed =
     before != observed
-    && (cache_counts codec before).cache_read_input_tokens
-       <> (cache_counts codec observed).cache_read_input_tokens
+    && (before.cache <> observed.cache
+        || (cache_counts codec before).cache_read_input_tokens
+           <> (cache_counts codec observed).cache_read_input_tokens)
   ;;
 
   let write_details codec observed =
@@ -730,6 +731,13 @@ module Token_usage = struct
           if Option.is_none usage.cache_creation_input_tokens
              || Option.is_none usage.cache_read_input_tokens
           then emit (Types.MessageDelta { stop_reason = None; usage = Some usage })
+        | MessageDelta ({ usage = None; _ } as frame) :: rest
+          when codec = Openai_responses && observed.cache <> Cache_usage.empty ->
+          (* The Responses reader can omit a malformed terminal usage.
+             Preserve the accepted or withdrawn cache evidence at this stop. *)
+          let usage = with_cache codec observed Types.empty_delta_usage in
+          emit (Types.MessageDelta { frame with usage = Some usage });
+          iter rest
         | MessageDelta ({ usage = Some delta; _ } as frame) :: rest ->
           let usage = with_cache codec observed delta in
           emit (Types.MessageDelta { frame with usage = Some usage });

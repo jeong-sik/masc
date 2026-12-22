@@ -114,9 +114,9 @@ module Token_usage : sig
       using the same cumulative reading as final response accounting. *)
   val anthropic_event : observation -> Yojson.Safe.t -> observation * Types.delta_usage
 
-  val cache_read_changed : t -> before:observation -> observation -> bool
-  (** A timing-only frame can revise a previously observed prompt. Compare
-      effective readings, including invalidation and measured zero. *)
+  val cache_changed : t -> before:observation -> observation -> bool
+  (** An apparently empty packet can adjust a timing-derived cache read or
+      invalidate a write total or a lifetime. *)
 
   val iter_events :
     t -> observation -> (Types.sse_event -> unit) -> Types.sse_event list -> unit

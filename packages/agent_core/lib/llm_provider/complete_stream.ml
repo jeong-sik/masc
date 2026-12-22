@@ -34,7 +34,7 @@ let stream_error_event = function
     Types.SSEUnsupportedResponse { provider_kind; response; raw }
 ;;
 
-let event_carries_stream_failure = function
+let stream_event_boundary = function
   | Types.SSEError _
   | Types.NDJSONError _
   | Types.SSEParseFailed _
@@ -42,9 +42,9 @@ let event_carries_stream_failure = function
   | Types.NDJSONParseFailed _
   | Types.SSEUnknownEventType _
   | Types.SSEUnsupportedPart _
-  | Types.SSEUnsupportedResponse _ -> true
+  | Types.SSEUnsupportedResponse _ -> `Failure
+  | Types.MessageStart _ -> `Message_start
   | Types.Connected
-  | Types.MessageStart _
   | Types.ContentBlockStart _
   | Types.ContentBlockDelta _
   | Types.ContentBlockStop _
@@ -53,7 +53,7 @@ let event_carries_stream_failure = function
   | Types.MessageStop
   | Types.Ping
   | Types.Timeout _
-  | Types.StreamIncomplete _ -> false
+  | Types.StreamIncomplete _ -> `Other
 ;;
 
 let record_streaming_metrics (metrics : Metrics.t) = function
@@ -599,10 +599,17 @@ let complete_stream_http
       let on_usage_json json =
         observed_usage := Usage.observe http_codec !observed_usage json
       in
+      (* These codecs decode a flat start and may derive more events from
+         the same packet. Commit the packet once, after seeing its event kind. *)
+      let first_usage = ref None in
+      let pending_usage = ref None in
       let observe_anthropic_usage json =
         let next, delta = Usage.anthropic_event !observed_usage json in
-        observed_usage := next;
+        pending_usage := Some (json, next);
         delta
+      in
+      let observe_responses_usage json =
+        pending_usage := Some (json, Usage.observe http_codec !observed_usage json)
       in
       let on_payload json = on_model_json json; on_usage_json json in
       let parse_gemini = Gemini_wire.stream_parser ~on_usage_json in
@@ -970,23 +977,38 @@ let complete_stream_http
                     := Telemetry_event.Terminal_error
                          Complete_stream_error.capability_mismatch_terminal_label
                 in
-                Usage.iter_events http_codec !observed_usage
-                  (fun evt ->
-                     if not (Complete_stream_acc.stream_failed acc)
-                     then
-                       match Complete_stream_acc.resolve_event acc evt with
-                       | Types.Stream_event_accepted emitted_evt ->
-                         project_event emitted_evt
-                       | Types.Stream_event_suppressed -> ()
-                       | Types.Stream_event_rejected failure ->
-                         failure_emitted := true;
-                         let emitted_evt =
-                           if event_carries_stream_failure evt
-                           then evt
-                           else stream_error_event failure
-                         in
-                         project_event emitted_evt)
-                  events;
+                let deliver evt =
+                  if not (Complete_stream_acc.stream_failed acc)
+                  then
+                    match Complete_stream_acc.resolve_event acc evt with
+                    | Types.Stream_event_accepted emitted_evt -> project_event emitted_evt
+                    | Types.Stream_event_suppressed -> ()
+                    | Types.Stream_event_rejected failure ->
+                      failure_emitted := true;
+                      project_event
+                        (if stream_event_boundary evt = `Failure then evt
+                         else stream_error_event failure)
+                in
+                let commit next =
+                  observed_usage := next;
+                  Usage.iter_events http_codec next deliver events
+                in
+                let pending = !pending_usage in
+                pending_usage := None;
+                (match events, pending with
+                 | start :: _, Some (json, next) when stream_event_boundary start = `Message_start ->
+                   (match !first_usage with
+                    | None ->
+                      first_usage := Some next;
+                      commit next
+                    | Some first ->
+                      (* Flat counters lose missing vs zero and lifetimes.
+                         Check the original reading as well as id, model and
+                         lifecycle. Never commit a retransmitted observation. *)
+                      if Usage.observe http_codec Usage.empty json = first then deliver start
+                      else deliver (Types.SSEParseFailed { reason = "message_start_conflict"; raw = "" }))
+                 | _, Some (_, next) -> commit next
+                 | _, None -> Usage.iter_events http_codec !observed_usage deliver events);
                 (* No thinking-only wall-clock cutoff: active reasoning
                      deltas ARE stream liveness. [stream_idle_timeout_s]
                      keeps its documented inter-event meaning (a stalled
@@ -1139,8 +1161,11 @@ let complete_stream_http
                                     ]
                                   , None ))
                              | Provider_http_codec.Openai_responses ->
-                               let events = Streaming.responses_sse_to_events ~on_model_json ~on_usage_json
-                                 ?on_terminal:on_responses_terminal (get_state ()) event_type data in
+                               let events =
+                                 Streaming.responses_sse_to_events ~on_model_json
+                                   ~on_usage_json:observe_responses_usage
+                                   ?on_terminal:on_responses_terminal (get_state ()) event_type data
+                               in
                                observe_wire_chunk data;
                                events
                              | Provider_http_codec.Openai_chat | Provider_http_codec.Glm_chat ->
@@ -1165,9 +1190,9 @@ let complete_stream_http
                                in
                                (match parsed with
                                 | (Openai_wire.Openai_empty | Openai_wire.Openai_chunk { chunk_usage = None; _ })
-                                  when Usage.cache_read_changed http_codec ~before !observed_usage ->
-                                  (* A late timing can affect a known prompt without
-                                     carrying its own usage object or response id. *)
+                                  when Usage.cache_changed http_codec ~before !observed_usage ->
+                                  (* A late timing or a rejected usage can change
+                                     the cache evidence without a parsed usage. *)
                                   let delta = Types.MessageDelta
                                     { stop_reason = None; usage = Some Types.empty_delta_usage } in
                                   events @ [ delta ], telemetry

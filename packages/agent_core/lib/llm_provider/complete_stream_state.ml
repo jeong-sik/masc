@@ -499,6 +499,13 @@ let normalize_text_snapshot ~accumulated snapshot =
 
 let normalize_event state event =
   match event with
+  | Types.MessageStart { id; model; usage }
+    when state.message_lifecycle = Accepting_content
+         && state.completion = Awaiting_stop
+         && Option.equal message_start_equal (Some (id, model, usage)) state.message_start ->
+    (* A replayed prelude must not restart delivery or reset a newer delta.
+       Conflicting starts and starts after a terminal still reach transition_open. *)
+    Ok None
   | Types.ContentBlockDelta {index;delta=Types.ThinkingSnapshot _} ->
     (match Blocks.find_opt index state.blocks with
      | Some {header=Announced{kind=Thinking_block;_};lifecycle=Open;signature_chunks_rev=[];_} ->
@@ -726,16 +733,6 @@ let transition_open state = function
          ; message_start = Some incoming_start
          ; usage
          })
-    else if
-      state.message_started
-      && state.completion = Awaiting_stop
-      && Option.equal message_start_equal (Some incoming_start) state.message_start
-    then
-      (* A repeated prelude for the same provider message does not reset block
-         assembly. Block-level replay ambiguity is handled at its own header. *)
-      (* Its original usage is already seeded. Replaying the prelude after a
-         newer cumulative delta must not overwrite that newer observation. *)
-      state
     else
       capture_failure
         (Types.Stream_parse_failed

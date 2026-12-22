@@ -3438,15 +3438,6 @@ let test_complete_stream_active_chunks_can_exceed_idle_timeout_total () =
   | Exit -> ()
 ;;
 
-(* The frames after the last delta project nothing the classifier names as
-   a production: the text block's stop closes a block that is not a tool
-   call, and the usage-bearing message_delta is the shape of an
-   OpenAI-compatible usage-only final chunk. Neither may put the stream back
-   to "awaiting the first delta" or forward to "streaming a tool call": a
-   stall after them is an idle gap in the state the last production left,
-   and the phase, the message and the telemetry all say so. This is the
-   wire order of every Anthropic turn whose proxy holds the socket after the
-   final block. *)
 let timeout_telemetry telemetry =
   List.filter_map
     (function
@@ -3455,160 +3446,82 @@ let timeout_telemetry telemetry =
     !telemetry
 ;;
 
-let test_complete_stream_idle_after_output_keeps_the_production_state () =
-  Eio_main.run
-  @@ fun env ->
+(* Advance provider time only after the client has consumed the frame under
+   test. Machine load cannot turn the intended body stall into a connection
+   timeout. The real clock is only a watchdog for a deadlocked fixture. *)
+let check_stream_stall ~frames ~received ~budget ~expected_phase ~expected_timeout
+    ~check_message =
+  Eio_main.run @@ fun env ->
   try
-    Eio.Switch.run
-    @@ fun sw ->
-    let url =
-      start_raw_sse_server
-        ~sw
-        ~net:env#net
-        ~clock:env#clock
-        [ 0.0, anthropic_sse_frame_message_start
-        ; 0.0, anthropic_sse_frame_content_block_start
-        ; 0.0, anthropic_sse_frame_delta "hello"
-        ; 0.0, anthropic_sse_frame_block_stop ^ anthropic_sse_frame_usage_only
-        ; 0.5, anthropic_sse_frame_message_stop
-        ]
+    Eio.Time.with_timeout_exn env#clock 5.0 @@ fun () ->
+    Eio.Switch.run @@ fun sw ->
+    let clock = Eio_mock.Clock.make () in
+    let seen, acknowledge = Eio.Promise.create () in
+    let first_event_timeout_s, stream_idle_timeout_s, seconds = match budget with
+      | `First seconds -> Some seconds, None, seconds
+      | `Idle seconds -> None, Some seconds, seconds
     in
-    let config = make_config url in
+    let send flow =
+      List.iter (fun frame -> Eio.Flow.copy_string frame flow) frames;
+      Eio.Promise.await seen;
+      Eio.Fiber.yield ();
+      Eio_mock.Clock.set_time clock (Eio.Time.now clock +. 2. *. seconds);
+      Eio.Fiber.await_cancel ()
+    in
+    let url =
+      start_controlled_body_server ~sw ~net:env#net ~content_type:"text/event-stream" send
+    in
     let telemetry = ref [] in
-    match
-      (Complete.complete_stream
-        ~sw
-        ~net:env#net
-        ~clock:env#clock
-        ~stream_idle_timeout_s:0.08
-        ~config
-        ~messages
-        ~on_event:(fun _ -> ())
-        ~on_telemetry:(fun event -> telemetry := event :: !telemetry)
-        ()).Llm_provider.Completion_outcome.result
-    with
-    | Error
-        (Http_client.TimeoutError
-           { phase = Http_client.Stream_idle Http_client.Streaming_answer; message }) ->
-      let expected = "stream_idle_timeout_s deadline exceeded while streaming_answer" in
-      check string "the message names the idle knob and the production state" expected message;
-      check
-        (list (testable Telemetry_event.pp_timeout_type ( = )))
-        "the telemetry timeout carries the same state"
-        [ Telemetry_event.Stream_idle Http_client.Streaming_answer ]
-        (timeout_telemetry telemetry);
-      Eio.Switch.fail sw Exit
+    let result =
+      Complete.complete_stream ~sw ~net:env#net ~clock ?first_event_timeout_s
+        ?stream_idle_timeout_s ~config:(make_config url) ~messages
+        ~on_event:(fun event -> if received event then Eio.Promise.resolve acknowledge ())
+        ~on_telemetry:(fun event -> telemetry := event :: !telemetry) ()
+    in
+    match result.Llm_provider.Completion_outcome.result with
     | Error (Http_client.TimeoutError { phase; message }) ->
-      failf
-        "a stall after output must be an idle gap in streaming_answer, got %s (%s)"
-        (Http_client.timeout_phase_to_label phase)
-        message
-    | Ok _ -> fail "expected the stall after the usage frame to end the stream"
-    | Error _ -> fail "expected TimeoutError{phase=Stream_idle Streaming_answer}"
+      check bool "the intended frame was read" true (Eio.Promise.is_resolved seen);
+      check string "timeout phase" (Http_client.timeout_phase_to_label expected_phase)
+        (Http_client.timeout_phase_to_label phase);
+      check_message message;
+      check (list (testable Telemetry_event.pp_timeout_type ( = )))
+        "matching timeout telemetry" [ expected_timeout ] (timeout_telemetry telemetry);
+      Eio.Switch.fail sw Exit
+    | Ok _ -> fail "a stalled stream completed"
+    | Error _ -> fail "expected a typed timeout"
   with
   | Exit -> ()
 ;;
 
-(* Before any output the budget that ran out was the one to the first
-   token, and the telemetry says that too, whatever frame last moved the
-   reader's state. *)
+let test_complete_stream_idle_after_output_keeps_the_production_state () =
+  (* A block stop and a usage-only delta preserve the last production. *)
+  check_stream_stall
+    ~frames:[ anthropic_sse_frame_message_start; anthropic_sse_frame_content_block_start
+            ; anthropic_sse_frame_delta "hello"; anthropic_sse_frame_block_stop
+            ; anthropic_sse_frame_usage_only ]
+    ~received:(function Types.MessageDelta { stop_reason = Some _; _ } -> true | _ -> false)
+    ~budget:(`Idle 0.08)
+    ~expected_phase:(Http_client.Stream_idle Http_client.Streaming_answer)
+    ~expected_timeout:(Telemetry_event.Stream_idle Http_client.Streaming_answer)
+    ~check_message:(check string "idle budget and state"
+      "stream_idle_timeout_s deadline exceeded while streaming_answer")
+;;
+
 let test_complete_stream_first_event_timeout_telemetry_is_ttft () =
-  Eio_main.run
-  @@ fun env ->
-  try
-    Eio.Switch.run
-    @@ fun sw ->
-    let url =
-      start_raw_sse_server
-        ~sw
-        ~net:env#net
-        ~clock:env#clock
-        [ 0.0, anthropic_sse_frame_message_start
-        ; 0.5, anthropic_sse_frame_content_block_start
-        ; 0.0, anthropic_sse_frame_delta "late"
-        ; 0.0, anthropic_sse_frame_stop
-        ]
-    in
-    let config = make_config url in
-    let telemetry = ref [] in
-    match
-      (Complete.complete_stream
-        ~sw
-        ~net:env#net
-        ~clock:env#clock
-        ~first_event_timeout_s:0.08
-        ~config
-        ~messages
-        ~on_event:(fun _ -> ())
-        ~on_telemetry:(fun event -> telemetry := event :: !telemetry)
-        ()).Llm_provider.Completion_outcome.result
-    with
-    | Error (Http_client.TimeoutError { phase = Http_client.First_token; _ }) ->
-      check
-        (list (testable Telemetry_event.pp_timeout_type ( = )))
-        "the telemetry timeout is the first-token budget"
-        [ Telemetry_event.Ttft_exceeded ]
-        (timeout_telemetry telemetry);
-      Eio.Switch.fail sw Exit
-    | Error (Http_client.TimeoutError { phase; message }) ->
-      failf
-        "a stall before output is First_token, got %s (%s)"
-        (Http_client.timeout_phase_to_label phase)
-        message
-    | Ok _ -> fail "expected the first-event budget to end the stream"
-    | Error _ -> fail "expected TimeoutError{phase=First_token}"
-  with
-  | Exit -> ()
+  check_stream_stall ~frames:[ anthropic_sse_frame_message_start ]
+    ~received:(function Types.MessageStart _ -> true | _ -> false)
+    ~budget:(`First 0.08) ~expected_phase:Http_client.First_token
+    ~expected_timeout:Telemetry_event.Ttft_exceeded ~check_message:ignore
 ;;
 
 let test_complete_stream_idle_timeout_still_fires () =
-  Eio_main.run
-  @@ fun env ->
-  try
-    Eio.Switch.run
-    @@ fun sw ->
-    let url =
-      start_raw_sse_server
-        ~sw
-        ~net:env#net
-        ~clock:env#clock
-        [ 0.12, anthropic_sse_frame_message_start
-        ; 0.0, anthropic_sse_frame_content_block_start
-        ; 0.0, anthropic_sse_frame_delta "late"
-        ; 0.0, anthropic_sse_frame_stop
-        ]
-    in
-    let config = make_config url in
-    let on_event _evt = () in
-    match
-      (Complete.complete_stream
-        ~sw
-        ~net:env#net
-        ~clock:env#clock
-        ~stream_idle_timeout_s:0.03
-        ~config
-        ~messages
-        ~on_event
-        ()).Llm_provider.Completion_outcome.result
-    with
-    | Error (Http_client.TimeoutError { phase = Http_client.First_token; message }) ->
-      let prefix = "stream_idle_timeout_s deadline exceeded" in
-      check
-        bool
-        "stream idle message"
-        true
-        (String.length message >= String.length prefix
-         && String.equal (String.sub message 0 (String.length prefix)) prefix);
-      Eio.Switch.fail sw Exit
-    | Error (Http_client.TimeoutError { phase; _ }) ->
-      fail
-        (Printf.sprintf
-           "unexpected timeout phase %s"
-           (Http_client.timeout_phase_to_label phase))
-    | Ok _ -> fail "expected stream idle timeout"
-    | Error _ -> fail "expected TimeoutError{phase=First_token}"
-  with
-  | Exit -> ()
+  check_stream_stall ~frames:[]
+    ~received:(function Types.Connected -> true | _ -> false)
+    ~budget:(`Idle 0.03) ~expected_phase:Http_client.First_token
+    ~expected_timeout:Telemetry_event.Ttft_exceeded
+    ~check_message:(fun message ->
+      check bool "idle budget" true
+        (String.starts_with ~prefix:"stream_idle_timeout_s deadline exceeded" message))
 ;;
 
 let responses_sse_frame_created =
@@ -6984,7 +6897,8 @@ let exercise_token_usage ?response_id ?decode_rate ?stream_input ?cache_priced ?
         let reports = ref [] and prefill = ref None in
         let last_delta = ref None in
         let replay =
-          if stream && (Option.is_some stream_input || Option.is_some cache_priced)
+          if stream && (Option.is_some stream_input || Option.is_some cache_priced
+                        || Option.is_some cache_evidence)
           then Some (Complete_stream_acc.create_stream_acc ())
           else None
         in
@@ -7435,6 +7349,100 @@ data: {"type":"message_stop"}
   in
   run {|"cache_read_input_tokens":0|} (None, Some 0);
   run {|"cache_creation_input_tokens":0|} (Some 0, None)
+;;
+
+let test_repeated_anthropic_prelude () =
+  let start =
+    {|event: message_start
+data: {"type":"message_start","message":{"id":"id","model":"m","usage":{"input_tokens":3,"output_tokens":0,"cache_read_input_tokens":0}}}
+
+|} in
+  let body = start ^
+    {|event: message_delta
+data: {"type":"message_delta","delta":{},"usage":{"cache_read_input_tokens":5}}
+
+|} ^ start ^
+    {|event: content_block_start
+data: {"type":"content_block_start","index":0,"content_block":{"type":"text","text":"ok"}}
+
+event: content_block_stop
+data: {"type":"content_block_stop","index":0}
+
+event: message_delta
+data: {"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":2}}
+
+event: message_stop
+data: {"type":"message_stop"}
+
+|} in
+  exercise_token_usage ~cache_evidence:(None, Some 5) ~compatibility:(Some (8, 2))
+    true "replayed prelude" (fun url -> make_config url) body [ Some 8, Some 2 ]
+;;
+
+let test_prelude_conflicting_cache_evidence () =
+  let run config_of frame first second =
+    Eio_main.run @@ fun env ->
+    try
+      Eio.Switch.run @@ fun sw ->
+      let url = start_mock_server ~sw ~net:env#net (frame first ^ frame second) in
+      let conflicts = ref [] in
+      let on_event = function
+        | Types.SSEParseFailed { reason; _ } -> conflicts := reason :: !conflicts
+        | _ -> ()
+      in
+      let outcome = Complete.complete_stream ~sw ~net:env#net ~config:(config_of url)
+        ~messages ~on_event () in
+      (match outcome.Llm_provider.Completion_outcome.result with
+       | Ok _ -> fail "different start evidence was accepted as a replay"
+       | Error _ -> check (list string) "one typed conflict"
+           [ "message_start_conflict" ] !conflicts);
+      Eio.Switch.fail sw Exit
+    with Exit -> ()
+  in
+  let anthropic cache =
+    {|event: message_start
+data: {"type":"message_start","message":{"id":"id","model":"m","usage":{"input_tokens":3,|}
+    ^ cache ^ "}}}\n\n"
+  in
+  run (fun url -> make_config url) anthropic
+    {|"cache_creation":{"ephemeral_5m_input_tokens":5}|}
+    {|"cache_creation":{"ephemeral_1h_input_tokens":5}|};
+  let responses cache =
+    {|event: response.created
+data: {"type":"response.created","response":{"id":"resp-prelude-1","model":"gpt-5.5","status":"in_progress","usage":{"input_tokens":7,"input_tokens_details":{|}
+    ^ cache ^ "}}}}\n\n"
+  in
+  run (make_config ~kind:Provider_config.OpenAI_compat ~request_path:"/v1/responses")
+    responses "" {|"cached_tokens":0|}
+;;
+
+let test_chat_ambiguous_terminal_usage () =
+  let body =
+    {|data: {"id":"c","model":"m","choices":[{"index":0,"delta":{"content":"ok"},"finish_reason":"stop"}],"usage":{"prompt_tokens":10,"prompt_tokens_details":{"cache_write_tokens":5}}}
+
+data: {"id":"c","model":"m","choices":[],"usage":null,"usage":{"completion_tokens":2}}
+
+data: [DONE]
+
+|} in
+  exercise_token_usage ~cache_evidence:(None, None) ~cache_priced:false true
+    "ambiguous Chat usage" make_openai_config body []
+;;
+
+let test_responses_terminal_cache ~usage ~valid () =
+  let body =
+    {|event: response.created
+data: {"type":"response.created","response":{"id":"resp-prelude-1","model":"gpt-5.5","status":"in_progress","usage":{"input_tokens":7,"input_tokens_details":{"cached_tokens":5}}}}
+
+|} ^ responses_sse_frame_text_delta "ok" ^
+    {|event: response.completed
+data: {"type":"response.completed","response":{"id":"resp-prelude-1","model":"gpt-5.5","status":"completed","output":[{"id":"msg_1","type":"message","role":"assistant","content":[{"type":"output_text","text":"ok"}]}],|}
+    ^ usage ^ "}}\n\n" in
+  let input, read = if valid then Some 7, Some 5 else None, None in
+  exercise_token_usage ~cache_evidence:(None, read) ~cache_priced:valid true
+    "Responses terminal usage"
+    (make_config ~kind:Provider_config.OpenAI_compat ~request_path:"/v1/responses")
+    body (if valid then [ input, None ] else [])
 ;;
 
 let test_corrected_anthropic_write () =
@@ -8317,6 +8325,18 @@ let () =
         ; test_case "invalid lifetime keeps the sibling update" `Quick test_malformed_lifetime_does_not_rollback_sibling
         ; test_case "a start alone distinguishes cache zero from absence"
             `Quick test_anthropic_start_only_cache_evidence
+        ; test_case "a repeated Anthropic start cannot roll back newer usage"
+            `Quick test_repeated_anthropic_prelude
+        ; test_case "equal flat counters cannot hide different start evidence"
+            `Quick test_prelude_conflicting_cache_evidence
+        ; test_case "Chat duplicated terminal usage withdraws obsolete writes"
+            `Quick test_chat_ambiguous_terminal_usage
+        ; test_case "Responses rejects a malformed terminal reading" `Quick
+            (test_responses_terminal_cache ~usage:{|"usage":false|} ~valid:false)
+        ; test_case "Responses rejects a duplicated terminal reading" `Quick
+            (test_responses_terminal_cache ~usage:{|"usage":null,"usage":{}|} ~valid:false)
+        ; test_case "Responses preserves cache on a null terminal reading" `Quick
+            (test_responses_terminal_cache ~usage:{|"usage":null|} ~valid:true)
         ; test_case "a corrected flat write replays without a rejection"
             `Quick test_corrected_anthropic_write
         ; test_case "rejected writes do not replay as reported zero"

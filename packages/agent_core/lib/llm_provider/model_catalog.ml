@@ -59,6 +59,7 @@ type model_entry =
   ; supports_min_p : bool option
   ; supports_seed : bool option
   ; ignored_sampling_parameters : Capability_vocab.sampling_parameter list option
+  ; recommended_temperature : float option
   ; thinking_control_format : Capability_vocab.thinking_control_format option
     (* Typed at the parse boundary (unlike the sibling string-valued format
        fields) because it carries the chat-template thinking token in its
@@ -202,6 +203,8 @@ let with_model_overrides catalog declarations =
     ; supports_min_p = entry.supports_min_p
     ; supports_seed = entry.supports_seed
     ; ignored_sampling_parameters = entry.ignored_sampling_parameters
+    ; recommended_temperature =
+        (match previous with Some row -> row.recommended_temperature | None -> None)
     ; thinking_control_format = entry.thinking_control_format
     ; anthropic_thinking_control = entry.anthropic_thinking_control
     ; preserve_thinking_control_format = entry.preserve_thinking_control_format
@@ -508,6 +511,7 @@ let known_entry_keys =
   ; "supports_min_p"
   ; "supports_seed"
   ; "ignored_sampling_parameters"
+  ; "recommended_temperature"
   ; "thinking_control_format"
   ; "thinking_control_token"
   ; "anthropic_thinking_control"
@@ -760,6 +764,9 @@ let parse_entry entry_toml =
   let* ignored_sampling_parameters =
     sampling_parameters_opt ~entry_id "ignored_sampling_parameters" entry_toml
   in
+  let* recommended_temperature =
+    float_field ~entry_id "recommended_temperature" entry_toml
+  in
   let* thinking_control_format_raw =
     find_string_field ~entry_id "thinking_control_format" entry_toml
   in
@@ -896,6 +903,7 @@ let parse_entry entry_toml =
     ; supports_min_p
     ; supports_seed
     ; ignored_sampling_parameters
+    ; recommended_temperature
     ; thinking_control_format
     ; anthropic_thinking_control
     ; preserve_thinking_control_format

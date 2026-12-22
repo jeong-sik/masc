@@ -99,7 +99,7 @@ let attach ~base_path ~port ~keeper ~provider_id =
     1
   | Ok keeper ->
     Remote.with_client (fun ~clock ->
-      match Remote.find ~clock ~base_path ~port with
+      match Remote.find_to_save ~clock ~base_path ~port with
       | Error message ->
         prerr_endline message;
         1

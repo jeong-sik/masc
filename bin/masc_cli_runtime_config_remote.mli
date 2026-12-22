@@ -23,7 +23,13 @@ val find :
     request. [Running_server] when the kernel names the workspace server as
     lease owner and announcer of [port], it answers [/health/ready] with 200,
     and a local-operator session is available. Every other answer is an
-    [Error] that says what holds the workspace and that nothing was saved. *)
+    [Error] that says what holds the workspace. *)
+
+val find_to_save :
+  clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
+  base_path:string -> port:int -> (target, string) result
+(** {!find} for a command that is about to save: its [Error] also says that
+    nothing was saved. *)
 
 type send_error =
   | Not_acted of string
@@ -49,6 +55,12 @@ val post_json :
     answers when it ends; a second limit here would only report "unknown"
     for work the server is still finishing. A server that is alive but never
     answers keeps the command waiting until it is interrupted. *)
+
+val post_json_events :
+  clock:[> float Eio.Time.clock_ty ] Eio.Resource.t -> server ->
+  path:string -> Yojson.Safe.t -> emit:(Yojson.Safe.t -> unit) -> (unit, string) result
+(** {!post_json} to a route that answers with events, giving [emit] the JSON of
+    each as it comes. It is sent once. *)
 
 val refusal : action:string -> status:int -> string -> string
 (** The sentence for a non-success answer: [action] names what was refused
@@ -117,10 +129,6 @@ val fetch_voice_ground :
 val apply_voice_setup :
   clock:[> float Eio.Time.clock_ty ] Eio.Resource.t -> server -> revision:string ->
   Voice_setup.change list -> (unit, string) result
-
-val publish_setup_text :
-  clock:[> float Eio.Time.clock_ty ] Eio.Resource.t -> server -> source -> text:string ->
-  (Runtime.Config_commit_wire.t, Runtime_setup_batch.error) result
 
 val table_store :
   clock:[> float Eio.Time.clock_ty ] Eio.Resource.t -> server ->

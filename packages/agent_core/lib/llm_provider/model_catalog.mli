@@ -85,6 +85,9 @@ type model_entry =
     (** Request sampling parameters that this catalog row declares must not be
         serialized. Parsed fail-closed against
         {!Capability_vocab.sampling_parameter_values}. *)
+  ; recommended_temperature : float option
+    (** What the model card says to sample the model with. No request takes it
+        from here: it is for a caller that has no temperature of its own. *)
   ; thinking_control_format : Capability_vocab.thinking_control_format option
     (** Joined from the TOML [thinking_control_format] and [thinking_control_token]
         keys at parse time: [chat_template_token] carries its token in the
@@ -157,9 +160,9 @@ val with_model_overrides : t -> Capability_manifest.t -> t
 (** Compose a parsed JSON capability declaration into a new immutable catalog.
     Each exact bare model identity replaces its capability fields. Missing
     capability fields inherit the declaration's own preset/default, never the
-    replaced row. Its pricing, cache multipliers, task, client suggestions and
-    serving evidence remain those of the exact previous bare row; new identities
-    have no such metadata. Scoped rows, provider declarations and bare-model
+    replaced row. Its pricing, cache multipliers, task, recommended temperature,
+    client suggestions and serving evidence remain those of the exact previous
+    bare row; new identities have no such metadata. Scoped rows, provider declarations and bare-model
     permissions remain unchanged. No process-global source is read or changed. *)
 
 type provider_reference =

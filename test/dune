@@ -2431,7 +2431,6 @@
  (modules
   test_exact_output_catalog_precedence
   test_exact_output_catalog_precedence_fixture)
- (deps ../config/runtime.toml)
  (libraries alcotest masc.board_handlers masc_server masc_test_deps eio_main unix))
 
 ; A refused request leaves a line naming the endpoint that produced it.
@@ -4352,6 +4351,7 @@
 (include stanzas/test_runtime_model_services.inc)
 (include stanzas/test_runtime_models_edit.inc)
 (include stanzas/test_runtime_models_http.inc)
+(include stanzas/test_models_cli.inc)
 (include stanzas/test_runtime_toml_source_reading.inc)
 
 (include stanzas/test_runtime_media_readers.inc)
@@ -5021,8 +5021,9 @@
  (libraries goal_measure_fixture masc.goal_measure masc_test_deps))
 (include stanzas/test_onboarding_status.inc)
 (include stanzas/test_onboarding_journey.inc)
+(include stanzas/test_setup_models.inc)
 (include stanzas/test_sandbox_readiness.inc)
-(include stanzas/test_runtime_model_discovery.inc)
+(include stanzas/test_runtime_serving_context.inc)
 
 (test
  (name test_runtime_setup_credentials)
@@ -5209,10 +5210,6 @@
  (modules test_runtime_setup_spec)
  (libraries alcotest otoml unix yojson masc.agent_core masc.agent_core.llm_provider masc.runtime masc.string_util)
  (deps fixtures/runtime-setup-specs.json))
-(test
- (name test_runtime_setup_batch)
- (modules test_runtime_setup_batch)
- (libraries masc.toml_line_editor alcotest yojson unix eio eio_main masc.agent_core masc.agent_core.llm_provider masc.runtime masc.masc_core masc.fs_compat masc.masc_process))
 (test
  (name test_server_runtime_setup_actions)
  (modules test_server_runtime_setup_actions)

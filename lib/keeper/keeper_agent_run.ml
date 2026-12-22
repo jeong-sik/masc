@@ -591,10 +591,7 @@ let resolve_turn_walk_owner
      @param build_turn_prompt Callback: receives the base keeper system prompt
             and checkpoint message history, returns the final turn system prompt
      @param user_message The user's message to the keeper
-    @param runtime_id Runtime profile name for model selection
-    @param temperature Subsystem temperature fallback; a selected runtime model
-           declaration takes precedence. When omitted,
-           [Keeper_config.keeper_unified_temperature] is the fallback. *)
+    @param runtime_id Runtime profile name for model selection *)
 let run_turn
       ?event_scope
       ?preview
@@ -628,7 +625,6 @@ let run_turn
       ?(history_user_source = Keeper_types_support.Direct_user)
       ?(user_turn_record = Keeper_run_prompt.Record_user_turn)
       ?(history_assistant_source = Keeper_types_support.Direct_assistant)
-      ?temperature
       ?on_event
       ?on_tool_stream_observation
       ?on_tool_result_ready
@@ -844,7 +840,6 @@ let run_turn
       ~base_dir
       ~runtime_id
       ?model_choice
-      ?temperature
       ?shared_context
       ?checkpoint:direct_resume_checkpoint
       ?recorded_system:(Option.map (fun resumed ->
@@ -899,7 +894,7 @@ let run_turn
       ; start_turn_count = checkpoint.turn_count }
   in
   let meta = ctx.meta in
-  let temperature = ctx.temperature in
+  let temperature = Keeper_config.keeper_unified_temperature () in
   let context_injector = ctx.context_injector in
   let shared_context = ctx.shared_context in
   let session = ctx.session in
@@ -1763,7 +1758,11 @@ let run_turn
         ~raw_trace_run_ref
         ~request_observations:(List.rev !request_observations_rev)
         ~sampling:
-          { temperature = Some temperature
+          { temperature =
+              Some
+                (Runtime_inference.resolve_temperature
+                   ~runtime_id:runtime_profile
+                   ~fallback:(fun () -> temperature))
           ; top_p = Runtime.top_p_of_runtime_id runtime_profile
           ; max_tokens = None
           ; enable_thinking = tctx.thinking_enabled

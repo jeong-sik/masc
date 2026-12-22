@@ -61,7 +61,8 @@ let of_client snapshot (service : Runtime_service.t) client =
 
 let of_acp_client snapshot (service : Runtime_service.t) =
   List.map
-    (fun ({ id = model; efforts; max_context = _ } : Runtime_model_services.client_model) ->
+    (fun ({ id = model; efforts; max_context = _; quota_pool = _ } :
+            Runtime_model_services.client_model) ->
        { model
        ; window = Catalog.max_context snapshot service ~model
        ; efforts

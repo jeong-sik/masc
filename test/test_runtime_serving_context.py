@@ -1,7 +1,6 @@
-"""Exercise native model discovery against HTTP fixtures, without model inference."""
+"""`masc runtime-serving-context`, the real executable against HTTP fixtures. No model answers here."""
 import http.server
 import json
-import os
 from pathlib import Path
 import subprocess
 import sys
@@ -16,78 +15,7 @@ if len(sys.argv) > 2 and sys.argv[1] == '--binary':
 
 
 @unittest.skipUnless(BINARY, 'requires the CI-built native executable')
-class NativeDiscovery(unittest.TestCase):
-    def test_image_metadata_survives_http_model_discovery(self):
-        self.respond = lambda path: (200, {}, {'data': [
-            dict(id='vision', architecture=dict(input_modalities=['text', 'image'])),
-            dict(id='text', architecture=dict(input_modalities=['text'])),
-            dict(id='declared', supports_image_input=True),
-            dict(id='unknown')]})
-        result = self.invoke()
-        self.assertEqual(result.returncode, 0, result.stderr)
-        models = {row['id']: row.get('supports_image_input') for row in json.loads(result.stdout)['models']}
-        self.assertEqual(models, dict(vision=True, text=False, declared=True, unknown=None))
-
-    def test_invalid_or_conflicting_image_metadata_is_refused(self):
-        for metadata in [dict(supports_image_input='true'),
-                         dict(architecture=dict(input_modalities=['text', 42])),
-                         dict(supports_image_input=False,
-                              architecture=dict(input_modalities=['image']))]:
-            with self.subTest(metadata=metadata):
-                self.respond = lambda path: (200, {}, {'data': [dict(id='selected', **metadata)]})
-                result = self.invoke()
-                self.assertNotEqual(result.returncode, 0)
-
-    def test_provider_catalog_carries_exact_model_image_capability(self):
-        result = subprocess.run([BINARY, 'runtime-model-list', '--provider', 'glm-coding'],
-                                capture_output=True, text=True, timeout=30)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        models = {row['id']: row for row in json.loads(result.stdout)['models']}
-        self.assertIs(models['glm-5.3-flash'].get('supports_image_input'), True)
-        self.assertIsNone(models['glm-5.3'].get('supports_image_input'))
-
-    def test_provider_catalog_preserves_explicit_inherited_image_declaration(self):
-        result = subprocess.run([BINARY, 'runtime-model-list', '--provider', 'claude'],
-                                capture_output=True, text=True, timeout=30)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        models = {row['id']: row for row in json.loads(result.stdout)['models']}
-        self.assertIs(models['claude-sonnet-5-5'].get('supports_image_input'), True)
-
-    def test_named_provider_discovery_joins_only_its_exact_catalog_model(self):
-        self.respond = lambda path: (200, {}, {'data': [
-            dict(id='glm-5.3-flash'), dict(id='glm-5.3-flash-unknown'), dict(id='glm-5.3')]})
-        for provider in (None, 'glm-coding', 'unknown-provider'):
-            with self.subTest(provider=provider):
-                result = self.invoke_catalog_fixture(**({} if provider is None else dict(provider_id=provider)))
-                self.assertEqual(result.returncode, 0, result.stderr)
-                models = {row['id']: row.get('supports_image_input')
-                          for row in json.loads(result.stdout)['models']}
-                self.assertEqual(models['glm-5.3-flash'], True if provider == 'glm-coding' else None)
-                self.assertIsNone(models['glm-5.3-flash-unknown'])
-                self.assertIsNone(models['glm-5.3'])
-
-    def test_exact_native_provider_model_inherits_its_catalog_base(self):
-        self.respond = lambda path: (200, {}, {'data': [
-            dict(id='claude-sonnet-5-5'), dict(id='gpt-6.1-sol'), dict(id='unreported-model')]})
-        result = self.invoke(choice='messages', provider_id='claude',
-                             credential_file=str(self.fixture_key))
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual([path for path, _ in self.calls], ['/v1/models'])
-        self.assertEqual(self.calls[0][1].get('x-api-key'), 'local-discovery-fixture-key')
-        self.assertNotIn('local-discovery-fixture-key', result.stdout + result.stderr)
-        models = {row['id']: row.get('supports_image_input')
-                  for row in json.loads(result.stdout)['models']}
-        self.assertIs(models['claude-sonnet-5-5'], True)
-        self.assertIsNone(models['gpt-6.1-sol'])
-        self.assertIsNone(models['unreported-model'])
-
-    def test_explicit_endpoint_image_disable_survives_catalog_join(self):
-        self.respond = lambda path: (200, {}, {'data': [
-            dict(id='glm-5.3-flash', supports_image_input=False)]})
-        result = self.invoke_catalog_fixture(provider_id='glm-coding')
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIs(json.loads(result.stdout)['models'][0]['supports_image_input'], False)
-
+class ServingContext(unittest.TestCase):
     def setUp(self):
         self.home = tempfile.TemporaryDirectory()
         self.addCleanup(self.home.cleanup)
@@ -126,29 +54,18 @@ class NativeDiscovery(unittest.TestCase):
         self.addCleanup(self.server.server_close)
         self.addCleanup(self.server.shutdown)
         self.endpoint = 'http://127.0.0.1:' + str(self.server.server_port)
-        self.fixture_key = Path(self.home.name, 'discovery-fixture-key')
-        self.fixture_key.write_text('local-discovery-fixture-key')
-        self.fixture_key.chmod(0o600)
         self.respond = lambda path: (200, {}, {'data': []})
         self.respond_post = lambda path, body: (200, {})
 
-    def invoke(self, choice: str = 'openai_compatible', **fields):
+    def observe(self, connection, model='selected-model', load=False):
         spec = Path(self.home.name, 'connection.json')
-        spec.write_text(json.dumps(dict(choice=choice, endpoint=self.endpoint, **fields)))
-        env = dict(os.environ, HOME=self.home.name, XDG_CONFIG_HOME=self.home.name + '/config')
-        for key in list(env):
-            if key.startswith('MASC_') or key.startswith('AGENT_CORE_') or key in ('OPENAI_API_KEY', 'OLLAMA_CLOUD_API_KEY', 'OLLAMA_API_KEY'):
-                env.pop(key)
-        return subprocess.run([BINARY, 'runtime-discover-models', '--spec', str(spec)],
-                              capture_output=True, text=True, env=env, timeout=30)
+        spec.write_text(connection)
+        return subprocess.run([BINARY, 'runtime-serving-context', '--spec', str(spec), '--model', model]
+                              + (['--load'] if load else []), env=dict(HOME=self.home.name, PATH='/usr/bin:/bin'),
+                              capture_output=True, text=True, timeout=30)
 
-    def invoke_catalog_fixture(self, **fields):
-        self.calls.clear()
-        result = self.invoke(credential_file=str(self.fixture_key), **fields)
-        self.assertEqual([path for path, _ in self.calls], ['/models'])
-        self.assertEqual(self.calls[0][1].get('authorization'), 'Bearer local-discovery-fixture-key')
-        self.assertNotIn('local-discovery-fixture-key', result.stdout + result.stderr)
-        return result
+    def invoke(self, **fields):
+        return self.observe(json.dumps(dict(choice='openai_compatible', endpoint=self.endpoint, **fields)))
 
     def test_malformed_credential_references_make_no_request(self):
         for fields in [dict(credential_file=12), dict(credential_file=''),
@@ -161,11 +78,8 @@ class NativeDiscovery(unittest.TestCase):
                 self.assertEqual(self.calls, [])
 
     def test_duplicate_credential_reference_is_refused(self):
-        spec = Path(self.home.name, 'duplicate.json')
-        spec.write_text('{"choice":"openai_compatible","endpoint":' + json.dumps(self.endpoint)
-                        + ',"api_key_env":"FIRST","api_key_env":"SECOND"}')
-        result = subprocess.run([BINARY, 'runtime-discover-models', '--spec', str(spec)],
-                                capture_output=True, text=True, timeout=30)
+        result = self.observe('{"choice":"openai_compatible","endpoint":' + json.dumps(self.endpoint)
+                              + ',"api_key_env":"FIRST","api_key_env":"SECOND"}')
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(self.calls, [])
 
@@ -177,66 +91,14 @@ class NativeDiscovery(unittest.TestCase):
                 self.assertIn("credential is unavailable", result.stderr)
                 self.assertEqual(self.calls, [])
 
-    def test_anonymous_explicit_credential_keeps_environment_alias_precedence(self):
-        assert BINARY is not None
-        spec = Path(self.home.name, 'aliased-credential.json')
-        spec.write_text(json.dumps(dict(choice='openai_compatible', endpoint=self.endpoint,
-                                        api_key_env='OLLAMA_CLOUD_API_KEY')))
-        for primary in ('primary-fixture-key', ''):
-            with self.subTest(primary=bool(primary)):
-                self.calls.clear()
-                env = os.environ.copy()
-                env.update(OLLAMA_CLOUD_API_KEY=primary, OLLAMA_API_KEY='fallback-fixture-key')
-                result = subprocess.run(
-                    [BINARY, 'runtime-discover-models', '--spec', str(spec)],
-                    capture_output=True, text=True, env=env, timeout=30)
-                self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertEqual(len(self.calls), 1)
-                self.assertEqual(self.calls[0][1]['authorization'],
-                                 'Bearer ' + (primary or 'fallback-fixture-key'))
-
-    def test_unknown_named_provider_is_not_anonymous(self):
-        result = self.invoke(provider_id='unregistered-discovery-fixture')
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("credential is unavailable", result.stderr)
-        self.assertEqual(self.calls, [])
-
-    def test_anonymous_local_server_remains_supported(self):
-        result = self.invoke()
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(len(self.calls), 1)
-        self.assertNotIn('authorization', self.calls[0][1])
-
-    def test_file_credential_is_sent_only_as_header_and_dates_are_not_release_dates(self):
-        key = Path(self.home.name, 'key')
-        key.write_text('secret-probe-key\n')
-        key.chmod(0o600)
-        self.respond = lambda path: (200, {}, {'data': [dict(
-            id='recent-model', context_length=131072, supported_parameters=['tools'], created=12345)]})
-        result = self.invoke(credential_file=str(key))
-        self.assertEqual(result.returncode, 0, result.stderr)
-        data = json.loads(result.stdout)
-        self.assertFalse(data['account_availability_verified'])
-        self.assertEqual(data['models'][0]['context'], 131072)
-        self.assertEqual(data['models'][0]['provider_listed_at'], 12345)
-        self.assertIsNone(data['models'][0]['release_date'])
-        self.assertTrue(data['models'][0]['tools'])
-        self.assertEqual(self.calls[0][0], '/models')
-        self.assertEqual(self.calls[0][1].get('authorization'), 'Bearer secret-probe-key')
-        self.assertNotIn('secret-probe-key', result.stdout + result.stderr)
-
     def serving_context(self, choice, model='selected-model', load=False):
         key = Path(self.home.name, 'serving-key')
         key.write_text('private-serving-key')
         key.chmod(0o600)
-        spec = Path(self.home.name, 'serving.json')
-        spec.write_text(json.dumps(dict(choice=choice, endpoint=self.endpoint,
-                                        credential_file=str(key))))
-        return subprocess.run([BINARY, 'runtime-serving-context', '--spec', str(spec), '--model', model]
-                              + (['--load'] if load else []), capture_output=True, text=True, timeout=30)
+        return self.observe(json.dumps(dict(choice=choice, endpoint=self.endpoint, credential_file=str(key))),
+                            model, load)
 
     def test_serving_context_distinguishes_anonymous_from_unknown_named_provider(self):
-        assert BINARY is not None
         self.respond = lambda path: (200, {}, dict(data=[dict(id='selected-model')])
                                      if path == '/models' else
                                      dict(default_generation_settings=dict(n_ctx=32768)))
@@ -246,11 +108,7 @@ class NativeDiscovery(unittest.TestCase):
                 fields = dict(choice='llama_cpp', endpoint=self.endpoint)
                 if provider is not None:
                     fields['provider_id'] = provider
-                spec = Path(self.home.name, 'anonymous-serving.json')
-                spec.write_text(json.dumps(fields))
-                result = subprocess.run(
-                    [BINARY, 'runtime-serving-context', '--spec', str(spec),
-                     '--model', 'selected-model'], capture_output=True, text=True, timeout=30)
+                result = self.observe(json.dumps(fields))
                 if provider is None:
                     self.assertEqual(result.returncode, 0, result.stderr)
                     self.assertEqual(json.loads(result.stdout)['context'], 32768)
@@ -349,6 +207,16 @@ class NativeDiscovery(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIsNone(json.loads(result.stdout)['context'])
 
+    def test_a_server_without_props_does_not_say_its_window(self):
+        for status, returned in ((404, 0), (500, 1)):
+            with self.subTest(status=status):
+                self.respond = lambda path: ((200, {}, dict(data=[dict(id='selected-model')]))
+                                             if path == '/models' else (status, {}, {}))
+                result = self.serving_context('openai_compatible')
+                self.assertEqual(result.returncode, returned, result.stderr)
+                self.assertEqual([json.loads(line)['context'] for line in result.stdout.splitlines()],
+                                 [None] if returned == 0 else [])
+
     def test_llama_router_context_is_not_assigned_to_a_different_model(self):
         self.respond = lambda path: (200, {}, dict(data=[dict(id='one'), dict(id='two')]))
         result = self.serving_context('llama_cpp', model='one')
@@ -363,25 +231,6 @@ class NativeDiscovery(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(json.loads(result.stdout)['context'], 32768)
         self.assertEqual([path for path, _ in self.calls], ['/models', '/props'])
-
-    def test_messages_auth_and_all_pages_use_native_api(self):
-        key = Path(self.home.name, 'key')
-        key.write_text('messages-probe-key')
-        key.chmod(0o600)
-        self.respond = lambda path: (200, {}, {'data': [{'id': 'second' if 'after_id' in path else 'first'}],
-            'has_more': 'after_id' not in path, 'last_id': 'first'})
-        spec = Path(self.home.name, 'messages.json')
-        spec.write_text(json.dumps(dict(choice='messages', provider_kind='anthropic',
-                                        endpoint=self.endpoint, credential_file=str(key))))
-        result = subprocess.run([BINARY, 'runtime-discover-models', '--spec', str(spec)],
-                                capture_output=True, text=True, timeout=30)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual([row['id'] for row in json.loads(result.stdout)['models']], ['first', 'second'])
-        self.assertEqual([path for path, _ in self.calls], ['/v1/models', '/v1/models?after_id=first'])
-        for _, headers in self.calls:
-            self.assertEqual(headers.get('x-api-key'), 'messages-probe-key')
-            self.assertIn('anthropic-version', headers)
-            self.assertNotIn('authorization', headers)
 
     def test_http_error_does_not_echo_provider_body(self):
         self.respond = lambda path: (401, {}, {'error': 'SECRET_PROVIDER_BODY'})

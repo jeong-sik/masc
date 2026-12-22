@@ -169,8 +169,6 @@ end
            [Direct_user] when omitted
     @param history_assistant_source Source of the reply in history;
            [Direct_assistant] when omitted
-    @param temperature Subsystem temperature fallback; a selected runtime model
-           declaration takes precedence
     @param on_event Optional event callback
     @param trajectory_acc Optional trajectory accumulator for recording
     @param shared_context Optional shared AGENT_CORE context for cross-turn state
@@ -226,7 +224,6 @@ val run_turn
   -> ?history_user_source:Keeper_types_support.history_source
   -> ?user_turn_record:Keeper_run_prompt.user_turn_record
   -> ?history_assistant_source:Keeper_types_support.history_source
-  -> ?temperature:float
   -> ?on_event:(Agent_core.Types.sse_event -> unit)
   -> ?on_tool_stream_observation:
        (Keeper_hooks_agent_core.tool_stream_observation -> unit)

@@ -9,7 +9,9 @@
     - [POST /api/v1/runtime/models] makes the [changes].
     - [POST /api/v1/runtime/models/accounts] connects an account
       ({!Server_model_connection}) and answers with its name in [account] and
-      with the [orders] that call it.
+      with the [orders] that call it. With [accounts] and [changes] it connects
+      them all and makes the changes in one save, and answers the same of each
+      in [accounts].
 
     [POST /api/v1/runtime/models/logins/remove] takes a [kept_login] of a
     [service] off this computer unless an account uses it
@@ -23,6 +25,10 @@
       answer comes ({!Server_model_check}).
     - [POST /api/v1/runtime/models/listed] asks the server of an [account]
       which [models] it has. *)
+
+val accounts_path : string
+val listed_path : string
+val check_path : string
 
 val add_routes :
   sw:Eio.Switch.t ->

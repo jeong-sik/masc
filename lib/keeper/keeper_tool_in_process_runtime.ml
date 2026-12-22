@@ -1086,21 +1086,12 @@ let handle_masc_file_with_outcome ~account_request ~name ~args () =
       match Env_config_core.raw_value_opt "DEEPSEEK_BASE_URL" with
       | Some url when String.trim url <> "" -> Ok (String.trim url)
       | Some _ | None ->
-        (match Runtime.source_config () with
-         | Some cfg ->
-           (match
-              List.find_opt
-                (fun (p : Runtime_schema.provider) -> String.equal p.id "deepseek")
-                cfg.providers
-            with
-            | Some { transport = Runtime_schema.Http url; _ }
-              when String.trim url <> "" -> Ok (String.trim url)
-            | Some { transport = Runtime_schema.Http _ | Runtime_schema.Cli _; _ } | None ->
-              Error
-                "masc_file requires an HTTP endpoint on [providers.deepseek] in runtime.toml (or DEEPSEEK_BASE_URL)")
-         | None ->
-           Error
-             "masc_file requires runtime.toml [providers.deepseek] endpoint (or DEEPSEEK_BASE_URL)")
+        Runtime.source_config ()
+        |> Option.to_result ~none:"no runtime configuration is loaded"
+        |> Fun.flip Result.bind (fun config ->
+          Runtime_new_account.address_of_service config (Runtime_service.Http "deepseek"))
+        |> Result.map_error (fun detail ->
+          Printf.sprintf "masc_file has no address to call (DEEPSEEK_BASE_URL sets one): %s" detail)
     in
     (* The name is parsed once into the closed file vocabulary, so a file
        operation added to [Tool_name.File_name] is a compile error here. *)

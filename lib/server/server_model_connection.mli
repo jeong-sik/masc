@@ -24,13 +24,26 @@ type target =
       ; label : string
       }
 
-type request =
-  { expected_revision : string
-  ; target : target
+type account =
+  { target : target
   ; call : Runtime_models_edit.call option
   }
 
+type wanted =
+  | One of account
+  | Several of
+      { accounts : account list
+      ; changes : Runtime_models_edit.change list
+        (** Made after the accounts are connected, in the same save. *)
+      }
+
+type request =
+  { expected_revision : string
+  ; wanted : wanted
+  }
+
 val request_of_body : string -> (request, string) result
+(** The keys of one account beside the revision, or [accounts] and [changes]. *)
 
 val kept_login_of_body : string -> (Runtime_account_home_layout.client * string, string) result
 (** A login made through masc: the client that signed in and the account id its
@@ -39,6 +52,8 @@ val kept_login_of_body : string -> (Runtime_account_home_layout.client * string,
 
 val name_of_target : target -> string
 (** The service, or what the person calls their server. *)
+
+val accounts_and_changes : wanted -> account list * Runtime_models_edit.change list
 
 type refusal =
   | Login_not_finished
@@ -54,15 +69,26 @@ type failure =
   | Refused of refusal
   | Not_saved of Runtime.models_edit_error
 
+type connected =
+  { account : Runtime_schema.provider
+  ; models : Runtime_model_discovery.model list option
+    (** What a server connected by its address said it has. *)
+  }
+
 val connect :
   base_path:string ->
-  actor:string ->
+  actor:string option ->
   request ->
-  (Runtime.models_edit * Runtime_schema.provider, failure) result
-(** Nothing is left behind when it answers with a failure: a pasted key is kept
+  (Runtime.models_edit * connected list, failure) result
+(** Everything the request wants in one save, or nothing: a pasted key is kept
     in a private file of the operator only once an account names it. A request
-    cut off while it saves may have landed, so its key file stays. No model is
-    called; an address is asked which models it has. *)
+    cut off while it saves may have landed, so its key files stay. [actor] is
+    the agent whose finished logins it can name; a login runs in a server, so
+    there is none without one. No model is called; an address is asked which
+    models it has. *)
+
+val account_of_body : string -> (string, string) result
+(** The [account] whose models are asked for. *)
 
 val listed :
   base_path:string -> string -> (Runtime_model_discovery.model list, refusal) result

@@ -663,6 +663,9 @@ steps = [
 
 - A step without `effort` and `thinking` sends no reasoning control: the
   provider does what it does on its own.
+- A step without `temperature` samples a Keeper turn at what the catalog row of
+  the model recommends, and at `temperature` of `[turn]` when the row does not
+  say.
 - `effort = "none"` or `thinking = false` goes out with the request or the load
   is refused. A model described under `[runtime.services]` that reasons
   (`thinking-support = true`) needs its `thinking-control-format`. One that does

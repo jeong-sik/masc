@@ -1228,20 +1228,15 @@ let test_multi_account () =
               , person_keeper
               , keeper_web_refusal )
             ];
-          (* The Operator Keeper passes the account check and reads the key;
-             no address of the cloud backend is declared here, so it stops
+          (* The Operator Keeper passes the account check and reads the key. No
+             runtime configuration is loaded here, so it stops at the address,
              before any request. *)
           (match systemone_cloud (Masc.Lane_addon_sources.Keeper op_keeper_name) with
            | Error message ->
-             Alcotest.(check bool)
+             Alcotest.(check string)
                "the cloud backend of SystemOne stops at its address for an Operator Keeper"
-               true
-               (String.equal
-                  message
-                  "no runtime configuration is loaded, so no Ollama address is known"
-                || String.starts_with
-                     ~prefix:"runtime.toml declares no [providers.ollama_cloud]"
-                     message)
+               "no runtime configuration is loaded, so no Ollama address is known"
+               message
            | Ok (_ : Yojson.Safe.t) ->
              Alcotest.fail "the cloud backend of SystemOne answered without an address");
           let voice_endpoint =

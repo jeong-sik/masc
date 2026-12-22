@@ -474,13 +474,13 @@ type model_spec =
   ; preserve_thinking : bool option
   ; streaming : bool
   ; temperature : float option
-    (** [temperature] — per-model sampling temperature for keeper turns. [None]
-        keeps the caller fallback ([turn] temperature, then the AGENT_CORE
-        [agent_default] profile). [Some t] overrides it for every turn on this
-        model. A model whose endpoint fixes the value declares that on its
-        AGENT_CORE catalog row ([ignored_sampling_parameters]) instead. Resolved via
-        {!Runtime.temperature_of_runtime_id} → {!Runtime_inference.resolve_temperature},
-        symmetric to the [max-output-tokens]/[max_tokens] path. *)
+    (** [temperature] — the sampling temperature the file states for this model.
+        [None] leaves a keeper turn to what the catalog row of the model
+        recommends, then to the caller's own ([turn] temperature). A model whose
+        endpoint fixes the value declares that on its row
+        ([ignored_sampling_parameters]) instead. Resolved via
+        {!Runtime_instance.temperature_of_runtime} →
+        {!Runtime_inference.resolve_temperature}. *)
   ; top_p : float option
     (** [top_p] — per-model nucleus sampling probability forwarded through the
         materialized AGENT_CORE [Provider_config]. [None] leaves the caller/AGENT_CORE profile

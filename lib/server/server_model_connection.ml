@@ -30,10 +30,21 @@ type target =
       ; label : string
       }
 
+type account =
+  { target : target
+  ; call : Edit.call option
+  }
+
+type wanted =
+  | One of account
+  | Several of
+      { accounts : account list
+      ; changes : Edit.change list
+      }
+
 type request =
   { expected_revision : string
-  ; target : target
-  ; call : Edit.call option
+  ; wanted : wanted
   }
 
 (* --- Reading --- *)
@@ -109,14 +120,16 @@ let service_named name =
   |> Option.to_result ~none:(Printf.sprintf "service: masc connects no %S" name)
 ;;
 
-let request_of_body body =
-  let* body = Server_json_object_body.fields body in
-  let json = `Assoc body in
-  let* _ = fields ~context:"the request" [ "expected_revision"; "service"; "with"; "label"; "call" ] json in
-  let* expected_revision = nonempty json "expected_revision" in
+let revision_key = "expected_revision"
+let accounts_key = "accounts"
+let changes_key = "changes"
+
+(* An account, among the [beside] keys that belong to its request. *)
+let account ?(beside = []) json =
+  let* said = fields ~context:"an account" (beside @ [ "service"; "with"; "label"; "call" ]) json in
   let* way = Result.bind (Fields.required_object_field json "with") said_way in
   let optional key =
-    if List.mem_assoc key body
+    if List.mem_assoc key said
     then Fields.required_nullable_nonblank_string_field json key
     else Ok None
   in
@@ -138,7 +151,33 @@ let request_of_body body =
     | Ok None -> Ok None
     | Ok (Some said) -> Result.map Option.some (call said)
   in
-  { expected_revision; target; call }
+  { target; call }
+;;
+
+let several json =
+  let* _ = fields ~context:"the request" [ revision_key; accounts_key; changes_key ] json in
+  let* accounts = Fields.required_list_field json accounts_key in
+  let* accounts = Fields.decode_list accounts_key (fun json -> account json) accounts in
+  let* changes = Fields.required_member json changes_key in
+  let+ changes = Runtime_models_wire.changes_of_yojson changes in
+  Several { accounts; changes }
+;;
+
+let request_of_body body =
+  let* body = Server_json_object_body.fields body in
+  let json = `Assoc body in
+  let* expected_revision = nonempty json revision_key in
+  let+ wanted =
+    if List.mem_assoc accounts_key body
+    then several json
+    else Result.map (fun account -> One account) (account ~beside:[ revision_key ] json)
+  in
+  { expected_revision; wanted }
+;;
+
+let accounts_and_changes = function
+  | One account -> [ account ], []
+  | Several { accounts; changes } -> accounts, changes
 ;;
 
 (* The client whose logins masc keeps, each in a folder of its own. *)
@@ -212,8 +251,9 @@ let kept_home ~base_path (row : Services.t) account_id =
 
 (* A login of a new account is recorded under the name of its service. *)
 let finished_login ~base_path ~actor (row : Services.t) login_id =
+  let* agent = Option.to_result ~none:Login_not_finished actor in
   let* receipt =
-    Receipt.load ~workspace:base_path ~actor:(Runtime_setup_login_session.Agent actor) ~login_id
+    Receipt.load ~workspace:base_path ~actor:(Runtime_setup_login_session.Agent agent) ~login_id
     |> Result.map_error (function
       | Receipt.Not_found -> Login_not_finished
       | Unavailable -> Unavailable "The record of the login could not be read.")
@@ -331,7 +371,14 @@ let answering_address ~credential address =
   let connection =
     { Discovery.protocol = Openai; provider = Anonymous_endpoint; endpoint = address; credential }
   in
-  first_listing connection (Option.to_list (versioned address) @ [ address ]) |> Result.map fst
+  first_listing connection (Option.to_list (versioned address) @ [ address ])
+;;
+
+let account_of_body body =
+  let* body = Server_json_object_body.fields body in
+  let request = `Assoc body in
+  let* () = Fields.require_exact_object_fields "the request" [ "account" ] request in
+  nonempty request "account"
 ;;
 
 let listed ~base_path account =
@@ -374,23 +421,53 @@ let account_maker ~base_path ~actor target key =
   match target with
   | Service { row; way_in; label } ->
     let+ entry = entry ~base_path ~actor row way_in key in
-    fun config ->
+    let make config =
       let* () = login_is_there entry in
       New_account.of_service config row ~label entry
+    in
+    make, None
   | Own_server { address; key = _; label } ->
     let file = Option.map Keys.reference_path key in
     let credential = Option.map (fun path -> Runtime_schema.File path) file in
-    let+ address = answering_address ~credential address in
+    let+ address, models = answering_address ~credential address in
     let entry =
       Option.fold ~none:New_account.Unstated ~some:(fun path -> New_account.Key_file path) file
     in
-    fun config -> New_account.of_address config ~address ~label entry
+    (fun config -> New_account.of_address config ~address ~label entry), Some models
 ;;
 
-let connect ~base_path ~actor { expected_revision; target; call } =
-  let* key = Result.map_error (fun refusal -> Refused refusal) (saved_key target) in
-  let forget () = Option.iter Keys.remove_uncommitted key in
-  match account_maker ~base_path ~actor target key with
+type connected =
+  { account : Runtime_schema.provider
+  ; models : Discovery.model list option
+  }
+
+let in_turn read items =
+  List.fold_left
+    (fun read_so_far item ->
+       let* rest = read_so_far in
+       let+ one = read item in
+       one :: rest)
+    (Ok [])
+    items
+  |> Result.map List.rev
+;;
+
+let connect ~base_path ~actor { expected_revision; wanted } =
+  let accounts, changes = accounts_and_changes wanted in
+  let keys = ref [] in
+  let forget () = List.iter Keys.remove_uncommitted !keys in
+  let ready { target; call } =
+    let* key = saved_key target in
+    keys := Option.to_list key @ !keys;
+    let+ make, models = account_maker ~base_path ~actor target key in
+    let connection config =
+      make config
+      |> Result.map (fun account -> { Edit.account; call })
+      |> Result.map_error (fun message -> [ Edit.Invalid { path = ""; message } ])
+    in
+    connection, models
+  in
+  match in_turn ready accounts with
   | exception exn ->
     let backtrace = Printexc.get_raw_backtrace () in
     forget ();
@@ -398,23 +475,20 @@ let connect ~base_path ~actor { expected_revision; target; call } =
   | Error refusal ->
     forget ();
     Error (Refused refusal)
-  | Ok make ->
-    let connection config =
-      make config
-      |> Result.map (fun account -> { Edit.account; call })
-      |> Result.map_error (fun message -> [ Edit.Invalid { path = ""; message } ])
-    in
+  | Ok ready ->
+    let connections, listings = List.split ready in
     (* A save cut short may have landed, so only an answer decides whether the
-       key goes. *)
+       keys go. *)
     (match
-       Runtime.connect_account
+       Runtime.connect_accounts
          ~runtime_config_path:(Setup.config_path ~base_path)
          ~expected_source_revision:expected_revision
-         connection
+         connections
+         changes
      with
-     | Ok connected ->
-       Option.iter Keys.retain key;
-       Ok connected
+     | Ok (edit, accounts) ->
+       List.iter Keys.retain !keys;
+       Ok (edit, List.map2 (fun account models -> { account; models }) accounts listings)
      | Error error ->
        forget ();
        Error (Not_saved error))

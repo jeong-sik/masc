@@ -1346,7 +1346,19 @@ let trial ~content config (step : Schema.order_step) =
   |> Option.to_result ~none:[ Nobody_answers { place = Order id; step = Some 0 } ]
 ;;
 
-let connect ~content config connection =
+let connect ~content config connections changes =
   let before = state_of ~text:content config in
-  Result.bind (connect_account connection before) (planned ~before)
+  let* state, undo, connected =
+    List.fold_left
+      (fun so_far connection ->
+         let* state, undo, connected = so_far in
+         let* connection = connection state.config in
+         let+ state, back = connect_account connection state in
+         state, both back undo, New_account.provider connection.account :: connected)
+      (Ok (before, Some [], []))
+      connections
+  in
+  let* state, back = make_all state changes in
+  let+ plan = planned ~before (state, both back undo) in
+  plan, List.rev connected
 ;;

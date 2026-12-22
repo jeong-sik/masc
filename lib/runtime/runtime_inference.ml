@@ -1,8 +1,7 @@
-(* Per-runtime sampling temperature. A model may declare a fixed [temperature]
-   in runtime.toml ([models.<id>.temperature], read via
-   [Runtime.temperature_of_runtime_id]); when set, that value is the request
-   temperature at every inference boundary for the model. Otherwise the caller's
-   explicitly configured subsystem value stands.
+(* Per-runtime sampling temperature. The step a runtime is made for may state
+   one, and the catalog may recommend one for its model
+   ([Runtime.temperature_of_runtime_id]). Otherwise the caller's explicitly
+   configured subsystem value stands.
 
    A model whose endpoint fixes the value is not declared here: its AGENT_CORE
    catalog row lists [ignored_sampling_parameters] and the request leaves the

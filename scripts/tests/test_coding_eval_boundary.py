@@ -816,6 +816,7 @@ done
             script = '''source "$1/scripts/harness_coding_eval.sh" --models ollama:test --out "relative results"
 SERVER_EXE="$2/server"; CLI_EXE=/bin/sh
 docker() { printf '%s\\n' sha256:fixture; }
+connect_requested_models() { :; }
 prepare_live_environment
 [[ "$OUT_DIR" == "$2/relative results" && "$CONFIG_DIR" == "$TARGET_DIR/.masc/config" ]]
 [[ -f "$CONFIG_DIR/runtime.toml" && -x "$SERVER_EXE" && -x "$CLI_EXE" ]]
@@ -838,6 +839,7 @@ prepare_live_environment
                 script = '''source "$1/scripts/harness_coding_eval.sh" --models ollama:test --out "$2/out" ${3:+--case-ids "$3"}
 SERVER_EXE="$2/server"; CLI_EXE=/bin/sh
 docker() { printf '%s\\n' sha256:fixture; }
+connect_requested_models() { :; }
 export MASC_CALLS="$2/calls"
 prepare_live_environment
 printf 'config set --base-path %s transport.https_port=0\\n' "$TARGET_DIR" > "$2/expected-https"
@@ -965,51 +967,24 @@ assert_experiment_inputs
                     self.assertIsNone(receipt["input_tokens"])
 
     def identity_fixture(self, root):
-        (root / "config").mkdir()
-        (root / "config/runtime.toml").write_text("")
         (root / "case").mkdir()
         (root / "case/case.json").write_text(json.dumps(
             {"id": "case", "timeout_sec": 1, "verify": "verify.sh", "prompt": "controlled resume"}))
-        observed = self.driver(root, '''declare_requested_runtimes
-jq -cn --arg first_alias "$(model_alias_of ollama org/model)" --arg second_alias "$(model_alias_of ollama org-model)" \\
+        observed = self.driver(root, '''
+jq -cn --arg first_order "$(order_name_of ollama org/model)" --arg second_order "$(order_name_of ollama org-model)" \\
   --arg first_run "$(run_id_of ollama org/model case 1)" --arg second_run "$(run_id_of ollama org-model case 1)" \\
-  '{first_alias:$first_alias,second_alias:$second_alias,first_run:$first_run,second_run:$second_run}'
+  '{first_order:$first_order,second_order:$second_order,first_run:$first_run,second_run:$second_run}'
 ''')
         self.assertEqual(observed.returncode, 0, observed.stderr)
         return json.loads(observed.stdout)
 
-    def test_requested_runtimes_reuse_a_configured_binding_and_share_its_allowance(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary)
-            (root / "config").mkdir()
-            seed = ('[providers.pool]\nendpoint = "https://pool.invalid"\n\n'
-                    '[models.known]\napi-name = "known.1"\n\n[pool.known]\nmax-concurrent = 4\n')
-            (root / "config/runtime.toml").write_text(seed)
-            observed = self.driver(root, '''MODELS=pool:known,pool:known.1
-declare_requested_runtimes
-model_alias_of pool known
-''')
-            self.assertEqual(observed.returncode, 0, observed.stderr)
-            self.assertEqual(observed.stdout.strip(), "known")
-            text = (root / "config/runtime.toml").read_text()
-            self.assertTrue(text.startswith(seed), "the configured binding is left as written")
-            config = tomllib.loads(text)
-            added = [key for key in config["pool"] if key != "known"]
-            self.assertEqual(len(added), 1)
-            self.assertEqual(config["pool"][added[0]], {"max-concurrent": 4})
-            self.assertEqual(config["models"][added[0]]["api-name"], "known.1")
-
-    def test_original_cohorts_have_separate_runtime_and_run_identities(self):
+    def test_original_cohorts_have_separate_order_and_run_identities(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             observed = self.identity_fixture(root)
-            self.assertNotEqual(observed["first_alias"], observed["second_alias"])
+            self.assertNotEqual(observed["first_order"], observed["second_order"])
             self.assertNotEqual(observed["first_run"], observed["second_run"])
-            config = tomllib.loads((root / "config/runtime.toml").read_text())
             for label, model in (("first", "org/model"), ("second", "org-model")):
-                alias = observed[label + "_alias"]
-                self.assertEqual(config["models"][alias]["api-name"], model)
-                self.assertIn(alias, config["ollama"])
                 run_id = observed[label + "_run"]
                 receipt = root / "out/runs" / run_id / "evidence.json"
                 receipt.parent.mkdir(parents=True)

@@ -157,9 +157,7 @@ val config_lock_warning_of_yojson : Yojson.Safe.t -> (config_lock_warning, strin
 
 (** The [commit] object of the server's answer to a runtime.toml save: the
     commit's identity, durability and lock warnings, without the
-    configuration text. The server writes it and the TUI and CLI read it back
-    through this one codec. A setup batch answer writes a shorter commit
-    object of its own, with warning codes and no details. *)
+    configuration text. *)
 module Config_commit_wire : sig
   type t = private
     { source_revision : config_source_revision
@@ -556,11 +554,6 @@ module For_testing : sig
       credential refusal table ({!Runtime_credential_refusal}). That table is
       keyed by credential, so every case on one fixture credential shares it. *)
 
-  val with_config_lock_observed_with_release_failure :
-    release_failure:File_lock_eio.durable_lock_error -> runtime_config_path:string ->
-    (unit -> 'a) -> ('a config_lock_receipt, string) result
-  (** Real writer lock and journal admission, with an injected release result. *)
-
   val with_config_lock_with_journal_sync_parent :
     sync_parent:(string -> unit) -> runtime_config_path:string ->
     (unit -> unit) -> (unit, string) result
@@ -644,6 +637,11 @@ val startup_report_to_yojson : unit -> Yojson.Safe.t
 val jobs : unit -> Runtime_schema.exact_output_lane_decl list
 (** The internal jobs of the loaded file. A job does not call the runtimes of a
     step whose model cannot do it. *)
+
+val called_by_jobs : Runtime_schema.config -> (string * string list) list
+(** The same for settings nobody runs yet: each job by its
+    {!Runtime_schema.exact_lane_key}, with the runtimes a server that comes up
+    on them can call for it. *)
 
 val runtimes_and_media : unit -> t list * Runtime_schema.media_overrides
 (** Atomically consistent snapshot of configured runtimes plus optional
@@ -955,11 +953,9 @@ val get_runtime_by_id : string -> t option
     fail fast rather than silently substituting the default. *)
 
 val temperature_of_runtime_id : string -> float option
-(** Per-model [temperature] override ([models.<id>.temperature] in runtime.toml)
-    for the model bound to runtime [id], or [None] when the id is not configured
-    or the model leaves it unset.  Consumed by
-    {!Runtime_inference.resolve_temperature}: a keeper turn uses this value when
-    set and its caller fallback ([turn] temperature) otherwise. *)
+(** {!Runtime_instance.temperature_of_runtime} of the runtime with that id, and
+    [None] for an id that is not configured. A Keeper turn sends it, and its
+    own default ([turn] temperature) when there is none. *)
 
 val reasoning_effort_of_runtime_id : string -> Llm_provider.Reasoning_effort.t option
 (** Per-model [reasoning-effort] from runtime.toml, or [None] when unset or
@@ -1109,15 +1105,17 @@ val edit_models :
     does. Read, comparison and commit share the config write lock. No change
     at all loads the file as it is now, so an edit made by hand takes effect. *)
 
-val connect_account :
+val connect_accounts :
   ?runtime_config_path:string ->
   expected_source_revision:string ->
   (Runtime_schema.config ->
-  (Runtime_models_edit.connection, Runtime_models_edit.refusal list) result) ->
-  (models_edit * Runtime_schema.provider, models_edit_error) result
-(** {!edit_models} for an account the file does not have, which it answers
-    with. The account is made from the settings read under the lock, so its
-    name is free there. *)
+  (Runtime_models_edit.connection, Runtime_models_edit.refusal list) result)
+  list ->
+  Runtime_models_edit.change list ->
+  (models_edit * Runtime_schema.provider list, models_edit_error) result
+(** {!edit_models} with accounts the file does not have, which it connects
+    before the changes and answers with. Each is made from the settings read
+    under the lock, so its name is free there. *)
 
 type asked_step =
   { account : string  (** The account the step calls first. *)

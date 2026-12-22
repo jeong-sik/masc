@@ -72,11 +72,15 @@ type outcome = {
 
 type error =
   | Base_path_not_absolute of string
+  | Setup_unavailable of string
 
 val run :
   base_path:string -> docker:string -> scope:scope -> host_packages:host_packages ->
   (outcome, error) result
-(** [docker] is the Docker command; a name without [/] is looked up on [PATH]. *)
+(** [docker] is the Docker command. A name without [/] is looked up on
+    [PATH]. Setup holds the package root writer from declaration selection
+    through retirement, including image builds. If it cannot acquire the
+    writer, no packages are published or removed. *)
 
 val error_message : error -> string
 

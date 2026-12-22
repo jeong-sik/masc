@@ -237,7 +237,7 @@ let a_relative_base_path_is_refused () =
   match Setup.run ~base_path:"relative/workspace" ~docker:"docker" ~scope:Setup.Every_carried
           ~host_packages:Setup.Skip_host_packages with
   | Error (Setup.Base_path_not_absolute _) -> ()
-  | Ok _ -> fail "a relative base path was used"
+  | Error (Setup.Setup_unavailable _) | Ok _ -> fail "a relative base path was used"
 
 let operator_registration () = with_workspace (fun ~base_path ~docker:_ ~state ->
   let home = Unix.realpath base_path in
@@ -358,6 +358,48 @@ let nested_dirs_and_files_keep_readable_permissions_under_restrictive_umask () =
              (Sys.readdir dir)
          in
          check_tree folder))
+
+(* Executed by the stand-in builder in a different process. The second
+   writer makes exactly one nonblocking attempt while installation is live. *)
+let () =
+  match Sys.argv with
+  | [| _; "--check-package-writer"; lock_path |] ->
+      (match File_lock_eio.try_with_durable_lock_observed ~lock_path (fun () -> ()) with
+       | Lock_held_elsewhere -> exit 0
+       | Lock_attempted _ -> exit 1)
+  | _ -> ()
+
+let excludes_another_installer () =
+  with_workspace (fun ~base_path ~docker ~state ->
+    let packages = Config_dir_resolver.packages_dir ~base_path in
+    let lock_path = File_lock_eio.lock_file_path packages in
+    let builder = Filename.concat base_path "builder" in
+    let blocked = Filename.concat state "competing-writer-blocked" in
+    let command = String.concat " " (List.map Filename.quote
+        [Unix.realpath Sys.executable_name; "--check-package-writer"; lock_path]) in
+    write builder (Printf.sprintf
+      "#!/bin/sh\nif [ \"$1\" = build ]; then %s && touch %s; fi\nexec %s \"$@\"\n"
+      command (Filename.quote blocked) (Filename.quote docker));
+    Unix.chmod builder 0o755;
+    let installed = reports ~base_path ~docker:builder () in
+    check bool "a successful install could exercise the builder" true
+      (List.for_all (fun (report : Setup.report) -> Result.is_ok report.result) installed);
+    check bool "the other process cannot own the package root concurrently" true
+      (Sys.file_exists blocked);
+    match File_lock_eio.try_with_durable_lock_observed ~lock_path (fun () -> ()) with
+    | Lock_attempted (Body_completed {release_error = None; _}) -> ()
+    | _ -> fail "the package root must be available after cleanup")
+;;
+
+let refuses_setup_without_the_writer () =
+  with_workspace (fun ~base_path ~docker ~state:_ ->
+    let packages = Config_dir_resolver.packages_dir ~base_path in
+    Fs_compat.mkdir_p (File_lock_eio.lock_file_path packages);
+    let result = Setup.run ~base_path ~docker ~scope:Setup.Declared
+        ~host_packages:Setup.Skip_host_packages in
+    check bool "setup refused" true (Result.is_error result);
+    check bool "no unlocked publication" false (Sys.file_exists packages))
+;;
 
 let referenced_link ~moved () =
   with_workspace (fun ~base_path ~docker ~state:_ ->
@@ -561,6 +603,8 @@ let () =
             nested_dirs_and_files_keep_readable_permissions_under_restrictive_umask;
           test_case "prunes superseded carried folders and fails closed" `Quick
             prunes_superseded_carried_folders_and_fails_closed;
+          test_case "exclude a second process during setup" `Quick excludes_another_installer;
+          test_case "an inaccessible writer prevents installation" `Quick refuses_setup_without_the_writer;
           test_case "protect a package through a trailing separator link" `Quick (referenced_link ~moved:false);
           test_case "recheck a changed external link before removal" `Quick (referenced_link ~moved:true);
           test_case "retire only a replaced package family" `Quick retains_unreplaced_families;

@@ -30,6 +30,7 @@ type outcome = {
 
 type error =
   | Base_path_not_absolute of string
+  | Setup_unavailable of string
 
 let io_detail = function
   | Unix.Unix_error (error, call, arg) -> call ^ " " ^ arg ^ ": " ^ Unix.error_message error
@@ -257,20 +258,37 @@ let prune_superseded_carried_packages ~base_path ~packages
   with Unix.Unix_error _ | Sys_error _ | End_of_file -> []
 
 let run ~base_path ~docker ~scope ~host_packages =
-  if Filename.is_relative base_path then Error (Base_path_not_absolute base_path)
-  else
+  let packages = Config_dir_resolver.packages_dir ~base_path in
+  let install_and_retire () =
     let config_root = Config_dir_resolver.config_root_path_for_base_path ~base_path in
     let references = Lane_addon_config.package_references
         ~directory:(Lane_addon_config.directory ~config_root) in
     let chosen, unread = selected references scope in
     let skipped, written = List.partition (not_requested ~host_packages) chosen in
-    let packages = Config_dir_resolver.packages_dir ~base_path in
     let reports = List.map (fun id -> { package = id; result = install ~docker ~packages id }) written in
     let pruned = prune_superseded_carried_packages ~base_path ~packages ~references reports in
-    Ok { reports; not_requested = skipped; unread; pruned }
+    { reports; not_requested = skipped; unread; pruned }
+  in
+  if Filename.is_relative base_path then Error (Base_path_not_absolute base_path)
+  else
+    let* () =
+      try Fs_compat.mkdir_p (Filename.dirname packages); Ok ()
+      with (Unix.Unix_error _ | Sys_error _) as exn -> Error (Setup_unavailable (io_detail exn)) in
+    (* Publishing a single release is atomic. Two different releases must
+       also agree on which one may retire the other. Keep both actions in
+       the same transaction even when building the image takes time. *)
+    let lock_path = File_lock_eio.lock_file_path packages in
+    match File_lock_eio.with_durable_lock_observed ~lock_path install_and_retire with
+    | Lock_not_acquired error ->
+        Error (Setup_unavailable (File_lock_eio.durable_lock_error_to_string error))
+    | Body_completed {value; release_error} ->
+        Option.iter (fun error -> Log.Misc.warn "carried package setup lock release failed: %s"
+            (File_lock_eio.durable_lock_error_to_string error)) release_error;
+        Ok value
 
 let error_message = function
   | Base_path_not_absolute path -> "the base path is not absolute: " ^ path
+  | Setup_unavailable detail -> "cannot acquire the package writer: " ^ detail
 
 (* The two installers share this command. Only the account's own installed
    executable can opt a workspace in. Do not discover commands in a

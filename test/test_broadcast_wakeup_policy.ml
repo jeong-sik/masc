@@ -1536,6 +1536,94 @@ let test_hyphenated_names_do_not_collide_on_the_author () =
     (count_delivery_rows ~base_path:config.base_path ~keeper_name:author ~request_id)
 ;;
 
+let test_interrupted_acceptance_does_not_move_to_a_new_alias_owner () =
+  with_workspace @@ fun config ->
+  let listeners = ["alpha"; "beta"; "gamma"] in
+  configure_mention_targets config "alpha" ["review"];
+  with_broadcast_handler config listeners @@ fun () ->
+  let request_id = Workspace_request_id.(create () |> to_string) in
+  let send () = Workspace_broadcast.broadcast_once config ~request_id ~from_agent:"sender"
+        ~content:"@review @gamma review this" |> committed in
+  (* Interrupt after actual chat admission, before the workspace can
+     record the terminal result. The next process sees only pending rows. *)
+  let original = Workspace_broadcast.For_testing.replace_on_broadcast_mention
+      (fun _ -> fail "uninstalled handler") in
+  Workspace_broadcast.set_on_broadcast_mention (fun delivery ->
+    let result = original delivery in
+    check bool "the first owner accepted" true (result = Workspace_broadcast.Accepted);
+    raise (Eio.Cancel.Cancelled Exit));
+  Fun.protect ~finally:(fun () -> Workspace_broadcast.set_on_broadcast_mention original)
+    (fun () ->
+      match send () with
+      | exception Eio.Cancel.Cancelled Exit -> ()
+      | _ -> fail "the first admission was not interrupted");
+  let rows keeper_name =
+    count_delivery_rows ~base_path:config.Workspace.base_path ~keeper_name ~request_id in
+  check (list int) "one primary and one context copy" [1;0;1] (List.map rows listeners);
+  configure_mention_targets config "alpha" ["alpha"];
+  configure_mention_targets config "beta" ["review"];
+  let report = Workspace_broadcast.reconcile_pending_mentions config |> Result.get_ok in
+  check (list int) "recovery cannot transfer an accepted alias" [1;0;1] (List.map rows listeners);
+  check int "the original owner confirms its intake" 1 report.already_accepted;
+  let receipt = send () in
+  check bool "the producer can retry" true (receipt.mention_delivery = Already_accepted);
+  check (list int) "the retry cannot transfer it either" [1;0;1] (List.map rows listeners)
+;;
+
+let test_pending_owner_evidence () =
+  with_workspace @@ fun config ->
+  let listeners = [ "alpha"; "beta" ] in
+  configure_mention_targets config "beta" [ "review" ];
+  with_broadcast_handler config listeners @@ fun () ->
+  let request_id = Workspace_request_id.(create () |> to_string) in
+  let send () = Workspace_broadcast.broadcast_once config ~request_id ~from_agent:"sender"
+      ~content:"@review held work" |> committed in
+  let first = interrupt_workspace_commit send in
+  let path = Filename.concat
+      (Filename.concat (Workspace_utils.masc_dir config) Workspace_broadcast.mention_outbox_dirname)
+      (request_id ^ ".json") in
+  let old = Workspace_utils.read_json config path |> Yojson.Safe.Util.to_assoc in
+  let rows name = count_delivery_rows ~base_path:config.Workspace.base_path
+      ~keeper_name:name ~request_id in
+  let set owner =
+    Workspace_utils.write_json config path (`Assoc (("resolved_primary_keeper", owner) :: old)) in
+  let recover () = Workspace_broadcast.reconcile_pending_mentions config |> Result.get_ok in
+  List.iter (fun owner ->
+    set owner;
+    check int "damaged or unavailable owner keeps the work pending" 1 (recover ()).deferred;
+    check (list int) "a fresh alias cannot take over" [ 0; 0 ] (List.map rows listeners))
+    [ `Int 9; `String ""; `String "absent" ];
+  set (`String "alpha");
+  check int "resume the assignment even before any chat append" 1 (recover ()).accepted;
+  check (list int) "only the recorded owner receives input" [ 1; 0 ] (List.map rows listeners);
+  check int "the producer retries the same message" first.seq (send ()).seq
+;;
+
+let test_changed_marker_during_resolution () =
+  with_workspace @@ fun config ->
+  let request_id = Workspace_request_id.(create () |> to_string) in
+  let handler (delivery : Workspace_broadcast.broadcast_delivery) =
+    let assign = match Workspace_mention_intake.pending config delivery with
+      | Ok (Unassigned assign) -> assign
+      | Ok (Assigned _) | Error _ -> fail "new mention must permit assignment" in
+    let path = Filename.concat
+        (Filename.concat (Workspace_utils.masc_dir config) Workspace_broadcast.mention_outbox_dirname)
+        (request_id ^ ".json") in
+    let replacement = `Assoc [ "replacement", `Bool true ] in
+    Workspace_utils.write_json config path replacement;
+    check bool "cannot bind over a replacement" true
+      (Result.is_error (assign (Keeper_id.Keeper_name.of_string "alpha" |> Result.get_ok)));
+    check bool "the replacement survives" true (Workspace_utils.read_json config path = replacement);
+    Workspace_broadcast.Deferred Workspace_status_unavailable in
+  let original = Workspace_broadcast.For_testing.replace_on_broadcast_mention handler in
+  Fun.protect ~finally:(fun () -> Workspace_broadcast.set_on_broadcast_mention original)
+    (fun () ->
+       let receipt = Workspace_broadcast.broadcast_once config ~request_id ~from_agent:"sender"
+           ~content:"@review still pending" |> committed in
+       check bool "unable to commit before append" true
+         (receipt.mention_delivery = Deferred Workspace_status_unavailable))
+;;
+
 let test_rejected_primary_stays_rejected_after_registration () =
   with_workspace @@ fun config ->
   with_broadcast_handler config [ "beta" ] @@ fun () ->
@@ -1905,6 +1993,12 @@ let () =
             test_hyphenated_names_do_not_collide_on_the_author
         ; test_case "unknown mention never widens the audience" `Quick
             test_unknown_mention_does_not_widen
+        ; test_case "interrupted acceptance keeps the first alias owner" `Quick
+            test_interrupted_acceptance_does_not_move_to_a_new_alias_owner
+        ; test_case "assigned mentions retain unavailable and damaged owners" `Quick
+            test_pending_owner_evidence
+        ; test_case "owner assignment cannot replace a changed outbox" `Quick
+            test_changed_marker_during_resolution
         ; test_case "rejection is final across registration" `Quick
             test_rejected_primary_stays_rejected_after_registration
         ; test_case "a public external notice stays out of transcripts on retry" `Quick

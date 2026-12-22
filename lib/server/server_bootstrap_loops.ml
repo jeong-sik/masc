@@ -315,8 +315,33 @@ let primary_intake ~base_path ~keeper_name ~delivery_key ~outcome append =
   | Rejected _ -> Ok None
   | Pending | Deferred _ | Passive -> Result.map Option.some (append ())
 
-let deliver_broadcast_mention
-      ~config
+let resolve_delivery ~config ~(delivery : Workspace_broadcast.broadcast_delivery) target =
+  let resolve () = resolve_primary_recipient ~config ~routing:delivery.routing target in
+  match delivery.mention_delivery, delivery.routing with
+  | Pending, (Resolve_mentions _ | Routing_unrecorded) ->
+      let open Result.Syntax in
+      let unavailable detail = Workspace_broadcast.Workspace_status_unavailable, detail in
+      let* pending = Workspace_mention_intake.pending config delivery |> Result.map_error unavailable in
+      (match pending with
+       | Assigned keeper ->
+           let* selected = resolve_selected_keeper config keeper in
+           (match selected with
+            | Some _ -> Ok selected
+            | None -> unavailable_recipient "the pending Keeper is no longer configured")
+       | Unassigned assign ->
+           let* selected = resolve () in
+           match selected with
+           | None -> Ok None
+           | Some (name, _) ->
+               let* keeper = Keeper_id.Keeper_name.of_string name
+                 |> Result.map_error (fun _ -> unavailable "invalid resolved Keeper") in
+               let+ () = assign keeper |> Result.map_error unavailable in
+               selected)
+  | Pending, Exact_keeper
+  | (Accepted | Already_accepted | Rejected _ | Deferred _ | Passive), _ -> resolve ()
+
+let deliver_broadcast_mention_with
+      ~resolve ~config
       ~base_path
       ~is_running
       ~is_registered_keeper
@@ -331,7 +356,7 @@ let deliver_broadcast_mention
       |> Result.map (fun request_id ->
         Keeper_chat_delivery_identity.Workspace_message request_id)
     in
-    (match resolve_primary_recipient ~config ~routing:delivery.routing requested_target with
+    (match resolve ~config ~delivery requested_target with
      | Error (reason, message) ->
        Log.Keeper.error
          "broadcast mention target metadata is unavailable; delivery deferred keeper=%s request_id=%s seq=%d: %s"
@@ -498,6 +523,13 @@ let deliver_broadcast_mention
                target delivery.request_id delivery.seq message;
              Workspace_broadcast.Deferred Workspace_broadcast.Intake_store_unavailable)))
 
+(* The standalone intake tests supply a synthetic delivery with no
+   workspace outbox. Runtime dispatch always uses [resolve_delivery]. *)
+let deliver_broadcast_mention =
+  deliver_broadcast_mention_with ~resolve:(fun ~config
+      ~(delivery : Workspace_broadcast.broadcast_delivery) ->
+    resolve_primary_recipient ~config ~routing:delivery.routing)
+
 let append_workspace_message_to_recipient ~base_path ~sender_authority
     (delivery : Workspace_broadcast.broadcast_delivery) ~keeper_name =
   let open Result.Syntax in
@@ -662,7 +694,7 @@ let deliver_workspace_message
   =
   let base_path = config.Workspace.base_path in
   let deliver () =
-    deliver_broadcast_mention
+    deliver_broadcast_mention_with ~resolve:resolve_delivery
       ~config ~base_path ~is_running ~is_registered_keeper ~wakeup delivery in
   let mention_outcome =
     match delivery.mention_delivery with

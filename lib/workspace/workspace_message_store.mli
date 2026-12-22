@@ -23,6 +23,9 @@ val committed_names :
     store. The empty set needs no listing. A repeated request never elects
     one of its rows. Read the selected document again before using it. *)
 
+val routing_for_delivery : Masc_domain.message -> Masc_domain.broadcast_routing
+(** Legacy producer-stamped text predates explicit alias routing. *)
+
 val outbox_dirname : string
 val with_delivery_lock : config -> unavailable:(string -> 'a) -> (unit -> 'a) -> 'a
 (** Serialize addressed submissions and recovery per workspace. On disk,
@@ -48,6 +51,10 @@ type rejection =
   | Request_identity_mismatch
 
 type entry = (Masc_domain.message, rejection * string) result
+
+val read_outbox_document :
+  config -> request_id:string -> ((Masc_domain.message * Yojson.Safe.t) option, string) result
+(** Preserve the validated envelope when updating delivery metadata. *)
 
 val read_outbox : config -> request_id:string -> (Masc_domain.message option, string) result
 (** Use the identical filename, schema and sequence checks for a retry. *)

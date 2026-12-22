@@ -277,11 +277,7 @@ let write_json_commit = Atomic.make write_json_commit_result
 (* The producer-selected Keeper API has no sender-origin argument. A recorded
    origin therefore identifies a text address even without a stored route.
    Delivery and predecessor ordering must agree about this distinction. *)
-let routing_for_delivery (message : Masc_domain.message) =
-  match message.routing, message.sender_origin with
-  | Routing_unrecorded, Some _ -> Resolve_mentions []
-  | Routing_unrecorded, None | (Resolve_mentions _ | Exact_keeper), _ -> message.routing
-;;
+let routing_for_delivery = Store.routing_for_delivery
 
 let delivery_of_message ~audience (message : Masc_domain.message) =
   { request_id = message.request_id

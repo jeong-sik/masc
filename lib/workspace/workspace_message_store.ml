@@ -9,7 +9,7 @@ let unique_fields fields =
     if Hashtbl.mem seen key then false
     else (Hashtbl.add seen key (); true)) fields
 
-let decode ~context raw =
+let decode_document ~context raw =
   match Safe_ops.parse_json_off_fiber_with_repair_count ~context raw with
   | Error detail -> Error (Malformed detail)
   | Ok (_, repaired) when repaired <> 0 -> Error (Malformed "invalid UTF-8")
@@ -19,7 +19,15 @@ let decode ~context raw =
       match Masc_domain.message_of_yojson json with
       | Error detail -> Error (Incompatible detail)
       | Ok message when message.seq <= 0 -> Error (Incompatible "a message sequence must be positive")
-      | Ok message -> Ok message
+      | Ok message -> Ok (message, json)
+
+let decode ~context raw = decode_document ~context raw |> Result.map fst
+
+let routing_for_delivery (message : Masc_domain.message) : Masc_domain.broadcast_routing =
+  match message.routing, message.sender_origin with
+  | Routing_unrecorded, Some _ -> Resolve_mentions []
+  | Routing_unrecorded, None | (Resolve_mentions _ | Exact_keeper), _ -> message.routing
+;;
 
 let read config path =
   match config.backend, key_of_path config path with
@@ -108,26 +116,31 @@ type rejection =
 
 type entry = (Masc_domain.message, rejection * string) result
 
-let entry name raw : entry =
+let document name raw =
   match Workspace_request_id.of_string (Filename.chop_suffix name suffix) with
   | Error _ -> Error (Malformed_filename, "filename is not a current request id")
   | Ok id ->
       let expected = Workspace_request_id.to_string id in
-      match decode ~context:"workspace mention outbox" raw with
+      match decode_document ~context:"workspace mention outbox" raw with
       | Error (Malformed detail) -> Error (Malformed_json, detail)
       | Error (Incompatible detail) -> Error (Invalid_current_schema, detail)
-      | Ok message when not (String.equal message.request_id expected) ->
+      | Ok (message, _) when not (String.equal message.request_id expected) ->
           Error (Request_identity_mismatch,
             Printf.sprintf "filename_request_id=%s payload_request_id=%s" expected message.request_id)
       | Ok message -> Ok message
 
-let read_outbox config ~request_id =
+let entry name raw : entry = document name raw |> Result.map fst
+
+let read_outbox_document config ~request_id =
   let* raw = read config (file config request_id) in
   match raw with
   | None -> Ok None
   | Some raw ->
-      entry (filename request_id) raw
+      document (filename request_id) raw
       |> Result.map Option.some |> Result.map_error snd
+
+let read_outbox config ~request_id =
+  read_outbox_document config ~request_id |> Result.map (Option.map fst)
 
 let fold_entries dir ~list ~read ~init ~f =
   let* names = list dir in

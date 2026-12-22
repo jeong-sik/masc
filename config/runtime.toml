@@ -209,7 +209,8 @@ memory_bytes = 268435456
 # JSON Lines took about 312 million for each MB.
 fuel = 20000000000
 # Runs side by side, from 1 to 256; a further call waits its turn. Together
-# they can use this many times memory_bytes. Read at the first filter call, so
+# they can use this many times memory_bytes, and masc holds each result twice
+# while its run lasts. Read at the first filter call, so
 # a change takes effect at the next server start.
 concurrent = 8
 

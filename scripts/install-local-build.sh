@@ -324,14 +324,16 @@ if [ "$skip_build" = false ]; then
   # parent checkout's dune project, which excludes that directory.
   (cd "$repo" && scripts/dune-local.sh build --root "$repo" "${build_targets[@]}")
   step_done build
-  # The program keeper_artifact_read's filter runs in is Rust. Without cargo
-  # the install goes on, and a filter call says the program is missing.
-  if command -v cargo >/dev/null 2>&1; then
-    (cd "$repo/tools/result-filter" && cargo build --release --locked)
-    install -m 755 "$repo/tools/result-filter/target/release/masc-result-filter" "$build_dir/masc_result_filter.exe"
+  # The program keeper_artifact_read's filter runs in is Rust. Without a cargo
+  # that can build it the install goes on, and a filter call says the program
+  # is missing. An earlier build's copy is not installed in its place.
+  rm -f "$build_dir/masc_result_filter.exe"
+  if command -v cargo >/dev/null 2>&1 &&
+     (cd "$repo/tools/result-filter" && cargo build --release --locked --target-dir target) &&
+     install -m 755 "$repo/tools/result-filter/target/release/masc-result-filter" "$build_dir/masc_result_filter.exe"; then
     step_done "result filter build"
   else
-    echo "install-local-build: cargo is not on PATH, so masc-result-filter is not built" >&2
+    echo "install-local-build: masc-result-filter was not built; it needs cargo and the toolchain tools/result-filter/rust-toolchain.toml names" >&2
   fi
 fi
 

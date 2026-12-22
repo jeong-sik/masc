@@ -348,6 +348,7 @@ class LocalBuildInstall(unittest.TestCase):
                 build = root / "build"
                 build.mkdir()
                 binaries(build)
+                executable(build / "masc_result_filter.exe", "filter")
                 for program in MACHINE_WORKERS:
                     executable(build / f"{program}.exe", program)
                 fake_masc(build / "main_eio.exe")

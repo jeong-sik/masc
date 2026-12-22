@@ -88,13 +88,19 @@ fn answer(program: &str, input: &[u8], limit: usize) -> (Kind, Vec<u8>) {
             Ok(Val::TStr(text)) => out.extend_from_slice(&text),
             Ok(value) => out.extend_from_slice(value.to_string().as_bytes()),
             Err(error) => {
-                let why: String = error.to_string().chars().take(400).collect();
+                let mut why: String = error.to_string().chars().take(400).collect();
+                if matches!(kind, Kind::Text) {
+                    why += " (the stored result is not valid JSON, so the filter got it as one string)";
+                }
                 return (Kind::Failed, why.into_bytes());
             }
         }
         if out.len() > limit {
             return (Kind::TooLong, Vec::new());
         }
+    }
+    if std::str::from_utf8(&out).is_err() {
+        return (Kind::Failed, b"the answer is not UTF-8 text; end the filter with @base64 to read its bytes".to_vec());
     }
     (kind, out)
 }

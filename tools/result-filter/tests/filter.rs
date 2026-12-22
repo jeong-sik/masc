@@ -52,7 +52,16 @@ fn explains_a_wrong_filter() {
     let (line, why) = filter("mapp(.a)", "[]");
     assert_eq!((line.as_str(), why.contains("mapp/1")), ("refused not-compiled", true), "{why}");
     let (line, why) = filter(".a", "[1]");
-    assert_eq!((line.as_str(), why.is_empty()), ("refused failed", false));
+    assert_eq!((line.as_str(), why.contains("not valid JSON")), ("refused failed", false), "{why}");
+    let (line, why) = filter(".a", r#"{"a":"\ud83d"}"#);
+    assert_eq!((line.as_str(), why.contains("not valid JSON")), ("refused failed", true), "{why}");
+}
+
+#[test]
+fn refuses_an_answer_that_is_not_text() {
+    let (line, why) = filter(".|@base64d", r#""/////w==""#);
+    assert_eq!((line.as_str(), why.contains("@base64")), ("refused failed", true), "{why}");
+    assert_eq!(filter("@base64d|@base64", r#""/////w==""#), is("answer json", "/////w=="));
 }
 
 #[test]

@@ -634,8 +634,9 @@ let filter_refusal : Keeper_artifact_filter.refusal -> Keeper_tool_execution.t =
   | Stopped ->
     filter_refused
       "filter_stopped"
-      "The filter was stopped. The usual cause is a definition that calls \
-       itself without an end."
+      "The filter was stopped. The usual causes are a definition that calls \
+       itself without an end, a result nested thousands of levels deep, and \
+       halt."
 ;;
 
 let filter_artifact ~base_path ({ sha256; program } : filter) =

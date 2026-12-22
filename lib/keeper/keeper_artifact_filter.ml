@@ -98,8 +98,10 @@ let run ~base_path ~answer_bytes ~filter content =
       ; string_of_int answer_bytes
       ]
     in
-    (* No timeout: fuel bounds the work, and a wall-clock limit would end a
-       short run on a busy host. The turn's cancellation still stops it. *)
+    (* No timeout: a wall-clock limit would end a short run on a busy host. Fuel
+       ends an endless filter in seconds, but it counts a large copy as one
+       instruction, so a filter that only copies can hold its slot for minutes.
+       The turn's cancellation stops either. *)
     let (status, _, stderr), stdout =
       Process_output_capture.with_stdout_bytes
         ~stdout_limit:(answer_bytes + first_line_bytes)

@@ -44,6 +44,15 @@ val of_call :
     - A Lane Add-on tool is [Writes_outside] and its output [{Unknown}] until
       its package declares them (§3.8). *)
 
+type destination = Surface of [ `Post | `Reaction | `Slack_session ] | Question
+
+val with_destination :
+  fixed:(Outside_text_laws.effect_kind -> 'a) ->
+  resolve:(destination -> 'a) ->
+  Keeper_tool_descriptor.t -> Yojson.Safe.t -> 'a
+(** Resolve only calls whose effect depends on a destination. A caller can
+    keep the destination with the effect for the whole human review. *)
+
 val post_effect :
   continuation:Keeper_continuation_channel.t option ->
   Keeper_surface_post.post_target ->

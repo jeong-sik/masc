@@ -6,7 +6,11 @@
  (modules test_keeper_tool_effect)
  (libraries
   alcotest
+  eio_main
   masc
+  masc_test_deps
+  masc.gate
+  masc.masc_workspace
   masc.keeper_runtime
   masc.keeper_tool_name
   masc.keeper_types_profile_sandbox

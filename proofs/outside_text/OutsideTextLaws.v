@@ -316,6 +316,31 @@ Definition effect_eqb (a b : effect_kind) : bool :=
 Lemma effect_eqb_eq : forall a b, effect_eqb a b = true <-> a = b.
 Proof. intros [] []; simpl; split; intro H; solve [reflexivity | discriminate H]. Qed.
 
+(** The same tool input can designate another channel when the operator
+    changes a binding. Compare the destination the handler resolved as well
+    as the kind of action. A failed lookup has no matching destination. *)
+Definition target_matches {D : Type} (same : D -> D -> bool)
+    (kind : effect_kind) (destination : D) (live : option (effect_kind * D)) : bool :=
+  match live with
+  | Some (current, target) => effect_eqb kind current && same destination target
+  | None => false
+  end.
+
+Theorem target_matches_exactly :
+  forall (D : Type) (same : D -> D -> bool),
+    (forall a b, same a b = true <-> a = b) ->
+    forall kind destination live,
+      target_matches same kind destination live = true <->
+      live = Some (kind, destination).
+Proof.
+  intros D same Heq kind destination [[current target]|].
+  - unfold target_matches. rewrite andb_true_iff, effect_eqb_eq, Heq.
+    split.
+    + intros [Hkind Htarget]. now subst.
+    + intros H. inversion H. now split.
+  - split; discriminate.
+Qed.
+
 (** An effect that leaves this conversation. *)
 Definition outward (e : effect_kind) : bool :=
   match e with

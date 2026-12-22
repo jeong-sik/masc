@@ -326,6 +326,16 @@ let effect_eqb a b =
      | Sends_to_network -> false
      | Runs_code -> true)
 
+(** val target_matches :
+    ('a1 -> 'a1 -> bool) -> effect_kind -> 'a1 -> (effect_kind * 'a1) option
+    -> bool **)
+
+let target_matches same kind destination = function
+| Some p ->
+  let (current, target) = p in
+  (&&) (effect_eqb kind current) (same destination target)
+| None -> false
+
 (** val outward : effect_kind -> bool **)
 
 let outward = function

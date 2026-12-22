@@ -55,6 +55,13 @@ module type GATE = sig
 end
 
 module Make (_ : GATE) : sig
+  val surface_target :
+    config:Workspace.config -> meta:keeper_meta ->
+    continuation_channel:Keeper_continuation_channel.t option -> args:Yojson.Safe.t ->
+    [ `Post | `Reaction | `Slack_session ] ->
+    ([ `Target of Keeper_surface_post.post_target | `Slack_message of string * string ],
+    Keeper_tool_execution.t) result
+
   val handle_surface_read_with_outcome
     :  config:Workspace.config
     -> meta:keeper_meta

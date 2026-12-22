@@ -1975,6 +1975,12 @@ let read_with_rules ~config_root =
 
 let outside_text_rules ~config_root = snd (read_with_rules ~config_root)
 
+let outside_text_rules_for ~config_root ~keeper_name =
+  let open Outside_text_laws in
+  match outside_text_rules ~config_root with
+  | Rules_unread -> Rules_unread
+  | Rules_read rows -> Rules_read (rules_for String.equal keeper_name rows)
+
 let scan_read = function
   | Error dir_error -> { active_patches = []; refused_patches = [ dir_error ] }
   | Ok { parsed = sorted_docs; invalid_files; unreadable_ids } ->

@@ -12,4 +12,5 @@ Extraction "outside_text_laws.ml"
   decide read_rules standings standing_of same_as identity_eqb principal_eqb
   mem_identity session_step session_run carried entry_writers tool_effect
   tool_writers command_writers principal_of grant_applies operator_identity
-  persons_of person_wrote same_person wrote_in answer_accepted save_check route_of outward.
+  persons_of person_wrote same_person wrote_in answer_accepted save_check route_of outward
+  target_matches.

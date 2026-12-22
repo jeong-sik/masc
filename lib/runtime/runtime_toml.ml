@@ -1273,13 +1273,15 @@ let ignored_legacy_keys (content : string) : string list =
 
 (* A duplicate key and an Otoml failure leave as the exceptions
    [Otoml.Parser.from_file] raised for them. *)
-let parse_file (path : string) : (Runtime_schema.config, parse_error list) result =
+let read_file (path : string) : (string * Runtime_schema.config, parse_error list) result =
   match In_channel.with_open_bin path In_channel.input_all with
   | exception Sys_error message -> Error [ { path; message } ]
   | content ->
     (match source_reading content with
-     | Interpreted result -> result
+     | Interpreted result -> Result.map (fun config -> content, config) result
      | Syntax_refused (_, message) -> Error [ { path; message } ]
      | Duplicate_key_refused message -> raise (Otoml.Duplicate_key message)
      | Otoml_failed message -> failwith message)
 ;;
+
+let parse_file path = Result.map snd (read_file path)

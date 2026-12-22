@@ -14,6 +14,8 @@
     every turn twice, once by outcome and once by cause, so the two tallies of
     a slot add up to the same number.
 
+    The pulse also keeps which runtime answered last.
+
     The map is updated through a CAS loop so a reader on another domain sees an
     immutable snapshot. *)
 
@@ -47,11 +49,19 @@ type slot = {
   causes : causes;
 }
 
+type answer = {
+  at : float;  (** Unix seconds. *)
+  runtime_id : string;
+}
+
 type pulse = {
   known_since : float;
       (** The server knows every turn that ended at or after this Unix time.
           A slot that starts before it may have lost turns. *)
   slots : slot list;  (** Newest first; a slot with no turn is not stored. *)
+  last_answer : answer option;
+      (** The latest turn a runtime is known to have answered, however old.
+          Seeding finds none older than the window it reads. *)
 }
 
 val slot_seconds : int
@@ -69,6 +79,11 @@ val cause_of_decision : Keeper_world_observation.keeper_cycle_decision -> cause 
 val record :
   base_path:string -> keeper_name:string -> at:float -> ?cause:cause -> outcome -> unit
 (** Count an outcome. An unknown cause stays unknown. *)
+
+val note_answer :
+  base_path:string -> keeper_name:string -> at:float -> runtime_id:string -> unit
+(** Keep the runtime as the keeper's last answer unless a later one is known.
+    It counts no turn. *)
 
 val get : base_path:string -> keeper_name:string -> pulse option
 (** [None] when the keeper was neither seeded nor recorded. *)
@@ -88,7 +103,7 @@ val failed_in_window : now:float -> pulse -> int
 (** The [failed] turns of the same slots {!turns_in_window} counts: what a
     Pulse fail chip shows for the keeper. *)
 
-val pulse_to_json : pulse -> Yojson.Safe.t
+val pulse_to_json : known_since:float -> slot list -> Yojson.Safe.t
 (** [{known_since, slots}] with one object per slot, newest first. *)
 
 val recent_turns_json : base_path:string -> keeper_name:string -> Yojson.Safe.t

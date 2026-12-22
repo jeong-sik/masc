@@ -1,0 +1,692 @@
+(* Query.modelSettings: who answers each order now, what every Keeper calls
+   next and what it passes over (RFC models-are-accounts-and-orders, D7). The
+   screens show these answers and work none of them out again. *)
+
+open Alcotest
+open Masc
+open Yojson.Safe.Util
+
+let temp_dir () =
+  let dir = Filename.temp_file "test_graphql_models_" "" in
+  Unix.unlink dir;
+  Unix.mkdir dir 0o700;
+  dir
+;;
+
+let settings_text =
+  {|[runtime]
+default = "main"
+spare = "backup"
+max-context = 300000
+
+[providers.first]
+display-name = "First login"
+protocol = "claude-code"
+command = "/usr/bin/true"
+account-home = "/nowhere/first"
+
+[providers.second]
+display-name = "Second login"
+protocol = "claude-code"
+command = "/usr/bin/true"
+account-home = "/nowhere/second"
+max-concurrent = 2
+
+[providers.apart]
+display-name = "Kept apart"
+protocol = "claude-code"
+command = "/usr/bin/true"
+account-home = "/nowhere/apart"
+
+[providers.resting]
+display-name = "Turned off"
+protocol = "claude-code"
+command = "/usr/bin/true"
+account-home = "/nowhere/resting"
+enabled = false
+
+[providers.own]
+display-name = "Own server"
+protocol = "openai-compatible-http"
+endpoint = "http://127.0.0.1:9/v1"
+
+[runtime.services.claude-code]
+accounts = ["first", "second", "resting"]
+
+[runtime.services.claude-code.models.claude-opus-5-6]
+max-context = 1000000
+
+[runtime.services.own.models."big/model:1"]
+max-context = 524288
+tools-support = true
+
+[runtime.orders.main]
+steps = [
+  { service = "claude-code", model = "claude-opus-5-6", effort = "high" },
+]
+
+[runtime.orders.backup]
+steps = [
+  { service = "own", model = "big/model:1", temperature = 0.5 },
+]
+
+[runtime.assignments]
+assigned = "backup"
+follower = "main"
+|}
+;;
+
+let with_part ?(text = settings_text) part by =
+  match Astring.String.cut ~sep:part text with
+  | Some (before, after) -> before ^ by ^ after
+  | None -> failf "the settings have no %s" part
+;;
+
+let first = "first.claude-opus-5-6-high"
+and second = "second.claude-opus-5-6-high"
+and own = "own.big-model-1-temperature-0.5"
+
+let write path text = Out_channel.with_open_bin path (fun out -> output_string out text)
+
+(* The server comes up on the file, as it does in production. *)
+let with_settings ?(text = settings_text) f =
+  Eio_main.run
+  @@ fun env ->
+  Fs_compat.set_fs (Eio.Stdenv.fs env);
+  let base_path = temp_dir () in
+  let saved = Runtime.For_testing.snapshot () in
+  Fun.protect
+    ~finally:(fun () ->
+      Runtime_quota_window.reset_for_testing ();
+      Runtime.For_testing.restore saved;
+      Fs_compat.clear_fs ())
+    (fun () ->
+       Masc_test_deps.with_workspace base_path
+       @@ fun () ->
+       let config = Workspace_utils.default_config base_path in
+       ignore (Workspace.init config ~agent_name:None);
+       let config_path = Config_dir_resolver.runtime_toml_path_for_base_path ~base_path in
+       Fs_compat.mkdir_p (Filename.dirname config_path);
+       write config_path text;
+       (match Runtime.init_default_degraded_report ~config_path with
+        | Ok Runtime.Initialized -> ()
+        | Ok (Initialized_degraded _) -> fail "the server left out a model of the settings"
+        | Error error -> failf "the server did not come up: %s" (Runtime.strict_init_error_to_string error));
+       f ~config ~config_path)
+;;
+
+let query =
+  {|{ modelSettings {
+      generatedAt revision changedRevision contextCap defaultOrder spareOrder
+      orders { name contextLimit window resumesAt fusionSeats spareUnreached
+        steps { service model effort thinking ownAccounts window refusal
+          request { key valueJson }
+          calls { account runtimeId enabled lastAnsweredAt
+            standing { state cause until { at by } }
+            failedAttempt { failure recordedBy } } }
+        answersNow { step account runtimeId } }
+      services { name label kind start undecided
+        accounts { name label place enabled billing login sameLoginAs maxConcurrent
+          standing { state } accountFactNotedAt usage { window minutes label usedFraction resetsAt observedAt } }
+        offers { model window efforts thinkingSwitch takesTools takesImages makesImages described } }
+      keepers { name order followsDefault resumesAt
+        next { order step account runtimeId }
+        skipped { order step account standing { state cause } }
+        lastAnswered { runtimeId service model effort account at } }
+    } }|}
+;;
+
+let answer ?(caller = Masc_test_deps.operator_caller ()) config =
+  let response = Graphql_api.handle_query ~config ~caller ~allow_mutations:false ~query () in
+  Yojson.Safe.from_string response.body
+;;
+
+let settings config =
+  let json = answer config in
+  (match member "errors" json with
+   | `Null -> ()
+   | errors -> failf "the query answered with errors: %s" (Yojson.Safe.to_string errors));
+  json |> member "data" |> member "modelSettings"
+;;
+
+let named name rows =
+  match
+    List.find_opt (fun row -> String.equal (row |> member "name" |> to_string) name) (to_list rows)
+  with
+  | Some row -> row
+  | None -> failf "nothing is called %s in %s" name (Yojson.Safe.to_string rows)
+;;
+
+let json = testable Yojson.Safe.pp Yojson.Safe.equal
+let parsed text = Yojson.Safe.from_string text
+
+let runtime id =
+  match Runtime.get_runtime_by_id id with
+  | Some runtime -> runtime
+  | None -> failf "%s is not loaded" id
+;;
+
+let scope id = Runtime_instance.quota_scope_of_runtime (runtime id)
+
+let refuse_credential id =
+  Runtime_credential_refusal.note_refused
+    ~scope:(scope id)
+    ~at:(Unix.gettimeofday ())
+    Runtime_credential_refusal.Credential_rejected
+;;
+
+let forgive id = Runtime_credential_refusal.note_answered ~scope:(scope id)
+let order_of settings name = settings |> member "orders" |> named name
+let keeper_of settings name = settings |> member "keepers" |> named name
+
+let position ?(step = 0) account id =
+  parsed (Printf.sprintf {|{"step":%d,"account":%S,"runtimeId":%S}|} step account id)
+;;
+
+let place ?(step = 0) order account id =
+  parsed (Printf.sprintf {|{"order":%S,"step":%d,"account":%S,"runtimeId":%S}|} order step account id)
+;;
+
+let test_the_account_that_cannot_answer_is_passed_over () =
+  with_settings
+  @@ fun ~config ~config_path:_ ->
+  refuse_credential first;
+  Fun.protect ~finally:(fun () -> forgive first)
+  @@ fun () ->
+  let settings = settings config in
+  let main = settings |> member "orders" |> named "main" in
+  check
+    json
+    "the next account of the step answers"
+    (parsed (Printf.sprintf {|{"step":0,"account":"second","runtimeId":%S}|} second))
+    (member "answersNow" main);
+  check int "an order runs in the cap, not in the window of its model" 300000 (main |> member "window" |> to_int);
+  let step = main |> member "steps" |> index 0 in
+  check
+    (list (triple string bool (option string)))
+    "every account of the step is there, and one that is off has no standing"
+    [ "first", true, Some "BLOCKED_ACCOUNT"
+    ; "second", true, Some "UNVERIFIED"
+    ; "resting", false, None
+    ]
+    (step
+     |> member "calls"
+     |> to_list
+     |> List.map (fun call ->
+       ( call |> member "account" |> to_string
+       , call |> member "enabled" |> to_bool
+       , match member "standing" call with
+         | `Null -> None
+         | standing -> Some (standing |> member "state" |> to_string) )));
+  check
+    (list string)
+    "the account that refused says when"
+    [ "first" ]
+    (settings
+     |> member "services"
+     |> named "claude-code"
+     |> member "accounts"
+     |> to_list
+     |> List.filter (fun account -> member "accountFactNotedAt" account <> `Null)
+     |> List.map (fun account -> account |> member "name" |> to_string));
+  let follower = settings |> member "keepers" |> named "follower" in
+  check
+    json
+    "a Keeper on the order starts where the order answers"
+    (parsed (Printf.sprintf {|{"order":"main","step":0,"account":"second","runtimeId":%S}|} second))
+    (member "next" follower);
+  check
+    json
+    "and says whom it passes over, and why"
+    (parsed
+       {|[{"order":"main","step":0,"account":"first","standing":{"state":"BLOCKED_ACCOUNT","cause":"CREDENTIAL"}}]|})
+    (member "skipped" follower)
+;;
+
+let spend ~resets_at id =
+  Runtime_quota_window.note_exhausted
+    ~scope:(scope id)
+    ~source:Runtime_quota_window.Provider_quota_refused
+    ~resets_at
+;;
+
+let test_a_keeper_goes_on_in_the_spare_order () =
+  with_settings
+  @@ fun ~config ~config_path:_ ->
+  let now = Unix.gettimeofday () in
+  spend ~resets_at:(now +. 7200.) first;
+  spend ~resets_at:(now +. 3600.) second;
+  let read = settings config in
+  let main = read |> member "orders" |> named "main" in
+  check json "an order whose accounts all rest answers nobody" `Null (member "answersNow" main);
+  check
+    (float 1.)
+    "and says when the first of them is called again"
+    (now +. 3600.)
+    (main |> member "resumesAt" |> to_float);
+  let follower = read |> member "keepers" |> named "follower" in
+  check
+    json
+    "its Keeper starts in the spare order"
+    (parsed (Printf.sprintf {|{"order":"backup","step":0,"account":"own","runtimeId":%S}|} own))
+    (member "next" follower);
+  check json "though its own order is still the one it was given" (`String "main")
+    (member "order" follower);
+  check
+    (list (pair string string))
+    "and it names each account it passed over"
+    [ "first", "DEFERRED"; "second", "DEFERRED" ]
+    (follower
+     |> member "skipped"
+     |> to_list
+     |> List.map (fun skip ->
+       ( skip |> member "account" |> to_string
+       , skip |> member "standing" |> member "state" |> to_string )))
+;;
+
+(* A walk holds back only what a provider dated (RFC-provider-path-rest, K1 and
+   K4). *)
+let test_an_undated_rest_only_puts_an_account_last () =
+  with_settings (fun ~config ~config_path:_ ->
+    let throttle id =
+      Runtime_candidate_backpressure.note_rate_limit
+        ~candidate:(runtime id).Runtime_instance.candidate_backpressure
+        ~retry_after:None
+    in
+    throttle first;
+    check json "its sibling is called before it" (position "second" second)
+      (order_of (settings config) "main" |> member "answersNow");
+    throttle second;
+    let main = order_of (settings config) "main" in
+    check json "with nobody else it is called all the same" (position "first" first)
+      (member "answersNow" main);
+    check json "so there is nothing to wait for" `Null (member "resumesAt" main));
+  with_settings
+  @@ fun ~config ~config_path:_ ->
+  let yesterday = Unix.gettimeofday () -. 86400. in
+  List.iter
+    (fun id ->
+       Runtime_quota_window.note_observed_exhausted_at
+         ~now:yesterday
+         ~scope:(scope id)
+         ~source:Runtime_quota_window.Provider_quota_refused)
+    [ first; second ];
+  let main = order_of (settings config) "main" in
+  check json "a quota refused without a date is asked again after its rest" (position "first" first)
+    (member "answersNow" main);
+  check string "though the account has not answered since" "BLOCKED_ACCOUNT"
+    (main |> member "steps" |> index 0 |> member "calls" |> index 0 |> member "standing"
+     |> member "state" |> to_string)
+;;
+
+let test_an_account_that_needs_a_person_is_not_waited_for () =
+  with_settings
+  @@ fun ~config ~config_path:_ ->
+  let release = Unix.gettimeofday () +. 3600. in
+  refuse_credential first;
+  Fun.protect ~finally:(fun () -> List.iter forgive [ first; second ])
+  @@ fun () ->
+  spend ~resets_at:release second;
+  check (float 1.) "the account with a date is waited for" release
+    (order_of (settings config) "main" |> member "resumesAt" |> to_float);
+  refuse_credential second;
+  let main = order_of (settings config) "main" in
+  check json "one that has to log in again does not come back by itself" `Null
+    (member "resumesAt" main);
+  check json "and answers nobody" `Null (member "answersNow" main)
+;;
+
+let test_an_account_without_its_key_is_passed_over () =
+  let keyed =
+    with_part
+      {|endpoint = "http://127.0.0.1:9/v1"
+|}
+      {|endpoint = "http://127.0.0.1:9/v1"
+
+[providers.own.credentials]
+type = "env"
+key = "MASC_TEST_A_KEY_NOBODY_SET"
+|}
+  in
+  let call = {|{ service = "own", model = "big/model:1", temperature = 0.5 },|} in
+  with_settings
+    ~text:
+      (with_part
+         ~text:keyed
+         call
+         (call ^ {|
+  { service = "claude-code", model = "claude-opus-5-6", effort = "high" },|}))
+  @@ fun ~config ~config_path:_ ->
+  let assigned = keeper_of (settings config) "assigned" in
+  check json "the next step answers" (place ~step:1 "backup" "first" first) (member "next" assigned);
+  check
+    json
+    "and the Keeper says which key it misses"
+    (parsed
+       {|[{"order":"backup","step":0,"account":"own","standing":{"state":"BLOCKED_ACCOUNT","cause":"KEY_MISSING"}}]|})
+    (member "skipped" assigned)
+;;
+
+let test_an_undeclared_key_stops_the_walk () =
+  let text = with_part "[providers.own]" "[providers.glm-coding]" in
+  let text = with_part ~text "[runtime.services.own.models." "[runtime.services.glm-coding.models." in
+  let call = {|{ service = "own", model = "big/model:1", temperature = 0.5 },|} in
+  with_settings
+    ~text:
+      (with_part
+         ~text
+         call
+         ({|{ service = "glm-coding", model = "big/model:1", temperature = 0.5 },|} ^ {|
+  { service = "claude-code", model = "claude-opus-5-6", effort = "high" },|}))
+  @@ fun ~config ~config_path:_ ->
+  let check_stopped () =
+    let view = settings config in
+    let backup = order_of view "backup" in
+    let assigned = keeper_of view "assigned" in
+    check json "order has no answer" `Null (member "answersNow" backup);
+    check json "order has no resumption" `Null (member "resumesAt" backup);
+    check json "Keeper has no next account" `Null (member "next" assigned);
+    check json "Keeper has no resumption" `Null (member "resumesAt" assigned);
+    check json "neither account was passed over" (`List []) (member "skipped" assigned)
+  in
+  check_stopped ();
+  let resets_at = Unix.gettimeofday () +. 3600. in
+  List.iter (spend ~resets_at) [ first; second ];
+  check_stopped ()
+;;
+
+(* A Keeper calls again itself what it saw fail, and the others call it last. *)
+let test_a_failure_is_read_as_the_keeper_reads_it () =
+  with_settings
+  @@ fun ~config ~config_path:_ ->
+  Runtime_candidate_backpressure.note_failed_attempt
+    ~candidate:(runtime first).Runtime_instance.candidate_backpressure
+    ~failure:Server_error
+    ~recorded_by:(Runtime_candidate_backpressure.keeper_recorder ~keeper_name:"follower");
+  let settings = settings config in
+  check json "the order is answered by the next account" (position "second" second)
+    (order_of settings "main" |> member "answersNow");
+  check json "the Keeper that saw it fail starts there again" (place "main" "first" first)
+    (keeper_of settings "follower" |> member "next")
+;;
+
+(* What an account that refuses a turn leaves is put in order as any walk puts
+   it, with the Keeper's own marks. *)
+let test_a_refusal_ends_the_favour_of_its_own_marks () =
+  with_settings
+  @@ fun ~config ~config_path:_ ->
+  refuse_credential first;
+  Fun.protect ~finally:(fun () -> forgive first)
+  @@ fun () ->
+  Runtime_candidate_backpressure.note_failed_attempt
+    ~candidate:(runtime second).Runtime_instance.candidate_backpressure
+    ~failure:Server_error
+    ~recorded_by:(Runtime_candidate_backpressure.keeper_recorder ~keeper_name:"follower");
+  let follower = keeper_of (settings config) "follower" in
+  check json "the spare order answers before the account it saw fail" (place "backup" "own" own)
+    (member "next" follower);
+  check (list string) "and both accounts of its order are passed over" [ "first"; "second" ]
+    (follower
+     |> member "skipped"
+     |> to_list
+     |> List.map (fun skip -> skip |> member "account" |> to_string))
+;;
+
+let test_an_order_names_only_the_fusion_seats_on_it () =
+  with_settings
+    ~text:
+      (settings_text
+       ^ {|
+[fusion.presets.trio]
+panel = ["main", "main"]
+judge = "backup"
+|})
+  @@ fun ~config ~config_path:_ ->
+  let settings = settings config in
+  let seats order =
+    order_of settings order |> member "fusionSeats" |> to_list |> List.map to_string
+  in
+  check (list string) "two seats of one kind are told once" [ "trio.panel" ] (seats "main");
+  check (list string) "and the seat of another order is not told" [ "trio.judge" ] (seats "backup")
+;;
+
+let test_a_keeper_on_no_order_says_nothing_of_who_answers () =
+  with_settings
+    ~text:(with_part {|assigned = "backup"|} (Printf.sprintf "assigned = %S" own))
+  @@ fun ~config ~config_path:_ ->
+  let assigned = keeper_of (settings config) "assigned" in
+  check
+    (list json)
+    "it has no order, though the spare order calls the same runtime"
+    [ `Null; `Null; `Null; `List [] ]
+    (List.map (fun field -> member field assigned) [ "order"; "next"; "resumesAt"; "skipped" ])
+;;
+
+let test_the_last_answer_names_the_model_while_the_settings_have_it () =
+  with_settings
+  @@ fun ~config ~config_path:_ ->
+  let last_answer runtime_id ~at =
+    Keeper_turn_pulse.note_answer
+      ~base_path:config.Workspace.base_path
+      ~keeper_name:"follower"
+      ~at
+      ~runtime_id;
+    let answer = keeper_of (settings config) "follower" |> member "lastAnswered" in
+    List.map (fun field -> member field answer) [ "runtimeId"; "service"; "model"; "effort"; "account" ]
+  in
+  let now = Unix.gettimeofday () in
+  check
+    (list json)
+    "a runtime the settings have"
+    [ `String first; `String "claude-code"; `String "claude-opus-5-6"; `String "high"; `String "first" ]
+    (last_answer first ~at:now);
+  check
+    (list json)
+    "one they no longer have is only its id"
+    [ `String "gone.model-high"; `Null; `Null; `Null; `Null ]
+    (last_answer "gone.model-high" ~at:(now +. 1.))
+;;
+
+(* A turn is built for the windows of its own order. *)
+let test_a_narrow_spare_is_not_gone_on_into () =
+  let unreached settings order =
+    settings
+    |> member "orders"
+    |> named order
+    |> member "spareUnreached"
+    |> to_list
+    |> List.map to_int
+  in
+  with_settings (fun ~config ~config_path:_ ->
+    check (list int) "a spare as wide as the order is" [] (unreached (settings config) "main"));
+  with_settings ~text:(with_part "max-context = 524288" "max-context = 262144")
+  @@ fun ~config ~config_path:_ ->
+  let now = Unix.gettimeofday () in
+  List.iter (spend ~resets_at:(now +. 3600.)) [ first; second ];
+  let settings = settings config in
+  check (list int) "the step of the spare a turn of the order does not fit" [ 0 ]
+    (unreached settings "main");
+  check (list int) "which the spare order itself walks" [] (unreached settings "backup");
+  let follower = settings |> member "keepers" |> named "follower" in
+  check json "its Keeper waits" `Null (member "next" follower);
+  check (float 1.) "for its own order" (now +. 3600.) (follower |> member "resumesAt" |> to_float)
+;;
+
+let test_what_the_file_says_of_accounts_and_models () =
+  with_settings
+  @@ fun ~config ~config_path:_ ->
+  let settings = settings config in
+  let claude = settings |> member "services" |> named "claude-code" in
+  check string "a client is called by its own name" "Claude Code" (claude |> member "label" |> to_string);
+  check string "and is one" "CLIENT" (claude |> member "kind" |> to_string);
+  check
+    (list (triple string (option int) string))
+    "the accounts come in their order, and the one no order takes comes last"
+    [ "first", Some 0, "SUBSCRIPTION"
+    ; "second", Some 1, "SUBSCRIPTION"
+    ; "resting", Some 2, "SUBSCRIPTION"
+    ; "apart", None, "SUBSCRIPTION"
+    ]
+    (claude
+     |> member "accounts"
+     |> to_list
+     |> List.map (fun account ->
+       ( account |> member "name" |> to_string
+       , account |> member "place" |> to_int_option
+       , account |> member "billing" |> to_string )));
+  let own_service = settings |> member "services" |> named "own" in
+  check
+    string
+    "a server on this machine costs nothing"
+    "LOCAL"
+    (own_service |> member "accounts" |> index 0 |> member "billing" |> to_string);
+  check
+    json
+    "a model only the file knows is offered as the file describes it"
+    (parsed
+       {|[{"model":"big/model:1","window":524288,"efforts":null,"thinkingSwitch":false,"takesTools":true,"takesImages":null,"makesImages":null,"described":true}]|})
+    (member "offers" own_service);
+  let backup = settings |> member "orders" |> named "backup" in
+  check
+    json
+    "a step gives back the values it sends"
+    (parsed {|[{"key":"temperature","valueJson":"0.5"}]|})
+    (backup |> member "steps" |> index 0 |> member "request");
+  let assigned = settings |> member "keepers" |> named "assigned" in
+  check bool "a Keeper given an order does not follow the default" false
+    (assigned |> member "followsDefault" |> to_bool);
+  check string "and starts in it" own
+    (assigned |> member "next" |> member "runtimeId" |> to_string)
+;;
+
+(* The catalog of a new build can refuse a step the file has. *)
+let test_a_step_the_server_goes_past_says_why () =
+  let steps effort =
+    Printf.sprintf {|{ service = "claude-code", model = "claude-opus-5-6", effort = %S },|} effort
+  in
+  with_settings ~text:(with_part (steps "high") (steps "minimal" ^ "\n  " ^ steps "high"))
+  @@ fun ~config ~config_path:_ ->
+  let main = settings config |> member "orders" |> named "main" in
+  match main |> member "steps" |> to_list with
+  | [ refused; good ] ->
+    (match member "refusal" refused with
+     | `String reason ->
+       check bool ("the reason says what the model takes: " ^ reason) true
+         (Astring.String.is_infix ~affix:"takes one of" reason)
+     | other -> failf "no reason: %s" (Yojson.Safe.to_string other));
+    check json "nobody runs it, so it has no window" `Null (member "window" refused);
+    check
+      (list json)
+      "and no account of it can be called"
+      [ `Null; `Null; `Null ]
+      (refused |> member "calls" |> to_list |> List.map (member "standing"));
+    check json "the next step has none" `Null (member "refusal" good);
+    check int "and answers" 1 (main |> member "answersNow" |> member "step" |> to_int)
+  | steps -> failf "%d steps" (List.length steps)
+;;
+
+let test_a_file_changed_outside_says_so () =
+  with_settings
+  @@ fun ~config ~config_path ->
+  let revision text =
+    Runtime.config_source_revision_to_string (Runtime.config_source_revision_of_text text)
+  in
+  let before = settings config in
+  check string "the text the server runs" (revision settings_text) (before |> member "revision" |> to_string);
+  check json "is the one on disk" `Null (member "changedRevision" before);
+  let edited = settings_text ^ "# written by hand\n" in
+  write config_path edited;
+  let after = settings config in
+  check string "the server goes on with what it loaded" (revision settings_text)
+    (after |> member "revision" |> to_string);
+  check json "and names the text it has not read" (`String (revision edited))
+    (member "changedRevision" after)
+;;
+
+let test_only_the_operator_reads_it () =
+  with_settings
+  @@ fun ~config ~config_path:_ ->
+  let worker =
+    { (Masc_test_deps.operator_caller ()) with
+      Auth_gate.role = Masc_domain.Worker
+    ; narrowing = Auth.Unnarrowed
+    }
+  in
+  check
+    (list string)
+    "a worker is refused"
+    [ "FORBIDDEN" ]
+    (answer ~caller:worker config
+     |> member "errors"
+     |> to_list
+     |> List.map (fun error -> error |> member "extensions" |> member "code" |> to_string))
+;;
+
+let () =
+  run
+    "graphql_models"
+    [ ( "modelSettings"
+      , [ test_case
+            "the account that cannot answer is passed over"
+            `Quick
+            test_the_account_that_cannot_answer_is_passed_over
+        ; test_case
+            "a Keeper goes on in the spare order"
+            `Quick
+            test_a_keeper_goes_on_in_the_spare_order
+        ; test_case
+            "an undated rest only puts an account last"
+            `Quick
+            test_an_undated_rest_only_puts_an_account_last
+        ; test_case
+            "an account that needs a person is not waited for"
+            `Quick
+            test_an_account_that_needs_a_person_is_not_waited_for
+        ; test_case
+            "an account without its key is passed over"
+            `Quick
+            test_an_account_without_its_key_is_passed_over
+        ; test_case
+            "an undeclared key stops the walk"
+            `Quick
+            test_an_undeclared_key_stops_the_walk
+        ; test_case
+            "a failure is read as the Keeper reads it"
+            `Quick
+            test_a_failure_is_read_as_the_keeper_reads_it
+        ; test_case
+            "a refusal ends the favour of its own marks"
+            `Quick
+            test_a_refusal_ends_the_favour_of_its_own_marks
+        ; test_case
+            "an order names only the Fusion seats on it"
+            `Quick
+            test_an_order_names_only_the_fusion_seats_on_it
+        ; test_case
+            "a Keeper on no order says nothing of who answers"
+            `Quick
+            test_a_keeper_on_no_order_says_nothing_of_who_answers
+        ; test_case
+            "the last answer names the model while the settings have it"
+            `Quick
+            test_the_last_answer_names_the_model_while_the_settings_have_it
+        ; test_case
+            "a narrow spare is not gone on into"
+            `Quick
+            test_a_narrow_spare_is_not_gone_on_into
+        ; test_case
+            "what the file says of accounts and models"
+            `Quick
+            test_what_the_file_says_of_accounts_and_models
+        ; test_case
+            "a step the server goes past says why"
+            `Quick
+            test_a_step_the_server_goes_past_says_why
+        ; test_case
+            "a file changed outside says so"
+            `Quick
+            test_a_file_changed_outside_says_so
+        ; test_case "only the operator reads it" `Quick test_only_the_operator_reads_it
+        ] )
+    ]
+;;

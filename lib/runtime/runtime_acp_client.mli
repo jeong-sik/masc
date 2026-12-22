@@ -19,6 +19,10 @@ type driver =
 
 val all_drivers : driver list
 val driver_to_string : driver -> string
+
+val driver_label : driver -> string
+(** What the client calls itself. *)
+
 val driver_of_string : string -> driver option
 
 (** Where a host of a driver keeps the sessions it saves. *)

@@ -1,6 +1,7 @@
-(* What loading says of [runtime.orders] against the catalog: every step names
-   a service that exists, a model whose window somebody states, and an effort
-   the model takes (RFC models-are-accounts-and-orders, D4, D5 and D8). *)
+(* What loading says of the steps of a file against the catalog: every one
+   names a service that exists, a model whose window somebody states, and an
+   effort the model takes (RFC models-are-accounts-and-orders, D4, D5, D7 and
+   D8). *)
 
 open Alcotest
 
@@ -238,6 +239,92 @@ let test_a_binding_keeps_to_the_client's_window () =
               [runtime]\ndefault = \"codex-one.short\"\n")))
 ;;
 
+(* The same faults, sent to the job and its step or to the seat. *)
+let test_a_fault_names_its_job_or_seat () =
+  let librarian = "runtime.exact_output_lanes.librarian_exact" in
+  check
+    (list string)
+    "every fault at once, a job that is off included"
+    [ librarian ^ ".steps.2.service"
+    ; librarian ^ ".steps.3.model"
+    ; librarian ^ ".steps.4.effort"
+    ; "runtime.exact_output_lanes.verifier_exact.steps.1.model"
+    ; "runtime.media.vision_reader.effort"
+    ]
+    (refused
+       (config [ roomy ]
+        ^ Printf.sprintf
+            {|
+[runtime.exact_output_lanes.librarian_exact]
+steps = [
+  { %s },
+  { service = "nobody", model = "roomy" },
+  { service = "own", model = "short" },
+  { %s, effort = "high" },
+]
+
+[runtime.exact_output_lanes.verifier_exact]
+enabled = false
+steps = [{ service = "claude-code", model = "unheard-of" }]
+
+[runtime.media]
+vision_reader = { %s, effort = "medium" }
+|}
+            roomy
+            short
+            wired));
+  check
+    (list string)
+    "a window below the client's least"
+    [ librarian ^ ".steps.1" ]
+    (refused
+       (accounts
+        ^ Printf.sprintf "[runtime]\nmax-context = 50000\n[%s]\nsteps = [{ %s }]\n" librarian roomy))
+;;
+
+(* Each call of a job starts a client process, and the account says how many
+   may run. One that is off starts none. *)
+let test_a_job_starts_a_client_within_its_seats () =
+  let text seats =
+    Printf.sprintf
+      {|
+[providers.resting]
+protocol = "claude-code"
+command = "claude"
+enabled = false
+
+[providers.subscription]
+protocol = "claude-code"
+command = "claude"
+%s
+[runtime]
+default = "subscription.roomy"
+
+[runtime.services.claude-code]
+accounts = ["resting", "subscription"]
+
+[runtime.exact_output_lanes.librarian_exact]
+steps = [{ %s }]
+|}
+      seats
+      roomy
+  in
+  (match load (text "") with
+   | Error (Runtime_config_error.Exact_lane_cli_slot_seats_undeclared undeclared) ->
+     check
+       string
+       "the refusal names the key of the account"
+       "providers.subscription.max-concurrent"
+       (Runtime_config_error.error_of_undeclared_seats undeclared).path
+   | Error failure -> failf "refused for another reason: %s" (describe failure)
+   | Ok _ -> fail "a job was given a client with no seats");
+  check
+    (list (pair string int))
+    "with seats the job has its runtime"
+    [ "subscription.roomy", 1000000 ]
+    (windows (text "max-concurrent = 2\n"))
+;;
+
 let test_a_step_is_judged_before_its_account_comes () =
   check
     (list string)
@@ -296,9 +383,11 @@ let () =
   let case name test = test_case name `Quick (with_catalog test) in
   run
     "runtime_order_admission"
-    [ ( "orders against the catalog"
+    [ ( "steps against the catalog"
       , [ case "each service has its own window" test_each_service_has_its_own_window
         ; case "a fault names its step" test_a_fault_names_its_step
+        ; case "a fault names its job or seat" test_a_fault_names_its_job_or_seat
+        ; case "a job starts a client within its seats" test_a_job_starts_a_client_within_its_seats
         ; case "a step is judged before its account comes" test_a_step_is_judged_before_its_account_comes
         ; case "Claude Code has levels of its own" test_claude_code_has_levels_of_its_own
         ; case "an ACP step waits for its session" test_an_acp_step_waits_for_its_session

@@ -347,11 +347,21 @@ let test_what_has_no_replacement_is_refused () =
       Alcotest.(check string) what (R.error_message expected) (R.error_message e))
     cases
 
+let sol = {|service = "codex", model = "gpt-6.2-sol"|}
+let opus = {|service = "claude-code", model = "claude-opus-5-6"|}
+
+let two_clients =
+  "[providers.claude]\nprotocol = \"claude-code\"\ncommand = \"claude\"\n\n\
+   [providers.codex]\nprotocol = \"codex-app-server\"\ncommand = \"codex\"\n"
+
+let listing table steps =
+  Printf.sprintf "\n[%s]\nsteps = [%s]\n" table
+    (String.concat ", " (List.map (Printf.sprintf "{ %s }") steps))
+
 (* An order calls the accounts of a service without naming their runtimes, so
    an account goes unless a list of the orders still names it. *)
 let test_an_order_keeps_the_accounts_it_lists () =
-  let sol = {|service = "codex", model = "gpt-6.2-sol"|} in
-  let order steps = "\n[runtime.orders.main]\nsteps = [" ^ String.concat ", " (List.map (Printf.sprintf "{ %s }") steps) ^ "]\n" in
+  let order = listing "runtime.orders.main" in
   let listed lists text =
     Alcotest.(check string) "the refusal names the lists to edit"
       (R.error_message (R.Listed_in lists))
@@ -362,17 +372,34 @@ let test_an_order_keeps_the_accounts_it_lists () =
      ^ order [ sol ]);
   listed [ "runtime.orders.main.steps.1.accounts" ]
     (fixture ^ order [ sol ^ {|, accounts = ["codex_acct1"]|} ]);
-  let only_claude =
-    "[providers.claude]\nprotocol = \"claude-code\"\ncommand = \"claude\"\n\n\
-     [providers.codex]\nprotocol = \"codex-app-server\"\ncommand = \"codex\"\n"
-  in
-  let opus = {|service = "claude-code", model = "claude-opus-5-6"|} in
-  let config = loaded (removed ~text:(only_claude ^ order [ opus; sol ]) "claude").text in
+  let config = loaded (removed ~text:(two_clients ^ order [ opus; sol ]) "claude").text in
   Alcotest.(check (list string)) "the step stays, and the next one answers"
     [ "codex.gpt-6.2-sol" ] (lane config "main");
-  (match refused ~text:(only_claude ^ order [ opus ]) "claude" with
+  (match refused ~text:(two_clients ^ order [ opus ]) "claude" with
    | R.Rejected [ { path = "runtime.orders.main"; _ } ] -> ()
    | other -> Alcotest.failf "not refused at the order: %s" (R.error_message other))
+
+let test_a_job_and_a_seat_keep_the_accounts_they_list () =
+  let librarian = "runtime.exact_output_lanes.librarian_exact" in
+  let reads_images = Printf.sprintf "\n[runtime.media]\nvision_reader = { %s }\n" in
+  let by_name = sol ^ {|, accounts = ["codex"]|} in
+  Alcotest.(check string) "the refusal names every step to edit"
+    (R.error_message
+       (R.Listed_in [ librarian ^ ".steps.2.accounts"; "runtime.media.vision_reader.accounts" ]))
+    (R.error_message
+       (refused ~text:(two_clients ^ listing librarian [ opus; by_name ] ^ reads_images by_name)
+          "codex"));
+  let config = loaded (removed ~text:(two_clients ^ listing librarian [ opus; sol ]) "claude").text in
+  Alcotest.(check (list (list string))) "the job goes on with its next step"
+    [ [ "codex.gpt-6.2-sol" ] ]
+    (List.map (fun (lane : S.exact_output_lane_decl) -> lane.slot_ids) config.exact_output_lane_decls);
+  List.iter
+    (fun (place, text) ->
+      match refused ~text:(two_clients ^ text) "claude" with
+      | R.Rejected [ { path; _ } ] ->
+        Alcotest.(check string) "nobody would be left to answer" place path
+      | other -> Alcotest.failf "not refused at %s: %s" place (R.error_message other))
+    [ librarian, listing librarian [ opus ]; "runtime.media.vision_reader", reads_images opus ]
 
 (* A default or an assignment names a lane before a runtime, so a lane
    spelled like one of the account's runtimes is not the account's. *)
@@ -473,6 +500,8 @@ let () =
             test_an_addon_exact_lane_loses_the_account
         ; Alcotest.test_case "an order keeps the accounts it lists" `Quick
             test_an_order_keeps_the_accounts_it_lists
+        ; Alcotest.test_case "a job and a seat keep the accounts they list" `Quick
+            test_a_job_and_a_seat_keep_the_accounts_they_list
         ; Alcotest.test_case "what has no replacement is refused" `Quick
             test_what_has_no_replacement_is_refused
         ; Alcotest.test_case "a lane named like its runtime keeps its routes" `Quick

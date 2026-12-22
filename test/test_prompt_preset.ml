@@ -791,6 +791,22 @@ let test_runtime_text_carries_addon_lanes () =
       "team.quiz", "[runtime.addon_exact_lanes.\"team.quiz\".author]" ]
 ;;
 
+(* The runtime ids of such a job come from its steps. A preset that kept them
+   as slots would write them beside the steps. *)
+let test_a_job_that_lists_steps_is_not_captured () =
+  let source =
+    runtime_fixture
+    ^ "\n[runtime.exact_output_lanes.verifier_exact]\n\
+       steps = [{ service = \"openai\", model = \"other\" }]\n"
+  in
+  match Preset.runtime_of_text source with
+  | Error message -> Alcotest.fail message
+  | Ok (_, lanes) ->
+    Alcotest.(check (list string)) "only the jobs that list slots"
+      [ "librarian_exact"; "hitl_auto_judge" ]
+      (List.map (fun (lane : Preset.lane) -> Preset.lane_key lane.owner) lanes)
+;;
+
 (* A recorded request setting restores its value or explicit absence. A setting
    the snapshot did not record is left alone, and surrounding lane notes stay. *)
 let recorded_value = function
@@ -1666,6 +1682,8 @@ let () =
             test_runtime_text_transform
         ; Alcotest.test_case "the runtime.toml text carries add-on lanes" `Quick
             test_runtime_text_carries_addon_lanes
+        ; Alcotest.test_case "a job that lists steps is not captured" `Quick
+            test_a_job_that_lists_steps_is_not_captured
         ; Alcotest.test_case "the runtime.toml text carries the lane request settings" `Quick
             test_runtime_text_carries_the_lane_request_settings
         ; Alcotest.test_case "saved lane settings restore; unrecorded settings preserve current values" `Quick

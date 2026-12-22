@@ -1,5 +1,6 @@
-(* [runtime.orders]: a step names a service and a model, and the accounts of
-   that service answer it (RFC models-are-accounts-and-orders, D2 to D6). *)
+(* A step names a service and a model, and the accounts of that service answer
+   it: in an order, in an internal job and in a media seat (RFC
+   models-are-accounts-and-orders, D2 to D7). *)
 
 open Alcotest
 module Schema = Runtime_schema
@@ -63,13 +64,17 @@ let used =
   "[runtime.services.claude-code]\naccounts = [\"second\", \"first\"]\nstart = \"by_keeper\"\n"
 ;;
 
-let order ?(id = "main") ?(head = "") steps =
+let listing ?(head = "") table steps =
   Printf.sprintf
-    "[runtime.orders.%s]\n%ssteps = [\n%s]\n"
-    id
+    "[%s]\n%ssteps = [\n%s]\n"
+    table
     head
     (String.concat "" (List.map (fun step -> "  { " ^ step ^ " },\n") steps))
 ;;
+
+let order ?(id = "main") ?head steps = listing ?head ("runtime.orders." ^ id) steps
+let librarian = "runtime.exact_output_lanes.librarian_exact"
+let reads_images step = Printf.sprintf "[runtime.media]\nvision_reader = { %s }\n" step
 
 let opus = {|service = "claude-code", model = "claude-opus-5-6", effort = "high"|}
 let own = {|service = "own", model = "big/model:1"|}
@@ -97,6 +102,17 @@ let spec (binding : Schema.binding) =
 ;;
 
 let window config id = (binding config id).max_context
+
+let job (config : Schema.config) key =
+  match
+    List.find_opt
+      (fun (job : Schema.exact_output_lane_decl) ->
+         String.equal (Schema.exact_lane_key job.owner) key)
+      config.exact_output_lane_decls
+  with
+  | Some job -> job
+  | None -> failf "no job is called %s" key
+;;
 
 let test_a_model_is_written_once_for_every_account () =
   let config = loaded (three_accounts ^ used ^ order [ opus; own ]) in
@@ -252,7 +268,7 @@ let test_a_walk_calls_a_runtime_once () =
     (list string)
     "a step whose accounts were all called above is not one nobody answers"
     []
-    (List.map fst (Runtime_config_validation.steps_nobody_answers repeated.orders))
+    (List.map fst (Runtime_config_validation.steps_nobody_answers repeated))
 ;;
 
 let test_a_step_waits_for_its_account () =
@@ -270,7 +286,7 @@ let test_a_step_waits_for_its_account () =
        [ "runtime.orders.main.steps.1", "codex" ]
        (List.map
           (fun (step, service) -> step, Runtime_service.name service)
-          (Runtime_config_validation.steps_nobody_answers config.orders));
+          (Runtime_config_validation.steps_nobody_answers config));
      check (list string) "the next one answers" [ "own.big-model-1" ] (called answering)
    | _ -> fail "the order lost a step");
   refused_at
@@ -454,12 +470,114 @@ let test_a_client's_name_is_the_client's () =
     (account ^ own_server ^ order [ own ])
 ;;
 
-let test_a_cap_needs_an_order () =
+let test_a_cap_needs_a_step () =
+  let cap = "[runtime]\nmax-context = 100000\n" in
+  refused_at "a cap no step reads" ~path:"runtime.max-context" ~saying:"steps" (own_server ^ cap);
+  List.iter
+    (fun (label, steps) ->
+       check
+         (option int)
+         label
+         (Some 100000)
+         (window (loaded (own_server ^ cap ^ steps)) "own.big-model-1"))
+    [ "it holds for a job", listing librarian [ own ]; "and for a media seat", reads_images own ]
+;;
+
+(* The walk of a job is the calls of its steps, and a model an order also asks
+   for is called by the same runtime. *)
+let test_a_job_calls_its_steps_in_turn () =
+  let config =
+    loaded
+      (three_accounts
+       ^ used
+       ^ order [ opus ]
+       ^ listing librarian ~head:"max_output_tokens = 8000\n" [ own; opus ]
+       ^ listing {|runtime.addon_exact_lanes."operator-quiz".author|} [ opus ])
+  in
+  let claude = [ "second.claude-opus-5-6-high"; "first.claude-opus-5-6-high" ] in
+  check
+    (list string)
+    "every account of a step before the next step"
+    ("own.big-model-1" :: claude)
+    (job config "librarian_exact").slot_ids;
+  check (list string) "a job of an add-on" claude (job config "operator-quiz/author").slot_ids;
+  check int "each runtime is made once" 3 (List.length config.bindings)
+;;
+
+let test_a_media_seat_calls_one_account () =
+  let config =
+    loaded
+      (claude_account "first" ~extra:"enabled = false\n"
+       ^ claude_account "second"
+       ^ claude_account "third"
+       ^ own_server
+       ^ "[runtime.services.claude-code]\naccounts = [\"first\", \"second\", \"third\"]\n"
+       ^ reads_images opus
+       ^ "image_generator = \"own.painter\"\n")
+  in
+  check
+    (option string)
+    "the first that is on"
+    (Some "second.claude-opus-5-6-high")
+    config.media.vision_reader;
+  check
+    (option string)
+    "the other seat names a runtime"
+    (Some "own.painter")
+    config.media.image_generator
+;;
+
+let test_a_job_names_its_models_one_way () =
+  let refuse key line =
+    refused_at
+      (key ^ " beside steps")
+      ~path:(librarian ^ "." ^ key)
+      ~saying:key
+      (own_server ^ listing librarian ~head:(line ^ "\n") [ own ])
+  in
+  refuse "slots" {|slots = ["own.small"]|};
+  refuse "thinking" "thinking = false"
+;;
+
+let test_a_job_that_is_on_needs_an_account () =
+  let codex = {|service = "codex", model = "gpt-6.2-sol"|} in
+  let off = own_account ~extra:"enabled = false\n" () ^ own_model () in
   refused_at
-    "a cap no order reads"
-    ~path:"runtime.max-context"
-    ~saying:"[runtime.orders]"
-    (own_server ^ "[runtime]\nmax-context = 400000\n")
+    "a job of a service nobody has"
+    ~path:librarian
+    ~saying:"codex"
+    (own_server ^ listing librarian [ codex ]);
+  refused_at
+    "a job whose account is off, named or not"
+    ~path:librarian
+    ~saying:"own"
+    (off ^ listing librarian [ own; own ^ {|, accounts = ["own"]|} ]);
+  refused_at
+    "a media seat whose account is off"
+    ~path:"runtime.media.vision_reader"
+    ~saying:"own"
+    (off ^ reads_images own);
+  let idle = loaded (off ^ listing librarian ~head:"enabled = false\n" [ own; codex ]) in
+  check int "a job that is off keeps its steps" 2 (List.length (job idle "librarian_exact").steps);
+  check
+    (list string)
+    "and the load has nothing to say of them"
+    []
+    (List.map fst (Runtime_config_validation.steps_nobody_answers idle))
+;;
+
+let test_refusals_name_the_job_or_the_seat () =
+  let wrong = own ^ {|, effort = "huge"|} in
+  refused_at
+    "a step of a job"
+    ~path:(librarian ^ ".steps.2.effort")
+    ~saying:"huge"
+    (own_server ^ listing librarian [ own; wrong ]);
+  refused_at
+    "the step of a media seat"
+    ~path:"runtime.media.vision_reader.effort"
+    ~saying:"huge"
+    (own_server ^ reads_images wrong)
 ;;
 
 let () =
@@ -482,7 +600,20 @@ let () =
         ; test_case "refusals name the step" `Quick test_refusals_name_the_step
         ; test_case "a name means one thing" `Quick test_a_name_means_one_thing
         ; test_case "a client's name is the client's" `Quick test_a_client's_name_is_the_client's
-        ; test_case "a cap needs an order" `Quick test_a_cap_needs_an_order
+        ; test_case "a cap needs a step" `Quick test_a_cap_needs_a_step
+        ] )
+    ; ( "jobs and media seats"
+      , [ test_case "a job calls its steps in turn" `Quick test_a_job_calls_its_steps_in_turn
+        ; test_case "a media seat calls one account" `Quick test_a_media_seat_calls_one_account
+        ; test_case "a job names its models one way" `Quick test_a_job_names_its_models_one_way
+        ; test_case
+            "a job that is on needs an account"
+            `Quick
+            test_a_job_that_is_on_needs_an_account
+        ; test_case
+            "refusals name the job or the seat"
+            `Quick
+            test_refusals_name_the_job_or_the_seat
         ] )
     ]
 ;;

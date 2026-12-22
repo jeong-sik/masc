@@ -172,6 +172,14 @@ module Cache_usage = struct
   let empty = { read = Absent; creation = Absent }
   let invalid = { read = Invalid; creation = Invalid }
 
+  let timing json = nested json "timings" "cache_n"
+  let timing_count json = value (timing json)
+
+  let anthropic_input ~exclusive ~creation ~read =
+    let add = Json_util.saturating_add_non_negative in
+    add exclusive (add creation read)
+  ;;
+
   let chat_fields usage =
     { read = agree (count usage "prompt_cache_hit_tokens")
                (nested usage "prompt_tokens_details" "cached_tokens")
@@ -251,10 +259,13 @@ module Token_usage = struct
     ; output : int field
     ; reasoning : int field
     ; cache : Cache_usage.counts
+    ; timing : int field
     }
 
-  let empty = { input = Absent; output = Absent; reasoning = Absent; cache = Cache_usage.empty }
-  let invalid = { input = Invalid; output = Invalid; reasoning = Invalid; cache = Cache_usage.invalid }
+  let empty =
+    { input = Absent; output = Absent; reasoning = Absent; cache = Cache_usage.empty; timing = Absent }
+  let invalid =
+    { input = Invalid; output = Invalid; reasoning = Invalid; cache = Cache_usage.invalid; timing = Invalid }
 
   let details json name = nested json name "reasoning_tokens"
 
@@ -264,6 +275,13 @@ module Token_usage = struct
       | Openai_chat | Glm_chat ->
         (match json with `List (first :: _) -> first | _ -> json)
       | Anthropic_messages | Openai_responses | Ollama_chat | Gemini_generate_content -> json
+    in
+    let previous = match codec with
+      | Openai_chat | Glm_chat ->
+        (match Cache_usage.timing envelope with
+         | Absent -> previous
+         | (Reported _ | Invalid) as timing -> { previous with timing })
+      | Anthropic_messages | Openai_responses | Gemini_generate_content | Ollama_chat -> previous
     in
     let usage = match codec with
       | Gemini_generate_content -> member "usageMetadata" envelope
@@ -279,18 +297,21 @@ module Token_usage = struct
       (match codec with
        | Openai_chat | Glm_chat ->
          { cache
+         ; timing = previous.timing
          ; input = replace previous.input (aliases fields "prompt_tokens" "input_tokens")
          ; output = replace previous.output (aliases fields "completion_tokens" "output_tokens")
          ; reasoning = replace previous.reasoning (details fields "completion_tokens_details")
          }
        | Anthropic_messages | Openai_responses ->
          { cache
+         ; timing = previous.timing
          ; input = replace previous.input (count fields "input_tokens")
          ; output = replace previous.output (count fields "output_tokens")
          ; reasoning = replace previous.reasoning (details fields "output_tokens_details")
          }
        | Gemini_generate_content ->
          { cache
+         ; timing = previous.timing
          ; input = replace previous.input (count fields "promptTokenCount")
          ; output = replace previous.output (count fields "candidatesTokenCount")
          ; reasoning = replace previous.reasoning (count fields "thoughtsTokenCount")
@@ -298,17 +319,62 @@ module Token_usage = struct
        | Ollama_chat ->
          (* Each reading is a snapshot, including a cache-only one. *)
          { cache
+         ; timing = previous.timing
          ; input = count fields "prompt_eval_count"
          ; output = count fields "eval_count"
          ; reasoning = Absent
          })
   ;;
 
+  let prefill_cache_hit observed response =
+    match Types.cache_hit response, observed.timing with
+    | Some _ as hit, _ -> hit
+    | None, Reported n
+      when Option.is_none response.usage && observed.cache.read = Absent ->
+      (* Native timing-only frames describe actual prefill activity even
+         when no prompt count exists to attribute tokens to billing. *)
+      Some (n > 0)
+    | None, _ -> None
+  ;;
+
   let attach codec observed (response : Types.api_response) =
+    let base = Option.value response.telemetry ~default:Types.default_inference_telemetry in
+    let cache_n = value observed.timing in
+    let timings, reported_cache_usage =
+      match codec with
+      | Ollama_chat ->
+        (* Ollama_wire resolves inclusive and exclusive cache counts from
+           a whole reading, including cache-only observations. *)
+        base.timings, base.reported_cache_usage
+      | Openai_chat | Glm_chat ->
+        let timings = Option.map (fun (t : Types.inference_timings) -> { t with cache_n })
+            base.timings in
+        timings,
+        Some (Cache_usage.resolve ?cache_n ?input_tokens:(value observed.input) observed.cache)
+      | Anthropic_messages | Openai_responses | Gemini_generate_content ->
+        base.timings, Some (Cache_usage.resolve observed.cache)
+    in
+    let usage =
+      match response.usage, reported_cache_usage with
+      | Some u, Some captured ->
+        let cache_read_input_tokens = Option.value captured.cache_read_input_tokens ~default:0 in
+        let cache_creation_input_tokens = Option.value captured.cache_creation_input_tokens ~default:0 in
+        let input_tokens =
+          match codec with
+          | Anthropic_messages ->
+            (* All three counters are cumulative and can change on distinct
+               frames. Normalize the final exclusive input exactly once. *)
+            Cache_usage.anthropic_input ~exclusive:(Option.value (value observed.input) ~default:0)
+              ~creation:cache_creation_input_tokens ~read:cache_read_input_tokens
+          | Openai_chat | Glm_chat | Ollama_chat | Gemini_generate_content | Openai_responses ->
+            u.input_tokens
+        in
+        Some { u with input_tokens; cache_read_input_tokens; cache_creation_input_tokens }
+      | None, _ | Some _, None -> response.usage
+    in
     let measured field get =
-      match field, response.usage with
+      match field, usage with
       | Reported _, Some usage -> let n = get usage in if n >= 0 then Some n else None
-      (* Ollama leaves the compatibility usage empty for an all-zero frame. *)
       | Reported 0, None when codec = Ollama_chat -> Some 0
       | (Invalid | Absent), _ | Reported _, None -> None
     in
@@ -317,34 +383,9 @@ module Token_usage = struct
       ; reported_output_tokens = measured observed.output (fun u -> u.output_tokens)
       }
     in
-    let base = Option.value response.telemetry ~default:Types.default_inference_telemetry in
-    let reasoning_tokens = match observed.reasoning with
-      | Reported n -> Some n
-      | Invalid | Absent -> None
-    in
-    let usage, reported_cache_usage =
-      match codec with
-      | Ollama_chat ->
-        (* Ollama_wire resolves inclusive and exclusive cache counts from a
-           whole reading. Its evidence may exist without an api_usage. *)
-        response.usage, base.reported_cache_usage
-      | Openai_chat | Glm_chat ->
-        let cache_n = Option.bind base.timings (fun timings -> timings.Types.cache_n) in
-        let captured =
-          Cache_usage.resolve ?cache_n ?input_tokens:reported_token_usage.reported_input_tokens
-            observed.cache
-        in
-        let usage = Option.map (fun (u : Types.api_usage) ->
-          { u with cache_read_input_tokens = Option.value captured.cache_read_input_tokens ~default:0
-                 ; cache_creation_input_tokens = Option.value captured.cache_creation_input_tokens ~default:0 })
-          response.usage in
-        usage, Some captured
-      | Anthropic_messages | Openai_responses | Gemini_generate_content ->
-        response.usage, Some (Cache_usage.resolve observed.cache)
-    in
     { response with usage; telemetry =
-        Some { base with reported_token_usage = Some reported_token_usage; reasoning_tokens
-                       ; reported_cache_usage } }
+        Some { base with timings; reported_token_usage = Some reported_token_usage
+                       ; reasoning_tokens = value observed.reasoning; reported_cache_usage } }
   ;;
 
   let subtotal (response : Types.api_response) =

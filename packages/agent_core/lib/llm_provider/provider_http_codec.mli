@@ -49,10 +49,12 @@ val supports_json_mode : t -> bool
     explicit count both project to [None], but only absence permits an
     independently measured timing to supply the value. *)
 module Cache_usage : sig
+  val timing_count : Yojson.Safe.t -> int option
   val chat : ?cache_n:int -> Yojson.Safe.t -> Types.reported_cache_usage
   val responses : Yojson.Safe.t -> Types.reported_cache_usage
   val anthropic_creation : Yojson.Safe.t -> int option * int option * int option
   val anthropic_read : Yojson.Safe.t -> int option
+  val anthropic_input : exclusive:int -> creation:int -> read:int -> int
 end
 
 (** Presence of unambiguous provider counters, independent of the historical
@@ -68,6 +70,10 @@ module Token_usage : sig
 
   (** Use the codec's inclusive accounting only for directions with evidence. *)
   val attach : t -> observation -> Types.api_response -> Types.api_response
+
+  (** A native prefill can expose cache activity even without token usage.
+      An explicit usage field takes precedence over a timing. *)
+  val prefill_cache_hit : observation -> Types.api_response -> bool option
 
   (** A visit subtotal requires both directions and a valid price, if any. *)
   val subtotal : Types.api_response -> Types.api_usage option

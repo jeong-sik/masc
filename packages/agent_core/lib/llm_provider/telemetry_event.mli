@@ -95,7 +95,8 @@ type t =
       ; model : string
       ; prompt_eval_tokens : int
       ; prompt_eval_ms : float
-      ; cache_hit : bool
+      ; cache_hit : bool option
+          (** [Some false] requires a measured zero. *)
       }
   | Wire_observer_failure of Wire_observer.failure
 [@@deriving yojson, show]

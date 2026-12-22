@@ -127,41 +127,31 @@ type cache_creation_breakdown =
   }
 
 let parse_cache_creation_usage (u : Yojson.Safe.t) : cache_creation_breakdown =
-  let open Yojson.Safe.Util in
-  if u = `Null
-  then
-    { total_input_tokens = None
-    ; ephemeral_5m_input_tokens = None
-    ; ephemeral_1h_input_tokens = None
-    ; inferred_write_lifetime = None
-    ; cache_write_breakdown = None
-    }
-  else (
-    let total_input_tokens, ephemeral_5m_input_tokens, ephemeral_1h_input_tokens =
-      Provider_http_codec.Cache_usage.anthropic_creation u
-    in
-    let inferred_write_lifetime =
-      match ephemeral_1h_input_tokens, ephemeral_5m_input_tokens with
-      | Some h1, _ when h1 > 0 -> Some Types.One_hour
-      | _, Some m5 when m5 > 0 -> Some Types.Provider_default
-      | (Some _ | None), (Some _ | None) -> None
-    in
-    let cache_write_breakdown =
-      match ephemeral_5m_input_tokens, ephemeral_1h_input_tokens with
-      | None, None -> None
-      | Some _, _ | _, Some _ ->
-        Some
-          { Types.provider_default_input_tokens = Option.value ephemeral_5m_input_tokens ~default:0
-          ; one_hour_input_tokens = Option.value ephemeral_1h_input_tokens ~default:0
-          ; twelve_hour_input_tokens = 0
-          }
-    in
-    { total_input_tokens
-    ; ephemeral_5m_input_tokens
-    ; ephemeral_1h_input_tokens
-    ; inferred_write_lifetime
-    ; cache_write_breakdown
-    })
+  let total_input_tokens, ephemeral_5m_input_tokens, ephemeral_1h_input_tokens =
+    Provider_http_codec.Cache_usage.anthropic_creation u
+  in
+  let inferred_write_lifetime =
+    match ephemeral_1h_input_tokens, ephemeral_5m_input_tokens with
+    | Some h1, _ when h1 > 0 -> Some Types.One_hour
+    | _, Some m5 when m5 > 0 -> Some Types.Provider_default
+    | (Some _ | None), (Some _ | None) -> None
+  in
+  let cache_write_breakdown =
+    match ephemeral_5m_input_tokens, ephemeral_1h_input_tokens with
+    | None, None -> None
+    | Some _, _ | _, Some _ ->
+      Some
+        { Types.provider_default_input_tokens = Option.value ephemeral_5m_input_tokens ~default:0
+        ; one_hour_input_tokens = Option.value ephemeral_1h_input_tokens ~default:0
+        ; twelve_hour_input_tokens = 0
+        }
+  in
+  { total_input_tokens
+  ; ephemeral_5m_input_tokens
+  ; ephemeral_1h_input_tokens
+  ; inferred_write_lifetime
+  ; cache_write_breakdown
+  }
 ;;
 
 let usage_of_wire_counts
@@ -172,7 +162,8 @@ let usage_of_wire_counts
   : api_usage
   =
   { input_tokens =
-      input_tokens + cache_creation_input_tokens + cache_read_input_tokens
+      Provider_http_codec.Cache_usage.anthropic_input ~exclusive:input_tokens
+        ~creation:cache_creation_input_tokens ~read:cache_read_input_tokens
   ; output_tokens
   ; cache_creation_input_tokens
   ; cache_read_input_tokens

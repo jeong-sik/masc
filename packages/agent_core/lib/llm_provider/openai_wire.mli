@@ -100,12 +100,12 @@ type openai_sse_parse_result =
 val openai_done_sentinel : string
 
 val parse_openai_sse_chunk
-  :  ?on_model_json:(Yojson.Safe.t -> unit)
-  -> ?on_usage_json:(Yojson.Safe.t -> unit)
+  :  ?on_payload:(Yojson.Safe.t -> unit)
   -> streaming_reasoning:Reasoning_dialect.streaming_reasoning
   -> string
   -> openai_sse_parse_result
-(** [on_usage_json] observes the decoded payload before counters are filled.
+(** [on_payload] sees each decoded payload before empty choices or missing
+    usage can hide model or timing observations.
     [streaming_reasoning] is the catalog row's declaration of where readable
     reasoning arrives on a chat delta; it is the only member the parser
     reads. There is no undeclared default: a caller without a resolved

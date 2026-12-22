@@ -456,10 +456,7 @@ let delta_usage ~cache_n json : Types.delta_usage option =
 let delta_usage_of_openai_stream_json json = delta_usage ~cache_n:None json
 
 let delta_usage_of_openai_json json =
-  let cache_n = match Json_util.assoc_member_opt "timings" json with
-    | Some (`Assoc _ as timings) -> member_int_fallback timings [ "cache_n" ]
-    | None | Some _ -> None
-  in
+  let cache_n = Provider_http_codec.Cache_usage.timing_count json in
   delta_usage ~cache_n json
 ;;
 
@@ -533,7 +530,7 @@ let telemetry_of_openai_json json =
               (if t = `Null then None else member_float_fallback t [ "predicted_ms" ])
               (derive_ms predicted_n predicted_per_second)
         ; predicted_per_second
-        ; cache_n = (if t = `Null then None else member_int_fallback t [ "cache_n" ])
+        ; cache_n = Provider_http_codec.Cache_usage.timing_count json
         }
   in
   let reasoning_tokens =

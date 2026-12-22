@@ -56,7 +56,7 @@ function struckNote(note) {
 }
 
 // alphaTab's calls for one score, kept by track. A call names a channel and a
-// key but not its note, so this follows the generator from note to note, in two
+// key but not its note, so this follows the generator from note to note, in
 // methods the pinned alphaTab keeps private. What moves a string is kept in
 // parts, in semitones, that add up: its own bends and slides, the whammy bar,
 // beat vibrato.
@@ -72,15 +72,20 @@ function performance(score, settings) {
       super._generateBeat(beat, ...args)
       for (const moves of beatNow.strings) moves.push(...beatNow.run.moves)
     }
-    _generateNote(note, beatStart, ...args) {
-      const { struck, slid } = struckNote(note), start = at(beatStart)
+    _generateNote(note, beatStart, beatDuration, tempo, ...args) {
+      const { struck, slid } = struckNote(note), start = at(beatStart), { beat } = note
       if (struck === note) strings.set(note, [])
       const moves = strings.get(struck) ?? []
       beatNow.strings.push(moves)
       // alphaTab leaves out a slide from a note with a bend or a whammy bar.
       if (isSlideTarget(note)) moves.push({ tick: start, part: 'own', bend: slid })
-      noteNow = { moves, start, slid, isBarFirst: !note.hasBend && note.beat.hasWhammyBar }
-      super._generateNote(note, beatStart, ...args)
+      noteNow = { moves, start, slid, isBarFirst: !note.hasBend && beat.hasWhammyBar }
+      super._generateNote(note, beatStart, beatDuration, tempo, ...args)
+      // alphaTab moves the bar along with the first note of a beat, but not where
+      // that note has a bend, a trill or tremolo picking.
+      if (beat.hasWhammyBar && note.index === 0 && !beatNow.run.moves.length) {
+        this._generateWhammy(beat, beatStart, { noteOnly: beatDuration }, beat.voice.bar.staff.track.playbackInfo.secondaryChannel, tempo)
+      }
       noteNow = undefined
     }
   }

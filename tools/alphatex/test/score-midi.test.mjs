@@ -83,6 +83,14 @@ test('a whammy bar bends its own beat once', () => {
   near(next.at(1920), 62, 'the note after a dive')
   near(next.at(next.end), 64, 'its bend')
   near(dive.at(dive.end + 480), 58, 'the dive ringing on under the next note')
+  // alphaTab leaves the bar out where the first note of the beat has an effect of its own.
+  const picked = heard(':2 5.3{tb dive (0 -8) tp 16}')
+  assert.equal(picked.length, 4)
+  for (const [index, note] of picked.entries()) near(note.at(note.start), 60 - index, `pick ${index} of a dive`)
+  const [bent, beside] = heard(':2 (7.4{b (0 4)} 5.3){tb custom (-4 0)}').toSorted((a, b) => a.pitch - b.pitch)
+  near(bent.at(1), 55, 'a string bent under a lowered bar')
+  near(bent.at(bent.end), 59, 'that string, bent, with the bar let go')
+  near(beside.at(beside.end), 60, 'the string beside it')
 })
 
 test('two notes of one pitch end by themselves', () => {

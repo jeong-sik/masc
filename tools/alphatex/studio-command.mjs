@@ -9,7 +9,7 @@ import { importMidiSource } from './midi-source.mjs'
 import { nativeCommand, nativeEntries } from './studio-native.mjs'
 import { recordStudioDiagnostic } from './studio-diagnostics.mjs'
 import { blankBacking, importBacking } from './studio-import.mjs'
-import { applySourceEdits, describeDraft, describePerformance, normalizeParts, normalizeSounds, performanceMidi, trackSounds, validatePartRoutes } from './studio-performance.mjs'
+import { applySourceEdits, describePerformance, normalizeParts, normalizeSounds, performanceMidi, trackSounds, validatePartRoutes } from './studio-performance.mjs'
 import { cubaseAudioFiles, cubaseProjectArrangement, importCubase } from './studio-cubase.mjs'
 import { clipKey, clipWaves, pickedWaves } from './studio-cubase-waves.mjs'
 import { cubaseTrackLevels } from './studio-cubase-levels.mjs'
@@ -412,7 +412,7 @@ async function dispatch(projectRoot, request, markSaveEffect) {
   const parts = request.parts === undefined ? state.parts : normalizeParts(request.parts)
   const midi = applySourceEdits(info.kind, state.midi, request.edits ?? [])
   const sounds = request.sounds === undefined ? state.sounds : normalizeSounds(request.sounds)
-  const projection = describeDraft(info, state.midi, midi, sounds)
+  const projection = describePerformance(info, midi, sounds)
   validatePartRoutes(parts, projection.tracks)
   if (request.op === 'save-as') {
     const cubase = state.cubaseSource ? { cprFolder: await cprFolderRead(state.folder) } : {}

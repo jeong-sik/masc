@@ -258,6 +258,7 @@ val adapter_loop :
     visible receipt. An exception from [release] has the same result with
     a generic failure description. Cancellation interrupts the review with
     the adapter and propagates to its caller.
+    [authorize] remains mandatory for every send and retry after release.
     Reviewed prose never adds remote image blocks or mentions. An uncertain
     post is never repeated.
 

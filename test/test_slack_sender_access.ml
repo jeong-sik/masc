@@ -856,6 +856,32 @@ let unlink_admin (t : F.t) =
        (get (Authz_types.Slack_link_id.of_string "link-u0admin1")))
 ;;
 
+let a_channel_observation_only_authorizes_the_owner_s_operator_post () =
+  with_installation (fun t ->
+    let environment = Runtime_account_access.Multi_account_zone t.zone in
+    let keeper = operator_keeper in
+    let post ?(app_workspace = Some team) ~keeper route =
+      A.may_act_from_turn environment ~keeper ~app_workspace route
+    in
+    let route = room_route "U0ADMIN1" in
+    check bool "observed owner message" true (post ~keeper route);
+    check bool "not a direct answer" false
+      (A.may_post_reply environment ~keeper ~app_workspace:(Some team) route);
+    check bool "not an approval" false
+      (A.may_post_approval environment ~keeper ~app_workspace:(Some team) route);
+    check bool "unknown DM sender" false
+      (post ~keeper (dm_route ~sender_team_id:None "U0ADMIN1"));
+    check bool "another Slack account" false (post ~keeper (room_route "U0STRANGER"));
+    check bool "the member's Keeper does not wake" false
+      (post ~keeper:person_keeper (room_route "U0MEMBER1"));
+    check bool "different app workspace" false (post ~keeper ~app_workspace:(Some "TOTHER") route);
+    check bool "app unavailable" false (post ~keeper ~app_workspace:None route);
+    check bool "the channel still takes posts" true
+      (Result.is_ok (Keeper_chat_writer.takes_posts ~keeper_name:keeper (Some route)));
+    unlink_admin t;
+    check bool "no post after owner unlink" false (post ~keeper route))
+;;
+
 (* A refused autonomous turn would leave the row that woke it in the queue,
    to be picked and refused again on every cycle. *)
 let a_wake_with_a_slack_route_opens_the_operator_keeper_s_turn () =
@@ -1520,6 +1546,8 @@ let () =
             reconnecting_the_owner_leaves_old_invitations_closed
         ; test_case "private approval prompt" `Quick approvals_are_private_to_the_live_owner
         ; test_case "another Slack account" `Quick operator_slack_turn_rechecks_owner
+        ; test_case "operator post after a channel observation" `Quick
+            a_channel_observation_only_authorizes_the_owner_s_operator_post
         ; test_case "a wake with a Slack route" `Quick
             a_wake_with_a_slack_route_opens_the_operator_keeper_s_turn
         ; test_case "an old guest cannot become the manager" `Quick

@@ -24,6 +24,7 @@ let warn (guest : Guests.guest) kind =
 
 let error_kind (error : Slack_rest_client.error) =
   match error with
+  | Delivery_withdrawn -> "delivery_withdrawn"
   | Network (Request_failed (Timed_out _ | Idle_timed_out _)) -> "timeout"
   | Network (Pool_unavailable | Request_failed
       (Connect_failed _ | Connect_held_back _ | Body_limit_exceeded _

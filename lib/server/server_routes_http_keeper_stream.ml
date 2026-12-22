@@ -3526,17 +3526,14 @@ let operation_executor ~state ~clock ~turn_reactions : Keeper_owner.operation_ex
                       ~external_message_id:operation_payload.source.external_message_id
                       ~prompt:payload.message
                   in
-                  (* A shared thread can display progress, but the full
-                     approval prompt names the tool's private arguments.
-                     Recheck the installation and owner at every prompt. *)
-                  let interactive_tool_approval () =
-                    match Slack_apps.open_keeper_bot ~keeper_name with
-                    | Some (bot, current) when String.equal current token ->
-                      Slack_sender_access.may_post_approval
-                        (Runtime_account_access.keeper_access_environment ())
-                        ~keeper:keeper_name ~app_workspace:(Some bot.team_id)
-                        operation_payload.source.continuation_channel
-                    | None | Some _ -> false
+                  (* An admitted operation may outlive its installation
+                     or the owner's access. Read both again inside each
+                     attempt, including a retry after a Slack pause. *)
+                  let permitted check () =
+                    Slack_apps.permits_delivery ~keeper_name ~token (fun ~app_workspace ->
+                      check (Runtime_account_access.keeper_access_environment ())
+                        ~keeper:keeper_name ~app_workspace:(Some app_workspace)
+                        operation_payload.source.continuation_channel)
                   in
                   let release_reply =
                     let config = Mcp_server.workspace_config state in
@@ -3547,9 +3544,21 @@ let operation_executor ~state ~clock ~turn_reactions : Keeper_owner.operation_ex
                       ~route:operation_payload.source.continuation_channel
                       ~tell:(Server_slack_turn_reactions.tell turn_reactions ~keeper_name operation)
                   in
+                  (* The original writer determines delivery rights. The patch
+                     can independently hold a draft for either kind of writer. *)
+                  let authorize =
+                    match chat_writer with
+                    | Slack_turn_admission_laws.Allowed _ ->
+                      permitted Slack_sender_access.may_post_reply
+                    | Guest -> permitted Slack_sender_access.may_post_guest_reply
+                    | Not_slack | Zone_unreadable | Links_off | Refused | No_environment ->
+                      (fun () -> false)
+                  in
+                  let interactive_tool_approval = permitted Slack_sender_access.may_post_approval in
                   fork_adapter (fun () ->
                     Keeper_chat_slack.adapter_loop
                       ~release_reply
+                      ~authorize
                       ~on_visible_reply:(observe_reply
                         (External_activity_capture.post_channel `Slack ~channel_id
                            (Some operation_payload.source.continuation_channel)))

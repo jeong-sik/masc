@@ -4302,15 +4302,16 @@ let codex_runtime_toml ~model cli_path =
      protocol = \"codex-app-server\"\n\
      command = %S\n\
      \n\
-     [models.codex]\n\
-     api-name = %S\n\
-     max-context = 400000\n\
-     \n\
-     [codex.codex]\n\
-     \n\
      [runtime]\n\
-     default = \"codex.codex\"\n"
+     default = \"main\"\n\
+     \n\
+     [runtime.orders.main]\n\
+     steps = [{ service = \"codex\", model = %S }]\n\
+     \n\
+     [runtime.services.codex.models.%S]\n\
+     max-context = 400000\n"
     cli_path
+    model
     model
 ;;
 
@@ -4732,13 +4733,20 @@ let production_keeper_meta ~base_path ~trace_id =
   | Error detail -> fail ("production Keeper meta fixture failed: " ^ detail)
 ;;
 
+(* The steps a turn walks, each a service and the model asked of it. An account
+   here has the name of its service, so a step's runtime is the two joined. *)
 type production_http_fixture =
-  { candidates : string list
+  { candidates : (string * string) list
   ; respond : Yojson.Safe.t -> Cohttp.Code.status_code * string
   }
 
+let first_http = "projection", "projection-http-fixture"
+let last_http = "projection", "projection-last-fixture"
+let codex_step = "codex", "gpt-fixture"
+let runtime_of_step (service, model) = service ^ "." ^ model
+
 let projection_http_fixture requests =
-  { candidates=["projection.http";"codex.codex"]
+  { candidates=[first_http;codex_step]
   ; respond=(fun _ ->
       incr requests;
       (* Empty HTTP completion is rejected before AfterTurn. *)
@@ -4803,7 +4811,7 @@ let run_production_keeper_turn_as ?on_produced_checkpoint ?(with_turn = fun run 
                     ~sw
                     (fun () ->
                        let runtime_id = match http_fixture with
-                         | None -> "codex.codex"
+                         | None -> "main"
                          | Some fixture ->
                            let callback _connection _request body =
                              let request=Eio.Buf_read.(of_flow ~max_size:max_int body |> take_all)
@@ -4819,28 +4827,24 @@ let run_production_keeper_turn_as ?on_produced_checkpoint ?(with_turn = fun run 
                            Eio.Fiber.fork_daemon ~sw (fun () ->
                              Cohttp_eio.Server.run socket
                                (Cohttp_eio.Server.make ~callback ()) ~on_error:raise);
-                           let last_model =
-                             if List.mem "projection.http_last" fixture.candidates then {|
-[models.http_last]
-api-name = "projection-last-fixture"
-max-context = 400000
-streaming = false
-[projection.http_last]
-|} else "" in
+                           let step (service, model) =
+                             Printf.sprintf "{ service = %S, model = %S }" service model in
                            write_fixture_file runtime_path
                              (codex_runtime_toml ~model cli_path ^ Printf.sprintf {|
 [providers.projection]
 protocol = "openai-compatible-http"
 endpoint = "http://127.0.0.1:%d"
-[models.http]
-api-name = "projection-http-fixture"
+[runtime.services.projection.models.projection-http-fixture]
 max-context = 400000
+tools-support = true
 streaming = false
-[projection.http]
-%s
-[runtime.lanes.projection_then_codex]
-candidates = [%s]
-|} port last_model (String.concat ", " (List.map (Printf.sprintf "%S") fixture.candidates)));
+[runtime.services.projection.models.projection-last-fixture]
+max-context = 400000
+tools-support = true
+streaming = false
+[runtime.orders.projection_then_codex]
+steps = [%s]
+|} port (String.concat ", " (List.map step fixture.candidates)));
                            "projection_then_codex"
                        in
                        match Runtime.init_default ~config_path:runtime_path with
@@ -5061,7 +5065,7 @@ let test_production_tool_result_durable_at_handoff () =
   let result = run_production_keeper_turn_as ~on_produced_checkpoint ~with_turn:with_interval ~keeper_turn_id:1
     ~history:direct_history ~input_speaker:(Keeper_input_speaker.Person Keeper_input_speaker.Owner)
     ~turn_kind:Turn_record.Direct ~write_cost_ledger:false ~after_turn:ignore
-    ~dynamic_context_for_tools:None ~http_fixture:(Some { candidates = ["projection.http"]; respond })
+    ~dynamic_context_for_tools:None ~http_fixture:(Some { candidates = [first_http]; respond })
     ~base_path ~trace_id ~user_message:"Post the result to the dashboard."
     ~cli_path ~model:"gpt-fixture" ~turn_instructions:None () in
   (match result with
@@ -5088,7 +5092,7 @@ let test_production_runtime_walk_receipt ~recover () =
     let requests=ref [] in
     let receipt_seen=ref false in
     let http_fixture=
-      { candidates=["projection.http";(if recover then "codex.codex" else "projection.http_last")]
+      { candidates=[first_http;(if recover then codex_step else last_http)]
       ; respond=(fun request ->
           let requested_model=Yojson.Safe.Util.(request |> member "model" |> to_string) in
           requests:=requested_model::!requests;
@@ -5115,8 +5119,8 @@ let test_production_runtime_walk_receipt ~recover () =
               evidence
             | Receipt.Runtime_lane_not_observed _ | Receipt.Runtime_lane_unreadable _ ->
               fail "actual candidate callbacks did not reach the stored receipt" in
-          let expected_ids=if recover then [0,"projection.http"]
-            else [0,"projection.http";1,"projection.http_last"] in
+          let expected_ids=if recover then [0,runtime_of_step first_http]
+            else [0,runtime_of_step first_http;1,runtime_of_step last_http] in
           check (list (pair int string)) "candidate order and ordinals reach the actual receipt"
             expected_ids (List.map (fun (failure:Evidence.failure) ->
               failure.attempt,failure.runtime_id) evidence.failures);
@@ -5139,7 +5143,7 @@ let test_production_runtime_walk_receipt ~recover () =
            | Evidence.Terminal_not_observed -> check bool "successful fallback has no terminal callback" true recover
            | Evidence.Candidate_terminal {runtime_id;attempt;failure;held=_} ->
              check bool "only failed lane has a terminal origin" false recover;
-             check string "terminal keeps its actual candidate" "projection.http_last" runtime_id;
+             check string "terminal keeps its actual candidate" (runtime_of_step last_http) runtime_id;
              check int "terminal has the last candidate ordinal" 1 attempt;
              check string "actual terminal error survives"
                (Keeper_request_failure.summary
@@ -5182,7 +5186,7 @@ let test_production_turn_records_its_keeper_as_the_failure_recorder () =
   Fun.protect ~finally:(fun () -> cleanup_tree base_path) (fun () ->
     let recorded_by = ref None in
     let read_mark () =
-      let runtime = match Runtime.get_runtime_by_id "codex.codex" with
+      let runtime = match Runtime.get_runtime_by_id "codex.gpt-fixture" with
         | Some runtime -> runtime | None -> fail "the Codex runtime resolves" in
       recorded_by :=
         (match Runtime_candidate_backpressure.candidate_backpressure
@@ -5285,7 +5289,7 @@ let run_keeper_turn ?(tools = []) ?hooks ?context_injector ?model_input_projecti
                       | _ :: _ -> Some (Agent_core.Context.create ())
                     in
                     Keeper_turn_driver.run_named ~input_source ~walk_owner:Masc.Keeper_turn_driver.One_shot_walk
-                      ~runtime_id:"codex.codex"
+                      ~runtime_id:"main"
                       ~keeper_name
                       ~base_path ~media_store:(Tool_blob_media_store.of_base_path ~base_path)
                       ~goal
@@ -5501,7 +5505,7 @@ let test_blank_completion_completes_and_keeps_session () =
          | Store.Settled {session_id = "thread-1"; turn_id = "turn-1"} -> ()
          | _ -> fail "blank response was misclassified as protocol recovery");
         match Store.plan_claim ~expected:(Some binding) ~client_kind:Codex
-                ~runtime_id:"codex.codex" with
+                ~runtime_id:"codex.gpt-fixture" with
         | Ok {previous_settlement = Some {session_id = "thread-1"; _}; _} -> ()
         | _ -> fail "next turn would abandon the resumable thread")))
     [[blank_terminal]; [blank_item; empty_terminal]; [narration; empty_terminal]];
@@ -8690,14 +8694,14 @@ let test_production_keeper_carries_a_failed_turns_spend_out () =
              | Ok _ -> fail "usage limit did not fail the production turn");
             match !spend with
             | [ { Keeper_turn_spend.readings = [ reading ]; runtime_id; _ } ] ->
-              check string "the attempt's runtime" "codex.codex" runtime_id;
+              check string "the attempt's runtime" "codex.gpt-fixture" runtime_id;
               check (option int) "the thread's newest count" (Some 11000)
                 (Option.map
                    (fun (sample : Keeper_usage_resolution.sample) -> sample.input_tokens)
                    reading.observation);
               (match reading.basis with
                | Keeper_usage_resolution.Conversation_counter
-                   { conversation_id = "thread-1"; runtime_id = "codex.codex"; _ } -> ()
+                   { conversation_id = "thread-1"; runtime_id = "codex.gpt-fixture"; _ } -> ()
                | Keeper_usage_resolution.Conversation_counter _
                | Keeper_usage_resolution.Per_request
                | Keeper_usage_resolution.Turn_total

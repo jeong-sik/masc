@@ -128,6 +128,7 @@ type refusal =
       }
   | Count_missing of Runtime_config_error.exact_lane_cli_slot_seats_undeclared
   | Deadline_missing of Runtime_config_error.exact_slot_body_deadline_gap
+  | Limit_missing of Standalone_lane.t
   | Step_at_fault of Runtime_config_error.order_refusal
   | Invalid of
       { path : string
@@ -145,13 +146,15 @@ type plan =
    no change writes. *)
 type seat = Schema.media_seat * Schema.order_step option [@@deriving eq]
 
-(* A job of MASC with nothing in its table is what it is without one. A job of
-   an add-on is there by its table, whatever that holds. *)
+(* A job of MASC with nothing in its table is what it is without one, unless its
+   table has to state a limit. A job of an add-on is there by its table, whatever
+   that holds. *)
 let says_nothing (job : job) =
   match job.owner with
   | Addon (_ : Schema.addon_lane) -> false
-  | Builtin (_ : Standalone_lane.t) ->
-    job.enabled
+  | Builtin lane ->
+    (not (Standalone_lane.states_output_limit lane))
+    && job.enabled
     && Option.is_none job.steps
     && Option.is_none job.max_output_tokens
     && not job.names_runtimes
@@ -1158,6 +1161,18 @@ let unanswered ~before state =
   List.concat_map of_place (walked state)
 ;;
 
+let without_a_limit state =
+  List.filter_map
+    (fun (job : job) ->
+       match job.owner with
+       | Builtin lane
+         when job.enabled
+              && Standalone_lane.states_output_limit lane
+              && Option.is_none job.max_output_tokens -> Some (Limit_missing lane)
+       | Builtin (_ : Standalone_lane.t) | Addon (_ : Schema.addon_lane) -> None)
+    state.jobs
+;;
+
 let undecided state =
   List.concat_map snd (steps_by_place state)
   |> List.fold_left
@@ -1267,7 +1282,7 @@ let read_back state =
 
 (* What no single change can judge, since a later one may mend it. *)
 let planned ~before (state, undo) =
-  match undecided state @ unanswered ~before state with
+  match undecided state @ unanswered ~before state @ without_a_limit state with
   | [] ->
     let+ config = read_back state in
     { text = state.text

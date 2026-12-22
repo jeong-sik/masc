@@ -126,10 +126,10 @@ let ambient_home_refused =
 
 (* The host store of an ACP client holds one login, so a login of a new account
    would sign the one that is connected in as somebody else. *)
-let account_on_the_one_login (config : Runtime_schema.config) service =
+let account_on_the_one_login (config : Runtime_schema.config) client =
   List.find_opt
     (fun provider ->
-      Runtime_service.equal (Runtime_schema.service_of_provider provider) service)
+      Client.of_service (Runtime_schema.service_of_provider provider) = Some client)
     config.providers
 
 let one_login_refused (holder : Runtime_schema.provider) =
@@ -157,13 +157,13 @@ let account_of owner (config : Runtime_schema.config) subject client =
         | Client.Inherited_home -> ambient_home_refused
         | Client.Unsupported_connection ->
           Server_runtime_setup_actions.error_message Unsupported_connection) in
-    (match subject, account with
-     | New_account service, Client.Host_store ->
-       (match account_on_the_one_login config service with
+    (match declared, account with
+     | None, Client.Host_store ->
+       (match account_on_the_one_login config client with
         | Some holder -> Error (one_login_refused holder)
         | None -> Ok account)
-     | New_account _, (New_home | Declared_home _)
-     | Row _, (New_home | Declared_home _ | Host_store) -> Ok account)
+     | None, (New_home | Declared_home _)
+     | Some _, (New_home | Declared_home _ | Host_store) -> Ok account)
   | Person _ ->
     match client with
     | Client.Codex | Client.Claude -> Ok Client.New_home

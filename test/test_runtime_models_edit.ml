@@ -472,32 +472,43 @@ let test_a_job_of_an_add_on_outlives_its_last_word () =
 
 (* What cannot run with nothing said of it is not left so. *)
 let test_a_job_keeps_what_it_cannot_run_without () =
-  let refused_at label ~path text change =
+  let refusals label text change =
     match Edit.plan ~content:text (loaded text) [ change ] with
-    | Error [ Invalid { path = at; message = (_ : string) } ] -> check string label path at
-    | Error refusals -> failf "%s: refused otherwise: %s" label (refusals_text refusals)
+    | Error refusals -> refusals
     | Ok _ -> failf "%s was accepted" label
+  in
+  let needs_its_limit label text change =
+    match refusals label text change with
+    | [ Limit_missing Librarian_memory ] -> ()
+    | others -> failf "%s: refused otherwise: %s" label (refusals_text others)
   in
   let memory = "librarian_memory" in
   let with_table key said text = Printf.sprintf "%s\n[runtime.exact_output_lanes.%s]\n%s\n" text key said in
-  refused_at
+  needs_its_limit
     "the limit of a job that needs one"
-    ~path:"runtime.exact_output_lanes.librarian_memory.max_output_tokens"
     (with_table memory "max_output_tokens = 8192" file)
     (set_job memory ~max_output_tokens:None);
-  refused_at
+  needs_its_limit
     "turning it on without one"
-    ~path:"runtime.exact_output_lanes.librarian_memory.max_output_tokens"
     (with_table memory "enabled = false" file)
     (set_job memory ~enabled:true);
-  refused_at
-    "turning a job on where there is no order to follow"
-    ~path:"runtime.exact_output_lanes.librarian_exact"
-    (with_table
-       "librarian_exact"
-       "enabled = false"
-       (with_part {|default = "main"|} {|default = "own.qwen"|} file_with_a_runtime))
-    (set_job "librarian_exact" ~enabled:true)
+  needs_its_limit
+    "giving it a model before a limit"
+    file
+    (set_job memory ~steps:(Some [ step "own" "small" ]));
+  let label = "turning a job on where there is no order to follow" in
+  match
+    refusals
+      label
+      (with_table
+         "librarian_exact"
+         "enabled = false"
+         (with_part {|default = "main"|} {|default = "own.qwen"|} file_with_a_runtime))
+      (set_job "librarian_exact" ~enabled:true)
+  with
+  | [ Invalid { path; message = (_ : string) } ] ->
+    check string label "runtime.exact_output_lanes.librarian_exact" path
+  | others -> failf "%s: refused otherwise: %s" label (refusals_text others)
 ;;
 
 let test_a_job_and_a_seat_go_back_to_the_same_text () =

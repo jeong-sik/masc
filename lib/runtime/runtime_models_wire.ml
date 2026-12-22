@@ -443,6 +443,7 @@ let refusal_fields : refusal -> string * json_fields = function
     "count_missing", ("account", text provider_id) :: place_fields (Schema.Job owner) ~step:None
   | Deadline_missing { owner; provider_id; slot_id = _ } ->
     "deadline_missing", ("account", text provider_id) :: place_fields (Schema.Job owner) ~step:None
+  | Limit_missing lane -> "limit_missing", place_fields (Schema.Job (Builtin lane)) ~step:None
   | Step_at_fault (Service_table_unknown service) ->
     "unknown_service", [ "service", service_json service ]
   | Step_at_fault (Job_unanswered job) ->
@@ -497,6 +498,8 @@ let refusal_text : refusal -> string = function
       (Runtime_toml_orders.step_path place index)
   | Count_missing lack -> at_its_key (Runtime_config_error.error_of_undeclared_seats lack)
   | Deadline_missing gap -> at_its_key (Runtime_config_error.error_of_absent_deadline gap)
+  | Limit_missing lane ->
+    Printf.sprintf "the job %s runs only with max_output_tokens" (Standalone_lane.to_id lane)
   | Step_at_fault refusal -> at_its_key (Runtime_config_error.error_of_order_refusal refusal)
   | Invalid { path = ""; message } -> message
   | Invalid { path; message } -> path ^ ": " ^ message

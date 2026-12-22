@@ -162,6 +162,9 @@ type refusal =
         may run at once. *)
   | Deadline_missing of Runtime_config_error.exact_slot_body_deadline_gap
     (** A job calls an account that does not say when to give up on an answer. *)
+  | Limit_missing of Standalone_lane.t
+    (** The job is on and has to state how long its answers may be
+        ({!Standalone_lane.states_output_limit}). *)
   | Step_at_fault of Runtime_config_error.order_refusal
   | Invalid of
       { path : string

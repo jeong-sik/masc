@@ -336,38 +336,12 @@ let parse_openai_sse_chunk ?on_payload ~streaming_reasoning data_str : openai_ss
                (* [usage] is top-level, not under a choice, so it is read even
                   for the final [choices=[]] usage chunk. *)
                let chunk_usage = Backend_openai_parse.delta_usage_of_openai_stream_json json in
-               (* llama-server attaches a top-level [timings] object to the
-                  final chunk (the one with [finish_reason]) without opt-in;
-                  [cache_n] is the prompt-token count reused from the slot KV
-                  cache. Cloud OpenAI-compatible providers do not send it. *)
-               let chunk_timings =
-                 let t = json |> member "timings" in
-                 if t = `Null
-                 then None
-                 else (
-                   let int_field name = t |> member name |> to_int_option in
-                   let float_field name =
-                     match t |> member name with
-                     | `Float f -> Some f
-                     | `Int i -> Some (float_of_int i)
-                     | `Intlit s -> float_of_string_opt s
-                     | _ -> None
-                   in
-                   Some
-                     { Types.prompt_n = int_field "prompt_n"
-                     ; prompt_ms = float_field "prompt_ms"
-                     ; prompt_per_second = float_field "prompt_per_second"
-                     ; predicted_n = int_field "predicted_n"
-                     ; predicted_ms = float_field "predicted_ms"
-                     ; predicted_per_second = float_field "predicted_per_second"
-                     ; cache_n = Provider_http_codec.Cache_usage.timing_count json
-                     })
-               in
+               let chunk_timings = Provider_http_codec.Timing.chat json in
                match Json_util.assoc_member_opt "choices" json with
                | Some (`List []) ->
-                 (match chunk_usage with
-                  | None -> Openai_empty
-                  | Some _ ->
+                 (match chunk_usage, chunk_timings with
+                  | None, None -> Openai_empty
+                  | Some _, _ | None, Some _ ->
                     Openai_chunk
                       { chunk_id
                       ; chunk_model

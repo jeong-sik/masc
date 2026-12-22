@@ -88,7 +88,9 @@ val resolve_prompt_tokens
 
 (** Usage and inference timings from the same sync response or NDJSON
     terminal chunk. Usage includes cached input. [timings.prompt_n] counts
-    the fresh tokens underlying [prompt_ms] and [prompt_per_second]. *)
+    the fresh tokens underlying [prompt_ms] and [prompt_per_second].
+    Rates are derived from paired counts and durations. Invalid, duplicate
+    and negative timing fields leave that measurement unavailable. *)
 val response_measurements : Yojson.Safe.t -> Types.api_usage option * Types.inference_timings option
 
 (** Parse one NDJSON line without collapsing provider errors or malformed

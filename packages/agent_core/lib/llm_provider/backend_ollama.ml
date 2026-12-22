@@ -431,7 +431,9 @@ let parse_finished_response ~content_inline_reasoning json =
   in
   let usage, timings = Ollama_wire.response_measurements json in
   let reported_cache_read = Option.bind timings (fun (t : Types.inference_timings) -> t.cache_n) in
-  let telemetry = Some { Types.default_inference_telemetry with timings } in
+  let telemetry =
+    Some { Types.default_inference_telemetry with timings; provider_kind = Some Provider_kind.Ollama }
+  in
   let model = Cli_common_json.member_str "model" json in
   Ok
     { id = json |> member "model" |> to_string_option |> Option.value ~default:"ollama"

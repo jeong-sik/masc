@@ -8,7 +8,7 @@ type status =
   | Error of { transient : bool }
   | Cancelled of { reason : string }
 
-type throughput =
+type throughput = Llm_provider.Types.throughput =
   | Native_decode of float
   | Timed_decode of float
   | Request_average of float

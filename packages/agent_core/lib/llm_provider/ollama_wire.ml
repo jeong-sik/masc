@@ -66,22 +66,6 @@ let non_negative_int_of_float f =
   else Some (int_of_float f)
 ;;
 
-let strict_non_negative_int_of_json = function
-  | `Int n when n >= 0 -> Some n
-  | `Int _ -> None
-  | `Intlit s ->
-    (match int_of_string_opt s with
-     | Some n when n >= 0 -> Some n
-     | Some _ -> None
-     | None ->
-       (match float_of_string_opt s with
-        | Some f when Float.is_finite f && f >= 0.0 -> non_negative_int_of_float f
-        | Some _ | None -> None))
-  | `Float f when Float.is_finite f && f >= 0.0 && Float.equal (Float.trunc f) f ->
-    non_negative_int_of_float f
-  | `Float _ | `Null | `Bool _ | `String _ | `List _ | `Assoc _ -> None
-;;
-
 let clamped_non_negative_int_of_json = function
   | `Int n -> Some (Json_util.clamp_non_negative n)
   | `Intlit s ->
@@ -100,7 +84,7 @@ let optional_non_negative_int_member key obj =
 ;;
 
 let non_negative_int_member key obj =
-  Option.bind (Json_util.assoc_member_opt key obj) strict_non_negative_int_of_json
+  Provider_http_codec.Timing.ollama_count obj key
 ;;
 
 let extract_kv_cache_read json =
@@ -150,8 +134,8 @@ let resolve_prompt_tokens ~prompt_eval_count ~kv_cache_read =
 ;;
 
 let response_measurements json =
-  let prompt_count = optional_non_negative_int_member "prompt_eval_count" json in
-  let predicted_n = optional_non_negative_int_member "eval_count" json in
+  let prompt_count = non_negative_int_member "prompt_eval_count" json in
+  let predicted_n = non_negative_int_member "eval_count" json in
   let cache = extract_kv_cache_read json in
   let input_tokens, cache_read_input_tokens, cache_n =
     resolve_prompt_tokens ~prompt_eval_count:(Option.value ~default:0 prompt_count)
@@ -168,20 +152,15 @@ let response_measurements json =
     | Some { tokens; semantics = Inclusive_in_prompt_eval } ->
       Option.map (fun total -> max 0 (total - tokens)) prompt_count
     | Some { semantics = Exclusive_from_prompt_eval; _ } | None -> prompt_count in
-  let prompt_ns = optional_non_negative_int_member "prompt_eval_duration" json in
-  let predicted_ns = optional_non_negative_int_member "eval_duration" json in
-  let ms = Option.map (fun ns -> float_of_int ns /. 1e6) in
-  let per_second count duration =
-    match count, duration with
-    | Some n, Some ns when ns > 0 -> Some (float_of_int n /. (float_of_int ns /. 1e9))
-    | Some _, Some _ | Some _, None | None, _ -> None in
+  let prompt_ms = Provider_http_codec.Timing.ollama_ms json "prompt_eval_duration" in
+  let predicted_ms = Provider_http_codec.Timing.ollama_ms json "eval_duration" in
   let timings =
-    match prompt_n, prompt_ns, predicted_n, predicted_ns, cache_n with
+    match prompt_n, prompt_ms, predicted_n, predicted_ms, cache_n with
     | None, None, None, None, None -> None
     | _ ->
-      Some { prompt_n; prompt_ms = ms prompt_ns; prompt_per_second = per_second prompt_n prompt_ns;
-             predicted_n; predicted_ms = ms predicted_ns; predicted_per_second = per_second predicted_n predicted_ns;
-             cache_n } in
+      Some { prompt_n; prompt_ms; prompt_per_second = Types.tokens_per_second ~tokens:prompt_n ~ms:prompt_ms
+           ; predicted_n; predicted_ms; predicted_per_second = Types.tokens_per_second ~tokens:predicted_n ~ms:predicted_ms
+           ; cache_n } in
   usage, timings
 ;;
 

@@ -1114,6 +1114,20 @@ val reported_tokens : api_response -> reported_token_usage
     capture takes precedence even when it recorded neither direction. For
     transports without a capture, a typed [api_usage] supplies both counts. *)
 
+type throughput =
+  | Native_decode of float
+  | Timed_decode of float
+  | Request_average of float
+
+val tokens_per_second : tokens:int option -> ms:float option -> float option
+(** A finite rate needs a nonnegative count and a strictly positive interval. *)
+
+val observed_throughput :
+  output_tokens:int option -> request_ms:float option ->
+  inference_telemetry option -> throughput option
+(** Prefer a provider-reported rate, then a measured decoder pair. The
+    final fallback averages the reported output over a measured request. *)
+
 (** Accept a cache timing only within a measured, inclusive prompt. *)
 val cache_read_from_timing : input_tokens:int option -> cache_n:int option -> int option
 

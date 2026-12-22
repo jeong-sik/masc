@@ -69,6 +69,19 @@ module Cache_usage : sig
   val anthropic_input : exclusive:int -> creation:int -> read:int -> int
 end
 
+(** Timing groups belong to a single provider reading. A usage count on
+    its own does not establish a decoder count. *)
+module Timing : sig
+  val chat : Yojson.Safe.t -> Types.inference_timings option
+  val merge_chat :
+    previous:Types.inference_timings option ->
+    Types.inference_timings option ->
+    Types.inference_timings option
+
+  val ollama_count : Yojson.Safe.t -> string -> int option
+  val ollama_ms : Yojson.Safe.t -> string -> float option
+end
+
 (** Presence of unambiguous provider counters, independent of the historical
     zero-filled [api_usage] representation. *)
 module Token_usage : sig

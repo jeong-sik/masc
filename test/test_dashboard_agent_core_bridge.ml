@@ -480,6 +480,62 @@ let test_distinct_clocks () =
     (orphan.throughput = None)
 ;;
 
+let observed_throughput response =
+  let s = DOB.sample_of_response ~provider_id:"lane" ~model_id:"label" ~status:DOB.Success response in
+  s.throughput
+;;
+
+let ollama_rate fields =
+  let body =
+    {|{"model":"m","message":{"role":"assistant","content":"ok"},"done":true,"done_reason":"stop",|}
+    ^ fields ^ "}" in
+  match Llm_provider.Backend_ollama.parse_ollama_response body with
+  | Error message -> Alcotest.fail message
+  | Ok response -> observed_throughput response
+;;
+
+let test_ollama_rate_source () =
+  Alcotest.(check bool) "count over duration" true
+    (ollama_rate {|"eval_count":6,"eval_duration":1000000000|} = Some (DOB.Timed_decode 6.));
+  Alcotest.(check bool) "measured zero" true
+    (ollama_rate {|"eval_count":0,"eval_duration":1000000000|} = Some (DOB.Timed_decode 0.))
+;;
+
+let test_invalid_ollama_rate () =
+  List.iter (fun fields ->
+    Alcotest.(check bool) fields true (Option.is_none (ollama_rate fields)))
+    [ {|"eval_count":-1,"eval_duration":1000000000|}
+    ; {|"eval_count":4,"eval_count":3,"eval_duration":1000000000|}
+    ; {|"eval_count":4.5,"eval_duration":1000000000|}
+    ; {|"eval_count":4,"eval_duration":0|}
+    ; {|"eval_count":4,"eval_duration":1000,"eval_duration":2000|} ]
+;;
+
+let test_chat_timing_evidence () =
+  let open Llm_provider in
+  let check fields expected =
+    let packet message =
+      {|{"id":"c","model":"m","choices":[{"index":0,"finish_reason":"stop","|}
+      ^ message ^ {|":{"content":"ok"}}],|} ^ fields ^ "}" in
+    let sync = Backend_openai_parse.parse_openai_response_result (packet "message")
+        |> Result.get_ok in
+    let streamed = Openai_wire.parse_openai_sse_chunk
+        ~streaming_reasoning:Reasoning_dialect.No_streaming_reasoning (packet "delta") in
+    let chunk = match streamed with
+      | Openai_wire.Openai_chunk chunk -> chunk
+      | _ -> Alcotest.fail "expected a timing chunk" in
+    let timing = Option.bind sync.telemetry (fun t -> t.timings) in
+    Alcotest.(check bool) ("sync rate " ^ fields) true (observed_throughput sync = expected);
+    Alcotest.(check bool) "same timing evidence on both paths" true (timing = chunk.chunk_timings)
+  in
+  check {|"usage":{"completion_tokens":6,"output_tokens":9},"timings":{"predicted_ms":0.5}|} None;
+  check {|"usage":{"completion_tokens":6},"timings":{"predicted_ms":0.5}|} None;
+  check {|"timings":{"predicted_n":2,"predicted_n":7,"predicted_ms":0.5}|} None;
+  check {|"timings":{"predicted_n":6,"predicted_ms":0.5}|} (Some (DOB.Timed_decode 12000.));
+  check {|"usage":{"output_tokens":6,"generation_tps":5}|} (Some (DOB.Native_decode 5.));
+  check {|"timings":{"predicted_per_second":5}|} (Some (DOB.Native_decode 5.))
+;;
+
 let test_record_response_records_missing_usage_as_unknown_sample () =
   setup ();
   let response =
@@ -615,6 +671,11 @@ let () =
             "missing usage records unknown sample"
             `Quick
             test_record_response_records_missing_usage_as_unknown_sample
+        ] )
+    ; ( "provider timing"
+      , [ Alcotest.test_case "Ollama rate basis" `Quick test_ollama_rate_source
+        ; Alcotest.test_case "invalid Ollama rate" `Quick test_invalid_ollama_rate
+        ; Alcotest.test_case "OpenAI timed counts and rate evidence" `Quick test_chat_timing_evidence
         ] )
     ; ( "signal values"
       , [ Alcotest.test_case "missing signals and rate basis" `Quick test_sparse_sample_json

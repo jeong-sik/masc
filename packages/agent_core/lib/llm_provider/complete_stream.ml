@@ -612,21 +612,8 @@ let complete_stream_http
         on_usage_json json
       in
       let stream_timings : Types.inference_timings option ref = ref None in
-      let observe_chat_timings (update : Types.inference_timings option) =
-        match update, !stream_timings with
-        | None, _ -> ()
-        | Some _, None -> stream_timings := update
-        | Some next, Some prior ->
-          let keep current earlier = match current with None -> earlier | Some _ -> current in
-          stream_timings := Some
-            { prompt_n = keep next.prompt_n prior.prompt_n
-            ; prompt_ms = keep next.prompt_ms prior.prompt_ms
-            ; prompt_per_second = keep next.prompt_per_second prior.prompt_per_second
-            ; predicted_n = keep next.predicted_n prior.predicted_n
-            ; predicted_ms = keep next.predicted_ms prior.predicted_ms
-            ; predicted_per_second = keep next.predicted_per_second prior.predicted_per_second
-            ; cache_n = keep next.cache_n prior.cache_n
-            }
+      let observe_chat_timings update =
+        stream_timings := Provider_http_codec.Timing.merge_chat ~previous:!stream_timings update
       in
       let stream_upstream_provider = ref None in
       (* Gemini reports [usageMetadata.totalTokenCount] beside the counts the

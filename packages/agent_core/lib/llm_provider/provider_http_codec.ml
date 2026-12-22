@@ -404,6 +404,113 @@ module Cache_usage = struct
   let anthropic_read usage = value (anthropic_read_field usage)
 end
 
+module Timing = struct
+  open Field
+
+  let number fields key =
+    let finite n = if Float.is_finite n && n >= 0. then Reported n else Invalid in
+    match member key fields with
+    | Absent -> Absent
+    | Reported (`Int n) -> finite (float_of_int n)
+    | Reported (`Float n) -> finite n
+    | Reported (`Intlit s) ->
+      (match float_of_string_opt s with None -> Invalid | Some n -> finite n)
+    | Invalid | Reported _ -> Invalid
+  ;;
+
+  let ollama_counter fields key =
+    match member key fields with
+    | Absent -> Absent
+    | Reported (`Int n) when n >= 0 -> Reported n
+    | Reported (`Intlit s) ->
+      (match int_of_string_opt s with Some n when n >= 0 -> Reported n | _ -> Invalid)
+    | Reported (`Float n) when n >= 0. && n < float_of_int max_int && Float.is_integer n ->
+      Reported (int_of_float n)
+    | Invalid | Reported _ -> Invalid
+  ;;
+
+  let ollama_count fields key = value (ollama_counter fields key)
+  let ollama_ms fields key = Option.map (fun ns -> ns /. 1e6) (value (number fields key))
+
+  let section json name =
+    match member name json with
+    | Reported (`Assoc _ as fields) -> Reported fields
+    | Absent | Reported `Null -> Absent
+    | Invalid | Reported _ -> Invalid
+  ;;
+
+  let read fields f =
+    match fields with Reported fields -> f fields | Absent -> Absent | Invalid -> Invalid
+
+  let group ~json ~times ~usage ~count_key ~duration_key ~rate_key ~rate_alias ~tokens ~alternate =
+    let rate fields = agree (number fields rate_key) (number fields rate_alias) in
+    let usage_rate = read usage rate in
+    let per_second = agree (read times rate) (agree (number json rate_alias) usage_rate) in
+    let duration = read times (fun fields -> number fields duration_key) in
+    let n =
+      match read times (fun fields -> count fields count_key), duration, usage_rate with
+      | Absent, Absent, Reported _ ->
+        (* MLX reports a count and rate together in usage. Never pair that
+           count with a duration from another component. *)
+        read usage (fun fields -> aliases fields tokens alternate)
+      | field, _, _ -> field
+    in
+    let ms =
+      match duration, n, per_second with
+      | Absent, Reported n, Reported rate when rate > 0. ->
+        let derived = float_of_int n *. 1000. /. rate in
+        if Float.is_finite derived then Some derived else None
+      | _ -> value duration
+    in
+    value n, ms, value per_second
+  ;;
+
+  let chat json =
+    let times = section json "timings" in
+    let usage = section json "usage" in
+    let group = group ~json ~times ~usage in
+    let prompt_n, prompt_ms, prompt_per_second =
+      group ~count_key:"prompt_n" ~duration_key:"prompt_ms"
+        ~rate_key:"prompt_per_second" ~rate_alias:"prompt_tps"
+        ~tokens:"prompt_tokens" ~alternate:"input_tokens"
+    in
+    let predicted_n, predicted_ms, predicted_per_second =
+      group ~count_key:"predicted_n" ~duration_key:"predicted_ms"
+        ~rate_key:"predicted_per_second" ~rate_alias:"generation_tps"
+        ~tokens:"completion_tokens" ~alternate:"output_tokens"
+    in
+    match times, prompt_per_second, predicted_per_second with
+    | (Absent | Invalid), None, None -> None
+    | Reported _, _, _ | _, Some _, _ | _, _, Some _ ->
+      let cache_n = value (read times (fun fields -> count fields "cache_n")) in
+      Some { Types.prompt_n; prompt_ms; prompt_per_second; predicted_n; predicted_ms;
+             predicted_per_second; cache_n }
+  ;;
+
+  let merge_chat ~(previous : Types.inference_timings option)
+      (update : Types.inference_timings option) =
+    match previous, update with
+    | _, None -> previous
+    | None, Some _ -> update
+    | Some prior, Some next ->
+      let prompt =
+        match next.prompt_n, next.prompt_ms, next.prompt_per_second with
+        | None, None, None -> prior
+        | _ -> next
+      in
+      let decode =
+        match next.predicted_n, next.predicted_ms, next.predicted_per_second with
+        | None, None, None -> prior
+        | _ -> next
+      in
+      Some { Types.prompt_n = prompt.prompt_n; prompt_ms = prompt.prompt_ms
+           ; prompt_per_second = prompt.prompt_per_second
+           ; predicted_n = decode.predicted_n; predicted_ms = decode.predicted_ms
+           ; predicted_per_second = decode.predicted_per_second
+           ; cache_n = (match next.cache_n with None -> prior.cache_n | Some _ as n -> n) }
+  ;;
+end
+
 module Token_usage = struct
   open Field
 
@@ -464,8 +571,8 @@ module Token_usage = struct
          }
        | Ollama_chat ->
          { cache; timing
-         ; input = count fields "prompt_eval_count"
-         ; output = count fields "eval_count"
+         ; input = Timing.ollama_counter fields "prompt_eval_count"
+         ; output = Timing.ollama_counter fields "eval_count"
          ; reasoning = Absent
          })
   ;;

@@ -1566,6 +1566,37 @@ let reported_tokens (resp : api_response) =
   | _, None -> counts None None
 ;;
 
+type throughput =
+  | Native_decode of float
+  | Timed_decode of float
+  | Request_average of float
+
+let tokens_per_second ~tokens ~ms =
+  match tokens, ms with
+  | Some n, Some elapsed when n >= 0 && elapsed > 0. && Float.is_finite elapsed ->
+    let rate = float_of_int n *. 1000. /. elapsed in
+    if Float.is_finite rate then Some rate else None
+  | _ -> None
+;;
+
+let observed_throughput ~output_tokens ~request_ms (telemetry : inference_telemetry option) =
+  let request () =
+    Option.map (fun x -> Request_average x) (tokens_per_second ~tokens:output_tokens ~ms:request_ms)
+  in
+  match telemetry with
+  | None | Some { timings = None; _ } -> request ()
+  | Some { timings = Some t; provider_kind; _ } ->
+    (* The Ollama adapter computes its compatibility rate from the native
+       count and duration. Keep its origin even if the rate is present. *)
+    match t.predicted_per_second with
+    | Some x when Float.is_finite x && x >= 0. && provider_kind <> Some Provider_kind.Ollama ->
+      Some (Native_decode x)
+    | Some _ | None ->
+      match tokens_per_second ~tokens:t.predicted_n ~ms:t.predicted_ms with
+      | Some x -> Some (Timed_decode x)
+      | None -> request ()
+;;
+
 let cache_read_from_timing ~input_tokens ~cache_n =
   match input_tokens, cache_n with
   | Some input, Some n when n >= 0 && n <= input -> Some n

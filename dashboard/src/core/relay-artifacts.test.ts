@@ -30,6 +30,7 @@ import testPlanningQuery, {
   type ShellPlanningAwaitingGoalsQuery,
 } from '../__generated__/ShellPlanningAwaitingGoalsQuery.graphql'
 import { routed } from '../test-support/routed-screen'
+import { parseGraphqlRequest } from '../test-support/graphql-request'
 
 const dashboardRoot = process.cwd()
 
@@ -341,23 +342,23 @@ describe('Relay schema, artifacts, and transport contract', () => {
   })
 
   it('renders degraded core Goals in a single Relay Query.goals request on GoalTaskLinksUnavailable', async () => {
-    const { render, waitFor } = await import('@testing-library/react')
+    const { act, render, waitFor } = await import('@testing-library/react')
     const { authSession } = await import('./auth')
     const { resourceCache } = await import('./resource-cache')
     const { makeSignedInSession } = await import('../test-support/auth-session')
     // The entry starts the tab's reads and hands the tab its query reference.
-    const { GoalsTab } = await import('../workspaces/work')
+    const { GoalsTab, preloadWorkSubroute } = await import('../workspaces/work')
 
     resourceCache.clearAll()
     authSession.value = makeSignedInSession({ role: 'admin' })
-    const fetched: Array<{ url: string; method: string }> = []
+    const fetched: Array<{ url: string; operation?: string }> = []
     vi.stubGlobal(
       'fetch',
       vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
         const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
-        const asked = typeof init?.body === 'string' ? init.body : url
-        fetched.push({ url, method: init?.method ?? 'GET' })
-        if (url.startsWith('/graphql') && asked.includes('GoalsTabReadsVerificationRequestsQuery')) {
+        const operation = parseGraphqlRequest(input, init)?.op
+        fetched.push({ url, operation })
+        if (operation === 'GoalsTabReadsVerificationRequestsQuery') {
           return jsonResponse({
             data: {
               verificationRequests: {
@@ -371,7 +372,7 @@ describe('Relay schema, artifacts, and transport contract', () => {
             },
           })
         }
-        if (url.startsWith('/graphql') && asked.includes('PublishedArtifactsListQuery')) {
+        if (operation === 'PublishedArtifactsListQuery') {
           return jsonResponse({
             data: {
               publishedArtifacts: {
@@ -382,7 +383,7 @@ describe('Relay schema, artifacts, and transport contract', () => {
             },
           })
         }
-        if (url.startsWith('/graphql')) {
+        if (operation === 'GoalsTabGoalsQuery') {
           return jsonResponse({
             data: {
               goals: {
@@ -419,14 +420,20 @@ describe('Relay schema, artifacts, and transport contract', () => {
       }),
     )
 
+    // Start opening and mount in the same navigation. Waiting for the
+    // code first can age the original read past its cache lifetime.
+    const opening = preloadWorkSubroute('goals')
     const view = render(routed(GoalsTab, { subroute: 'goals', onNavigate: vi.fn(), onInspect: vi.fn() }))
+    await act(() => opening)
     await waitFor(() => {
       expect(view.container.textContent).toContain('Relay Degraded Goal')
       expect(view.container.textContent).toContain('연결된 Task 목록을 모두 확인하지 못했습니다.')
     })
-    // GoalsTabGoalsQuery, GoalsTabReadsVerificationRequestsQuery, and PublishedArtifactsListQuery travel over /graphql.
-    const gqlCalls = fetched.filter((call) => call.url.startsWith('/graphql'))
-    expect(gqlCalls).toHaveLength(3)
+    expect(fetched.filter(call => call.operation !== undefined).map(call => call.operation).sort()).toEqual([
+      'GoalsTabGoalsQuery',
+      'GoalsTabReadsVerificationRequestsQuery',
+      'PublishedArtifactsListQuery',
+    ])
     const allowedPrefixes = [
       '/api/v1/goals/confirmation',
       '/graphql',

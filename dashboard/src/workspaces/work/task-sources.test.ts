@@ -4,7 +4,8 @@ import { extractObserverTopics, observerFrame } from '../../core/observer'
 import { resetRelayEnvironmentForTest } from '../../core/relay-environment'
 import { resourceCache } from '../../core/resource-cache'
 import { makeSignedInSession } from '../../test-support/auth-session'
-import { gqlScheduledAutomationPageData, parseGateGraphqlRequest } from '../../test-support/gate-graphql'
+import { parseGraphqlRequest } from '../../test-support/graphql-request'
+import { gqlScheduledAutomationPageData } from '../../test-support/gate-graphql'
 import { schedulePagePath } from './schedule-observation'
 import { loadSchedulePage } from './schedule-read'
 import { executionKey, loadTaskSources, type ExecutionTasks } from './task-sources'
@@ -22,7 +23,7 @@ function countTaskAndScheduleReads() {
   const reads = { planning: 0, execution: 0, schedules: 0 }
   vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input)
-    const gql = parseGateGraphqlRequest(input, init)
+    const gql = parseGraphqlRequest(input, init)
     if (gql?.op === 'ScheduledAutomationPageQuery') {
       expect(gql.vars).toEqual({ activeOnly: true, payloadTarget: 'keeper:reviewer', cursor: null })
       reads.schedules++

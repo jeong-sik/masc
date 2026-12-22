@@ -7,12 +7,12 @@ import { activeWorkspaceId, authSession, bumpSessionEpoch, resetAuthStateForTest
 import { resourceCache } from '../../core/resource-cache'
 import { currentRoute, resetRouterForTests } from '../../routes/router'
 import { makeSignedInSession } from '../../test-support/auth-session'
+import { parseGraphqlRequest } from '../../test-support/graphql-request'
 import {
   gqlKeeperAskFromRest,
   gqlKeeperAsksListData,
   gqlScheduleRequestFromRest,
   gqlScheduledAutomationPageData,
-  parseGateGraphqlRequest,
 } from '../../test-support/gate-graphql'
 import { NotificationsOverlayBody } from '../notifications-overlay'
 import { activeOverlay, hitlSourceStatus, pendingAsks, resetShellStateForTests } from '../shell-state'
@@ -106,7 +106,7 @@ describe('shell notifications · feeds to badge to panel', () => {
     world.asks = [ask('ask-1'), ask('ask-2')]
     world.schedules = []
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const gql = parseGateGraphqlRequest(input, init)
+      const gql = parseGraphqlRequest(input, init)
       if (gql?.op === 'FeedBoardPostsQuery') return json({ data: { boardPosts: { posts: world.posts } } })
       if (gql?.op === 'FeedTasksQuery') {
         return json({ data: { tasks: { __typename: 'TasksSnapshot', currentTasks: world.tasks } } })
@@ -202,7 +202,7 @@ describe('shell notifications · feeds to badge to panel', () => {
 
   it('reads the push devices for an Admin of this origin\'s own server only', async () => {
     const devicesReads = () => vi.mocked(fetch).mock.calls
-      .filter(([input, init]) => parseGateGraphqlRequest(input, init)?.op === 'WebPushDeviceListQuery').length
+      .filter(([input, init]) => parseGraphqlRequest(input, init)?.op === 'WebPushDeviceListQuery').length
     await act(async () => {
       render(h(NotificationsOverlayBody, {}), { container })
     })
@@ -382,7 +382,7 @@ describe('shell notifications · feeds to badge to panel', () => {
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       requested.push(url)
-      const gql = parseGateGraphqlRequest(input, init)
+      const gql = parseGraphqlRequest(input, init)
       if (gql?.op === 'FeedBoardPostsQuery') return json({ data: { boardPosts: { posts: world.posts } } })
       if (gql?.op === 'FeedTasksQuery') {
         return json({ data: { tasks: { __typename: 'TasksSnapshot', currentTasks: world.tasks } } })
@@ -433,7 +433,7 @@ describe('shell notifications · feeds to badge to panel', () => {
     world.tasks = [task('t-gap', 'awaiting_verification', T0)]
     let tasksUnavailable = false
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const gql = parseGateGraphqlRequest(input, init)
+      const gql = parseGraphqlRequest(input, init)
       if (gql?.op === 'FeedBoardPostsQuery') return json({ data: { boardPosts: { posts: world.posts } } })
       if (gql?.op === 'FeedTasksQuery') {
         return json({

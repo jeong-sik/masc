@@ -83,6 +83,7 @@ import {
   makeSignedOutSession,
 } from '../test-support/auth-session'
 import { isKeeperToolApprovalsRead, keeperToolApprovalsData } from '../test-support/keeper-tool-approvals'
+import { parseGraphqlRequest } from '../test-support/graphql-request'
 import {
   gqlKeeperAsk,
   gqlKeeperAsksListData,
@@ -94,7 +95,6 @@ import {
   isDashboardGateQueueRead,
   isKeeperAsksOpenRead,
   isScheduledAutomationPageRead,
-  parseGateGraphqlRequest,
 } from '../test-support/gate-graphql'
 import { resetRelayEnvironmentForTest } from '../core/relay-environment'
 
@@ -159,7 +159,7 @@ async function shellOnNotices() {
       for (const listener of [...frames]) listener({ id: null, event: 'message', raw: '', data })
       await vi.advanceTimersByTimeAsync(1_000)
       return fetchImpl.mock.calls
-        .map(([url]) => parseGateGraphqlRequest(String(url))?.op ?? '')
+        .map(([url]) => parseGraphqlRequest(String(url))?.op ?? '')
         .filter((op) => WAITING_LIST_OPS.has(op))
         .sort()
     },
@@ -848,7 +848,7 @@ describe('Proposal A+ Shell components', () => {
     await refreshPendingHitl(fetchImpl)
     fetchImpl.mockClear()
     await refreshPendingHitl(fetchImpl, { sources: ['asks', 'approvals'] })
-    expect(fetchImpl.mock.calls.map(([url]) => parseGateGraphqlRequest(String(url))?.op)).toEqual(['KeeperAsksOpenQuery'])
+    expect(fetchImpl.mock.calls.map(([url]) => parseGraphqlRequest(String(url))?.op)).toEqual(['KeeperAsksOpenQuery'])
     reject = false
     await refreshPendingHitl(fetchImpl)
     fetchImpl.mockClear()
@@ -870,7 +870,7 @@ describe('Proposal A+ Shell components', () => {
           ? hitlJson({ error: 'approval store offline' }, 503)
           : hitlJson({ data: keeperToolApprovalsData([{ approvalId: 'apr-after-outage' }]) })
       })
-      const operations = () => fetchImpl.mock.calls.map(([url]) => parseGateGraphqlRequest(String(url))?.op)
+      const operations = () => fetchImpl.mock.calls.map(([url]) => parseGraphqlRequest(String(url))?.op)
       await refreshPendingHitl(fetchImpl)
       expect(hitlSourceStatus.value).toMatchObject({ approvals: { kind: 'failed' }, asks: { kind: 'failed' } })
       fetchImpl.mockClear()
@@ -1505,7 +1505,7 @@ describe('Proposal A+ Shell components', () => {
         await act(async () => { render(h(QueueContextOverlayBody, {}), { container }) })
         await waitFor(() => expect(reads).toHaveLength(1))
         expect(reads[0]?.url.startsWith('/ws/alpha/graphql?')).toBe(true)
-        expect(parseGateGraphqlRequest(reads[0]!.url)).toEqual({
+        expect(parseGraphqlRequest(reads[0]!.url)).toEqual({
           op: 'ScheduledAutomationPageQuery',
           vars: { activeOnly: true, payloadTarget: null, cursor: null },
         })
@@ -1519,7 +1519,7 @@ describe('Proposal A+ Shell components', () => {
         expect(reads[1]?.signal?.aborted).toBe(true)
         await waitFor(() => expect(reads).toHaveLength(3))
         expect(reads[2]?.url.startsWith('/ws/beta/graphql?')).toBe(true)
-        expect(parseGateGraphqlRequest(reads[2]!.url)).toEqual({
+        expect(parseGraphqlRequest(reads[2]!.url)).toEqual({
           op: 'ScheduledAutomationPageQuery',
           vars: { activeOnly: true, payloadTarget: null, cursor: null },
         })

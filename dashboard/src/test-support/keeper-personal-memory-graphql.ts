@@ -5,17 +5,17 @@
  * (`memory_id`, `evidence_message_ids`, ...) and builds the GraphQL answer, so a test
  * keeps the inventory and the rows it always wrote.
  */
+import { graphqlVariables, parseGraphqlRequest } from './graphql-request'
 
 export const KEEPER_PERSONAL_MEMORY_GQL_OP = 'KeeperPersonalMemoryApiQuery'
 
 export function isKeeperPersonalMemoryGqlUrl(url: string): boolean {
-  return url.includes('/graphql') && url.includes(`operationName=${KEEPER_PERSONAL_MEMORY_GQL_OP}`)
+  return parseGraphqlRequest(url)?.op === KEEPER_PERSONAL_MEMORY_GQL_OP
 }
 
 /** The variables a read sent, or `null` when the URL carries none. */
 export function keeperPersonalMemoryVariables(url: string): Record<string, unknown> | null {
-  const raw = new URL(url, 'http://localhost').searchParams.get('variables')
-  return raw === null ? null : (JSON.parse(raw) as Record<string, unknown>)
+  return graphqlVariables(url)
 }
 
 type Row = Record<string, unknown>

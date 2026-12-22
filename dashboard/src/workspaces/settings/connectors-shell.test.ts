@@ -19,12 +19,12 @@ import {
 import { buildPaletteCommands } from '../../shell/command-palette'
 import { resetShellStateForTests, shellToasts } from '../../shell/shell-state'
 import { makePlayerSession, makeSignedInSession, makeSignedOutSession } from '../../test-support/auth-session'
+import { parseGraphqlRequest } from '../../test-support/graphql-request'
 import {
   gqlGateConnectorNamesEnvelope,
   gqlGateConnectorsEnvelope,
   isGateConnectorNamesRead,
   isGateConnectorsRead,
-  parseGateConnectorsGraphqlRequest,
 } from '../../test-support/gate-connectors-graphql'
 import { RoutedScreen } from '../../test-support/routed-screen'
 import {
@@ -202,7 +202,7 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
       if (isKeepersRosterGqlUrl(url.pathname + url.search)) return jsonResponse(makeKeepersRosterGqlEnvelope({ keepers: [] }))
       if (url.pathname.endsWith('/status')) return jsonResponse({ recent_audit: [] })
       if (isGateConnectorNamesRead(url.pathname + url.search)) {
-        const req = parseGateConnectorsGraphqlRequest(input)
+        const req = parseGraphqlRequest(input)
         return jsonResponse(gqlGateConnectorNamesEnvelope({
           connectorId: String(req?.vars.connector ?? 'slack'),
           scope: String(req?.vars.scope ?? 'CHANNEL'),
@@ -450,7 +450,7 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
         return jsonResponse({ channel: parsed.searchParams.get('name') ?? 'slack', recent_audit: [] })
       }
       if (isGateConnectorNamesRead(url)) {
-        const req = parseGateConnectorsGraphqlRequest(input)
+        const req = parseGraphqlRequest(input)
         return jsonResponse(
           gqlGateConnectorNamesEnvelope({
             connectorId: String(req?.vars.connector ?? 'slack'),
@@ -514,7 +514,7 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
         return jsonResponse({ channel: parsed.searchParams.get('name') ?? 'slack', recent_audit: [] })
       }
       if (isGateConnectorNamesRead(url)) {
-        const req = parseGateConnectorsGraphqlRequest(input)
+        const req = parseGraphqlRequest(input)
         return jsonResponse(
           gqlGateConnectorNamesEnvelope({
             connectorId: String(req?.vars.connector ?? 'slack'),
@@ -875,7 +875,7 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
         })
       }
       if (isGateConnectorNamesRead(String(input))) {
-        const req = parseGateConnectorsGraphqlRequest(input)
+        const req = parseGraphqlRequest(input)
         const after = typeof req?.vars.afterId === 'string' ? req.vars.afterId : null
         if (after === null) {
           return jsonResponse(
@@ -1001,7 +1001,7 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
         return jsonResponse({ channel: parsed.searchParams.get('name') ?? 'discord', recent_audit: [] })
       }
       if (isGateConnectorNamesRead(url)) {
-        const req = parseGateConnectorsGraphqlRequest(input)
+        const req = parseGraphqlRequest(input)
         return jsonResponse(
           gqlGateConnectorNamesEnvelope({
             connectorId: String(req?.vars.connector ?? 'discord'),
@@ -1275,7 +1275,7 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
         return jsonResponse({ channel: 'discord', recent_audit: [] })
       }
       if (isGateConnectorNamesRead(url)) {
-        const req = parseGateConnectorsGraphqlRequest(input)
+        const req = parseGraphqlRequest(input)
         return jsonResponse(
           gqlGateConnectorNamesEnvelope({
             connectorId: 'discord',
@@ -1325,7 +1325,7 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
         return jsonResponse({ channel: 'discord', recent_audit: [] })
       }
       if (isGateConnectorNamesRead(url)) {
-        const req = parseGateConnectorsGraphqlRequest(input)
+        const req = parseGraphqlRequest(input)
         return jsonResponse(
           gqlGateConnectorNamesEnvelope({
             connectorId: 'discord',
@@ -1370,7 +1370,7 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
         ] }))
       }
       if (isGateConnectorNamesRead(url)) {
-        const req = parseGateConnectorsGraphqlRequest(input, init)
+        const req = parseGraphqlRequest(input, init)
         return jsonResponse(
           gqlGateConnectorNamesEnvelope({
             connectorId: String(req?.vars.connector ?? 'slack'),
@@ -1418,7 +1418,7 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
     expect(summary.textContent).toContain('Google Drive')
     expect(summary.textContent).toContain('켜짐 2명')
     const identityRead = vi.mocked(globalThis.fetch).mock.calls
-      .map(([request, init]) => parseGateConnectorsGraphqlRequest(request, init))
+      .map(([request, init]) => parseGraphqlRequest(request, init))
       .find(item => item?.op === 'KeeperIdentityConnectionsQuery')
     expect(identityRead?.vars.keepers).toEqual(['jeongsik-docs', 'sangsu'])
     expect(summary.textContent).toContain('Google Docs')

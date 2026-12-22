@@ -4,6 +4,7 @@
  * Relay sends a query as `GET /graphql?query=…&operationName=…`, so a fetch
  * stub tells this read from the others by the operation name in the URL.
  */
+import { parseGraphqlRequest } from './graphql-request'
 
 import type { KeeperToolApprovalsQuery$data } from '../__generated__/KeeperToolApprovalsQuery.graphql'
 
@@ -13,7 +14,7 @@ type Wait = KeeperToolApprovalsQuery$data['keeperToolApprovals'][number]
 export type KeeperToolApprovalWaitFields = Partial<Wait>
 
 export function isKeeperToolApprovalsRead(url: string): boolean {
-  return url.includes('/graphql') && url.includes('KeeperToolApprovalsQuery')
+  return parseGraphqlRequest(url)?.op === 'KeeperToolApprovalsQuery'
 }
 
 /** A wait as the server lists it, with the fields a test does not care about filled in. */

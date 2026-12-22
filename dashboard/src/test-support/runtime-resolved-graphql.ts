@@ -2,9 +2,10 @@
  * Test helper for mocking Relay `RuntimeResolvedQuery` (`Query.runtimeResolved`)
  * responses from existing REST-shaped runtime-resolved fixtures.
  */
+import { parseGraphqlRequest } from './graphql-request'
 
 export function isRuntimeResolvedGqlUrl(url: string): boolean {
-  return url.includes('/graphql') && url.includes('RuntimeResolvedQuery')
+  return parseGraphqlRequest(url)?.op === 'RuntimeResolvedQuery'
 }
 
 function asRecord(v: unknown): Record<string, unknown> {

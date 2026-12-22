@@ -7,6 +7,7 @@ import { resourceCache } from '../../core/resource-cache'
 import { resetPortraitCacheForTests } from '../../lib/portrait-cache'
 import { navigate, resetRouterForTests, resolveRoute } from '../../routes/router'
 import { makeSignedInSession } from '../../test-support/auth-session'
+import { parseGraphqlRequest } from '../../test-support/graphql-request'
 import {
   gqlDashboardGateData,
   gqlDashboardGatePendingItem,
@@ -18,7 +19,6 @@ import {
   gqlScheduledAutomationPageData,
   isDashboardGateRead,
   isKeeperAsksOpenRead,
-  parseGateGraphqlRequest,
 } from '../../test-support/gate-graphql'
 import { isKeeperToolApprovalsRead, keeperToolApprovalsData } from '../../test-support/keeper-tool-approvals'
 import { renderInShell as render } from '../../test-support/relay-shell'
@@ -181,7 +181,7 @@ describe('work search and keyboard UX', () => {
     ]
 
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const gql = parseGateGraphqlRequest(input, init)
+      const gql = parseGraphqlRequest(input, init)
       if (gql?.op === 'ScheduledAutomationPageQuery') {
         return Response.json({
           data: gqlScheduledAutomationPageData(

@@ -175,8 +175,8 @@ class Judge(unittest.TestCase):
 
     def test_asking_again_never_takes_back_an_answer_against_the_memory(self):
         self.calibrated()
-        self.answers |= {'No deploys on Fridays.': holds('Never on a Friday.'), 'The port is 6543.': holds('port 6543'),
-                         'Fridays are quiet.': 'silent'}
+        self.answers |= {'No deploys on Fridays.': holds('Never on a Friday.'),
+                         'The port is 6543.': dict(holds('port 6543'), error='none'), 'Fridays are quiet.': 'silent'}
         done, calls = self.judge('first.jsonl')
         self.assertEqual((done.returncode, len(calls)), (1, 3))
         self.assertIn('2 of 3 statements are not settled, 1 wrong. To ask them again: --previous first.jsonl\n'
@@ -271,6 +271,12 @@ class Judge(unittest.TestCase):
         done, calls = self.judge()
         self.assertEqual((done.returncode, calls), (1, []))
         self.assertIn('p1: the Librarian had not read evidence 600 when its turn opened', done.stderr)
+        done, calls = self.run_command('calibrate', 'pairs', 'probes', out='verdicts.jsonl')
+        self.assertEqual((done.returncode, calls), (2, []))
+        self.assertIn("unknown option '--probes'", done.stderr)
+        (self.dir / 'pairs.jsonl').write_text('{"text": "a "quoted" word of a Keeper"}')
+        done, _ = self.calibrate('second.jsonl')
+        self.assertEqual((done.returncode, done.stderr), (1, 'pairs.jsonl:1 is not JSON\n'))
         self.assertFalse((self.dir / 'verdicts.jsonl').exists())
 
 

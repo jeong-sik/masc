@@ -117,7 +117,7 @@ let ask ~process_mgr judge { name = _; blocks; question; knowledge; expect = _ }
         args
     in
     match Yojson.Safe.from_string printed with
-    | json -> said_of_json json
+    | json -> answer_of_json json
     | exception Yojson.Json_error detail -> Error ("judge answer: " ^ detail)
   in
   match answer with

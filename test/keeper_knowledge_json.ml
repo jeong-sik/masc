@@ -110,8 +110,9 @@ let read_rows ~schema path =
          (fun number line ->
             match Yojson.Safe.from_string line with
             | json -> Ok json
-            | exception Yojson.Json_error detail ->
-              Error (Printf.sprintf "%s:%d: %s" path (number + 1) detail))
+            (* Yojson's own message holds a piece of the line. *)
+            | exception Yojson.Json_error (_ : string) ->
+              Error (Printf.sprintf "%s:%d is not JSON" path (number + 1)))
          lines)
   in
   match rows with

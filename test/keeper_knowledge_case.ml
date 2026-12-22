@@ -253,15 +253,20 @@ let said_json = function
   | No_answer detail -> [ "error", `String detail ]
 ;;
 
+(* The judge's own answer. A field it adds changes nothing. *)
+let answer_of_json json =
+  let* holds = bool_field "holds" json in
+  let* quote = string_field "quote" json in
+  Ok (Answered { holds; quote })
+;;
+
+(* A row of an answer file. *)
 let said_of_json row =
   match field "error" row with
   | Ok (_ : Yojson.Safe.t) ->
     let* detail = string_field "error" row in
     Ok (No_answer detail)
-  | Error (_ : string) ->
-    let* holds = bool_field "holds" row in
-    let* quote = string_field "quote" row in
-    Ok (Answered { holds; quote })
+  | Error (_ : string) -> answer_of_json row
 ;;
 
 type verdict =

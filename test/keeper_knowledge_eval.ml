@@ -88,14 +88,26 @@ let () =
   let flag name = name, Arg.String (Hashtbl.replace flags name), "" in
   let positional = ref [] in
   let captured = ref false in
+  (* A flag of another command is an unknown option. *)
+  let specs =
+    let judged = [ "--contract"; "--pairs"; "--calibration"; "--probes"; "--units"; "--received" ] in
+    List.map flag
+      ("--out"
+       ::
+       (match command with
+        | Units | Received -> [ "--base-path"; "--keeper" ]
+        | Calibrate -> [ "--contract"; "--pairs"; "--previous" ]
+        | Judge -> "--previous" :: judged
+        | Score -> "--verdicts" :: judged))
+    @
+    match command with
+    | Received -> [ "--captured", Arg.Set captured, "" ]
+    | Units | Calibrate | Judge | Score -> []
+  in
   (try
      Arg.parse_argv ~current:(ref 0)
        (Array.of_list ("keeper_knowledge_eval" :: rest))
-       (List.map flag
-          [ "--base-path"; "--keeper"; "--out"; "--contract"; "--pairs"; "--calibration"; "--probes"
-          ; "--units"; "--received"; "--previous"; "--verdicts"
-          ]
-        @ [ "--captured", Arg.Set captured, "" ])
+       specs
        (fun arg -> positional := arg :: !positional)
        usage
    with
@@ -111,9 +123,6 @@ let () =
     | [] -> ()
     | arg :: _ -> fail_usage ("unexpected argument " ^ arg)
   in
-  (match command, !captured with
-   | Received, (true | false) | (Units | Calibrate | Judge | Score), false -> ()
-   | (Units | Calibrate | Judge | Score), true -> fail_usage "--captured belongs to received");
   let contract () =
     match Keeper_knowledge_contract.read_contract (need "--contract") with
     | Ok contract -> contract

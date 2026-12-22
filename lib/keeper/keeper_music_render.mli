@@ -4,7 +4,8 @@
     Standard MIDI File, and the score to WAV audio. FluidSynth plays the WAV
     with the SoundFont that runtime.toml's [\[tui\] midi_soundfont] names;
     without that setting alphaTab plays it with the small font it ships. The
-    result's [audio] says which. Each file becomes the Keeper's ephemeral
+    result's [audio] says which, and names the notes the SoundFont has no
+    sample for, which are silent. Each file becomes the Keeper's ephemeral
     attachment, and the result names them by [attachment_id]. *)
 
 type output =

@@ -84,9 +84,9 @@ export function exportMidiWave(source, path, { soundfontPath, pattern, cancelled
 // sysexits EX_CANTCREAT: the score plays longer than the file it may make.
 export const exitAudioTooLarge = 73
 
-export const audioTooLarge = (maxBytes, seconds) => Object.assign(
-  new Error(`the audio passes ${maxBytes} bytes after ${seconds.toFixed(1)} s; shorten the score or leave audio out`),
-  { exitCode: exitAudioTooLarge })
+const tooLarge = what => Object.assign(new Error(`${what}; shorten the score or leave audio out`), { exitCode: exitAudioTooLarge })
+export const audioTooLarge = (maxBytes, seconds) => tooLarge(`the audio passes ${maxBytes} bytes after ${seconds.toFixed(1)} s`)
+export const noRoomForAudio = (bytes, maxBytes) => tooLarge(`the other files take ${bytes} of the ${maxBytes} bytes allowed`)
 
 // [maxBytes] bounds the whole file, header included. Synthesis stops before
 // the chunk that would pass it, so the disk never holds more than that, and

@@ -73,8 +73,8 @@ if (values.help) {
 async function exportAudio(source, options) {
   if (values.soundfont) {
     const { exportFluidWave } = await import('./fluid-wave.mjs')
-    const { durationMs } = await exportFluidWave(source, values.audio, { soundfontPath: values.soundfont, ...options })
-    return { durationMs, audio: { engine: 'fluidsynth', soundfont: basename(values.soundfont) } }
+    const { durationMs, unplayed } = await exportFluidWave(source, values.audio, { soundfontPath: values.soundfont, ...options })
+    return { durationMs, audio: { engine: 'fluidsynth', soundfont: basename(values.soundfont), ...(unplayed.length ? { unplayed } : {}) } }
   }
   const { exportMidiWave } = await import('./audio.mjs')
   const { durationMs } = exportMidiWave(source, values.audio, options)
@@ -168,6 +168,7 @@ try {
       }
       if (values.audio) {
         const others = [values.render, values['export-midi']].filter(Boolean).reduce((bytes, path) => bytes + statSync(path).size, 0)
+        if (others >= audioMaxBytes) throw (await import('./audio.mjs')).noRoomForAudio(others, audioMaxBytes)
         ;({ audio } = await exportAudio(midi, { maxBytes: audioMaxBytes === undefined ? undefined : audioMaxBytes - others }))
       }
     }

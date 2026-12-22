@@ -3,13 +3,14 @@
 // adds up the ports, ends the sound, levels it and writes the WAV.
 import { spawn } from 'node:child_process'
 import { closeSync, mkdtempSync, openSync, readSync, rmSync, statSync, writeFileSync } from 'node:fs'
-import { basename, dirname, join, resolve } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { audioTooLarge, waveHeaderBytes, writeExporterWave } from './audio.mjs'
 import { exportMidiSource, exportMidiSourcePattern, importMidiSource, midiSourceFromEvents, midiSourcePattern } from './midi-source.mjs'
+import { readSoundFont, unplayedNotes } from './soundfont-instruments.mjs'
 
 // sysexits EX_UNAVAILABLE: this host cannot play the SoundFont it was given.
 // An operator fixes that; the score is not at fault.
-export const exitSoundFontUnplayable = 69
+const exitSoundFontUnplayable = 69
 
 const unplayable = message => Object.assign(new Error(message), { exitCode: exitSoundFontUnplayable })
 
@@ -33,7 +34,7 @@ const peakLevel = decibels(-1)
 // A 16-bit WAV at FluidSynth's own level would hold only zeros under this. A
 // score with every part muted still leaves about -114 dB, which must not be
 // raised to the level above.
-const silence = 1 / 32767
+const silence = 0.5 / 32767
 // After the last event fluidsynth keeps rendering while held voices and reverb
 // die away. The sound ends where it stays this far under the loudest sample.
 const tailLevel = decibels(-60)
@@ -41,15 +42,8 @@ const fadeFrames = sampleRate / 20
 
 // fluidsynth takes a MIDI file in the font's place for one more song to play,
 // and plays it without any font.
-function requireSoundFont(path) {
-  const head = Buffer.alloc(12)
-  try {
-    const file = openSync(path, 'r')
-    try { readSync(file, head) } finally { closeSync(file) }
-  } catch (error) { throw unplayable(`the SoundFont cannot be read: ${error.message}`) }
-  if (head.toString('latin1', 0, 4) !== 'RIFF' || head.toString('latin1', 8) !== 'sfbk') {
-    throw unplayable(`${path} is not a SoundFont`)
-  }
+function instrumentsOf(path) {
+  try { return readSoundFont(path) } catch (error) { throw unplayable(`the SoundFont cannot be read: ${error.message}`) }
 }
 
 // A bank number for channel 10, which soundfont_host.py leaves out as well: it
@@ -87,8 +81,11 @@ function play(midiPath, samplesPath, soundfontPath, home, stopped) {
     child.on('error', error => reject(unplayable(error.code === 'ENOENT'
       ? 'fluidsynth, which plays the SoundFont, is not on PATH (macOS: brew install fluid-synth)'
       : `fluidsynth did not start: ${error.message}`)))
-    child.on('close', (code, signal) => code === 0 ? resolve(stderr.trim())
-      : reject(unplayable(`fluidsynth ended with ${signal ?? code}: ${stderr.trim()}`)))
+    child.on('close', (code, signal) => {
+      if (code === 0) resolve(stderr.trim())
+      else if (signal) reject(new Error(`fluidsynth was stopped by ${signal}`))
+      else reject(unplayable(`fluidsynth ended with ${code}: ${stderr.trim()}`))
+    })
   })
 }
 
@@ -115,10 +112,10 @@ const loudest = values => values.reduce((peak, value) => Math.max(peak, Math.abs
 // `source` is a MIDI source document. [maxBytes] bounds the whole file, header
 // included. A score that plays longer than that is refused before it is
 // played; one that fits keeps as much of its last note's ring as the limit
-// leaves.
+// leaves. The result's [unplayed] names the notes the SoundFont has no sample
+// for, which are silent in the WAV.
 export async function exportFluidWave(source, path, { soundfontPath, pattern, maxBytes } = {}) {
-  const font = resolve(soundfontPath)
-  requireSoundFont(font)
+  const instruments = instrumentsOf(soundfontPath)
   // One pattern, in ticks of a quarter note whatever clock the file has.
   const performance = midiSourcePattern(importMidiSource(exportMidiSourcePattern(source, { pattern })))
   const written = Math.ceil(performance.seconds * sampleRate)
@@ -127,7 +124,7 @@ export async function exportFluidWave(source, path, { soundfontPath, pattern, ma
 
   // Beside the output, so a caller that stops the export and removes its folder
   // leaves nothing.
-  const directory = mkdtempSync(join(resolve(dirname(path)), '.fluid-wave-'))
+  const directory = mkdtempSync(join(dirname(path), '.fluid-wave-'))
   const stopping = new AbortController()
   const stop = signal => {
     stopping.abort()
@@ -140,7 +137,7 @@ export async function exportFluidWave(source, path, { soundfontPath, pattern, ma
     for (const [index, bytes] of portFiles(performance).entries()) {
       const midiPath = join(directory, `${index}.mid`), samplesPath = join(directory, `${index}.raw`)
       writeFileSync(midiPath, bytes)
-      const message = await play(midiPath, samplesPath, font, directory, stopping.signal)
+      const message = await play(midiPath, samplesPath, soundfontPath, directory, stopping.signal)
       // fluidsynth ends with 0 on a full disk too.
       const bytesPlayed = statSync(samplesPath, { throwIfNoEntry: false })?.size ?? 0
       if (bytesPlayed < written * channels * Float32Array.BYTES_PER_ELEMENT) {
@@ -150,9 +147,11 @@ export async function exportFluidWave(source, path, { soundfontPath, pattern, ma
       played.push(samplesPath)
     }
     const peaks = Array.from(mixed(played), loudest), peak = loudest(peaks)
-    const silent = peak < silence
+    const silent = peak < silence, unplayed = unplayedNotes(performance.events, instruments)
     if (silent && performance.notes.length > 0) {
-      throw new Error([`${basename(font)} made no sound for this score`, ...messages.filter(Boolean)].join(': '))
+      throw new Error([`${basename(soundfontPath)} made no sound for this score; `
+        + (unplayed.length ? `it has no sample for ${unplayed.join('; ')}` : 'its parts are muted or too quiet'),
+      ...messages.filter(Boolean)].join(': '))
     }
     const ringing = (peaks.findLastIndex(value => value > peak * tailLevel) + 1) * blockFrames
     const frames = Math.min(mostFrames, Math.max(written, ringing))
@@ -160,7 +159,7 @@ export async function exportFluidWave(source, path, { soundfontPath, pattern, ma
     const blocks = mixed(played)
     let from = 0
     try {
-      return writeExporterWave({ render() {
+      const wave = writeExporterWave({ render() {
         if (from >= frames) return
         const samples = blocks.next().value ?? new Float32Array(blockFrames * channels)
         for (let i = 0; i < samples.length; i++) {
@@ -170,6 +169,7 @@ export async function exportFluidWave(source, path, { soundfontPath, pattern, ma
         from += blockFrames
         return { samples }
       } }, path, { sampleRate, frames, maxBytes })
+      return { ...wave, unplayed }
     } finally { blocks.return() }
   } finally {
     for (const signal of stopSignals) process.off(signal, stop)

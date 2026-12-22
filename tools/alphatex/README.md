@@ -119,8 +119,9 @@ the next MIDI port, and a player that passes over ports mixes those parts up.
 With `--soundfont PATH` the host's `fluidsynth` plays `--audio` with that
 SoundFont: the last note rings out past the last bar, and the loudest sample
 sits at -1 dB. An instrument the SoundFont lacks is played by another one, as
-`fluidsynth` chooses. Without `--soundfont` alphaTab plays its small Sonivox
-SoundFont and stops at the last bar. `--audio-max-bytes N` stops the WAV
+`fluidsynth` chooses. A note its instrument has no sample for is silent, and
+`unplayed` in the printed line names it. Without `--soundfont` alphaTab plays its
+small Sonivox SoundFont and stops at the last bar. `--audio-max-bytes N` stops the WAV
 before the files of the export pass N bytes together: a score that plays longer
 leaves no WAV and exits 73, and a FluidSynth WAV keeps as much of the ring as
 fits.
@@ -1447,7 +1448,8 @@ Original SMF/RMID bytes, source edits, tempo maps, SMPTE/drop-frame clocks and
 explicit format-2 pattern choice remain the source authority. Independent MIDI
 ports own independent synth instances. Notes, CC, program/bank, pitch bend,
 channel/poly pressure and engine-supported complete SysEx are passed to the
-actual synth; fragmented/system wire and unhandled SysEx are refused. MIDI2
+actual synth; fragmented/system wire and unhandled SysEx are refused. Bank
+numbers on channel 10 are left out, since they take it off the drum kit. MIDI2
 UMP synthesis is not added here. Engine support does not imply every SF2
 modulator or vendor protocol has an audible implementation.
 

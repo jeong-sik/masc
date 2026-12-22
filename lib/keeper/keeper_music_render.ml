@@ -36,9 +36,9 @@ let executable_name = "masc-alphatex"
 (* A score of a few hundred bars is a few KiB of alphaTex. *)
 let source_max_bytes = 64 * 1024
 
-(* Two bars rendered to all three files in about 2 s on the development
-   host. The bound stops a wedged Node process from holding the turn; it is
-   not a budget on long scores. *)
+(* A five-part song of three and a half minutes takes about 8 s on the
+   development host. The bound stops a wedged process from holding the turn; a
+   score of a dozen dense parts can reach it too while the host is busy. *)
 let render_timeout_sec = 120.0
 
 (* sysexits EX_DATAERR: masc-alphatex exits with it when the alphaTex does
@@ -111,10 +111,12 @@ let request_of_args = function
   | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ ->
     Error "keeper_music_render arguments must be a JSON object"
 
-(* What played the WAV, in masc-alphatex's words. *)
+(* What played the WAV, and the notes its SoundFont has no sample for, which
+   are silent in it, in masc-alphatex's words. *)
 type player =
   { engine : string
   ; soundfont : string
+  ; unplayed : string list
   }
 
 type summary =
@@ -134,16 +136,33 @@ type render_error =
   | Soundfont_unplayable of string
   | Store_failed of string
 
+let unplayed_of_json = function
+  | None -> Some []
+  | Some (`List notes) ->
+    List.fold_right
+      (fun note named ->
+         match note, named with
+         | `String note, Some named -> Some (note :: named)
+         | _ -> None)
+      notes (Some [])
+  | Some (`Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `Assoc _) -> None
+
 let player_of_json = function
   | `Assoc fields ->
-    (match List.assoc_opt "engine" fields, List.assoc_opt "soundfont" fields with
-     | Some (`String engine), Some (`String soundfont) -> Some { engine; soundfont }
+    (match
+       ( List.assoc_opt "engine" fields
+       , List.assoc_opt "soundfont" fields
+       , unplayed_of_json (List.assoc_opt "unplayed" fields) )
+     with
+     | Some (`String engine), Some (`String soundfont), Some unplayed ->
+       Some { engine; soundfont; unplayed }
      | _ -> None)
   | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> None
 
 (* masc-alphatex prints one JSON line: {"engine","version","title","tracks","bars"},
-   and {"audio":{"engine","soundfont"}} in it when it wrote a WAV. A score
-   without \title prints an empty title. *)
+   and {"audio":{"engine","soundfont"}} in it when it wrote a WAV, with
+   "unplayed" there when notes are silent. A score without \title prints an
+   empty title. *)
 let summary_of_stdout ~audio stdout =
   let unexpected detail =
     Error
@@ -237,8 +256,9 @@ let render ~executable ~soundfont ~dir request =
         | Process_eio.Timed_out ->
           Error
             (Render_failed
-               (Printf.sprintf "%s did not finish within %.0f s" executable_name
-                  render_timeout_sec))
+               (Printf.sprintf "%s did not finish within %.0f s; shorten the score%s"
+                  executable_name render_timeout_sec
+                  (if audio then " or leave audio out" else "")))
         | Process_eio.Signaled signal ->
           Error (Render_failed (Printf.sprintf "%s was killed by signal %d" executable_name signal))
         | Process_eio.Stopped signal ->
@@ -347,8 +367,15 @@ let result_json summary stored =
      ; ("bars", `Int summary.bars)
      ]
      @ (match summary.player with
-        | Some { engine; soundfont } ->
-          [ ("audio", `Assoc [ ("engine", `String engine); ("soundfont", `String soundfont) ]) ]
+        | Some { engine; soundfont; unplayed } ->
+          let silent =
+            match unplayed with
+            | [] -> []
+            | _ :: _ -> [ ("unplayed", `List (List.map (fun note -> `String note) unplayed)) ]
+          in
+          [ ( "audio"
+            , `Assoc ([ ("engine", `String engine); ("soundfont", `String soundfont) ] @ silent) )
+          ]
         | None -> [])
      @ [ ( "files"
       , `List

@@ -1,9 +1,11 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { spawn, spawnSync } from 'node:child_process'
+import { once } from 'node:events'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { setTimeout } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { writeExporterWave } from '../audio.mjs'
 import { exportMidiSource, midiSourceFromEvents } from '../midi-source.mjs'
@@ -236,6 +238,21 @@ test('sound that fluidsynth cut short, as on a full disk, makes no WAV', () => {
   } finally { rmSync(bin, { recursive: true, force: true }) }
 })
 
+test('stopping the export stops the player and leaves nothing behind', async t => {
+  const directory = mkdtempSync(join(tmpdir(), 'alphatex-stop-')), bin = join(directory, 'bin'), pidFile = join(bin, 'pid')
+  t.after(() => rmSync(directory, { recursive: true, force: true }))
+  mkdirSync(bin)
+  writeFileSync(join(bin, 'fluidsynth'), `#!/bin/sh\necho $$ > '${pidFile}'\nexec sleep 60\n`, { mode: 0o755 })
+  writeFileSync(join(directory, 'riff.atex'), riff)
+  const run = spawn(process.execPath, [viewer, join(directory, 'riff.atex'), '--audio', join(directory, 'riff.wav'), '--soundfont', font],
+    { env: { ...process.env, PATH: `${bin}:${process.env.PATH}` } })
+  while (!existsSync(pidFile) || !readFileSync(pidFile, 'utf8')) await setTimeout(20)
+  run.kill('SIGTERM')
+  await once(run, 'exit')
+  assert.throws(() => process.kill(Number(readFileSync(pidFile, 'utf8')), 0), { code: 'ESRCH' })
+  assert.deepEqual(readdirSync(directory).sort(), ['bin', 'riff.atex'])
+})
+
 // A muted part leaves about -114 dB, which raising the loudest sample to a set
 // level would turn into full-scale noise.
 test('a muted score is refused and a score of rests is silent, not amplified', () => {
@@ -243,7 +260,7 @@ test('a muted score is refused and a score of rests is silent, not amplified', (
   const muted = exportScore(audio, { source: '\\track "Muted" {volume 0}\n:4 3.6 5.6 7.6 5.6\n' })
   try {
     assert.equal(muted.run.status, 1, muted.run.stderr)
-    assert.match(muted.run.stderr, /made no sound for this score/)
+    assert.match(muted.run.stderr, /made no sound for this score; its parts are muted or too quiet/)
     assert.deepEqual(readdirSync(muted.directory), ['riff.atex'])
   } finally { rmSync(muted.directory, { recursive: true, force: true }) }
   const rests = exportScore(audio, { source: ':1 r | r\n' })
@@ -260,16 +277,17 @@ const port = (tick, number) => ({ tick, kind: 'meta', type: 0x21, data: [number]
 const note = (status, key) => [channel(0, 0x90 | status, key, 100), channel(960, 0x80 | status, key, 0)]
 const end = { tick: 1920, kind: 'meta', type: 0x2f, data: [] }
 
-// The WAV fluidsynth makes of a MIDI file with these events.
-function played(t, events, env = process.env) {
+// What fluidsynth plays of a MIDI file with these events, and what the export says of it.
+function exportMidi(t, events, env = process.env) {
   const directory = mkdtempSync(join(tmpdir(), 'alphatex-midi-'))
   t.after(() => rmSync(directory, { recursive: true, force: true }))
   writeFileSync(join(directory, 'song.mid'), exportMidiSource(midiSourceFromEvents([...events, end], { ppq: 480 })))
   const run = spawnSync(process.execPath, [viewer, '--midi-file', join(directory, 'song.mid'), '--audio', join(directory, 'song.wav'),
     '--soundfont', font], { encoding: 'utf8', env })
   assert.equal(run.status, 0, run.stderr)
-  return readFileSync(join(directory, 'song.wav'))
+  return { wav: readFileSync(join(directory, 'song.wav')), audio: JSON.parse(run.stdout).audio }
 }
+const played = (...song) => exportMidi(...song).wav
 // A second synthesizer adds its own silence, which may move a sample by one step.
 function sameSound(a, b, message) {
   let apart = Math.abs(a.length - b.length)
@@ -278,8 +296,21 @@ function sameSound(a, b, message) {
 }
 
 test('a part on the second MIDI port keeps its own instrument', t => {
-  const flute = [channel(0, 0xc0, 73), ...note(0, 72)]
-  sameSound(played(t, [port(0, 1), flute[0], port(0, 0), channel(0, 0xc0, 0), port(0, 1), ...flute.slice(1)]), played(t, flute), 'the flute beside a silent piano')
+  const flute = [channel(0, 0xc0, 73), ...note(0, 72)], volume = channel(0, 0xb0, 7, 100)
+  sameSound(played(t, [port(0, 0), volume, port(0, 1), flute[0], port(0, 0), channel(0, 0xc0, 0), port(0, 1), ...flute.slice(1)]),
+    played(t, flute), 'the flute beside a silent piano')
+})
+
+test('a MIDI file with a packet of raw bytes plays as it does without', t => {
+  const raw = { tick: 0, kind: 'sysex', status: 0xf7, data: [0x7e] }
+  sameSound(played(t, [raw, ...note(0, 60)]), played(t, note(0, 60)), 'the note')
+})
+
+test('the export names the notes its SoundFont has no sample for', t => {
+  const hit = (tick, key) => [channel(tick, 0x99, key, 100), channel(tick + 240, 0x89, key, 0)]
+  assert.deepEqual(exportMidi(t, [...hit(0, 38), ...hit(480, 90), ...hit(960, 90), ...hit(1440, 20)]).audio.unplayed,
+    ['Standard: 3 notes at MIDI 20, 90'])
+  assert.equal(exportMidi(t, note(9, 38)).audio.unplayed, undefined)
 })
 
 test('channel 10 plays drums when the file names bank 0 for it', t => {

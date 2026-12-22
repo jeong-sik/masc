@@ -87,7 +87,7 @@ let fake_alphatex ~dir ending =
        ; "    --render) fixture=" ^ quoted "score.png" ^ " ;;"
        ; "    --export-midi) fixture=" ^ quoted "score.mid" ^ " ;;"
        ; "    --audio) fixture=" ^ quoted "score.wav"
-       ; {|      audio=',"audio":{"engine":"fluidsynth","soundfont":"host.sf2"}' ;;|}
+       ; {|      audio=',"audio":{"engine":"fluidsynth","soundfont":"host.sf2","unplayed":["Violin: 1 note at MIDI 94"]}' ;;|}
        ; "  esac"
        ; "  if [ -n \"$fixture\" ] && [ -f \"$fixture\" ]; then cp \"$fixture\" \"$2\"; fi"
        ; "  shift 2"
@@ -237,7 +237,8 @@ let test_the_configured_soundfont_plays_the_audio () =
        ("--soundfont", "/home/operator/fonts/host.sf2") (flag, path)
    | [] | [ _ ] -> fail "masc-alphatex was given too few arguments");
   check string "the result names what played the WAV"
-    {|{"engine":"fluidsynth","soundfont":"host.sf2"}|} (Yojson.Safe.to_string played);
+    {|{"engine":"fluidsynth","soundfont":"host.sf2","unplayed":["Violin: 1 note at MIDI 94"]}|}
+    (Yojson.Safe.to_string played);
   let score_argv, played = rendered "score" in
   check (list string) "a score takes no audio option" [ "--render" ] (options score_argv);
   check string "a score names no player" "null" (Yojson.Safe.to_string played);

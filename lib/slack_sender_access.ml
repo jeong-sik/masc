@@ -197,17 +197,50 @@ let judge trusted ~keeper ~sender_team_id ~sender_user_id =
     | Wrong_installation ) as decided -> decided
 ;;
 
-let decide environment ~keeper ~sender_team_id ~sender_user_id ~place =
+(* Return the registration that authorized the message, without reading a
+   second snapshot or publishing the record reference to the conversation. *)
+let owner_registration (trusted : Authz_zone.trusted) ~keeper =
+  let ( let* ) = Option.bind in
+  let* engine = Result.to_option (Authz_types.Engine_name.of_string keeper) in
+  let* binding, _ = Authz_state.slack_owner (trusted :> Authz_zone.snapshot).state engine in
+  Some (Authz_record.Hash.to_hex binding.owner_link)
+;;
+
+let decide_with_registration environment ~keeper ~sender_team_id ~sender_user_id ~place =
   match environment with
-  | Runtime_account_access.No_keeper_access -> No_access_environment
-  | Runtime_account_access.Test_operator_access -> Test_operator
+  | Runtime_account_access.No_keeper_access -> No_access_environment, None
+  | Runtime_account_access.Test_operator_access -> Test_operator, None
   | Runtime_account_access.Multi_account_zone zone ->
     (match Authz_zone.read zone with
-     | Error uncertain -> Zone_uncertain uncertain
+     | Error uncertain -> Zone_uncertain uncertain, None
      | Ok trusted ->
-       if receiving_workspace trusted ~keeper ~place
-       then judge trusted ~keeper ~sender_team_id ~sender_user_id
-       else Wrong_installation)
+       if not (receiving_workspace trusted ~keeper ~place) then Wrong_installation, None
+       else
+         match judge trusted ~keeper ~sender_team_id ~sender_user_id with
+         | Linked_and_allowed _ as decision -> decision, owner_registration trusted ~keeper
+         | (Guest _ | Guest_refused _ | Not_linked | Linked_not_allowed _ | Test_operator
+           | No_access_environment | Zone_uncertain _ | Wrong_installation) as decision ->
+           decision, None)
+;;
+
+let decide environment ~keeper ~sender_team_id ~sender_user_id ~place =
+  fst (decide_with_registration environment ~keeper ~sender_team_id ~sender_user_id ~place)
+;;
+
+let same_registration expected current =
+  match expected, current with
+  | Some saved, Some live -> String.equal saved live
+  | None, _ | Some _, None -> false
+;;
+
+let decide_saved environment ~keeper ~sender_team_id ~sender_user_id ~place ~registration =
+  let decision, current =
+    decide_with_registration environment ~keeper ~sender_team_id ~sender_user_id ~place
+  in
+  match decision with
+  | Linked_and_allowed _ when not (same_registration registration current) -> Wrong_installation
+  | Linked_and_allowed _ | Guest _ | Guest_refused _ | Not_linked | Linked_not_allowed _
+  | Test_operator | No_access_environment | Zone_uncertain _ | Wrong_installation -> decision
 ;;
 
 type givers =

@@ -120,6 +120,27 @@ val decide
   -> place:place
   -> decision
 
+(** The owner decision and its private authorization record come from one
+    trusted snapshot. Only an authorized owner has a registration reference. *)
+val decide_with_registration
+  :  Runtime_account_access.keeper_access_environment
+  -> keeper:string
+  -> sender_team_id:string option
+  -> sender_user_id:string
+  -> place:place
+  -> decision * string option
+
+(** Like [decide], with the recorded authorization required for owner turns.
+    Old unbound messages can be read, but cannot claim a new registration. *)
+val decide_saved
+  :  Runtime_account_access.keeper_access_environment
+  -> keeper:string
+  -> sender_team_id:string option
+  -> sender_user_id:string
+  -> place:place
+  -> registration:string option
+  -> decision
+
 (** Whom a writer the Keeper does not answer is told to ask to be let in
     (user decision 2026-12-18). *)
 type givers =

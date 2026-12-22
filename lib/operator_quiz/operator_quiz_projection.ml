@@ -185,15 +185,19 @@ let output_to_json output =
     | None -> [] in
   `Assoc ([ "rows", `List (List.map Row.to_json output.rows); "coverage", `List [] ] @ artifacts)
 
-let observation ~scopes ~zone ~now ?export sessions =
+let observation ?scopes ?grade_delivery ~zone ~now ?export sessions =
   (* Items and topics come from answered sessions only: a question still
      open must not show its sources, because a citation can give the answer
      away. An item asked again keeps the sources its earlier answers revealed. *)
   let revealed = List.filter (fun session -> Option.is_some (Session.answer session)) sessions in
   let* items = Grading.items revealed in
-  let* session_rows =
-    Masc_result_list.map (fun (session : Session.t) -> Rows.session_row session (scopes session.session_id)) sessions in
-  let* question_rows = Masc_result_list.map Rows.question_rows sessions in
+  let session_row (session : Session.t) =
+    let scope = match scopes with
+      | None -> session.history_scope
+      | Some lookup -> lookup session.session_id in
+    Rows.session_row session scope in
+  let* session_rows = Masc_result_list.map session_row sessions in
+  let* question_rows = Masc_result_list.map (Rows.question_rows ?grade_delivery) sessions in
   let topic_rows = Rows.topic_rows items in
   let item_rows = List.map Rows.item_row items in
   let* scorecard = scorecard_rows sessions zone in

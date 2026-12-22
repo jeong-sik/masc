@@ -15,6 +15,21 @@ each result is a function of that log, so a restarted worker lists the same
 request with the same body. A result is answered `accepted` only after the
 event that consumes it is on disk.
 
+When a worker restarts under a smaller reply limit, a retained grade may
+no longer fit a host request listing. Other requests can still go through.
+On a direct observation, the question keeps `grading.state = "waiting"` and
+can also show `grading.delivery`.
+
+- `exceeds_frame` reports `required_bytes` for that one retained request
+  with the host's widest integer ID and trailing newline, and the current
+  `max_reply_bytes`. A limit at least that large lets the grade be listed.
+- `body_unavailable` means the worker could not read the retained body.
+
+The worker measures the saved request, including its original prompt. Reading
+a diagnostic never dispatches a grade or changes the log. If the extra detail
+would overflow the observation, the worker returns the original rows. Action
+receipts and exports remain independent of these live checks.
+
 Author history scope is retained as domain context alongside its request, rather
 than reconstructed from the request message wire. Missing recorded context is
 reported as unavailable; original questions, answers and request blobs stay intact.

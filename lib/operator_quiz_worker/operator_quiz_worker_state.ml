@@ -59,17 +59,37 @@ let reason = function
   | `Log_error _ as error -> unreadable error
   | (`Invalid_result _ | `Invalid_binding _ | `Io_error _) as error -> Addon_records.Errors.message error
 
-let observation ?export worker =
+let grade_delivery worker requested =
+  match Flow.grade_request worker.flow requested with
+  | Error _ -> Some Operator_quiz.Rows.Body_unavailable
+  | Ok request ->
+    let required_bytes = Reply.listing_bytes request in
+    let max_reply_bytes = worker.max_reply_bytes in
+    if required_bytes <= max_reply_bytes then None
+    else Some (Operator_quiz.Rows.Exceeds_frame { required_bytes; max_reply_bytes })
+
+let observation ?export ?fits worker =
   match worker.binding with
   | None -> Error unbound
   | Some (_, zone) ->
     let read =
       let* sessions = Flow.sessions worker.flow in
-      let scopes session_id =
-        List.find_map (fun (session : Operator_quiz.Session.t) ->
-          if String.equal session.session_id session_id then session.history_scope else None) sessions in
-      let* output = Projection.observation ~scopes ~zone ~now:(worker.now ()) ?export sessions in
-      Ok (Projection.output_to_json output) in
+      let now = worker.now () in
+      let project ?grade_delivery () =
+        let* output = Projection.observation ?grade_delivery ~zone ~now ?export sessions in
+        Ok (Projection.output_to_json output) in
+      match fits with
+      | None -> project ()
+      | Some fits ->
+        (* Only a direct observation includes live listing diagnostics.
+           Keep receipts and exports independent of request body reads. *)
+        let annotated = ref false in
+        let assess requested =
+          let issue = grade_delivery worker requested in
+          if Option.is_some issue then annotated := true;
+          issue in
+        let* output = project ~grade_delivery:assess () in
+        if !annotated && not (fits output) then project () else Ok output in
     Result.map_error reason read
 
 let timezone binding =
@@ -78,7 +98,7 @@ let timezone binding =
   | `String name when name <> "" -> (match Iana_zone.load name with Ok zone -> Ok zone | Error _ -> refused)
   | `String _ | `Assoc _ | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null -> refused
 
-let observe worker args =
+let observe ?id worker args =
   let* args = exact (as_loaded args) [ "context"; "binding"; "sources" ] "observe arguments" in
   let* () = bind worker (field args "context") in
   let* binding = object_value (field args "binding") "binding" in
@@ -91,7 +111,9 @@ let observe worker args =
     | `Assoc _ | `Bool _ | `Float _ | `Int _ | `Intlit _ | `Null | `String _ -> Error "sources must be an array" in
   let* () = binding_error (Flow.no_sources binding) in
   worker.binding <- Some (binding, zone);
-  observation worker
+  let fits output =
+    Lane_worker_reply.bytes ?id (Reply.observation output) <= worker.max_reply_bytes in
+  observation ~fits worker
 
 let empty_output = `Assoc [ "rows", `List []; "coverage", `List [] ]
 

@@ -17,11 +17,12 @@ val create : ?fsync:(Unix.file_descr -> unit) -> state:string -> Operator_quiz_w
 
 val max_reply_bytes : t -> int
 
-val observe : t -> Yojson.Safe.t -> (Yojson.Safe.t, string) result
+val observe : ?id:Mcp_protocol.Jsonrpc.id -> t -> Yojson.Safe.t -> (Yojson.Safe.t, string) result
 (** [lane_observe]: the context, the binding and the sources, exactly. The
     binding names its grants, a language and an IANA time zone, and an
     empty [sources]; [sources] is an array. The output is the observation
-    of the log. [Error] is the refusal's text. *)
+    of the log. A waiting grade may include a delivery issue when the
+    observation still fits the caller's frame. [Error] is the refusal's text. *)
 
 val act : t -> Yojson.Safe.t -> Yojson.Safe.t
 (** [lane_act] returns a receipt, including on refusal. The result names

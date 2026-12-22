@@ -172,6 +172,62 @@ let grade_on_the_previous_frame_boundary state =
   unknown "again" (retry (Worker.Reply.listing_bytes grade - 1));
   check_int "neither replay appends" count (log_events quiz)
 
+let pending_grade_delivery state =
+  let module H = Operator_quiz_fake_host in
+  let quiz = H.quiz state in
+  let session = H.asked quiz [ first_quote ] in
+  (* A longer prompt stays in the retained request. The row only shows
+     the question, so an observation can still describe a blocked grade. *)
+  let prompts = { H.prompts with grade = String.make 32768 'g' } in
+  quiz.flow <- Q.Flow.create ~state ~prompts ~fits:H.all_fit;
+  H.answer quiz session [ Q.Parts.Response.Wrote "facts" ];
+  let grade = one "pending grade" (H.listing quiz) in
+  let required = Worker.Reply.bytes (Worker.Reply.listing [ grade ]) in
+  ignore (H.compose ~action:"next" quiz);
+  let read = one "other pending request" (List.filter (fun req ->
+      get "kind" req = `String "read_records") (H.listing quiz)) in
+  let count = log_events quiz in
+  let grading output =
+    get "grading" (get "fields" (one "question" (rows output "quiz/questions"))) in
+  let ordinary = start state in
+  let args = `Assoc [ "context", context; "binding", `Assoc binding_json; "sources", `List [] ] in
+  let original = call ordinary "lane_observe" args in
+  let tight = start ~max_reply_bytes:(Worker.Reply.bytes original) state in
+  let on_boundary = call tight "lane_observe" args in
+  Alcotest.(check bool) "exact fit keeps the original observation" true
+    (Mcp_protocol.Mcp_types.tool_result_to_yojson original =
+     Mcp_protocol.Mcp_types.tool_result_to_yojson on_boundary);
+  let limit = required - 1 in
+  let smaller = start ~max_reply_bytes:limit state in
+  let issue = grading (observe smaller) in
+  check_string "still waiting" "waiting" (str (get "state" issue));
+  Alcotest.(check bool) "unchanged request" true (get "request_id" issue = get "request_id" grade);
+  Alcotest.(check bool) "small request still listed" true
+    (Yojson.Safe.equal read (one "listed when mixed" (requests smaller)));
+  let delivery = get "delivery" issue in
+  check_string "observable reason" "exceeds_frame" (str (get "state" delivery));
+  Alcotest.(check bool) "actual reserved wire bytes" true (get "required_bytes" delivery = `Int required);
+  Alcotest.(check bool) "current limit" true (get "max_reply_bytes" delivery = `Int limit);
+  let restored = start ~max_reply_bytes:required state in
+  Alcotest.(check bool) "exact boundary clears the diagnostic" true
+    (Yojson.Safe.equal (observe ordinary) (observe restored));
+  Alcotest.(check bool) "no diagnostic on an eligible grade" true
+    (get "delivery" (grading (observe restored)) = `Null);
+  let saved = H.session quiz session in
+  let posed = one "one question" saved.posed in
+  let pending = match Q.Session.outstanding_grade saved posed.question_id with
+    | Some requested -> requested
+    | None -> Alcotest.fail "grade consumed by observation" in
+  let path = H.ok "body path" (Addon_records.Blobs.path (Q.Log.blobs state Q.Log.Requests) pending.digest) in
+  Sys.rename path (path ^ ".held");
+  Fun.protect ~finally:(fun () -> Sys.rename (path ^ ".held") path) (fun () ->
+    let unavailable = grading (observe smaller) in
+    check_string "missing body stays pending" "waiting" (str (get "state" unavailable));
+    check_string "missing is not oversized" "body_unavailable"
+      (str (get "state" (get "delivery" unavailable))));
+  Alcotest.(check bool) "reread restored body" true (Yojson.Safe.equal issue (grading (observe smaller)));
+  check_int "observations never revise the log" count (log_events quiz)
+
 let torn_frame_error ~dispute state =
   let module H = Operator_quiz_fake_host in
   let quiz = H.quiz state in
@@ -212,6 +268,7 @@ let () =
         case "an existing body needs a durable entry" reuse_grade_body;
         case "complete regrade on compose" (recovered_regrade ~complete:true);
         case "recover a grade at the previous frame limit" grade_on_the_previous_frame_boundary;
+        case "pending grade delivery after a limit change" pending_grade_delivery;
         case "missing regrade after a session opened" (recovered_regrade ~complete:false);
         case "a dispute lost its oversized grade refusal" (torn_frame_error ~dispute:true);
         case "a compose lost its oversized grade refusal" (torn_frame_error ~dispute:false);

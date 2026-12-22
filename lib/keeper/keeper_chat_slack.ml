@@ -718,7 +718,12 @@ type stream_text_state =
       { response : Keeper_chat_events.text_response
       ; wire : string
       }
-  | Text_uncertain
+  | Text_uncertain of
+      { response : Keeper_chat_events.text_response
+      ; wire : string
+      ; confirmed : string option
+      ; error : error
+      }
 
 type open_stream =
   { ts : string
@@ -754,8 +759,8 @@ type stream =
 
 let stream_has_markdown = function
   | Unconfirmed_preview _
-  | Open { text_state = Streaming_text _ | Text_uncertain; _ }
-  | Stopped_by_user { text_state = Streaming_text _ | Text_uncertain; _ } -> true
+  | Open { text_state = Streaming_text _ | Text_uncertain _; _ }
+  | Stopped_by_user { text_state = Streaming_text _ | Text_uncertain _; _ } -> true
   | Open { text_state = No_text; _ }
   | Stopped_by_user { text_state = No_text; _ }
   | Not_started | Finished | Unavailable -> false
@@ -770,6 +775,30 @@ let same_text_response (a : Keeper_chat_events.text_response)
   | Keeper_chat_events.Observed_response _, Keeper_chat_events.Server_text
   | Keeper_chat_events.Server_text, Keeper_chat_events.Observed_response _ ->
     false
+
+(* Cancelling a file transfer stops the live stream without deleting it.
+   Count only text from the selected response that survives in the answer.
+   Keep this evidence local to the transfer: a later successful deletion
+   of a partial stream can still retract that prefix. *)
+let preview_during_upload stream ~selected ~target_wire =
+  let matching response wire =
+    Option.exists (same_text_response response) selected
+    && String.starts_with ~prefix:wire target_wire
+  in
+  match stream with
+  | Open { text_state = Streaming_text { response; wire }; _ }
+  | Stopped_by_user { text_state = Streaming_text { response; wire }; _ } ->
+    if matching response wire then Connector_laws.Committed else No_evidence
+  | Unconfirmed_preview { response; wire; _ } ->
+    if matching response wire then Uncertain else No_evidence
+  | Open { text_state = Text_uncertain { response; wire; confirmed; _ }; _ }
+  | Stopped_by_user { text_state = Text_uncertain { response; wire; confirmed; _ }; _ } ->
+    if Option.exists (matching response) confirmed then Committed
+    else if matching response wire then Uncertain
+    else No_evidence
+  | Open { text_state = No_text; _ }
+  | Stopped_by_user { text_state = No_text; _ }
+  | Not_started | Finished | Unavailable -> No_evidence
 
 (* How the run's last call on its stream went. *)
 type stream_end =
@@ -1107,7 +1136,7 @@ let adapter_loop_with_transport
     ?(session_closed = fun () -> false)
     ?now
     ?base_path
-    ?upload_file
+    ?upload_files
     ?base_url
     ?release_reply
     ?(on_visible_reply = fun ~answer:_ _ -> ()) ?(on_send_result = fun _ -> ()) () =
@@ -1160,7 +1189,20 @@ let adapter_loop_with_transport
   in
   let send_plain ~content = observe_post (send_plain ~content) in
   let send_blocks ~content ~blocks = observe_post (send_blocks ~content ~blocks) in
+  (* From the first upload until the visible receipt, remember what an
+     interruption of the current request would mean. A fresh reservation
+     and a rejected 429 cannot retract a previously shared batch. *)
+  let pending_upload = ref None in
+  let report_interrupted_upload () =
+    match !pending_upload with
+    | None -> ()
+    | Some part ->
+      let prior = Connector_laws.combine_effect !evidence part in
+      pending_upload := None;
+      on_visible_reply ~answer:None (Error (Connector_laws.failure_after prior))
+  in
   let on_visible_reply ~answer result =
+    pending_upload := None;
     on_visible_reply ~answer
       (Result.map_error (fun _ -> Connector_laws.failure_after !evidence) result)
   in
@@ -1290,7 +1332,7 @@ let adapter_loop_with_transport
     media_error := None
   in
   let queue_media item =
-    match Reply_media.add ~max_files:Slack_rest_client.max_files_per_upload !acc_media item with
+    match Reply_media.add !acc_media item with
     | Ok batch -> acc_media := batch
     | Error Reply_media.Total_bytes ->
       remember_missing (Other "Slack reply exceeded its total file budget")
@@ -1316,30 +1358,45 @@ let adapter_loop_with_transport
       Option.iter (fun block -> acc_blocks := add_block !acc_blocks block)
         (external_block ())
   in
-  let flush_pending_media ~items () =
+  let flush_pending_media ~items ~preview =
     let items = Lazy.force items in
     acc_media := Reply_media.empty;
-    match upload_file, items with
-    | _, [] -> false
-    | None, _ :: _ ->
-      remember_missing (Other "upload transport unavailable");
-      false
-    | Some upload, _ :: _ ->
-      List.fold_left
-        (fun uploaded (item : Reply_media.item) ->
-          match observe_post
-                  (upload ~filename:item.filename ~title:item.title
-                     ~content_type:item.content_type ~bytes:item.bytes) with
-          | Ok _ -> true
-          | Error err ->
-            (* Even a definite refusal cannot make a private attachment
-               URL readable by Slack. An unanswered share may have landed. *)
-            let evidence = match Slack_rest_client.send_effect err with
-              | Not_sent | Refused _ -> Reply_media.Not_sent
-              | Maybe_sent -> Reply_media.Unconfirmed in
-            remember_missing ~evidence err;
-            uploaded)
-        false items
+    let spec (item : Reply_media.item) : Slack_rest_client.upload_file_spec =
+      { filename = item.filename; title = item.title
+      ; content_type = item.content_type; bytes = item.bytes }
+    in
+    let send = function
+      | Connector_laws.Upload_refused (_, error) ->
+        Error (Slack_rest_client.Staging_failed error)
+      | Upload_batch (first, rest) ->
+        match upload_files with
+        | None -> Error (Slack_rest_client.Staging_failed (Other "upload transport unavailable"))
+        | Some share ->
+          let on_sharing = function
+            | Slack_rest_client.In_flight ->
+              pending_upload := Some (Connector_laws.combine_effect preview Uncertain)
+            | Rejected_429 -> pending_upload := Some preview
+          in
+          pending_upload := Some preview;
+          let outcome = share ~on_sharing (first :: rest) in
+          pending_upload := Some preview;
+          outcome
+    in
+    let record uploaded group =
+      match send group with
+      | Ok ids -> ignore (observe_post (Ok ids)); true
+      | Error (Slack_rest_client.Staging_failed error) ->
+        remember_missing error;
+        uploaded
+      | Error (Slack_rest_client.Sharing_failed error) ->
+        ignore (observe_post (Error error));
+        let evidence = match Slack_rest_client.send_effect error with
+          | Not_sent | Refused _ -> Reply_media.Not_sent
+          | Maybe_sent -> Reply_media.Unconfirmed in
+        remember_missing ~evidence error;
+        uploaded
+    in
+    List.map spec items |> Slack_rest_client.upload_groups |> List.fold_left record false
   in
   let ownership = ref (Keeper_chat_response_ownership.create ()) in
   let awaiting_approval = ref false in
@@ -1510,7 +1567,7 @@ let adapter_loop_with_transport
      retired attempt's text, or a diverged prefix never survives in the
      channel. Keeps the session [processing] and remembers any cards that were
      on the deleted stream so the replacement stream carries them on. *)
-  let discard_stream_for_replacement () =
+  let discard_stream_for_replacement ?(on_delete_failure = fun () -> ()) () =
     Pacing.restart pacing;
     match stream_transport, !stream with
     | Some transport, Open { ts; card_ids; _ } ->
@@ -1525,6 +1582,7 @@ let adapter_loop_with_transport
       (match transport.delete_stream ~ts with
        | Ok () -> ()
        | Error error ->
+         on_delete_failure ();
          Log.Keeper.warn
            "keeper_chat_slack: chat.delete of replaced stream %s failed: %s" ts
            (Format.asprintf "%a" pp_error error))
@@ -1539,6 +1597,7 @@ let adapter_loop_with_transport
       (match transport.delete_stream ~ts with
        | Ok () -> ()
        | Error error ->
+         on_delete_failure ();
          Log.Keeper.warn
            "keeper_chat_slack: chat.delete of stopped stream %s failed: %s" ts
            (Format.asprintf "%a" pp_error error))
@@ -1748,6 +1807,14 @@ let adapter_loop_with_transport
   in
   (* The first preview and the one after a card stream expires have the
      same delivery semantics. A lost start cannot be appended to or deleted. *)
+  let failed_append st ~response ~wire ~confirmed failure =
+    stream_failed ~call:"chat.appendStream" failure;
+    Pacing.sent pacing;
+    match stream_refusal failure with
+    | Maybe_applied error ->
+      stream := Open { st with text_state = Text_uncertain { response; wire; confirmed; error } }
+    | Ended_by_slack | Method_paused | Applied_nothing | Stop_delivery _ -> ()
+  in
   let start_preview transport ~response ~wire ~carried ~phase =
     let text = Slack_chat_stream.Markdown_text wire in
     let chunks, plan_phase =
@@ -1783,7 +1850,7 @@ let adapter_loop_with_transport
   let flush_live_text ~response () =
     match stream_transport, !stream with
     | None, _ | Some _, (Unavailable | Unconfirmed_preview _ | Finished | Stopped_by_user _
-                          | Open { text_state = Text_uncertain; _ }) -> ()
+                          | Open { text_state = Text_uncertain _; _ }) -> ()
     | Some transport, (Not_started | Open { text_state = No_text | Streaming_text _; _ }) ->
       let method_pacing =
         match !stream with
@@ -1825,7 +1892,7 @@ let adapter_loop_with_transport
               start_preview transport ~response ~wire:candidate_wire ~carried:recarried ~phase
             | Open st ->
               (match st.text_state with
-               | Text_uncertain -> ()
+               | Text_uncertain _ -> ()
                | No_text ->
                  let plan_chunks, next_plan_phase =
                    if st.has_plan
@@ -1875,9 +1942,7 @@ let adapter_loop_with_transport
                   | Error
                       (( Slack_chat_stream.Server_error _
                        | Slack_chat_stream.Transport _ ) as error) ->
-                    stream_failed ~call:"chat.appendStream" error;
-                    Pacing.sent pacing;
-                    stream := Open { st with text_state = Text_uncertain })
+                    failed_append st ~response ~wire:candidate_wire ~confirmed:None error)
                | Streaming_text { response = streamed_response; wire = streamed_wire } ->
                  if not (same_text_response streamed_response response) then ()
                  else if
@@ -1928,9 +1993,7 @@ let adapter_loop_with_transport
                     | Error
                         (( Slack_chat_stream.Server_error _
                          | Slack_chat_stream.Transport _ ) as error) ->
-                      stream_failed ~call:"chat.appendStream" error;
-                      Pacing.sent pacing;
-                      stream := Open { st with text_state = Text_uncertain }))
+                      failed_append st ~response ~wire:candidate_wire ~confirmed:(Some streamed_wire) error))
   in
   let current_stream () =
     match !stream with
@@ -2072,9 +2135,11 @@ let adapter_loop_with_transport
       send_blocks ~content:"" ~blocks
   in
   (* [feedback] goes under the answer's last piece. *)
-  let deliver_reply ~reply ~event_blocks ~feedback =
+  let deliver_reply ~reply ~event_blocks ~feedback ~selected ~upload =
     match reply_pieces ~expand_images ~reserved:(List.length event_blocks + List.length feedback) reply with
-    | [] -> deliver_blocks ~blocks:event_blocks
+    | [] ->
+      upload Connector_laws.No_evidence;
+      deliver_blocks ~blocks:event_blocks
     | head :: rest ->
       refresh_mentionable_if_idle ();
       let turn_mentionable = !stream_mentionable in
@@ -2099,6 +2164,7 @@ let adapter_loop_with_transport
       let target_wire =
         markdown_wire ~allow_subteam ~mentionable:turn_mentionable prose
       in
+      upload (preview_during_upload !stream ~selected ~target_wire);
       let blocks = media @ drawn.visuals @ event_blocks in
       let post_missing_blocks () =
         match blocks with
@@ -2212,7 +2278,18 @@ let adapter_loop_with_transport
              | Failed error ->
                prefix_visible ();
                Head_sent (Error error))
-        | Streaming_text _ | Text_uncertain ->
+        | Text_uncertain { wire; response; error; _ } ->
+          (* An acknowledged deletion resolves the append. If the matching
+             text may remain, sending it again would create a second copy. *)
+          let previous = preview_during_upload !stream ~selected ~target_wire in
+          let deleted = ref true in
+          discard_stream_for_replacement ~on_delete_failure:(fun () -> deleted := false) ();
+          if not !deleted then remember previous;
+          if not !deleted && Option.exists (same_text_response response) selected
+             && String.equal wire (without_trailing_space target_wire)
+          then Head_unconfirmed error
+          else deliver_on_fresh_stream transport
+        | Streaming_text _ ->
           discard_stream_for_replacement ();
           deliver_on_fresh_stream transport
       in
@@ -2388,10 +2465,12 @@ let adapter_loop_with_transport
             | Unconfirmed_preview { response = prev; _ }
             | Open { text_state = Streaming_text { response = prev; _ }; _ }
             | Stopped_by_user { text_state = Streaming_text { response = prev; _ }; _ }
+            | Open { text_state = Text_uncertain { response = prev; _ }; _ }
+            | Stopped_by_user { text_state = Text_uncertain { response = prev; _ }; _ }
               when not (same_text_response prev response) ->
               discard_stream_for_replacement ()
-            | Open { text_state = Streaming_text _ | No_text | Text_uncertain; _ }
-            | Stopped_by_user { text_state = Streaming_text _ | No_text | Text_uncertain; _ }
+            | Open { text_state = Streaming_text _ | No_text | Text_uncertain _; _ }
+            | Stopped_by_user { text_state = Streaming_text _ | No_text | Text_uncertain _; _ }
             | Not_started | Finished | Unavailable | Unconfirmed_preview _ -> ());
            draft := Keeper_chat_reply_draft.append_text !draft ~response text;
            flush_live_text ~response ());
@@ -2467,19 +2546,29 @@ let adapter_loop_with_transport
                 }
         in
         let event_blocks = List.map (fun block -> block.wire) selected_blocks in
-        let uploaded_media =
-          match release, final.media with
-          | Ok (), Connector_laws.Include_media -> flush_pending_media ~items ()
-          | Ok (), Omit_media | Error _, _ -> false
-        in
         let body = match projection with
           | Some (Keeper_chat_blocks.Connector_text _ | Connector_status _) -> true
           | Some Connector_no_visible_reply | None -> false in
-        (* A missing file-only answer must survive draft cleanup. Only
-           confirmed prose or status can carry an omission notice. *)
-        if not body then
-          Result.iter_error remember_media_error
-            (Reply_media.settle_files ~body ~tell:send_plain !files_missing (Ok ()));
+        let upload preview =
+          let uploaded =
+            match final.media with
+            | Connector_laws.Omit_media -> false
+            | Include_media -> flush_pending_media ~items ~preview
+          in
+          (* A later answer request interrupted before returning its result
+             may also be visible. Cleanup by itself never shares a file. *)
+          (match !pending_upload, projection, event_blocks with
+           | None, _, _ | Some _, (Some Keeper_chat_blocks.Connector_no_visible_reply | None), [] -> ()
+           | Some _, (Some (Connector_text _ | Connector_status _)), _
+           | Some _, (Some Connector_no_visible_reply | None), _ :: _ ->
+             pending_upload := Some Uncertain);
+          (* A missing file-only answer must survive draft cleanup. Only
+             confirmed prose or status can carry an omission notice. *)
+          if not body then
+            Result.iter_error remember_media_error
+              (Reply_media.settle_files ~body ~tell:send_plain !files_missing (Ok ()));
+          uploaded
+        in
         let result, receipt =
           match release, projection with
           | Error detail, _ ->
@@ -2500,24 +2589,27 @@ let adapter_loop_with_transport
                      (Ids.Turn_ref.to_string turn);
                    [])
             in
-            deliver_reply ~reply ~event_blocks ~feedback, `Text
+            deliver_reply ~reply ~event_blocks ~feedback ~selected:final.selected_response
+              ~upload:(fun preview -> ignore (upload preview : bool)), `Text
           | Ok (), Some (Keeper_chat_blocks.Connector_status status) ->
             (* The status stands in for the turn's text as a block of its
                own. *)
+            ignore (upload Connector_laws.No_evidence : bool);
             deliver_blocks ~blocks:(event_blocks @ [ status_block_json ~has_files status ]), `Status
           | Ok (), (Some Keeper_chat_blocks.Connector_no_visible_reply | None) ->
+            let uploaded_media = upload Connector_laws.No_evidence in
             (match event_blocks, uploaded_media, !media_error with
              | _ :: _, _, _ ->
                (* Media-only turns carry their own visible receipt. *)
                deliver_blocks ~blocks:event_blocks, `Media
-             | [], true, _ ->
-               (* Local media files were already uploaded directly into the
-                  thread; remove any empty tool-card stream. *)
+             | [], true, None ->
+               (* Every requested file is visible. An interruption while
+                  removing the card stream cannot retract this receipt. *)
+               on_visible_reply ~answer:None (Ok ());
                remember_cleanup (discard_streams ());
-               Ok (), `Media
-             | [], false, Some err ->
-               (* No visible part reached the channel. Keep the media failure
-                  even when an empty stream also needs cleanup. *)
+               Ok (), `Files_reported
+             | [], _, Some err ->
+               (* Keep the media failure even if cleanup also fails. *)
                (match discard_streams () with
                 | Ok () -> ()
                 | Error cleanup_err ->
@@ -2531,12 +2623,14 @@ let adapter_loop_with_transport
                   without one. The stream messages and their cards go away. *)
                discard_streams (), `Silent)
         in
-        (* Only settled text or the media itself can be the answer. *)
-        let visible, carries_answer =
+        (* Only a settled text or the media itself can be the answer.
+           A file receipt may already have been sent before stream cleanup. *)
+        let needs_receipt, carries_answer =
           match receipt with
           | `Text -> true, Option.is_some final.answer_turn
           | `Status -> true, false
           | `Media -> true, true
+          | `Files_reported -> false, true
           | `Silent -> false, false
         in
         let delivery =
@@ -2544,14 +2638,16 @@ let adapter_loop_with_transport
           | Ok (), Some error -> Error error
           | Error _, _ | Ok (), None -> result
         in
-        (* For a media-only reply, one shared file cannot confirm the rest. *)
-        let result = match receipt with
-          | `Media -> delivery
-          | `Text | `Status | `Silent -> result
+        (* A media-only answer needs all its files. For a text answer keep
+           the text receipt independent of any missing supplementary file. *)
+        let result =
+          match projection with
+          | Some Keeper_chat_blocks.Connector_no_visible_reply | None -> delivery
+          | Some (Connector_text _ | Connector_status _) -> result
         in
         (* Only text the channel received in full names the answer; a failed
            or partial send reports its result without it. *)
-        (if visible then
+        (if needs_receipt then
            let answer =
              match result with
              | Ok () -> final.answer_turn
@@ -2818,7 +2914,8 @@ let adapter_loop_with_transport
   | () -> ()
   | exception exn ->
     let backtrace = Printexc.get_raw_backtrace () in
-    Eio.Cancel.protect close_interrupted;
+    Eio.Cancel.protect (fun () ->
+      Fun.protect ~finally:close_interrupted report_interrupted_upload);
     Printexc.raise_with_backtrace exn backtrace
 
 let stream_recipient ~direct_messages_team_id ~team_id ~user_id =
@@ -2874,15 +2971,14 @@ let adapter_loop ~authorize ~clock ~token ~channel ?thread_ts ?recipient
       , fun () -> clear_session_closed ~keeper_name ~channel_id:channel ~thread_ts )
     | Some _, _ | None, None -> (fun () -> false), fun () -> ()
   in
-  let upload_file =
+  let upload_files =
     match base_path with
     | None -> None
     | Some _ ->
-      Some
-        (fun ~filename ~title ~content_type ~bytes ->
-           Slack_rest_client.upload_file ~authorize ~clock
-             ~timeout_sec:(Env_config_slack.upload_timeout_sec ()) ~token
-             ~channel_id:channel ?thread_ts ?title ~content_type ~filename ~bytes ())
+      Some (fun ~on_sharing files ->
+        Slack_rest_client.upload_files ~on_sharing ~authorize ~clock
+          ~timeout_sec:(Env_config_slack.upload_timeout_sec ()) ~token
+          ~channel_id:channel ?thread_ts ~files ())
   in
   let set_activity_status =
     match thread_ts with
@@ -2944,7 +3040,7 @@ let adapter_loop ~authorize ~clock ~token ~channel ?thread_ts ?recipient
       ~post_approval ~update_approval ~approval_context:{ channel_id = channel; thread_ts }
       ~keeper_name ~mentionable ~extra_mentionable ~events ?set_activity_status
       ~session_closed
-      ?base_path ?upload_file ?base_url ?release_reply ?on_visible_reply ?on_send_result ())
+      ?base_path ?upload_files ?base_url ?release_reply ?on_visible_reply ?on_send_result ())
 
 module For_testing = struct
   type nonrec stream_transport = stream_transport =
@@ -2985,7 +3081,7 @@ module For_testing = struct
   let adapter_loop ~keeper_name ?(mentionable = []) ?extra_mentionable ~events
       ?stream_transport ~send_plain
       ~send_blocks ?post_approval ?update_approval ?approval_channel_id
-      ?set_activity_status ?session_closed ?now ?base_path ?upload_file
+      ?set_activity_status ?session_closed ?now ?base_path ?upload_files
       ?base_url ?release_reply ?on_visible_reply ?on_send_result () =
     let approval_context =
       Option.map
@@ -2996,5 +3092,5 @@ module For_testing = struct
       ~events ?stream_transport
       ~send_plain ~send_blocks ~post_approval:(fun () -> post_approval) ?update_approval
       ?approval_context ?set_activity_status ?session_closed ?now ?base_path
-      ?upload_file ?base_url ?release_reply ?on_visible_reply ?on_send_result ()
+      ?upload_files ?base_url ?release_reply ?on_visible_reply ?on_send_result ()
 end

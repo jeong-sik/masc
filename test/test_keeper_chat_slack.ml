@@ -3189,8 +3189,7 @@ let test_local_media_delivery () =
          ; [reply_details ~turn_outcome:Outcome.Terminal_effect_settled ""; effect_completed] ];
        List.iter (fun receipt ->
          let uploads = ref 0 in
-         let upload_files ~on_sharing:_ _ = incr uploads; Ok ["F_CHECKPOINT"] in
-         let blocks = control ~upload_files
+         let blocks = control ~upload_files:(accept_files (fun _ -> incr uploads))
              (reply_details ~turn_outcome:Outcome.Continuation_checkpoint "" :: receipt) in
          check int "a checkpoint uploads its image once" 1 !uploads;
          check int "the link and the status" 2 (List.length blocks);
@@ -3218,7 +3217,7 @@ let test_local_media_delivery () =
        let check_wait id expected =
          let waiting = reply_details ~turn_outcome:Outcome.Awaiting_gate_approval "" in
          let blocks, outcomes =
-           run_with ~upload_file:no_upload [started; made id; waiting; run_finished]
+           run_with ~upload_files:no_upload [started; made id; waiting; run_finished]
          in
          check bool "approval sends only its status" true
            (outcomes = [Ok ()] && List.length blocks = 1);
@@ -3637,9 +3636,11 @@ let run_to_release ?upload_failure ?(review = ignore) ~base_path ~release events
     ~post_approval:(fun ~wait:_ ~content ~blocks:_ ->
       note ("buttons: " ^ content);
       Ok "1700000200.000001")
-    ~upload_file:(fun ~filename ~title:_ ~content_type:_ ~bytes:_ ->
-      note ("file: " ^ filename);
-      match upload_failure with None -> Ok "F_UP" | Some failure -> Error failure)
+    ~upload_files:(fun ~on_sharing files ->
+      let record (file : Slack_rest_client.upload_file_spec) = note ("file: " ^ file.filename) in
+      match upload_failure with
+      | None -> accept_files record ~on_sharing files
+      | Some failure -> List.iter record files; Error failure)
     ~send_plain:(fun ~content -> noted ("plain: " ^ content))
     ~send_blocks:(fun ~content ~blocks ->
       sent := blocks @ !sent;
@@ -3699,7 +3700,7 @@ let cleanup_after_media ~file_count ~successful ~stop_refused ~receipt events =
     ; delete_stream = (fun ~ts:_ -> Error lost) }
   in
   S.adapter_loop ~keeper_name:feedback_keeper ~events:bus ~base_path ~stream_transport
-    ~upload_file:(fun ~filename:_ ~title:_ ~content_type:_ ~bytes:_ -> incr uploads; Ok "F1")
+    ~upload_files:(accept_files (fun _ -> incr uploads))
     ~send_plain:(fun ~content -> check bool "no diagnostic text" false
       (contains content "operator-only"); Ok ())
     ~send_blocks:(fun ~content ~blocks -> check bool "no diagnostic blocks" false
@@ -3865,14 +3866,13 @@ let test_guest_upload_uses_the_reviewed_snapshot () =
       in
       reviewed := Some (draft.text, link, file);
       Ok ())
-    ~upload_file:(fun ~filename ~title ~content_type ~bytes ->
+    ~upload_files:(accept_files (fun file ->
       let _, _, (metadata : Masc.Keeper_chat_slack.outgoing_file) = review () in
       incr uploads;
-      check string "approved upload name" metadata.filename filename;
-      check (option string) "approved upload caption" metadata.title title;
-      check string "approved media type" metadata.content_type content_type;
-      check string "exact selected bytes" original bytes;
-      Ok "F_UP")
+      check string "approved upload name" metadata.filename file.filename;
+      check (option string) "approved upload caption" metadata.title file.title;
+      check string "approved media type" metadata.content_type file.content_type;
+      check string "exact selected bytes" original file.bytes))
     ~send_plain:(fun ~content:_ -> fail "unexpected plain post")
     ~send_blocks:(fun ~content ~blocks ->
       let text, link, _ = review () in
@@ -3928,7 +3928,7 @@ let test_guest_delivery_never_adds_unreviewed_controls_or_file_notices () =
   let text = "See <@U060QL6SV1V> and <!subteam^S01EXR354RF>" in
   let calls, outcomes, sent =
     run_to_release ~base_path ~release:(Ok ())
-      ~upload_failure:(Slack_rest_client.Other "private file diagnostics")
+      ~upload_failure:(Slack_rest_client.Staging_failed (Other "private file diagnostics"))
       [ picture; reply_details text; run_finished ]
   in
   check (list string) "only the approved answer follows the refused file"

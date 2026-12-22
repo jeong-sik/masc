@@ -1788,6 +1788,7 @@ let node_root_field = function
   | Graphql_node_ref.Attachment_node ->
       "boardPost"
   | Graphql_node_ref.Board_sub_board_node -> "boardSubBoards"
+  | Graphql_node_ref.Repository_node -> "repositories"
   | Graphql_node_ref.Keeper_ask_node -> "keeperAsks"
   | Graphql_node_ref.Lane_addon_ask_node -> "laneAddonAsks"
 
@@ -7050,16 +7051,27 @@ type repository_row = {
   repository_resolved_local_path : string;
 }
 
+(* Every registered repository. Reads the repository store file. *)
+let read_repository_rows ~base_path =
+  Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+      Repo_store.load_all ~base_path
+      |> Result.map
+           (List.map (fun repository ->
+                { repository
+                ; repository_resolved_local_path =
+                    Repo_store.local_path ~base_path repository
+                })))
+
 let repository_typ =
   Schema.obj "Repository"
     ~fields:
       [ Schema.field "id"
-          ~typ:(Schema.non_null Schema.string)
+          ~typ:(Schema.non_null Schema.guid)
           ~args:Arg.[]
-          ~resolve:(fun _ (r : repository_row) -> r.repository.id)
-      (* The id of the [repositories.toml] entry. [id] gives the same text
-         until its readers have moved here; then [id] becomes the Relay global
-         id (RFC every-entity-is-a-node §3.6). *)
+          ~resolve:(fun _ (r : repository_row) ->
+            Graphql_node_ref.encode (Graphql_node_ref.Repository r.repository.id))
+      (* The key of the [repositories.toml] entry. The REST routes and the
+         repository tools take this one. *)
       ; Schema.field "repositoryId"
           ~typ:(Schema.non_null Schema.string)
           ~args:Arg.[]
@@ -15812,6 +15824,23 @@ let wiki_page_node =
         ~base_path:live.workspace_config.base_path slug)
     wiki_bundle.wiki_page_typ
 
+(* The list is read here and not [Repo_store.find], whose error is the same for
+   a missing id and for a file it cannot read. *)
+let repository_node =
+  make_node_entry Graphql_node_ref.Repository_node
+    ~load:(fun (live : live_ctx) id ->
+      match read_repository_rows ~base_path:live.workspace_config.base_path with
+      | Error detail -> Graphql_node_ref.Failed detail
+      | Ok rows ->
+          (match
+             List.find_opt
+               (fun (row : repository_row) -> String.equal row.repository.id id)
+               rows
+           with
+           | Some row -> Graphql_node_ref.Found row
+           | None -> Graphql_node_ref.Hidden))
+    repository_typ
+
 let answer_node ctx entry id =
   match entry.authorize ctx with
   | Error error -> Error error
@@ -15844,6 +15873,7 @@ let refetch_node ctx = function
   | Graphql_node_ref.Lane_addon (Graphql_node_ref.Ask ask) ->
       answer_node ctx lane_addon_ask_node ask
   | Graphql_node_ref.Attachment id -> answer_node ctx attachment_node id
+  | Graphql_node_ref.Repository id -> answer_node ctx repository_node id
 
 let execution =
   Graphql_execution.create ~introspection:Introspection_only
@@ -16117,18 +16147,8 @@ let execution =
           match authorize_entry info.ctx ~parent:"Query" ~field:"repositories" with
           | Error msg -> Error msg
           | Ok live ->
-              let base_path = live.workspace_config.base_path in
-              (* Reads the repository store file. *)
-              Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-                  Repo_store.load_all ~base_path
-                  |> Result.map
-                       (List.map (fun repository ->
-                            {
-                              repository;
-                              repository_resolved_local_path =
-                                Repo_store.local_path ~base_path repository;
-                            }))
-                  |> Result.map_error Gql_field_error.failed))
+              read_repository_rows ~base_path:live.workspace_config.base_path
+              |> Result.map_error Gql_field_error.failed)
     ; Schema.io_field "mcpClients"
         ~typ:(Schema.non_null mcp_clients_snapshot_typ)
         ~args:Arg.[]

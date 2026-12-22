@@ -9,8 +9,13 @@
   outline-offset: 1px;
 }
 
+/* A grid's implicit column is `auto`, which grows to its widest item's
+   min-content width. A row's error is one unwrapped line, so without the
+   zero minimum the column, and every row in it, took the whole error's width
+   and ran over the cards beside the group. */
 .pulse-failed-turns {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--sp-2);
   padding: var(--sp-2) 0;
   border-top: 1px solid var(--line-1);
@@ -24,17 +29,20 @@
 
 .pulse-failed-turns-list {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--sp-1);
   margin: 0;
   padding: 0;
   list-style: none;
 }
 
+/* A row too narrow for its error puts the error on a line of its own. */
 .pulse-failed-turn-head,
 .pulse-failed-turn:not(:has(> .pulse-failed-turn-head)) {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: var(--sp-2);
+  gap: var(--sp-1) var(--sp-2);
   min-width: 0;
   font-size: var(--fs-11);
 }
@@ -60,7 +68,31 @@
   white-space: nowrap;
 }
 
+/* How often the same failure came, beside its cause. */
+.pulse-failed-turn-count {
+  color: var(--fg-2);
+  white-space: nowrap;
+}
+
+/* The turns of a repeated failure, set in under the line that counts them. */
+.pulse-failed-turn-repeats {
+  padding-left: var(--sp-3);
+  border-left: 1px solid var(--line-1);
+}
+
+/* A runtime id or a Keeper name (up to 128 characters) can be wider than a
+   phone's row; it is cut, not the row. */
+.pulse-failed-turn-keeper,
+.pulse-failed-turn-runtime {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* The error keeps the rest of the line while 16rem of it is left, and takes
+   a line of its own below that. */
 .pulse-failed-turn-error {
+  flex: 1 1 16rem;
   min-width: 0;
   overflow: hidden;
   color: var(--fg-2);

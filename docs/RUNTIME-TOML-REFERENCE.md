@@ -664,10 +664,11 @@ steps = [
   refused, unless the catalog knows the model.
 - A step none of whose accounts is on is passed over, and the load logs which
   one. An order with no step anybody answers is refused.
-- A save refuses the file for a step whose service nobody knows, whose window
+- A save refuses a step it adds whose service nobody knows, whose window
   neither the catalog nor a model table states, or whose `effort` the model does
-  not take. A server that comes up under a newer catalog logs such a step and
-  goes past it, unless the order has no other.
+  not take. A step the file has already can come to that under the catalog of a
+  newer build. The server logs it and goes past it, and other changes are still
+  saved. A server does not start on an order that has no other step.
 - Two steps that ask for the same thing share their runtimes, and a walk calls
   each runtime once.
 

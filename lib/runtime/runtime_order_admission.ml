@@ -128,6 +128,8 @@ type passed =
   ; runtime_ids : string list
   }
 
+let nothing_passed = { refusals = []; runtime_ids = [] }
+
 let pass_over config (runtimes : Runtime_instance.t list) =
   let tables, orders = judge config runtimes in
   let refused = List.concat_map snd orders in
@@ -145,4 +147,27 @@ let pass_over config (runtimes : Runtime_instance.t list) =
   match List.concat_map emptied orders with
   | [] -> Ok { refusals = tables @ refusals_of refused; runtime_ids }
   | _ :: _ as refusals -> Error refusals
+;;
+
+(* A step may stand elsewhere in its order now. *)
+let same_fault (left : Refusal.order_refusal) (right : Refusal.order_refusal) =
+  match left, right with
+  | Service_table_unknown left, Service_table_unknown right -> Runtime_service.equal left right
+  | Step_refused left, Step_refused right ->
+    String.equal left.order right.order
+    && equal_order_step left.step right.step
+    && left.fault = right.fault
+  | Service_table_unknown _, Step_refused _ | Step_refused _, Service_table_unknown _ -> false
+;;
+
+let check_change ~on_disk config runtimes =
+  match check config runtimes with
+  | Ok () -> Ok nothing_passed
+  | Error refusals ->
+    let known = on_disk () in
+    (match
+       List.filter (fun refusal -> not (List.exists (same_fault refusal) known)) refusals
+     with
+     | [] -> pass_over config runtimes
+     | _ :: _ as added -> Error added)
 ;;

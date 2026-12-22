@@ -327,10 +327,10 @@ let test_a_service_table_nobody_reads () =
     (refused ("[runtime.services.claude_code]\nstart = \"by_keeper\"\n" ^ config [ roomy ]))
 ;;
 
-(* A new build can come with a catalog that refuses a step the last one took. A
-   save says so, and a server that comes up walks past the step as long as the
-   order has another. *)
-let test_a_server_comes_up_past_a_refused_step () =
+(* A new build can come with a catalog that refuses a step the last one took. *)
+let gone = {|service = "claude-code", model = "renamed"|}
+
+let with_file use =
   let loaded = Runtime.For_testing.snapshot () in
   let path = Filename.temp_file "order-admission" ".toml" in
   Fun.protect
@@ -338,37 +338,79 @@ let test_a_server_comes_up_past_a_refused_step () =
       Runtime.For_testing.restore loaded;
       Sys.remove path)
     (fun () ->
-       let come_up steps =
-         let text = config steps in
-         Out_channel.with_open_bin path (fun channel -> output_string channel text);
-         ( Result.is_ok (Runtime.validate_config_text ~runtime_config_path:path text)
-         , Runtime.init_default_degraded_report ~config_path:path )
-       in
-       let gone = {|service = "claude-code", model = "renamed"|} in
-       (match come_up [ gone; short ] with
-        | true, _ -> fail "a save took the step"
-        | false, Error error -> failf "the server did not come up: %s" (Runtime.strict_init_error_to_string error)
-        | false, Ok (Runtime.Initialized | Initialized_degraded _) ->
-          (match Runtime.resolve_assignment "main" with
-           | `Lane lane ->
-             check
-               (list string)
-               "the order answers from its next step"
-               [ "codex-one.short" ]
-               (Runtime_lane.ordered_candidates lane)
-           | `Unavailable _ | `Missing -> fail "the order is gone"));
-       match come_up [ gone ] with
-       | true, _ -> fail "a save took the only step"
-       | false, Ok (Runtime.Initialized | Initialized_degraded _) ->
-         fail "an order with nobody to answer came up"
-       | false, Error error ->
-         check
-           bool
-           "the refusal names the step"
-           true
-           (String_util.contains_substring
-              (Runtime.strict_init_error_to_string error)
-              "runtime.orders.main.steps.1.model"))
+       let write text = Out_channel.with_open_bin path (fun channel -> output_string channel text) in
+       use ~path ~write)
+;;
+
+let step_path number key = Printf.sprintf "runtime.orders.main.steps.%d%s" number key
+
+(* The server walks past the step as long as the order has another. *)
+let test_a_server_comes_up_past_a_refused_step () =
+  with_file (fun ~path ~write ->
+    let come_up steps =
+      write (config steps);
+      Runtime.init_default_degraded_report ~config_path:path
+    in
+    (match come_up [ gone; short ] with
+     | Error error ->
+       failf "the server did not come up: %s" (Runtime.strict_init_error_to_string error)
+     | Ok (Runtime.Initialized | Initialized_degraded _) ->
+       (match Runtime.resolve_assignment "main" with
+        | `Lane lane ->
+          check
+            (list string)
+            "the order answers from its next step"
+            [ "codex-one.short" ]
+            (Runtime_lane.ordered_candidates lane)
+        | `Unavailable _ | `Missing -> fail "the order is gone");
+       check
+         (list string)
+         "and the server can say which step it goes past"
+         [ step_path 1 ".model" ]
+         (List.map
+            (fun refusal -> (Runtime_config_error.error_of_order_refusal refusal).path)
+            (Runtime.steps_passed_over ())));
+    match come_up [ gone ] with
+    | Ok (Runtime.Initialized | Initialized_degraded _) ->
+      fail "an order with nobody to answer came up"
+    | Error error ->
+      check
+        bool
+        "the refusal names the step"
+        true
+        (String_util.contains_substring
+           (Runtime.strict_init_error_to_string error)
+           (step_path 1 ".model")))
+;;
+
+(* Every writer of the file commits through one check, so a step it held
+   against a Keeper's assignment would stop them all. *)
+let test_a_save_answers_for_the_faults_it_adds () =
+  with_file (fun ~path ~write ->
+    let save text = Runtime.validate_config_text ~runtime_config_path:path text in
+    let saved label text =
+      match save text with
+      | Ok () -> ()
+      | Error detail -> failf "%s: %s" label detail
+    in
+    let refused label ~names ~not_names text =
+      match save text with
+      | Ok () -> failf "%s was saved" label
+      | Error detail ->
+        let says number = String_util.contains_substring detail (step_path number ".model") in
+        check bool (label ^ " is named: " ^ detail) true (says names);
+        check bool (label ^ " is named alone: " ^ detail) false (says not_names)
+    in
+    let unheard_of = {|service = "codex", model = "unheard-of"|} in
+    write (config [ short ]);
+    refused "a step nobody can run" ~names:1 ~not_names:2 (config [ gone; short ]);
+    write (config [ gone; short ]);
+    saved
+      "a cap, beside a step the file has already"
+      (config ~runtime:"max-context = 200000\n" [ gone; short ]);
+    saved "another place for the step" (config [ short; gone ]);
+    saved "the step's repair" (config [ roomy; short ]);
+    refused "a second one" ~names:3 ~not_names:1 (config [ gone; short; unheard_of ]))
 ;;
 
 (* The shipped catalog, not the one above: what a client offers in the model
@@ -416,6 +458,7 @@ let () =
         ; case "a window the client does not take" test_a_window_the_client_does_not_take
         ; case "a service table nobody reads" test_a_service_table_nobody_reads
         ; case "a server comes up past a refused step" test_a_server_comes_up_past_a_refused_step
+        ; case "a save answers for the faults it adds" test_a_save_answers_for_the_faults_it_adds
         ; test_case
             "a model a client offers is a step"
             `Quick

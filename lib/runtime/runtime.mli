@@ -652,6 +652,11 @@ val exact_slot_body_deadline_gaps : unit -> exact_slot_body_deadline_gap list
 (** The exact slots the loaded file declares on a provider without
     [exact-body-timeout-s], computed when the file was loaded. Boot does not
     refuse the file for them; the exact-output registry leaves them out. *)
+
+val steps_passed_over : unit -> Runtime_config_error.order_refusal list
+(** The steps of [\[runtime.orders\]] the loaded file asks for and this server
+    goes past, because its catalog says they cannot run. *)
+
 val runtimes_and_media : unit -> t list * Runtime_schema.media_overrides
 (** Atomically consistent snapshot of configured runtimes plus optional
     [\[runtime.media\]] overrides. *)

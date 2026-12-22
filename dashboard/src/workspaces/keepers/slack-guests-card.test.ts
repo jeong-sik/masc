@@ -110,9 +110,9 @@ describe('Keeper Config → Slack 손님 (SlackGuestsCard)', () => {
     ['workspace_changed', false],
     ['disconnected', false],
   ] as const)('keeps removal controls and blocks new invitations when %s', async (state, register) => {
-    const { sent } = guestServer({ owner: { ...OWNER, state }, grants: [{ ...PERSON, display_name: '다른 앱' }] })
+    const { sent } = guestServer({ owner: { ...OWNER, state }, grants: [{ ...PERSON, display_name: '다른 앱' }], invitations: [pending] })
     const view = render(html`<${SlackGuestsCard} keeperName="sangsu" />`)
-    await waitFor(() => expect(button(view.container, 'revoke')).toBeTruthy())
+    await waitFor(() => expect(button(view.container, 'withdraw')).toBeTruthy())
     expect(view.queryByTestId('slack-guest-name')).toBeNull()
     expect(Boolean(button(view.container, 'register-owner'))).toBe(register)
     expect(button(view.container, 'take-code')).toBeNull()
@@ -120,6 +120,20 @@ describe('Keeper Config → Slack 손님 (SlackGuestsCard)', () => {
     fireEvent.click(button(view.container, 'confirm-revoke')!)
     await waitFor(() => expect(sent.some(r => r.method === 'DELETE' && r.url.includes(PERSON.grant_id))).toBe(true))
     expect(sent.filter(r => r.method === 'POST')).toHaveLength(0)
+  })
+
+  it('refreshes the owner when an installation changes during code issue', async () => {
+    const owner = { ...OWNER }
+    const { sent } = guestServer({ owner, code: () => {
+      owner.state = 'app_changed'
+      return jsonResp({ code: 'slack_owner_installation_changed', error: '주인 인증을 확인해 주세요.' }, 503)
+    } })
+    const view = render(html`<${SlackGuestsCard} keeperName="sangsu" />`)
+    await waitFor(() => expect(button(view.container, 'take-code')).toBeTruthy())
+    fireEvent.click(button(view.container, 'take-code')!)
+    await waitFor(() => expect(button(view.container, 'register-owner')).toBeTruthy())
+    expect(button(view.container, 'take-code')).toBeNull()
+    expect(sent.filter(r => r.method === 'GET' && r.url === LIST)).toHaveLength(2)
   })
 
   it.each([
@@ -162,7 +176,7 @@ describe('Keeper Config → Slack 손님 (SlackGuestsCard)', () => {
   it('allows the owner to retry a code after the guest path is repaired', async () => {
     const said = '패치베이의 「설정 오류」에 나온 패치를 고친 뒤'
     const refused = () => jsonResp({ error: 'the guest path is not open', code: 'guest_path_patches_refused' }, 409)
-    const { sent } = guestServer({ code: vi.fn(() => jsonResp({ code: 'c0de-guest', expires_at_ms: 1_797_292_800_000 })).mockImplementationOnce(refused) })
+    const { sent } = guestServer({ code: vi.fn(() => jsonResp(issued)).mockImplementationOnce(refused) })
     const view = render(html`<${SlackGuestsCard} keeperName="sangsu" />`)
     await waitFor(() => expect(view.getByTestId('slack-guest-empty')).toBeTruthy())
     const banner = () => view.getByTestId('slack-guest-banner').textContent

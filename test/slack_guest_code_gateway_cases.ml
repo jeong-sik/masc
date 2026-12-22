@@ -194,7 +194,7 @@ let a_withdrawn_code_stays_private () =
     (sent rig ~user_id:stranger ~text:"안녕하세요" ~ts:"1710000000.000818");
   rig.drain ();
   check int "no turn" 0 !(rig.turns);
-  check int "no inbox record" 0 (List.length (rig.guest_rows ()));
+  check int "no queued message" 0 (List.length !(rig.asked));
   check bool "no welcome" false (List.mem welcomed !(rig.ephemerals))
 ;;
 

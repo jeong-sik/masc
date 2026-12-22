@@ -292,6 +292,20 @@ val redacted_http_url_opt :
 
 val parse_text_to_blocks : string -> chat_block list
 
+type document =
+  { written : chat_block list
+  ; outlined : unit -> chat_block list
+  }
+
+val parse_document : string -> document
+(** One Markdown parse. [written] matches {!parse_text_to_blocks}, so a
+    reader can recognize a stored copy with extra attachments. [outlined ()]
+    projects its headings, bullet lists and callouts for a reader that draws
+    plain text. Call it only when presenting the document. *)
+
+val escape_html : string -> string
+(** The one layer of escaping that text in an [html] field has. *)
+
 val redact_escaped_text : redact:(string -> string) -> string -> string
 (** Mask the stored spelling and the text displayed after undoing one layer
     of block escaping. Keep the result escaped. No markup is interpreted. *)

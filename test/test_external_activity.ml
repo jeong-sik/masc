@@ -719,8 +719,8 @@ let chat_messages () =
       ?source:(Option.map (fun event_id -> A.Attention { event_id }) source)
       (A.Chat { channel = Discord { guild_id = Some guild }; room = Some "general"; interaction = Message }) in
   let long_line = String.concat "" (List.init 200 (fun _ -> "가")) in
-  record "long" (long_line ^ "\n\tend studio.private!");
-  record "secret" "  the key is studio.private!  ";
+  record "long" (long_line ^ "\n\tend studio.private! https://example.org/inbox#hidden");
+  record "secret" "  https://example.org/ref?opaque=hidden the key is studio.private!  ";
   record "attachment" "";
   record "later" "and later.private!";
   secret "LATER_KEY" "later.private!";
@@ -739,7 +739,8 @@ let chat_messages () =
   let status value = Some (`Assoc ["status", `String value]) in
   let messages page = List.map (fun entry -> List.assoc_opt "message" (Yojson.Safe.Util.to_assoc entry)) (entries page) in
   let expected = [
-    shown "and [REDACTED]" false; status "withheld"; status "missing"; shown "" false; shown "the key is [REDACTED]" false;
+    shown "and [REDACTED]" false; status "withheld"; status "missing"; shown "" false;
+    shown "https://example.org/ref?… the key is [REDACTED]" false;
     shown (String.concat "" (List.init 160 (fun _ -> "가"))) true; None ] in
   check bool "each row says what its own record says" true (messages (enrich ()) = expected);
   let expand readers index =
@@ -756,7 +757,7 @@ let chat_messages () =
       | _ -> fail "expected one message"
   in
   check bool "single masked message keeps spacing beyond the preview" true
-    (full 5 = shown (long_line ^ "\n\tend [REDACTED]") false);
+    (full 5 = shown (long_line ^ "\n\tend [REDACTED] https://example.org/inbox#…") false);
   check bool "different workspace stays withheld" true (full 1 = status "withheld");
   check bool "missing link is never filled from another record" true (Option.is_none (full 6));
   List.iter (fun readers ->
@@ -1026,12 +1027,16 @@ let outgoing_messages () =
   let blocks = Keeper_chat_blocks.Thinking { content = "do-not-share"; redacted = false }
                :: Keeper_chat_blocks.Svg { svg = "<svg>do-not-show</svg>"; cap = None }
                :: Keeper_chat_blocks.Unordered_list
-                    { items = [ "scope"; raw; escaped; "[REDACTED]"; "later&amp;key" ] }
+                    { items = [ "scope"; raw; escaped; "[REDACTED]"; "later&amp;key";
+                                "plan? HTTPS://example.org/r?opaque=do-not-share then #4" ] }
                :: Keeper_chat_blocks.Callout
                     { severity = Some Severity_warn; html = escaped ^ " &amp;lt; &lt;b&gt; later&amp;key" }
                :: Keeper_chat_blocks.Text { html = escaped }
                :: Keeper_chat_blocks.Heading { html = "later&amp;key" }
-               :: blocks in
+               :: blocks
+               @ List.map (fun url -> Keeper_chat_blocks.Link { url; title = "example.org"; meta = "" })
+                   [ "https://example.org/a&b?sig=do-not-show"; "https://example.org/run#L10";
+                     "https://example.org/plan" ] in
   let enriched channel_id at =
     let id = post ~blocks (thread channel_id) "summary" in
     add id at (A.Posted_message {message_id=id}) (Post Confirmed)
@@ -1058,11 +1063,13 @@ let outgoing_messages () =
    | different :: first :: second :: _ ->
      check string "same actual thread" (route first) (route second);
      check bool "same channel label alone cannot join threads" false (route first = route different);
-     check (list string) "public content in order" ["ul";"callout";"p";"h4";"chart";"table"]
+     check (list string) "public content in order"
+       ["ul";"callout";"p";"h4";"chart";"table";"p";"p";"link"]
        (member "blocks" first |> to_list |> List.map (fun block -> member "t" block |> to_string));
      let block i = first |> member "blocks" |> index i in
      check (list string) "raw, escaped, already masked and newly protected list items"
-       [ "scope"; "[REDACTED]"; "[REDACTED]"; "[REDACTED]"; "[REDACTED]" ]
+       [ "scope"; "[REDACTED]"; "[REDACTED]"; "[REDACTED]"; "[REDACTED]";
+         "plan? HTTPS://example.org/r?… then #4" ]
        (block 0 |> member "items" |> to_list |> List.map to_string);
      check string "severity" "warn" (block 1 |> member "severity" |> to_string);
      check string "callout masks both values and preserves literal entities and tags"
@@ -1070,10 +1077,43 @@ let outgoing_messages () =
      check string "paragraph masked at write" "[REDACTED]" (block 2 |> member "text" |> to_string);
      check string "heading masked at read" "[REDACTED]" (block 3 |> member "text" |> to_string);
      check string "redacted chart" "[REDACTED]" (block 4 |> member "title" |> to_string);
+     check (list string) "an address keeps its line without the query or fragment"
+       [ "https://example.org/a&amp;b?…"; "https://example.org/run#…" ]
+       (List.map (fun i -> block i |> member "text" |> to_string) [ 6; 7 ]);
      check string "verified local file" meta.id (first |> member "media" |> index 0 |> member "id" |> to_string);
      check bool "no private reasoning" false
        (String_util.contains_substring (Yojson.Safe.to_string first) "do-not-")
    | _ -> fail "expected three rich messages")
+
+let written_documents () =
+  let content = {|## 결과
+
+- 첫째
+- 둘째
+
+> [!WARNING]
+> 아직 배포 전이에요.
+
+| 이름 | 수 |
+| --- | --- |
+| A | 2 ||} in
+  let kinds blocks =
+    match List.assoc_opt "blocks" (External_activity_rich.document ~content blocks) with
+    | Some (`List blocks) -> List.map Yojson.Safe.Util.(fun block -> block |> member "t" |> to_string) blocks
+    | Some _ | None -> [] in
+  let sent = Keeper_chat_blocks.sent_file ~name:"notes.txt" ~mime_type:"text/plain" ~size_bytes:1 in
+  let drawn = ["h4"; "ul"; "callout"; "table"] in
+  check (list string) "a message known by its text" drawn (kinds None);
+  check (list string) "a post that also sent a file" drawn
+    (kinds (Keeper_chat_blocks.with_sent_files content [sent]));
+  let nested = "- report\n  https://example.org/details?opaque=hidden\n\n" ^ content in
+  let projected = External_activity_rich.document ~content:nested None in
+  let first_item = Yojson.Safe.Util.(
+    List.assoc "blocks" projected |> index 0 |> member "items" |> index 0 |> to_string) in
+  check string "a continued list item cannot restore an address's hidden query"
+    "report\nhttps://example.org/details?…" first_item;
+  check bool "a list without a figure stays in the preview" true
+    (External_activity_rich.document ~content:"- 첫째\n- 둘째" None = [])
 
 let prune_and_auto_vacuum () =
   in_workspace @@ fun base_path directory ->
@@ -1131,6 +1171,7 @@ let () =
                  test_case "first reference table left to older binaries" `Quick first_reference_table_untouched;
                  test_case "chat messages from their record" `Quick chat_messages;
                  test_case "outgoing messages from the conversation" `Quick outgoing_messages;
+                 test_case "lists and callouts around a table" `Quick written_documents;
                  test_case "inbound files beside the written text" `Quick inbound_files;
                  test_case "Slack files join only matching accepted messages" `Quick slack_inbound_files;
                  test_case "one event id in two workspaces" `Quick same_event_in_two_workspaces;

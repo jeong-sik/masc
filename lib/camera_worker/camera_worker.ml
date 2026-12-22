@@ -65,8 +65,8 @@ let server preview =
     | None -> true
     | Some (fixed : Addon_worker.context) ->
       String.equal fixed.instance_id context.instance_id && String.equal fixed.incarnation context.incarnation in
-  let output status result =
-    Ok { Addon_worker.status; result; rows = Camera_preview.rows preview; coverage = [] } in
+  let output transfer result =
+    Ok { Addon_worker.transfer; result; rows = Camera_preview.rows preview; coverage = [] } in
   let observe context ~binding sources =
     if not (same context) then Error "wrong worker incarnation"
     else
@@ -80,15 +80,15 @@ let server preview =
     else
       match parse_action action with
       | Error _ ->
-        output Lane_action_wire.Package_failed_before_effect (`Assoc [ "reason", `String "invalid_request" ])
+        output Lane_action_wire.Not_attempted (Error (`Assoc [ "reason", `String "invalid_request" ]))
       | Ok (request, revision) ->
         pinned := Some context;
         (match Camera_preview.ask preview request ~revision with
          | Camera_preview.Stale_row ->
-           output Lane_action_wire.Package_failed_before_effect (`Assoc [ "reason", `String "stale_row" ])
+           output Lane_action_wire.Not_attempted (Error (`Assoc [ "reason", `String "stale_row" ]))
          | Camera_preview.Asked state ->
-           output Lane_action_wire.Package_confirmed
-             (`Assoc [ "state", `String (Camera_preview.state_name state) ])) in
+           output Lane_action_wire.Completed
+             (Ok (`Assoc [ "state", `String (Camera_preview.state_name state) ]))) in
   Addon_worker.acting_server ~name:"masc-camera" ~version:"0.2.0"
     ~description:"Read local camera connection status only." observe
     { tool = "request_preview"; description = "Ask the local operator to preview or disconnect.";

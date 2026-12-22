@@ -381,7 +381,7 @@ let same_workspace ~workspace ~sender_team_id ~direct_messages_team_id ~team_id 
   && route_matches ~workspace ~direct_messages_team_id ~team_id
 ;;
 
-let may_deliver_to_writer purpose environment ~keeper ~app_workspace route =
+let with_writer environment ~keeper ~app_workspace route ~otherwise check =
   match (route : Keeper_continuation_channel.t), app_workspace with
   | Slack { user_id; sender_team_id; direct_messages_team_id; team_id; channel_id; registration; _ },
     Some workspace ->
@@ -395,25 +395,41 @@ let may_deliver_to_writer purpose environment ~keeper ~app_workspace route =
     in
     let current_app = route_matches ~workspace ~direct_messages_team_id ~team_id in
     let original = same_registration registration live in
-    let who = role decision in
-    (match purpose with
-     | `Guest_answer ->
-       Connector_laws.permit_delivery who current_app (Isolated_answer original)
-     | `Writer_access ->
-       let same_team = Option.equal String.equal sender_team_id (Some workspace) in
-       Connector_laws.permit_writer_access who current_app same_team original)
+    let same_team = Option.equal String.equal sender_team_id (Some workspace) in
+    check decision ~current_app ~same_team ~original
   | Slack _, None
   | (Dashboard _ | Discord _ | Telegram _ | Imessage _ | Gate _ | Keeper _ | Unrouted _), _ ->
-    false
+    otherwise
 ;;
 
-let may_post_guest_reply = may_deliver_to_writer `Guest_answer
-let may_reach_writer = may_deliver_to_writer `Writer_access
-let may_post_notice = may_reach_writer
+let may_post_guest_reply environment ~keeper ~app_workspace route =
+  with_writer environment ~keeper ~app_workspace route ~otherwise:false
+    (fun decision ~current_app ~same_team:_ ~original ->
+      Connector_laws.permit_delivery (role decision) current_app (Isolated_answer original))
+;;
 
 type read_refusal = Read_withdrawn | Read_verification_timed_out | Read_unavailable
 
-let check_delivery purpose environment ~keeper ~app_workspace route =
+(* A file or a notice belongs to the original writer. Read the app, the
+   writer's standing and the registration together, including on retries. *)
+let check_read environment ~keeper ~app_workspace route =
+  with_writer environment ~keeper ~app_workspace route ~otherwise:(Error Read_withdrawn)
+    (fun decision ~current_app ~same_team ~original ->
+      match decision with
+      | Zone_uncertain _ -> Error Read_unavailable
+      | No_access_environment | Linked_and_allowed _ | Linked_not_allowed _ | Guest _
+      | Guest_refused _ | Not_linked | Test_operator | Wrong_installation ->
+        if Connector_laws.permit_writer_access (role decision) current_app same_team original
+        then Ok () else Error Read_withdrawn)
+;;
+
+let may_reach_writer environment ~keeper ~app_workspace route =
+  Result.is_ok (check_read environment ~keeper ~app_workspace route)
+;;
+
+let may_post_notice = may_reach_writer
+
+let may_deliver purpose environment ~keeper ~app_workspace route =
   match (route : Keeper_continuation_channel.t) with
   | Slack { user_id; sender_team_id; direct_messages_team_id; team_id; registration; _ } ->
     let same_app =
@@ -430,18 +446,9 @@ let check_delivery purpose environment ~keeper ~app_workspace route =
       | `Answer -> Connector_laws.Ordinary_answer
       | `Approval -> Approval_prompt (operator_keeper, Option.is_some direct_messages_team_id)
     in
-    if Connector_laws.permit_delivery (role decision) same_app delivery then Ok ()
-    else
-      (match decision with
-       | Zone_uncertain _ -> Error Read_unavailable
-       | No_access_environment | Linked_and_allowed _ | Linked_not_allowed _ | Guest _
-       | Guest_refused _ | Not_linked | Test_operator | Wrong_installation -> Error Read_withdrawn)
+    Connector_laws.permit_delivery (role decision) same_app delivery
   | Dashboard _ | Discord _ | Telegram _ | Imessage _ | Gate _ | Keeper _ | Unrouted _ ->
-    Error Read_withdrawn
-;;
-
-let may_deliver purpose environment ~keeper ~app_workspace route =
-  Result.is_ok (check_delivery purpose environment ~keeper ~app_workspace route)
+    false
 ;;
 
 let may_post_approval = may_deliver `Approval
@@ -540,8 +547,8 @@ let authorize_read = authorize may_reach_writer
 let authorize_reply = authorize may_post_reply
 let authorize_action = authorize may_act_from_turn
 
-(* Older turns have the same authority as an ordinary reply. Keep the
-   registration on the route and pin the token before touching the data.
+(* Keep the original registration on the route and pin the token before
+   touching the data.
    A page, all its user lookups and the result share one verification
    deadline. A failed check ends this read even if the app reopens. *)
 let with_verified_read ~keeper ~clock route read =
@@ -565,7 +572,7 @@ let with_verified_read ~keeper ~clock route read =
     if Option.exists (fun original -> not (String.equal token original)) expected then
       Error Read_withdrawn
     else
-      let* () = check_delivery `Answer (Runtime_account_access.keeper_access_environment ())
+      let* () = check_read (Runtime_account_access.keeper_access_environment ())
         ~keeper ~app_workspace:(Some bot.Slack_app.team_id) route in
       Ok token
   in

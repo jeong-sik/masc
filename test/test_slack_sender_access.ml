@@ -1095,6 +1095,67 @@ let a_read_waits_for_its_registration () =
     check int "verification never replays a request" 4 !calls)
 ;;
 
+let a_guest_read_requires_the_original_invitation () =
+  with_installation (fun t ->
+    let keeper = operator_keeper and guest = "U0STRANGER" in
+    let invite generation =
+      grant ~generation t ~author:t.admin_user_id ~keeper (person_subject guest)
+    in
+    let read route = A.with_verified_read ~keeper ~clock:None route in
+    let refused route =
+      read route (fun ~token:_ ~authorize:_ -> fail "no read without its original sender")
+    in
+    let before = dm_route t keeper guest in
+    invite "first-";
+    let dm = dm_route t keeper guest in
+    let _, registration =
+      A.decide_with_registration (Runtime_account_access.Multi_account_zone t.zone)
+        ~keeper ~sender_team_id:(Some team) ~sender_user_id:guest ~place:in_general
+    in
+    let channel =
+      get (Keeper_continuation_channel.slack ~sender_team_id:(Some team) ~team_id:(Some team)
+             ~channel_id:general ~thread_ts:(Some "1700000000.000100") ~user_id:guest)
+    in
+    let thread =
+      get (Keeper_continuation_channel.with_slack_registration channel (Option.get registration))
+    in
+    let allowed route =
+      read route (fun ~token ~authorize ->
+        check bool "a guest read grants no reaction" false (A.authorize_action ~keeper ~token route ());
+        authorize ()) = Ok true
+    in
+    check bool "guest thread" true (allowed thread);
+    check bool "guest DM" true (allowed dm);
+    check bool "a missing registration cannot inherit the invitation" true
+      (refused before = Error A.Read_withdrawn);
+    check bool "an unreadable zone blocks the first query" true
+      (F.with_unreadable_zone (fun () -> refused thread) = Error A.Read_unavailable);
+    let unavailable = read thread (fun ~token:_ ~authorize ->
+      F.with_unreadable_zone (fun () -> check bool "no lookup" false (authorize ()));
+      check bool "access recovery cannot release an unverified page" false (authorize ()))
+    in
+    check bool "uncertainty is not revocation" true (unavailable = Error A.Read_unavailable);
+    let withdrawn = read thread (fun ~token:_ ~authorize ->
+      check bool "the first page may start" true (authorize ());
+      get (Authz_slack_guest.revoke t.zone ~author:t.admin_user_id
+             (get (Authz_types.Slack_guest_grant_id.of_string ("first-" ^ keeper))));
+      check bool "no lookup after revocation" false (authorize ());
+      "unreleased page")
+    in
+    check bool "no revoked result" true (withdrawn = Error A.Read_withdrawn);
+    check bool "no read after revocation" true (refused dm = Error A.Read_withdrawn);
+    invite "next-";
+    check bool "a new invitation cannot reopen the old thread" true
+      (refused thread = Error A.Read_withdrawn);
+    let current = dm_route t keeper guest in
+    check bool "the new invitation works" true (allowed current);
+    let replaced = read current (fun ~token:_ ~authorize:_ ->
+      open_app keeper ~workspace:"TOTHER";
+      "unreleased history")
+    in
+    check bool "recheck the app even on a local read" true (replaced = Error A.Read_withdrawn))
+;;
+
 let slack_read_modes_share_the_verification_deadline () =
   with_installation (fun t ->
     let keeper = operator_keeper and clock = Eio_mock.Clock.make () in
@@ -1138,6 +1199,10 @@ let a_channel_observation_only_authorizes_the_owner_s_operator_post () =
     in
     let route = room_route t keeper "U0ADMIN1" in
     check bool "observed owner message" true (post ~keeper route);
+    check bool "an observation is not a request to read" true
+      (A.with_verified_read ~keeper ~clock:None route
+         (fun ~token:_ ~authorize:_ -> fail "an observation must not start a read")
+       = Error A.Read_withdrawn);
     check bool "not a direct answer" false
       (A.may_post_reply environment ~keeper ~app_workspace:(Some team) route);
     check bool "not an approval" false
@@ -1849,6 +1914,8 @@ let () =
         ; test_case "reconnect without reviving guests" `Quick
             reconnecting_the_owner_leaves_old_invitations_closed
         ; test_case "a Slack read waits for its original registration" `Quick a_read_waits_for_its_registration
+        ; test_case "guest reads require the original invitation" `Quick
+            a_guest_read_requires_the_original_invitation
         ; test_case "all Slack read modes share the verification timeout" `Quick slack_read_modes_share_the_verification_deadline
         ; test_case "a queued turn cannot cross registrations" `Quick a_queued_operation_cannot_cross_registrations
         ; test_case "private approval prompt" `Quick approvals_are_private_to_the_live_owner

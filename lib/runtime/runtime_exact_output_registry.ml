@@ -893,7 +893,8 @@ let publication_error_to_string = function
     Printf.sprintf "required exact-output lane %S cannot be disabled" lane_id
   | Required_lane_unavailable { lane_id } ->
     Printf.sprintf
-      "required exact-output lane %S has no admitted target in the frozen catalog"
+      "required exact-output lane %S has no admitted target in the frozen catalog; a lane \
+       without a table runs only while [runtime].default names an order"
       lane_id
   | Resolver_snapshot_rejected error ->
     "exact-output resolver snapshot: " ^ resolver_snapshot_error_to_string error

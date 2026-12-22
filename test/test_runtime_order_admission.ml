@@ -71,6 +71,7 @@ let accounts =
 display-name = "Subscription"
 protocol = "claude-code"
 command = "claude"
+max-concurrent = 1
 
 [providers.codex-one]
 display-name = "Codex"

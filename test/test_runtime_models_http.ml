@@ -99,6 +99,7 @@ let with_route use =
   Config_dir_resolver.reset ();
   Fun.protect
     ~finally:(fun () ->
+      ignore (Runtime.unpublish_exact_output_registry () : (unit, _) result);
       Runtime.For_testing.restore runtime;
       Server_auth.For_testing.restore_server_state server;
       Config_dir_resolver.reset ();
@@ -118,6 +119,11 @@ let with_route use =
        let config = Config_dir_resolver.runtime_toml_path_for_base_path ~base_path in
        Fs_compat.mkdir_p (Filename.dirname config);
        Out_channel.with_open_bin config (fun out -> output_string out file);
+       (match Runtime.init_default_degraded_report ~config_path:config with
+        | Ok (Runtime.Initialized | Initialized_degraded _) -> ()
+        | Error error ->
+          failf "the server did not come up: %s" (Runtime.strict_init_error_to_string error));
+       Server_runtime_bootstrap.publish_exact_output_registry_from_file ~config_path:config;
        let router =
          Server_routes_http_routes_dashboard.add_routes
            ~sw

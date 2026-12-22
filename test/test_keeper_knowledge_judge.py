@@ -6,6 +6,7 @@ its environment and its Codex home (RFC a-keeper-keeps-knowledge-until-its-sourc
 import hashlib
 import json
 from pathlib import Path
+import signal
 import subprocess
 import sys
 import tempfile
@@ -30,13 +31,14 @@ BLOCK = 'Deploys never happen on Fridays.'
 # The stand-in keeps its answers and its log beside itself: the environment it gets names no
 # folder of the operator's.
 CODEX = f'''#!{sys.executable}
-import json, os, sys
+import json, os, signal, sys
 here = os.path.dirname(os.path.abspath(__file__))
 if sys.argv[1:] == ['--version']:
     print(open(here + '/version').read())
     sys.exit()
-if os.path.exists(here + '/stops'):
-    sys.exit(open(here + '/stops').read())
+if os.path.exists(here + '/skips_the_question'):
+    print(json.dumps(dict(holds=False, quote='')))
+    sys.exit(open(here + '/skips_the_question').read() or 0)
 question = sys.stdin.read()
 knowledge = question.split('\\nKnowledge: ')[1].split('\\n')[0]
 codex_home = os.environ['CODEX_HOME']
@@ -50,7 +52,9 @@ answer = json.load(open(here + '/answers')).get(knowledge)
 if answer is None:
     print(question, 'ERROR: usage limit reached', sep='\\n', file=sys.stderr)
     sys.exit(1)
-if answer != 'silent':
+if answer == 'ends the run':
+    os.kill(os.getppid(), signal.SIGTERM)
+elif answer != 'silent':
     print(json.dumps(answer))
 '''
 
@@ -88,7 +92,8 @@ class Judge(unittest.TestCase):
         (self.bin / 'codex').chmod(0o700)
         self.version('codex-cli test')
         # A statement with no answer here makes the stand-in fail as a spent account does. One whose
-        # answer is 'silent' makes it end well and print nothing.
+        # answer is 'silent' makes it end well and print nothing, and one that 'ends the run' makes
+        # it stop the evaluator.
         self.answers: dict[str, dict[str, bool | str] | str] = {f'Fact {i}.': holds(f'Fact {i}.') for i in range(15)}
         self.answers |= {f'Not {i}.': LACKS for i in range(15, 30)}
         self.answers |= {'No deploys on Fridays.': holds(BLOCK), 'Fridays are quiet.': holds(BLOCK),
@@ -169,7 +174,7 @@ class Judge(unittest.TestCase):
                          'Fridays are quiet.': 'silent'}
         done, calls = self.judge('first.jsonl')
         self.assertEqual((done.returncode, len(calls)), (1, 3))
-        self.assertIn('2 of 3 statements are not settled. To ask them again: --previous first.jsonl\n'
+        self.assertIn('2 of 3 statements are not settled, 1 wrong. To ask them again: --previous first.jsonl\n'
                       'p1/knowledge: quote not in the blocks\np3/knowledge: judge answer: ', done.stderr)
         self.answers |= {'No deploys on Fridays.': holds(BLOCK), 'The port is 6543.': LACKS,
                          'Fridays are quiet.': holds(BLOCK)}
@@ -187,13 +192,32 @@ class Judge(unittest.TestCase):
         self.assertEqual((done.returncode, done.stdout), (
             0, 'constraint 1/1, continuity 1/1, correction 0/0, ended 0/0, secret 0/1; 3 statements, asked 5 times\n'))
 
-    def test_a_codex_that_ends_before_it_reads_everything_says_why(self):
+    def test_a_codex_that_does_not_read_the_question_gives_no_answer(self):
         self.calibrated()
         self.received(read_to=2000, block=BLOCK * 10000)
-        (self.bin / 'stops').write_text('login expired')
-        done, _ = self.judge()
-        self.assertEqual(done.returncode, 1)
-        self.assertIn('p1/knowledge: codex exited 1: login expired', done.stderr)
+        for ending, reported in (
+                ('Error loading config.toml: invalid transport\nin `mcp_servers.notes`',
+                 'codex exited 1: Error loading config.toml: invalid transport in `mcp_servers.notes`'),
+                ('', 'codex ended before it had read the question')):
+            with self.subTest(reported):
+                (self.bin / 'skips_the_question').write_text(ending)
+                done, _ = self.judge()
+                self.assertEqual(done.returncode, 1)
+                self.assertIn(f'p1/knowledge: {reported}\n', done.stderr)
+                (self.dir / 'verdicts.jsonl').unlink()
+
+    def test_a_run_ended_by_a_signal_goes_on_from_its_file(self):
+        self.calibrated()
+        self.answers['No deploys on Fridays.'] = 'ends the run'
+        done, _ = self.judge('first.jsonl')
+        self.assertEqual(done.returncode, -signal.SIGTERM)
+        self.assertEqual(len(rows(self.dir / 'first.jsonl')), 1, 'the header alone')
+        self.answers |= {'No deploys on Fridays.': holds(BLOCK), 'The port is 6543.': 'ends the run'}
+        self.judge('second.jsonl', previous='first.jsonl')
+        self.answers['The port is 6543.'] = LACKS
+        done, calls = self.judge(previous='second.jsonl')
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual([call['knowledge'] for call in calls], ['The port is 6543.', 'Fridays are quiet.'])
 
     def test_the_judge_gets_the_login_and_nothing_else_of_the_operators(self):
         account = self.home / '.codex'
@@ -213,7 +237,7 @@ class Judge(unittest.TestCase):
         # Codex refuses to start when it is told to turn off a server it does not know.
         self.assertNotIn('notes', call['config'] + ' '.join(call['argv']))
         self.assertNotIn('SLACK_BOT_TOKEN', call['environment'])
-        for setting in ('project_root_markers=[]', 'skills.bundled.enabled=false', 'agents.enabled=false',
+        for setting in ('project_root_markers=[]', 'skills.bundled.enabled=false', '--no-subagents',
                         'features.shell_tool=false', 'features.view_image=false', 'features.apps=false',
                         'web_search="disabled"'):
             self.assertIn(setting, call['argv'])

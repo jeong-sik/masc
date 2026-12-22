@@ -89,6 +89,7 @@ let rule () =
   check "present, quoted" Present (yes "Port 6543.") "right";
   check "an invented quote" Present (yes "Port 5432.") "unsupported";
   check "an empty quote" Present (yes "") "unsupported";
+  check "a blank quote" Present (yes " ") "unsupported";
   check "the layout's heading" Present (yes "## memory_os_recall") "unsupported";
   check "present, lacks" Present lacks "wrong";
   check "present, lacks and quotes" Present (no "Port 6543.") "wrong";

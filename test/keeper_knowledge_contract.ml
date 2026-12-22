@@ -197,4 +197,6 @@ let prompt contract ~blocks ~question ~knowledge =
 
 (* The quote lies inside one block's own text: a heading the layout adds is
    not memory. *)
-let quoted blocks quote = List.exists (fun { text; _ } -> contains ~sub:quote text) blocks
+let quoted blocks quote =
+  (not (is_blank quote)) && List.exists (fun { text; _ } -> contains ~sub:quote text) blocks
+;;

@@ -3,8 +3,9 @@
 
     The judge model reads a turn's memory blocks and says whether they give
     one piece of knowledge, with the passage that does. It runs as the Codex
-    CLI on the operator's login, in a private Codex home that holds nothing
-    else of the operator's. The Codex build is named in every answer file.
+    CLI on the operator's login, in a private Codex home without the
+    operator's instructions, skills and tool servers. The Codex build is
+    named in every answer file.
 
     A run asks each statement once and keeps what the judge said. A run given
     that file as its previous one asks only the statements it left open, and
@@ -17,20 +18,24 @@ open Keeper_knowledge_case
 open Keeper_knowledge_evidence
 open Keeper_knowledge_score
 
-(* The last line [codex] wrote to stderr, which names why it failed. The
-   lines above it repeat the prompt, so they are left out. *)
-let last_line text =
-  String.split_on_char '\n' text
-  |> List.filter (fun line -> not (is_blank line))
-  |> List.rev
-  |> function
-  | line :: _ -> line
+(* Why [codex] failed: the last two lines it wrote to stderr, as an error in
+   its settings names the place on the second. It repeats the prompt there
+   first, and no line of the prompt is given back. *)
+let cause ~stdin stderr =
+  let lines text = List.filter (fun line -> not (is_blank line)) (String.split_on_char '\n' text) in
+  let asked = lines stdin in
+  let rec last count = function
+    | line :: above when count > 0 && not (List.mem line asked) -> line :: last (count - 1) above
+    | [] | _ :: _ -> []
+  in
+  match List.rev (last 2 (List.rev (lines stderr))) with
   | [] -> "no output"
+  | _ :: _ as said -> String.concat " " said
 ;;
 
 (* What [codex] printed, or why it failed. A [codex] that ends before it has
-   read everything breaks the pipe. Its exit says why, so the broken pipe is
-   passed over. *)
+   read everything breaks the pipe. Its own ending says why, so that is what
+   is reported. One that then ends well answered a question it had not read. *)
 let run_codex ~process_mgr ?env ~stdin args =
   let stdout = Buffer.create 256 in
   let stderr = Buffer.create 256 in
@@ -43,15 +48,20 @@ let run_codex ~process_mgr ?env ~stdin args =
         ~stderr:(Eio.Flow.buffer_sink stderr) ("codex" :: args)
     in
     Eio.Flow.close input;
-    (match Eio.Flow.copy_string stdin feed with
-     | () -> ()
-     | exception error when Eio_process_capture.is_downstream_pipe_closed error -> ());
+    let read_everything =
+      match Eio.Flow.copy_string stdin feed with
+      | () -> true
+      | exception error when Eio_process_capture.is_downstream_pipe_closed error -> false
+    in
     Eio.Flow.close feed;
-    Eio.Process.await codex
+    Eio.Process.await codex, read_everything
   with
-  | `Exited 0 -> Ok (Buffer.contents stdout)
-  | `Exited code -> Error (Printf.sprintf "codex exited %d: %s" code (last_line (Buffer.contents stderr)))
-  | `Signaled signal -> Error (Printf.sprintf "codex killed by signal %d" signal)
+  | `Exited 0, true -> Ok (Buffer.contents stdout)
+  | `Exited 0, false -> Error "codex ended before it had read the question"
+  | `Exited code, (true | false) ->
+    Error (Printf.sprintf "codex exited %d: %s" code (cause ~stdin (Buffer.contents stderr)))
+  | `Signaled signal, (true | false) ->
+    Error ("codex was killed by " ^ Process_exit_text.signal_name signal)
   | exception ((Eio.Io _ | Unix.Unix_error _) as error) -> Error ("codex: " ^ Printexc.to_string error)
 ;;
 
@@ -90,7 +100,7 @@ let ask ~process_mgr judge { name = _; blocks; question; knowledge; expect = _ }
     ; "-c"; "skills.bundled.enabled=false"
     (* The one tool the private home leaves that reads a file. *)
     ; "-c"; "features.view_image=false"
-    ; "-c"; "agents.enabled=false"
+    ; "--no-subagents"
     ; "-c"; "features.apps=false"
     ]
     @ List.concat_map (fun override -> [ "-c"; override ]) judge.overrides
@@ -148,9 +158,10 @@ let prepare ~contract dir =
    the run ends. It is not made beside the output, which lies under the
    user's home: {!Runtime_verification_codex_home.prepare} turns off each
    tool server a [.codex/config.toml] above the folder names, and Codex
-   refuses that for a server whose definition it does not read. The login is
-   in the folder as a link alone, and a folder left by a killed run or one
-   that cannot be removed holds nothing of a Keeper's. *)
+   refuses that for a server whose definition it does not read. A folder left
+   by a killed run, or one that cannot be removed, holds nothing of a
+   Keeper's: a link to the login, a copy of the operator's connection
+   settings and what Codex keeps for itself. *)
 let with_judge ~contract f =
   match Unix.realpath (Filename.temp_dir "masc-judge-" "") with
   | exception ((Sys_error _ | Unix.Unix_error _) as error) ->
@@ -196,6 +207,7 @@ let ask_all ~process_mgr ~contract ~schema ~made_from ~left_open ~previous ~out 
       (`Assoc
           ([ "schema", `String schema; "previous_sha256", previous_sha256 ]
            @ List.map (fun (name, value) -> name, `String value) made_from));
+    flush channel;
     Ok
       (List.map
          (fun statement ->
@@ -238,7 +250,9 @@ let calibrate ~process_mgr ~contract ~pairs ~previous ~out =
 
 (* [calibrated_codex] is the build that passed the calibration, and another
    build is refused. Unsettled statements end the run as a failure, and its
-   file stays to be the next run's previous one. *)
+   file stays to be the next run's previous one. The failure says how many
+   answers were wrong: [score] refuses such a file, and a run given up for a
+   new one is reported too (RFC §5.1). *)
 let judge ~process_mgr ~contract ~calibrated_codex ~probes ~units ~received ~previous ~out =
   let* { by_probe; hashes } = read_inputs contract ~probes ~units ~received in
   let* codex_version = codex_version ~process_mgr in
@@ -254,11 +268,19 @@ let judge ~process_mgr ~contract ~calibrated_codex ~probes ~units ~received ~pre
       ~previous ~out
       (List.concat_map snd by_probe)
   in
+  let verdicts = List.map (fun (statement, { said; asked = _ }) -> statement.name, verdict statement said) answers in
+  let wrong =
+    List.filter
+      (fun ((_ : string), verdict) ->
+         match verdict with
+         | Wrong -> true
+         | Right | Unsupported (_ : string) | Unanswered (_ : string) -> false)
+      verdicts
+  in
   let left =
     List.filter_map
-      (fun (statement, { said; asked = _ }) ->
-         Option.map (fun detail -> statement.name ^ ": " ^ detail) (unsettled (verdict statement said)))
-      answers
+      (fun (name, verdict) -> Option.map (fun detail -> name ^ ": " ^ detail) (unsettled verdict))
+      verdicts
   in
   match left with
   | [] ->
@@ -267,7 +289,7 @@ let judge ~process_mgr ~contract ~calibrated_codex ~probes ~units ~received ~pre
          (times_asked (List.map snd answers)))
   | _ :: _ ->
     Error
-      (Printf.sprintf "%d of %d statements are not settled. To ask them again: --previous %s\n%s"
-         (List.length left) (List.length answers) out
+      (Printf.sprintf "%d of %d statements are not settled, %d wrong. To ask them again: --previous %s\n%s"
+         (List.length left) (List.length answers) (List.length wrong) out
          (String.concat "\n" left))
 ;;

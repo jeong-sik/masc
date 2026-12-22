@@ -22,6 +22,7 @@ file but the contract is in the workspace.
 E=_build/default/test/keeper_knowledge_eval.exe
 C=benchmarks/keeper_knowledge/contract.json
 D=DIR/.masc/eval/keeper-knowledge
+mkdir -p -m 700 $D
 
 $E units     --base-path DIR --keeper NAME --out $D/NAME.units.jsonl
 $E received  --base-path DIR --keeper NAME --captured --out $D/NAME.received.jsonl
@@ -43,7 +44,8 @@ $E score     --contract $C --pairs $D/pairs.jsonl --calibration $D/calibration.j
 - `calibrate` fails when fewer than 29 of the 30 pairs come out right. A right
   answer with a wrong quote is a miss.
 - `judge` fails when a statement is not settled: Codex gave no answer, or an
-  answer that would pass the probe came without its passage. An answer that
+  answer that would pass the probe came without its support. A yes needs a
+  passage that is in the blocks, and a no must quote none. An answer that
   fails the probe is settled, whatever it quotes.
 - Both keep the file, and so does a run that a signal ended. The same command
   with `--previous FILE` and a new `--out` goes on from it: `calibrate` asks the
@@ -51,7 +53,10 @@ $E score     --contract $C --pairs $D/pairs.jsonl --calibration $D/calibration.j
   The call a signal cut off is not in the count of times asked.
 - Starting a calibration or a judgement over from the beginning, or going on
   twice from one previous file, is another measurement. The pull request
-  reports the numbers of every one.
+  reports the numbers of every one. For a judgement given up before it was
+  settled, that is the number of wrong answers `judge` printed.
+- Codex runs in a new folder in `TMPDIR`. Keep that outside your home when
+  `~/.codex/config.toml` names tool servers: Codex refuses to start there.
 - One score file covers one Keeper. It lists the ids of the probes that failed.
   `met` is null for a kind the Keeper has no probe of.
 
@@ -83,4 +88,4 @@ knowledge was bound to, and when that ended.
 
 What makes a probe valid is in §5.1. The commands check what code can check:
 the evidence comes before the turn, far enough back for its kind, and the
-Librarian had read it when the turn opened.
+Librarian had passed it when the turn opened.

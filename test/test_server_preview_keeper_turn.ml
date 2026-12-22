@@ -172,7 +172,13 @@ for line in sys.stdin:
 let runtime_toml ~claude ~codex =
   Printf.sprintf
     {|[runtime]
-default = "claude_code.claude-sonnet-5"
+default = "main"
+
+[runtime.orders.main]
+steps = [{ service = "claude-code", model = "claude-sonnet-5" }]
+
+[runtime.orders.codex]
+steps = [{ service = "codex", model = "gpt-5.5" }]
 
 [providers.claude_code]
 display-name = "Claude Code"
@@ -184,21 +190,11 @@ display-name = "Codex"
 protocol = "codex-app-server"
 command = %S
 
-[models."claude-sonnet-5"]
-api-name = "claude-sonnet-5"
+[runtime.services.claude-code.models.claude-sonnet-5]
 max-context = 1000000
-tools-support = true
-streaming = true
 
-[models."gpt-5.5"]
-api-name = "gpt-5.5"
+[runtime.services.codex.models."gpt-5.5"]
 max-context = 400000
-tools-support = true
-streaming = true
-
-[claude_code."claude-sonnet-5"]
-
-[codex."gpt-5.5"]
 |}
     claude
     codex
@@ -209,7 +205,15 @@ streaming = true
    instead of starting the one on PATH. *)
 let offered_toml =
   {|[runtime]
-default = "claude_code.claude-sonnet-5"
+default = "main"
+
+[runtime.orders.main]
+steps = [
+  { service = "claude-code", model = "claude-sonnet-5" },
+  { service = "claude-code", model = "claude-opus-5" },
+  { service = "local", model = "local-model" },
+  { service = "codex", model = "gpt-5.5" },
+]
 
 [providers.claude_code]
 display-name = "Claude Code"
@@ -226,44 +230,18 @@ display-name = "Codex"
 protocol = "codex-app-server"
 command = "/nonexistent/codex"
 
-[models."claude-sonnet-5"]
-api-name = "claude-sonnet-5"
+[runtime.services.claude-code.models.claude-sonnet-5]
 max-context = 1000000
-tools-support = true
-streaming = true
 
-[models."claude-opus-5"]
-api-name = "claude-opus-5"
+[runtime.services.claude-code.models.claude-opus-5]
 max-context = 1000000
-tools-support = true
-streaming = true
 
-[models.claude-notools]
-api-name = "claude-notools"
-max-context = 200000
-streaming = true
-
-[models."gpt-5.5"]
-api-name = "gpt-5.5"
+[runtime.services.codex.models."gpt-5.5"]
 max-context = 400000
-tools-support = true
-streaming = true
 
-[models.local-model]
-api-name = "local-model"
+[runtime.services.local.models.local-model]
 max-context = 32000
 tools-support = true
-streaming = true
-
-[claude_code."claude-sonnet-5"]
-
-[claude_code."claude-opus-5"]
-
-[claude_code.claude-notools]
-
-[local.local-model]
-
-[codex."gpt-5.5"]
 |}
 ;;
 
@@ -718,9 +696,7 @@ let test_turn () =
         (* A person logs in to the official clients that keep their
            credential in the home of the account. Antigravity keeps a copy in
            the setup registry, and a server over HTTP has no login: neither is
-           offered. A model that declares no tool calling is not offered
-           either: its verification ends before the client starts. Of the
-           three, only Claude Code calls a model here. *)
+           offered. Of the three, only Claude Code calls a model here. *)
         let every_kind =
           match Runtime_toml.parse_string offered_toml with
           | Ok config -> config
@@ -757,9 +733,7 @@ let test_turn () =
                    offer.integration_id
                    (Access.native_refusal_to_string refusal))
              offered);
-        (* The answer says which model of a provider is left out and why,
-           with the code the verification below ends with. The route reads the
-           runtime.toml of the base path it is given. *)
+        (* The route reads the runtime.toml of the base path it is given. *)
         (let every_kind_base = Filename.concat root "every-kind" in
          let config =
            Filename.concat (Common.masc_dir_from_base_path ~base_path:every_kind_base) "config"
@@ -789,7 +763,7 @@ let test_turn () =
          Alcotest.(check (pair int string))
            "integration listing remains available when the login working directory is gone"
            ( 200
-           , {|{"integrations":[{"integration_id":"claude_code","display_name":"Claude Code","connect":["login","key"],"models":["claude-sonnet-5","claude-opus-5"],"withheld":[{"model":"claude-notools","reason":"tools_not_declared"}],"calls":"allowed"},{"integration_id":"codex","display_name":"Codex","connect":["login"],"models":["gpt-5.5"],"withheld":[],"calls":"refused","refusal":"native_tools_reach_other_homes"}]}|}
+           , {|{"integrations":[{"integration_id":"claude_code","display_name":"Claude Code","connect":["login","key"],"models":["claude-sonnet-5","claude-opus-5"],"withheld":[],"calls":"allowed"},{"integration_id":"codex","display_name":"Codex","connect":["login"],"models":["gpt-5.5"],"withheld":[],"calls":"refused","refusal":"native_tools_reach_other_homes"}]}|}
            )
            (let { R.status; headers = _; body } = listing in
             R.status_code status, body));
@@ -2456,7 +2430,10 @@ let test_turn () =
           let http_toml =
             Printf.sprintf
               {|[runtime]
-default = "openrouter.or-sonnet"
+default = "main"
+
+[runtime.orders.main]
+steps = [{ service = "openrouter", model = "anthropic/claude-sonnet-5" }]
 
 [providers.openrouter]
 display-name = "OpenRouter"
@@ -2475,13 +2452,9 @@ display-name = "Local server"
 protocol = "openai-compatible-http"
 endpoint = "http://127.0.0.1:1"
 
-[models.or-sonnet]
-api-name = "anthropic/claude-sonnet-5"
+[runtime.services.openrouter.models."anthropic/claude-sonnet-5"]
 max-context = 200000
 tools-support = false
-streaming = true
-
-[openrouter.or-sonnet]
 |}
               port
           in
@@ -2491,7 +2464,7 @@ streaming = true
           let integrations = Server_person_integrations.of_config (match Runtime_toml.parse_string http_toml with Ok c -> c | Error _ -> Alcotest.fail "bad http_toml") in
           Alcotest.(check (list (pair string (pair bool (pair bool (list string))))))
             "HTTP integrations expose connect=[key] only and keep local excluded"
-            [ "openrouter", (false, (true, [ "or-sonnet" ])) ]
+            [ "openrouter", (false, (true, [ "anthropic-claude-sonnet-5" ])) ]
             (List.map
                (fun (i : Server_person_integrations.integration) ->
                   i.integration_id, (i.takes_login, (i.takes_key, i.models)))
@@ -2572,7 +2545,7 @@ streaming = true
               Yojson.Safe.from_string json_str
           in
           let verify_body =
-            Yojson.Safe.to_string (`Assoc [ "provider_account_id", `String http_account_id; "model", `String "or-sonnet" ])
+            Yojson.Safe.to_string (`Assoc [ "provider_account_id", `String http_account_id; "model", `String "anthropic-claude-sonnet-5" ])
           in
           let v401 = run_verify verify_body in
           (match v401 with

@@ -562,17 +562,19 @@ let test_addon_exports_load_into_the_running_agent () =
    No external provider is contacted. *)
 let image_projection_runtime ~declared =
   let source = {|[runtime]
-default = "image_projection_fixture.selected"
+default = "main"
 [providers.image_projection_fixture]
 protocol = "openai-compatible-http"
 endpoint = "http://127.0.0.1:1/v1"
-[models.selected]
-api-name = "image-projection-uncatalogued"
+[runtime.orders.main]
+steps = [{ service = "image_projection_fixture", model = "image-projection-uncatalogued" }]
+|} ^ (if declared then {|[runtime.services.image_projection_fixture.models.image-projection-uncatalogued]
 max-context = 4096
-|} ^ (if declared then {|[models.selected.capabilities]
+tools-support = true
+[runtime.services.image_projection_fixture.models.image-projection-uncatalogued.capabilities]
 supports-image-input = true
 supports-multimodal-inputs = true
-|} else "") ^ "[image_projection_fixture.selected]\n" in
+|} else "") in
   let config = match Runtime_toml.parse_string source with
     | Ok config -> config
     | Error errors -> fail (String.concat "; "
@@ -780,28 +782,32 @@ let test_driver_image_projection_candidate_change () =
                 (contains ~needle:("not in the list: " ^ image) body);
               `OK,reply ~tool:false
             end else fail "text fixture received an unexpected extra provider round")) in
+      let vision_runtime = "projection_vision.projection-driver-model"
+      and text_runtime = "projection_text.projection-driver-model" in
       let config_source ~text_declared = Printf.sprintf {|[runtime]
-default = "projection_vision.vision"
+default = "main"
+[runtime.orders.main]
+steps = [
+  { service = "projection_vision", model = "projection-driver-model" },
+  { service = "projection_text", model = "projection-driver-model" },
+]
 [providers.projection_vision]
 protocol = "openai-compatible-http"
 endpoint = %S
 [providers.projection_text]
 protocol = "openai-compatible-http"
 endpoint = %S
-[models.vision]
-api-name = "projection-driver-model"
+[runtime.services.projection_vision.models.projection-driver-model]
 max-context = 100000
-[models.vision.capabilities]
+tools-support = true
+[runtime.services.projection_vision.models.projection-driver-model.capabilities]
 supports-image-input = true
 supports-multimodal-inputs = true
-[models.selected]
-api-name = "projection-driver-model"
+[runtime.services.projection_text.models.projection-driver-model]
 max-context = 100000
-%s
-[projection_vision.vision]
-[projection_text.selected]
-|} vision.base_url text.base_url
-        (if text_declared then "[models.selected.capabilities]\nsupports-image-input = true\nsupports-multimodal-inputs = true\n" else "") in
+tools-support = true
+%s|} vision.base_url text.base_url
+        (if text_declared then "[runtime.services.projection_text.models.projection-driver-model.capabilities]\nsupports-image-input = true\nsupports-multimodal-inputs = true\n" else "") in
       let previous=Runtime.For_testing.snapshot () in
       let path=Filename.concat config.Workspace.base_path "image-driver-runtime.toml" in
       let load text_declared =
@@ -811,7 +817,7 @@ max-context = 100000
         load false;
         let captured=ref [] and attempts=ref [] and native_reads=ref 0 in
         let project_for_runtime ~runtime ~carried =
-          if runtime.Runtime_instance.id="projection_text.selected" then
+          if runtime.Runtime_instance.id=text_runtime then
             check bool "the real driver carries the completed request's loaded image for narrowing" true
               (List.exists (fun (tool : Agent_core.Tool.t) -> tool.schema.name=image) carried);
           let view=bundle.Keeper_tools_agent_core.project_for_runtime ~runtime ~carried in
@@ -831,7 +837,7 @@ max-context = 100000
             ~agent_core_tools:bundle.agent_core_tools ~project_for_runtime ~agent_ref:cell ~hooks
             ~on_runtime_attempt:(fun attempt ->
               attempts := attempt.Keeper_turn_driver.runtime_id :: !attempts;
-              if attempt.runtime_id="projection_text.selected" then load true)
+              if attempt.runtime_id=text_runtime then load true)
             ~sw ~net ())
         in
         let assert_completed runtime_id = function
@@ -845,15 +851,15 @@ max-context = 100000
              | InputRequired _ -> fail "candidate did not complete its own request")
           | Error error -> fail (Agent_core.Error.to_string error)
         in
-        assert_completed "projection_vision.vision"
-          (run_request "projection_vision.vision" "Load the native image tool once.");
+        assert_completed vision_runtime
+          (run_request vision_runtime "Load the native image tool once.");
         let image_agent = match !cell with Some agent -> agent | None -> fail "image Agent missing" in
         check bool "the completed image request really loaded its image schema" true
           (Agent_core.Tool_set.mem image (Agent_core.Agent.tools image_agent));
-        assert_completed "projection_text.selected"
-          (run_request "projection_text.selected" "Try loading the image tool in this new request.");
+        assert_completed text_runtime
+          (run_request text_runtime "Try loading the image tool in this new request.");
         check (list string) "the actual fresh requests use both candidate snapshots"
-          ["projection_vision.vision";"projection_text.selected"] (List.rev !attempts);
+          [vision_runtime;text_runtime] (List.rev !attempts);
         (match List.rev !vision_views with
          | false :: true :: rest when List.for_all Fun.id rest -> ()
          | _ -> fail "the completed vision request must load and transmit the image schema");
@@ -863,7 +869,7 @@ max-context = 100000
         let final_agent=match !cell with Some agent -> agent | None -> fail "driver did not retain its Agent" in
         check bool "the text Agent cannot carry the old native image tool" false
           (Agent_core.Tool_set.mem image (Agent_core.Agent.tools final_agent));
-        let selected=match Runtime.get_runtime_by_id "projection_text.selected" with
+        let selected=match Runtime.get_runtime_by_id text_runtime with
           | Some runtime -> runtime | None -> fail "replacement fixture runtime is missing" in
         check bool "the private fixture catalog changed after candidate capture" true
           (Runtime_agent.runtime_accepts_image_input ~runtime:selected);

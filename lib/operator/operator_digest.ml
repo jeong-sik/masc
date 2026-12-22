@@ -267,11 +267,8 @@ let observe ?actor ?target_type ?target_id:_target_id ?include_workers:_include_
           ("attention_items", `List []);
           ("attention_summary", summary_of_attention_items []);
           ("pending_confirm_summary", pending_confirm_summary_json_of_scope (pending_confirm_scope_of_entries ?actor []));
-          ("recommended_actions", `List []);
-          ("recommendation_summary", summary_of_recommendations ~actor:"dashboard" []);
         ]; next_deadline_unix = None; completeness = Dashboard_projection_read.Complete}
   else
-    let actor_name = normalized_actor ~context_actor:ctx.agent_name actor in
     let* target_type = normalize_digest_target_type target_type in
     let workspace_state_json = workspace_state_json config in
     match Operator_action_constants.target_type_of_string target_type with
@@ -297,8 +294,6 @@ let observe ?actor ?target_type ?target_id:_target_id ?include_workers:_include_
               ("attention_items", `List (List.map attention_item_to_yojson attention_items));
               ("attention_summary", summary_of_attention_items attention_items);
               ("pending_confirm_summary", pending_confirm_summary_json_of_scope confirm_scope);
-              ("recommended_actions", `List []);
-              ("recommendation_summary", summary_of_recommendations ~actor:actor_name []);
               ("workspace", workspace_state_json);
             ];
            next_deadline_unix;

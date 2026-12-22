@@ -658,7 +658,6 @@ let snapshot_read
     let config = ctx.config in
     let initialized = Workspace.is_initialized config in
     let trace_id = trace_id "ops" in
-    let actor_name = normalized_actor ~context_actor:ctx.agent_name actor in
     let view =
       match Option.bind view snapshot_view_of_string_opt with
       | Some view -> view
@@ -692,17 +691,7 @@ let snapshot_read
             build_workspace_attention_observation ~now:(Time_compat.now ()) config in
           next_deadline := earlier_deadline !next_deadline attention_deadline;
           let workspace_attention = List.sort compare_attention workspace_attention in
-          (* #26144 moved actions out of the fallback read model: this layer
-             observes and does not recommend. The summary is constant here --
-             count=0, top_action=null, provenance="fallback",
-             authoritative=false. It used to read
-             [workspace_recommendations config], which that change had already
-             emptied to [fun _ -> []], so the config argument was only making a
-             constant look derived. *)
-          [ "attention_summary", summary_of_attention_items workspace_attention
-          ; ( "recommendation_summary"
-            , summary_of_recommendations ~actor:actor_name [] )
-          ])
+          [ "attention_summary", summary_of_attention_items workspace_attention ])
         else [])
     in
     let keeper_names_listing =

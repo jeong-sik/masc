@@ -505,7 +505,7 @@ let in_zone t draft store_writer log_writer head settlement ~before_write ~finis
   in
   (* Only the writer consults a live condition. No part of this record
      has reached either file, even when a prior settlement needed I/O. *)
-  before_write @@ fun () ->
+  before_write base ~at_ms @@ fun () ->
   let* () =
     match intent with
     | None -> Ok ()
@@ -580,13 +580,15 @@ let commit_with t draft ~before_write =
   result
 ;;
 
-let unconditional write = write ()
+let unconditional _ ~at_ms:_ write = write ()
 
 let commit t draft = commit_with t draft ~before_write:unconditional
 
 let commit_if t ~guard draft =
-  commit_with t draft ~before_write:(fun write ->
-    if guard () then Result.map Option.some (write ()) else Ok None)
+  commit_with t draft ~before_write:(fun state ~at_ms write ->
+    match guard state ~at_ms with
+    | Ok () -> Result.map Result.ok (write ())
+    | Error reason -> Ok (Error reason))
 ;;
 
 (* The handles are the caller's, and the log they show holds no record, so the

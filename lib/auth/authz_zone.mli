@@ -353,11 +353,17 @@ val commit : t -> draft -> (committed, error) result
 
 (** Like {!commit}, with a final check of a condition outside the log.
     [guard] runs under both writer locks, after any previous settlement
-    and just before this record's first write. It must only read local
-    state without blocking, yielding or taking locks. [Ok None] means
-    the condition failed and neither this intent nor this record was
-    written. Replay never consults [guard]. *)
-val commit_if : t -> guard:(unit -> bool) -> draft -> (committed option, error) result
+    and just before this record's first write. It receives the state
+    preceding the record (including held revocations) and its commit time.
+    It may only read local state without blocking, yielding or taking locks.
+    [Ok (Error reason)] preserves a refusal by the guard. Neither the intent
+    nor the record was written. An outer [Error] is a zone error as in
+    {!commit}. Replay never consults [guard]. *)
+val commit_if
+  :  t
+  -> guard:(Authz_state.t -> at_ms:int -> (unit, 'reason) result)
+  -> draft
+  -> ((committed, 'reason) result, error) result
 
 (** Appends the first record of a log with the steps of {!commit}, for
     {!Authz_bootstrap}. [log] and [store] are handles that the caller opened

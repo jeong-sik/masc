@@ -48,11 +48,14 @@ let sign = Slack_id_token_fixture.sign
 type slack =
   { mutable nonce : string
   ; mutable slack_user : string
+  ; mutable slack_team : string
   ; mutable refuses : bool
   ; mutable during_exchange : unit -> unit
   }
 
-let slack_side () = { nonce = ""; slack_user = user; refuses = false; during_exchange = ignore }
+let slack_side () =
+  { nonce = ""; slack_user = user; slack_team = team; refuses = false; during_exchange = ignore }
+;;
 
 let slack_get ~url ~headers:_ =
   if String.equal url Oidc_slack.jwks_uri
@@ -78,7 +81,7 @@ let slack_post slack ~clock ~url ~headers:_ ~body:_ =
                ; "nonce", `String slack.nonce
                ; "iat", `Int now_s
                ; "exp", `Int (now_s + 3600)
-               ; "https://slack.com/team_id", `String team
+               ; "https://slack.com/team_id", `String slack.slack_team
                ; "https://slack.com/user_id", `String slack.slack_user
                ]) )
       ]
@@ -399,6 +402,73 @@ let owner_rechecks_before_writing () =
     let now_ms () = current := None; !(t.clock) in
     let zone = get_ok (Z.open_at_start ~changes:None ~now_ms ~log_path:t.log_path ~store_path:t.store_path) in
     attempt ~zone ~draw:(fun () -> Alcotest.fail "an existing link needs no new id"))
+;;
+
+(* A logout can complete after Slack has replied, while this callback
+   prepares the record or waits for the writer. Its session must still be
+   active at the time of that record, even if no new link id is needed. *)
+let logout_before_link_write body () =
+  with_installation (fun t ->
+    let keeper = get_ok (Engine_name.of_string "luna") in
+    get_ok (Authz_keeper.register_operator t.zone ~author:Author.Local_operator keeper);
+    let transaction = started ~body t t.admin in
+    let draw () = sign_out t t.admin; draw () in
+    let login = { t.routes.login with R.draw } in
+    let t = { t with routes = { t.routes with login } } in
+    Alcotest.(check int) "signed out before write" 401 (code (came_back t transaction));
+    let state = (Z.snapshot t.zone).state in
+    Alcotest.(check bool) "no owner reservation" true
+      (Option.is_none (Authz_slack_link_state.registration state.slack_links keeper));
+    Alcotest.(check bool) "no account link" true
+      (Authz_slack_link_state.links_of state.slack_links t.admin_id = []))
+;;
+
+let expired_session_cannot_promote_an_existing_link () =
+  with_installation (fun t ->
+    let keeper = get_ok (Engine_name.of_string "luna") in
+    get_ok (Authz_keeper.register_operator t.zone ~author:Author.Local_operator keeper);
+    Alcotest.(check int) "existing personal link" 200 (code (came_back t (started t t.admin)));
+    let transaction = started ~body:{|{"keeper":"luna"}|} t t.admin in
+    let trusted = get_ok (Z.read t.zone) in
+    let session = get_ok (Bs.authenticate trusted ~now_ms:!(t.clock) t.admin) in
+    (* Advance only the writer clock, after all browser checks. *)
+    let now_ms () = session.expires_at_ms in
+    let zone = get_ok (Z.open_at_start ~changes:None ~now_ms
+        ~log_path:t.log_path ~store_path:t.store_path) in
+    let draw () = Alcotest.fail "an existing link needs no new id" in
+    let login = { t.routes.login with R.zone; draw } in
+    let t = { t with zone; routes = { t.routes with login } } in
+    let read path = In_channel.with_open_bin path In_channel.input_all in
+    let log = read t.log_path and store = read t.store_path in
+    Alcotest.(check int) "expired at the write" 401 (code (came_back t transaction));
+    Alcotest.(check bool) "no permanent owner" true
+      (Option.is_none (Authz_slack_link_state.registration (Z.snapshot zone).state.slack_links keeper));
+    Alcotest.(check bool) "unchanged personal link" true (String.equal log (read t.log_path));
+    Alcotest.(check bool) "no new intent" true (String.equal store (read t.store_path)))
+;;
+
+let owner_recovery_preserves_the_original_workspace () =
+  with_installation (fun t ->
+    let keeper = get_ok (Engine_name.of_string "luna") in
+    get_ok (Authz_keeper.register_operator t.zone ~author:Author.Local_operator keeper);
+    let login workspace =
+      let installation _ = app "A1" workspace in
+      let t = { t with routes = { t.routes with installation } } in
+      t.slack.slack_team <- workspace;
+      code (came_back t (started ~body:{|{"keeper":"luna"}|} t t.admin))
+    in
+    let owner () = Authz_state.slack_owner (Z.snapshot t.zone).state keeper in
+    Alcotest.(check int) "first verified sign-in" 200 (login team);
+    let previous, _ = Option.get (owner ()) in
+    get_ok (Authz_slack_link.unlink t.zone ~person:t.admin_id previous);
+    Alcotest.(check int) "same app and user id in another workspace" 403 (login "T0OTHER");
+    Alcotest.(check bool) "still suspended" true (Option.is_none (owner ()));
+    Alcotest.(check (list string)) "no incidental personal link" [] (accounts t t.admin);
+    Alcotest.(check int) "restore original account and workspace" 200 (login team);
+    let current, account = Option.get (owner ()) in
+    Alcotest.(check bool) "new grant lifetime" false (Slack_link_id.equal previous current);
+    Alcotest.(check string) "original workspace" team (Slack_team_id.to_string account.team_id);
+    Alcotest.(check string) "original Slack user" user (Slack_user_id.to_string account.slack_user_id))
 ;;
 
 let scoped_oauth_owns_only_the_requested_keeper () =
@@ -798,6 +868,14 @@ let () =
     [ ( "link"
       , [ Alcotest.test_case "owner OAuth is bound to a verified app and workspace" `Quick owner_checks_the_installation
         ; Alcotest.test_case "owner OAuth rechecks the app at the write" `Quick owner_rechecks_before_writing
+        ; Alcotest.test_case "logout before first owner record" `Quick
+            (logout_before_link_write {|{"keeper":"luna"}|})
+        ; Alcotest.test_case "logout before personal link record" `Quick
+            (logout_before_link_write "{}")
+        ; Alcotest.test_case "session expires before claiming a personal link" `Quick
+            expired_session_cannot_promote_an_existing_link
+        ; Alcotest.test_case "owner recovery after a workspace change" `Quick
+            owner_recovery_preserves_the_original_workspace
         ; Alcotest.test_case "Keeper OAuth registration and replay" `Quick scoped_oauth_owns_only_the_requested_keeper
         ; Alcotest.test_case "a person links their Slack account" `Quick a_person_links_their_slack_account
         ; Alcotest.test_case "an account linked already is refused" `Quick an_account_linked_already_is_refused

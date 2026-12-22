@@ -173,7 +173,7 @@ let runtime_blocker_fields_json_of_surface = function
     [ "runtime_blocker_class", `String (runtime_blocker_class_to_string blocker.blocker_class)
     ; "runtime_blocker_summary", `String (Lazy.force blocker.summary)
     ; "runtime_blocker_signature",
-      (match blocker.signature with Some s -> `String s | None -> `Null)
+      (match runtime_blocker_signature blocker with Some s -> `String s | None -> `Null)
     ]
   | None ->
     [ "runtime_blocker_class", `Null
@@ -276,6 +276,8 @@ let attention_of_surface_reading
            if Option.exists (fun (_, reason) -> reason_spends_the_runtime reason) disposition
            then Some R.Runtime_attempts_exhausted
            else Some R.Provider_runtime_error
+         | Some { blocker_class = Blocked_by_effect_review; _ } ->
+           Some R.Effect_review_required
          | Some { blocker_class = Blocked_by_unresolved_fiber; _ } ->
            Some R.Fiber_unresolved
          | Some { blocker_class = Blocked_by_sandbox_lane; _ } ->

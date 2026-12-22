@@ -570,7 +570,7 @@ let test_fenced_empty_turn_is_recorded_with_its_marker () =
        Alcotest.(check (option string))
          "the signature keeps the machine wire"
          (Some (record.code ^ ": " ^ record.detail))
-         surface.Keeper_status_bridge.signature)
+         (Keeper_status_bridge.runtime_blocker_signature surface))
   | Some _ -> Alcotest.fail "a fenced empty turn must record a provider runtime error"
   | None -> Alcotest.fail "a fenced empty turn must record a failure reason"
 ;;
@@ -608,18 +608,15 @@ let test_fenced_non_empty_turn_keeps_no_marker () =
      Keeper_unified_turn_types.registry_failure_reason_of_terminal_reason
        ~core_error:err terminal ~raw_error ~terminal_error_origin:Keeper_unified_turn_types.Terminal_error_not_from_a_candidate
    with
-   | Some (Keeper_registry.Provider_runtime_error record) ->
-     Alcotest.(check (option string))
-       "a non-empty fence is never marked"
-       None record.fenced_empty_turn_runtime
-   | Some _ | None -> ())
+   | Some (Keeper_registry.Turn_effect_review _) -> ()
+   | Some _ | None -> Alcotest.fail "a non-empty fence lost its review decision")
 ;;
 
 (* The empty-turn sentence says the attempt made no progress and invites a
    retry. When a tool may have run ([Effect_attempted]) or the runtime lost
    sight of effects ([Observation_unavailable]), that would invite a repeat,
-   so the same empty cause must keep the fallback reading: no marker and no
-   replacement signature. Both fenced constructors share the rule. *)
+   so both kinds of fence keep the effect review even when the underlying
+   response was empty. *)
 let test_fenced_empty_turn_with_a_possible_effect_keeps_no_marker () =
   let scope = "openrouter" in
   let label = function
@@ -645,20 +642,21 @@ let test_fenced_empty_turn_with_a_possible_effect_keeps_no_marker () =
         Keeper_unified_turn_types.registry_failure_reason_of_terminal_reason
           ~core_error:err terminal ~raw_error ~terminal_error_origin:Keeper_unified_turn_types.Terminal_error_not_from_a_candidate
       with
-      | Some (Keeper_registry.Provider_runtime_error record as reason) ->
-        Alcotest.(check (option string))
-          (name ^ ": no empty-turn marker") None record.fenced_empty_turn_runtime;
+      | Some (Keeper_registry.Turn_effect_review _ as reason) ->
         (match
            Keeper_status_bridge.runtime_blocker_surface_of_failure_reason
              ~latest_receipt:(fun () -> Masc.Keeper_execution_receipt.No_receipt)
              reason
          with
-         | Some surface ->
-           Alcotest.(check (option string))
-             (name ^ ": the wire is not replaced") None
-             surface.Keeper_status_bridge.signature
-         | None -> ())
-      | Some _ | None -> ())
+         | Some { blocker_class = Blocked_by_effect_review
+                ; diagnostic = Some (Masc.Keeper_status_bridge_blocker.Effect_review { reason; code; _ })
+                ; _ } ->
+           Alcotest.(check bool) "the blocker preserves the original review"
+             true
+             (Keeper_turn_disposition.equal terminal.disposition
+                (Keeper_turn_disposition.Effect_review_required { reason; code }))
+         | Some _ | None -> Alcotest.fail (name ^ " lost its effect blocker"))
+      | Some _ | None -> Alcotest.fail (name ^ " lost its effect review"))
     [ ( "fenced", Keeper_provider_attempt_effect_core.Effect_attempted
       , empty_turn_fence ~effect_disposition:Keeper_provider_attempt_effect_core.Effect_attempted ~scope () )
     ; ( "fenced", Keeper_provider_attempt_effect_core.Observation_unavailable

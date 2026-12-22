@@ -174,6 +174,58 @@ let () =
     (ordinary.next_action = Some "inspect_latest_error")
 ;;
 
+(* A failed tool can outlive the provider attempt. While the registry still
+   has the typed failure, its decision must survive an unavailable or older
+   receipt, including when the next turn will wake on its own. *)
+let check_effect_review error =
+  let module K = Masc.Keeper_unified_turn_types in
+  let module B = Masc.Keeper_status_bridge_blocker in
+  let module Status = Masc.Keeper_status_bridge in
+  let module A = Masc.Keeper_attention_reason in
+  let raw_error = Agent_core.Error.to_string error in
+  let terminal = Masc.Keeper_turn_terminal.of_failure ~raw_error error in
+  let reason =
+    K.registry_failure_reason_of_terminal_reason
+      ~core_error:error terminal ~raw_error
+      ~terminal_error_origin:(K.Terminal_error_from { runtime_id = "runtime-1"; attempt = 1 })
+    |> Option.get
+  in
+  let label = Tr.code_of_core_error error in
+  check ("the roster preserves the effect review for " ^ label)
+    (Masc.Keeper_tool_surface_ops.keeper_failure_cause reason = "effect_review_required");
+  let blocker =
+    B.runtime_blocker_surface_of_failure_reason
+      ~latest_receipt:(fun () -> failwith "a typed failure needs no receipt read") reason
+    |> Option.get
+  in
+  check ("the blocker preserves the effect review for " ^ label)
+    (B.runtime_blocker_class_to_string blocker.blocker_class = "effect_review_required");
+  let meta =
+    meta_fixture_exn
+      (`Assoc [ "name", `String "effect-fixture"; "trace_id", `String "effect-fixture" ])
+  in
+  List.iter
+    (fun disposition ->
+       let attention =
+         Status.attention_of_surface_reading
+           ~disposition ~keepalive_running:true ~meta (Some blocker)
+           (Status.Approval_queue_ready 0)
+       in
+       check ("a person checks the effect for " ^ label)
+         (Option.map A.to_wire attention = Some "effect_review_required"
+          && Option.map A.next_human_action attention = terminal.next_action))
+    [ None; Some (R.Disp_retry_later, R.Reason_provider_runtime_error)
+    ; Some (R.Disp_pass, R.Reason_healthy) ]
+;;
+
+let () =
+  List.iter check_effect_review
+    [ KIE.core_error_of_masc_internal_error fenced_error
+    ; KIE.core_error_of_masc_internal_error lost_error
+    ; terminal_effect_tool_failure
+    ]
+;;
+
 let corpus : (string * Tr.t) list =
   [ "success", Tr.Completed
   ; "checkpoint", Tr.Checkpoint
@@ -943,6 +995,7 @@ let () =
            (E.TerminalToolDurabilityFailed
               { invocation; effect_disposition; detail = "receipt persistence failed" })
        in
+       check_effect_review error;
        let terminal = Masc.Keeper_turn_terminal.of_failure ~raw_error:"" error in
        check "the ledger directs a lost tool receipt to the same effect review"
          (terminal.next_action = Some "review_effect_before_retry"
@@ -1453,7 +1506,7 @@ let () =
   let blocker =
     { Blocker.blocker_class = Blocker.Blocked_by_provider_runtime_error
     ; summary = lazy "400 invalid_request"
-    ; signature = None
+    ; diagnostic = None
     }
   in
   check
@@ -3759,7 +3812,7 @@ let () =
      Masc.Keeper_unified_turn_types.registry_failure_reason_of_terminal_reason
        ~core_error terminal ~raw_error ~terminal_error_origin:Masc.Keeper_unified_turn_types.Terminal_error_not_from_a_candidate
    with
-   | Some (Masc.Keeper_registry.Provider_runtime_error { detail; code; _ }) ->
+   | Some (Masc.Keeper_registry.Turn_effect_review { detail; code; _ }) ->
      check
        "a fenced attempt's registry detail is its typed summary"
        (String.equal detail (Masc.Keeper_types_profile.short_preview expected_summary));
@@ -3769,7 +3822,7 @@ let () =
      check
        "a fenced attempt keeps its typed code"
        (String.equal code "provider_attempt_effect_fenced")
-   | Some _ | None -> check "a fenced attempt maps to a provider runtime error" false);
+   | Some _ | None -> check "a fenced attempt calls for effect review" false);
   (* Only fences take the cause-first path: every other error keeps the
      preview of its raw error. *)
   check

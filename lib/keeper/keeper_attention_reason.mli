@@ -9,6 +9,7 @@ type t =
   | Paused_on_blocker  (** Paused while a runtime blocker is recorded. *)
   | Runtime_attempts_exhausted
   | Provider_runtime_error
+  | Effect_review_required
   | Fiber_unresolved
   | Sandbox_lane_failed
       (** The Keeper's execution lane did not deliver its last probe or

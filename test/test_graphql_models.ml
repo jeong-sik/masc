@@ -157,8 +157,8 @@ steps = [
 ;;
 
 (* The server publishes the jobs once the settings are loaded. *)
-let with_jobs f =
-  with_settings ~text:settings_with_jobs
+let with_jobs ?(text = settings_with_jobs) f =
+  with_settings ~text
   @@ fun ~config ~config_path ->
   Fun.protect
     ~finally:(fun () -> ignore (Runtime.unpublish_exact_output_registry () : (unit, _) result))
@@ -594,6 +594,35 @@ let test_a_job_waits_for_the_time_a_provider_stated () =
     (job |> member "resumesAt" |> to_float)
 ;;
 
+(* Codex runs its own tools, and a judge must not. The loader takes a file that
+   names it as the only judge all the same. *)
+let test_a_model_that_cannot_judge_answers_no_review () =
+  with_jobs
+    ~text:
+      (settings_with_jobs
+       ^ {|
+[providers.coder]
+display-name = "Coder"
+protocol = "codex-app-server"
+command = "/usr/bin/true"
+account-home = "/nowhere/coder"
+max-concurrent = 1
+
+[runtime.exact_output_lanes.candle_appraiser]
+steps = [{ service = "codex", model = "gpt-6.2-sol" }]
+
+[runtime.exact_output_lanes.verifier_exact]
+steps = [{ service = "codex", model = "gpt-6.2-sol" }]
+|})
+  @@ fun config ->
+  let settings = settings config in
+  check json "it does another job" (position "coder" "coder.gpt-6.2-sol")
+    (job_of settings "candle_appraiser" |> member "answersNow");
+  let review = job_of settings "verifier_exact" in
+  check json "nobody judges" `Null (member "answersNow" review);
+  check json "and waiting brings nobody" `Null (member "resumesAt" review)
+;;
+
 let test_the_jobs_of_masc_and_of_its_add_ons () =
   with_jobs
   @@ fun config ->
@@ -740,6 +769,10 @@ let () =
             "a job waits for the time a provider stated"
             `Quick
             test_a_job_waits_for_the_time_a_provider_stated
+        ; test_case
+            "a model that cannot judge answers no review"
+            `Quick
+            test_a_model_that_cannot_judge_answers_no_review
         ; test_case
             "the jobs of MASC and of its add-ons"
             `Quick

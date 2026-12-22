@@ -374,3 +374,25 @@ let caller_of_keeper_turn keeper_name =
           else Unresolved_turn
         | None -> Unresolved_turn))
 ;;
+
+type definition_refusal =
+  | Persons_keeper
+  | Authorization_unread
+
+let operator_edits_definition ~keeper =
+  match Runtime_account_access.engine_keeper_admission keeper with
+  | Runtime_account_access.Registered_operator_keeper
+  | Runtime_account_access.Unregistered_keeper -> Ok ()
+  | Runtime_account_access.Active_person_keeper _
+  | Runtime_account_access.Owner_disabled _ -> Error Persons_keeper
+  | Runtime_account_access.Authz_uncertain -> Error Authorization_unread
+;;
+
+let definition_refusal_to_string ~keeper = function
+  | Persons_keeper ->
+    Printf.sprintf "%s is a person's Keeper, and only its owner sets its definition" keeper
+  | Authorization_unread ->
+    Printf.sprintf
+      "the authorization records cannot be read, so the owner of %s is not known"
+      keeper
+;;

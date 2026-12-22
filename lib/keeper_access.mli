@@ -140,3 +140,21 @@ val caller_of_request_principal : Auth.request_principal -> caller
       Keeper; {!Person_keeper_turn} for a Person Keeper with an acting owner
       and valid {!Authz_types.Engine_name.t}; {!Unresolved_turn} otherwise. *)
 val caller_of_keeper_turn : string -> caller
+
+(** Why an operator's editor does not open a Keeper's definition. *)
+type definition_refusal =
+  | Persons_keeper  (** Only the owner sets the definition of a Person Keeper. *)
+  | Authorization_unread
+      (** The authorization records could not be read, so whose Keeper it is
+          is not known. *)
+
+(** Whether an operator's editor opens the definition file of the Keeper of
+    engine name [keeper]: the configuration schema and patch, the group
+    assignment, the configuration export and the purge. Their gate admits an Admin and knows no Keeper, and
+    [Operator_admin] on a Person Keeper is nobody's ({!check}), so they ask
+    here. A definition the log names no Keeper for stays open: an operator may
+    have to repair it before it is registered. *)
+val operator_edits_definition : keeper:string -> (unit, definition_refusal) result
+
+(** One sentence, without a final period, that names [keeper]. *)
+val definition_refusal_to_string : keeper:string -> definition_refusal -> string

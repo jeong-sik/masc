@@ -28,7 +28,7 @@ let respond_ok ~request reqd =
   Http.Response.json_value ~compress:true ~request (`Assoc [ ("ok", `Bool true) ]) reqd
 ;;
 
-let respond_error ?(status = `Bad_request) ~request reqd message =
+let respond_error ?(status : Httpun.Status.t = `Bad_request) ~request reqd message =
   Http.Response.json_value ~status ~request
     (`Assoc [ ("ok", `Bool false); ("error", `String message) ])
     reqd
@@ -1294,6 +1294,32 @@ let keeper_purge_submit_status = function
   | Existing_operation_intent_mismatch _ -> `Conflict
 ;;
 
+(* The Keeper a new purge would delete. [Operator_admin] on a person's Keeper
+   is nobody's and the route's permission knows no Keeper, so its owner is
+   asked here, by the name the purge resolved. *)
+let purge_target config requested_name =
+  match Keeper_dashboard_purge.resolve config requested_name with
+  | Error error ->
+    Error
+      ( (keeper_purge_resolve_status error :> Httpun.Status.t)
+      , Keeper_dashboard_purge.resolve_error_to_string error )
+  | Ok None -> Ok None
+  | Ok
+      (Some
+         ( Keeper_dashboard_purge.Configuration_only { keeper_name; requested_name = _ }
+         | Keeper_dashboard_purge.Runtime_keeper { keeper_name; requested_name = _; meta = _ } )
+       as target) ->
+    (match Keeper_access.operator_edits_definition ~keeper:keeper_name with
+     | Ok () -> Ok target
+     | Error refusal ->
+       let status : Httpun.Status.t =
+         match refusal with
+         | Keeper_access.Persons_keeper -> `Forbidden
+         | Keeper_access.Authorization_unread -> `Service_unavailable
+       in
+       Error (status, Keeper_access.definition_refusal_to_string ~keeper:keeper_name refusal))
+;;
+
 let respond_keeper_purge_operation_accepted ~request reqd operation =
   match operation.Keeper_shutdown_types.cleanup_intent.reason with
   | Keeper_shutdown_types.Dashboard_keeper_purge _ ->
@@ -1642,13 +1668,8 @@ let add_delete_action_routes router =
                     reqd
                     operation
                 | Ok None ->
-                  (match Keeper_dashboard_purge.resolve config requested_name with
-                  | Error error ->
-                    respond_error
-                      ~status:(keeper_purge_resolve_status error)
-                      ~request:req
-                      reqd
-                      (Keeper_dashboard_purge.resolve_error_to_string error)
+                  (match purge_target config requested_name with
+                  | Error (status, detail) -> respond_error ~status ~request:req reqd detail
                   | Ok (Some (Keeper_dashboard_purge.Configuration_only { keeper_name; _ })) ->
                     (match Keeper_configuration_removal.submit ~config ~keeper_name ~actor
                       ~cleanup:(cleanup_configuration_artifacts config) with

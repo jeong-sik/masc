@@ -396,6 +396,7 @@ type schema_data =
   }
 
 type error =
+  | Refused of string
   | Not_found of string
   | Validation_failed of string
   | Store_unavailable of string
@@ -1937,7 +1938,20 @@ let group_schema ~base_path ~id =
             }))
 ;;
 
+let open_target = function
+  | Target_runtime | Target_group _ | Target_keeper_create -> Ok ()
+  | Target_keeper keeper ->
+    Keeper_access.operator_edits_definition ~keeper
+    |> Result.map_error (fun refusal ->
+      let detail = Keeper_access.definition_refusal_to_string ~keeper refusal in
+      match refusal with
+      | Keeper_access.Persons_keeper -> Refused detail
+      | Keeper_access.Authorization_unread -> Store_unavailable detail)
+;;
+
 let read ~base_path ~target () =
+  Result.bind (open_target target)
+  @@ fun () ->
   match target with
   | Target_runtime -> runtime_schema ~base_path
   | Target_group id -> group_schema ~base_path ~id

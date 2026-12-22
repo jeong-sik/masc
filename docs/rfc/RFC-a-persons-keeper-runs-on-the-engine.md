@@ -140,6 +140,7 @@ related: []
 - 사람이 Keeper 를 만들면 서버는 로그에 기록을 쓴 뒤 엔진의 `keeper_up` 을 부른다. `keeper_up` 이 정의 파일과 실행 기록을 쓰고 Keeper 를 띄운다. Keeper 를 만드는 길을 새로 두지 않는다.
 - 서버는 Runtime id 를 주지 않고 부른다. 그러면 `keeper_up` 은 배정을 쓰지 않는다(연구 기록 §12.3). 배정은 로그가 정한다.
 - 정의 파일을 쓰는 것은 서버뿐이다. 사람이 정하는 값은 둘이다. 지시문과 방식(`on_demand`, `autonomous`)이다. 기본 방식은 `on_demand` 다.
+- 운영자의 설정 화면은 사람의 Keeper 의 정의를 열지 않는다. 설정 편집기(HTTP, GraphQL `configSchema`), 그룹 지정, 설정 내보내기, Keeper 삭제가 `Keeper_access.operator_edits_definition` 에 묻는다. 내보내기는 뺀 이름을 `persons_keepers` 로 알린다. 프리셋은 로그가 운영자 것으로 적은 Keeper 의 지시문만 담고, 되돌릴 때도 그것만 쓴다. 프리셋은 `CanReadState` 를 가진 누구나 읽기 때문이다.
 - 나머지 값은 서버가 고정해 쓴다.
   - `tools.native` 는 없음이다. 다른 값은 판정이 거절한다.
   - MASC 도구는 붙이지 않는다. 지금 정의에는 도구를 통째로 끄는 키가 없다. `keeper.tools` 표에 하나 더한다.

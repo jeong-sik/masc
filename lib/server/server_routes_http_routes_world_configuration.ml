@@ -6,6 +6,7 @@ let error_status = function
   | Capture.Invalid_base_path _ -> `Bad_request
   | Config_root_unavailable _ | Read_failed _ | Invalid_bundle _ -> `Code 422
   | Configuration_lock_failed _ -> `Conflict
+  | Owner_unread _ -> `Service_unavailable
 
 let add_routes router =
   router
@@ -25,6 +26,8 @@ let add_routes router =
             [ "ok", `Bool true
             ; "scope", `String "authored_configuration_documents"
             ; "bundle", Bundle.to_yojson receipt.bundle
+            ; "persons_keepers", `List
+                (List.map (fun name -> `String name) receipt.persons_keepers)
             ; "lock_warnings", `List
                 (List.map Runtime.config_lock_warning_to_yojson receipt.lock_warnings)
             ])) in

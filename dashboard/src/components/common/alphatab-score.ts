@@ -699,16 +699,12 @@ export class WebAudioSynthOutput implements AlphaTabNs.synth.ISynthOutput {
   }
 
   activate(): void {
-    if (this.ctx && this.ctx.state === 'suspended') {
-      void this.ctx.resume()
-    }
+    void this.ctx?.resume()
   }
 
   play(): void {
     if (this.destroyed || !this.ctx) return
-    if (this.ctx.state === 'suspended') {
-      void this.ctx.resume()
-    }
+    void this.ctx.resume()
     this.playing = true
     this.nextScheduleTime = Math.max(this.ctx.currentTime + 0.03, this.nextScheduleTime)
     this.requestMoreSamples()
@@ -724,7 +720,8 @@ export class WebAudioSynthOutput implements AlphaTabNs.synth.ISynthOutput {
       window.clearInterval(this.pumpTimer)
       this.pumpTimer = null
     }
-    this.stopActiveSources()
+    // The pieces that wait stay, and play goes on with them where the sound stopped.
+    void this.ctx?.suspend()
   }
 
   addSamples(samples: Float32Array): void {
@@ -745,8 +742,7 @@ export class WebAudioSynthOutput implements AlphaTabNs.synth.ISynthOutput {
   destroy(): void {
     this.destroyed = true
     this.pause()
-    this.sampleQueue = []
-    this.queuedFrames = 0
+    this.resetSamples()
     if (this.ctx) {
       const toClose = this.ctx
       this.ctx = null
@@ -768,6 +764,8 @@ export class WebAudioSynthOutput implements AlphaTabNs.synth.ISynthOutput {
 
   private stopActiveSources(): void {
     for (const src of this.activeSources) {
+      // What is taken back was not heard, so it does not count as played.
+      src.onended = null
       try {
         src.stop()
         src.disconnect()

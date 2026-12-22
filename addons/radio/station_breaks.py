@@ -38,6 +38,13 @@ def timed_slot(minutes: tuple[int, ...], now: float, tz, window: int) -> int | N
     return slot if slot is not None and second - slot < window else None
 
 
+@dataclass(frozen=True, slots=True)
+class StationRoom:
+    """A whole campaign or report must also leave airtime for unrecorded copy."""
+    material: float | None
+    notice: float | None
+
+
 class StationService:
     """Read each piece of station history at most once per selection.
 

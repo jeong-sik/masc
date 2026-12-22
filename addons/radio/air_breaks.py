@@ -57,6 +57,7 @@ from station_breaks import (
     PreparedBreak,
     StationBreaks,
     StationClip,
+    StationRoom,
     StationService,
     TimedOpening,
 )
@@ -463,24 +464,23 @@ class AirBreaksMixin:
                                              station_revision=st.revision)
 
     def _recent_notices(self, ch: ChannelConfig, st: StationConfig, now: float, *,
-                        observe: bool = False, service: StationService | None = None) -> set[str] | None:
+                        observe: bool = False, service: StationService | None = None,
+                        room: StationRoom | None = None) -> set[str] | None:
         """The notices that must not start now."""
         if st.timed_minutes:
             if not self.breaks:
                 return None
             service = service or StationService(self.store, ch.id, st, now)
-            if service.open and not self.reserve.has_due_spot(
-                    self, ch, now, None, observe=observe, service=service):
-                return None
+            if service.open:
+                if room is None:
+                    end = ch.current_show(now, st.tz())[2]
+                    room = self._booking_room(ch, now, end, queued=False)
+                if not self.reserve.has_due_spot(self, ch, now, room.material, observe=observe, service=service):
+                    return None
             return {clip.filename for clip in self.breaks.short}
         if st.notice_repeat_seconds:
             return self.store.recent_notices(ch.id, now - st.notice_repeat_seconds)
         return None
-
-    def _notice_due(self, ch: ChannelConfig, st: StationConfig, now: float, *,
-                    service: StationService | None = None) -> bool:
-        """Give a free notice its cut before a song that could run past it."""
-        return bool(st.timed_minutes) and self._recent_notices(ch, st, now, service=service) is None
 
     def _review_waits_for_notice(self, ch: ChannelConfig, st: StationConfig, question: dict,
                                  now: float, lead: float, *, observe: bool = False) -> bool:
@@ -584,22 +584,22 @@ class AirBreaksMixin:
                 preferred = clip
         return preferred
 
-    def _station_room(self, ch: ChannelConfig, now: float, slot_end: int) -> float | None:
-        """Time for anything longer than a notice. An approved script without audio keeps its airtime."""
-        end = min(slot_end if ch.shows else math.inf, self.scripts.fill_deadline(ch.id, now))
-        return None if end == math.inf else end - now
-
     def _booking_room(self, ch: ChannelConfig, now: float, slot_end: int, *, queued: bool,
-                      skipped: Sequence[str] = (), notice: bool = False) -> float | None:
-        """A timed spot may use only the part of a programme not promised to queued material.
+                      skipped: Sequence[str] = (), panel_lead: float | None = None) -> StationRoom:
+        """Reserve queued airtime once before applying the independent panel limit.
 
-        A `notice` may also air while an approved script waits for its audio.
+        The panel lead already accounts for its queue and handover. A short ID
+        can cover the recording wait. A booking or report must leave the
+        approved copy enough time to follow the queue.
         """
-        left = slot_end - now if ch.shows else None
-        room = left if notice else self._station_room(ch, now, slot_end)
-        if room is None or not queued:
-            return room
-        return room - self.store.reserved_seconds(ch.id, excluding=skipped)
+        end = slot_end if ch.shows else math.inf
+        approved = min(end, self.scripts.fill_deadline(ch.id, now))
+        reserved = self.store.reserved_seconds(ch.id, excluding=skipped) if queued and approved < math.inf else 0
+        room = approved - now - reserved
+        if panel_lead is not None:
+            return StationRoom(min(room, panel_lead), panel_lead)
+        return StationRoom(None if room == math.inf else room,
+                           None if end == math.inf else end - now - reserved)
 
     def _select_station_break(self, reel: StationBreaks, ch: ChannelConfig, st: StationConfig,
                               now: float, slot_end: int, queued: dict | None, *,
@@ -607,8 +607,8 @@ class AirBreaksMixin:
                               playing_id: str | None = None,
                               preferred: StationClip | None = None, reading: bool = False,
                               missed_answer: bool = False, for_start: bool = False) -> StationClip | None:
-        left = slot_end - now if ch.shows else None
-        room = self._station_room(ch, now, slot_end)
+        capacity = self._booking_room(ch, now, slot_end, queued=bool(queued))
+        room, left = capacity.material, capacity.notice
         tz = st.tz()
         # A late follow-up may use one announced song while the host still
         # owes a response. A different open invitation always keeps priority.
@@ -622,20 +622,24 @@ class AirBreaksMixin:
                 if report := self._report(ch, now, room):
                     return report
             return reel.select(ch.id, music=False, remaining=left, now=now, tz=tz, preferred=preferred,
-                               recent_notices=self._recent_notices(ch, st, now), for_start=for_start)
+                               recent_notices=self._recent_notices(ch, st, now, room=capacity), for_start=for_start)
         opening = None
         # The window's notice goes first only if this channel has one that fits now.
         service = StationService(self.store, ch.id, st, now)
-        notice_due = (not timed_only and not missed_answer and self._notice_due(ch, st, now, service=service)
-                      and any(reel.notices(ch.id, now, tz, remaining=left, allow_cut=True)))
-        if not pickup and not pending_request and not (queued and self.store.has_queued_news(ch.id)):
-            space = self._booking_room(ch, now, slot_end, queued=bool(queued))
-            timed = reel.choose_spot(ch.id, service.playable(reel, space), preferred)
+        can_book = not (pickup or pending_request or (queued and self.store.has_queued_news(ch.id)))
+        if can_book:
+            timed = reel.choose_spot(ch.id, service.playable(reel, room), preferred)
             if timed:
                 return timed
+        if timed_only:
+            return None
+        recent = self._recent_notices(ch, st, now, service=service, room=capacity)
+        notice_due = (bool(st.timed_minutes) and recent is None and not missed_answer
+                      and any(reel.notices(ch.id, now, tz, remaining=left, allow_cut=True)))
+        if can_book:
             # A declined question frees a booked slot. Keep the requested
             # music or notice ahead of optional reports and reserve songs.
-            if (not missed_answer and not timed_only and not notice_due and not reading
+            if (not missed_answer and not notice_due and not reading
                     and queued is None and not reel.suspended):
                 report = self._report(ch, now, room)
                 if report:
@@ -651,45 +655,42 @@ class AirBreaksMixin:
                         return reserve
         if reading:
             # Between readings the station airs only short notices: no music and no reports.
-            if timed_only:
-                return None
             return reel.select(ch.id, music=False, remaining=left, now=now, tz=tz, preferred=preferred,
-                               recent_notices=self._recent_notices(ch, st, now, service=service), for_start=for_start)
-        if not timed_only:
-            # Check actual starts, including after restart or an interrupted
-            # announcement. Keep music as a last resort if no notice can air.
-            try:
-                if not missed_answer and st.repeat_break_music and ch.id in self._spot_streak:
-                    music_first = self._spot_streak[ch.id] > 0
-                else:
-                    music_first = self.store.break_music_due(
-                        ch.id, programme, repeat=st.repeat_break_music, playing_id=playing_id,
-                        missed_answer=missed_answer,
-                    )
-            except sqlite3.Error:
-                LOG.warning("No station history available on %s", ch.id)
-                music_first = False
-            music_first = music_first and not notice_due
-            # If no lawful short route exists, preserve the station's normal
-            # rotation (including deliberate rests) rather than add dead air.
-            played_at = None
-            windows = (opening, None) if opening else (None,)
-            for window in windows:
-                for music in (music_first, not music_first):
-                    held = None
-                    if music and played_at is None:
-                        played_at = original_history(self.store, st, reel, ch.id, now)
-                    if music and st.limits_song_repeats:
-                        held = expand(self.store, st, self.pending_music(ch.id, now), set()).originals
-                    clip = reel.select(ch.id, music=music, remaining=room if music else left, now=now, tz=tz,
-                                       preferred=preferred,
-                                       recent_notices=None if music else self._recent_notices(ch, st, now, service=service),
-                                       played_at=played_at, held=held, opening=window, for_start=for_start)
-                    if clip:
-                        return clip
-                    if not music and not st.timed_minutes and self._notice_on_hold(ch, st, now, slot_end, opening=window):
-                        # The interval alone cannot authorize a fallback song.
-                        break
+                               recent_notices=recent, for_start=for_start)
+        # Check actual starts, including after restart or an interrupted
+        # announcement. Keep music as a last resort if no notice can air.
+        try:
+            if not missed_answer and st.repeat_break_music and ch.id in self._spot_streak:
+                music_first = self._spot_streak[ch.id] > 0
+            else:
+                music_first = self.store.break_music_due(
+                    ch.id, programme, repeat=st.repeat_break_music, playing_id=playing_id,
+                    missed_answer=missed_answer,
+                )
+        except sqlite3.Error:
+            LOG.warning("No station history available on %s", ch.id)
+            music_first = False
+        music_first = music_first and not notice_due
+        # If no lawful short route exists, preserve the station's normal
+        # rotation (including deliberate rests) rather than add dead air.
+        played_at = None
+        windows = (opening, None) if opening else (None,)
+        for window in windows:
+            for music in (music_first, not music_first):
+                held = None
+                if music and played_at is None:
+                    played_at = original_history(self.store, st, reel, ch.id, now)
+                if music and st.limits_song_repeats:
+                    held = expand(self.store, st, self.pending_music(ch.id, now), set()).originals
+                clip = reel.select(ch.id, music=music, remaining=room if music else left, now=now, tz=tz,
+                                   preferred=preferred,
+                                   recent_notices=None if music else recent,
+                                   played_at=played_at, held=held, opening=window, for_start=for_start)
+                if clip:
+                    return clip
+                if not music and not st.timed_minutes and self._notice_on_hold(ch, st, now, slot_end, opening=window):
+                    # The interval alone cannot authorize a fallback song.
+                    break
         return None
 
     def _take_reserve(self, ch: ChannelConfig, key: str, now: float, clip: StationClip,
@@ -729,7 +730,7 @@ class AirBreaksMixin:
             return None
         # Recheck the actual time, programme and rotation rules at the boundary.
         if panel_lead:
-            for clip in panel_fill.offers(self, ch, st, now, key, queued, panel_lead,
+            for clip in panel_fill.offers(self, ch, st, now, key, queued, panel_lead, slot_end=slot_end,
                                           timed_only=timed_only, reading=reading):
                 if clip.rotation.kind != "reserve":
                     break

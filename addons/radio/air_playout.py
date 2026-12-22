@@ -1002,7 +1002,10 @@ class AirPlayoutMixin:
         if not any(c.rotation.due_at(cut, tz, st.timed_window_seconds) is not None for c in reel.short):
             return False
         if panel_lead is not None:
-            return panel_lead > 0 and self.reserve.panel_booking(self, ch, cut, panel_lead) is not None
+            if panel_lead <= 0:
+                return False
+            room = self._booking_room(ch, cut, end, queued=True, panel_lead=panel_lead)
+            return self.reserve.panel_booking(self, ch, cut, room) is not None
         return (not self.listener_has_priority(ch, cut, for_fill=True)
                 and self._timed_spot_due(ch, st, cut, end, key))
 

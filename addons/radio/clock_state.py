@@ -243,12 +243,8 @@ def _booking(air: AirEngine, ch: ChannelConfig, now: float, slot_end: int, *,
     if (slot is None and not bookings) or reel is None or reel.suspended:
         return served, None
     recent = frozenset(service.recent)
-    # A panel lead already reserves the queued conversation and handover.
-    room = notice_room = panel_lead
-    if panel_lead is None:
-        room = air._booking_room(ch, now, slot_end, queued=queued, skipped=skipped)
-        notice_room = air._booking_room(ch, now, slot_end, queued=queued, skipped=skipped, notice=True)
-    return served, _Booking(reel, slot, bookings, last, recent, room, notice_room)
+    room = air._booking_room(ch, now, slot_end, queued=queued, skipped=skipped, panel_lead=panel_lead)
+    return served, _Booking(reel, slot, bookings, last, recent, room.material, room.notice)
 
 
 def _song(air: AirEngine, ch: ChannelConfig, st: StationConfig, now: float, room: float) -> int | None:

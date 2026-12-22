@@ -225,26 +225,34 @@ let strip_prefix prefix s =
   else
     s
 
-let list_dir config path =
+let list_dir_result config path =
   match key_of_path config path with
-  | None ->
-      if Fs_compat.is_directory path then
-        Sys.readdir path |> Array.to_list
-      else
-        []
-  | Some _ when
-      backend_supports_local_dir config.backend
-      && Fs_compat.is_directory path ->
-      Sys.readdir path |> Array.to_list
-  | Some key_prefix ->
+  | Some key_prefix when not (backend_supports_local_dir config.backend) ->
       let prefix = key_prefix ^ ":" in
-      (match backend_list_keys config ~prefix with
-       | Ok keys ->
-           List.map (fun key ->
-             let rest = strip_prefix prefix key in
-             String.map (fun c -> if c = ':' then '/' else c) rest
-           ) keys
-       | Error _ -> [])
+      backend_list_keys config ~prefix
+      |> Result.map_error Backend_types.show_error
+      |> Result.map (List.map (fun key ->
+           String.map (function ':' -> '/' | c -> c) (strip_prefix prefix key)))
+  | Some _ | None ->
+      (* Preserve directory order for callers choosing the first entry.
+         [Sys.readdir] erases errno. Only a confirmed absence at observation
+         time makes an unsuccessful enumeration an empty listing. *)
+      match Sys.readdir path with
+      | names -> Ok (Array.to_list names)
+      | exception Sys_error detail ->
+          match Workspace_document_presence.local_presence path with
+          | Absent -> Ok []
+          | Present | Unavailable _ -> Error detail
+
+let list_dir config path =
+  match list_dir_result config path with
+  | Ok entries -> entries
+  | Error detail ->
+      (* Preserve the legacy name-only reader's behaviour on a directory
+         whose enumeration failed. Only the observed reader reports all gaps. *)
+      if (backend_supports_local_dir config.backend || Option.is_none (key_of_path config path))
+         && Fs_compat.is_directory path then raise (Sys_error detail)
+      else []
 
 (* ============================================ *)
 (* Initialization check                         *)

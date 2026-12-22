@@ -137,7 +137,8 @@ val recorded_agent : Masc_domain.agent * agent_source -> Masc_domain.agent optio
 val get_active_agent_sources_observed :
   config -> (Masc_domain.agent * agent_source) list * string list
 (** {!get_active_agents_observed} with each row's source beside it; the first
-    source to name an agent keeps the row. *)
+    source to name an agent keeps the row. Failure messages for this public
+    projection summarize the affected sources without paths or exception text. *)
 
 val get_active_agents_observed :
   ?known_state:Masc_domain.workspace_state -> config -> Masc_domain.agent list * string list

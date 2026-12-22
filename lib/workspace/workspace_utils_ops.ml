@@ -422,35 +422,43 @@ let read_agent_json_from_backend config key =
   match content_opt with
   | Some content ->
       parse_json_content_result ~context:"read_agent" content
+      |> Result.map Option.some
       |> Result.map_error (fun msg -> Json_read_error msg)
-  | None -> Ok (`Assoc [])
+  | None -> Ok None
 
 let read_agent_json_result config path =
-  match key_of_path config path with
-  | Some key ->
-      (match config.backend with
-       | FileSystem _ ->
-           let* local = read_agent_json_file_opt path in
-           (match local with
-            | Some json -> Ok json
-            | None -> read_agent_json_from_backend config key)
-       | Memory _ -> read_agent_json_from_backend config key)
-  | None ->
-      let* local = read_agent_json_file_opt path in
-      (match local with
-       | Some json -> Ok json
-       | None -> Error (Json_read_error (Printf.sprintf "File not found: %s" path)))
+  (* For a physical listing the directory entry is the authority. Converting
+     a failed read to a backend key can turn a literal colon into a slash
+     and silently substitute a different agent. *)
+  match config.backend with
+  | FileSystem _ -> read_agent_json_file_opt path
+  | Memory _ ->
+      match key_of_path config path with
+      | Some key -> read_agent_json_from_backend config key
+      | None -> read_agent_json_file_opt path
 
-let read_agent_result config path =
-  let* json =
+let read_agent_if_present config path =
+  let* document =
     read_agent_json_result config path
     |> Result.map_error (function
          | Json_read_exn exn when is_fd_pressure_exn exn -> Agent_fd_pressure exn
          | Json_read_exn exn -> Agent_read_error (Printexc.to_string exn)
          | Json_read_error msg -> Agent_read_error msg)
   in
-  Masc_domain.agent_of_yojson json
-  |> Result.map_error (fun msg -> Agent_read_error msg)
+  match document with
+  | None ->
+      confirm_document_absence config path
+      |> Result.map_error (fun detail -> Agent_read_error detail)
+  | Some json ->
+      Masc_domain.agent_of_yojson json
+      |> Result.map Option.some
+      |> Result.map_error (fun msg -> Agent_read_error msg)
+
+let read_agent_result config path =
+  let* agent = read_agent_if_present config path in
+  match agent with
+  | Some agent -> Ok agent
+  | None -> Error (Agent_read_error (Printf.sprintf "File not found: %s" path))
 
 let read_agent config path =
   read_agent_result config path

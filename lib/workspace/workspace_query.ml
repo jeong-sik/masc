@@ -191,11 +191,11 @@ let get_tasks_with_unanswered_rejections_safe config =
 ;;
 
 let list_leaf_json_names config dir =
-  list_dir config dir
-  |> List.filter (fun name ->
+  list_dir_result config dir
+  |> Result.map (List.filter (fun name ->
          name <> ""
          && not (String.contains name '/')
-         && Filename.check_suffix name ".json")
+         && Filename.check_suffix name ".json"))
 
 let agents_persistence_surface = "workspace_agents"
 
@@ -349,53 +349,71 @@ let load_agents_from_dir config dir ~include_inactive =
   let use_cache = is_filesystem_backend config in
   let now = if use_cache then Time_compat.now () else 0.0 in
   let yield_meter = Eio_guard.create_yield_meter ~interval:16 () in
-  list_leaf_json_names config dir
-  |> List.filter_map (fun name ->
-         Eio_guard.yield_step yield_meter;
-         let path = Filename.concat dir name in
-         let cached_agent =
-           if not use_cache then None
-           else
-             match query_stat_regular_opt path with
-             | Some stamp when query_stat_is_settled ~now stamp ->
-               Stdlib.Mutex.protect agent_file_cache_mu (fun () ->
-                 match Hashtbl.find_opt agent_file_cache path with
-                 | Some (cached_stamp, agent) when equal_query_file_stat_stamp cached_stamp stamp ->
-                   Some agent
-                 | Some _ | None -> None)
-             | Some _ | None -> None
-         in
-         match cached_agent with
-         | Some agent ->
-           if include_inactive || agent.status <> Masc_domain.Inactive then Some agent else None
-         | None ->
-           let now_before = if use_cache then Time_compat.now () else 0.0 in
-           let before = if use_cache then query_stat_regular_opt path else None in
-           (match read_agent_result config path with
-            | Ok agent ->
-              (if use_cache then
-                 match before, query_stat_regular_opt path with
-                 | Some s1, Some s2
-                   when query_stat_is_settled ~now:now_before s1
-                        && equal_query_file_stat_stamp s1 s2
-                        && query_stat_is_settled ~now:(Time_compat.now ()) s2 ->
-                   Stdlib.Mutex.protect agent_file_cache_mu (fun () ->
-                     if Hashtbl.length agent_file_cache >= agent_file_cache_max
-                        && not (Hashtbl.mem agent_file_cache path)
-                     then Hashtbl.clear agent_file_cache;
-                     Hashtbl.replace agent_file_cache path (s2, agent))
-                 | _ -> ());
-              if include_inactive || agent.status <> Masc_domain.Inactive then Some agent else None
-            | Error (Agent_fd_pressure exn) ->
-              Log.Workspace.warn "agent listing skipped %s under fd pressure: %s"
-                path (Printexc.to_string exn);
-              None
-            | Error (Agent_read_error detail) ->
-              Safe_ops.report_persistence_read_drop_counted
-                ~surface:agents_persistence_surface
-                ~reason:Read_drop_reason.Entry_load_error
-                ~path ~detail;
-              None))
+  let dropped = ref 0 in
+  let load name =
+    Eio_guard.yield_step yield_meter;
+    let path = Filename.concat dir name in
+    let cached_agent =
+      if not use_cache then None
+      else
+        match query_stat_regular_opt path with
+        | Some stamp when query_stat_is_settled ~now stamp ->
+          Stdlib.Mutex.protect agent_file_cache_mu (fun () ->
+            match Hashtbl.find_opt agent_file_cache path with
+            | Some (cached_stamp, agent) when equal_query_file_stat_stamp cached_stamp stamp ->
+              Some agent
+            | Some _ | None -> None)
+        | Some _ | None -> None
+    in
+    match cached_agent with
+    | Some agent ->
+      if include_inactive || agent.status <> Masc_domain.Inactive then Some agent else None
+    | None ->
+      let now_before = if use_cache then Time_compat.now () else 0.0 in
+      let before = if use_cache then query_stat_regular_opt path else None in
+      (match read_agent_if_present config path with
+       | Ok None -> None
+       | Ok (Some agent) ->
+         (if use_cache then
+            match before, query_stat_regular_opt path with
+            | Some s1, Some s2
+              when query_stat_is_settled ~now:now_before s1
+                   && equal_query_file_stat_stamp s1 s2
+                   && query_stat_is_settled ~now:(Time_compat.now ()) s2 ->
+              Stdlib.Mutex.protect agent_file_cache_mu (fun () ->
+                if Hashtbl.length agent_file_cache >= agent_file_cache_max
+                   && not (Hashtbl.mem agent_file_cache path)
+                then Hashtbl.clear agent_file_cache;
+                Hashtbl.replace agent_file_cache path (s2, agent))
+            | _ -> ());
+         if include_inactive || agent.status <> Masc_domain.Inactive then Some agent else None
+       | Error (Agent_fd_pressure exn) ->
+         incr dropped;
+         Log.Workspace.warn "agent listing skipped %s under fd pressure: %s"
+           path (Printexc.to_string exn);
+         None
+       | Error (Agent_read_error detail) ->
+         incr dropped;
+         Safe_ops.report_persistence_read_drop_counted
+           ~surface:agents_persistence_surface
+           ~reason:Read_drop_reason.Entry_load_error
+           ~path ~detail;
+         None)
+  in
+  match list_leaf_json_names config dir with
+  | Error _ as error -> error
+  | Ok names ->
+      let agents = List.filter_map load names in
+      let gaps =
+        if !dropped = 0 then []
+        else [ Printf.sprintf "unreadable agent records: %d" !dropped ]
+      in
+      Ok (agents, gaps)
+
+let all_agent_records config =
+  match load_agents_from_dir config (agents_dir config) ~include_inactive:true with
+  | Ok (agents, _) -> agents
+  | Error detail -> raise (Sys_error detail)
 
 let state_backed_agent_type = "workspace-state"
 
@@ -494,31 +512,40 @@ let merge_sourced primary secondary =
     Includes inactive agents. Requires initialization. *)
 let get_agents_raw config =
   ensure_initialized config;
-  let agents_path = agents_dir config in
-  load_agents_from_dir config agents_path ~include_inactive:true
+  all_agent_records config
 
 (** Active agents together with whatever went wrong while reading them. The
     roster is merged from three sources and one can fail while the others
     answer, so a caller that shows the roster to a person can say so instead of
     presenting a short list as a complete one. *)
-let active_agent_sources ?known_state config =
+let active_agent_sources ?known_state ~runtime_gap config =
   match state_backed_active_agents ?known_state config with
   | None -> [], []
+  | Some (_, (_ :: _ as failures)) when not (is_initialized config) ->
+      (* An unreadable name, e.g. a dangling link, does not establish
+         a workspace to which file and runtime agents can belong. *)
+      [], failures
   | Some (members, state_failures) ->
     let tag source agents = List.map (fun agent -> agent, source) agents in
     let agents_path = agents_dir config in
-    let workspace_agents =
-      tag Agent_record (load_agents_from_dir config agents_path ~include_inactive:false)
+    let records, record_failures =
+      match load_agents_from_dir config agents_path ~include_inactive:false with
+      | Ok observation -> observation
+      | Error detail ->
+          Log.Workspace.warn "agent directory could not be read: %s" detail;
+          [], [ "agent directory unavailable" ]
     in
+    let workspace_agents = tag Agent_record records in
     let state_agents = tag Workspace_state members in
     let runtime, runtime_failure = active_runtime_agents config in
     ( merge_sourced (merge_sourced workspace_agents state_agents) (tag Keeper_registry runtime)
-    , state_failures @ Option.to_list runtime_failure )
+    , record_failures @ state_failures @ Option.to_list (Option.map runtime_gap runtime_failure) )
 
-let get_active_agent_sources_observed config = active_agent_sources config
+let get_active_agent_sources_observed config =
+  active_agent_sources ~runtime_gap:(fun _ -> "runtime agent roster unavailable") config
 
 let get_active_agents_observed ?known_state config =
-  let rows, failures = active_agent_sources ?known_state config in
+  let rows, failures = active_agent_sources ?known_state ~runtime_gap:Fun.id config in
   List.map fst rows, failures
 
 (** Return active agents only.  Returns [[]] when MASC is not
@@ -531,9 +558,7 @@ let get_active_agents config = fst (get_active_agents_observed config)
     Useful for keeper backlog-triage enrollment. *)
 let get_all_agents config =
   if not (is_initialized config) then []
-  else
-    let agents_path = agents_dir config in
-    load_agents_from_dir config agents_path ~include_inactive:true
+  else all_agent_records config
 
 (** Audit owned tasks ([Claimed], [InProgress], [AwaitingVerification]) whose
     exact assignee identity is absent from explicit active workspace/session

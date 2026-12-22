@@ -579,10 +579,20 @@ let current_recipient ~base_path ~keeper_name ~channel_id ~parent_channel_id ~gu
   | Ok (Some binding) -> String.equal binding.keeper_name keeper_name
   | Ok None | Error _ -> false
 
-let current_post_target ~base_path ~keeper_name ~channel_id =
+type post_location = {
+  guild_id : string option;
+  parent_channel_id : string option;
+}
+
+let current_post_location ~base_path ~keeper_name ~channel_id =
   let parent_channel_id = current_thread_parent ~channel_id in
   let guild_id = known_guild ~channel_id ~parent_channel_id in
-  current_recipient ~base_path ~keeper_name ~channel_id ~parent_channel_id ~guild_id
+  if current_recipient ~base_path ~keeper_name ~channel_id ~parent_channel_id ~guild_id
+  then Some { guild_id; parent_channel_id }
+  else None
+
+let current_post_target ~base_path ~keeper_name ~channel_id =
+  Option.is_some (current_post_location ~base_path ~keeper_name ~channel_id)
 
 let keeper_for_channel_result ~channel_id =
   resolve_keeper_for_channel_result ~channel_id ~guild_id:None

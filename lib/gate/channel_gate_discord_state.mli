@@ -148,6 +148,17 @@ val current_recipient :
 (** Resolve a recorded route again, including a thread's original parent.
     A workspace change or an unreadable binding refuses this delivery. *)
 
+type post_location = private {
+  guild_id : string option;
+  parent_channel_id : string option;
+}
+
+val current_post_location :
+  base_path:string -> keeper_name:string -> channel_id:string -> post_location option
+(** The destination of a new post, only while this Keeper is its current
+    recipient. An exact channel binding can have no recorded guild. That
+    alone does not identify the channel as a DM. *)
+
 val current_post_target :
   base_path:string -> keeper_name:string -> channel_id:string -> bool
 (** Resolve a new post by its exact channel, live parent and known guild,

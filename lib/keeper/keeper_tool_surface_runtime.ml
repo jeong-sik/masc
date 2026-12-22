@@ -711,299 +711,77 @@ module Make (Gate : GATE) = struct
       channel
   ;;
 
-  let discord_conversation_id_for ~guild_id ~is_dm ~channel_id =
-    match guild_id with
-    | Some guild_id when String.trim guild_id <> "" ->
-      Some (Keeper_discord_conversation.id ~guild_id:(Some guild_id) ~channel_id)
-    | Some _ | None ->
-      if is_dm then Some (Keeper_discord_conversation.id ~guild_id:None ~channel_id) else None
+  let discord_recipient ~base_path ~keeper_name ~continuation_channel ~channel_id () =
+    match continuation_channel with
+    | Some (Keeper_continuation_channel.Discord route)
+      when String.equal channel_id route.channel_id ->
+      Channel_gate_discord_state.current_recipient ~base_path ~keeper_name ~channel_id
+        ~parent_channel_id:route.parent_channel_id ~guild_id:route.guild_id
+    | Some (Discord _ | Slack _ | Dashboard _ | Telegram _ | Imessage _ | Gate _ | Keeper _ | Unrouted _)
+    | None ->
+      Channel_gate_discord_state.current_post_target ~base_path ~keeper_name ~channel_id
   ;;
 
-  let discord_post_chat_route
-        ~base_dir
-        ~keeper_name
-        ?continuation_channel
-        ~channel_id
-        ()
-    =
-    let continuation_channel =
-      Option.map normalize_discord_continuation_channel continuation_channel
+  (* The receipt and the conversation row use the same destination observed
+     before dispatch. The bot's guild list and past chat rows cannot establish
+     where a different channel belongs. *)
+  type discord_post_destination =
+    { guild_id : string option
+    ; parent_channel_id : string option
+    ; thread_id : string option
+    ; conversation_id : string option
+    ; current : unit -> bool
+    }
+
+  let discord_post_destination ~base_path ~keeper_name ~continuation_channel ~channel_id =
+    let conversation guild_id =
+      Some (Keeper_discord_conversation.id ~guild_id ~channel_id)
     in
-    let registered_parent =
-      Channel_gate_discord_state.parent_channel_of_thread ~channel_id
-    in
-    let history =
-      Keeper_chat_store.load ~base_dir ~keeper_name |> List.rev
-    in
-    let find_discord_row predicate =
-      List.find_map
-        (fun (row : Keeper_chat_store.chat_message) ->
-           match row.surface with
-           | Some
-               (Surface_ref.Discord
-                  { guild_id
-                  ; channel_id = row_channel_id
-                  ; channel_name = _
-                  ; parent_channel_id
-                  ; thread_id
-                  })
-             when predicate ~guild_id ~row_channel_id ~parent_channel_id ~thread_id ->
-             Some (guild_id, parent_channel_id, thread_id, row.conversation_id)
-           | Some
-               ( Surface_ref.Discord _
-               | Surface_ref.Dashboard _
-               | Surface_ref.Slack _
-               | Surface_ref.Webhook _
-               | Surface_ref.Agent
-               | Surface_ref.Broadcast
-               | Surface_ref.Gate _ )
-           | None ->
-             None)
-        history
-    in
-    let exact_row =
-      find_discord_row
-        (fun ~guild_id:_ ~row_channel_id ~parent_channel_id:_ ~thread_id:_ ->
-           String.equal row_channel_id channel_id)
-    in
-    let parent_channel_id =
-      match continuation_channel with
-      | Some
-          (Keeper_continuation_channel.Discord
-             { channel_id = cont_channel_id
-             ; parent_channel_id = Some _ as cont_parent
-             ; _
-             })
-        when String.equal cont_channel_id channel_id ->
-        cont_parent
-      | Some
-          ( Keeper_continuation_channel.Discord _
-          | Keeper_continuation_channel.Dashboard _
-          | Keeper_continuation_channel.Slack _
-          | Keeper_continuation_channel.Telegram _
-          | Keeper_continuation_channel.Imessage _
-          | Keeper_continuation_channel.Gate _
-          | Keeper_continuation_channel.Keeper _
-          | Keeper_continuation_channel.Unrouted _ )
-      | None ->
-        (match registered_parent with
-         | Some _ as parent -> parent
-         | None ->
-           (match exact_row with
-            | Some (_, (Some _ as parent), _, _) -> parent
-            | Some (_, None, _, _) | None -> None))
-    in
-    let thread_id =
-      match continuation_channel with
-      | Some
-          (Keeper_continuation_channel.Discord
-             { channel_id = cont_channel_id; thread_id = Some _ as cont_thread; _ })
-        when String.equal cont_channel_id channel_id ->
-        cont_thread
-      | Some
-          ( Keeper_continuation_channel.Discord _
-          | Keeper_continuation_channel.Dashboard _
-          | Keeper_continuation_channel.Slack _
-          | Keeper_continuation_channel.Telegram _
-          | Keeper_continuation_channel.Imessage _
-          | Keeper_continuation_channel.Gate _
-          | Keeper_continuation_channel.Keeper _
-          | Keeper_continuation_channel.Unrouted _ )
-      | None ->
-        (match exact_row with
-         | Some (_, _, (Some _ as row_thread), _) -> row_thread
-         | Some (_, _, None, _) | None ->
-           Option.map (fun _ -> channel_id) parent_channel_id)
-    in
-    let guild_id, conversation_id =
-      match continuation_channel with
-      | Some
-          (Keeper_continuation_channel.Discord
-             { guild_id = cont_guild; channel_id = cont_channel_id; _ })
-        when String.equal cont_channel_id channel_id ->
-        ( cont_guild
-        , discord_conversation_id_for
-            ~guild_id:cont_guild
-            ~is_dm:(Option.is_none cont_guild)
-            ~channel_id )
-      | Some
-          (Keeper_continuation_channel.Discord
-             { guild_id = Some guild as cont_guild
-             ; channel_id = cont_channel_id
-             ; parent_channel_id = cont_parent
-             ; _
-             })
-        when Option.equal String.equal parent_channel_id (Some cont_channel_id)
-             || Option.equal String.equal cont_parent (Some channel_id)
-             || (Option.is_some parent_channel_id
-                 && Option.equal String.equal parent_channel_id cont_parent) ->
-        ( cont_guild
-        , Some (Printf.sprintf "discord:%s:channel:%s" guild channel_id) )
-      | Some
-          ( Keeper_continuation_channel.Discord _
-          | Keeper_continuation_channel.Dashboard _
-          | Keeper_continuation_channel.Slack _
-          | Keeper_continuation_channel.Telegram _
-          | Keeper_continuation_channel.Imessage _
-          | Keeper_continuation_channel.Gate _
-          | Keeper_continuation_channel.Keeper _
-          | Keeper_continuation_channel.Unrouted _ )
-      | None ->
-        (match exact_row with
-         | Some (row_guild, _, _, row_conversation) ->
-           let conversation_id =
-             match row_conversation with
-             | Some _ as cid -> cid
-             | None ->
-               discord_conversation_id_for
-                 ~guild_id:row_guild
-                 ~is_dm:false
-                 ~channel_id
-           in
-           row_guild, conversation_id
-         | None ->
-           let parent_guild =
-             match parent_channel_id with
-             | None -> None
-             | Some parent_id ->
-               (match
-                  find_discord_row
-                    (fun ~guild_id ~row_channel_id ~parent_channel_id:row_parent ~thread_id:_ ->
-                       Option.is_some guild_id
-                       && (String.equal row_channel_id parent_id
-                           || Option.equal String.equal row_parent (Some parent_id)))
-                with
-                | Some (Some guild, _, _, _) -> Some guild
-                | Some (None, _, _, _) | None -> None)
-           in
-           let resolved_guild =
-             match parent_guild with
-             | Some _ as guild -> guild
-             | None ->
-               (match Channel_gate_discord_state.current_guild_ids () with
-                | [ single_guild ] ->
-                  if String.trim single_guild <> "" then Some single_guild else None
-                | [] | _ :: _ :: _ -> None)
-           in
-           ( resolved_guild
-           , discord_conversation_id_for
-               ~guild_id:resolved_guild
-               ~is_dm:false
-               ~channel_id ))
-    in
-    let surface =
-      Surface_ref.Discord
+    match continuation_channel with
+    | Some (Keeper_continuation_channel.Discord route)
+      when String.equal channel_id route.channel_id ->
+      { guild_id = route.guild_id
+      ; parent_channel_id = route.parent_channel_id
+      ; thread_id = route.thread_id
+      ; conversation_id = conversation route.guild_id
+      ; current = discord_recipient ~base_path ~keeper_name ~continuation_channel ~channel_id
+      }
+    | Some (Discord _ | Slack _ | Dashboard _ | Telegram _ | Imessage _ | Gate _ | Keeper _ | Unrouted _)
+    | None ->
+      let lookup () =
+        Channel_gate_discord_state.current_post_location ~base_path ~keeper_name ~channel_id
+      in
+      let destination = lookup () in
+      let current () = Option.is_some destination && lookup () = destination in
+      match destination with
+      | Some { guild_id = Some _ as guild_id; parent_channel_id } ->
         { guild_id
-        ; channel_id
-        (* Recalled, not fetched: the inbound path already asked and wrote the
-           answer down. Without this the pane reads [#일반] on the message that
-           arrived and an id on our own reply to it -- the same room, named
-           twice over. *)
-        ; channel_name =
-            Keeper_connector_names.recall
-              ~base_dir
-              ~connector:Channel_gate_discord_state.channel
-              ~scope:Keeper_connector_names.Channel
-              ~id:channel_id
         ; parent_channel_id
-        ; thread_id
+        ; thread_id = Option.map (fun _ -> channel_id) parent_channel_id
+        ; conversation_id = conversation guild_id
+        ; current
         }
-    in
-    surface, conversation_id
+      | Some { guild_id = None; _ } | None ->
+        (* A binding without a recorded guild can authorize a post but
+           cannot prove that this is a direct message. *)
+        { guild_id = None; parent_channel_id = None; thread_id = None
+        ; conversation_id = None; current }
   ;;
 
-  let slack_post_chat_route
-        ~base_dir
-        ~keeper_name
-        ?continuation_channel
-        ~channel_id
-        ~thread_ts
-        ()
-    =
-    let history =
-      Keeper_chat_store.load ~base_dir ~keeper_name |> List.rev
+  let slack_post_team ~slack_reach ~continuation_channel ~channel_id =
+    let _, origin =
+      External_activity_capture.post_channel `Slack ~channel_id continuation_channel
+      |> External_activity.origin
     in
-    let exact_row =
-      List.find_map
-        (fun (row : Keeper_chat_store.chat_message) ->
-           match row.surface with
-           | Some
-               (Surface_ref.Slack
-                  { team_id
-                  ; channel_id = row_channel_id
-                  ; channel_name = _
-                  ; thread_ts = _
-                  })
-             when String.equal row_channel_id channel_id ->
-             Some (team_id, row.conversation_id)
-           | Some
-               ( Surface_ref.Slack _
-               | Surface_ref.Dashboard _
-               | Surface_ref.Discord _
-               | Surface_ref.Webhook _
-               | Surface_ref.Agent
-               | Surface_ref.Broadcast
-               | Surface_ref.Gate _ )
-           | None ->
-             None)
-        history
-    in
-    let team_id =
-      match continuation_channel with
-      | Some
-          (Keeper_continuation_channel.Slack
-             { team_id = Some _ as cont_team; channel_id = cont_channel_id; _ })
-        when String.equal cont_channel_id channel_id ->
-        cont_team
-      | Some
-          ( Keeper_continuation_channel.Slack _
-          | Keeper_continuation_channel.Dashboard _
-          | Keeper_continuation_channel.Discord _
-          | Keeper_continuation_channel.Telegram _
-          | Keeper_continuation_channel.Imessage _
-          | Keeper_continuation_channel.Gate _
-          | Keeper_continuation_channel.Keeper _
-          | Keeper_continuation_channel.Unrouted _ )
-      | None ->
-        (match exact_row with
-         | Some ((Some _ as row_team), _) -> row_team
-         | Some (None, _) | None ->
-           (match Slack_apps.workspace_id_for ~keeper_name with
-            | Some _ as ws -> ws
-            | None ->
-              (match continuation_channel with
-               | Some (Keeper_continuation_channel.Slack { team_id = Some _ as cont_team; _ }) ->
-                 cont_team
-               | Some
-                   ( Keeper_continuation_channel.Slack _
-                   | Keeper_continuation_channel.Dashboard _
-                   | Keeper_continuation_channel.Discord _
-                   | Keeper_continuation_channel.Telegram _
-                   | Keeper_continuation_channel.Imessage _
-                   | Keeper_continuation_channel.Gate _
-                   | Keeper_continuation_channel.Keeper _
-                   | Keeper_continuation_channel.Unrouted _ )
-               | None -> None)))
-    in
-    let conversation_id =
-      match exact_row with
-      | Some (_, (Some _ as row_cid)) -> row_cid
-      | Some (_, None) | None -> Some (Printf.sprintf "slack:channel:%s" channel_id)
-    in
-    let surface =
-      Surface_ref.Slack
-        { team_id
-        ; channel_id
-        ; channel_name =
-            Keeper_connector_names.recall
-              ~base_dir
-              ~connector:Channel_gate_slack_state.channel
-              ~scope:Keeper_connector_names.Channel
-              ~id:channel_id
-        ; thread_ts
-        }
-    in
-    surface, conversation_id
+    match origin, slack_reach with
+    | Some _ as team, _ -> team
+    | None, Channel_gate_slack_state.Through_own_app { team_id } -> Some team_id
+    | None, Unreachable _ -> None
+  ;;
+
+  let post_channel_name ~base_dir ~connector ~channel_id =
+    Keeper_connector_names.recall ~base_dir ~connector
+      ~scope:Keeper_connector_names.Channel ~id:channel_id
   ;;
 
   let slack_files_held ~base_path ~keeper = function
@@ -1085,17 +863,6 @@ module Make (Gate : GATE) = struct
          Error (Printf.sprintf "question %s was answered before its post was approved; nothing was posted" ask_id)
        | Some (_, Keeper_ask.Withdrawn_because _) ->
          Error (Printf.sprintf "question %s was withdrawn before its post was approved; nothing was posted" ask_id))
-
-  let discord_recipient ~base_path ~keeper_name ~continuation_channel ~channel_id () =
-    match continuation_channel with
-    | Some (Keeper_continuation_channel.Discord route)
-      when String.equal channel_id route.channel_id ->
-      Channel_gate_discord_state.current_recipient ~base_path ~keeper_name ~channel_id
-        ~parent_channel_id:route.parent_channel_id ~guild_id:route.guild_id
-    | Some (Discord _ | Slack _ | Dashboard _ | Telegram _ | Imessage _ | Gate _ | Keeper _ | Unrouted _)
-    | None ->
-      Channel_gate_discord_state.current_post_target ~base_path ~keeper_name ~channel_id
-  ;;
 
   let discord_question_valid ~base_path ~keeper_name ~ask_id ~channel_id ~reply_to_message_id ~input =
     let open Result.Syntax in
@@ -1336,8 +1103,12 @@ module Make (Gate : GATE) = struct
         | Text_only | Files _ -> planned
       in
       let uploads = ref (Connector_upload.before_post Discord ~files:pending) in
+      let destination =
+        discord_post_destination ~base_path:config.Workspace.base_path ~keeper_name:meta.name
+          ~continuation_channel ~channel_id
+      in
       let observe = post ~uploads:(fun () -> !uploads)
-          (External_activity_capture.post_channel `Discord ~channel_id continuation_channel) in
+          (External_activity.Discord { guild_id = destination.guild_id }) in
       match still_wanted () with
       | Error detail ->
         observe Not_sent;
@@ -1379,20 +1150,21 @@ module Make (Gate : GATE) = struct
       (* The text in the channel goes into the Keeper's conversation, with the
          files when the whole message went out. *)
       let record_posted_text ?blocks content =
-        let surface, conversation_id =
-          discord_post_chat_route
-            ~base_dir:config.Workspace.base_path
-            ~keeper_name:meta.name
-            ?continuation_channel
-            ~channel_id
-            ()
+        let channel_name =
+          post_channel_name ~base_dir:config.Workspace.base_path
+            ~connector:Channel_gate_discord_state.channel ~channel_id
+        in
+        let surface = Surface_ref.Discord
+            { guild_id = destination.guild_id; channel_id; channel_name
+            ; parent_channel_id = destination.parent_channel_id
+            ; thread_id = destination.thread_id }
         in
         Keeper_chat_store.append_assistant_message_result
           ~base_dir:config.Workspace.base_path
           ~keeper_name:meta.name
           ~content
           ~surface
-          ?conversation_id
+          ?conversation_id:destination.conversation_id
           ?turn_ref
           ?blocks
           ()
@@ -1413,9 +1185,7 @@ module Make (Gate : GATE) = struct
         sending ~stopped @@ fun () ->
         let authorize =
           match replay with
-          | Replay_discord_post _ ->
-            discord_recipient ~base_path:config.Workspace.base_path ~keeper_name:meta.name
-              ~continuation_channel ~channel_id
+          | Replay_discord_post _ -> destination.current
           | Replay_discord_ask_post _ -> (fun () -> Result.is_ok (still_wanted ()))
           | Replay_slack_post _ | Replay_native_post _ -> (fun () -> false)
         in
@@ -1597,12 +1367,12 @@ module Make (Gate : GATE) = struct
       @@ fun () ->
       let planned = Keeper_post_uploads.slack_ids files in
       let uploads = ref (Connector_upload.before_post Slack ~files:planned) in
-      let observe = post ~uploads:(fun () -> !uploads)
-          (External_activity_capture.post_channel `Slack ~channel_id continuation_channel) in
       (* Re-validate the Slack target after approval: a Keeper whose own app
          closed, or whose app file went away, while approval waited does not
          post, and the token is the Keeper's own app's. *)
       let slack_reach = Channel_gate_slack_state.of_keeper ~keeper_name:meta.name in
+      let team_id = slack_post_team ~slack_reach ~continuation_channel ~channel_id in
+      let observe = post ~uploads:(fun () -> !uploads) (External_activity.Slack { team_id }) in
       (match
          let open Result.Syntax in
          let* _target = Keeper_surface_post.resolve_target
@@ -1646,7 +1416,9 @@ module Make (Gate : GATE) = struct
                      | Ok (Some (live, _)) -> String.equal live token
                      | Error _ | Ok None -> false
                  in
-                 question_open && authorize_slack_tool ~keeper:meta.name ~token ~continuation_channel ()
+                 question_open
+                 && Channel_gate_slack_state.of_keeper ~keeper_name:meta.name = slack_reach
+                 && authorize_slack_tool ~keeper:meta.name ~token ~continuation_channel ()
                in
                let flight = ref false in
                let on_post = function
@@ -1775,15 +1547,12 @@ module Make (Gate : GATE) = struct
                   in
                   (match
                      record_post ~on_missing_receipt ~ask_id ~message_id ~observe (fun () ->
-                       let surface, conversation_id =
-                         slack_post_chat_route
-                           ~base_dir:config.Workspace.base_path
-                           ~keeper_name:meta.name
-                           ?continuation_channel
-                           ~channel_id
-                           ~thread_ts
-                           ()
+                       let channel_name =
+                         post_channel_name ~base_dir:config.Workspace.base_path
+                           ~connector:Channel_gate_slack_state.channel ~channel_id
                        in
+                       let surface = Surface_ref.Slack { team_id; channel_id; channel_name; thread_ts } in
+                       let conversation_id = Some ("slack:channel:" ^ channel_id) in
                        let stored_blocks =
                          let attachment_ids = planned in
                          match Keeper_chat_slack.posted_document blocks, sent with

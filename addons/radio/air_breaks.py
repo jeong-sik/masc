@@ -609,7 +609,7 @@ class AirBreaksMixin(StationTiming):
         opening = None
         # The window's notice goes first only if this channel has one that fits now.
         service = StationService(self.store, ch.id, st, now)
-        can_book = not (pickup or pending_request or (queued and self.store.has_queued_news(ch.id)))
+        can_book = not (pending_request or (queued and self.store.has_queued_news(ch.id)))
         if can_book:
             timed = reel.choose_spot(ch.id, service.playable(reel, room), preferred)
             if timed:
@@ -617,13 +617,12 @@ class AirBreaksMixin(StationTiming):
         if timed_only:
             return None
         recent = self._recent_notices(ch, st, now, service=service, room=capacity)
-        notice_due = (bool(st.timed_minutes) and recent is None and not missed_answer
+        notice_due = (bool(st.timed_minutes) and recent is None
                       and any(reel.notices(ch.id, now, tz, remaining=left, allow_cut=True)))
-        if can_book:
-            # A declined question frees a booked slot. Keep the requested
-            # music or notice ahead of optional reports and reserve songs.
-            if (not missed_answer and not notice_due and not reading
-                    and queued is None and not reel.suspended):
+        # Here `pickup` means a follow-up lost its answer while the last reply still waits for the presenter.
+        # Only a timed clip goes ahead of the station's music then: the proved clock gives no report there.
+        if can_book and not pickup:
+            if not notice_due and not reading and queued is None and not reel.suspended:
                 report = self._report(ch, now, room)
                 if report:
                     opening = reel.missed_opening(
@@ -731,7 +730,8 @@ class AirBreaksMixin(StationTiming):
                 if started := self._take_reserve(ch, key, now, clip, sid):
                     return started
                 clip = self._select_station_break(reel, ch, st, now, slot_end, queued, programme=key, for_start=True,
-                                                  pending_request=self.listener_has_priority(ch, now, for_fill=True))
+                                                  pending_request=self.listener_has_priority(ch, now, for_fill=True),
+                                                  missed_answer=missed_answer)
         if (not timed_only and not reading and self.music.library
                 and (clip is None or clip.rotation.kind in {"bumper", "promo"})):
             if not panel_lead and not queued:
@@ -749,7 +749,8 @@ class AirBreaksMixin(StationTiming):
                     or (not timed_only and not panel_lead and self.store.next_queued(ch.id))):
                 return None
             title = clip.title
-            if missed_answer and clip.music_after is None and clip.rotation.minute is None:
+            if (missed_answer and clip.music_after is None and clip.rotation.minute is None
+                    and clip.rotation.kind not in {"weather", "traffic"}):
                 # Retain the approved notice and its credit. Listeners need the
                 # station's status, never the reason a private draft was held.
                 label = "방송 준비 중" if st.language.lower().startswith("ko") else "Preparing the next segment"

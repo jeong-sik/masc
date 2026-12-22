@@ -315,10 +315,13 @@ type keeper_toml_source =
       }
   | Not_a_keeper_source of { path : string; reason : string }
 
-(* A declaration is named by its file: [keepers/<name>.toml]. A file whose
-   stem is not a Keeper name declares no Keeper, so [read] is not called. *)
+let keeper_name_of_toml_path path =
+  Keeper_id.Keeper_name.of_string (Filename.remove_extension (Filename.basename path))
+
+(* A file whose stem is not a Keeper name declares no Keeper, so [read] is not
+   called. *)
 let keeper_toml_source ~path read =
-  match Keeper_id.Keeper_name.of_string (Filename.remove_extension (Filename.basename path)) with
+  match keeper_name_of_toml_path path with
   | Error reason -> Not_a_keeper_source { path; reason }
   | Ok keeper_name -> Named_source { path; keeper_name; contents = read () }
 

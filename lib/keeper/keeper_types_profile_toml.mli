@@ -65,6 +65,11 @@ val keeper_toml_paths : string -> string list
     raises [Sys_error], as it does in {!keeper_toml_paths}. *)
 val keeper_toml_files : string -> string list option
 
+val keeper_name_of_toml_path : string -> (Keeper_id.Keeper_name.t, string) result
+(** The Keeper a declaration file is for: a declaration is named by its file,
+    [keepers/<name>.toml]. The file is not read. [Error] says why the stem is
+    not a Keeper name. *)
+
 (** What one listed declaration file gives discovery. A file whose stem is a
     Keeper name is read: its bytes or their read error, under that name. A
     file whose stem is not a Keeper name is not read; it keeps the reason.

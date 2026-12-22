@@ -2,7 +2,6 @@ open Operator_pending_confirm
 open Result.Syntax
 
 include Operator_digest_types
-open Operator_digest_guidance
 
 (* Used for workspace-level attention health *)
 (* Read off the severities, not off the length. The old shape asked only
@@ -18,10 +17,6 @@ let health_from_attention_items (items : attention_item list) =
   if has Sev_critical || has Sev_bad then "bad"
   else if has Sev_warn then "warn"
   else "ok"
-
-let earlier_deadline left right = match left, right with
-  | None, deadline | deadline, None -> deadline
-  | Some left, Some right -> Some (Float.min left right)
 
 let build_workspace_attention_observation ~now:(_ : float) config =
   let pending_confirms = read_pending_confirms config in
@@ -269,18 +264,11 @@ let observe ?actor ?target_type ?target_id:_target_id ?include_workers:_include_
           , `String Operator_action_constants.workspace_target_type );
           ("target_id", `Null);
           ("health", `String "ok");
-          ("judgment_owner", `String "fallback_read_model");
-          ("authoritative_judgment_available", `Bool false);
-          ("judgment", `Null);
           ("attention_items", `List []);
           ("attention_summary", summary_of_attention_items []);
           ("pending_confirm_summary", pending_confirm_summary_json_of_scope (pending_confirm_scope_of_entries ?actor []));
           ("recommended_actions", `List []);
           ("recommendation_summary", summary_of_recommendations ~actor:"dashboard" []);
-          ("active_guidance_layer", `String "fallback");
-          ("active_summary", summary_of_recommendations ~actor:"dashboard" []);
-          ("active_recommended_actions", `List []);
-          ("active_recommendation_summary", summary_of_recommendations ~actor:"dashboard" []);
         ]; next_deadline_unix = None; completeness = Dashboard_projection_read.Complete}
   else
     let actor_name = normalized_actor ~context_actor:ctx.agent_name actor in
@@ -292,30 +280,15 @@ let observe ?actor ?target_type ?target_id:_target_id ?include_workers:_include_
         let keeper_attention, completeness =
           keeper_attention_observation config
         in
-        let workspace_attention, attention_deadline = build_workspace_attention_observation ~now config in
+        let workspace_attention, next_deadline_unix = build_workspace_attention_observation ~now config in
         let attention_items =
           workspace_attention
           @ keeper_attention
           |> List.sort compare_attention
         in
-        let fallback_observation_summary =
-          summary_of_attention_items attention_items
-        in
-        let empty_recommendation_summary =
-          summary_of_recommendations ~actor:actor_name []
-        in
-        let active_guidance =
-          active_guidance
-            ~now
-            ~config
-            ~target_type:Operator_action_constants.workspace_target_type
-            ~target_id:None
-            ~fallback_observation_summary
-            ~empty_recommendation_summary
-        in
         Ok
           {Dashboard_projection_cache.json = `Assoc
-            ([
+            [
               ("trace_id", `String (trace_id "opsd"));
               ( "target_type"
               , `String Operator_action_constants.workspace_target_type );
@@ -324,12 +297,11 @@ let observe ?actor ?target_type ?target_id:_target_id ?include_workers:_include_
               ("attention_items", `List (List.map attention_item_to_yojson attention_items));
               ("attention_summary", summary_of_attention_items attention_items);
               ("pending_confirm_summary", pending_confirm_summary_json_of_scope confirm_scope);
-              ("recommended_actions", `List active_guidance.recommended_actions);
-              ("recommendation_summary", active_guidance.recommendation_summary);
+              ("recommended_actions", `List []);
+              ("recommendation_summary", summary_of_recommendations ~actor:actor_name []);
               ("workspace", workspace_state_json);
-            ]
-            @ active_guidance.fields);
-           next_deadline_unix = earlier_deadline attention_deadline active_guidance.next_deadline_unix;
+            ];
+           next_deadline_unix;
            completeness}
     | Some Operator_action_constants.Keeper
     | Some Operator_action_constants.Goal

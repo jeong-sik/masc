@@ -67,7 +67,7 @@ val observe :
   'a Operator_pending_confirm.context ->
   (Dashboard_projection_cache.digest_observation, string) result
 (** Read current store/ring inputs once and retain their policy deadlines
-    (active judgment expiry). No actor projection TTL is consulted here. *)
+    (pending confirmation expiry). No actor projection TTL is consulted here. *)
 
 val digest_json :
   ?actor:string ->

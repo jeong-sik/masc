@@ -559,7 +559,6 @@
   test_host_fd_pressure_poller
   test_operator_control_actions
   test_operator_control_snapshot_state
-  test_operator_control_judgment
   test_with_cleanups_on_release
   test_audit_log
   test_console_sink
@@ -912,7 +911,6 @@
   test_operator_control_actions
   test_operator_control_confirm
   test_operator_control_snapshot_state
-  test_operator_control_judgment
   test_with_cleanups_on_release
   test_audit_log
   test_console_sink
@@ -1460,8 +1458,8 @@
   otel_metric_store
   eio.mock))
 
-; The operator-control helper is shared by four executables in two different
-; stanzas (the big tests group and the snapshot extraction), so it owns a
+; The operator-control helper is shared by executables in several stanzas
+; (the big tests group and the snapshot extraction among them), so it owns a
 ; dedicated library here instead of being attributed to any single stanza.
 ; The libraries list mirrors the big tests group this module historically
 ; compiled under.

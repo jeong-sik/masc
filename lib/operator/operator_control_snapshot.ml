@@ -749,8 +749,6 @@ let snapshot_read
       `Assoc
         ([ "trace_id", `String trace_id
          ; "server_profile", operator_server_profile_json
-         ; "judgment_owner", `String "fallback_read_model"
-         ; "authoritative_judgment_available", `Bool false
          ; "inference_inflight", Inference_inflight_observation.snapshot_json ()
          ; "workspace", workspace.json
          ; "board_attention_status", board_attention_status

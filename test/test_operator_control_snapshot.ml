@@ -656,10 +656,6 @@ let test_snapshot_has_expected_sections () =
         (Yojson.Safe.Util.member "attention_summary" json <> `Null);
       Alcotest.(check bool) "recommendation summary present" true
         (Yojson.Safe.Util.member "recommendation_summary" json <> `Null);
-      Alcotest.(check string) "judgment owner" "fallback_read_model"
-        Yojson.Safe.Util.(json |> member "judgment_owner" |> to_string);
-      Alcotest.(check bool) "no authoritative judgment" false
-        Yojson.Safe.Util.(json |> member "authoritative_judgment_available" |> to_bool);
       let inference = Yojson.Safe.Util.member "inference_inflight" json in
       Alcotest.(check bool) "inference observation present" true
         (inference <> `Null);

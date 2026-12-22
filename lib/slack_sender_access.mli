@@ -109,14 +109,6 @@ val account :
     workspace still match this Keeper's registration if one exists. *)
 val installed_workspace : Authz_zone.trusted -> keeper:string -> string option
 
-(** Reuse the trusted snapshot when checking a session writer. *)
-val judge
-  :  Authz_zone.trusted
-  -> keeper:string
-  -> sender_team_id:string option
-  -> sender_user_id:string
-  -> decision
-
 (** The place must match the reserved registration even during an unlink.
     The writer's own team and account independently determine admission.
     A Slack Connect visitor can therefore use a personal invitation. *)
@@ -128,13 +120,42 @@ val decide
   -> place:place
   -> decision
 
-val invitation_receipt : keeper:string -> Authz_types.Slack_guest_grant_id.t -> string
-(** Private binding of the admitted grant to its Keeper. *)
+(** Read the decision and private authorization together. An owner route
+    identifies the registration. A guest route also identifies the specific
+    code grant. Neither may be replayed under another role or grant. *)
+val decide_with_registration
+  :  Runtime_account_access.keeper_access_environment
+  -> keeper:string
+  -> sender_team_id:string option
+  -> sender_user_id:string
+  -> place:place
+  -> decision * string option
 
-val same_invitation :
-  keeper:string -> string option -> decision -> bool
-(** A saved invitation requires the very same live guest grant. A route
-    that did not rely on an invitation retains its normal access checks. *)
+(** Cancellation never grants general controls. Recheck this reference at
+    execution and require the same actor, thread and time on every target. *)
+val may_stop_own
+  :  Runtime_account_access.keeper_access_environment
+  -> keeper:string
+  -> sender_team_id:string option
+  -> sender_user_id:string
+  -> place:place
+  -> (string option, string) result
+
+(** Like [decide], requiring the original owner or guest authorization.
+    Old unbound messages can be read, but cannot claim a new registration. *)
+val decide_saved
+  :  Runtime_account_access.keeper_access_environment
+  -> keeper:string
+  -> sender_team_id:string option
+  -> sender_user_id:string
+  -> place:place
+  -> registration:string option
+  -> decision
+
+val judge_saved_route :
+  Authz_zone.trusted -> keeper:string -> Keeper_continuation_channel.t -> decision
+(** Compare a queued Slack route with its installation and original
+    registration on the same snapshot as the reviewer's authority. *)
 
 (** Whom a writer the Keeper does not answer is told to ask to be let in
     (user decision 2026-12-18). *)
@@ -174,6 +195,27 @@ val decide_presser
   -> keeper:string
   -> sender_team_id:string option
   -> sender_user_id:string
+  -> presser
+
+(** The presser and the verified registration are read together. *)
+val decide_presser_with_registration
+  :  Runtime_account_access.keeper_access_environment
+  -> keeper:string
+  -> sender_team_id:string option
+  -> sender_user_id:string
+  -> presser * string option
+
+(** Missing references never match. *)
+val same_registration : string option -> string option -> bool
+
+(** A delivery or action on a saved route also requires the same owner
+    registration. A current login cannot authorize a prior app's work. *)
+val decide_saved_presser
+  :  Runtime_account_access.keeper_access_environment
+  -> keeper:string
+  -> sender_team_id:string option
+  -> sender_user_id:string
+  -> registration:string option
   -> presser
 
 val route_matches
@@ -216,7 +258,13 @@ val may_post_notice
   -> app_workspace:string option
   -> Keeper_continuation_channel.t
   -> bool
-(** A fixed host notice for the original requester on the same app. *)
+(** A fixed host notice for the original requester on the same app. An
+    owner needs the original link, a guest the original invitation. *)
+
+val observation_current :
+  Authz_zone.trusted -> keeper:string -> Keeper_continuation_channel.t -> bool
+(** Verify an autonomous observation against the same snapshot as the
+    reviewer's authority. This never authorizes an ordinary reply. *)
 
 (** An autonomous observation can authorize a gated operator action, never
     an ordinary reply, approval, question or reader on somebody's behalf. *)
@@ -243,6 +291,17 @@ val may_post_approval
   -> bool
 (** Tool approval details can be posted only in the registered owner's DM
     with this Operator Keeper's live app. Check anew at prompt time. *)
+
+val current_guest_of_reviewer
+  :  Runtime_account_access.keeper_access_environment
+  -> keeper:string
+  -> app_workspace:string
+  -> reviewer:string
+  -> Keeper_continuation_channel.t
+  -> bool
+(** Check that the registered owner who reviewed a request can still
+    administer it and the original grant still admits its guest. This
+    identity check alone grants no right to post. *)
 
 val authorize_read
   :  keeper:string

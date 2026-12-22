@@ -225,11 +225,11 @@ let queued_turns_keep_the_gateway_registration () =
     let environment = Runtime_account_access.Multi_account_zone rig.fixture.zone in
     let post permit = permit environment ~keeper ~app_workspace:(Some Rig.team) route in
     let expected =
-      if current then Access.Linked_and_allowed rig.fixture.admin_user_id
-      else Access.Wrong_installation
+      if current then Slack_turn_admission_laws.Allowed rig.fixture.admin_user_id
+      else Slack_turn_admission_laws.Refused
     in
     check bool "turn starts only for the original owner" true
-      (Keeper_turn_principal.slack_route_decision ~keeper_name:keeper (Some route) = Some expected);
+      (Keeper_chat_writer.of_route ~keeper_name:keeper (Some route) = expected);
     check bool "answer" current (post Access.may_post_reply);
     check bool "approval only in a current DM" (current && private_room) (post Access.may_post_approval)
   in

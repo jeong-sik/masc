@@ -505,6 +505,22 @@ Definition permit_delivery (who : role) (current_app : bool) (what : delivery) :
     end
   else false.
 
+(** A host notice follows the accepted writer. An owner's Slack account
+    must belong to the receiving workspace. For an invited writer the
+    original grant binds the sending account, including on Slack Connect. *)
+Definition permit_notice (who : role) (current_app same_team original : bool) : bool :=
+  match route_for who Conversation with
+  | Owner_turn => original && permit_delivery who (current_app && same_team) Ordinary_answer
+  | Isolated_reply => permit_delivery who current_app (Isolated_answer original)
+  | Decline => false
+  end.
+
+Theorem notice_authority : forall who app team original,
+  permit_notice who app team original = true <->
+  app = true /\ original = true /\
+  ((who = Owner /\ team = true) \/ who = Code_guest).
+Proof. destruct who, app, team, original; simpl; intuition discriminate. Qed.
+
 Theorem stopped_app_cannot_post : forall who what,
   permit_delivery who false what = false.
 Proof. reflexivity. Qed.

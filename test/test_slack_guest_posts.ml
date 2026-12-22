@@ -81,10 +81,27 @@ let grant (fx : F.t) =
 
 (* ---- the Keeper ---- *)
 
+(* Keep the registration that admitted each writer even after a revocation. *)
+type writer = { user_id : string; registration : string }
+
+let writer (fx : F.t) user_id =
+  let _, registration =
+    Slack_sender_access.decide_with_registration
+      (Runtime_account_access.Multi_account_zone fx.zone)
+      ~keeper:keeper_name ~sender_team_id:(Some team) ~sender_user_id:user_id
+      ~place:(Direct_message (Some team))
+  in
+  match registration with
+  | Some registration -> { user_id; registration }
+  | None -> fail "the fixture writer was not admitted"
+;;
+
 type keeper =
   { config : Workspace.config
   ; meta : Keeper_meta_contract.keeper_meta
   ; fx : F.t
+  ; owner : writer
+  ; guest : writer
   ; let_in : Authz_types.Slack_guest_grant_id.t  (* The grant of the guest. *)
   }
 
@@ -146,29 +163,34 @@ let with_keeper f =
       in
       Fun.protect
         ~finally:(fun () -> Keeper_registry.For_testing.unregister ~base_path keeper_name)
-        (fun () -> with_calls_held config (fun () -> f { config; meta; fx; let_in })))
+        (fun () -> with_calls_held config (fun () ->
+          f { config; meta; fx; let_in; owner = writer fx admin; guest = writer fx guest })))
 ;;
 
 (* ---- where they talk ---- *)
 
-let direct_message user_id =
-  Route.slack_direct_message ~sender_team_id:(Some team) ~direct_messages_team_id:team
-    ~team_id:(Some team) ~channel_id:("D" ^ user_id) ~thread_ts:(Some thread) ~user_id
-  |> require Fun.id
+let bind registration route =
+  Route.with_slack_registration (require Fun.id route) registration |> require Fun.id
 ;;
 
-let in_the_room user_id =
+let direct_message { user_id; registration } =
+  Route.slack_direct_message ~sender_team_id:(Some team) ~direct_messages_team_id:team
+    ~team_id:(Some team) ~channel_id:("D" ^ user_id) ~thread_ts:(Some thread) ~user_id
+  |> bind registration
+;;
+
+let in_the_room { user_id; registration } =
   Route.slack ~sender_team_id:(Some team) ~team_id:(Some team) ~channel_id:room
     ~thread_ts:(Some thread) ~user_id
-  |> require Fun.id
+  |> bind registration
 ;;
 
 (* A channel message that did not call the Keeper: its route names no workspace
    of the writer. *)
-let overheard user_id =
+let overheard { user_id; registration } =
   Route.slack ~sender_team_id:None ~team_id:(Some team) ~channel_id:room
     ~thread_ts:(Some thread) ~user_id
-  |> require Fun.id
+  |> bind registration
 ;;
 
 (* ---- what the Keeper calls ---- *)
@@ -345,8 +367,8 @@ let over ?hitl_resolutions keeper conversation work =
 let a_guest_s_conversation_takes_no_post () =
   with_keeper (fun keeper ->
     let case where ~at ?(to_ = []) to_the_guest =
-      check string (where ^ ", to the guest") to_the_guest (post ~to_ keeper (at guest));
-      check string (where ^ ", to the person it answers") held (post ~to_ keeper (at admin))
+      check string (where ^ ", to the guest") to_the_guest (post ~to_ keeper (at keeper.guest));
+      check string (where ^ ", to the person it answers") held (post ~to_ keeper (at keeper.owner))
     in
     case "a direct message" ~at:direct_message refused;
     case "another thread of the direct message" ~at:direct_message
@@ -363,11 +385,11 @@ let nor_a_thread_title () =
   with_keeper (fun keeper ->
     let title = [ "action", "rename"; "title", "Lunch plans" ] in
     check string "a title the guest would read" refused
-      (thread_session keeper (direct_message guest) title);
+      (thread_session keeper (direct_message keeper.guest) title);
     check string "one the person it answers reads" held
-      (thread_session keeper (direct_message admin) title);
+      (thread_session keeper (direct_message keeper.owner) title);
     check string "closing the guest's thread writes nothing" held
-      (thread_session keeper (direct_message guest) [ "action", "close" ]))
+      (thread_session keeper (direct_message keeper.guest) [ "action", "close" ]))
 ;;
 
 let nor_a_question () =
@@ -377,11 +399,11 @@ let nor_a_question () =
       Keeper_ask_store.open_ask_count ~base_path:keeper.config.base_path ~keeper_name
     in
     check string "the guest is not shown it" "not_posted"
-      (question_shown keeper (direct_message guest));
+      (question_shown keeper (direct_message keeper.guest));
     check int "the operator has it to answer" 1 (open_questions ());
     check string "the person it answers is, once the operator lets the post go"
       "waiting_for_approval"
-      (question_shown keeper (direct_message admin));
+      (question_shown keeper (direct_message keeper.owner));
     check int "and the operator has both" 2 (open_questions ()))
 ;;
 
@@ -393,45 +415,44 @@ let told_to_post_there conversation =
 
 let a_turn_woken_from_there_is_not_told_to_post () =
   with_keeper (fun keeper ->
-    check bool "a guest's conversation" false (told_to_post_there (direct_message guest));
-    check bool "that of the person it answers" true (told_to_post_there (direct_message admin));
+    check bool "a guest's conversation" false (told_to_post_there (direct_message keeper.guest));
+    check bool "that of the person it answers" true (told_to_post_there (direct_message keeper.owner));
     Authz_slack_guest.revoke keeper.fx.zone ~author:keeper.fx.admin_user_id keeper.let_in
     |> require Authz_slack_guest.error_to_string;
-    check bool "a guest let out since" false (told_to_post_there (direct_message guest));
-    check string "who is not written to either" refused (post keeper (direct_message guest)))
+    check bool "a guest let out since" false (told_to_post_there (direct_message keeper.guest));
+    check string "who is not written to either" refused (post keeper (direct_message keeper.guest)))
 ;;
 
 (* The message wakes a turn whose only way to answer is a post. No guest is
    there: a guest's message always names the account that lets them in. *)
 let a_message_overheard_in_a_channel_is_answered_by_a_post () =
   with_keeper (fun keeper ->
-    check string "a post in its thread" held (post keeper (overheard admin));
-    check bool "which the turn is told of" true (told_to_post_there (overheard admin)))
+    check string "a post in its thread" held (post keeper (overheard keeper.owner));
+    check bool "which the turn is told of" true (told_to_post_there (overheard keeper.owner)))
 ;;
 
-(* What happened in one thread while the Keeper was busy wakes one turn, whoever
-   it is from. A post in the thread reaches the guest too, whichever of them the
-   turn takes last. *)
+(* Two writers' registrations never give a wake a shared destination, even
+   in the same thread. Two rows of the same writer retain that writer's limits. *)
 let a_turn_woken_by_a_guest_s_work_and_another_s_posts_nothing_there () =
   with_keeper (fun keeper ->
     let answered channel = Keeper_event_queue.Ask_answered { ask_id = "ask-1"; channel } in
-    let heard = Keeper_event_queue.Connector_attention { event_id = "heard-1"; channel = overheard admin } in
+    let heard = Keeper_event_queue.Connector_attention { event_id = "heard-1"; channel = overheard keeper.owner } in
     let case what woken_by outcome =
       match
         Keeper_unified_turn.continuation_channel_of_wake ~keeper_name
           (Keeper_registry.Woken woken_by)
       with
-      | None -> fail (what ^ ": the turn has no conversation")
+      | None -> check (option string) what outcome None
       | Some conversation ->
-        check string what outcome (post keeper conversation);
-        check bool (what ^ ": the turn is told so") (String.equal outcome held)
-          (told_to_post_there conversation)
+        check (option string) what outcome (Some (post keeper conversation));
+        check bool (what ^ ": the turn is told so") (outcome = Some held) (told_to_post_there conversation)
     in
-    case "the guest's, then a message overheard" [ answered (in_the_room guest); heard ] refused;
-    case "a message overheard, then the guest's" [ heard; answered (in_the_room guest) ] refused;
+    case "the guest's, then a message overheard" [ answered (in_the_room keeper.guest); heard ] None;
+    case "a message overheard, then the guest's" [ heard; answered (in_the_room keeper.guest) ] None;
     case "the guest's, then the person's it answers"
-      [ answered (in_the_room guest); answered (in_the_room admin) ] refused;
-    case "none of them the guest's" [ answered (in_the_room admin); heard ] held)
+      [ answered (in_the_room keeper.guest); answered (in_the_room keeper.owner) ] None;
+    case "only the guest" [ answered (in_the_room keeper.guest) ] (Some refused);
+    case "none of them the guest's" [ answered (in_the_room keeper.owner); heard ] (Some held))
 ;;
 
 (* A post elsewhere cannot replace the guest's reply on the answer cable.
@@ -445,8 +466,8 @@ let a_post_to_somewhere_else_does_not_end_a_guest_s_turn () =
         (over keeper conversation ignore
            ~hitl_resolutions:(sent_while_it_waited keeper ~content:who conversation))
     in
-    case "a guest" (direct_message guest) false;
-    case "the person it answers" (direct_message admin) true)
+    case "a guest" (direct_message keeper.guest) false;
+    case "the person it answers" (direct_message keeper.owner) true)
 ;;
 
 (* A record the read-only log does not take stops the log, and the zone answers
@@ -463,8 +484,8 @@ let nobody_is_written_to_while_the_zone_cannot_be_read () =
         match link keeper.fx ~person:keeper.fx.player_user_id ~account:"U0PLAYER1" with
         | Ok (_ : Authz_types.Slack_link_id.t) -> fail "the read-only log took the link"
         | Error (_ : Authz_slack_link.error) -> ());
-    check string "the person it answered" refused (post keeper (direct_message admin));
-    check bool "nor is a turn told to" false (told_to_post_there (direct_message admin)))
+    check string "the person it answered" refused (post keeper (direct_message keeper.owner));
+    check bool "nor is a turn told to" false (told_to_post_there (direct_message keeper.owner)))
 ;;
 
 let () =

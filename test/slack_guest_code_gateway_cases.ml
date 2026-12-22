@@ -201,11 +201,15 @@ let the_registered_workspace_controls_invites_and_delivery () =
   check bool "no answer from the replacement app" false (deliver route);
   let prior =
     match route with
-    | Keeper_continuation_channel.Slack { sender_team_id; user_id; channel_id; thread_ts; _ } ->
-      Keeper_continuation_channel.slack_direct_message ~sender_team_id
-        ~direct_messages_team_id:Rig.host_team ~team_id:(Some Rig.host_team)
-        ~user_id ~channel_id ~thread_ts |> Result.get_ok
-    | _ -> fail "expected a Slack route"
+    | Keeper_continuation_channel.Slack
+        { registration = Some reference; sender_team_id; user_id; channel_id; thread_ts; _ } ->
+      let moved =
+        Keeper_continuation_channel.slack_direct_message ~sender_team_id
+          ~direct_messages_team_id:Rig.host_team ~team_id:(Some Rig.host_team)
+          ~user_id ~channel_id ~thread_ts |> Result.get_ok
+      in
+      Keeper_continuation_channel.with_slack_registration moved reference |> Result.get_ok
+    | _ -> fail "missing guest registration"
   in
   check bool "even a saved route naming the replacement is not authorized" false (deliver prior);
   Rig.install_apps ~workspace:Rig.team;
@@ -236,9 +240,10 @@ let slack_connect_preserves_the_visitors_team () =
   | [ asked ] ->
     let route = asked.delivery.continuation_channel in
     (match route with
-     | Keeper_continuation_channel.Slack { team_id; sender_team_id; _ } ->
+     | Keeper_continuation_channel.Slack { team_id; sender_team_id; registration; _ } ->
        check (option string) "installation" (Some Rig.team) team_id;
-       check (option string) "visitor" (Some Rig.host_team) sender_team_id
+       check (option string) "visitor" (Some Rig.host_team) sender_team_id;
+       check bool "invitation recorded" true (Option.is_some registration)
      | _ -> fail "expected a Slack route");
     check bool "the registered workspace can answer" true
       (Keeper_chat_writer.of_route ~keeper_name:Rig.keeper (Some route)

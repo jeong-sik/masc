@@ -195,6 +195,8 @@ type delivery =
 
 val permit_delivery : role -> bool -> delivery -> bool
 
+val permit_notice : role -> bool -> bool -> bool -> bool
+
 type failed_reply =
 | Nothing_visible
 | Possibly_visible

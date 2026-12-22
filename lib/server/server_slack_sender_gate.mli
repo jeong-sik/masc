@@ -157,7 +157,8 @@ val gate
   -> text:string option
   -> 'paths verdict * string option
 (** The registration belongs to the snapshot that admitted this writer.
-    Only the test operator can receive [Admitted] with no registration. *)
+    Only the test operator may be admitted without one. A guest registration
+    identifies both the current owner and the specific invitation. *)
 
 (** The presser of a tool approval button, judged like the writer of a
     message on the Keeper the button names. A guest settles no tool

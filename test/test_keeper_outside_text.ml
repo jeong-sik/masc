@@ -144,10 +144,20 @@ let with_guest_request run =
       ~subject ~draw:(fun () -> id)
     |> Result.map_error Authz_slack_guest.error_to_string |> ok
   in
-  let route _ _ =
-    ok (Keeper_continuation_channel.slack_direct_message ~sender_team_id:(Some team)
+  let route (installation : F.t) expected =
+    let environment = Runtime_account_access.Multi_account_zone installation.zone in
+    let reference =
+      match Slack_sender_access.decide_with_registration environment
+              ~keeper:keeper_name ~sender_team_id:(Some team) ~sender_user_id:user
+              ~place:(Slack_sender_access.Direct_message (Some team)) with
+      | Guest { grant; _ }, Some reference
+        when Authz_types.Slack_guest_grant_id.equal grant expected -> reference
+      | _ -> fail "the admitted guest needs the current invitation"
+    in
+    let dm = ok (Keeper_continuation_channel.slack_direct_message ~sender_team_id:(Some team)
       ~direct_messages_team_id:team ~team_id:(Some team) ~channel_id:"D0GUEST1"
-      ~thread_ts:None ~user_id:user)
+      ~thread_ts:None ~user_id:user) in
+    ok (Keeper_continuation_channel.with_slack_registration dm reference)
   in
   let original = "slack-grant-first" in
   let source (installation : F.t) =
@@ -204,6 +214,9 @@ let test_slack_sender () =
   obsolete ();
   let continuation = reinvite () in
   obsolete ();
+  (match Outside.check (restart ()) ~identity_tool_index ~tool_name ~input with
+   | Reject _ -> ()
+   | Ask _ | Run -> fail "the original route cannot adopt a replacement invitation");
   match Outside.check (restart ~continuation ()) ~identity_tool_index ~tool_name ~input with
   | Ask next -> check bool "reinviting the same sender changes the approval"
                   false (Yojson.Safe.equal scope (Outside.scope next))
@@ -293,8 +306,15 @@ let test_slack_observation () =
   let team = "T0TEAM1" and owner = "U0OWNER" in
   let source (installation : F.t) =
     register_owner installation ~team ~owner;
-    Some (ok (Keeper_continuation_channel.slack ~sender_team_id:None
-      ~team_id:(Some team) ~channel_id:"C0CHAT" ~thread_ts:None ~user_id:owner))
+    let environment = Runtime_account_access.Multi_account_zone installation.zone in
+    let place = Slack_sender_access.Channel { team_id = Some team; channel_id = "C0CHAT" } in
+    let route = ok (Keeper_continuation_channel.slack ~sender_team_id:None
+      ~team_id:(Some team) ~channel_id:"C0CHAT" ~thread_ts:None ~user_id:owner) in
+    match Slack_sender_access.decide_with_registration environment
+            ~keeper:keeper_name ~sender_team_id:(Some team) ~sender_user_id:owner ~place with
+    | Linked_and_allowed _, Some reference ->
+      Some (ok (Keeper_continuation_channel.with_slack_registration route reference))
+    | _ -> fail "expected an owner registration"
   in
   with_session ~source @@ fun ~clock:_ ~(installation : F.t) ~turn ~restart:_ ~session_dir ~write:_ ->
   let call () = Outside.check turn ~identity_tool_index ~tool_name ~input in

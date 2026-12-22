@@ -307,7 +307,7 @@ let operation_chat_writer ~keeper_name (operation : Keeper_chat_operation.t) =
   Keeper_chat_operation_payload.source_of_json operation.source
   |> Result.map (fun (source : Keeper_chat_operation_payload.decoded_source) ->
     source.continuation_channel,
-    Keeper_chat_writer.for_queued_turn ~keeper_name source.continuation_channel)
+    Keeper_chat_writer.of_route ~keeper_name (Some source.continuation_channel))
 
 let combined_turn_instructions ~turn_instructions ~surface_context =
   let ctx_text =
@@ -4484,7 +4484,7 @@ module For_testing = struct
       Keeper_chat_operation_payload.source_of_json source
       |> Result.map_error (fun detail -> Operation_input_invalid detail)
       |> Result.map (fun (decoded : Keeper_chat_operation_payload.decoded_source) ->
-        Keeper_chat_writer.for_queued_turn ~keeper_name decoded.continuation_channel)
+        Keeper_chat_writer.of_route ~keeper_name (Some decoded.continuation_channel))
     in
     operation_payload_of_json
       ~connector_source:(base_path, clock)

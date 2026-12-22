@@ -2,7 +2,7 @@ module Laws = Slack_turn_admission_laws
 
 type t = Authz_types.User_id.t Laws.writer
 
-let read ~queued ~keeper_name (route : Keeper_continuation_channel.t option) : t =
+let slack_route_decision ~keeper_name (route : Keeper_continuation_channel.t option) =
   match route with
   | Some
       (Keeper_continuation_channel.Slack
@@ -16,7 +16,7 @@ let read ~queued ~keeper_name (route : Keeper_continuation_channel.t option) : t
           | Some _ -> Slack_sender_access.Direct_message (Some bot.team_id)
           | None -> Slack_sender_access.Channel { team_id; channel_id }
         in
-        Slack_sender_access.decide
+        Slack_sender_access.decide_saved ~registration
           (Runtime_account_access.keeper_access_environment ())
           ~keeper:keeper_name ~sender_team_id ~sender_user_id:user_id ~place
       | None | Some _ -> Slack_sender_access.Wrong_installation
@@ -24,27 +24,29 @@ let read ~queued ~keeper_name (route : Keeper_continuation_channel.t option) : t
     if decision = Slack_sender_access.Wrong_installation then
       Log.Keeper.warn "Slack route rejected keeper=%s reason=%s" keeper_name
         (Slack_sender_access.decision_code decision);
-    let open Slack_sender_access in
-    (match decision with
-     | Zone_uncertain _ -> Laws.Zone_unreadable
-     | current when not (same_invitation ~keeper:keeper_name registration current) ->
-       Laws.Refused
-     | Linked_and_allowed person -> Laws.Allowed person
-     | Guest _ when queued && Option.is_none registration -> Laws.Refused
-     | Guest _ -> Laws.Guest
-     | Not_linked | Linked_not_allowed _ | Guest_refused _ | Wrong_installation -> Laws.Refused
-     | Test_operator -> Laws.Links_off
-     | No_access_environment -> Laws.No_environment)
+    Some decision
   | Some
       ( Keeper_continuation_channel.Dashboard _ | Keeper_continuation_channel.Discord _
       | Keeper_continuation_channel.Telegram _ | Keeper_continuation_channel.Imessage _
       | Keeper_continuation_channel.Gate _ | Keeper_continuation_channel.Keeper _
       | Keeper_continuation_channel.Unrouted _ )
-  | None -> Laws.Not_slack
+  | None -> None
 ;;
 
-let of_route ~keeper_name route = read ~queued:false ~keeper_name route
-let for_queued_turn ~keeper_name route = read ~queued:true ~keeper_name (Some route)
+let of_route ~keeper_name route : t =
+  match slack_route_decision ~keeper_name route with
+  | None -> Laws.Not_slack
+  | Some (Slack_sender_access.Linked_and_allowed person) -> Laws.Allowed person
+  | Some (Slack_sender_access.Guest { grant = _; linked = _ }) -> Laws.Guest
+  | Some
+      ( Slack_sender_access.Not_linked
+      | Slack_sender_access.Wrong_installation
+      | Slack_sender_access.Linked_not_allowed (_ : Slack_sender_access.refusal)
+      | Slack_sender_access.Guest_refused { linked = _; refusal = _ } ) -> Laws.Refused
+  | Some (Slack_sender_access.Zone_uncertain (_ : Authz_zone.uncertain)) -> Laws.Zone_unreadable
+  | Some Slack_sender_access.Test_operator -> Laws.Links_off
+  | Some Slack_sender_access.No_access_environment -> Laws.No_environment
+;;
 
 type no_posts =
   | To_a_guest

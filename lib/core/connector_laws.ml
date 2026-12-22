@@ -439,6 +439,17 @@ let permit_delivery who current_app what =
            | Decline -> false))
   else false
 
+(** val permit_notice : role -> bool -> bool -> bool -> bool **)
+
+let permit_notice who current_app same_team original =
+  match route_for who Conversation with
+  | Owner_turn ->
+    (&&) original
+      (permit_delivery who ((&&) current_app same_team) Ordinary_answer)
+  | Isolated_reply ->
+    permit_delivery who current_app (Isolated_answer original)
+  | Decline -> false
+
 type failed_reply =
 | Nothing_visible
 | Possibly_visible

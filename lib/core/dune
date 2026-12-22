@@ -60,6 +60,7 @@
   file_version_cache
   single_flight)
  (libraries
+  masc.byte_ring
   masc.sample_rank
   (re_export masc_storage_locking)
   (re_export masc_string_util)

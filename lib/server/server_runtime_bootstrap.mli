@@ -89,8 +89,9 @@ val check_exact_output_registry : ?config_root:string -> unit -> unit
     runs it after {!Runtime.init_default_degraded_observation}. *)
 
 (** Why one of [Standalone_lane.required_ids] is unusable in the resolved
-    [runtime.toml]: it has no [\[runtime.exact_output_lanes.<id>\]] table, or
-    the table declares neither [slots] nor [steps]. *)
+    [runtime.toml], whose default is no order it could follow: it has no
+    [\[runtime.exact_output_lanes.<id>\]] table, or the table declares neither
+    [slots] nor [steps]. *)
 type mandatory_exact_output_lane_violation =
   | Mandatory_lane_missing of { lane_id : string }
   | Mandatory_lane_without_slots of { lane_id : string }

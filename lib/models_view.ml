@@ -40,6 +40,7 @@ type job =
   ; required : bool
   ; enabled : bool
   ; max_output_tokens : int option
+  ; follows_default : bool
   ; steps : step list
   ; answers_now : position option
   ; resumes_at : float option
@@ -345,7 +346,12 @@ let steps_shown (models : Runtime_schema.named_models) =
 
 let job_view ~now ~step_of ~called readings (job : Runtime_schema.exact_output_lane_decl) steps =
   let name = Runtime_schema.exact_lane_key job.owner in
-  let steps = List.mapi (step_of ~place:(Runtime_schema.Job job.owner)) steps in
+  let place : Runtime_schema.step_place =
+    match job.steps with
+    | Own _ -> Job job.owner
+    | Follows_default order -> Order order.id
+  in
+  let steps = List.mapi (step_of ~place) steps in
   let called = Option.value (List.assoc_opt name called) ~default:[] in
   let answers_now, resumes_at =
     positions_of steps
@@ -356,6 +362,7 @@ let job_view ~now ~step_of ~called readings (job : Runtime_schema.exact_output_l
   ; required = is_required job.owner
   ; enabled = job.enabled
   ; max_output_tokens = job.max_output_tokens
+  ; follows_default = Runtime_schema.follows_default job
   ; steps
   ; answers_now
   ; resumes_at
@@ -366,23 +373,12 @@ let job_view ~now ~step_of ~called readings (job : Runtime_schema.exact_output_l
    the add-ons. *)
 let jobs_of (settings : Runtime_schema.config) =
   let declared = settings.exact_output_lane_decls in
-  let builtin lane : Runtime_schema.exact_output_lane_decl =
-    let owner = Runtime_schema.Builtin lane in
-    match
-      List.find_opt
-        (fun (job : Runtime_schema.exact_output_lane_decl) ->
-           Runtime_schema.equal_exact_lane_owner job.owner owner)
-        declared
-    with
-    | Some job -> job
-    | None ->
-      { owner
-      ; enabled = true
-      ; steps = []
-      ; slot_ids = []
-      ; max_output_tokens = None
-      ; thinking = None
-      }
+  let builtin lane =
+    List.find_opt
+      (fun (job : Runtime_schema.exact_output_lane_decl) ->
+         Runtime_schema.equal_exact_lane_owner job.owner (Builtin lane))
+      declared
+    |> Option.value ~default:(Runtime_schema.unstated_job lane)
   in
   let is_of_an_addon (job : Runtime_schema.exact_output_lane_decl) =
     match job.owner with

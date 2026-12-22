@@ -2892,7 +2892,7 @@ let warn_exact_slot_degradation (degradation : exact_slot_degradation) =
   List.iter
     (fun lane_id ->
        Log.Server.warn
-         "exact_output: lane %S is unavailable, with nobody to call: the providers of its slots declare no %s, its bindings are turned off, or its steps cannot run"
+         "exact_output: lane %S is unavailable, with nobody to call: the providers of its slots declare no %s, its bindings are turned off, its steps cannot run, or no account of the default order it follows takes jobs"
          lane_id
          Runtime_schema.exact_body_timeout_s_key)
     degradation.emptied_lane_ids
@@ -3166,7 +3166,7 @@ let warn_rejected_exact_output_bindings registry =
     (Runtime_exact_output_registry.rejected_target_bindings registry)
 ;;
 
-let warn_optional_exact_output_lane registry ~(lane : exact_lane) ~feature =
+let warn_lane_without_a_target registry ~(lane : exact_lane) ~feature =
   let lane_id = Standalone_lane.to_id lane in
   match Runtime_exact_output_registry.resolve_lane registry ~lane_id with
   | Ok { slots = _ :: _ } -> ()
@@ -3193,8 +3193,10 @@ let report_exact_output_registry ~runtimes ~turned_off_ids ~gaps registry =
   warn_rejected_exact_output_bindings registry;
   warn_rejected_exact_output_slots ~runtimes ~turned_off_ids ~gaps registry;
   report_verifier_exact_lane_admission ();
-  warn_optional_exact_output_lane registry ~lane:Librarian ~feature:"librarian";
-  warn_optional_exact_output_lane registry ~lane:Verifier ~feature:"completion authority"
+  warn_lane_without_a_target registry ~lane:Librarian ~feature:"librarian";
+  warn_lane_without_a_target registry ~lane:Verifier ~feature:"completion authority";
+  warn_lane_without_a_target registry ~lane:Board_attention ~feature:"Board attention";
+  warn_lane_without_a_target registry ~lane:Hitl_auto_judge ~feature:"HITL auto judge"
 ;;
 
 (* How a config commit meets the exact-output registry. *)

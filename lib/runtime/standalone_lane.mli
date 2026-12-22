@@ -16,9 +16,7 @@ type t =
   | Verifier
   | Candle_appraiser
   | Librarian_memory
-  | Workspace_memory_curator
-      (** The lane the World Memory curator asks through. Without a table for
-          it the curator asks no model. *)
+  | Workspace_memory_curator  (** The lane the World Memory curator asks through. *)
 [@@deriving enumerate]
 
 val to_id : t -> string
@@ -32,6 +30,9 @@ val equal : t -> t -> bool
 
 val of_id : string -> t option
 (** The lane whose {!to_id} is the argument. An id no lane has is [None]. *)
+
+val states_output_limit : t -> bool
+(** Whether the lane runs only with [max_output_tokens] in its table. *)
 
 type obligation =
   | Required

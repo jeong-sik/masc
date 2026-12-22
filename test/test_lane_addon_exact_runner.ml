@@ -689,7 +689,7 @@ antigravity-quota-pool = "3p"
       let lane key runtime : Runtime_schema.exact_output_lane_decl =
         { owner = Option.get (Runtime_schema.exact_lane_owner_of_key key)
         ; enabled = true
-        ; steps = []
+        ; steps = Own []
         ; slot_ids = [runtime]
         ; max_output_tokens = Some F.fixture_max_output_tokens
         ; thinking = None }
@@ -1080,7 +1080,7 @@ let test_an_off_lane_sends_nothing () =
     let server = F.start_server ~sw ~net ~clock (F.Reply (F.openai_response question)) in
     let owner = Option.get (Runtime_schema.exact_lane_owner_of_key lane_id) in
     let lane : Runtime_schema.exact_output_lane_decl =
-      { owner; enabled = false; steps = []; slot_ids = [ "only" ]; max_output_tokens = None; thinking = None }
+      { owner; enabled = false; steps = Own []; slot_ids = [ "only" ]; max_output_tokens = None; thinking = None }
     in
     (match
        Runtime_exact_output_registry.publish ~cli_runtime_ids:[] ~lanes:[ lane ]

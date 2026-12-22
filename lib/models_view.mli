@@ -53,6 +53,9 @@ type job =
   ; required : bool  (** MASC does not run without it. *)
   ; enabled : bool
   ; max_output_tokens : int option
+  ; follows_default : bool
+    (** The file names no model for it, and [steps] are those of the default
+        order. *)
   ; steps : step list  (** Empty when nobody chose a model: the job does not run. *)
   ; answers_now : position option
     (** Where the job is answered when it runs now. It passes over the accounts

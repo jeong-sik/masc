@@ -173,7 +173,8 @@ val publish
     immutable AGENT_CORE admitted-target handle before publication. Credential
     presence is deliberately excluded from publication admission. Unknown
     catalog targets are retained as typed [rejected_slot] observations and do
-    not suppress admitted siblings. Blank or duplicate ids and malformed
+    not suppress admitted siblings; a lane that follows the default order goes
+    without them unobserved. Blank or duplicate ids and malformed
     target refs remain fatal. A required lane must retain at least one admitted slot,
     or be served by an Addon lane that holds one: an Addon lane whose exact
     output is named by the required lane's id (for example
@@ -183,8 +184,9 @@ val publish
     enough, since it loads without any installation behind it. The default
     [[]] keeps every required lane on its builtin slots. The registry keeps
     [addon_served_lane_ids] whole like [required_lane_ids], and a replacement
-    inherits it. A required lane is excused only by [excused_lane_ids] (a lane
-    rule 3 emptied): that lane is unavailable alone. The registry keeps
+    inherits it. A required lane is excused by [excused_lane_ids] (a lane
+    rule 3 emptied) or when it follows the default order
+    ({!Runtime_schema.follows_default}): that lane is unavailable alone. The registry keeps
     [required_lane_ids] whole, so a replacement requires an excused lane again
     unless it excuses it too.
     Disabled declarations retain their candidates and may be empty. An enabled

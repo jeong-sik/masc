@@ -154,6 +154,7 @@ let settings_type ~standing ~failed_attempt =
         ; field "required" (req bool) (fun (job : View.job) -> job.required)
         ; field "enabled" (req bool) (fun (job : View.job) -> job.enabled)
         ; field "maxOutputTokens" int (fun (job : View.job) -> job.max_output_tokens)
+        ; field "followsDefault" (req bool) (fun (job : View.job) -> job.follows_default)
         ; field "steps" (all step_type) (fun (job : View.job) -> job.steps)
         ; field "answersNow" position_type (fun (job : View.job) -> job.answers_now)
         ; field "resumesAt" float (fun (job : View.job) -> job.resumes_at)

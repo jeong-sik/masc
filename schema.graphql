@@ -5197,6 +5197,7 @@ type ModelJob {
   required: Boolean!
   enabled: Boolean!
   maxOutputTokens: Int
+  followsDefault: Boolean!
   steps: [ModelStep!]!
   answersNow: ModelPosition
   resumesAt: Float

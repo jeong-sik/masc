@@ -102,8 +102,9 @@ let mandatory_exact_output_lane_violations lanes =
 let mandatory_exact_output_lane_violation_to_string = function
   | Mandatory_lane_missing { lane_id } ->
     Printf.sprintf
-      "lane %S is missing: add [runtime.exact_output_lanes.%s] with a \
-       non-empty slots array (runtime ids)"
+      "lane %S is missing: name an order in [runtime].default for it to follow, \
+       or add [runtime.exact_output_lanes.%s] with a non-empty slots array \
+       (runtime ids)"
       lane_id
       lane_id
   | Mandatory_lane_without_slots { lane_id } ->

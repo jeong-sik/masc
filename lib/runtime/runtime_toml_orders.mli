@@ -59,6 +59,7 @@ type expansion =
 val expand :
   providers:Runtime_schema.provider list ->
   declared_bindings:Runtime_schema.binding list ->
+  default:string option ->
   jobs:Runtime_schema.exact_output_lane_decl list ->
   media:Runtime_schema.media_overrides ->
   Otoml.t ->
@@ -68,7 +69,13 @@ val expand :
     service has no account yet keeps its place with no runtime. An order or a
     media seat is refused when no account that is on answers any of its steps;
     a job is not ({!unanswered_jobs}). An error names the step by its number
-    from 1, as in [runtime.orders.main.steps.2.effort]. *)
+    from 1, as in [runtime.orders.main.steps.2.effort].
+
+    When [default] is an order, a job that names no model follows it, and so
+    does every job of MASC missing from [jobs]
+    ({!Runtime_schema.Follows_default}). One that has to state an output limit
+    ({!Standalone_lane.states_output_limit}) stays missing. When [default] is
+    something else, a job that is on and names no model is refused. *)
 
 val unanswered_jobs : Runtime_schema.config -> Runtime_schema.exact_output_lane_decl list
 (** The jobs that are on and list steps no account that is on answers. A save

@@ -232,8 +232,13 @@ let error_of_order_refusal refusal : Runtime_toml.parse_error =
   | Service_table_unknown service ->
     { path = Runtime_toml_services.service_path service; message = nobody }
   | Job_unanswered job ->
+    let steps =
+      match job.steps with
+      | Own steps -> steps
+      | Follows_default order -> order.steps
+    in
     { path = Runtime_toml_orders.place_path (Runtime_schema.Job job.owner)
-    ; message = Runtime_toml_orders.nobody_answers job.steps
+    ; message = Runtime_toml_orders.nobody_answers steps
     }
   | Step_refused { place; index; step; fault } ->
     let path = Runtime_toml_orders.step_path place index in

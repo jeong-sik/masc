@@ -185,7 +185,7 @@ let query =
         next { order step account runtimeId }
         skipped { order step account standing { state cause } }
         lastAnswered { runtimeId service model effort account at } }
-      jobs { name required enabled maxOutputTokens resumesAt
+      jobs { name required enabled maxOutputTokens followsDefault resumesAt
         steps { refusal calls { account runtimeId } }
         answersNow { step account runtimeId } }
       media { seat step { calls { account runtimeId } } }
@@ -544,7 +544,8 @@ let test_a_step_the_server_goes_past_says_why () =
   in
   with_settings ~text:(with_part (steps "high") (steps "minimal" ^ "\n  " ^ steps "high"))
   @@ fun ~config ~config_path:_ ->
-  let main = settings config |> member "orders" |> named "main" in
+  let settings = settings config in
+  let main = order_of settings "main" in
   match main |> member "steps" |> to_list with
   | [ refused; good ] ->
     (match member "refusal" refused with
@@ -552,6 +553,8 @@ let test_a_step_the_server_goes_past_says_why () =
        check bool ("the reason says what the model takes: " ^ reason) true
          (Astring.String.is_infix ~affix:"takes one of" reason)
      | other -> failf "no reason: %s" (Yojson.Safe.to_string other));
+    check json "a job that follows the order is told the same" (member "refusal" refused)
+      (job_of settings "candle_appraiser" |> member "steps" |> index 0 |> member "refusal");
     check json "nobody runs it, so it has no window" `Null (member "window" refused);
     check
       (list json)
@@ -628,24 +631,28 @@ let test_the_jobs_of_masc_and_of_its_add_ons () =
   @@ fun config ->
   let settings = settings config in
   check
-    (list (pair string (triple bool bool int)))
-    "whether MASC needs it, whether it is on, how many steps it has; not the one of runtime ids"
-    [ "librarian_exact", (false, false, 1)
-    ; "hitl_auto_judge", (true, true, 2)
-    ; "board_attention_exact", (true, true, 1)
-    ; "verifier_exact", (false, true, 0)
-    ; "candle_appraiser", (false, true, 0)
-    ; "workspace_memory_curator", (false, true, 0)
-    ; "quiz/grade", (false, true, 2)
+    (list (pair string (pair (triple bool bool bool) int)))
+    "whether MASC needs it, whether it is on, whether it follows the default order, how many steps \
+     it has; not the one of runtime ids"
+    [ "librarian_exact", ((false, false, false), 1)
+    ; "hitl_auto_judge", ((true, true, false), 2)
+    ; "board_attention_exact", ((true, true, false), 1)
+    ; "verifier_exact", ((false, true, true), 1)
+    ; "candle_appraiser", ((false, true, true), 1)
+    ; "workspace_memory_curator", ((false, true, true), 1)
+    ; "quiz/grade", ((false, true, false), 2)
     ]
     (settings
      |> member "jobs"
      |> to_list
      |> List.map (fun job ->
        ( job |> member "name" |> to_string
-       , ( job |> member "required" |> to_bool
-         , job |> member "enabled" |> to_bool
+       , ( ( job |> member "required" |> to_bool
+           , job |> member "enabled" |> to_bool
+           , job |> member "followsDefault" |> to_bool )
          , job |> member "steps" |> to_list |> List.length ) )));
+  check json "one that follows is answered where the default order is" (position "first" first)
+    (job_of settings "candle_appraiser" |> member "answersNow");
   check int "the longest answer a job takes" 4000
     (job_of settings "board_attention_exact" |> member "maxOutputTokens" |> to_int);
   check json "nobody answers one that is off" `Null

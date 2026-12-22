@@ -437,18 +437,22 @@ let remove text ~id =
     }
   in
   let expected_exact (lane : S.exact_output_lane_decl) =
+    let without_its_calls =
+      List.map (fun (answered : S.answered_step) ->
+        { answered with
+          calls =
+            List.filter
+              (fun (call : S.step_call) -> not (String.equal call.account id))
+              answered.calls
+        })
+    in
     { lane with
       slot_ids = others lane.slot_ids
     ; steps =
-        List.map
-          (fun (answered : S.answered_step) ->
-             { answered with
-               calls =
-                 List.filter
-                   (fun (call : S.step_call) -> not (String.equal call.account id))
-                   answered.calls
-             })
-          lane.steps
+        (match lane.steps with
+         | Own steps -> Own (without_its_calls steps)
+         | Follows_default order ->
+           Follows_default { order with steps = without_its_calls order.steps })
     }
   in
   let expected_media =

@@ -27,6 +27,16 @@ let equal (left : t) (right : t) = left = right
 (* Read back through [to_id], so no id is spelled a second time. *)
 let of_id id = List.find_opt (fun lane -> String.equal (to_id lane) id) all
 
+(* The Librarian keeps each HTTP slot's size fact for the output reserve its
+   requests carry (RFC librarian-call-only-proposes §7.4). Without a declared
+   reserve a request carries a provider default no lane value can name, so a
+   fact could outlive a change of it. *)
+let states_output_limit = function
+  | Librarian_memory -> true
+  | Librarian | Hitl_auto_judge | Board_attention | Verifier | Candle_appraiser
+  | Workspace_memory_curator -> false
+;;
+
 type obligation =
   | Required
   | Optional

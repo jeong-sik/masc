@@ -138,7 +138,7 @@ let publish_lane ?(official_clients = []) ?(max_output_tokens = Some 4_096) ?run
       ~lanes:
         [ { Runtime_schema.owner = Option.get (Runtime_schema.exact_lane_owner_of_key (Worker.For_testing.lane_id))
           ; enabled = true
-          ; steps = []
+          ; steps = Own []
           ; slot_ids = slot_ids @ official_clients
           ; max_output_tokens; thinking = None
           }

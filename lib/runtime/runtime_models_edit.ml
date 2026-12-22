@@ -109,7 +109,7 @@ type plan =
   ; comments_lost : bool
   }
 
-(* A job the file has a table for. *)
+(* A job the file says something of ({!states_nothing}). *)
 type job =
   { owner : Schema.exact_lane_owner
   ; enabled : bool
@@ -124,6 +124,14 @@ type job =
 (* A media seat the file fills. [None] for one that names a runtime id, which
    no change writes. *)
 type seat = Schema.media_seat * Schema.order_step option [@@deriving eq]
+
+(* The job is on and follows the default order, as one without a table does. *)
+let states_nothing (job : job) =
+  job.enabled
+  && Option.is_none job.steps
+  && Option.is_none job.max_output_tokens
+  && not job.names_runtimes
+;;
 
 (* What the changes made so far come to. [config] holds the accounts, the
    services and the routes as they stand, and the lanes the file writes by
@@ -432,11 +440,6 @@ let set_job ~job ~steps ~enabled ~max_output_tokens state =
         ; names_runtimes = false
         }
   in
-  let takes_steps_out =
-    match steps with
-    | Some None -> true
-    | Some (Some _) | None -> false
-  in
   let steps = changed (Option.equal (List.equal Schema.equal_order_step)) known.steps steps in
   let enabled = changed Bool.equal known.enabled enabled in
   let max_output_tokens =
@@ -454,14 +457,7 @@ let set_job ~job ~steps ~enabled ~max_output_tokens state =
   if Option.is_none steps && Option.is_none enabled && Option.is_none max_output_tokens
   then Ok (state, Some [])
   else (
-    (* The loader refuses the table of a job that is on and names nobody to
-       call, so a table with nothing else to say goes with the steps. *)
-    let leaves =
-      takes_steps_out
-      && after.enabled
-      && Option.is_none after.max_output_tokens
-      && not after.names_runtimes
-    in
+    let leaves = states_nothing after in
     let+ text =
       if leaves
       then remove_section state.text ~path
@@ -967,19 +963,22 @@ let stated_order (order : Schema.order) : order =
   { id = order.id; steps = stated_steps order.steps; max_context = order.max_context }
 ;;
 
-let stated_job (job : Schema.exact_output_lane_decl) : job =
+let stated_job (job : Schema.exact_output_lane_decl) : job option =
   let steps, lists_ids =
-    match Schema.models_of_job job with
-    | Steps steps -> Some (stated_steps steps), false
-    | Runtime_ids _ -> None, true
-    | No_model -> None, false
+    match job.steps, job.slot_ids with
+    | Own (_ :: _ as steps), _ -> Some (stated_steps steps), false
+    | Own [], _ :: _ -> None, true
+    | Own [], [] | Follows_default _, _ -> None, false
   in
-  { owner = job.owner
-  ; enabled = job.enabled
-  ; max_output_tokens = job.max_output_tokens
-  ; steps
-  ; names_runtimes = lists_ids || Option.is_some job.thinking
-  }
+  let stated =
+    { owner = job.owner
+    ; enabled = job.enabled
+    ; max_output_tokens = job.max_output_tokens
+    ; steps
+    ; names_runtimes = lists_ids || Option.is_some job.thinking
+    }
+  in
+  if states_nothing stated then None else Some stated
 ;;
 
 let stated_seat media seat : seat option =
@@ -1005,7 +1004,7 @@ let state_of ~text (config : Schema.config) =
   { text
   ; config = without_order_lanes config
   ; orders = List.map stated_order config.orders.declared
-  ; jobs = List.map stated_job config.exact_output_lane_decls
+  ; jobs = List.filter_map stated_job config.exact_output_lane_decls
   ; seats = List.filter_map (stated_seat config.media) Schema.all_of_media_seat
   }
 ;;

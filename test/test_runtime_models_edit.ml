@@ -195,7 +195,10 @@ let settings text =
       (fun (job : Schema.exact_output_lane_decl) ->
          ( Schema.exact_lane_key job.owner
          , (job.enabled, job.max_output_tokens)
-         , (written job.steps, job.slot_ids) ))
+         , ( (match job.steps with
+              | Own steps -> None, written steps
+              | Follows_default order -> Some order.id, written order.steps)
+           , job.slot_ids ) ))
       config.exact_output_lane_decls
   in
   ( (accounts, services)
@@ -292,6 +295,9 @@ let one_of_each : (string * Edit.change list) list =
                ])
           ~max_output_tokens:(Some 8000)
       ] )
+  ; "a job that follows the default, turned off", [ set_job "candle_appraiser" ~enabled:false ]
+  ; ( "a limit for a job that follows the default"
+    , [ set_job "librarian_exact" ~max_output_tokens:(Some 4000) ] )
   ; ( "a job of an add-on, not on yet"
     , [ set_job "operator-quiz/author" ~steps:(Some [ step "own" "small" ]) ~enabled:false ] )
   ; ( "a model for a media seat"
@@ -372,6 +378,12 @@ let test_a_change_is_taken_back () =
     (made_and_taken_back file_with_a_runtime)
     [ "a Keeper that called one runtime", [ assign [ "keeper-z" ] (Some "main") ]
     ; "a default that calls one runtime", [ Set_default "own.qwen" ]
+    ];
+  List.iter
+    (made_and_taken_back file_with_jobs)
+    [ "a job that follows the default again", [ set_job "librarian_exact" ~steps:None ]
+    ; ( "one that leaves nothing to say"
+      , [ set_job "verifier_exact" ~steps:None ~enabled:true ] )
     ]
 ;;
 
@@ -1128,7 +1140,7 @@ let test_a_save_is_on_the_revision_it_was_made_on () =
       match edit ~on:file narrow with
       | Ok { receipt; undo; comments_lost; unapplied } ->
         check bool "no comment is lost" false comments_lost;
-        check (list string) "nothing waits outside the file" [] unapplied;
+        check int "a process that serves no internal job says so" 1 (List.length unapplied);
         check
           string
           "the receipt names the text on disk"
@@ -1234,8 +1246,11 @@ let test_a_job_needs_the_seats_of_its_clients () =
         ; "second.claude-opus-5-6-high"
         ]
       ]
-      (List.map
-         (fun (job : Schema.exact_output_lane_decl) -> job.slot_ids)
+      (List.filter_map
+         (fun (job : Schema.exact_output_lane_decl) ->
+            match job.steps with
+            | Own (_ :: _) -> Some job.slot_ids
+            | Own [] | Follows_default _ -> None)
          (loaded (read ())).exact_output_lane_decls))
 ;;
 

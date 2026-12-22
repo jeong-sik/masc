@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 
+import { graphqlOperation } from '../../test-support/graphql-request'
 import { html } from '../../lib/html'
 import { render } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -19,11 +20,6 @@ function jsonResponse(body: unknown, status = 200): Response {
 
 async function flushUi(ms = 25): Promise<void> {
   await new Promise(resolve => setTimeout(resolve, ms))
-}
-
-function graphqlOp(url: string): string | null {
-  if (!url.includes('/graphql?')) return null
-  return new URL(url, 'http://localhost').searchParams.get('operationName')
 }
 
 function prompt(key: string, effective: string, source: 'FILE' | 'OVERRIDE' = 'FILE') {
@@ -149,7 +145,7 @@ function serve(options: Serve | Serve['answer']) {
       posts.push({ url, body })
       return answer(url, body)
     }
-    const op = graphqlOp(url)
+    const op = graphqlOperation(url, init)
     if (op === 'PromptsTabCatalogQuery') {
       reads.push('/api/v1/prompts')
       return jsonResponse({ data: { prompts: catalog } })
@@ -177,7 +173,7 @@ function failReadsAfterWrite(url: string) {
   globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     if (init?.method === 'POST') wrote = true
     const raw = String(input)
-    const op = graphqlOp(raw)
+    const op = graphqlOperation(raw)
     const presetShowName = op === 'PresetDetailQuery'
       ? (JSON.parse(new URL(raw, 'http://localhost').searchParams.get('variables') ?? '{}') as { name?: string }).name
       : undefined

@@ -387,6 +387,15 @@ let spawn_with
           ~finally:(fun () -> on_finish finish_outcome)
           (fun () -> complete ?usage outcome output))
     in
+    let finish_uncertain uncertainty =
+      finish_run
+        ~finish_outcome:Terminalization_persistence_uncertain
+        (Exact_lane_run_registry.Failed
+           { code = "terminalization_persistence_uncertain"
+           ; detail = Printexc.to_string uncertainty
+           })
+        `Null
+    in
     let run_judge () =
     let execution_outcome =
       with_outcome_sink observed_outcome
@@ -427,11 +436,7 @@ let spawn_with
         `Uncertain uncertainty
       | Exact_terminalization_rejected rejection ->
         `Rejected rejection
-      | exn ->
-        (* The server goes on without this judge. Unless it is marked, the
-           approval says until the next start that it is being judged. *)
-        Eio.Cancel.protect (fun () -> observe_persistence_uncertainty entry);
-        `Uncertain exn
+      | exn -> `Raised exn
     in
     match execution_outcome with
     | `Completed ->
@@ -496,14 +501,16 @@ let spawn_with
            { code = "terminalization_rejected"; detail })
         `Null
     | `Uncertain uncertainty ->
-      finish_run
-        ~finish_outcome:Terminalization_persistence_uncertain
-        (Exact_lane_run_registry.Failed
-           { code = "terminalization_persistence_uncertain"
-           ; detail = Printexc.to_string uncertainty
-           })
-        `Null;
+      finish_uncertain uncertainty;
       raise uncertainty
+    | `Raised exn ->
+      (* The server goes on without this judge. Unless it is marked, the
+         approval says until the next start that it is being judged. *)
+      Fun.protect
+        ~finally:(fun () -> finish_uncertain exn)
+        (fun () ->
+           Eio.Cancel.protect (fun () -> observe_persistence_uncertainty entry));
+      raise exn
     in
     (* The judge runs on the server's switch, where an exception that escapes
        its fiber ends the server. It ends this judgment instead. Only a

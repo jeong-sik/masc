@@ -1598,7 +1598,9 @@ song or interrupted spot resets it. The station adds up speech in playout
 order and keeps the total across restarts, excluding time off air. After
 an upgrade from a version without a saved total, counting starts at the
 last confirmed announcement. Both settings are positive integers. The station keeps playing while the new introduction
-renders. Hosts, listener requests, conversations, readings, stage work,
+renders. A song keeps one wording and one recording of its introduction for the
+day, so an opening that closes early does not pay for another.
+Hosts, listener requests, conversations, readings, stage work,
 timed spots and ready reports keep priority. The introduction and song must
 fit before programme change or local midnight. Removing the file withdraws
 unplayed introductions. An announced song survives removal and restart unless

@@ -46,6 +46,10 @@ let aliases path resolved =
   let absolute = if Filename.is_relative path then Filename.concat (Sys.getcwd ()) path else path in
   observe [] absolute resolved []
 
+let alias ~path ~resolved =
+  {path; resolved = Some resolved; parents = aliases path resolved;
+   version = Version.version_of_stats (Unix.stat resolved)}
+
 let read ?resolved path =
   let source = match resolved with Some name -> name | None -> Unix.realpath path in
   let aliases = aliases path source in

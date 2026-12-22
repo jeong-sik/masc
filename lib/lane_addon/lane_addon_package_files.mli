@@ -11,6 +11,10 @@ val read : ?resolved:string -> string -> t * string
     A missing file raises [Unix.Unix_error]. An interrupted read raises
     [End_of_file]. Non-regular inputs raise [Unix.Unix_error]. *)
 
+val alias : path:string -> resolved:string -> t
+(** Bind a workspace-checked path spelling to its approved physical file.
+    Do not reopen the original name for contents. *)
+
 val same_tree : t list -> bool
 (** All shared parent names referred to the same directories when opening
     the files, even if their names moved back before the final check. *)

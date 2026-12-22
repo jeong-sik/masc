@@ -25,8 +25,8 @@ module Types = Keeper_memory_os_types
 
 let keeper_id = "keeper-a"
 let session = "session-1"
-let fast = "openrouter.fast"
-let wide = "openrouter.wide"
+let fast = "openrouter.z-ai-glm-5.3-flash"
+let wide = "openrouter.deepseek-deepseek-v4-flash"
 let prompt = "You keep one Keeper's Memory."
 let other_prompt = "Keep this Keeper's Memory, with a date on every event."
 let schema = `Assoc [ "type", `String "object" ]
@@ -61,11 +61,11 @@ let runtime_toml ~endpoint lane =
   in
   Printf.sprintf
     {|[runtime]
-default = "openrouter.fast"
+default = "main"
 %s[runtime.exact_output_lanes.board_attention_exact]
-slots = ["openrouter.fast"]
+slots = ["openrouter.z-ai-glm-5.3-flash"]
 [runtime.exact_output_lanes.hitl_auto_judge]
-slots = ["openrouter.fast"]
+slots = ["openrouter.z-ai-glm-5.3-flash"]
 [providers.openrouter]
 protocol = "openai-compatible-http"
 endpoint = "%s"
@@ -74,16 +74,16 @@ exact-body-timeout-s = 60.0
 [providers.openrouter.credentials]
 type = "env"
 key = "OPENROUTER_API_KEY"
-[models.fast]
-api-name = "z-ai/glm-5.3-flash"
+[runtime.orders.main]
+steps = [{ service = "openrouter", model = "z-ai/glm-5.3-flash" }]
+[runtime.orders.wide]
+steps = [{ service = "openrouter", model = "deepseek/deepseek-v4-flash" }]
+[runtime.services.openrouter.models."z-ai/glm-5.3-flash"]
 tools-support = true
 max-context = 128000
-[models.wide]
-api-name = "deepseek/deepseek-v4-flash"
+[runtime.services.openrouter.models."deepseek/deepseek-v4-flash"]
 tools-support = true
 max-context = 400000
-[openrouter.fast]
-[openrouter.wide]
 |}
     librarian
     endpoint

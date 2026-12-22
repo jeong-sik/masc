@@ -9,22 +9,20 @@ open Masc
 let runtime_toml =
   {|
 [runtime]
-default = "p.m1"
+default = "main"
 
 [providers.p]
 display-name = "P"
 protocol = "openai-compatible-http"
 endpoint = "http://127.0.0.1:1"
+max-concurrent = 1
 
-[models.m1]
-api-name = "m1"
+[runtime.orders.main]
+steps = [{ service = "p", model = "m1" }]
+
+[runtime.services.p.models.m1]
 max-context = 8192
 tools-support = true
-streaming = true
-
-[p.m1]
-is-default = true
-max-concurrent = 1
 |}
 ;;
 
@@ -98,7 +96,7 @@ let with_broadcast ~toml test =
        | Ok meta -> ignore (Keeper_registry.For_testing.register ~base_path "alpha" meta)
        | Error error -> failf "meta fixture: %s" error);
       let candidate =
-        match Runtime.get_runtime_by_id "p.m1" with
+        match Runtime.get_runtime_by_id (Runtime.get_default_runtime_id ()) with
         | Some (runtime : Runtime_instance.t) -> runtime.candidate_backpressure
         | None -> fail "the default runtime is not loaded"
       in
@@ -182,15 +180,19 @@ let test_moved_rests_announce_their_keepers () =
    | Error `Timeout -> ())
 ;;
 
+(* A model the shipped file puts in the pool the report calls "3p". *)
+let third_party_model = "claude-sonnet-5-5-high"
+
 let test_model_wait_announcements () =
   let module U = Runtime_provider_usage_window in
+  let runtime_id = "p." ^ third_party_model in
   let toml base_path =
     let file = Filename.concat base_path "account.json" in
     Out_channel.with_open_bin file (fun oc ->
       output_string oc (Masc_test_deps.antigravity_oauth_fixture "model-announcements"));
     Printf.sprintf
       {|[runtime]
-default = "p.m1"
+default = "main"
 
 [providers.p]
 protocol = "acp"
@@ -198,17 +200,16 @@ driver = "antigravity"
 command = "/usr/bin/true"
 credentials = { type = "file", path = %S }
 
-[models.m1]
-api-name = "custom-model"
-max-context = 8192
+[runtime.orders.main]
+steps = [{ service = "antigravity", model = %S }]
 
-[p.m1]
-antigravity-quota-pool = "3p"
-|} file
+[runtime.services.antigravity.models.%s]
+max-context = 8192
+|} file third_party_model third_party_model
   in
   with_broadcast ~toml @@
   fun ~clock ~candidate:_ ~heard:_ ~standings:_ ~expect_row ~expect_standing ~expect_alert ->
-  let scope = Option.get (Runtime.quota_scope_of_runtime_id "p.m1") in
+  let scope = Option.get (Runtime.quota_scope_of_runtime_id runtime_id) in
   let now = Eio.Time.now clock in
   let report =
     let wire = Yojson.Safe.from_string
@@ -235,7 +236,7 @@ antigravity-quota-pool = "3p"
   expect "the first restored reading holds this model";
   (match expect_alert "held" with
    | Server_runtime_alerts.Raised (No_callable_candidate { release_runtime_id; _ }) ->
-     check string "held runtime" "p.m1" release_runtime_id
+     check string "held runtime" runtime_id release_runtime_id
    | _ -> fail "the model wait did not raise the assignment alert");
   U.record ~scope ~observed_at:now (spent (rest_retry_after_s /. 2.));
   expect "the next reading shortens its wait";

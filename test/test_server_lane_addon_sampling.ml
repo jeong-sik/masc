@@ -71,17 +71,17 @@ let test_captured_binding_survives_same_id_reload () =
     write path (Printf.sprintf {|[providers.snapshot]
 protocol="openai-compatible-http"
 endpoint="http://127.0.0.1:%d/%s"
-[models.sample]
-api-name="snapshot-model"
-max-context=4096
-temperature=%g
-[ snapshot.sample ]
 [runtime]
-default="snapshot.sample"
+default="main"
+[runtime.orders.main]
+steps=[{service="snapshot",model="snapshot-model",temperature=%g}]
+[runtime.services.snapshot.models.snapshot-model]
+max-context=4096
+tools-support=false
 |} port endpoint temperature);
     require (Runtime.init_default ~config_path:path) in
   load "before" 0.25;
-  let captured = match Runtime.get_runtime_by_id "snapshot.sample" with Some value -> value | None -> fail "runtime missing" in
+  let captured = match Runtime.get_runtime_by_id (Runtime.get_default_runtime_id ()) with Some value -> value | None -> fail "runtime missing" in
   load "after" 0.75;
   let text_params = {params with messages=[{S.role=S.User;content=S.Text {type_="text";text="test snapshot"}}]} in
   ignore (require (Server_lane_addon_sampling.For_testing.attempt_captured ~sw ~net:env#net captured text_params));
@@ -180,29 +180,34 @@ let test_actual_http_route_and_durable_sampling ?(primary_reply=`Bad_request) ?(
   let catalog = require (Llm_provider.Model_catalog.load_file catalog_path) in
   (Llm_provider.Catalog_snapshot.publish (Masc_test_deps.admit_catalogs ~models:(Some (catalog)) ~providers:(None)));
   let runtime_path = Filename.concat root "runtime.toml" in
+  let temperature = match fixed_temperature with
+    | Some value -> Printf.sprintf ",temperature=%g" value | None -> "" in
   write runtime_path (Printf.sprintf {|[runtime]
-default="primary.sample"
-[runtime.lanes.analysis]
-candidates=["primary.sample","secondary.sample"]
+default="main"
+[runtime.orders.main]
+steps=[{service="primary",model="sampling-fixture"%s}]
+[runtime.orders.analysis]
+steps=[{service="primary",model="sampling-fixture"%s},{service="secondary",model="sampling-fixture"%s}]
 [providers.primary]
 protocol="openai-compatible-http"
 endpoint="http://127.0.0.1:%d/primary"
 [providers.secondary]
 protocol="openai-compatible-http"
 endpoint="http://127.0.0.1:%d/secondary"
-[models.sample]
-api-name="sampling-fixture"
-%smax-context=200000
+[runtime.services.primary.models.sampling-fixture]
+max-context=200000
 tools-support=false
 streaming=false
-[primary.sample]
-is-default=true
-[secondary.sample]
-|} port port (match fixed_temperature with
-    | Some value -> Printf.sprintf "temperature=%g\n" value | None -> ""));
+[runtime.services.secondary.models.sampling-fixture]
+max-context=200000
+tools-support=false
+streaming=false
+|} temperature temperature temperature port port);
   require (Runtime.init_default ~config_path:runtime_path);
-  let runtime id = match Runtime.get_runtime_by_id id with Some value -> value | None -> fail "fixture runtime missing" in
-  let primary = runtime "primary.sample" and secondary = runtime "secondary.sample" in
+  let runtime account = match List.find_opt
+      (fun (runtime : Runtime_instance.t) -> String.equal runtime.provider.id account) (Runtime.get_runtimes ()) with
+    | Some value -> value | None -> fail "fixture runtime missing" in
+  let primary = runtime "primary" and secondary = runtime "secondary" in
   (match initial_pressure with
    | None -> Runtime_candidate_backpressure.note_rate_limit ~candidate:secondary.candidate_backpressure ~retry_after:None
    | Some `Rate_limit -> Runtime_candidate_backpressure.note_rate_limit ~candidate:primary.candidate_backpressure ~retry_after:None
@@ -285,12 +290,12 @@ max_reply_bytes=4194304
   check string "provider stop reason survives in private retained metadata" "end_turn"
     (member "masc.lane_provider" retained_metadata |> text "stop_reason");
   let host = member "masc.lane_host" retained_metadata in
-  check string "selected concrete runtime is retained" "secondary.sample" (text "runtime_id" host);
+  check string "selected concrete runtime is retained" secondary.id (text "runtime_id" host);
   let failed = member "failed_attempts" host |> Yojson.Safe.Util.to_list in
   check int "only actually attempted failures are retained" (if Option.is_none initial_pressure then 1 else 0)
     (List.length failed);
   if Option.is_none initial_pressure then
-    check string "failed attempt identifies the primary configured runtime" "primary.sample"
+    check string "failed attempt identifies the primary configured runtime" primary.id
       (List.hd failed |> text "runtime_id");
   if diagnostic_write_failure then (
     check bool "diagnostic retention failure remains explicit in the retained outcome" true
@@ -380,17 +385,16 @@ ignored_sampling_parameters=[]
   (Llm_provider.Catalog_snapshot.publish (Masc_test_deps.admit_catalogs ~models:(Some ((require (Llm_provider.Model_catalog.load_file catalog_path)))) ~providers:(None)));
   let runtime_path = Filename.concat root "runtime.toml" in
   let runtime_bytes = {|[runtime]
-default="primary.sample"
+default="main"
 [providers.primary]
 protocol="openai-compatible-http"
 endpoint="http://127.0.0.1:1"
-[models.sample]
-api-name="sampling-fixture"
+[runtime.orders.main]
+steps=[{service="primary",model="sampling-fixture"}]
+[runtime.services.primary.models.sampling-fixture]
 max-context=200000
 tools-support=false
 streaming=false
-[primary.sample]
-is-default=true
 |} in
   write runtime_path runtime_bytes; require (Runtime.init_default ~config_path:runtime_path);
   let manifest = Filename.concat root "lane.toml" in
@@ -462,12 +466,12 @@ max_reply_bytes=4194304
         check int (label ^ " persists no binding") 0 (require (Store.bindings store) |> List.length)) [1;2;3];
       check int (label ^ " starts no worker") 0 (List.length !starts);
       check int (label ^ " invokes no provider") 0 !invocations in
-    declare "model_route=\"primary.sample\"\n"; stable_refusal "absent host factory";
+    declare "model_route=\"main\"\n"; stable_refusal "absent host factory";
     Lane_addon_runtime.register_sampling_factory factory;
     declare ""; stable_refusal "missing route";
     declare "model_route=\"later\"\n"; stable_refusal "unknown route";
     let unchanged_declaration = In_channel.with_open_bin declaration In_channel.input_all in
-    write runtime_path (runtime_bytes ^ "\n[runtime.lanes.later]\ncandidates=[\"primary.sample\"]\n");
+    write runtime_path (runtime_bytes ^ "\n[runtime.orders.later]\nsteps=[{service=\"primary\",model=\"sampling-fixture\"}]\n");
     require (Runtime.init_default ~config_path:runtime_path);
     ignore (reconcile ());
     let rec await predicate = if not (predicate ()) then (Eio.Time.sleep env#clock 0.001; await predicate) in

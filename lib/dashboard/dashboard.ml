@@ -154,10 +154,53 @@ let locks_summary (config : Workspace_utils.config) ~now =
 
 let active_workspace_id = "workspace"
 
+type task_summary =
+  { tasks : Masc_domain.task list
+  ; counts : int Counts.t
+  }
+
+type backlog =
+  | Primary of task_summary
+  | Recovered of int * task_summary
+  | Unavailable
+  | Uninitialized
+
+let read_tasks config =
+  if not (Workspace.is_initialized config) then Uninitialized
+  else
+    match Workspace.read_backlog_observation_with_source_r config with
+    | Error _ -> Unavailable
+    | Ok { observed_backlog; recovered_from } ->
+        let tasks = observed_backlog.tasks in
+        let summary = { tasks; counts = task_counts tasks } in
+        match recovered_from with
+        | None -> Primary summary
+        | Some _ -> Recovered (observed_backlog.version, summary)
+
+let recovery_label version = Printf.sprintf "recovery snapshot r%d" version
+
+let task_evidence config : backlog -> Dashboard_attention.task_evidence = function
+  | Primary { tasks; counts } ->
+      Current { pending_count = status_count counts Status.Todo
+              ; operator_tasks = Operator_task_attention.project ~config tasks }
+  | Recovered (version, _) ->
+      Incomplete (Printf.sprintf "Tasks from %s. Assignments may be stale." (recovery_label version))
+  | Unavailable -> Incomplete "Tasks unavailable. The backlog and its recovery copy could not be read."
+  | Uninitialized -> Incomplete "Tasks unavailable. Workspace is not initialized."
+
+let compact_backlog = function
+  | Primary { tasks; counts } ->
+      Printf.sprintf "%d tasks" (List.length tasks), compact_tasks counts
+  | Recovered (version, { tasks; counts }) ->
+      let source = recovery_label version in
+      Printf.sprintf "%d tasks (%s)" (List.length tasks) source,
+      Printf.sprintf "%s (%s)" (compact_tasks counts) source
+  | Unavailable -> "tasks unavailable", "unavailable"
+  | Uninitialized -> "workspace not initialized", "unavailable"
+
 type work =
   { roster : Dashboard_labels.roster
-  ; tasks : Masc_domain.task list
-  ; counts : int Counts.t
+  ; backlog : backlog
   ; agent_count : int
   ; incomplete_roster : bool
   ; attention : Dashboard_attention.attention_item list
@@ -166,15 +209,12 @@ type work =
 let observe_work config ~now =
   let rows, failures = Workspace.get_active_agent_sources_observed config in
   let roster = Dashboard_labels.roster ~now rows in
-  let tasks = Workspace.get_tasks_safe config in
-  let counts = task_counts tasks in
+  let backlog = read_tasks config in
   let incomplete_roster = failures <> [] in
-  let operator_tasks = Operator_task_attention.project ~config tasks in
   let attention =
-    Dashboard_attention.collect_work ~roster ~incomplete_roster
-      ~pending_count:(status_count counts Status.Todo) ~operator_tasks
+    Dashboard_attention.collect_work ~roster ~incomplete_roster ~tasks:(task_evidence config backlog)
   in
-  { roster; tasks; counts; agent_count = List.length rows; incomplete_roster; attention }
+  { roster; backlog; agent_count = List.length rows; incomplete_roster; attention }
 
 let agents_section now (agents : Masc_domain.agent list) : section =
   let content = agent_lines now agents in
@@ -376,14 +416,20 @@ let generate ?max_bytes (config : Workspace_utils.config) : string =
     in
     [ format_section (messages_section messages) ]
   in
-  let (task_row_list, pending_more) = task_rows work.tasks in
+  let task_row_list, pending_more, empty_tasks =
+    match work.backlog with
+    | Primary { tasks; _ } | Recovered (_, { tasks; _ }) ->
+        let rows, more = task_rows tasks in
+        rows, more, None
+    | Unavailable | Uninitialized -> [], 0, Some "(unavailable)"
+  in
   let tempo = Tempo.get_tempo () in
   let footer =
     Printf.sprintf "-- Tempo: %.0fs | Locks: %s"
       tempo.Tempo.current_interval_s (locks_summary config ~now)
   in
   Dashboard_section.render_with_tasks ~min_border_length:(min_border_length ())
-    ?max_bytes ~before:(header :: before_tasks) ~after:(after_tasks @ [footer])
+    ?max_bytes ?empty_tasks ~before:(header :: before_tasks) ~after:(after_tasks @ [footer])
     ~pending_more task_row_list
 
 let generate_compact (config : Workspace_utils.config) : string =
@@ -391,6 +437,7 @@ let generate_compact (config : Workspace_utils.config) : string =
   let work = observe_work config ~now in
   let workspace_id = active_workspace_id in
   let agents = work.roster in
+  let total, breakdown = compact_backlog work.backlog in
   let coverage = if work.incomplete_roster then " (partial)" else "" in
   (* Keeper phase summary *)
   let keeper_entries = Keeper_registry.all ~base_path:config.base_path () in
@@ -405,12 +452,11 @@ let generate_compact (config : Workspace_utils.config) : string =
   let attention_line = Dashboard_attention.compact_summary work.attention in
   String.concat "\n"
     [
-      Printf.sprintf "MASC [%s workspace] %d agents / %d tasks"
-        workspace_id work.agent_count (List.length work.tasks);
+      Printf.sprintf "MASC [%s workspace] %d agents / %s" workspace_id work.agent_count total;
       Printf.sprintf "ATTENTION: %s" attention_line;
       Printf.sprintf "AGENTS%s: %d working / %d idle / %d stuck / %d listed without liveness | TASKS: %s" coverage
         (List.length agents.working) (List.length agents.idle) (List.length agents.stuck)
-        (List.length agents.listed) (compact_tasks work.counts);
+        (List.length agents.listed) breakdown;
       let guard_violations =
         Otel_metric_store.metric_total Otel_metric_store.metric_fsm_guard_violation |> int_of_float
       in

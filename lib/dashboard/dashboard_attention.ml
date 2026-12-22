@@ -73,21 +73,24 @@ let detect_operator_tasks (items : Operator_task_attention.item list)
 
 (* ===== Main Collection ===== *)
 
-let collect_work ~(roster : Dashboard_labels.roster) ~incomplete_roster ~pending_count ~operator_tasks =
+type task_evidence =
+  | Current of { pending_count : int; operator_tasks : Operator_task_attention.item list }
+  | Incomplete of string
+
+let collect_work ~(roster : Dashboard_labels.roster) ~incomplete_roster ~tasks =
+  let gap summary = { severity = Warning; summary; suggested_tool = "masc_status" } in
   let coverage =
-    if incomplete_roster then
-      [ { severity = Warning
-        ; summary = "Agent roster incomplete. Some sources could not be read."
-        ; suggested_tool = "masc_status"
-        } ]
+    if incomplete_roster then [gap "Agent roster incomplete. Some sources could not be read."]
     else []
   in
-  let items =
-    List.map stuck_item roster.stuck
-    @ coverage
-    @ idle_with_pending ~idle_count:(List.length roster.idle) ~pending_count
-    @ detect_operator_tasks operator_tasks
+  let work =
+    match tasks with
+    | Incomplete message -> [gap message]
+    | Current { pending_count; operator_tasks } ->
+        idle_with_pending ~idle_count:(List.length roster.idle) ~pending_count
+        @ detect_operator_tasks operator_tasks
   in
+  let items = List.map stuck_item roster.stuck @ coverage @ work in
   List.stable_sort
     (fun a b -> Int.compare (severity_order a.severity) (severity_order b.severity))
     items
@@ -103,7 +106,8 @@ let collect ~now ~operator_tasks snapshots =
       count + List_util.count_if (fun (task : Masc_domain.task) ->
         task.task_status = Masc_domain.Todo) snapshot.tasks) 0 snapshots
   in
-  collect_work ~roster:(roster ~now agents) ~pending_count ~operator_tasks ~incomplete_roster:false
+  collect_work ~roster:(roster ~now agents) ~incomplete_roster:false
+    ~tasks:(Current { pending_count; operator_tasks })
 
 (** Format attention items as content lines for a dashboard section. Items
     are sorted by severity, so neighbours often share one suggested action. A

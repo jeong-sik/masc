@@ -55,11 +55,12 @@ let fit ?max_rows ?room ~pending_more rows =
 let tasks ?max_rows ~pending_more rows =
   { task_section with content = fit ?max_rows ~pending_more rows }
 
-let render_with_tasks ~min_border_length ?max_bytes ~before ~after ~pending_more rows =
+let render_with_tasks ~min_border_length ?max_bytes ?(empty_tasks = task_section.empty_msg)
+    ~before ~after ~pending_more rows =
   let top, bottom = frame ~min_border_length task_section.title in
   let first = String.concat "\n\n" (before @ [top]) in
   let last = String.concat "\n\n" (bottom :: after) in
   let room =
     Option.map (fun limit -> max 0 limit - String.length first - String.length last) max_bytes
   in
-  render (first, last) ~empty_msg:task_section.empty_msg (fit ?room ~pending_more rows)
+  render (first, last) ~empty_msg:empty_tasks (fit ?room ~pending_more rows)

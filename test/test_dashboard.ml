@@ -142,6 +142,41 @@ let test_generate_partial_records () =
   Alcotest.(check bool) "no record details" false
     (contains full "private-agent.json" || contains compact "private-agent.json")
 
+let damage_backlog config =
+  Lib.Workspace.write_json config (Lib.Workspace.backlog_path config) (`List []);
+  Lib.Workspace.invalidate_backlog_cache config
+
+let test_recovered_tasks () =
+  with_workspace @@ fun config ->
+  let module W = Lib.Workspace in
+  ignore (W.add_task config ~title:"preserved-task" ~priority:1 ~description:"recoverable");
+  let version = (W.read_backlog config).version in
+  damage_backlog config;
+  let compact = Dashboard.generate_compact config in
+  let full = Dashboard.generate config in
+  let label = Printf.sprintf "recovery snapshot r%d" version in
+  Alcotest.(check bool) "the compact count names the recovered revision" true
+    (contains compact label && contains compact "1 pending");
+  Alcotest.(check bool) "recovered tasks retain their source" true
+    (contains full label && contains full "preserved-task");
+  Alcotest.(check bool) "the alert survives a tight task budget" true
+    (contains (Dashboard.generate config ~max_bytes:1) label);
+  Alcotest.(check bool) "display does not repair the primary" true (Result.is_error (W.read_backlog_r config))
+
+let test_unavailable_tasks () =
+  with_workspace @@ fun config ->
+  let module W = Lib.Workspace in
+  damage_backlog config;
+  W.write_json config (W.backlog_recovery_path config) (`List []);
+  let compact = Dashboard.generate_compact config in
+  let full = Dashboard.generate config in
+  Alcotest.(check bool) "missing evidence cannot give a zero count" true
+    (contains compact "tasks unavailable" && not (contains compact "0 tasks"));
+  Alcotest.(check bool) "other sections survive" true
+    (contains full "Tasks unavailable" && not (contains full "(no tasks)") && contains full "Locks:");
+  Alcotest.(check bool) "no storage path in the warning" false
+    (contains full config.base_path || contains compact config.base_path)
+
 let test_generate_full () =
   with_workspace @@ fun config ->
   let output = Dashboard.generate config in
@@ -377,6 +412,8 @@ let generate_tests = [
   "generate full", `Quick, test_generate_full;
   "held, expired and malformed leases", `Quick, test_generate_lock_evidence;
   "task status counts", `Quick, test_generate_task_states;
+  "recoverable backlog", `Quick, test_recovered_tasks;
+  "unavailable backlog", `Quick, test_unavailable_tasks;
   "roster record failure", `Quick, test_generate_partial_records;
   "incomplete runtime roster", `Quick, test_generate_roster_failure;
 ]

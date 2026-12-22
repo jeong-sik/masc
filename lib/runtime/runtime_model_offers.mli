@@ -1,8 +1,8 @@
 (** The models a step may name at a service, for a screen to offer.
 
     The catalog lists the models of an HTTP service and those it suggests to
-    Claude Code and Codex. It says nothing of what the clients spoken to over
-    ACP carry, so those offer what the file describes. *)
+    Claude Code and Codex. {!Runtime_model_services} lists those of the clients
+    spoken to over ACP. *)
 
 type t =
   { model : string
@@ -17,4 +17,4 @@ type t =
   }
 
 val of_service : Llm_provider.Catalog_snapshot.t -> Runtime_schema.service -> t list
-(** In the catalog's order, then what only the file describes. *)
+(** In the order they are listed, then what only runtime.toml describes. *)

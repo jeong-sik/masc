@@ -341,6 +341,10 @@ let one_of_each : (string * Edit.change list) list =
     , [ set_job "operator-quiz/author" ~steps:(Some [ step "own" "small" ]) ~enabled:false ] )
   ; ( "a model for a media seat"
     , [ Set_media { seat = Reads_images; step = Some (step "own" "big/model:1") } ] )
+  ; ( "an account without a word for it"
+    , [ Set_account
+          { account = "second"; enabled = None; label = Some ""; max_concurrent = None }
+      ] )
   ; "no cap", [ Set_context_cap None ]
   ; ( "several at once"
     , [ Set_order { id = "night"; steps = [ step "own" "small" ]; max_context = None }
@@ -569,7 +573,9 @@ let test_a_change_is_the_same_in_json () =
          check bool "and is the same one" true (read = change)
        | Ok _ -> fail "one change came back as several"
        | Error message -> failf "%s: %s" (Yojson.Safe.to_string json) message)
-    (List.concat_map snd one_of_each @ undos)
+    (Edit.Disconnect_account { account = "second"; with_steps = true }
+     :: List.concat_map snd one_of_each
+     @ undos)
 ;;
 
 let test_a_key_nobody_knows_is_refused () =
@@ -1130,6 +1136,170 @@ steps = [{ service = "own", model = "small" }]
        ~path:"runtime.services.own")
 ;;
 
+(* --- Accounts that come and go --- *)
+
+let new_account ~text service entry =
+  match Runtime_model_services.find (Runtime_service.of_name service) with
+  | None -> failf "masc connects no %s" service
+  | Some row ->
+    (match Runtime_new_account.of_service (loaded text) row ~label:None entry with
+     | Ok account -> account
+     | Error detail -> failf "no account of %s: %s" service detail)
+;;
+
+let accounts_of_service text service =
+  List.find_map
+    (fun (known : Schema.service) ->
+       if Runtime_service.equal known.name service
+       then Some (Schema.show_service_accounts known.accounts)
+       else None)
+    (loaded text).orders.services
+;;
+
+let answered_by accounts = Some (Schema.show_service_accounts accounts)
+
+let test_a_new_account_answers_last () =
+  let one_codex =
+    file ^ {|
+[providers.codex]
+protocol = "codex-app-server"
+command = "codex"
+|}
+  in
+  let call : Edit.call = { order = "main"; model = "deepseek-flash"; effort = Some High } in
+  List.iter
+    (fun (label, text, service, (entry : Runtime_new_account.entry), call, accounts) ->
+       let account = new_account ~text service entry in
+       match Edit.connect ~content:text (loaded text) { account; call } with
+       | Error refusals -> failf "%s was refused: %s" label (refusals_text refusals)
+       | Ok plan ->
+         check (option string) label (answered_by accounts)
+           (accounts_of_service plan.text (Runtime_service.of_name service));
+         let steps = List.length (steps_of plan.text "main") in
+         check int (label ^ ", and is called where it was asked to")
+           (if Option.is_none call then 2 else 3)
+           steps;
+         let back = planned ~text:plan.text (Option.get plan.undo) in
+         check bool (label ^ ", and is taken back") true (settings back.text = settings text))
+    [ ( "behind the two the file puts in order"
+      , file
+      , "claude-code"
+      , Login_home "/nowhere/third"
+      , None
+      , Schema.In_order [ "first"; "second"; "claude-code" ] )
+    ; ( "behind the one the file did not have to name"
+      , one_codex
+      , "codex"
+      , Login_home "/nowhere/two"
+      , None
+      , Schema.In_order [ "codex"; "codex-2" ] )
+    ; ( "alone for a new service"
+      , file
+      , "deepseek"
+      , Key_variable "MASC_TEST_NOBODY_SETS_THIS"
+      , Some call
+      , Schema.Only "deepseek" )
+    ];
+  match
+    Edit.connect
+      ~content:file
+      (loaded file)
+      { account = new_account ~text:file "claude-code" Unstated; call = None }
+  with
+  | Error [ Already_connected "first" ] -> ()
+  | Error refusals -> failf "the login of the first was refused otherwise: %s" (refusals_text refusals)
+  | Ok _ -> fail "one login became two accounts"
+;;
+
+let test_an_account_leaves () =
+  let leaves account ~with_steps = [ Edit.Disconnect_account { account; with_steps } ] in
+  let gone = planned (leaves "first" ~with_steps:false) in
+  check (option string) "the other one still answers"
+    (answered_by (In_order [ "second" ]))
+    (accounts_of_service gone.text claude);
+  check bool "no order changes" true (steps_of gone.text "main" = steps_of file "main");
+  check bool "no change brings a login back" true (gone.undo = None);
+  refused "the only account of two orders" (leaves "own" ~with_steps:false)
+    [ Nobody_answers { place = Order "main"; step = Some 1 }
+    ; Nobody_answers { place = Order "spare"; step = Some 0 }
+    ; Nobody_answers { place = Order "spare"; step = None }
+    ];
+  refused "with its steps, it leaves an order empty" (leaves "own" ~with_steps:true)
+    [ Nobody_answers { place = Order "spare"; step = None } ];
+  let opus = step "claude-code" "claude-opus-5-6" in
+  let shared =
+    (planned
+       [ Set_order
+           { id = "spare"
+           ; steps =
+               [ step "own" "small"
+               ; { opus with accounts = Some [ "second"; "first" ] }
+               ; { opus with accounts = Some [ "first" ] }
+               ]
+           ; max_context = None
+           }
+       ])
+      .text
+  in
+  let left = (planned ~text:shared (leaves "own" ~with_steps:true)).text in
+  check (list step_testable) "the steps it alone answered are gone"
+    [ { opus with accounts = Some [ "second"; "first" ] }; { opus with accounts = Some [ "first" ] } ]
+    (steps_of left "spare");
+  check bool "and what the file said of its models" false
+    (Toml_line_editor.has_table left ~path:"runtime.services.own.models.small");
+  let left = (planned ~text:shared (leaves "first" ~with_steps:true)).text in
+  check (list step_testable) "a step that names it calls the others it names"
+    [ step "own" "small"; { opus with accounts = Some [ "second" ] } ]
+    (steps_of left "spare");
+  let off =
+    (planned
+       [ Set_order { id = "spare"; steps = [ opus ]; max_context = None }; turned "own" false ])
+      .text
+  in
+  refused ~text:off "one that is off, whose service nobody else has" (leaves "own" ~with_steps:false)
+    [ Nobody_answers { place = Order "main"; step = Some 1 } ];
+  let left = (planned ~text:off (leaves "own" ~with_steps:true)).text in
+  check int "its step goes with it" 1 (List.length (steps_of left "main"))
+;;
+
+let test_an_account_leaves_the_jobs_and_the_seats () =
+  let opus = step "claude-code" "claude-opus-5-6" in
+  let small = step "own" "small" in
+  let text =
+    (planned
+       [ Set_order { id = "main"; steps = [ opus ]; max_context = None }
+       ; Set_order { id = "spare"; steps = [ opus ]; max_context = None }
+       ; set_job "librarian_exact" ~steps:(Some [ small; opus ])
+       ; set_job "hitl_auto_judge" ~steps:(Some [ small ])
+       ; Set_media { seat = Reads_images; step = Some small }
+       ])
+      .text
+  in
+  let leaves ~with_steps = [ Edit.Disconnect_account { account = "own"; with_steps } ] in
+  refused ~text "the only account of two jobs and a seat" (leaves ~with_steps:false)
+    [ Nobody_answers { place = Job (Builtin Librarian); step = Some 0 }
+    ; Nobody_answers { place = Job (Builtin Hitl_auto_judge); step = Some 0 }
+    ; Nobody_answers { place = Seat Reads_images; step = Some 0 }
+    ];
+  let left = loaded (planned ~text (leaves ~with_steps:true)).text in
+  let steps_of_job lane =
+    List.find_map
+      (fun (job : Schema.exact_output_lane_decl) ->
+         if Schema.equal_exact_lane_owner job.owner (Builtin lane) then Some job.steps else None)
+      left.exact_output_lane_decls
+  in
+  (match steps_of_job Librarian with
+   | Some (Own steps) ->
+     check (list step_testable) "a job goes on with the steps it has left" [ opus ]
+       (List.map (fun (answered : Schema.answered_step) -> answered.step) steps)
+   | Some (Follows_default _) | None -> fail "the job lost the step somebody answers");
+  (match steps_of_job Hitl_auto_judge with
+   | Some (Follows_default order) -> check string "one without a step follows the default" "main" order.id
+   | Some (Own _) | None -> fail "the job calls an account that is gone");
+  check bool "and MASC fills the seat" true
+    (Schema.models_of_seat left.media Reads_images = No_model)
+;;
+
 (* One request can give an order another name and write a new order where it
    stood. The faults the file had go with the name. *)
 let test_a_new_name_takes_the_faults_along () =
@@ -1196,8 +1366,31 @@ let test_a_step_the_catalog_refuses () =
        -> ()
      | Error error -> failf "a copy of the step was refused otherwise: %s" (failure error)
      | Ok _ -> fail "a copy of the step was saved");
+    let alone = [ step "claude-code" "claude-opus-5-6" ~effort:Minimal ] in
+    (match
+       save ~path ~on:(read ()) [ Set_order { id = "main"; steps = alone; max_context = None } ]
+     with
+     | Error
+         (Models_refused
+            [ Nobody_answers { place = Order "main"; step = None }
+            ; Step_at_fault (Step_refused { place = Order "main"; index = 0; fault = Effort_not_taken _; _ })
+            ]) -> ()
+     | Error error -> failf "the step left alone was refused otherwise: %s" (failure error)
+     | Ok _ -> fail "an order was left with a step nobody can call");
     let repaired = saved ~path ~read "the repair of the step" [ main High ] in
     check bool "a save does not take the fault back" true (repaired.undo = None));
+  let moved =
+    planned
+      ~text
+      [ Set_order { id = "night"; steps = steps Minimal; max_context = None }
+      ; Set_order { id = "main"; steps = [ step "own" "small" ]; max_context = None }
+      ]
+  in
+  with_file moved.text (fun ~path ~write:_ ~read ->
+    match save ~path ~on:(read ()) [ main Minimal ] with
+    | Error (Models_refused [ Step_at_fault (Step_refused { place = Order "main"; index = 0; _ }) ]) -> ()
+    | Error error -> failf "a copy ahead of the step was refused elsewhere: %s" (failure error)
+    | Ok _ -> fail "a copy ahead of the step was saved");
   let text =
     (planned
        ~text
@@ -1208,7 +1401,12 @@ let test_a_step_the_catalog_refuses () =
   in
   with_file text (fun ~path ~write:_ ~read ->
     match save ~path ~on:(read ()) [ turned "own" false ] with
-    | Error (Models_refused [ Nobody_answers { place = Order "main"; step = None } ]) -> ()
+    | Error
+        (Models_refused
+           [ Nobody_answers { place = Order "main"; step = None }
+           ; Step_at_fault
+               (Step_refused { place = Order "main"; index = 0; fault = Effort_not_taken _; _ })
+           ]) -> ()
     | Error error -> failf "the account was kept for another reason: %s" (failure error)
     | Ok _ -> fail "the last account that answers was turned off")
 ;;
@@ -1298,7 +1496,7 @@ let test_a_save_is_on_the_revision_it_was_made_on () =
     let narrow = [ Edit.Set_context_cap (Some 300000) ] in
     let saved =
       match edit ~on:file narrow with
-      | Ok { receipt; undo; comments_lost; unapplied } ->
+      | Ok { receipt; undo; comments_lost; unapplied; before = _; after = _ } ->
         check bool "no comment is lost" false comments_lost;
         check int "a process that serves no internal job says so" 1 (List.length unapplied);
         check
@@ -1337,7 +1535,7 @@ let test_a_save_is_on_the_revision_it_was_made_on () =
     let by_hand = String.concat "" [ read (); "\n# by hand\n" ] in
     write by_hand;
     match edit ~on:by_hand [] with
-    | Ok { receipt; undo = Some []; comments_lost = _; unapplied = _ } ->
+    | Ok { receipt; undo = Some []; comments_lost = _; unapplied = _; before = _; after = _ } ->
       check string "the text by hand is the one in force" by_hand receipt.observation.source_text
     | Ok { undo = Some (_ :: _) | None; _ } -> fail "no change has something to take back"
     | Error error -> failf "the file as it is was refused: %s" (failure error))
@@ -1509,6 +1707,12 @@ let () =
             `Quick
             test_a_file_without_orders_gets_its_first
         ; test_case "a table written otherwise" `Quick test_a_table_written_otherwise
+        ; test_case "a new account answers last" `Quick test_a_new_account_answers_last
+        ; test_case "an account leaves" `Quick test_an_account_leaves
+        ; test_case
+            "an account leaves the jobs and the seats"
+            `Quick
+            test_an_account_leaves_the_jobs_and_the_seats
         ] )
     ; ( "saving"
       , [ test_case

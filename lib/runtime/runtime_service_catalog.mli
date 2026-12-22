@@ -7,6 +7,10 @@ val knows : Llm_provider.Catalog_snapshot.t -> Runtime_service.t -> bool
 (** An official client is always known. An HTTP service is known when the
     catalog has a provider with that id; an alias of one is not a service. *)
 
+val client_models : Runtime_service.t -> Runtime_model_services.client_model list
+(** The models masc knows an ACP client by, which no catalog row lists. Empty
+    for any other service. *)
+
 val max_context :
   Llm_provider.Catalog_snapshot.t -> Runtime_service.t -> model:string -> int option
 (** The tokens the catalog says the model takes there. [None] for a model it

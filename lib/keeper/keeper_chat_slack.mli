@@ -73,6 +73,7 @@ val post_message_with_blocks_ts :
     so a rate limit cannot replay the request after authorization changes. *)
 
 val send_message_with_blocks :
+  ?on_post:(Slack_rest_client.post_state -> unit) ->
   ?authorize:(unit -> bool) ->
   ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
   ?timeout_sec:float ->
@@ -214,8 +215,10 @@ val adapter_loop :
     carries the open cards on. When Slack refuses the stream and applies
     nothing, the missing answer goes out as a plain message. A stop refused
     for its content can be retried with only the cards. A rate-limited stop
-    pauses further stops independently of appends and deletions. A call
-    Slack may have partly applied is not sent again. A turn that leaves no
+    pauses further stops independently of appends and deletions. If the
+    turn is interrupted during that wait, cleanup skips the stop and
+    settles the session status separately. A call Slack may have partly
+    applied is not sent again. A turn that leaves no
     answer deletes every stream message it made. Without [thread_ts] or
     [recipient] there is no stream, and the answer is a plain message.
 
@@ -273,13 +276,23 @@ val adapter_loop :
     must not suspend.
     [on_visible_reply] distinguishes a proven non-delivery from a partial or
     uncertain receipt. It observes the result of an answer, status,
-    rich message or terminal error notice. Intermediate diagnostics, discarded
+    rich message or terminal error notice. Cancellation during authorization
+    or a 429 wait preserves earlier evidence. Only an issued request with no
+    result adds uncertainty. Intermediate diagnostics, discarded
     drafts and silent turns have no such result. [answer] is the turn whose
     answer text the channel received in full
     ({!Keeper_chat_reply_draft.answer_turn}); a failed or partial send, a
     status, a rich message alone and an error notice carry [None].
     A supplementary file failure leaves the received text and its [answer]
-    intact. If Slack refuses the text after a file was shared or may have
+    intact. After Slack acknowledges the entire text or notice, interrupting
+    a stop that adds only feedback, supplementary blocks or session cleanup
+    preserves that success. An acknowledged prefix alone still yields
+    [Error Possibly_visible] on interruption unless deleted. A preview from
+    a different terminal response cannot confirm any part of the answer.
+    If that preview may still display the exact first piece, the adapter
+    sends only the missing blocks and later pieces and reports
+    [Error Possibly_visible] with [answer = None].
+    If Slack refuses the text after a file was shared or may have
     been shared, the conversation receipt is [Error Possibly_visible] with
     [answer = None]. Replaying the turn could duplicate the file. A media-only
     answer requires every batch. An interruption during sharing publishes one
@@ -388,6 +401,7 @@ module For_testing : sig
     ?extra_mentionable:(unit -> string list) ->
     events:Keeper_chat_events.t ->
     ?stream_transport:stream_transport ->
+    ?begin_post:((Slack_rest_client.post_state -> unit) -> unit) ->
     send_plain:(content:string -> (unit, error) result) ->
     send_blocks:(content:string -> blocks:Yojson.Safe.t list -> (unit, error) result) ->
     ?post_approval:
@@ -413,5 +427,7 @@ module For_testing : sig
     unit
   (** Test seam for the outbound transport. Without [stream_transport] the
       answer goes out through [send_blocks] as a plain message. Activity
-      failures never settle terminal delivery. *)
+      failures never settle terminal delivery. [begin_post] plays the
+      authorization and rate-limit stages of a mock message, stream start
+      or stop. It defaults to a single authorized attempt. *)
 end

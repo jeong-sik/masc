@@ -507,6 +507,137 @@ Theorem preserve_partial : forall prior current,
   failure_after (combine_effect prior current) = Possibly_visible.
 Proof. destruct prior, current; simpl; intuition discriminate. Qed.
 
+(** An append that lost its acknowledgement can leave either the old
+    text or the attempted text visible. Prefixes belong to one response.
+    Exact copies matter even across responses if cleanup cannot be confirmed. *)
+Inductive preview_observation :=
+| No_preview
+| Accepted_preview (prefix exact : bool)
+| Uncertain_preview (accepted_prefix attempted_prefix accepted_exact attempted_exact : bool).
+
+Record preview_plan := {
+  on_upload : effect_evidence;
+  on_removal : effect_evidence;
+  may_repeat : bool
+}.
+
+Definition plan_preview (selected : bool) (seen : preview_observation) : preview_plan :=
+  let copy :=
+    match seen with
+    | No_preview => false
+    | Accepted_preview _ exact => exact
+    | Uncertain_preview _ _ old full => orb old full
+    end in
+  let evidence :=
+    match seen with
+    | No_preview => No_evidence
+    | Accepted_preview prefix _ =>
+      if andb selected prefix then Committed else No_evidence
+    | Uncertain_preview written attempted _ _ =>
+      if andb selected written then Committed
+      else if orb copy (andb selected attempted) then Uncertain else No_evidence
+    end in
+  {| on_upload := evidence;
+     on_removal := if copy then combine_effect evidence Uncertain else evidence;
+     may_repeat := copy |}.
+
+Theorem either_copy_prevents_repost : forall chosen written attempted old full,
+  may_repeat (plan_preview chosen (Uncertain_preview written attempted old full)) = true
+  <-> old = true \/ full = true.
+Proof. intros chosen written attempted [] []; simpl; intuition discriminate. Qed.
+
+Theorem only_selected_prefix_commits : forall chosen seen,
+  on_upload (plan_preview chosen seen) = Committed <->
+  chosen = true /\ match seen with
+  | No_preview => False
+  | Accepted_preview prefix _ | Uncertain_preview prefix _ _ _ => prefix = true
+  end.
+Proof. intros [] [|[] []|[] [] [] []]; simpl; intuition discriminate. Qed.
+
+Theorem copy_visible_on_removal : forall chosen seen,
+  may_repeat (plan_preview chosen seen) = true ->
+  failure_after (on_removal (plan_preview chosen seen)) = Possibly_visible.
+Proof. intros [] [|[] []|[] [] [] []]; simpl; intuition discriminate. Qed.
+
+Theorem unrelated_preview_stays_separate : forall seen,
+  may_repeat (plan_preview false seen) = false ->
+  on_upload (plan_preview false seen) = No_evidence /\
+  on_removal (plan_preview false seen) = No_evidence.
+Proof. intros [|[] []|[] [] [] []]; simpl; intuition discriminate. Qed.
+
+(** An interrupted final write has only three possible observations. A
+    complete answer stays complete during optional feedback and cleanup.
+    Deleting a draft can remove its prefix, never the effects of another
+    write. [A] is the optional answer identity of text or a status. *)
+Inductive pending_reply (A : Type) :=
+| No_pending_reply
+| Awaiting_reply (preview : effect_evidence)
+| Confirmed_reply (answer : A).
+Arguments No_pending_reply {A}.
+Arguments Awaiting_reply {A} _.
+Arguments Confirmed_reply {A} _.
+
+Definition await_reply {A} preview (pending : pending_reply A) :=
+  match pending with
+  | No_pending_reply | Awaiting_reply _ => Awaiting_reply preview
+  | Confirmed_reply _ => pending
+  end.
+
+Definition confirm_reply {A} (answer : A) (pending : pending_reply A) :=
+  match pending with
+  | Awaiting_reply _ => Confirmed_reply answer
+  | No_pending_reply | Confirmed_reply _ => pending
+  end.
+
+Definition retract_preview {A} (pending : pending_reply A) :=
+  match pending with
+  | Awaiting_reply _ => Awaiting_reply No_evidence
+  | No_pending_reply | Confirmed_reply _ => pending
+  end.
+
+Inductive interruption (A : Type) :=
+| Silent | Completed (answer : A) | Incomplete (reason : failed_reply).
+Arguments Silent {A}.
+Arguments Completed {A} _.
+Arguments Incomplete {A} _.
+
+Definition interrupt_reply {A} prior (pending : pending_reply A) :=
+  match pending with
+  | No_pending_reply => Silent
+  | Confirmed_reply answer => Completed answer
+  | Awaiting_reply part => Incomplete (failure_after (combine_effect prior part))
+  end.
+
+Theorem silent_exact {A} prior (pending : pending_reply A) :
+  interrupt_reply prior pending = Silent <-> pending = No_pending_reply.
+Proof. destruct pending; simpl; intuition discriminate. Qed.
+
+Theorem completed_exact {A} prior answer (pending : pending_reply A) :
+  interrupt_reply prior pending = Completed answer <-> pending = Confirmed_reply answer.
+Proof. destruct pending; simpl; intuition congruence. Qed.
+
+Theorem interrupted_unsent_exact {A} prior (pending : pending_reply A) :
+  interrupt_reply prior pending = Incomplete Nothing_visible <->
+  prior = No_evidence /\ pending = Awaiting_reply No_evidence.
+Proof. destruct pending as [|[]|], prior; simpl; intuition discriminate. Qed.
+
+Theorem confirmation_survives_cleanup {A} (answer other : A) prior preview :
+  interrupt_reply prior
+    (confirm_reply other (await_reply preview (retract_preview (Confirmed_reply answer))))
+  = Completed answer.
+Proof. reflexivity. Qed.
+
+Theorem deletion_preserves_other_effects {A} prior preview :
+  @interrupt_reply A prior (retract_preview (Awaiting_reply preview)) =
+    Incomplete (failure_after prior).
+Proof. destruct prior; reflexivity. Qed.
+
+Theorem confirmation_requires_pending {A} (answer : A) prior :
+  interrupt_reply prior (confirm_reply answer No_pending_reply) = Silent /\
+  forall preview, interrupt_reply prior (confirm_reply answer (Awaiting_reply preview)) =
+    Completed answer.
+Proof. split; [reflexivity|intros; reflexivity]. Qed.
+
 (** A checkpoint closes the run that produced the files. Its continuation
     will not announce them again. A restart discards the run's payload,
     and a replayed approval status cannot release files. *)

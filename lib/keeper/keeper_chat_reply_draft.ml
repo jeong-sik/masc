@@ -9,10 +9,15 @@ type preview =
       ; stable_rev : string list
       }
 
+type selection =
+  | Selected of Keeper_chat_events.text_response
+  | Prefix_candidate of Keeper_chat_events.text_response
+  | No_selection
+
 type settlement =
   { projection : Keeper_chat_blocks.connector_projection
   ; turn : Ids.Turn_ref.t
-  ; selected : Keeper_chat_events.text_response option
+  ; selected : selection
   }
 
 type t =
@@ -23,6 +28,7 @@ type t =
 type delivery =
   { projection : Keeper_chat_blocks.connector_projection option
   ; selected_response : Keeper_chat_events.text_response option
+  ; prefix_response : Keeper_chat_events.text_response option
   ; answer_turn : Ids.Turn_ref.t option
   ; media : Connector_laws.media_disposition
   }
@@ -51,25 +57,30 @@ let stable_prefix s =
   in
   end_of_word (String.length s - 1)
 
+let forget_candidate = function
+  | Some (({ selected = Prefix_candidate _; _ } as decision), media) ->
+    Some ({ decision with selected = No_selection }, media)
+  | (Some ({ selected = Selected _ | No_selection; _ }, _) | None) as settled -> settled
+
 let append_text t ~response delta =
   if String.equal delta "" then t
   else
-    let parts, stable =
+    let parts, stable, settled =
       match t.preview with
-      | Writing w when same_response w.response response -> w.parts_rev, w.stable_rev
-      | Writing _ | Nothing_open -> [], []
+      | Writing w when same_response w.response response -> w.parts_rev, w.stable_rev, t.settled
+      | Writing _ | Nothing_open -> [], [], forget_candidate t.settled
     in
     let stable_rev =
       match stable_prefix delta with
       | "" -> stable
       | prefix -> prefix :: parts
     in
-    { t with preview = Writing { response; parts_rev = delta :: parts; stable_rev } }
+    { preview = Writing { response; parts_rev = delta :: parts; stable_rev }; settled }
 
-let tool_call_started t = { t with preview = Nothing_open }
+let tool_call_started t = { preview = Nothing_open; settled = forget_candidate t.settled }
 
 let attempt_restarted t =
-  { preview = Nothing_open; settled = Connector_laws.retire_settlement t.settled }
+  { preview = Nothing_open; settled = Connector_laws.retire_settlement (forget_candidate t.settled) }
 
 (* A token extends the draft in constant time. Only materialize the
    response when the connector can publish a preview or a final reply. *)
@@ -100,15 +111,17 @@ let settle t (details : Keeper_chat_events.reply_details) =
   in
   let selected =
     match projection with
-    | Keeper_chat_blocks.Connector_status _ | Connector_no_visible_reply -> None
+    | Keeper_chat_blocks.Connector_status _ | Connector_no_visible_reply -> No_selection
     | Connector_text text ->
       match preview_response t, details.terminal_stream_scope with
       | Some (Observed_response owner as response), Some scope
-        when Int.equal owner.response_scope scope -> Some response
+        when Int.equal owner.response_scope scope -> Selected response
+      | Some (Observed_response _ as response), None -> Prefix_candidate response
       (* The server can replay its canonical answer in chunks without a
          provider scope. Only the complete replay identifies that answer. *)
-      | Some Server_text, None when String.equal (preview t) text -> Some Server_text
-      | (Some (Observed_response _ | Server_text) | None), (Some _ | None) -> None
+      | Some Server_text, None when String.equal (preview t) text -> Selected Server_text
+      | (Some Server_text | None), (Some _ | None)
+      | Some (Observed_response _), Some _ -> No_selection
   in
   { t with settled = Some ({ projection; turn = details.turn_ref; selected }, media) }
 
@@ -120,7 +133,12 @@ let delivery t =
       | Keeper_chat_blocks.Connector_text _ -> Some turn
       | Connector_status _ | Connector_no_visible_reply -> None
     in
-    { projection = Some projection; selected_response = selected; answer_turn; media }
+    let selected_response, prefix_response = match selected with
+      | Selected response -> Some response, Some response
+      | Prefix_candidate response -> None, Some response
+      | No_selection -> None, None
+    in
+    { projection = Some projection; selected_response; prefix_response; answer_turn; media }
   | None, preview ->
     (* A server-written reconciliation can be terminal without a provider
        settlement. Never select an empty server stream. Materialize it only
@@ -134,7 +152,8 @@ let delivery t =
       | Writing { response = Keeper_chat_events.Observed_response _; _ } | Nothing_open ->
         None, None
     in
-    { projection; selected_response; answer_turn = None; media = Connector_laws.Omit_media }
+    { projection; selected_response; prefix_response = selected_response
+    ; answer_turn = None; media = Connector_laws.Omit_media }
 
 let selected_response t = (delivery t).selected_response
 let final t = (delivery t).projection

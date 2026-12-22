@@ -420,6 +420,80 @@ let failure_after = function
 | Uncertain -> Possibly_visible
 | Committed -> Possibly_visible
 
+type preview_observation =
+| No_preview
+| Accepted_preview of bool * bool
+| Uncertain_preview of bool * bool * bool * bool
+
+type preview_plan = { on_upload : effect_evidence;
+                      on_removal : effect_evidence; may_repeat : bool }
+
+(** val plan_preview : bool -> preview_observation -> preview_plan **)
+
+let plan_preview selected seen =
+  let copy =
+    match seen with
+    | No_preview -> false
+    | Accepted_preview (_, exact) -> exact
+    | Uncertain_preview (_, _, old, full) -> (||) old full
+  in
+  let evidence =
+    match seen with
+    | No_preview -> No_evidence
+    | Accepted_preview (prefix, _) ->
+      if (&&) selected prefix then Committed else No_evidence
+    | Uncertain_preview (written, attempted, _, _) ->
+      if (&&) selected written
+      then Committed
+      else if (||) copy ((&&) selected attempted)
+           then Uncertain
+           else No_evidence
+  in
+  { on_upload = evidence; on_removal =
+  (if copy then combine_effect evidence Uncertain else evidence);
+  may_repeat = copy }
+
+type 'a pending_reply =
+| No_pending_reply
+| Awaiting_reply of effect_evidence
+| Confirmed_reply of 'a
+
+(** val await_reply :
+    effect_evidence -> 'a1 pending_reply -> 'a1 pending_reply **)
+
+let await_reply preview pending = match pending with
+| No_pending_reply -> Awaiting_reply preview
+| Awaiting_reply _ -> Awaiting_reply preview
+| Confirmed_reply _ -> pending
+
+(** val confirm_reply : 'a1 -> 'a1 pending_reply -> 'a1 pending_reply **)
+
+let confirm_reply answer0 pending = match pending with
+| No_pending_reply -> pending
+| Awaiting_reply _ -> Confirmed_reply answer0
+| Confirmed_reply _ -> pending
+
+(** val retract_preview : 'a1 pending_reply -> 'a1 pending_reply **)
+
+let retract_preview pending = match pending with
+| No_pending_reply -> pending
+| Awaiting_reply _ -> Awaiting_reply No_evidence
+| Confirmed_reply _ -> pending
+
+type 'a interruption =
+| Silent
+| Completed of 'a
+| Incomplete of failed_reply
+
+(** val interrupt_reply :
+    effect_evidence -> 'a1 pending_reply -> 'a1 interruption **)
+
+let interrupt_reply prior = function
+| No_pending_reply -> Silent
+| Awaiting_reply part ->
+  Incomplete (failure_after (combine_effect prior part))
+| Confirmed_reply answer0 -> Completed answer0
+
 type turn_outcome =
 | Visible_reply
 | Continuation_checkpoint

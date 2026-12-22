@@ -194,6 +194,34 @@ type failed_reply =
 
 val failure_after : effect_evidence -> failed_reply
 
+type preview_observation =
+| No_preview
+| Accepted_preview of bool * bool
+| Uncertain_preview of bool * bool * bool * bool
+
+type preview_plan = { on_upload : effect_evidence;
+                      on_removal : effect_evidence; may_repeat : bool }
+
+val plan_preview : bool -> preview_observation -> preview_plan
+
+type 'a pending_reply =
+| No_pending_reply
+| Awaiting_reply of effect_evidence
+| Confirmed_reply of 'a
+
+val await_reply : effect_evidence -> 'a1 pending_reply -> 'a1 pending_reply
+
+val confirm_reply : 'a1 -> 'a1 pending_reply -> 'a1 pending_reply
+
+val retract_preview : 'a1 pending_reply -> 'a1 pending_reply
+
+type 'a interruption =
+| Silent
+| Completed of 'a
+| Incomplete of failed_reply
+
+val interrupt_reply : effect_evidence -> 'a1 pending_reply -> 'a1 interruption
+
 type turn_outcome =
 | Visible_reply
 | Continuation_checkpoint

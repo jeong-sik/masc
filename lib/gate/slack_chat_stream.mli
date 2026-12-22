@@ -90,6 +90,7 @@ type rate_limit_wait = Slack_rest_client.rate_limit_wait =
   | Return_at_once
 
 val start :
+  ?on_post:(Slack_rest_client.post_state -> unit) ->
   ?authorize:(unit -> bool) ->
   ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
   ?timeout_sec:float ->
@@ -120,6 +121,7 @@ val append :
 (** [chat.appendStream] onto the stream message [ts]. *)
 
 val stop :
+  ?on_post:(Slack_rest_client.post_state -> unit) ->
   ?authorize:(unit -> bool) ->
   ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
   ?timeout_sec:float ->

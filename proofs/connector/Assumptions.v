@@ -49,6 +49,16 @@ Print Assumptions decision_authority.
 Print Assumptions receipt_authority.
 Print Assumptions suggestions_authority.
 Print Assumptions nothing_visible_exact.
+Print Assumptions silent_exact.
+Print Assumptions completed_exact.
+Print Assumptions either_copy_prevents_repost.
+Print Assumptions only_selected_prefix_commits.
+Print Assumptions copy_visible_on_removal.
+Print Assumptions unrelated_preview_stays_separate.
+Print Assumptions interrupted_unsent_exact.
+Print Assumptions confirmation_survives_cleanup.
+Print Assumptions deletion_preserves_other_effects.
+Print Assumptions confirmation_requires_pending.
 Print Assumptions preserve_partial.
 Print Assumptions answer_text_exact.
 Print Assumptions checkpoint_exact.

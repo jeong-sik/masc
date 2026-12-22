@@ -59,14 +59,19 @@ val preview_response : t -> Keeper_chat_events.text_response option
 type delivery = private
   { projection : Keeper_chat_blocks.connector_projection option
   ; selected_response : Keeper_chat_events.text_response option
+  ; prefix_response : Keeper_chat_events.text_response option
   ; answer_turn : Ids.Turn_ref.t option
   ; media : Connector_laws.media_disposition
   }
 
 val delivery : t -> delivery
 (** Materialize the complete decision at [Run_finished]. An unsettled
-    server reply carries no files and no turn rating. Only nonblank text
-    can own a response. *)
+    server reply carries no files and no turn rating. A settled checkpoint
+    includes files produced by that run. Restarting retires them. Only nonblank text
+    can own a response. [prefix_response] also permits the open provider
+    response pinned at an unscoped settlement, while it is still current.
+    An append-only surface must compare the exact wire prefix before reuse.
+    This never authorizes a different response or a partial server replay. *)
 
 val selected_response : t -> Keeper_chat_events.text_response option
 (** Owner of streamed text selected by {!final}. The terminal scope picks

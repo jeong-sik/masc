@@ -139,13 +139,15 @@ val get_active_agent_sources_observed :
 (** {!get_active_agents_observed} with each row's source beside it; the first
     source to name an agent keeps the row. *)
 
-val get_active_agents_observed : config -> Masc_domain.agent list * string list
+val get_active_agents_observed :
+  ?known_state:Masc_domain.workspace_state -> config -> Masc_domain.agent list * string list
 (** The roster together with the reads that failed while building it. The
     roster is merged from three sources, so one can fail while the others
     answer and the shorter list that results says nothing about it. A caller
     that shows the roster to a person should use this and report what is
     missing; {!get_active_agents} keeps the plain list for callers that only
-    consume the names. *)
+    consume the names. A caller already reporting its own state observation
+    can pass [known_state] to reuse that membership without a second read. *)
 
 (** Like {!get_agents_raw} but returns [[]] when not initialized
     instead of raising.  Includes inactive agents.

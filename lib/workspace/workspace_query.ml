@@ -399,9 +399,8 @@ let load_agents_from_dir config dir ~include_inactive =
 
 let state_backed_agent_type = "workspace-state"
 
-let state_backed_agent state (name : string) : Masc_domain.agent =
+let state_backed_agent timestamp (name : string) : Masc_domain.agent =
   let agent_type = state_backed_agent_type in
-  let timestamp = state.started_at in
   let meta : Masc_domain.agent_meta =
     { session_id = "workspace-state:" ^ name
     ; agent_type
@@ -424,9 +423,18 @@ let state_backed_agent state (name : string) : Masc_domain.agent =
   ; meta = Some meta
   }
 
-let state_backed_active_agents config =
-  let state = read_state config in
-  state.active_agents |> normalized_string_list |> List.map (state_backed_agent state)
+let state_backed_active_agents ?known_state config =
+  let rows started_at names =
+    normalized_string_list names |> List.map (state_backed_agent started_at)
+  in
+  match known_state with
+  | Some state -> Some (rows state.started_at state.active_agents, [])
+  | None ->
+      match observe_membership config with
+      | None -> None
+      | Some { members; workspace_started_at; recovered } ->
+          let failures = if recovered then [ "workspace membership could not be read in full" ] else [] in
+          Some (rows workspace_started_at members, failures)
 
 (* Reading the runtime roster can fail on its own while the rest of the
    observation succeeds. The empty list that comes back then is
@@ -493,22 +501,24 @@ let get_agents_raw config =
     roster is merged from three sources and one can fail while the others
     answer, so a caller that shows the roster to a person can say so instead of
     presenting a short list as a complete one. *)
-let get_active_agent_sources_observed config =
-  if not (is_initialized config)
-  then [], []
-  else (
+let active_agent_sources ?known_state config =
+  match state_backed_active_agents ?known_state config with
+  | None -> [], []
+  | Some (members, state_failures) ->
     let tag source agents = List.map (fun agent -> agent, source) agents in
     let agents_path = agents_dir config in
     let workspace_agents =
       tag Agent_record (load_agents_from_dir config agents_path ~include_inactive:false)
     in
-    let state_agents = tag Workspace_state (state_backed_active_agents config) in
+    let state_agents = tag Workspace_state members in
     let runtime, runtime_failure = active_runtime_agents config in
     ( merge_sourced (merge_sourced workspace_agents state_agents) (tag Keeper_registry runtime)
-    , Option.to_list runtime_failure ))
+    , state_failures @ Option.to_list runtime_failure )
 
-let get_active_agents_observed config =
-  let rows, failures = get_active_agent_sources_observed config in
+let get_active_agent_sources_observed config = active_agent_sources config
+
+let get_active_agents_observed ?known_state config =
+  let rows, failures = active_agent_sources ?known_state config in
   List.map fst rows, failures
 
 (** Return active agents only.  Returns [[]] when MASC is not

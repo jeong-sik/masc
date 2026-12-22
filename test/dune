@@ -4694,6 +4694,11 @@
  (libraries alcotest masc masc.server masc.masc_types masc.masc_workspace masc.fs_compat eio eio_main yojson))
 
 (test
+ (name test_workspace_roster)
+ (modules test_workspace_roster)
+ (libraries alcotest eio eio_main masc.fs_compat masc.masc_workspace masc.masc_types unix))
+
+(test
  (name test_dashboard_tool_contract)
  (modules test_dashboard_tool_contract)
  (libraries

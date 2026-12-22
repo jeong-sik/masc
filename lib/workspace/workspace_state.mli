@@ -44,6 +44,17 @@ val observe_state : Workspace_utils_backend_setup.config -> state_observation
     stays as it is, so this is safe where the store's write lock is not, such
     as a system thread. {!update_state} is what replaces such a document. *)
 
+type membership =
+  { members : string list
+  ; workspace_started_at : string
+  ; recovered : bool
+  }
+
+val observe_membership : Workspace_utils_backend_setup.config -> membership option
+(** Use the same document and cache as [observe_state]. An absent state has
+    no members. A damaged state contributes only recoverable names, marked as
+    such. This projection never enumerates message files to recover a counter. *)
+
 val read_state : Workspace_utils_backend_setup.config -> Masc_domain.workspace_state
 (** {!observe_state} without the fault, which is logged. Never writes. *)
 

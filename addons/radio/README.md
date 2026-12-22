@@ -1233,19 +1233,12 @@ masc-radio-decide --report "$STATE/clock-shadow.jsonl" --json
 The report replays each stored request with the current Rocq-extracted clock.
 A changed choice (`drift`) fails the check even if the old model and the
 station agreed. Only reproduced answers contribute to the first and last
-answer times for each channel. One difference can match several rules from
+answer times for each channel. A row whose answer is missing is replayed too:
+if no rule explains what aired, it counts as `unexplained_unanswered` and
+fails the check. One difference can match several rules from
 §6.1. Each such difference counts once under `explained`. The JSON output includes the
 per-channel totals, observation spans, all rule counts and the original line
 numbers for unresolved observations.
-
-### Recording search and selection binary
-
-Pass `--recording <path to masc-radio-recording>` when publishing (or starting
-the worker directly) to pin the Rocq-proved `masc-radio-recording` executable
-used for recording search planning and candidate selection. When omitted, the
-worker discovers `masc-radio-recording` on `PATH` and falls back to its built-in
-Python matcher if the binary is unavailable or stops answering. `/health`
-reports whether the recording decider is active via `"recording_decider"`.
 
 The command exits 0 when every known channel spans at least 72 hours and
 every difference is explained. It exits 1 for insufficient observations,
@@ -1257,6 +1250,15 @@ continuous service or identify channels that never appeared.
 The package's `clock-material.toml` maps station play categories and segment
 kinds to the material on air. The observer and report use the same table.
 Run a report from the same package revision when judging a recorded run.
+
+### Recording search and selection binary
+
+Pass `--recording <path to masc-radio-recording>` when publishing (or starting
+the worker directly) to pin the Rocq-proved `masc-radio-recording` executable
+used for recording search planning and candidate selection. When omitted, the
+worker discovers `masc-radio-recording` on `PATH` and falls back to its built-in
+Python matcher if the binary is unavailable or stops answering. `/health`
+reports whether the recording decider is active via `"recording_decider"`.
 
 If every notice is resting, a ready presenter or guest can speak immediately.
 The station may be quiet while it waits. Start with an interval shorter than

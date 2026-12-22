@@ -210,12 +210,14 @@ let request_of_line line =
   | exception Yojson.Json_error _ -> Error "the line is not JSON"
   | json -> Input.request "request" json
 
-let assess { served; world } ~recorded ~observed ~evidence =
-  Shadow_comparison_laws.assess ( = ) (clock served world) recorded observed
+let choice { served; world } = clock served world
+
+let assess ({ served; world } as request) ~recorded ~observed ~evidence =
+  Shadow_comparison_laws.assess ( = ) (choice request) recorded observed
     (fun () -> explanations served world evidence observed recorded)
 
 let answer line =
   Yojson.Safe.to_string
     (match request_of_line line with
-     | Ok { served; world } -> `Assoc [ ("action", `String (action_name (clock served world))) ]
+     | Ok request -> `Assoc [ ("action", `String (action_name (choice request))) ]
      | Error reason -> `Assoc [ ("error", `String reason) ])

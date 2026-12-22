@@ -22,6 +22,9 @@ val request_of_line : string -> (request, string) result
 
 val action_name : Radio_clock_laws.action -> string
 
+val choice : request -> Radio_clock_laws.action
+(** What the model picks for the request. *)
+
 val assess :
   request ->
   recorded:Radio_clock_laws.action ->

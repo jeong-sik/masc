@@ -10,9 +10,13 @@ type status =
   | Drift
   | Refused
   | Unanswered of Radio_clock_log.unavailable
+  | Unexplained_unanswered
   | Fault
   | Between
   | Unreadable
+(** A row without an answer is replayed too. It is [Unexplained_unanswered]
+    when what aired is not the replayed choice and no rule explains it. Such
+    a row is no reproduced answer and extends no span. *)
 
 type counts
 val count : counts -> status -> int
@@ -25,7 +29,9 @@ type channel = { name : string; counts : counts; span : span option }
 (** [span] is absent when no recorded action on this channel reproduced. *)
 
 type occurrences = { hits : int; first_line : int }
-type difference = { status : status; observed : action; recorded : action; current : action }
+type difference = { status : status; observed : action; recorded : action option; current : action }
+(** [recorded] is absent when the program gave the station no answer. *)
+
 type issue =
   | Invalid of string
   | State_error of string * float * string

@@ -4,8 +4,9 @@
  * (lib/auth/slack_guest_routes.mli).
  *
  * - `GET /api/v1/auth/keepers/slack-guests?keeper=<engine_name>` answers
- *   `{ grants: [{ grant_id, kind, team_id, slack_user_id | channel_id, revocation_pending }], reach }`, where
- *   `reach` is `{ state: 'reached', team_id, channels: [{ channel_id, name }] }`, `{ state: 'not_reached' }` or
+ *   `{ grants: [{ grant_id, kind, team_id, slack_user_id | channel_id, display_name?, revocation_pending }], reach }`,
+ *   where `display_name` is the name Slack last gave for a person, left out when the server saw none, and `reach` is
+ *   `{ state: 'reached', team_id, channels: [{ channel_id, name }] }`, `{ state: 'not_reached' }` or
  *   `{ state: 'unreadable' }`: where the Keeper meets Slack now, so a guest channel is picked by name. Why a reach is
  *   unreadable names a path of the server, so the server logs it and does not send it.
  * - `POST /api/v1/auth/keepers/slack-guests` with `{ keeper, kind, team_id, slack_user_id | channel_id }`, the
@@ -29,6 +30,8 @@ export type SlackGuestSubject =
 export interface SlackGuestGrant {
   readonly grantId: string
   readonly subject: SlackGuestSubject
+  /** The name Slack last gave for a person; null when the server saw none, and for a channel, which `reach` names. */
+  readonly displayName: string | null
   /** The revocation was given up before it reached the log: the grant still stands until it is revoked again. */
   readonly revocationPending: boolean
 }
@@ -91,6 +94,13 @@ function decodeSubject(row: Record<string, unknown>, teamId: string): SlackGuest
   }
 }
 
+function decodeDisplayName(row: Record<string, unknown>): string | null {
+  if (row.display_name === undefined) return null
+  const name = nonEmptyString(row.display_name)
+  if (!name) throw new Error('A Slack guest has a display_name that is no name')
+  return name
+}
+
 function decodeChannel(raw: unknown): SlackGuestChannel {
   const channelId = isRecord(raw) ? nonEmptyString(raw.channel_id) : null
   const name = isRecord(raw) ? nonEmptyString(raw.name) : null
@@ -126,7 +136,12 @@ function decodeGrants(rows: readonly unknown[]): readonly SlackGuestGrant[] {
     }
     if (seen.has(grantId)) throw new Error(`Duplicate Slack guest grant id: ${grantId}`)
     seen.add(grantId)
-    return { grantId, subject: decodeSubject(row, teamId), revocationPending: row.revocation_pending }
+    return {
+      grantId,
+      subject: decodeSubject(row, teamId),
+      displayName: decodeDisplayName(row),
+      revocationPending: row.revocation_pending,
+    }
   })
 }
 

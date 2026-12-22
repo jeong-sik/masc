@@ -9,12 +9,14 @@ let sanitize_name name =
 
 type scope =
   | Person
+  | Slack_guest
   | Channel
   | Server
   | Role
 
 let scope_segment = function
   | Person -> "people"
+  | Slack_guest -> "guest-people"
   | Channel -> "channels"
   | Server -> "servers"
   | Role -> "roles"

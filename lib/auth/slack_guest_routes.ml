@@ -22,12 +22,21 @@ type path_refusal =
   | Patches_refused
   | Patch_not_saved
 
+type guest =
+  { keeper_name : string
+  ; grant_id : Slack_guest_grant_id.t
+  ; sender_team_id : string
+  ; user_id : string
+  }
+
 type t =
   { login : Login_routes.t
   ; may_change : Authz_state.t -> Authz_browser_session.signed_in -> Engine_name.t -> bool
   ; codes : Slack_guest_codes.store
   ; reach : Engine_name.t -> reach
   ; open_path : author:User_id.t -> Engine_name.t -> (unit, path_refusal) result
+  ; guest_name : guest -> string option
+  ; learn_guest_name : guest -> unit
   }
 
 let path = "/api/v1/auth/keepers/slack-guests"
@@ -37,6 +46,7 @@ let keeper_member = "keeper"
 let kind_member = "kind"
 let team_member = "team_id"
 let slack_user_member = "slack_user_id"
+let display_name_member = "display_name"
 let channel_member = "channel_id"
 let grant_id_member = "grant_id"
 let revocation_pending_member = "revocation_pending"
@@ -275,10 +285,16 @@ let acting_on t request ~parse =
 
 (* ---- the list ---- *)
 
+let person engine_name grant_id team_id slack_user_id =
+  { keeper_name = Engine_name.to_string engine_name; grant_id
+  ; sender_team_id = Slack_team_id.to_string team_id
+  ; user_id = Slack_user_id.to_string slack_user_id }
+;;
+
 (* A grant whose revocation was given up is still live, and its Keeper
    still shows it: the owner sees that it is held and revokes it again,
    which closes the block (design 8.3). *)
-let listed state (grant_id, { Gs.engine_name = _; subject }) =
+let listed t state (grant_id, { Gs.engine_name; subject }) =
   let id = grant_id_member, `String (Slack_guest_grant_id.to_string grant_id) in
   let pending =
     ( revocation_pending_member
@@ -289,13 +305,19 @@ let listed state (grant_id, { Gs.engine_name = _; subject }) =
   in
   match subject with
   | E.Person { team_id; slack_user_id } ->
+    let display_name =
+      match t.guest_name (person engine_name grant_id team_id slack_user_id) with
+      | Some name -> [ display_name_member, `String name ]
+      | None -> []
+    in
     `Assoc
-      [ id
-      ; kind_member, `String person_kind
-      ; team_member, `String (Slack_team_id.to_string team_id)
-      ; slack_user_member, `String (Slack_user_id.to_string slack_user_id)
-      ; pending
-      ]
+      ([ id
+       ; kind_member, `String person_kind
+       ; team_member, `String (Slack_team_id.to_string team_id)
+       ; slack_user_member, `String (Slack_user_id.to_string slack_user_id)
+       ]
+       @ display_name
+       @ [ pending ])
   | E.Channel { team_id; channel_id } ->
     `Assoc
       [ id
@@ -334,7 +356,7 @@ let list t request ~query =
   | Ok ((_ : Bs.signed_in), state, engine_name, ()) ->
     R.json
       R.Ok_200
-      [ grants_member, `List (List.map (listed state) (S.slack_guests_of state engine_name))
+      [ grants_member, `List (List.map (listed t state) (S.slack_guests_of state engine_name))
       ; reach_member, reach_json (t.reach engine_name)
       ]
 ;;
@@ -347,6 +369,16 @@ let with_path t ~author engine_name let_in =
   match t.open_path ~author engine_name with
   | Error refusal -> path_refused engine_name refusal
   | Ok () -> let_in ()
+;;
+
+(* The grant stands whatever Slack answers. A person whose name is not learned
+   here is listed by their id until their first message brings the name. *)
+let learn_name t engine_name grant_id = function
+  | E.Person { team_id; slack_user_id } ->
+    (try t.learn_guest_name (person engine_name grant_id team_id slack_user_id) with
+     | (Eio.Cancel.Cancelled _ | Out_of_memory | Stack_overflow | Sys.Break) as exn -> raise exn
+     | _ -> Log.Auth.warn "Slack guest name unavailable after grant")
+  | E.Channel { team_id = _; channel_id = _ } -> ()
 ;;
 
 let grant t request ~body =
@@ -363,6 +395,7 @@ let grant t request ~body =
           ~draw:t.login.R.draw
       with
       | Ok grant_id ->
+        learn_name t engine_name grant_id subject;
         R.json R.Ok_200 [ grant_id_member, `String (Slack_guest_grant_id.to_string grant_id) ]
       | Error error -> failed error)
 ;;

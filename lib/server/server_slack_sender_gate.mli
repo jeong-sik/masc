@@ -121,12 +121,16 @@ val verdict
     as a guest of the Keeper with the code's taker as the author
     ({!Authz_slack_guest.grant}), the writer is told whether it was, and the
     verdict is [Turned_away] with {!Slack_gateway_state.Guest_code_sent}.
+    When a grant was written, [name_guest grant_id] is called after [tell], for the
+    caller to keep the new guest's name (RFC
+    a-slack-guest-speaks-in-the-keepers-chat-queue §3.5).
     Their next message reaches the Keeper as a guest's. Any other text is
     judged as before. Neither the text nor a code is logged. *)
 val gate
   :  path:'paths path
   -> base_path:string
   -> tell:(string -> unit)
+  -> name_guest:(Authz_types.Slack_guest_grant_id.t -> unit)
   -> keeper_name:string
   -> channel_id:string
   -> event_id:string

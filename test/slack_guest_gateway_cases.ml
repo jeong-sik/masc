@@ -82,7 +82,7 @@ let offered_to_a_fork (rig : Rig.t) =
    is a turn of the Keeper's chat queue, kept in its attention record, with
    the writer named and the receipt mark handed on, as the owner's is. *)
 let a_guest_s_direct_message_is_a_turn () =
-  Rig.with_rig @@ fun rig ->
+  Rig.with_open_app @@ fun rig ->
   let (_ : string) = Rig.grant_guest rig guest_subject in
   let dm =
     Rig.message ~channel_id:"D0GUEST" ~thread_ts:None ~conversation:(Some Gw.Direct_message)
@@ -95,7 +95,7 @@ let a_guest_s_direct_message_is_a_turn () =
   check int "its attention row is kept" 1 (fst (rig.kept ()));
   check int "the receipt mark is handed on" 1 !(rig.marked);
   check (option string) "the guest is named" (Some (Rig.display_name guest))
-    (rig.remembered guest);
+    (Rig.guest_name rig guest);
   check (list string) "no notice" [] !(rig.ephemerals)
 ;;
 

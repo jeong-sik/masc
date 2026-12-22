@@ -82,11 +82,17 @@ let parsed of_string text =
   | Error error -> Alcotest.failf "%s does not parse: %s" text (Authz_id.error_to_string error)
 ;;
 
-let person_entry ?(pending = false) grant_id user =
+let person_entry ?(pending = false) ?name grant_id user =
+  let display_name =
+    match name with
+    | Some name -> Printf.sprintf {|"display_name":"%s",|} name
+    | None -> ""
+  in
   Printf.sprintf
-    {|{"grant_id":"%s","kind":"person","team_id":"T0TEAM1","slack_user_id":"%s","revocation_pending":%b}|}
+    {|{"grant_id":"%s","kind":"person","team_id":"T0TEAM1","slack_user_id":"%s",%s"revocation_pending":%b}|}
     grant_id
     user
+    display_name
     pending
 ;;
 
@@ -462,6 +468,150 @@ let the_list_carries_the_reach_of_the_keeper () =
     Alcotest.(check (list string)) "not asked for a Keeper the person may not change" [] !asked)
 ;;
 
+(* ---- the names of person guests (RFC
+   a-slack-guest-speaks-in-the-keepers-chat-queue §3.5) ---- *)
+
+let guest id : G.guest =
+  { keeper_name = person_keeper
+  ; grant_id = parsed Authz_types.Slack_guest_grant_id.of_string id
+  ; user_id = "U0GUEST1"
+  ; sender_team_id = "T0TEAM1"
+  }
+;;
+
+let open_app ?(app_id = "AOWN") ?(team_id = "T0TEAM1") () =
+  let keeper_name = person_keeper in
+  Slack_apps.set_keeper_apps ~folder_problems:[]
+    [ keeper_name, Slack_apps.Starting { bot_token = "xoxb-fixture" } ];
+  Slack_apps.claim_keeper_hello ~keeper_name ~app_id:(Some app_id)
+    ~bot:{ Slack_app.bot_user_id = "UOWNBOT"; team_id; bot_app_id = app_id
+         ; bot_name = None; team_name = None }
+  |> Result.get_ok
+;;
+
+let close_apps () = Slack_apps.set_keeper_apps ~folder_problems:[] []
+
+let named ?(user_id = "U0GUEST1") ?(team_id = Some "T0TEAM1") display_name () =
+  Ok { Slack_rest_client.user_id; name = None; real_name = None; display_name
+     ; team_id; is_bot = Some false }
+;;
+
+let a_person_guest_is_listed_with_the_name_seen () =
+  with_routes (fun t routes ->
+    let seen = granted routes t.worker_session (person_body ()) in
+    let unseen = granted routes t.worker_session (person_body ~user:"U0OTHER1" ()) in
+    let channel = granted routes t.worker_session (channel_body ()) in
+    Fun.protect ~finally:close_apps @@ fun () ->
+    open_app ();
+    Masc.Keeper_connector_names.remember ~base_dir:t.F.base_path
+      ~connector:Channel_gate_slack_state.channel ~scope:Masc.Keeper_connector_names.Person
+      ~id:"U0GUEST1" ~name:"Unrelated directory" ();
+    let check_name label shown =
+      Alcotest.(check (list string)) label
+        (in_id_order [ seen, person_entry ?name:shown seen "U0GUEST1"
+                     ; unseen, person_entry unseen "U0OTHER1"
+                     ; channel, channel_entry channel "C0GENERAL" ])
+        (listed routes t.worker_session person_keeper)
+    in
+    check_name "no name from another directory" None;
+    List.iter
+      (fun (label, kept, shown) ->
+        Server_slack_guest_names.learn ~base_path:t.F.base_path
+          ~users_info:(fun ~token:_ ~user_id:_ -> named (Some kept) ()) (guest seen);
+        check_name label shown)
+      [ "a name of which nothing shows", "\u{202E}", None
+      ; "the name seen", "김손님", Some "김손님"
+      ; "the newer name", "박손님", Some "박손님"
+      ; "a name with a character that does not show", "이\u{202E}손님", Some "이손님"
+      ];
+    open_app ~app_id:"AOTHER" ();
+    check_name "another app has no such name" None;
+    open_app ~team_id:"T0OTHER" ();
+    check_name "another workspace has no such name" None;
+    open_app ();
+    check_name "the same app can display its name again" (Some "이손님");
+    Alcotest.(check (option string)) "another grant has no such name" None
+      (Server_slack_guest_names.recall ~base_path:t.F.base_path (guest "new-grant")))
+;;
+
+(* Slack is asked for a person's name once, when the grant is already live. A
+   channel has no such name, and a grant that was not written asks nothing. *)
+let a_granted_person_s_name_is_asked_for_once () =
+  with_routes (fun t routes ->
+    let asked = ref [] in
+    let naming =
+      { routes with
+        G.learn_guest_name =
+          (fun (person : G.guest) ->
+            asked :=
+              Printf.sprintf
+                "%s %s, %d live"
+                person.keeper_name
+                person.user_id
+                (List.length (listed routes t.F.worker_session person_keeper))
+              :: !asked;
+            raise End_of_file)
+      }
+    in
+    let (_ : string) = granted naming t.F.worker_session (person_body ()) in
+    let (_ : string) = granted naming t.F.worker_session (channel_body ()) in
+    List.iter
+      (fun (label, cookie, status) ->
+        Alcotest.(check int)
+          label
+          status
+          (code (G.grant naming (request (Some cookie)) ~body:(person_body ()))))
+      [ "the same person again", t.F.worker_session, 409
+      ; "by a person who may not change the Keeper", t.F.admin_session, 403
+      ];
+    Alcotest.(check (list string)) "asked once" [ person_keeper ^ " U0GUEST1, 1 live" ] !asked)
+;;
+
+(* The name comes through the Keeper's own open app, and only an answer that
+   holds one is kept. A call that raises is a name not learned too: the grant
+   is already written, and the owner must not read that it failed. *)
+let a_name_is_learned_through_the_keeper_s_own_app () =
+  with_routes (fun t (_ : G.t) ->
+    let guest = guest "guest-1" in
+    let asked = ref [] in
+    let learned answer =
+      Server_slack_guest_names.learn ~base_path:t.F.base_path
+        ~users_info:(fun ~token ~user_id -> asked := (token, user_id) :: !asked; answer ()) guest;
+      Server_slack_guest_names.recall ~base_path:t.F.base_path guest
+    in
+    close_apps ();
+    Alcotest.(check (option string)) "no app is open" None (learned (named (Some "김손님")));
+    Alcotest.(check (list (pair string string))) "Slack is not asked" [] !asked;
+    Fun.protect ~finally:close_apps @@ fun () ->
+    open_app ();
+    let answers =
+      [ "Slack refuses", (fun () -> Error (Slack_rest_client.refusal_of_code "missing_scope"))
+      ; "the connection is closed", (fun () -> raise End_of_file)
+      ; "an answer with no name", named None
+      ; "an answer without a sender team", named ~team_id:None (Some "unknown")
+      ; "another user", named ~user_id:"UOTHER" (Some "other")
+      ; "another user's workspace", named ~team_id:(Some "T0OTHER") (Some "other")
+      ; "a replaced installation", (fun () -> open_app ~app_id:"ASWITCH" (); named (Some "late") ())
+      ; "a workspace switch", (fun () -> open_app ~team_id:"T0OTHER" (); named (Some "late") ())
+      ; "the app was removed", (fun () -> close_apps (); named (Some "late") ())
+      ]
+    in
+    List.iter (fun (label, answer) ->
+      open_app ();
+      Alcotest.(check (option string)) label None (learned answer);
+      open_app ();
+      Alcotest.(check (option string)) "no late name even on return" None
+        (Server_slack_guest_names.recall ~base_path:t.F.base_path guest))
+      answers;
+    open_app ~team_id:"T0RECEIVER" ();
+    Alcotest.(check (option string)) "Slack Connect checks the writer's workspace" (Some "김손님")
+      (learned (named (Some "김손님")));
+    Alcotest.(check (list (pair string string))) "asked with the app's own token"
+      (List.init (List.length answers + 1) (fun _ -> "xoxb-fixture", "U0GUEST1")) !asked;
+    Alcotest.check_raises "cancellation propagates" (Eio.Cancel.Cancelled Exit)
+      (fun () -> ignore (learned (fun () -> raise (Eio.Cancel.Cancelled Exit)))))
+;;
+
 let () =
   Alcotest.run
     "slack_guest_routes"
@@ -485,6 +635,14 @@ let () =
     ; ( "codes"
       , [ Alcotest.test_case "a person who may change the Keeper takes a code" `Quick
             a_person_who_may_change_the_keeper_takes_a_code
+        ] )
+    ; ( "names"
+      , [ Alcotest.test_case "a person guest is listed with the name seen" `Quick
+            a_person_guest_is_listed_with_the_name_seen
+        ; Alcotest.test_case "a granted person's name is asked for once" `Quick
+            a_granted_person_s_name_is_asked_for_once
+        ; Alcotest.test_case "a name is learned through the Keeper's own app" `Quick
+            a_name_is_learned_through_the_keeper_s_own_app
         ] )
     ; "server", [ Alcotest.test_case "the route table" `Quick the_route_table ]
     ]

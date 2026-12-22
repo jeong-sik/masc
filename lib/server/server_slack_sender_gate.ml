@@ -367,6 +367,7 @@ let gate
     path:paths path
     -> base_path:string
     -> tell:(string -> unit)
+    -> name_guest:(Authz_types.Slack_guest_grant_id.t -> unit)
     -> keeper_name:string
     -> channel_id:string
     -> event_id:string
@@ -376,7 +377,7 @@ let gate
     -> text:string option
     -> paths verdict
   =
-  fun ~path ~base_path ~tell ~keeper_name ~channel_id ~event_id ~user_id ~sender_team_id ~place ~text ->
+  fun ~path ~base_path ~tell ~name_guest ~keeper_name ~channel_id ~event_id ~user_id ~sender_team_id ~place ~text ->
   let environment = Runtime_account_access.keeper_access_environment () in
   let decision =
     Access.decide environment ~keeper:keeper_name ~sender_team_id ~sender_user_id:user_id ~place
@@ -430,7 +431,16 @@ let gate
              event_id (not_let_in_to_string error);
            guest_code_failed_notice
        in
-       code_sent ~tell notice Gw.Guest_code_sent
+       let turned_away = code_sent ~tell notice Gw.Guest_code_sent in
+       (* The notice first: both wait on the same lane, and Slack can be slow
+          to give a name. *)
+       (match granted with
+        | Error _ -> ()
+        | Ok grant_id ->
+          (try name_guest grant_id with
+           | (Eio.Cancel.Cancelled _ | Out_of_memory | Stack_overflow | Sys.Break) as exn -> raise exn
+           | _ -> Log.Server.warn "Slack guest name handoff failed keeper=%s" keeper_name));
+       turned_away
      | None ->
        judged ~path ~tell ~environment ~keeper_name ~channel_id ~event_id ~user_id ~sender_team_id ~place decision)
 ;;

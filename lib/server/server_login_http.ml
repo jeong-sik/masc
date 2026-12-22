@@ -502,6 +502,9 @@ let slack_guest_routes ~base_path (login : R.t) =
   ; codes = Server_slack_guest_codes.store
   ; reach = Server_slack_guest_reach.of_keeper
   ; open_path = Server_slack_guest_patch.open_path ~base_path ~zone:login.zone
+  ; guest_name = Server_slack_guest_names.recall ~base_path
+  ; learn_guest_name =
+      Server_slack_guest_names.learn ~base_path ~users_info:Server_slack_guest_names.ask_slack
   }
 ;;
 

@@ -2465,7 +2465,7 @@ let test_plan_update_emitted_across_tool_and_approval_lifecycle () =
        ; run_finished
        ])
 
-let session_token = "xoxb-session-test"
+let session_token = "fixture-session-bot"
 let session_channel = "DSESSION"
 let session_root = "1712345678.000500"
 

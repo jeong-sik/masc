@@ -67,6 +67,10 @@ function performance(score, settings) {
   const at = tick => Math.max(0, Math.round(tick + shift))
 
   class Generator extends alphaTab.midi.MidiFileGenerator {
+    _addProgramChange(track, tick, channel, program) {
+      // Source channels can be shared by tracks that get separate output channels.
+      this._handler.addProgramChange(track.index, tick, channel, program)
+    }
     _generateBeat(beat, ...args) {
       beatNow = { hasBar: beat.hasWhammyBar, run: { moves: [] }, strings: [] }
       super._generateBeat(beat, ...args)

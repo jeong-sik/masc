@@ -140,6 +140,14 @@ test('every part plays its own instrument, however many there are', () => {
   for (const note of many) assert.equal(note.program, 24 + note.track)
 })
 
+test('a drum kit survives a matching program on another part', () => {
+  const parts = Array.from({ length: 5 }, (_, index) =>
+    String.raw`\track "T${index}" \instrument ${index === 4 ? 48 : 24} :4 3.3 r r r`)
+  const drums = String.raw`\track "Drums" \instrument percussion :4 38{instrument 48} r r r`
+  const notes = heard([...parts, drums].join(' '))
+  assert.deepEqual(notes.filter(note => note.drums).map(note => note.program), [48])
+})
+
 test('a brush longer than its beat leaves no note sounding', () => {
   const lengths = heard(':32 (0.1 0.2 0.3 0.4 0.5 0.6){bd 480} r').map(note => note.end - note.start)
   assert.ok(lengths.length === 6 && lengths.every(length => length >= 10), String(lengths))

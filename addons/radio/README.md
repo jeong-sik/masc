@@ -2330,7 +2330,7 @@ writes to the programme queue.
    that installation's broadcasts. Use a separate installation to test private profiles.
 5. Check the actual actors and contributions in the transcript. A retained signal is a receipt.
    Check Patchbay passages and Keeper activity if the response is missing.
-   The [Radio skill](skills/radio/SKILL.md) explains how to read `radio_studio_cue` and answer
+   The [Radio skill](skills/radio/references/studio.md) explains how to read `radio_studio_cue` and answer
    once with `radio_studio_turn`. Both use the current, host-verified `webhook_event_id`.
    Only the recipient can read the brief for that invitation. They can consent to a line,
    share a silent production note or pass. A verbatim copy of the current role or speaker

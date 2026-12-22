@@ -756,7 +756,7 @@ Keeper는 `radio_listeners`로 최근 168시간까지 채널별·전체 기록�
 검수 요청의 `webhook_event_id`는 해당 버전을 검수하는 동안만 유효합니다.
 `next_before_revision`이 보이면 그 값을 `before_revision`에 넣어 이전 판본을 이어 읽으세요.
 검수 중에는 청취자용 **Script History**에 초안이 나오지 않습니다.
-[진행자와 검수자용 도구 사용법](skills/radio/references/scripts.md)
+[진행자와 검수자용 도구 사용법](skills/radio/references/scripts.md), [곡 고르기와 검수 결정](skills/radio/references/songs-and-review.md)
 
 ### 실제 보도로 시사 대담 열기
 

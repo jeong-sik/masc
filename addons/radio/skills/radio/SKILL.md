@@ -1,6 +1,6 @@
 ---
 name: radio
-description: Present, join or cover a radio show, review scripts or prepare news. 대담의 꼬리질문과 검수, 대타 진행은 references/conversation.md 를 여세요.
+description: Present, join or cover a radio show, review scripts or prepare news. 대담의 꼬리질문, 원고 검수, 대타 진행도 여기서 시작하세요.
 ---
 
 # Radio
@@ -25,12 +25,14 @@ description: Present, join or cover a radio show, review scripts or prepare news
 | 할 일 | `file` |
 |---|---|
 | 대담을 이어 가거나 다시 묻기 | `references/conversation.md` |
-| 대담을 제작하고 내보내기, 곡이 끝나기 전에 온 답 다루기 | `references/production.md` |
-| 원고 보내기, 검수하기, 고치기, 방송 뒤 돌아보기 | `references/scripts.md` |
+| 대담을 제작하고 내보내기, `prepare_panel`·`check_requests` 알림, 곡이 끝나기 전에 온 답 다루기 | `references/production.md` |
+| 원고 보내기, 고치기, 방송 뒤 돌아보기 | `references/scripts.md` |
+| 방송 원고 검수하기 | `references/scripts.md`와 `references/songs-and-review.md` |
+| 방송에서 곡 고르고 소개하기, 검수 의견대로 곡이나 원고 바꾸기, 철회 | `references/songs-and-review.md` |
 | `reserve_needed`, `reserve_offer`를 받았을 때 | `references/music.md` |
 | 내일 방송 준비, 선곡 기획과 원문 취재 | `references/planning.md` |
 | 새 뉴스 제보, 편성 데스크 일 | `references/newsroom.md` |
-| 비공개 청음실에서 말하기 | `references/studio.md` |
+| 비공개 청음실: `radio_studio_cue`에 답하기와 검수 | `references/studio.md` |
 
 ## 방송
 

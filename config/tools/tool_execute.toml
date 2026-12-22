@@ -6,8 +6,10 @@ timeout_sec. Give exactly one of argv (a process vector run without a shell) \
 or command (one line handed to a real shell). cwd is a relative path inside \
 the path jail.
 
-Effects: intent=auto, the default, runs observation-only and returns the real \
-exit status and output, failed writes included; it never authorizes an effect. \
+Effects: intent=auto, the default, asks for no effect permission and is not a \
+dry run: where the Gate already allows this Keeper, a write persists. An \
+observation-only run returns its real exit status and output, failed writes \
+included. \
 Use intent=request_effect when the command needs persistent writes or network \
 effects; the configured Gate decides before it runs. A nonzero exit alone is \
 not a permission request.

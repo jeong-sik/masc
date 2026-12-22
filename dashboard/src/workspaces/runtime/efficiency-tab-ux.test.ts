@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 
+import { parseGraphqlRequest } from '../../test-support/graphql-request'
 import { act, fireEvent, render, waitFor } from '@testing-library/react'
 import { commitLocalUpdate } from 'relay-runtime'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -16,7 +17,7 @@ import {
 import { keeperPath } from '../../routes/paths'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { isProviderUsageHistoryGqlUrl, providerUsageHistoryFromLegacy } from '../../test-support/runtime-accounts-graphql'
-import { toolSeriesGqlBody } from '../../test-support/tool-series-graphql'
+import { modelWindow, toolSeriesGqlBody } from '../../test-support/tool-series-graphql'
 import { EfficiencyTab, humanCacheEntryStateLabel } from './efficiency-tab'
 
 function jsonResponse(body: unknown, status = 200): Response {
@@ -24,10 +25,6 @@ function jsonResponse(body: unknown, status = 200): Response {
     status,
     headers: { 'Content-Type': 'application/json' },
   })
-}
-
-function isGraphqlOp(url: string, opName: string): boolean {
-  return url.includes('/graphql') && url.includes(opName)
 }
 
 function mockEfficiencyResponses(overrides?: {
@@ -71,9 +68,11 @@ function mockEfficiencyResponses(overrides?: {
     },
   ]
 
-  globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+  globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input)
-    if (isGraphqlOp(url, 'EfficiencyTabCacheStatsQuery')) {
+    const relay = parseGraphqlRequest(url, init)
+    const operation = relay?.op ?? null
+    if (operation === 'EfficiencyTabCacheStatsQuery') {
       return jsonResponse({
         data: {
           cacheStats: {
@@ -94,9 +93,8 @@ function mockEfficiencyResponses(overrides?: {
         },
       })
     }
-    if (isGraphqlOp(url, 'EfficiencyTabModelsMetricsQuery')) {
-      const rawVars = new URL(url, window.location.origin).searchParams.get('variables')
-      const vars = rawVars ? JSON.parse(rawVars) as { windowMinutes: number; bucketMinutes: number } : { windowMinutes: 1440, bucketMinutes: 60 }
+    if (operation === 'EfficiencyTabModelsMetricsQuery') {
+      const vars = modelWindow(relay?.vars)
       return jsonResponse({
         data: {
           modelsMetrics: {
@@ -109,8 +107,8 @@ function mockEfficiencyResponses(overrides?: {
         },
       })
     }
-    if (isGraphqlOp(url, 'RuntimeToolSeriesQuery')) {
-      return jsonResponse(toolSeriesGqlBody(url))
+    if (operation === 'RuntimeToolSeriesQuery') {
+      return jsonResponse(toolSeriesGqlBody(relay?.vars))
     }
     if (isProviderUsageHistoryGqlUrl(url)) {
       return jsonResponse(providerUsageHistoryFromLegacy({ points: [] }))
@@ -118,7 +116,7 @@ function mockEfficiencyResponses(overrides?: {
     if (url.startsWith('/api/v1/exact-lane/runs')) {
       return jsonResponse({ runs: [] })
     }
-    if (isGraphqlOp(url, 'EfficiencyTabKeeperCostsQuery')) {
+    if (operation === 'EfficiencyTabKeeperCostsQuery') {
       return jsonResponse({
         data: {
           keeperCosts: {
@@ -166,7 +164,7 @@ function mockEfficiencyResponses(overrides?: {
         },
       })
     }
-    if (isGraphqlOp(url, 'EfficiencyTabKeeperEfficiencyQuery')) {
+    if (operation === 'EfficiencyTabKeeperEfficiencyQuery') {
       return jsonResponse({
         data: {
           keeperEfficiency: {

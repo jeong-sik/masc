@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { graphqlOperation } from '../test-support/graphql-request'
+import { graphqlOperation, parseGraphqlRequest } from '../test-support/graphql-request'
 import { toolSeriesGqlBody } from '../test-support/tool-series-graphql'
 import {
   isKeepersRosterGqlUrl,
@@ -1553,9 +1553,10 @@ candidates = ["safe.model"]
 
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
-      const operation = graphqlOperation(url, init)
+      const relay = parseGraphqlRequest(url, init)
+      const operation = relay?.op ?? null
       if (operation === 'RuntimeToolSeriesQuery') {
-        return jsonResponse(toolSeriesGqlBody(url))
+        return jsonResponse(toolSeriesGqlBody(relay?.vars))
       }
       if (operation === 'ToolsTabDashboardToolsQuery') return jsonResponse(emptyDashboardToolsGql())
       if (isKeepersRosterGqlUrl(url)) {
@@ -1734,8 +1735,9 @@ candidates = ["safe.model"]
           ],
         })
       }
-      const operation = graphqlOperation(url, init)
-      if (operation === 'RuntimeToolSeriesQuery') return jsonResponse(toolSeriesGqlBody(url))
+      const relay = parseGraphqlRequest(url, init)
+      const operation = relay?.op ?? null
+      if (operation === 'RuntimeToolSeriesQuery') return jsonResponse(toolSeriesGqlBody(relay?.vars))
       if (operation === 'ToolsTabDashboardToolsQuery') return jsonResponse(emptyDashboardToolsGql())
       return jsonResponse({})
     }) as typeof fetch
@@ -1789,8 +1791,9 @@ candidates = ["safe.model"]
         requests.push(JSON.parse(String(init.body)))
         return jsonResponse({ authorize_url: 'https://example.invalid/authorize', attempt_id: 'attempt-1', expires_in: 600 })
       }
-      const operation = graphqlOperation(url, init)
-      if (operation === 'RuntimeToolSeriesQuery') return jsonResponse(toolSeriesGqlBody(url))
+      const relay = parseGraphqlRequest(url, init)
+      const operation = relay?.op ?? null
+      if (operation === 'RuntimeToolSeriesQuery') return jsonResponse(toolSeriesGqlBody(relay?.vars))
       if (operation === 'ToolsTabDashboardToolsQuery') return jsonResponse(emptyDashboardToolsGql())
       return jsonResponse({})
     }) as typeof fetch
@@ -1873,8 +1876,9 @@ candidates = ["safe.model"]
           ],
         })
       }
-      const operation = graphqlOperation(url, init)
-      if (operation === 'RuntimeToolSeriesQuery') return jsonResponse(toolSeriesGqlBody(url))
+      const relay = parseGraphqlRequest(url, init)
+      const operation = relay?.op ?? null
+      if (operation === 'RuntimeToolSeriesQuery') return jsonResponse(toolSeriesGqlBody(relay?.vars))
       if (operation === 'ToolsTabDashboardToolsQuery') return jsonResponse(emptyDashboardToolsGql())
       return jsonResponse({})
     }) as typeof fetch
@@ -1933,8 +1937,9 @@ candidates = ["safe.model"]
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       if (isKeepersRosterGqlUrl(url)) return jsonResponse(makeKeepersRosterGqlEnvelope({ keepers: [{ name: 'sangsu' }] }))
-      const operation = graphqlOperation(url, init)
-      if (operation === 'RuntimeToolSeriesQuery') return jsonResponse(toolSeriesGqlBody(url))
+      const relay = parseGraphqlRequest(url, init)
+      const operation = relay?.op ?? null
+      if (operation === 'RuntimeToolSeriesQuery') return jsonResponse(toolSeriesGqlBody(relay?.vars))
       if (operation === 'ToolsTabDashboardToolsQuery') return jsonResponse(emptyDashboardToolsGql())
       if (url.startsWith('/api/v1/keepers/oauth/attached-tools?')) {
         return jsonResponse({ keeper: 'sangsu', callback: { url: callback }, providers: [{
@@ -2030,8 +2035,9 @@ candidates = ["safe.model"]
         if (++reads === 1) return jsonResponse({ error: { message: 'service unavailable' } }, 503)
         return new Promise<Response>(resolve => { answer = resolve })
       }
-      const operation = graphqlOperation(url, init)
-      if (operation === 'RuntimeToolSeriesQuery') return jsonResponse(toolSeriesGqlBody(url))
+      const relay = parseGraphqlRequest(url, init)
+      const operation = relay?.op ?? null
+      if (operation === 'RuntimeToolSeriesQuery') return jsonResponse(toolSeriesGqlBody(relay?.vars))
       if (operation === 'ToolsTabDashboardToolsQuery') return jsonResponse(emptyDashboardToolsGql())
       return jsonResponse({})
     }) as typeof fetch
@@ -2063,8 +2069,9 @@ candidates = ["safe.model"]
           { provider: 'notion', provider_label: 'Notion', attached: true, enabled: true, tools: ['a'], accounts: [held('default')] },
         ] })
       }
-      const operation = graphqlOperation(url, init)
-      if (operation === 'RuntimeToolSeriesQuery') return jsonResponse(toolSeriesGqlBody(url))
+      const relay = parseGraphqlRequest(url, init)
+      const operation = relay?.op ?? null
+      if (operation === 'RuntimeToolSeriesQuery') return jsonResponse(toolSeriesGqlBody(relay?.vars))
       if (operation === 'ToolsTabDashboardToolsQuery') return jsonResponse(emptyDashboardToolsGql())
       return jsonResponse({})
     }) as typeof fetch
@@ -2099,8 +2106,9 @@ candidates = ["safe.model"]
         reads.push(url.searchParams.get('keeper')!)
         return jsonResponse({ providers: [] })
       }
-      const operation = graphqlOperation(url, init)
-      if (operation === 'RuntimeToolSeriesQuery') return jsonResponse(toolSeriesGqlBody(url))
+      const relay = parseGraphqlRequest(url, init)
+      const operation = relay?.op ?? null
+      if (operation === 'RuntimeToolSeriesQuery') return jsonResponse(toolSeriesGqlBody(relay?.vars))
       if (operation === 'ToolsTabDashboardToolsQuery') return jsonResponse(emptyDashboardToolsGql())
       return jsonResponse({})
     }) as typeof fetch
@@ -2133,8 +2141,9 @@ candidates = ["safe.model"]
         reads.push(url.searchParams.get('keeper')!)
         return jsonResponse({ providers: [] })
       }
-      const operation = graphqlOperation(url, init)
-      if (operation === 'RuntimeToolSeriesQuery') return jsonResponse(toolSeriesGqlBody(url))
+      const relay = parseGraphqlRequest(url, init)
+      const operation = relay?.op ?? null
+      if (operation === 'RuntimeToolSeriesQuery') return jsonResponse(toolSeriesGqlBody(relay?.vars))
       if (operation === 'ToolsTabDashboardToolsQuery') return jsonResponse(emptyDashboardToolsGql())
       return jsonResponse({})
     }) as typeof fetch
@@ -2220,8 +2229,9 @@ candidates = ["safe.model"]
       }
       if (url.endsWith('/identity-switch')) switches.push(url)
       if (url === '/api/v1/keepers/oauth/disconnect') disconnected.push(JSON.parse(String(init?.body)).keeper)
-      const operation = graphqlOperation(url, init)
-      if (operation === 'RuntimeToolSeriesQuery') return jsonResponse(toolSeriesGqlBody(url))
+      const relay = parseGraphqlRequest(url, init)
+      const operation = relay?.op ?? null
+      if (operation === 'RuntimeToolSeriesQuery') return jsonResponse(toolSeriesGqlBody(relay?.vars))
       if (operation === 'ToolsTabDashboardToolsQuery') return jsonResponse(emptyDashboardToolsGql())
       return jsonResponse({})
     }) as typeof fetch
@@ -2262,8 +2272,9 @@ candidates = ["safe.model"]
       if (url === '/api/v1/keepers/alpha/oauth-login') {
         return jsonResponse({ authorize_url: 'https://example.invalid/authorize', attempt_id: 'attempt-alpha' })
       }
-      const operation = graphqlOperation(url, init)
-      if (operation === 'RuntimeToolSeriesQuery') return jsonResponse(toolSeriesGqlBody(url))
+      const relay = parseGraphqlRequest(url, init)
+      const operation = relay?.op ?? null
+      if (operation === 'RuntimeToolSeriesQuery') return jsonResponse(toolSeriesGqlBody(relay?.vars))
       if (operation === 'ToolsTabDashboardToolsQuery') return jsonResponse(emptyDashboardToolsGql())
       return jsonResponse({})
     }) as typeof fetch
@@ -2314,9 +2325,10 @@ candidates = ["safe.model"]
     // 1) Configured Keepers with unreadable groups can still appear in the picker.
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
-      const operation = graphqlOperation(url, init)
+      const relay = parseGraphqlRequest(url, init)
+      const operation = relay?.op ?? null
       if (operation === 'RuntimeToolSeriesQuery') {
-        return jsonResponse(toolSeriesGqlBody(url))
+        return jsonResponse(toolSeriesGqlBody(relay?.vars))
       }
       if (operation === 'ToolsTabDashboardToolsQuery') return jsonResponse(emptyDashboardToolsGql())
       if (isKeepersRosterGqlUrl(url)) return jsonResponse(makeKeepersRosterGqlEnvelope({ keepers: [] }))

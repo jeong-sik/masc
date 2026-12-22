@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 
+import { parseGraphqlRequest } from '../../test-support/graphql-request'
 import { html } from '../../lib/html'
 import { act, fireEvent, render, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -22,10 +23,6 @@ function jsonResponse(body: unknown, status = 200): Response {
     status,
     headers: { 'Content-Type': 'application/json' },
   })
-}
-
-function isGraphqlOp(url: string, opName: string): boolean {
-  return url.includes('/graphql') && url.includes(opName)
 }
 
 const TOOL_FIXTURES = [
@@ -69,10 +66,12 @@ function installFetchMock(opts?: {
 }) {
   globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input)
-    if (isGraphqlOp(url, 'RuntimeToolSeriesQuery')) {
-      return jsonResponse(toolSeriesGqlBody(url))
+    const relay = parseGraphqlRequest(url, init)
+    const operation = relay?.op ?? null
+    if (operation === 'RuntimeToolSeriesQuery') {
+      return jsonResponse(toolSeriesGqlBody(relay?.vars))
     }
-    if (isGraphqlOp(url, 'ToolsTabDashboardToolsQuery')) {
+    if (operation === 'ToolsTabDashboardToolsQuery') {
       return jsonResponse({
         data: {
           dashboardTools: {
@@ -82,7 +81,7 @@ function installFetchMock(opts?: {
         },
       })
     }
-    if (isGraphqlOp(url, 'ToolsTabSkillsQuery')) {
+    if (operation === 'ToolsTabSkillsQuery') {
       return jsonResponse({
         data: {
           skills: {

@@ -1,0 +1,247 @@
+(** What the Models screen of the TUI reads when the server does not do as it
+    was asked: a save that is refused, and a step that nobody is asked for. *)
+
+open Alcotest
+module Answer = Masc_tui_protocol.Wire_models_answer
+module Check = Masc_tui_protocol.Wire_model_check
+module Edit = Runtime_models_edit
+module Effort = Llm_provider.Reasoning_effort
+module Schema = Runtime_schema
+module Screen = Masc_tui_protocol.Wire_models
+module Sent = Masc_tui_protocol.Wire_models_write
+module Text = Runtime_config_text
+module Wire = Runtime_models_wire
+
+(* {1 Saves} *)
+
+let owner : Schema.step_place -> Sent.owner = function
+  | Order order -> In_order order
+  | Job job -> In_job (Schema.exact_lane_key job)
+  | Seat Reads_images -> In_seat Reads_images
+  | Seat Makes_images -> In_seat Makes_images
+
+let places called : Answer.places =
+  let orders, jobs, seats =
+    List.fold_right
+      (fun place (orders, jobs, seats) ->
+        match owner place with
+        | In_order order -> (order :: orders, jobs, seats)
+        | In_job job -> (orders, job :: jobs, seats)
+        | In_seat seat -> (orders, jobs, seat :: seats))
+      called ([], [], [])
+  in
+  { orders; jobs; seats }
+
+(* A refusal that is new on the server does not compile until the screen reads
+   it. *)
+let as_the_screen_reads_it : Edit.refusal -> Answer.refusal =
+  let name = Runtime_service.name in
+  let at ?step called : Answer.place = { owner = Some (owner called); step } in
+  function
+  | Already_connected account -> Already_connected { account }
+  | Order_absent order -> Order_absent { order }
+  | Order_exists order -> Order_exists { order }
+  | Order_in_use { order; references } ->
+      let keeper : Text.route_reference -> string option = function
+        | Keeper_assignment keeper -> Some keeper
+        | Default_runtime | Spare_lane | Fusion_seat _ -> None
+      in
+      Order_in_use
+        {
+          order;
+          keepers = List.filter_map keeper references;
+          default = List.mem Text.Default_runtime references;
+          spare = List.mem Text.Spare_lane references;
+          fusion_seats = Text.fusion_seats references;
+        }
+  | Model_in_use { service; model; places = called } ->
+      Model_in_use { service = name service; model; places = places called }
+  | Accounts_undecided { service; accounts } ->
+      Accounts_undecided { service = name service; accounts }
+  | Nobody_answers { place; step } -> Nobody_answers { place = at ?step place }
+  | Count_missing { provider_id; _ } -> Count_missing { account = provider_id }
+  | Deadline_missing { provider_id; _ } -> Deadline_missing { account = provider_id }
+  | Limit_missing job -> Limit_missing { job = Standalone_lane.to_id job }
+  | Step_at_fault (Service_table_unknown service) ->
+      Unknown_service { place = { owner = None; step = None }; service = name service }
+  | Step_at_fault (Job_unanswered { owner = job; _ }) ->
+      Nobody_answers { place = at (Job job) }
+  | Step_at_fault (Step_refused { place; index; step; fault }) -> (
+      let place = at ~step:index place in
+      let service = name step.service and model = step.model in
+      match fault with
+      | Unknown_service -> Unknown_service { place; service }
+      | Unknown_window -> Unknown_window { place; service; model }
+      | Effort_not_taken takes ->
+          let effort level = Option.get (Screen.effort_of_token (Effort.to_string level)) in
+          Effort_not_taken { place; takes = List.map effort takes }
+      | Window_below_client_floor { window; floor } ->
+          Window_too_small { place; window; floor }
+      | Request_refused detail -> Request_refused { place; detail }
+      | Unfit (Answer_form_unstated _) -> Answer_form_unstated { place; service; model }
+      | Unfit Service_does_no_jobs -> Service_does_no_jobs { place; service; model }
+      | Unfit (Cannot_judge _) -> Cannot_judge { place; service; model }
+      | Unfit Reads_no_images -> Reads_no_images { place; model }
+      | Unfit Makes_no_images -> Makes_no_images { place; model })
+  | Invalid { message; _ } -> Invalid { message }
+
+let refusals : Edit.refusal list =
+  let http = Runtime_service.of_name "own" in
+  let review : Schema.exact_lane_owner = Builtin Verifier in
+  let main : Schema.step_place = Order "main" in
+  let at place fault : Edit.refusal =
+    let step : Schema.order_step =
+      {
+        service = http;
+        model = "small";
+        effort = Some High;
+        thinking = None;
+        accounts = None;
+        request = [];
+      }
+    in
+    Step_at_fault (Step_refused { place; index = 1; step; fault })
+  in
+  [
+    Already_connected "own";
+    Order_absent "main";
+    Order_exists "main";
+    Order_in_use
+      {
+        order = "main";
+        references =
+          [
+            Keeper_assignment "triage";
+            Default_runtime;
+            Spare_lane;
+            Fusion_seat { preset = "trio"; seat = Judge };
+          ];
+      };
+    Order_in_use { order = "main"; references = [] };
+    Model_in_use
+      { service = http; model = "small"; places = [ main; Job review; Seat Reads_images ] };
+    Accounts_undecided { service = http; accounts = [ "own"; "other" ] };
+    Nobody_answers { place = main; step = None };
+    Nobody_answers { place = Job review; step = Some 0 };
+    Nobody_answers { place = Seat Makes_images; step = Some 0 };
+    Count_missing { owner = review; slot_id = "own.small"; provider_id = "own" };
+    Deadline_missing { owner = review; slot_id = "own.small"; provider_id = "own" };
+    Limit_missing Librarian_memory;
+    Step_at_fault (Service_table_unknown http);
+    Step_at_fault (Job_unanswered { owner = review; waiting = [ http ] });
+    at main Unknown_service;
+    at main Unknown_window;
+    at main (Effort_not_taken [ Low; High ]);
+    at main (Window_below_client_floor { window = 32_768; floor = 200_000 });
+    at main (Request_refused "no request can carry it");
+    at (Job review) (Unfit (Answer_form_unstated [ "a-key" ]));
+    at (Job review) (Unfit Service_does_no_jobs);
+    at (Job review) (Unfit (Cannot_judge "it runs tools of its own"));
+    at (Seat Reads_images) (Unfit Reads_no_images);
+    at (Seat Makes_images) (Unfit Makes_no_images);
+    Invalid { path = "runtime.max-context"; message = "it is not a number" };
+  ]
+
+let declined ~code ~fields text =
+  match Answer.decode_declined (Server_refusal.json ~code ~fields text) with
+  | Ok answer -> answer
+  | Error reason -> failf "the screen cannot read %S: %s" text reason
+
+let test_every_refusal_of_a_save () =
+  List.iter
+    (fun refusal ->
+      let text = Wire.refusal_text refusal in
+      let answer =
+        declined text
+          ~code:(Server_refusal.Code.Runtime_config Model_settings_refused)
+          ~fields:[ ("refusals", `List [ Wire.refusal_to_yojson refusal ]) ]
+      in
+      check bool text true (answer = Refused [ as_the_screen_reads_it refusal ]))
+    refusals;
+  check bool "the file is another one" true
+    (declined "read it again" ~code:Server_refusal.Code.Revision_conflict ~fields:[]
+     = Revision_conflict)
+
+(* {1 Checks} *)
+
+let file =
+  {|[runtime]
+default = "main"
+
+[providers.first]
+display-name = "First"
+protocol = "claude-code"
+command = "claude"
+
+[providers.lost]
+display-name = "Lost its key"
+protocol = "openai-compatible-http"
+endpoint = "https://example.invalid/v1"
+credentials = { type = "file", path = "/nowhere/masc-test-key" }
+
+[runtime.services.lost.models.small]
+max-context = 32768
+tools-support = true
+
+[runtime.orders.main]
+steps = [{ service = "claude-code", model = "claude-opus-5-6", effort = "high" }]
+|}
+
+(* None of these steps gets as far as a question to anybody. *)
+let test_the_steps_nobody_is_asked_for () =
+  let config =
+    match Runtime_toml.parse_string file with
+    | Ok config -> config
+    | Error _ -> fail "the file does not load"
+  in
+  let step ?effort service model : Schema.order_step =
+    {
+      service = Runtime_service.of_name service;
+      model;
+      effort;
+      thinking = None;
+      accounts = None;
+      request = [];
+    }
+  in
+  let said = ref [] in
+  Eio_main.run (fun env ->
+      Server_model_check.run ~env
+        ~say:(fun answer -> said := answer :: !said)
+        { content = file; config }
+        [
+          step "codex" "gpt-6.2-sol";
+          step "claude-code" "claude-opus-5-6" ~effort:Effort.Minimal;
+          step "lost" "small";
+        ]);
+  let said = List.rev !said in
+  let heard answer =
+    match Check.decode ~event:"step" answer with
+    | Ok event -> event
+    | Error reason ->
+        failf "the screen cannot read %s: %s" (Yojson.Safe.to_string answer) reason
+  in
+  match List.map heard said with
+  | [
+   {
+     step = 0;
+     outcome = Cannot_be_asked [ Nobody_answers { place = { owner = None; step = None } } ];
+   };
+   {
+     step = 1;
+     outcome =
+       Cannot_be_asked
+         [ Effort_not_taken { place = { owner = None; step = None }; takes = _ :: _ } ];
+   };
+   { step = 2; outcome = Silent { account = "lost"; why = Key_refused; _ } };
+  ] ->
+      ()
+  | _ -> fail (String.concat "\n" (List.map Yojson.Safe.to_string said))
+
+let () =
+  let case name test = test_case name `Quick test in
+  run "Tui_model_refusals"
+    [
+      ("a save", [ case "every refusal" test_every_refusal_of_a_save ]);
+      ("a check", [ case "the steps nobody is asked for" test_the_steps_nobody_is_asked_for ]);
+    ]

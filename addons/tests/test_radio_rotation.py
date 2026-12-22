@@ -1,6 +1,7 @@
 """Capacity of timed radio spots over real on-air hours."""
 
 from datetime import date, datetime, timedelta
+import math
 from pathlib import Path
 from types import SimpleNamespace
 import sys
@@ -24,6 +25,26 @@ class TimedRotationTests(unittest.TestCase):
         shows = [SimpleNamespace(start_hour=a, end_hour=b) for a, b in periods]
         station = SimpleNamespace(id="main", shows=shows)
         return _preview(station, tz or self.seoul, TIMED_WINDOW_SECONDS, TIMED_REST_SECONDS, day, clips, {c.filename for c in clips} - set(missing))
+
+    def test_month_end_is_exclusive_at_the_last_representable_instant(self):
+        at = datetime(2027, 1, 1, tzinfo=self.seoul).timestamp()
+        rule = Rotation(months=(12,))
+        start = at - 3
+        for end, allowed in ((math.nextafter(at, -math.inf), True), (at, True),
+                             (math.nextafter(at, math.inf), False), (at + 0.00005, False)):
+            with self.subTest(end=end):
+                self.assertEqual(rule.eligible("main", start, self.seoul, end - start), allowed)
+        # Datetime rounds a float timestamp to microseconds. Neither endpoint
+        # can be rounded out of this final fraction of a second.
+        last = math.nextafter(at, -math.inf)
+        self.assertTrue(rule.eligible("main", last, self.seoul, at - last))
+        self.assertFalse(Rotation(months=(1,)).eligible("main", last, self.seoul, 1))
+
+    def test_an_interval_cannot_skip_a_disallowed_month(self):
+        start = datetime(2026, 12, 31, tzinfo=self.seoul).timestamp()
+        end = datetime(2027, 2, 1, 1, tzinfo=self.seoul).timestamp()
+        self.assertFalse(Rotation(months=(12, 2)).eligible("main", start, self.seoul, end - start))
+        self.assertTrue(Rotation(months=(12, 1, 2)).eligible("main", start, self.seoul, end - start))
 
     def test_quiet_hourly_gap_with_two_approved_campaigns(self):
         clips = [self.clip("winter"), self.clip("december", months=(12,))]

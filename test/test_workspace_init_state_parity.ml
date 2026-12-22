@@ -29,24 +29,45 @@ let with_workspace f =
 ;;
 
 let test_scope_restores_process_inputs () =
+  let module Resolver = Config_dir_resolver in
   let exception Stop in
-  let previous_fs = Fs_compat.get_fs_opt () in
-  let previous_workspace = Adopted_workspace.root () in
+  Eio_main.run @@ fun env ->
+  let fs = env#fs in
+  Q.with_scratch_config ~fs @@ fun outer ->
+  Masc_test_deps.with_workspace outer.base_path @@ fun () ->
+  let path base_path = Resolver.config_root_path_for_base_path ~base_path in
+  let previous_root = path outer.base_path in
+  Unix.mkdir previous_root 0o700;
+  List.iter (fun name -> Unix.mkdir (Filename.concat previous_root name) 0o700)
+    [ "prompts"; "keepers" ];
+  Eio.Switch.run @@ fun sw ->
+  let previous_fs = Eio.Path.open_dir ~sw Eio.Path.(fs / outer.base_path) in
+  let restore =
+    match Fs_compat.get_fs_opt () with
+    | None -> Fs_compat.clear_fs
+    | Some saved -> fun () -> Fs_compat.set_fs saved
+  in
+  Fun.protect ~finally:restore @@ fun () ->
+  Fs_compat.set_fs previous_fs;
+  let check_scope config filesystem status =
+    let root = config.Q.base_path in
+    check (option string) "implicit workspace" (Some root) (Adopted_workspace.root ());
+    check bool "filesystem capability" true
+      (Option.get (Fs_compat.get_fs_opt ()) == filesystem);
+    let selection = Resolver.resolve () in
+    check string "selected configuration" (path root) selection.config_root.path;
+    check bool "configuration availability" true (selection.status = status)
+  in
+  check_scope outer previous_fs Resolver.Ready;
   let child = ref None in
   (try
-     with_workspace (fun config ->
-       child := Some config.Q.base_path;
-       check (option string) "implicit readers see the same root" !child
-         (Adopted_workspace.root ());
-       check bool "filesystem installed" true (Option.is_some (Fs_compat.get_fs_opt ()));
+     Masc_test_deps.with_scratch_workspace ~fs (fun inner ->
+       child := Some inner.base_path;
+       check_scope inner fs Resolver.Missing_status;
        raise Stop)
    with Stop -> ());
   check bool "directory released" false (Sys.file_exists (Option.get !child));
-  check (option string) "previous workspace" previous_workspace (Adopted_workspace.root ());
-  match previous_fs, Fs_compat.get_fs_opt () with
-  | None, None -> ()
-  | Some previous, Some current when previous == current -> ()
-  | Some _, Some _ | Some _, None | None, Some _ -> fail "filesystem selection leaked"
+  check_scope outer previous_fs Resolver.Ready
 ;;
 
 let filed_message_seq = 42

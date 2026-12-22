@@ -278,19 +278,17 @@ let realpath (path : string) : string =
 ;;
 
 let realpath_lenient (path : string) : string =
+  (* [p] has already failed to resolve. Try its parent before stopping at
+     a fixed point of [dirname]. In particular, [.] anchors a missing
+     relative leaf even when there is no other existing path component. *)
   let rec collect_suffix p acc =
     let parent = Filename.dirname p in
-    if parent = p
-    then
-      (* Reached filesystem root without a successful realpath. *)
-      p, acc
-    else (
-      match
-        try Some (realpath p) with
-        | Unix.Unix_error _ -> None
-      with
-      | Some resolved -> resolved, acc
-      | None -> collect_suffix parent (Filename.basename p :: acc))
+    if parent = p then p, acc
+    else
+      let suffix = Filename.basename p :: acc in
+      match realpath parent with
+      | resolved -> resolved, suffix
+      | exception Unix.Unix_error _ -> collect_suffix parent suffix
   in
   let normalize_with_base resolved_base suffix_parts =
     let is_abs =

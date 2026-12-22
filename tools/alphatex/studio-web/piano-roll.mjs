@@ -518,13 +518,14 @@ export function pianoRoll(container, palette, actions) {
   }
   // Notes struck together have their bars in one place. The pointer takes a handle
   // it is on, or else any bar near it, and in both cases a picked note first. To
-  // pick more notes or let go of one, it takes the nearest.
+  // pick more notes or let go of one, it takes the nearest, or a picked note where
+  // several are as near.
   function velocityAt(p, more) {
     const { rect, bottom, ...grid } = metrics()
     const choose = bars => !more && bars.find(({ note }) => state.picked.has(note.id)) || bars[0]
     const near = state.notes.filter(hasBar).map(note => ({ note, x: barMiddle(note.tick, grid) - p.x, y: barTop(note.velocity, rect.height, bottom) - p.y }))
       .filter(({ x }) => Math.abs(x) <= BAR_REACH)
-      .sort((a, b) => Math.hypot(a.x, a.y) - Math.hypot(b.x, b.y))
+      .sort((a, b) => Math.hypot(a.x, a.y) - Math.hypot(b.x, b.y) || state.picked.has(b.note.id) - state.picked.has(a.note.id))
     const under = near.filter(({ x, y }) => Math.abs(x) <= HANDLE_WIDTH / 2 + 1 && Math.abs(y) <= HANDLE_HEIGHT / 2 + 1)
     return (choose(under) ?? choose(near))?.note
   }

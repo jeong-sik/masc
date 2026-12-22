@@ -356,12 +356,23 @@ it('takes the velocity handle of a chord that is pointed at, and beside the hand
   expect(velocities(command)).toEqual({ 'chord-0': 60, 'chord-2': 20 })
 })
 
+const shiftClickOn = (roll: Element) => (x: number, y: number) =>
+  roll.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, pointerId: 1, clientX: x, clientY: y, shiftKey: true }))
+
+it('lets go of a chord note by note where all its handles are in one place', async () => {
+  const { roll, field, key } = await editor({ ...source, tracks: [{ ...source.tracks[0]!, notes: chord.map(note => ({ ...note, velocity: 80 })) }] })
+  key('a', { metaKey: true })
+  for (const left of ['2개 음', 'G♯4', 'Note']) {
+    shiftClickOn(roll)(65, barAt(80))
+    expect(field('noteName').textContent).toBe(left)
+  }
+})
+
 it('takes a picked note where the handles of a played chord lie over each other', async () => {
   // Four fingers a few ticks apart, three of them about as strong as each other.
   const played = [64, 70, 67, 83].map((velocity, index) => ({ ...chord[0]!, id: 'chord-' + index, tick: index * 3, pitch: 60 + index * 4, velocity }))
   const { roll, clickNote, field, command } = await editor({ ...source, tracks: [{ ...source.tracks[0]!, notes: played }] })
-  const shiftClick = (x: number, y: number) =>
-    roll.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, pointerId: 1, clientX: x, clientY: y, shiftKey: true }))
+  const shiftClick = shiftClickOn(roll)
   clickNote(90)
   pointer(roll, 'pointerup', 90, 150)
   // The second note's key is four rows of 10px higher.

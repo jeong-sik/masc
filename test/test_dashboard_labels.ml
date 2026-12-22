@@ -322,8 +322,8 @@ let test_liveness_sources () =
   Alcotest.(check (list string)) "only the recorded worker is overdue"
     ["worker"] (List.map (fun (o : Dashboard_labels.observation) -> o.agent.name) roster.stuck);
   let attention incomplete_roster =
-    Dashboard_attention.collect_work ~roster ~incomplete_roster ~pending_count:1
-      ~operator_tasks:[]
+    Dashboard_attention.collect_work ~roster ~incomplete_roster
+      ~tasks:(Dashboard_attention.Current { pending_count = 1; operator_tasks = [] })
     |> List.map (fun (i : Dashboard_attention.attention_item) -> i.severity)
   in
   Alcotest.(check bool) "a roster entry does not imply idle capacity" true

@@ -30,14 +30,17 @@ val collect :
   Dashboard_labels.workspace_snapshot list ->
   attention_item list
 
+type task_evidence =
+  | Current of { pending_count : int; operator_tasks : Operator_task_attention.item list }
+  | Incomplete of string
+
 val collect_work :
   roster:Dashboard_labels.roster ->
   incomplete_roster:bool ->
-  pending_count:int ->
-  operator_tasks:Operator_task_attention.item list ->
+  tasks:task_evidence ->
   attention_item list
-(** Apply attention rules to the same roster and pending-work count that
-    is being displayed. Only recorded agents can be stuck or available. *)
+(** Recommend task actions only for a current backlog. A recovery snapshot
+    can be displayed while signalling that its assignments may be stale. *)
 
 val detect_operator_tasks :
   Operator_task_attention.item list -> attention_item list

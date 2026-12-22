@@ -9,6 +9,7 @@ val tasks : ?max_rows:int -> pending_more:int -> string list -> t
 val render_with_tasks :
   min_border_length:int ->
   ?max_bytes:int ->
+  ?empty_tasks:string ->
   before:string list ->
   after:string list ->
   pending_more:int ->

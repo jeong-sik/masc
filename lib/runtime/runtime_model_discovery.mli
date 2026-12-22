@@ -23,6 +23,9 @@ type error = Invalid_connection | Credential_unavailable | Request_failed
   | Http_error of int | Invalid_response | Repeated_page
 val error_message : error -> string
 val connection_of_json : Yojson.Safe.t -> (connection, error) result
+val connection_of_provider : Runtime_schema.provider -> (connection, error) result
+(** Where an account of runtime.toml lists its models. An official client and a
+    Gemini server have no list that is read here. *)
 val messages_model_list_uri : Uri.t -> Uri.t
 (** The model list for a Messages base URI. Retains the provider's path
     prefix and avoids adding another [v1] or [models] segment. *)

@@ -159,13 +159,26 @@ let label_of known (service : Runtime_service.t) accounts =
        Runtime_http_provider_addition.display_name_of_catalog_id (Runtime_service.name service))
 ;;
 
+type logins = (string * (Email.account, Email.missing) result) list
+
+let logins providers =
+  Email.observe_providers ~read:Email.read_account providers
+  |> List.map (fun ({ integration_id; email } : Email.account Email.observation) ->
+    integration_id, email)
+;;
+
+let signed_in_as (logins : logins) login =
+  List.filter_map
+    (fun (account, read) ->
+       match read with
+       | Ok { Email.login = Some theirs; _ } when Email.same_login login theirs -> Some account
+       | Ok _ | Error _ -> None)
+    logins
+;;
+
 let load ~now (config : Runtime_schema.config) =
   let snapshot = Llm_provider.Catalog_snapshot.current () in
-  let logins =
-    Email.observe_providers ~read:Email.read_account config.providers
-    |> List.map (fun ({ integration_id; email } : Email.account Email.observation) ->
-      integration_id, email)
-  in
+  let logins = logins config.providers in
   let known = (Runtime_accounts_view.load ~now).accounts in
   let read_of name =
     List.find_opt
@@ -176,22 +189,11 @@ let load ~now (config : Runtime_schema.config) =
            account.providers)
       known
   in
-  let identity name =
-    match List.assoc_opt name logins with
-    | Some (Ok { Email.login; _ }) -> login
-    | Some (Error _) | None -> None
-  in
   let same_login_as name =
-    match identity name with
-    | None -> []
-    | Some login ->
-      List.filter_map
-        (fun (other, _) ->
-           match identity other with
-           | Some theirs when (not (String.equal other name)) && Email.same_login login theirs ->
-             Some other
-           | Some _ | None -> None)
-        logins
+    match List.assoc_opt name logins with
+    | Some (Ok { Email.login = Some login; _ }) ->
+      List.filter (fun other -> not (String.equal other name)) (signed_in_as logins login)
+    | Some (Ok { Email.login = None; _ } | Error _) | None -> []
   in
   let account_of known places (provider : Runtime_schema.provider) =
     let login = List.assoc_opt provider.id logins in

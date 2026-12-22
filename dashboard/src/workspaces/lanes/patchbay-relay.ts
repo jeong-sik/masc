@@ -183,8 +183,8 @@ export interface PatchbayTransport {
   readonly loadSnapshot: (signal: AbortSignal) => Promise<Result<PatchbaySnapshot, ApiError>>
   /** `createOnly` is true for a patch that was never saved: the server then
    *  refuses the save when the id is already used, and replaces nothing. */
-  readonly savePatch: (id: string, toml: string, createOnly: boolean) => Promise<Result<SavePatchOutcome, ApiError>>
-  readonly deletePatch: (id: string) => Promise<Result<DeletePatchOutcome, ApiError>>
+  readonly savePatch: (id: string, toml: string, createOnly: boolean, expectedRevision?: string) => Promise<Result<SavePatchOutcome, ApiError>>
+  readonly deletePatch: (id: string, expectedRevision: string) => Promise<Result<DeletePatchOutcome, ApiError>>
   readonly saveGroup: (input: SaveGroupInput) => Promise<Result<SaveGroupOutcome, ApiError>>
   readonly deleteGroup: (id: string) => Promise<Result<DeleteGroupOutcome, ApiError>>
   readonly setKeeperGroup?: (keeperName: string, groupId: string | null) => Promise<Result<SetKeeperGroupOutcome, ApiError>>
@@ -287,6 +287,7 @@ const patchbayRelayGroupFragment = graphql`
 const patchbayRelayPatchFragment = graphql`
   fragment PatchbayRelayPatch_patch on PatchbayPatch @inline {
     id
+    revision
     name
     description
     enabled
@@ -546,8 +547,8 @@ const patchbayRelayQuery = graphql`
 `
 
 const patchbaySavePatchMutation = graphql`
-  mutation PatchbayRelaySavePatchMutation($id: String!, $toml: String!, $createOnly: Boolean!) {
-    savePatch(id: $id, toml: $toml, createOnly: $createOnly) {
+  mutation PatchbayRelaySavePatchMutation($id: String!, $toml: String!, $createOnly: Boolean!, $expectedRevision: String) {
+    savePatch(id: $id, toml: $toml, createOnly: $createOnly, expectedRevision: $expectedRevision) {
       __typename
       ... on SavePatchSuccess {
         patch {
@@ -578,8 +579,8 @@ const patchbaySavePatchMutation = graphql`
 `
 
 const patchbayDeletePatchMutation = graphql`
-  mutation PatchbayRelayDeletePatchMutation($id: String!) {
-    deletePatch(id: $id) {
+  mutation PatchbayRelayDeletePatchMutation($id: String!, $expectedRevision: String!) {
+    deletePatch(id: $id, expectedRevision: $expectedRevision) {
       __typename
       ... on DeletePatchSuccess {
         id
@@ -1082,6 +1083,7 @@ function mapPatch(p: PatchbayRelayPatch_patch$data): PatchbayPatch {
   }))
   return {
     id: p.id,
+    revision: p.revision,
     name: p.name,
     description: p.description,
     enabled: p.enabled,
@@ -1280,10 +1282,10 @@ export const defaultPatchbayTransport: PatchbayTransport = {
     }
   },
 
-  async savePatch(id, toml, createOnly) {
+  async savePatch(id, toml, createOnly, expectedRevision) {
     const res = await commitRelayMutation<PatchbayRelaySavePatchMutation>(
       patchbaySavePatchMutation,
-      { id, toml, createOnly },
+      { id, toml, createOnly, expectedRevision },
     )
     if (!res.ok) return res
     const payload = res.value.savePatch
@@ -1319,8 +1321,10 @@ export const defaultPatchbayTransport: PatchbayTransport = {
     }
   },
 
-  async deletePatch(id) {
-    const res = await commitRelayMutation<PatchbayRelayDeletePatchMutation>(patchbayDeletePatchMutation, { id })
+  async deletePatch(id, expectedRevision) {
+    const res = await commitRelayMutation<PatchbayRelayDeletePatchMutation>(
+      patchbayDeletePatchMutation, { id, expectedRevision },
+    )
     if (!res.ok) return res
     const payload = res.value.deletePatch
     switch (payload.__typename) {

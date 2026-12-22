@@ -82,6 +82,7 @@ const multiPortWebhookDecl: WebhookDeclarationInventory = {
 const snapshotWithWebhook: PatchbaySnapshot = {
   patches: [{
     id: 'wh-flow',
+    revision: 'webhook-base',
     name: 'Webhook Flow',
     description: '',
     enabled: true,
@@ -771,7 +772,7 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
     expect(choice.example).toBe('apps_script')
   })
 
-  it.each(['saved', 'rollback', 'deleted'])('checks the first inventory after PatchbayRack saves and wires a trigger (%s)', async savedState => {
+  it.each(['saved', 'rollback', 'deleted', 'draft'])('checks the first inventory after PatchbayRack saves and wires a trigger (%s)', async savedState => {
     const savedRevisions: string[] = []
     const provisionedBodies: Record<string, unknown>[] = []
     const pokeBodies: Record<string, unknown>[] = []
@@ -788,7 +789,7 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
           file_name: 'webhook.toml',
           source_path: '/cfg/lane-addons/webhook.toml',
           source_text: 'id = "webhook"\nrun_id = "ops"\noperator_authority = true\n[binding]\nsources = []\n',
-          source_revision: 'a'.repeat(64),
+          source_revision: savedRevisions.length ? freshRevision : 'a'.repeat(64),
           installation_id: 'webhook',
           enabled: true,
           run_id: 'ops',
@@ -857,6 +858,8 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
             ...snapshotWithWebhook.patches[0]!,
             id,
             toml,
+            revision: 'connected',
+            enabled: savedState !== 'draft' || savedTomls.length > 1,
             cables: [{
               id: 'cable',
               fromJack: 'addon:ops/webhook.out.udp',
@@ -883,6 +886,9 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
       />
     `)
 
+    if (savedState === 'draft') {
+      await act(async () => { fireEvent.click(view.getByTestId('patchbay-toggle-enabled')) })
+    }
     // Toolbar button opens directly into the 3-step Wizard.
     await act(async () => {
       fireEvent.click(view.getByTestId('pb-webhooks-btn'))
@@ -914,6 +920,17 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
     expect(provisionedBodies).toHaveLength(1)
     expect(provisionedBodies[0]?.expected_source_revision).toBe(freshRevision)
     expect(provisionedBodies[0]?.key).toBe(generatedKey)
+    const versions = () => vi.mocked(transport.savePatch).mock.calls.map(call => call[3])
+    if (savedState === 'draft') {
+      expect(versions()).toEqual([])
+      await act(async () => { fireEvent.click(view.getByTestId('pb-wiz-save-draft-patch')) })
+      expect(view.queryByTestId('pb-wiz-patch-action-error')?.textContent).toBeUndefined()
+      expect(versions()).toEqual(['webhook-base'])
+      await act(async () => { fireEvent.click(view.getByTestId('pb-wiz-activate-patch')) })
+      expect(versions()).toEqual(['webhook-base', 'connected'])
+      return
+    }
+    expect(versions()).toEqual(['webhook-base'])
     expect(savedTomls).toHaveLength(1)
     expect(savedTomls[0]).toContain('from = "addon:ops/webhook.out.udp"')
     expect(savedTomls[0]).toContain('to = "keeper:maker.in.inbox"')

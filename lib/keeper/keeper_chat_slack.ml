@@ -46,8 +46,12 @@ let effect_disposition error =
   | Slack_rest_client.Maybe_sent -> Tool_result.Effect_outcome_unknown
 ;;
 
-let slack_message_limit = 4000
-let slack_max_blocks = 50
+(* chat.postMessage recommends 4,000 characters and truncates above 40,000.
+   An accessible fallback includes every table row, even for a short post.
+   https://docs.slack.dev/reference/methods/chat.postMessage/ *)
+let slack_post_text_limit = 40_000
+let slack_status_limit = 4_000
+let slack_max_blocks = Tool_shard_types.max_rich_blocks
 
 module Pacing = Keeper_chat_reply_draft.Pacing
 
@@ -367,17 +371,19 @@ let media_blocks_of_text ?base_url ?(expand_images = true) text =
 
 (* The answer's text, then its pictures, then the charts Slack draws
    (RFC a-keeper-uses-slack-to-the-full §3.6 R2). *)
-let content_blocks_of_text ?base_url ?(expand_images = true) ?(allow_subteam = true) ~mentionable text =
+let content_blocks_of_text ?base_url ?(expand_images = true) ?(allow_subteam = true) ?(reserved = 0) ~mentionable text =
   if String.trim text = "" then []
   else
-    let { Keeper_chat_slack_chart.text = drawn; charts } =
-      Keeper_chat_slack_chart.split ~open_fence:Keep text
+    let media = media_blocks_of_text ?base_url ~expand_images text in
+    let block_budget = slack_max_blocks - reserved - List.length media - 1 in
+    let { Keeper_chat_slack_chart.text = drawn; visuals; _ } =
+      Keeper_chat_slack_chart.split ~block_budget ~open_fence:Keep text
     in
     let text_blocks =
       if String.trim drawn = "" then []
       else [ markdown_block_json ~allow_subteam ~mentionable drawn ]
     in
-    text_blocks @ media_blocks_of_text ?base_url ~expand_images text @ charts
+    text_blocks @ media @ visuals
 
 let message_blocks_of_text ~mention_user_ids text =
   let mention_blocks =
@@ -385,7 +391,7 @@ let message_blocks_of_text ~mention_user_ids text =
     | [] -> []
     | user_ids -> [ mention_block_json user_ids ]
   in
-  mention_blocks @ content_blocks_of_text ~mentionable:mention_user_ids text
+  mention_blocks @ content_blocks_of_text ~reserved:(List.length mention_blocks) ~mentionable:mention_user_ids text
 
 let file_comment_text ~mention_user_ids content =
   let text =
@@ -399,7 +405,7 @@ let file_comment_text ~mention_user_ids content =
     (user_ids |> List.map mention_of_slack_id |> String.concat " ") ^ "\n" ^ text
 
 let final_message_blocks ~base_url ~expand_images ~allow_subteam ~mentionable ~content ~event_blocks =
-  content_blocks_of_text ?base_url ~expand_images ~allow_subteam ~mentionable content @ event_blocks
+  content_blocks_of_text ?base_url ~expand_images ~allow_subteam ~reserved:(List.length event_blocks) ~mentionable content @ event_blocks
 
 (* ── HTTP delivery ───────────────────────────────────────────────── *)
 
@@ -429,7 +435,7 @@ let limit_blocks_for_slack blocks =
     let keep = max 0 (slack_max_blocks - 1) in
     take keep blocks @ [ omitted_blocks_notice (count - keep) ]
 
-let build_message_body ~channel ~content ~blocks ?thread_ts () =
+let message_body_json ~channel ~content ~blocks ?thread_ts () =
   let fields =
     [ ("channel", `String channel); ("text", `String content) ]
     @ Slack_rest_client.no_unfurl_fields
@@ -537,16 +543,14 @@ let merge_mentionable base extra =
   | [] -> base
   | _ :: _ -> List.sort_uniq String.compare (base @ extra)
 
-let send_message_with_blocks ?clock
-    ?(timeout_sec = Masc_http_client.default_request_timeout_sec)
+let build_message_body
     ?thread_ts ?(allow_subteam = false) ?(mention_user_ids = []) ?(mentionable = [])
-    ~token ~channel ~content ~blocks () =
+    ~channel ~content ~blocks () =
   let effective_mentionable = merge_mentionable mentionable mention_user_ids in
   let fallback_content =
     redact content
     |> escape_keeping_mentions ~allow_subteam ~mentionable:effective_mentionable
          ~escape:escape_mrkdwn_text
-    |> fun s -> truncate_to_limit s slack_message_limit
   in
   let content =
     match mention_user_ids with
@@ -555,10 +559,20 @@ let send_message_with_blocks ?clock
       let mentions =
         user_ids |> List.map mention_of_slack_id |> String.concat " "
       in
-      truncate_to_limit (mentions ^ "\n" ^ fallback_content) slack_message_limit
+      mentions ^ "\n" ^ fallback_content
   in
+  let content = truncate_to_limit content slack_post_text_limit in
   let blocks = limit_blocks_for_slack blocks in
-  let body_json = build_message_body ~channel ~content ~blocks ?thread_ts () in
+  message_body_json ~channel ~content ~blocks ?thread_ts ()
+
+let send_message_with_blocks ?clock
+    ?(timeout_sec = Masc_http_client.default_request_timeout_sec)
+    ?thread_ts ?allow_subteam ?mention_user_ids ?mentionable
+    ~token ~channel ~content ~blocks () =
+  let body_json =
+    build_message_body ?thread_ts ?allow_subteam ?mention_user_ids ?mentionable
+      ~channel ~content ~blocks ()
+  in
   match Slack_rest_client.post_message_body ?clock ~timeout_sec ~token body_json with
   | Ok (Some _ | None) -> Ok ()
   | Error error ->
@@ -573,11 +587,6 @@ let send_message ?clock ?timeout_sec ?thread_ts ~token ~channel ~content () =
 let post_message_with_blocks_ts ?wait ?clock
     ?(timeout_sec = Masc_http_client.default_request_timeout_sec)
     ?thread_ts ~token ~channel ~content ~blocks () =
-  let content =
-    redact content |> escape_mrkdwn_text |> fun s ->
-    truncate_to_limit s slack_message_limit
-  in
-  let blocks = limit_blocks_for_slack blocks in
   let body_json = build_message_body ~channel ~content ~blocks ?thread_ts () in
   match Slack_rest_client.post_message_body ?wait ?clock ~timeout_sec ~token body_json with
   | Ok (Some ts) -> Ok ts
@@ -593,7 +602,7 @@ let edit_message_with_blocks ?clock
     ?(timeout_sec = Masc_http_client.default_request_timeout_sec)
     ~token ~channel ~ts ~content ~blocks () =
   let content =
-    redact content |> fun s -> truncate_to_limit s slack_message_limit
+    redact content |> fun s -> truncate_to_limit s slack_status_limit
   in
   let blocks = limit_blocks_for_slack blocks in
   Slack_rest_client.edit_message ?clock ~timeout_sec ~token ~channel_id:channel
@@ -823,7 +832,7 @@ let reply_blocks text =
    most [markdown_wire] makes of them. The escaping each piece gets later cuts
    nothing off; the pieces themselves stay unescaped for the fallback text,
    which escapes them its own way. *)
-let reply_pieces text =
+let markdown_pieces text =
   let length = String.length text in
   let blocks = reply_blocks text in
   let step_in value pos =
@@ -914,6 +923,47 @@ let reply_pieces text =
         | None -> cut ~start:next ~reopen:None (body :: pieces)
   in
   cut ~start:0 ~reopen:None []
+
+let fallback_chars text = utf8_codepoint_count (escape_mrkdwn_text text)
+
+(* A table consumes its own cell allowance, not the Markdown allowance.
+   First project the complete, redacted answer. If it needs several messages,
+   split prose as before and give each page of a table its own message. *)
+let reply_pieces ~expand_images ~reserved text =
+  let tables =
+    Keeper_chat_blocks.visual_spans text
+    |> List.filter_map (function
+      | Keeper_chat_blocks.Pipe_table { first; stop; table = Some table } ->
+        let source = String.sub text first (stop - first) in
+        Keeper_chat_slack_chart.table_pages ~fallback_chars ~fallback_limit:slack_post_text_limit
+          ~source table
+        |> Option.map (fun pages -> first, stop, pages)
+      | Pipe_table { table = None; _ } | Closed_chart _ | Open_chart _ -> None)
+  in
+  let fits_one_message () =
+    let block_budget = slack_max_blocks - reserved - List.length (media_blocks_of_text ~expand_images text) - 1 in
+    let drawn = Keeper_chat_slack_chart.split ~block_budget ~open_fence:Keep text in
+    utf8_codepoint_count (markdown_of_text ~mentionable:[] drawn.text)
+    <= Slack_limits.markdown_text_chars
+    && fallback_chars (Keeper_chat_slack_chart.fallback_text text) <= slack_post_text_limit
+  in
+  match tables with
+  | [] -> markdown_pieces text
+  | _ when List.for_all (function _, _, [_] -> true | _ -> false) tables
+           && fits_one_message () -> [text]
+  | _ ->
+    let add_prose rev first stop =
+      let prose = String.sub text first (stop - first) in
+      (* The next message starts a new paragraph. Its separator would
+         otherwise be an empty final update to an acknowledged preview. *)
+      let prose = if stop < String.length text then without_trailing_space prose else prose in
+      if String.trim prose = "" then rev else List.rev_append (markdown_pieces prose) rev
+    in
+    let cursor, rev =
+      List.fold_left (fun (cursor, rev) (first, stop, pages) ->
+        stop, List.rev_append pages (add_prose rev cursor first)) (0, []) tables
+    in
+    List.rev (add_prose rev cursor (String.length text))
 
 let task_chunks tasks =
   List.map (fun task -> Slack_chat_stream.Task_update task) tasks
@@ -1604,16 +1654,17 @@ let adapter_loop_with_transport
         let () = refresh_mentionable_if_idle () in
         (* A chart fence streams only once it is whole, and then as a chart
            at the end, not as code. *)
+        let drawn = Keeper_chat_slack_chart.split ~open_fence:Hold flushable in
+        let preview = without_trailing_space drawn.text in
         let candidate_wire =
-          markdown_of_text ~allow_subteam:true ~mentionable:!stream_mentionable
-            (without_trailing_space
-               (Keeper_chat_slack_chart.split ~open_fence:Hold flushable).text)
+          markdown_of_text ~allow_subteam:true ~mentionable:!stream_mentionable preview
         in
         (* The limit as [reply_pieces] counts it, every mention escaped: text
            past the answer's first piece would not be its prefix. *)
         if String.equal candidate_wire ""
+           || fallback_chars preview + fallback_chars drawn.visual_fallback > slack_post_text_limit
            || utf8_codepoint_count
-                (markdown_of_text ~allow_subteam:false ~mentionable:[] flushable)
+                (markdown_of_text ~allow_subteam:false ~mentionable:[] preview)
               > Slack_limits.markdown_text_chars
         then ()
         else
@@ -1929,21 +1980,33 @@ let adapter_loop_with_transport
   in
   (* [feedback] goes under the answer's last piece. *)
   let deliver_reply ~reply ~event_blocks ~feedback =
-    match reply_pieces reply with
+    match reply_pieces ~expand_images ~reserved:(List.length event_blocks + List.length feedback) reply with
     | [] -> deliver_blocks ~blocks:event_blocks
     | head :: rest ->
       refresh_mentionable_if_idle ();
       let turn_mentionable = !stream_mentionable in
-      let drawn = Keeper_chat_slack_chart.split ~open_fence:Keep head in
-      let target_wire =
-        markdown_wire ~allow_subteam ~mentionable:turn_mentionable drawn.text
-      in
-      let blocks = media_blocks_of_text ?base_url ~expand_images head @ drawn.charts @ event_blocks in
       let head_feedback =
         match rest with
         | [] -> feedback
         | _ :: _ -> []
       in
+      let media = media_blocks_of_text ?base_url ~expand_images head in
+      let block_budget =
+        slack_max_blocks - List.length media - List.length event_blocks - List.length head_feedback - 1
+      in
+      let drawn = Keeper_chat_slack_chart.split ~block_budget ~open_fence:Keep head in
+      (* Moving a trailing table into a separate block leaves its paragraph
+         separator behind. Match the preview so the separator cannot turn
+         a refused block into a retry of already delivered answer text. *)
+      let prose =
+        match drawn.visuals with
+        | [] -> drawn.text
+        | _ :: _ -> without_trailing_space drawn.text
+      in
+      let target_wire =
+        markdown_wire ~allow_subteam ~mentionable:turn_mentionable prose
+      in
+      let blocks = media @ drawn.visuals @ event_blocks in
       (* The text was acknowledged before the final blocks. Its receipt
          survives a failed block write, but the whole reply does not.
          Only a definite refusal permits posting those blocks separately. *)
@@ -1951,7 +2014,7 @@ let adapter_loop_with_transport
         let block_result =
           match blocks, outcome with
           | [], _ | _ :: _, Ended_as_asked -> Ok ()
-          | _ :: _, Refused -> send_blocks ~content:"" ~blocks
+          | _ :: _, Refused -> send_blocks ~content:drawn.visual_fallback ~blocks
           | _ :: _, Failed error -> Error error
         in
         if String.equal target_wire "" then Head_sent block_result
@@ -2766,7 +2829,8 @@ module For_testing = struct
   let build_session_status_body = build_session_status_body
   let task_display_mode_of_chunks = task_display_mode_of_chunks
   let make_initial_title_status_sender = make_initial_title_status_sender
-  let build_message_body = build_message_body
+  let build_message_body ~channel ~content ~blocks ?thread_ts () =
+    build_message_body ~channel ~content ~blocks ?thread_ts ()
   let is_session_closed = is_session_closed
   let clear_session_closed = clear_session_closed
 

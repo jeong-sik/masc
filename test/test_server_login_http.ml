@@ -2567,24 +2567,24 @@ let a_patch_names_its_cables_that_deliver_nothing () =
                cables))
     in
     Alcotest.(check string)
-      "a Keeper with no definition, another person's and one nobody made"
-      (named
-         [ "mine", my_keeper, "keeper_absent"
-         ; "theirs", their_keeper, "owner_mismatch"
-         ; "nobodys", "alpha", "keeper_absent"
-         ])
+      "another person's Keeper and one nobody made, and not my own"
+      (named [ "theirs", their_keeper, "owner_mismatch"; "nobodys", "alpha", "keeper_absent" ])
       (undelivered
          (saved_patch
             (result
                mine
                "masc_my_patch_save"
                ~arguments:(`Assoc [ "patch_id", `String "three"; "toml", `String toml ]))));
-    Fs_compat.save_file
-      (Config_dir_resolver.keeper_toml_path_for_base_path ~base_path:t.base my_keeper)
-      "[keeper]\n";
+    (* A Keeper made before the server wrote definitions has none. *)
+    Sys.remove (Config_dir_resolver.keeper_toml_path_for_base_path ~base_path:t.base my_keeper);
     Alcotest.(check (list string))
-      "once my Keeper has a definition, the list names the other two"
-      [ named [ "theirs", their_keeper, "owner_mismatch"; "nobodys", "alpha", "keeper_absent" ] ]
+      "while my Keeper has no definition, the list names all three"
+      [ named
+          [ "mine", my_keeper, "keeper_absent"
+          ; "theirs", their_keeper, "owner_mismatch"
+          ; "nobodys", "alpha", "keeper_absent"
+          ]
+      ]
       (List.map undelivered (rows "patches" mine "masc_my_patches")))
 ;;
 

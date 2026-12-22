@@ -15,6 +15,9 @@ type position =
   { written_at : float
   ; offset : int
   ; working_state : string option (** The state in force once this line was written. *)
+  ; unreadable_after : bool
+    (** The line after it does not decode, so what was read and written next
+        is not known. *)
   }
 
 (* The positions the commit log names in [log_id], newest first, and how
@@ -25,14 +28,18 @@ let positions log_path ~log_id =
     ~f:(fun (newest_first, undecodable) (scanned : Librarian_log_store.scanned) ->
       let here at turn_log offset working_state =
         if Turn_log.Log_id.equal turn_log log_id
-        then { written_at = at; offset; working_state } :: newest_first, undecodable
+        then
+          { written_at = at; offset; working_state; unreadable_after = false } :: newest_first, undecodable
         else newest_first, undecodable
       in
       match scanned.line with
       | Ok (Started { at; turn_log; turn_log_offset; _ }) -> here at turn_log turn_log_offset None
       | Ok (Committed { at; turn_log; turn_log_offset; working_state; _ }) ->
         here at turn_log turn_log_offset working_state
-      | Error (_ : Librarian_log_store.undecodable) -> newest_first, undecodable + 1)
+      | Error (_ : Librarian_log_store.undecodable) ->
+        (match newest_first with
+         | [] -> []
+         | newest :: older -> { newest with unreadable_after = true } :: older), undecodable + 1)
   |> Result.map_error Private_jsonl_scan.error_to_string
 ;;
 
@@ -55,7 +62,7 @@ let position_at positions time =
    not passed. A unit the Librarian skipped is passed too: what it said is
    this system's loss (RFC §5.1). *)
 let read_to = function
-  | Some { written_at; offset; working_state = _ } ->
+  | Some { written_at; offset; working_state = _; unreadable_after = _ } ->
     `Assoc [ "offset", `Int offset; "written_at", `Float written_at ]
   | None -> `Null
 ;;
@@ -63,6 +70,11 @@ let read_to = function
 let working_state = function
   | Some { working_state = Some text; _ } -> `String text
   | Some { working_state = None; _ } | None -> `Null
+;;
+
+let unreadable_after = function
+  | Some { unreadable_after; _ } -> unreadable_after
+  | None -> false
 ;;
 
 type received =
@@ -84,29 +96,35 @@ let received_row place ~positions ~opened turn_ref =
      | Ok capture ->
        let at_open = position_at positions opened_at in
        let at_capture = position_at positions capture.captured_at in
-       let blocks =
-         List.filter_map
-           (fun ({ id; text } : Keeper_prompt_capture.block) ->
-              if is_memory_block id
-              then
-                Some
-                  (`Assoc
-                      [ "id", `String (Prompt_block_id.to_string id)
-                      ; "sha256", `String (sha256_hex text)
-                      ; "text", `String text
-                      ])
-              else None)
-           capture.blocks
-       in
-       ( Captured
-       , `Assoc
-           [ id
-           ; "opened_at", `Float opened_at
-           ; "captured_at", `Float capture.captured_at
-           ; "librarian_read_to", `Assoc [ "by_open", read_to at_open; "by_capture", read_to at_capture ]
-           ; "working_state", working_state at_capture
-           ; "blocks", `List blocks
-           ] )
+       if unreadable_after at_open || unreadable_after at_capture
+       then
+         ( Failed
+         , `Assoc
+             [ id; "error", `String "a commit-log line after the last readable one does not decode" ] )
+       else
+         let blocks =
+           List.filter_map
+             (fun ({ id; text } : Keeper_prompt_capture.block) ->
+                if is_memory_block id
+                then
+                  Some
+                    (`Assoc
+                        [ "id", `String (Prompt_block_id.to_string id)
+                        ; "sha256", `String (sha256_hex text)
+                        ; "text", `String text
+                        ])
+                else None)
+             capture.blocks
+         in
+         ( Captured
+         , `Assoc
+             [ id
+             ; "opened_at", `Float opened_at
+             ; "captured_at", `Float capture.captured_at
+             ; "librarian_read_to", `Assoc [ "by_open", read_to at_open; "by_capture", read_to at_capture ]
+             ; "working_state", working_state at_capture
+             ; "blocks", `List blocks
+             ] )
      | Error (Turn_not_captured _) -> Uncaptured, `Assoc [ id; "captured", `Bool false ]
      | Error
          (( Unknown_keeper _

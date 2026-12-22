@@ -1273,8 +1273,10 @@ Run a report from the same package revision when judging a recorded run.
 ### Recording search and selection binary
 
 Pass `--recording <path to masc-radio-recording>` when publishing (or starting
-the worker directly) to pin the `masc-radio-recording` executable, whose rules
-are extracted from Rocq. When omitted, the worker looks for it on `PATH`.
+the worker directly) to pin the `masc-radio-recording` executable. When omitted,
+the worker looks for it on `PATH`. Its verdict is code extracted from Rocq. The
+part that reads a title, such as finding the mark of a live or karaoke version,
+is handwritten OCaml.
 
 The program plans the catalogue searches for a YouTube track and says which
 Apple Music or Spotify result is the same recording. It also picks the song of

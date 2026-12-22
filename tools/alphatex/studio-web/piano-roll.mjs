@@ -484,7 +484,7 @@ export function pianoRoll(container, palette, actions) {
     for (const onTop of [false, true]) {
       ctx.fillStyle = onTop ? colors.ink : color
       for (const n of notes) {
-        if (picked.has(n.id) !== onTop || n.tick < first || n.tick >= first + state.beats * ppq) continue
+        if (picked.has(n.id) !== onTop || !hasBar(n)) continue
         const x = barMiddle(n.tick, { gutter, beat }), y = barTop(n.velocity, height, bottom)
         ctx.fillRect(x - 1, y, 2, height - BAR_FOOT - y)
         ctx.fillRect(x - HANDLE_WIDTH / 2, y - HANDLE_HEIGHT / 2, HANDLE_WIDTH, HANDLE_HEIGHT)
@@ -506,7 +506,8 @@ export function pianoRoll(container, palette, actions) {
       velocity: limit(Math.round(((rect.height - BAR_FOOT - y) / (rect.height - bottom - BAR_FOOT - BAR_HEAD)) * 127), 1, 127),
     }
   }
-  // A bar stands a little to the right of the line its note starts on.
+  // A bar stands a little to the right of the line its note starts on, on the page that has that line.
+  const hasBar = ({ tick }) => tick >= state.first && tick < state.first + state.beats * state.ppq
   const barMiddle = (at, { gutter, beat }) => gutter + ((at - state.first) / state.ppq) * beat + HANDLE_WIDTH / 2
   const barTop = (velocity, height, bottom) => height - BAR_FOOT - (velocity / 127) * (height - bottom - BAR_FOOT - BAR_HEAD)
   const noteAt = p => state.notes.findLast(n => n.pitch === p.pitch && n.tick <= p.time && p.time < n.tick + n.duration)
@@ -516,14 +517,16 @@ export function pianoRoll(container, palette, actions) {
     return pixels(note.duration) >= 3 * NOTE_END && pixels(note.tick + note.duration - p.time) <= NOTE_END
   }
   // Notes struck together have their bars in one place. The pointer takes a handle
-  // it is on, or else any bar near it, and in both cases a picked note first.
-  function velocityAt(p) {
-    const { rect, bottom, ...grid } = metrics(), isPicked = ({ note }) => state.picked.has(note.id)
-    const near = state.notes.map(note => ({ note, x: barMiddle(note.tick, grid) - p.x, y: barTop(note.velocity, rect.height, bottom) - p.y }))
+  // it is on, or else any bar near it, and in both cases a picked note first. To
+  // pick more notes or let go of one, it takes the nearest.
+  function velocityAt(p, more) {
+    const { rect, bottom, ...grid } = metrics()
+    const choose = bars => !more && bars.find(({ note }) => state.picked.has(note.id)) || bars[0]
+    const near = state.notes.filter(hasBar).map(note => ({ note, x: barMiddle(note.tick, grid) - p.x, y: barTop(note.velocity, rect.height, bottom) - p.y }))
       .filter(({ x }) => Math.abs(x) <= BAR_REACH)
       .sort((a, b) => Math.hypot(a.x, a.y) - Math.hypot(b.x, b.y))
     const under = near.filter(({ x, y }) => Math.abs(x) <= HANDLE_WIDTH / 2 + 1 && Math.abs(y) <= HANDLE_HEIGHT / 2 + 1)
-    return (under.find(isPicked) ?? under[0] ?? near.find(isPicked) ?? near[0])?.note
+    return (choose(under) ?? choose(near))?.note
   }
   // What a drag does to every picked note, in grid steps, keys and velocity.
   function effect({ kind, time, y, note }, p) {
@@ -554,9 +557,9 @@ export function pianoRoll(container, palette, actions) {
       actions.seek(Math.round(p.time))
       return
     }
-    const strength = p.y >= bottom, note = strength ? velocityAt(p) : noteAt(p)
-    if (strength && !note) return
     const more = e.shiftKey || e.ctrlKey || e.metaKey, picked = [...state.picked]
+    const strength = p.y >= bottom, note = strength ? velocityAt(p, more) : noteAt(p)
+    if (strength && !note) return
     if (note && more) {
       const others = picked.filter(id => id !== note.id)
       actions.pick(others.length < picked.length ? others : [...others, note.id], others.length === picked.length)

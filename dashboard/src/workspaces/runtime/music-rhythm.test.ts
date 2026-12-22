@@ -357,17 +357,34 @@ it('takes the velocity handle of a chord that is pointed at, and beside the hand
 })
 
 it('takes a picked note where the handles of a played chord lie over each other', async () => {
-  // Four fingers a few ticks apart, each about as strong as the next.
-  const played = [64, 70, 67, 73].map((velocity, index) => ({ ...chord[0]!, id: 'chord-' + index, tick: index * 3, pitch: 60 + index * 4, velocity }))
+  // Four fingers a few ticks apart, three of them about as strong as each other.
+  const played = [64, 70, 67, 83].map((velocity, index) => ({ ...chord[0]!, id: 'chord-' + index, tick: index * 3, pitch: 60 + index * 4, velocity }))
   const { roll, clickNote, field, command } = await editor({ ...source, tracks: [{ ...source.tracks[0]!, notes: played }] })
+  const shiftClick = (x: number, y: number) =>
+    roll.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, pointerId: 1, clientX: x, clientY: y, shiftKey: true }))
   clickNote(90)
   pointer(roll, 'pointerup', 90, 150)
-  // The second note with Shift. Its key is four rows of 10px higher.
-  roll.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, pointerId: 1, clientX: 90, clientY: 110, shiftKey: true }))
+  // The second note's key is four rows of 10px higher.
+  shiftClick(90, 110)
+  // The third note's handle, under the second's, adds that note and lets go of it.
+  shiftClick(67, barAt(67))
+  expect(field('noteName').textContent).toBe('3개 음')
+  shiftClick(67, barAt(67))
   expect(field('noteName').textContent).toBe('2개 음')
-  drag(roll, [65, barAt(64)], [65, barAt(84)])
+  drag(roll, [65, barAt(64)], [65, barAt(80)])
+  // Where the fourth note has its handle, the second's now lies over it.
+  drag(roll, [69, barAt(83)], [69, barAt(103)])
   field('save').click()
-  expect(velocities(command)).toEqual({ 'chord-0': 84, 'chord-1': 90 })
+  expect(velocities(command)).toEqual({ 'chord-0': 97, 'chord-1': 103 })
+})
+
+it('leaves a note alone whose velocity bar is on the page before', async () => {
+  const notes = [1914, 1920].map((tick, index) => ({ ...chord[0]!, id: 'note-' + index, tick, pitch: 60 + index * 4, velocity: 66 - index * 2 }))
+  const { roll, field, command } = await editor({ ...source, ticks: 3840, tracks: [{ ...source.tracks[0]!, notes }] })
+  field('next').click()
+  drag(roll, [63, barAt(64)], [63, barAt(84)])
+  field('save').click()
+  expect(velocities(command)).toEqual({ 'note-1': 84 })
 })
 
 it('keeps the kit of a drum part whose notes would fall on those of the file', async () => {

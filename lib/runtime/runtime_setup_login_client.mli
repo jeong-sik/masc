@@ -58,6 +58,10 @@ val of_service : Runtime_service.t -> client option
 (** The client masc signs in to for the service. [None] for one a person signs
     in to at a terminal, and for a service that takes a key. *)
 
+val official_client : Runtime_service.t -> Runtime_official_cli_install.client option
+(** The client that answers for the service, whoever signs in to it. [None] for
+    a service called over HTTP. *)
+
 type operator_refusal = Inherited_home | Unsupported_connection
 
 val operator_account :

@@ -840,7 +840,8 @@ let admit_observation ~base_dir ~keeper_name ~conversation ~guild_id ~channel_id
       | [] | _ :: _ :: _ -> Ok ()
     in
     observed
-  | (Ok _ | Error _), (Triggered_route _ | Passive_route | Wake_route), _ -> observed
+  | (Ok _ | Error (Unavailable _ | Incompatible _)),
+    (Triggered_route _ | Passive_route | Wake_route), _ -> observed
 ;;
 
 (* [content] is what the Keeper reads, with a line per file; [text] is the

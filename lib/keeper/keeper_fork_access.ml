@@ -78,7 +78,7 @@ let profile_for_entry ~base_path ~keeper =
       ~base_path keeper |> Result.map_error Keeper_types_profile.keeper_toml_load_error_to_string in
   let* entry,same_owner = observe_owner ~base_path ~keeper in
   let* meta = Meta.effective_meta_of_profile_defaults profile entry.meta in
-  if Meta.effective_masc_tools_enabled meta then Ok (meta, profile, Keeper_lane.id entry.lane, same_owner)
+  if Keeper_masc_tools.is_full (Meta.masc_tools meta) then Ok (meta, profile, Keeper_lane.id entry.lane, same_owner)
   else Error "Keeper tools disabled"
 ;;
 

@@ -37,7 +37,7 @@ type candidate =
   | Skill of skill_capability
 
 type t =
-  { masc_enabled : bool
+  { masc_tools : Keeper_masc_tools.t
   ; skill_inventory : Keeper_skill_inventory.t
   ; descriptors : Keeper_tool_descriptor.t list
   ; skill_projection : Keeper_skill_catalog.turn_projection
@@ -120,7 +120,7 @@ let descriptor_admitted descriptors descriptor =
 ;;
 
 let create_with_descriptors_policy
-      ~masc_enabled
+      ~masc_tools
       ~tool_descriptors
       ~tool_deny
       ~sandbox_profile
@@ -225,8 +225,18 @@ let create_with_descriptors_policy
       | Keeper_tool_descriptor.Tool_analyze_image | Keeper_tool_descriptor.Tool_read_image | Keeper_tool_descriptor.Tool_generate_image
       | Keeper_tool_descriptor.Tool_music_render -> None
   in
+  let in_masc_tools descriptor =
+    match masc_tools with
+    | Keeper_masc_tools.Full -> true
+    | Keeper_masc_tools.No_tools -> false
+    | Keeper_masc_tools.Board_reads ->
+      (match Keeper_tool_descriptor.board_name descriptor with
+       | Some name -> Keeper_masc_tools.reads_the_board name
+       | None -> false)
+  in
+  let skills_offered = Keeper_masc_tools.is_full masc_tools in
   let off_turn_availability descriptor =
-    if not masc_enabled
+    if not (in_masc_tools descriptor)
     then Some Denied_by_profile
     else
       match denied descriptor, sandbox_refusal descriptor with
@@ -235,16 +245,13 @@ let create_with_descriptors_policy
       | false, None -> None
   in
   let descriptors =
-    if not masc_enabled
-    then []
-    else
       (List.filter (fun descriptor -> Keeper_tool_descriptor.keeper_model_names descriptor <> []) tool_descriptors)
       |> List.filter (fun descriptor ->
         Option.is_none (off_turn_availability descriptor))
   in
-  let effective_skill_names = if masc_enabled then skill_names else Some [] in
+  let effective_skill_names = if skills_offered then skill_names else Some [] in
   let effective_global_catalog =
-    if masc_enabled then global_skill_catalog else Keeper_skill_catalog.empty
+    if skills_offered then global_skill_catalog else Keeper_skill_catalog.empty
   in
   let skill_projection =
     Keeper_skill_catalog.project_turn
@@ -268,7 +275,7 @@ let create_with_descriptors_policy
       })
   in
   let skill_capabilities =
-    if not masc_enabled
+    if not skills_offered
     then []
     else
       Keeper_skill_inventory.items skill_inventory
@@ -279,7 +286,7 @@ let create_with_descriptors_policy
           ~skill_names
         ~skill_inventory
   in
-  { masc_enabled
+  { masc_tools
   ; skill_inventory
   ; descriptors
   ; skill_projection
@@ -298,7 +305,7 @@ let create_with_descriptors
       ~skill_inventory
   =
   create_with_descriptors_policy
-    ~masc_enabled:true
+    ~masc_tools:Keeper_masc_tools.Full
     ~tool_descriptors
     ~tool_deny
     ~sandbox_profile
@@ -307,10 +314,10 @@ let create_with_descriptors
     ~skill_inventory
 ;;
 
-let masc_enabled surface = surface.masc_enabled
+let masc_tools surface = surface.masc_tools
 
 let create_with_policy
-      ~masc_enabled
+      ~masc_tools
       ~tool_deny
       ~sandbox_profile
       ~skill_names
@@ -318,7 +325,7 @@ let create_with_policy
       ~skill_inventory
   =
   create_with_descriptors_policy
-    ~masc_enabled
+    ~masc_tools
     ~tool_descriptors:(Keeper_tool_descriptor.all_descriptors ())
     ~tool_deny
     ~sandbox_profile
@@ -330,7 +337,7 @@ let create_with_policy
 let create ~tool_deny ~sandbox_profile ~skill_names ~global_skill_catalog
     ~skill_inventory =
   create_with_policy
-    ~masc_enabled:true
+    ~masc_tools:Keeper_masc_tools.Full
     ~tool_deny
     ~sandbox_profile
     ~skill_names

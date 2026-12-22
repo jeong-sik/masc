@@ -105,7 +105,7 @@ let descriptor_rows descriptors =
 ;;
 
 let project
-      ~masc_enabled
+      ~masc_tools
       ~lane_addon_conflicts
       ~lane_addon_unready
       ~lane_addon_exports
@@ -142,7 +142,7 @@ let project
     let projection_diagnostics = preparation.diagnostics in
     let capability_surface =
       Keeper_capability_surface.create_with_descriptors_policy
-        ~masc_enabled
+        ~masc_tools
         ~tool_descriptors
         ~tool_deny
         ~sandbox_profile
@@ -165,7 +165,7 @@ let project
         readable_instruction_skills
     in
     let instruction_rows =
-      if not masc_enabled
+      if not (Keeper_masc_tools.is_full masc_tools)
       then []
       else
         match
@@ -267,7 +267,7 @@ let project
       ; official_client_kind
       ; tool_delivery
       ; native_posture
-      ; masc_enabled
+      ; masc_enabled = Keeper_masc_tools.any masc_tools
       ; skill_names
       ; tool_deny
       ; unavailable_skill_names =
@@ -430,7 +430,7 @@ let resolve ~config ~keeper_name =
                     ~config ~keeper_name ~snapshot:skill_snapshot ~exports:snapshot.exports in
                 (match
                    project
-                     ~masc_enabled:(Keeper_meta_contract.effective_masc_tools_enabled meta)
+                     ~masc_tools:(Keeper_meta_contract.masc_tools meta)
                      ~lane_addon_conflicts:snapshot.conflicts
                      ~lane_addon_unready:snapshot.unready
                      ~lane_addon_exports:snapshot.exports
@@ -582,9 +582,9 @@ let to_yojson = function
 module For_testing = struct
   let candidate_ids = candidate_ids
 
-  let project_with_masc_enabled ~masc_enabled =
-    project ~masc_enabled ~lane_addon_conflicts:[] ~lane_addon_unready:[] ~lane_addon_exports:[]
+  let project_with_masc_tools ~masc_tools =
+    project ~masc_tools ~lane_addon_conflicts:[] ~lane_addon_unready:[] ~lane_addon_exports:[]
 
   let project =
-    project ~masc_enabled:true ~lane_addon_conflicts:[] ~lane_addon_unready:[] ~lane_addon_exports:[]
+    project ~masc_tools:Keeper_masc_tools.Full ~lane_addon_conflicts:[] ~lane_addon_unready:[] ~lane_addon_exports:[]
 end

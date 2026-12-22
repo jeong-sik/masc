@@ -6912,23 +6912,77 @@ let test_frozen_surface_direct_dispatch_rejects_registered_only_tool () =
    Keeper's meta sets masc_tools_enabled to false (e.g. person Keepers). Either
    way dispatch fails closed with a masc_tools_disabled Policy_rejection before
    any execution effect. *)
+let masc_surface ~detail masc_tools =
+  Masc.Keeper_capability_surface.create_with_policy
+    ~masc_tools
+    ~tool_deny:[]
+    ~sandbox_profile:Masc.Keeper_types_profile.Docker
+    ~skill_names:None
+    ~global_skill_catalog:Masc.Keeper_skill_catalog.empty
+    ~skill_inventory:
+      (Masc.Keeper_skill_inventory.of_snapshot
+         (Skill_catalog_snapshot.config_unreadable ~detail))
+;;
+
+(* A turn with the Board reads runs those and refuses every other name before
+   any effect, a Board write included. *)
+let test_board_reads_surface_runs_reads_only () =
+  with_exec_fixture "board-reads-surface"
+  @@ fun ~config ~meta ~publication_recovery ~ctx_work ->
+  let capability_surface =
+    masc_surface ~detail:"Board_reads test snapshot" Masc.Keeper_masc_tools.Board_reads
+  in
+  let call name input =
+    KET.execute_keeper_tool_call_for_capability_surface_with_outcome ~principal:None
+      ~capability_surface
+      ~config
+      ~meta
+      ~publication_recovery
+      ~ctx_work
+      ~name
+      ~input
+      ()
+  in
+  let listed = call "masc_board_list" (`Assoc []) in
+  check string "the Board list runs" "success" (outcome_label listed.disposition);
+  List.iter
+    (fun name ->
+       let refused = call name (`Assoc []) in
+       check_frozen_surface_rejection name refused;
+       check bool (name ^ " is proven pre-effect") true
+         (refused.failure_effect_disposition = Tool_result.Proven_pre_effect))
+    [ "masc_board_comment"; "masc_board_post"; "keeper_lane_status" ];
+  let module M = Masc.Keeper_masc_tools in
+  check bool "a wider surface than the Keeper may have runs nothing" false
+    (M.covers ~keeper:M.Board_reads ~surface:M.Full);
+  check bool "nor does any surface once the Keeper may have none" false
+    (M.covers ~keeper:M.No_tools ~surface:M.Board_reads)
+;;
+
+let test_long_board_answer_is_cut_inline () =
+  let maximum_bytes = 400 in
+  let cut raw =
+    (Masc.Keeper_tool_board_runtime.For_testing.cut_to_inline
+       ~result_projection:(Tool_output.Inline_up_to { maximum_bytes })
+       (KTE.success raw)).raw_output
+  in
+  check string "an answer that fits is untouched" "short" (cut "short");
+  let whole = String.concat "" (List.init 400 (fun _ -> "가")) in
+  let shown = cut whole in
+  check bool "a longer one fits the ceiling" true (String.length shown <= maximum_bytes);
+  check bool "it is still UTF-8" true (String.is_valid_utf_8 shown);
+  check bool "it says how long the whole is" true
+    (String_util.contains_substring shown "the whole answer is 1200 bytes")
+;;
+
 let test_masc_tools_disabled_rejects_dispatch () =
   with_exec_fixture "masc-tools-disabled"
   @@ fun ~config ~meta ~publication_recovery ~ctx_work ->
   let disabled_surface =
-    Masc.Keeper_capability_surface.create_with_policy
-      ~masc_enabled:false
-      ~tool_deny:[]
-      ~sandbox_profile:Masc.Keeper_types_profile.Docker
-      ~skill_names:None
-      ~global_skill_catalog:Masc.Keeper_skill_catalog.empty
-      ~skill_inventory:
-        (Masc.Keeper_skill_inventory.of_snapshot
-           (Skill_catalog_snapshot.config_unreadable
-              ~detail:"masc_enabled=false test snapshot"))
+    masc_surface ~detail:"No_tools test snapshot" Masc.Keeper_masc_tools.No_tools
   in
-  check bool "disabled surface reports masc_enabled = false" false
-    (Masc.Keeper_capability_surface.masc_enabled disabled_surface);
+  check bool "disabled surface has no MASC tool" false
+    (Masc.Keeper_masc_tools.any (Masc.Keeper_capability_surface.masc_tools disabled_surface));
   check int "disabled surface exposes zero descriptors" 0
     (List.length (Masc.Keeper_capability_surface.descriptors disabled_surface));
   let check_disabled label (result : KET.executed_tool_result) =
@@ -9224,6 +9278,10 @@ let () =
         test_tools_search_error_reaches_agent_core_as_typed_payload;
       test_case "descriptor route miss is typed runtime failure" `Quick
         test_descriptor_route_miss_payload_is_typed_runtime_failure;
+      test_case "Board reads run and everything else is refused" `Quick
+        test_board_reads_surface_runs_reads_only;
+      test_case "a long Board answer is cut inline" `Quick
+        test_long_board_answer_is_cut_inline;
       test_case "masc_tools_enabled false fails closed from the surface and from meta" `Quick
         test_masc_tools_disabled_rejects_dispatch;
     ]);

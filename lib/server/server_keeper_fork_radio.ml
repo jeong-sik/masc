@@ -45,7 +45,7 @@ let surface ~config ~exports (meta : Keeper_meta_contract.keeper_meta)
   let frozen = Keeper_turn_tool_authority.capture_with_exports
       ~config ~keeper_name:meta.name ~snapshot ~exports in
   Surface.create_with_descriptors_policy
-    ~masc_enabled:(Keeper_meta_contract.effective_masc_tools_enabled meta)
+    ~masc_tools:(Keeper_meta_contract.masc_tools meta)
     ~tool_descriptors:frozen.descriptors ~tool_deny:profile.tool_deny
     ~sandbox_profile:meta.sandbox_profile ~skill_names:profile.skill_names
     ~global_skill_catalog:frozen.preparation.catalog ~skill_inventory:frozen.preparation.inventory

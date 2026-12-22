@@ -715,10 +715,10 @@ let test_masc_disabled_withholds_all_tools_and_skills () =
       ~path:"/srv/masc-disabled-skills"
       [ "guide", instruction_skill "guide" ]
   in
-  let project_with masc_enabled =
+  let project_with masc_tools =
     match
-      Keeper_effective_tool_surface.For_testing.project_with_masc_enabled
-        ~masc_enabled
+      Keeper_effective_tool_surface.For_testing.project_with_masc_tools
+        ~masc_tools
         ~keeper_name:"person-keeper" ~runtime_id:"account.claude" ~skills_left_out:[]
         ~official_client_kind:"agent_core"
         ~tool_delivery:Keeper_effective_tool_surface.Tools_delivered
@@ -729,10 +729,10 @@ let test_masc_disabled_withholds_all_tools_and_skills () =
     | Ok surface -> surface
     | Error error -> fail (Keeper_effective_tool_surface.projection_error_to_string error)
   in
-  let enabled_surface = project_with true in
+  let enabled_surface = project_with Keeper_masc_tools.Full in
   check bool "masc_enabled=true marks masc_enabled true" true enabled_surface.masc_enabled;
   check bool "masc_enabled=true exposes tools" true (enabled_surface.tools <> []);
-  let disabled_surface = project_with false in
+  let disabled_surface = project_with Keeper_masc_tools.No_tools in
   check bool "masc_enabled=false marks masc_enabled false" false disabled_surface.masc_enabled;
   check (list string) "masc_enabled=false exposes zero tools" []
     (names disabled_surface);
@@ -740,7 +740,15 @@ let test_masc_disabled_withholds_all_tools_and_skills () =
     (List.length disabled_surface.instruction_skills);
   check int "masc_enabled=false yields zero tool_surface_bytes" 0 disabled_surface.tool_surface_bytes;
   check int "masc_enabled=false yields zero skill_tool_surface_bytes" 0
-    disabled_surface.skill_tool_surface_bytes
+    disabled_surface.skill_tool_surface_bytes;
+  (* A person's Keeper: the three Board reads, and no Skill although the
+     snapshot has one. *)
+  let board_surface = project_with Keeper_masc_tools.Board_reads in
+  check (list string) "Board_reads is exactly the three reads"
+    [ "masc_board_list"; "masc_board_post_get"; "masc_board_search" ]
+    (List.sort String.compare (names board_surface));
+  check int "Board_reads offers no instruction skill" 0
+    (List.length board_surface.instruction_skills)
 ;;
 
 let () =

@@ -336,6 +336,11 @@ type walk_owner =
     one-shot walk keep to their assignment. *)
 val spill_of_walk_owner : walk_owner -> Runtime.spill
 
+val delivers_masc_tools : walk_owner -> Keeper_masc_tools.t -> bool
+(** Whether {!run_named} hands this walk the tools it was given, which were
+    built for that set. A person's Keeper turn gets them only when the set is
+    [Board_reads] and the request's scope has [read_state]. *)
+
 val account_refused : Runtime_account_access.refusal -> Agent_core.Error.t
 (** Converts an account authorization refusal to the non-rotating driver error. *)
 
@@ -630,7 +635,7 @@ val run_named :
   input_source:Keeper_request_source.t ->
   ?keeper_turn_ref:Ids.Turn_ref.t ->
   system_prompt:string ->
-  ?masc_enabled:bool ->
+  ?masc_tools:Keeper_masc_tools.t ->
   ?tools:Agent_core.Tool.t list ->
   ?loading_plan:Keeper_official_client_host.loading_plan ->
   agent_core_tools:Agent_core.Tool.t list ->

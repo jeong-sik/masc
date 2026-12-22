@@ -400,10 +400,16 @@ let runtime_id_of_meta (meta : keeper_meta) =
     else ""
 ;;
 
-let effective_masc_tools_enabled (meta : keeper_meta) =
-  if is_operator_keeper_or_single_user meta.name
-  then Option.value ~default:true meta.masc_tools_enabled
-  else false
+let masc_tools (meta : keeper_meta) =
+  match Runtime_account_access.engine_keeper_admission meta.name with
+  | Runtime_account_access.Registered_operator_keeper ->
+    if Option.value ~default:true meta.masc_tools_enabled
+    then Keeper_masc_tools.Full
+    else Keeper_masc_tools.No_tools
+  | Runtime_account_access.Active_person_keeper _ -> Keeper_masc_tools.Board_reads
+  | Runtime_account_access.Owner_disabled _
+  | Runtime_account_access.Unregistered_keeper
+  | Runtime_account_access.Authz_uncertain -> Keeper_masc_tools.No_tools
 ;;
 
 let proactive_cycle_outcome_to_string = function

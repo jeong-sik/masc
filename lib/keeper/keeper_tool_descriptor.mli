@@ -231,6 +231,9 @@ val public_descriptors : t list
     LLM-native vs workspace origin. *)
 val all_descriptors : unit -> t list
 
+val board_name : t -> Tool_name.Board_name.t option
+(** The Board operation this descriptor runs, or [None] for any other tool. *)
+
 (** Resolve the process-owned canonical descriptor for [id]. Callers that
     accept descriptor records from another layer must resolve through this
     function before treating execution, schema, or policy fields as runtime

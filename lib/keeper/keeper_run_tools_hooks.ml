@@ -737,7 +737,7 @@ let assemble_hooks
                     host_world_recall := Some rendered;
                     rendered.text in
                 let recall_permitted =
-                  Keeper_meta_contract.effective_masc_tools_enabled meta
+                  Keeper_masc_tools.is_full (Keeper_meta_contract.masc_tools meta)
                 in
                 Keeper_request_tool_access.begin_request fork_history;
                 let dynamic_context_for_tools =

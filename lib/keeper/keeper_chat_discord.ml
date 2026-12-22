@@ -310,7 +310,7 @@ let adapter_loop_with_transport ?(authorize = fun () -> Ok ()) ?reply_to_message
         let deleted = match result with
           | Error (Rest.Delivery_withdrawn | Rest.Delivery_unverified) ->
             Result.is_ok (finally_write (fun () -> delete_message ~message_id:mid))
-          | Ok () | Error (Network _ | Http_status _ | Discord_api _ | Rate_limited _ | Other _) ->
+          | Ok () | Error (Request_refused _ | Network _ | Http_status _ | Discord_api _ | Rate_limited _ | Other _) ->
             false
         in
         observe ~may_exist:(may_exist && not deleted) result

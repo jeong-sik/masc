@@ -1103,7 +1103,7 @@ let test_no_prefix_for_unpostable_upload () =
   with_discord_paths dir @@ fun () ->
   with_env "DISCORD_BOT_TOKEN" (Some "test") @@ fun () ->
   let attempts = ref 0 in
-  let authorize () = incr attempts; false in
+  let authorize () = incr attempts; Error Discord_rest_client.Withdrawn in
   let files = pair (fun filename -> ok (R.upload ~filename ~media_type half)) in
   (match Discord_state.send_files ~authorize ~channel_id:"123" ~content ~files () with
    | Error (Discord_state.Rest_error (R.Request_refused _)) -> ()
@@ -1125,7 +1125,7 @@ let test_invalid_caption_sends_nothing () =
   with_discord_paths dir @@ fun () ->
   with_env "DISCORD_BOT_TOKEN" (Some "test") @@ fun () ->
   let attempts = ref 0 in
-  let authorize () = incr attempts; false in
+  let authorize () = incr attempts; Error Discord_rest_client.Withdrawn in
   List.iter (fun content ->
     check bool "invalid caption refused before the file chunk is selected" true
       (Result.is_error (Discord_state.preflight_files ~content ~mention_user_ids:[]

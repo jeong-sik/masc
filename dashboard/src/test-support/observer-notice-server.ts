@@ -47,6 +47,7 @@ const READ_BODY: Readonly<Record<ReadName, () => unknown>> = {
         unresolvedKeepers: [],
         patches: [],
         refusedPatches: [],
+        shutGuestPaths: [],
         templates: [],
         refusedTemplates: [],
         availableTools: [],

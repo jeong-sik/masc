@@ -65,7 +65,10 @@ val unknown_group_identities_message : string list -> string
 val make_fields :
   authorize_read:
     ('ctx ->
-    ( Workspace_utils.config * Lane_addon_sources.access * Keeper_access.caller,
+    ( Workspace_utils.config
+      * Lane_addon_sources.access
+      * Keeper_access.caller
+      * string list,
       Gql_field_error.t )
     result) ->
   authorize_patch_write:

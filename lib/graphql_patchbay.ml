@@ -161,6 +161,27 @@ type unresolved_keeper_view = {
   unresolved_detail : string option;
 }
 
+(* Why a guest's message opens no turn of the Keeper
+   ({!Patchbay_runtime.guest_path_shut}). *)
+type shut_guest_path_reason =
+  | Shut_not_wired
+  | Shut_turned_off
+  | Shut_not_vouched
+[@@deriving enumerate]
+
+let shut_guest_path_reason_name = function
+  | Shut_not_wired -> "NOT_WIRED"
+  | Shut_turned_off -> "TURNED_OFF"
+  | Shut_not_vouched -> "NOT_VOUCHED"
+
+(* A Keeper that someone let Slack guests in to and that answers none of them
+   now. *)
+type shut_guest_path_view = {
+  shut_keeper_name : string;
+  shut_reason : shut_guest_path_reason;
+  shut_patch_id : string option;
+}
+
 (* Why a line of the passage record delivered nothing. *)
 type undelivered_reason =
   | Reason_receiver_refused
@@ -448,6 +469,7 @@ type snapshot_view = {
   unresolved_keepers : unresolved_keeper_view list;
   patches : patch_view list;
   refused_patches : refused_file_view list;
+  shut_guest_paths : shut_guest_path_view list;
   templates : template_view list;
   refused_templates : refused_file_view list;
   available_tools : Offered_jacks.tool_port_view list;
@@ -1487,8 +1509,20 @@ let with_lane_cover_generator_for_test (gen : lane_cover_generator) f =
     ~finally:(fun () -> Atomic.set lane_cover_generator_override prev)
     f
 
+let shut_guest_path_of ~patches keeper_name =
+  let view shut_reason shut_patch_id =
+    { shut_keeper_name = keeper_name; shut_reason; shut_patch_id }
+  in
+  Patchbay_runtime.guest_path_shut ~keeper_name patches
+  |> Option.map (function
+       | Patchbay_runtime.Guest_path_not_wired -> view Shut_not_wired None
+       | Guest_path_off { patch_id } -> view Shut_turned_off (Some patch_id)
+       | Guest_path_not_vouched
+           { patch_id; reason = (_ : Patchbay_passage.not_delivered) } ->
+           view Shut_not_vouched (Some patch_id))
+
 let load_snapshot ~(config : Workspace_utils.config)
-    ~(access : Lane_addon_sources.access) ~reader : snapshot_view =
+    ~(access : Lane_addon_sources.access) ~reader ~guest_keepers : snapshot_view =
   let base_path = config.base_path in
   let config_root = Patch_store.config_root_of config in
   (* The add-ons, Keepers, groups, goals, sub-boards, schedules and Fusion
@@ -1681,6 +1715,11 @@ let load_snapshot ~(config : Workspace_utils.config)
       List.map
         (sanitize_refused ~base_path ~config_root ~access ~dir_label:"patches")
         refused_patches;
+    shut_guest_paths =
+      (* A Keeper's guests stay on record after its file is gone, and there is
+         no path to open for it. *)
+      List.filter (fun keeper -> List.mem keeper configured_keepers) guest_keepers
+      |> List.filter_map (shut_guest_path_of ~patches:patch_docs);
     templates =
       shipped_template_views
       @ List.map
@@ -2608,7 +2647,10 @@ let announce_stored () =
 let make_fields (type ctx)
     ~(authorize_read :
        ctx ->
-       ( Workspace_utils.config * Lane_addon_sources.access * Keeper_access.caller,
+       ( Workspace_utils.config
+         * Lane_addon_sources.access
+         * Keeper_access.caller
+         * string list,
          Gql_field_error.t )
        result)
     ~(authorize_patch_write :
@@ -3085,6 +3127,30 @@ let make_fields (type ctx)
             ~typ:Schema.string
             ~args:Arg.[]
             ~resolve:(fun _ (u : unresolved_keeper_view) -> u.unresolved_detail)
+        ]
+  in
+  let shut_guest_path_reason_typ =
+    Schema.enum "PatchbayShutGuestPathReason"
+      ~values:
+        (List.map
+           (fun v -> Schema.enum_value (shut_guest_path_reason_name v) ~value:v)
+           all_of_shut_guest_path_reason)
+  in
+  let shut_guest_path_typ =
+    Schema.obj "PatchbayShutGuestPath"
+      ~fields:
+        [ Schema.field "keeperName"
+            ~typ:(Schema.non_null Schema.string)
+            ~args:Arg.[]
+            ~resolve:(fun _ (p : shut_guest_path_view) -> p.shut_keeper_name)
+        ; Schema.field "reason"
+            ~typ:(Schema.non_null shut_guest_path_reason_typ)
+            ~args:Arg.[]
+            ~resolve:(fun _ (p : shut_guest_path_view) -> p.shut_reason)
+        ; Schema.field "patchId"
+            ~typ:Schema.string
+            ~args:Arg.[]
+            ~resolve:(fun _ (p : shut_guest_path_view) -> p.shut_patch_id)
         ]
   in
   let undelivered_reason_typ =
@@ -3878,6 +3944,12 @@ let make_fields (type ctx)
               (Schema.non_null (Schema.list (Schema.non_null refused_file_typ)))
             ~args:Arg.[]
             ~resolve:(fun _ (s : snapshot_view) -> s.refused_patches)
+        ; Schema.field "shutGuestPaths"
+            ~typ:
+              (Schema.non_null
+                 (Schema.list (Schema.non_null shut_guest_path_typ)))
+            ~args:Arg.[]
+            ~resolve:(fun _ (s : snapshot_view) -> s.shut_guest_paths)
         ; Schema.field "templates"
             ~typ:(Schema.non_null (Schema.list (Schema.non_null template_typ)))
             ~args:Arg.[]
@@ -4298,10 +4370,10 @@ let make_fields (type ctx)
       ~resolve:(fun info () ->
         match authorize_read info.ctx with
         | Error msg -> Error msg
-        | Ok (config, access, reader) ->
+        | Ok (config, access, reader, guest_keepers) ->
             Ok
               (Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-                   load_snapshot ~config ~access ~reader)))
+                   load_snapshot ~config ~access ~reader ~guest_keepers)))
   in
   let dock_fields =
     Graphql_patchbay_dock.make_fields ~patch_typ

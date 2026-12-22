@@ -15450,6 +15450,26 @@ let patchbay_read_access_of_live (live : live_ctx) : Lane_addon_sources.access =
 let patchbay_caller_of_live (live : live_ctx) : Patchbay_toml.caller =
   Patchbay_caller.writer live.caller
 
+(* The Keepers with Slack guests that the caller may change: whoever lets
+   guests in to a Keeper is told when no patch opens it, since they can put it
+   right. That a Keeper takes guests is no secret: its path is a patch, and
+   everyone reads the patches. *)
+let guest_keepers_of_live (live : live_ctx) =
+  match Runtime_account_access.keeper_access_environment () with
+  | Runtime_account_access.Test_operator_access
+  | Runtime_account_access.No_keeper_access -> []
+  | Runtime_account_access.Multi_account_zone zone -> (
+      match Authz_zone.read zone with
+      | Error (_ : Authz_zone.uncertain) -> []
+      | Ok trusted ->
+          let state = (trusted :> Authz_zone.snapshot).Authz_zone.state in
+          Authz_state.keepers_with_slack_guests state
+          |> List.map Authz_types.Engine_name.to_string
+          |> List.filter (fun keeper ->
+                 Keeper_access.check ~state
+                   ~caller:(Keeper_access.Caller live.caller)
+                   ~scope:Keeper_access_scope.Private_mutate ~keeper))
+
 let patchbay_query_fields, patchbay_mutation_fields =
   Graphql_patchbay.make_fields
     ~authorize_read:(fun ctx ->
@@ -15457,7 +15477,8 @@ let patchbay_query_fields, patchbay_mutation_fields =
         (fun live ->
           ( live.workspace_config,
             patchbay_read_access_of_live live,
-            Keeper_access.Caller live.caller ))
+            Keeper_access.Caller live.caller,
+            guest_keepers_of_live live ))
         (authorize_entry ctx ~parent:"Query" ~field:"patchbay"))
     ~authorize_patch_write:(fun ctx ->
       Result.map

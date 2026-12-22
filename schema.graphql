@@ -6079,12 +6079,25 @@ type PatchbaySharedPatch implements PatchbayPatchAuthority {
   editable: Boolean!
 }
 
+type PatchbayShutGuestPath {
+  keeperName: String!
+  reason: PatchbayShutGuestPathReason!
+  patchId: String
+}
+
+enum PatchbayShutGuestPathReason {
+  NOT_WIRED
+  TURNED_OFF
+  NOT_VOUCHED
+}
+
 type PatchbaySnapshot {
   groups: [PatchbayGroup!]!
   refusedGroups: [PatchbayRefusedFile!]!
   unresolvedKeepers: [PatchbayUnresolvedKeeper!]!
   patches: [PatchbayPatch!]!
   refusedPatches: [PatchbayRefusedFile!]!
+  shutGuestPaths: [PatchbayShutGuestPath!]!
   templates: [PatchbayTemplate!]!
   refusedTemplates: [PatchbayRefusedFile!]!
   availableTools: [PatchbayToolPort!]!

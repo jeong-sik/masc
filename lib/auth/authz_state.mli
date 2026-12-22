@@ -171,6 +171,10 @@ val slack_guests_of
   -> Authz_types.Engine_name.t
   -> (Authz_types.Slack_guest_grant_id.t * Authz_slack_guest_state.grant) list
 
+(** The Keepers {!slack_guests_of} gives a grant for, each once, in the order
+    of their names. *)
+val keepers_with_slack_guests : t -> Authz_types.Engine_name.t list
+
 (** Why a [Runtime_grant] record is refused. *)
 type runtime_grant_refusal =
   | Not_the_runtime_owner of

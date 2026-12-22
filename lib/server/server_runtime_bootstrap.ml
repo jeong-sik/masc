@@ -753,6 +753,11 @@ let create_server_state ~sw ~base_path ?input_base_path ~clock ~mono_clock ~net
      active. A heartbeat that moves only last_seen changes neither. *)
   Workspace_agent_record.install_rows_changed_observer (fun _ ->
     Workspace_dataset_event.announce Workspace_dataset_event.Clients);
+  (* The rack lists the Keepers whose Slack guests no patch lets in. The zone
+     calls this under its lock, so no external callback runs here. *)
+  Eio.Switch.on_release sw
+    (Patchbay_runtime.subscribe_guest_paths_changed (fun () ->
+       Workspace_dataset_event.announce_to_observer_sessions Workspace_dataset_event.Patchbay));
   let path_diagnostics =
     Server_base_path_diagnostics.detect
       ?input_base_path

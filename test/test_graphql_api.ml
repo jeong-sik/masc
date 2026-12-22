@@ -7511,6 +7511,121 @@ let test_patchbay_save_names_the_walk_laws_it_refuses () =
     "the same patch switched off is saved" "SavePatchSuccess"
     (gql_string (gql_member "__typename" (save ~enabled:false)))
 
+(* Whoever may change a Keeper's Slack guests is told that no patch opens the
+   Keeper to them, and nobody else is. *)
+let test_patchbay_shut_guest_paths () =
+  let module F = Masc_test_rbac_fixture in
+  with_workspace @@ fun ~base_path ~config ->
+  F.with_fixture ~base_path ~operator_keepers:[ "luna"; "without-guests"; "removed" ]
+  @@ fun fx ->
+  F.create_person_keeper fx ~owner:fx.worker_user_id ~keeper_id:"nova-keeper"
+    ~engine_name:"nova";
+  mkdir_p (Config_dir_resolver.keepers_dir_for_base_path ~base_path);
+  List.iter
+    (fun keeper ->
+      write_raw
+        (Config_dir_resolver.keeper_toml_path_for_base_path ~base_path keeper)
+        "[keeper]\ninstructions = \"Answers.\"\n")
+    [ "luna"; "without-guests"; "nova" ];
+  let told = ref 0 in
+  let stop_telling =
+    Masc.Patchbay_runtime.subscribe_guest_paths_changed (fun () -> incr told)
+  in
+  Fun.protect ~finally:stop_telling @@ fun () ->
+  (* An open rack reads again only when it is told. *)
+  let tells label change =
+    let before = !told in
+    let answer = change () in
+    Alcotest.(check bool) (label ^ " is told") true (!told > before);
+    answer
+  in
+  let let_in author keeper =
+    tells ("a guest of " ^ keeper) (fun () ->
+        Authz_slack_guest.grant fx.zone ~author
+          ~engine_name:(id_or_fail keeper (Authz_types.Engine_name.of_string keeper))
+          ~subject:
+            (Authz_slack_guest_event.Person
+               { team_id = id_or_fail "team" (Authz_types.Slack_team_id.of_string "T0TEAM1")
+               ; slack_user_id = id_or_fail "user" (Authz_types.Slack_user_id.of_string "U0GUEST1")
+               })
+          ~draw:(fun () -> "guest-of-" ^ keeper)
+        |> Result.map_error Authz_slack_guest.error_to_string
+        |> ok_or_fail "a guest")
+  in
+  let (_ : Authz_types.Slack_guest_grant_id.t) = let_in fx.admin_user_id "luna" in
+  let (_ : Authz_types.Slack_guest_grant_id.t) = let_in fx.admin_user_id "removed" in
+  let guest_of_nova = let_in fx.worker_user_id "nova" in
+  let signed_in user_id (caller : Auth_gate.authenticated) =
+    { caller with Auth_gate.principal = Authz_types.Principal.Human user_id }
+  in
+  let admin = signed_in fx.admin_user_id (make_admin_caller ~narrowing:Auth.Unnarrowed ()) in
+  let owner = signed_in fx.worker_user_id (make_worker_caller ~narrowing:Auth.Unnarrowed ()) in
+  let another = make_worker_caller ~narrowing:Auth.Unnarrowed () in
+  let shut caller =
+    exec_ok ~config ~caller
+      "{ patchbay { shutGuestPaths { keeperName reason patchId } } }"
+    |> gql_member "data" |> gql_member "patchbay" |> gql_member "shutGuestPaths"
+    |> gql_list
+    |> List.map (fun path ->
+           String.concat " "
+             [ gql_string (gql_member "keeperName" path)
+             ; gql_string (gql_member "reason" path)
+             ; Option.value ~default:"-" (gql_string_opt (gql_member "patchId" path))
+             ])
+  in
+  let path ~enabled ~vouched keeper =
+    Printf.sprintf
+      "[patch]\nname = \"Guests\"\nenabled = %b\n%s\n\n\
+       [[cables]]\nid = \"in\"\nfrom = \"keeper:%s.out.guest_message\"\n\
+       to = \"keeper:%s.in.guest_turn\"\n\n\
+       [[cables]]\nid = \"out\"\nfrom = \"keeper:%s.out.guest_answer\"\n\
+       to = \"keeper:%s.in.guest_reply\"\nreview = \"\"\n"
+      enabled vouched keeper keeper keeper keeper
+  in
+  let save ~caller ~keeper ~enabled ~operator =
+    exec_ok ~config ~caller
+      ~variables_json:
+        (`Assoc
+          [ ("id", `String (keeper ^ "-guests"))
+          ; ( "toml",
+              `String
+                (path ~enabled keeper
+                   ~vouched:(Printf.sprintf "operator_authority = %b" operator)) )
+          ])
+      {|mutation($id: String!, $toml: String!) { savePatch(id: $id, toml: $toml) { __typename } }|}
+    |> gql_member "data" |> gql_member "savePatch" |> gql_member "__typename"
+    |> gql_string
+    |> Alcotest.(check string) (keeper ^ "'s path is saved") "SavePatchSuccess"
+  in
+  Alcotest.(check (list string)) "an admin reads the operator's Keeper that has a file"
+    [ "luna NOT_WIRED -" ] (shut admin);
+  Alcotest.(check (list string)) "a person reads their own"
+    [ "nova NOT_WIRED -" ] (shut owner);
+  Alcotest.(check (list string)) "another person reads none" [] (shut another);
+  save ~caller:admin ~keeper:"luna" ~enabled:true ~operator:true;
+  save ~caller:owner ~keeper:"nova" ~enabled:false ~operator:false;
+  Alcotest.(check (list string)) "a path that is on is not listed" [] (shut admin);
+  Alcotest.(check (list string)) "one that is off names its patch"
+    [ "nova TURNED_OFF nova-guests" ] (shut owner);
+  (* A save refuses a person's patch on an operator's Keeper. One that is
+     stored all the same opens nothing. *)
+  write_raw
+    (Filename.concat
+       (Patchbay_toml.patches_dir
+          ~config_root:(Config_dir_resolver.config_root_path_for_base_path ~base_path))
+       "luna-guests.toml")
+    (path ~enabled:true "luna"
+       ~vouched:
+         (Printf.sprintf "owner = %S" (Authz_types.User_id.to_string fx.worker_user_id)));
+  Alcotest.(check (list string)) "one that may not open the Keeper names its patch"
+    [ "luna NOT_VOUCHED luna-guests" ] (shut admin);
+  tells "a guest let out" (fun () ->
+      Authz_slack_guest.revoke fx.zone ~author:fx.worker_user_id guest_of_nova
+      |> Result.map_error Authz_slack_guest.error_to_string
+      |> ok_or_fail "the guest is let out");
+  Alcotest.(check (list string)) "a Keeper with no guest left is not listed" []
+    (shut owner)
+
 let test_patchbay_save_and_delete_patch_authority () =
   with_workspace @@ fun ~base_path:_ ~config ->
   let worker = make_worker_caller ~narrowing:Auth.Unnarrowed () in
@@ -13495,6 +13610,8 @@ let () =
             `Quick test_patchbay_save_keeper_group_requires_identities
         ; test_case "saveKeeperGroup stores, refuses, keeps and clears checks"
             `Quick test_patchbay_save_keeper_group_checks
+        ; test_case "shutGuestPaths tells whoever may change the guests"
+            `Quick test_patchbay_shut_guest_paths
         ; test_case "patchbay field_permissions, RBAC narrowing, GET mutation rejection"
             `Quick test_patchbay_rbac_and_get_mutation_rejection
         ; test_case "configuredKeeperNames, setKeeperGroup"

@@ -50,6 +50,13 @@ let grants_of_keeper t engine_name =
     (Seq.filter (fun (_, grant) -> Engine_name.equal grant.engine_name engine_name) (live_grants t))
 ;;
 
+let keepers t =
+  live_grants t
+  |> Seq.map (fun (_, grant) -> grant.engine_name)
+  |> List.of_seq
+  |> List.sort_uniq Engine_name.compare
+;;
+
 let live_grant_of t ~engine_name subject =
   Seq.find_map
     (fun (grant_id, grant) ->

@@ -94,6 +94,7 @@ const snapshotWithWebhook: PatchbaySnapshot = {
   groups: [],
   refusedGroups: [],
   refusedPatches: [],
+  shutGuestPaths: [],
   templates: [],
   refusedTemplates: [],
   availableTools: [],

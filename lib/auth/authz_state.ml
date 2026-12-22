@@ -135,6 +135,8 @@ let slack_guests_of state engine_name =
   Authz_slack_guest_state.grants_of_keeper state.slack_guests engine_name
 ;;
 
+let keepers_with_slack_guests state = Authz_slack_guest_state.keepers state.slack_guests
+
 let hold_revocations state helds =
   let revocation_pending =
     List.fold_left

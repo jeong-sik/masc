@@ -609,7 +609,7 @@ let predecessor_blocks ~routing target blocked =
     blocked
 ;;
 
-let reconcile_pending_mentions_unlocked ?before_seq config =
+let reconcile_pending_mentions_unlocked ?before config =
   let open Result.Syntax in
   let* current, quarantine_receipts =
     Store.fold_outbox config ~init:([], [])
@@ -620,11 +620,20 @@ let reconcile_pending_mentions_unlocked ?before_seq config =
               name (mention_outbox_quarantine_reason_to_string reason) detail;
             let* receipt = quarantine_outbox_source config ~name ~reason ~detail ~raw in
             Ok (messages, receipt :: receipts)
-        | Ok message -> Ok (message :: messages, receipts))
+        | Ok message ->
+            match before with
+            | Some (own : Masc_domain.message) when String.equal own.request_id message.request_id ->
+                (* Already selected and confirmed under the delivery lock.
+                   A retry never needs a second full scan for its own row. *)
+                if Store.same_submission ~marker:message ~committed:own
+                then Ok (messages, receipts)
+                else Error "outbox changed during retry"
+            | None | Some _ -> Ok (message :: messages, receipts))
   in
   let quarantine_receipts = List.rev quarantine_receipts in
   let* claims = Store.committed_names config
     (List.map (fun (item : Masc_domain.message) -> item.request_id) current) in
+  let before_seq = Option.map (fun (own : Masc_domain.message) -> own.seq) before in
   let current = current
     |> List.filter_map (fun (marker : Masc_domain.message) ->
         let claim = claims marker.request_id in
@@ -730,8 +739,8 @@ let reconcile_pending_mentions config =
   Store.with_delivery_lock config ~unavailable:Result.error (fun () ->
     Result.map fst (reconcile_pending_mentions_unlocked config))
 
-let deferred_by_predecessor ?before_seq config ~routing target =
-  match reconcile_pending_mentions_unlocked ?before_seq config with
+let deferred_by_predecessor ?before config ~routing target =
+  match reconcile_pending_mentions_unlocked ?before config with
   | Error detail ->
     Log.Misc.error
       "workspace mention predecessor reconciliation unavailable target=%s: %s"
@@ -1227,7 +1236,7 @@ let broadcast_once_internal ?explicit_mention ?(fleet_delivery=Immediate_fleet) 
            delivery or reconcile its own outbox entry twice. *)
         let blocked = match message.mention_delivery with
           | Mention_pending ->
-            deferred_by_predecessor ~before_seq:message.seq config ~routing:delivery.routing target
+            deferred_by_predecessor ~before:message config ~routing:delivery.routing target
           | Mention_passive | Mention_accepted | Mention_rejected -> None in
         match blocked with
         | None -> run message delivery

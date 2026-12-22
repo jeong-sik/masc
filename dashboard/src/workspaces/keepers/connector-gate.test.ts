@@ -109,7 +109,7 @@ describe('connector timeline Gate decisions', () => {
       approvals: view.paths.filter(path => path.includes('KeeperToolApprovalsQuery')).length,
       decisions: view.paths.filter(path => path.includes('/external-activity/decisions')).length,
     })
-    await waitFor(() => expect(view.getByRole<HTMLButtonElement>('button', { name: '다시 읽기' }).disabled).toBe(false))
+    await waitFor(() => expect(view.getByRole('button', { name: '다시 읽기' }).hasAttribute('disabled')).toBe(false))
     let events!: ReadableStreamDefaultController<Uint8Array>
     const stream = new ReadableStream<Uint8Array>({ start: (controller) => { events = controller } })
     const observer = startObserverStream({

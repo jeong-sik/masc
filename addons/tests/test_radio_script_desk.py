@@ -21,8 +21,8 @@ from air import AirEngine
 from clock_decider import Decider
 from clock_model import Action, Deadline
 from clock_shadow import ClockShadow
-from models import (AskState, ControlCommand, FillSource, LiveConfig, PlaybackMode, RequestStatus, SegmentKind,
-                    SegmentStatus, ShiftStatus, SignalKind, TrackSource)
+from models import (PRIVATE_NOTE_MAX, AskState, ControlCommand, FillSource, LiveConfig, PlaybackMode,
+                    RequestStatus, SegmentKind, SegmentStatus, ShiftStatus, SignalKind, TrackSource)
 from patchbay_signal import event_id, signing_key
 from protocol import stable_id
 import radio_mcp
@@ -640,6 +640,26 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(prior, earlier)
         self.assertNotIn(note["observation"], str(await self.worker.call("lane_observe", {})))
         self.assertIsNone(await self.host_lines("guest-c"))
+
+    async def test_private_notes_keep_every_word_up_to_the_shared_bound(self):
+        await self.intro_and_song()
+        earlier, = (await self.host_lines())["lines"]
+        long = "가" * PRIVATE_NOTE_MAX
+        over = long + "가"
+        note = {"voice_segment_id": earlier["voice_segment_id"], "observation": long, "change": long}
+        for key in ("observation", "change"):
+            await self.call("host-a", "radio_speak", **self.speech, self_review={**note, key: over},
+                            rejected=True)
+        await self.call("host-a", "radio_speak", **self.speech, break_note=over, rejected=True)
+        ref = await self.draft(break_note=long, self_review=note)
+        await self.review(EDITOR, **ref, decision="revise", feedback=over, rejected=True)
+        await self.review(EDITOR, **ref, decision="revise", feedback=long)
+        detail = await self.call("host-a", "radio_scripts", script_id=ref["script_id"])
+        version, = detail["history"]
+        self.assertEqual(version["feedback"], long)
+        self.assertEqual(version["copy"]["break_note"], long)
+        self.assertEqual(version["copy"]["self_review"], note)
+        self.assertLess(len(radio_mcp.frame_bytes(radio_mcp.tool_result(detail))), 524_288)
 
     async def test_only_the_author_gets_final_feedback_beside_their_completed_experiment(self):
         song = await self.intro_and_song()

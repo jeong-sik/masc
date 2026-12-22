@@ -209,7 +209,7 @@ participating Keepers through Patchbay cables.
   For the next scripted `radio_speak`, optionally send a private `self_review`
   with the chosen line's `voice_segment_id`, an `observation` about what the
   line or reply revealed and a `change` explaining what to keep or adjust. Each note is one line
-  of up to 240 characters. On `stale_self_review` read the current lines again.
+  of up to 2,000 characters. On `stale_self_review` read the current lines again.
   Omit it for ad libs and openings. Retrying the same pending script with a
   different note preserves the original receipt and note.
   The editor compares `history[0].copy.self_review` against the referenced

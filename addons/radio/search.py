@@ -2140,6 +2140,7 @@ class TrackSearcher:
             return None
 
         # Step 1: Direct ISRC resolution in exact storefront.
+        required_isrc = isrc
         if isrc:
             rows = await asyncio.to_thread(self._lookup_apple_by_isrc_checked_sync, isrc, safe_cc, exact_storefront=True)
             if rows is None:
@@ -2148,6 +2149,11 @@ class TrackSearcher:
                 hit = _isrc_pick(rows, isrc)
                 if hit is not None:
                     return hit, True
+                # This storefront answered that it does not sell this code. The
+                # same recording is often sold there under another one, so the
+                # code only breaks ties below; title, artist, edition and
+                # length still decide.
+                required_isrc = None
 
         if ref_sec is None:
             return None, not saw_network_error
@@ -2160,7 +2166,7 @@ class TrackSearcher:
             "title": str(track.get("title") or ""),
             "channel": str(track.get("channel") or "").strip() or None,
             "duration_s": ref_sec,
-            "isrc": isrc,
+            "isrc": required_isrc,
         }
 
         def _cand_payload(cand: dict) -> dict:
@@ -2194,13 +2200,13 @@ class TrackSearcher:
                 return None
             found = self._pick_catalog_match(
                 py_plan["artist_q"], py_plan["raw_title"], ref_sec, candidates,
-                ref_raw_title=py_plan["raw_title"], ref_isrc=isrc, preferred_isrc=preferred_isrc,
+                ref_raw_title=py_plan["raw_title"], ref_isrc=required_isrc, preferred_isrc=preferred_isrc,
                 alt_artist=py_plan["channel_alias"], tiers=tiers,
             )
             if found is None and py_plan["effective_title"] and py_plan["effective_title"] != py_plan["raw_title"]:
                 found = self._pick_catalog_match(
                     py_plan["artist_q"], py_plan["effective_title"], ref_sec, candidates,
-                    ref_raw_title=py_plan["raw_title"], ref_isrc=isrc, preferred_isrc=preferred_isrc,
+                    ref_raw_title=py_plan["raw_title"], ref_isrc=required_isrc, preferred_isrc=preferred_isrc,
                     alt_artist=py_plan["channel_alias"], tiers=tiers,
                 )
             return found
@@ -2214,7 +2220,7 @@ class TrackSearcher:
                     and py_plan["swapped_artist"] and py_plan["swapped_title"]):
                 found = self._pick_swapped_catalog_match(
                     py_plan["swapped_artist"], py_plan["swapped_title"], ref_sec, candidates,
-                    ref_raw_title=py_plan["raw_title"], ref_isrc=isrc,
+                    ref_raw_title=py_plan["raw_title"], ref_isrc=required_isrc,
                 )
             if found is None:
                 found = _py_select_primary(candidates, preferred_isrc=isrc, tiers=(2,))

@@ -3184,7 +3184,7 @@ let attempt_started index =
   Chat_events.Agent_core_runtime_attempt_started
     { runtime_id = Some "runtime-b"; attempt_index = Some index }
 
-let cut = Chat_events.Event_error { message = "interrupted" }
+let cut = Chat_events.event_error "interrupted"
 
 (* Events the fold passes over, the way they sit between text deltas. *)
 let unread_events =

@@ -187,3 +187,63 @@ type refresh =
 
 let retire visible trail =
   if visible then if trail then Replace_trail else Clear_text else No_change
+
+type reason =
+| Timeout
+| Conversation_full
+| Input_limit
+| Busy
+| Interrupted
+| Unavailable
+| No_answer
+| Unspecified
+
+type effect_evidence =
+| No_evidence
+| Uncertain
+| Committed
+
+type issue =
+| Explain of reason
+| Check_effect
+| Already_done
+
+(** val notice : reason -> effect_evidence -> issue **)
+
+let notice why = function
+| No_evidence -> Explain why
+| Uncertain -> Check_effect
+| Committed -> Already_done
+
+(** val combine_effect :
+    effect_evidence -> effect_evidence -> effect_evidence **)
+
+let combine_effect outer inner =
+  match outer with
+  | No_evidence ->
+    (match inner with
+     | No_evidence -> No_evidence
+     | Uncertain -> Uncertain
+     | Committed -> Committed)
+  | Uncertain ->
+    (match inner with
+     | No_evidence -> Uncertain
+     | Uncertain -> Uncertain
+     | Committed -> Committed)
+  | Committed -> Committed
+
+(** val all_issues : issue list **)
+
+let all_issues =
+  (Explain Unspecified) :: ((Explain Timeout) :: ((Explain
+    Conversation_full) :: ((Explain Input_limit) :: ((Explain
+    Busy) :: ((Explain Interrupted) :: ((Explain Unavailable) :: ((Explain
+    No_answer) :: (Check_effect :: (Already_done :: [])))))))))
+
+(** val show_approval : role -> bool -> bool -> bool **)
+
+let show_approval who operator private_room =
+  match route_for who Management with
+  | Owner_turn -> (&&) operator private_room
+  | Isolated_reply -> false
+  | Decline -> false

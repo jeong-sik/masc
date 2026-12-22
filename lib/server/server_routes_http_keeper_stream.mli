@@ -478,6 +478,7 @@ module For_testing : sig
     , string )
     result
   val operation_execution_of_outcome :
+    failure_issue:Keeper_chat_notice.t option ->
     operation_state:(unit -> (Keeper_chat_operation.state, string) result) ->
     pending_continuation:(unit -> (Keeper_direct_gate_continuation.pending option, string) result) ->
     outcome:queued_turn_outcome option -> delivery:(unit, string) result ->
@@ -567,6 +568,10 @@ module For_testing : sig
     redact_text:(string -> string) ->
     string ->
     (canonical_reply_payload, canonical_reply_payload_error) result
+  val projection_failure_issue : canonical_reply_payload -> Keeper_chat_notice.t
+  val publish_turn_failure :
+    Keeper_chat_events.t -> issue:Keeper_chat_notice.t -> message:string ->
+    queued_turn_outcome option -> queued_turn_outcome option * Keeper_chat_notice.t option
   val direct_reply_terminal_error :
     ?has_visible_blocks:bool ->
     Yojson.Safe.t option ->

@@ -337,8 +337,7 @@ let test_a_settled_adapter_delivers_nothing_the_turn_publishes_after_it () =
       ; Masc.Keeper_chat_events.Text_message_end
       ; Masc.Keeper_chat_events.Run_finished { run_id = "run-late" }
       ; Masc.Keeper_chat_events.Text_delta {text="published after the terminal"; response=Server_text}
-      ; Masc.Keeper_chat_events.Event_error
-          { message = "published after the terminal" }
+      ; Masc.Keeper_chat_events.event_error "published after the terminal"
       ]
       ~post_message:(fun ~nonce:_ ~content:_ -> Ok "stream-message")
       ~edit_message:(fun ~message_id:_ ~content ->
@@ -557,7 +556,7 @@ let test_error_reply_callback_once () =
     run_adapter
       [ Masc.Keeper_chat_events.Run_started
           { run_id = "run-error"; thread_id = "thread-error" }
-      ; Masc.Keeper_chat_events.Event_error { message = "provider failed" }
+      ; Masc.Keeper_chat_events.event_error "provider failed"
       ]
       ~post_message:(fun ~nonce:_ ~content:_ -> fail "error reply should use final sender")
       ~edit_message:(fun ~message_id:_ ~content:_ ->
@@ -588,7 +587,7 @@ let test_private_errors_never_reach_channel () =
   let outcomes =
     run_adapter ~on_visible_reply:(fun ~answer:_ r -> visible := Result.is_ok r :: !visible)
       [ Masc.Keeper_chat_events.Agent_core_stream_protocol_error protocol_error
-      ; Masc.Keeper_chat_events.Event_error { message = diagnostic }
+      ; Masc.Keeper_chat_events.event_error diagnostic
       ]
       ~post_message:(fun ~nonce:_ ~content:_ -> fail "diagnostics must use final sender")
       ~edit_message:(fun ~message_id:_ ~content:_ -> fail "no message to edit")
@@ -996,7 +995,7 @@ let test_failed_turn_accounts_for_held_posts () =
         ~send_message:(fun ~content:_ -> fail "no audio or second notice")
         ~send_embed:(fun ~reply_to_message_id:_ _ -> fail "no failed-attempt embeds")
         ([ reply_started; reply_text "draft " ] @ held_posts
-         @ [ Masc.Keeper_chat_events.Event_error { message = "private provider detail" } ])
+         @ [ Masc.Keeper_chat_events.event_error "private provider detail" ])
     in
     check (list string) "only the draft and public error edit"
       [ "draft "; "Keeper error: The Keeper turn failed." ] (List.rev !calls);
@@ -1239,7 +1238,7 @@ let test_a_silent_turn_ends_in_the_error_notice () =
     (discord_calls_of_run
        [ said 0 "thinking out loud "
        ; reply_details ~turn_outcome:Masc.Keeper_turn_outcome.No_visible_reply ""
-       ; Masc.Keeper_chat_events.Event_error { message = "no visible reply" }
+       ; Masc.Keeper_chat_events.event_error "no visible reply"
        ])
 
 let test_shown_narration_leaves_without_local_wait () =
@@ -1472,7 +1471,7 @@ let test_an_error_replaces_the_draft () =
     (discord_calls_of_run
        [ said 0 "first step "
        ; Masc.Keeper_chat_events.Text_message_end
-       ; Masc.Keeper_chat_events.Event_error { message = "Prompt is too long" }
+       ; Masc.Keeper_chat_events.event_error "Prompt is too long"
        ])
 
 module Draft = Masc.Keeper_chat_reply_draft
@@ -1584,7 +1583,7 @@ let test_visible_reply_names_the_answer_turn_only () =
        ; finish
        ]);
   check (list (option string)) "an error notice names none" [ None ]
-    (answers [ start; Masc.Keeper_chat_events.Event_error { message = "provider failed" } ])
+    (answers [ start; Masc.Keeper_chat_events.event_error "provider failed" ])
 
 let not_sent = Masc.Keeper_chat_run_signal.answer_not_sent_notice
 
@@ -1681,10 +1680,10 @@ let test_reviewed_run_failure () =
       ~note_target:(fun target -> targets := target :: !targets)
       (fun ~draft:_ -> fail "no draft to release")
       [reply_started; said 1 "unpublished "; reviewed_link "private";
-       E.Event_error { message = "internal error" }]
+       E.event_error ~issue:Masc.Keeper_chat_notice.uncertain "internal error"]
   in
   check (list (option string)) "original reply target once" [Some "203"] !targets;
-  check (list string) "only the public failure" [not_sent] sent;
+  check (list string) "only the public failure" [Masc.Keeper_chat_notice.message Masc.Keeper_chat_notice.uncertain] sent;
   check int "no draft review" 0 (List.length reviews);
   check (list (pair bool bool)) "the notice is not the answer" [false, true] seen;
   check (list bool) "one failed settlement" [true] (List.map Result.is_error outcomes)

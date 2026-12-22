@@ -190,9 +190,8 @@ let send_checked ?(authorize = fun () -> true) ?clock ~wait ~timeout_sec (url, h
 let send ?clock = send_checked ?clock ?authorize:None
 ;;
 
-(* Every method below waits once; a parse reads Slack's answer. *)
-let call ?authorize ?clock ~timeout_sec ~parse request =
-  match send_checked ?authorize ?clock ~wait:Wait_once ~timeout_sec request with
+let call ?authorize ?(wait = Wait_once) ?clock ~timeout_sec ~parse request =
+  match send_checked ?authorize ?clock ~wait ~timeout_sec request with
   | Error _ as error -> error
   | Ok (response : Masc_http_client.response) ->
     parse ~status:response.status ~body:response.body
@@ -307,9 +306,9 @@ let parse_post_body_response ~status ~body =
        | Some false -> Error (refusal_of_answer json)
        | None -> Error (Other "missing ok in response"))
 
-let post_message_body ?clock ?(timeout_sec = default_http_timeout_sec) ~token body =
+let post_message_body ?wait ?clock ?(timeout_sec = default_http_timeout_sec) ~token body =
   let headers = ("Content-Type", "application/json") :: auth_headers ~token in
-  call ?clock ~timeout_sec ~parse:parse_post_body_response
+  call ?wait ?clock ~timeout_sec ~parse:parse_post_body_response
     (Slack_web_method.(url Chat_post_message), headers, body)
 
 let delete_message ?clock ?(timeout_sec = default_http_timeout_sec) ~token ~channel_id

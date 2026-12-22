@@ -529,8 +529,9 @@ no recipient falls back to plain `chat.postMessage`
 (`lib/gate/slack_chat_stream.ml`, `lib/keeper/keeper_chat_slack.ml`,
 `lib/keeper/keeper_chat_slack_cards.ml`).
 
-**Interactive tool approval buttons** can appear on an operator
-Keeper's request. Only the registered owner may approve or deny the call. Each click must match the app, channel and recorded
+**Interactive tool approval buttons** appear only in the registered
+owner's DM with an operator Keeper. Only that owner can approve or deny
+the held call there. Each click must match the app, channel and recorded
 message. A channel's trigger policy does not confer approval authority.
 Use the Dashboard or TUI for a personal Keeper or a shared conversation.
 An accepted click can resume the session. MASC retains timed-out prompts

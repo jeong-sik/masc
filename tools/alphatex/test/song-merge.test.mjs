@@ -26,6 +26,17 @@ test('a part that one editor took away while the other changed it is left to the
   assert.equal(merged(state(bass, lead), state(bass), changed), undefined)
 })
 
+test('a note that was changed here and taken away there is left to the musician', () => {
+  const a = bass.notes[0], h = lead.notes[0], only = (item, ...notes) => ({ ...item, notes })
+  // A Keeper gives a note another pitch by putting a new one in its place.
+  const theirs = state(only(bass, note('k', 0, 45)), only(lead, note('l', 0, 86)))
+  for (const mine of [state(only(bass, { ...a, velocity: 120 }), lead), state(only(bass, { ...a, tick: 480 }), lead),
+    state(bass, only(lead, { ...h, duration: 480 }))]) assert.equal(merged(state(bass, lead), mine, theirs), undefined)
+  // What was left alone here does not hold it up.
+  assert.deepEqual(merged(state(bass, lead), state(played(bass, note('m', 480, 41)), lead), theirs),
+    state(only(bass, note('k', 0, 45), note('m', 480, 41)), theirs.parts[0]))
+})
+
 test('a phrase file is not left without a part', () => {
   const file = (...parts) => ({ tracks: [], parts }), pads = { ...lead, id: 'pads' }
   assert.equal(mergedSong({ id: 'riff', kind: 'phrase' }, file(lead, pads), file(lead), file(pads)), undefined)

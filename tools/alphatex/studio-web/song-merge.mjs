@@ -30,9 +30,12 @@ function mergedFields(was, now, saved, names) {
 }
 
 // A note that either editor took away is gone, and one that either put in is there.
+// Undefined where one that was changed here is gone there. A Keeper that gives a note
+// another pitch or place puts a new one in, and the change would be lost unseen.
 function mergedNotes(was, now, saved) {
   if (now === was) return saved
   const before = byId(was), here = byId(now), there = byId(saved)
+  if (now.some(note => before.has(note.id) && !there.has(note.id) && !sameFields(note, before.get(note.id), noteFields))) return undefined
   return [...saved.flatMap(note => {
     // One put in here is there too after a save whose answer was lost.
     if (!before.has(note.id)) return [here.get(note.id) ?? note]
@@ -40,15 +43,17 @@ function mergedNotes(was, now, saved) {
   }), ...now.filter(note => !before.has(note.id) && !there.has(note.id))]
 }
 
-const mergedPart = (was, now, saved) => ({ ...mergedFields(was, now, saved, ['name', ...soundFields]),
-  notes: mergedNotes(was.notes, now.notes, saved.notes) })
+function mergedPart(was, now, saved) {
+  const notes = mergedNotes(was.notes, now.notes, saved.notes)
+  return notes && { ...mergedFields(was, now, saved, ['name', ...soundFields]), notes }
+}
 function mergedTrack(was, now, saved) {
+  const notes = mergedNotes(was.notes, now.notes, saved.notes)
   const sound = mergedFields(was.sound ?? {}, now.sound ?? {}, saved.sound ?? {}, soundFields)
-  return { ...without(saved, ['sound']), ...(Object.keys(sound).length ? { sound } : {}),
-    notes: mergedNotes(was.notes, now.notes, saved.notes) }
+  return notes && { ...without(saved, ['sound']), ...(Object.keys(sound).length ? { sound } : {}), notes }
 }
 
-// Undefined where one editor took a track or part away and the other went on with it.
+// Undefined where one editor took a track, part or note away and the other went on with it.
 function mergedItems(base, mine, theirs, merged) {
   const before = byId(base), here = byId(mine), there = byId(theirs), result = []
   for (const saved of theirs) {
@@ -63,7 +68,7 @@ function mergedItems(base, mine, theirs, merged) {
     if (!before.has(now.id)) result.push(now)
     else if (!isSame(before.get(now.id), now)) return undefined
   }
-  return result
+  return result.includes(undefined) ? undefined : result
 }
 
 // Whether notes that were changed here fall on others of their key.

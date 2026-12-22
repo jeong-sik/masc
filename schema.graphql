@@ -6332,7 +6332,6 @@ type PublishedArtifactDiagnostic {
 }
 
 type PublishedArtifactDocument {
-  artifact: PublishedArtifactSummary!
   content: String!
   mediaRefs: [String!]!
   revisions: [PublishedArtifactRevision!]!
@@ -6370,20 +6369,6 @@ type PublishedArtifactRevision {
   goalId: String
 }
 
-type PublishedArtifactSummary {
-  artifactId: String!
-  url: String!
-  revision: Int!
-  title: String!
-  summary: String!
-  format: PublishedArtifactFormat!
-  author: String!
-  createdAt: String!
-  body: PublishedArtifactBlob!
-  taskId: String
-  goalId: String
-}
-
 type PublishedArtifactUnavailable {
   message: String!
 }
@@ -6393,7 +6378,6 @@ type PublishedArtifactWorkspaceMismatch {
 }
 
 type PublishedArtifactsListing {
-  artifacts: [PublishedArtifactSummary!]!
   diagnostics: [PublishedArtifactDiagnostic!]!
   publishedArtifacts: [PublishedArtifact!]!
 }

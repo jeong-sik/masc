@@ -56,12 +56,6 @@ let sanitize_diagnostic ~host_detail (file, message) =
 (* Internal carriers                                                         *)
 (* ------------------------------------------------------------------------- *)
 
-type summary_view =
-  { sv_artifact_id : string
-  ; sv_url : string
-  ; sv_revision : Published_artifact.revision
-  }
-
 (* One artifact as [PublishedArtifact] gives it on every path (RFC
    every-entity-is-a-node §3.2 row 2): the id and URL, which do not change,
    and the latest revision as its record stores it. A [revision:] argument
@@ -73,8 +67,7 @@ type artifact_view =
   }
 
 type listing_view =
-  { lv_artifacts : summary_view list
-  ; lv_published_artifacts : artifact_view list
+  { lv_published_artifacts : artifact_view list
   ; lv_diagnostics : (string * string) list
   }
 
@@ -83,8 +76,8 @@ type listing_result =
   | Listing_unavailable of string
 
 type document_view =
-  { dv_artifact : summary_view
-  ; dv_published_artifact : artifact_view
+  { dv_published_artifact : artifact_view
+  ; dv_selected_revision : Published_artifact.revision
   ; dv_content : string
   ; dv_media_refs : string list
   ; dv_revisions : Published_artifact.revision list
@@ -99,15 +92,6 @@ type document_result =
   | Doc_invalid_request of string
   | Doc_workspace_mismatch of string
   | Doc_unavailable of string
-
-(* The old [PublishedArtifactSummary] row keeps the listing's empty body
-   preview until step 3 of RFC every-entity-is-a-node §3.6 removes it. *)
-let summary_view_of_latest (id, (revision : Published_artifact.revision)) =
-  { sv_artifact_id = id
-  ; sv_url = Published_artifact.url id
-  ; sv_revision =
-      { revision with body = Tool_output.with_preview revision.body "" }
-  }
 
 let artifact_view_of_latest (id, revision) =
   { av_artifact_id = id
@@ -134,8 +118,7 @@ let read_published_artifacts ~(auth : authorized) =
       | Ok { Store.latest_revisions; latest_diagnostics } ->
           Ok
             (Listing_ok
-               { lv_artifacts = List.map summary_view_of_latest latest_revisions
-               ; lv_published_artifacts =
+               { lv_published_artifacts =
                    List.map artifact_view_of_latest latest_revisions
                ; lv_diagnostics =
                    List.map (sanitize_diagnostic ~host_detail) latest_diagnostics
@@ -223,20 +206,14 @@ let read_published_artifact ~(auth : authorized) ~artifact_id ~revision
                   ; av_latest_revision = latest
                   }
                 in
-                let dv_artifact =
-                  { sv_artifact_id = artifact.Published_artifact.id
-                  ; sv_url = Published_artifact.url artifact.Published_artifact.id
-                  ; sv_revision = selected
-                  }
-                in
                 let dv_media_refs =
                   Published_artifact.extract_media_refs
                     selected.Published_artifact.format content
                 in
                 Ok
                   (Doc_ok
-                     { dv_artifact
-                     ; dv_published_artifact
+                     { dv_published_artifact
+                     ; dv_selected_revision = selected
                      ; dv_content = content
                      ; dv_media_refs
                      ; dv_revisions = artifact.Published_artifact.revisions
@@ -292,55 +269,6 @@ let make_fields ~authorize =
             ~typ:(Schema.non_null Schema.string)
             ~args:Arg.[]
             ~resolve:(fun _ (b : Tool_output.artifact_ref) -> b.preview)
-        ]
-  in
-  let summary_typ =
-    Schema.obj "PublishedArtifactSummary"
-      ~fields:
-        [ Schema.field "artifactId"
-            ~typ:(Schema.non_null Schema.string)
-            ~args:Arg.[]
-            ~resolve:(fun _ (s : summary_view) -> s.sv_artifact_id)
-        ; Schema.field "url"
-            ~typ:(Schema.non_null Schema.string)
-            ~args:Arg.[]
-            ~resolve:(fun _ (s : summary_view) -> s.sv_url)
-        ; Schema.field "revision"
-            ~typ:(Schema.non_null Schema.int)
-            ~args:Arg.[]
-            ~resolve:(fun _ (s : summary_view) -> s.sv_revision.revision)
-        ; Schema.field "title"
-            ~typ:(Schema.non_null Schema.string)
-            ~args:Arg.[]
-            ~resolve:(fun _ (s : summary_view) -> s.sv_revision.title)
-        ; Schema.field "summary"
-            ~typ:(Schema.non_null Schema.string)
-            ~args:Arg.[]
-            ~resolve:(fun _ (s : summary_view) -> s.sv_revision.summary)
-        ; Schema.field "format"
-            ~typ:(Schema.non_null format_enum)
-            ~args:Arg.[]
-            ~resolve:(fun _ (s : summary_view) -> s.sv_revision.format)
-        ; Schema.field "author"
-            ~typ:(Schema.non_null Schema.string)
-            ~args:Arg.[]
-            ~resolve:(fun _ (s : summary_view) -> s.sv_revision.author)
-        ; Schema.field "createdAt"
-            ~typ:(Schema.non_null Schema.string)
-            ~args:Arg.[]
-            ~resolve:(fun _ (s : summary_view) -> s.sv_revision.created_at)
-        ; Schema.field "body"
-            ~typ:(Schema.non_null blob_typ)
-            ~args:Arg.[]
-            ~resolve:(fun _ (s : summary_view) -> s.sv_revision.body)
-        ; Schema.field "taskId"
-            ~typ:Schema.string
-            ~args:Arg.[]
-            ~resolve:(fun _ (s : summary_view) -> s.sv_revision.task_id)
-        ; Schema.field "goalId"
-            ~typ:Schema.string
-            ~args:Arg.[]
-            ~resolve:(fun _ (s : summary_view) -> s.sv_revision.goal_id)
         ]
   in
   let revision_typ =
@@ -420,11 +348,7 @@ let make_fields ~authorize =
   let listing_typ =
     Schema.obj "PublishedArtifactsListing"
       ~fields:
-        [ Schema.field "artifacts"
-            ~typ:(Schema.non_null (Schema.list (Schema.non_null summary_typ)))
-            ~args:Arg.[]
-            ~resolve:(fun _ (l : listing_view) -> l.lv_artifacts)
-        ; Schema.field "diagnostics"
+        [ Schema.field "diagnostics"
             ~typ:(Schema.non_null (Schema.list (Schema.non_null diagnostic_typ)))
             ~args:Arg.[]
             ~resolve:(fun _ (l : listing_view) -> l.lv_diagnostics)
@@ -455,11 +379,7 @@ let make_fields ~authorize =
   let document_typ =
     Schema.obj "PublishedArtifactDocument"
       ~fields:
-        [ Schema.field "artifact"
-            ~typ:(Schema.non_null summary_typ)
-            ~args:Arg.[]
-            ~resolve:(fun _ (d : document_view) -> d.dv_artifact)
-        ; Schema.field "content"
+        [ Schema.field "content"
             ~typ:(Schema.non_null Schema.string)
             ~args:Arg.[]
             ~resolve:(fun _ (d : document_view) -> d.dv_content)
@@ -496,7 +416,7 @@ let make_fields ~authorize =
                without it. content holds its bytes."
             ~typ:(Schema.non_null revision_typ)
             ~args:Arg.[]
-            ~resolve:(fun _ (d : document_view) -> d.dv_artifact.sv_revision)
+            ~resolve:(fun _ (d : document_view) -> d.dv_selected_revision)
         ]
   in
   let not_found_typ =

@@ -28,6 +28,9 @@ val of_address :
 (** A server of the operator's own. No catalog row speaks for it, so it is a
     service of its own id. *)
 
+val own_server_name : string
+(** What the id of such an account begins with: [<name>], [<name>-2], … *)
+
 val provider : t -> Runtime_schema.provider
 
 val connected_already : Runtime_schema.config -> t -> Runtime_schema.provider option

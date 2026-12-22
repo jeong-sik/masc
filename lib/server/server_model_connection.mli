@@ -51,7 +51,9 @@ val kept_login_of_body : string -> (Runtime_account_home_layout.client * string,
     service is an error. *)
 
 val name_of_target : target -> string
-(** The service, or what the person calls their server. *)
+(** The service, or the one name of every server connected by its address. What
+    the person calls theirs can be an address with a password in it, pasted into
+    the wrong field. *)
 
 val accounts_and_changes : wanted -> account list * Runtime_models_edit.change list
 

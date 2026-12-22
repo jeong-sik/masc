@@ -466,6 +466,28 @@ let test_an_address_makes_an_account () =
     refused "an address of no server" ~code:"not_a_model_server" (at "ftp://127.0.0.1/"))
 ;;
 
+(* An address can hold a password, and can be pasted where the name goes. *)
+let test_a_refused_server_is_not_named_in_the_audit () =
+  with_route (fun ({ base_path; serve; _ } as route) ->
+    let _, _, refused = connecting route in
+    let secret = "not-a-real-key-4" in
+    let address = serve (fun _ _ -> 200, "<html></html>") in
+    refused "a server called by its address" ~code:"not_a_model_server"
+      [ "with", `Assoc [ "address", `String address; "key", `Null ]
+      ; "label", `String ("http://me:" ^ secret ^ "@127.0.0.1/v1")
+      ];
+    check
+      (list (list string))
+      "the audit says that it was a server of their own"
+      [ [ "own-server" ] ]
+      (Audit_log.read_entries_matching
+         ~keep:(fun (row : Audit_log.audit_entry) -> row.action = Audit_log.RuntimeConfigWrite)
+         (Workspace.default_config base_path)
+       |> List.map (fun (row : Audit_log.audit_entry) -> texts "accounts" row.details));
+    check (list string) "and no file of the workspace holds what was typed" []
+      (holding secret base_path))
+;;
+
 (* A login somebody made through masc: the folder its client signed in on, and
    the client itself. The name of a client is that of its folders too. *)
 let with_login { base_path; home; _ } ~client id use =
@@ -805,6 +827,10 @@ let () =
     ; ( "the accounts route"
       , [ test_case "a key makes an account" `Quick test_a_key_makes_an_account
         ; test_case "an address makes an account" `Quick test_an_address_makes_an_account
+        ; test_case
+            "a refused server is not named in the audit"
+            `Quick
+            test_a_refused_server_is_not_named_in_the_audit
         ; test_case "a kept login makes an account" `Quick test_a_kept_login_makes_an_account
         ] )
     ; ( "the logins route"

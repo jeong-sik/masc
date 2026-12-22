@@ -620,7 +620,7 @@ class AirBreaksMixin(StationTiming):
         notice_due = (not pickup and bool(st.timed_minutes) and recent is None
                       and any(reel.notices(ch.id, now, tz, remaining=left, allow_cut=True)))
         # Here `pickup` means a follow-up lost its answer while the last reply still waits for the presenter.
-        # Only a timed clip goes ahead of the station's music then: the proved clock gives no report there.
+        # Only a booked clip, chosen above, goes ahead of the station's music then. The proved clock gives no report there.
         if can_book and not pickup:
             if not notice_due and not reading and queued is None and not reel.suspended:
                 report = self._report(ch, now, room)

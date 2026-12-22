@@ -12,7 +12,7 @@
 
 (** The agent-session state a call leaves the thread in
     ([agents.sessions.setStatus], [chat.stopStream]'s [session_status]). *)
-type session_status =
+type session_status = Connector_laws.session_status =
   | Session_processing
   | Session_active
   | Session_suspended
@@ -194,10 +194,12 @@ val set_suggested_prompts :
     [agent_view] contract. Rejects an empty prompt list without making an HTTP
     request. *)
 
+val normalize_session_title : string -> (string, string) result
+(** Canonical single-line session title. Rejects an oversized rename. *)
+
 val session_title_of_prompt : string -> string option
-(** Derive a compact single-line agent session title (at most 80 UTF-8
-    codepoints) from an opening user message. [None] when the message has no
-    non-whitespace text. *)
+(** A single-line opening title up to {!Slack_limits.session_title_chars}.
+    An omitted suffix is marked with an ellipsis. *)
 
 val build_set_session_status_body :
   channel_id:string ->

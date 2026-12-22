@@ -3,6 +3,11 @@
     tables use UTF-16 units and button values use bytes to stay within
     the platform limits. *)
 
+val session_title_chars : int
+(** Shared by initial titles and explicit renames.
+    https://docs.slack.dev/reference/methods/agents.sessions.setStatus/
+    https://docs.slack.dev/reference/methods/agents.sessions.rename/ *)
+
 val markdown_text_chars : int
 (** 12,000: the [markdown_text] of [chat.postMessage]
     (https://docs.slack.dev/reference/methods/chat.postMessage). *)

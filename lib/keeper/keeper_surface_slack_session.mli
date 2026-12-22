@@ -8,7 +8,7 @@
     so replay executes exactly what was approved. *)
 
 val max_title_codepoints : int
-(** Maximum UTF-8 codepoints accepted for an explicit session title (120). *)
+(** Maximum code points for an explicit title, from {!Slack_limits.session_title_chars}. *)
 
 val normalize_title : string -> (string, string) result
 (** Collapse ASCII whitespace into single spaces, trim, reject control

@@ -6995,7 +6995,7 @@ let test_connector_submit_uses_owner_operation_idempotency () =
        let delivery : Gate_keeper_backend.connector_delivery =
          { continuation_channel = continuation
          ; fork_candidate = None
-         ; authored_content = Some "hello @teammate"
+         ; mention_source = Gate_keeper_backend.Authored_text "hello @teammate"
          ; surface =
              Surface_ref.Discord
                { guild_id = Some "guild-1"
@@ -7073,7 +7073,7 @@ let test_connector_submit_uses_owner_operation_idempotency () =
           check (list string) "reading the row adds no caption mention" expected (names stored.mentions)
         | _ -> fail "expected one persisted Discord message");
        let key = "discord-msg-message-2" in
-       let delivery = { delivery with authored_content = None; external_message_id = Some "message-2" } in
+       let delivery = { delivery with mention_source = Gate_keeper_backend.Message_body; external_message_id = Some "message-2" } in
        check string "plain connector delivery accepted" key
          (accepted_request_id (submit ~delivery ~key "hello @colleague"));
        check (list string) "plain content still contributes mentions when no enrichment was provided"

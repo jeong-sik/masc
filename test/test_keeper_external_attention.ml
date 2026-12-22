@@ -124,6 +124,31 @@ let with_temp_base name f =
     ~finally:(fun () -> try remove_tree base_path with _ -> ())
     (fun () -> f base_path)
 
+let test_mentions_are_admitted_once () =
+  with_temp_base "attention-authored-" @@ fun base_path ->
+  let message = item ~preview:"안녕 @alpha\n\n@caption\n[file] @filename" () in
+  let names item = List.map Masc.Keeper_identity.Keeper_id.to_string (A.authored_mentions item) in
+  Alcotest.(check (list string)) "no inference from a legacy display body" [] (names message);
+  let invalid = { message with metadata = [ "authored_mentions", {|["alpha",false]|} ] } in
+  Alcotest.(check (list string)) "invalid records cannot supply a partial address" [] (names invalid);
+  let first =
+    { message with metadata = ("authored_mentions", "[\"intruder\"]") :: message.metadata }
+  in
+  let ambiguous = { first with metadata = first.metadata @ first.metadata } in
+  Alcotest.(check (list string)) "ambiguous mention records" [] (names ambiguous);
+  Alcotest.(check bool) "record authored and visible text together" true
+    (A.record ~base_path ~authored_text:"안녕 @alpha @alpha" first = `Recorded);
+  (match A.record ~base_path ~authored_text:"@someone_else" message with
+   | `Duplicate _ -> ()
+   | `Recorded | `Error _ -> Alcotest.fail "expected duplicate acknowledgement");
+  match A.recorded_items_by_event_ids ~base_path ~keeper_name:message.keeper_name
+          ~event_ids:[message.event_id] with
+  | Ok [_, original] ->
+    Alcotest.(check (list string)) "reading again keeps the original mention set"
+      ["alpha"] (names original);
+    Alcotest.(check string) "display text stays intact" message.content_preview original.content_preview
+  | Ok _ | Error _ -> Alcotest.fail "the original event was not recovered"
+
 let test_discord_ambient_activity () =
   with_temp_base "discord-ambient-activity" @@ fun base_path ->
   let message = item ~external_message:(external_message "msg-1") ~urgency:A.Ambient () in
@@ -587,6 +612,8 @@ let () =
       );
       ( "store",
         [
+          Alcotest.test_case "only the first authored mentions reach a replay" `Quick
+            test_mentions_are_admitted_once;
           Alcotest.test_case "passive Discord activity" `Quick test_discord_ambient_activity;
           Alcotest.test_case "unsupported account keys preserve stored observations" `Quick
             test_unsupported_account_does_not_hide_stored_observations;

@@ -154,7 +154,8 @@ val dedup_window_bytes : int
     need to size input past the window. *)
 
 val record :
-  ?slack_activity_team_id:string -> ?activity_text:string -> base_path:string -> item ->
+  ?slack_activity_team_id:string -> ?activity_text:string -> ?authored_text:string ->
+  base_path:string -> item ->
   record_result
 (** [slack_activity_team_id] labels the Slack activity receipt. If omitted,
     the activity uses the item's workspace when known. [activity_text] is the
@@ -164,7 +165,9 @@ val record :
     with the Keeper's secrets. Its metadata also keeps a workspace that
     differs from the item's, and [activity_text] masked with the Keeper's
     secrets when that differs from [content_preview], for
-    {!activity_channel} and {!activity_text}.
+    {!activity_channel} and {!activity_text}. When supplied, [authored_text]
+    is the text before display-only material is added. Its redacted
+    mention IDs are recorded once for the original event.
 
     Appends [Recorded item] unless [event_id] already appears within the
     last {!dedup_window_bytes} of the log or in the one row crossing its
@@ -181,6 +184,10 @@ val activity_channel : item -> External_activity.channel option
 (** The server or workspace {!record} gave the item's activity row. A reader
     compares it with a row to tell that the row is this item's. [None] for a
     surface without an activity row. *)
+
+val authored_mentions : item -> Keeper_identity.Keeper_id.t list
+(** The original writer's mentions, excluding generated captions and files.
+    Older rows without a decision supply no additional mentions. *)
 
 val activity_text : item -> string
 (** The message as the timeline may start from: masked with the secrets the

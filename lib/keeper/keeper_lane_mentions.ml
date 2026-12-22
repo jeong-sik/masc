@@ -33,6 +33,27 @@ let mention_ids_of_content content =
   | No_explicit_address | Broadcast_all | Unsupported_broadcast _ -> []
 ;;
 
+let ids_to_json ids : Yojson.Safe.t =
+  `List (List.map (fun id -> `String (Keeper_identity.Keeper_id.to_string id)) ids)
+;;
+
+let ids_of_json (input : Yojson.Safe.t) =
+  let module Id = Keeper_identity.Keeper_id in
+  let module Seen = Set.Make (Id) in
+  let rec loop seen acc = function
+    | [] -> Ok (List.rev acc)
+    | `String value :: rest ->
+      (match Id.of_string value with
+       | None -> Error "mention must not be blank"
+       | Some id when Seen.mem id seen -> Error "mentions must be unique"
+       | Some id -> loop (Seen.add id seen) (id :: acc) rest)
+    | _ :: _ -> Error "mentions must be strings"
+  in
+  match input with
+  | `List values -> loop Seen.empty [] values
+  | _ -> Error "mentions must be an array"
+;;
+
 let target_ids_of (targets : string list) :
   Keeper_identity.Keeper_id.t list
   =

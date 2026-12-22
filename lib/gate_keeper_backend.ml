@@ -1,13 +1,18 @@
 (** Gate_keeper_backend -- adapter between the Channel Gate and the keeper subsystem.
     See [gate_keeper_backend.mli] for the full contract. *)
 
+type mention_source =
+  | Message_body
+  | Authored_text of string
+  | Recorded_mentions of Keeper_identity.Keeper_id.t list
+
 type connector_delivery =
   { continuation_channel : Keeper_continuation_channel.t
   ; surface : Surface_ref.t
   ; conversation_id : string option
   ; external_message_id : string option
   ; workspace_id : string option
-  ; authored_content : string option
+  ; mention_source : mention_source
   ; attachments : Keeper_chat_operation_payload.connector_attachment list
   ; fork_candidate : Keeper_fork_dialogue.address option
   }
@@ -398,8 +403,13 @@ let accept_connector_source ~model_choice ~delivery ~clock:_ ~config ~channel ~c
          let extra_mentions = extra_mentions_for_metadata ~keeper_name metadata in
          match Keeper_chat_operation_payload.mention_policy delivery.surface with
          | Keeper_chat_store.Supplied_mentions ->
-           let authored = Option.value delivery.authored_content ~default:content in
-           Keeper_chat_store_turn_append.user_line_mentions ~extra_mentions (redact_text authored)
+           (match delivery.mention_source with
+            | Recorded_mentions ids ->
+              List.sort_uniq Keeper_identity.Keeper_id.compare (ids @ extra_mentions)
+            | Message_body ->
+              Keeper_chat_store_turn_append.user_line_mentions ~extra_mentions (redact_text content)
+            | Authored_text text ->
+              Keeper_chat_store_turn_append.user_line_mentions ~extra_mentions (redact_text text))
          | Parse_mentions -> extra_mentions
          | Passive_context -> []
        in
@@ -550,7 +560,7 @@ let dispatch ~clock ~config ~channel
       ~delivery:
         { continuation_channel
         ; fork_candidate = None
-        ; authored_content = None
+        ; mention_source = Message_body
         ; surface
         ; conversation_id
         ; external_message_id

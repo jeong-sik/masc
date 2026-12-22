@@ -341,7 +341,7 @@ let test_durable_accept_precedes_delivery_handoff () =
        ; external_message_id
        ; workspace_id
        ; attachments = []
-       ; authored_content = _
+       ; mention_source = _
        ; fork_candidate
        } ->
      check string "Discord delivery channel" "C123" channel_id;
@@ -1072,8 +1072,8 @@ let check_rich_display ~description ~display ~omitted =
     check (option string) "the admission reports an omission even if no marker fits"
       (if omitted then Some "true" else None)
       (List.assoc_opt "discord.rich_content_omitted" metadata);
-    check (option string) "only the authored text supplies mention tokens"
-      (Some "hello @teammate") delivery.authored_content;
+    check bool "only the authored text supplies mention tokens" true
+      (delivery.mention_source = Masc.Gate_keeper_backend.Authored_text "hello @teammate");
     check bool "the spoiler is not submitted for download" true
       (delivery.attachments = Keeper_chat_operation_payload.discord_files ["9302"]);
     delivered := true;

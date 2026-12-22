@@ -35,6 +35,25 @@ describe('External activity contract', () => {
     }
   })
 
+  it('distinguishes unreadable batches from absent or valid upload reports', () => {
+    const post = { ...incoming, kind: 'post', state: 'confirmed' }
+    const broken = { ...post, uploads_unreadable: true }
+    const row = receiptRow(decode([broken]).entries[0]!)
+    expect(row.receipt).toMatchObject({ state: 'confirmed', uploadsUnreadable: true })
+    expect(row.outcome).toBe('unsettled')
+    expect(eventStatus(row)).toBe('본문 확인 · 첨부 기록을 읽지 못했습니다')
+    expect(receiptRow(decode([post]).entries[0]!).outcome).toBe('succeeded')
+    expect(receiptRow(decode([{ ...broken, state: 'not_sent' }]).entries[0]!).outcome).toBe('failed')
+    for (const input of [incoming, webhook, { ...post, service: 'telegram' }]) {
+      expect(() => decode([{ ...input, uploads_unreadable: true }])).toThrow()
+    }
+    for (const flag of [false, null, 'private.pdf', 1]) {
+      expect(() => decode([{ ...post, uploads_unreadable: flag }])).toThrow()
+    }
+    const group = { count: 1, required: true, state: 'confirmed' }
+    expect(() => decode([{ ...broken, uploads: [group] }])).toThrow()
+  })
+
   it('does not mistake a truncated page or conflicting outcomes for a complete summary', () => {
     const latest = { schema: 'masc.external_activity.latest.v1', entries: [incoming, webhook], next: null }
     expect(decodeLatest(latest).map(row => row.id)).toEqual([incoming.id, webhook.id])

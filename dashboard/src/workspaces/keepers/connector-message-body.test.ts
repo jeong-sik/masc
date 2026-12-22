@@ -270,6 +270,22 @@ describe('Connector message documents', () => {
     expect(view.getByText('요약 3')).toBeTruthy()
   })
 
+  it('flags an unreadable receipt in the thread without inventing a file or dropping the reply', () => {
+    const feed = rows(item(1, 'a'), { ...item(2, 'a'), uploads_unreadable: true, raw: 'private.pdf' },
+      { ...item(3, 'b'), message: undefined, service: 'discord', tenant_id: '123', uploads_unreadable: true,
+        state: 'unconfirmed' })
+    expect(feed.map(row => row.outcome)).toEqual(['succeeded', 'unsettled', 'unsettled'])
+    expect(feed[1]?.search).toContain(normalizeActivity('첨부 기록'))
+    expect(JSON.stringify(feed)).not.toContain('private.pdf')
+    const page = render(html`<${ConnectorTimeline} sources=${[]} rows=${feed} sourcesReady renderResult=${() => null} />`)
+    expect(page.getByText('전송 미확인 · 첨부 기록을 읽지 못했습니다')).toBeTruthy()
+    const toggle = page.getByRole('button', { name: /다른 메시지 1건.*첨부 확인 필요 1건/ })
+    fireEvent.click(toggle)
+    expect(page.getByText('요약 2')).toBeTruthy()
+    expect(page.getByText('답변 확인 · 첨부 기록을 읽지 못했습니다')).toBeTruthy()
+    expect(page.container.querySelector('.ct-uploads')).toBeNull()
+  })
+
   it('keeps a partial file delivery attached to the answer, even inside a folded thread', () => {
     const first = { state: 'confirmed', count: 2, required: true, remote_ids: ['FILE1', 'FILE2'] }
     const missing = { state: 'not_sent', count: 1, required: false }

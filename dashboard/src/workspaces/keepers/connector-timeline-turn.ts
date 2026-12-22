@@ -83,7 +83,7 @@ export function ConversationRow({ group, open, toggle, render }: {
   const unconfirmed = others.filter(row => row.receipt.state === 'unconfirmed').length
   const notSent = others.filter(row => row.receipt.state === 'not_sent').length
   const fileIssues = others.filter(({ receipt }) => (receipt.kind === 'reply' || receipt.kind === 'post')
-    && receipt.uploads && receipt.uploads.counts.confirmed < receipt.uploads.total).length
+    && (receipt.uploadsUnreadable || (receipt.uploads && receipt.uploads.counts.confirmed < receipt.uploads.total))).length
   const scope = group.scope === 'thread' ? '스레드' : '대화'
   const label = open ? scope + ' 접기' : '이 ' + scope + '의 다른 메시지 ' + others.length + '건'
   const uncertain = !open && unconfirmed > 0 ? receiptStatus.unconfirmed + ' ' + unconfirmed + '건' : null

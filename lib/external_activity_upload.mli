@@ -14,4 +14,5 @@ val encode : Connector_upload.provider -> Connector_upload.t list -> string opti
 val fields :
   service:string -> kind:string -> Sqlite3.Data.t -> (string * Yojson.Safe.t) list
 (** Decode the optional column for a visible outbound connector row.
-    Only validated fields leave the store. Old or unreadable data adds none. *)
+    Old rows add no field. A damaged report adds only [uploads_unreadable],
+    with no groups or identifiers, even if some groups could be read. *)

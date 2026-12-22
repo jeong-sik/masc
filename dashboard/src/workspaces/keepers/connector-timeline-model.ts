@@ -156,6 +156,12 @@ function timestamp(row: TimelineRow) {
 export type Flow = TimelineRow['flow']
 
 export function receiptHeadline(receipt: Receipt): string {
+  if ((receipt.kind === 'reply' || receipt.kind === 'post') && receipt.uploadsUnreadable) {
+    const status = receipt.state === 'confirmed'
+      ? receipt.kind === 'post' ? '본문 확인' : '답변 확인'
+      : receiptLabel(receipt)
+    return status + ' · 첨부 기록을 읽지 못했습니다'
+  }
   if ((receipt.kind === 'reply' || receipt.kind === 'post') && receipt.state === 'confirmed' && receipt.uploads) {
     const { unconfirmed, not_sent: notSent } = receipt.uploads.counts
     if (unconfirmed) return '답변 확인 · 첨부 미확인'
@@ -174,8 +180,10 @@ export function receiptRow(receipt: Receipt): TimelineReceipt {
   const githubEvent = receipt.kind === 'webhook_in' ? receipt.delivery?.githubEvent : undefined
   const message = service !== 'webhook' && receipt.message?.status === 'shown' ? receipt.message : undefined
   const detailLabel = service === 'webhook' && receipt.detail ? ACTIVITY_DETAIL_LABELS[receipt.detail] : ''
-  const uploads = kind === 'reply' || kind === 'post' ? receipt.uploads : undefined
+  const evidence = kind === 'reply' || kind === 'post' ? receipt : undefined
+  const uploads = evidence?.uploads
   const uncertain = state === 'unconfirmed' || uploads?.counts.unconfirmed
+    || (evidence?.uploadsUnreadable && state === 'confirmed')
   const missing = state === 'not_sent' || state === 'rejected' || uploads?.counts.not_sent
   const search = [providerLabel, providerAliases[service], event && 'CloudEvents', event?.type, event?.source,
     githubEvent && 'GitHub', githubEvent, keeper ?? '공용 워크스페이스', label, operation, message?.author,
@@ -183,7 +191,7 @@ export function receiptRow(receipt: Receipt): TimelineReceipt {
     ...(message?.files ?? []).map(file => file.name),
     ...(message ? receiptDocumentSearch(message) : []),
     ...(uploads ? ['첨부', receiptHeadline(receipt), ...uploads.groups.flatMap(group =>
-      [receiptStatus[group.state], ...(group.state === 'confirmed' ? group.remoteIds ?? [] : [])])] : []),
+      [receiptStatus[group.state], ...(group.state === 'confirmed' ? group.remoteIds ?? [] : [])])] : evidence?.uploadsUnreadable ? [receiptHeadline(receipt)] : []),
     receiptLabel(receipt), detailLabel, direction === 'in' ? '수신 inbound' : '발신 outbound',
     service === 'webhook' ? receipt.installation : receipt.tenantId, http === null ? '' : 'HTTP ' + http]
   return {

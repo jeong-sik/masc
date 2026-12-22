@@ -35,8 +35,10 @@ let upload_evidence () =
   let page () = read ~base_path ~readers:[keeper] None in
   let slack = chat ~team_id:"T1" (Reply Unconfirmed) in
   row ~key:"before" ~at:1. slack;
+  let unreadable row = J.member "uploads_unreadable" row in
+  let old = List.hd (entries (page ())) in
   check bool "old rows lack upload data" true
-    (J.member "uploads" (List.hd (entries (page ()))) = `Null);
+    (J.member "uploads" old = `Null && unreadable old = `Null);
   let files = (), [()] in
   let shared = U.slack ~required:true ~files (Ok ["F1"; "F2"]) in
   let partial = U.interrupted Slack ~required:true ~files ~in_flight:true in
@@ -86,14 +88,25 @@ let upload_evidence () =
   check int "only valid outbound rows have batches" 3 (List.length stored_reports);
   check bool "raw provider text is not retained" false
     (List.exists (Option.exists (String_util.string_contains_substring ~needle:"private")) stored_reports);
-  let invalid = {|[{"state":"confirmed","required":true,"count":1,"remote_ids":["https://invalid/"]}]|} in
+  check bool "no warning on readable groups" true
+    (List.for_all (fun row -> unreadable row = `Null) rows);
+  let invalid = {|[{"state":"confirmed","required":true,"count":1},
+                   {"state":"confirmed","required":true,"count":1,"remote_ids":["https://invalid/private.pdf"]}]|} in
   List.iter (fun stored ->
     ignore (sql ("UPDATE upload_receipts SET batches='" ^ stored ^ "'") : string option list);
     let visible = entries (page ()) in
     check int "a broken receipt never hides the activity" 6 (List.length visible);
     check bool "unchecked identifiers stay private" true
-      (List.for_all (fun row -> J.member "uploads" row = `Null) visible))
-    [ invalid; "not-json"; "[]"; {|[{"state":"unknown","required":true,"count":1}]|} ];
+      (List.for_all (fun row -> J.member "uploads" row = `Null) visible);
+    check bool "only the three damaged reports carry a warning" true
+      (List.map unreadable visible = [`Bool true; `Bool true; `Null; `Null; `Bool true; `Null]);
+    let latest = A.latest ~base_path ~readers:[keeper] |> Result.get_ok in
+    check bool "the latest report carries the same warning" true
+      (List.exists (fun row -> unreadable row = `Bool true) (entries latest));
+    check bool "the unreadable report never leaves storage" false
+      (String_util.string_contains_substring ~needle:"private.pdf"
+         (Yojson.Safe.to_string (`List [`List visible; latest]))))
+    [ invalid; "private.pdf"; "[]"; {|[{"state":"unknown","required":true,"count":1}]|} ];
   List.iter (fun (service, limit) ->
       let set count =
         let json = Printf.sprintf {|[{"state":"confirmed","required":true,"count":%d}]|} count in

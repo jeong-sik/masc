@@ -806,7 +806,10 @@ are never rendered as live controls.
 A Slack or Discord reply can include `uploads`, an ordered list of file
 groups. The reader must have access to the activity, even if that row has
 no answer text. Older receipts omit the field. Absence carries no count
-or conclusion about delivery. The following Slack example shows two files
+or conclusion about delivery. If a stored group cannot be read, the row
+omits the entire list and includes `"uploads_unreadable": true`. This flag
+describes the record, so the original message state remains unchanged.
+The following Slack example shows two files
 that arrived and one supplementary file awaiting confirmation.
 
 ```json

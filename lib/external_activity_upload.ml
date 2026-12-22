@@ -79,7 +79,7 @@ let decode_batch provider = function
 let unreadable provider =
   let service = match provider with U.Slack -> "slack" | U.Discord -> "discord" in
   Log.Keeper.warn "external activity %s upload receipts could not be read" service;
-  []
+  ["uploads_unreadable", `Bool true]
 ;;
 
 let decode provider raw =

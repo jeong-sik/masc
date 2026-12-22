@@ -109,6 +109,16 @@ val account :
     workspace that is [None] and ids outside Slack's alphabet. *)
 val granted_channel : place -> Authz_slack_guest.channel option
 
+(** The same judgment on an already read snapshot. A human approval checks
+    the original sender and the reviewer against the same authority. *)
+val judge
+  :  Authz_zone.trusted
+  -> keeper:string
+  -> sender_team_id:string option
+  -> sender_user_id:string
+  -> place:place
+  -> decision
+
 (** [decide environment ~keeper ~sender_team_id ~sender_user_id ~place]
     judges the sender of one Slack event for the Keeper of engine name
     [keeper]. [sender_team_id] is the sender's own workspace as the event

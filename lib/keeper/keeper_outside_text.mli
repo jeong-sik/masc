@@ -9,6 +9,7 @@ val create :
   config_root:string ->
   meta:Keeper_meta_contract.keeper_meta ->
   continuation:Keeper_continuation_channel.t option ->
+  chat_writer:Keeper_chat_writer.t Lazy.t ->
   principal:Outside_text_writer.principal ->
   t
 

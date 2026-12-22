@@ -14,7 +14,7 @@ let input = `Assoc ["argv", `List [`String "ls"]; "cwd", `String "."]
 let identity_tool_index = Keeper_identity_tool_index.empty
 let ok = function Ok x -> x | Error detail -> fail detail
 
-let with_session run =
+let with_session ?(source = fun _ -> None) run =
   Eio_main.run @@ fun env ->
   let restore = Fs_compat.get_fs_opt () in
   Fun.protect ~finally:(fun () ->
@@ -39,13 +39,17 @@ operator_authority = true
 enabled = %b
 [[outside_text]]
 keeper = %S
-writers = ["web", "bot"]
+writers = ["web", "bot", "guest"]
 ask = ["runs_code"]
 |} enabled keeper_name)
   in
   write ~enabled:true;
-  let turn = Outside.create ~config ~config_root ~meta ~continuation:None ~principal:L.Nobody in
-  run ~clock:(Eio.Stdenv.clock env) ~installation ~turn ~session_dir ~write
+  let continuation = source installation in
+  let restart () =
+    let chat_writer = lazy (Keeper_chat_writer.of_route ~keeper_name continuation) in
+    Outside.create ~config ~config_root ~meta ~continuation ~chat_writer ~principal:L.Nobody
+  in
+  run ~clock:(Eio.Stdenv.clock env) ~installation ~turn:(restart ()) ~restart ~session_dir ~write
 ;;
 
 let invocation () =
@@ -56,7 +60,7 @@ let invocation () =
 ;;
 
 let test_policy () =
-  with_session @@ fun ~clock:_ ~(installation : F.t) ~turn ~session_dir ~write ->
+  with_session @@ fun ~clock:_ ~(installation : F.t) ~turn ~restart:_ ~session_dir ~write ->
   let check_call () = Outside.check turn ~identity_tool_index ~tool_name ~input in
   check bool "no outside writer" true (check_call () = Outside.Run);
   ok (Record.enter ~session_dir [L.Workspace]);
@@ -94,8 +98,77 @@ let test_policy () =
   | Run -> fail "a missing session cannot clear the rule"
 ;;
 
+let test_slack_sender () =
+  let team = "T0TEAM1" and user = "U0GUEST1" in
+  let grant (installation : F.t) id =
+    let subject = Authz_slack_guest_event.Person
+      { team_id = Result.get_ok (Authz_types.Slack_team_id.of_string team)
+      ; slack_user_id = Result.get_ok (Authz_types.Slack_user_id.of_string user) } in
+    Authz_slack_guest.grant installation.zone ~author:installation.admin_user_id
+      ~engine_name:(Result.get_ok (Authz_types.Engine_name.of_string keeper_name))
+      ~subject ~draw:(fun () -> id)
+    |> Result.map_error Authz_slack_guest.error_to_string |> ok
+  in
+  let original = "slack-grant-first" in
+  let source installation =
+    ignore (grant installation original);
+    Some (ok (Keeper_continuation_channel.slack_direct_message ~sender_team_id:(Some team)
+      ~direct_messages_team_id:team ~team_id:(Some team) ~channel_id:"D0GUEST1"
+      ~thread_ts:None ~user_id:user))
+  in
+  with_session ~source @@ fun ~clock:_ ~(installation : F.t) ~turn ~restart ~session_dir ~write:_ ->
+  ok (Record.enter ~session_dir [L.Slack_account (Some team, user)]);
+  let call () = Outside.check turn ~identity_tool_index ~tool_name ~input in
+  let review = match call () with
+    | Ask review -> review
+    | Reject detail -> fail detail
+    | Run -> fail "the admitted guest's request needs a manager" in
+  let reviewer = L.Masc_person installation.admin_user_id in
+  check bool "a manager can approve an admitted guest" true (Outside.accepts review reviewer);
+  check bool "the grant is absent from the human question" false
+    (String_util.contains_substring (Outside.because review) original);
+  let scope = Outside.scope review in
+  check bool "the approval exposes only the fingerprint" false
+    (String_util.contains_substring (Yojson.Safe.to_string scope) original);
+  let obsolete () =
+    check bool "the original request expired" true
+      (Outside.check_reviewer review reviewer = Registry.Obsolete);
+    (match call () with
+     | Reject _ -> ()
+     | Ask _ | Run -> fail "a stale guest request cannot be reclassified or requeued");
+    match Outside.gate review ~causal_context:None
+            ~on_deferred:(fun ~approval_id:_ -> fail "the guest no longer has this grant") () with
+    | Block _ -> ()
+    | _ -> fail "the gate must refuse this sender"
+  in
+  Authz_slack_guest.revoke installation.zone ~author:installation.admin_user_id
+    (Result.get_ok (Authz_types.Slack_guest_grant_id.of_string original))
+  |> Result.map_error Authz_slack_guest.error_to_string |> ok;
+  obsolete ();
+  ignore (grant installation "slack-grant-next");
+  obsolete ();
+  match Outside.check (restart ()) ~identity_tool_index ~tool_name ~input with
+  | Ask next -> check bool "reinviting the same sender changes the approval"
+                  false (Yojson.Safe.equal scope (Outside.scope next))
+  | Reject detail -> fail detail
+  | Run -> fail "the new grant needs its own decision"
+;;
+
+let test_discord_sender () =
+  let source _ =
+    Some (ok (Keeper_continuation_channel.discord ~guild_id:None ~channel_id:"42"
+      ~parent_channel_id:None ~thread_id:None ~user_id:"99" ())) in
+  with_session ~source @@ fun ~clock:_ ~(installation : F.t) ~turn ~restart:_ ~session_dir ~write:_ ->
+  ok (Record.enter ~session_dir [L.Bot_app "B1"]);
+  match Outside.check turn ~identity_tool_index ~tool_name ~input with
+  | Ask review ->
+    check bool "the manager can review" true (Outside.accepts review (L.Masc_person installation.admin_user_id))
+  | Reject detail -> fail detail
+  | Run -> fail "the bot's contribution requires review"
+;;
+
 let test_chat () =
-  with_session @@ fun ~clock ~(installation : F.t) ~turn ~session_dir ~write:_ ->
+  with_session @@ fun ~clock ~(installation : F.t) ~turn ~restart:_ ~session_dir ~write:_ ->
   ok (Record.enter ~session_dir [L.Bot_app "B1"]);
   let base_path = installation.base_path and registry = Registry.create () in
   let modes = Mode.shared () in
@@ -125,7 +198,7 @@ let test_chat () =
 ;;
 
 let test_changed_review timing () =
-  with_session @@ fun ~clock ~(installation : F.t) ~turn ~session_dir ~write:_ ->
+  with_session @@ fun ~clock ~(installation : F.t) ~turn ~restart:_ ~session_dir ~write:_ ->
   let module Late = Keeper_late_approval in
   let base_path = installation.base_path and registry = Registry.create () in
   let reviewer = L.Masc_person installation.admin_user_id in
@@ -178,7 +251,7 @@ let test_changed_review timing () =
 ;;
 
 let test_no_chat () =
-  with_session @@ fun ~clock:_ ~(installation : F.t) ~turn ~session_dir ~write:_ ->
+  with_session @@ fun ~clock:_ ~(installation : F.t) ~turn ~restart:_ ~session_dir ~write:_ ->
   let base_path = installation.base_path in
   let module Queue = Keeper_approval_queue in
   Fun.protect ~finally:Queue.For_testing.reset_runtime_state @@ fun () ->
@@ -205,7 +278,9 @@ let test_no_chat () =
 
 let () =
   run "Keeper approvals for outside text"
-    [ "source", [ test_case "fresh record and live rules" `Quick test_policy ]
+    [ "source", [ test_case "fresh record and live rules" `Quick test_policy
+                ; test_case "Slack grant ended or replaced" `Quick test_slack_sender
+                ; test_case "Discord uses its own admission" `Quick test_discord_sender ]
     ; "host", [ test_case "Yolo still waits" `Quick test_chat
               ; test_case "writer joins a pending review" `Quick (test_changed_review `Pending)
               ; test_case "writer joins a remembered review" `Quick (test_changed_review `Remembered)

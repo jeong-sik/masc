@@ -45,6 +45,13 @@ let read_facts environment ~keeper ~place =
             }))
 ;;
 
+let slack_admission facts ~keeper ~sender_team_id ~sender_user_id ~place =
+  match facts with
+  | Unread -> Slack_sender_access.No_access_environment
+  | Snapshot { trusted; _ } ->
+    Slack_sender_access.judge trusted ~keeper ~sender_team_id ~sender_user_id ~place
+;;
+
 let at_place facts ~place =
   match facts with
   | Unread -> Unread

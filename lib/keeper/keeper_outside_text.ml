@@ -3,8 +3,17 @@ module Writer = Outside_text_writer
 module Word = Outside_text_vocabulary
 module Target = Keeper_outside_text_target
 module Person = Authz_types.User_id
+module Grant = Authz_types.Slack_guest_grant_id
 module Gate = Keeper_gate
 module Registry = Keeper_tool_approval_registry
+
+(* Session writers describe all text read. Only the sender of this turn's
+   Slack request must still hold the admission that opened it. *)
+type sender =
+  | Other_channel
+  | Refused
+  | Manager of Person.t
+  | Guest of Grant.t * Person.t option
 
 type t =
   { config : Workspace.config
@@ -12,6 +21,7 @@ type t =
   ; meta : Keeper_meta_contract.keeper_meta
   ; continuation : Keeper_continuation_channel.t option
   ; principal : Writer.principal
+  ; sender : sender
   ; session_dir : string
   }
 
@@ -25,23 +35,73 @@ type review =
   ; facts : Writer.facts
   }
 
-let create ~config ~config_root ~meta ~continuation ~principal =
-  { config; config_root; meta; continuation; principal
+let place (continuation : Keeper_continuation_channel.t option) =
+  match continuation with
+  | Some (Slack { team_id; channel_id; direct_messages_team_id = None; _ }) ->
+    Slack_sender_access.Channel { team_id; channel_id }
+  | Some (Slack { direct_messages_team_id = Some _; _ } | Dashboard _ | Telegram _
+         | Imessage _ | Gate _ | Discord _ | Keeper _ | Unrouted _) | None ->
+    Slack_sender_access.Direct_message
+;;
+
+let read_facts ~keeper continuation =
+  Writer.read_facts (Runtime_account_access.keeper_access_environment ())
+    ~keeper ~place:(place continuation)
+;;
+
+let facts turn = read_facts ~keeper:turn.meta.name turn.continuation
+
+let read_sender ~keeper ~continuation facts =
+  match (continuation : Keeper_continuation_channel.t option) with
+  | Some (Slack { sender_team_id; user_id; _ }) ->
+    let facts = Lazy.force facts in
+    (match Writer.slack_admission facts ~keeper ~sender_team_id
+             ~sender_user_id:user_id ~place:(place continuation) with
+     | Linked_and_allowed person -> Manager person
+     | Guest { grant; linked = false } -> Guest (grant, None)
+     | Guest { grant; linked = true } ->
+       (match sender_team_id with
+        | None -> Refused
+        | Some team ->
+          match Writer.account_fact facts ~team ~user:user_id with
+          | Linked (person, true) -> Guest (grant, Some person)
+          | Linked (_, false) | Not_read | No_grant | Admitted_guest -> Refused)
+     | Not_linked | Linked_not_allowed _ | Guest_refused _ | Links_not_in_force
+     | Zone_uncertain _ | No_access_environment -> Refused)
+  | Some (Dashboard _ | Telegram _ | Imessage _ | Gate _ | Discord _ | Keeper _ | Unrouted _)
+  | None -> Other_channel
+;;
+
+let create ~config ~config_root ~(meta : Keeper_meta_contract.keeper_meta)
+      ~continuation ~(chat_writer : Keeper_chat_writer.t Lazy.t) ~principal =
+  let keeper = meta.name in
+  let sender =
+    match read_sender ~keeper ~continuation (lazy (read_facts ~keeper continuation)) with
+    | (Other_channel | Refused) as source -> source
+    | (Manager _ | Guest _) as source ->
+      match Lazy.force chat_writer, source with
+      | Allowed expected, Manager person when Person.equal expected person -> source
+      | Guest, Guest _ -> source
+      | (Allowed _ | Guest | Refused | Not_slack | Links_off | Zone_unreadable | No_environment),
+        (Manager _ | Guest _ | Refused | Other_channel) -> Refused
+  in
+  { config; config_root; meta; continuation; principal; sender
   ; session_dir = Keeper_tool_entry.session_dir ~config ~meta
   }
 ;;
 
-let facts turn =
-  let place =
-    match turn.continuation with
-    | Some (Slack { team_id; channel_id; direct_messages_team_id = None; _ }) ->
-      Slack_sender_access.Channel { team_id; channel_id }
-    | Some (Slack { direct_messages_team_id = Some _; _ } | Dashboard _ | Telegram _
-           | Imessage _ | Gate _ | Discord _ | Keeper _ | Unrouted _) | None ->
-      Slack_sender_access.Direct_message
-  in
-  Writer.read_facts (Runtime_account_access.keeper_access_environment ())
-    ~keeper:turn.meta.name ~place
+let sender_current turn facts =
+  match turn.sender with
+  | Other_channel -> true
+  | Refused -> false
+  | (Manager _ | Guest _) as original ->
+    let current = read_sender ~keeper:turn.meta.name ~continuation:turn.continuation facts in
+    match original, current with
+    | Manager expected, Manager person -> Person.equal expected person
+    | Guest (grant, linked), Guest (now, person) ->
+      Grant.equal grant now && Option.equal Person.equal linked person
+    | (Manager _ | Guest _ | Other_channel | Refused),
+      (Manager _ | Guest _ | Other_channel | Refused) -> false
 ;;
 
 let record turn = Keeper_session_record.record ~session_dir:turn.session_dir
@@ -89,7 +149,11 @@ let check turn ~identity_tool_index ~tool_name ~input =
       | Some rows when not (List.exists (Law.rule_asks kind) rows) -> Run
       | Some _ | None ->
         let writers = record turn in
-        let facts = facts turn in
+        let snapshot = lazy (facts turn) in
+        if not (sender_current turn snapshot) then
+          Reject "This Slack request is no longer authorized. The tool did not run."
+        else
+        let facts = Lazy.force snapshot in
         let fact team user = Writer.account_fact facts ~team ~user in
         match Law.decide Person.equal String.equal keeper rules writers fact turn.principal kind with
         | Law.Run -> Run
@@ -115,6 +179,17 @@ let because review =
     (Word.effect_name review.target.kind) sources
 ;;
 
+(* Confidential. Only the fingerprint of this evidence may leave the host. *)
+let private_sender review : Yojson.Safe.t option =
+  let person id = `String (Person.to_string id) in
+  match review.turn.sender with
+  | Other_channel | Refused -> None
+  | Manager id -> Some (`Assoc ["manager", person id])
+  | Guest (grant, linked) ->
+    Some (`Assoc [ "guest", `String (Grant.to_string grant)
+                 ; "linked", Option.fold ~none:`Null ~some:person linked ])
+;;
+
 let scope review =
   let turn = review.turn in
   let route =
@@ -138,7 +213,8 @@ let scope review =
     ; "writers", writers
     ; "effect", `String (Word.effect_name review.target.kind)
     ; "route", Option.fold ~none:`Null ~some:Keeper_continuation_channel.to_yojson route
-    ] @ (match Target.private_destination review.target with None -> [] | Some at -> ["destination", at]))
+    ] @ (match Target.private_destination review.target with None -> [] | Some at -> ["destination", at])
+      @ (match private_sender review with None -> [] | Some sender -> ["sender", sender]))
   in
   `String (Keeper_approval_request_fingerprint.request_fingerprint private_scope)
 ;;
@@ -147,10 +223,13 @@ let check_reviewer review reviewer =
   let turn = review.turn in
   let grant = { Law.granted_record = review.writers; granted_principal = turn.principal } in
   let current = record turn in
+  (* A revocation invalidates the question, even if the reviewer still manages this Keeper. *)
+  let snapshot = lazy (facts turn) in
   if not (Law.grant_applies Person.equal String.equal grant current turn.principal
-          && Target.still_applies review.target (Result.to_option (review.resolve ())))
+          && Target.still_applies review.target (Result.to_option (review.resolve ()))
+          && sender_current turn snapshot)
   then Registry.Obsolete
-  else if Writer.may_review (facts turn) ~keeper:turn.meta.name ~principal:turn.principal
+  else if Writer.may_review (Lazy.force snapshot) ~keeper:turn.meta.name ~principal:turn.principal
             ~record:current reviewer
   then Registry.Authorized
   else Registry.Unauthorized
@@ -188,7 +267,10 @@ let gate review ?cycle_grant ~causal_context ~on_deferred () =
        | Error _ -> false
        | Ok person -> accepts review (Law.Masc_person person)
   in
-  let decide ?cycle_grant () = Gate.decide_human ?cycle_grant ~authorize request in
+  let decide ?cycle_grant () =
+    if sender_current turn (lazy (facts turn)) then Gate.decide_human ?cycle_grant ~authorize request
+    else Error Gate.Authority_changed
+  in
   let answer =
     match cycle_grant with
     | None -> decide ()

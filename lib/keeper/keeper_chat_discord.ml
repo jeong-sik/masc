@@ -110,6 +110,7 @@ let edit_message ?clock ~token ~channel_id ~message_id ~content () =
 module Rich = Keeper_chat_discord_media
 module Reply_media = Keeper_chat_reply_media
 module Rest = Discord_rest_client
+module Left_out = Keeper_chat_left_out
 
 let fenced_embed ~title ~language ~color source =
   let start = "```" ^ language ^ "\n" and stop = "\n```" in
@@ -197,10 +198,24 @@ type reply_message =
     (* A lost PATCH makes the body unknown. Keep the owner of text that
        may still be present, separately from the trail or progress notice. *)
 
+(* What a settled reply still has to write after its text. *)
+type owed_write =
+  | Rich_write of Rich.write
+  | Table_text of string
+    (* A table whose file Discord refused, as the text it was made from. *)
+
+let holds_table = function
+  | Keeper_chat_discord_visuals.Table_in_upload _ -> true
+  | Complete_text -> false
+
 let combine_delivery_results primary overflow =
   match primary with
   | Error _ -> primary
   | Ok () -> overflow
+
+let withdrawn = function
+  | Rest.Delivery_withdrawn | Rest.Delivery_unverified -> true
+  | Request_refused _ | Network _ | Http_status _ | Discord_api _ | Rate_limited _ | Other _ -> false
 
 module Review = Keeper_chat_discord_review
 
@@ -213,11 +228,8 @@ let review_parts writes =
   in
   List.concat_map (function
     | Rich.Embed embed -> [ Review.embed embed ]
-    | Upload (_, first, rest) -> List.map file (first :: rest)
-    | Refused _ -> [ Review.unavailable ]) writes
-
-let uploads (first : Rich.file) rest =
-  first.upload, List.map (fun (file : Rich.file) -> file.upload) rest
+    | Upload (first, rest) -> List.map file (first :: rest)
+    | Unread _ | Refused _ -> [ Review.unavailable ]) writes
 
 let adapter_loop_with_transport ?(authorize = fun () -> Ok ()) ?reply_to_message_id ~events ~post_message
     ~edit_message ~delete_message ~send_message ~send_embed
@@ -280,13 +292,21 @@ let adapter_loop_with_transport ?(authorize = fun () -> Ok ()) ?reply_to_message
     after_backoff ~wait (fun () -> Rest.with_rate_limit_wait ?clock ?sleep ~wait request)
   in
   let post_reply = post_message ~reply_to_message_id in
-  let send_reply ~content =
+  let send_text ~in_flight ~content =
     send_text_chunks ~content ~post:(fun ~content ->
       finally_write (fun () ->
-        tracked_attempt text_in_flight (fun () -> send_message ~reply_to_message_id ~content)))
+        tracked_attempt in_flight (fun () -> send_message ~reply_to_message_id ~content)))
   in
+  let send_reply = send_text ~in_flight:text_in_flight in
   let receipt = ref Connector_laws.No_receipt in
-  let record outcome = receipt := Connector_laws.record_part !receipt outcome in
+  (* A table can put rows in a required file. Its upload contributes to
+     the answer receipt, but only text, including any fallback rows, decides
+     whether the channel has seen enough to explain a missing file. *)
+  let text_receipt = ref Connector_laws.No_receipt in
+  let record outcome =
+    text_receipt := Connector_laws.record_part !text_receipt outcome;
+    receipt := Connector_laws.record_part !receipt outcome
+  in
   let observe ?(may_exist = false) result =
     record (match result with
       | Ok () -> Connector_laws.Committed
@@ -400,41 +420,94 @@ let adapter_loop_with_transport ?(authorize = fun () -> Ok ()) ?reply_to_message
     private_refs := [];
     payload := fresh_payload ()
   in
+  (* A supplemental file error counts only when the channel cannot be
+     told. A required file error always survives the explanation. *)
+  let left_out = ref Left_out.empty in
+  let notice_authority = ref (Ok ()) in
+  let untold_error = ref None in
   let settle_payload ~answer ~media_only ~writes disposition =
-    (* A notice belongs to this delivery, even if access returns later. *)
-    let may_tell = ref (not (reviewing || media_only)) in
     let module Upload = Connector_upload in
-    let required = function
-      | Rich.Upload (Table_in_upload, _, _) | Refused (Table_in_upload, _) -> true
-      | Upload (Complete_text, _, _) | Embed _ | Refused (Complete_text, _) -> media_only
-    in
+    let coverage (file : Rich.file) = file.coverage in
+    let needs_file coverages = media_only || List.exists holds_table coverages in
     let report group =
       receipt := Upload.record !receipt group;
       on_upload group
     in
-    let interrupted ~in_flight item =
-      let required = required item in
-      match item with
-      | Rich.Embed _ ->
-        if required then record (if in_flight then Connector_laws.Uncertain else No_evidence)
-      | Refused _ -> report (Upload.refused Discord ~required)
-      | Upload (_, first, rest) ->
-        report (Upload.interrupted Discord ~required ~files:(uploads first rest) ~in_flight)
+    let interrupted ~in_flight = function
+      | Table_text _ -> record (if in_flight then Connector_laws.Uncertain else No_evidence)
+      | Rich_write (Embed _) ->
+        if media_only then record (if in_flight then Connector_laws.Uncertain else No_evidence)
+      | Rich_write (Unread _) -> report (Upload.refused Discord ~required:media_only)
+      | Rich_write (Refused (coverage, _)) ->
+        report (Upload.refused Discord ~required:(needs_file [ coverage ]))
+      | Rich_write (Upload (first, rest)) ->
+        let required = needs_file (List.map coverage (first :: rest)) in
+        report (Upload.interrupted Discord ~required ~files:(first, rest) ~in_flight)
     in
     let unsent = List.iter (interrupted ~in_flight:false) in
+    (* Discord refused the file of a table for certain. The text it was made
+       from takes its place. A file that may have arrived has no substitute. *)
+    let as_text coverages outcome =
+      let withdrawn = Result.fold ~ok:(fun _ -> false) ~error:withdrawn outcome in
+      if not (Connector_laws.restore_table withdrawn (Rest.post_status outcome)) then []
+      else
+        List.filter_map (function
+          | Keeper_chat_discord_visuals.Table_in_upload source -> Some (Table_text source)
+          | Complete_text -> None) coverages
+    in
+    (* What the files of one request mean to the settlement, and the text
+       that is still owed for them. *)
+    let settle_files files ~group outcome =
+      let instead = as_text files outcome in
+      let missing =
+        match instead with
+        | [] -> files
+        | _ :: _ -> List.filter (fun coverage -> not (holds_table coverage)) files
+      in
+      let required = needs_file missing in
+      let group : Upload.t = group ~required in
+      report group;
+      match outcome with
+      | Ok _ -> Ok (), []
+      | Error error ->
+        Log.Keeper.warn "keeper_chat_discord: file delivery failed: %s"
+          (Format.asprintf "%a" Rest.pp_error error);
+        left_out := Left_out.files !left_out group.status ~count:(List.length missing);
+        if required then Error error, instead
+        else (
+          if missing <> [] && Option.is_none !untold_error then untold_error := Some error;
+          Ok (), instead)
+    in
     let write in_flight item =
-      let required = required item in
-      let send request = finally_write (fun () -> tracked_attempt in_flight request) in
+      (* A later check cannot restore a notice for a withdrawn batch.
+         An earlier embed error may already own the delivery result. *)
+      let send request =
+        let outcome = finally_write (fun () -> tracked_attempt in_flight request) in
+        Result.iter_error (fun error ->
+          if withdrawn error then notice_authority := Error error) outcome;
+        outcome
+      in
       match item with
-      | Rich.Embed embed ->
+      | Table_text content -> observe (send_text ~in_flight ~content), []
+      | Rich_write (Embed embed) ->
         let result = send (fun () -> send_embed ~reply_to_message_id embed) in
-        if required then observe result else result
-      | Refused (_, error) ->
-        report (Upload.refused Discord ~required);
-        Error error
-      | Upload (_, first, rest) ->
-        let files = uploads first rest in
-        let result =
+        Result.iter_error (fun error ->
+          Log.Keeper.warn "keeper_chat_discord: embed delivery failed: %s"
+            (Format.asprintf "%a" Rest.pp_error error)) result;
+        (if media_only then observe result else result), []
+      | Rich_write (Unread error) ->
+        report (Upload.refused Discord ~required:media_only);
+        left_out := Left_out.unread !left_out;
+        if media_only then Error error, []
+        else (
+          if Option.is_none !untold_error then untold_error := Some error;
+          Ok (), [])
+      | Rich_write (Refused (coverage, error)) ->
+        settle_files [ coverage ] ~group:(Upload.refused Discord) (Error error)
+      | Rich_write (Upload (first, rest)) ->
+        let upload (file : Rich.file) = file.upload in
+        let files = upload first, List.map upload rest in
+        let outcome =
           match prepare_files with
           | None -> Error (Rest.Request_refused "upload transport unavailable")
           | Some prepare ->
@@ -442,32 +515,17 @@ let adapter_loop_with_transport ?(authorize = fun () -> Ok ()) ?reply_to_message
             | Error detail -> Error (Rest.Request_refused detail)
             | Ok post -> send post
         in
-        report (Upload.discord ~required ~files result);
-        Result.map ignore result
+        settle_files
+          (List.map coverage (first :: rest))
+          ~group:(fun ~required -> Upload.discord ~required ~files outcome)
+          outcome
     in
-    let missing = ref None in
     let rec dispatch prior = function
       | [] -> prior
       | item :: rest ->
         let in_flight = ref false in
         match write in_flight item with
-        | Error (Rest.Delivery_withdrawn | Delivery_unverified) as outcome ->
-          may_tell := false;
-          dispatch (combine_delivery_results prior outcome) rest
-        | (Ok () | Error (Rest.Request_refused _ | Network _ | Http_status _ | Discord_api _
-                         | Rate_limited _ | Other _)) as outcome ->
-          (match item, outcome with
-           | (Rich.Upload (coverage, _, _) | Refused (coverage, _)), Error error ->
-             let evidence =
-               if Rest.rejected_before_effect error then Reply_media.Not_sent else Unconfirmed in
-             missing := Reply_media.missing !missing evidence error;
-             let result = match coverage with
-               | Complete_text -> prior
-               | Table_in_upload -> combine_delivery_results prior outcome
-             in
-             dispatch result rest
-           | Embed _, _ | (Upload _ | Refused _), Ok () ->
-             dispatch (combine_delivery_results prior outcome) rest)
+        | outcome, instead -> dispatch (combine_delivery_results prior outcome) (instead @ rest)
         | exception (Eio.Cancel.Cancelled _ as exn) ->
           let backtrace = Printexc.get_raw_backtrace () in
           Eio.Cancel.protect (fun () ->
@@ -476,16 +534,16 @@ let adapter_loop_with_transport ?(authorize = fun () -> Ok ()) ?reply_to_message
             finish_receipt ~answer);
           Printexc.raise_with_backtrace exn backtrace
     in
+    let writes = List.map (fun write -> Rich_write write) writes in
     match disposition with
-    | `Send ->
-      let result = dispatch (Ok ()) writes in
-      (match Reply_media.settle_files ~body:!may_tell ~tell:send_reply !missing result with
-       | outcome -> outcome
-       | exception (Eio.Cancel.Cancelled _ as exn) ->
-         let backtrace = Printexc.get_raw_backtrace () in
-         Eio.Cancel.protect (fun () -> finish_receipt ~answer);
-         Printexc.raise_with_backtrace exn backtrace)
+    | `Send -> dispatch (Ok ()) writes
     | `Withhold -> unsent writes; Ok ()
+  in
+  let text_complete () = Connector_laws.body_complete !text_receipt in
+  let tell_left_out ~content =
+    Result.bind !notice_authority (fun () ->
+      send_text_chunks ~content ~post:(fun ~content ->
+        finally_write (fun () -> attempt (fun () -> send_message ~reply_to_message_id ~content))))
   in
   let tool_trail = ref (Keeper_chat_tool_trail.for_channel ()) in
   let activity_error_logged = ref false in
@@ -691,8 +749,9 @@ let adapter_loop_with_transport ?(authorize = fun () -> Ok ()) ?reply_to_message
             in
             cleanup, None, true
         in
-        (* Resolve the selected writes once. Review descriptions and
-           delivery use the same payload, even if the review suspends. *)
+        (* Resolve files, embeds and figures once before the review can
+           suspend. If a table needs a text fallback the draft already holds
+           every row of the original answer. *)
         let add_embeds () =
           Option.iter (fun text ->
             List.iter (Rich.embed !payload) (rich_embeds_of_text text)) reply_text
@@ -728,17 +787,19 @@ let adapter_loop_with_transport ?(authorize = fun () -> Ok ()) ?reply_to_message
           let rich_delivery =
             match delivery.media with
             | Connector_laws.Omit_media -> Ok ()
-            | Include_media when not media_only && !receipt <> Reply_complete ->
+            | Include_media when not (Connector_laws.may_follow_body media_only (text_complete ())) ->
               settle_payload ~media_only `Withhold
             | Include_media ->
               if not reviewing then add_embeds ();
               settle_payload ~media_only `Send
           in
-          on_send_result (combine_delivery_results text_result rich_delivery);
-          finish_receipt ~answer:delivery.answer_turn
+          finish_receipt ~answer:delivery.answer_turn;
+          Left_out.settle !left_out ~reviewed:reviewing ~files_only:media_only
+            ~body_complete:(text_complete ()) ~untold_error:!untold_error
+            ~tell:tell_left_out (combine_delivery_results text_result rich_delivery)
         in
         (match released with
-         | Ok () -> send_released ()
+         | Ok () -> on_send_result (send_released ())
          | Error ((Rest.Delivery_withdrawn | Delivery_unverified) as err) -> on_send_result (Error err)
          | Error ((Request_refused _ | Network _ | Http_status _ | Discord_api _ | Rate_limited _ | Other _) as err) ->
            withhold ~message ~nonce ~text:Keeper_chat_run_signal.answer_not_sent_notice err);

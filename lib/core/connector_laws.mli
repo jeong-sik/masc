@@ -1,4 +1,6 @@
 
+val negb : bool -> bool
+
 val app : 'a1 list -> 'a1 list -> 'a1 list
 
 val rev_append : 'a1 list -> 'a1 list -> 'a1 list
@@ -253,6 +255,12 @@ type reply_receipt =
 
 val record_part : reply_receipt -> effect_evidence -> reply_receipt
 
+val body_complete : reply_receipt -> bool
+
+val may_follow_body : bool -> bool -> bool
+
+val may_report_missing : bool -> bool -> bool -> bool
+
 type component_slot =
 | At_root
 | In_container
@@ -308,3 +316,5 @@ val record_upload :
 
 val record_upload_visibility :
   effect_evidence -> 'a1 upload_status -> effect_evidence
+
+val restore_table : bool -> 'a1 upload_status -> bool

@@ -80,18 +80,23 @@ val adapter_loop :
       messages and embeds derived from that text. With no answer the draft
       is deleted.
     - [Event_error]: the draft becomes the error notice, or one is posted.
+      Pending media is withheld. [on_upload] receives unshared file counts.
+      [on_send_result] reports the primary write failure, or the withheld
+      counts if the notice succeeded. [on_visible_reply] refers to the notice
+      alone. Discarded retries do not contribute to the next turn's counts.
     - The bus closing before [Run_finished] or [Event_error]: the draft is
       deleted, and the settlement is an error naming the missing terminal.
     - [Link_block], [Image_block], [Audio_block], [Attachment_emitted] and
       generated media are collected per attempt. Only the selected attempt
       can emit them at [Run_finished]. Model-generated files and voice
-      clips use a multipart upload. The turn reports any failed part,
-      including on an unthreaded channel.
+      clips use a multipart upload. The channel learns how many
+      files were refused or remain unconfirmed, including on an unthreaded
+      channel.
 
     [base_url] identifies the local server for attachment URLs. The default
     is {!Env_config_core.masc_http_base_url}. An image merely quoted in
-    answer text cannot authorize a local upload. Restarts, status-only
-    turns and a terminal external post suppress pending rich messages.
+    answer text cannot authorize a local upload. Restarts and a terminal
+    external post suppress pending rich messages.
 
     Each write rechecks the workspace, current token and channel binding
     against the recorded [guild_id] and [parent_channel_id].
@@ -132,10 +137,11 @@ val adapter_loop :
     [on_send_result] is invoked once at terminal delivery. The primary reply
     must deliver its final text or error, including any overflow, or delete
     its draft. At [Run_finished], rich messages and uploads are sent
-    before settlement, with or without [reply_to_message_id]. The callback
-    includes file failures for a media-only reply. After a confirmed text,
-    missing or unconfirmed files fail delivery if the notice also fails.
-    The callback defaults to a no-op.
+    before settlement, with or without [reply_to_message_id]. A table whose
+    file Discord refuses follows as text. One message reports the number of
+    missing files ({!Keeper_chat_left_out}). A file that only supplements a
+    text fails the delivery when that message cannot be posted. The callback
+    includes any other failure and defaults to a no-op.
 
     The loop exits after one turn; the caller must restart it for
     subsequent turns. *)

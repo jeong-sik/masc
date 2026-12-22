@@ -827,6 +827,18 @@ are never rendered as live controls.
 
 #### File delivery on replies and approved posts
 
+Within the reader's workspace or personal scope, `GET /api/v1/external-activity/latest`
+or `GET /api/v1/external-activity/mine/latest` returns the newest receipt for
+each combination of service, kind and message state. Settings selects the
+latest inbound message, ambient observation (if any), confirmed outbound
+message and problem for each service from those receipts.
+
+A confirmed message with missing or unconfirmed files can fill both the
+outbound and problem slots. In that case both links open the same timeline
+entry in the selected scope. A newer receipt with the same service, kind
+and message state replaces it in the summary. The timeline retains the
+older file outcomes.
+
 Slack and Discord replies, approved file posts and Discord operator replies
 can include `uploads`, an ordered list of file groups. The reader must have access to the activity, even if that row has
 no answer text. Older receipts omit the field. Absence carries no count
@@ -848,6 +860,13 @@ that arrived and one supplementary file awaiting confirmation.
 
 Each `count` is the number of files in the group. A group marked
 `required` carries part of the answer, such as the only copy of a table.
+A Discord table can put its rows in a required attachment. A rejected
+file can be replaced by the original rows. If the upload might have
+succeeded, MASC leaves the answer unconfirmed and never repeats the rows.
+After all text, including any fallback rows, has arrived, an unreviewed
+reply can explain a missing file. File-only replies have no text to wait
+for. A withdrawn delivery or a reviewed reply gets no extra notice.
+
 A supplementary group can fail while the answer succeeds. For a confirmed
 group, `remote_ids` may contain a Slack file ID per file or one Discord
 message ID for the entire group. The field is absent if the service did

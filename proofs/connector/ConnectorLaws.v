@@ -778,6 +778,33 @@ Proof.
   destruct (receipt_of parts) as [| |[]]; simpl; intuition discriminate.
 Qed.
 
+(** A supplemental post can follow a complete body. A file-only answer
+    has no body to wait for. A count of missing files was never part of
+    a reviewed answer, so it cannot follow one. *)
+Definition body_complete (r : reply_receipt) : bool :=
+  match r with Reply_complete => true | No_receipt | Reply_failed _ => false end.
+
+Definition may_follow_body (files_only complete : bool) := orb files_only complete.
+
+Definition may_report_missing (reviewed files_only complete : bool) :=
+  andb (negb reviewed) (may_follow_body files_only complete).
+
+Theorem report_missing_exact reviewed files_only complete :
+  may_report_missing reviewed files_only complete = true <->
+    reviewed = false /\ (files_only = true \/ complete = true).
+Proof. destruct reviewed, files_only, complete; simpl; intuition discriminate. Qed.
+
+Theorem reviewed_reply_excludes_missing_notice files_only complete :
+  may_report_missing true files_only complete = false.
+Proof. reflexivity. Qed.
+
+Theorem missing_notice_after_text parts :
+  may_report_missing false false (body_complete (receipt_of parts)) = true <->
+  parts <> [] /\ Forall (fun part => part = Committed) parts.
+Proof.
+  rewrite <- complete_exact. destruct (receipt_of parts); simpl; intuition discriminate.
+Qed.
+
 Theorem refusal_exact : forall parts,
   receipt_of parts = Reply_failed Nothing_visible <->
   parts <> [] /\ Forall (fun part => part = No_evidence) parts.
@@ -996,6 +1023,26 @@ Section UploadReceipts.
       replaying the conversation could duplicate even a supplementary file. *)
   Definition record_upload_visibility prior (report : upload_status R) :=
     combine_effect prior (upload_effect report).
+
+  (** Discord can replace a rejected upload with the approved rows.
+      An acknowledged or ambiguous upload must never be repeated as text. *)
+  Definition restore_table (withdrawn : bool) (report : upload_status R) : bool :=
+    match report with
+    | Unshared => negb withdrawn
+    | Share_unknown | Shared _ => false
+    end.
+
+  Theorem restore_table_exact withdrawn (report : upload_status R) :
+    restore_table withdrawn report = true <->
+    withdrawn = false /\ report = Unshared.
+  Proof. destruct report, withdrawn; simpl; intuition discriminate. Qed.
+
+  Theorem unconfirmed_table_after_summary reviewed withdrawn :
+    let table : upload_status R := Share_unknown in
+    record_upload true Reply_complete table = Reply_failed Possibly_visible /\
+    restore_table withdrawn table = false /\
+    may_report_missing reviewed false (body_complete Reply_complete) = negb reviewed.
+  Proof. destruct reviewed; repeat split; reflexivity. Qed.
 
   Theorem upload_reference_exact (report : upload_status R) :
     upload_effect report = Committed <-> exists id, report = Shared id.

@@ -1033,21 +1033,19 @@ let test_combined_figure_lengths () =
 let test_table_upload_is_part_of_answer () =
   let module Rest = Discord_rest_client in
   let body = "| A | B |\n| --- | --- |\n| " ^ String.make Rest.message_content_limit 'x' ^ " | 1 |" in
-  let run ?release_reply ?deny_upload ~upload ~expected_answer notices =
-    let denial = ref None in
-    let authorize () =
-      match !denial with
-      | None -> Ok ()
-      | Some reason -> denial := None; Error reason
-    in
+  let run ?release_reply ?denial ~upload ~expected_answer notices =
     let receipts = ref [] and posts = ref [] and uploads = ref 0 in
+    let armed = ref false in
+    let authorize () =
+      match denial with
+      | Some why when !armed -> armed := false; Error why
+      | None | Some _ -> Ok ()
+    in
     let result =
       run_adapter ?release_reply ~authorize ~post_message:(fun ~nonce:_ ~content:_ -> fail "no draft")
         ~edit_message:(fun ~message_id:_ ~content:_ -> fail "no edit")
         ~send_message:(fun ~content -> posts := content :: !posts; Ok ())
-        ~send_embed:(fun ~reply_to_message_id:_ _ ->
-          denial := deny_upload;
-          Error (Rest.Network "optional embed"))
+        ~send_embed:(fun ~reply_to_message_id:_ _ -> armed := true; Error (Rest.Network "optional embed"))
         ~send_files:(fun ~reply_to_message_id:_ ~files:(file, rest) ->
           incr uploads;
           check (list string) "the body goes in this upload" [ "text/plain" ]
@@ -1059,11 +1057,11 @@ let test_table_upload_is_part_of_answer () =
         ; reply_finished ]
     in
     check_single_network_error "first rich failure is reported" "optional embed" result;
-    check int "at most one authorized upload" (if Option.is_some deny_upload then 0 else 1) !uploads;
+    check int "no retry or send after withdrawal" (if Option.is_some denial then 0 else 1) !uploads;
     (match List.rev !posts with
-     | summary :: rest ->
-       check bool "the post is a summary" true (contains summary "A · B (1)");
-       check (list string) "only a permitted notice follows the summary" notices rest
+     | summary :: notes ->
+       check bool "a summary contains no table rows" false (contains summary "xxx");
+       check (list string) "only an unreviewed omission notice, never repeated rows" notices notes
      | [] -> fail "missing summary");
     match !receipts with
     | [ (has_answer, outcome) ] ->
@@ -1072,16 +1070,49 @@ let test_table_upload_is_part_of_answer () =
         (outcome = Result.map_error (fun _ -> Connector_laws.Possibly_visible) upload)
     | _ -> fail "expected one visible reply receipt"
   in
-  let lost = Error (Rest.Network "private upload detail") in
-  let refused = Error (Rest.Http_status { request_id = "files"; code = 403; body_bytes = 0 }) in
-  run ~upload:lost ~expected_answer:false ["전송 여부를 확인하지 못한 첨부 파일이 있습니다."];
-  run ~upload:refused ~expected_answer:false ["전송되지 않은 첨부 파일이 있습니다."];
-  run ~release_reply:(fun ~draft:_ -> Ok ()) ~upload:lost ~expected_answer:false [];
-  (* The next authorization would succeed. A withdrawn upload cannot
-     produce a notice, even when an earlier embed failed first. *)
-  run ~deny_upload:Rest.Withdrawn ~upload:(Error Rest.Delivery_withdrawn) ~expected_answer:false [];
-  run ~deny_upload:Rest.Unverifiable ~upload:(Error Rest.Delivery_unverified) ~expected_answer:false [];
+  let upload = Error (Rest.Network "table upload failed") in
+  run ~upload ~expected_answer:false [ "파일 1개가 올라갔는지 확인하지 못했습니다." ];
+  run ~release_reply:(fun ~draft:_ -> Ok ()) ~upload ~expected_answer:false [];
+  run ~denial:Rest.Withdrawn ~upload ~expected_answer:false [];
+  run ~denial:Rest.Unverifiable ~upload ~expected_answer:false [];
   run ~upload:(Ok ()) ~expected_answer:true []
+;;
+
+(* A channel that takes no files still takes text. The rows go out as the
+   Keeper wrote them, and the missing attachments are counted. *)
+let test_a_refused_table_file_goes_out_as_text () =
+  let module Rest = Discord_rest_client in
+  let table = "| A | B |\n| --- | --- |\n| " ^ String.make Rest.message_content_limit 'x' ^ " | 1 |" in
+  let refused = Error (Rest.Http_status { request_id = "no-files"; code = 403; body_bytes = 0 }) in
+  let run ~sends =
+    let texts = ref [] and receipts = ref [] in
+    let results =
+      run_adapter ~post_message:(fun ~nonce:_ ~content:_ -> fail "no draft")
+        ~edit_message:(fun ~message_id:_ ~content:_ -> fail "no edit")
+        ~send_message:(fun ~content ->
+          texts := content :: !texts;
+          if List.length !texts <= sends then Ok () else refused)
+        ~send_files:(fun ~reply_to_message_id:_ ~files:_ -> refused)
+        ~on_visible_reply:(fun ~answer outcome ->
+          receipts := (Option.is_some answer, outcome) :: !receipts)
+        [ reply_started; reply_details (chart_answer "bar" ^ "\n\n" ^ table); reply_finished ]
+    in
+    results, List.rev !texts, !receipts
+  in
+  let results, texts, receipts = run ~sends:max_int in
+  check_single_ok "the whole answer is there" results;
+  check bool "with a full receipt" true (receipts = [true, Ok ()]);
+  (match texts with
+   | summary :: rest ->
+     check bool "first the text without the rows" false (contains summary "xxx");
+     check string "then the rows and a notice about the missing picture"
+       (table ^ "파일 1개를 올리지 못했습니다.") (String.concat "" rest)
+   | [] -> fail "no text was sent");
+  let results, texts, receipts = run ~sends:1 in
+  check int "a refused row ends the text without a missing-file notice" 2 (List.length texts);
+  check bool "refused rows fail the delivery" true (results = [refused]);
+  check bool "and the answer is not complete" true
+    (receipts = [false, Error Connector_laws.Possibly_visible])
 ;;
 
 let test_chart_delivery_uses_the_settled_answer () =
@@ -1131,7 +1162,7 @@ let test_final_derived_embed_affects_settlement () =
       ; reply_finished ]
   in
   check (list string) "missing audio is reported once despite the lost image"
-    ["![diagram](https://example.com/diagram.png)"; "전송되지 않은 첨부 파일이 있습니다."]
+    ["![diagram](https://example.com/diagram.png)"; "파일 1개를 읽지 못해 올리지 못했습니다."]
     (List.rev !posts);
   check_single_network_error "the notice preserves the image error" "no image" outcomes
 ;;
@@ -1153,12 +1184,69 @@ let media_event attachment_id =
   Masc.Keeper_chat_events.Attachment_emitted
     { attachment_id; role = Attachment_assistant; tool_call_id = None; caption = None }
 
+let test_failed_attempt_keeps_media_out_of_the_channel () =
+  let module E = Masc.Keeper_chat_events in
+  with_saved_media @@ fun ~base_path ~store:_ ~save ->
+  let file = save Model_generated "internal.txt" "text/plain" "not released" in
+  let image =
+    E.Image_block { url = "https://example.com/internal.png"; caption = Some "internal" }
+  in
+  let link =
+    E.Link_block { url = "https://example.com/report"; title = "internal"
+                 ; description = None; image = None }
+  in
+  let clip = E.Audio_block
+      { token = Voice_bridge_core.fresh_audio_token (); mime = "audio/mpeg"
+      ; message_text = "not stored"; duration_sec = None }
+  in
+  let run ~reject =
+    let observations = ref [] and files = ref [] and receipts = ref [] in
+    let observe value = observations := value :: !observations in
+    let results =
+      run_adapter ~destination:{ base_path; keeper_name = "atlas" }
+        ~post_message:(fun ~nonce:_ ~content:_ -> observe "draft"; Ok "501")
+        ~edit_message:(fun ~message_id ~content ->
+          check string "replaced the original" "501" message_id;
+          check bool "no internal details" false (contains content "internal");
+          observe "notice";
+          if reject then Error (Discord_rest_client.Network "edit unavailable") else Ok ())
+        ~send_message:(fun ~content:_ -> fail "no duplicate notice")
+        ~send_embed:(fun ~reply_to_message_id:_ _ -> fail "no stale image or link")
+        ~prepare_files:(fun ~reply_to_message_id:_ ~files:_ -> fail "no upload preparation")
+        ~on_upload:(fun (group : Masc.Connector_upload.t) ->
+          check bool "file unavailable before upload" true
+            (group.provider = Discord && not group.required && group.status = Unshared);
+          files := group.count :: !files)
+        ~on_visible_reply:(fun ~answer result ->
+          check bool "error notice is not an answer" true (Option.is_none answer);
+          receipts := Result.is_ok result :: !receipts)
+        [ reply_started; reply_text "draft "; image; image; link; media_event file; media_event file
+        ; clip; E.event_error "internal provider error"; reply_finished ]
+    in
+    check (list string) "only the draft and its replacement" ["draft"; "notice"]
+      (List.rev !observations);
+    check (list bool) "the notice has its own receipt" [not reject] !receipts;
+    check int "one file and one unavailable clip" 2 (List.fold_left (+) 0 !files);
+    results
+  in
+  (match run ~reject:false with
+   | [Error (Discord_rest_client.Other { request_id; reason = detail; body_bytes = 0 })] ->
+     check string "local delivery outcome" "keeper_chat_discord.media_withheld" request_id;
+     check bool "explicit omission with no private detail" true
+       (contains detail "withheld" && contains detail "embeds=2"
+        && contains detail "files=2" && not (contains detail "https:")
+        && not (contains detail file) && not (contains detail "internal"))
+   | _ -> fail "missing error-turn delivery evidence");
+  check_single_network_error "the first network failure wins" "edit unavailable"
+    (run ~reject:true)
+;;
+
 let media_only_reply = reply_details ~turn_outcome:Masc.Keeper_turn_outcome.No_visible_reply ""
 
-let run_generated ?(send_message = fun ~content:_ -> Ok ()) ?on_upload ?(real_clock = false) ?(authorize = fun () -> Ok ())
+let run_generated ?release_reply ?(send_message = fun ~content:_ -> Ok ()) ?on_upload ?(real_clock = false) ?(authorize = fun () -> Ok ())
     ~base_path ?(answer = media_only_reply) ~prepare_files files =
   let receipts = ref [] in
-  let result = run_adapter ?on_upload ~real_clock ~authorize
+  let result = run_adapter ?release_reply ?on_upload ~real_clock ~authorize
     ~destination:{ base_path; keeper_name = "atlas" } ~reply_to_message_id:"505"
     ~post_message:(fun ~nonce:_ ~content:_ -> fail "no draft")
     ~edit_message:(fun ~message_id:_ ~content:_ -> fail "no edit")
@@ -1171,6 +1259,49 @@ let run_generated ?(send_message = fun ~content:_ -> Ok ()) ?on_upload ?(real_cl
     (reply_started :: List.map media_event files @ [answer; reply_finished])
   in
   result, !receipts
+;;
+
+let test_missing_file_after_review () =
+  let module R = Discord_rest_client in
+  with_saved_media @@ fun ~base_path ~store:_ ~save ->
+  let id = save Model_generated "result.txt" "text/plain" "file" in
+  let run ?release_reply answer ~expected ~upload ~receipt =
+    let messages = ref [] and attempts = ref 0 and groups = ref [] in
+    let send_message ~content =
+      messages := content :: !messages;
+      if List.length !messages = 1 then Ok () else Error (R.Network "notice lost")
+    in
+    let prepare_files _ =
+      Ok (fun () -> incr attempts; Error (R.Network "upload lost"))
+    in
+    let on_upload (group : Masc.Connector_upload.t) =
+      groups := (group.required, group.count, group.status) :: !groups
+    in
+    let result, receipts =
+      run_generated ?release_reply ~base_path ~answer ~send_message ~prepare_files ~on_upload [id]
+    in
+    check (list string) "only permitted posts, each once" expected (List.rev !messages);
+    check bool "the notice cannot change the answer receipt" true (receipts = [receipt]);
+    match upload with
+    | None ->
+      check int "a withheld file never posts" 0 !attempts;
+      check bool "no upload report" true (!groups = []);
+      check (list bool) "one failed review" [true] (List.map Result.is_error result)
+    | Some required ->
+      check int "no repeated upload" 1 !attempts;
+      check bool "one uncertain upload" true
+        (!groups = [required, 1, Connector_laws.Share_unknown]);
+      check_single_network_error "the original upload error survives" "upload lost" result
+  in
+  let answer = reply_details "Here." in
+  let release_reply ~draft:_ = Ok () in
+  run ~release_reply answer ~expected:["Here."] ~upload:(Some false) ~receipt:(true, Ok ());
+  run ~release_reply media_only_reply ~expected:[] ~upload:(Some true)
+    ~receipt:(false, Error Connector_laws.Possibly_visible);
+  run ~release_reply:(fun ~draft:_ -> Error "held") answer
+    ~expected:[Masc.Keeper_chat_run_signal.answer_not_sent_notice] ~upload:None ~receipt:(false, Ok ());
+  run answer ~expected:["Here."; "파일 1개가 올라갔는지 확인하지 못했습니다."]
+    ~upload:(Some false) ~receipt:(true, Ok ())
 ;;
 
 let test_upload_groups () =
@@ -1336,12 +1467,15 @@ let test_group_table_receipt () =
          | [ text ] -> text
          | texts -> failf "expected one file notice after posting, got %d" (List.length texts)
        in
-       check bool "the notice has content" true (String.trim sent <> "");
-       List.iter (fun detail ->
-         check bool "the notice omits diagnostics and filenames" false (contains sent detail))
-         ("upload failed" :: List.concat !batches);
+       let expected = Masc.Keeper_chat_left_out.(
+         notice (files empty Connector_laws.Share_unknown ~count:R.max_files_per_message))
+       in
+       check (option string) "the notice counts the unconfirmed files" expected (Some sent);
        check_single_ok "the answer stands without its files" result
-     | false, _ -> check_single_network_error "failed part notified" "upload failed" result);
+     | false, _ ->
+       check (list string) "only the table is unconfirmed"
+         [ "파일 1개가 올라갔는지 확인하지 못했습니다." ] !notices;
+       check_single_network_error "failed part notified" "upload failed" result);
     check (list int) "required table follows generated files" [R.max_files_per_message;1]
       (List.rev_map List.length !batches);
     check bool "only a missing table invalidates the answer" true (receipts = [expected])
@@ -1627,7 +1761,7 @@ let test_uploads_resolve_at_the_keeper_boundary () =
     in
     check int "never retry a share after a lost response" 1 !uploads;
     check (list string) "tell only what is known, once"
-      ["Here."; "전송 여부를 확인하지 못한 첨부 파일이 있습니다."] (List.rev !posts);
+      ["Here."; "파일 1개가 올라갔는지 확인하지 못했습니다."] (List.rev !posts);
     check bool "an untold omission keeps its original failure" true
       (outcomes = [if notice_delivered then Ok () else Error lost]))
     [true; false];
@@ -1643,7 +1777,7 @@ let test_uploads_resolve_at_the_keeper_boundary () =
   let on_upload (report : Masc.Connector_upload.t) =
     groups := (report.required, report.count, report.status) :: !groups in
   let image_block = E.Image_block { url = base_url ^ local_url; caption = None } in
-  ignore (no_upload ~on_upload ~expected:[]
+  ignore (no_upload ~on_upload ~expected:["파일 2개를 읽지 못해 올리지 못했습니다."]
     [attach Attachment_tool image; delta; image_block; missing_voice; missing_voice; media_only]);
   check bool "two missing files despite five events" true
     (!groups = [true, 1, Connector_laws.Unshared; true, 1, Unshared]);
@@ -1660,12 +1794,15 @@ let test_uploads_resolve_at_the_keeper_boundary () =
             receipts := (Option.is_some answer, Result.is_ok result) :: !receipts)
           [event; details]
       in
-      check bool "a missing attachment needs a delivered body and a notice" true
-        (if body then results = [Ok ()]
-         else match results with [Error (Rest.Request_refused _)] -> true | _ -> false);
+      check bool "media that is gone fails only a reply of media" true
+        (match results with
+         | [Error (Rest.Request_refused _)] -> not body
+         | [Ok ()] -> body
+         | _ -> false);
       check (list (pair bool bool)) "only a delivered body has an answer receipt"
         [body, body] !receipts)
-      [media_only, [], false; reply_details "Here.", ["Here."; "전송되지 않은 첨부 파일이 있습니다."], true])
+      (let notice = "파일 1개를 읽지 못해 올리지 못했습니다." in
+       [media_only, [notice], false; reply_details "Here.", ["Here."; notice], true]))
     [attach Attachment_tool image; delta; missing_voice]
 ;;
 
@@ -2011,7 +2148,7 @@ let test_cancelled_file_notice_keeps_answer () =
    | exception Eio.Cancel.Cancelled Exit -> ()
    | _ -> fail "notice cancellation did not propagate");
   check (list string) "exactly one notice after the confirmed answer"
-    ["Here."; "전송 여부를 확인하지 못한 첨부 파일이 있습니다."] (List.rev !sent);
+    ["Here."; "파일 1개가 올라갔는지 확인하지 못했습니다."] (List.rev !sent);
   check int "the uncertain upload was never repeated" 1 !uploads;
   check bool "cancellation retains the file and answer receipts once" true
     (List.rev !observed =
@@ -2265,7 +2402,12 @@ let test_media_only_and_cleanup_receipts () =
   let audio = Masc.Keeper_chat_events.Audio_block
     { token = Voice_bridge_core.fresh_audio_token (); mime = "audio/mpeg"
     ; message_text = "absent"; duration_sec = None } in
-  check_receipt ~answer:false ~expected:[Error Nothing_visible] [audio; empty]
+  let notices = ref [] in
+  check_receipt ~answer:false ~expected:[Error Nothing_visible]
+    ~send:(fun ~content -> notices := content :: !notices; Ok ())
+    [audio; empty];
+  check (list string) "the private clip reference stays out of the warning"
+    [ "파일 1개를 읽지 못해 올리지 못했습니다." ] !notices
 
 let test_trail_failure_keeps_complete_receipt () =
   let writes = ref 0 in
@@ -3141,6 +3283,8 @@ let () =
             test_unanswered_post_is_asked_again_with_the_reply_nonce
         ; test_case "one-shot POST keeps the reply target" `Quick
             test_single_post_preserves_the_reply_target
+        ; test_case "a failed turn accounts for queued media without publishing it" `Quick
+            test_failed_attempt_keeps_media_out_of_the_channel
         ; test_case "media waits for the selected attempt" `Quick test_rich_attempt_boundary
         ; test_case "tables, chart images and bounded fallback" `Quick test_discord_figures
         ; test_case "negative bars and areas retain zero" `Quick test_negative_chart_baseline
@@ -3155,11 +3299,14 @@ let () =
             test_failed_attempt_with_only_an_unread_file
         ; test_case "cancelled draft cleanup reports unsent media" `Quick
             test_cancelled_draft_cleanup_reports_unsent_media
+        ; test_case "a missing-file notice cannot follow a reviewed answer" `Quick
+            test_missing_file_after_review
         ; test_case "automatic uploads reuse requests and recheck ownership" `Quick test_upload_groups
         ; test_case "automatic uploads respect encoded bytes" `Quick test_group_upload_bytes
         ; test_case "a refused upload preserves its neighbors" `Quick test_refused_middle_upload
         ; test_case "table delivery tracks just its own batch" `Quick test_group_table_receipt
         ; test_case "a table file carries part of the answer" `Quick test_table_upload_is_part_of_answer
+        ; test_case "a refused table file goes out as text" `Quick test_a_refused_table_file_goes_out_as_text
         ; test_case "settled chart uploads exactly once" `Quick test_chart_delivery_uses_the_settled_answer
         ; test_case "derived embed failure settles with the text receipt" `Quick
             test_final_derived_embed_affects_settlement

@@ -95,3 +95,8 @@ Print Assumptions nothing_visible_after_upload_exact.
 Print Assumptions supplementary_before_refusal.
 Print Assumptions complete_uploads_exact.
 Print Assumptions unshared_uploads_exact.
+Print Assumptions report_missing_exact.
+Print Assumptions reviewed_reply_excludes_missing_notice.
+Print Assumptions missing_notice_after_text.
+Print Assumptions restore_table_exact.
+Print Assumptions unconfirmed_table_after_summary.

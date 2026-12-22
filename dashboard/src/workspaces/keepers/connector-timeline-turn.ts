@@ -3,7 +3,8 @@ import { ChevronRight, Repeat2 } from 'lucide-react'
 import { html } from '../../lib/html'
 import { KeeperBadge } from '../../components/keeper-badge'
 import { clock, ServiceMark } from './connector-timeline-event'
-import { receiptStatus, type TimelineCall, type TimelineReceipt } from './connector-timeline-model'
+import { receiptDelivery, receiptStatus } from './external-activity'
+import type { TimelineCall, TimelineReceipt } from './connector-timeline-model'
 import type { ChatGroup, TurnGroup } from './connector-timeline-turns'
 import './connector-timeline-turn.css'
 
@@ -82,8 +83,7 @@ export function ConversationRow({ group, open, toggle, render }: {
   const [current, ...others] = group.rows
   const unconfirmed = others.filter(row => row.receipt.state === 'unconfirmed').length
   const notSent = others.filter(row => row.receipt.state === 'not_sent').length
-  const fileIssues = others.filter(({ receipt }) => (receipt.kind === 'reply' || receipt.kind === 'post')
-    && (receipt.uploadsUnreadable || (receipt.uploads && receipt.uploads.counts.confirmed < receipt.uploads.total))).length
+  const fileIssues = others.filter(({ receipt }) => receiptDelivery(receipt).hasFileIssues).length
   const scope = group.scope === 'thread' ? '스레드' : '대화'
   const label = open ? scope + ' 접기' : '이 ' + scope + '의 다른 메시지 ' + others.length + '건'
   const uncertain = !open && unconfirmed > 0 ? receiptStatus.unconfirmed + ' ' + unconfirmed + '건' : null

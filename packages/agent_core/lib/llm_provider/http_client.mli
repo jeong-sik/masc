@@ -34,16 +34,18 @@ type network_error_kind =
   | Dns_failure (** Hostname resolution failed or returned no results. *)
   | Unreachable
   (** No route to the remote network or host (ENETUNREACH, EHOSTUNREACH,
-      ENETDOWN, EHOSTDOWN), from whichever call raised the errno. A lookup
-      that returns no address is [Dns_failure]; these errnos name a missing
-      route, not a missing name. It does not say whether this host's network
-      or the provider's path is down. *)
+      ENETDOWN, EHOSTDOWN), from whichever call raised the errno, or a
+      connection that had opened and whose own address left this host
+      (EADDRNOTAVAIL). A lookup that returns no address is [Dns_failure]; these
+      errnos name a missing route, not a missing name. It does not say whether
+      this host's network or the provider's path is down. *)
   | Tls_error
   (** TLS handshake, certificate validation, trust-store discovery, or TLS
       protocol processing failed. *)
   | Timeout (** Connection or read timed out (ETIMEDOUT). *)
   | Local_resource_exhaustion
-  (** Local OS resource limits reached (EMFILE, ENFILE, ENOBUFS, EADDRNOTAVAIL). *)
+  (** Local OS resource limits reached (EMFILE, ENFILE, ENOBUFS), or no port or
+      address left to open a connection from (EADDRNOTAVAIL). *)
   | Connection_reset
   (** Peer reset an established connection (ECONNRESET). Unlike
       [Connection_refused], the request may already have been sent. *)
@@ -66,6 +68,14 @@ val known_network_error_kind : network_error_kind -> network_error_kind option
     rule that [Retry.is_retryable], [Error.is_retryable] and
     [Error_domain.is_retryable] read for a network or connect failure. *)
 val network_error_kind_is_non_retryable : network_error_kind -> bool
+
+(** [true] when a {!NetworkError} of the kind says that its connection is gone:
+    the peer ended it ([Connection_reset], [End_of_file]), or this host can no
+    longer reach the peer over it ([Timeout], [Unreachable]). A new connection
+    may carry the same request. The kernel ends an unanswered connection with
+    [ETIMEDOUT] or, when it met one on the way, with the missing route or
+    address, so one rule reads them all. *)
+val network_error_kind_loses_connection : network_error_kind -> bool
 
 (** What a stream was producing when it went idle: the state its last
     named production left it in. Transport-generic: provider parsers
@@ -361,7 +371,9 @@ type http_error =
       transport cannot provide. *)
 
 (** Shared transport-edge exception classification. Exact-output measurement
-    uses the same typed Unix/Eio/TLS facts as ordinary provider requests.
+    uses the same typed Unix/Eio/TLS facts as ordinary provider requests. The
+    exception is read as one from a connection that had opened;
+    {!connection_failure} reads one from a connection that was being opened.
     [None] means the exception is not a known transport failure; in particular
     caller cancellation and reserved exceptions must still propagate. *)
 val classify_network_exn : exn -> http_error option
@@ -369,7 +381,8 @@ val classify_network_exn : exn -> http_error option
 (** [connection_failure exn bt] is what a connection function returns for
     [exn], raised while it was opening a connection (RFC #52028 §2.3). An
     exception that {!classify_network_exn} reads as a {!NetworkError} becomes
-    a {!Connect_failed} of the same [kind]; a [Failure] becomes a
+    a {!Connect_failed} of the same [kind], except that [EADDRNOTAVAIL] is
+    [Local_resource_exhaustion] here; a [Failure] becomes a
     [Connect_failed] of kind [Unknown]. A reserved exception, a deadline and
     an unclassified exception are raised again with [bt]. Every connection
     function calls this one, so the provider transport and the exact-output

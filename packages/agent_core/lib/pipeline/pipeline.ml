@@ -55,12 +55,12 @@ let blocks_model_retry : Types.sse_event -> bool = function
 let retryable_stream_failure = function
   | Error.Api (Llm_provider.Retry.Connect_failed
       { kind = Connection_refused | Dns_failure | Unreachable | Timeout; _ })
-  | Error.Api (Llm_provider.Retry.NetworkError
-      { kind = Connection_reset | End_of_file | Timeout; _ })
   | Error.Api (Llm_provider.Retry.Timeout
       { phase = Some (First_token | Stream_body | Stream_idle _); _ })
   | Error.Provider (Llm_provider.Error.Timeout
       { timeout_phase = Some (First_token | Stream_body | Stream_idle _); _ }) -> true
+  | Error.Api (Llm_provider.Retry.NetworkError { kind; _ }) ->
+    Llm_provider.Http_client.network_error_kind_loses_connection kind
   | _ -> false
 [@@warning "-4"] (* New failure variants must not opt in to replay. *)
 ;;

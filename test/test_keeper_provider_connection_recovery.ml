@@ -5,7 +5,7 @@ module Http = Llm_provider.Http_client
 
 let network kind = Agent_core.Error.Api (Agent_core.Retry.NetworkError {kind; message="fixture"})
 
-let test_peer_close_reconnects () =
+let test_lost_connection_reconnects () =
   List.iter (fun kind ->
     let observed = ref [] in
     let result = Recovery.connection_recovery_sequence
@@ -16,7 +16,7 @@ let test_peer_close_reconnects () =
     check bool "fresh response, checkpoint and usage survive" true
       (result = (Ok "done", Some "fresh checkpoint", "fresh usage"));
     check bool "the exact transport cause is observed" true (!observed = [kind]))
-    [Http.Connection_reset; End_of_file]
+    [Http.Connection_reset; End_of_file; Timeout; Unreachable]
 ;;
 
 let test_progress_fences_reconnect () =
@@ -31,16 +31,15 @@ let test_progress_fences_reconnect () =
 
 let test_non_connection_failures_remain () =
   let errors = List.map network
-    [Http.Connection_refused; Dns_failure; Unreachable; Tls_error; Timeout; Local_resource_exhaustion;
-     Unknown]
+    [Http.Connection_refused; Dns_failure; Tls_error; Local_resource_exhaustion; Unknown]
     @ [Agent_core.Error.Config (Agent_core.Error.InvalidConfig {field="fixture"; detail="fixture"})] in
   List.iter (fun error ->
     let failed = Error error, None, () in
     let result = Recovery.connection_recovery_sequence
-      ~same_run_retry_authorized:(fun () -> fail "not a peer close")
+      ~same_run_retry_authorized:(fun () -> fail "not a lost connection")
       ~attempt:(fun () -> failed)
-      ~on_reconnect:(fun _ -> fail "not a peer close")
-      ~reconnect:(fun () -> fail "not a peer close") () in
+      ~on_reconnect:(fun _ -> fail "not a lost connection")
+      ~reconnect:(fun () -> fail "not a lost connection") () in
     check bool "unrelated failure is returned unchanged" true (result == failed)) errors
 ;;
 
@@ -87,7 +86,7 @@ let test_progress_during_request_revokes_reconnect () =
 
 let () = run "keeper provider connection recovery"
   ["connection recovery", [
-    test_case "peer close reconnects" `Quick test_peer_close_reconnects;
+    test_case "a lost connection reconnects" `Quick test_lost_connection_reconnects;
     test_case "checkpoint/effect authority fences reconnect" `Quick test_progress_fences_reconnect;
     test_case "unrelated failures remain" `Quick test_non_connection_failures_remain;
     test_case "a connection that never opened does not reconnect" `Quick test_connect_failed_does_not_reconnect;

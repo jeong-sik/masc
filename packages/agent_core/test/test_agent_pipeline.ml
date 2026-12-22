@@ -337,10 +337,9 @@ let test_agent_run_stream () =
   | Exit -> ()
 ;;
 
-(* [net], except that the peer of its second connection is gone once
-   [delivered] resolves: the read ends the way the kernel ends a connection
-   whose probes nobody acknowledged. *)
-let losing_the_second_peer (net : Eio_unix.Net.t) ~delivered : Eio_unix.Net.t =
+(* [net], except that its second connection is lost once [delivered] resolves:
+   the read ends with [error], as when the kernel gives a connection up. *)
+let losing_the_second_connection (net : Eio_unix.Net.t) ~delivered ~error : Eio_unix.Net.t =
   let module Lost = struct
     type tag = [ `Generic | `Unix ]
     type t = tag Eio.Net.stream_socket_ty Eio.Resource.t
@@ -349,7 +348,7 @@ let losing_the_second_peer (net : Eio_unix.Net.t) ~delivered : Eio_unix.Net.t =
 
     let single_read _ _ =
       Eio.Promise.await delivered;
-      raise (Eio.Exn.create (Eio.Exn.X (Eio_unix.Unix_error (Unix.ETIMEDOUT, "readv", ""))))
+      raise (Eio.Exn.create (Eio.Exn.X (Eio_unix.Unix_error (error, "readv", ""))))
 
     let single_write t = Eio.Flow.single_write t
     let copy t ~src = Eio.Flow.Pi.simple_copy ~single_write t ~src
@@ -381,7 +380,7 @@ let losing_the_second_peer (net : Eio_unix.Net.t) ~delivered : Eio_unix.Net.t =
 ;;
 
 let test_model_round_retry ?(partial = false) ?(failover = false)
-      ?(decline_alternate = false) ?(unreachable = false) ~allowed () =
+      ?(decline_alternate = false) ?lost_to ~allowed () =
   Eio_main.run @@ fun env ->
   try
     Eio.Switch.run @@ fun sw ->
@@ -456,9 +455,11 @@ data: [DONE]
         let input = Agent.one_request wire in
         { input with narrower = [fun _ -> fail "transient retry used an overflow projection"] })
     in
-    (* A lost peer has to end the round by itself, long before the timer. *)
+    (* A lost connection has to end the round by itself, long before the timer. *)
     let net, first_event_timeout_s =
-      if unreachable then losing_the_second_peer env#net ~delivered, 60. else env#net, 0.25
+      match lost_to with
+      | Some error -> losing_the_second_connection env#net ~delivered ~error, 60.
+      | None -> env#net, 0.25
     in
     let agent = make_agent ~net ~tools:[tool] ~native_streaming:true ~project_input
         ~first_event_timeout_s ~stream_idle_timeout_s:0.25 (Printf.sprintf "http://127.0.0.1:%d" port) in
@@ -1262,8 +1263,10 @@ let () =
       , [ test_case "run_stream" `Quick test_agent_run_stream
         ; test_case "model round retry reuses tool results" `Quick
             (test_model_round_retry ~allowed:true)
-        ; test_case "model round retry follows a lost connection" `Quick
-            (test_model_round_retry ~unreachable:true ~allowed:true)
+        ; test_case "model round retry follows a lost connection" `Quick (fun () ->
+            List.iter
+              (fun lost_to -> test_model_round_retry ~lost_to ~allowed:true ())
+              [ Unix.ETIMEDOUT; Unix.EHOSTUNREACH; Unix.EADDRNOTAVAIL ])
         ; test_case "model round retry stops when checkpoint is refused" `Quick
             (test_model_round_retry ~allowed:false)
         ; test_case "model round retry stops after published text" `Quick

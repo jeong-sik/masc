@@ -5,7 +5,9 @@
     behind a path that is gone. A read cannot tell them apart; the kernel can.
     It sends an empty probe over a connection that has been quiet, and a
     reachable peer's kernel acknowledges it however long the answer takes.
-    When no probe is acknowledged, the read fails with [ETIMEDOUT]. *)
+    When no probe is acknowledged, the connection ends and its read fails with
+    [ETIMEDOUT], or with the missing route or address that the kernel met on
+    the way. *)
 
 type net = [ `Generic | `Unix ] Eio.Net.ty Eio.Resource.t
 

@@ -393,14 +393,26 @@ let%test "explicit deadline: timeout without clock is rejected" =
 
 (* ── Exception → network_error_kind classification ───────── *)
 
-let classify_unix_error = function
+(* Whether the connection that an errno is about had opened. Only
+   [EADDRNOTAVAIL] reads differently. It says that this host has no address for
+   the connection. One that was being opened found no free port or address to
+   open from. One that had opened lost the address it had, as when this host
+   joins another network. *)
+type connection_phase =
+  | Opening
+  | Opened
+
+let classify_unix_error ~phase = function
   | Unix.ECONNREFUSED -> Connection_refused
   | Unix.ECONNRESET -> Connection_reset
   | Unix.EPIPE -> End_of_file
   | Unix.ETIMEDOUT -> Timeout
   | Unix.ENETUNREACH | Unix.EHOSTUNREACH | Unix.ENETDOWN | Unix.EHOSTDOWN -> Unreachable
   | Unix.EMFILE | Unix.ENFILE | Unix.ENOBUFS -> Local_resource_exhaustion
-  | Unix.EADDRNOTAVAIL -> Local_resource_exhaustion
+  | Unix.EADDRNOTAVAIL ->
+    (match phase with
+     | Opening -> Local_resource_exhaustion
+     | Opened -> Unreachable)
   | (Unix.E2BIG | Unix.EACCES | Unix.EAGAIN | Unix.EBADF | Unix.EBUSY | Unix.ECHILD | Unix.EDEADLK | Unix.EDOM | Unix.EEXIST | Unix.EFAULT | Unix.EFBIG | Unix.EINTR | Unix.EINVAL | Unix.EIO | Unix.EISDIR | Unix.EMLINK | Unix.ENAMETOOLONG | Unix.ENODEV | Unix.ENOENT | Unix.ENOEXEC | Unix.ENOLCK | Unix.ENOMEM | Unix.ENOSPC | Unix.ENOSYS | Unix.ENOTDIR | Unix.ENOTEMPTY | Unix.ENOTTY | Unix.ENXIO | Unix.EPERM | Unix.ERANGE | Unix.EROFS | Unix.ESPIPE | Unix.ESRCH | Unix.EXDEV | Unix.EWOULDBLOCK | Unix.EINPROGRESS | Unix.EALREADY | Unix.ENOTSOCK | Unix.EDESTADDRREQ | Unix.EMSGSIZE | Unix.EPROTOTYPE | Unix.ENOPROTOOPT | Unix.EPROTONOSUPPORT | Unix.ESOCKTNOSUPPORT | Unix.EOPNOTSUPP | Unix.EPFNOSUPPORT | Unix.EAFNOSUPPORT | Unix.EADDRINUSE | Unix.ENETRESET | Unix.ECONNABORTED | Unix.EISCONN | Unix.ENOTCONN | Unix.ESHUTDOWN | Unix.ETOOMANYREFS | Unix.ELOOP | Unix.EOVERFLOW | Unix.EUNKNOWNERR _) as unclassified_unix_error -> let (_ : Unix.error) = unclassified_unix_error in
     Unknown
 ;;
@@ -551,25 +563,33 @@ let network_error_kind_is_non_retryable = function
     false
 ;;
 
-let classify_eio_backend_error = function
-  | Eio_unix.Unix_error (code, _, _) -> Some (classify_unix_error code)
+(* What a [NetworkError] of the kind says about its connection, which had
+   opened: gone or not. *)
+let network_error_kind_loses_connection = function
+  | Connection_reset | End_of_file | Timeout | Unreachable -> true
+  | Connection_refused | Dns_failure | Tls_error | Local_resource_exhaustion | Unknown ->
+    false
+;;
+
+let classify_eio_backend_error ~phase = function
+  | Eio_unix.Unix_error (code, _, _) -> Some (classify_unix_error ~phase code)
   | _ -> None
 ;;
 
-let rec classify_eio_error = function
+let rec classify_eio_error ~phase = function
   | Eio.Net.E net_error ->
     (match net_error with
      | Eio.Net.Connection_failure (Eio.Net.Refused _) -> Connection_refused
      | Eio.Net.Connection_failure Eio.Net.No_matching_addresses -> Dns_failure
      | Eio.Net.Connection_failure Eio.Net.Timeout -> Timeout
      | Eio.Net.Connection_reset backend ->
-       Option.value (classify_eio_backend_error backend) ~default:End_of_file)
+       Option.value (classify_eio_backend_error ~phase backend) ~default:End_of_file)
   | Eio.Exn.X backend ->
-    Option.value (classify_eio_backend_error backend) ~default:Unknown
+    Option.value (classify_eio_backend_error ~phase backend) ~default:Unknown
   | Eio.Exn.Multiple_io errors ->
     let kinds =
       List.filter_map
-        (fun (err, _, _) -> classify_eio_error err |> known_network_error_kind)
+        (fun (err, _, _) -> classify_eio_error ~phase err |> known_network_error_kind)
         errors
     in
     (match List.find_opt network_error_kind_is_non_retryable kinds with
@@ -581,8 +601,8 @@ let rec classify_eio_error = function
   | _ -> Unknown
 ;;
 
-let network_error_of_eio err exn =
-  NetworkError { message = Printexc.to_string exn; kind = classify_eio_error err }
+let network_error_of_eio ~phase err exn =
+  NetworkError { message = Printexc.to_string exn; kind = classify_eio_error ~phase err }
 ;;
 
 let https_init_error_network_kind = function
@@ -597,7 +617,7 @@ exception Too_many_interim_responses of { limit : int }
     is classified as [Http_operation] — accurate for the connect/headers
     phase; body-phase timeouts are intercepted before this function (see
     {!with_post_stream}) so the caller can attach a phase-accurate label. *)
-let classify_network_exn (e : exn) =
+let classify_exn ~phase (e : exn) =
   match e with
   | Response_head_too_large { limit_bytes } ->
     Some
@@ -621,13 +641,16 @@ let classify_network_exn (e : exn) =
          })
   | Unix.Unix_error (code, _, _) as exn ->
     Some
-      (NetworkError { message = Printexc.to_string exn; kind = classify_unix_error code })
-  | Eio.Io (err, _) as exn -> Some (network_error_of_eio err exn)
+      (NetworkError
+         { message = Printexc.to_string exn; kind = classify_unix_error ~phase code })
+  | Eio.Io (err, _) as exn -> Some (network_error_of_eio ~phase err exn)
   | (Tls_eio.Tls_alert _ | Tls_eio.Tls_failure _) as exn ->
     Some (NetworkError { message = Printexc.to_string exn; kind = Tls_error })
   | Sys_error _ | Failure _ -> None
   | _ -> None
 ;;
+
+let classify_network_exn exn = classify_exn ~phase:Opened exn
 
 let catch_network f =
   try f () with
@@ -638,12 +661,13 @@ let catch_network f =
 ;;
 
 (* A connection function's failure (RFC #52028 §2.3). The exception alone does
-   not say whether a connection was open, so [classify_network_exn] stays as it
-   is; only the function that was opening the connection turns its reading into
+   not say whether a connection was open, so [classify_network_exn] reads it as
+   one from a connection that was; only the function that was opening the
+   connection reads it as [Opening] and turns the reading into
    [Connect_failed]. A deadline ([TimeoutError]) is not a connect failure: the
    caller's deadline owns it. *)
 let connect_failed_of_exn exn =
-  match classify_network_exn exn with
+  match classify_exn ~phase:Opening exn with
   | Some (NetworkError { message; kind }) -> Some (Connect_failed { message; kind })
   | Some
       ( HttpError _
@@ -1199,7 +1223,7 @@ let make_connection ?tls_config ~sw ~net ~origin () : (connection, http_error) r
    a guess. A guess does not count: [Request_wire.Not_delivered] is the fact
    that later lets a request be sent again (RFC-0492 §3.3 condition 2). *)
 let backend_named_peer_close backend =
-  match classify_eio_backend_error backend with
+  match classify_eio_backend_error ~phase:Opened backend with
   | Some (Connection_reset | End_of_file) -> true
   | Some
       ( Connection_refused
@@ -1214,7 +1238,7 @@ let backend_named_peer_close backend =
 
 let transport_named_peer_close = function
   | Unix.Unix_error (code, _, _) ->
-    (match classify_unix_error code with
+    (match classify_unix_error ~phase:Opened code with
      | Connection_reset | End_of_file -> true
      | Connection_refused
      | Dns_failure
@@ -3510,34 +3534,35 @@ let%test "catch_network classifies Unix ETIMEDOUT" =
 (* ── classify_unix_error direct tests ──────────────── *)
 
 let%test "classify_unix_error: EMFILE" =
-  classify_unix_error Unix.EMFILE = Local_resource_exhaustion
+  classify_unix_error ~phase:Opening Unix.EMFILE = Local_resource_exhaustion
 ;;
 
 let%test "classify_unix_error: ENFILE" =
-  classify_unix_error Unix.ENFILE = Local_resource_exhaustion
+  classify_unix_error ~phase:Opening Unix.ENFILE = Local_resource_exhaustion
 ;;
 
 let%test "classify_unix_error: ENOBUFS" =
-  classify_unix_error Unix.ENOBUFS = Local_resource_exhaustion
+  classify_unix_error ~phase:Opened Unix.ENOBUFS = Local_resource_exhaustion
 ;;
 
-let%test "classify_unix_error: EADDRNOTAVAIL" =
-  classify_unix_error Unix.EADDRNOTAVAIL = Local_resource_exhaustion
+let%test "classify_unix_error: EADDRNOTAVAIL is a shortage while opening, a lost path after" =
+  classify_unix_error ~phase:Opening Unix.EADDRNOTAVAIL = Local_resource_exhaustion
+  && classify_unix_error ~phase:Opened Unix.EADDRNOTAVAIL = Unreachable
 ;;
 
 let%test "classify_unix_error: EPIPE is End_of_file" =
-  classify_unix_error Unix.EPIPE = End_of_file
+  classify_unix_error ~phase:Opened Unix.EPIPE = End_of_file
 ;;
 
 let%test "classify_unix_error: ECONNRESET is Connection_reset" =
-  classify_unix_error Unix.ECONNRESET = Connection_reset
+  classify_unix_error ~phase:Opened Unix.ECONNRESET = Connection_reset
 ;;
 
 (* No route to the network or host is not a name-lookup failure: connect
    raises these after the name resolved (#52045). *)
 let%test "classify_unix_error: every no-route errno is Unreachable" =
   List.for_all
-    (fun code -> classify_unix_error code = Unreachable)
+    (fun code -> classify_unix_error ~phase:Opening code = Unreachable)
     [ Unix.ENETUNREACH; Unix.EHOSTUNREACH; Unix.ENETDOWN; Unix.EHOSTDOWN ]
 ;;
 

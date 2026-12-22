@@ -5269,11 +5269,10 @@ let connection_recovery_sequence ~same_run_retry_authorized ~on_reconnect
   | (Error error, _, _) as failed ->
     let kind =
       match Keeper_turn_driver_try_runtime.core_error_to_http_error error with
-      | Some (Llm_provider.Http_client.NetworkError
-          { kind = (Connection_reset | End_of_file) as kind; _ }) -> Some kind
-      | Some (Llm_provider.Http_client.NetworkError
-          { kind = (Connection_refused | Dns_failure | Unreachable | Tls_error | Timeout
-                   | Local_resource_exhaustion | Unknown); _ })
+      | Some (Llm_provider.Http_client.NetworkError { kind; _ })
+        when Llm_provider.Http_client.network_error_kind_loses_connection kind ->
+        Some kind
+      | Some (Llm_provider.Http_client.NetworkError _)
       (* A connection that never opened was not reused, so fresh connections
          are not its remedy; the walk moves to the next candidate instead. *)
       | Some (Connect_failed _)

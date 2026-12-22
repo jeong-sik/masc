@@ -55,10 +55,19 @@ let test_gap_population_replay () =
   let population measured retained =
     "inter_chunk_population", `Assoc [ "measured", `Int measured; "retained", `Int retained ]
   in
+  let peak = "inter_chunk_ms_max", `Float 80. in
+  let equal = "inter_chunk_ms_p50", `Float 80. in
+  List.iter (fun fields ->
+    Alcotest.(check bool) "coherent sample" true (Result.is_ok (T.of_yojson (set fields))))
+    [ [population 1 1; equal; peak]; [population 2 1; equal]
+    ; [population 3 3; peak]; [population 20 20; peak]; [population 21 21]
+    ];
   List.iter (fun fields ->
     Alcotest.(check bool) "contradictory observation rejected" true
       (Result.is_error (T.of_yojson (set fields))))
-    [ [population 1 2]; [population 314 1]; [population 0 0]
+    [ [population 1 1]; [population 2 1]; [population 2 2; peak]
+    ; [population 3 3]; [population 20 20]
+    ; [population 1 2]; [population 314 1]; [population 0 0]
     ; [population 2 0]; [population (-1) (-1)]
     ; [population 313 200; "inter_chunk_ms_p50", `Float 99.]
     ; [population 313 200; "inter_chunk_ms_max", `Null]

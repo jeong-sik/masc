@@ -104,11 +104,19 @@ let of_yojson json =
       | Some p50, Some p95, Some peak ->
         retained > 0 && Measured_samples.valid p50 && p50 <= p95 && p95 <= peak
         && Float.is_finite peak
+        && (let last = retained - 1 in
+            let middle = Tool_rank_laws.strict_coverage P50 last
+            and tail = Tool_rank_laws.strict_coverage P95 last in
+            (middle <> tail || p50 = p95)
+            && (measured > retained || tail <> last || p95 = peak))
       | _ -> false
     in
     if valid_gaps && retained <= measured && chunk_count >= 0 &&
        measured <= max 0 (chunk_count - 1)
     then decoded
     else Error "Streaming_summary: inconsistent inter-chunk observations"
-  | decoded -> decoded
+  | (Error _
+    | Ok (Streaming_summary { inter_chunk_population = None; _ }
+         | Streaming_first_chunk _ | Thinking_complete _ | Timeout _
+         | Prefill_complete _ | Wire_observer_failure _)) as decoded -> decoded
 ;;

@@ -11,6 +11,7 @@ type node_type =
   | Board_comment_node
   | Board_sub_board_node
   | Keeper_ask_node
+  | Lane_addon_ask_node
 [@@deriving enumerate]
 
 let type_name = function
@@ -26,6 +27,7 @@ let type_name = function
   | Board_comment_node -> "BoardComment"
   | Board_sub_board_node -> "BoardSubBoard"
   | Keeper_ask_node -> "KeeperAsk"
+  | Lane_addon_ask_node -> "LaneAddonAsk"
 
 module Keeper_group_ref = struct
   type t =
@@ -59,6 +61,8 @@ type board =
   | Sub_board of Board_types.Sub_board_id.t
 
 type keeper_ask = { keeper_name : string; ask_id : string }
+type lane_addon_ask = { declaration_id : string; ask_id : string }
+type lane_addon = Ask of lane_addon_ask
 
 type node_ref =
   | Goal of string
@@ -71,6 +75,7 @@ type node_ref =
   | Wiki_page of string
   | Board of board
   | Keeper_ask of keeper_ask
+  | Lane_addon of lane_addon
 
 let type_of_ref = function
   | Goal _ -> Goal_node
@@ -85,6 +90,7 @@ let type_of_ref = function
   | Board (Comment _) -> Board_comment_node
   | Board (Sub_board _) -> Board_sub_board_node
   | Keeper_ask _ -> Keeper_ask_node
+  | Lane_addon (Ask _) -> Lane_addon_ask_node
 
 (* A field of two columns. Each column is written as one RFC 3986 path segment,
    which holds no ['/'], so the ['/'] between them is the only one. *)
@@ -113,6 +119,8 @@ let field_of_ref = function
   | Board (Comment id) -> Board_types.Comment_id.to_string id
   | Board (Sub_board id) -> Board_types.Sub_board_id.to_string id
   | Keeper_ask { keeper_name; ask_id } -> field_of_columns keeper_name ask_id
+  | Lane_addon (Ask { declaration_id; ask_id }) ->
+      field_of_columns declaration_id ask_id
 
 let separator = ':'
 
@@ -147,6 +155,11 @@ let ref_of_field node_type field =
   | Keeper_ask_node ->
       Option.map
         (fun (keeper_name, ask_id) -> Keeper_ask { keeper_name; ask_id })
+        (columns_of_field field)
+  | Lane_addon_ask_node ->
+      Option.map
+        (fun (declaration_id, ask_id) ->
+          Lane_addon (Ask { declaration_id; ask_id }))
         (columns_of_field field)
 
 let node_type_of_name name =

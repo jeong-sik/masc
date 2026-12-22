@@ -1783,6 +1783,7 @@ let node_root_field = function
       "boardPost"
   | Graphql_node_ref.Board_sub_board_node -> "boardSubBoards"
   | Graphql_node_ref.Keeper_ask_node -> "keeperAsks"
+  | Graphql_node_ref.Lane_addon_ask_node -> "laneAddonAsks"
 
 (* The type check of a Node type whose read context is the request itself:
    the permission row of its root field. *)
@@ -15700,8 +15701,18 @@ let ops_core_query_fields =
             })
     ~goal_typ ~task_typ ~goal_store_unavailable_typ
 
-let lane_addons_query_fields =
-  Graphql_lane_addons.make_fields
+let authorize_lane_addons ctx ~parent ~field =
+  match authorize_entry ctx ~parent ~field with
+  | Error msg -> Error msg
+  | Ok live ->
+      Ok
+        { Graphql_lane_addons.request = live.lane_addons_request
+        ; caller = live.caller
+        ; access = patchbay_read_access_of_live live
+        }
+
+let lane_addons_bundle =
+  Graphql_lane_addons.make_bundle
     ~receipt_readers:(fun ctx ->
       match authorize_entry ctx ~parent:"Query" ~field:"laneAddonWebhookReceipts" with
       | Error err -> Error err
@@ -15709,15 +15720,18 @@ let lane_addons_query_fields =
           Graphql_merged_activity.webhook_receipt_readers
             { config = live.workspace_config; caller = live.caller
             ; reads_keeper = live.reads_keeper; authz_state = live.authz_state })
-    ~authorize:(fun ctx ~parent ~field ->
-    match authorize_entry ctx ~parent ~field with
-    | Error msg -> Error msg
-    | Ok live ->
-        Ok
-          { Graphql_lane_addons.request = live.lane_addons_request
-          ; caller = live.caller
-          ; access = patchbay_read_access_of_live live
-          }) ()
+    ~authorize:authorize_lane_addons ()
+
+let lane_addon_ask_node =
+  {
+    typ = lane_addons_bundle.ask_typ;
+    as_node = Schema.add_type node_typ lane_addons_bundle.ask_typ;
+    authorize =
+      (fun ctx ->
+        authorize_lane_addons ctx ~parent:"Query"
+          ~field:(node_root_field Graphql_node_ref.Lane_addon_ask_node));
+    load = Graphql_lane_addons.load_ask;
+  }
 
 let merged_activity_query_fields =
   Graphql_merged_activity.make_fields ~page_info_typ ~authorize:(fun ctx ~parent ~field ->
@@ -15796,6 +15810,8 @@ let refetch_node ctx = function
   | Graphql_node_ref.Board (Graphql_node_ref.Sub_board sub_board_id) ->
       answer_node ctx board_sub_board_node sub_board_id
   | Graphql_node_ref.Keeper_ask ask -> answer_node ctx keeper_ask_node ask
+  | Graphql_node_ref.Lane_addon (Graphql_node_ref.Ask ask) ->
+      answer_node ctx lane_addon_ask_node ask
 
 let execution =
   Graphql_execution.create ~introspection:Introspection_only
@@ -17386,7 +17402,7 @@ let execution =
     @ runtime_tools_usage_query_fields
     @ logs_and_keeper_memory_query_fields
     @ ops_core_query_fields
-    @ lane_addons_query_fields
+    @ lane_addons_bundle.query_fields
     @ merged_activity_query_fields
     @ web_push_query_fields)
 

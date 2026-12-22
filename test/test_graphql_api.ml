@@ -6759,6 +6759,8 @@ let test_node_answers_like_its_root () =
     | Graphql_node_ref.Board_sub_board_node ->
         "{ boardSubBoards { __typename } }"
     | Graphql_node_ref.Keeper_ask_node -> "{ keeperAsks { __typename } }"
+    | Graphql_node_ref.Lane_addon_ask_node ->
+        "{ laneAddonAsks { __typename } }"
   in
   let missing_ref = function
     | Graphql_node_ref.Goal_node -> Graphql_node_ref.Goal "no-such-goal"
@@ -6791,6 +6793,10 @@ let test_node_answers_like_its_root () =
     | Graphql_node_ref.Keeper_ask_node ->
         Graphql_node_ref.Keeper_ask
           { keeper_name = "no-such-keeper"; ask_id = "no-such-ask" }
+    | Graphql_node_ref.Lane_addon_ask_node ->
+        Graphql_node_ref.Lane_addon
+          (Graphql_node_ref.Ask
+             { declaration_id = "no-such-declaration"; ask_id = "no-such-ask" })
   in
   let errors_of json =
     match gql_member "errors" json with `Null -> [] | errors -> gql_list errors

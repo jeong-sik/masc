@@ -1265,7 +1265,7 @@ let format_work_event_observations
     List.filter_map
       (fun (event : Keeper_world_observation.pending_board_event) ->
          match event.event_kind with
-         | Keeper_world_observation.Work_event { sentence; outcome; wake = _ } ->
+         | Keeper_world_observation.Work_event { sentence; outcome; received = _; wake = _ } ->
            let outcome =
              match outcome with
              | None -> []
@@ -1301,6 +1301,19 @@ let format_work_event_observations
        ^ "\n"
        ^ String.concat "" rows
        ^ "\n")
+;;
+
+(* What arrived with the webhooks among these events. Their rows stay in the
+   world frame, which marks the turn as holding text of an unknown writer; the
+   bodies go into the turn input, which later tool rounds still hold. *)
+let format_webhooks_received (events : Keeper_world_observation.pending_board_event list) =
+  match List.filter_map Keeper_world_observation.webhook_received events with
+  | [] -> None
+  | received ->
+    Some
+      (String.concat "\n"
+         (render_fragment Prompt_names.keeper_world_webhooks_received_intro []
+          :: List.map (fun text -> format_prompt_row [ "webhook", text ]) received))
 ;;
 
 let combine_prompt_sections sections =
@@ -2381,6 +2394,9 @@ let prepare_prompt_internal
   let answered_asks =
     List.map (fun (row : answered_ask_turn_input) -> row.text) (answered_ask_inputs observation)
   in
+  let webhooks_received =
+    Option.to_list (format_webhooks_received observation.pending_board_events)
+  in
   (* The scheduler starts the turn this message opens, not a channel
      message, so its final text reaches no channel. The block that says so
      closes the message, the place a connector turn's [Reply delivery] takes.
@@ -2390,7 +2406,7 @@ let prepare_prompt_internal
   let user_message =
     String.concat "\n\n"
       (Env_config_keeper.KeeperAutonomous.wake_prompt ()
-       :: (scheduled_requests @ answered_asks
+       :: (scheduled_requests @ answered_asks @ webhooks_received
            @ [ Keeper_wake_reply_delivery.render ~origin_channel ]))
   in
   { common_layers; board_with_references=board_references board_events; frame; user_message; current_task_id

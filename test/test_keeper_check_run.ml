@@ -932,6 +932,7 @@ let test_a_runs_end_wakes_its_keeper_once () =
           = Keeper_world_observation.Work_event
               { sentence = snd (List.hd told)
               ; outcome = None
+              ; received = None
               ; wake = Keeper_stimulus_wake_policy.Now
               })
      | Ok None -> fail "the row shows the turn nothing"

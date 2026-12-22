@@ -629,6 +629,28 @@ sources=[]
          check bool "the cable's Keeper reads the original payload with that ID" true
            (Yojson.Safe.Util.member "payload" result.data = Yojson.Safe.from_string payload)
      | _ -> fail "only the Keeper the cable delivered to reads the signed body");
+    (* The turn the row opens already holds what that read answers, and only
+       for a Keeper the read would answer. *)
+    let row_of ~reader ~held_by event =
+      let stimulus = match List.find_opt (fun (stimulus : Keeper_event_queue.stimulus) ->
+          match stimulus.payload with
+          | Keeper_event_queue.Patchbay_event routed -> String.equal routed.pe_event_id event
+          | _ -> false) (Keeper_registry_event_queue.snapshot_result ~base_path held_by |> ok Fun.id
+             |> Keeper_event_queue.to_list) with
+        | Some stimulus -> stimulus
+        | None -> fail "the delivery is not in the Keeper's queue" in
+      let meta = Masc_test_deps.meta_of_json_fixture
+          (`Assoc ["name",`String reader; "trace_id",`String ("trace-" ^ reader)]) |> ok Fun.id in
+      match Keeper_world_observation.pending_board_event_of_stimulus ~base_path ~meta stimulus with
+      | Ok (Some { event_kind = Work_event { sentence; received; _ }; _ }) -> sentence, received
+      | Ok (Some _ | None) | Error _ -> fail "the delivery did not become a work row" in
+    (match read_tool target, row_of ~reader:target ~held_by:target event_id with
+     | Tool_result.Completed result, (_, Some received) ->
+         check bool "the row carries what the tool answers" true
+           (Yojson.Safe.from_string received = result.data)
+     | _ -> fail "the row of the cable's Keeper lacks the webhook");
+    check (option string) "a Keeper the cable did not reach sees no body" None
+      (snd (row_of ~reader:stranger ~held_by:target event_id));
     let rotated = "rotated-fixture-key-with-at-least-32-bytes" in replace_key rotated;
     let second,ack = post ~key:rotated ~timestamp:(now+1) body in
     check int "a currently authenticated retry after key rotation retains original work" 202 second;
@@ -857,4 +879,15 @@ sources=[]
       (Option.is_none (read_body target held));
     account (Authz_principal_event.Enabled { user_id = fx.worker_user_id });
     check bool "the Keeper reads the body once its owner is enabled" true
-      (Option.is_some (read_body target held)))))
+      (Option.is_some (read_body target held));
+    let long = Printf.sprintf {|{"text":%S}|} (String.make Keeper_world_observation.webhook_received_max_bytes 'a') in
+    let status,ack = post ~key:rotated ~delivery:"a-long-one" (body_for protocol "a-long-one" long) in
+    check int "a long delivery is accepted" 202 status;
+    let long_event = response_field "event_id" ack in
+    await clock (fun () -> holds target long_event);
+    let sentence,received = row_of ~reader:target ~held_by:target long_event in
+    check (option string) "a long webhook stays behind its ID" None received;
+    check bool "and the row names that ID" true
+      (match Str.search_forward (Str.regexp_string long_event) sentence 0 with
+       | (_ : int) -> true
+       | exception Not_found -> false))))

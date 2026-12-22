@@ -28,6 +28,7 @@ type turn_prompt_parts = {
           subsequent tool rounds and checkpoint reloads. An admitted scheduled
           wake carries its exact quoted request and occurrence identity here
           for the same reason; this records work input, not effect authority.
+          So does a short webhook a cable delivered.
           An autonomous
           continuation uses the fleet wake prompt, which is also
           durable: each cycle is an ordinary next user turn followed by its

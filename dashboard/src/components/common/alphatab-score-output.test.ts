@@ -43,13 +43,17 @@ class Piece {
   stop() { this.taken = true }
 }
 
-/** Speakers that run at 48 kHz unless the page asks for another rate. `run` moves their clock. */
+/**
+ * Speakers that run at 48 kHz unless the page asks for another rate. `run` moves their clock.
+ * As in Safari and Firefox, `state` changes only after the page's own code has run.
+ */
 class Speakers {
   static opened: Speakers
   readonly destination = {}
   readonly heard: number[] = []
   readonly sampleRate: number
   currentTime = 0
+  state = 'running'
   pump = () => {}
   private standing = false
   private pieces: Piece[] = []
@@ -57,9 +61,13 @@ class Speakers {
     this.sampleRate = options?.sampleRate ?? 48_000
     Speakers.opened = this
   }
-  get state() { return this.standing ? 'suspended' : 'running' }
-  async suspend() { this.standing = true }
-  async resume() { this.standing = false }
+  async suspend() { await this.stand(true) }
+  async resume() { await this.stand(false) }
+  private async stand(still: boolean) {
+    this.standing = still
+    await null
+    this.state = still ? 'suspended' : 'running'
+  }
   async close() {}
   createBuffer(channels: number, frames: number) {
     const data = Array.from({ length: channels }, () => new Float32Array(frames))
@@ -146,5 +154,15 @@ describe('WebAudioSynthOutput', () => {
     synth.play()
     speakers.run(1)
     expect(speakers.onsets()[0]! - away).toBeCloseTo(0.875 + 0.03, 1)
+  })
+
+  it('goes on when play follows a pause at once', () => {
+    const { synth, speakers } = player(knock)
+    synth.play()
+    speakers.run(0.5)
+    synth.pause()
+    synth.play()
+    speakers.run(0.5)
+    expect(speakers.onsets()).toEqual([expect.closeTo(0.875 + 0.03, 1)])
   })
 })

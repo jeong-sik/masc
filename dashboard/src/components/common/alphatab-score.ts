@@ -699,12 +699,12 @@ export class WebAudioSynthOutput implements AlphaTabNs.synth.ISynthOutput {
   }
 
   activate(): void {
-    void this.ctx?.resume()
+    void this.ctx?.resume().catch(this.unlessClosed)
   }
 
   play(): void {
     if (this.destroyed || !this.ctx) return
-    void this.ctx.resume()
+    void this.ctx.resume().catch(this.unlessClosed)
     this.playing = true
     this.nextScheduleTime = Math.max(this.ctx.currentTime + 0.03, this.nextScheduleTime)
     this.requestMoreSamples()
@@ -721,7 +721,7 @@ export class WebAudioSynthOutput implements AlphaTabNs.synth.ISynthOutput {
       this.pumpTimer = null
     }
     // The pieces that wait stay, and play goes on with them where the sound stopped.
-    void this.ctx?.suspend()
+    void this.ctx?.suspend().catch(this.unlessClosed)
   }
 
   addSamples(samples: Float32Array): void {
@@ -760,6 +760,11 @@ export class WebAudioSynthOutput implements AlphaTabNs.synth.ISynthOutput {
 
   async getOutputDevice(): Promise<AlphaTabNs.synth.ISynthOutputDevice | null> {
     return null
+  }
+
+  // A browser rejects a resume or suspend that is under way when the context closes.
+  private readonly unlessClosed = (error: unknown): void => {
+    if (!this.destroyed) throw error
   }
 
   private stopActiveSources(): void {

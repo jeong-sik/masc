@@ -70,8 +70,8 @@ let test_identity_and_walk () =
     (List.map Choice.label (roster route));
   let selected = Choice.to_json blue |> Choice.of_json |> require in
   let apply = Choice.For_testing.prioritize ~name_of ~keeper_name selected in
-  check (list string) "move exactly the selected visit first, keep the rest"
-    ["host.blue";"host.red";"another.blue";"host.red";"missing"]
+  check (list string) "every account of the chosen model comes first, the rest keep their order"
+    ["host.blue";"another.blue";"host.red";"host.red";"missing"]
     (Runtime_lane.ordered_candidates (require (apply route)));
   check bool "the next direct turn keeps its normal lane" true
     (Choice.for_request ~keeper_name:(Some keeper_name) None route = Ok route);

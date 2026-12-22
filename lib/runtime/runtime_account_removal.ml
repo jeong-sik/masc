@@ -33,6 +33,7 @@ type error =
   | Default_runtime of string
   | Lane_emptied of string
   | Exact_lane_emptied of string
+  | Listed_in of string list
   | Unsupported_layout of string
   | Rejected of Runtime_toml.parse_error list
   | Line_edit_refused of E.refusal
@@ -52,6 +53,8 @@ let error_message = function
     Printf.sprintf
       "exact-output lane %s has no other slot; give it one or remove the lane first"
       lane
+  | Listed_in lists ->
+    Printf.sprintf "take the account out of %s first" (String.concat " and " lists)
   | Unsupported_layout detail -> detail
   | Line_edit_refused refusal -> E.refusal_message refusal
   | Rejected errors ->
@@ -154,6 +157,31 @@ let declared_model_ids source key =
      | Error errors -> Error (rejected errors))
 ;;
 
+(* Where the orders of the file name the account. An account that answers
+   because it is the only one of its service is named nowhere. *)
+let lists_naming (orders : S.orders) id =
+  let named accounts path =
+    if List.mem id accounts
+    then [ String.concat "." [ path; Runtime_toml_services.accounts_key ] ]
+    else []
+  in
+  let of_service (service : S.service) =
+    match service.accounts with
+    | In_order accounts -> named accounts (Runtime_toml_services.service_path service.name)
+    | Only _ | Nobody | Undecided _ -> []
+  in
+  let of_order (order : S.order) =
+    List.mapi
+      (fun index ({ step; _ } : S.answered_step) ->
+         named
+           (Option.value step.accounts ~default:[])
+           (Runtime_toml_orders.step_path ~order:order.id index))
+      order.steps
+    |> List.concat
+  in
+  List.concat_map of_service orders.services @ List.concat_map of_order orders.declared
+;;
+
 let login_store_of (provider : S.provider) =
   match provider.account_home, provider.credentials with
   | Some home, _ -> Some home
@@ -182,6 +210,11 @@ let remove text ~id =
       ~none:(cannot_reach id "the provider table")
       (List.find_opt (fun (p : S.provider) -> String.equal p.id id) config.providers)
   in
+  let* () =
+    match lists_naming config.orders id with
+    | [] -> Ok ()
+    | _ :: _ as lists -> Error (Listed_in lists)
+  in
   let own = List.filter (fun (b : S.binding) -> String.equal b.provider_id id) config.bindings in
   let runtimes = List.map S.binding_key own in
   let lane_ids = List.map (fun (lane : S.lane_decl) -> lane.id) config.lane_decls in
@@ -196,6 +229,12 @@ let remove text ~id =
     | Some r when routes_here r -> Error (Default_runtime r)
     | Some _ | None -> Ok ()
   in
+  (* The steps of an order hold no runtime ids to take out: a step whose only
+     account goes keeps its place, and the loader refuses an order nobody
+     answers. *)
+  let of_an_order (lane : S.lane_decl) =
+    List.exists (fun (order : S.order) -> String.equal order.id lane.id) config.orders.declared
+  in
   let lanes =
     List.filter_map
       (fun (lane : S.lane_decl) ->
@@ -203,7 +242,7 @@ let remove text ~id =
          match List.filter is_runtime named with
          | [] -> None
          | gone -> Some (lane, others named, gone))
-      config.lane_decls
+      (List.filter (fun lane -> not (of_an_order lane)) config.lane_decls)
   in
   let* () =
     match List.find_opt (fun (_, kept, _) -> kept = []) lanes with

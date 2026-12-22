@@ -658,6 +658,17 @@ type orders =
 
 val no_orders : orders
 
+val reasoning_of_step :
+  order_step -> Llm_provider.Reasoning_effort.t option * bool option
+(** The level and the switch a request of the step carries. [none] is a level
+    to an official client. On an HTTP wire it is the switch turned off, which
+    each wire has its own way to say; sent as a level, a wire whose levels do
+    not include it would refuse it. *)
+
+val accounts_of_step : services:service list -> order_step -> service_accounts
+(** Which accounts are to answer a step: the ones it names itself, or else
+    those of its service. *)
+
 val lane_of_order : order -> lane_decl
 (** The lane a walk of the order takes: one lane step for each of its steps. *)
 

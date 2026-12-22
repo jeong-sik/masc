@@ -44,6 +44,11 @@ val turned_off_lane_candidates :
   dropped_bindings:(string * Runtime_config_error.drop_reason) list ->
   Runtime_schema.lane_decl list -> (string * string list) list
 (** For each lane that names one, the candidates the operator turned off. *)
+
+val steps_nobody_answers : Runtime_schema.orders -> (string * Runtime_service.t) list
+(** The steps no account is there to answer, each by its place in the file and
+    the service it names. *)
+
 val validate_runtime_max_context : Runtime_instance.t list -> (unit, Runtime_config_error.load_failure) result
 (** Refuse a runtime with no resolvable window, then a Claude Code runtime
     whose resolved window is below

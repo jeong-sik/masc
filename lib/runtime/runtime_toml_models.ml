@@ -482,6 +482,7 @@ let compaction_keep_ratio_opt_field ~(path : string) (tbl : Otoml.t)
 
 let sampling_capability_errors
       ~(path : string)
+      ~(described_at : string)
       ~(capabilities : Runtime_schema.model_capabilities option)
       ~(top_k : int option)
       ~(min_p : float option)
@@ -500,14 +501,14 @@ let sampling_capability_errors
       | Some false ->
         error
           (path ^ "." ^ key)
-          (Printf.sprintf "%s is set but %s.capabilities.supports-%s is false" key path key)
+          (Printf.sprintf "%s is set but %s.capabilities.supports-%s is false" key described_at key)
       | None ->
         error
           (path ^ "." ^ key)
           (Printf.sprintf
              "%s is set but %s.capabilities.supports-%s is not declared"
              key
-             path
+             described_at
              key)
     in
     let top_k_errors =
@@ -744,7 +745,7 @@ let parse_model_row ~(path : string) (id : string) (tbl : Otoml.t)
     let* compaction_keep_ratio = keep_ratio_result in
     let* agent_compaction_threshold = agent_compaction_result in
     let* explicit_context_cache_ttl_s = explicit_context_cache_ttl_s_result in
-    match sampling_capability_errors ~path ~capabilities ~top_k ~min_p with
+    match sampling_capability_errors ~path ~described_at:path ~capabilities ~top_k ~min_p with
     | _ :: _ as errors -> Error errors
     | [] ->
       let base_spec : Runtime_schema.model_spec =

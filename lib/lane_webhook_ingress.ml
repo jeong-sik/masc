@@ -59,16 +59,23 @@ let admission_error ~base_path ~connection ~now = function
       Log.Keeper.warn "webhook receipt storage failed: %s" (S.error_to_string error);
       Service_unavailable
 
+(* A retry was decided when it first arrived, so today's condition says nothing
+   about it. *)
+let arrival handoff (acceptance : S.acceptance) : External_activity.webhook =
+  match acceptance, handoff with
+  | Retained, S.Keep -> Kept
+  | Retained, Offer | Already_retained, (Offer | Keep) -> Received
+
 (* A delivery the operator's condition does not ask for is kept as evidence and
    rings no cable. The log names the receipt, never the payload. *)
 let handoff_of ~inbound ~payload =
   if Lane_webhook_condition.holds (B.deliver_when inbound) payload then S.Offer else S.Keep
 
 let report_kept ~(connection : B.connection) ~event_id = function
-  | S.Offer -> ()
-  | S.Keep ->
+  | External_activity.Kept ->
       Log.Keeper.info "webhook %s/%s kept %s without delivery: deliver_when does not hold"
         connection.installation_id connection.binding_id event_id
+  | Received | Rejected _ | Acknowledged _ | Not_dispatched | Unknown _ -> ()
 
 let accept_resolved_http ~allow_challenge ~resolve ~after_commit ~config ~now ~headers ~body =
   let* selected = resolve () |> Result.map_error binding_error in
@@ -114,9 +121,10 @@ let accept_resolved_http ~allow_challenge ~resolve ~after_commit ~config ~now ~h
           let* row,acceptance = S.admit ~config ~origin ~observed_at:now ~handoff
               ~source:(S.Sender authenticated.delivery) ~context:authenticated.context ~body
             |> Result.map_error (admission_error ~base_path ~connection ~now) in
+          let arrived = arrival handoff acceptance in
           External_activity_capture.webhook ~base_path ~connection
-            ~key:row.event_id ~at:row.observed_at ~receipt_id:row.event_id Received;
-          report_kept ~connection ~event_id:row.event_id handoff;
+            ~key:row.event_id ~at:row.observed_at ~receipt_id:row.event_id arrived;
+          report_kept ~connection ~event_id:row.event_id arrived;
           after_commit row;
           let receipt = {event_id=row.event_id;acceptance;handoff} in
           if Lane_webhook_wire.slack_form ~protocol:connection.protocol ~body
@@ -215,9 +223,10 @@ let poke ~config ~installation_id ~binding_id ~expected_source_revision ~can_tri
       S.admit ~config ~origin ~observed_at:now ~source:S.Test_signal ~context ~handoff ~body
       |> Result.map_error (admission_error ~base_path ~connection ~now)
     in
+    let arrived = arrival handoff acceptance in
     External_activity_capture.webhook ~base_path ~connection
-      ~key:row.event_id ~at:row.observed_at ~receipt_id:row.event_id Received;
-    report_kept ~connection ~event_id:row.event_id handoff;
+      ~key:row.event_id ~at:row.observed_at ~receipt_id:row.event_id arrived;
+    report_kept ~connection ~event_id:row.event_id arrived;
     offer ~config row;
     Ok { event_id = row.event_id; acceptance; handoff }
 

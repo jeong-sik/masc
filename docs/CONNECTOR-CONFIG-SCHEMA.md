@@ -668,7 +668,11 @@ status writers already attached to that thread. A later turn can set its own
 status. Even a replacement [stream stop](https://docs.slack.dev/reference/methods/chat.stopStream/)
 from an older turn preserves the last acknowledged status. This ordering is
 local to the process. Slack can reset a stream to `active` on [expiry](https://docs.slack.dev/ai/agent-sessions/).
-Closing a session leaves the underlying work running.
+Closing a session leaves the underlying work running. A turn that could
+not register while the app was being verified runs without session updates
+and streams. Ordinary replies and uploads still need a live authorization
+check on the original thread. An interrupted adapter can stop a stream
+queued behind another status call until its discard request goes on the wire.
 
 `app_context_changed` and `app_home_opened` update viewing context for a
 verified owner. Missing workspace or actor data cannot populate the cache.

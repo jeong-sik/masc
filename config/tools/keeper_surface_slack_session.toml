@@ -21,8 +21,9 @@ title); 'close' marks the session closed."""
 name = "title"
 type = "string"
 description = """
-New single-line title for the Slack agent session (1 to 120 characters). \
-Required when action is 'rename'; must be omitted when action is 'close'."""
+Required for 'rename'. Omit for 'close'. The title must be 1 to 200 \
+characters after whitespace is collapsed to a single line. MASC rejects \
+overlong renames and shortens only automatically generated initial titles."""
 
 [[params]]
 name = "channel_id"

@@ -9979,37 +9979,28 @@ direction = "Take the side of the sound engineer."
             self.assertEqual(terminal, expected_terminal, f"status {status_code!r}")
 
     def test_failed_commit_rolls_back_and_unwedges_store(self):
-        import sqlite3
-
-        class CommitFailProxy:
-            def __init__(self, conn):
-                self._conn = conn
-                self.fail_next_commit = True
-            @property
-            def in_transaction(self):
-                return self._conn.in_transaction
-            def execute(self, sql, *args, **kwargs):
-                if sql == "COMMIT" and self.fail_next_commit:
-                    self.fail_next_commit = False
-                    raise sqlite3.OperationalError("database is locked")
-                return self._conn.execute(sql, *args, **kwargs)
-            def __getattr__(self, name):
-                return getattr(self._conn, name)
-
-        proxy = CommitFailProxy(self.store.db)
-        real_db = self.store.db
-        self.store.db = proxy
+        db = self.store.db
+        # A rollback-journal reader lets the writer begin and change a row,
+        # then prevents it from upgrading to an exclusive lock at COMMIT.
+        self.assertEqual(db.execute("PRAGMA journal_mode=DELETE").fetchone()[0], "delete")
+        db.execute("PRAGMA busy_timeout=0")
+        reader = sqlite3.connect(self.store.db_path)
         try:
-            with self.assertRaises(sqlite3.OperationalError):
+            reader.execute("BEGIN")
+            reader.execute("SELECT key FROM meta").fetchall()
+            wrote = False
+            with self.assertRaises(sqlite3.OperationalError) as error:
                 with self.store.transaction():
-                    self.store.db.execute("INSERT OR REPLACE INTO meta(key, value) VALUES('probe', '1')")
-            # Transaction MUST have been rolled back so in_transaction is False and next tx succeeds!
-            self.assertFalse(real_db.in_transaction)
-            with self.store.transaction():
-                self.store.db.execute("INSERT OR REPLACE INTO meta(key, value) VALUES('probe', '2')")
-            self.assertEqual(self.store.get_meta("probe"), "2")
+                    db.execute("INSERT OR REPLACE INTO meta(key,value) VALUES('probe', '1')")
+                    wrote = True
+            self.assertTrue(wrote)
+            self.assertEqual(error.exception.sqlite_errorcode, sqlite3.SQLITE_BUSY)
+            self.assertFalse(db.in_transaction)
+            self.assertIsNone(self.store.get_meta("probe"))
         finally:
-            self.store.db = real_db
+            reader.close()
+        self.store.set_meta("probe", "2")
+        self.assertEqual(self.store.get_meta("probe"), "2")
 
         # Nested savepoint when inner failure already ended SQLite transaction must not mask error
         with self.assertRaisesRegex(RuntimeError, "inner boom"):

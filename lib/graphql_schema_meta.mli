@@ -40,6 +40,11 @@ val of_introspection_response : Yojson.Basic.t -> t
     @raise Invalid_argument if the response violates GraphQL introspection
     structure (e.g. a [NON_NULL] or [LIST] wrapper missing [ofType]). *)
 
+val coordinate_schema : t -> Graphql_hive_coordinates.schema
+(** The same types as {!Graphql_hive_coordinates.collect} reads them, for the
+    Hive usage report (RFC the-registry-knows-who-reads-each-field §3.4).
+    Build it once per schema. *)
+
 val sdl : t -> string
 (** Render canonical GraphQL SDL for all user-defined types (excluding [__*]
     introspection meta-types and built-in scalars [Boolean], [Float], [ID],

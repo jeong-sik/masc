@@ -184,6 +184,7 @@
   base64
   graphql
   graphql_parser
+  masc.graphql_hive_usage
   bigstringaf
   unix
   threads

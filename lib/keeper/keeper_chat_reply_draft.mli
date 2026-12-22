@@ -66,7 +66,8 @@ type delivery = private
 
 val delivery : t -> delivery
 (** Materialize the complete decision at [Run_finished]. An unsettled
-    server reply carries no files and no turn rating. Only nonblank text
+    server reply carries no files and no turn rating. A settled checkpoint
+    includes files produced by that run. Restarting retires them. Only nonblank text
     can own a response. [prefix_response] also permits the open provider
     response pinned at an unscoped settlement, while it is still current.
     An append-only surface must compare the exact wire prefix before reuse.

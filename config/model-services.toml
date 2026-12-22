@@ -19,6 +19,9 @@
 # [own-server.account] is that table for a server connected by its address.
 
 # --- Official clients: they answer on the login they keep -------------------
+#
+# `max-concurrent` counts the internal jobs and the forks a client runs at once.
+# A Keeper's own turn is not counted.
 
 [services.claude-code]
 first-step = { model = "claude-opus-5-6", effort = "high" }
@@ -26,6 +29,7 @@ first-step = { model = "claude-opus-5-6", effort = "high" }
 [services.claude-code.account]
 protocol = "claude-code"
 command = "claude"
+max-concurrent = 2
 
 [services.codex]
 first-step = { model = "gpt-6.2-sol", effort = "medium" }
@@ -33,6 +37,7 @@ first-step = { model = "gpt-6.2-sol", effort = "medium" }
 [services.codex.account]
 protocol = "codex-app-server"
 command = "codex"
+max-concurrent = 2
 
 [services.kimi_code]
 first-step = { model = "kimi-code/k3.1-pro" }
@@ -49,6 +54,7 @@ models = [
 protocol = "acp"
 driver = "kimi_code"
 command = "kimi"
+max-concurrent = 2
 
 # The windows and levels are those of Meta's model page
 # (dev.meta.ai/docs/choose-a-model, read 2026-12-22).
@@ -64,6 +70,7 @@ models = [
 protocol = "acp"
 driver = "muse_code"
 command = "muse"
+max-concurrent = 2
 
 # Antigravity has one model id for each level, so its steps state no effort.
 [services.antigravity]
@@ -84,6 +91,7 @@ models = [
 protocol = "acp"
 driver = "antigravity"
 command = "agy"
+max-concurrent = 2
 
 [services.antigravity.account.credentials]
 type = "file"
@@ -102,6 +110,7 @@ models = [
 protocol = "acp"
 driver = "grok_build"
 command = "grok"
+max-concurrent = 2
 
 [services.mistral_vibe]
 first-step = { model = "mistral-medium-3.5" }
@@ -114,6 +123,7 @@ protocol = "acp"
 driver = "mistral_vibe"
 command = "vibe-acp"
 strip-env = ["MISTRAL_API_KEY"]
+max-concurrent = 2
 
 # --- Subscriptions called over HTTP with a key ------------------------------
 #

@@ -1355,7 +1355,7 @@ let with_waiting_passive run =
     Keeper_chat_store.load_all ~base_dir ~keeper_name:"luna"
     |> List.map (fun (entry : Keeper_chat_store.chat_message) -> entry.content)
   in
-  run ~base_dir ~path ~submit ~pending ~contents;
+  run ~base_dir ~ingress ~path ~submit ~pending ~contents;
   fun () ->
     check int "no wake" 0 (queued_for_luna ~base_dir);
     check (list string) "no unresolved receipt" [] (pending ())
@@ -1363,7 +1363,7 @@ let with_waiting_passive run =
 
 let test_passive_waits_for_a_readable_log () =
   let module Inbox = Keeper_discord_passive_inbox in
-  with_waiting_passive @@ fun ~base_dir ~path ~submit ~pending ~contents ->
+  with_waiting_passive @@ fun ~base_dir ~ingress:_ ~path ~submit ~pending ~contents ->
   let marker = "masked-on-arrival" and later = "masked-before-admission" in
   let env = Filename.concat
       (Keeper_secret_projection.secret_root ~base_path:base_dir ~keeper_name:"luna") "env" in
@@ -1407,10 +1407,131 @@ let test_passive_waits_for_a_readable_log () =
   | _ -> fail "expected the first redacted message exactly once"
 ;;
 
+let test_passive_retry_cannot_change_producer () =
+  with_waiting_passive @@ fun ~base_dir ~ingress ~path ~submit ~pending ~contents ->
+  let message_id = "9301" in
+  let message content = file_message ~message_id ~content [] in
+  let _, _, _, menu = model_control_fixture () in
+  let select ~model_choice:_ ~delivery:_ = fail "a passive retry selected a model" in
+  let post ~authorize:_ ~channel_id:_ ~reply_to_message_id:_ ~content:_ =
+    fail "a passive retry posted a reply" in
+  let models : G.model_routing = { menu; select; post } in
+  let ping content =
+    match message ("<@" ^ discord_bot_id ^ "> " ^ content) with
+    | Discord_gateway_client.Message_create created ->
+      G.For_testing.submit_triggered_event ~models ingress ~base_dir ~dispatch_for_delivery:no_turn
+        (Discord_gateway_client.Message_create
+           { created with mentions_bot = true; explicit_mentions_bot = true })
+    | _ -> fail "expected a Discord message"
+  in
+  let bind unmentioned =
+    match State.bind_target ~target:(Channel "8123") ~keeper_name:"luna"
+            ~stance:{ trigger = None; unmentioned } ~actor_name:"test" with
+    | Ok _ -> ()
+    | Error detail -> fail detail
+  in
+  write_file path "{broken}\n";
+  submit (message "first body");
+  check (list string) "first candidate retained" ["luna"] (pending ());
+  ping "/model changed";
+  write_file path "";
+  ping "/model changed";
+  ping "edited into a question";
+  drain_luna ingress;
+  check bool "no model control claim" false (Server_discord_model_menu.claimed menu ~message_id);
+  check (list string) "a ping cannot introduce an original" [] (recorded_message_ids ~base_dir);
+  bind Wake;
+  submit (message "edited into a wake");
+  drain_luna ingress;
+  check int "no stimulus for the held ID" 0 (queued_for_luna ~base_dir);
+  check (list string) "no wake admission" [] (recorded_message_ids ~base_dir);
+  check (list string) "no wake projection" [] (contents ());
+  check (list string) "the passive candidate survived both retries" ["luna"] (pending ());
+  bind Passive;
+  G.replay_pending_passive ~base_dir;
+  check (list string) "one original" [message_id] (recorded_message_ids ~base_dir);
+  check (list string) "only the first body" ["first body"] (contents ())
+;;
+
+let test_queued_wake_cannot_outlive_the_passive_claim () =
+  with_waiting_passive @@ fun ~base_dir ~ingress ~path ~submit ~pending ~contents ->
+  let message content = file_message ~message_id:"9301" ~content [] in
+  write_file path "{broken}\n";
+  submit (message "held");
+  check (list string) "first candidate retained" ["luna"] (pending ());
+  write_file path "";
+  (match State.bind_target ~target:(Channel "8123") ~keeper_name:"luna"
+           ~stance:{ trigger = None; unmentioned = Wake } ~actor_name:"test" with
+   | Ok _ -> ()
+   | Error detail -> fail detail);
+  let release, resume = Eio.Promise.create () in
+  (match Connector_ingress_lane.submit ingress
+           ~lane:(Connector_ingress_lane.Keeper_lane "luna")
+           ~event_id:{ source = "test"; opaque_id = "hold" }
+           (fun () -> Eio.Promise.await release) with
+   | Ok () -> ()
+   | Error error -> fail (Connector_ingress_lane.submit_error_to_string error));
+  Fun.protect ~finally:(fun () -> Eio.Promise.resolve resume ()) (fun () ->
+    submit (message "edited into a wake");
+    G.replay_pending_passive ~base_dir;
+    check (list string) "maintenance retires the revoked claim" [] (pending ()));
+  drain_luna ingress;
+  check (list string) "the queued edit cannot become an original" [] (recorded_message_ids ~base_dir);
+  check (list string) "no projection after revocation" [] (contents ())
+;;
+
+let test_prior_question_survives_a_waiting_passive_retry () =
+  with_waiting_passive @@ fun ~base_dir ~ingress ~path ~submit ~pending ~contents ->
+  let message content = file_message ~message_id:"9301" ~content [] in
+  let turns = ref [] in
+  let dispatch_for_delivery _delivery ~channel:_ ~channel_user_id:_
+      ~channel_user_name:_ ~channel_workspace_id:_ ~keeper_name:_
+      ~idempotency_key:_ ~metadata:_ ~content =
+    turns := content :: !turns;
+    Gate_protocol.Reply { content = ""; structured = None; stats = None; message_request = None }
+  in
+  let trigger = G.For_testing.submit_triggered_event ~deliver:ignore ingress ~base_dir
+      ~dispatch_for_delivery in
+  trigger (message "the original question");
+  drain_luna ingress;
+  let log = In_channel.with_open_bin path In_channel.input_all in
+  write_file path (String.trim log);
+  submit (message "passive retry");
+  check (list string) "waiting for the complete log" ["luna"] (pending ());
+  write_file path log;
+  trigger (message "edited question");
+  drain_luna ingress;
+  G.replay_pending_passive ~base_dir;
+  check (list string) "only the admitted question reaches the gate"
+    ["the original question"; "the original question"] !turns;
+  check string "no second admission" log (In_channel.with_open_bin path In_channel.input_all);
+  check (list string) "no passive projection" [] (contents ())
+;;
+
+let test_passive_waits_for_owner_evidence () =
+  with_waiting_passive @@ fun ~base_dir ~ingress:_ ~path ~submit ~pending ~contents ->
+  let keeper_name = "luna" in
+  let metadata = Filename.concat (Common.keepers_runtime_dir_of_base ~base_path:base_dir)
+      (Keeper_runtime_root_entry.keeper_basename ~keeper_name Metadata) in
+  let original = In_channel.with_open_bin metadata In_channel.input_all in
+  write_file path "{broken}\n";
+  submit (file_message ~message_id:"9301" ~content:"first body" []);
+  write_file path "";
+  write_file metadata "{broken}\n";
+  (match Keeper_discord_passive_inbox.replay ~base_path:base_dir ~keeper_name ~scope:All with
+   | Error _ -> ()
+   | Ok () -> fail "history replay could not confirm the owner");
+  check (list string) "cannot admit under an unknown owner" [] (recorded_message_ids ~base_dir);
+  check (list string) "a metadata read failure is retryable" ["luna"] (pending ());
+  write_file metadata original;
+  G.replay_pending_passive ~base_dir;
+  check (list string) "the original survives metadata recovery" ["first body"] (contents ())
+;;
+
 let test_passive_waits_for_the_original_tail () =
   let module Inbox = Keeper_discord_passive_inbox in
   let exercise ~changed_author =
-    with_waiting_passive @@ fun ~base_dir ~path ~submit ~pending ~contents ->
+    with_waiting_passive @@ fun ~base_dir ~ingress:_ ~path ~submit ~pending ~contents ->
     let db = Inbox.For_testing.path ~base_path:base_dir in
     Fs_compat.mkdir_p db;
     let message content = file_message ~message_id:"9301" ~content [] in
@@ -1440,7 +1561,7 @@ let test_passive_waits_for_the_original_tail () =
 
 let test_deferred_passive_obeys_revocation_and_purge () =
   let exercise ~purge =
-    with_waiting_passive @@ fun ~base_dir ~path ~submit ~pending ~contents ->
+    with_waiting_passive @@ fun ~base_dir ~ingress:_ ~path ~submit ~pending ~contents ->
     write_file path "{broken}\n";
     submit (file_message ~message_id:"9301" ~content:"not admitted" []);
     check (list string) "one waiting message" ["luna"] (pending ());
@@ -2523,6 +2644,14 @@ let () =
             test_unstored_passive_requires_original_sender_and_parent
         ; test_case "a passive message waits for readable attention" `Quick
             test_passive_waits_for_a_readable_log
+        ; test_case "a held passive message cannot become a turn, menu or wake" `Quick
+            test_passive_retry_cannot_change_producer
+        ; test_case "a queued wake cannot claim a retired passive message" `Quick
+            test_queued_wake_cannot_outlive_the_passive_claim
+        ; test_case "a repaired question predates a held passive retry" `Quick
+            test_prior_question_survives_a_waiting_passive_retry
+        ; test_case "a passive retry waits for readable owner evidence" `Quick
+            test_passive_waits_for_owner_evidence
         ; test_case "a repaired tail restores only the original author and body" `Quick
             test_passive_waits_for_the_original_tail
         ; test_case "a deferred passive admission respects revocation and purge" `Quick

@@ -35,6 +35,22 @@ type attention =
 val event_id : conversation_id:string -> message_id:string -> item -> string
 (** Identity shared by the transcript and ingress replay for this item. *)
 
+type active_admission = May_record | Confirm_only
+type active_message
+
+val active_message :
+  base_path:string -> keeper_name:string -> conversation_id:string -> message_id:string ->
+  active_message
+(** Capture the message identity and any passive claim before a wake is
+    queued or a triggered delivery waits on a channel lookup. *)
+
+val with_active_admission :
+  active_message -> (active_admission -> 'a) -> 'a
+(** Serialize the decision and attention write for a turn or wake with
+    passive receipt and replay. A message held at either point permits only
+    recovery of an existing original. Dispatch, transcript writes and replies
+    run after the callback returns, as they can themselves require replay. *)
+
 val until_purged : base_path:string -> keeper_name:string -> (unit -> bool)
 (** Capture the current local transcript lifetime. A successful purge invalidates
     outstanding admission callbacks even when the Keeper name is reused. *)

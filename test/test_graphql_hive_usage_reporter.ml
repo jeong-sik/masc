@@ -801,6 +801,23 @@ let failure_name = function
 (* RFC §3.4 "상태": when collecting began, the oldest record Hive does not
    have (the batch in flight and the items being prepared included), the
    last counted 200 and the answer that holds the mode. *)
+(* A character that crosses the bound is left out whole. *)
+let test_a_cut_answer_is_utf_8 () =
+  let hive, reporter = make () in
+  hive.answer <- (fun _ -> response 401 (String.make 511 'a' ^ "가"));
+  add_ids reporter [ 1 ];
+  tick reporter;
+  match (R.status reporter).last_failure with
+  | None -> Alcotest.fail "expected a failure"
+  | Some { R.at = _; failure } ->
+    let text = R.failure_to_string failure in
+    Alcotest.(check bool) "valid UTF-8" true (String.is_valid_utf_8 text);
+    Alcotest.(check bool)
+      "ends at the last whole character"
+      true
+      (String.ends_with ~suffix:(String.make 511 'a') text)
+;;
+
 let test_status () =
   let hive, reporter = make () in
   let status () = R.status reporter in
@@ -828,11 +845,16 @@ let test_status () =
   hive.during <- ignore;
   hive.clock <- 5.;
   add_ids reporter [ 3 ];
-  hive.yield <- (fun () -> seen := (status ()).oldest_unsent_at);
+  let held = ref 0 in
+  hive.yield
+  <- (fun () ->
+      seen := (status ()).oldest_unsent_at;
+      held := (status ()).buffered);
   hive.answer <- (fun _ -> response 503 "");
   hive.clock <- 6.;
   tick reporter;
   Alcotest.(check (option (float 0.))) "an item being prepared counts" (Some 5.) !seen;
+  Alcotest.(check int) "and is in the buffered count" 1 !held;
   check_oldest "returned to the front" (Some 5.);
   Alcotest.check failed "5xx" (Some (6., "retry 503")) (failure ());
   Alcotest.(check (option (float 0.))) "success kept" (Some 4.) (status ()).last_success_at;
@@ -978,6 +1000,7 @@ let () =
         ; Alcotest.test_case "a batch stays under the report limit" `Quick
             test_batch_stays_under_the_report_limit
         ; Alcotest.test_case "the status read" `Quick test_status
+        ; Alcotest.test_case "a cut answer is UTF-8" `Quick test_a_cut_answer_is_utf_8
         ] )
     ; ( "report"
       , [ Alcotest.test_case "body shape" `Quick test_report_shape

@@ -161,10 +161,14 @@ plan_model_step() {
 connect_model() {
   local service="$WIZARD_PROVIDER" status=0 found here
   if [ -z "$service" ]; then
-    found=$("$DEST" models found --base-path "$BASE_PATH" --port "$MASC_PORT") || { warn "$found"; return 1; }
+    # A refusal is JSON as well, and says why.
+    found=$("$DEST" models found --base-path "$BASE_PATH" --port "$MASC_PORT") || true
     here=$(printf '%s' "$found" | python3 -c '
 import json, sys
-here = [row for row in json.load(sys.stdin)["found"] if row["source"] != "LOCAL_SERVER"]
+answer = json.load(sys.stdin)
+if "error" in answer:
+    sys.exit("warn: " + answer["error"])
+here = [row for row in answer["found"] if row["source"] != "LOCAL_SERVER"]
 print(here[0]["service"] if len(here) == 1 else "")
 print(", ".join(row["label"] for row in here) or "no login and no key")') || return 1
     log "found here: ${here#*$'\n'}"

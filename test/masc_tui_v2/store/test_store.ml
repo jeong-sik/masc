@@ -171,7 +171,7 @@ let has_sync_streams cmds =
       | Cmd.Set_bearer_token _ | Cmd.Reset_bearer_token_to_default | Cmd.Update_workspace_guard _
       | Cmd.Voice_cmd _
       | Cmd.Copy_clipboard _
-      | Cmd.Render_memory_diagram _ | Cmd.Cancel_memory_diagram | Cmd.Fetch_artifact_and_copy _ | Cmd.Export_artifact _ | Cmd.Upload_attachment_file _ | Cmd.Paste_clipboard_image _ | Cmd.Fetch_inspector_image _ | Cmd.Export_attachment _ | Cmd.Play_media _ | Cmd.Stop_media_playback | Cmd.Open_memory_postcard _ | Cmd.Open_external_url _
+      | Cmd.Render_memory_diagram _ | Cmd.Cancel_memory_diagram | Cmd.Hang_up_models | Cmd.Fetch_artifact_and_copy _ | Cmd.Export_artifact _ | Cmd.Upload_attachment_file _ | Cmd.Paste_clipboard_image _ | Cmd.Fetch_inspector_image _ | Cmd.Export_attachment _ | Cmd.Play_media _ | Cmd.Stop_media_playback | Cmd.Open_memory_postcard _ | Cmd.Open_external_url _
       | Cmd.Open_editor_escape_hatch _ | Cmd.Open_terminal_program _
       | Cmd.Start_local_server
       | Cmd.Restart_tui
@@ -193,7 +193,7 @@ let has_quit cmds =
       | Cmd.Set_bearer_token _ | Cmd.Reset_bearer_token_to_default | Cmd.Update_workspace_guard _
       | Cmd.Voice_cmd _
       | Cmd.Copy_clipboard _
-      | Cmd.Render_memory_diagram _ | Cmd.Cancel_memory_diagram | Cmd.Fetch_artifact_and_copy _ | Cmd.Export_artifact _ | Cmd.Upload_attachment_file _ | Cmd.Paste_clipboard_image _ | Cmd.Fetch_inspector_image _ | Cmd.Export_attachment _ | Cmd.Play_media _ | Cmd.Stop_media_playback | Cmd.Open_memory_postcard _ | Cmd.Open_external_url _
+      | Cmd.Render_memory_diagram _ | Cmd.Cancel_memory_diagram | Cmd.Hang_up_models | Cmd.Fetch_artifact_and_copy _ | Cmd.Export_artifact _ | Cmd.Upload_attachment_file _ | Cmd.Paste_clipboard_image _ | Cmd.Fetch_inspector_image _ | Cmd.Export_attachment _ | Cmd.Play_media _ | Cmd.Stop_media_playback | Cmd.Open_memory_postcard _ | Cmd.Open_external_url _
       | Cmd.Open_editor_escape_hatch _ | Cmd.Open_terminal_program _
       | Cmd.Start_local_server
       | Cmd.Restart_tui ->
@@ -391,7 +391,7 @@ let test_three_channel_separation () =
         | Cmd.Set_bearer_token _ | Cmd.Reset_bearer_token_to_default | Cmd.Update_workspace_guard _
         | Cmd.Voice_cmd _
         | Cmd.Copy_clipboard _
-        | Cmd.Render_memory_diagram _ | Cmd.Cancel_memory_diagram | Cmd.Fetch_artifact_and_copy _ | Cmd.Export_artifact _ | Cmd.Upload_attachment_file _ | Cmd.Paste_clipboard_image _ | Cmd.Fetch_inspector_image _ | Cmd.Export_attachment _ | Cmd.Play_media _ | Cmd.Stop_media_playback | Cmd.Open_memory_postcard _ | Cmd.Open_external_url _
+        | Cmd.Render_memory_diagram _ | Cmd.Cancel_memory_diagram | Cmd.Hang_up_models | Cmd.Fetch_artifact_and_copy _ | Cmd.Export_artifact _ | Cmd.Upload_attachment_file _ | Cmd.Paste_clipboard_image _ | Cmd.Fetch_inspector_image _ | Cmd.Export_attachment _ | Cmd.Play_media _ | Cmd.Stop_media_playback | Cmd.Open_memory_postcard _ | Cmd.Open_external_url _
         | Cmd.Open_editor_escape_hatch _ | Cmd.Open_terminal_program _
         | Cmd.Start_local_server
         | Cmd.Restart_tui
@@ -425,7 +425,7 @@ let test_three_channel_separation () =
         | Cmd.Set_bearer_token _ | Cmd.Reset_bearer_token_to_default | Cmd.Update_workspace_guard _
         | Cmd.Voice_cmd _
         | Cmd.Copy_clipboard _
-        | Cmd.Render_memory_diagram _ | Cmd.Cancel_memory_diagram | Cmd.Fetch_artifact_and_copy _ | Cmd.Export_artifact _ | Cmd.Upload_attachment_file _ | Cmd.Paste_clipboard_image _ | Cmd.Fetch_inspector_image _ | Cmd.Export_attachment _ | Cmd.Play_media _ | Cmd.Stop_media_playback | Cmd.Open_memory_postcard _ | Cmd.Open_external_url _
+        | Cmd.Render_memory_diagram _ | Cmd.Cancel_memory_diagram | Cmd.Hang_up_models | Cmd.Fetch_artifact_and_copy _ | Cmd.Export_artifact _ | Cmd.Upload_attachment_file _ | Cmd.Paste_clipboard_image _ | Cmd.Fetch_inspector_image _ | Cmd.Export_attachment _ | Cmd.Play_media _ | Cmd.Stop_media_playback | Cmd.Open_memory_postcard _ | Cmd.Open_external_url _
         | Cmd.Open_editor_escape_hatch _ | Cmd.Open_terminal_program _
         | Cmd.Start_local_server
         | Cmd.Restart_tui
@@ -1299,7 +1299,7 @@ let test_workspace_mismatch_recovery () =
         | Cmd.Sync_streams _
         | Cmd.Voice_cmd _
         | Cmd.Copy_clipboard _
-        | Cmd.Render_memory_diagram _ | Cmd.Cancel_memory_diagram | Cmd.Fetch_artifact_and_copy _ | Cmd.Export_artifact _ | Cmd.Upload_attachment_file _ | Cmd.Paste_clipboard_image _ | Cmd.Fetch_inspector_image _ | Cmd.Export_attachment _ | Cmd.Play_media _ | Cmd.Stop_media_playback | Cmd.Open_memory_postcard _ | Cmd.Open_external_url _
+        | Cmd.Render_memory_diagram _ | Cmd.Cancel_memory_diagram | Cmd.Hang_up_models | Cmd.Fetch_artifact_and_copy _ | Cmd.Export_artifact _ | Cmd.Upload_attachment_file _ | Cmd.Paste_clipboard_image _ | Cmd.Fetch_inspector_image _ | Cmd.Export_attachment _ | Cmd.Play_media _ | Cmd.Stop_media_playback | Cmd.Open_memory_postcard _ | Cmd.Open_external_url _
         | Cmd.Open_editor_escape_hatch _ | Cmd.Open_terminal_program _
         | Cmd.Start_local_server
         | Cmd.Restart_tui
@@ -1961,7 +1961,7 @@ let test_verifier_regressions () =
         | Cmd.Set_bearer_token _ | Cmd.Reset_bearer_token_to_default | Cmd.Update_workspace_guard _
         | Cmd.Voice_cmd _
         | Cmd.Copy_clipboard _
-        | Cmd.Render_memory_diagram _ | Cmd.Cancel_memory_diagram | Cmd.Fetch_artifact_and_copy _ | Cmd.Export_artifact _ | Cmd.Upload_attachment_file _ | Cmd.Paste_clipboard_image _ | Cmd.Fetch_inspector_image _ | Cmd.Export_attachment _ | Cmd.Play_media _ | Cmd.Stop_media_playback | Cmd.Open_memory_postcard _ | Cmd.Open_external_url _
+        | Cmd.Render_memory_diagram _ | Cmd.Cancel_memory_diagram | Cmd.Hang_up_models | Cmd.Fetch_artifact_and_copy _ | Cmd.Export_artifact _ | Cmd.Upload_attachment_file _ | Cmd.Paste_clipboard_image _ | Cmd.Fetch_inspector_image _ | Cmd.Export_attachment _ | Cmd.Play_media _ | Cmd.Stop_media_playback | Cmd.Open_memory_postcard _ | Cmd.Open_external_url _
         | Cmd.Open_editor_escape_hatch _ | Cmd.Open_terminal_program _
         | Cmd.Start_local_server
         | Cmd.Restart_tui
@@ -2254,7 +2254,7 @@ let test_verifier_regressions () =
     | Cmd.Set_bearer_token _ | Cmd.Reset_bearer_token_to_default | Cmd.Update_workspace_guard _
     | Cmd.Voice_cmd _
     | Cmd.Copy_clipboard _
-    | Cmd.Render_memory_diagram _ | Cmd.Cancel_memory_diagram | Cmd.Fetch_artifact_and_copy _ | Cmd.Export_artifact _ | Cmd.Upload_attachment_file _ | Cmd.Paste_clipboard_image _ | Cmd.Fetch_inspector_image _ | Cmd.Export_attachment _ | Cmd.Play_media _ | Cmd.Stop_media_playback | Cmd.Open_memory_postcard _ | Cmd.Open_external_url _
+    | Cmd.Render_memory_diagram _ | Cmd.Cancel_memory_diagram | Cmd.Hang_up_models | Cmd.Fetch_artifact_and_copy _ | Cmd.Export_artifact _ | Cmd.Upload_attachment_file _ | Cmd.Paste_clipboard_image _ | Cmd.Fetch_inspector_image _ | Cmd.Export_attachment _ | Cmd.Play_media _ | Cmd.Stop_media_playback | Cmd.Open_memory_postcard _ | Cmd.Open_external_url _
     | Cmd.Open_editor_escape_hatch _ | Cmd.Open_terminal_program _
     | Cmd.Start_local_server
     | Cmd.Restart_tui
@@ -2424,7 +2424,7 @@ let test_verifier_regressions () =
         | Cmd.Set_bearer_token _ | Cmd.Reset_bearer_token_to_default | Cmd.Update_workspace_guard _
         | Cmd.Voice_cmd _
         | Cmd.Copy_clipboard _
-        | Cmd.Render_memory_diagram _ | Cmd.Cancel_memory_diagram | Cmd.Fetch_artifact_and_copy _ | Cmd.Export_artifact _ | Cmd.Upload_attachment_file _ | Cmd.Paste_clipboard_image _ | Cmd.Fetch_inspector_image _ | Cmd.Export_attachment _ | Cmd.Play_media _ | Cmd.Stop_media_playback | Cmd.Open_memory_postcard _ | Cmd.Open_external_url _
+        | Cmd.Render_memory_diagram _ | Cmd.Cancel_memory_diagram | Cmd.Hang_up_models | Cmd.Fetch_artifact_and_copy _ | Cmd.Export_artifact _ | Cmd.Upload_attachment_file _ | Cmd.Paste_clipboard_image _ | Cmd.Fetch_inspector_image _ | Cmd.Export_attachment _ | Cmd.Play_media _ | Cmd.Stop_media_playback | Cmd.Open_memory_postcard _ | Cmd.Open_external_url _
         | Cmd.Open_editor_escape_hatch _ | Cmd.Open_terminal_program _
         | Cmd.Start_local_server
         | Cmd.Restart_tui
@@ -2563,7 +2563,7 @@ let test_round1_settings_and_overlay_transitions () =
         | Cmd.Set_bearer_token _ | Cmd.Reset_bearer_token_to_default | Cmd.Update_workspace_guard _
         | Cmd.Voice_cmd _
         | Cmd.Copy_clipboard _
-        | Cmd.Render_memory_diagram _ | Cmd.Cancel_memory_diagram | Cmd.Fetch_artifact_and_copy _ | Cmd.Export_artifact _ | Cmd.Upload_attachment_file _ | Cmd.Paste_clipboard_image _ | Cmd.Fetch_inspector_image _ | Cmd.Export_attachment _ | Cmd.Play_media _ | Cmd.Stop_media_playback | Cmd.Open_memory_postcard _ | Cmd.Open_external_url _
+        | Cmd.Render_memory_diagram _ | Cmd.Cancel_memory_diagram | Cmd.Hang_up_models | Cmd.Fetch_artifact_and_copy _ | Cmd.Export_artifact _ | Cmd.Upload_attachment_file _ | Cmd.Paste_clipboard_image _ | Cmd.Fetch_inspector_image _ | Cmd.Export_attachment _ | Cmd.Play_media _ | Cmd.Stop_media_playback | Cmd.Open_memory_postcard _ | Cmd.Open_external_url _
         | Cmd.Open_editor_escape_hatch _ | Cmd.Open_terminal_program _
         | Cmd.Start_local_server
         | Cmd.Restart_tui
@@ -2669,7 +2669,7 @@ let test_round2_store_regressions () =
         | Cmd.Set_bearer_token _ | Cmd.Reset_bearer_token_to_default | Cmd.Update_workspace_guard _
         | Cmd.Voice_cmd _
         | Cmd.Copy_clipboard _
-        | Cmd.Render_memory_diagram _ | Cmd.Cancel_memory_diagram | Cmd.Fetch_artifact_and_copy _ | Cmd.Export_artifact _ | Cmd.Upload_attachment_file _ | Cmd.Paste_clipboard_image _ | Cmd.Fetch_inspector_image _ | Cmd.Export_attachment _ | Cmd.Play_media _ | Cmd.Stop_media_playback | Cmd.Open_memory_postcard _ | Cmd.Open_external_url _
+        | Cmd.Render_memory_diagram _ | Cmd.Cancel_memory_diagram | Cmd.Hang_up_models | Cmd.Fetch_artifact_and_copy _ | Cmd.Export_artifact _ | Cmd.Upload_attachment_file _ | Cmd.Paste_clipboard_image _ | Cmd.Fetch_inspector_image _ | Cmd.Export_attachment _ | Cmd.Play_media _ | Cmd.Stop_media_playback | Cmd.Open_memory_postcard _ | Cmd.Open_external_url _
         | Cmd.Open_editor_escape_hatch _ | Cmd.Open_terminal_program _
         | Cmd.Start_local_server
         | Cmd.Restart_tui
@@ -3133,7 +3133,7 @@ let test_v25_data_pipeline_and_settings_2pane () =
         | Cmd.Http_post_stream _ | Cmd.Sync_streams _
         | Cmd.Open_keeper_gift_windows _
         | Cmd.Set_bearer_token _ | Cmd.Reset_bearer_token_to_default | Cmd.Update_workspace_guard _ | Cmd.Voice_cmd _
-        | Cmd.Copy_clipboard _ | Cmd.Render_memory_diagram _ | Cmd.Cancel_memory_diagram | Cmd.Fetch_artifact_and_copy _ | Cmd.Export_artifact _ | Cmd.Upload_attachment_file _ | Cmd.Paste_clipboard_image _ | Cmd.Fetch_inspector_image _ | Cmd.Export_attachment _ | Cmd.Play_media _ | Cmd.Stop_media_playback | Cmd.Open_memory_postcard _ | Cmd.Open_external_url _
+        | Cmd.Copy_clipboard _ | Cmd.Render_memory_diagram _ | Cmd.Cancel_memory_diagram | Cmd.Hang_up_models | Cmd.Fetch_artifact_and_copy _ | Cmd.Export_artifact _ | Cmd.Upload_attachment_file _ | Cmd.Paste_clipboard_image _ | Cmd.Fetch_inspector_image _ | Cmd.Export_attachment _ | Cmd.Play_media _ | Cmd.Stop_media_playback | Cmd.Open_memory_postcard _ | Cmd.Open_external_url _
         | Cmd.Open_editor_escape_hatch _ | Cmd.Open_terminal_program _ | Cmd.Start_local_server
         | Cmd.Restart_tui | Cmd.Quit _ ->
             false)
@@ -3547,7 +3547,7 @@ let test_v25_data_pipeline_and_settings_2pane () =
         | Cmd.Http_post_stream _ | Cmd.Sync_streams _
         | Cmd.Open_keeper_gift_windows _
         | Cmd.Set_bearer_token _ | Cmd.Reset_bearer_token_to_default | Cmd.Update_workspace_guard _ | Cmd.Voice_cmd _
-        | Cmd.Copy_clipboard _ | Cmd.Render_memory_diagram _ | Cmd.Cancel_memory_diagram | Cmd.Fetch_artifact_and_copy _ | Cmd.Export_artifact _ | Cmd.Upload_attachment_file _ | Cmd.Paste_clipboard_image _ | Cmd.Fetch_inspector_image _ | Cmd.Export_attachment _ | Cmd.Play_media _ | Cmd.Stop_media_playback | Cmd.Open_memory_postcard _ | Cmd.Open_external_url _
+        | Cmd.Copy_clipboard _ | Cmd.Render_memory_diagram _ | Cmd.Cancel_memory_diagram | Cmd.Hang_up_models | Cmd.Fetch_artifact_and_copy _ | Cmd.Export_artifact _ | Cmd.Upload_attachment_file _ | Cmd.Paste_clipboard_image _ | Cmd.Fetch_inspector_image _ | Cmd.Export_attachment _ | Cmd.Play_media _ | Cmd.Stop_media_playback | Cmd.Open_memory_postcard _ | Cmd.Open_external_url _
         | Cmd.Open_editor_escape_hatch _ | Cmd.Open_terminal_program _ | Cmd.Start_local_server
         | Cmd.Restart_tui | Cmd.Quit _ ->
             false)
@@ -4131,7 +4131,7 @@ let test_p0_actions_settings_safety_and_wired_cmds () =
         | Cmd.Open_keeper_gift_windows _
         | Cmd.Set_bearer_token _ | Cmd.Reset_bearer_token_to_default | Cmd.Update_workspace_guard _ | Cmd.Voice_cmd _
         | Cmd.Copy_clipboard _ | Cmd.Render_memory_diagram _
-        | Cmd.Cancel_memory_diagram | Cmd.Fetch_artifact_and_copy _
+        | Cmd.Cancel_memory_diagram | Cmd.Hang_up_models | Cmd.Fetch_artifact_and_copy _
         | Cmd.Export_artifact _ | Cmd.Upload_attachment_file _ | Cmd.Paste_clipboard_image _ | Cmd.Fetch_inspector_image _ | Cmd.Export_attachment _ | Cmd.Play_media _ | Cmd.Stop_media_playback | Cmd.Open_memory_postcard _ | Cmd.Open_external_url _
         | Cmd.Open_editor_escape_hatch _ | Cmd.Open_terminal_program _ | Cmd.Start_local_server
         | Cmd.Restart_tui | Cmd.Quit _ ->
@@ -6981,7 +6981,7 @@ let test_p1_work_inbox_ask_approval_sync () =
         | Cmd.Set_bearer_token _ | Cmd.Reset_bearer_token_to_default | Cmd.Update_workspace_guard _
         | Cmd.Voice_cmd _
         | Cmd.Copy_clipboard _
-        | Cmd.Render_memory_diagram _ | Cmd.Cancel_memory_diagram | Cmd.Fetch_artifact_and_copy _ | Cmd.Export_artifact _ | Cmd.Upload_attachment_file _ | Cmd.Paste_clipboard_image _ | Cmd.Fetch_inspector_image _ | Cmd.Export_attachment _ | Cmd.Play_media _ | Cmd.Stop_media_playback | Cmd.Open_memory_postcard _ | Cmd.Open_external_url _
+        | Cmd.Render_memory_diagram _ | Cmd.Cancel_memory_diagram | Cmd.Hang_up_models | Cmd.Fetch_artifact_and_copy _ | Cmd.Export_artifact _ | Cmd.Upload_attachment_file _ | Cmd.Paste_clipboard_image _ | Cmd.Fetch_inspector_image _ | Cmd.Export_attachment _ | Cmd.Play_media _ | Cmd.Stop_media_playback | Cmd.Open_memory_postcard _ | Cmd.Open_external_url _
         | Cmd.Open_editor_escape_hatch _ | Cmd.Open_terminal_program _
         | Cmd.Start_local_server
         | Cmd.Restart_tui
@@ -7035,7 +7035,7 @@ let test_p1_work_inbox_ask_approval_sync () =
         | Cmd.Open_keeper_gift_windows _
         | Cmd.Set_bearer_token _ | Cmd.Reset_bearer_token_to_default | Cmd.Update_workspace_guard _
         | Cmd.Voice_cmd _
-        | Cmd.Render_memory_diagram _ | Cmd.Cancel_memory_diagram | Cmd.Fetch_artifact_and_copy _ | Cmd.Export_artifact _ | Cmd.Upload_attachment_file _ | Cmd.Paste_clipboard_image _ | Cmd.Fetch_inspector_image _ | Cmd.Export_attachment _ | Cmd.Play_media _ | Cmd.Stop_media_playback | Cmd.Open_memory_postcard _ | Cmd.Open_external_url _
+        | Cmd.Render_memory_diagram _ | Cmd.Cancel_memory_diagram | Cmd.Hang_up_models | Cmd.Fetch_artifact_and_copy _ | Cmd.Export_artifact _ | Cmd.Upload_attachment_file _ | Cmd.Paste_clipboard_image _ | Cmd.Fetch_inspector_image _ | Cmd.Export_attachment _ | Cmd.Play_media _ | Cmd.Stop_media_playback | Cmd.Open_memory_postcard _ | Cmd.Open_external_url _
         | Cmd.Open_editor_escape_hatch _ | Cmd.Open_terminal_program _
         | Cmd.Start_local_server
         | Cmd.Restart_tui
@@ -7635,115 +7635,12 @@ let test_tui_memory_os_internals_fetch_and_setup_cmds () =
          | Cmd.Http_get { req = Cmd.Get_keeper_memory_os_internals { keeper = "alpha" }; _ } -> true
          | _ -> false)
        kmem_cmds);
-  let m_rt =
-    { m0 with nav = { m0.nav with workspace = Nav.Runtime } }
+  (* 2. A person's CLI login starts at the size of the terminal it is drawn in *)
+  let m_account, _ =
+    Update.step ~now:t0 m0 (Msg.Key_event (key (Keymap.Input.Char "@")))
   in
-  (* 2. API key modal [K], Login start [l] + status poll [L] *)
-  let m_raw, _ =
-    Update.step ~now:t0 m_rt
-      (Msg.Http_reply
-         {
-           epoch = m_rt.epoch;
-           reply =
-             Msg.Reply_runtime_config_raw
-               (Ok { Wire_runtime.source_revision = "rev-cas-42" });
-         })
-  in
-  (* [K] reads the revision its key is saved on *)
-  let _, key_reads =
-    Update.step ~now:t0 m_rt (Msg.Key_event (key (Keymap.Input.Char "K")))
-  in
-  Alcotest.(check bool) "[K] reads runtime_config_raw when no revision is held" true
-    (List.exists
-       (function
-         | Cmd.Http_get { req = Cmd.Get_runtime_config_raw; _ } -> true
-         | _ -> false)
-       (Cmd.flatten key_reads));
-  (* [K] API key modal: secret field masked + submits to /api/v1/setup/credential with source_revision *)
-  let m_key_modal, _ =
-    Update.step ~now:t0 m_raw (Msg.Key_event (key (Keymap.Input.Char "K")))
-  in
-  let m_key_filled =
-    match m_key_modal.inline_modal with
-    | None -> Alcotest.fail "key inline_modal missing"
-    | Some st ->
-        let secret_field =
-          List.find (fun (f : Model.modal_form_field) -> String.equal f.key "setup_key_secret")
-            st.fields
-        in
-        Alcotest.(check bool) "setup_key_secret marked secret=true for masking" true
-          secret_field.secret;
-        let fields =
-          List.map
-            (fun (f : Model.modal_form_field) ->
-              if String.equal f.key "setup_key_integration" then
-                { f with value = "gemini" }
-              else if String.equal f.key "setup_key_secret" then
-                { f with value = "test-api-key-value" }
-              else f)
-            st.fields
-        in
-        { m_key_modal with inline_modal = Some { st with fields } }
-  in
-  let _, key_cmds =
-    Update.step ~now:t0 m_key_filled (Msg.Key_event (key Keymap.Input.Enter))
-  in
-  let expected_key_req =
-    Cmd.Post_setup_account_key
-      {
-        integration_id = "gemini";
-        key = "test-api-key-value";
-        source_revision = "rev-cas-42";
-        expected_scope_id = None;
-      }
-  in
-  Alcotest.(check bool) "Submitting [K] modal emits Post_setup_account_key with source_revision" true
-    (List.exists
-       (function
-         | Cmd.Http_post { req; _ } when req = expected_key_req -> true
-         | _ -> false)
-       (Cmd.flatten key_cmds));
-  Alcotest.(check string) "Post_setup_account_key targets operator /api/v1/setup/credential"
-    "/api/v1/setup/credential" (Cmd.post_request_path expected_key_req);
-  Alcotest.(check string) "Post_setup_account_key encodes exact 3-field operator payload"
-    {|{"provider_id":"gemini","secret":"test-api-key-value","source_revision":"rev-cas-42"}|}
-    (Yojson.Safe.to_string (Cmd.post_request_body expected_key_req));
-  (* Without loaded runtime_config_raw, [K] blocks submission with modal error instead of posting *)
-  let m_key_no_rev =
-    {
-      m_key_filled with
-      runtime = { m_key_filled.runtime with runtime_config_raw = Observed.unreported };
-    }
-  in
-  let m_key_blocked, blocked_cmds =
-    Update.step ~now:t0 m_key_no_rev (Msg.Key_event (key Keymap.Input.Enter))
-  in
-  Alcotest.(check bool) "Missing source_revision reads it and sends no key" true
-    (match Cmd.flatten blocked_cmds with
-     | [ Cmd.Http_get { req = Cmd.Get_runtime_config_raw; _ } ] -> true
-     | _ -> false);
-  Alcotest.(check bool) "Missing source_revision keeps inline modal open with error" true
-    (match m_key_blocked.inline_modal with
-     | Some st -> Option.is_some st.error
-     | None -> false);
-  let _, key_ok_cmds =
-    Update.step ~now:t0 m_raw
-      (Msg.Http_reply
-         {
-           epoch = m_raw.epoch;
-           reply = Msg.Reply_setup_account_key { integration_id = "gemini"; result = Ok () };
-         })
-  in
-  Alcotest.(check bool) "Successful [K] reply refetches runtime_config_raw for fresh CAS revision"
-    true
-    (List.exists
-       (function
-         | Cmd.Http_get { req = Cmd.Get_runtime_config_raw; _ } -> true
-         | _ -> false)
-       (Cmd.flatten key_ok_cmds));
-  (* [l] Login start modal + Reply_setup_login_receipt + [L] poll *)
   let m_login_modal, _ =
-    Update.step ~now:t0 m_raw (Msg.Key_event (key (Keymap.Input.Char "l")))
+    Update.step ~now:t0 m_account (Msg.Key_event (key (Keymap.Input.Char "l")))
   in
   let m_login_filled =
     match m_login_modal.inline_modal with
@@ -7752,7 +7649,7 @@ let test_tui_memory_os_internals_fetch_and_setup_cmds () =
         let fields =
           List.map
             (fun (f : Model.modal_form_field) ->
-              if String.equal f.key "setup_login_integration" then
+              if String.equal f.key "ma_login_integration" then
                 { f with value = "vibe_acp" }
               else f)
             st.fields
@@ -7762,7 +7659,7 @@ let test_tui_memory_os_internals_fetch_and_setup_cmds () =
   let resized, _ =
     Update.step ~now:t0 m_login_filled (Msg.Resize { cols = 136; rows = 36 })
   in
-  let m_after_login, login_cmds =
+  let _, login_cmds =
     Update.step ~now:t0 resized (Msg.Key_event (key Keymap.Input.Enter))
   in
   Alcotest.(check bool) "Submitting login sends the resized viewport" true
@@ -7773,10 +7670,8 @@ let test_tui_memory_os_internals_fetch_and_setup_cmds () =
                req =
                  (Cmd.Post_setup_login_start
                    {
-                     owner = Wire_runtime.Setup_login_person;
                      attempt = _;
                      integration_id = "vibe_acp";
-                     expected_scope_id = None;
                      terminal_size = Some (36, 136);
                    } as request);
                _;
@@ -7804,10 +7699,8 @@ let test_tui_memory_os_internals_fetch_and_setup_cmds () =
                req =
                  (Cmd.Post_setup_login_start
                    {
-                     owner = Wire_runtime.Setup_login_person;
                      attempt = _;
                      integration_id = "vibe_acp";
-                     expected_scope_id = None;
                      terminal_size = Some (r, c);
                    } as request);
                _;
@@ -7840,10 +7733,8 @@ let test_tui_memory_os_internals_fetch_and_setup_cmds () =
                req =
                  (Cmd.Post_setup_login_start
                    {
-                     owner = Wire_runtime.Setup_login_person;
                      attempt = _;
                      integration_id = "vibe_acp";
-                     expected_scope_id = None;
                      terminal_size = Some (256, 256);
                    } as request);
                _;
@@ -7861,41 +7752,7 @@ let test_tui_memory_os_internals_fetch_and_setup_cmds () =
     "Encoder omits terminal_size for non-positive dimensions" true
     (Wire_runtime.encode_setup_account_login_start ~integration_id:"vibe_acp"
        ~terminal_size:(0, 120) ()
-     = `Assoc [ ("integration_id", `String "vibe_acp") ]);
-  let m_with_recp, _ =
-    Update.step ~now:t0 m_after_login
-      (Msg.Http_reply
-         {
-           epoch = m_after_login.epoch;
-           reply =
-             Msg.Reply_setup_login_receipt
-               {
-                 owner = Wire_runtime.Setup_login_person;
-                 origin = Msg.Login_stream { attempt = m_after_login.runtime.setup_login_attempt };
-                 result =
-                   Ok
-                  {
-                    Wire_runtime.login_id = "login-99";
-                    integration_id = "vibe_acp";
-                    status = "running";
-                    account = Some "keyring_host";
-                    account_ref = None;
-                    authentication = None;
-                  };
-               };
-         })
-  in
-  let _, poll_cmds =
-    Update.step ~now:t0 m_with_recp (Msg.Key_event (key (Keymap.Input.Char "L")))
-  in
-  Alcotest.(check bool) "[L] polls Get_setup_login_status for active login_id" true
-    (List.exists
-       (function
-         | Cmd.Http_get { req = Cmd.Get_setup_login_status
-                     { owner = Wire_runtime.Setup_login_person; login_id = "login-99" }; _ } ->
-             true
-         | _ -> false)
-       (Cmd.flatten poll_cmds))
+     = `Assoc [ ("integration_id", `String "vibe_acp") ])
 
 let test_agui_chat_stream_lifecycle_15_bugs () =
   let mk_msg ~id ~role ~content ?provenance ?failure_kind
@@ -8574,7 +8431,7 @@ let test_memory_explorer_store_fetches_reading_and_sse () =
         | Cmd.Set_bearer_token _ | Cmd.Reset_bearer_token_to_default | Cmd.Update_workspace_guard _
         | Cmd.Voice_cmd _
         | Cmd.Copy_clipboard _
-        | Cmd.Render_memory_diagram _ | Cmd.Cancel_memory_diagram
+        | Cmd.Render_memory_diagram _ | Cmd.Cancel_memory_diagram | Cmd.Hang_up_models
         | Cmd.Fetch_artifact_and_copy _ | Cmd.Export_artifact _
         | Cmd.Upload_attachment_file _ | Cmd.Paste_clipboard_image _
         | Cmd.Fetch_inspector_image _ | Cmd.Export_attachment _ | Cmd.Play_media _ | Cmd.Stop_media_playback
@@ -9703,7 +9560,7 @@ let test_failure_is_asked_again_for_a_new_question () =
         | Cmd.Open_keeper_gift_windows _
         | Cmd.Set_bearer_token _ | Cmd.Reset_bearer_token_to_default | Cmd.Update_workspace_guard _ | Cmd.Voice_cmd _
         | Cmd.Copy_clipboard _ | Cmd.Render_memory_diagram _
-        | Cmd.Cancel_memory_diagram | Cmd.Fetch_artifact_and_copy _
+        | Cmd.Cancel_memory_diagram | Cmd.Hang_up_models | Cmd.Fetch_artifact_and_copy _
         | Cmd.Export_artifact _ | Cmd.Upload_attachment_file _ | Cmd.Paste_clipboard_image _ | Cmd.Fetch_inspector_image _ | Cmd.Export_attachment _ | Cmd.Play_media _ | Cmd.Stop_media_playback | Cmd.Open_memory_postcard _ | Cmd.Open_external_url _
         | Cmd.Open_editor_escape_hatch _ | Cmd.Open_terminal_program _ | Cmd.Start_local_server
         | Cmd.Restart_tui | Cmd.Quit _ ->
@@ -11061,7 +10918,7 @@ let sent_get req cmds =
       | Cmd.Voice_cmd _
       | Cmd.Copy_clipboard _
       | Cmd.Render_memory_diagram _
-      | Cmd.Cancel_memory_diagram
+      | Cmd.Cancel_memory_diagram | Cmd.Hang_up_models
       | Cmd.Fetch_artifact_and_copy _
       | Cmd.Export_artifact _
       | Cmd.Upload_attachment_file _
@@ -22540,16 +22397,13 @@ let test_oauth_auto_open_input_and_event_reads () =
     (Cmd.post_request_path
        (Cmd.Post_setup_login_start
           {
-            owner = Wire_runtime.Setup_login_person;
             attempt = 1;
             integration_id = "codex_cli";
-            expected_scope_id = None;
             terminal_size = None;
           }));
   let txt_req =
     Cmd.Post_setup_login_input
       {
-        owner = Wire_runtime.Setup_login_person;
         login_id = "login-9";
         input = Wire_runtime.Setup_login_text "123456";
       }
@@ -22563,7 +22417,6 @@ let test_oauth_auto_open_input_and_event_reads () =
   let key_req =
     Cmd.Post_setup_login_input
       {
-        owner = Wire_runtime.Setup_login_person;
         login_id = "login-9";
         input = Wire_runtime.Setup_login_key Wire_runtime.Login_key_enter;
       }
@@ -22607,21 +22460,16 @@ let test_oauth_auto_open_input_and_event_reads () =
   in
   Alcotest.(check int) "subsequent Setup_login_output does not re-open browser" 0
     (List.length (Cmd.flatten out2_cmds));
-  (* 3. Setup_login_input_ready is a post-write ack (no auto-open loop); [e] on Runtime > Quotas opens input modal; terminal 'interrupted'/'complete' closes modal *)
+  (* 3. Setup_login_input_ready is a post-write ack (no auto-open loop); [e] in the account overlay opens input modal; terminal 'interrupted'/'complete' closes modal *)
   let m_running, _ =
     Update.step ~now:t0
-      {
-        m1 with
-        nav = { m1.nav with workspace = Nav.Runtime; sidebar_focused = false };
-        runtime = Runtime_store.set_tab Nav.Runtime_models m1.runtime;
-      }
+      { m1 with nav = { m1.nav with overlay = Some Nav.Account } }
       (Msg.Http_reply
          {
            epoch = m1.epoch;
            reply =
              Msg.Reply_setup_login_receipt
                {
-                 owner = Wire_runtime.Setup_login_person;
                  origin = Msg.Login_stream { attempt = m1.runtime.setup_login_attempt };
                  result =
                    Ok
@@ -22645,7 +22493,7 @@ let test_oauth_auto_open_input_and_event_reads () =
   Alcotest.(check bool) "setup_login_input_ready marked true without auto-opening modal"
     true
     (m_ack_ready.runtime.setup_login_input_ready
-    && Option.is_none m_ack_ready.nav.overlay
+    && Option.is_none m_ack_ready.inline_modal
     && Cmd.flatten ack_ready_cmds = []);
   let m_in_open, _ =
     Update.step ~now:t0 m_ack_ready (Msg.Key_event (char_key "e"))
@@ -22653,7 +22501,7 @@ let test_oauth_auto_open_input_and_event_reads () =
   (match m_in_open.nav.overlay with
   | Some (Nav.Inline_action (Nav.Setup_login_input_form { login_id = "login-9" })) ->
       ()
-  | _ -> Alcotest.fail "[e] on Runtime > Quotas during active login must open Setup_login_input_form");
+  | _ -> Alcotest.fail "[e] in the account overlay during active login must open Setup_login_input_form");
   let m_typed =
     match m_in_open.inline_modal with
     | None -> Alcotest.fail "expected inline_modal"
@@ -22682,7 +22530,6 @@ let test_oauth_auto_open_input_and_event_reads () =
                req =
                  Cmd.Post_setup_login_input
                    {
-                     owner = Wire_runtime.Setup_login_person;
                      login_id = "login-9";
                      input = Wire_runtime.Setup_login_text "987654";
                    };
@@ -22702,7 +22549,6 @@ let test_oauth_auto_open_input_and_event_reads () =
                req =
                  Cmd.Post_setup_login_input
                    {
-                     owner = Wire_runtime.Setup_login_person;
                      login_id = "login-9";
                      input =
                        Wire_runtime.Setup_login_key Wire_runtime.Login_key_enter;
@@ -22720,7 +22566,6 @@ let test_oauth_auto_open_input_and_event_reads () =
            reply =
              Msg.Reply_setup_login_receipt
                {
-                 owner = Wire_runtime.Setup_login_person;
                  origin = Msg.Login_stream { attempt = m_in_open.runtime.setup_login_attempt };
                  result =
                    Ok
@@ -22738,7 +22583,7 @@ let test_oauth_auto_open_input_and_event_reads () =
   Alcotest.(check bool) "interrupted setup login receipt auto-closes modal with error toast"
     true
     (Option.is_none m_interrupted.inline_modal
-    && Option.is_none m_interrupted.nav.overlay
+    && Option.equal Nav.equal_overlay m_interrupted.nav.overlay (Some Nav.Account)
     && match m_interrupted.toast with
        | Some { level = Model.Toast_error; _ } -> true
        | _ -> false);
@@ -22750,7 +22595,6 @@ let test_oauth_auto_open_input_and_event_reads () =
            reply =
              Msg.Reply_setup_login_receipt
                {
-                 owner = Wire_runtime.Setup_login_person;
                  origin = Msg.Login_stream { attempt = m_in_open.runtime.setup_login_attempt };
                  result =
                    Ok
@@ -22767,7 +22611,8 @@ let test_oauth_auto_open_input_and_event_reads () =
   in
   Alcotest.(check bool) "terminal setup login receipt auto-closes open input modal"
     true
-    (Option.is_none m_term.inline_modal && Option.is_none m_term.nav.overlay);
+    (Option.is_none m_term.inline_modal
+    && Option.equal Nav.equal_overlay m_term.nav.overlay (Some Nav.Account));
   (* 4. A Keeper OAuth exchange opens authorize_url and reads the attempt
      once; afterwards only an announcement, a lossy reconnect, the consent
      deadline or a retry after a failed read reads it again. *)
@@ -28214,7 +28059,7 @@ let rec sent_get_paths (cmd : Cmd.t) =
   | Cmd.Http_post_stream _ | Cmd.Sync_streams _ | Cmd.Set_bearer_token _
   | Cmd.Reset_bearer_token_to_default
   | Cmd.Update_workspace_guard _ | Cmd.Voice_cmd _ | Cmd.Copy_clipboard _
-  | Cmd.Render_memory_diagram _ | Cmd.Cancel_memory_diagram
+  | Cmd.Render_memory_diagram _ | Cmd.Cancel_memory_diagram | Cmd.Hang_up_models
   | Cmd.Fetch_artifact_and_copy _ | Cmd.Export_artifact _
   | Cmd.Upload_attachment_file _ | Cmd.Paste_clipboard_image _
   | Cmd.Fetch_inspector_image _ | Cmd.Export_attachment _
@@ -28228,23 +28073,11 @@ let rec sent_get_paths (cmd : Cmd.t) =
 (* #41964: a provider id hashes the connection, so the runtime label names
    the account by the email the setup inventory read for that provider. *)
 let test_keeper_runtime_account_email () =
-  let integration id runtime_ids : Wire_runtime.setup_integration =
-    {
-      id;
-      display_name = "Claude Code";
-      protocol = Some "claude-code-cli";
-      origin = "runtime_config";
-      setup_support = "existing_binding";
-      enabled = true;
-      credential_kind = Some "none";
-      host_login = SIGN_IN;
-      api_key_writable = false;
-      configured_runtime_ids = runtime_ids;
-    }
+  let integration id configured_runtime_ids : Wire_runtime.setup_integration =
+    { id; configured_runtime_ids }
   in
   let inventory : Wire_runtime.setup_inventory =
     {
-      default_runtime_id = None;
       integrations =
         [
           integration "claude_code_ac22e641"
@@ -28254,16 +28087,8 @@ let test_keeper_runtime_account_email () =
         ];
       account_emails =
         [
-          {
-            integration_id = "claude_code_ac22e641";
-            account =
-              Wire_runtime.Account_read
-                { email = "alice@example.com"; plan = [ "max" ] };
-          };
-          {
-            integration_id = "claude_code_9d3a2e70";
-            account = Wire_runtime.Account_not_read { cause = "source_unavailable" };
-          };
+          { integration_id = "claude_code_ac22e641"; email = Some "alice@example.com" };
+          { integration_id = "claude_code_9d3a2e70"; email = None };
         ];
     }
   in
@@ -28774,25 +28599,6 @@ let test_antigravity_subscription_gates () =
   let no_end = account [ bucket ~group:1 ~at:now_unix "short" 1.0; left ] in
   Alcotest.(check bool) "a spent reading at its own reset still counts" true
     (spent_at ~now_unix no_end);
-  (match no_end.state with
-   | Wire_runtime.Account_reported [ _; long ] ->
-       let meter = { long with role = Wire_runtime.Role_unclassified_limit;
-                               utilization = Wire_runtime.Util_percent 100 } in
-       Alcotest.(check string) "a billing month has no fixed day count" "1mo"
-         (Usage_window_text.compact_label (Wire_runtime.Window_provider_label "monthly"));
-       let awaiting = Runtime_store.meter_awaits_observation in
-       let boundary = Option.get meter.resets_at_unix in
-       Alcotest.(check bool) "meter before its reset" false (awaiting ~now_unix meter);
-       Alcotest.(check bool) "meter at reset awaits a new observation" true
-         (awaiting ~now_unix:boundary meter);
-       Alcotest.(check bool) "a fresh report at reset counts" false
-         (awaiting ~now_unix:boundary { meter with observed_at_unix = boundary });
-       Alcotest.(check bool) "fraction meters expire too" true
-         (awaiting ~now_unix:boundary { meter with utilization = Wire_runtime.Util_fraction 0.5 });
-       Alcotest.(check bool) "a gating limit keeps its existing display" false
-         (awaiting ~now_unix:boundary long)
-   | Wire_runtime.Account_reported _ | Wire_runtime.Account_not_reported_since_start
-   | Wire_runtime.Account_reported_no_windows _ -> Alcotest.fail "expected both reported limits");
   Alcotest.(check bool) "two spent limits in one group leave another free" false
     (spent_at ~now_unix (account [ left; bucket ~group:0 "short" 1.0; remaining ]));
   Alcotest.(check bool) "a missing group cannot establish exhaustion" false
@@ -33851,11 +33657,7 @@ let () =
                  &&
                  match m_models.runtime.models.Models_store.panel with
                  | Some (Models_panel.Keepers { query; _ }) -> String.equal query "alpha"
-                 | Some
-                     ( Models_panel.Model _ | Models_panel.Orders _ | Models_panel.Menu _
-                     | Models_panel.Value _ )
-                 | None ->
-                     false);
+                 | Some _ | None -> false);
               (* 2. Narrow-screen (80x24) zoomed Keepers > Chat bare Esc unzooms instead of killing server-observed Turn_token, while Ctrl+X interrupts *)
               let narrow_chat =
                 let m_n = Model.initial ~auth_session:Rbac.admin_session ~cols:80 ~rows:24 () in

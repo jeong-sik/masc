@@ -36,11 +36,12 @@ let answer =
       "accountFactNotedAt": null,
       "usage": [{ "window": "MINUTES", "minutes": 180, "label": null, "usedFraction": 0.5,
                   "remaining": null, "currency": null, "resetsAt": null }],
-      "maxConcurrent": 4
+      "maxConcurrent": 4, "listsModels": false
     }],
     "undecided": false,
     "offers": [{ "model": "claude-sonnet-5-6", "window": null, "efforts": null,
-                 "thinkingSwitch": false, "takesTools": true, "described": false }]
+                 "thinkingSwitch": false, "takesTools": true, "takesImages": true, "makesImages": null,
+                 "described": false }]
   }],
   "keepers": [{
     "name": "planner", "order": "main", "followsDefault": true, "next": null,
@@ -53,7 +54,22 @@ let answer =
   }, {
     "name": "writer", "order": null, "followsDefault": false, "next": null,
     "resumesAt": null, "skipped": [], "lastAnswered": null
-  }]
+  }],
+  "jobs": [{
+    "name": "verifier_exact", "required": true, "enabled": true,
+    "maxOutputTokens": null, "followsDefault": true,
+    "steps": [
+      { "service": "workshop", "model": "inkling-2-mini", "effort": null,
+        "thinking": null, "ownAccounts": null, "request": [], "window": 262144,
+        "calls": [], "refusal": null }
+    ],
+    "lacks": null, "answersNow": null, "resumesAt": null
+  }, {
+    "name": "librarian_memory", "required": false, "enabled": true,
+    "maxOutputTokens": null, "followsDefault": false, "steps": [],
+    "lacks": "OUTPUT_LIMIT", "answersNow": null, "resumesAt": null
+  }],
+  "media": [{ "seat": "READS_IMAGES", "step": null }, { "seat": "MAKES_IMAGES", "step": null }]
 }}}|}
 
 let read text = Wire_models_read.decode (Yojson.Safe.from_string text)
@@ -101,6 +117,11 @@ let test_a_replacement_says_what_it_takes_away () =
         "with":{"service":"claude-code","model":"claude-opus-5-6","effort":"high",
                 "thinking":null,"request":null}}]|}
 
+let test_a_job_gives_its_steps_up () =
+  is_sent "an empty list would be refused"
+    [ Set_job_steps { job = "verifier_exact"; steps = None } ]
+    {|[{"change":"set_job","job":"verifier_exact","steps":null}]|}
+
 let test_what_is_not_said_stays_unsaid () =
   let settings = settings () in
   let order = List.hd settings.orders in
@@ -123,6 +144,14 @@ let test_what_is_not_said_stays_unsaid () =
     ((List.hd settings.keepers).last_answered
      = Some
          { runtime_id = "gone.model-high"; model = None; effort = None; at = 1797912600.0 });
+  Alcotest.(check bool) "a job is told from the order whose steps it goes by" true
+    (match settings.jobs with
+     | [
+      { steps = Followed [ _ ]; lacks = None; _ };
+      { steps = No_steps; lacks = Some Output_limit; _ };
+     ] ->
+         true
+     | _ -> false);
   Alcotest.(check bool) "a service that names no efforts is not one without" true
     ((List.hd service.offers).efforts = None);
   Alcotest.(check bool) "a window of minutes keeps its length" true
@@ -142,6 +171,7 @@ let test_an_unknown_value_names_its_field () =
   refuses "a state" {|"DEFERRED"|} {|"PAUSED"|}
     "orders[0].steps[0].calls[0].standing.state";
   refuses "a start" {|"BY_KEEPER"|} {|"RANDOM"|} "services[0].start";
+  refuses "what a job lacks" {|"OUTPUT_LIMIT"|} {|"PATIENCE"|} "jobs[1].lacks";
   refuses "minutes without a number" {|"minutes": 180|} {|"minutes": null|}
     "services[0].accounts[0].usage[0].minutes"
 
@@ -151,8 +181,25 @@ let test_a_refusal_names_its_step () =
   let text =
     {|{"ok":false,"error":"refused","code":"model_settings_refused","refusals":[
        {"code":"effort_not_taken","order":"main","step":1,"takes":["low","medium"]},
-       {"code":"nobody_answers","order":"main"},
-       {"code":"model_in_use","service":"s","model":"m","orders":["main"]}]}|}
+       {"code":"unknown_window","job":"verifier_exact","step":0,"service":"s","model":"m"},
+       {"code":"nobody_answers","seat":"makes_images"},
+       {"code":"count_missing","account":"codex-home","job":"verifier_exact"},
+       {"code":"deadline_missing","account":"glm-home","job":"verifier_exact"},
+       {"code":"limit_missing","job":"librarian_memory"},
+       {"code":"cannot_judge","job":"verifier_exact","step":0,"service":"s","model":"m",
+        "detail":"why"},
+       {"code":"answer_form_unstated","job":"verifier_exact","step":0,"service":"s",
+        "model":"m","keys":["max-context"]},
+       {"code":"service_does_no_jobs","job":"verifier_exact","step":0,"service":"s",
+        "model":"m"},
+       {"code":"reads_no_images","seat":"reads_images","service":"s","model":"m"},
+       {"code":"makes_no_images","seat":"makes_images","service":"s","model":"m"},
+       {"code":"model_in_use","service":"s","model":"m","orders":["main"],"jobs":[],
+        "seats":["reads_images"]}]}|}
+  in
+  let seat which : Wire_models_answer.place = { owner = Some (In_seat which); step = None } in
+  let first : Wire_models_answer.place =
+    { owner = Some (In_job "verifier_exact"); step = Some 0 }
   in
   Alcotest.(check bool) "each on its own step" true
     (declined text
@@ -164,8 +211,21 @@ let test_a_refusal_names_its_step () =
                   place = { owner = Some (In_order "main"); step = Some 1 };
                   takes = [ Effort_low; Effort_medium ];
                 };
-              Nobody_answers { place = { owner = Some (In_order "main"); step = None } };
-              Model_in_use { service = "s"; model = "m"; orders = [ "main" ] };
+              Unknown_window { place = first; service = "s"; model = "m" };
+              Nobody_answers { place = seat Makes_images };
+              Count_missing { account = "codex-home" };
+              Deadline_missing { account = "glm-home" };
+              Limit_missing { job = "librarian_memory" };
+              Cannot_judge { place = first; service = "s"; model = "m" };
+              Answer_form_unstated { place = first; service = "s"; model = "m" };
+              Service_does_no_jobs { place = first; service = "s"; model = "m" };
+              Reads_no_images { place = seat Reads_images; model = "m" };
+              Makes_no_images { place = seat Makes_images; model = "m" };
+              Model_in_use
+                {
+                  service = "s"; model = "m";
+                  places = { orders = [ "main" ]; jobs = []; seats = [ Reads_images ] };
+                };
             ]));
   Alcotest.(check bool) "another revision is not a refusal" true
     (declined {|{"ok":false,"error":"changed","code":"revision_conflict"}|}
@@ -174,7 +234,7 @@ let test_a_refusal_names_its_step () =
     (Result.is_error (declined {|{"ok":false,"error":"the file is locked"}|}))
 
 let undo_of text =
-  match Wire_models_answer.decode_saved (Yojson.Safe.from_string text) with
+  match Wire_models_answer.decode_saved (Edit []) (Yojson.Safe.from_string text) with
   | Ok (Saved { undo; _ }) -> undo
   | Ok (Refused _ | Revision_conflict) | Error _ -> Alcotest.fail "it was saved"
 
@@ -213,6 +273,8 @@ let () =
         [
           Alcotest.test_case "a replacement" `Quick
             test_a_replacement_says_what_it_takes_away;
+          Alcotest.test_case "a job without its own steps" `Quick
+            test_a_job_gives_its_steps_up;
         ] );
       ( "the answer to a save",
         [

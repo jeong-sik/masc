@@ -1249,6 +1249,7 @@ let test_cmd_executor_dispatch_and_cancellation () =
                  | Msg.Github_login_done _
                  | Msg.Setup_login_output _
                  | Msg.Setup_login_input_ready _
+                 | Msg.Models_told _
   | Msg.Attachment_uploaded _
   | Msg.Inspector_image_fetched _
                  | Msg.Stream_gap _ ->
@@ -2481,6 +2482,7 @@ let test_remote_editor_escape_hatch_blocked () =
                 | Msg.Github_login_done _
                 | Msg.Setup_login_output _
                 | Msg.Setup_login_input_ready _
+                | Msg.Models_told _
   | Msg.Attachment_uploaded _
   | Msg.Inspector_image_fetched _
                 | Msg.Voice_event _
@@ -3694,6 +3696,7 @@ let test_bus_key_hash_and_stream_frames () =
             | Msg.Github_login_done _
             | Msg.Setup_login_output _
             | Msg.Setup_login_input_ready _
+            | Msg.Models_told _
   | Msg.Attachment_uploaded _
   | Msg.Inspector_image_fetched _
             | Msg.Voice_event _
@@ -3816,6 +3819,7 @@ let test_bus_key_hash_and_stream_frames () =
   | Msg.Github_login_done _
   | Msg.Setup_login_output _
   | Msg.Setup_login_input_ready _
+  | Msg.Models_told _
   | Msg.Attachment_uploaded _
   | Msg.Inspector_image_fetched _
   | Msg.Voice_event _
@@ -3905,9 +3909,7 @@ let test_setup_login_stream_error_and_single_delivery () =
 let test_setup_login_interruption_closes_owned_input () =
   let now = Clock.Mono.zero in
   let initial = Model.initial ~auth_session:Rbac.admin_session () in
-  let model = ref { initial with
-      nav = { initial.nav with workspace = Nav.Runtime; sidebar_focused = false };
-      runtime = Runtime_store.set_tab Nav.Runtime_models initial.runtime } in
+  let model = ref { initial with nav = { initial.nav with overlay = Some Nav.Account } } in
   let send msg = let next, _ = Update.step ~now !model msg in model := next in
   let reply msg = send (Msg.Http_reply { epoch = !model.epoch; reply = msg }) in
   let frames = ref [] in
@@ -3930,8 +3932,7 @@ let test_setup_login_interruption_closes_owned_input () =
     ~publish:(fun result ->
       reply
         (Msg.Reply_setup_login_receipt
-           { owner = Masc_tui_protocol.Wire_runtime.Setup_login_person;
-             origin = Msg.Login_stream { attempt = !model.runtime.setup_login_attempt };
+           { origin = Msg.Login_stream { attempt = !model.runtime.setup_login_attempt };
              result }))
     ~stream:(fun ~on_chunk ->
       on_chunk (event "started" {|{"login_id":"one","integration_id":"codex_cli","status":"running"}|});
@@ -3946,11 +3947,12 @@ let test_setup_login_interruption_closes_owned_input () =
   Alcotest.(check bool) "clean EOF emits one interruption for the observed login" true
     (!frames = [ ("one", Msg.Transport Health.Stream_eof); ("older", Msg.Transport Health.Stream_eof) ]);
   Alcotest.(check bool) "EOF clears input readiness and the owned modal" true
-    (not !model.runtime.setup_login_input_ready && !model.inline_modal = None && !model.nav.overlay = None);
+    (not !model.runtime.setup_login_input_ready && !model.inline_modal = None
+     && Option.equal Nav.equal_overlay !model.nav.overlay (Some Nav.Account));
   Alcotest.(check bool) "EOF preserves the last server receipt" true
     (Option.fold ~none:false ~some:(fun (r : Masc_tui_protocol.Wire_runtime.setup_login_receipt) ->
       r.login_id = "one" && r.status = "running")
-      (Runtime_store.setup_login_receipt !model.runtime))
+      !model.runtime.setup_login)
 
 let test_setup_login_stream_output_auth_url_input_ready_and_oauth_tick_gate () =
   let sse_event name json = "event: " ^ name ^ "\ndata: " ^ json ^ "\n\n" in

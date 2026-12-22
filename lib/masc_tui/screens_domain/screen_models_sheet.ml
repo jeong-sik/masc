@@ -3,26 +3,8 @@ open Masc_tui_protocol
 open Masc_tui_store
 open Wire_models
 open Screen_models_line
-open Screen_models_choice
+open Screen_models_window
 module T = Screen_models_text
-
-let title view says = T.line [ T.gap margin; T.text Title (Say.resolve view.lang says) ]
-
-(* Each starts a line. One that no longer fits is left out whole, with those
-   after it. *)
-let sentences view ~most says =
-  let rec shown room = function
-    | [] -> []
-    | ({ urgent; says } : Models_sentence.t) :: later ->
-        let ink : T.ink = if urgent then Resting else Soft in
-        let lines =
-          T.wrap ~width:(view.width - margin - 1) (Say.resolve view.lang says)
-          |> List.map (fun words -> T.line [ T.gap margin; T.text ink words ])
-        in
-        let left = room - List.length lines in
-        if left < 0 then [] else lines @ shown left later
-  in
-  shown most says
 
 (* {1 Keepers} *)
 
@@ -120,37 +102,21 @@ let where_to (settings : Wire_models.t) : Models_panel.orders_for -> Say.t = fun
         ~ko:(Printf.sprintf "Keeper %d명을 어느 순서로 옮길까요?" count)
         ~en:(Printf.sprintf "Which order should these %d Keepers use?" count)
   | Users_go order -> (
-      match List.length (Models_rows.walkers settings order) with
-      | 0 ->
+      match
+        Models_reach.users
+          ~walkers:(List.length (Models_rows.walkers settings order))
+          ~followers:(List.length (Models_rows.followers settings order))
+      with
+      | None ->
           Say.make ~ko:"따로 정하지 않은 Keeper는 이제 어느 순서를 쓸까요?"
             ~en:"Which order should be the default from now on?"
-      | count ->
+      | Some who ->
           Say.make
-            ~ko:
-              (Printf.sprintf "Keeper %d명이 「%s」 순서를 씁니다. 어느 순서로 옮길까요?" count
-                 order)
-            ~en:
-              (Printf.sprintf "%s use “%s”. Which order should they use?"
-                 (Models_reach.keepers count).en order))
+            ~ko:(Printf.sprintf "%s 「%s」 순서를 씁니다. 어느 순서로 옮길까요?" who.ko order)
+            ~en:(Printf.sprintf "“%s” serves %s. Which order should they use?" order who.en))
 
 let orders view (finder : Models_panel.orders_for Models_panel.finder) =
   let orders = Models_panel.orders view.settings finder in
-  let names = column ~least:12 ~most:28 (List.map (fun (o : order) -> o.name) orders) in
-  let item (order : order) =
-    let models = List.map (fun (s : step) -> s.spec.model) order.steps in
-    let walkers = List.length (Models_rows.walkers view.settings order.name) in
-    let who =
-      if walkers = 0 then []
-      else [ T.text Faint (Say.resolve view.lang (Models_reach.keepers walkers)); T.gap 1 ]
-    in
-    T.line ~right:who
-      [
-        T.gap margin;
-        T.cell Plain names order.name;
-        T.gap 2;
-        T.text Faint (String.concat " → " models);
-      ]
-  in
   let foot =
     if orders <> [] then []
     else
@@ -168,7 +134,7 @@ let orders view (finder : Models_panel.orders_for Models_panel.finder) =
         title view (where_to view.settings finder.subject);
         written view ~hint:(say view ~ko:"순서 이름" ~en:"Order name") finder.query;
       ];
-    items = List.map item orders;
+    items = Screen_models_window.orders view orders;
     cursor = finder.cursor;
     foot;
   }
@@ -205,9 +171,15 @@ let value view (value : Models_value.t) text =
     foot = note;
   }
 
-let sheet view : Models_panel.t -> Screen_models_choice.sheet = function
-  | Model choice -> Screen_models_choice.sheet view choice
+let window view : Models_panel.t -> Screen_models_window.t = function
+  | Model choice -> Screen_models_choice.window view choice
   | Keepers finder -> keepers view finder
   | Orders finder -> orders view finder
   | Menu { row; cursor } -> menu view row cursor
   | Value { value = which; text } -> value view which text
+  | Connect connect -> Screen_models_connect.connect view connect
+  | Get_in { entry; behind = _ } -> Screen_models_connect.get_in view entry
+  | Check check -> Screen_models_check.window view check
+  | Disconnect { account; cost } -> Screen_models_connect.disconnect view ~account cost
+  | Remove_login { kept; is_sent; behind = _ } ->
+      Screen_models_connect.remove_login view kept ~is_sent

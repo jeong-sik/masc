@@ -17,8 +17,15 @@ type tone =
 
 val tone : enabled:bool -> Wire_runtime_standing.t option -> tone
 
-val needs_login : enabled:bool -> Wire_runtime_standing.t option -> bool
-(** Nothing answers on it until a person signs in again. *)
+type help =
+  | New_login
+  | New_key
+
+val wants :
+  service_kind -> enabled:bool -> Wire_runtime_standing.t option -> help option
+(** What an account of this kind has to get from a person before anything
+    answers on it. [None] when it answers, rests, or is refused for something
+    else. *)
 
 val is_unsure : step option -> runtime_id:string -> bool
 (** Of the call the server says is next: its account did not answer last time.

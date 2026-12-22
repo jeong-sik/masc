@@ -52,33 +52,42 @@ key = "%s"
   }
 ;;
 
-let lane_table lane slots =
-  Printf.sprintf
-    "[runtime.exact_output_lanes.%s]\nslots = [%s]\nmax_output_tokens = 4096\n"
-    lane
-    (String.concat ", " (List.map (Printf.sprintf "%S") slots))
+let steps accounts =
+  Printf.sprintf "steps = [%s]"
+    (String.concat ", " (List.map (fun (account : account) -> account.step) accounts))
 ;;
 
-(* One order calls every account. Every required lane and [lane_id] are declared
-   with both accounts; [lanes] replaces a declared lane's slots or adds a
-   lane. *)
-let runtime_toml ?(a = account "claude_a" key_a ~speaks_as:"claude")
-    ?(b = account "claude_b" key_b ~speaks_as:"claude") ?(others = []) ?(lanes = []) () =
+(* The runtime ids a lane may list instead. *)
+let slots ids =
+  Printf.sprintf "slots = [%s]" (String.concat ", " (List.map (Printf.sprintf "%S") ids))
+;;
+
+let lane_table lane models =
+  Printf.sprintf
+    "[runtime.exact_output_lanes.%s]\n%s\nmax_output_tokens = 4096\n"
+    lane
+    models
+;;
+
+let claude_a = account "claude_a" key_a ~speaks_as:"claude"
+let claude_b = account "claude_b" key_b ~speaks_as:"claude"
+
+(* One order calls every account. Every required lane and [lane_id] name
+   [models], both accounts unless a test says otherwise; [lanes] says what one
+   of them names, or adds a lane. *)
+let runtime_toml ?(a = claude_a) ?(b = claude_b) ?(others = []) ?(models = steps [ a; b ])
+    ?(lanes = []) () =
   let declared = List.sort_uniq String.compare (lane_id :: Standalone_lane.required_ids) in
   let accounts = a :: b :: others in
   String.concat "\n"
-    ([ Printf.sprintf "[runtime]\ndefault = \"main\"\n\n[runtime.orders.main]\nsteps = [%s]\n"
-         (String.concat ", " (List.map (fun (account : account) -> account.step) accounts))
-     ]
+    ([ Printf.sprintf "[runtime]\ndefault = \"main\"\n\n[runtime.orders.main]\n%s\n" (steps accounts) ]
      @ List.map (fun (account : account) -> account.tables) accounts
      @ List.map
-         (fun lane ->
-            lane_table lane
-              (Option.value (List.assoc_opt lane lanes) ~default:[ slot_a; slot_b ]))
+         (fun lane -> lane_table lane (Option.value (List.assoc_opt lane lanes) ~default:models))
          declared
      @ List.filter_map
-         (fun (lane, slots) ->
-            if List.mem lane declared then None else Some (lane_table lane slots))
+         (fun (lane, models) ->
+            if List.mem lane declared then None else Some (lane_table lane models))
          lanes)
 ;;
 
@@ -157,7 +166,10 @@ supports-system-prompt = true
 
 let test_accounts_without_the_key_are_not_exact_slots () =
   with_fixture @@ fun ~path ->
-  let text = runtime_toml ~a:(manual "claude_a" key_a) ~b:(manual "claude_b" key_b) () in
+  let text =
+    runtime_toml ~a:(manual "claude_a" key_a) ~b:(manual "claude_b" key_b)
+      ~models:(slots [ slot_a; slot_b ]) ()
+  in
   (* The runtimes load, so Keeper turns can use them, but the catalog has no
      row for either account: every lane is left with no slot and the required
      lanes refuse the registry. *)
@@ -317,7 +329,9 @@ let init ~path text =
    serving; the install check refuses the same file and says which slot. *)
 let test_install_check_refuses_a_slot_boot_drops () =
   with_fixture @@ fun ~path ->
-  let text = runtime_toml ~b:(manual "claude_b" key_b) () in
+  let text =
+    runtime_toml ~b:(manual "claude_b" key_b) ~models:(slots [ slot_a; slot_b ]) ()
+  in
   init ~path text;
   (match Server_runtime_bootstrap.check_exact_output_registry () with
    | () -> fail "the install check passed a lane that boot would shorten"
@@ -374,7 +388,8 @@ let slot_in ?(lane = lane_id) position slot_id =
 let test_a_slot_no_binding_carries_is_refused_at_load () =
   with_fixture @@ fun ~path ->
   let typo = slot_a ^ "-typo" and removed = runtime_id "claude_c" in
-  Fs_compat.save_file path (runtime_toml ~lanes:[ lane_id, [ slot_a; typo; removed ] ] ());
+  Fs_compat.save_file path
+    (runtime_toml ~lanes:[ lane_id, slots [ slot_a; typo; removed ] ] ());
   match Runtime.init_default ~config_path:path with
   | Ok () -> fail "a file naming a slot no binding carries loaded"
   | Error detail ->
@@ -396,13 +411,16 @@ max-context = 200000
   }
 ;;
 
-(* An official client named in [slots] is a CLI slot by what its id names in
-   the runtime table: the install check passes it and boot publishes it in
-   its declared place, ahead of the HTTP slot written after it. *)
-let test_install_check_passes_an_official_client_in_slots () =
+(* A lane's step that an official client answers is a CLI slot: the install
+   check passes it and boot publishes it in its declared place, ahead of the
+   HTTP slot written after it. *)
+let test_install_check_passes_an_official_client_in_a_lane () =
   with_fixture @@ fun ~path ->
   let cli = runtime_id "official" in
-  let text = runtime_toml ~others:[ official () ] ~lanes:[ lane_id, [ cli; slot_a ] ] () in
+  let client = official () in
+  let text =
+    runtime_toml ~others:[ client ] ~lanes:[ lane_id, steps [ client; claude_a ] ] ()
+  in
   init ~path text;
   Server_runtime_bootstrap.check_exact_output_registry ();
   boot ~path text;
@@ -417,9 +435,9 @@ let test_install_check_passes_an_official_client_in_slots () =
 let test_install_check_passes_a_turned_off_official_client () =
   with_fixture @@ fun ~path ->
   let cli = runtime_id "official" in
+  let client = official ~extra:"enabled = false" () in
   let text =
-    runtime_toml ~others:[ official ~extra:"enabled = false" () ]
-      ~lanes:[ lane_id, [ cli; slot_a ] ] ()
+    runtime_toml ~others:[ client ] ~lanes:[ lane_id, steps [ client; claude_a ] ] ()
   in
   init ~path text;
   check (list string) "a turned-off official client is no CLI slot" []
@@ -449,7 +467,7 @@ let test_install_check_names_a_model_the_catalog_has_no_row_for () =
   in
   let message =
     install_refusal ~path
-      (runtime_toml ~others:[ calling_it ] ~lanes:[ lane_id, [ slot_a; mystery ] ] ())
+      (runtime_toml ~others:[ calling_it ] ~lanes:[ lane_id, slots [ slot_a; mystery ] ] ())
   in
   names
     message
@@ -512,8 +530,8 @@ let () =
         ; test_case "a slot no binding carries is refused at load" `Quick
             test_a_slot_no_binding_carries_is_refused_at_load
         ; test_case "passes a turned-off slot" `Quick test_install_check_passes_a_turned_off_slot
-        ; test_case "passes an official client in slots" `Quick
-            test_install_check_passes_an_official_client_in_slots
+        ; test_case "passes an official client in a lane" `Quick
+            test_install_check_passes_an_official_client_in_a_lane
         ; test_case "passes a turned-off official client" `Quick
             test_install_check_passes_a_turned_off_official_client
         ; test_case "names a model the catalog has no row for" `Quick

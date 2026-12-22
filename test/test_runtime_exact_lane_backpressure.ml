@@ -10,14 +10,14 @@ let primary = "openrouter.z-ai-glm-5.3-flash"
 let secondary = "openrouter.deepseek-deepseek-v4-flash"
 
 (* Two HTTP slots on one lane, each its own runtime and therefore its own
-   backpressure cell. HITL is declared too because bootstrap refuses a
-   runtime.toml without both mandatory lanes. No request leaves the process. *)
+   backpressure cell. No request leaves the process. *)
 let runtime_toml = {|[runtime]
 default = "main"
 [runtime.exact_output_lanes.board_attention_exact]
-slots = ["openrouter.z-ai-glm-5.3-flash", "openrouter.deepseek-deepseek-v4-flash"]
-[runtime.exact_output_lanes.hitl_auto_judge]
-slots = ["openrouter.z-ai-glm-5.3-flash", "openrouter.deepseek-deepseek-v4-flash"]
+steps = [
+  { service = "openrouter", model = "z-ai/glm-5.3-flash" },
+  { service = "openrouter", model = "deepseek/deepseek-v4-flash" },
+]
 [providers.openrouter]
 protocol = "openai-compatible-http"
 endpoint = "https://openrouter.ai/api/v1"
@@ -28,8 +28,6 @@ type = "env"
 key = "OPENROUTER_API_KEY"
 [runtime.orders.main]
 steps = [{ service = "openrouter", model = "z-ai/glm-5.3-flash" }]
-[runtime.orders.secondary]
-steps = [{ service = "openrouter", model = "deepseek/deepseek-v4-flash" }]
 |}
 
 let candidate runtime_id =

@@ -117,13 +117,7 @@ let remove_login state agent_name body =
 ;;
 
 let models_listed state _agent_name body =
-  let* account =
-    Result.map_error Answer.unread
-      (let* fields = Server_json_object_body.fields body in
-       let request = `Assoc fields in
-       let* () = Fields.require_exact_object_fields "the request" [ "account" ] request in
-       Fields.required_nonempty_string_field request "account")
-  in
+  let* account = Result.map_error Answer.unread (Connection.account_of_body body) in
   let base_path = (Mcp_server.workspace_config state).Workspace.base_path in
   Connection.listed ~base_path account
   |> Result.map (fun models -> [ "models", Answer.listed models ])
@@ -168,6 +162,7 @@ let check ~sw ~clock state request reqd body =
 ;;
 
 let accounts_path = "/api/v1/runtime/models/accounts"
+let listed_path = "/api/v1/runtime/models/listed"
 let check_path = "/api/v1/runtime/models/check"
 
 let add_routes ~sw ~clock router =
@@ -183,7 +178,7 @@ let add_routes ~sw ~clock router =
   |> post "/api/v1/runtime/models" save
   |> post accounts_path connect
   |> post "/api/v1/runtime/models/logins/remove" remove_login
-  |> post "/api/v1/runtime/models/listed" models_listed
+  |> post listed_path models_listed
   |> Server_route.post
        (Server_route.Token_permission Masc_domain.CanAdmin)
        check_path

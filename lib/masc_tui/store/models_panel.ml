@@ -7,12 +7,38 @@ type orders_for = Keepers_go of string list | Users_go of string
 type keepers_of = { order : string option; marked : string list }
 type 'a finder = { subject : 'a; query : string; cursor : int }
 
+type cost =
+  | Not_asked
+  | Steps of Wire_models_answer.place list
+  | Whole_orders of string list
+
 type t =
   | Model of Models_choice.t
   | Keepers of keepers_of finder
   | Orders of orders_for finder
   | Menu of { row : Models_rows.t; cursor : int }
   | Value of { value : Models_value.t; text : string }
+  | Connect of Models_connect.t
+  | Get_in of { entry : Models_entry.t; behind : Models_connect.t option }
+  | Check of Models_check.t
+  | Disconnect of { account : string; cost : cost }
+  | Remove_login of {
+      kept : Models_connect.kept;
+      behind : Models_connect.t;
+      is_sent : bool;
+    }
+
+let takes_text = function
+  | Model _ | Keepers _ | Orders _ | Value _ -> true
+  | Connect connect -> Models_connect.takes_text connect
+  | Get_in { entry; _ } -> Models_entry.takes_text entry
+  | Menu _ | Check _ | Disconnect _ | Remove_login _ -> false
+
+let awaits_login = function
+  | Get_in { entry; _ } -> Models_entry.awaits_login entry
+  | Model _ | Keepers _ | Orders _ | Value _ | Connect _ | Menu _ | Check _ | Disconnect _
+  | Remove_login _ ->
+      false
 
 (* {1 Lists} *)
 
@@ -93,7 +119,8 @@ let follow ~before ~after = function
         same_place name (orders before finder) (orders after finder) finder.cursor
       in
       Orders { finder with cursor }
-  | (Menu _ | Value _) as panel -> panel
+  | Connect connect -> Connect (Models_connect.follow ~before ~after connect)
+  | (Menu _ | Value _ | Get_in _ | Check _ | Disconnect _ | Remove_login _) as panel -> panel
 
 (* {1 The menu of a line} *)
 
@@ -143,6 +170,32 @@ let order_menu (settings : Wire_models.t) order =
       ];
     ]
 
+let job_menu (settings : Wire_models.t) (job : job) =
+  let turn enabled = Save (Set (Enable_job { job = job.name; enabled })) in
+  let length ~ko ~en = value settings ~ko ~en (Answer_of_job job.name) in
+  match job.steps, job.enabled, settings.default_order with
+  (* With no model to go by, the server neither turns it on nor takes a limit. *)
+  | No_steps, false, _ | No_steps, true, None -> []
+  | No_steps, true, Some _ ->
+      [ length ~ko:"답 길이 정하기" ~en:"Set its answer length" ]
+  | (Own _ | Followed _), false, _ -> [ item ~ko:"켜기" ~en:"Turn on" (turn true) ]
+  | (Own _ | Followed _), true, default ->
+      let follow =
+        match job.steps, default with
+        | Own _, Some _ ->
+            [
+              item ~ko:"기본 순서로 되돌리기" ~en:"Follow the default order"
+                (Save (Follow_default job.name));
+            ]
+        | (Own _ | Followed _ | No_steps), (Some _ | None) -> []
+      in
+      List.concat
+        [
+          [ length ~ko:"답 길이" ~en:"Answer length" ];
+          follow;
+          (if job.required then [] else [ item ~ko:"끄기" ~en:"Turn off" (turn false) ]);
+        ]
+
 let account_menu settings (service : service) (account : account) =
   let name = account.name in
   let placed =
@@ -172,6 +225,11 @@ let account_menu settings (service : service) (account : account) =
 let menu (settings : Wire_models.t) (row : Models_rows.t) =
   match row with
   | Order order -> order_menu settings order
+  | Job name ->
+      List.concat_map
+        (fun (j : job) ->
+          if String.equal j.name name then job_menu settings j else [])
+        settings.jobs
   | Account { service; account } ->
       List.concat_map
         (fun (s : service) ->
@@ -182,14 +240,16 @@ let menu (settings : Wire_models.t) (row : Models_rows.t) =
               s.accounts
           else [])
         settings.services
-  | Without_order | Step _ | Unused_orders | Context_cap | Service _ | Described _
-  | Off_services ->
+  | Without_order | Step _ | Empty_seat _ | Unused_orders | Context_cap | Service _
+  | Described _ | Off_services | Follows_default _ ->
       []
 
 let menu_title settings (row : Models_rows.t) =
   match row with
   | Order name -> Models_words.owner (In_order name)
+  | Job name | Follows_default name -> Models_words.owner (In_job name)
   | Step { owner; _ } -> Models_words.owner owner
+  | Empty_seat seat -> Models_words.owner (In_seat seat)
   | Account { service; account } ->
       let service = Models_words.service settings service in
       let account = Models_words.account settings account in

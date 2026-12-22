@@ -200,21 +200,6 @@ let read_oauth_attempts ?keeper (m : Model.t) =
       get_cmd m.epoch (Cmd.Get_oauth_attempt_status { keeper; provider; attempt_id }))
     (Keeper_context_store.pending_oauth_reads ?keeper m.keeper_context)
 
-let account_window_is_open (m : Model.t) =
-  match m.nav.overlay with
-  | Some Nav.Account -> true
-  | Some
-      ( Nav.Palette
-      | Nav.Settings _
-      | Nav.Incidents
-      | Nav.Queue_context _
-      | Nav.Inline_action _
-      | Nav.Ask_answer
-      | Nav.Help
-      | Nav.System_gate _ )
-  | None ->
-      false
-
 (* The server's [Runtime_resolved] observation fired. It comes with every
    provider standing change and usage report, and each of those has its own
    notice that re-reads the accounts ([reread_provider_standing],
@@ -230,19 +215,15 @@ let reread_runtime_resolved (m : Model.t) =
   let shown =
     match m.nav.workspace with
     | Nav.Pulse | Nav.Keepers -> true
-    | Nav.Runtime -> account_window_is_open m
-    | Nav.Work | Nav.Knowledge | Nav.Infra -> false
+    | Nav.Runtime | Nav.Work | Nav.Knowledge | Nav.Infra -> false
   in
   let next, model_cmds = Update_models.changed { m with runtime } in
   let cmds = if shown then [ get_cmd m.epoch Cmd.Get_runtime_resolved ] else [] in
   (next, cmds @ model_cmds)
 
-(* Pulse and the account window draw the account read. *)
+(* Pulse draws the account read. *)
 let accounts_are_shown (m : Model.t) =
-  match m.nav.workspace with
-  | Nav.Pulse -> true
-  | Nav.Runtime -> account_window_is_open m
-  | Nav.Keepers | Nav.Work | Nav.Knowledge | Nav.Infra -> false
+  Nav.equal_workspace m.nav.workspace Nav.Pulse
 
 (* A runtime's standing moved. The account read carries the standing the
    server decides from its runtimes in the same read (RFC
@@ -649,9 +630,8 @@ let reread_clients (m : Model.t) =
   in
   ({ m with runtime }, cmds)
 
-(* The setup inventory is the only slot that holds account emails. It is read
-   by the Account overlay, the Keepers list outside the personal mode, and the
-   Models tab. *)
+(* The setup inventory is the only slot that holds account emails. The Keepers
+   list outside the personal mode draws them. *)
 let reread_account_emails (m : Model.t) =
   let runtime =
     {
@@ -659,23 +639,11 @@ let reread_account_emails (m : Model.t) =
       setup_inventory = Observed.invalidate m.runtime.setup_inventory;
     }
   in
-  let shown_by_workspace =
-    match m.nav.workspace with
-    | Nav.Keepers -> not (Model.is_personal_keepers_mode m)
-    | Nav.Runtime -> (
-        match runtime.active_tab with
-        | Nav.Runtime_models -> true
-        | Nav.Runtime_job_runs
-        | Nav.Runtime_efficiency_spend
-        | Nav.Runtime_tools_usage
-        | Nav.Runtime_connectors
-        | Nav.Runtime_addons_browser ->
-            false)
-    | Nav.Pulse | Nav.Work | Nav.Knowledge | Nav.Infra -> false
-  in
   let cmds =
-    if account_window_is_open m || shown_by_workspace then
-      [ get_cmd m.epoch Cmd.Get_setup_inventory ]
+    if
+      Nav.equal_workspace m.nav.workspace Nav.Keepers
+      && not (Model.is_personal_keepers_mode m)
+    then [ get_cmd m.epoch Cmd.Get_setup_inventory ]
     else []
   in
   ({ m with runtime }, cmds)

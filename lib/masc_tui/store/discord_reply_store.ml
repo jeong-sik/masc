@@ -357,8 +357,6 @@ let target_of_form (kind : Nav.inline_action_kind) =
   | Nav.Goal_confirmation_proof
   | Nav.Memory_act_form
   | Nav.Wiki_edit_form
-  | Nav.Setup_account_key_form
-  | Nav.Setup_login_start_form
   | Nav.Ma_provider_login_form
   | Nav.Ma_provider_key_add_form
   | Nav.Ma_provider_key_replace_form _

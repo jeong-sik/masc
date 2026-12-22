@@ -1507,94 +1507,6 @@ let runtime_config_path_for_base_path base_path =
   in
   Filename.concat config_root Config_dir_resolver.runtime_toml_filename
 
-let runtime_default_id =
-  let doc = "Concrete runtime id to write into [runtime].default" in
-  Arg.(required & pos 0 (some string) None & info [] ~docv:"RUNTIME_ID" ~doc)
-
-let runtime_default_set_cmd_exit base_path port runtime_id setup_lanes fallback_runtime_ids =
-  let fail msg = Printf.eprintf "runtime-default-set failed: %s\n" msg; 1 in
-  let runtime_config_path = runtime_config_path_for_base_path base_path in
-  match
-    if setup_lanes then Ok ()
-    else if fallback_runtime_ids <> [] then Error "--fallback-runtime requires --setup-lanes"
-    else Ok ()
-  with
-  | Error msg -> fail msg
-  | Ok () ->
-  (* Validate against the same catalog as server startup, before the
-     config writer checks deployment-local provider/model bindings. This
-     command edits the resolved runtime file, so its sibling overlay must come
-     from that same config root. No server services are started. *)
-  match Runtime_model_catalog_boot.select_standalone () with
-  | Error message -> fail message
-  | Ok (_ : Llm_provider.Catalog_snapshot.t) ->
-  (* With no process holding the workspace lease, the command writes the file
-     itself: then nothing else writes it and no reader is waiting to be told. *)
-  let write_locally () =
-    let result =
-      try
-        if setup_lanes then
-          Runtime.set_first_run_runtime ~runtime_config_path ~fallback_runtime_ids ~runtime_id ()
-        else Runtime.set_runtime_default ~runtime_config_path ~runtime_id ()
-      with Env_config_core.Config_error message -> Error message
-    in
-    match result with
-    | Ok _receipt ->
-        Printf.printf "set [runtime].default = \"%s\" in %s\n" runtime_id
-          runtime_config_path;
-        0
-    | Error msg -> fail msg
-  in
-  match Unix.realpath base_path with
-  | exception Unix.Unix_error _ -> write_locally ()
-  | real_base_path ->
-    let route =
-      Masc_cli_runtime_config_remote.with_client (fun ~clock ->
-        match
-          Masc_cli_runtime_config_remote.find ~clock ~base_path:real_base_path ~port
-        with
-        | Error message -> `Refused message
-        | Ok Masc_cli_runtime_config_remote.No_server -> `Local
-        | Ok (Masc_cli_runtime_config_remote.Running_server server) ->
-          (* RFC-0482 §3.2: the running server is the writer. The edit is the
-             one the local write commits, made to the text the server holds;
-             the server validates the whole file again when it saves. *)
-          let edit text =
-            try
-              if setup_lanes then
-                Runtime.first_run_runtime_text ~fallback_runtime_ids ~runtime_id text
-              else Runtime.runtime_default_text ~runtime_id text
-            with Env_config_core.Config_error message -> Error message
-          in
-          `Through_server (Masc_cli_runtime_config_remote.save ~clock server ~edit))
-    in
-    (match route with
-     | `Refused message -> fail message
-     | `Local -> write_locally ()
-     | `Through_server (Error message) -> fail message
-     | `Through_server (Ok Masc_cli_runtime_config_remote.Unchanged) ->
-         Printf.printf "[runtime].default is already \"%s\" in the running server's runtime.toml\n"
-           runtime_id;
-         0
-     | `Through_server (Ok (Masc_cli_runtime_config_remote.Saved { path })) ->
-         Printf.printf "set [runtime].default = \"%s\" in %s through the running server\n"
-           runtime_id path;
-         0)
-
-let runtime_default_set_cmd =
-  let doc =
-    "Validate and update [runtime].default in runtime.toml using the runtime \
-     config writer. While a server holds this workspace and announces the \
-     port, the edit is saved through that server; with nothing holding the \
-     workspace the command writes the file; any other holder stops it."
-  in
-  let info = Cmd.info "runtime-default-set" ~doc in
-  let setup_lanes = Arg.(value & flag & info ["setup-lanes"]
-    ~doc:"Use this primary runtime for the default and internal model lanes; persist selected fallbacks in its declared lane.") in
-  let fallback_runtime_ids = Arg.(value & opt_all string [] & info ["fallback-runtime"]
-    ~docv:"RUNTIME_ID" ~doc:"Append an enabled runtime to the primary lane in option order. Requires --setup-lanes; internal exact-output lanes stay primary-only.") in
-  Cmd.v info Term.(const runtime_default_set_cmd_exit $ base_path $ port $ runtime_default_id $ setup_lanes $ fallback_runtime_ids)
-
 (* A subscription runtime signs in through its own CLI. This asks whether it is
    signed in *right now*, reusing the same login checks the server's official-
    client probe uses -- [Runtime_claude_code.probe_subscription] /
@@ -2918,70 +2830,6 @@ let runtime_serving_context_cmd =
   Cmd.v (Cmd.info "runtime-serving-context" ~doc:"Observe a selected Ollama or llama.cpp serving window with its protected credential.")
     Term.(const run $ spec $ model $ load)
 
-(* Whether the runtime answers for its account, saying why when it does not. *)
-let setup_runtime_answers (runtime : Runtime_instance.t) =
-  Printf.printf "Model connection: %s / %s\n%!" runtime.provider.display_name runtime.model.api_name;
-  if not (Runtime_tool_support.declares_tools runtime) then (
-    prerr_endline "This model has tool calling disabled, and a Keeper needs it.";
-    false)
-  else
-    let result = verify_runtime_execution runtime runtime_verification_timeout_s in
-    match result.failure with
-    | None when Runtime_verification.exit_code result = 0 ->
-      print_endline (Masc_cli_setup.ok_line "Model response and harmless tool roundtrip verified.");
-      true
-    | Some failure when Runtime_verification.usage_limit failure ->
-      (* The provider answered for the account and declined for its usage, so
-         the connection stands. The detail carries the retry hint or the usage
-         window's reopen time. *)
-      Printf.eprintf "%s: the provider declined the check for the account's usage, so the model's response and tool path were not measured.\n%!"
-        (Runtime_verification.failure_code failure);
-      Option.iter (Printf.eprintf "  %s\n%!") (Runtime_verification.failure_detail failure);
-      true
-    | None | Some _ ->
-      (match result.failure, runtime.provider.credentials with
-       | Some (Runtime_verification.Unavailable (Missing_credential _)), Some (Runtime_schema.Env key) ->
-         Printf.eprintf "Missing model credential: %s. Set this variable in the shell that starts MASC.\n" key
-       | (Some (Runtime_verification.Unavailable (Runtime_verification.Missing_credential _)), Some (Runtime_schema.File _ | Runtime_schema.Inline _))
-       | (Some (Runtime_verification.Unavailable (Runtime_verification.Missing_credential _)), None)
-       | (Some (Runtime_verification.Unavailable (Runtime_verification.Unsupported_runtime | (Runtime_verification.Tools_not_declared | (Runtime_verification.Invalid_credential _ | (Runtime_verification.Invalid_configuration _ | (Runtime_verification.Client_not_authenticated _ | (Runtime_verification.Client_not_started _ | Runtime_verification.Account_not_authorized _))))))), _)
-       | (Some (Runtime_verification.Timed_out | (Runtime_verification.Tool_not_called | (Runtime_verification.Tool_result_not_consumed | (Runtime_verification.Empty_response | (Runtime_verification.Model_unreported | (Runtime_verification.Rate_limited _ | (Runtime_verification.Quota_exhausted _ | (Runtime_verification.Provider_overloaded _ | (Runtime_verification.Provider_auth_refused _ | (Runtime_verification.Key_refused _ | (Runtime_verification.Provider_unreachable _ | (Runtime_verification.Model_not_found _ | Runtime_verification.Provider_rejected _)))))))))))), _)
-       | (None, _) -> ());
-      (* Name the cause: a refused key needs a new one, a missing model
-         another choice. *)
-      Option.iter
-        (fun failure ->
-           Printf.eprintf "%s: %s\n%!"
-             (Runtime_verification.failure_code failure)
-             (Runtime_verification.failure_message failure);
-           Option.iter
-             (Printf.eprintf "  %s\n%!")
-             (Runtime_verification.failure_detail failure))
-        result.failure;
-      false
-
-(* A turn goes on to the next call when one does not answer, so one answer is
-   enough here too. *)
-let setup_validate_runtime base_path =
-  let config_path = runtime_config_path_for_base_path base_path in
-  let failed detail =
-    prerr_endline detail;
-    1
-  in
-  match Runtime_model_catalog_boot.load_standalone_list ~config_path with
-  | Error message -> failed (Server_runtime_bootstrap.config_load_failure_diagnostic ~detail:message)
-  | Ok (runtimes, default, (_ : (string * string) list), _, lanes) ->
-    let called =
-      Runtime_verification.default_runtime_ids ~default_runtime_id:default.id ~lanes
-      |> List.filter_map (fun id ->
-        List.find_opt (fun (runtime : Runtime_instance.t) -> String.equal runtime.id id) runtimes)
-    in
-    match Masc_cli_models.ready_to_ask ~base_path with
-    | Error reasons -> failed (account_access_refused ^ " " ^ String.concat "; " reasons)
-    | Ok () ->
-      if List.exists setup_runtime_answers called then 0
-      else failed "No model Keepers would call answered. Run masc setup to connect another."
-
 let ensure_local_operator_login ~base_path ~port =
   Masc_cli_owner_upgrade.with_http (fun _sw clock ->
     Masc_cli_owner_upgrade.ensure_local_operator_login ~clock ~base_path ~port)
@@ -2994,7 +2842,7 @@ let setup_cmd_exit base_path port ~open_browser sandbox =
        default. *)
     ~initialize:(fun () ->
       Masc_cli_init.init_for_setup ~base_path ~record_default:(stdio_is_a_terminal ()))
-    ~validate_runtime:(fun () -> setup_validate_runtime base_path)
+    ~validate_runtime:(fun () -> Masc_cli_models.last_check ~base_path ~port)
     ~prepare_image:(fun ~backend ~config_root ->
       Masc_cli_sandbox_image.sandbox_image_ensure_exit ~config_root
         (Masc.Sandbox_readiness.microvm_backend backend))
@@ -3359,7 +3207,6 @@ let cmd =
     ; schema_observe_cmd
     ; login_cmd
     ; mcp_config_cmd
-    ; runtime_default_set_cmd
     ; runtime_probe_cmd
     ; runtime_token_sample_cmd
     ; runtime_token_sample_status_cmd

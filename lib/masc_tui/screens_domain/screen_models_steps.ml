@@ -155,3 +155,6 @@ let steps view columns owner ~(answers_now : position option) ~is_awaited steps 
          let number = numbered turn index in
          step_line view columns (Step { owner; step = index }) ~number ~turn step)
        steps)
+
+let alone view columns row step =
+  step_line view columns row ~number:(T.gap number_width) ~turn:Waits step

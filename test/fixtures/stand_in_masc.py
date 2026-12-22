@@ -18,7 +18,14 @@ def say(answer):
     print(json.dumps(answer), flush=True)
 
 
+def refuse(why, *refusals):
+    say({'error': why, 'code': 'model_settings_refused', 'refusals': refusals})
+    return 1
+
+
 def found(workspace):
+    if workspace['away'] and workspace['away'].pop(0):
+        return refuse('the server is starting')
     default = workspace['default']
     if default is not None:
         default = dict(default, calls=[
@@ -26,16 +33,19 @@ def found(workspace):
             if account['service'] == step['service'] and account['name'] in step.get('accounts', [account['name']])])
     say(dict({key: workspace[key] for key in ('accounts', 'found', 'services', 'jobs')},
              revision=workspace['revision'], default=default))
+    return 0
 
 
 def connect(workspace, request):
     if workspace['refusals']:
-        say({'error': 'not saved', 'code': 'model_settings_refused', 'refusals': [workspace['refusals'].pop(0)]})
-        return 1
+        return refuse('not saved', workspace['refusals'].pop(0))
     assert request['expected_revision'] == workspace['revision'], 'an old revision'
     made = []
     for wanted in request['accounts']:
         way, service = wanted['with'], wanted.get('service')
+        for account in workspace['accounts']:
+            if account['address'] is not None and account['address'] == way.get('address'):
+                return refuse('not saved', {'code': 'already_connected', 'account': account['name']})
         name = service or 'own-server'
         label = wanted.get('label') or next(row['label'] for row in workspace['services'] if row['service'] == service)
         if any(account['name'] == name for account in workspace['accounts']):
@@ -51,6 +61,8 @@ def connect(workspace, request):
         if change['change'] == 'set_order':
             workspace['default'] = {'order': change['order'], 'contextLimit': change['max_context'],
                                     'steps': change['steps'], 'firstAccounts': []}
+        elif change['change'] == 'set_service':
+            workspace['default']['firstAccounts'] = []
         elif change['change'] == 'disconnect_account':
             workspace['accounts'] = [row for row in workspace['accounts'] if row['name'] != change['account']]
     workspace['revision'] += '+'
@@ -59,12 +71,16 @@ def connect(workspace, request):
 
 
 def check(workspace, request):
-    for index, step in reversed(list(enumerate(request['steps']))):
+    steps = list(enumerate(request['steps']))
+    heard = workspace['stops'].pop(0) if workspace['stops'] else len(steps)
+    for index, step in steps[:-heard - 1:-1]:
         [account] = step['accounts']
         silent = workspace['silent'].get(account)
-        say(dict({'step': index, 'account': account, 'answered': silent is None},
+        say(dict({'step': index, 'account': account, 'answered': silent is None,
+                  'usable': silent is None or account in workspace['used_up']},
                  **({'model': step['model'], 'seconds': 1.8} if silent is None
                     else {'code': silent, 'message': 'the words of the binary', 'detail': None})))
+    return 0 if heard == len(steps) else refuse('the server stopped')
 
 
 def signed_in(workspace, service):
@@ -79,11 +95,13 @@ def main():
     workspace['calls'].append([arguments, typed])
     command, code = arguments[:2], 0
     if command == ['models', 'found']:
-        found(workspace)
+        code = found(workspace)
     elif command == ['models', 'connect']:
         code = connect(workspace, json.loads(typed))
+    elif command == ['models', 'listed']:
+        say({'models': workspace['served']})
     elif command == ['models', 'check']:
-        check(workspace, json.loads(typed))
+        code = check(workspace, json.loads(typed))
     elif command[0] == 'signed-in':
         signed_in(workspace, command[1])
     elif command[0] == 'runtime-client-path':

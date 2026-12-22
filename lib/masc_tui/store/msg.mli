@@ -31,6 +31,10 @@ val startup_probe_error : ?retry_after_s:float -> http_error -> startup_probe_er
 
 val http_error_summary : http_error -> Say.t
 
+val http_error_reason : http_error -> Say.t
+(** What the server says went wrong, in its own words. {!http_error_summary}
+    when it says nothing. *)
+
 val server_starting_of_error : http_error -> Server_boot.step option option
 (** [Some step] when the server refused the request with [server_booting]
     because it is still starting; [step] is the boot step the refusal names,
@@ -77,6 +81,13 @@ type setup_login_origin =
   | Login_stream of { attempt : int }
   | Login_status of { login_id : string }
 
+type models_news =
+  | Login_told of Wire_model_login.told
+  | Login_ended of (unit, http_error) result
+  | Check_told of Wire_model_check.event
+  | Check_ended of (unit, http_error) result
+(** What the server says over the stream that the Models screen follows. *)
+
 type http_reply =
   (* Auth & Fleet & Pulse *)
   | Reply_auth_whoami of (Wire_common.auth_whoami, startup_probe_error) result
@@ -101,7 +112,6 @@ type http_reply =
       result : (Wire_account.key_remove_response, http_error) result;
     }
   | Reply_setup_login_cancel of {
-      owner : Wire_runtime.setup_login_owner;
       login_id : string;
       result : (unit, http_error) result;
     }
@@ -412,6 +422,21 @@ type http_reply =
   (* Runtime *)
   | Reply_model_settings of (Wire_models.t, http_error) result
   | Reply_models of (Wire_models_answer.answer, http_error) result
+  | Reply_model_connections of (Wire_model_connections.t, http_error) result
+  | Reply_model_account_key of {
+      account : string;
+      result : (unit, http_error) result;
+    }
+  | Reply_model_login of {
+      attempt : int;
+      request : Wire_model_login.request;
+      result : (unit, http_error) result;
+    }
+  | Reply_model_login_removal of (unit, http_error) result
+  | Reply_model_listing of {
+      account : string;
+      result : (Wire_model_listing.answer, http_error) result;
+    }
   | Reply_runtime_accounts of
       (Wire_runtime.provider_usage_windows, http_error) result
   | Reply_keeper_costs of (Wire_runtime.keeper_costs_window, http_error) result
@@ -422,8 +447,6 @@ type http_reply =
       (Wire_runtime.runtime_metrics_snapshot, http_error) result
   | Reply_runtime_resolved of
       (Wire_runtime.runtime_resolved_snapshot, http_error) result
-  | Reply_runtime_config_raw of
-      (Wire_runtime.runtime_config_raw_meta, http_error) result
   | Reply_setup_inventory of (Wire_runtime.setup_inventory, http_error) result
   | Reply_setup_login_interrupted of {
       attempt : int;  (** the start whose stream broke *)
@@ -431,24 +454,8 @@ type http_reply =
       error : http_error;
     }
   | Reply_setup_login_receipt of {
-      owner : Wire_runtime.setup_login_owner;
-          (** the owner of the request that read the receipt *)
       origin : setup_login_origin;
       result : (Wire_runtime.setup_login_receipt, http_error) result;
-    }
-  | Reply_setup_account_key of {
-      integration_id : string;
-      result : (unit, http_error) result;
-    }
-  | Reply_setup_account_removal_preview of {
-      request_id : int;
-      scope_id : string;
-      result : (Wire_runtime.account_removal_preview, http_error) result;
-    }
-  | Reply_setup_account_remove of {
-      request_id : int;
-      scope_id : string;
-      result : (unit, http_error) result;
     }
   | Reply_exact_lane_runs of
       (Wire_runtime.exact_lane_run list, http_error) result
@@ -899,6 +906,9 @@ type t =
       attempt : int;  (** the start whose stream acknowledged the input *)
       login_id : string option;
     }
+  | Models_told of { epoch : Epoch.t; attempt : int; news : models_news }
+      (** [attempt] is that of the {!Cmd.Stream_model_login} or
+          {!Cmd.Stream_model_check} it answers. *)
   | Attachment_uploaded of {
       epoch : Epoch.t;
       target : Cmd.attachment_upload_target;

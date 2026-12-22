@@ -1029,6 +1029,30 @@ let restore_instructions ~base_path ~saved instructions =
   |> finish
 ;;
 
+type by_default =
+  | Runs
+  | Runs_again
+  | Does_not_run
+[@@deriving enumerate]
+
+let by_default_name = function
+  | Runs -> "runs"
+  | Runs_again -> "runs_again"
+  | Does_not_run -> "does_not_run"
+;;
+
+type back_to_default =
+  { job : Standalone_lane.t
+  ; by_default : by_default
+  }
+
+let back_to_default_to_json { job; by_default } : Yojson.Safe.t =
+  `Assoc
+    [ "job", `String (Standalone_lane.to_id job)
+    ; "by_default", `String (by_default_name by_default)
+    ]
+;;
+
 (* The jobs a restore takes out of runtime.toml. The file said nothing of them
    when the preset was saved, which leaves a job as MASC has it by default. A job
    of an add-on is there by its table alone, so it stays. *)
@@ -1041,7 +1065,15 @@ let back_to_default ~held current =
   List.filter_map
     (fun (job : Models.job) ->
        match job.owner with
-       | Builtin _ when not (is_held job.owner) -> Some job.owner
+       | Builtin lane when not (is_held job.owner) ->
+         let by_default =
+           if Standalone_lane.states_output_limit lane
+           then Does_not_run
+           else if job.enabled
+           then Runs
+           else Runs_again
+         in
+         Some { job = lane; by_default }
        | Builtin _ | Addon _ -> None)
     current
 ;;
@@ -1064,7 +1096,9 @@ let runtime_changes ~current_assignments ~current_lanes ~assignments ~lanes =
   in
   let stands job = List.exists (Models.equal_job job) current_lanes in
   let jobs =
-    List.map (fun owner -> Models.Forget_job owner) (back_to_default ~held:lanes current_lanes)
+    List.map
+      (fun { job; by_default = _ } -> Models.Forget_job (Builtin job))
+      (back_to_default ~held:lanes current_lanes)
     @ List.map Models.stating (List.filter (fun job -> not (stands job)) lanes)
   in
   List.fold_right
@@ -1262,7 +1296,7 @@ let source_directory ~base_path snapshot = preset_dir ~base_path snapshot.name
 let jobs_back_to_default ~base_path (snapshot : snapshot) =
   guard (fun () ->
     let+ (_ : (string * string) list), current = capture_runtime ~base_path in
-    back_to_default ~held:snapshot.lanes current |> List.map Runtime_schema.exact_lane_key)
+    back_to_default ~held:snapshot.lanes current)
 ;;
 
 let matches_saved_settings ~base_path snapshot =

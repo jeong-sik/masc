@@ -6359,7 +6359,7 @@ type PresetDetailFound {
   preset: PresetSnapshot!
   directory: String!
   savedSettings: PresetSavedSettings!
-  jobsBackToDefault: [String!]
+  jobsBackToDefault: [PresetJobBackToDefault!]
   promptFiles: [PresetPromptFile!]!
   defaultPrompts: PresetDefaultPrompts!
 }
@@ -6379,6 +6379,17 @@ type PresetInstruction {
   keeperFile: String!
   bytes: Int!
   text: String!
+}
+
+type PresetJobBackToDefault {
+  job: String!
+  byDefault: PresetJobByDefault!
+}
+
+enum PresetJobByDefault {
+  RUNS
+  RUNS_AGAIN
+  DOES_NOT_RUN
 }
 
 type PresetLane {

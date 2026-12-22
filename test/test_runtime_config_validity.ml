@@ -662,26 +662,52 @@ let test_model_with_turn_timeout_fails_to_load () =
          errors)
   | Ok _ -> fail "a model row with turn-timeout-s must fail to load"
 
+(* An account of each kind, and the models the steps of a job name. *)
+let job_accounts =
+  {|[providers.own]
+protocol = "openai-compatible-http"
+endpoint = "http://127.0.0.1:1/v1"
+exact-body-timeout-s = 120.0
+
+[providers.client]
+protocol = "claude-code"
+command = "claude"
+max-concurrent = 1
+
+[runtime.services.own.models.small]
+max-context = 8192
+
+[runtime.services.own.models.large]
+max-context = 8192
+
+|}
+;;
+
+let small_step = {|{ service = "own", model = "small" }|}
+let large_step = {|{ service = "own", model = "large" }|}
+let client_step = {|{ service = "claude-code", model = "opus" }|}
+let steps_line steps = Printf.sprintf "steps = [%s]\n" (String.concat ", " steps)
+
 let test_exact_lane_activity_preserves_configuration () =
   let parse lane body = Runtime_toml.parse_string
-    ("[runtime.exact_output_lanes." ^ lane ^ "]\n" ^ body) in
+    (job_accounts ^ "[runtime.exact_output_lanes." ^ lane ^ "]\n" ^ body) in
   let one body = match parse "librarian_exact" body with
     | Ok config -> (match config.Runtime_schema.exact_output_lane_decls with
       | [lane] -> lane | _ -> fail "expected one lane")
     | Error _ -> fail "lane activity did not parse" in
-  let original = one "slots=[\"slot-b\",\"cli\",\"slot-a\"]\nthinking=false\nmax_output_tokens=123\n" in
+  let configured = steps_line [ large_step; client_step; small_step ] ^ "max_output_tokens=123\n" in
+  let original = one configured in
   check bool "omission accepts existing configuration" true original.enabled;
-  let off = one "enabled=false\nslots=[\"slot-b\",\"cli\",\"slot-a\"]\nthinking=false\nmax_output_tokens=123\n" in
+  let off = one ("enabled=false\n" ^ configured) in
   check bool "disable changes only activity" true
     (Runtime_schema.equal_exact_output_lane_decl {original with enabled=false} off);
   check bool "off can be configured before selecting candidates" false (one "enabled=false\n").enabled;
   List.iter (fun (lane,body) -> match parse lane body with
     | Error _ -> () | Ok _ -> fail "invalid activity accepted")
-    ["librarian_exact", "enabled=\"false\"\nslots=[\"slot\"]\n";
+    ["librarian_exact", "enabled=\"false\"\n" ^ steps_line [ small_step ];
      "librarian_exact", "enabled=true\n";
-     "librarian_exact", "enabled=false\nslots=[\"duplicate\",\"duplicate\"]\n";
-     "board_attention_exact", "enabled=false\nslots=[\"slot\"]\n";
-     "hitl_auto_judge", "enabled=false\nslots=[\"slot\"]\n"]
+     "board_attention_exact", "enabled=false\n" ^ steps_line [ small_step ];
+     "hitl_auto_judge", "enabled=false\n" ^ steps_line [ small_step ]]
 ;;
 
 let test_exact_output_lane_config_is_ordered_and_rejects_duplicates () =
@@ -696,12 +722,17 @@ let test_exact_output_lane_config_is_ordered_and_rejects_duplicates () =
         check (list string) "declaration order is preserved"
           [ "slot-b"; "slot-a" ] lane.slot_ids
       | _ -> fail "exactly one exact-output lane must parse"));
-  let duplicate =
-    "[runtime.exact_output_lanes.librarian_exact]\nslots = [\"slot-a\", \"slot-a\"]\n"
-  in
-  match Runtime_toml.parse_string duplicate with
-  | Error _ -> ()
-  | Ok _ -> fail "duplicate exact-output slots must fail config parsing"
+  List.iter
+    (fun activity ->
+       match
+         Runtime_toml.parse_string
+           (Printf.sprintf
+              "[runtime.exact_output_lanes.librarian_exact]\n%sslots = [\"slot-a\", \"slot-a\"]\n"
+              activity)
+       with
+       | Error _ -> ()
+       | Ok _ -> fail "duplicate exact-output slots must fail config parsing")
+    [ ""; "enabled = false\n" ]
 
 (* An exact lane writes every slot in one [slots] list, in walk order, and
    the parser keeps that order whatever the ids name: their kind comes from
@@ -746,9 +777,10 @@ let test_exact_output_lane_slots_mix_kinds_in_order () =
 
 let test_exact_output_lane_rejects_unknown_key () =
   let config =
-    "[runtime.exact_output_lanes.librarian_exact]\n\
-     slots = [\"slot-a\"]\n\
-     slost = [\"slot-b\"]\n"
+    job_accounts
+    ^ "[runtime.exact_output_lanes.librarian_exact]\n"
+    ^ steps_line [ small_step ]
+    ^ "max_output_token = 4096\n"
   in
   match Runtime_toml.parse_string config with
   | Error errors ->
@@ -757,7 +789,7 @@ let test_exact_output_lane_rejects_unknown_key () =
          (fun (error : Runtime_toml.parse_error) ->
             String.equal
               error.path
-              "runtime.exact_output_lanes.librarian_exact.slost")
+              "runtime.exact_output_lanes.librarian_exact.max_output_token")
          errors)
   | Ok _ -> fail "unknown exact-output lane key must fail config parsing"
 
@@ -783,8 +815,7 @@ let test_a_runtime_toml_with_the_slack_poll_keys_loads () =
    table under any other name published and then showed nowhere. *)
 let test_exact_output_lane_rejects_unknown_lane_id () =
   let config =
-    "[runtime.exact_output_lanes.librarain_exact]\n\
-     slots = [\"slot-a\"]\n"
+    job_accounts ^ "[runtime.exact_output_lanes.librarain_exact]\n" ^ steps_line [ small_step ]
   in
   match Runtime_toml.parse_string config with
   | Error errors ->
@@ -803,11 +834,16 @@ let test_exact_output_lane_rejects_unknown_lane_id () =
    and was ignored without a word. *)
 let test_addon_exact_output_lanes_load_with_builtin_rules () =
   let config =
-    "[runtime.exact_output_lanes.librarian_exact]\nslots = [\"slot-a\"]\n\n\
-     [runtime.addon_exact_lanes.operator-quiz.author]\nslots = [\"slot-a\", \"rt.x\"]\n\
-     max_output_tokens = 8192\n\n\
-     [runtime.addon_exact_lanes.operator-quiz.grade]\nenabled = false\nslots = [\"slot-b\"]\n\n\
-     [runtime.addon_exact_lanes.\"team.quiz\".author]\nslots = [\"slot-a\"]\n"
+    job_accounts
+    ^ "[runtime.exact_output_lanes.librarian_exact]\n"
+    ^ steps_line [ small_step ]
+    ^ "[runtime.addon_exact_lanes.operator-quiz.author]\n"
+    ^ steps_line [ small_step; client_step ]
+    ^ "max_output_tokens = 8192\n"
+    ^ "[runtime.addon_exact_lanes.operator-quiz.grade]\nenabled = false\n"
+    ^ steps_line [ large_step ]
+    ^ "[runtime.addon_exact_lanes.\"team.quiz\".author]\n"
+    ^ steps_line [ small_step ]
   in
   match Runtime_toml.parse_string config with
   | Error errors ->
@@ -824,7 +860,7 @@ let test_addon_exact_output_lanes_load_with_builtin_rules () =
           (Runtime_schema.exact_lane_owner_of_key (key lane) = Some lane.owner))
       lanes;
     let find wanted = List.find (fun lane -> key lane = wanted) lanes in
-    check (list string) "an add-on lane keeps its slots in order" [ "slot-a"; "rt.x" ]
+    check (list string) "an add-on lane keeps its steps in order" [ "own.small"; "client.opus" ]
       (find "operator-quiz/author").slot_ids;
     check (option int) "and its output budget" (Some 8192) (find "operator-quiz/author").max_output_tokens;
     check bool "an add-on lane may be off: none is required" false (find "operator-quiz/grade").enabled;
@@ -839,7 +875,11 @@ let test_addon_exact_output_lanes_load_with_builtin_rules () =
         "an upper-case output", "quiz", "Author" ]
 
 let test_curator_models_belong_to_the_actual_installation () =
-  let retired = "[runtime.exact_output_lanes.workspace_curator_exact]\nslots = [\"model.http\"]\n" in
+  let retired =
+    job_accounts
+    ^ "[runtime.exact_output_lanes.workspace_curator_exact]\n"
+    ^ steps_line [ small_step ]
+  in
   (match Runtime_toml.parse_string retired with
    | Ok _ -> fail "a retained observation cannot configure a builtin model route"
    | Error errors ->
@@ -847,8 +887,12 @@ let test_curator_models_belong_to_the_actual_installation () =
        (List.exists (fun (error : Runtime_toml.parse_error) ->
           String.equal error.path "runtime.exact_output_lanes.workspace_curator_exact") errors));
   let source =
-    "[runtime.addon_exact_lanes.\"custom.curator\".classification]\nslots = [\"model.classify\", \"cli.classify\"]\n\n\
-     [runtime.addon_exact_lanes.\"custom.curator\".briefing]\nslots = [\"model.brief\", \"cli.brief\"]\n" in
+    job_accounts
+    ^ "[runtime.addon_exact_lanes.\"custom.curator\".classification]\n"
+    ^ steps_line [ small_step; client_step ]
+    ^ "[runtime.addon_exact_lanes.\"custom.curator\".briefing]\n"
+    ^ steps_line [ large_step; client_step ]
+  in
   match Runtime_toml.parse_string source with
   | Error _ -> fail "actual installation output routes must parse"
   | Ok config ->
@@ -863,29 +907,32 @@ let test_curator_models_belong_to_the_actual_installation () =
         check string "actual installation identity" "custom.curator" owner.declaration_id;
         check string "declared output identity" output owner.output
       | Runtime_schema.Builtin _ -> fail "an Addon output became a builtin route")
-      ["classification","model.classify","cli.classify"; "briefing","model.brief","cli.brief"]
+      ["classification","own.small","client.opus"; "briefing","own.large","client.opus"]
 
 let test_addon_exact_output_lane_tables_are_refused_where_wrong () =
   List.iter (fun (label, config, path) ->
-      match Runtime_toml.parse_string config with
+      match Runtime_toml.parse_string (job_accounts ^ config) with
       | Ok _ -> failf "%s loaded" label
       | Error errors ->
         check bool (label ^ " is named at its table") true
           (List.exists (fun (error : Runtime_toml.parse_error) -> String.equal error.path path) errors))
     [ ( "an unknown key"
-      , "[runtime.addon_exact_lanes.quiz.author]\nslots = [\"slot-a\"]\nslost = [\"slot-b\"]\n"
-      , "runtime.addon_exact_lanes.quiz.author.slost" )
+      , "[runtime.addon_exact_lanes.quiz.author]\n" ^ steps_line [ small_step ] ^ "max_output_token = 1\n"
+      , "runtime.addon_exact_lanes.quiz.author.max_output_token" )
     ; ( "an output name that is not one"
-      , "[runtime.addon_exact_lanes.quiz.Author]\nslots = [\"slot-a\"]\n"
+      , "[runtime.addon_exact_lanes.quiz.Author]\n" ^ steps_line [ small_step ]
       , "runtime.addon_exact_lanes.quiz.Author" )
-    ; ( "an enabled lane with no slot"
-      , "[runtime.addon_exact_lanes.quiz.author]\nslots = []\n"
+    ; ( "an enabled lane with nothing to call"
+      , "[runtime.addon_exact_lanes.quiz.author]\n"
       , "runtime.addon_exact_lanes.quiz.author" )
+    ; ( "a list of steps with none in it"
+      , "[runtime.addon_exact_lanes.quiz.author]\n" ^ steps_line []
+      , "runtime.addon_exact_lanes.quiz.author.steps" )
     ; ( "a declaration with no output"
       , "[runtime.addon_exact_lanes.quiz]\n"
       , "runtime.addon_exact_lanes.quiz" )
     ; ( "an output that is not a table"
-      , "[runtime.addon_exact_lanes.quiz]\nauthor = \"slot-a\"\n"
+      , "[runtime.addon_exact_lanes.quiz]\nauthor = \"own.small\"\n"
       , "runtime.addon_exact_lanes.quiz.author" )
     ; ( "a scalar in place of the tables"
       , "[runtime]\naddon_exact_lanes = 1\n"
@@ -1534,7 +1581,7 @@ let test_runtime_toml_parses_optional_media_table () =
      tools-support = false\n\
      \n\
      [runtime.media]\n\
-     vision_reader = \"local.sample\"\n"
+     vision_reader = { service = \"local\", model = \"sample\" }\n"
   in
   match Runtime_toml.parse_string content with
   | Error errs ->
@@ -3021,7 +3068,11 @@ let test_operator_own_anthropic_without_policy_still_refuses_explicit_thinking (
       | Error
           (Runtime_config_error.Orders_refused
              [ Runtime_config_error.Step_refused
-                 { order; index; fault = Runtime_config_error.Request_refused _; _ }
+                 { place = Runtime_schema.Order order
+                 ; index
+                 ; step = _
+                 ; fault = Runtime_config_error.Request_refused _
+                 }
              ]) ->
         check (pair string int) "a step that asks for thinking is refused at load"
           ("main", 0) (order, index)
@@ -3392,9 +3443,10 @@ let exact_deadline_body_timeout_s = 120.0
 
 let exact_deadline_runtime_toml ~body_timeout ~lane =
   Printf.sprintf
-    "[providers.local]\n\
+    "[providers.openai-responses]\n\
      protocol = \"openai-compatible-http\"\n\
-     endpoint = \"http://127.0.0.1:1/v1\"\n\
+     endpoint = \"http://127.0.0.1:1\"\n\
+     credentials = { type = \"inline\", value = \"synthetic-no-network\" }\n\
      connect-timeout-s = 30.0\n\
      %s\n\
      [providers.subscription]\n\
@@ -3406,14 +3458,7 @@ let exact_deadline_runtime_toml ~body_timeout ~lane =
      default = \"main\"\n\
      \n\
      [runtime.orders.main]\n\
-     steps = [{ service = \"local\", model = \"sample\" }]\n\
-     \n\
-     [runtime.orders.seeded]\n\
-     steps = [{ service = \"claude-code\", model = \"seeded\" }]\n\
-     \n\
-     [runtime.services.local.models.sample]\n\
-     max-context = 1024\n\
-     tools-support = false\n\
+     steps = [{ service = \"openai-responses\", model = \"gpt-5.6-luna\" }]\n\
      \n\
      [runtime.services.claude-code.models.seeded]\n\
      max-context = 200000\n\
@@ -3426,16 +3471,18 @@ let exact_deadline_runtime_toml ~body_timeout ~lane =
     lane
 ;;
 
-let http_slot_lane =
-  "[runtime.exact_output_lanes.librarian_exact]\nslots = [\"local.sample\"]\n"
+let http_lane lane_id =
+  Printf.sprintf
+    "[runtime.exact_output_lanes.%s]\n\
+     steps = [{ service = \"openai-responses\", model = \"gpt-5.6-luna\" }]\n"
+    lane_id
 ;;
+
+let http_slot_lane = http_lane "librarian_exact"
 
 (* Two lanes on the same deadline-less provider, so a report that stops at
    the first slot shows up as one entry where two are owed. *)
-let two_http_slot_lanes =
-  http_slot_lane
-  ^ "\n[runtime.exact_output_lanes.hitl_auto_judge]\nslots = [\"local.sample\"]\n"
-;;
+let two_http_slot_lanes = http_slot_lane ^ "\n" ^ http_lane "hitl_auto_judge"
 
 (* Load the file the way boot does and hand back the degraded record it left,
    with the runtime state restored afterwards. *)
@@ -3466,7 +3513,9 @@ let test_exact_slot_without_body_deadline_loads_degraded () =
       (exact_deadline_runtime_toml ~body_timeout:None ~lane:two_http_slot_lanes)
   in
   check (list string) "every offending lane, slot and provider is recorded"
-    [ "librarian_exact/local.sample/local"; "hitl_auto_judge/local.sample/local" ]
+    [ "librarian_exact/openai-responses.gpt-5.6-luna/openai-responses"
+    ; "hitl_auto_judge/openai-responses.gpt-5.6-luna/openai-responses"
+    ]
     (gap_triples gaps);
   let open Yojson.Safe.Util in
   check string "the startup report is degraded" "degraded"
@@ -3493,9 +3542,9 @@ let test_exact_slot_with_body_deadline_loads () =
     Yojson.Safe.Util.(report |> member "status" |> to_string)
 ;;
 
-(* Official clients are not HTTP targets: the rule reads the HTTP runtimes
-   among [slots] only, so the same provider without the key records nothing
-   when the lane walks an official client. *)
+(* Official clients are not HTTP targets: the rule reads the HTTP runtimes of a
+   lane only, so the same provider without the key records nothing when the lane
+   walks an official client. *)
 let test_exact_cli_slots_carry_no_body_deadline_rule () =
   let gaps, _report =
     gaps_after_boot_load
@@ -3503,13 +3552,12 @@ let test_exact_cli_slots_carry_no_body_deadline_rule () =
          ~body_timeout:None
          ~lane:
            "[runtime.exact_output_lanes.librarian_exact]\n\
-            slots = [\"subscription.seeded\"]\n")
+            steps = [{ service = \"claude-code\", model = \"seeded\" }]\n")
   in
   check (list string) "CLI slots carry no body deadline rule" [] (gap_triples gaps)
 ;;
 
 let test_saving_an_exact_slot_without_body_deadline_is_refused () =
-  with_config_save_model_catalog @@ fun () ->
   let baseline =
     exact_deadline_runtime_toml
       ~body_timeout:(Some exact_deadline_body_timeout_s)
@@ -3536,11 +3584,10 @@ let test_saving_an_exact_slot_without_body_deadline_is_refused () =
 ;;
 
 let test_saving_off_lane_without_body_deadline_preserves_candidates () =
-  with_config_save_model_catalog @@ fun () ->
   let baseline = exact_deadline_runtime_toml
     ~body_timeout:(Some exact_deadline_body_timeout_s) ~lane:"" in
   let dormant = exact_deadline_runtime_toml ~body_timeout:None
-    ~lane:"[runtime.exact_output_lanes.librarian_exact]\nenabled = false\nslots = [\"local.sample\"]\n" in
+    ~lane:(http_slot_lane ^ "enabled = false\n") in
   let snapshot = Runtime.For_testing.snapshot () in
   Fun.protect ~finally:(fun () -> Runtime.For_testing.restore snapshot) @@ fun () ->
   with_temp_runtime_toml baseline (fun path ->
@@ -3564,7 +3611,6 @@ let save_over_on_disk ~on_disk text =
 let gap_on_disk = exact_deadline_runtime_toml ~body_timeout:None ~lane:http_slot_lane
 
 let test_an_existing_gap_does_not_block_an_unrelated_save () =
-  with_config_save_model_catalog @@ fun () ->
   let assigned = gap_on_disk ^ "\n[runtime.assignments]\nkeeper_a = \"main\"\n" in
   match save_over_on_disk ~on_disk:gap_on_disk assigned with
   | Ok _receipt, written -> check string "the assignment is written" assigned written
@@ -3572,7 +3618,6 @@ let test_an_existing_gap_does_not_block_an_unrelated_save () =
 ;;
 
 let test_a_save_adding_a_gap_names_only_the_added_one () =
-  with_config_save_model_catalog @@ fun () ->
   let added = exact_deadline_runtime_toml ~body_timeout:None ~lane:two_http_slot_lanes in
   match save_over_on_disk ~on_disk:gap_on_disk added with
   | Ok _, _ -> fail "a save adding a gap must be refused"
@@ -3905,11 +3950,12 @@ let test_every_routing_field_names_itself_in_its_diagnostic () =
     (String_util.contains_substring assignment "[runtime.assignments].keeper_a = \"local.typo\"");
   let media =
     load_error_of_runtime_toml
-      ~what:"a [runtime.media].vision_reader naming an unknown runtime"
-      (routing_reference_base ^ "\n[runtime.media]\nvision_reader = \"local.typo\"\n")
+      ~what:"a [runtime.media].vision_reader nobody answers"
+      (routing_reference_base
+       ^ "\n[runtime.media]\nvision_reader = { service = \"typo\", model = \"good\" }\n")
   in
   check bool "media override diagnostic names the field" true
-    (String_util.contains_substring media "[runtime.media].vision_reader = \"local.typo\"")
+    (String_util.contains_substring media "runtime.media.vision_reader")
 
 let test_routing_reference_domains_stay_distinct () =
   let order =
@@ -3922,13 +3968,18 @@ let test_routing_reference_domains_stay_distinct () =
        | Ok (_runtimes, _default, assignments, _media, _lanes) ->
          check (option string) "assignment keeps its order target" (Some "safe")
            (List.assoc_opt "keeper_a" assignments));
-  let media =
-    load_error_of_runtime_toml
-      ~what:"a [runtime.media].vision_reader naming an order"
-      (routing_reference_base ^ order ^ "\n[runtime.media]\nvision_reader = \"safe\"\n")
-  in
-  check bool "media override refuses an order's name" true
-    (String_util.contains_substring media "[runtime.media].vision_reader = \"safe\"")
+  List.iter
+    (fun (what, id) ->
+       let media =
+         load_error_of_runtime_toml
+           ~what:("a [runtime.media].vision_reader naming " ^ what)
+           (routing_reference_base ^ order
+            ^ Printf.sprintf "\n[runtime.media]\nvision_reader = %S\n" id)
+       in
+       check bool ("media override refuses " ^ what) true
+         (String_util.contains_substring media
+            (Printf.sprintf "[runtime.media].vision_reader = %S" id)))
+    [ "an order's name", "safe"; "a runtime nobody made", "local.typo" ]
 
 let test_strict_init_rejects_assigned_runtime_absent_from_agent_core_catalog () =
   let catalog =
@@ -4712,10 +4763,11 @@ let test_structured_judge_runtime_key_is_rejected () =
             && String_util.contains_substring error.message "unknown [runtime] key")
          errors)
 
-let test_save_config_text_commits_exact_registry_with_runtime_state () =
+(* A commit rebuilds the registry from the bindings of the text it writes. The
+   registry only has to be published before it, so that the commit replaces
+   it. *)
+let with_a_published_registry f =
   Masc_test_deps.with_process_env "OPENAI_API_KEY" (Some "synthetic-no-network") @@ fun () ->
-  (* A commit rebuilds the registry from the bindings of the text it writes.
-     This one only has to be published first, so that a commit replaces it. *)
   let targets : Exact_output_fixture.target_fixture list =
     [ { id = "slot-a"; base_url = "http://127.0.0.1:9" } ]
   in
@@ -4727,130 +4779,117 @@ let test_save_config_text_commits_exact_registry_with_runtime_state () =
           ~source:"runtime raw-save exact replacement"
           targets)
       : Runtime_exact_output_registry.t);
+  f ()
+;;
+
+let chat_step = {|{ service = "openai-responses", model = "gpt-5.6-luna" }|}
+let libr_step = {|{ service = "openai-responses", model = "gpt-5.6-sol" }|}
+
+(* [librarian] names what answers the Librarian. The HITL judge has no table, so
+   it follows the default order. *)
+let two_order_runtime_toml ?(extra = "") ~default librarian =
+  Printf.sprintf
+    {|[providers.openai-responses]
+protocol = "openai-compatible-http"
+endpoint = "https://api.openai.com"
+exact-body-timeout-s = 120.0
+
+[providers.openai-responses.credentials]
+type = "env"
+key = "OPENAI_API_KEY"
+
+[runtime]
+default = "%s"
+
+[runtime.orders.chat]
+steps = [%s]
+
+[runtime.orders.libr]
+steps = [%s]
+%s
+[runtime.exact_output_lanes.librarian_exact]
+%s
+max_output_tokens = 4096
+|}
+    default
+    chat_step
+    libr_step
+    extra
+    librarian
+;;
+
+let current_registry () =
+  match Runtime_exact_output_registry.current () with
+  | Ok registry -> registry
+  | Error error ->
+    failf
+      "exact-output registry must be published: %s"
+      (Runtime_exact_output_registry.publication_error_to_string error)
+;;
+
+let test_save_config_text_commits_exact_registry_with_runtime_state () =
+  with_a_published_registry @@ fun () ->
   let chat = "openai-responses.gpt-5.6-luna" and libr = "openai-responses.gpt-5.6-sol" in
-  (* [unlisted.model] runs on a provider the model catalog has no row for, so
-     the registry leaves its slot out. *)
-  let content ~default slot =
-    Printf.sprintf
-      "[providers.openai-responses]\n\
-       protocol = \"openai-compatible-http\"\n\
-       endpoint = \"https://api.openai.com\"\n\
-       exact-body-timeout-s = 120.0\n\
-       \n\
-       [providers.openai-responses.credentials]\n\
-       type = \"env\"\n\
-       key = \"OPENAI_API_KEY\"\n\
-       \n\
-       [providers.unlisted]\n\
-       protocol = \"openai-compatible-http\"\n\
-       endpoint = \"http://127.0.0.1:9/v1\"\n\
-       exact-body-timeout-s = 120.0\n\
-       \n\
-       [runtime]\n\
-       default = \"%s\"\n\
-       \n\
-       [runtime.orders.chat]\n\
-       steps = [{ service = \"openai-responses\", model = \"gpt-5.6-luna\" }]\n\
-       \n\
-       [runtime.orders.libr]\n\
-       steps = [{ service = \"openai-responses\", model = \"gpt-5.6-sol\" }]\n\
-       \n\
-       [runtime.orders.unlisted]\n\
-       steps = [{ service = \"unlisted\", model = \"model\" }]\n\
-       \n\
-       [runtime.services.unlisted.models.model]\n\
-       max-context = 8192\n\
-       tools-support = false\n\
-       \n\
-       [runtime.services.unlisted.models.model.capabilities]\n\
-       supports-response-format-json = true\n\
-       \n\
-       [runtime.exact_output_lanes.librarian_exact]\n\
-       slots = [\"%s\"]\n\
-       max_output_tokens = 4096\n"
-      default
-      slot
+  let content ~default steps =
+    two_order_runtime_toml ~default
+      (Printf.sprintf "steps = [%s]" (String.concat ", " steps))
   in
-  let registry_exn () =
-    match Runtime_exact_output_registry.current () with
-    | Ok registry -> registry
-    | Error error ->
-      failf
-        "exact-output registry must be published: %s"
-        (Runtime_exact_output_registry.publication_error_to_string error)
+  let check_slots label registry ~librarian ~judge =
+    let slots lane_id =
+      match Runtime_exact_output_registry.resolve_lane registry ~lane_id with
+      | Ok resolved -> List.map Runtime_exact_output_registry.lane_slot_id resolved.slots
+      | Error error ->
+        failf
+          "%s: exact-output lane %S must exist: %s"
+          label
+          lane_id
+          (Runtime_exact_output_registry.lane_resolution_error_to_string error)
+    in
+    check (list string) (label ^ " commits the steps of the Librarian") librarian
+      (slots "librarian_exact");
+    check (list string) (label ^ " commits its default order for the judge") judge
+      (slots "hitl_auto_judge")
   in
-  let slots_exn ~lane_id registry =
-    match
-      Runtime_exact_output_registry.resolve_lane registry ~lane_id
-    with
-    | Ok resolved -> List.map Runtime_exact_output_registry.lane_slot_id resolved.slots
-    | Error error ->
-      failf
-        "exact-output lane %S must exist: %s"
-        lane_id
-         (Runtime_exact_output_registry.lane_resolution_error_to_string error)
-  in
-  let lane_is_unconfigured ~lane_id registry =
-    match Runtime_exact_output_registry.resolve_lane registry ~lane_id with
-    | Error
-        (Runtime_exact_output_registry.Exact_lane_unconfigured
-           { lane_id = actual_lane_id }) ->
-      String.equal lane_id actual_lane_id
-    | Error _ | Ok _ -> false
-  in
-  let lane_has_no_admitted_slots ~lane_id registry =
-    match Runtime_exact_output_registry.resolve_lane registry ~lane_id with
-    | Error
-        (Runtime_exact_output_registry.No_admitted_lane_slots
-           { lane_id = actual_lane_id }) ->
-      String.equal lane_id actual_lane_id
-    | Error _ | Ok _ -> false
-  in
-  let baseline = content ~default:"chat" chat in
+  let baseline = content ~default:"chat" [ chat_step ] in
   with_temp_runtime_toml baseline (fun path ->
     (match Runtime.save_config_text ~runtime_config_path:path baseline with
      | Error detail -> failf "baseline exact save failed: %s" detail
      | Ok _receipt -> ());
-    let stable_registry = registry_exn () in
-    let degraded = content ~default:"libr" "unlisted.model" in
-    (match Runtime.save_config_text ~runtime_config_path:path degraded with
-     | Error detail ->
-       failf "optional unbound exact target must not reject raw save: %s" detail
+    let stable_registry = current_registry () in
+    check_slots "the baseline" stable_registry ~librarian:[ chat ] ~judge:[ chat ];
+    let intervening = content ~default:"libr" [ libr_step ] in
+    (match Runtime.save_config_text ~runtime_config_path:path intervening with
+     | Error detail -> failf "intervening exact save failed: %s" detail
      | Ok _receipt -> ());
-    check string "degraded save commits file" degraded (Fs_compat.load_file path);
-    check string "degraded save commits runtime cache" libr
+    check string "intervening save commits file" intervening (Fs_compat.load_file path);
+    check string "intervening save commits runtime cache" libr
       (Runtime.get_default_runtime_id ());
-    let after_degraded = registry_exn () in
-    check bool "degraded save republishes the registry" true
-      (not (after_degraded == stable_registry));
-    check bool "degraded save leaves optional lane without admitted slots" true
-      (lane_has_no_admitted_slots
-         ~lane_id:"librarian_exact"
-         after_degraded);
-    check bool "degraded save does not synthesize HITL lane" true
-      (lane_is_unconfigured ~lane_id:"hitl_auto_judge" after_degraded);
-    let replacement = content ~default:"chat" libr in
+    let after_intervening = current_registry () in
+    check bool "intervening save republishes the registry" true
+      (not (after_intervening == stable_registry));
+    check_slots "the intervening save" after_intervening ~librarian:[ libr ] ~judge:[ libr ];
+    let replacement = content ~default:"chat" [ libr_step; chat_step ] in
     let original_revision =
       Runtime.config_source_revision_to_string
         (Runtime.config_observation ~path baseline).source_revision
     in
-    let current_observation = Runtime.config_observation ~path degraded in
+    let current_observation = Runtime.config_observation ~path intervening in
     let stale_state = Runtime.exact_output_registry_stale () in
     (match Runtime.save_config_text_if_current ~runtime_config_path:path ~expected_source_path:path
              ~expected_source_revision:original_revision replacement with
      | Error (Runtime.Config_source_conflict current) ->
        check string "conflict carries current path" path current.path;
-       check string "conflict carries intervening source" degraded current.source_text;
+       check string "conflict carries intervening source" intervening current.source_text;
        check string "conflict revision identifies intervening source"
          (Runtime.config_source_revision_to_string current_observation.source_revision)
          (Runtime.config_source_revision_to_string current.source_revision)
      | Error (Runtime.Config_edit_failed detail) -> failf "expected source conflict: %s" detail
      | Ok _ -> fail "a stale editor must not overwrite the intervening commit");
-    check string "source conflict preserves file" degraded (Fs_compat.load_file path);
+    check string "source conflict preserves file" intervening (Fs_compat.load_file path);
     check string "source conflict preserves runtime cache" libr
       (Runtime.get_default_runtime_id ());
     check bool "source conflict preserves registry identity" true
-      (registry_exn () == after_degraded);
+      (current_registry () == after_intervening);
     check bool "source conflict preserves registry staleness" true
       (Runtime.exact_output_registry_stale () = stale_state);
     (match Runtime.save_config_text_if_current ~runtime_config_path:path ~expected_source_path:path
@@ -4858,9 +4897,9 @@ let test_save_config_text_commits_exact_registry_with_runtime_state () =
      | Error (Runtime.Config_edit_failed _) -> ()
      | Error (Runtime.Config_source_conflict _) | Ok _ ->
        fail "a malformed revision must fail admission");
-    check string "malformed revision preserves file" degraded (Fs_compat.load_file path);
+    check string "malformed revision preserves file" intervening (Fs_compat.load_file path);
     check bool "malformed revision preserves registry" true
-      (registry_exn () == after_degraded);
+      (current_registry () == after_intervening);
     let failed_path = path ^ ".directory" in
     Unix.mkdir failed_path 0o755;
     Fun.protect
@@ -4873,17 +4912,8 @@ let test_save_config_text_commits_exact_registry_with_runtime_state () =
               (String_util.contains_substring detail "save_file_atomic"));
          check string "write failure preserves runtime cache" libr
            (Runtime.get_default_runtime_id ());
-         let after_write_failure = registry_exn () in
          check bool "write failure preserves the published registry" true
-           (after_write_failure == after_degraded);
-         check bool "write failure preserves no-admitted lane" true
-           (lane_has_no_admitted_slots
-              ~lane_id:"librarian_exact"
-              after_write_failure);
-         check bool "write failure does not synthesize HITL lane" true
-           (lane_is_unconfigured
-              ~lane_id:"hitl_auto_judge"
-              after_write_failure));
+           (current_registry () == after_intervening));
     (match Runtime.save_config_text_if_current ~runtime_config_path:path ~expected_source_path:path
              ~expected_source_revision:
                (Runtime.config_source_revision_to_string current_observation.source_revision)
@@ -4894,13 +4924,50 @@ let test_save_config_text_commits_exact_registry_with_runtime_state () =
     check string "valid save commits file" replacement (Fs_compat.load_file path);
     check string "valid save commits runtime cache" chat
       (Runtime.get_default_runtime_id ());
-    let replaced = registry_exn () in
+    let replaced = current_registry () in
     check bool "valid save republishes the registry" true
-      (not (replaced == after_degraded));
-    check (list string) "valid save commits registry slots" [ libr ]
-      (slots_exn ~lane_id:"librarian_exact" replaced);
-    check bool "valid save does not synthesize HITL lane" true
-      (lane_is_unconfigured ~lane_id:"hitl_auto_judge" replaced))
+      (not (replaced == after_intervening));
+    check_slots "the valid save" replaced ~librarian:[ libr; chat ] ~judge:[ chat ])
+
+(* A slot may name a runtime on a provider the model catalog has no row for. The
+   save goes through, and the registry leaves that slot out. *)
+let test_a_save_keeps_a_slot_the_catalog_cannot_bind () =
+  with_a_published_registry @@ fun () ->
+  let unlisted =
+    {|
+[providers.unlisted]
+protocol = "openai-compatible-http"
+endpoint = "http://127.0.0.1:9/v1"
+exact-body-timeout-s = 120.0
+
+[runtime.orders.unlisted]
+steps = [{ service = "unlisted", model = "model" }]
+
+[runtime.services.unlisted.models.model]
+max-context = 8192
+tools-support = false
+
+[runtime.services.unlisted.models.model.capabilities]
+supports-response-format-json = true
+|}
+  in
+  let content = two_order_runtime_toml ~extra:unlisted ~default:"chat" in
+  with_temp_runtime_toml (content (Printf.sprintf "steps = [%s]" chat_step)) (fun path ->
+    let named = content {|slots = ["unlisted.model"]|} in
+    (match Runtime.save_config_text ~runtime_config_path:path named with
+     | Error detail -> failf "an optional slot nobody can bind must not refuse the save: %s" detail
+     | Ok _receipt -> ());
+    check string "the save commits the file" named (Fs_compat.load_file path);
+    match
+      Runtime_exact_output_registry.resolve_lane (current_registry ()) ~lane_id:"librarian_exact"
+    with
+    | Error (Runtime_exact_output_registry.No_admitted_lane_slots { lane_id }) ->
+      check string "and leaves the lane without a slot" "librarian_exact" lane_id
+    | Error error ->
+      failf "the lane is refused for another reason: %s"
+        (Runtime_exact_output_registry.lane_resolution_error_to_string error)
+    | Ok _ -> fail "the registry admitted a slot the catalog cannot bind")
+;;
 
 let test_unknown_capability_key_rejected_at_load () =
   let content =
@@ -6947,6 +7014,8 @@ let () =
           test_case
             "raw saves commit exact state and refuse stale editor revisions"
             `Quick test_save_config_text_commits_exact_registry_with_runtime_state;
+          test_case "a save keeps a slot the catalog cannot bind" `Quick
+            test_a_save_keeps_a_slot_the_catalog_cannot_bind;
           test_case
             "web_search TOML keys resolve through the declarative catalog"
             `Quick test_toml_catalog_resolves_web_search_keys;

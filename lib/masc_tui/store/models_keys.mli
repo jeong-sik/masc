@@ -15,7 +15,7 @@ val press :
   page:int ->
   Keymap.Input.key_event ->
   Models_store.t ->
-  (Models_store.t * Models_save.request list) option
+  (Models_store.t * Models_request.t list) option
 (** [page] is how many lines one page moves. [None] for a key the screen has
     no use for: it is the app's. *)
 

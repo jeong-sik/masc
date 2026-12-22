@@ -30,11 +30,19 @@ class SetupError(Exception):
 class Refused(SetupError):
     """One choice could not be carried out, and the screen asks again.
 
-    `absent` names the variables and logins that were not where they were looked for.
+    `refusals` is why, as `masc models` names it; there are none when the screen itself refuses.
     """
-    def __init__(self, message, absent=()):
+    def __init__(self, message, refusals=()):
         super().__init__(message)
-        self.absent = set(absent)
+        self.refusals = refusals
+
+    def absent(self):
+        """The variables and logins that were not where they were looked for."""
+        return {row['missing'] for row in self.refusals if 'missing' in row}
+
+    def connected(self):
+        """The account that gets in the same way already, or None."""
+        return next((row['account'] for row in self.refusals if row['code'] == 'already_connected'), None)
 
 
 def color_enabled():
@@ -567,8 +575,6 @@ NO_ANSWER = {
     'tool_not_called': (NO_TOOLS, None),
     'tool_result_not_consumed': (NO_TOOLS, None),
 }
-# The account works, and has used up what it may use for now.
-SPENT = ('quota_exhausted', 'rate_limited')
 
 # The names `masc runtime-account-login` takes the two clients by that keep
 # several logins on one computer.
@@ -634,6 +640,19 @@ def ask_key(label):
         raise SetupError('terminal closed; existing connections were preserved')
 
 
+def host_and_port(address):
+    """What a server is called by its address. One with a name or password in it goes no further."""
+    try:
+        parts = urlsplit(address)
+        fits = parts.scheme in ('http', 'https') and parts.hostname and '@' not in parts.netloc
+    except ValueError:
+        fits = False
+    if not fits:
+        raise Refused('An address starts with http:// or https:// and holds no user name or password. '
+                      'The key of a server is asked for by itself.')
+    return parts.netloc
+
+
 def client_program(binary, client):
     """Where the runtime finds an official client, and the arguments it signs in with."""
     code, lines, said = run_masc([str(binary), 'runtime-client-path', '--client', client])
@@ -678,6 +697,8 @@ class ModelStep:
         self.answers = {}
         # The variables and logins a save did not find where it looked.
         self.absent = set()
+        # The first accounts that the screen said it leaves out.
+        self.told = set()
         # The services picked from the list, whose programs may need a sign-in.
         self.by_hand = set()
         self.look()
@@ -687,7 +708,8 @@ class ModelStep:
 
         def read(line):
             answers.append(json.loads(line))
-            if on_answer is not None:
+            # The last line of a command that stopped says why, and answers nothing.
+            if on_answer is not None and 'error' not in answers[-1]:
                 on_answer(answers[-1])
 
         try:
@@ -699,7 +721,7 @@ class ModelStep:
         if code:
             answer = answers[-1] if answers else {}
             raise Refused(answer.get('error') or said or 'masc models ' + command + ' stopped',
-                          absent=[row['missing'] for row in answer.get('refusals', ()) if 'missing' in row])
+                          refusals=answer.get('refusals', ()))
         return answers
 
     # --- What is here
@@ -709,10 +731,24 @@ class ModelStep:
         self.services = {row['service']: row for row in self.found['services']}
         self.accounts = {row['name']: row for row in self.found['accounts']}
 
+    def look_again(self):
+        """Look once more after something went wrong. False when the reader leaves it for later."""
+        while True:
+            try:
+                self.look()
+                return True
+            except Refused as refused:
+                print(paint('✗ ' + terminal_text(refused), 'fail'), file=sys.stderr)
+            if pick('MASC could not look at the models of this workspace.', ['Look again', LATER])[0] == 1:
+                return False
+
+    def first_accounts(self):
+        """The accounts a new workspace came with, until somebody chooses."""
+        return self.found['default']['firstAccounts'] if self.found['default'] else []
+
     def undecided(self):
         """Whether Keepers still call what a new workspace came with. Choosing here replaces that."""
-        default = self.found['default']
-        return default is None or (not self.answers and bool(default['firstAccounts']))
+        return self.found['default'] is None or bool(self.first_accounts())
 
     def first_calls(self):
         """The first step that calls each account, by account, in the order Keepers call them."""
@@ -779,11 +815,19 @@ class ModelStep:
 
     def own_server(self):
         address = ask_text('Address of the server, such as http://192.168.0.10:8000/v1')
+        label = host_and_port(address)
         key = ask_key('Its key (not shown; Enter when it needs none)') or None
-        made = self.connect([{'label': urlsplit(address).netloc or address,
-                              'with': {'address': address, 'key': key}}], [])['accounts'][0]
-        account = self.accounts[made['account']]
-        models = with_tools(made['models'])
+        try:
+            [made] = self.connect([{'label': label, 'with': {'address': address, 'key': key}}], [])['accounts']
+            name, models = made['account'], made['models']
+        except Refused as refused:
+            # Connected before, maybe by a visit that stopped at its models. This one goes on from there.
+            name = refused.connected()
+            if name is None:
+                raise
+            [answer] = self.models('listed', {'account': name}, waiting=lambda: 'Asking ' + label)
+            models = answer['models']
+        account, models = self.accounts[name], with_tools(models)
         if not models:
             raise Refused(account['label'] + ' lists no model that uses tools.')
         row = models[0] if len(models) == 1 else models[pick(
@@ -832,6 +876,7 @@ class ModelStep:
     def choose(self):
         """Let the reader choose, and save what they chose. False when they leave it for later."""
         self.by_hand.clear()
+        self.say_who_is_left_out()
         mends, rows = self.mends(), self.rows()
         if not mends and not rows:
             choice = self.pick_service('Nothing here is signed in or has a key yet. What should Keepers call?', LATER)
@@ -857,6 +902,16 @@ class ModelStep:
             mend()
         self.save([rows[index - first].take() for index in marked] + from_list)
         return True
+
+    def say_who_is_left_out(self):
+        """Name the accounts a new workspace came with that no row offers. A save takes away what is not chosen."""
+        here = {row['account'] for row in self.found['found']}
+        self.told = {account for account in self.first_accounts() if account not in here}
+        for account in sorted(self.told):
+            row = self.accounts[account]
+            missing = 'installed' if self.services[row['service']]['installed'] is False else 'signed in'
+            print(terminal_text(row['label']) + ' is not ' + missing + ' here, so it is left out unless you choose it.',
+                  file=sys.stderr)
 
     def title(self, marked):
         if self.answers:
@@ -949,17 +1004,29 @@ class ModelStep:
                             'max_context': default['contextLimit'] if default else None})
         if default is None:
             changes.append({'change': 'set_default', 'order': name})
-        elif undecided:
-            kept = {choice.account for choice in choices}
-            changes += [{'change': 'disconnect_account', 'account': account, 'with_steps': True}
-                        for account in default['firstAccounts'] if account not in kept]
+        chosen = {choice.account for choice in choices}
+        left_out = [account for account in self.first_accounts() if account not in chosen]
+        changes += [{'change': 'disconnect_account', 'account': account, 'with_steps': True} for account in left_out]
         accounts = [{'service': choice.service, 'with': choice.way} for choice in choices if choice.way is not None]
+        if not accounts and not changes:
+            # Everything stays as it came, and that does not show that somebody chose it. Who answers does.
+            changes = [{'change': 'set_service', 'service': self.accounts[account]['service'],
+                        'accounts': [account], 'start': 'first'} for account in self.first_accounts()]
+        untold = self.names(account for account in left_out if account not in self.told)
         if accounts or changes:
             self.connect(accounts, changes)
+        for label in untold:
+            print(terminal_text(label) + ' is left out, because you did not choose it.', file=sys.stderr)
 
     def connect(self, accounts, changes):
-        [answer] = self.models('connect', waiting=lambda: 'Connecting', request={
-            'expected_revision': self.found['revision'], 'accounts': accounts, 'changes': changes})
+        try:
+            [answer] = self.models('connect', waiting=lambda: 'Connecting', request={
+                'expected_revision': self.found['revision'], 'accounts': accounts, 'changes': changes})
+        except Refused as refused:
+            if changes and refused.refusals and not refused.absent():
+                # The settings are in the way, and this screen shows a part of them.
+                raise Refused(str(refused) + '. The Models screen can change that.', refusals=refused.refusals)
+            raise
         for warning in answer['warnings']:
             print(paint('! ', 'warn') + terminal_text(warning), file=sys.stderr)
         self.look()
@@ -1004,8 +1071,13 @@ class ModelStep:
             self.say(named[account].ljust(wide), account, called[account].ljust(wide_model))
 
         print('\nAsking each one a short question…', file=sys.stderr)
-        self.models('check', request={'steps': [calls[account] for account in accounts]}, on_answer=heard,
-                    waiting=lambda: 'Waiting for ' + ', '.join(self.names(waiting)))
+        try:
+            self.models('check', request={'steps': [calls[account] for account in accounts]}, on_answer=heard,
+                        waiting=lambda: 'Waiting for ' + ', '.join(self.names(waiting)))
+        except Refused:
+            # Somebody was not asked, so the answers do not say what would help.
+            self.answers = {}
+            raise
 
     def say(self, name, account, model):
         answer = self.answers[account]
@@ -1018,8 +1090,7 @@ class ModelStep:
         print(' ' + paint(mark, style) + ' ' + terminal_text(name + '   ' + said), file=sys.stderr)
 
     def works(self, account):
-        answer = self.answers[account]
-        return answer['answered'] or answer.get('code') in SPENT
+        return self.answers[account]['usable']
 
     def no_answer(self, account):
         """Why an account gave no answer, and what mends it."""
@@ -1058,9 +1129,10 @@ def connect_models(binary, base_path, port, ask_first=False):
                 return True
         except Refused as refused:
             chosen = False
-            step.absent |= refused.absent
+            step.absent |= refused.absent()
             print(paint('✗ ' + terminal_text(refused), 'fail'), file=sys.stderr)
-            step.look()
+            if not step.look_again():
+                return False
 
 
 def connect_service(binary, base_path, port, name):

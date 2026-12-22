@@ -1,39 +1,9 @@
 open Wire_models
+open Wire_models_reader
 module G = Model_settings_graphql_t
 module Standing = Wire_runtime_standing
 
 let ( let* ) = Result.bind
-
-let named table token =
-  List.find_map
-    (fun (value, name) -> if String.equal name token then Some value else None)
-    table
-
-let unknown path token = Error (Printf.sprintf "%s: unknown value %S" path token)
-
-(* A value of a closed set, or an error naming the field it came from. *)
-let closed table path token =
-  match named table token with
-  | Some value -> Ok value
-  | None -> unknown path token
-
-let effort path token =
-  match effort_of_token token with
-  | Some effort -> Ok effort
-  | None -> unknown path token
-
-let optional decode = function
-  | None -> Ok None
-  | Some value -> Result.map Option.some (decode value)
-
-let each path decode items =
-  let rec go index acc = function
-    | [] -> Ok (List.rev acc)
-    | item :: rest ->
-        let* value = decode (Printf.sprintf "%s[%d]" path index) item in
-        go (index + 1) (value :: acc) rest
-  in
-  go 0 [] items
 
 let standing_states =
   [
@@ -149,11 +119,8 @@ let usage path (u : G.usage) : (usage, string) result =
       resets_at = u.resets_at;
     }
 
-let billings =
-  [ (Subscription, "SUBSCRIPTION"); (Api_key, "API_KEY"); (Local, "LOCAL") ]
-
 let account path (a : G.account) : (account, string) result =
-  let* billing = closed billings (path ^ ".billing") a.billing in
+  let* billing = billing (path ^ ".billing") a.billing in
   let* standing = optional (standing (path ^ ".standing")) a.standing in
   let* usage = each (path ^ ".usage") usage a.usage in
   Ok
@@ -169,20 +136,7 @@ let account path (a : G.account) : (account, string) result =
       refused_at = a.account_fact_noted_at;
       usage;
       max_concurrent = a.max_concurrent;
-    }
-
-let offer path (o : G.offer) : (offer, string) result =
-  let* efforts =
-    optional (each (path ^ ".efforts") effort) o.efforts
-  in
-  Ok
-    {
-      model = o.model;
-      window = o.window;
-      efforts;
-      thinking_switch = o.thinking_switch;
-      takes_tools = o.takes_tools;
-      described = o.described;
+      lists_models = a.lists_models;
     }
 
 let service path (s : G.service) : (service, string) result =
@@ -233,10 +187,43 @@ let keeper path (k : G.keeper) : (keeper, string) result =
           k.last_answered;
     }
 
+let job_lacks =
+  [ (Output_limit, "OUTPUT_LIMIT"); (Model, "MODEL"); (Able_account, "ABLE_ACCOUNT") ]
+
+let job path (j : G.job) : (job, string) result =
+  let* steps = each (path ^ ".steps") step j.steps in
+  let* lacks = optional (closed job_lacks (path ^ ".lacks")) j.lacks in
+  Ok
+    {
+      name = j.name;
+      required = j.required;
+      enabled = j.enabled;
+      max_output_tokens = j.max_output_tokens;
+      steps =
+        (match j.follows_default, steps with
+         | true, _ -> Followed steps
+         | false, [] -> No_steps
+         | false, _ :: _ -> Own steps);
+      lacks;
+      answers_now = Option.map position j.answers_now;
+      resumes_at = j.resumes_at;
+    }
+
+let media path (m : G.media_seat) : (media, string) result =
+  let* seat =
+    closed
+      [ (Reads_images, "READS_IMAGES"); (Makes_images, "MAKES_IMAGES") ]
+      (path ^ ".seat") m.seat
+  in
+  let* step = optional (step (path ^ ".step")) m.step in
+  Ok { seat; step }
+
 let settings (s : G.model_settings) =
   let* orders = each "orders" order s.orders in
   let* services = each "services" service s.services in
   let* keepers = each "keepers" keeper s.keepers in
+  let* jobs = each "jobs" job s.jobs in
+  let* media = each "media" media s.media in
   Ok
     {
       revision = s.revision;
@@ -247,6 +234,8 @@ let settings (s : G.model_settings) =
       orders;
       services;
       keepers;
+      jobs;
+      media;
     }
 
 let path = Model_settings_graphql_query.get_path

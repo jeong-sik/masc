@@ -75,7 +75,7 @@ let change (m : Model.t) =
 let undo = Wire_models_write.undo_of_answer [ `Assoc [ ("change", `String "set_service") ] ]
 
 let saved revision =
-  reply (Msg.Reply_models (Ok (Saved { revision; undo = Some undo; warnings = [] })))
+  reply (Msg.Reply_models (Ok (Saved { revision; undo = Some undo; warnings = []; connected = None })))
 
 let test_opening_reads_the_settings () =
   let asked auth_session =
@@ -141,7 +141,7 @@ let listed (m : Model.t) =
       List.map
         (fun (k : Wire_models.keeper) -> k.name)
         (Models_panel.keepers settings finder)
-  | Some (_, (Model _ | Orders _ | Menu _ | Value _)) | None -> []
+  | Some _ | None -> []
 
 let test_from_a_keeper () =
   let at_a_keeper =
@@ -180,13 +180,33 @@ let test_text_and_keys () =
   Alcotest.(check bool) "a digit and a paste are text here" true
     (match typing.runtime.models.panel with
      | Some (Model { query = "6-astra"; _ }) -> true
-     | Some (Model _ | Keepers _ | Orders _ | Menu _ | Value _) | None -> false);
+     | Some _ | None -> false);
   Alcotest.(check bool) "and the app does not act on them" true
     (Nav.equal_workspace typing.nav.workspace Nav.Runtime);
   let list, _ = press Keymap.Input.Escape typing in
   let elsewhere, _ = letter "1" list in
   Alcotest.(check bool) "on the list a digit is the app's again" true
     (Nav.equal_workspace elsewhere.nav.workspace Nav.Pulse)
+
+let login_told told (m : Model.t) =
+  step (Msg.Models_told { epoch = m.epoch; attempt = 1; news = Login_told told }) m
+
+(* The field of a login is open whether or not its client asks for something. *)
+let test_a_login_ends () =
+  let m, _ = press Keymap.Input.Tab (opened ()) in
+  let m, _ = press Keymap.Input.Down m in
+  let m, _ = letter "l" m in
+  let m, _ = reply (Msg.Reply_model_connections (Ok Fixture.connections)) m in
+  let m, _ = login_told (Begun { login = "l1" }) m in
+  let holds_a_letter m =
+    let m, _ = login_told (Signed_in { login = "l1" }) m in
+    Update.holds_input ~now m
+      (Msg.Key_event { key = Char "t"; mods = Keymap.Input.no_mods })
+  in
+  Alcotest.(check bool) "the next letter is a key again" false (holds_a_letter m);
+  let writing, _ = letter "a" m in
+  Alcotest.(check bool) "but not when a code was being written" true
+    (holds_a_letter writing)
 
 let () =
   let case name test = Alcotest.test_case name `Quick test in
@@ -205,5 +225,9 @@ let () =
           case "after somebody else" test_somebody_saved_first;
           case "over a connection that is gone" test_a_new_connection;
         ] );
-      ("keys", [ case "text, and the app's own" test_text_and_keys ]);
+      ( "keys",
+        [
+          case "text, and the app's own" test_text_and_keys;
+          case "when a login ends" test_a_login_ends;
+        ] );
     ]

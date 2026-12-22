@@ -33,10 +33,10 @@ A workspace or credential change invalidates the old selection and confirmation.
 
 ## TUI
 
-Open Config and use `p` to select the presets section. Use `n` to save the current
-settings, `u` twice to confirm restoration, and `r` to reread. The result counts
-what was applied and skipped, and says why `runtime.toml` was not changed when
-it was refused.
+`/preset` opens the presets section of the Runtime tools. `Enter` shows what the
+selected preset holds, `n` saves the current settings, `a` restores at once
+without asking, and `r` rereads. The result counts what was applied and skipped,
+and says why `runtime.toml` was not changed when it was refused.
 The chat commands also support `/preset`, `/preset show <name>`,
 `/preset save <name> [description]` and `/preset restore <name>`.
 Press `?` in the TUI for the keys that navigate and delete presets.
@@ -59,9 +59,11 @@ is put in its place.
 
 A Keeper the preset does not assign loses its assignment. A job of MASC the
 preset does not hold loses its table and is as MASC has it by default: on, and
-following the default order. `librarian_memory` does not run without a table.
-The dashboard's confirmation and the TUI's view of the preset name these jobs. A
-job of an add-on that the preset does not hold stays as it is.
+following the default order, so a job that is off now runs again.
+`librarian_memory` does not run without an output limit of its own. The
+dashboard's confirmation and the TUI's view of the preset name each of these
+jobs and say whether it runs from then on. A job of an add-on that the preset
+does not hold stays as it is.
 
 Prompt overrides and Keeper instructions have their own application results;
 inspect all of them. Overrides apply immediately, Keeper instructions take

@@ -169,31 +169,19 @@ let render grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~(model : Model.t) =
         Rect.make ~x:content_x ~y:inner.y ~w:content_w
           ~h:(Int.max 0 (body_bottom - inner.y))
       in
-      let operator_lines =
-        if editing || model.account.clear_token_armed then []
-        else Operator_accounts.section_lines model
-      in
-      let operator_detail = operator_lines <> [] && Operator_accounts.detail_open model in
-      let selected =
-        Account_store.selected_row ~rows:(Operator_accounts.visible_rows model) model.account
-      in
-      let selected_own_rows =
-        match selected with
-        | Some (Account_store.Own_account _)
-          when not editing && not model.account.clear_token_armed
-               && Rbac.is_allowed session Rbac.Manage_own_provider -> 1
-        | Some (Account_store.Own_account _ | Account_store.Operator_account _) | None -> 0
-      in
-      let main_bottom =
-        if operator_detail then inner.y
-        else
-          let operator_budget = Int.max 0 (body_bottom - inner.y - selected_own_rows) in
-          body_bottom - Int.min operator_budget (Int.min 3 (List.length operator_lines))
+      let selected = Account_store.selected_provider_account model.account in
+      let selected_rows =
+        if
+          Option.is_some selected && (not editing)
+          && (not model.account.clear_token_armed)
+          && Rbac.is_allowed session Rbac.Manage_own_provider
+        then 1
+        else 0
       in
       let y = ref inner.y in
-      (* Reserve the selected personal row before drawing session details,
-         capabilities, and integrations into the same viewport. *)
-      let line_ok () = !y < main_bottom - selected_own_rows in
+      (* Reserve the selected row before drawing session details, capabilities,
+         and integrations into the same viewport. *)
+      let line_ok () = !y < body_bottom - selected_rows in
       let next_line () = y := !y + 1 in
       (* Section 1: Identity & Session *)
       if line_ok () then begin
@@ -370,7 +358,7 @@ let render grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~(model : Model.t) =
                     data.integrations
           end;
           (* Active CLI login status if running *)
-          (match Runtime_store.setup_login_receipt model.runtime with
+          (match model.runtime.setup_login with
           | Some r when line_ok () ->
               let extra =
                 match model.runtime.setup_login_device_code with
@@ -432,7 +420,7 @@ let render grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~(model : Model.t) =
               next_line ()
           | Some _ | None -> ());
           (* Provider accounts list, including any row reserved above. *)
-          let line_ok () = !y < main_bottom in
+          let line_ok () = !y < body_bottom in
           if line_ok () then begin
             match model.account.provider_accounts with
             | Observed.Loading _ ->
@@ -466,13 +454,12 @@ let render grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~(model : Model.t) =
                 else
                   let is_selected (acc : Wire_account.provider_account) =
                     match selected with
-                    | Some row ->
-                        Account_store.equal_account_row row
-                          (Account_store.Own_account acc.provider_account_id)
+                    | Some (here : Wire_account.provider_account) ->
+                        String.equal here.provider_account_id acc.provider_account_id
                     | None -> false
                   in
                   let selected_index = List.find_index is_selected data.provider_accounts in
-                  let first = Int.max 0 (Option.value selected_index ~default:0 - (main_bottom - !y) + 1) in
+                  let first = Int.max 0 (Option.value selected_index ~default:0 - (body_bottom - !y) + 1) in
                   List.iter
                     (fun (acc : Wire_account.provider_account) ->
                       if line_ok () then begin
@@ -505,47 +492,16 @@ let render grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~(model : Model.t) =
                       end)
                     (List.drop first data.provider_accounts)
           end);
-      (* Section 4: Operator accounts, admin only (RFC
-         operator-quota-under-accounts §4.3) *)
-      List.iter
-        (fun (line : Operator_accounts.line) ->
-          if !y < body_bottom then begin
-            (match line.tone with
-            | Operator_accounts.Tone_header ->
-                Card.draw_hairline ~pad_x ~label:line.text ~focused:false ~bg
-                  grid ~rect:inner ~y:!y ~theme
-            | Operator_accounts.Tone_selected_row ->
-                let sel_bg = Color.of_rgb theme.selection_bg in
-                let row_r = Rect.make ~x:content_x ~y:!y ~w:content_w ~h:1 in
-                Cell_grid.fill_rect ~clip:body_clip grid ~rect:row_r
-                  ~style:(Typography.primary ~bg:sel_bg theme) ();
-                ignore
-                  (put_clipped grid ~clip:row_r ~x:content_x ~y:!y
-                     ~style:(Typography.anchor ~bg:sel_bg theme)
-                     (Glyph.to_utf8 Glyph.Left_rail ^ " " ^ line.text))
-            | Operator_accounts.Tone_row ->
-                ignore
-                  (put_clipped grid ~clip:body_clip ~x:content_x ~y:!y
-                     ~style:primary_st ("  " ^ line.text))
-            | Operator_accounts.Tone_detail ->
-                ignore
-                  (put_clipped grid ~clip:body_clip ~x:content_x ~y:!y
-                     ~style:struct_st ("  " ^ line.text))
-            | Operator_accounts.Tone_muted ->
-                ignore
-                  (put_clipped grid ~clip:body_clip ~x:content_x ~y:!y
-                     ~style:whisper_st line.text)
-            | Operator_accounts.Tone_warning ->
-                ignore
-                  (put_clipped grid ~clip:body_clip ~x:content_x ~y:!y
-                     ~style:warn_st ("  " ^ line.text)));
-            next_line ()
-          end)
-        (let op_rem = Int.max 0 (body_bottom - !y) in
-         let op_h =
-           if (not operator_detail) && op_rem >= 2 then op_rem - 1 else op_rem
-         in
-         Operator_accounts.viewport_lines ~height:op_h model operator_lines);
+      (* The accounts Keepers use stand on the Models screen. *)
+      if !y < body_bottom && Rbac.is_allowed session Rbac.Admin_only then begin
+        let where =
+          Say.resolve lang
+            (Say.make ~ko:"Keeper가 쓰는 계정은 모델 화면에 있습니다 ([Ctrl+L])"
+               ~en:"The accounts Keepers use are on the Models screen ([Ctrl+L])")
+        in
+        ignore (put_clipped grid ~clip:body_clip ~x:content_x ~y:!y ~style:struct_st where);
+        next_line ()
+      end;
       (* Collapsed capability summary below accounts *)
       if !y < body_bottom then begin
         let cap_rows = Rbac.capability_rows_of_session session in
@@ -598,7 +554,10 @@ let render grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~(model : Model.t) =
           else if Rbac.is_allowed session Rbac.Manage_own_provider then
             let login_extra =
               if Option.is_some (Runtime_store.active_setup_login_id model.runtime)
-              then " · [e] Input · [L] Poll · [x] Cancel"
+              then
+                (if Option.is_some model.runtime.setup_login_auth_url then " · [o] Page"
+                 else "")
+                ^ " · [e] Input · [L] Poll · [x] Cancel"
               else ""
             in
             let keeper_extra =
@@ -620,13 +579,6 @@ let render grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~(model : Model.t) =
               (Say.make
                  ~ko:"[t] 토큰 설정/교체  ·  [c] 토큰 해제  ·  [f] 파일/환경  ·  [r] 세션 재확인  ·  [?] 도움말  ·  [Esc] 닫기"
                  ~en:"[t] Set/Rotate Token  ·  [c] Clear Token  ·  [f] File/Env  ·  [r] Recheck Session  ·  [?] Help  ·  [Esc] Close")
-        in
-        let bar =
-          match Operator_accounts.footer_hint model with
-          | Some hint when operator_lines <> [] ->
-              let hint = Say.resolve lang hint in
-              if operator_detail then hint else hint ^ " · " ^ bar
-          | Some _ | None -> bar
         in
         ignore (put_clipped grid ~clip:f_clip ~x:content_x ~y:fy ~style:acc_st bar)
       end

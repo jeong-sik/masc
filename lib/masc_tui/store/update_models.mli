@@ -1,4 +1,4 @@
-(** The Models screen in the app: when its settings are read, how its changes
+(** The Models screen in the app: when its settings are read, how its requests
     are sent, and what the answers do. What the screen holds is
     {!Models_store}. *)
 
@@ -28,8 +28,50 @@ val answered :
   Model.t * Cmd.t list
 (** The server answered the last change. *)
 
+(** {1 Connecting an account} *)
+
+val connections :
+  now:Clock.Mono.t ->
+  (Wire_model_connections.t, Msg.http_error) result ->
+  Model.t ->
+  Model.t * Cmd.t list
+
+val key_replaced :
+  now:Clock.Mono.t ->
+  account:string ->
+  (unit, Msg.http_error) result ->
+  Model.t ->
+  Model.t * Cmd.t list
+
+val login_took :
+  now:Clock.Mono.t ->
+  attempt:int ->
+  Wire_model_login.request ->
+  (unit, Msg.http_error) result ->
+  Model.t ->
+  Model.t * Cmd.t list
+(** What was written to a login reached it, or did not. *)
+
+val login_removed :
+  now:Clock.Mono.t -> (unit, Msg.http_error) result -> Model.t -> Model.t * Cmd.t list
+(** A login no account was on is gone, or could not be removed. *)
+
+val told :
+  now:Clock.Mono.t -> attempt:int -> Msg.models_news -> Model.t -> Model.t * Cmd.t list
+(** What came over the stream of a login, or of asking for an answer. *)
+
+val listed :
+  now:Clock.Mono.t ->
+  account:string ->
+  (Wire_model_listing.answer, Msg.http_error) result ->
+  Model.t ->
+  Model.t * Cmd.t list
+(** Which models the server of an account has. *)
+
+(** {1 The rest} *)
+
 val lost : Model.t -> Model.t
-(** The connection is another one. An answer to a change sent on the old one
+(** The connection is another one. An answer to what was sent on the old one
     never comes. *)
 
 val press : Keymap.Input.key_event -> Model.t -> (Model.t * Cmd.t list) option

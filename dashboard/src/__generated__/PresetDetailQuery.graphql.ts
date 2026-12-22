@@ -1,6 +1,6 @@
 /**
- * @generated SignedSource<<7056652b119e5317d340174091e4c70e>>
- * @relayHash b1ad3103c1757e8a10d7a186e5823369
+ * @generated SignedSource<<09e69c1c8273aa25a8396dc48c26c767>>
+ * @relayHash ff0e3520002ef990577be0a421733f23
  * @lightSyntaxTransform
  */
 
@@ -8,10 +8,11 @@
 /* eslint-disable */
 // @ts-nocheck
 
-// @relayRequestID 882ad80d0c6de31ce2939f55b72041cdc36cae901b6df6e444c1f36f3b5b751c
+// @relayRequestID 2d18b0204e3745638a235fdb245a41f09c996fe8e8fd8600fc2caa96dca2c263
 
 import { ConcreteRequest } from 'relay-runtime';
 export type PresetDefaultPromptsStatus = "DIFFERS" | "MATCHES" | "UNKNOWN" | "%future added value";
+export type PresetJobByDefault = "DOES_NOT_RUN" | "RUNS" | "RUNS_AGAIN" | "%future added value";
 export type PresetSavedSettingsStatus = "DIFFERS" | "MATCHES" | "UNAVAILABLE" | "%future added value";
 export type PresetDetailQuery$variables = {
   name: string;
@@ -28,7 +29,10 @@ export type PresetDetailQuery$data = {
       readonly status: PresetDefaultPromptsStatus;
     };
     readonly directory: string;
-    readonly jobsBackToDefault: ReadonlyArray<string> | null | undefined;
+    readonly jobsBackToDefault: ReadonlyArray<{
+      readonly byDefault: PresetJobByDefault;
+      readonly job: string;
+    }> | null | undefined;
     readonly preset: {
       readonly assignments: ReadonlyArray<{
         readonly keeper: string;
@@ -379,8 +383,26 @@ v6 = [
           {
             "alias": null,
             "args": null,
-            "kind": "ScalarField",
+            "concreteType": "PresetJobBackToDefault",
+            "kind": "LinkedField",
             "name": "jobsBackToDefault",
+            "plural": true,
+            "selections": [
+              {
+                "alias": null,
+                "args": null,
+                "kind": "ScalarField",
+                "name": "job",
+                "storageKey": null
+              },
+              {
+                "alias": null,
+                "args": null,
+                "kind": "ScalarField",
+                "name": "byDefault",
+                "storageKey": null
+              }
+            ],
             "storageKey": null
           },
           {
@@ -464,16 +486,16 @@ return {
     "selections": (v6/*:: as any*/)
   },
   "params": {
-    "cacheID": "b1ad3103c1757e8a10d7a186e5823369",
-    "id": "882ad80d0c6de31ce2939f55b72041cdc36cae901b6df6e444c1f36f3b5b751c",
+    "cacheID": "ff0e3520002ef990577be0a421733f23",
+    "id": "2d18b0204e3745638a235fdb245a41f09c996fe8e8fd8600fc2caa96dca2c263",
     "metadata": {},
     "name": "PresetDetailQuery",
     "operationKind": "query",
-    "text": "query PresetDetailQuery(\n  $name: String!\n) {\n  preset(name: $name) {\n    __typename\n    ... on PresetDetailFound {\n      directory\n      preset {\n        name\n        description\n        createdAt\n        promptOverrides {\n          key\n          value\n          bytes\n          templateVariables\n        }\n        instructions {\n          keeperFile\n          bytes\n          text\n        }\n        assignments {\n          keeper\n          runtime\n        }\n        lanes {\n          laneId\n          enabled\n          steps {\n            service\n            model\n            effort\n            thinking\n            ownAccounts\n            request {\n              key\n              valueJson\n            }\n          }\n          maxOutputTokens\n        }\n      }\n      savedSettings {\n        status\n        reason\n      }\n      jobsBackToDefault\n      defaultPrompts {\n        status\n        changes {\n          key\n          savedSha256\n          currentSha256\n        }\n      }\n    }\n    ... on PresetDetailNotFound {\n      name\n    }\n    ... on PresetDetailUnavailable {\n      name\n      reason\n    }\n  }\n}\n"
+    "text": "query PresetDetailQuery(\n  $name: String!\n) {\n  preset(name: $name) {\n    __typename\n    ... on PresetDetailFound {\n      directory\n      preset {\n        name\n        description\n        createdAt\n        promptOverrides {\n          key\n          value\n          bytes\n          templateVariables\n        }\n        instructions {\n          keeperFile\n          bytes\n          text\n        }\n        assignments {\n          keeper\n          runtime\n        }\n        lanes {\n          laneId\n          enabled\n          steps {\n            service\n            model\n            effort\n            thinking\n            ownAccounts\n            request {\n              key\n              valueJson\n            }\n          }\n          maxOutputTokens\n        }\n      }\n      savedSettings {\n        status\n        reason\n      }\n      jobsBackToDefault {\n        job\n        byDefault\n      }\n      defaultPrompts {\n        status\n        changes {\n          key\n          savedSha256\n          currentSha256\n        }\n      }\n    }\n    ... on PresetDetailNotFound {\n      name\n    }\n    ... on PresetDetailUnavailable {\n      name\n      reason\n    }\n  }\n}\n"
   }
 };
 })();
 
-(node as any).hash = "a4803b3a240abd637032a816384c891e";
+(node as any).hash = "d9bcf50e175daba2c97934de173de5dc";
 
 export default node;

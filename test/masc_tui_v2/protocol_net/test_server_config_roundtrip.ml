@@ -78,7 +78,7 @@ let test_config_schema_server_to_tui_roundtrip () =
          "[runtime]\n\
           default = \"lane.primary\"\n\
           [runtime.media]\n\
-          vision_reader = \"vision.a\"\n\
+          vision_reader = { service = \"vision\", model = \"a\" }\n\
           [runtime.assignments]\n\
           code_reviewer = \"lane.review\"\n\
           [runtime.lanes.primary]\n\

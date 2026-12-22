@@ -26,15 +26,27 @@ let everybody (settings : Wire_models.t) =
            is_answered_later o && Models_rows.walkers settings o.name <> [])
          settings.orders)
   in
-  let logins =
-    List.length
-      (List.filter
-         (fun (a : account) -> Models_standing.needs_login ~enabled:a.enabled a.standing)
-         (List.concat_map (fun (s : service) -> s.accounts) settings.services))
+  let wanted =
+    List.concat_map
+      (fun (s : service) ->
+        List.filter_map
+          (fun (a : account) -> Models_standing.wants s.kind ~enabled:a.enabled a.standing)
+          s.accounts)
+      settings.services
   in
-  (* Not those of an order nobody uses. *)
+  let logins, keys = List.partition (fun help -> help = Models_standing.New_login) wanted in
+  let logins = List.length logins and keys = List.length keys in
+  (* Of the steps that are called: not those of an order nobody uses or of a job
+     that is off. *)
   let refused =
-    List.concat_map (fun (o : order) -> o.steps) (Models_rows.orders settings).used
+    List.concat
+      [
+        List.concat_map (fun (o : order) -> o.steps) (Models_rows.orders settings).used;
+        List.concat_map
+          (fun (j : job) -> if j.enabled then Models_edit.own_steps j else [])
+          settings.jobs;
+        List.filter_map (fun (m : media) -> m.step) settings.media;
+      ]
     |> List.filter (fun (s : step) -> Option.is_some s.refusal)
     |> List.length
   in
@@ -122,6 +134,17 @@ let everybody (settings : Wire_models.t) =
                (plural logins "account" "accounts"));
       ]
   in
+  let key =
+    if keys = 0 then []
+    else
+      [
+        urgent
+          ~ko:(Printf.sprintf "계정 %d개에 맞는 키를 넣으세요." keys)
+          ~en:
+            (plural keys "Give 1 account a key that works."
+               (Printf.sprintf "Give %d accounts keys that work." keys));
+      ]
+  in
   let to_change =
     if refused = 0 then []
     else
@@ -133,7 +156,7 @@ let everybody (settings : Wire_models.t) =
                (Printf.sprintf "The settings of %d models do not fit. Change them." refused));
       ]
   in
-  List.concat [ unknown; all; cannot; may_not; later; login; to_change ]
+  List.concat [ unknown; all; cannot; may_not; later; login; key; to_change ]
 
 let stuck ~clock settings (order : order) =
   match order.answers_now, order.steps with
@@ -163,6 +186,63 @@ let stuck ~clock settings (order : order) =
                    (Say.make ~ko:"계정을 손봐야 다시 답합니다." ~en:"Its accounts need you first.")
       in
       Some (Say.concat ~sep:" " [ nobody; then_ ])
+
+let nobody_now ~clock (job : job) =
+  let nobody =
+    Say.make ~ko:"지금은 이 일을 할 수 있는 계정이 없습니다."
+      ~en:"No account can do this job right now."
+  in
+  let back = Option.map (Models_standing.back ~clock) job.resumes_at in
+  Say.concat ~sep:" " (nobody :: Option.to_list back)
+
+let idle ~clock (settings : Wire_models.t) (job : job) =
+  let default_answers =
+    List.exists
+      (fun (o : order) ->
+        Option.equal String.equal settings.default_order (Some o.name)
+        && Option.is_some o.answers_now)
+      settings.orders
+  in
+  match job.lacks, job.steps, job.answers_now with
+  (* The server takes no limit for a job that has no model to go by. *)
+  | Some Output_limit, _, _ when Option.is_none settings.default_order ->
+      Some
+        (Say.make ~ko:"따로 정하지 않은 Keeper가 쓸 순서를 먼저 정하세요."
+           ~en:"Make one of the orders the default first.")
+  | Some Output_limit, _, _ ->
+      Some
+        (Say.make ~ko:"답 길이 한도를 적으면 돕니다."
+           ~en:"It runs once its answers have a limit.")
+  | Some Model, _, _ ->
+      Some (Say.make ~ko:"모델을 정하면 돕니다." ~en:"It runs once it has a model.")
+  | Some Able_account, Followed _, _ ->
+      Some
+        (Say.make ~ko:"이 순서에는 이 일을 할 수 있는 모델이 없습니다."
+           ~en:"No model in this order can do this job.")
+  | Some Able_account, (Own _ | No_steps), _ ->
+      Some
+        (Say.make ~ko:"이 일을 할 수 있는 모델이 없습니다. 다른 모델을 더하세요."
+           ~en:"None of these models can do this job. Add another one.")
+  | None, Own _, None -> Some (nobody_now ~clock job)
+  | None, Followed _, None when default_answers -> Some (nobody_now ~clock job)
+  | None, (Own _ | Followed _), (Some _ | None) | None, No_steps, _ -> None
+
+let waiting (jobs : job list) =
+  match List.length jobs with
+  | 0 -> None
+  | count ->
+      Some
+        (Say.make
+           ~ko:
+             (Printf.sprintf
+                "작업 %d개는 모델이 없어 아직 돌지 않습니다. 모든 Keeper가 쓰는 순서를 만들면 \
+                 그 순서를 따릅니다."
+                count)
+           ~en:
+             (Printf.sprintf
+                "Without a model, %d %s cannot run yet. Make an order for every Keeper, and it \
+                 serves %s too."
+                count (plural count "job" "jobs") (plural count "the job" "them")))
 
 let cut_off (settings : Wire_models.t) =
   let is_left (o : order) =

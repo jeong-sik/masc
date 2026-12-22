@@ -8,27 +8,63 @@ let keepers count =
     ~ko:(Printf.sprintf "Keeper %d명" count)
     ~en:(if count = 1 then "1 Keeper" else Printf.sprintf "%d Keepers" count)
 
+let jobs count =
+  Say.make
+    ~ko:(Printf.sprintf "내부 작업 %d개" count)
+    ~en:(if count = 1 then "1 internal job" else Printf.sprintf "%d internal jobs" count)
+
+let users ~walkers ~followers =
+  let who = keepers walkers and what = jobs followers in
+  match walkers, followers with
+  | 0, 0 -> None
+  | _, 0 -> Some (Say.make ~ko:(who.ko ^ "이") ~en:who.en)
+  | 0, _ -> Some (Say.make ~ko:(what.ko ^ "가") ~en:what.en)
+  | _, _ ->
+      Some
+        (Say.make
+           ~ko:(Printf.sprintf "%s과 %s가" who.ko what.ko)
+           ~en:(Printf.sprintf "%s and %s" who.en what.en))
+
 let calls count = if count = 1 then "calls" else "call"
 
-let step (settings : Wire_models.t) (In_order name) step =
-  let count = List.length (Models_rows.walkers settings name) in
-  let who = keepers count in
-  match count, step with
-  | 0, _ when Option.equal String.equal settings.spare_order (Some name) ->
-      Say.make ~ko:"다른 순서가 모두 막혔을 때 부릅니다."
-        ~en:"Called when every step of another order fails."
-  | 0, _ ->
-      Say.make ~ko:"이 순서를 쓰는 Keeper가 아직 없습니다." ~en:"No Keeper uses this order yet."
-  | _, 0 ->
-      Say.make
-        ~ko:(who.ko ^ "이 이 모델을 먼저 부릅니다.")
-        ~en:(Printf.sprintf "%s %s this model first." who.en (calls count))
-  | _, _ ->
-      Say.make
-        ~ko:(who.ko ^ "이 앞의 모델이 안 될 때 이 모델을 부릅니다.")
-        ~en:
-          (Printf.sprintf "%s %s this model when the ones before it fail." who.en
-             (calls count))
+let step (settings : Wire_models.t) owner step =
+  match owner with
+  | In_job name
+    when List.exists
+           (fun (j : job) -> String.equal j.name name && Models_rows.follows_default j)
+           settings.jobs ->
+      Some
+        (Say.make ~ko:"이 작업은 이제 기본 순서 대신 이 모델만 부릅니다."
+           ~en:"This job will call only this model, not the default order.")
+  | In_job _ ->
+      Some
+        (Say.make ~ko:"이 작업이 부르는 모델만 바뀝니다. Keeper의 답은 그대로입니다."
+           ~en:"Only this job calls it. What answers your Keepers stays the same.")
+  | In_seat which -> (Models_words.seat which).about
+  | In_order name -> (
+      let count = List.length (Models_rows.walkers settings name) in
+      let who = keepers count in
+      match count, step with
+      | 0, _ when Option.equal String.equal settings.spare_order (Some name) ->
+          Some
+            (Say.make ~ko:"다른 순서가 모두 막혔을 때 부릅니다."
+               ~en:"Called when every step of another order fails.")
+      | 0, _ ->
+          Some
+            (Say.make ~ko:"이 순서를 쓰는 Keeper가 아직 없습니다."
+               ~en:"No Keeper uses this order yet.")
+      | _, 0 ->
+          Some
+            (Say.make
+               ~ko:(who.ko ^ "이 이 모델을 먼저 부릅니다.")
+               ~en:(Printf.sprintf "%s %s this model first." who.en (calls count)))
+      | _, _ ->
+          Some
+            (Say.make
+               ~ko:(who.ko ^ "이 앞의 모델이 안 될 때 이 모델을 부릅니다.")
+               ~en:
+                 (Printf.sprintf "%s %s this model when the ones before it fail."
+                    who.en (calls count))))
 
 type places = { steps : Models_edit.at list; owners : owner list; walkers : int }
 
@@ -70,6 +106,22 @@ let settles (service : service) =
              service.label (String.concat ", " labels));
     ]
 
+(* The jobs that go by one of these because it is the default order. *)
+let followers settings owners =
+  let of_owner = function
+    | In_order name -> Models_rows.followers settings name
+    | In_job _ | In_seat _ -> []
+  in
+  match List.length (List.concat_map of_owner owners) with
+  | 0 -> []
+  | count ->
+      let what = jobs count in
+      [
+        Say.make ~ko:(what.ko ^ "도 함께 바뀝니다.")
+          ~en:
+            (Printf.sprintf "%s %s with it." what.en (if count = 1 then "changes" else "change"));
+      ]
+
 let replaced settings ~service ~model line =
   let { steps; owners; walkers } = places settings ~service ~model in
   let names = Say.concat ~sep:", " (List.map Models_words.owner owners) in
@@ -84,12 +136,13 @@ let replaced settings ~service ~model line =
           ~ko:(Printf.sprintf "%d곳을 한 번에 바꿉니다: %s." count names.ko)
           ~en:(Printf.sprintf "Changes %d places at once: %s." count names.en)
   in
+  let is_order = function In_order _ -> true | In_job _ | In_seat _ -> false in
   let who = keepers walkers in
   let reach =
     if walkers = 0 then []
     else
       let orders_ko, orders_en =
-        match owners with
+        match List.filter is_order owners with
         | [] | [ _ ] -> ("이 순서를", "this order")
         | _ :: _ :: _ -> ("이 순서들을", "these orders")
       in
@@ -102,7 +155,7 @@ let replaced settings ~service ~model line =
                orders_en);
       ]
   in
-  let line_service = Models_choice.service_of line in
+  let line_service = Models_items.service_of line in
   let accounts =
     if String.equal line_service.name service then
       Say.make ~ko:"계정은 그대로 둡니다." ~en:"The accounts stay as they are."
@@ -111,7 +164,7 @@ let replaced settings ~service ~model line =
         ~ko:(line_service.label ^ " 계정 순서를 따릅니다.")
         ~en:(Printf.sprintf "The %s accounts answer in their order." line_service.label)
   in
-  (where :: reach) @ [ accounts ]
+  (where :: reach) @ followers settings owners @ [ accounts ]
 
 let left_behind settings choice line =
   match Models_choice.left_behind settings choice line with
@@ -129,18 +182,19 @@ let choice settings (choice : Models_choice.t) line =
     match choice.purpose, Models_choice.caller choice line with
     | Describe _, _ | _, Some _ -> []
     | (Change _ | Add _ | First_of _ | Everywhere _), None ->
-        settles (Models_choice.service_of line)
+        settles (Models_items.service_of line)
   in
   let reaches =
     match choice.purpose with
-    | Change at -> [ step settings at.owner at.step ]
+    | Change at ->
+        Option.to_list (step settings at.owner at.step) @ followers settings [ at.owner ]
     | Add owner ->
         let count =
           match Models_edit.steps settings owner with
           | Ok steps -> List.length steps
           | Error _ -> 0
         in
-        [ step settings owner count ]
+        Option.to_list (step settings owner count) @ followers settings [ owner ]
     | First_of named ->
         let name = Models_decision.new_name settings named line in
         [

@@ -8592,11 +8592,35 @@ let preset_default_prompts_typ =
             | Prompt_preset.Defaults_differ changes -> changes)
       ]
 
+let preset_job_by_default_typ =
+  Schema.enum "PresetJobByDefault"
+    ~values:
+      (List.map
+         (fun v ->
+           Schema.enum_value
+             (String.uppercase_ascii (Prompt_preset.by_default_name v))
+             ~value:v)
+         Prompt_preset.all_of_by_default)
+
+let preset_job_back_to_default_typ =
+  Schema.obj "PresetJobBackToDefault"
+    ~fields:
+      [ Schema.field "job"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : Prompt_preset.back_to_default) ->
+            Standalone_lane.to_id r.job)
+      ; Schema.field "byDefault"
+          ~typ:(Schema.non_null preset_job_by_default_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : Prompt_preset.back_to_default) -> r.by_default)
+      ]
+
 type preset_detail_found =
   { pdf_snapshot : Prompt_preset.snapshot
   ; pdf_directory : string
   ; pdf_saved_settings : (bool, string) result
-  ; pdf_jobs_back_to_default : string list option
+  ; pdf_jobs_back_to_default : Prompt_preset.back_to_default list option
   ; pdf_prompt_files : preset_prompt_file_row list
   ; pdf_default_prompts : Prompt_preset.default_comparison
   }
@@ -8619,7 +8643,7 @@ let preset_detail_found_typ =
       ; (* The jobs whose settings a restore takes out of runtime.toml. Null when
            the file could not be read: savedSettings says why. *)
         Schema.field "jobsBackToDefault"
-          ~typ:(Schema.list (Schema.non_null Schema.string))
+          ~typ:(Schema.list (Schema.non_null preset_job_back_to_default_typ))
           ~args:Arg.[]
           ~resolve:(fun _ (d : preset_detail_found) -> d.pdf_jobs_back_to_default)
       ; Schema.field "promptFiles"

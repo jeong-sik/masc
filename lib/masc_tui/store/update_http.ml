@@ -5,23 +5,20 @@ include Update_session
 
 include Update_incident
 
-let personal_setup_login_forbidden ~owner session (err : Msg.http_error) =
-  Wire_runtime.equal_setup_login_owner owner Wire_runtime.Setup_login_person
-  && Rbac.is_allowed session Rbac.Manage_own_provider
+let setup_login_forbidden session (err : Msg.http_error) =
+  Rbac.is_allowed session Rbac.Manage_own_provider
   && match err with
      | Msg.Http_error { status; _ } -> Int.equal status 403
      | Msg.Transport _ | Msg.Workspace_mismatch _ | Msg.Decode_error _ -> false
 
 (* A setup-login receipt counts only for the login it was read for. A status
-   read must name the login now shown, with the same owner; a stream must
-   belong to the latest start. Logins change within one epoch, so a reply for
-   a login the user has since left would otherwise replace the current one. *)
-let setup_login_reply_is_current ~owner (origin : Msg.setup_login_origin) runtime =
+   read must name the login now shown; a stream must belong to the latest
+   start. Logins change within one epoch, so a reply for a login the user has
+   since left would otherwise replace the current one. *)
+let setup_login_reply_is_current (origin : Msg.setup_login_origin) runtime =
   match origin with
   | Msg.Login_stream { attempt } -> Runtime_store.is_current_setup_login_attempt ~attempt runtime
-  | Msg.Login_status { login_id } ->
-      Option.exists (Wire_runtime.equal_setup_login_owner owner)
-        (Runtime_store.setup_login_owner ~login_id runtime)
+  | Msg.Login_status { login_id } -> Runtime_store.is_setup_login ~login_id runtime
 
 let api_error_code_is target = function
   | Msg.Http_error { api_error = Some err; _ } ->
@@ -1412,9 +1409,8 @@ let apply_http_reply ~now (m : Model.t) reply =
       ( Model.with_toast ~now ~level:Model.Toast_error
           (Msg.http_error_summary err) next
       , cmds @ refresh_cmds )
-  | Msg.Reply_setup_login_cancel { owner; login_id; result = Ok () }
-    when Option.exists (Wire_runtime.equal_setup_login_owner owner)
-           (Runtime_store.setup_login_owner ~login_id m.runtime) ->
+  | Msg.Reply_setup_login_cancel { login_id; result = Ok () }
+    when Runtime_store.is_setup_login ~login_id m.runtime ->
       let m1 = close_setup_login_input ~login_id m in
       let runtime = Runtime_store.mark_setup_login_input_ready false m1.runtime in
       let next =
@@ -1426,11 +1422,11 @@ let apply_http_reply ~now (m : Model.t) reply =
       in
       ( next
       , [ Cmd.Http_get
-            { epoch = m.epoch; req = Cmd.Get_setup_login_status { owner; login_id } };
+            { epoch = m.epoch; req = Cmd.Get_setup_login_status { login_id } };
         ] )
   | Msg.Reply_setup_login_cancel { result = Ok (); _ } -> m, []
-  | Msg.Reply_setup_login_cancel { owner; login_id; result = Error err }
-    when personal_setup_login_forbidden ~owner m.auth_session err ->
+  | Msg.Reply_setup_login_cancel { login_id; result = Error err }
+    when setup_login_forbidden m.auth_session err ->
       let detail = Msg.http_error_detail err in
       let context =
         Say.make
@@ -1449,7 +1445,7 @@ let apply_http_reply ~now (m : Model.t) reply =
       ( Model.with_toast ~now ~level:Model.Toast_error
           (Msg.http_error_summary err) { m with incidents; account }
       , [] )
-  | Msg.Reply_setup_login_cancel { login_id; result = Error err; _ } ->
+  | Msg.Reply_setup_login_cancel { login_id; result = Error err } ->
       let next, cmds =
         record_http_incident ~now ~source:(Health.Source_runtime "setup_login")
           ~context:
@@ -2625,35 +2621,14 @@ let apply_http_reply ~now (m : Model.t) reply =
         ~en:"Runtime overview fetch" err
   | Msg.Reply_model_settings result -> Update_models.arrived ~now result m
   | Msg.Reply_models result -> Update_models.answered ~now result m
-  | Msg.Reply_runtime_config_raw (Ok meta) ->
-      ( {
-          m with
-          runtime =
-            Runtime_store.apply_runtime_config_raw ~observed_at:now meta
-              m.runtime;
-        }
-      , [] )
-  | Msg.Reply_runtime_config_raw (Error err) -> (
-      match err with
-      | Msg.Http_error { status = 401 | 403 | 404; _ } ->
-          let runtime =
-            {
-              m.runtime with
-              runtime_config_raw =
-                settle_failed ~reason:(Msg.http_error_detail err)
-                  ~retryable:false m.runtime.runtime_config_raw;
-            }
-          in
-          ({ m with runtime }, [])
-      | Msg.Http_error _ | Msg.Transport _ | Msg.Workspace_mismatch _
-      | Msg.Decode_error _ ->
-          read_err_reply
-            ~fail:
-              (fun { settle_failed_read } ->
-                (on_runtime (fun (x : Runtime_store.t) ->
-                   { x with runtime_config_raw = settle_failed_read x.runtime_config_raw })))
-            ~source:(Health.Source_runtime "config_raw")
-            ~ko:"런타임 설정 원본 조회" ~en:"Runtime raw config fetch" err)
+  | Msg.Reply_model_connections result -> Update_models.connections ~now result m
+  | Msg.Reply_model_account_key { account; result } ->
+      Update_models.key_replaced ~now ~account result m
+  | Msg.Reply_model_login { attempt; request; result } ->
+      Update_models.login_took ~now ~attempt request result m
+  | Msg.Reply_model_login_removal result -> Update_models.login_removed ~now result m
+  | Msg.Reply_model_listing { account; result } ->
+      Update_models.listed ~now ~account result m
   | Msg.Reply_setup_inventory (Ok inv) ->
       ( {
           m with
@@ -2682,13 +2657,11 @@ let apply_http_reply ~now (m : Model.t) reply =
                    { x with setup_inventory = settle_failed_read x.setup_inventory })))
             ~source:(Health.Source_runtime "setup_inventory")
             ~ko:"셋업 인벤토리 조회" ~en:"Setup inventory fetch" err)
-  | Msg.Reply_setup_login_receipt { owner; origin; _ }
-    when not (setup_login_reply_is_current ~owner origin m.runtime) ->
+  | Msg.Reply_setup_login_receipt { origin; _ }
+    when not (setup_login_reply_is_current origin m.runtime) ->
       (m, [])
-  | Msg.Reply_setup_login_receipt { owner; origin = _; result = Ok receipt } ->
-      let runtime =
-        Runtime_store.apply_setup_login_receipt ~owner receipt m.runtime
-      in
+  | Msg.Reply_setup_login_receipt { origin = _; result = Ok receipt } ->
+      let runtime = Runtime_store.apply_setup_login_receipt receipt m.runtime in
       let login_status =
         Wire_runtime.classify_setup_login_status receipt.status
       in
@@ -2725,15 +2698,6 @@ let apply_http_reply ~now (m : Model.t) reply =
         |> Model.with_toast ~now ~level
              (Say.make ~ko:("로그인 상태: " ^ detail) ~en:("Login: " ^ detail))
       in
-      (* An operator login adds an account Keepers run on, so the operator
-         accounts are read again too. *)
-      let operator_accounts =
-        match owner with
-        | Wire_runtime.Setup_login_operator
-          when Rbac_policy.can_fetch_get m.auth_session Cmd.Get_runtime_accounts ->
-            [ Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_runtime_accounts } ]
-        | Wire_runtime.Setup_login_operator | Wire_runtime.Setup_login_person -> []
-      in
       let refresh_cmds =
         if is_done then
           [
@@ -2742,7 +2706,6 @@ let apply_http_reply ~now (m : Model.t) reply =
             Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_setup_inventory };
             Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_runtime_resolved };
           ]
-          @ operator_accounts
         else []
       in
       (next, refresh_cmds)
@@ -2751,13 +2714,7 @@ let apply_http_reply ~now (m : Model.t) reply =
       (m, [])
   | Msg.Reply_setup_login_interrupted { attempt = _; login_id; error } ->
       let next = close_setup_login_input ~login_id m in
-      let owns_receipt =
-        Option.fold ~none:false
-          ~some:(fun (receipt : Wire_runtime.setup_login_receipt) ->
-            String.equal receipt.login_id login_id)
-          (Runtime_store.setup_login_receipt m.runtime)
-      in
-      if not owns_receipt && next == m then (m, [])
+      if not (Runtime_store.is_setup_login ~login_id m.runtime) && next == m then (m, [])
       else
         let runtime = Runtime_store.mark_setup_login_input_ready false next.runtime in
         let context = Say.make ~ko:"계정 로그인 스트림 중단" ~en:"Account login stream interrupted" in
@@ -2767,10 +2724,10 @@ let apply_http_reply ~now (m : Model.t) reply =
         in
         ( Model.with_toast ~now ~level:Model.Toast_error
             (Say.concat ~sep:": " [context; Msg.http_error_summary error]) next, cmds )
-  (* A person's own login refused with 403 means they may not manage their
-     own provider accounts; an operator login's 403 says nothing about that. *)
-  | Msg.Reply_setup_login_receipt { owner; origin = _; result = Error err }
-    when personal_setup_login_forbidden ~owner m.auth_session err ->
+  (* A login refused with 403 means this person may not manage their own
+     provider accounts. *)
+  | Msg.Reply_setup_login_receipt { origin = _; result = Error err }
+    when setup_login_forbidden m.auth_session err ->
       let detail = Msg.http_error_detail err in
       let context = Say.make ~ko:"계정 로그인" ~en:"Account login" in
       let summary = Say.concat ~sep:": " [ context; Msg.http_error_summary err ] in
@@ -2785,131 +2742,15 @@ let apply_http_reply ~now (m : Model.t) reply =
       ( Model.with_toast ~now ~level:Model.Toast_error
           (Msg.http_error_summary err) { m with incidents; account }
       , [] )
-  | Msg.Reply_setup_login_receipt { owner; origin; result = Error err } ->
+  | Msg.Reply_setup_login_receipt { origin = _; result = Error err } ->
       let next, cmds =
         record_http_incident ~now ~source:(Health.Source_runtime "setup_login")
           ~context:(Say.make ~ko:"계정 로그인" ~en:"Account login")
           err m
       in
-      let refresh =
-        match owner, origin, err with
-        | Wire_runtime.Setup_login_operator, Msg.Login_stream _, Msg.Http_error { status = 409; _ } ->
-            [ Cmd.Get_runtime_accounts; Cmd.Get_setup_inventory ]
-            |> List.filter_map (fun req ->
-                if Rbac_policy.can_fetch_get m.auth_session req then
-                  Some (Cmd.Http_get { epoch = m.epoch; req })
-                else None)
-        | Wire_runtime.Setup_login_person, _, _
-        | Wire_runtime.Setup_login_operator, Msg.Login_status _, _
-        | Wire_runtime.Setup_login_operator, Msg.Login_stream _,
-          (Msg.Transport _ | Workspace_mismatch _ | Http_error _ | Decode_error _) -> []
-      in
-      ( Model.with_toast ~now ~level:Model.Toast_error
-          (Msg.http_error_summary err) next
-      , refresh @ cmds )
-  | Msg.Reply_setup_account_key { integration_id; result = Ok () } ->
-      let next =
-        Model.with_toast ~now ~level:Model.Toast_success
-          (Say.make
-             ~ko:("API 키 등록 완료: " ^ integration_id)
-             ~en:("API key registered: " ^ integration_id))
-          m
-      in
-      (* The key moves the provider to another account, so the operator
-         accounts are read again too. *)
-      let accounts =
-        if Rbac_policy.can_fetch_get m.auth_session Cmd.Get_runtime_accounts then
-          [ Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_runtime_accounts } ]
-        else []
-      in
-      ( next
-      , [
-          Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_setup_inventory };
-          Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_runtime_resolved };
-          Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_runtime_config_raw };
-        ]
-        @ accounts )
-  | Msg.Reply_setup_account_key { integration_id; result = Error err } ->
-      let next, cmds =
-        record_http_incident ~now ~source:(Health.Source_runtime "setup_key")
-          ~context:
-            (Say.make
-               ~ko:("API 키 등록: " ^ integration_id)
-               ~en:("Register API key: " ^ integration_id))
-          err m
-      in
       ( Model.with_toast ~now ~level:Model.Toast_error
           (Msg.http_error_summary err) next
       , cmds )
-  | Msg.Reply_setup_account_removal_preview { request_id; scope_id; result } -> (
-      match m.account.operator_removal with
-      | Some ({ Account_store.removal_scope_id; removal_phase = Account_store.Removal_reading } as removal)
-        when m.account.operator_removal_sequence = request_id
-             && String.equal removal_scope_id scope_id -> (
-          match result with
-          | Ok preview ->
-              let operator_removal =
-                Some { removal with removal_phase = Account_store.Removal_read preview }
-              in
-              ( { m with account = { m.account with operator_removal; scroll_offset = 0 } }
-              , [] )
-          | Error err ->
-              let m = { m with account = { m.account with operator_removal = None } } in
-              let next, cmds =
-                record_http_incident ~now ~source:(Health.Source_runtime "account_removal")
-                  ~context:(Say.make ~ko:"운영자 계정 삭제 미리 보기" ~en:"Operator account removal preview")
-                  err m
-              in
-              ( Model.with_toast ~now ~level:Model.Toast_error
-                  (Msg.http_error_summary err) next
-              , cmds ))
-      | Some { removal_phase = (Account_store.Removal_reading | Removal_read _ | Removal_removing _); _ }
-      | None ->
-          (m, []))
-  | Msg.Reply_setup_account_remove { request_id; scope_id; result } -> (
-      match m.account.operator_removal with
-      | Some { Account_store.removal_scope_id; removal_phase = Account_store.Removal_removing _ }
-        when m.account.operator_removal_sequence = request_id
-             && String.equal removal_scope_id scope_id -> (
-          let m = { m with account = { m.account with operator_removal = None } } in
-          match result with
-          | Ok () ->
-              (* The removed account's detail closes; its row leaves the list when
-                 the accounts are read again. *)
-              let rows = Operator_accounts.visible_rows m in
-              let account =
-                match Account_store.operator_detail ~rows m.account with
-                | Some open_scope when String.equal open_scope scope_id ->
-                    Option.value ~default:m.account
-                      (Account_store.close_operator_detail ~rows m.account)
-                | Some _ | None -> m.account
-              in
-              let accounts =
-                if Rbac_policy.can_fetch_get m.auth_session Cmd.Get_runtime_accounts then
-                  [ Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_runtime_accounts } ]
-                else []
-              in
-              ( Model.with_toast ~now ~level:Model.Toast_success
-                  (Say.make ~ko:"운영자 계정을 지웠습니다" ~en:"Operator account removed")
-                  { m with account }
-              , [
-                  Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_setup_inventory };
-                  Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_runtime_resolved };
-                  Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_runtime_config_raw };
-                ]
-                @ accounts )
-          | Error err ->
-              let next, cmds =
-                record_http_incident ~now ~source:(Health.Source_runtime "account_removal")
-                  ~context:(Say.make ~ko:"운영자 계정 삭제" ~en:"Remove operator account")
-                  err m
-              in
-              ( Model.with_toast ~now ~level:Model.Toast_error
-                  (Msg.http_error_summary err) next
-              , cmds ))
-      | Some { removal_phase = (Account_store.Removal_reading | Removal_read _ | Removal_removing _); _ }
-      | None ->
-          (m, []))
   | Msg.Reply_exact_lane_runs (Ok runs) ->
       ( {
           m with

@@ -1,0 +1,35 @@
+(** Signing in to a client on the computer the server runs on, through the login
+    the server opens of it: [/api/v1/setup/host-accounts/login]. *)
+
+type into =
+  | New_account of string
+      (** Of this service. It is connected once somebody signed in. *)
+  | Account of string  (** One that is connected. *)
+
+type start = { into : into; rows : int; columns : int }
+(** The client writes for a screen of this size. *)
+
+val start_path : string
+val start_body : start -> Yojson.Safe.t
+
+type told =
+  | Begun of { login : string }
+  | Wrote of { is_screen : bool; text : string }
+      (** [is_screen] when it is everything the client shows now, and not only
+          what it wrote last. *)
+  | Page of { address : string option; code : string option }
+      (** Where to sign in, and what the page there asks for. *)
+  | Input_taken
+  | Signed_in of { login : string }
+  | Not_signed_in of string  (** Why, in the words of the server. *)
+(** What the server says while the login runs, one event at a time. *)
+
+val decode : event:string -> Yojson.Safe.t -> (told, string) result
+
+type request =
+  | Write of Wire_runtime.setup_login_input
+  | Stop
+(** To a login that has begun. *)
+
+val path : login:string -> request -> string
+val body : request -> Yojson.Safe.t

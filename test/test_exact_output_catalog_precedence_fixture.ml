@@ -56,12 +56,37 @@ let deployment_target = "deployment-only-target"
 let replacement_target = "replacement-only-target"
 let replacement_secondary_target = "replacement-secondary-target"
 
-(* Slots of the runtime.toml fixtures. The registry builds its targets from the
-   bindings, so each one names a binding. [unlisted_slot]'s provider has no row
-   in the model catalog: the file loads and the registry leaves the slot out. *)
+(* The slots the runtime.toml fixtures come to. The registry builds its targets
+   from the bindings, so each one names a binding. [unlisted_slot]'s provider has
+   no row in the model catalog: the file loads and the registry leaves the slot
+   out. *)
 let binding_slot = "openai-responses.gpt-5.6-luna"
 let secondary_binding_slot = "openai-responses.gpt-5.6-terra"
 let unlisted_slot = "unlisted.unlisted-model"
+
+(* What a lane names: models [openai-responses] answers with, or runtime ids. *)
+let steps models =
+  Printf.sprintf
+    "steps = [%s]"
+    (String.concat
+       ", "
+       (List.map
+          (Printf.sprintf "{ service = \"openai-responses\", model = %S }")
+          models))
+;;
+
+let slots ids =
+  Printf.sprintf "slots = [%s]" (String.concat ", " (List.map (Printf.sprintf "%S") ids))
+;;
+
+let binding_step = steps [ "gpt-5.6-luna" ]
+
+let lane_table lane_id models =
+  Printf.sprintf
+    "\n[runtime.exact_output_lanes.%s]\n%s\nmax_output_tokens = 4096\n"
+    lane_id
+    models
+;;
 
 let with_openai_key f =
   Masc_test_deps.with_process_env "OPENAI_API_KEY" (Some "synthetic-no-network") f
@@ -154,15 +179,16 @@ let replacement_catalog =
     ()
 ;;
 
-(* A job without a table follows the default when that names an order. *)
+(* A job without a table follows the default when that names an order. The
+   others name [models], unless [hitl] or [librarian] says otherwise. *)
 let runtime_toml
       ?(default = "primary")
-      ?hitl_slots
-      ?auxiliary_slots
+      ?hitl
+      ?librarian
       ?(include_verifiers_order = false)
       ?(include_board_attention = true)
       ?(include_hitl_auto_judge = true)
-      lane_target
+      models
   =
   (* The order alone is what this fixture exercises; no [runtime] scalar key
      points at it. *)
@@ -179,24 +205,14 @@ steps = [
     else ""
   in
   let board_attention_lane =
-    if include_board_attention
-    then
-      Printf.sprintf
-        "\n[runtime.exact_output_lanes.board_attention_exact]\nslots = [%S]\nmax_output_tokens = 4096\n"
-        lane_target
-    else ""
+    if include_board_attention then lane_table "board_attention_exact" models else ""
   in
   let hitl_auto_judge_lane =
     if include_hitl_auto_judge
-    then
-      let slot_ids = Option.value ~default:[ lane_target ] hitl_slots in
-      Printf.sprintf
-        "\n[runtime.exact_output_lanes.hitl_auto_judge]\nslots = [%s]\nmax_output_tokens = 4096\n"
-        (slot_ids |> List.map (Printf.sprintf "%S") |> String.concat ", ")
+    then lane_table "hitl_auto_judge" (Option.value ~default:models hitl)
     else ""
   in
   let base =
-    let auxiliary_slots = Option.value ~default:[ lane_target ] auxiliary_slots in
     openai_provider_toml
     ^ (Printf.sprintf
        {|
@@ -223,13 +239,9 @@ tools-support = false
 
 [runtime.services.unlisted.models.unlisted-model.capabilities]
 supports-response-format-json = true
-
-[runtime.exact_output_lanes.librarian_exact]
-slots = [%s]
-max_output_tokens = 4096
 |}
-       default
-       (auxiliary_slots |> List.map (Printf.sprintf "%S") |> String.concat ", "))
+       default)
+    ^ lane_table "librarian_exact" (Option.value ~default:models librarian)
     ^ board_attention_lane
     ^ verifiers_order
     ^ hitl_auto_judge_lane
@@ -328,15 +340,10 @@ let transaction_runtime_toml ~model ~lane_id =
 default = "main"
 
 [runtime.orders.main]
-steps = [{ service = "openai-responses", model = %S }]
-
-[runtime.exact_output_lanes.%s]
-slots = [%S]
-max_output_tokens = 4096
+%s
 |}
-      model
-      lane_id
-      ("openai-responses." ^ model)
+      (steps [ model ])
+  ^ lane_table lane_id (steps [ model ])
 ;;
 
 let current_registry label =

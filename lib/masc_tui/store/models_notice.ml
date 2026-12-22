@@ -4,11 +4,17 @@ open Models_sentence
 
 let on_its_way = function
   | Change _ -> calm ~ko:"저장하는 중입니다." ~en:"Saving."
+  | Connect { label; _ } ->
+      calm ~ko:(label ^ " 계정을 연결하는 중입니다.") ~en:(Printf.sprintf "Connecting %s." label)
   | Take_back -> calm ~ko:"되돌리는 중입니다." ~en:"Taking it back."
   | Read_file -> calm ~ko:"바뀐 설정 파일을 읽는 중입니다." ~en:"Reading the changed settings file."
 
 let not_done = function
   | Change _ -> Say.make ~ko:"저장하지 못했습니다." ~en:"Could not save."
+  | Connect { label; _ } ->
+      Say.make
+        ~ko:(label ^ " 계정을 연결하지 못했습니다.")
+        ~en:(Printf.sprintf "Could not connect %s." label)
   | Take_back -> Say.make ~ko:"되돌리지 못했습니다." ~en:"Could not take it back."
   | Read_file ->
       Say.make ~ko:"바뀐 설정 파일을 쓸 수 없습니다. 파일을 고친 뒤 다시 읽으세요."
@@ -18,27 +24,43 @@ let overtaken = function
   | Change _ | Read_file ->
       urgent ~ko:"그 사이에 다른 곳에서 여기를 바꿨습니다. 그래도 바꿀까요?"
         ~en:"Somebody changed this meanwhile. Change it anyway?"
+  | Connect _ ->
+      urgent ~ko:"그 사이에 다른 곳에서 설정을 바꿨습니다. 그래도 연결할까요?"
+        ~en:"Somebody changed the settings meanwhile. Connect it anyway?"
   | Take_back ->
       urgent ~ko:"그 사이에 설정이 바뀌었습니다. 그래도 되돌릴까요?"
         ~en:"The settings changed meanwhile. Take it back anyway?"
+
+(* The same can hold for several steps. *)
+let once sentences =
+  List.fold_left
+    (fun said sentence -> if List.mem sentence said then said else said @ [ sentence ])
+    [] sentences
 
 let stopped settings action ~says_refusal = function
   | Refused refusals ->
       let not_yet =
         match action with
         | Change _ | Take_back -> Say.make ~ko:"아직 저장하지 않았습니다." ~en:"Not saved yet."
+        | Connect _ -> Say.make ~ko:"아직 연결하지 않았습니다." ~en:"Not connected yet."
         | Read_file -> not_done action
       in
       { urgent = true; says = not_yet }
-      :: List.map
-           (fun refusal : Models_sentence.t ->
-             { urgent = false; says = Models_refusal.refusal settings refusal })
-           (List.filter says_refusal refusals)
+      :: once
+           (List.map
+              (fun refusal : Models_sentence.t ->
+                { urgent = false; says = Models_refusal.refusal settings refusal })
+              (List.filter says_refusal refusals))
   | Overtaken -> [ overtaken action ]
   | File_changed ->
       [
-        urgent ~ko:"설정 파일이 밖에서 바뀌어 아직 저장하지 않았습니다."
-          ~en:"Not saved: the settings file was changed outside MASC.";
+        (match action with
+         | Connect _ ->
+             urgent ~ko:"설정 파일이 밖에서 바뀌어 아직 연결하지 않았습니다."
+               ~en:"Not connected: the settings file was changed outside MASC."
+         | Change _ | Take_back | Read_file ->
+             urgent ~ko:"설정 파일이 밖에서 바뀌어 아직 저장하지 않았습니다."
+               ~en:"Not saved: the settings file was changed outside MASC.");
       ]
   | Obstacle obstacle ->
       [ { urgent = true; says = Models_refusal.obstacle settings obstacle } ]
@@ -84,8 +106,8 @@ let stale ~clock (store : Models_store.t) : Models_sentence.t list =
 
 type placed = Everything | Not_beside_a_line
 
-let line_of rows refusal =
-  Option.bind (Models_rows.of_refusal refusal) (Models_rows.nearest rows)
+let line_of settings rows refusal =
+  Option.bind (Models_rows.of_refusal settings refusal) (Models_rows.nearest rows)
 
 let beside (store : Models_store.t) =
   match Observed.to_option store.settings, store.save.progress with
@@ -95,7 +117,7 @@ let beside (store : Models_store.t) =
         (fun refusal ->
           Option.map
             (fun row -> (row, Models_refusal.refusal settings refusal))
-            (line_of rows refusal))
+            (line_of settings rows refusal))
         refusals
   | ( (Some _ | None)
     , ( Stopped
@@ -107,14 +129,15 @@ let beside (store : Models_store.t) =
       []
 
 let of_store ~clock placed (store : Models_store.t) : Models_sentence.t list =
-  let says_refusal refusal =
-    match placed with
-    | Everything -> true
-    | Not_beside_a_line -> Option.is_none (line_of (Models_store.rows store) refusal)
-  in
   match Observed.to_option store.settings with
   | None -> []
   | Some settings -> (
+      let says_refusal refusal =
+        match placed with
+        | Everything -> true
+        | Not_beside_a_line ->
+            Option.is_none (line_of settings (Models_store.rows store) refusal)
+      in
       match store.told, store.save.progress with
       | Some told, _ -> [ { urgent = true; says = told } ]
       | None, Stopped { action; why } -> stopped settings action ~says_refusal why

@@ -80,12 +80,8 @@ let model_checks config_path =
        [Configure_models]]
   else match Runtime.load_list ~config_path with
   | Error failure ->
-    (* The reason reaches the operator now; the condition does not move yet.
-       Saving what Keepers call does repair some of these — a default that
-       names nothing — but the branch alone does not say which: a reference
-       failure covers both a reference that save rewrites and one it does not.
-       Splitting Invalid from Needs_setup needs that measured per situation,
-       not inferred from the constructor. *)
+    (* Setup repairs none of these: it changes nothing in a file it cannot
+       read, or whose default names no order. *)
     None, None,
     [check Runtime_configuration Invalid
        (Runtime_config_error.to_operator_text ~config_path failure)

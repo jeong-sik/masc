@@ -118,9 +118,16 @@ class Screen(unittest.TestCase):
 
     def workspace(self, **said):
         (self.root / 'workspace.json').write_text(json.dumps(dict({
-            'revision': 'first', 'services': SERVICES, 'found': [], 'jobs': [], 'silent': {}, 'refusals': [],
-            'served': [], 'serving': {'context': 32768, 'tools': True}, 'calls': []},
+            'revision': 'first', 'services': SERVICES, 'found': [], 'jobs': [], 'silent': {}, 'used_up': [],
+            'refusals': [], 'served': [], 'serving': {'context': 32768, 'tools': True}, 'calls': [],
+            # How many answers each check gives before the server stops, and whether it is away at each look.
+            'stops': [], 'away': []},
             **dict(first_settings(), **said))))
+
+    def later(self, **said):
+        """The same workspace, with this changed since."""
+        workspace = self.root / 'workspace.json'
+        workspace.write_text(json.dumps(dict(json.loads(workspace.read_text()), **said)))
 
     def connect(self, *keys, secrets=(), goes_on=True, **how):
         """Step 2 with these keys typed. What it showed."""
@@ -160,20 +167,39 @@ class OneStop(Screen):
         self.assertEqual(self.asked(), [[(CLAUDE['model'], 'claude-code'), (CODEX['model'], 'codex'),
                                          (OPENROUTER['model'], 'openrouter')]])
 
-    def test_the_same_save_drops_a_first_account_that_is_not_here(self):
-        self.workspace(found=[login('claude-code', 'claude-code')])
+    def test_the_same_save_drops_a_first_account_that_nobody_chose_and_says_so(self):
+        # Codex is not here, or it is here and its mark was taken away. Named once more than its row names it.
+        for found, keys in ([login('claude-code', 'claude-code')], ''), (
+                [login('claude-code', 'claude-code'), login('codex', 'codex')], '1'):
+            with self.subTest(rows=len(found)):
+                self.workspace(found=found)
+                self.assertEqual(self.connect(keys).count('Codex'), len(found))
+                accounts, changes = self.saved()
+                self.assertEqual(accounts, [])
+                self.assertEqual([change['steps'] for change in changes['set_order']], [[CLAUDE]])
+                self.assertEqual([change['account'] for change in changes['disconnect_account']], ['codex'])
+                self.assertEqual(self.asked(), [[(CLAUDE['model'], 'claude-code')]])
+
+    def test_an_order_kept_as_it_came_was_chosen(self):
+        both = [login('claude-code', 'claude-code'), login('codex', 'codex')]
+        self.workspace(found=both)
+        self.connect('')
+        # Codex signed out since. A later visit asks who is connected, and takes nobody away.
+        self.later(found=both[:1], silent={'codex': 'client_not_authenticated'})
         self.connect('')
         accounts, changes = self.saved()
-        self.assertEqual(accounts, [])
-        self.assertEqual([change['steps'] for change in changes['set_order']], [[CLAUDE]])
-        self.assertEqual([change['account'] for change in changes['disconnect_account']], ['codex'])
-        self.assertEqual(self.asked(), [[(CLAUDE['model'], 'claude-code')]])
+        self.assertEqual((accounts, changes), ([], {'set_service': [
+            {'change': 'set_service', 'service': name, 'accounts': [name], 'start': 'first'}
+            for name in ('claude-code', 'codex')]}))
+        self.assertEqual(self.asked(), [[(CLAUDE['model'], 'claude-code'), (CODEX['model'], 'codex')]] * 2)
 
-    def test_a_workspace_without_an_order_gets_one_as_its_default(self):
-        self.workspace(found=[login('claude-code', 'claude-code')], default=None)
+    def test_a_second_login_answers_beside_the_one_a_new_workspace_came_with(self):
+        self.workspace(found=[login('claude-code', 'claude-code'), login('codex', 'codex'),
+                              here('claude-code', 'KEPT_LOGIN', keptLogin='second', login='me@example.org')])
         self.connect('')
-        _, changes = self.saved()
-        self.assertEqual(changes['set_default'], [{'change': 'set_default', 'order': 'main'}])
+        # A change that said who answers would come after the connection and leave the new one out.
+        self.assertEqual(self.saved(), ([{'service': 'claude-code', 'with': {'kept_login': 'second'}}], {}))
+        self.assertEqual(len(self.asked()[0]), 3)
 
     def test_a_local_model_is_measured_and_described_in_the_same_save(self):
         self.workspace(found=[ollama('tiny')])
@@ -187,14 +213,16 @@ class OneStop(Screen):
     def test_one_answer_or_a_used_up_limit_is_enough_to_go_on(self):
         for silent in ({'codex': 'key_refused'}, {'claude-code': 'quota_exhausted', 'codex': 'timed_out'}):
             with self.subTest(silent):
-                self.workspace(found=[login('claude-code', 'claude-code'), login('codex', 'codex')], silent=silent)
+                self.workspace(found=[login('claude-code', 'claude-code'), login('codex', 'codex')], silent=silent,
+                               used_up=['claude-code'])
                 self.connect('')
 
     def test_a_job_that_nobody_connected_can_do_names_who_can(self):
         for follows, named in ((True, self.assertIn), (False, self.assertNotIn)):
             with self.subTest(follows=follows):
-                self.workspace(found=[login('codex', 'codex')], jobs=[
-                    {'name': 'verifier_exact', 'followsDefault': follows, 'lacks': 'ABLE_ACCOUNT'}])
+                self.workspace(accounts=[account('codex')], default=dict(
+                    first_settings()['default'], steps=[CODEX], firstAccounts=[]), jobs=[
+                        {'name': 'verifier_exact', 'followsDefault': follows, 'lacks': 'ABLE_ACCOUNT'}])
                 named('Claude Code', self.connect(''))
 
     def test_settings_a_person_made_are_asked_and_not_replaced(self):
@@ -281,6 +309,14 @@ class NoAnswer(Screen):
         self.connect('', ask_first=True)
         self.assertEqual(len(self.calls('signed-in', 'claude-code')), 1)
 
+    def test_a_server_that_stops_while_it_asks_brings_the_screen_back(self):
+        self.workspace(found=[login('claude-code', 'claude-code'), login('codex', 'codex')],
+                       stops=[1], away=[False, False, True])
+        # Connect what is marked, look again once the server is back, go on with these.
+        self.connect('', '', '')
+        self.assertEqual(self.asked(), [[(CLAUDE['model'], 'claude-code'), (CODEX['model'], 'codex')]] * 2)
+        self.assertEqual(len(self.calls('models', 'connect')), 1, 'the accounts were connected twice')
+
     def test_later_leaves_the_settings_as_they_are(self):
         self.workspace(found=[login('claude-code', 'claude-code')])
         self.connect('3', goes_on=False)
@@ -338,6 +374,25 @@ class WithoutAScreen(Screen):
 
 
 class OwnServer(Screen):
+    def test_an_address_with_a_password_in_it_goes_nowhere(self):
+        self.workspace()
+        # The address, then later: no key is asked for.
+        self.connect('5', 'http://me:secret@127.0.0.1:8080/v1', '6', goes_on=False)
+        self.assertNotIn('secret', json.dumps(self.calls()))
+
+    def test_a_server_that_is_connected_already_is_gone_on_with(self):
+        # The first visit stops at a model whose window nobody says.
+        self.workspace(served=[{'model': 'tiny', 'window': None, 'takes_tools': None}],
+                       serving={'context': None, 'tools': True})
+        self.connect('5', 'http://127.0.0.1:8080/v1', '6', secrets=[''], goes_on=False)
+        self.later(serving={'context': 32768, 'tools': True})
+        self.connect('5', 'http://127.0.0.1:8080/v1', secrets=[''])
+        self.assertEqual(self.calls('models', 'listed'), [{'account': 'own-server'}])
+        order = self.calls('models', 'connect')[-1]
+        self.assertEqual(order['accounts'], [])
+        self.assertEqual([change['steps'] for change in order['changes'] if change['change'] == 'set_order'],
+                         [[dict(TINY, service='own-server')]])
+
     def test_its_model_is_described_once_the_server_is_connected(self):
         self.workspace(served=[{'model': 'embed', 'window': 512, 'takes_tools': False},
                                {'model': 'tiny', 'window': None, 'takes_tools': None}])
@@ -381,6 +436,13 @@ class RealExecutable(unittest.TestCase):
     def test_enter_is_all_it_takes_with_a_signed_in_client(self):
         signed_in_client(self.root / 'bin/claude', self.home)
         self.assertEqual(self.connect(''), [CLAUDE])
+
+    def test_an_account_somebody_kept_stays_after_it_signs_out(self):
+        for name in ('claude', 'codex'):
+            signed_in_client(self.root / 'bin' / name, self.home)
+        self.assertEqual(self.connect(''), [CLAUDE, CODEX])
+        (self.home / '.codex/auth.json').unlink()
+        self.assertEqual(self.connect(''), [CLAUDE, CODEX])
 
     def test_a_server_of_ones_own_answers_keepers(self):
         server = ModelServer()

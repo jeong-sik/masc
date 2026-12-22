@@ -1,0 +1,53 @@
+(** The list a model is chosen from: what the catalog knows, what the servers of
+    the accounts say they have, and the name that was typed. *)
+
+open Masc_tui_core
+open Masc_tui_protocol
+open Wire_models
+
+type line =
+  | Offered of { service : service; offer : offer }
+  | Listed of { service : service; model : Wire_model_listing.model }
+      (** The server of an account has it, and the catalog does not know it. *)
+  | Written of { service : service; model : string }
+      (** What was typed, as the model's own name: one nobody knows. *)
+
+val service_of : line -> service
+val model_of : line -> string
+
+type listing =
+  | Asked
+  | Answered of Wire_model_listing.model list
+  | Not_answered of Say.t
+(** Which models the server of an account has. *)
+
+type listings = (string * listing) list
+(** By account. *)
+
+type item =
+  | Line of line
+  | More of { service : service; account : account; listing : listing option }
+      (** The server of this account can be asked which models it has. [None]
+          before it was. *)
+
+type need =
+  | Tools
+  | Images of media_seat
+(** What a model has to do where it is put. *)
+
+type wanted =
+  | Only of { service : string; model : string }
+  | Any of { needs : need list; now : (string * string) option }
+      (** [now] is the service and the model that are called, which stay in the
+          list whatever the model can do. *)
+
+val items : Wire_models.t -> wanted -> listings -> query:string -> item list
+(** In this order: what the catalog knows, what servers listed, the accounts
+    whose server can be asked, and what was typed. *)
+
+val unfit : Wire_models.t -> wanted -> listings -> query:string -> service list
+(** The services whose model of the typed name cannot do what is wanted. {!items}
+    leaves it out. *)
+
+val said_of : listings -> line -> Wire_model_listing.model option
+(** What a server said of the model, whether or not the catalog knows it. *)

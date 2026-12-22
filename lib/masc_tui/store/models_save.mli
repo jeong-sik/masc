@@ -7,14 +7,25 @@
       change is made on the new ones. If it still asks for the same it is sent
       again. If it does not, the person decides.
     - A change that was not saved stays with its reason until the person sends
-      it again, lets it go or does something else. *)
+      it again, lets it go or does something else. A job that leaves the
+      default order does so without the models that cannot do its work, and
+      that is said once it is saved. *)
 
 open Masc_tui_core
 open Masc_tui_protocol
 open Wire_models_answer
 
+type joining = {
+  connection : Wire_models_write.connection;
+  label : string;  (** Of what is connected, as the window called it. *)
+  suggested : Wire_model_connections.suggestion option;
+      (** What to call on it while nothing does. *)
+}
+(** An account to connect. *)
+
 type action =
   | Change of Models_edit.t
+  | Connect of joining
   | Take_back  (** The last save. *)
   | Read_file  (** Has the server read the file that changed outside MASC. *)
 
@@ -39,8 +50,12 @@ type progress =
   | Quiet
   | Sending of sent
   | Rereading of sent  (** The server said the settings moved on. *)
-  | Settling of { action : action; on : string; saved_as : string }
-      (** Saved. The settings that have it are being read. *)
+  | Settling of {
+      action : action;
+      on : string;
+      saved_as : string;
+      connected : connected option;  (** The account a [Connect] made. *)
+    }  (** Saved. The settings that have it are being read. *)
   | Stopped of { action : action; why : why }
 
 type undo = {

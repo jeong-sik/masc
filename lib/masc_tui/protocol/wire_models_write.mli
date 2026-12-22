@@ -1,6 +1,5 @@
-(** The Models screen's one write, [POST /api/v1/runtime/models] (RFC
-    models-are-accounts-and-orders D8). Every change of a request is saved or
-    none is. *)
+(** What the Models screen saves (RFC models-are-accounts-and-orders D8 and
+    D10). Every change of a request is saved or none is. *)
 
 open Wire_models
 
@@ -36,6 +35,11 @@ type setting =
   | Enable_account of { account : string; enabled : bool }
   | Label_account of { account : string; label : string }
   | Limit_account of { account : string; max_concurrent : int }
+  | Disconnect_account of { account : string; with_steps : bool }
+      (** Refused while a step calls nobody else, unless [with_steps] says that
+          those steps go too. *)
+  | Enable_job of { job : string; enabled : bool }
+  | Limit_job of { job : string; max_output_tokens : int }
 (** A change that says the same whatever else the settings hold. *)
 
 type change =
@@ -55,19 +59,56 @@ type change =
       accounts : string list;
       start : service_start;
     }
+  | Set_job_steps of { job : string; steps : spec list option }
+      (** [None] gives its own steps up, and it follows the default order. An
+          empty list is refused. *)
+  | Set_media of { seat : media_seat; step : spec option }
 
-type owner = In_order of string  (** What a list of steps belongs to. *)
+type owner =
+  | In_order of string
+  | In_job of string
+  | In_seat of media_seat
+(** What a list of steps belongs to. *)
 
 type undo
 (** What the server says takes the last save back. It is sent as it came. *)
 
 val undo_of_answer : Yojson.Safe.t list -> undo
 
+type way_in =
+  | Own_login
+  | Kept_login of string
+  | Finished_login of string  (** The login that just ended. *)
+  | Variable of string
+  | Pasted_key of string
+  | Nothing_asked
+
+type target =
+  | Of_service of { service : string; way_in : way_in }
+  | At_address of { address : string; key : string option; label : string }
+
+type first_call = {
+  order : string;
+  model : string;
+  effort : effort option;
+}
+
+type connection = {
+  target : target;
+  call : first_call option;
+      (** A step at the end of an order. Only for a service that no order calls
+          yet. *)
+}
+(** An account that is not in the settings yet. *)
+
 type changes =
   | Edit of change list
   | Undo of undo
+  | Connect of connection
 
-val path : string
+val path : changes -> string
+val steps_json : spec list -> Yojson.Safe.t
+val seat_of_token : string -> media_seat option
 
 val body : expected_revision:string -> changes -> Yojson.Safe.t
 (** A key the person set nothing for is left out. [Edit []] saves nothing and

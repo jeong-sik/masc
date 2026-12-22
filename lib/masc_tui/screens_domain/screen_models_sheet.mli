@@ -2,4 +2,4 @@
 
 open Masc_tui_store
 
-val sheet : Screen_models_line.view -> Models_panel.t -> Screen_models_choice.sheet
+val window : Screen_models_line.view -> Models_panel.t -> Screen_models_window.t

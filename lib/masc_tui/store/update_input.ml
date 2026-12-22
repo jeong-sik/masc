@@ -978,159 +978,6 @@ let dispatch_account_overlay_key ~now (m : Model.t)
         if is_clear_key then m
         else { m with account = Account_store.disarm_clear_token m.account }
       in
-      let credential_actions account =
-        Operator_accounts.credential_actions
-          ~inventory:(Observed.to_option m.runtime.setup_inventory) account
-      in
-      let inventory_pending () =
-        let message = Say.make
-          ~ko:"계정 설정을 아직 읽지 못했습니다. [r]로 새로고침하세요."
-          ~en:"Account settings have not loaded. Press [r] to refresh." in
-        (Model.with_toast ~now ~level:Model.Toast_warning message m, [])
-      in
-      (* An operator account's key goes through the admin Setup route
-         ([/api/v1/setup/credential]) for one provider; RFC
-         operator-quota-under-accounts §4.3. *)
-      let open_operator_key_form (acct : Wire_runtime.account_usage) =
-        let warn ~ko ~en =
-          (Model.with_toast ~now ~level:Model.Toast_warning (Say.make ~ko ~en) m, [])
-        in
-        match
-          Rbac_policy.decide_inline_action m.auth_session Nav.Setup_account_key_form
-        with
-        | Rbac.Denied reason ->
-            ( Model.with_toast ~now ~level:Model.Toast_warning
-                (Rbac.deny_reason_say reason) m
-            , [] )
-        | Rbac.Allowed -> (
-            match credential_actions acct with
-            | None -> inventory_pending ()
-            | Some { key_provider = Some provider_id; _ } ->
-                Update_action_modals.open_setup_account_key_modal m
-                  ~integration_default:provider_id ~expected_scope_id:acct.scope_id ()
-            | Some { key_provider = None; _ } ->
-                warn ~ko:"이 계정의 API 키는 여기서 변경할 수 없습니다"
-                  ~en:"This account has no provider that accepts an API key here")
-      in
-      (* An operator account signs in through the admin host login route
-         ([/api/v1/setup/host-accounts/login]); RFC
-         operator-quota-under-accounts §4.3. *)
-      let start_operator_login (acct : Wire_runtime.account_usage) =
-        let warn ~ko ~en =
-          (Model.with_toast ~now ~level:Model.Toast_warning (Say.make ~ko ~en) m, [])
-        in
-        match credential_actions acct with
-        | None -> inventory_pending ()
-        | Some { login_integration = Some integration_id; _ } -> (
-            let attempt, runtime = Runtime_store.begin_setup_login m.runtime in
-            let req =
-              Cmd.Post_setup_login_start
-                {
-                  owner = Wire_runtime.Setup_login_operator;
-                  attempt;
-                  integration_id;
-                  expected_scope_id = Some acct.scope_id;
-                  terminal_size =
-                    Wire_runtime.clamp_setup_login_terminal_size
-                      ~rows:m.viewport.rows ~columns:m.viewport.cols;
-                }
-            in
-            match Rbac_policy.decide_post m.auth_session req with
-            | Rbac.Denied reason ->
-                ( Model.with_toast ~now ~level:Model.Toast_warning
-                    (Rbac.deny_reason_say reason) m
-                , [] )
-            | Rbac.Allowed ->
-                ( Model.with_toast ~now ~level:Model.Toast_info
-                    (Say.make
-                       ~ko:("운영자 로그인 시작 요청 중: " ^ integration_id)
-                       ~en:("Starting operator login for " ^ integration_id))
-                    { m with runtime }
-                , [ Cmd.Http_post { epoch = m.epoch; req } ] ))
-        | Some { login_integration = None; key_provider = Some _ } ->
-            warn ~ko:"[u]로 이 계정의 API 키를 변경할 수 있습니다"
-              ~en:"Use [u] to change this account’s API key"
-        | Some { login_integration = None; key_provider = None } ->
-            warn ~ko:"이 계정은 여기서 로그인할 수 없습니다"
-              ~en:"Sign-in is unavailable for this account"
-      in
-      (* An operator account is removed from runtime.toml in two steps:
-         [/api/v1/setup/accounts/removal] answers what the removal changes at
-         a revision, and [remove] commits it only at that revision; RFC
-         operator-quota-under-accounts §4.3. [d] on the account's row opens
-         its detail with that answer, and [d] again in the detail removes it. *)
-      let remove_operator_account (acct : Wire_runtime.account_usage) =
-        let warn ~ko ~en =
-          (Model.with_toast ~now ~level:Model.Toast_warning (Say.make ~ko ~en) m, [])
-        in
-        let send ~request_id req removal_phase =
-          match Rbac_policy.decide_post m.auth_session req with
-          | Rbac.Denied reason ->
-              ( Model.with_toast ~now ~level:Model.Toast_warning
-                  (Rbac.deny_reason_say reason) m
-              , [] )
-          | Rbac.Allowed ->
-              let account =
-                Option.value ~default:m.account
-                  (Account_store.open_operator_detail
-                     ~rows:(Operator_accounts.visible_rows m) m.account)
-              in
-              ( {
-                  m with
-                  account =
-                    {
-                      account with
-                      operator_removal_sequence = request_id;
-                      operator_removal =
-                        Some
-                          { Account_store.removal_scope_id = acct.scope_id; removal_phase };
-                      scroll_offset = 0;
-                    };
-                }
-              , [ Cmd.Http_post { epoch = m.epoch; req } ] )
-        in
-        match m.account.operator_removal, Operator_accounts.removal_of m acct with
-        | Some { removal_phase = Account_store.Removal_removing _; _ }, _ -> (m, [])
-        | _, None -> (
-            match Operator_accounts.removal_target acct with
-            | Operator_accounts.Remove_provider integration_id ->
-                let request_id = m.account.operator_removal_sequence + 1 in
-                send ~request_id
-                  (Cmd.Post_setup_account_removal_preview
-                     { request_id; scope_id = acct.scope_id; integration_id })
-                  Account_store.Removal_reading
-            | Operator_accounts.Remove_by_key ->
-                warn ~ko:"API 키 계정은 여기서 지우지 않습니다 ([u] 운영자 키)"
-                  ~en:"An API key account is not removed here (use [u] for its key)"
-            | Operator_accounts.Remove_shared_login providers ->
-                let names = String.concat ", " providers in
-                warn
-                  ~ko:("provider 여럿이 이 로그인을 같이 써서 여기서 지우지 않습니다: " ^ names)
-                  ~en:("Several providers share this sign-in, so it is not removed here: " ^ names)
-            | Operator_accounts.Remove_without_provider ->
-                warn ~ko:"이 계정에는 지울 provider 가 없습니다"
-                  ~en:"This account has no provider to remove")
-        | _, Some
-            (Account_store.Removal_read
-               ({ Wire_runtime.removal_state = Wire_runtime.Removal_removable _; _ } as
-                preview)) ->
-            let request_id = m.account.operator_removal_sequence in
-            send ~request_id
-              (Cmd.Post_setup_account_remove
-                 {
-                   request_id;
-                   scope_id = acct.scope_id;
-                   integration_id = preview.Wire_runtime.removal_integration_id;
-                   revision = preview.Wire_runtime.removal_revision;
-                 })
-              (Account_store.Removal_removing preview)
-        | _, Some
-            ( Account_store.Removal_reading
-            | Account_store.Removal_removing _
-            | Account_store.Removal_read
-                { Wire_runtime.removal_state = Wire_runtime.Removal_refused _; _ } ) ->
-            (m, [])
-      in
       let require_ma_own_provider f =
         match Rbac.decide m.auth_session Rbac.Manage_own_provider with
         | Rbac.Allowed -> f ()
@@ -1138,20 +985,6 @@ let dispatch_account_overlay_key ~now (m : Model.t)
             ( Model.with_toast ~now ~level:Model.Toast_warning
                 (Rbac.deny_reason_say reason) m
             , [] )
-      in
-      (* The live login's input, cancel and status need what its owner's
-         route needs: a person their own provider access, the operator
-         admin. *)
-      let require_login_owner owner f =
-        match owner with
-        | Wire_runtime.Setup_login_person -> require_ma_own_provider f
-        | Wire_runtime.Setup_login_operator -> (
-            match Rbac.decide m.auth_session Rbac.Admin_only with
-            | Rbac.Allowed -> f ()
-            | Rbac.Denied reason ->
-                ( Model.with_toast ~now ~level:Model.Toast_warning
-                    (Rbac.deny_reason_say reason) m
-                , [] ))
       in
       match norm.key with
       | Keymap.Input.Char "t" when is_printable_key norm ->
@@ -1197,33 +1030,24 @@ let dispatch_account_overlay_key ~now (m : Model.t)
           Some (Update_actions.execute_action ~now m Keymap.Refresh)
     | Keymap.Input.Char "j" when is_printable_key norm ->
         Some
-          ( { m with account = Operator_accounts.move ~delta:1 m }
-          , [] )
+          ({ m with account = Account_store.move_selection ~delta:1 m.account }, [])
     | Keymap.Input.Char "k" when is_printable_key norm ->
         Some
-          ( {
-              m with
-              account = Operator_accounts.move ~delta:(-1) m;
-            }
-          , [] )
+          ({ m with account = Account_store.move_selection ~delta:(-1) m.account }, [])
     | Keymap.Input.Char "g" when is_printable_key norm ->
         Some
-          ( {
-              m with
-              account = Operator_accounts.move ~delta:(-100000) m;
-            }
+          ( { m with account = Account_store.move_selection ~delta:(-100000) m.account }
           , [] )
     | Keymap.Input.Char "G" when is_printable_key norm ->
         Some
-          ( {
-              m with
-              account = Operator_accounts.move ~delta:100000 m;
-            }
+          ( { m with account = Account_store.move_selection ~delta:100000 m.account }
           , [] )
     | Keymap.Input.Char "?" when is_printable_key norm ->
         Some (Update_actions.execute_action ~now m Keymap.Open_help)
     | Keymap.Input.Char "o" when is_printable_key norm ->
-        Option.map start_operator_login (Operator_accounts.selected m)
+        Option.map
+          (fun url -> (m, [ Cmd.Open_external_url url ]))
+          m.runtime.setup_login_auth_url
     | Keymap.Input.Char "l" when is_printable_key norm ->
         Some
           (require_ma_own_provider (fun () ->
@@ -1232,67 +1056,52 @@ let dispatch_account_overlay_key ~now (m : Model.t)
         Some
           (require_ma_own_provider (fun () ->
                Update_nav.open_inline_modal m Nav.Ma_provider_key_add_form))
-    | Keymap.Input.Char "u" when is_printable_key norm -> (
-        match Operator_accounts.selected m with
-        | Some acct -> Some (open_operator_key_form acct)
-        | None ->
-            Some
-              (require_ma_own_provider (fun () ->
-                   match
-                     Account_store.selected_provider_account
-                       ~rows:(Operator_accounts.visible_rows m) m.account
-                   with
-                   | Some { provider_account_id; integration_id; kind = Wire_account.Provider_key _; _ } ->
-                       Update_nav.open_inline_modal m
-                         (Nav.Ma_provider_key_replace_form
-                            { provider_account_id; integration_id })
-                   | Some { kind = Wire_account.Provider_login; _ } ->
-                       ( Model.with_toast ~now ~level:Model.Toast_warning
-                           (Say.make
-                              ~ko:"로그인 계정은 API 키 교체를 지원하지 않습니다 ([l] 재로그인)"
-                              ~en:"Login accounts cannot rotate API keys (use [l] to re-login)")
-                           m
-                       , [] )
-                   | None ->
-                       ( Model.with_toast ~now ~level:Model.Toast_warning
-                           (Say.make ~ko:"선택된 프로바이더 계정이 없습니다"
-                              ~en:"No provider account selected")
-                           m
-                       , [] ))))
-    | Keymap.Input.Char "d" when is_printable_key norm -> (
-        match Operator_accounts.selected m with
-        | Some acct -> Some (remove_operator_account acct)
-        | None ->
-            Some
-              (require_ma_own_provider (fun () ->
-                   match
-                     Account_store.selected_provider_account
-                       ~rows:(Operator_accounts.visible_rows m) m.account
-                   with
-                   | Some { provider_account_id; integration_id; kind = Wire_account.Provider_key _; _ } ->
-                       Update_nav.open_inline_modal m
-                         (Nav.Ma_provider_key_remove_confirm
-                            { provider_account_id; integration_id })
-                   | Some { kind = Wire_account.Provider_login; _ } ->
-                       ( Model.with_toast ~now ~level:Model.Toast_warning
-                           (Say.make
-                              ~ko:"API 키 계정만 삭제할 수 있습니다"
-                              ~en:"Only API-key provider accounts can be removed here")
-                           m
-                       , [] )
-                   | None ->
-                       ( Model.with_toast ~now ~level:Model.Toast_warning
-                           (Say.make ~ko:"선택된 프로바이더 계정이 없습니다"
-                              ~en:"No provider account selected")
-                           m
-                       , [] ))))
+    | Keymap.Input.Char "u" when is_printable_key norm ->
+        Some
+          (require_ma_own_provider (fun () ->
+               match Account_store.selected_provider_account m.account with
+               | Some { provider_account_id; integration_id; kind = Wire_account.Provider_key _; _ } ->
+                   Update_nav.open_inline_modal m
+                     (Nav.Ma_provider_key_replace_form
+                        { provider_account_id; integration_id })
+               | Some { kind = Wire_account.Provider_login; _ } ->
+                   ( Model.with_toast ~now ~level:Model.Toast_warning
+                       (Say.make
+                          ~ko:"로그인 계정은 API 키 교체를 지원하지 않습니다 ([l] 재로그인)"
+                          ~en:"Login accounts cannot rotate API keys (use [l] to re-login)")
+                       m
+                   , [] )
+               | None ->
+                   ( Model.with_toast ~now ~level:Model.Toast_warning
+                       (Say.make ~ko:"선택된 프로바이더 계정이 없습니다"
+                          ~en:"No provider account selected")
+                       m
+                   , [] )))
+    | Keymap.Input.Char "d" when is_printable_key norm ->
+        Some
+          (require_ma_own_provider (fun () ->
+               match Account_store.selected_provider_account m.account with
+               | Some { provider_account_id; integration_id; kind = Wire_account.Provider_key _; _ } ->
+                   Update_nav.open_inline_modal m
+                     (Nav.Ma_provider_key_remove_confirm
+                        { provider_account_id; integration_id })
+               | Some { kind = Wire_account.Provider_login; _ } ->
+                   ( Model.with_toast ~now ~level:Model.Toast_warning
+                       (Say.make
+                          ~ko:"API 키 계정만 삭제할 수 있습니다"
+                          ~en:"Only API-key provider accounts can be removed here")
+                       m
+                   , [] )
+               | None ->
+                   ( Model.with_toast ~now ~level:Model.Toast_warning
+                       (Say.make ~ko:"선택된 프로바이더 계정이 없습니다"
+                          ~en:"No provider account selected")
+                       m
+                   , [] )))
     | Keymap.Input.Char "v" when is_printable_key norm ->
         Some
           (require_ma_own_provider (fun () ->
-               match
-                 Account_store.selected_provider_account
-                   ~rows:(Operator_accounts.visible_rows m) m.account
-               with
+               match Account_store.selected_provider_account m.account with
                | Some { provider_account_id; integration_id; _ } ->
                    Update_nav.open_inline_modal m
                      (Nav.Ma_provider_verify_form
@@ -1305,13 +1114,12 @@ let dispatch_account_overlay_key ~now (m : Model.t)
                    , [] )))
     | Keymap.Input.Char "e" when is_printable_key norm ->
         Some
-          (match Runtime_store.active_setup_login m.runtime with
-           | Some (owner, login_id) ->
-               require_login_owner owner (fun () ->
+          (require_ma_own_provider (fun () ->
+               match Runtime_store.active_setup_login_id m.runtime with
+               | Some login_id ->
                    Update_nav.open_inline_modal m
-                     (Nav.Setup_login_input_form { login_id }))
-           | None ->
-               require_ma_own_provider (fun () ->
+                     (Nav.Setup_login_input_form { login_id })
+               | None ->
                    ( Model.with_toast ~now ~level:Model.Toast_info
                        (Say.make ~ko:"진행 중인 CLI 로그인 세션이 없습니다"
                           ~en:"No active CLI login session")
@@ -1319,9 +1127,9 @@ let dispatch_account_overlay_key ~now (m : Model.t)
                    , [] )))
     | Keymap.Input.Char "x" when is_printable_key norm ->
         Some
-          (match Runtime_store.active_setup_login m.runtime with
-           | Some (owner, login_id) ->
-               require_login_owner owner (fun () ->
+          (require_ma_own_provider (fun () ->
+               match Runtime_store.active_setup_login_id m.runtime with
+               | Some login_id ->
                    ( Model.with_toast ~now ~level:Model.Toast_info
                        (Say.make
                           ~ko:("CLI 로그인 취소 중: " ^ login_id)
@@ -1331,11 +1139,10 @@ let dispatch_account_overlay_key ~now (m : Model.t)
                        Cmd.Http_post
                          {
                            epoch = m.epoch;
-                           req = Cmd.Post_setup_login_cancel { owner; login_id };
+                           req = Cmd.Post_setup_login_cancel { login_id };
                          };
-                     ] ))
-           | None ->
-               require_ma_own_provider (fun () ->
+                     ] )
+               | None ->
                    ( Model.with_toast ~now ~level:Model.Toast_info
                        (Say.make ~ko:"취소할 진행 중인 CLI 로그인이 없습니다"
                           ~en:"No active CLI login session to cancel")
@@ -1343,9 +1150,9 @@ let dispatch_account_overlay_key ~now (m : Model.t)
                    , [] )))
     | Keymap.Input.Char "L" when is_printable_key norm ->
         Some
-          (match Runtime_store.active_setup_login m.runtime with
-           | Some (owner, login_id) ->
-               require_login_owner owner (fun () ->
+          (require_ma_own_provider (fun () ->
+               match Runtime_store.active_setup_login_id m.runtime with
+               | Some login_id ->
                    ( Model.with_toast ~now ~level:Model.Toast_info
                        (Say.make
                           ~ko:("로그인 상태 조회 중: " ^ login_id)
@@ -1355,34 +1162,15 @@ let dispatch_account_overlay_key ~now (m : Model.t)
                        Cmd.Http_get
                          {
                            epoch = m.epoch;
-                           req = Cmd.Get_setup_login_status { owner; login_id };
+                           req = Cmd.Get_setup_login_status { login_id };
                          };
-                     ] ))
-           | None ->
-               require_ma_own_provider (fun () ->
+                     ] )
+               | None ->
                    ( Model.with_toast ~now ~level:Model.Toast_info
                        (Say.make ~ko:"조회할 진행 중인 CLI 로그인이 없습니다"
                           ~en:"No active CLI login session to poll")
                        m
                    , [] )))
-    | Keymap.Input.Enter when not (norm.mods.ctrl || norm.mods.alt) ->
-        Option.map
-          (fun account -> ({ m with account }, []))
-          (Account_store.open_operator_detail
-             ~rows:(Operator_accounts.visible_rows m) m.account)
-    | Keymap.Input.Escape when not (norm.mods.ctrl || norm.mods.alt) -> (
-        (* Esc first closes a removal shown in the detail, then the detail. *)
-        match
-          Option.bind (Operator_accounts.detail_account m) (Operator_accounts.removal_of m)
-        with
-        | Some (Account_store.Removal_removing _) -> Some (m, [])
-        | Some (Account_store.Removal_reading | Account_store.Removal_read _) ->
-            Some ({ m with account = { m.account with operator_removal = None } }, [])
-        | None ->
-            Option.map
-              (fun account -> ({ m with account }, []))
-              (Account_store.close_operator_detail
-                 ~rows:(Operator_accounts.visible_rows m) m.account))
     | Keymap.Input.Char _
     | Keymap.Input.Enter
     | Keymap.Input.Tab
@@ -3085,8 +2873,6 @@ let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
                         | Nav.Goal_confirmation_proof
                         | Nav.Memory_act_form
                         | Nav.Wiki_edit_form
-                        | Nav.Setup_account_key_form
-                        | Nav.Setup_login_start_form
                         | Nav.Ma_provider_login_form
                         | Nav.Ma_provider_key_add_form
                         | Nav.Ma_provider_key_replace_form _
@@ -3337,8 +3123,6 @@ let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
                         | Nav.Goal_confirmation_proof
                         | Nav.Memory_act_form
                         | Nav.Wiki_edit_form
-                        | Nav.Setup_account_key_form
-                        | Nav.Setup_login_start_form
                         | Nav.Ma_provider_login_form
                         | Nav.Ma_provider_key_add_form
                         | Nav.Ma_provider_key_replace_form _
@@ -4623,8 +4407,6 @@ let apply_paste ~now (m : Model.t) text =
                   | Nav.Goal_confirmation_proof
                   | Nav.Memory_act_form
                   | Nav.Wiki_edit_form
-                  | Nav.Setup_account_key_form
-                  | Nav.Setup_login_start_form
                   | Nav.Ma_provider_login_form
                   | Nav.Ma_provider_key_add_form
                   | Nav.Ma_provider_key_replace_form _

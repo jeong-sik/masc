@@ -863,7 +863,11 @@ let test_step_whose_thinking_request_admission_refuses_is_refused_at_load () =
   | Error
       (Runtime_config_error.Orders_refused
          [ Runtime_config_error.Step_refused
-             { order; index; step = _; fault = Runtime_config_error.Request_refused _ }
+             { place = Runtime_schema.Order order
+             ; index
+             ; step = _
+             ; fault = Runtime_config_error.Request_refused _
+             }
          ]) ->
     Alcotest.(check (pair string int)) "the refused step" ("effortless", 0) (order, index)
   | Error failure ->
@@ -2564,9 +2568,10 @@ let exact_lane_slots path lane =
 (* An exact lane lists only the slots the registry admitted, so a pick that
    rewrote the whole order from that list deleted every declared slot the
    registry dropped. [append] reads the declaration under the write lock and
-   adds to its end. *)
+   adds to its end. The default of this file is no order, so nothing answers a
+   lane it does not declare. *)
 let test_an_exact_slot_append_keeps_the_declared_order () =
-  with_runtime_file (fun path ->
+  with_binding_table_file (fun path ->
     Runtime.set_exact_output_lane_slots ~runtime_config_path:path
       ~lane:Runtime.Board_attention ~slots:[ "openai.small"; "openai.gpt" ] ()
     |> lane_write_ok "declare the lane";
@@ -3048,9 +3053,11 @@ let test_candle_appraiser_is_explicitly_configured_with_both_transports () =
 ;;
 
 (* An official client's append to an undeclared lane creates the lane with
-   that one slot, written under [slots] like any other. *)
+   that one slot, written under [slots] like any other. The default is no order,
+   so nothing answers the lane before. *)
 let test_a_cli_append_to_an_undeclared_lane_writes_slots () =
-  with_official_client_runtime_file (fun path ->
+  with_binding_table_file (fun path ->
+    write_file path (String.trim (read_file path) ^ "\n\n" ^ official_client_tables);
     Runtime.append_exact_output_lane_slot ~runtime_config_path:path
       ~lane:Runtime.Board_attention ~slot:"codex.codex" ()
     |> lane_write_ok "append to an undeclared lane";
@@ -4955,36 +4962,53 @@ let test_a_slot_naming_nothing_is_refused_under_the_runtime_bindings () =
     [ "librarian_exact"; "hitl_auto_judge"; "board_attention_exact" ]
 ;;
 
-(* Section 3.2, rows "official client" and "Agent Core": the kind of a slot is
-   what its id names in the runtime table, so one list holds both and the
-   CLI set the registry is handed is the official clients alone. *)
-let test_a_slot_kind_comes_from_the_runtime_table () =
+(* An HTTP account the catalog describes; a job calls no other. *)
+let catalogued_account_tables =
+  {|[providers.openai-responses]
+protocol = "openai-compatible-http"
+endpoint = "http://127.0.0.1:1"
+exact-body-timeout-s = 120.0
+credentials = { type = "inline", value = "synthetic-no-network" }|}
+;;
+
+let catalogued_step = {|{ service = "openai-responses", model = "gpt-5.6-luna" }|}
+
+let librarian_steps steps =
+  Printf.sprintf
+    "[runtime.exact_output_lanes.librarian_exact]\nsteps = [%s]"
+    (String.concat ", " steps)
+;;
+
+(* The steps of a job name an official client and an HTTP model alike. The
+   account of each says which it is, and the CLI set the registry is handed is
+   the official clients alone. *)
+let test_the_kind_of_a_step_comes_from_its_account () =
   let config =
     String.concat
       "\n\n"
       [ String.trim runtime_config
       ; String.trim official_client_tables
-      ; "[runtime.exact_output_lanes.librarian_exact]\n\
-         slots = [\"codex.codex\", \"openai.gpt\"]"
+      ; catalogued_account_tables
+      ; librarian_steps [ {|{ service = "codex", model = "codex" }|}; catalogued_step ]
       ]
   in
   match load_lane_config config with
   | Error msg -> Alcotest.failf "a lane of both kinds must load: %s" msg
   | Ok (runtimes, _, _, _, _) ->
     Alcotest.(check (list string))
-      "the official clients are the CLI slots; the Agent Core runtimes are not"
+      "the official clients are the CLI set; the Agent Core runtimes are not"
       [ "codex.codex"; "codex.mini" ]
       (List.sort String.compare (Runtime.exact_output_cli_runtime_ids runtimes))
 ;;
 
-(* Section 3.2, row "turned off" (Q5): a slot whose account says
-   [enabled = false] loads and is left to the registry to drop, so turning
-   one account off does not refuse the whole file. *)
-let test_a_turned_off_slot_loads () =
+(* A step whose account says [enabled = false] loads and is left to the registry
+   to drop, so turning one account off does not refuse the whole file. *)
+let test_a_step_of_a_turned_off_account_loads () =
   let config =
     String.concat
       "\n\n"
       [ String.trim runtime_config
+      ; catalogued_account_tables
       ; {|[providers.dormant]
 enabled = false
 protocol = "openai-compatible-http"
@@ -4992,21 +5016,17 @@ endpoint = "https://dormant.example/v1"
 exact-body-timeout-s = 120.0
 max-concurrent = 1
 
-[runtime.orders.dormant]
-steps = [
-  { service = "openai", model = "gpt" },
-  { service = "dormant", model = "qwen", accounts = ["dormant"] },
-]
-
 [runtime.services.dormant.models.qwen]
 max-context = 128000
 tools-support = true|}
-      ; "[runtime.exact_output_lanes.librarian_exact]\n\
-         slots = [\"openai.gpt\", \"dormant.qwen\"]"
+      ; librarian_steps
+          [ catalogued_step
+          ; {|{ service = "dormant", model = "qwen", accounts = ["dormant"] }|}
+          ]
       ]
   in
   match load_lane_config config with
-  | Error msg -> Alcotest.failf "a turned-off slot must not refuse the file: %s" msg
+  | Error msg -> Alcotest.failf "a turned-off account must not refuse the file: %s" msg
   | Ok _ -> ()
 ;;
 
@@ -5031,11 +5051,12 @@ let test_a_cli_slots_key_is_refused () =
       (string_contains msg "\"cli_slots\"")
 ;;
 
-(* RFC exact-request-waits-only-for-a-seat section 3.2: a CLI slot is a client
-   process on this machine and no provider stops an overflow, so its account
-   declares the seats the lane may take. A builtin and an add-on lane are held
-   to it alike, and the refusal names the lane table and the runtime to fix. *)
-let test_a_cli_slot_whose_binding_declares_no_seats_is_refused () =
+(* RFC exact-request-waits-only-for-a-seat section 3.2: a step at an official
+   client is a client process on this machine and no provider stops an overflow,
+   so its account declares the seats the lane may take. A builtin and an add-on
+   lane are held to it alike, and the refusal names the lane table and the
+   runtime to fix. *)
+let test_a_client_step_whose_account_declares_no_seats_is_refused () =
   List.iter
     (fun table ->
        let config =
@@ -5043,7 +5064,9 @@ let test_a_cli_slot_whose_binding_declares_no_seats_is_refused () =
            "\n\n"
            [ String.trim runtime_config
            ; claude_code_tables ()
-           ; Printf.sprintf "[%s]\nslots = [\"claude_cli.sonnet\"]" table
+           ; Printf.sprintf
+               "[%s]\nsteps = [{ service = \"claude-code\", model = \"sonnet\" }]"
+               table
            ]
        in
        with_temp_dir "runtime-cli-slot-seats" @@ fun dir ->
@@ -5063,23 +5086,23 @@ let test_a_cli_slot_whose_binding_declares_no_seats_is_refused () =
        | Error failure ->
          Alcotest.failf "%s refused for another reason: %s" table
            (Runtime_config_error.to_diagnostic_text ~config_path:path failure)
-       | Ok _ -> Alcotest.failf "%s loaded a cli slot with no declared seats" table)
+       | Ok _ -> Alcotest.failf "%s loaded a client with no declared seats" table)
     [ "runtime.exact_output_lanes.librarian_exact"
     ; "runtime.addon_exact_lanes.operator-quiz.author"
     ]
 ;;
 
-let test_a_cli_slot_whose_binding_declares_seats_loads () =
+let test_a_client_step_whose_account_declares_seats_loads () =
   let config =
     String.concat
       "\n\n"
       [ String.trim runtime_config
       ; claude_code_tables ~seats:2 ()
-      ; "[runtime.exact_output_lanes.librarian_exact]\nslots = [\"claude_cli.sonnet\"]"
+      ; librarian_steps [ {|{ service = "claude-code", model = "sonnet" }|} ]
       ]
   in
   match load_lane_config config with
-  | Error msg -> Alcotest.failf "a cli slot with declared seats must load: %s" msg
+  | Error msg -> Alcotest.failf "a client with declared seats must load: %s" msg
   | Ok _ -> ()
 ;;
 
@@ -5099,23 +5122,26 @@ max-context = 400000|}
 ;;
 
 (* An ACP client has no output-schema channel. The CLI runner puts the schema
-   in the prompt and parses the reply strictly, so the client stands in an
-   exact lane's slots as a CLI slot like any official client whose account declares
-   seats, and the lane editor appends it like any other slot. *)
-let test_an_acp_client_with_declared_seats_is_a_cli_slot () =
+   in the prompt and parses the reply strictly, so the client answers a step of
+   an exact lane like any official client whose account declares seats. *)
+let test_an_acp_client_with_declared_seats_answers_an_exact_lane () =
   let config =
     String.concat
       "\n\n"
       [ String.trim runtime_config
       ; acp_client_tables
-      ; "[runtime.exact_output_lanes.librarian_exact]\nslots = [\"muse_acp.ember\"]"
+      ; librarian_steps [ {|{ service = "muse_code", model = "ember" }|} ]
       ]
   in
-  (match load_lane_config config with
-   | Error msg -> Alcotest.failf "an ACP cli slot with declared seats must load: %s" msg
-   | Ok (runtimes, _, _, _, _) ->
-     Alcotest.(check bool) "the ACP client is a CLI slot" true
-       (List.mem "muse_acp.ember" (Runtime.exact_output_cli_runtime_ids runtimes)));
+  match load_lane_config config with
+  | Error msg -> Alcotest.failf "an ACP client with declared seats must load: %s" msg
+  | Ok (runtimes, _, _, _, _) ->
+    Alcotest.(check bool) "the ACP client is in the CLI set" true
+      (List.mem "muse_acp.ember" (Runtime.exact_output_cli_runtime_ids runtimes))
+;;
+
+(* The lane editor appends an ACP client to the slots of a lane like any other. *)
+let test_an_acp_client_joins_the_end_of_a_slot_list () =
   with_official_client_runtime_file
     ~lane:(acp_client_tables
            ^ "\n\n[runtime.exact_output_lanes.board_attention_exact]\nslots = [\"openai.gpt\"]")
@@ -5200,13 +5226,13 @@ let test_a_librarian_memory_slots_entry_must_name_a_runtime () =
     Alcotest.(check bool) "the refusal names the id" true (string_contains msg "catalog.only")
 ;;
 
-(* Each slot's size fact holds for the output reserve its requests carry, so
-   an enabled [librarian_memory] table must declare one. *)
+(* The size fact of each runtime holds for the output reserve its requests
+   carry, so an enabled [librarian_memory] table must declare one. *)
 let test_a_librarian_memory_table_must_declare_its_reserve () =
   let config =
     String.trim runtime_config
     ^ "\n\n[runtime.exact_output_lanes.librarian_memory]\n\
-       slots = [\"runpod_mtp.qwen\"]\n"
+       steps = [{ service = \"runpod_mtp\", model = \"qwen\" }]\n"
   in
   match load_lane_config config with
   | Ok _ -> Alcotest.fail "librarian_memory without max_output_tokens loaded"
@@ -5777,19 +5803,23 @@ let () =
             `Quick
             test_a_slot_naming_nothing_is_refused_under_the_runtime_bindings
         ; Alcotest.test_case
-            "a slot's kind comes from the runtime table" `Quick
-            test_a_slot_kind_comes_from_the_runtime_table
-        ; Alcotest.test_case "a turned-off slot loads" `Quick test_a_turned_off_slot_loads
+            "the kind of a step comes from its account" `Quick
+            test_the_kind_of_a_step_comes_from_its_account
+        ; Alcotest.test_case "a step of a turned-off account loads" `Quick
+            test_a_step_of_a_turned_off_account_loads
         ; Alcotest.test_case "a cli_slots key is refused" `Quick test_a_cli_slots_key_is_refused
         ; Alcotest.test_case
-            "a cli slot whose binding declares no seats is refused" `Quick
-            test_a_cli_slot_whose_binding_declares_no_seats_is_refused
+            "a client step whose account declares no seats is refused" `Quick
+            test_a_client_step_whose_account_declares_no_seats_is_refused
         ; Alcotest.test_case
-            "a cli slot whose binding declares seats loads" `Quick
-            test_a_cli_slot_whose_binding_declares_seats_loads
+            "a client step whose account declares seats loads" `Quick
+            test_a_client_step_whose_account_declares_seats_loads
         ; Alcotest.test_case
-            "an ACP client with declared seats is a cli slot" `Quick
-            test_an_acp_client_with_declared_seats_is_a_cli_slot
+            "an ACP client with declared seats answers an exact lane" `Quick
+            test_an_acp_client_with_declared_seats_answers_an_exact_lane
+        ; Alcotest.test_case
+            "an ACP client joins the end of a slot list" `Quick
+            test_an_acp_client_joins_the_end_of_a_slot_list
         ; Alcotest.test_case
             "official client runtimes of one account declaring two numbers are refused"
             `Quick

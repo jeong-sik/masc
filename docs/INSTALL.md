@@ -292,13 +292,20 @@ They are outside this installation and verification scope.
 Logins and keys start marked, and local models do not. Enter connects what is
 marked. **Connect something else…** lists every service: an official client is
 installed if it is missing and signed in there, a key is typed where it is not
-shown, and a server of your own takes its address. **Later** leaves the settings
-as they are; a Keeper does not start until a model is connected.
+shown, and a server of your own takes its address and then its key, if it needs
+one. **Later** leaves the settings as they are; a Keeper does not start until a
+model is connected.
+
+A new workspace has Claude Code and Codex in its order already. One of them that
+is not installed or signed in here, or whose mark you take away, is left out of
+the order, and setup names it.
 
 Everything you chose is saved at once. Keepers call the accounts in the order of
-the list, and the next one when one does not answer. In a workspace that already
-has models, setup puts new accounts behind them. Change the order, the models
-and their effort any time on the **Models** screen.
+the list, and the next one when one does not answer. In a workspace whose
+Keepers already call an order, setup puts new accounts at its end. When
+`[runtime].default` in `runtime.toml` names something that is not an order,
+setup changes no model setting and says what to write there. Change the order,
+the models and their effort any time on the **Models** screen.
 
 Then setup asks each account one short question, with a harmless tool to call,
 and prints what came back. One answer is enough to go on, and so is an account
@@ -321,8 +328,9 @@ A key you paste is kept in a private file on this computer. For a key in an
 environment variable the settings name the variable, and the server reads it from
 its own environment. Model weights are not downloaded.
 
-`masc models found`, `masc models connect` and `masc models check` are the same
-steps as commands. They read and print JSON.
+`masc models found`, `masc models connect`, `masc models listed` and
+`masc models check` are the same steps as commands: what this computer has, the
+save, the models an account may call, and the question. They read and print JSON.
 
 ## From setup to the Patchbay
 

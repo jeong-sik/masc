@@ -3,6 +3,15 @@ open Wire_models_write
 open Json_decode_fields
 
 type place = { owner : owner option; step : int option }
+type places = { orders : string list; jobs : string list; seats : media_seat list }
+
+let owners { orders; jobs; seats } =
+  List.concat
+    [
+      List.map (fun name -> In_order name) orders;
+      List.map (fun name -> In_job name) jobs;
+      List.map (fun seat -> In_seat seat) seats;
+    ]
 
 type refusal =
   | Unknown_service of { place : place; service : string }
@@ -11,6 +20,14 @@ type refusal =
   | Window_too_small of { place : place; window : int; floor : int }
   | Request_refused of { place : place; detail : string }
   | Nobody_answers of { place : place }
+  | Count_missing of { account : string }
+  | Deadline_missing of { account : string }
+  | Limit_missing of { job : string }
+  | Answer_form_unstated of { place : place; service : string; model : string }
+  | Service_does_no_jobs of { place : place; service : string; model : string }
+  | Cannot_judge of { place : place; service : string; model : string }
+  | Reads_no_images of { place : place; model : string }
+  | Makes_no_images of { place : place; model : string }
   | Accounts_undecided of { service : string; accounts : string list }
   | Order_in_use of {
       order : string;
@@ -21,15 +38,24 @@ type refusal =
     }
   | Order_exists of { order : string }
   | Order_absent of { order : string }
-  | Model_in_use of {
-      service : string;
-      model : string;
-      orders : string list;
-    }
-  | Invalid of { path : string; message : string }
+  | Model_in_use of { service : string; model : string; places : places }
+  | Already_connected of { account : string }
+  | Login_not_finished
+  | Not_on_this_computer of { missing : string }
+  | Not_a_key
+  | Key_refused
+  | Not_a_model_server of { detail : string }
+  | Invalid of { message : string }
+
+type connected = { account : string; places : places }
 
 type answer =
-  | Saved of { revision : string; undo : undo option; warnings : string list }
+  | Saved of {
+      revision : string;
+      undo : undo option;
+      warnings : string list;
+      connected : connected option;
+    }
   | Refused of refusal list
   | Revision_conflict
 
@@ -42,8 +68,35 @@ let token_of ~field of_token token =
 
 let place json =
   let* order = optional_string_field json "order" in
+  let* job = optional_string_field json "job" in
+  let* seat = optional_string_field json "seat" in
   let* step = optional_int_field json "step" in
-  Ok { owner = Option.map (fun order -> In_order order) order; step }
+  let* owner =
+    match order, job, seat with
+    | Some order, None, None -> Ok (Some (In_order order))
+    | None, Some job, None -> Ok (Some (In_job job))
+    | None, None, Some seat ->
+        let* seat = token_of ~field:"seat" seat_of_token seat in
+        Ok (Some (In_seat seat))
+    | None, None, None -> Ok None
+    | Some _, Some _, _ | Some _, None, Some _ | None, Some _, Some _ ->
+        Error "a refusal names more than one of order, job and seat"
+  in
+  Ok { owner; step }
+
+let places json =
+  let* orders = require_string_list json "orders" in
+  let* jobs = require_string_list json "jobs" in
+  let* tokens = require_string_list json "seats" in
+  let* seats = decode_list "seats" (token_of ~field:"seats" seat_of_token) tokens in
+  Ok { orders; jobs; seats }
+
+(* The step that is refused, and what it calls. *)
+let called json =
+  let* place = place json in
+  let* service = required_string_field json "service" in
+  let* model = required_string_field json "model" in
+  Ok (place, service, model)
 
 let refusal json =
   let* code = required_string_field json "code" in
@@ -53,9 +106,7 @@ let refusal json =
       let* service = required_string_field json "service" in
       Ok (Unknown_service { place; service })
   | "unknown_window" ->
-      let* place = place json in
-      let* service = required_string_field json "service" in
-      let* model = required_string_field json "model" in
+      let* place, service, model = called json in
       Ok (Unknown_window { place; service; model })
   | "effort_not_taken" ->
       let* place = place json in
@@ -76,6 +127,30 @@ let refusal json =
   | "nobody_answers" ->
       let* place = place json in
       Ok (Nobody_answers { place })
+  | "count_missing" ->
+      let* account = required_string_field json "account" in
+      Ok (Count_missing { account })
+  | "deadline_missing" ->
+      let* account = required_string_field json "account" in
+      Ok (Deadline_missing { account })
+  | "limit_missing" ->
+      let* job = required_string_field json "job" in
+      Ok (Limit_missing { job })
+  | "answer_form_unstated" ->
+      let* place, service, model = called json in
+      Ok (Answer_form_unstated { place; service; model })
+  | "service_does_no_jobs" ->
+      let* place, service, model = called json in
+      Ok (Service_does_no_jobs { place; service; model })
+  | "cannot_judge" ->
+      let* place, service, model = called json in
+      Ok (Cannot_judge { place; service; model })
+  | "reads_no_images" ->
+      let* place, _, model = called json in
+      Ok (Reads_no_images { place; model })
+  | "makes_no_images" ->
+      let* place, _, model = called json in
+      Ok (Makes_no_images { place; model })
   | "accounts_undecided" ->
       let* service = required_string_field json "service" in
       let* accounts = require_string_list json "accounts" in
@@ -96,15 +171,34 @@ let refusal json =
   | "model_in_use" ->
       let* service = required_string_field json "service" in
       let* model = required_string_field json "model" in
-      let* orders = require_string_list json "orders" in
-      Ok (Model_in_use { service; model; orders })
+      let* places = places json in
+      Ok (Model_in_use { service; model; places })
+  | "already_connected" ->
+      let* account = required_string_field json "account" in
+      Ok (Already_connected { account })
+  | "login_not_finished" -> Ok Login_not_finished
+  | "not_on_this_computer" ->
+      let* missing = required_string_field json "missing" in
+      Ok (Not_on_this_computer { missing })
+  | "not_a_key" -> Ok Not_a_key
+  | "key_refused" -> Ok Key_refused
+  | "not_a_model_server" ->
+      let* detail = required_string_field json "detail" in
+      Ok (Not_a_model_server { detail })
   | "invalid" ->
-      let* path = required_string_field json "path" in
       let* message = required_string_field json "message" in
-      Ok (Invalid { path; message })
+      Ok (Invalid { message })
   | other -> Error (Printf.sprintf "refusals: unknown code %S" other)
 
-let decode_saved json =
+let connected changes json =
+  match changes with
+  | Edit _ | Undo _ -> Ok None
+  | Connect _ ->
+      let* account = required_string_field json "account" in
+      let* places = places json in
+      Ok (Some { account; places })
+
+let decode_saved changes json =
   let* revision = required_string_field json "revision" in
   let* undo = optional_list_field json "undo" in
   let* warnings = require_string_list json "warnings" in
@@ -113,7 +207,8 @@ let decode_saved json =
     | [] -> None
     | _ :: _ as changes -> Some (undo_of_answer changes)
   in
-  Ok (Saved { revision; undo; warnings })
+  let* connected = connected changes json in
+  Ok (Saved { revision; undo; warnings; connected })
 
 let decode_declined json =
   let* code = required_string_field json "code" in

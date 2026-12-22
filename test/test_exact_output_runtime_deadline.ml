@@ -40,8 +40,16 @@ let step ?(account = "openai-responses") model =
     (api_name model)
     account
 
-let order name steps =
-  Printf.sprintf "[runtime.orders.%s]\nsteps = [%s]\n" name (String.concat ", " steps)
+(* What a lane names: steps, or runtime ids. *)
+let steps calls = Printf.sprintf "steps = [%s]" (String.concat ", " calls)
+
+let slots ids =
+  Printf.sprintf "slots = [%s]" (String.concat ", " (List.map (Printf.sprintf "%S") ids))
+
+let lane_table lane models =
+  Printf.sprintf "[runtime.exact_output_lanes.%s]\n%s\nmax_output_tokens = 4096\n" lane models
+
+let order name calls = Printf.sprintf "[runtime.orders.%s]\n%s\n" name (steps calls)
 
 let description = function
   | Luna | Terra -> ""
@@ -69,9 +77,25 @@ key = "OPENAI_API_KEY"
   ^ order "second" [ step Luna; step ~account:"second" model ]
   ^ description model
 
-(* [lanes_call] is the model of every exact lane's slot. *)
-let runtime_toml ?(models = [ Luna ]) ?(default = Luna) ?(lanes_call = Luna)
-    ?(librarian_slots = [ slot lanes_call ]) ?(extra = "") ~connect ~body () =
+(* An account of the service that declares no whole-request deadline, and the
+   slot and the step it is called by. *)
+let account_without_deadline =
+  {|[providers.nodeadline]
+protocol = "openai-compatible-http"
+endpoint = "https://api.openai.com"
+catalog-provider = "openai-responses"
+[providers.nodeadline.credentials]
+type = "env"
+key = "OPENAI_API_KEY"
+|}
+
+let gap_slot = slot ~account:"nodeadline" Luna
+let gap_step = step ~account:"nodeadline" Luna
+
+(* Every exact lane names [lanes_call], unless [librarian] says otherwise for
+   the Librarian's. *)
+let runtime_toml ?(models = [ Luna ]) ?(default = Luna) ?(lanes_call = steps [ step Luna ])
+    ?(librarian = lanes_call) ?(extra = "") ~connect ~body () =
   let deadline key = function
     | None -> ""
     | Some value -> Printf.sprintf "%s = %.1f\n" key value
@@ -91,11 +115,7 @@ key = "OPENAI_API_KEY"
     (String.concat "\n"
        (List.map
           (fun lane ->
-             let slots =
-               if String.equal lane lane_id then librarian_slots else [ slot lanes_call ]
-             in
-             let slots = List.map (Printf.sprintf "%S") slots |> String.concat ", " in
-             Printf.sprintf "[runtime.exact_output_lanes.%s]\nslots = [%s]\nmax_output_tokens = 4096" lane slots)
+             lane_table lane (if String.equal lane lane_id then librarian else lanes_call))
           (List.sort_uniq String.compare
              (lane_id :: Standalone_lane.required_ids))))
     (deadline Runtime_schema.connect_timeout_s_key connect)
@@ -282,8 +302,9 @@ let lane_unavailable registry lane =
 let test_an_addon_lane_slot_without_a_body_deadline_is_named () =
   with_runtime_fixture @@ fun ~path ~boot:_ ~save:_ ->
   let addon =
-    "\n[runtime.addon_exact_lanes.operator-quiz.author]\n\
-     slots = [\"openai-responses.gpt-5.6-luna\"]\nmax_output_tokens = 4096\n"
+    Printf.sprintf
+      "\n[runtime.addon_exact_lanes.operator-quiz.author]\n%s\nmax_output_tokens = 4096\n"
+      (steps [ step Luna ])
   in
   Fs_compat.save_file path (runtime_toml ~connect:(Some 17.5) ~body:None () ^ addon);
   (match Runtime.init_default ~config_path:path with
@@ -336,34 +357,18 @@ let test_connect_only_declaration_is_left_out_at_boot () =
    publishes; the keyed lane works; the emptied lane alone is unavailable and
    reported; the mixed lane admits the keyed slot and drops the gap slot. *)
 let turned_off_slot = slot ~account:"second" Luna
-let gap_slot = "nodeadline.no-deadline-model"
+let turned_off_step = step ~account:"second" Luna
 
 let mixed_runtime_toml
-    ?(emptied_slots = [ gap_slot ])
-    ?emptied_step
-    ?(mixed_slots = [ gap_slot; slot Luna ])
+    ?(emptied_steps = [ gap_step ])
+    ?(mixed_steps = [ gap_step; step Luna ])
     ~emptied ~keyed () =
-  let slot_list ids = String.concat ", " (List.map (Printf.sprintf "%S") ids) in
-  let emptied_calls =
-    match emptied_step with
-    | Some step -> Printf.sprintf "steps = [%s]" step
-    | None -> Printf.sprintf "slots = [%s]" (slot_list emptied_slots)
-  in
   Printf.sprintf {|[runtime]
 default = "luna"
 
-[runtime.exact_output_lanes.%s]
 %s
-max_output_tokens = 4096
-
-[runtime.exact_output_lanes.%s]
-slots = [%s]
-max_output_tokens = 4096
-
-[runtime.exact_output_lanes.%s]
-slots = [%s]
-max_output_tokens = 4096
-
+%s
+%s
 [providers.openai-responses]
 protocol = "openai-compatible-http"
 endpoint = "https://api.openai.com"
@@ -372,23 +377,12 @@ endpoint = "https://api.openai.com"
 type = "env"
 key = "OPENAI_API_KEY"
 
-[providers.nodeadline]
-protocol = "openai-compatible-http"
-endpoint = "http://127.0.0.1:9/v1"
-[runtime.orders.nodeadline]
-steps = [{ service = "nodeadline", model = "no-deadline-model" }]
-[runtime.services.nodeadline.models.no-deadline-model]
-max-context = 8192
-tools-support = false
-
 |}
-    emptied
-    emptied_calls
-    keyed
-    (slot_list [ slot Luna ])
-    lane_id
-    (slot_list mixed_slots)
+    (lane_table emptied (steps emptied_steps))
+    (lane_table keyed (steps [ step Luna ]))
+    (lane_table lane_id (steps mixed_steps))
     Runtime_schema.exact_body_timeout_s_key
+  ^ account_without_deadline
   ^ order (order_name Luna) [ step Luna ]
   ^ second_account ~enabled:false Luna
 
@@ -452,12 +446,16 @@ let publishes_without ~emptied ~keyed =
        (List.map Registry.lane_slot_id resolved.slots)
    | Error _ -> failf "lane %s must resolve" keyed)
 
-let boots_with_a_lane_left_empty ?mixed_slots ~path ~emptied_slots () =
+let comes_up ~path =
+  match Runtime.init_default_degraded_report ~config_path:path with
+  | Ok (Runtime.Initialized | Initialized_degraded _) -> ()
+  | Error error ->
+    failf "boot must not refuse the file: %s" (Runtime.strict_init_error_to_string error)
+
+let boots_with_a_lane_left_empty ?mixed_steps ~path ~emptied_steps () =
   let emptied, keyed = two_mandatory_lanes () in
-  Fs_compat.save_file path (mixed_runtime_toml ~emptied_slots ?mixed_slots ~emptied ~keyed ());
-  (match Runtime.init_default ~config_path:path with
-   | Ok () -> ()
-   | Error detail -> failf "boot must not refuse the file: %s" detail);
+  Fs_compat.save_file path (mixed_runtime_toml ~emptied_steps ?mixed_steps ~emptied ~keyed ());
+  comes_up ~path;
   publishes_without ~emptied ~keyed;
   emptied
 
@@ -469,15 +467,12 @@ let test_a_mandatory_lane_nobody_answers_is_excused () =
   let emptied, keyed = two_mandatory_lanes () in
   let text =
     mixed_runtime_toml
-      ~emptied_step:{|{ service = "codex", model = "gpt-5.6-luna" }|}
-      ~mixed_slots:[ slot Luna ]
+      ~emptied_steps:[ {|{ service = "codex", model = "gpt-5.6-luna" }|} ]
+      ~mixed_steps:[ step Luna ]
       ~emptied ~keyed ()
   in
   Fs_compat.save_file path text;
-  (match Runtime.init_default_degraded_report ~config_path:path with
-   | Ok (Runtime.Initialized | Initialized_degraded _) -> ()
-   | Error error ->
-     failf "boot must not refuse the file: %s" (Runtime.strict_init_error_to_string error));
+  comes_up ~path;
   publishes_without ~emptied ~keyed;
   Server_runtime_bootstrap.check_exact_output_registry ();
   match save (text ^ "# an unrelated edit\n") with
@@ -491,7 +486,7 @@ let test_a_mandatory_lane_nobody_answers_is_excused () =
 let test_a_mandatory_lane_of_a_gap_and_a_turned_off_slot_is_excused () =
   with_runtime_fixture @@ fun ~path ~boot:_ ~save:_ ->
   let emptied =
-    boots_with_a_lane_left_empty ~path ~emptied_slots:[ gap_slot; turned_off_slot ] ()
+    boots_with_a_lane_left_empty ~path ~emptied_steps:[ gap_step; turned_off_step ] ()
   in
   (* The install check still refuses the gap, as it refuses any gap. *)
   match
@@ -508,8 +503,8 @@ let test_a_mandatory_lane_of_turned_off_slots_alone_is_excused () =
   (* No other lane holds a gap here, so the install check judges the lane of
      turned-off slots alone. *)
   let (_ : string) =
-    boots_with_a_lane_left_empty ~path ~emptied_slots:[ turned_off_slot ]
-      ~mixed_slots:[ slot Luna ] ()
+    boots_with_a_lane_left_empty ~path ~emptied_steps:[ turned_off_step ]
+      ~mixed_steps:[ step Luna ] ()
   in
   (* A slot turned off is shorter on purpose: the install check passes. *)
   Server_runtime_bootstrap.check_exact_output_registry ()
@@ -583,7 +578,7 @@ let test_preview_reports_omissions_without_publishing () =
   let draft =
     runtime_toml ~connect:None ~body:(Some 91.5)
       ~models:[ Luna; No_catalog_row ]
-      ~librarian_slots:[ slot Luna; slot No_catalog_row ]
+      ~librarian:(slots [ slot Luna; slot No_catalog_row ])
       ()
   in
   let warnings =
@@ -612,7 +607,7 @@ let test_preview_reads_an_account_the_edit_turns_off () =
   with_runtime_fixture @@ fun ~path ~boot ~save:_ ->
   let text ~enabled =
     runtime_toml ~connect:None ~body:(Some 91.5)
-      ~librarian_slots:[ slot Luna; slot ~account:"second" Luna ]
+      ~librarian:(steps [ step Luna; step ~account:"second" Luna ])
       ~extra:(second_account ~enabled Luna)
       ()
   in
@@ -631,7 +626,7 @@ let test_preview_names_an_account_the_edit_turns_back_on () =
   let slot_left_out = slot ~account:"second" No_catalog_row in
   let text ~enabled =
     runtime_toml ~connect:None ~body:(Some 91.5)
-      ~librarian_slots:[ slot Luna; slot_left_out ]
+      ~librarian:(slots [ slot Luna; slot_left_out ])
       ~extra:(second_account ~enabled No_catalog_row)
       ()
   in
@@ -644,11 +639,12 @@ let test_preview_names_an_account_the_edit_turns_back_on () =
       (contains ~needle:slot_left_out warning)
   | Ok warnings -> failf "expected one sentence, got %d" (List.length warnings)
 
-(* Every exact lane calls [lanes_call]: with a model the catalog has a row for
-   the registry publishes, and with one it has none for no lane is left. *)
-let calling ?librarian_slots ?extra ?(body = 91.5) lanes_call =
-  runtime_toml ~models:[ Terra; lanes_call ] ~default:Terra ~lanes_call ?librarian_slots ?extra
-    ~connect:None ~body:(Some body) ()
+(* Every exact lane lists the runtime of [model]: with a model the catalog has
+   a row for the registry publishes, and with one it has none for no lane is
+   left. *)
+let calling ?librarian ?extra ?(body = 91.5) model =
+  runtime_toml ~models:[ Terra; model ] ~default:Terra ~lanes_call:(slots [ slot model ])
+    ?librarian ?extra ~connect:None ~body:(Some body) ()
 
 (* A save whose text the registry cannot be rebuilt from is refused before the
    write. Keeping the published registry after the write would run requests on
@@ -684,7 +680,7 @@ let test_kept_registry_follows_committed_cli () =
   in
   let first = login "first" and second = login "second" in
   let text lanes_call login =
-    calling lanes_call ~librarian_slots:[ cli ]
+    calling lanes_call ~librarian:(slots [ cli ])
       ~extra:(Printf.sprintf {|
 [providers.official]
 protocol = "acp"
@@ -847,25 +843,12 @@ let test_saving_the_key_restores_an_emptied_mandatory_lane () =
 (* The Librarian lane has a gap slot and a keyed slot; the mandatory lanes are
    keyed. A save that does not touch the gap keeps it: the startup report
    still names it and the rebuilt registry still leaves the slot out. *)
-let gap_beside_keyed_toml ?(keyed = true) ?(trailer = "") () =
-  let mandatory_lanes =
-    String.concat "\n"
-      (List.map
-         (fun lane ->
-            Printf.sprintf
-              "[runtime.exact_output_lanes.%s]\nslots = [%S]\nmax_output_tokens = 4096\n"
-              lane
-              (slot Luna))
-         Standalone_lane.required_ids)
-  in
+let gap_beside_keyed_toml ?(mandatory = steps [ step Luna ]) ?(trailer = "") () =
   Printf.sprintf {|[runtime]
-default = "%s"
+default = "luna"
 
 %s
-[runtime.exact_output_lanes.%s]
-slots = ["nokey.no-deadline-model", "openai-responses.gpt-5.6-luna"]
-max_output_tokens = 4096
-
+%s
 [providers.openai-responses]
 protocol = "openai-compatible-http"
 endpoint = "https://api.openai.com"
@@ -874,23 +857,13 @@ endpoint = "https://api.openai.com"
 type = "env"
 key = "OPENAI_API_KEY"
 %s
-[providers.nokey]
-protocol = "openai-compatible-http"
-endpoint = "http://127.0.0.1:9/v1"
-[runtime.orders.nokey]
-steps = [{ service = "nokey", model = "no-deadline-model" }]
-[runtime.services.nokey.models.no-deadline-model]
-max-context = 8192
-tools-support = false
-[runtime.services.nokey.models.no-deadline-model.capabilities]
-supports-response-format-json = true
-supports-structured-output = true
-%s|}
-    (if keyed then order_name Luna else "nokey")
-    mandatory_lanes
-    lane_id
+%s%s|}
+    (String.concat "\n"
+       (List.map (fun lane -> lane_table lane mandatory) Standalone_lane.required_ids))
+    (lane_table lane_id (steps [ gap_step; step Luna ]))
     Runtime_schema.exact_body_timeout_s_key
-    (if keyed then order (order_name Luna) [ step Luna ] else "")
+    (order (order_name Luna) [ step Luna ])
+    account_without_deadline
     trailer
 
 (* The save refusal and the runtime listing read one predicate: a configured
@@ -910,9 +883,9 @@ let test_listing_and_refusal_share_the_gap_predicate () =
   in
   let lacks id = Runtime.exact_slot_lacks_body_deadline (runtime id) in
   check bool "the provider without a body deadline is a gap" true
-    (lacks "nokey.no-deadline-model");
+    (lacks gap_slot);
   check bool "the keyed provider is not" false (lacks (slot Luna));
-  check (list string) "the same predicate drives the recorded gap" [ "nokey.no-deadline-model" ]
+  check (list string) "the same predicate drives the recorded gap" [ gap_slot ]
     (List.map
        (fun (gap : Runtime_config_error.exact_slot_body_deadline_gap) -> gap.slot_id)
        (Runtime.exact_slot_body_deadline_gaps ()))
@@ -925,13 +898,13 @@ let test_an_unrelated_save_keeps_an_existing_gap () =
       (fun (gap : Runtime_config_error.exact_slot_body_deadline_gap) -> (Runtime_schema.exact_lane_key gap.owner), gap.slot_id)
       (Runtime.exact_slot_body_deadline_gaps ())
   in
-  check (list (pair string string)) "boot records the gap" [ lane_id, "nokey.no-deadline-model" ]
+  check (list (pair string string)) "boot records the gap" [ lane_id, gap_slot ]
     (gap_slots ());
   (match save (gap_beside_keyed_toml ~trailer:"# an unrelated edit\n" ()) with
    | Ok receipt -> require_replaced "an unrelated save" receipt
    | Error detail -> failf "a save that keeps an existing gap was refused: %s" detail);
   check (list (pair string string)) "the startup report still names the gap"
-    [ lane_id, "nokey.no-deadline-model" ] (gap_slots ());
+    [ lane_id, gap_slot ] (gap_slots ());
   check string "the startup report stays degraded" "degraded" (degradation_status ());
   let registry = Registry.current () |> require_ok "registry after the save" in
   check (list string) "the rebuilt Librarian lane admits only the keyed slot"
@@ -940,18 +913,18 @@ let test_an_unrelated_save_keeps_an_existing_gap () =
     (List.exists
        (fun (slot : Registry.rejected_slot) ->
           String.equal slot.lane_id lane_id
-          && String.equal slot.slot_id "nokey.no-deadline-model")
+          && String.equal slot.slot_id gap_slot)
        (Registry.rejected_slots registry))
 
 (* The file on disk has only gaps as faults, so it rebuilds the registry. A
-   text that breaks the registry -- the keyed runtime every mandatory lane
-   names is gone -- is this text's fault and is refused. *)
+   text that breaks the registry -- no runtime has the id every mandatory lane
+   lists -- is this text's fault and is refused. *)
 let test_a_break_over_a_gap_only_file_is_refused () =
   with_runtime_fixture @@ fun ~path ~boot ~save ->
   let booted = gap_beside_keyed_toml () in
   boot booted;
   let before = Registry.current () |> require_ok "published registry" in
-  (match save (gap_beside_keyed_toml ~keyed:false ()) with
+  (match save (gap_beside_keyed_toml ~mandatory:(slots [ slot Terra ]) ()) with
    | Ok _ -> fail "a text that empties the mandatory lanes was committed"
    | Error _ -> ());
   check string "the file is unchanged" booted (Fs_compat.load_file path);

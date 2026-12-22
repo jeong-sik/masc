@@ -1,5 +1,5 @@
-(** What is open over the Models screen: a list to pick from, or one value to
-    write. *)
+(** What is open over the Models screen: a list to pick from, one value to
+    write, an account to get into, or what came of asking the models. *)
 
 open Masc_tui_core
 open Masc_tui_protocol
@@ -21,12 +21,30 @@ type 'a finder = {
   cursor : int;
 }
 
+type cost =
+  | Not_asked  (** The server has not been asked yet. *)
+  | Steps of Wire_models_answer.place list
+      (** Nobody else answers these, so they go too. *)
+  | Whole_orders of string list
+      (** These would have no step left. They need another model first. *)
+(** What taking an account out does to the steps that call it. *)
+
 type t =
   | Model of Models_choice.t
   | Keepers of keepers_of finder
   | Orders of orders_for finder
   | Menu of { row : Models_rows.t; cursor : int }
   | Value of { value : Models_value.t; text : string }
+  | Connect of Models_connect.t
+  | Get_in of { entry : Models_entry.t; behind : Models_connect.t option }
+      (** [behind] is where a person goes back to. *)
+  | Check of Models_check.t
+  | Disconnect of { account : string; cost : cost }
+  | Remove_login of {
+      kept : Models_connect.kept;
+      behind : Models_connect.t;
+      is_sent : bool;
+    }  (** Nothing brings the login back, so this is asked first. *)
 
 val find_keepers : string option -> t
 (** Every Keeper, those of the order first. *)
@@ -44,6 +62,12 @@ val keepers : Wire_models.t -> keepers_of finder -> keeper list
 val orders : Wire_models.t -> orders_for finder -> order list
 (** What the typed words leave, without the order that is being removed. A name
     typed in full stands first. *)
+
+val takes_text : t -> bool
+(** Whether a letter is text there, not a key. *)
+
+val awaits_login : t -> bool
+(** A login that nothing is written for. *)
 
 val follow : before:Wire_models.t -> after:Wire_models.t -> t -> t
 (** Stays on the same name when the settings are read again. *)

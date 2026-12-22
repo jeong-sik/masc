@@ -40,18 +40,17 @@ let boot_at = 100.0
 let write_at = 101.0
 
 let runtime_toml ~endpoint ~binding ~cli =
-  let memory_slots, client =
+  let client_step, client =
     match cli with
-    | None -> Printf.sprintf "%S" slot_id, ""
+    | None -> "", ""
     | Some command ->
-      ( Printf.sprintf "%S, \"claude_code.claude-sonnet-5\"" slot_id
+      ( {|  { service = "claude-code", model = "claude-sonnet-5" },
+|}
       , Printf.sprintf
           {|[providers.claude_code]
 protocol = "claude-code"
 command = "%s"
 max-concurrent = 1
-[runtime.orders.cli]
-steps = [{ service = "claude-code", model = "claude-sonnet-5" }]
 [runtime.services.claude-code.models.claude-sonnet-5]
 max-context = 200000
 |}
@@ -61,12 +60,10 @@ max-context = 200000
     {|[runtime]
 default = "main"
 [runtime.exact_output_lanes.librarian_memory]
-slots = [%s]
+steps = [
+  { service = "openrouter", model = "z-ai/glm-5.3-flash" },
+%s]
 max_output_tokens = 1024
-[runtime.exact_output_lanes.board_attention_exact]
-slots = ["openrouter.z-ai-glm-5.3-flash"]
-[runtime.exact_output_lanes.hitl_auto_judge]
-slots = ["openrouter.z-ai-glm-5.3-flash"]
 [providers.openrouter]
 protocol = "openai-compatible-http"
 endpoint = "%s"
@@ -83,7 +80,7 @@ tools-support = true
 max-context = 128000
 %s
 |}
-    memory_slots
+    client_step
     endpoint
     body_deadline_s
     body_deadline_s

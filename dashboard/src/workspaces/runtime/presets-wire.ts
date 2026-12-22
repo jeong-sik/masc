@@ -105,13 +105,19 @@ const SavedSettingsSchema = Schema.Union(
   Schema.Struct({ status: Schema.Literal('unavailable'), reason: Schema.String }),
 )
 
+const JobBackToDefaultSchema = Schema.Struct({
+  job: Schema.String,
+  // What the job does once runtime.toml says nothing of it.
+  by_default: Schema.Literal('runs', 'runs_again', 'does_not_run'),
+})
+
 const PresetShowSchema = Schema.Struct({
   ok: Schema.Literal(true),
   preset: SnapshotSchema,
   directory: Schema.String,
   saved_settings: SavedSettingsSchema,
   // Null: the server could not read runtime.toml.
-  jobs_back_to_default: Schema.NullOr(Schema.Array(Schema.String)),
+  jobs_back_to_default: Schema.NullOr(Schema.Array(JobBackToDefaultSchema)),
   default_prompts: DefaultPromptsSchema,
 })
 
@@ -148,6 +154,7 @@ export type PresetListing = Schema.Schema.Type<typeof PresetListingSchema>
 export type PresetSnapshot = Schema.Schema.Type<typeof SnapshotSchema>
 export type PresetShow = Schema.Schema.Type<typeof PresetShowSchema>
 export type DefaultPrompts = Schema.Schema.Type<typeof DefaultPromptsSchema>
+export type JobBackToDefault = Schema.Schema.Type<typeof JobBackToDefaultSchema>
 export type PartResult = Schema.Schema.Type<typeof PartResultSchema>
 type RuntimeOutcomeWire = Schema.Schema.Type<typeof RuntimeOutcomeSchema>
 export type RuntimeOutcome = Exclude<RuntimeOutcomeWire, { status: 'committed' }> | {

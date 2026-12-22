@@ -72,6 +72,7 @@ type account = {
   refused_at : float option;
   usage : usage list;
   max_concurrent : int option;
+  lists_models : bool;
 }
 
 type offer = {
@@ -80,6 +81,8 @@ type offer = {
   efforts : effort list option;
   thinking_switch : bool;
   takes_tools : bool;
+  takes_images : bool option;
+  makes_images : bool option;
   described : bool;
 }
 
@@ -124,6 +127,23 @@ type keeper = {
   last_answered : last_answer option;
 }
 
+type job_steps = Own of step list | Followed of step list | No_steps
+type job_lack = Output_limit | Model | Able_account
+
+type job = {
+  name : string;
+  required : bool;
+  enabled : bool;
+  max_output_tokens : int option;
+  steps : job_steps;
+  lacks : job_lack option;
+  answers_now : position option;
+  resumes_at : float option;
+}
+
+type media_seat = Reads_images | Makes_images
+type media = { seat : media_seat; step : step option }
+
 type t = {
   revision : string;
   changed_revision : string option;
@@ -133,6 +153,8 @@ type t = {
   orders : order list;
   services : service list;
   keepers : keeper list;
+  jobs : job list;
+  media : media list;
 }
 
 let all_efforts =

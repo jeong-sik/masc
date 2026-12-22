@@ -207,6 +207,16 @@ class ServingContext(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIsNone(json.loads(result.stdout)['context'])
 
+    def test_a_server_without_props_does_not_say_its_window(self):
+        for status, returned in ((404, 0), (500, 1)):
+            with self.subTest(status=status):
+                self.respond = lambda path: ((200, {}, dict(data=[dict(id='selected-model')]))
+                                             if path == '/models' else (status, {}, {}))
+                result = self.serving_context('openai_compatible')
+                self.assertEqual(result.returncode, returned, result.stderr)
+                self.assertEqual([json.loads(line)['context'] for line in result.stdout.splitlines()],
+                                 [None] if returned == 0 else [])
+
     def test_llama_router_context_is_not_assigned_to_a_different_model(self):
         self.respond = lambda path: (200, {}, dict(data=[dict(id='one'), dict(id='two')]))
         result = self.serving_context('llama_cpp', model='one')

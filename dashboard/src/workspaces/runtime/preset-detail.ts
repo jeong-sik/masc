@@ -12,9 +12,9 @@
  *   `_autosave` preset it overwrites, and says what restoring `_autosave`
  *   does not undo (`Prompt_preset.restore`): keeper instructions are written
  *   only for the keepers that preset holds. It names the jobs whose settings
- *   it takes away, and the Prompts view's unsaved drafts, which outlast the
- *   restore and would overwrite what it set if saved. Delete says it cannot be
- *   undone.
+ *   it takes away, each with whether it runs from then on, and the Prompts
+ *   view's unsaved drafts, which outlast the restore and would overwrite what
+ *   it set if saved. Delete says it cannot be undone.
  * - A restore sets the runtime assignments and the jobs of MASC to what the
  *   preset holds exactly, so their sections say what happens to a keeper or a
  *   job missing from it.
@@ -39,6 +39,7 @@ import { noteStyle } from './prompt-styles'
 import {
   AUTOSAVE_PRESET,
   type DefaultPrompts,
+  type JobBackToDefault,
   type PresetShow,
   type PresetSnapshot,
 } from './presets-wire'
@@ -90,7 +91,10 @@ export const presetDetailQuery = graphql`
           status
           reason
         }
-        jobsBackToDefault
+        jobsBackToDefault {
+          job
+          byDefault
+        }
         defaultPrompts {
           status
           changes {
@@ -115,9 +119,26 @@ function decodeError(message: string): ApiError {
   return { kind: 'decode', status: null, code: 'decode', message, retryable: false }
 }
 
-type FoundPreset = Extract<PresetDetailQuery$data['preset'], { readonly __typename: 'PresetDetailFound' }>['preset']
+type Found = Extract<PresetDetailQuery$data['preset'], { readonly __typename: 'PresetDetailFound' }>
+type FoundPreset = Found['preset']
 type FoundStep = NonNullable<FoundPreset['lanes'][number]['steps']>[number]
 type PresetStep = NonNullable<PresetSnapshot['lanes'][number]['steps']>[number]
+
+// Null for a value this client does not know.
+function mapByDefault(
+  value: NonNullable<Found['jobsBackToDefault']>[number]['byDefault'],
+): JobBackToDefault['by_default'] | null {
+  switch (value) {
+    case 'RUNS':
+      return 'runs'
+    case 'RUNS_AGAIN':
+      return 'runs_again'
+    case 'DOES_NOT_RUN':
+      return 'does_not_run'
+    default:
+      return null
+  }
+}
 
 function mapStep(step: FoundStep): PresetStep {
   return {
@@ -191,11 +212,17 @@ export function mapPresetDetailResult(
         default:
           return err(decodeError(`Unknown PresetDefaultPromptsStatus: ${String(result.defaultPrompts.status)}`))
       }
+      const jobsBackToDefault: JobBackToDefault[] = []
+      for (const { job, byDefault } of result.jobsBackToDefault ?? []) {
+        const known = mapByDefault(byDefault)
+        if (known === null) return err(decodeError(`Unknown PresetJobByDefault: ${String(byDefault)}`))
+        jobsBackToDefault.push({ job, by_default: known })
+      }
       return ok({
         ok: true,
         directory: result.directory,
         saved_settings: savedSettings,
-        jobs_back_to_default: result.jobsBackToDefault ?? null,
+        jobs_back_to_default: result.jobsBackToDefault ? jobsBackToDefault : null,
         default_prompts: defaultPrompts,
         preset: {
           name: result.preset.name,
@@ -374,12 +401,29 @@ function Body({ show, catalog }: { show: PresetShow; catalog: PromptCatalog | nu
   `
 }
 
+const BY_DEFAULT_WORDS: Record<JobBackToDefault['by_default'], string> = {
+  runs: '기본 순서를 따릅니다.',
+  runs_again: '지금 꺼져 있고, 복원하면 다시 켜집니다.',
+  does_not_run: '답 길이 한도가 없어 돌지 않습니다.',
+}
+
 function JobsBackToDefault({ jobs }: { jobs: PresetShow['jobs_back_to_default'] }) {
   if (jobs?.length === 0) return null
   return html`
-    <br /><span data-testid="preset-jobs-back-to-default">${jobs === null
-      ? '지금 runtime.toml 을 읽지 못해서, 어떤 내부 작업이 기본으로 돌아가는지 알 수 없습니다.'
-      : html`내부 작업 ${jobs.length}개는 설정을 지워 기본으로 돌아갑니다: <span className="mono">${jobs.join(', ')}</span>`}</span>
+    <div data-testid="preset-jobs-back-to-default">
+      ${jobs === null
+        ? '지금 runtime.toml 을 읽지 못해서, 어떤 내부 작업의 설정이 지워지는지 알 수 없습니다.'
+        : html`
+          이 프리셋에 없는 내부 작업 ${jobs.length}개는 설정을 지웁니다.
+          <ul style=${{ margin: 0, paddingLeft: 'var(--sp-5)' }}>
+            ${jobs.map(({ job, by_default }) => html`
+              <li key=${job} style=${by_default === 'runs' ? undefined : { color: 'var(--warn-fg)' }}>
+                <span className="mono">${job}</span>: ${BY_DEFAULT_WORDS[by_default]}
+              </li>
+            `)}
+          </ul>
+        `}
+    </div>
   `
 }
 
@@ -440,15 +484,15 @@ export function PresetDetail({ name, catalog, promptDrafts, canEdit, busy, onRes
         `}
         ${pending === 'restore' && html`
           <div className="ap-inline-panel" data-testid="preset-restore-confirm" role="alert">
-            <span style=${noteStyle}>
+            <div style=${noteStyle}>
               지금 상태를 <span className="mono">${AUTOSAVE_PRESET}</span>에 저장하고(이전 <span className="mono">${AUTOSAVE_PRESET}</span>는 덮어씁니다) <span className="mono">${name}</span>을 적용합니다.
               프롬프트 override, Runtime 배정, 내부 작업은 이 프리셋대로 맞추고, Keeper instructions 는 각 Keeper 를 다시 올릴 때 적용됩니다.
               ${show !== null && html`<${JobsBackToDefault} jobs=${show.jobs_back_to_default} />`}
-              ${isAutosave && html`<br />Keeper instructions 는 이 프리셋에 있는 것만 다시 씁니다. 마지막 복원이 새로 준 instructions 는 남습니다.`}
+              ${isAutosave && html`<div>Keeper instructions 는 이 프리셋에 있는 것만 다시 씁니다. 마지막 복원이 새로 준 instructions 는 남습니다.</div>`}
               ${promptDrafts.length > 0 && html`
-                <br /><span data-testid="preset-restore-drafts">「프롬프트」 화면에서 저장하지 않은 초안 ${promptDrafts.length}개는 그대로 남습니다(<span className="mono">${promptDrafts.join(', ')}</span>). 복원한 뒤 그 초안을 저장하면 복원한 override 를 덮어씁니다.</span>
+                <div data-testid="preset-restore-drafts">「프롬프트」 화면에서 저장하지 않은 초안 ${promptDrafts.length}개는 그대로 남습니다(<span className="mono">${promptDrafts.join(', ')}</span>). 복원한 뒤 그 초안을 저장하면 복원한 override 를 덮어씁니다.</div>
               `}
-            </span>
+            </div>
             <div style=${{ display: 'flex', gap: 'var(--sp-1)' }}>
               <button type="button" className="btn-primary" data-testid="preset-restore-go" disabled=${busy} onClick=${() => void run('restore')}>복원</button>
               <button type="button" className="btn-ghost" disabled=${busy} onClick=${() => setPending(null)}>취소</button>

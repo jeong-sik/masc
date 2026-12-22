@@ -7,7 +7,14 @@ open Wire_models_write
 val keepers : int -> Say.t
 (** [Keeper 34명]. *)
 
-val step : Wire_models.t -> owner -> int -> Say.t
+val jobs : int -> Say.t
+(** [내부 작업 2개]. *)
+
+val users : walkers:int -> followers:int -> Say.t option
+(** The Keepers and the jobs an order serves, as the subject of a sentence.
+    [None] when there are none. *)
+
+val step : Wire_models.t -> owner -> int -> Say.t option
 (** Who calls the step at this place (from 0), and when. *)
 
 type places = {
@@ -17,4 +24,4 @@ type places = {
 }
 
 val places : Wire_models.t -> service:string -> model:string -> places
-val choice : Wire_models.t -> Models_choice.t -> Models_choice.line -> Say.t list
+val choice : Wire_models.t -> Models_choice.t -> Models_items.line -> Say.t list

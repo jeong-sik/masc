@@ -2810,6 +2810,45 @@ let test_local_media_delivery () =
          List.rev !groups
        in
        let grouped_events = started :: media @ media @ [media_only; run_finished] in
+       let cancel_preparation ~required =
+         let groups = ref [] and replies = ref [] in
+         let events = E.create () in
+         let prefix, body =
+           if required then [made (String.make 64 'f')], media_only
+           else [], reply_details "Here."
+         in
+         List.iter (E.publish events)
+           (started :: prefix @ media @ media @ [body; run_finished]);
+         E.close events;
+         (match Eio.Switch.run (fun sw ->
+            (* Cancel immediately before the worker takes the filename
+               snapshot. A media-only turn has no mentions, so use its
+               first unread attachment's separate receipt instead. *)
+            let cancel () = Eio.Switch.fail sw Exit in
+            S.adapter_loop ~keeper_name:feedback_keeper ~events ~base_path
+              ~extra_mentionable:(fun () -> cancel (); [])
+              ~upload_files:(fun ~on_sharing:_ _ -> fail "cancelled upload")
+              ~send_plain:(fun ~content:_ -> fail "cancelled notice")
+              ~send_blocks:(fun ~content:_ ~blocks:_ -> fail "cancelled reply")
+              ~on_upload:(fun (group : Masc.Connector_upload.t) ->
+                Eio.Fiber.check ();
+                check bool "required depends on the reply" required group.required;
+                check bool "cancelled before dispatch" true (group.status = Connector_laws.Unshared);
+                if required && !groups = [] then cancel ();
+                groups := group.count :: !groups)
+              ~on_visible_reply:(fun ~answer result ->
+                Eio.Fiber.check ();
+                replies := (answer, result) :: !replies) ()) with
+          | () -> fail "cancellation did not propagate"
+          | exception Exit -> ());
+         let expected = [limit; limit; 1] in
+         check (list int) "one receipt per unshared group without replaying a refusal"
+           (if required then 1 :: expected else expected) (List.rev !groups);
+         check bool "one interrupted reply without an answer reference" true
+           (!replies = [None, Error Connector_laws.Nothing_visible])
+       in
+       cancel_preparation ~required:false;
+       cancel_preparation ~required:true;
        let full = check_grouped ~expected:(Ok ()) grouped_events in
        check (list int) "split at per-request bound" [limit; limit; 1] (List.map List.length full);
        check (list string) "first appearances in reply order" names (List.concat full);

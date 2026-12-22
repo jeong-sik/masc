@@ -5,7 +5,7 @@ module D = Masc.Keeper_chat_discord.For_testing
 let contains haystack needle =
   String_util.contains_substring haystack needle
 
-let run_adapter ?release_reply ?authorize ?destination ?send_files ?prepare_files ?base_url ?on_visible_reply ?show_activity ?now ?sleep ?fresh_nonce ?reply_to_message_id
+let run_adapter ?release_reply ?on_upload ?authorize ?destination ?send_files ?prepare_files ?base_url ?on_visible_reply ?show_activity ?now ?sleep ?fresh_nonce ?reply_to_message_id
     ?(real_clock = false)
     ?(note_target = fun _ -> ()) ?(send_embed = fun ~reply_to_message_id:_ _ -> Ok ())
     ?(delete_message = fun ~message_id -> failf "unexpected delete of %s" message_id)
@@ -22,9 +22,9 @@ let run_adapter ?release_reply ?authorize ?destination ?send_files ?prepare_file
   let prepare_files = match send_files with
     | None -> prepare_files
     | Some post -> Some (fun ~reply_to_message_id ~files ->
-        Ok (fun () -> post ~reply_to_message_id ~files))
+        Ok (fun () -> post ~reply_to_message_id ~files |> Result.map (fun () -> "810")))
   in
-  D.adapter_loop ?release_reply ?authorize ?destination ?prepare_files ?base_url ?reply_to_message_id ~events:stream ~edit_message ~delete_message
+  D.adapter_loop ?release_reply ?on_upload ?authorize ?destination ?prepare_files ?base_url ?reply_to_message_id ~events:stream ~edit_message ~delete_message
     ~send_embed
     ~post_message:(fun ~reply_to_message_id ~nonce ~content ->
       note_target reply_to_message_id;
@@ -1155,10 +1155,10 @@ let media_event attachment_id =
 
 let media_only_reply = reply_details ~turn_outcome:Masc.Keeper_turn_outcome.No_visible_reply ""
 
-let run_generated ?(send_message = fun ~content:_ -> Ok ()) ?(real_clock = false) ?(authorize = fun () -> Ok ())
+let run_generated ?(send_message = fun ~content:_ -> Ok ()) ?on_upload ?(real_clock = false) ?(authorize = fun () -> Ok ())
     ~base_path ?(answer = media_only_reply) ~prepare_files files =
   let receipts = ref [] in
-  let result = run_adapter ~real_clock ~authorize
+  let result = run_adapter ?on_upload ~real_clock ~authorize
     ~destination:{ base_path; keeper_name = "atlas" } ~reply_to_message_id:"505"
     ~post_message:(fun ~nonce:_ ~content:_ -> fail "no draft")
     ~edit_message:(fun ~message_id:_ ~content:_ -> fail "no edit")
@@ -1187,9 +1187,20 @@ let test_upload_groups () =
       let retry = part = 2 && !attempts = [1] in
       attempts := part :: !attempts;
       if retry then Error (R.Rate_limited { request_id = "busy"; retry_after_sec = 0. })
-      else Ok ())
+      else Ok (string_of_int (800 + part)))
   in
-  let outcome, receipts = run_generated ~real_clock:true ~base_path ~prepare_files (ids @ ids) in
+  let seen = ref [] in
+  let on_upload (report : Masc.Connector_upload.t) =
+    seen := (report.required, report.count, report.status) :: !seen
+  in
+  let outcome, receipts =
+    run_generated ~on_upload ~real_clock:true ~base_path ~prepare_files (ids @ ids)
+  in
+  check bool "only one receipt per group, retaining its confirmed message id" true
+    (List.rev !seen =
+     [true, count, Connector_laws.Shared (Some ["801"]);
+      true, count, Shared (Some ["802"]); true, 1, Shared (Some ["803"])]);
+  seen := [];
   check_single_ok "complete in three requests" outcome;
   check (list int) "only the second request is repeated" [1;2;2;3] (List.rev !attempts);
   check (list int) "one preparation per distinct batch" [count;count;1]
@@ -1197,12 +1208,53 @@ let test_upload_groups () =
   check (list string) "first occurrence across all batches" names (List.concat (List.rev !prepared));
   check bool "media-only delivery confirmed" true (receipts = [false, Ok ()]);
   let live = ref true and sent = ref 0 in
-  let prepare_files _ = Ok (fun () -> incr sent; live := false; Ok ()) in
-  let outcome, receipts = run_generated ~base_path ~authorize:(fun () -> Discord_rest_client.permission !live) ~prepare_files ids in
+  let prepare_files _ = Ok (fun () -> incr sent; live := false; Ok "804") in
+  let outcome, receipts = run_generated ~on_upload ~base_path ~authorize:(fun () -> Discord_rest_client.permission !live) ~prepare_files ids in
+  check bool "withdrawal has no ids of its own" true
+    (List.rev !seen =
+     [true, count, Connector_laws.Shared (Some ["804"]);
+      true, count, Unshared; true, 1, Unshared]);
   check int "a rebind retires every unsent batch" 1 !sent;
   check bool "withdrawn is not a transport error" true (outcome = [Error R.Delivery_withdrawn]);
   check bool "retain the first posted batch on partial failure" true
     (receipts = [false, Error Connector_laws.Possibly_visible])
+;;
+
+let test_discord_upload_interruption () =
+  let module U = Masc.Connector_upload in
+  let module R = Discord_rest_client in
+  with_saved_media @@ fun ~base_path ~store:_ ~save ->
+  let ids = List.init (2 * R.max_files_per_message + 1) (fun i ->
+    let name = Printf.sprintf "item%d.txt" i in save Model_generated name "text/plain" name) in
+  let run ~before =
+    let reports = ref [] and receipts = ref [] and n = ref 0 in
+    let prepare_files ~reply_to_message_id:_ ~files:_ =
+      incr n;
+      if !n = 2 && before then raise (Eio.Cancel.Cancelled Exit);
+      Ok (fun () ->
+        if !n = 2 then raise (Eio.Cancel.Cancelled Exit)
+        else Ok "123")
+    in
+    (match run_adapter
+       ~destination:{ base_path; keeper_name = "atlas" }
+       ~post_message:(fun ~nonce:_ ~content:_ -> fail "no draft")
+       ~edit_message:(fun ~message_id:_ ~content:_ -> fail "no edit")
+       ~send_message:(fun ~content:_ -> fail "no text")
+       ~prepare_files
+       ~on_upload:(fun (group : U.t) -> reports := group.status :: !reports)
+       ~on_visible_reply:(fun ~answer:_ result -> receipts := result :: !receipts)
+       (reply_started :: List.map media_event ids @ [media_only_reply; reply_finished]) with
+     | exception Eio.Cancel.Cancelled Exit -> ()
+     | _ -> fail "cancellation escaped as success");
+    check int "unattempted tail" 2 !n;
+    check bool "confirmed, interrupted and unattempted groups" true
+      (List.rev !reports =
+       [Connector_laws.Shared (Some ["123"]); (if before then Unshared else Share_unknown); Unshared]);
+    check bool "the prior send remains visible" true
+      (!receipts = [Error Connector_laws.Possibly_visible])
+  in
+  run ~before:true;
+  run ~before:false
 ;;
 
 let test_group_upload_bytes () =
@@ -1214,7 +1266,7 @@ let test_group_upload_bytes () =
   let right = file "right.txt" 'b' in
   let last = save Model_generated "last.txt" "text/plain" "end" in
   let batches = ref [] in
-  let prepare_files files = Ok (fun () -> batches := files :: !batches; Ok ()) in
+  let prepare_files files = Ok (fun () -> batches := files :: !batches; Ok (string_of_int (List.length !batches))) in
   let result, _ = run_generated ~base_path ~prepare_files [left; right; last] in
   check_single_ok "two individually deliverable large uploads" result;
   check (list (list string)) "framing forces a split and the next file still fits"
@@ -1230,7 +1282,7 @@ let test_refused_middle_upload () =
   let padding = Discord_rest_client.max_message_request_bytes - String.length header in
   let video = save Model_generated "middle.mp4" "video/mp4" (header ^ String.make padding '\x00') in
   let posted = ref [] in
-  let prepare_files files = Ok (fun () -> posted := files :: !posted; Ok ()) in
+  let prepare_files files = Ok (fun () -> posted := files :: !posted; Ok (string_of_int (List.length !posted))) in
   let result, receipts = run_generated ~base_path ~prepare_files
       [text "left.txt"; video; text "right.txt"] in
   check (list (list string)) "both neighbors post separately and in order"
@@ -1242,7 +1294,7 @@ let test_refused_middle_upload () =
     (receipts = [false, Error Connector_laws.Possibly_visible])
 ;;
 
-let test_group_table_receipt () =
+let with_generated_files_and_table test =
   let module R = Discord_rest_client in
   with_saved_media @@ fun ~base_path ~store:_ ~save ->
   let ids = List.init R.max_files_per_message (fun i ->
@@ -1252,6 +1304,12 @@ let test_group_table_receipt () =
   let table = "| A | B |
 | --- | --- |
 | " ^ String.make R.message_content_limit 'x' ^ " | 1 |" in
+  test ~base_path ~ids ~table
+;;
+
+let test_group_table_receipt () =
+  let module R = Discord_rest_client in
+  with_generated_files_and_table @@ fun ~base_path ~ids ~table ->
   let run ~fail_batch expected =
     let batches = ref [] and notices = ref [] in
     let send_message ~content =
@@ -1261,9 +1319,16 @@ let test_group_table_receipt () =
     let prepare_files files = Ok (fun () ->
       batches := files :: !batches;
       if List.length !batches = fail_batch then Error (R.Network "upload failed")
-      else Ok ())
+      else Ok (string_of_int (List.length !batches)))
     in
-    let result, receipts = run_generated ~send_message ~base_path ~answer:(reply_details table) ~prepare_files ids in
+    let reports = ref [] in
+    let on_upload (group : Masc.Connector_upload.t) =
+      reports := (group.required, group.status) :: !reports in
+    let result, receipts = run_generated ~send_message ~on_upload ~base_path ~answer:(reply_details table) ~prepare_files ids in
+    check bool "table remains essential and attachments remain supplementary" true
+      (List.rev !reports =
+       [false, (if fail_batch = 1 then Connector_laws.Share_unknown else Shared (Some ["1"]));
+        true, (if fail_batch = 2 then Share_unknown else Shared (Some ["2"]))]);
     (match expected with
      | true, _ ->
        let sent =
@@ -1727,6 +1792,186 @@ let run_finished = Masc.Keeper_chat_events.Run_finished { run_id = "run-answer" 
 
 let refused_write =
   Error (Discord_rest_client.Http_status { request_id = "refused"; code = 403; body_bytes = 0 })
+
+let test_withheld_uploads_after_text_failure () =
+  let module R = Discord_rest_client in
+  let module U = Masc.Connector_upload in
+  let open Connector_laws in
+  with_generated_files_and_table @@ fun ~base_path ~ids ~table ->
+  let run ~failure ~expected =
+    let reports = ref [] and receipts = ref [] and sends = ref 0 in
+    let text = String.make R.message_content_limit 'x' ^ "\n\n" ^ table in
+    let authorize () =
+      match failure with
+      | `Before_send -> raise (Eio.Cancel.Cancelled Exit)
+      | `Before_retry when !sends > 0 -> raise (Eio.Cancel.Cancelled Exit)
+      | `Refused | `Overflow_refused | `In_flight | `Before_retry -> Ok ()
+    in
+    let send_message ~content:_ =
+      incr sends;
+      match failure with
+      | `Before_send -> fail "unauthorized send"
+      | `Before_retry -> limited_for 0.
+      | `In_flight -> raise (Eio.Cancel.Cancelled Exit)
+      | `Overflow_refused when !sends = 1 -> Ok ()
+      | `Refused | `Overflow_refused -> refused_write
+    in
+    let run () =
+      run_adapter ~real_clock:true ~authorize ~destination:{ base_path; keeper_name = "atlas" }
+        ~post_message:(fun ~nonce:_ ~content:_ -> fail "no draft")
+        ~edit_message:(fun ~message_id:_ ~content:_ -> fail "no edit")
+        ~send_message
+        ~prepare_files:(fun ~reply_to_message_id:_ ~files:_ -> fail "withheld multipart request")
+        ~on_upload:(fun (group : U.t) ->
+          check bool "group reported before reply settlement" true (!receipts = []);
+          reports := (group.provider, group.required, group.count, group.status) :: !reports)
+        ~on_visible_reply:(fun ~answer result -> receipts := (answer, result) :: !receipts)
+        (reply_started :: List.map media_event ids @ [reply_details text; reply_finished])
+    in
+    (match failure with
+     | `Refused | `Overflow_refused ->
+       check bool "original text refusal" true (run () = [refused_write])
+     | `Before_send | `Before_retry | `In_flight ->
+       (match run () with
+        | exception Eio.Cancel.Cancelled Exit -> ()
+        | _ -> fail "text cancellation did not propagate"));
+    check int "text stops at failure"
+      (match failure with
+       | `Before_send -> 0
+       | `Refused | `Before_retry | `In_flight -> 1
+       | `Overflow_refused -> 2)
+      !sends;
+    check bool "generated files and required table were never sent" true
+      (List.rev !reports =
+       [U.Discord, false, R.max_files_per_message, Unshared; U.Discord, true, 1, Unshared]);
+    check bool "withheld table cannot erase text evidence or confirm the answer" true
+      (!receipts = [None, Error expected])
+  in
+  run ~failure:`Refused ~expected:Nothing_visible;
+  run ~failure:`Overflow_refused ~expected:Possibly_visible;
+  run ~failure:`Before_send ~expected:Nothing_visible;
+  run ~failure:`Before_retry ~expected:Nothing_visible;
+  run ~failure:`In_flight ~expected:Possibly_visible
+;;
+
+let test_cancelled_file_notice_keeps_answer () =
+  let module U = Masc.Connector_upload in
+  with_saved_media @@ fun ~base_path ~store:_ ~save ->
+  let id = save Model_generated "result.txt" "text/plain" "file" in
+  let sent = ref [] and uploads = ref 0 and observed = ref [] in
+  (match run_adapter ~destination:{ base_path; keeper_name = "atlas" }
+     ~post_message:(fun ~nonce:_ ~content:_ -> fail "no draft")
+     ~edit_message:(fun ~message_id:_ ~content:_ -> fail "no edit")
+     ~send_message:(fun ~content ->
+       sent := content :: !sent;
+       if List.length !sent = 1 then Ok () else raise (Eio.Cancel.Cancelled Exit))
+     ~send_files:(fun ~reply_to_message_id:_ ~files:_ ->
+       incr uploads; Error (Discord_rest_client.Network "upload response lost"))
+     ~on_upload:(fun (g : U.t) -> observed := `File (g.required, g.status) :: !observed)
+     ~on_visible_reply:(fun ~answer result ->
+       observed := `Reply (Option.is_some answer, result) :: !observed)
+     [reply_started; media_event id; reply_details "Here."; reply_finished] with
+   | exception Eio.Cancel.Cancelled Exit -> ()
+   | _ -> fail "notice cancellation did not propagate");
+  check (list string) "exactly one notice after the confirmed answer"
+    ["Here."; "전송 여부를 확인하지 못한 첨부 파일이 있습니다."] (List.rev !sent);
+  check int "the uncertain upload was never repeated" 1 !uploads;
+  check bool "cancellation retains the file and answer receipts once" true
+    (List.rev !observed =
+     [`File (false, Connector_laws.Share_unknown); `Reply (true, Ok ())])
+;;
+
+let test_cancelled_withdrawal_keeps_preview_evidence () =
+  let module U = Masc.Connector_upload in
+  let module R = Discord_rest_client in
+  let run ~denial ~selected ~table =
+    let posted = ref false and deleted = ref [] and reports = ref [] and replies = ref [] in
+    let answer = "Here is the answer." ^ table in
+    (match run_adapter ~authorize:(fun () -> if !posted then Error denial else Ok ())
+       ~post_message:(fun ~nonce:_ ~content:_ -> posted := true; Ok "draft")
+       ~delete_message:(fun ~message_id ->
+         deleted := message_id :: !deleted; raise (Eio.Cancel.Cancelled Exit))
+       ~edit_message:(fun ~message_id:_ ~content:_ -> fail "an edit reached the new channel")
+       ~send_message:(fun ~content:_ -> fail "no additional post")
+       ~prepare_files:(fun ~reply_to_message_id:_ ~files:_ -> fail "no table upload")
+       ~on_upload:(fun (g : U.t) -> reports := (g.required, g.count, g.status) :: !reports)
+       ~on_visible_reply:(fun ~answer result -> replies := (answer, result) :: !replies)
+       [reply_started; said 1 "Here "; reply_details ~terminal_stream_scope:selected answer;
+        reply_finished] with
+     | exception Eio.Cancel.Cancelled Exit -> ()
+     | _ -> fail "deletion cancellation did not propagate");
+    check (list string) "only one attempted deletion" ["draft"] !deleted;
+    check bool "the table stayed local" true
+      (!reports = if table = "" then [] else [true, 1, Connector_laws.Unshared]);
+    let expected = if selected = 1 then Connector_laws.Possibly_visible else Nothing_visible in
+    check bool "only a selected preview provides evidence" true
+      (!replies = [None, Error expected])
+  in
+  run ~denial:R.Withdrawn ~selected:1 ~table:"";
+  run ~denial:R.Unverifiable ~selected:2 ~table:"";
+  with_generated_files_and_table @@ fun ~base_path:_ ~ids:_ ~table ->
+  run ~denial:R.Withdrawn ~selected:1 ~table:("\n\n" ^ table)
+;;
+
+let test_failed_attempt_with_only_an_unread_file () =
+  let module U = Masc.Connector_upload in
+  let module E = Masc.Keeper_chat_events in
+  let missing = E.Audio_block
+      { token = Voice_bridge_core.fresh_audio_token (); mime = "audio/mpeg"
+      ; message_text = "private"; duration_sec = None } in
+  let sent = ref 0 and reports = ref [] and replies = ref [] in
+  let results =
+    run_adapter
+      ~post_message:(fun ~nonce:_ ~content:_ -> fail "no draft")
+      ~edit_message:(fun ~message_id:_ ~content:_ -> fail "no edit")
+      ~send_message:(fun ~content:_ -> incr sent; Ok ())
+      ~prepare_files:(fun ~reply_to_message_id:_ ~files:_ -> fail "no upload")
+      ~on_upload:(fun (g : U.t) -> reports := (g.required, g.count, g.status) :: !reports)
+      ~on_visible_reply:(fun ~answer result -> replies := (answer, result) :: !replies)
+      [reply_started; missing; E.event_error "private"; reply_finished]
+  in
+  check int "only the public failure was sent" 1 !sent;
+  check bool "the notice arrived without an answer" true (!replies = [None, Ok ()]);
+  check bool "one local refusal, no missing embed" true
+    (!reports = [false, 1, Connector_laws.Unshared]);
+  match results with
+  | [Error (Discord_rest_client.Other { request_id; reason; _ })] ->
+    check string "operation failed" "keeper_chat_discord.media_withheld" request_id;
+    check bool "the withheld item was a file" true (contains reason "embeds=0, files=1")
+  | _ -> fail "a delivered notice cannot hide an unavailable file"
+;;
+
+
+let test_cancelled_draft_cleanup_reports_unsent_media () =
+  let module U = Masc.Connector_upload in
+  with_saved_media @@ fun ~base_path ~store:_ ~save ->
+  let file = save Model_generated "report.txt" "text/plain" "report" in
+  let run media expected =
+    let observations = ref [] in
+    let note event = observations := event :: !observations in
+    let preview = "working " in
+    (match run_adapter ~destination:{ base_path; keeper_name = "atlas" }
+       ~post_message:(fun ~nonce:_ ~content -> note (`Preview content); Ok "draft")
+       ~delete_message:(fun ~message_id ->
+         note (`Delete message_id);
+         raise (Eio.Cancel.Cancelled Exit))
+       ~edit_message:(fun ~message_id:_ ~content:_ -> fail "no final edit")
+       ~send_message:(fun ~content:_ -> fail "preview cannot be the answer")
+       ~prepare_files:(fun ~reply_to_message_id:_ ~files:_ -> fail "withheld multipart request")
+       ~on_upload:(fun (group : U.t) ->
+         note (`Upload (group.provider, group.required, group.count, group.status)))
+       ~on_visible_reply:(fun ~answer result -> note (`Reply (answer, result)))
+       ([reply_started; reply_text preview] @ media @ [media_only_reply; reply_finished]) with
+     | exception Eio.Cancel.Cancelled Exit -> ()
+     | _ -> fail "draft cleanup cancellation did not propagate");
+    check bool "the preview contributes no evidence for the selected reply" true
+      (List.rev !observations = [`Preview preview; `Delete "draft"] @ expected)
+  in
+  run [media_event file]
+    [`Upload (U.Discord, true, 1, Connector_laws.Unshared);
+     `Reply (None, Error Connector_laws.Nothing_visible)];
+  run [] []
+;;
 
 let check_receipt ~expected ~answer ?now ?(post = fun ~nonce:_ ~content:_ -> fail "unexpected preview")
     ?(patch = fun ~message_id:_ ~content:_ -> fail "unexpected edit")
@@ -2647,7 +2892,7 @@ let test_review_freezes_the_selected_files () =
           check int "one selected file" 0 (List.length rest);
           check string "delivery uses the original file" filename (Discord_rest_client.upload_filename first);
           record "prepare";
-          Ok (fun () -> record "upload"; Ok ()))
+          Ok (fun () -> record "upload"; Ok "701"))
         [ reply_started; attachment; attachment; reply_details answer; run_finished ]
     in
     (match !reviews with
@@ -2748,6 +2993,16 @@ let () =
         ; test_case "tables, chart images and bounded fallback" `Quick test_discord_figures
         ; test_case "negative bars and areas retain zero" `Quick test_negative_chart_baseline
         ; test_case "tables reserve all figure text" `Quick test_combined_figure_lengths
+        ; test_case "upload interruption preserves confirmed groups" `Quick test_discord_upload_interruption
+        ; test_case "text failure reports withheld uploads" `Quick test_withheld_uploads_after_text_failure
+        ; test_case "cancelled missing-file notice retains the confirmed answer" `Quick
+            test_cancelled_file_notice_keeps_answer
+        ; test_case "withdrawn draft deletion can be interrupted" `Quick
+            test_cancelled_withdrawal_keeps_preview_evidence
+        ; test_case "a failed turn reports a single unread file" `Quick
+            test_failed_attempt_with_only_an_unread_file
+        ; test_case "cancelled draft cleanup reports unsent media" `Quick
+            test_cancelled_draft_cleanup_reports_unsent_media
         ; test_case "automatic uploads reuse requests and recheck ownership" `Quick test_upload_groups
         ; test_case "automatic uploads respect encoded bytes" `Quick test_group_upload_bytes
         ; test_case "a refused upload preserves its neighbors" `Quick test_refused_middle_upload

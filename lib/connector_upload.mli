@@ -26,6 +26,10 @@ val refused : provider -> required:bool -> t
 val interrupted :
   provider -> required:bool -> files:('a * 'a list) -> in_flight:bool -> t
 
+val unprepared_slack : required:bool -> count:int -> t list
+(** Accepted local files whose names could not be prepared. No request
+    started. Count only the readable files, excluding earlier refusals. *)
+
 val record : Connector_laws.reply_receipt -> t -> Connector_laws.reply_receipt
 (** Only a required group can change the answer receipt. A supplementary file
     cannot complete the answer or invalidate text already delivered. *)

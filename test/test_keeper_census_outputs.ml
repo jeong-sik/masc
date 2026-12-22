@@ -13,7 +13,6 @@ let with_workspace f =
     ~finally:(fun () ->
       Server_auth.For_testing.restore_server_state previous_state;
       Keeper_tool_surface.For_testing.reset_keeper_list_cache ();
-      Workspace.invalidate_initialized_cache ();
       Fs_compat.remove_tree base_path;
       Fs_compat.clear_fs ())
     (fun () ->

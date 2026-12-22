@@ -127,7 +127,7 @@ type host_account = Shared_by_host of host_caller
 let host_client_name = function
   | Acp_client driver -> "ACP (" ^ Runtime_acp_client.driver_to_string driver ^ ")"
   | Api_provider -> "An API provider of the runtime table"
-  | Files_api -> "The Files API of masc_file_*"
+  | Files_api -> "The Files API of masc_file_list"
   | Web_search -> "A web search provider that masc_web_search calls with its key"
   | Voice_endpoint -> "A voice endpoint that names a key"
 ;;

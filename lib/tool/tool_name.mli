@@ -97,16 +97,12 @@ end
 
 module File_name : sig
   type t =
-    | File_delete
     | File_list
-    | File_upload
 
   val all : t list
   (** Exhaustive file operation vocabulary. *)
 
   val to_string : t -> string
   val of_string : string -> t option
-  val is_destructive : t -> bool
-  (** Irreversible deletes that require confirmation before execution. *)
   val pp : Stdlib.Format.formatter -> t -> unit
 end

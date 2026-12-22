@@ -220,13 +220,6 @@ let get_sync_deadline_covers_dns_resolution () =
     Http_client.get_sync ~sw ~net ~clock ~timeout_s:4.0
       ~url:"http://stalled-dns.invalid/api/tags" ~headers:[] ())
 
-let delete_sync_deadline_covers_dns_resolution () =
-  let clock = Eio_mock.Clock.make () in
-  Eio_mock.Clock.set_time clock 1000.;
-  expect_stalled_dns_timeout clock (fun ~sw ~net ->
-    Http_client.delete_sync ~sw ~net ~clock ~timeout_s:4.0
-      ~url:"http://stalled-dns.invalid/api/tags" ~headers:[] ())
-
 let post_sync_deadline_covers_dns_resolution () =
   let clock = Eio_mock.Clock.make () in
   Eio_mock.Clock.set_time clock 1000.;
@@ -310,7 +303,6 @@ let () = Alcotest.run "runtime model label binding"
    "catalog defaults",["missing default",`Quick,no_default;"declared default",`Quick,declared_default;
      "canonical alias",`Quick,alias_default;"supported is not default",`Quick,supported_is_not_default];
    "http deadlines",["DNS deadline",`Quick,get_sync_deadline_covers_dns_resolution;
-     "DELETE DNS deadline",`Quick,delete_sync_deadline_covers_dns_resolution;
      "POST DNS deadline",`Quick,post_sync_deadline_covers_dns_resolution;
      "stalled body deadline",`Quick,get_sync_deadline_covers_stalled_body];
    "discovery deadlines",["global registry declared deadline",`Quick,global_registry_probe_uses_declared_deadline]]

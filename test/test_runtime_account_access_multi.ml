@@ -961,7 +961,7 @@ let test_multi_account () =
           (* Outside the table (plan D4b). Request-blind host-key callers stay
              closed in Multi_account so no Person Keeper turn can reach host
              credentials through them. *)
-          (* The Files API of masc_file_* is called with DEEPSEEK_API_KEY. A
+          (* The Files API of masc_file_list is called with DEEPSEEK_API_KEY. A
              person's Keeper is refused before the key is read; a registered
              Operator Keeper reads it, and an empty key ends the call before
              any request. *)
@@ -977,7 +977,6 @@ let test_multi_account () =
                     Masc.Keeper_tool_in_process_runtime.handle_masc_file_with_outcome
                       ~account_request:(Access.keeper_tool_request ~keeper_name)
                       ~name:"masc_file_list"
-                      ~args:(`Assoc [])
                       ()))
             in
             match Yojson.Safe.from_string files.Masc.Keeper_tool_execution.raw_output with

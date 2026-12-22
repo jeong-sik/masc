@@ -112,9 +112,7 @@ let workspace name =
 
 let file =
   of_name Tool_name.File_name.of_string (function
-    | Tool_name.File_name.File_list -> known L.Within unknown
-    | Tool_name.File_name.File_upload -> known L.Sends_to_network nothing
-    | Tool_name.File_name.File_delete -> known L.Writes_outside nothing)
+    | Tool_name.File_name.File_list -> known L.Within unknown)
 ;;
 
 let plan =

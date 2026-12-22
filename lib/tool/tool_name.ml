@@ -198,25 +198,15 @@ end
 
 module File_name = struct
   type t =
-    | File_delete
     | File_list
-    | File_upload
   [@@deriving enumerate]
 
   let to_string = function
-    | File_delete -> "masc_file_delete"
     | File_list -> "masc_file_list"
-    | File_upload -> "masc_file_upload"
   ;;
 
   let of_string value =
     List.find_opt (fun name -> String.equal value (to_string name)) all
-  ;;
-
-  (* Exhaustive for the same reason as [Board_name.is_destructive]. *)
-  let is_destructive = function
-    | File_delete -> true
-    | File_list | File_upload -> false
   ;;
 
   let pp fmt t = Format.pp_print_string fmt (to_string t)

@@ -458,8 +458,6 @@ let catalog_rows : (string * Keeper_access_scope.column * metadata) list =
     ("masc_web_search", No_keeper, keeper_shard_read);
     ("masc_web_fetch", No_keeper, keeper_shard_read);
     ("masc_file_list", Own_keepers, keeper_shard_read);
-    ("masc_file_upload", Own_keepers, keeper_shard_write);
-    ("masc_file_delete", Own_keepers, keeper_shard_write);
     ("keeper_workspace_memory_read", No_keeper, keeper_shard_read);
     ("keeper_memory_search", Own_keepers, keeper_shard_read);
     ("keeper_memory_select", Own_keepers, keeper_shard_read);

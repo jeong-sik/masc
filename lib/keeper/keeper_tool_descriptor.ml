@@ -401,7 +401,7 @@ let reach_of_handler : runtime_handler -> Keeper_tool_reach.t option = function
   | Tool_browser_session | Tool_browser_goto | Tool_browser_act | Tool_browser_interact
   | Tool_identity_resource ->
       Some Keeper_tool_reach.Network
-  (* Upload, delete and list go to the provider's Files API
+  (* The listing comes from the provider's Files API
      (Llm_provider.Provider_files): storage, not a model call. *)
   | Tool_masc_file_dispatch -> Some Keeper_tool_reach.Network
   (* A fusion panel, vision model, and image generator. *)
@@ -2234,29 +2234,7 @@ let internal_descriptors : t list =
       ~policy:(read_only_in_process_policy ())
       ~handler:Tool_masc_fusion_status
       ()
-    (* ── provider Files tools ─────────────────────────────────── *)
-  ; in_process_descriptor_with_schema_source
-      ~capability_identity:Internal_name_identity
-      ~keeper_model_projection:Internal_name
-      ~input_schema_source:Canonical_registry
-      ~id:"masc.file.upload"
-      ~name:Keeper_runtime_schemas_toml.file_upload.Masc_domain.name
-      ~description:Keeper_runtime_schemas_toml.file_upload.Masc_domain.description
-      ~input_schema:Keeper_runtime_schemas_toml.file_upload.Masc_domain.input_schema
-      ~policy:(write_in_process_policy ())
-      ~handler:Tool_masc_file_dispatch
-      ()
-  ; in_process_descriptor_with_schema_source
-      ~capability_identity:Internal_name_identity
-      ~keeper_model_projection:Internal_name
-      ~input_schema_source:Canonical_registry
-      ~id:"masc.file.delete"
-      ~name:Keeper_runtime_schemas_toml.file_delete.Masc_domain.name
-      ~description:Keeper_runtime_schemas_toml.file_delete.Masc_domain.description
-      ~input_schema:Keeper_runtime_schemas_toml.file_delete.Masc_domain.input_schema
-      ~policy:(write_in_process_policy ())
-      ~handler:Tool_masc_file_dispatch
-      ()
+    (* ── provider Files tool ──────────────────────────────────── *)
   ; in_process_descriptor_with_schema_source
       ~capability_identity:Internal_name_identity
       ~keeper_model_projection:Internal_name

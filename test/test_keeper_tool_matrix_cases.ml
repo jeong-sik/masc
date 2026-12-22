@@ -721,7 +721,7 @@ let case_for_name name =
                { schema with name = runtime_name });
          expectation =
            (match runtime_name with
-            | "masc_file_upload" | "masc_file_delete" | "masc_file_list" ->
+            | "masc_file_list" ->
               Expect_missing_file_credentials
             | _ -> of_generic_expectation generic_case.expectation);
        }
@@ -736,7 +736,7 @@ let case_for_name name =
                { schema with name = runtime_name });
          expectation =
            (match runtime_name with
-            | "masc_file_upload" | "masc_file_delete" | "masc_file_list" ->
+            | "masc_file_list" ->
               Expect_missing_file_credentials
             | _ -> Expect_success_or_refusal);
        })

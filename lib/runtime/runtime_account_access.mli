@@ -101,7 +101,7 @@ type host_client =
   | Api_provider
       (** An Agent_core Runtime of the runtime table: see {!api_sealed}. *)
   | Files_api
-      (** The provider Files API of the [masc_file_*] tools, called with
+      (** The provider Files API of [masc_file_list], called with
           [DEEPSEEK_API_KEY] (plan D4b). *)
   | Web_search
       (** A provider of [masc_web_search] that needs a key: Brave, Tavily,

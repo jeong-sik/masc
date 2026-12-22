@@ -30,7 +30,6 @@ let accept_answer request_id =
 let test_needs_confirmation_set_is_exact () =
   check bool_ "destructive delete asks" true (E.needs_confirmation "masc_board_delete");
   check bool_ "sub-board delete asks" true (E.needs_confirmation "masc_board_sub_board_delete");
-  check bool_ "file delete asks" true (E.needs_confirmation "masc_file_delete");
   check bool_ "bulk cleanup asks" true (E.needs_confirmation "masc_board_cleanup");
   check bool_ "keeper clear asks" true (E.needs_confirmation "masc_keeper_clear");
   check bool_ "read tool does not ask" false (E.needs_confirmation "masc_board_post_get");
@@ -147,7 +146,7 @@ let test_decline_and_cancel_refuse () =
           evaluate
             ~stateless:true
             ~supports_form_elicitation:true
-            ~tool_name:"masc_file_delete"
+            ~tool_name:"masc_board_sub_board_delete"
             ~arguments:args
             ~request_state:None
             ~input_responses:None
@@ -158,7 +157,7 @@ let test_decline_and_cancel_refuse () =
         evaluate
           ~stateless:true
           ~supports_form_elicitation:true
-          ~tool_name:"masc_file_delete"
+          ~tool_name:"masc_board_sub_board_delete"
           ~arguments:args
           ~request_state:(Some pending.id)
           ~input_responses:(Some answer)

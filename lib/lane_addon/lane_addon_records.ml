@@ -207,17 +207,19 @@ let sha256_placeholder = String.make 64 '0'
    whether it passed every item. *)
 type taken = { records : Yojson.Safe.t list; passed : string option; complete : bool }
 
-(* [items] pairs each item's cursor with the work that produces its record, so
-   a reader that pays per item (a commit) stops at the first record that does
+(* [items] pairs each item's cursor with its record, in the order of the
+   source. An item is read when the page asks for it, so a reader that pays
+   per item (a commit, a pull request) stops at the first record that does
    not fit. An item with no record ([None], a commit no pull request merged)
    moves the cursor past it and takes no bytes. [Yojson] writes an array as
    its elements joined by commas, so a page's size is the size of the same
    body with no records, plus each record, plus one comma between two. *)
 let take_page ~measure ~max_bytes ~empty_body items =
-  let rec take records passed bytes = function
-    | [] -> Ok { records = List.rev records; passed; complete = true }
-    | (cursor, record) :: rest ->
-      let* json = record () in
+  let rec take records passed bytes items =
+    match Seq.uncons items with
+    | None -> Ok { records = List.rev records; passed; complete = true }
+    | Some ((cursor, record), rest) ->
+      let* json = record in
       (match json with
        | None -> take records (Some cursor) bytes rest
        | Some json ->
@@ -244,7 +246,10 @@ let answer_page ?head ~store ~source_id ~start { records; passed; complete } =
   | Ok { Lane_addon_types.sha256 = Some sha256; _ } ->
     Page (page_body ?head ~source_id ~records ~next_cursor ~complete ~sha256 ())
 
-let git ~cwd args = Repo_git.run_git_read_only_raw ~cwd args
+let git ~cwd args =
+  Result.map_error
+    (function Repo_git.Git_failed detail | Repo_git.Output_too_large detail -> detail)
+    (Repo_git.run_git_read_only_raw ~cwd args)
 
 let commit_id_shaped value =
   (String.length value = 40 || String.length value = 64)
@@ -265,20 +270,63 @@ let reached ~cwd ~head commit =
      | Error _ -> false)
   | Ok _ | Error _ -> false
 
-let commit_record ~cwd sha () =
-  let* header = git ~cwd [ "show"; "-s"; "-z"; "--format=%H%x00%an%x00%ct%x00%s%x00%b"; sha ] in
-  let* names = git ~cwd [ "show"; "--format="; "--name-only"; "-z"; "--diff-merges=first-parent"; sha ] in
-  let fields = String.split_on_char '\000' header in
-  match fields with
-  | [ sha; author; time; subject; body ] | [ sha; author; time; subject; body; "" ] ->
+let commit_log shas =
+  [ "log"; "--no-walk=unsorted"; "-z"; "--name-only"; "--diff-merges=first-parent"
+  ; "--format=%x00%H%x00%an%x00%ct%x00%s%x00%b" ] @ shas
+
+(* What {!commit_log} prints, split at its NULs: for each commit an empty
+   field, its five fields and its changed paths. A line feed stands before the
+   first path. No path is empty, so an empty field opens the next commit or
+   ends the output. *)
+let rec commit_records = function
+  | [ "" ] -> Ok []
+  | "" :: sha :: author :: time :: subject :: body :: rest ->
+    let named field = field <> "" in
     let* committed_at = Option.to_result ~none:("commit time of " ^ sha) (int_of_string_opt time) in
-    let paths = List.filter (fun name -> name <> "") (String.split_on_char '\000' (String.trim names)) in
+    let* paths =
+      match List.take_while named rest with
+      | [] -> Ok []
+      | first :: others when first.[0] = '\n' -> Ok (String.sub first 1 (String.length first - 1) :: others)
+      | _ :: _ -> Error ("unreadable paths of commit " ^ sha)
+    in
+    let* later = commit_records (List.drop_while named rest) in
     Ok
-      (`Assoc
-         [ "kind", `String "commit"; "sha", `String sha; "author", `String author
-         ; "committed_at", `Int committed_at; "subject", `String subject; "body", `String body
-         ; "paths", `List (List.map (fun path -> `String path) paths) ])
-  | _ -> Error ("unreadable commit " ^ sha)
+      (( sha
+       , `Assoc
+           [ "kind", `String "commit"; "sha", `String sha; "author", `String author
+           ; "committed_at", `Int committed_at; "subject", `String subject; "body", `String body
+           ; "paths", `List (List.map (fun path -> `String path) paths) ] )
+       :: later)
+  | _ -> Error "unreadable git log output"
+
+(* Reading masc's own history on 2026-12-22, one git process took 0.2 s for one
+   commit and 0.8 s for a hundred. *)
+let commits_per_process = 100
+
+(* Each commit with its record, read [commits_per_process] at a time as the
+   page asks for them. Commits whose output is more than one capture keeps are
+   read again half as many at a time. *)
+let commit_items ~cwd shas =
+  let rec from ~count = function
+    | [] -> Seq.empty
+    | first :: _ as shas ->
+      fun () ->
+        let asked = List.take count shas in
+        let failed detail = Seq.Cons ((first, Error detail), Seq.empty) in
+        (match Repo_git.run_git_read_only_raw ~cwd (commit_log asked) with
+         | Error (Repo_git.Output_too_large _) when List.length asked > 1 ->
+           from ~count:(List.length asked / 2) shas ()
+         | Error (Repo_git.Git_failed detail | Repo_git.Output_too_large detail) -> failed detail
+         | Ok output ->
+           (match commit_records (String.split_on_char '\000' output) with
+            | Error detail -> failed detail
+            | Ok records ->
+              Seq.append
+                (Seq.map (fun (sha, json) -> sha, Ok (Some json)) (List.to_seq records))
+                (from ~count:commits_per_process (List.drop count shas))
+                ()))
+  in
+  from ~count:commits_per_process shas
 
 (* What reading the default branch's history can come to. *)
 type history =
@@ -334,8 +382,7 @@ let repository_records ~base_path ~store ~measure ~max_bytes ~source_id ~reposit
     let empty_body ~next_cursor =
       page_body ~head ~source_id ~records:[] ~next_cursor ~complete:false ~sha256:sha256_placeholder ()
     in
-    let items = List.map (fun sha -> sha, fun () -> Result.map Option.some (commit_record ~cwd sha ())) shas in
-    (match take_page ~measure ~max_bytes ~empty_body items with
+    (match take_page ~measure ~max_bytes ~empty_body (commit_items ~cwd shas) with
      | Error detail -> Unavailable ("a commit cannot be read: " ^ detail)
      | Ok page -> answer_page ~head ~store ~source_id ~start page)
 
@@ -421,7 +468,7 @@ let wiki_records ~base_path ~store ~measure ~max_bytes ~source_id ~start =
              | None -> loop acc rest
              | Some json ->
                loop
-                 ((wiki_cursor ~position:(position + 1) line, fun () -> Ok (Some json)) :: acc)
+                 ((wiki_cursor ~position:(position + 1) line, Ok (Some json)) :: acc)
                  rest
          in
          loop [] pending
@@ -432,7 +479,7 @@ let wiki_records ~base_path ~store ~measure ~max_bytes ~source_id ~start =
           let empty_body ~next_cursor =
             page_body ~source_id ~records:[] ~next_cursor ~complete:false ~sha256:sha256_placeholder ()
           in
-          (match take_page ~measure ~max_bytes ~empty_body items with
+          (match take_page ~measure ~max_bytes ~empty_body (List.to_seq items) with
            | Error detail -> Unavailable detail
            | Ok page -> answer_page ~store ~source_id ~start page)))
 
@@ -625,7 +672,7 @@ let pull_record ~session ~sha node =
 (* The pull request that merged [sha], with its reviews. A commit no pull
    request merged, such as one pushed straight to the branch or an earlier
    commit of a rebase merge, has no record. *)
-let merged_pull ~session sha () =
+let merged_pull ~session sha =
   let* nodes =
     all_nodes ~session ~query:associated_query
       ~variables:[ "owner", `String session.owner; "name", `String session.name; "oid", `String sha ]
@@ -646,7 +693,7 @@ let github_records ~base_path ~store ~github ~measure ~max_bytes ~source_id ~rep
        let empty_body ~next_cursor =
          page_body ~head ~source_id ~records:[] ~next_cursor ~complete:false ~sha256:sha256_placeholder ()
        in
-       let items = List.map (fun sha -> sha, merged_pull ~session sha) shas in
+       let items = Seq.map (fun sha -> sha, merged_pull ~session sha) (List.to_seq shas) in
        (match take_page ~measure ~max_bytes ~empty_body items with
         | Error detail -> Unavailable ("GitHub could not be read: " ^ detail)
         | Ok page -> answer_page ~head ~store ~source_id ~start page))
@@ -684,7 +731,7 @@ let read_records ~base_path ~store ~grants ~github ~measure ~max_bytes ~source_i
           let empty_body ~next_cursor =
             page_body ~source_id ~records:[] ~next_cursor ~complete:false ~sha256:sha256_placeholder ()
           in
-          let items = List.map (fun (key, json) -> cursor_of_key key, fun () -> Ok (Some json)) pending in
+          let items = Seq.map (fun (key, json) -> cursor_of_key key, Ok (Some json)) (List.to_seq pending) in
           (match take_page ~measure ~max_bytes ~empty_body items with
            | Error detail -> Unavailable detail
            | Ok page -> answer_page ~store ~source_id ~start page)))
@@ -705,8 +752,9 @@ let read_file ~base_path ~store ~grants ~source_id ~commit ~path =
        | Ok (cwd, head) ->
          if not (reached ~cwd ~head commit) then Not_allowed "commit is not on the default branch"
          else
-           (match git ~cwd [ "cat-file"; "blob"; commit ^ ":" ^ path ] with
-            | Error _ -> Not_allowed ("path " ^ path ^ " is not a file at that commit")
+           (match Repo_git.run_git_read_only_raw ~cwd [ "cat-file"; "blob"; commit ^ ":" ^ path ] with
+            | Error (Repo_git.Git_failed _) -> Not_allowed ("path " ^ path ^ " is not a file at that commit")
+            | Error (Repo_git.Output_too_large _) -> Not_allowed ("path " ^ path ^ " is too large to read")
             | Ok bytes ->
               (match Systhread_host.run ~label:"addon-records-blob-write" (fun () -> Lane_addon_store.write_blob store bytes) with
                | Error detail -> Unavailable ("the file could not be retained: " ^ detail)

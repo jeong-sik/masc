@@ -2800,7 +2800,6 @@ streaming = true
 supports-image-input = true
 
 [kimi_acp.acp-kimi-k3-1-pro]
-wizard-default = true
 
 [models.acp-kimi-k3-1-pro-highspeed]
 api-name = "kimi-code/k3.1-pro-highspeed"
@@ -2825,6 +2824,7 @@ streaming = true
 supports-image-input = true
 
 [kimi_acp.acp-kimi-k3-2-flash]
+wizard-default = true
 
 [models.acp-kimi-k3]
 api-name = "kimi-code/k3"

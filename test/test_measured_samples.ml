@@ -34,6 +34,16 @@ let check_population data =
   let count = Array.length xs in
   check int "measured count" count (S.length t);
   let value = float 0. in
+  let cutoffs = S.nearest_ranks_in_place t in
+  let cutoff key p project =
+    check (option value) key (sorted S.Nearest_rank p xs) (Option.map project cutoffs)
+  in
+  cutoff "empirical median" R.P50 (fun c -> c.S.p50);
+  cutoff "empirical p95" R.P95 (fun c -> c.S.p95);
+  cutoff "empirical p99" R.P99 (fun c -> c.S.p99);
+  check (option value) "empirical maximum"
+    (if count = 0 then None else Some xs.(count - 1))
+    (Option.map (fun c -> c.S.max_value) cutoffs);
   let read = S.reader ~population:t in
   List.iter (fun rule ->
     List.iter (fun p ->
@@ -85,6 +95,12 @@ let check_rounding () =
   midpoint 1. 9007199254740994. 4503599627370498.;
   midpoint smallest (2. *. smallest) (2. *. smallest);
   midpoint previous_max Float.max_float previous_max;
+  (* The discarded fraction turns an even tie into a strict round-up. *)
+  let near_tie a =
+    check_population (List.init 46 (fun i -> if i = 45 then 0x1.ffffffffffffep+0 else a))
+  in
+  near_tie 0.;
+  near_tie smallest;
   (* Choose populations so that p99 straddles the two runs at each
      nonzero hundredth. Include exponent gaps wider than a machine word. *)
   for n = 2 to 100 do
@@ -98,7 +114,7 @@ let check_rounding () =
   done
 
 let check_writes_after_reads () =
-  let t = S.create () in
+  let t = S.create ~capacity:4 () in
   let read = S.reader ~population:t in
   let data = [ 1.; 1.; 0.; 0.; 0.; 10.; 1.; 0.; 4.; 3.; 3.; 2.; 100. ] in
   let rec go seen = function

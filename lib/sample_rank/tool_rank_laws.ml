@@ -112,3 +112,17 @@ type targets =
 
 let route first second cut =
   if (<) second cut then Lower else if (<) first cut then Split else Upper
+
+type triple_targets =
+| All_lower
+| All_upper
+| Pair_lower
+| Pair_upper
+
+(** val route_three : int -> int -> int -> int -> triple_targets **)
+
+let route_three i j k cut =
+  match route i k cut with
+  | Lower -> All_lower
+  | Upper -> All_upper
+  | Split -> if (<) j cut then Pair_lower else Pair_upper

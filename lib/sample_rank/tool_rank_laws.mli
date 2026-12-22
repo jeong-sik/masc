@@ -44,3 +44,11 @@ type targets =
 | Split
 
 val route : int -> int -> int -> targets
+
+type triple_targets =
+| All_lower
+| All_upper
+| Pair_lower
+| Pair_upper
+
+val route_three : int -> int -> int -> int -> triple_targets

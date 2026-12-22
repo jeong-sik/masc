@@ -31,3 +31,6 @@ Print Assumptions Composition.observed_coverage_after_batching.
 Print Assumptions median_precedes_tail.
 Print Assumptions nearest_even.
 Print Assumptions scaled_boundary.
+Print Assumptions observed_cutoffs.
+Print Assumptions route_three_bounds.
+Print Assumptions three_positions_preserved.

@@ -24,7 +24,10 @@ val default_window : int
 
 val create : ?interval_s:float -> ?window:int -> unit -> t
 (** [create ()] is an empty ring that has not started a probe.
-    @raise Invalid_argument when [interval_s] or [window] is not positive. *)
+    The period uses [Mtime.Span.of_float_ns] and truncates fractions of a
+    nanosecond. The reported interval is the period used by the clock.
+    @raise Invalid_argument if the interval does not convert to a positive
+    span, or if [window] is not positive. *)
 
 val global : t
 (** The process-wide probe the server starts on its main domain. *)
@@ -89,9 +92,10 @@ val start : sw:Eio.Switch.t -> mono_clock:_ Eio.Time.Mono.t -> t -> unit
 
 module For_testing : sig
   val record : t -> lag_s:float -> unit
-  (** Store one sample in seconds into a ring no probe has started. *)
+  (** Store one sample in seconds into a ring no probe has started.
+      Negative, nonfinite or out-of-clock-range inputs leave the ring alone. *)
 
   val record_lag_ms : t -> float -> unit
-  (** Store one sample in milliseconds (clamped at [0.0]) into a ring no probe
-      has started. *)
+  (** Store a finite millisecond sample (clamped at [0.0]) into a ring no
+      probe has started. Out-of-clock-range samples are ignored. *)
 end

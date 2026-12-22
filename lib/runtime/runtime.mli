@@ -347,13 +347,15 @@ val startup_degradation_to_string : startup_degradation -> string
 val startup_degradation_to_yojson :
   exact_slots:exact_slot_degradation ->
   exact_registry_stale:exact_output_registry_stale option ->
+  passed_over:Runtime_config_error.order_refusal list ->
   startup_degradation option ->
   Yojson.Safe.t
 (** The one startup report health, the runtime inventory and the dashboard
-    read. Catalog-missing bindings and exact slots without a body deadline
-    both make it [degraded]; the gaps and the lanes they empty are listed in
-    every shape, and [status_reasons]/[operator_action_reasons] name every
-    cause present. *)
+    read. Catalog-missing bindings, exact slots without a body deadline, the
+    steps the server goes past and the service tables nobody reads each make it
+    [degraded]; the gaps, the lanes they empty, the steps and the tables are
+    listed in every shape, and [status_reasons]/[operator_action_reasons] name
+    every cause present. *)
 
 val load_list :
   config_path:string
@@ -632,8 +634,16 @@ val exact_slot_body_deadline_gaps : unit -> exact_slot_body_deadline_gap list
     refuse the file for them; the exact-output registry leaves them out. *)
 
 val steps_passed_over : unit -> Runtime_config_error.order_refusal list
-(** The steps of [\[runtime.orders\]] the loaded file asks for and this server
-    goes past, because its catalog says they cannot run. *)
+(** What the loaded file asks for and the turns and jobs of this server go past:
+    the steps its catalog says cannot run, and the tables of services nobody
+    knows. The steps of a job that is off are not here. *)
+
+val startup_report_to_yojson : unit -> Yojson.Safe.t
+(** {!startup_degradation_to_yojson} of the file this server runs on. *)
+
+val jobs : unit -> Runtime_schema.exact_output_lane_decl list
+(** The internal jobs of the loaded file. A job does not call the runtimes of a
+    step whose model cannot do it. *)
 
 val runtimes_and_media : unit -> t list * Runtime_schema.media_overrides
 (** Atomically consistent snapshot of configured runtimes plus optional
@@ -674,8 +684,9 @@ type dashboard_runtime_resolved_snapshot =
   ; rs_source : (config_source_revision * Runtime_schema.config) option
       (** The configuration as the file writes it, with the revision of the
           text it was read from. [None] before one is loaded. *)
-  ; rs_steps_passed_over : Runtime_config_error.order_refusal list
-      (** {!steps_passed_over}. *)
+  ; rs_order_refusals : Runtime_config_error.order_refusal list
+      (** {!steps_passed_over}, and what would keep a job that is off from
+          running. *)
   ; rs_resolve_assignment : string ->
       [ `Lane of Runtime_lane.t | `Unavailable of missing_catalog_model | `Missing ]
   }
@@ -1078,6 +1089,8 @@ type models_edit =
   ; unapplied : string list
     (** What the file says and the running exact-output registry does not
         follow, in words. *)
+  ; before : Runtime_schema.config
+  ; after : Runtime_schema.config  (** The settings as the file now says them. *)
   }
 
 type models_edit_error =
@@ -1095,6 +1108,41 @@ val edit_models :
 (** Make every change or none, and commit the text as {!save_config_text}
     does. Read, comparison and commit share the config write lock. No change
     at all loads the file as it is now, so an edit made by hand takes effect. *)
+
+val connect_account :
+  ?runtime_config_path:string ->
+  expected_source_revision:string ->
+  (Runtime_schema.config ->
+  (Runtime_models_edit.connection, Runtime_models_edit.refusal list) result) ->
+  (models_edit * Runtime_schema.provider, models_edit_error) result
+(** {!edit_models} for an account the file does not have, which it answers
+    with. The account is made from the settings read under the lock, so its
+    name is free there. *)
+
+type asked_step =
+  { account : string  (** The account the step calls first. *)
+  ; runtime : t  (** Of that call alone, to ask it once. *)
+  ; in_use : t list
+    (** The loaded runtimes by which the orders, the jobs and the media seats
+        of the file call the account for the same step. An order with a window
+        of its own calls it by another id than the step alone has, and keeps
+        its own mark of what the account last did. *)
+  }
+
+type unasked_step =
+  | Cannot_be_asked of Runtime_models_edit.refusal list
+  | Key_unreadable of
+      { account : string
+      ; reason : string
+      }  (** The file that holds the key of the account cannot be read. *)
+
+val runtime_of_step :
+  content:string ->
+  Runtime_schema.config ->
+  Runtime_schema.order_step ->
+  (asked_step, unasked_step) result
+(** What it takes to ask a step. The file, [content] and what the loader reads
+    of it, need not hold the step; nothing is written or published. *)
 
 val set_api_concurrency_if_revision :
   ?runtime_config_path:string ->

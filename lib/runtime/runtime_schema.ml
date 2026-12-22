@@ -558,6 +558,12 @@ let thinking_request (model : model_spec) =
   | As_supported -> model.thinking_support
 ;;
 
+let stated_thinking (model : model_spec) =
+  match model.thinking_control with
+  | Switched on -> Some on
+  | Uncontrolled | As_supported -> None
+;;
+
 (** {1 Layer 3: Binding — provider × model} *)
 
 type cache_retention =
@@ -850,9 +856,35 @@ let exact_lane_table_name owner =
 
 let exact_lane_slots_key = "slots"
 
+(** What [\[runtime.media\]] names a model for. *)
+type media_seat =
+  | Reads_images
+  | Makes_images
+[@@deriving show, eq, enumerate]
+
+let media_table_path = [ Runtime_toml_namespace.(key Runtime); "media" ]
+
+let media_seat_key = function
+  | Reads_images -> "vision_reader"
+  | Makes_images -> "image_generator"
+;;
+
+(** Where the file writes steps. A media seat holds one step. *)
+type step_place =
+  | Order of string
+  | Job of exact_lane_owner
+  | Seat of media_seat
+[@@deriving show, eq]
+
+type job_steps =
+  | Own of answered_step list
+  | Follows_default of order
+[@@deriving show, eq]
+
 type exact_output_lane_decl =
   { owner : exact_lane_owner
   ; enabled : bool
+  ; steps : job_steps
   ; slot_ids : string list
   ; max_output_tokens : int option
   ; thinking : bool option
@@ -860,6 +892,34 @@ type exact_output_lane_decl =
        lane; [None] keeps each slot's own catalog default. *)
   }
 [@@deriving show, eq]
+
+let unstated_job lane =
+  { owner = Builtin lane
+  ; enabled = true
+  ; steps = Own []
+  ; slot_ids = []
+  ; max_output_tokens = None
+  ; thinking = None
+  }
+;;
+
+type named_models =
+  | Steps of answered_step list
+  | Runtime_ids of string list
+  | No_model
+
+let models_of_job (job : exact_output_lane_decl) =
+  match job.steps, job.slot_ids with
+  | (Own (_ :: _ as steps) | Follows_default { steps; _ }), _ -> Steps steps
+  | Own [], (_ :: _ as ids) -> Runtime_ids ids
+  | Own [], [] -> No_model
+;;
+
+let follows_default (job : exact_output_lane_decl) =
+  match job.steps with
+  | Follows_default (_ : order) -> true
+  | Own (_ : answered_step list) -> false
+;;
 
 (** {1 Top-level config}
 
@@ -923,13 +983,32 @@ type media_reader_decl =
 type media_overrides =
   { vision_reader : string option
   ; image_generator : string option
+  ; steps : (media_seat * answered_step) list
   }
 [@@deriving show, eq]
 
 let empty_media_overrides =
   { vision_reader = None
   ; image_generator = None
+  ; steps = []
   }
+;;
+
+let runtime_of_seat (media : media_overrides) = function
+  | Reads_images -> media.vision_reader
+  | Makes_images -> media.image_generator
+;;
+
+let models_of_seat (media : media_overrides) seat =
+  let step =
+    List.find_map
+      (fun (known, step) -> if equal_media_seat known seat then Some step else None)
+      media.steps
+  in
+  match step, runtime_of_seat media seat with
+  | Some step, (Some _ | None) -> Steps [ step ]
+  | None, Some id -> Runtime_ids [ id ]
+  | None, None -> No_model
 ;;
 
 type config =
@@ -1000,6 +1079,30 @@ type config =
 
 (** {1 Lookups} *)
 
+let same_question (left : order_step) (right : order_step) =
+  equal_order_step { left with accounts = None } { right with accounts = None }
+;;
+
+let steps_by_place (cfg : config) =
+  List.map (fun (order : order) -> Order order.id, order.steps) cfg.orders.declared
+  @ List.filter_map
+      (fun (job : exact_output_lane_decl) ->
+         match job.steps with
+         | Own steps -> Some (Job job.owner, steps)
+         | Follows_default (_ : order) -> None)
+      cfg.exact_output_lane_decls
+  @ List.map (fun (seat, step) -> Seat seat, [ step ]) cfg.media.steps
+;;
+
+let is_job_turned_off jobs = function
+  | Job owner ->
+    List.exists
+      (fun (job : exact_output_lane_decl) ->
+         (not job.enabled) && equal_exact_lane_owner job.owner owner)
+      jobs
+  | Order _ | Seat _ -> false
+;;
+
 let provider_of_id (cfg : config) (id : string) : provider option =
   List.find_opt (fun (p : provider) -> String.equal p.id id) cfg.providers
 ;;
@@ -1028,4 +1131,18 @@ let exec_ssh_endpoint_note (cfg : config) (name : string) : string option =
     writer and account verification clients. *)
 let binding_key (b : binding) : string =
   Runtime_binding_key.make ~provider_id:b.provider_id ~model_id:b.model_id
+;;
+
+let alone (config : config) provider binding : config =
+  { config with
+    providers = [ provider ]
+  ; bindings = [ binding ]
+  ; default_runtime_id = Some (binding_key binding)
+  ; spare_lane_id = None
+  ; keeper_assignments = []
+  ; media = empty_media_overrides
+  ; orders = no_orders
+  ; lane_decls = []
+  ; exact_output_lane_decls = []
+  }
 ;;

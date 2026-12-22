@@ -20,23 +20,38 @@ let parse_terminal_size = function
      | None -> Error "terminal_size must be positive, fit the PTY, and contain at most 65536 cells.")
   | Some _ -> Error "terminal_size must contain integer rows and columns."
 
+(* Whom a login signs in. *)
+type subject =
+  | Row of { integration_id : string; expected_scope_id : string option }
+    (** The account a row of the setup inventory stands for. *)
+  | New_account of Runtime_service.t
+    (** An account of a model service that no provider declares yet, whatever
+        the names the declared ones have. *)
+
 let parse body =
   try
     match Yojson.Safe.from_string body with
     | `Assoc fields when List.length fields = List.length (List.sort_uniq String.compare (List.map fst fields))
-      && List.for_all (fun (key, _) -> List.mem key ["integration_id"; "terminal_size"; "expected_scope_id"]) fields ->
-      (match List.assoc_opt "integration_id" fields with
-       | Some (`String integration_id) when String.trim integration_id <> "" ->
-         let* terminal_size = parse_terminal_size (List.assoc_opt "terminal_size" fields) in
-         let* expected_scope_id =
-           match List.assoc_opt "expected_scope_id" fields with
-           | None -> Ok None
-           | Some (`String id) when id <> "" && String.trim id = id -> Ok (Some id)
-           | Some _ -> Error "expected_scope_id must name the selected operator account."
-         in
-         Ok (integration_id, terminal_size, expected_scope_id)
-       | Some _ | None -> Error "integration_id is required.")
-    | _ -> Error "Expected integration_id with optional terminal_size and expected_scope_id."
+      && List.for_all
+           (fun (key, _) ->
+             List.mem key ["integration_id"; "service"; "terminal_size"; "expected_scope_id"])
+           fields ->
+      let* terminal_size = parse_terminal_size (List.assoc_opt "terminal_size" fields) in
+      let* expected_scope_id =
+        match List.assoc_opt "expected_scope_id" fields with
+        | None -> Ok None
+        | Some (`String id) when id <> "" && String.trim id = id -> Ok (Some id)
+        | Some _ -> Error "expected_scope_id must name the selected operator account."
+      in
+      (match
+         List.assoc_opt "integration_id" fields, List.assoc_opt "service" fields, expected_scope_id
+       with
+       | Some (`String integration_id), None, _ when String.trim integration_id <> "" ->
+         Ok (Row { integration_id; expected_scope_id }, terminal_size)
+       | None, Some (`String service), None when String.trim service <> "" ->
+         Ok (New_account (Runtime_service.of_name service), terminal_size)
+       | _ -> Error "integration_id is required, or service for a new account.")
+    | _ -> Error "Expected integration_id or service, with optional terminal_size and expected_scope_id."
   with Yojson.Json_error _ -> Error "Invalid login request."
 
 let session_status = function
@@ -109,21 +124,46 @@ let ambient_home_refused =
    who runs the server. That user signs in with the client at a terminal of this \
    machine. To add an account, log in through the client's own row."
 
+(* The host store of an ACP client holds one login, so a login of a new account
+   would sign the one that is connected in as somebody else. *)
+let account_on_the_one_login (config : Runtime_schema.config) client =
+  List.find_opt
+    (fun provider ->
+      Client.of_service (Runtime_schema.service_of_provider provider) = Some client)
+    config.providers
+
+let one_login_refused (holder : Runtime_schema.provider) =
+  Printf.sprintf
+    "This client keeps one login on a computer, and the account \"%s\" is connected on it. \
+     To change who is signed in, log in again on that account."
+    holder.display_name
+
 (* Which account a login signs in to. An operator's login through a provider
    runtime.toml declares is the account of that provider: the home it
    declares, or the host store of an ACP client. A provider that declares no
    home uses the sign-in of the server's user, which this login does not
    change. A login through a client row of the inventory, which no provider
    declares, makes a new account. A person always makes a new account. *)
-let account_of owner (config : Runtime_schema.config) ~integration_id client =
+let account_of owner (config : Runtime_schema.config) subject client =
   match owner with
   | Operator _ ->
-    let declared = Runtime_schema.provider_of_id config integration_id in
-    Client.operator_account ~declared client
-    |> Result.map_error (function
-      | Client.Inherited_home -> ambient_home_refused
-      | Client.Unsupported_connection ->
-        Server_runtime_setup_actions.error_message Unsupported_connection)
+    let declared = match subject with
+      | Row { integration_id; expected_scope_id = _ } ->
+        Runtime_schema.provider_of_id config integration_id
+      | New_account _ -> None in
+    let* account =
+      Client.operator_account ~declared client
+      |> Result.map_error (function
+        | Client.Inherited_home -> ambient_home_refused
+        | Client.Unsupported_connection ->
+          Server_runtime_setup_actions.error_message Unsupported_connection) in
+    (match declared, account with
+     | None, Client.Host_store ->
+       (match account_on_the_one_login config client with
+        | Some holder -> Error (one_login_refused holder)
+        | None -> Ok account)
+     | None, (New_home | Declared_home _)
+     | Some _, (New_home | Declared_home _ | Host_store) -> Ok account)
   | Person _ ->
     match client with
     | Client.Codex | Client.Claude -> Ok Client.New_home
@@ -199,23 +239,25 @@ let account_of_row (config : Runtime_schema.config) ~integration_id =
    nothing about credits or a usage window, so those refusals wait for an
    answered call. A person's login and a login through a client row make a new
    home, and an ACP client reports no account. *)
-let note_signed_in owner config ~integration_id ~asked_at (observed : Client.observation) =
-  match owner, observed with
-  | Operator _, Authenticated ->
+let note_signed_in owner config subject ~asked_at (observed : Client.observation) =
+  match owner, subject, observed with
+  | Operator _, Row { integration_id; expected_scope_id = _ }, Authenticated ->
     Option.iter
       (fun scope -> Runtime_credential_refusal.note_answered_at ~answered_at:asked_at ~scope)
       (account_of_row config ~integration_id)
-  | Operator _, Login_completed | Person _, (Authenticated | Login_completed) -> ()
+  | Operator _, New_account _, Authenticated
+  | Operator _, (Row _ | New_account _), Login_completed
+  | Person _, (Row _ | New_account _), (Authenticated | Login_completed) -> ()
 
 (* Runtime accounts may still describe an older in-memory configuration
    when the provider has changed on disk. Bind an account-row request to
    the selected location before resolving any executable or starting login. *)
-let check_selection ~owner ~config ~integration_id expected_scope_id =
-  match owner, expected_scope_id with
-  | (Operator _ | Person _), None -> Ok ()
-  | Person _, Some _ ->
+let check_selection ~owner ~config subject =
+  match owner, subject with
+  | (Operator _ | Person _), (New_account _ | Row { expected_scope_id = None; _ }) -> Ok ()
+  | Person _, Row { expected_scope_id = Some _; _ } ->
     Error (`Bad_request, "An operator account cannot select a personal login.")
-  | Operator _, Some expected ->
+  | Operator _, Row { integration_id; expected_scope_id = Some expected } ->
     let current =
       Option.map Runtime_quota_window.scope_id (account_of_row config ~integration_id)
     in
@@ -234,29 +276,36 @@ let start ~owner ~base_path ~body request reqd =
     status, error_message error
   in
   let prepared =
-    let* integration_id, terminal_size, expected_scope_id = parse body |> Result.map_error bad_request in
+    let* subject, terminal_size = parse body |> Result.map_error bad_request in
     let* config = Server_runtime_setup_actions.config ~base_path
       |> Result.map_error target_error in
-    let* () = check_selection ~owner ~config ~integration_id expected_scope_id in
-    let* target = match owner with
-      | Person _ ->
+    let* () = check_selection ~owner ~config subject in
+    let* target = match owner, subject with
+      | Person _, New_account _ -> Error (bad_request "integration_id is required.")
+      | Person _, Row { integration_id; expected_scope_id = _ } ->
         Person_login_target.person_target config ~integration_id
         |> Result.map_error (function
           | Person_login_target.No_login error -> target_error error
           | Person_login_target.(Invalid_integration | Not_declared
             | Host_keyring_without_owner _) as refusal ->
             bad_request (Person_login_target.person_refusal_message refusal))
-      | Operator _ ->
+      | Operator _, Row { integration_id; expected_scope_id = _ } ->
         Server_runtime_setup_actions.login_target_of_config config ~integration_id
+        |> Result.map_error target_error
+      | Operator _, New_account service ->
+        Server_runtime_setup_actions.login_target_of_service service
         |> Result.map_error target_error in
     let Server_runtime_setup_actions.{client; cli_path; spawn_path} = target in
-    let* selection = account_of owner config ~integration_id client |> Result.map_error bad_request in
-    Ok (config, integration_id, client, cli_path, spawn_path, selection, terminal_size)
+    let* selection = account_of owner config subject client |> Result.map_error bad_request in
+    Ok (config, subject, client, cli_path, spawn_path, selection, terminal_size)
   in
   match prepared, Eio_context.get_env_opt () with
   | Error (status, message), _ -> respond ~status ~request reqd message
   | Ok _, None -> respond ~status:`Service_unavailable ~request reqd "Login requires the server process environment."
-  | Ok (config, integration_id, client, cli_path, spawn_path, selection, terminal_size), Some env ->
+  | Ok (config, subject, client, cli_path, spawn_path, selection, terminal_size), Some env ->
+    let integration_id = match subject with
+      | Row { integration_id; expected_scope_id = _ } -> integration_id
+      | New_account service -> Runtime_service.name service in
     (* Two logins of one declared home share a key, so the second is refused
        while the first runs. A new home has no home yet to share; its key is
        bound to the home once [Client.prepare] makes it. *)
@@ -376,7 +425,7 @@ let start ~owner ~base_path ~body request reqd =
                      detail of a verification does ([log_detail]). *)
                   Log.Server.warn "Setup login %s was not confirmed: %s" (Session.id session) detail;
                   Receipt.Failed, "The official client did not confirm the selected account. Retry login or verify the account.") in
-                note_signed_in owner config ~integration_id ~asked_at observed;
+                note_signed_in owner config subject ~asked_at observed;
                 let* account = finish owner ~client ~base_path ~integration_id ~cli_path
                     ~login_id:(Session.id session) home
                   |> Result.map_error (fun message -> Receipt.Failed, message) in

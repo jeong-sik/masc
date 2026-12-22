@@ -51,6 +51,7 @@ let project lanes =
 let lane slot_ids : Runtime_schema.exact_output_lane_decl =
   { owner = Option.get (Runtime_schema.exact_lane_owner_of_key (Masc.Hitl_summary_worker.lane_id))
   ; enabled = true
+  ; steps = Own []
   ; slot_ids
   ; max_output_tokens = Some 4_096; thinking = None
   }

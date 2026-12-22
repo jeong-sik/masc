@@ -1,5 +1,6 @@
 module Usage = Runtime_provider_usage_window
 module Email = Runtime_account_email
+module Known = Runtime_model_services
 
 type billing =
   | Subscription
@@ -34,22 +35,30 @@ type account =
   ; account_fact_noted_at : float option
   ; usage : usage list
   ; max_concurrent : int option
+  ; lists_models : bool
   }
 
 type t =
   { service : Runtime_service.t
+  ; label : string
   ; start : Runtime_lane.order
   ; accounts : account list
   ; undecided : bool
   ; offers : Runtime_model_offers.t list
   }
 
+let is_paid_by_plan (known : Known.t option) =
+  match known with
+  | Some { way = Login | Key { billing = Subscription; _ }; _ } -> true
+  | Some { way = Key { billing = Per_use; _ } | Open; _ } | None -> false
+;;
+
 (* A client given a key of its own spends that key, not the login of its
    home. *)
-let billing_of (provider : Runtime_schema.provider) login =
+let billing_of known (provider : Runtime_schema.provider) login =
   match provider.transport, provider.credentials, login with
   | Http _, _, _ when Runtime_instance.is_local_provider provider -> Local
-  | Http _, (Some _ | None), _ -> Api_key
+  | Http _, (Some _ | None), _ -> if is_paid_by_plan known then Subscription else Api_key
   | Cli _, _, Some (Error Email.Environment_credential) -> Api_key
   | Cli _, Some (Env _ | Inline _), _ -> Api_key
   | ( Cli _
@@ -131,13 +140,46 @@ let is_undecided : Runtime_schema.service_accounts -> bool = function
 
 let place_of names name = List.find_index (String.equal name) names
 
+let in_catalog (service : Runtime_service.t) =
+  match service with
+  | Claude_code | Codex | Acp _ -> true
+  | Http name -> Option.is_some (Agent_core.Provider_runtime_binding.find name)
+;;
+
+(* The services file leaves out some of the services the catalog knows. A server
+   connected by its address is in neither, and is called what its account is
+   called. *)
+let label_of known (service : Runtime_service.t) accounts =
+  match known, accounts with
+  | Some (row : Known.t), _ -> row.label
+  | None, (account : account) :: _ when not (in_catalog service) -> account.label
+  | None, ([] | _ :: _) ->
+    (match Runtime_service.label service with
+     | Some label -> label
+     | None ->
+       Runtime_http_provider_addition.display_name_of_catalog_id (Runtime_service.name service))
+;;
+
+type logins = (string * (Email.account, Email.missing) result) list
+
+let logins providers =
+  Email.observe_providers ~read:Email.read_account providers
+  |> List.map (fun ({ integration_id; email } : Email.account Email.observation) ->
+    integration_id, email)
+;;
+
+let signed_in_as (logins : logins) login =
+  List.filter_map
+    (fun (account, read) ->
+       match read with
+       | Ok { Email.login = Some theirs; _ } when Email.same_login login theirs -> Some account
+       | Ok _ | Error _ -> None)
+    logins
+;;
+
 let load ~now (config : Runtime_schema.config) =
   let snapshot = Llm_provider.Catalog_snapshot.current () in
-  let logins =
-    Email.observe_providers ~read:Email.read_account config.providers
-    |> List.map (fun ({ integration_id; email } : Email.account Email.observation) ->
-      integration_id, email)
-  in
+  let logins = logins config.providers in
   let known = (Runtime_accounts_view.load ~now).accounts in
   let read_of name =
     List.find_opt
@@ -148,31 +190,20 @@ let load ~now (config : Runtime_schema.config) =
            account.providers)
       known
   in
-  let identity name =
-    match List.assoc_opt name logins with
-    | Some (Ok { Email.login; _ }) -> login
-    | Some (Error _) | None -> None
-  in
   let same_login_as name =
-    match identity name with
-    | None -> []
-    | Some login ->
-      List.filter_map
-        (fun (other, _) ->
-           match identity other with
-           | Some theirs when (not (String.equal other name)) && Email.same_login login theirs ->
-             Some other
-           | Some _ | None -> None)
-        logins
+    match List.assoc_opt name logins with
+    | Some (Ok { Email.login = Some login; _ }) ->
+      List.filter (fun other -> not (String.equal other name)) (signed_in_as logins login)
+    | Some (Ok { Email.login = None; _ } | Error _) | None -> []
   in
-  let account_of places (provider : Runtime_schema.provider) =
+  let account_of known places (provider : Runtime_schema.provider) =
     let login = List.assoc_opt provider.id logins in
     let read = read_of provider.id in
     { name = provider.id
     ; label = provider.display_name
     ; place = place_of places provider.id
     ; enabled = provider.enabled
-    ; billing = billing_of provider login
+    ; billing = billing_of known provider login
     ; login =
         (match login with
          | Some (Ok { Email.email; _ }) -> Some (Email.to_string email)
@@ -187,24 +218,29 @@ let load ~now (config : Runtime_schema.config) =
         Option.fold read ~none:[] ~some:(fun (account : Runtime_accounts_view.account) ->
           usage_of ~now account.usage)
     ; max_concurrent = provider.max_concurrent
+    ; lists_models = Result.is_ok (Runtime_model_discovery.connection_of_provider provider)
     }
   in
   List.map
     (fun (service : Runtime_schema.service) ->
+       let known = Known.find service.name in
        let places = in_order service.accounts in
        let placed, apart =
          List.filter
            (fun provider ->
               Runtime_service.equal (Runtime_schema.service_of_provider provider) service.name)
            config.providers
-         |> List.map (account_of places)
+         |> List.map (account_of known places)
          |> List.partition (fun account -> Option.is_some account.place)
        in
+       let accounts =
+         List.sort (fun left right -> Option.compare Int.compare left.place right.place) placed
+         @ apart
+       in
        { service = service.name
+       ; label = label_of known service.name accounts
        ; start = service.start
-       ; accounts =
-           List.sort (fun left right -> Option.compare Int.compare left.place right.place) placed
-           @ apart
+       ; accounts
        ; undecided = is_undecided service.accounts
        ; offers = Runtime_model_offers.of_service snapshot service
        })

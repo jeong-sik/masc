@@ -211,7 +211,23 @@ let resolve_credential connection =
         Runtime_credential_selection.require_key in
   selected |> Result.map_error (fun _ -> Credential_unavailable)
 
-let discover ~sw ~net connection =
+let connection_of_provider (provider : Runtime_schema.provider) =
+  match provider.transport, Runtime_adapter.http_protocol_metadata provider with
+  | Cli _, (Ok _ | Error _) | Http _, Error _ -> Error Invalid_connection
+  | Http endpoint, Ok (kind, (_ : string)) ->
+    let+ protocol = match kind with
+      | Llm_provider.Provider_kind.OpenAI_compat | Glm -> Ok Openai
+      | Anthropic -> Ok Anthropic
+      | Kimi -> Ok Kimi
+      | Ollama -> Ok Ollama
+      | Gemini -> Error Invalid_connection in
+    let name = Runtime_schema.catalog_provider_id provider in
+    {protocol; endpoint; credential = provider.credentials;
+     provider = (match Agent_core.Provider_runtime_binding.find name with
+       | Some _ -> Named_provider name
+       | None -> Anonymous_endpoint)}
+
+let list_models ~sw ~net connection =
   let* api_key = resolve_credential connection in
   let kind = wire_of_connection connection in
   let headers = Llm_provider.Provider_config.auth_headers_for_kind_and_key
@@ -226,4 +242,6 @@ let discover ~sw ~net connection =
     | Error _ -> Error Request_failed
     | Ok response when response.status >= 200 && response.status < 300 -> Ok response.body
     | Ok response -> Error (Http_error response.status) in
-  discover_with ~get connection |> Result.map to_json
+  discover_with ~get connection
+
+let discover ~sw ~net connection = list_models ~sw ~net connection |> Result.map to_json

@@ -96,24 +96,10 @@ let materialize_single_runtime
   =
   let id = Runtime_schema.binding_key binding in
   let alone =
-    { config with
-      providers =
-        [ { provider with
-            id = provider_id
-          ; account_home
-          ; credentials
-          ; enabled = true
-          }
-        ]
-    ; bindings = [ binding ]
-    ; default_runtime_id = Some id
-    ; spare_lane_id = None
-    ; keeper_assignments = []
-    ; media = Runtime_schema.empty_media_overrides
-    ; orders = Runtime_schema.no_orders
-    ; lane_decls = []
-    ; exact_output_lane_decls = []
-    }
+    Runtime_schema.alone
+      config
+      { provider with id = provider_id; account_home; credentials; enabled = true }
+      binding
   in
   match Runtime.runtimes_of_config alone with
   | Error failure ->

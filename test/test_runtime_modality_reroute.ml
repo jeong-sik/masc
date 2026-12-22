@@ -749,7 +749,7 @@ supports-image-input = true
     let ids = List.map (fun (runtime : Runtime_instance.t) -> runtime.Runtime_instance.id) in
     let runtimes = [ vision "fixture.a"; vision "fixture.b"; vision "fixture.c" ] in
     let with_override =
-      { Runtime_schema.vision_reader = Some "fixture.c"; image_generator = None }
+      { Runtime_schema.empty_media_overrides with vision_reader = Some "fixture.c" }
     in
     check (list string)
       "explicit vision_reader strictly pins to that configured runtime"

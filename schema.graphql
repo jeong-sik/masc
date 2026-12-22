@@ -5223,6 +5223,7 @@ type ModelAccount {
   accountFactNotedAt: Float
   usage: [ModelUsage!]!
   maxConcurrent: Int
+  listsModels: Boolean!
 }
 
 enum ModelBilling {
@@ -5238,6 +5239,68 @@ type ModelCall {
   standing: RuntimeStanding
   lastAnsweredAt: Float
   failedAttempt: RuntimeFailedAttempt
+}
+
+enum ModelConnectBy {
+  LOGIN
+  TERMINAL
+  KEY
+  ADDRESS
+  OPEN
+}
+
+type ModelConnectableService {
+  service: String
+  label: String!
+  billing: ModelBilling!
+  by: ModelConnectBy!
+  command: String
+  installed: Boolean
+  page: String
+  connected: Int!
+  takesAnother: Boolean!
+  suggested: ModelSuggestion
+  offers: [ModelOffer!]!
+}
+
+type ModelConnections {
+  found: [ModelFoundAccount!]!
+  services: [ModelConnectableService!]!
+}
+
+type ModelFoundAccount {
+  service: String!
+  label: String!
+  source: ModelFoundSource!
+  keptLogin: String
+  variable: String
+  login: String
+  sameLoginAs: [String!]!
+}
+
+enum ModelFoundSource {
+  OWN_LOGIN
+  KEPT_LOGIN
+  ENVIRONMENT
+  LOCAL_SERVER
+}
+
+type ModelJob {
+  name: String!
+  required: Boolean!
+  enabled: Boolean!
+  maxOutputTokens: Int
+  followsDefault: Boolean!
+  steps: [ModelStep!]!
+  lacks: ModelJobLack
+  answersNow: ModelPosition
+  resumesAt: Float
+}
+
+enum ModelJobLack {
+  OUTPUT_LIMIT
+  MODEL
+  ABLE_ACCOUNT
 }
 
 type ModelKeeper {
@@ -5264,6 +5327,16 @@ type ModelLastAnswer {
   effort: String
   account: String
   at: Float!
+}
+
+type ModelMediaSeat {
+  seat: ModelMediaSeatKind!
+  step: ModelStep
+}
+
+enum ModelMediaSeatKind {
+  READS_IMAGES
+  MAKES_IMAGES
 }
 
 type ModelOffer {
@@ -5329,6 +5402,8 @@ type ModelSettings {
   orders: [ModelOrder!]!
   services: [ModelService!]!
   keepers: [ModelKeeper!]!
+  jobs: [ModelJob!]!
+  media: [ModelMediaSeat!]!
 }
 
 type ModelSkip {
@@ -5348,6 +5423,11 @@ type ModelStep {
   window: Int
   calls: [ModelCall!]!
   refusal: String
+}
+
+type ModelSuggestion {
+  model: String!
+  effort: String
 }
 
 type ModelUsage {
@@ -6831,6 +6911,7 @@ type Query {
   runtimeDefaults: RuntimeDefaultsSnapshot!
   runtimeResolved: RuntimeResolved!
   modelSettings: ModelSettings!
+  modelConnections: ModelConnections!
   personIntegrations: [PersonIntegration!]!
   personalKeepers: [PersonalKeeper!]!
   providerAccounts: ProviderAccounts!

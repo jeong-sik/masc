@@ -186,7 +186,10 @@ val publish
     rule 3 emptied): that lane is unavailable alone. The registry keeps
     [required_lane_ids] whole, so a replacement requires an excused lane again
     unless it excuses it too.
-    Disabled declarations retain their candidates and may be empty. Blank
+    Disabled declarations retain their candidates and may be empty. An enabled
+    one that names neither slots nor steps is an [Empty_lane]. One whose steps
+    no account answers has no slot; it is published, and {!resolve_lane} finds
+    nothing to run in it. Blank
     and duplicate candidates are still rejected; live target and thinking
     capability admission apply only when enabled. A required lane cannot be disabled,
     even through [excused_lane_ids].

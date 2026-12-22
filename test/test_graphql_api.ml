@@ -857,6 +857,7 @@ let test_permission_set_narrowing_denies_reads () =
     ; ("runtimeConfigRaw", "{ runtimeConfigRaw { path } }")
     ; ("runtimeAccounts", "{ runtimeAccounts { label } }")
     ; ("modelSettings", "{ modelSettings { generatedAt } }")
+    ; ("modelConnections", "{ modelConnections { found { label } } }")
     ; ( "verificationEvidence"
       , "{ verificationEvidence(taskId: \"t\", verificationId: \"v\") { taskId } }" )
     ; ("toolQuality", "{ toolQuality(windowHours: 24.0) { total } }")
@@ -4568,6 +4569,7 @@ let test_runtime_defaults_query () =
     ; ("runtimeConfigRaw", "{ runtimeConfigRaw { path } }")
     ; ("runtimeAccounts", "{ runtimeAccounts { label } }")
     ; ("modelSettings", "{ modelSettings { generatedAt } }")
+    ; ("modelConnections", "{ modelConnections { found { label } } }")
     ; ( "verificationEvidence"
       , "{ verificationEvidence(taskId: \"t\", verificationId: \"v\") { taskId } }" )
     ; ("toolQuality", "{ toolQuality(windowHours: 24.0) { total } }")

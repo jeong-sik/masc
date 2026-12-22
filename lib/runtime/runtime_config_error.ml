@@ -62,7 +62,7 @@ type thinking_request_refusal =
   ; reason : string
   }
 
-(* One declared [slots] entry that names an official client whose binding
+(* One runtime an exact lane walks that is an official client whose account
    declares no seats. [Keeper_lane_cli_oneshot.run] starts one client process
    per call and no provider stops an overflow, so the lane walks a CLI slot
    only by its declared seats. A load-time gap of the same shape as
@@ -80,7 +80,15 @@ type spare_lane_refusal =
   | Spare_names_exact_lane
   | Spare_names_runtime
 
-(* What a step of an order asks for that its service cannot do. *)
+type unfit =
+  | Answer_form_unstated of string list
+  | Service_does_no_jobs
+  | Cannot_judge of string
+  | Reads_no_images
+  | Makes_no_images
+
+(* What a step asks for that its service cannot do, or what its place asks for
+   that the model cannot. *)
 type step_fault =
   | Unknown_service
   | Unknown_window
@@ -90,11 +98,16 @@ type step_fault =
       ; floor : int
       }
   | Request_refused of string
+  | Unfit of unfit
 
 type order_refusal =
   | Service_table_unknown of Runtime_service.t
+  | Job_unanswered of
+      { owner : Runtime_schema.exact_lane_owner
+      ; waiting : Runtime_service.t list
+      }
   | Step_refused of
-      { order : string
+      { place : Runtime_schema.step_place
       ; index : int
       ; step : Runtime_schema.order_step
       ; fault : step_fault
@@ -208,15 +221,64 @@ let exact_slot_body_deadline_gap_to_yojson (gap : exact_slot_body_deadline_gap) 
 
 let max_concurrent_key = Runtime_number_key.(name Max_concurrent)
 
+let error_of_undeclared_seats
+    ({ owner; slot_id; provider_id } : exact_lane_cli_slot_seats_undeclared)
+  : Runtime_toml.parse_error
+  =
+  { path =
+      Runtime_toml_base.dotted
+        [ Runtime_toml_namespace.(path Providers) provider_id; max_concurrent_key ]
+  ; message =
+      Printf.sprintf
+        "[%s] calls %S, which starts a client of this account each time, and no provider stops \
+         too many at once; state %s = <seats>"
+        (Runtime_schema.exact_lane_table_name owner)
+        slot_id
+        max_concurrent_key
+  }
+;;
+
+let error_of_absent_deadline (gap : exact_slot_body_deadline_gap) : Runtime_toml.parse_error =
+  { path =
+      Runtime_toml_base.dotted
+        [ Runtime_toml_namespace.(path Providers) gap.provider_id
+        ; Runtime_schema.exact_body_timeout_s_key
+        ]
+  ; message =
+      Printf.sprintf
+        "[%s] calls %S, and nothing ends a request of this account that is never answered; state \
+         %s = <seconds>"
+        (Runtime_schema.exact_lane_table_name gap.owner)
+        gap.slot_id
+        Runtime_schema.exact_body_timeout_s_key
+  }
+;;
+
 let error_of_order_refusal refusal : Runtime_toml.parse_error =
   let nobody = "no account answers for it, and the catalog has no provider of that name" in
   match refusal with
   | Service_table_unknown service ->
     { path = Runtime_toml_services.service_path service; message = nobody }
-  | Step_refused { order; index; step; fault } ->
-    let path = Runtime_toml_orders.step_path ~order index in
+  | Job_unanswered { owner; waiting } ->
+    { path = Runtime_toml_orders.place_path (Runtime_schema.Job owner)
+    ; message = Runtime_toml_orders.nobody_answers waiting
+    }
+  | Step_refused { place; index; step; fault } ->
+    let path = Runtime_toml_orders.step_path place index in
     let key name = Runtime_toml_base.dotted [ path; name ] in
     let service = Runtime_service.name step.service in
+    let does_no_images ~what ~stated_by : Runtime_toml.parse_error =
+      { path = key Runtime_toml_orders.model_key
+      ; message =
+          Printf.sprintf
+            "nothing says %S %s images at %s; if it does, state capabilities.%s = true in [%s]"
+            step.model
+            what
+            service
+            stated_by
+            (Runtime_toml_services.model_path step.service step.model)
+      }
+    in
     (match fault with
      | Unknown_service -> { path = key Runtime_toml_orders.service_key; message = nobody }
      | Unknown_window ->
@@ -265,7 +327,32 @@ let error_of_order_refusal refusal : Runtime_toml.parse_error =
               | Some _ -> Runtime_toml_orders.effort_key
               | None -> Runtime_toml_orders.thinking_key)
        ; message = reason
-       })
+       }
+     | Unfit (Answer_form_unstated keys) ->
+       { path = key Runtime_toml_orders.model_key
+       ; message =
+           Printf.sprintf
+             "an internal job asks for its answer in a stated form, and nothing says whether %S \
+              gives one at %s; state %s in [%s]"
+             step.model
+             service
+             (String.concat ", " keys)
+             (Runtime_toml_services.model_path step.service step.model)
+       }
+     | Unfit Service_does_no_jobs ->
+       { path = key Runtime_toml_orders.service_key
+       ; message =
+           Printf.sprintf
+             "an internal job asks for its answer in a stated form, and the catalog has no \
+              provider to say how %s takes one"
+             service
+       }
+     | Unfit (Cannot_judge reason) ->
+       { path = key Runtime_toml_orders.model_key; message = reason }
+     | Unfit Reads_no_images ->
+       does_no_images ~what:"reads" ~stated_by:Runtime_toml_models.supports_image_input_key
+     | Unfit Makes_no_images ->
+       does_no_images ~what:"makes" ~stated_by:Runtime_toml_models.supports_image_output_key)
 ;;
 
 let lines_of_errors errors =
@@ -298,7 +385,7 @@ let to_diagnostic_text ~(config_path : string) : load_failure -> string = functi
       (String.concat "\n" dangling)
   | Orders_refused refusals ->
     Printf.sprintf
-      "%s: [runtime.orders] asks for what cannot answer:\n%s"
+      "%s: a step asks for what cannot answer:\n%s"
       config_path
       (lines_of_errors (List.map error_of_order_refusal refusals))
   | Default_runtime_absent ->
@@ -448,20 +535,9 @@ let to_diagnostic_text ~(config_path : string) : load_failure -> string = functi
       (gaps
        |> List.map (fun gap -> "  " ^ exact_slot_body_deadline_gap_to_string gap)
        |> String.concat "\n")
-  | Exact_lane_cli_slot_seats_undeclared { owner; slot_id; provider_id } ->
-    Printf.sprintf
-      "%s: [%s].slots entry %S is an official client of provider %S \
-       whose binding declares no %s. Each call starts a client process on \
-       this machine and nothing stops an overflow, so an Exact lane runs a \
-       CLI slot only within its declared seats: add %s = <seats> to the \
-       binding table of runtime %S"
-      config_path
-      (Runtime_schema.exact_lane_table_name owner)
-      slot_id
-      provider_id
-      max_concurrent_key
-      max_concurrent_key
-      slot_id
+  | Exact_lane_cli_slot_seats_undeclared undeclared ->
+    let { Runtime_toml.path; message } = error_of_undeclared_seats undeclared in
+    Printf.sprintf "%s: %s: %s" config_path path message
 ;;
 
 (* The same account, minus the one part this repository did not write. A parse

@@ -39,6 +39,8 @@ type snapshot =
           Keepers only; a preset saved earlier or by hand may name others. *)
   ; assignments : (string * string) list  (** keeper name, runtime id *)
   ; lanes : lane list
+      (** A job that lists steps is not here, and a restore does not change
+          it: a preset keeps runtime ids. *)
   ; default_revisions : (string * string) list option
       (** Default body SHA-256 by prompt key. [None] means no recorded baseline. *)
   }

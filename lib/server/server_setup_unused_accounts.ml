@@ -14,31 +14,6 @@ let answer ~request reqd json =
 
 let runtime_root ~base_path = Common.masc_dir_from_base_path ~base_path
 
-(* The homes the providers of runtime.toml run on: each [account-home], and
-   for a Codex or Claude Code provider the home its client resolves, which is
-   the inherited CODEX_HOME or CLAUDE_CONFIG_DIR when it declares none. *)
-let declared_homes (config : Runtime_schema.config) =
-  List.concat_map
-    (fun (provider : Runtime_schema.provider) ->
-       let declaration = provider.account_home in
-       let resolved =
-         match Runtime_setup_spec.choice_of_provider provider with
-         | Some Runtime_setup_spec.Codex ->
-           Runtime_official_account.resolve_home ~client:Runtime_official_account.Codex ~declaration
-           |> Result.to_list
-         | Some Runtime_setup_spec.Claude_code ->
-           Runtime_official_account.resolve_home ~client:Runtime_official_account.Claude_code
-             ~declaration
-           |> Result.to_list
-         | Some
-             Runtime_setup_spec.(
-               ( Ollama | Llama_cpp | Vllm | Openai_compatible | Messages | Gemini | Vertex_gemini
-               | Mistral_vibe | Kimi_acp | Antigravity_acp ))
-         | None -> []
-       in
-       Option.to_list declaration @ resolved)
-    config.providers
-
 (* The account homes are read and removed on a system thread, as their
    folder functions ask of a caller in a fiber. *)
 let on_system_thread action = Eio_guard.run_in_systhread ~label:"unused-account-homes" action
@@ -81,7 +56,7 @@ let list ~base_path request reqd =
     let* config = Setup_actions.config ~base_path
       |> Result.map_error Server_setup_account_addition.setup_error in
     on_system_thread (fun () ->
-      Homes.list ~runtime_root:(runtime_root ~base_path) ~declared:(declared_homes config))
+      Homes.list ~runtime_root:(runtime_root ~base_path) ~declared:(Homes.declared config))
     |> Result.map (fun entries -> config, entries)
     |> Result.map_error (fun detail -> refused (Homes.Unreadable detail))
   in
@@ -133,7 +108,7 @@ let remove_under_lock ~runtime_root ~runtime_config_path client ~account_id =
        in
        let* home =
          on_system_thread (fun () ->
-           Homes.unused_home ~runtime_root ~declared:(declared_homes config) client ~account_id)
+           Homes.unused_home ~runtime_root ~declared:(Homes.declared config) client ~account_id)
          |> Result.map_error refused
        in
        let* () =
@@ -208,7 +183,7 @@ let models_client : Runtime_account_home_layout.client -> Runtime_client_models.
 
 let unused_home ~base_path config client ~account_id =
   on_system_thread (fun () ->
-    Homes.unused_home ~runtime_root:(runtime_root ~base_path) ~declared:(declared_homes config) client
+    Homes.unused_home ~runtime_root:(runtime_root ~base_path) ~declared:(Homes.declared config) client
       ~account_id)
   |> Result.map_error refused
 

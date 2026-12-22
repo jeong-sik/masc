@@ -2431,6 +2431,15 @@ status: reference
     빈칸을 더하면 쓰기 전에 거절하고(`Exact_slot_body_deadlines_absent`), 파일에 이미 있던
     빈칸은 막지 않는다. CLI 슬롯에는 해당하지 않는다
     (#38849).
+  - **건너뛴 칸 (`steps_passed_over`)**: 순서, 내부 작업, 미디어 자리에 적힌 칸 가운데 이
+    서버가 부를 수 없는 것. 창을 아무도 모르는 모델, 모델이 안 받는 추론 강도, 그 작업을
+    못 하는 모델이 그렇다. 부팅은 막지 않고 그 칸만 지나가며, 칸마다 WARN 한 줄을 남기고
+    startup report 에 설정 경로와 까닭을 올린다. 답할 칸이 하나도 없는 순서는 부팅이
+    거절하고, 답할 칸이 없는 작업은 그 작업만 멈춘다. 꺼 둔 작업의 칸은 부르는 데가
+    없으므로 적지 않는다.
+  - **안 읽히는 서비스 표 (`service_tables_unread`)**: 계정에도 카탈로그에도 없는 이름으로
+    적은 `[runtime.services.<이름>]`. 거기 적은 계정 순서와 모델 창은 쓰이지 않는다. 부팅은
+    막지 않고 startup report 에 올린다.
   → [Exact_output](../../packages/agent_core/lib/llm_provider/exact_output.mli),
   [Exact_lane_run_registry](../../lib/exact_lane_run_registry.mli),
   [Runtime_exact_lane_backpressure](../../lib/runtime/runtime_exact_lane_backpressure.mli),

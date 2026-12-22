@@ -83,7 +83,7 @@ let assert_below_floor ~expected_order ~expected_model ~expected_window content 
   | Error
       (Runtime_config_error.Orders_refused
          [ Runtime_config_error.Step_refused
-             { order
+             { place = Runtime_schema.Order order
              ; index = _
              ; step
              ; fault =

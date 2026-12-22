@@ -1,6 +1,7 @@
-(* The model settings are changed through the mounted route: who may change
-   them, what the answer holds, and that a refusal leaves the file alone. What
-   each change does to the file is in test_runtime_models_edit. *)
+(* The model settings are changed through the mounted routes: who may change
+   them, what the answer holds, and that a refusal leaves the file and the keys
+   alone. What each change does to the file is in test_runtime_models_edit.
+   The two routes that ask a service itself answer from a stand-in. *)
 
 open Alcotest
 open Masc
@@ -10,6 +11,9 @@ module Json = Yojson.Safe.Util
 let () = Mirage_crypto_rng_unix.use_default ()
 
 let path = "/api/v1/runtime/models"
+let accounts = path ^ "/accounts"
+let asks = path ^ "/check"
+let listed = path ^ "/listed"
 
 (* The second step asks for an effort the catalog does not give the model, as a
    file saved under an older catalog can. *)
@@ -47,8 +51,9 @@ let loopback () =
   | Error `Malformed -> fail "no loopback request authority"
 ;;
 
-(* One request through an HTTP/1 server connection: the status and the JSON. *)
-let post ~router ~headers body =
+(* One request through an HTTP/1 server connection: the head and the body of
+   the answer. [to_the_end] waits for the parts of one that comes in parts. *)
+let exchange ~to_the_end ~path ~router ~headers body =
   let raw_request =
     Printf.sprintf
       "POST %s HTTP/1.1\r\nHost: 127.0.0.1:8935\r\n%sContent-Length: %d\r\n\r\n%s"
@@ -75,6 +80,11 @@ let post ~router ~headers body =
       in
       Httpun.Server_connection.report_write_result connection (`Ok written);
       drain ()
+    | `Yield when to_the_end ->
+      let more, wake = Eio.Promise.create () in
+      Httpun.Server_connection.yield_writer connection (Eio.Promise.resolve wake);
+      Eio.Promise.await more;
+      drain ()
     | `Yield | `Close _ -> ()
   in
   Server_request_authority.with_current (loopback ()) (fun () ->
@@ -86,28 +96,89 @@ let post ~router ~headers body =
   let raw = Buffer.contents output in
   match Astring.String.cut ~sep:"\r\n\r\n" raw with
   | None -> failf "no HTTP answer: %S" raw
-  | Some (head, body) ->
-    int_of_string (List.nth (String.split_on_char ' ' head) 1), Yojson.Safe.from_string body
+  | Some answer -> answer
 ;;
+
+(* The status and the JSON. *)
+let post ?(path = path) ~router ~headers body =
+  let head, body = exchange ~to_the_end:false ~path ~router ~headers body in
+  int_of_string (List.nth (String.split_on_char ' ' head) 1), Yojson.Safe.from_string body
+;;
+
+(* What each event of a stream holds. *)
+let events ~clock ~path ~router ~headers body =
+  let _, stream =
+    Eio.Time.with_timeout_exn clock 30. (fun () ->
+      exchange
+        ~to_the_end:true
+        ~path
+        ~router
+        ~headers:(("Connection", "close") :: headers)
+        body)
+  in
+  List.map Yojson.Safe.from_string (Sse_wire.data_payloads_of_stream stream)
+;;
+
+type route =
+  { fx : Masc_test_rbac_fixture.t
+  ; post : ?path:string -> headers:(string * string) list -> string -> int * Yojson.Safe.t
+  ; events : path:string -> headers:(string * string) list -> string -> Yojson.Safe.t list
+  ; on_disk : unit -> string
+  ; write : string -> unit
+  ; base_path : string
+  ; home : string  (** Where masc keeps what every workspace of the computer shares. *)
+  ; serve : (string -> string -> int * string) -> string
+    (** A server on this computer: what it answers for a path and a body, and
+        its address. *)
+  }
+
+let serving ~sw ~net answer =
+  Eio_context.set_net net;
+  let callback _connection request body =
+    let status, body = answer (Uri.path (Cohttp.Request.uri request)) (Eio.Flow.read_all body) in
+    let headers = Cohttp.Header.of_list [ "content-type", "application/json" ] in
+    Cohttp_eio.Server.respond_string ~headers ~status:(`Code status) ~body ()
+  in
+  let socket =
+    Eio.Net.listen net ~sw ~backlog:8 ~reuse_addr:true (`Tcp (Eio.Net.Ipaddr.V4.loopback, 0))
+  in
+  Eio.Fiber.fork_daemon ~sw (fun () ->
+    Cohttp_eio.Server.run
+      socket
+      (Cohttp_eio.Server.make ~callback ())
+      ~on_error:(fun exn -> fail (Printexc.to_string exn)));
+  match Eio.Net.listening_addr socket with
+  | `Tcp (_, port) -> Printf.sprintf "http://127.0.0.1:%d" port
+  | `Unix _ -> fail "the server has no address"
+;;
+
+let with_variable name value = Masc_test_deps.with_process_env name (Some value)
 
 let with_route use =
   Adopted_workspace.with_adopted None
   @@ fun () ->
   let base_path = Filename.temp_dir "runtime-models-http" "" in
+  let home = Filename.temp_dir "runtime-models-home" "" in
+  with_variable "XDG_CONFIG_HOME" home
+  @@ fun () ->
   let server = Server_auth.For_testing.snapshot_server_state () in
   let runtime = Runtime.For_testing.snapshot () in
+  let context = Eio_context.snapshot_state () in
   Config_dir_resolver.reset ();
   Fun.protect
     ~finally:(fun () ->
+      ignore (Runtime.unpublish_exact_output_registry () : (unit, _) result);
       Runtime.For_testing.restore runtime;
+      Eio_context.restore_state context;
       Server_auth.For_testing.restore_server_state server;
       Config_dir_resolver.reset ();
       Fs_compat.clear_fs ();
-      Fs_compat.remove_tree base_path)
+      List.iter Fs_compat.remove_tree [ base_path; home ])
     (fun () ->
        Eio_main.run
        @@ fun env ->
        Fs_compat.set_fs (Eio.Stdenv.fs env);
+       Eio_context.set_env env;
        Masc_test_rbac_fixture.with_fixture ~base_path
        @@ fun fx ->
        Eio.Switch.run
@@ -117,7 +188,13 @@ let with_route use =
        Server_auth.For_testing.restore_server_state (Some state);
        let config = Config_dir_resolver.runtime_toml_path_for_base_path ~base_path in
        Fs_compat.mkdir_p (Filename.dirname config);
-       Out_channel.with_open_bin config (fun out -> output_string out file);
+       let write text = Out_channel.with_open_bin config (fun out -> output_string out text) in
+       write file;
+       (match Runtime.init_default_degraded_report ~config_path:config with
+        | Ok (Runtime.Initialized | Initialized_degraded _) -> ()
+        | Error error ->
+          failf "the server did not come up: %s" (Runtime.strict_init_error_to_string error));
+       Server_runtime_bootstrap.publish_exact_output_registry ();
        let router =
          Server_routes_http_routes_dashboard.add_routes
            ~sw
@@ -125,18 +202,26 @@ let with_route use =
            (Http.Router.create ())
        in
        use
-         ~fx
-         ~post:(post ~router)
-         ~on_disk:(fun () -> In_channel.with_open_bin config In_channel.input_all))
+         { fx
+         ; post = (fun ?path ~headers body -> post ?path ~router ~headers body)
+         ; events =
+             (fun ~path ~headers body ->
+               events ~clock:(Eio.Stdenv.clock env) ~path ~router ~headers body)
+         ; write
+         ; on_disk = (fun () -> In_channel.with_open_bin config In_channel.input_all)
+         ; base_path
+         ; home
+         ; serve = serving ~sw ~net:(Eio.Stdenv.net env)
+         })
+;;
+
+let revision text =
+  Runtime.(config_source_revision_to_string (config_source_revision_of_text text))
 ;;
 
 let request ~on changes =
   Yojson.Safe.to_string
-    (`Assoc
-       [ ( "expected_revision"
-         , `String Runtime.(config_source_revision_to_string (config_source_revision_of_text on)) )
-       ; "changes", changes
-       ])
+    (`Assoc [ "expected_revision", `String (revision on); "changes", changes ])
 ;;
 
 let cap tokens = Printf.sprintf {|[{"change":"set_context_cap","tokens":%d}]|} tokens
@@ -145,10 +230,13 @@ let code json = Json.(member "code" json |> to_string)
 let texts key json = Json.(member key json |> to_list |> filter_string)
 
 let test_who_may_change_them () =
-  with_route (fun ~fx ~post ~on_disk ->
+  with_route (fun { fx; post; on_disk; _ } ->
     List.iter
       (fun (who, headers, status) ->
          check int who status (fst (post ~headers (request ~on:file (changes (cap 300000)))));
+         List.iter
+           (fun path -> check int (who ^ " at " ^ path) status (fst (post ~path ~headers "{}")))
+           [ accounts; asks; listed ];
          check string (who ^ " changes nothing") file (on_disk ()))
       [ "nobody", [], 401
       ; "a worker", Masc_test_rbac_fixture.worker_headers ~unsafe:true fx, 403
@@ -157,13 +245,12 @@ let test_who_may_change_them () =
 ;;
 
 let test_a_save_answers_with_the_way_back () =
-  with_route (fun ~fx ~post ~on_disk ->
+  with_route (fun { fx; post; on_disk; _ } ->
     let post = post ~headers:(Masc_test_rbac_fixture.admin_headers ~unsafe:true fx) in
     let saved label body =
       let status, answer = post body in
       check int (label ^ ": " ^ Yojson.Safe.to_string answer) 200 status;
-      check string (label ^ " answers with the revision it wrote")
-        Runtime.(config_source_revision_to_string (config_source_revision_of_text (on_disk ())))
+      check string (label ^ " answers with the revision it wrote") (revision (on_disk ()))
         Json.(member "revision" answer |> to_string);
       answer
     in
@@ -190,7 +277,7 @@ let test_a_save_answers_with_the_way_back () =
 ;;
 
 let test_a_refusal_leaves_the_file_alone () =
-  with_route (fun ~fx ~post ~on_disk ->
+  with_route (fun { fx; post; on_disk; _ } ->
     let post = post ~headers:(Masc_test_rbac_fixture.admin_headers ~unsafe:true fx) in
     let refused label ~status ~code:expected body =
       let answered, answer = post body in
@@ -222,6 +309,412 @@ let test_a_refusal_leaves_the_file_alone () =
     | refusals -> failf "%d refusals" (List.length refusals))
 ;;
 
+(* --- Accounts --- *)
+
+let connection ~on fields =
+  Yojson.Safe.to_string (`Assoc (("expected_revision", `String (revision on)) :: fields))
+;;
+
+let gets_in ?service ?label ?call way =
+  let said key = Option.fold ~none:[] ~some:(fun value -> [ key, value ]) in
+  said "service" (Option.map (fun name -> `String name) service)
+  @ said "label" (Option.map (fun label -> `String label) label)
+  @ said "call" call
+  @ [ "with", `Assoc (List.map (fun (key, value) -> key, `String value) way) ]
+;;
+
+let rec files_under directory =
+  Sys.readdir directory
+  |> Array.to_list
+  |> List.concat_map (fun name ->
+    let path = Filename.concat directory name in
+    if Sys.is_directory path then files_under path else [ path ])
+;;
+
+let holding text directory =
+  List.filter
+    (fun path ->
+       String_util.contains_substring (In_channel.with_open_bin path In_channel.input_all) text)
+    (files_under directory)
+;;
+
+let accounts_of text =
+  match Runtime_toml.parse_string text with
+  | Ok config -> List.map (fun (account : Runtime_schema.provider) -> account.id) config.providers
+  | Error _ -> failf "the file does not load:\n%s" text
+;;
+
+(* Posts as the administrator, and what a refused connection leaves. *)
+let connecting { fx; post; on_disk; home; _ } =
+  let post ?path body =
+    post ?path ~headers:(Masc_test_rbac_fixture.admin_headers ~unsafe:true fx) body
+  in
+  let connected label fields =
+    let status, answer = post ~path:accounts (connection ~on:(on_disk ()) fields) in
+    check int (label ^ ": " ^ Yojson.Safe.to_string answer) 200 status;
+    answer
+  in
+  let refused label ~code:expected fields =
+    let before = on_disk (), files_under home in
+    let status, answer = post ~path:accounts (connection ~on:(fst before) fields) in
+    check int (label ^ ": " ^ Yojson.Safe.to_string answer) 400 status;
+    check string (label ^ " has a code") "model_settings_refused" (code answer);
+    (match Json.(member "refusals" answer |> to_list) with
+     | [ refusal ] -> check string (label ^ " has a kind") expected (code refusal)
+     | refusals -> failf "%s has %d refusals" label (List.length refusals));
+    check bool (label ^ " leaves the file and the keys as they were") true
+      ((on_disk (), files_under home) = before)
+  in
+  post, connected, refused
+;;
+
+let test_a_key_makes_an_account () =
+  with_route (fun ({ on_disk; base_path; home; _ } as route) ->
+    let post, connected, refused = connecting route in
+    let secret = "not-a-real-key-1" in
+    let with_key key = gets_in ~service:"deepseek" [ "key", key ] in
+    let answer =
+      connected
+        "a key"
+        (gets_in
+           ~service:"deepseek"
+           ~call:
+             (`Assoc
+                 [ "order", `String "main"
+                 ; "model", `String "deepseek-flash"
+                 ; "effort", `String "high"
+                 ])
+           [ "key", secret ])
+    in
+    check string "the account has the name of its service" "deepseek"
+      Json.(member "account" answer |> to_string);
+    check (list string) "the answer says who calls it" [ "main" ] (texts "orders" answer);
+    let kept =
+      match holding secret home with
+      | [ path ] -> path
+      | paths -> failf "the key is in %d files" (List.length paths)
+    in
+    check int "only the operator reads the key" 0o600 ((Unix.stat kept).st_perm land 0o777);
+    check (list string) "no file of the workspace holds it" [] (holding secret base_path);
+    let said = Yojson.Safe.to_string answer in
+    check bool "the answer has neither the key nor its file" false
+      (String_util.contains_substring said secret
+       || String_util.contains_substring said (Filename.basename kept));
+    refused "the same key again" ~code:"already_connected" (with_key secret);
+    refused "two lines" ~code:"not_a_key" (with_key "one\ntwo");
+    refused "a variable the server does not have" ~code:"not_on_this_computer"
+      (gets_in ~service:"deepseek" [ "variable", "MASC_TEST_NOBODY_SETS_THIS" ]);
+    refused "a login nobody finished" ~code:"login_not_finished"
+      (gets_in ~service:"codex" [ "login", "nobody" ]);
+    let misplaced = "sk-not-a-real-key" in
+    let status, told =
+      post
+        ~path:accounts
+        (connection
+           ~on:(on_disk ())
+           (gets_in ~service:"deepseek" [ "variable", misplaced ]))
+    in
+    check int "a key where a variable is named" 400 status;
+    check bool "it is not said back" false
+      (String_util.contains_substring (Yojson.Safe.to_string told) misplaced);
+    let status, gone = post (request ~on:(on_disk ()) (Json.member "undo" answer)) in
+    check int ("the way back: " ^ Yojson.Safe.to_string gone) 200 status;
+    check (list string) "the account is gone" [ "own"; "first" ] (accounts_of (on_disk ()));
+    check bool "its key is not" true (Sys.file_exists kept);
+    match texts "warnings" gone with
+    | [ warning ] ->
+      check bool ("the key is told by the name of its account: " ^ warning) true
+        (String_util.contains_substring warning "DeepSeek API")
+    | warnings -> failf "not one warning: %s" (String.concat " | " warnings))
+;;
+
+let test_an_address_makes_an_account () =
+  with_route (fun ({ on_disk; serve; _ } as route) ->
+    let _, connected, refused = connecting route in
+    let at ?key address =
+      let key = match key with None -> `Null | Some key -> `String key in
+      [ "with", `Assoc [ "address", `String address; "key", key ]; "label", `String "Study PC" ]
+    in
+    let address =
+      serve (fun path _ ->
+        match path with
+        | "/v1/models" -> 200, {|{"data":[{"id":"tiny"}]}|}
+        | _ -> 404, "")
+    in
+    let answer = connected "an address" (at (address ^ "/")) in
+    let account = Json.(member "account" answer |> to_string) in
+    check string "a server of their own" "own-server" account;
+    check (list string) "nothing calls it yet" [] (texts "orders" answer);
+    let endpoint =
+      match Runtime_toml.parse_string (on_disk ()) with
+      | Error _ -> fail "the file does not load"
+      | Ok config ->
+        List.find_map
+          (fun (known : Runtime_schema.provider) ->
+             match known.transport with
+             | Http endpoint when String.equal known.id account -> Some endpoint
+             | Http _ | Cli _ -> None)
+          config.providers
+    in
+    check (option string) "at the address that lists its models" (Some (address ^ "/v1")) endpoint;
+    refused "the same address again" ~code:"already_connected" (at address);
+    refused "a server that wants a key" ~code:"key_refused"
+      (at ~key:"not-a-real-key-2" (serve (fun _ _ -> 401, "")));
+    refused "a server of something else" ~code:"not_a_model_server"
+      (at ~key:"not-a-real-key-3" (serve (fun _ _ -> 200, "<html></html>")));
+    refused "an address of no server" ~code:"not_a_model_server" (at "ftp://127.0.0.1/"))
+;;
+
+(* A login somebody made through masc and has not used: the folder its client
+   signed in on. *)
+let test_a_kept_login_makes_an_account () =
+  with_route (fun ({ on_disk; base_path; home; _ } as route) ->
+    let bin = Filename.concat home "bin" in
+    Unix.mkdir bin 0o700;
+    let client = Filename.concat bin "codex" in
+    Out_channel.with_open_bin client (fun out -> output_string out "#!/bin/sh\n");
+    Unix.chmod client 0o700;
+    let folder =
+      List.fold_left
+        (fun parent name ->
+           let folder = Filename.concat parent name in
+           Fs_compat.mkdir_p parent;
+           Unix.mkdir folder 0o700;
+           folder)
+        (Common.masc_dir_from_base_path ~base_path)
+        [ Runtime_account_home_layout.clients_dir; "codex"; "one" ]
+    in
+    with_variable "PATH" (bin ^ ":" ^ Option.value (Sys.getenv_opt "PATH") ~default:"")
+    @@ fun () ->
+    let _, connected, refused = connecting route in
+    let kept id = gets_in ~service:"codex" [ "kept_login", id ] in
+    refused "a login nobody made" ~code:"not_on_this_computer" (kept "two");
+    let answer = connected "a kept login" (kept "one") in
+    check string "the account has the name of its service" "codex"
+      Json.(member "account" answer |> to_string);
+    check bool "and runs on the folder" true
+      (String_util.contains_substring (on_disk ()) (Unix.realpath folder));
+    refused "the same login again" ~code:"already_connected" (kept "one"))
+;;
+
+(* --- Asking a service itself --- *)
+
+(* The settings with the operator's own server at the address. *)
+let file_at address =
+  match Astring.String.cut ~sep:"https://example.invalid/v1" file with
+  | Some (before, after) -> before ^ address ^ after
+  | None -> fail "the settings have no server of the operator's own"
+;;
+
+(* A model as the check wants it: it calls the one tool it is given and then
+   repeats what the tool said. *)
+let model path body =
+  let answer reason said =
+    ( 200
+    , Yojson.Safe.to_string
+        (`Assoc
+            [ "id", `String "1"
+            ; "object", `String "chat.completion"
+            ; "model", `String "small-9b"
+            ; ( "choices"
+              , `List
+                  [ `Assoc
+                      [ "index", `Int 0
+                      ; "finish_reason", `String reason
+                      ; "message", `Assoc (("role", `String "assistant") :: said)
+                      ]
+                  ] )
+            ; ( "usage"
+              , `Assoc
+                  [ "prompt_tokens", `Int 15; "completion_tokens", `Int 10; "total_tokens", `Int 25 ] )
+            ]) )
+  in
+  match path with
+  | "/v1/chat/completions" ->
+    let request = Yojson.Safe.from_string body in
+    let said = Json.(member "messages" request |> to_list) in
+    (match List.find_opt (fun message -> Json.member "role" message = `String "tool") said with
+     | Some result -> answer "stop" [ "content", Json.member "content" result ]
+     | None ->
+       let tool = Json.(member "tools" request |> index 0 |> member "function" |> member "name") in
+       let call =
+         `Assoc
+           [ "id", `String "call_1"
+           ; "type", `String "function"
+           ; "function", `Assoc [ "name", tool; "arguments", `String "{}" ]
+           ]
+       in
+       answer "tool_calls" [ "content", `Null; "tool_calls", `List [ call ] ])
+  | _ -> 404, "{}"
+;;
+
+let test_a_step_is_asked_before_it_is_used () =
+  with_variable "MASC_TEST_A_KEY_NOBODY_TAKES" "not-a-real-key"
+  @@ fun () ->
+  with_route (fun { fx; events; write; serve; _ } ->
+    let text =
+      file_at (serve model ^ "/v1")
+      ^ Printf.sprintf
+          {|
+[providers.shut]
+display-name = "Shut"
+protocol = "openai-compatible-http"
+endpoint = "%s/v1"
+credentials = { type = "env", key = "MASC_TEST_A_KEY_NOBODY_TAKES" }
+
+[providers.lost]
+display-name = "Lost its key"
+protocol = "openai-compatible-http"
+endpoint = "https://example.invalid/v1"
+credentials = { type = "file", path = "/nowhere/masc-test-key" }
+
+[runtime.services.shut.models.small]
+max-context = 32768
+tools-support = true
+
+[runtime.services.lost.models.small]
+max-context = 32768
+tools-support = true
+|}
+          (serve (fun _ _ -> 401, {|{"error":{"message":"who are you"}}|}))
+    in
+    write text;
+    let scope =
+      let step : Runtime_schema.order_step =
+        { service = Runtime_service.of_name "own"
+        ; model = "small"
+        ; effort = None
+        ; thinking = None
+        ; accounts = None
+        ; request = []
+        }
+      in
+      match Runtime_toml.parse_string text with
+      | Error _ -> fail "the settings do not load"
+      | Ok config ->
+        (match Runtime.runtime_of_step ~content:text config step with
+         | Ok { runtime; _ } -> Runtime_instance.quota_scope_of_runtime runtime
+         | Error _ -> fail "the step comes to no runtime")
+    in
+    Runtime_credential_refusal.note_refused
+      ~scope
+      ~at:(Unix.gettimeofday ())
+      Runtime_credential_refusal.Credential_rejected;
+    let answers =
+      events
+        ~path:asks
+        ~headers:(Masc_test_rbac_fixture.admin_headers ~unsafe:true fx)
+        {|{"steps":[
+            {"service":"own","model":"small"},
+            {"service":"claude-code","model":"claude-opus-5-6","effort":"minimal"},
+            {"service":"codex","model":"gpt-6.2-sol"},
+            {"service":"shut","model":"small"},
+            {"service":"lost","model":"small"}]}|}
+    in
+    let answer step =
+      match List.filter (fun answer -> Json.member "step" answer = `Int step) answers with
+      | [ answer ] -> answer
+      | several -> failf "step %d has %d answers" step (List.length several)
+    in
+    let says step expected =
+      check
+        (list string)
+        (Printf.sprintf "step %d: %s" step (Yojson.Safe.to_string (answer step)))
+        expected
+        (List.map
+           (fun key -> Yojson.Safe.to_string (Json.member key (answer step)))
+           [ "account"; "answered"; "model"; "code" ])
+    in
+    let refusals step = List.map code Json.(member "refusals" (answer step) |> to_list) in
+    says 0 [ {|"own"|}; "true"; {|"small-9b"|}; "null" ];
+    check bool "the answer took some time" true
+      Json.(member "seconds" (answer 0) |> to_number >= 0.);
+    check bool "an account that answers is not blocked any more" true
+      (Option.is_none (Runtime_credential_refusal.refused ~scope));
+    says 1 [ "null"; "false"; "null"; "null" ];
+    check (list string) "a step that cannot be asked says why" [ "effort_not_taken" ] (refusals 1);
+    says 2 [ "null"; "false"; "null"; "null" ];
+    check (list string) "nor can one without an account" [ "nobody_answers" ] (refusals 2);
+    says 3 [ {|"shut"|}; "false"; "null"; {|"key_refused"|} ];
+    says 4 [ {|"lost"|}; "false"; "null"; {|"invalid_credential"|} ])
+;;
+
+(* An order with a window of its own calls the account by another id, and that
+   id has a mark of its own. *)
+let test_an_answer_lifts_the_mark_in_every_order () =
+  with_route (fun { fx; post; events; write; serve; _ } ->
+    let headers = Masc_test_rbac_fixture.admin_headers ~unsafe:true fx in
+    let text =
+      file_at (serve model ^ "/v1")
+      ^ {|
+[runtime.orders.narrow]
+max-context = 16384
+steps = [{ service = "own", model = "small" }]
+|}
+    in
+    write text;
+    let status, loaded = post ~headers (request ~on:text (`List [])) in
+    check int (Yojson.Safe.to_string loaded) 200 status;
+    let called = [ "own.small"; "own.small-max-context-16384" ] in
+    let candidate id =
+      match Runtime.get_runtime_by_id id with
+      | Some runtime -> runtime.Runtime_instance.candidate_backpressure
+      | None -> failf "%s is not loaded" id
+    in
+    let failed id =
+      Option.is_some
+        (Option.bind
+           (Runtime_candidate_backpressure.candidate_backpressure
+              ~now:(Unix.gettimeofday ())
+              ~candidate:(candidate id))
+           (fun evidence -> evidence.failed_attempt))
+    in
+    List.iter
+      (fun id ->
+         Runtime_candidate_backpressure.note_failed_attempt
+           ~candidate:(candidate id)
+           ~failure:Server_error
+           ~recorded_by:(Runtime_candidate_backpressure.keeper_recorder ~keeper_name:"somebody"))
+      called;
+    check (list bool) "both orders saw it fail" [ true; true ] (List.map failed called);
+    let answers = events ~path:asks ~headers {|{"steps":[{"service":"own","model":"small"}]}|} in
+    check
+      (list string)
+      "the account answers"
+      [ "true" ]
+      (List.map (fun answer -> Yojson.Safe.to_string (Json.member "answered" answer)) answers);
+    check (list bool) "and neither has it blocked" [ false; false ] (List.map failed called))
+;;
+
+let test_an_account_lists_its_models () =
+  with_route (fun { fx; post; write; serve; _ } ->
+    let ask account =
+      post
+        ~path:listed
+        ~headers:(Masc_test_rbac_fixture.admin_headers ~unsafe:true fx)
+        (Printf.sprintf {|{"account":"%s"}|} account)
+    in
+    write
+      (file_at
+         (serve (fun path _ ->
+            match path with
+            | "/v1/models" ->
+              ( 200
+              , {|{"data":[{"id":"tiny","context_length":32768,"supported_parameters":["tools"]},{"id":"plain"}]}|}
+              )
+            | _ -> 404, "")));
+    let status, answer = ask "own" in
+    check int (Yojson.Safe.to_string answer) 200 status;
+    check
+      string
+      "under the version its address leaves out"
+      {|{"models":[{"model":"tiny","window":32768,"takes_tools":true},{"model":"plain","window":null,"takes_tools":null}]}|}
+      (Yojson.Safe.to_string answer);
+    let status, answer = ask "first" in
+    check int "an official client has no list" 400 status;
+    check string "and says so" "invalid_request" (code answer))
+;;
+
 let () =
   run
     "runtime_models_http"
@@ -235,6 +728,22 @@ let () =
             "a refusal leaves the file alone"
             `Quick
             test_a_refusal_leaves_the_file_alone
+        ] )
+    ; ( "the accounts route"
+      , [ test_case "a key makes an account" `Quick test_a_key_makes_an_account
+        ; test_case "an address makes an account" `Quick test_an_address_makes_an_account
+        ; test_case "a kept login makes an account" `Quick test_a_kept_login_makes_an_account
+        ] )
+    ; ( "asking a service itself"
+      , [ test_case
+            "a step is asked before it is used"
+            `Quick
+            test_a_step_is_asked_before_it_is_used
+        ; test_case
+            "an answer lifts the mark in every order"
+            `Quick
+            test_an_answer_lifts_the_mark_in_every_order
+        ; test_case "an account lists its models" `Quick test_an_account_lists_its_models
         ] )
     ]
 ;;

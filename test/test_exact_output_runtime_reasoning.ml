@@ -261,7 +261,7 @@ let with_runtime ?(toml = runtime_toml) ?(credential_env = "OPENROUTER_API_KEY")
        check (option string) "ordinary runtime retains its declared effort" (Some effort)
          (Option.map Llm_provider.Reasoning_effort.to_string config.reasoning_effort)
      | _ -> fail "expected the API runtime");
-    Server_runtime_bootstrap.For_testing.configure_exact_output_registry ~config_root:root ();
+    Server_runtime_bootstrap.publish_exact_output_registry ();
     let registry = Registry.current () |> require_ok "published registry" in
     match Registry.resolve_lane registry ~lane_id with
     | Ok { slots = [ Registry.Http slot ] } -> slot.admitted_target
@@ -496,6 +496,7 @@ let publish_thinking_lane ~binding ~thinking =
     ~lanes:
       [ { Runtime_schema.owner = Runtime_schema.Builtin Standalone_lane.Board_attention
         ; enabled = true
+        ; steps = Own []
         ; slot_ids = [ target.target_ref ]
         ; max_output_tokens = None
         ; thinking } ]
@@ -593,7 +594,7 @@ let test_shipped_board_second_slot_refuses_thinking_off () =
   let path = Filename.concat root "runtime.toml" in
   Fs_compat.save_file path shipped_second_slot_toml;
   Runtime.init_default ~config_path:path |> require_ok "runtime initialization";
-  match Server_runtime_bootstrap.For_testing.configure_exact_output_registry ~config_root:root () with
+  match Server_runtime_bootstrap.publish_exact_output_registry () with
   | exception Env_config_core.Config_error detail ->
     Printf.eprintf "boot refusal: %s\n%!" detail;
     check bool "the refusal names the lane's thinking" true

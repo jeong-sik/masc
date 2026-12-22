@@ -101,15 +101,15 @@ let with_fixture f =
   Llm_provider.Catalog_snapshot.reset ();
   Fs_compat.mkdir_p root;
   let path = Filename.concat root "runtime.toml" in
-  f ~root ~path
+  f ~path
 ;;
 
-let boot ~root ~path text =
+let boot ~path text =
   Fs_compat.save_file path text;
   (match Runtime.init_default ~config_path:path with
    | Ok () -> ()
    | Error detail -> failf "runtime initialization: %s" detail);
-  Server_runtime_bootstrap.For_testing.configure_exact_output_registry ~config_root:root ()
+  Server_runtime_bootstrap.publish_exact_output_registry ()
 ;;
 
 let load ~path text =
@@ -127,8 +127,8 @@ let selected_slots registry lane =
    boot; with it both are slots, in the declared order, and nothing is
    rejected. *)
 let test_accounts_of_a_catalog_row_are_exact_slots () =
-  with_fixture @@ fun ~root ~path ->
-  boot ~root ~path (runtime_toml ());
+  with_fixture @@ fun ~path ->
+  boot ~path (runtime_toml ());
   let registry = Registry.current () |> require_ok "published registry" in
   check (list string) "both accounts are slots of the lane" [ slot_a; slot_b ]
     (selected_slots registry lane_id);
@@ -156,12 +156,12 @@ supports-system-prompt = true
 ;;
 
 let test_accounts_without_the_key_are_not_exact_slots () =
-  with_fixture @@ fun ~root ~path ->
+  with_fixture @@ fun ~path ->
   let text = runtime_toml ~a:(manual "claude_a" key_a) ~b:(manual "claude_b" key_b) () in
   (* The runtimes load, so Keeper turns can use them, but the catalog has no
      row for either account: every lane is left with no slot and the required
      lanes refuse the registry. *)
-  match boot ~root ~path text with
+  match boot ~path text with
   | () -> fail "the registry published with no slot the catalog can admit"
   | exception Env_config_core.Config_error message ->
     check bool "the runtimes loaded" true
@@ -175,7 +175,7 @@ let test_accounts_without_the_key_are_not_exact_slots () =
    declare different seats, because each has its own key; two that sign in with
    one key may not. *)
 let test_two_accounts_of_one_row_admit_apart () =
-  with_fixture @@ fun ~root:_ ~path ->
+  with_fixture @@ fun ~path ->
   let text ~key_of_b =
     runtime_toml
       ~a:(account "claude_a" key_a ~speaks_as:"claude" ~extra:"max-concurrent = 2")
@@ -196,8 +196,8 @@ let test_two_accounts_of_one_row_admit_apart () =
 ;;
 
 let test_a_spent_account_leaves_the_other_open () =
-  with_fixture @@ fun ~root ~path ->
-  boot ~root ~path (runtime_toml ());
+  with_fixture @@ fun ~path ->
+  boot ~path (runtime_toml ());
   let scope id =
     match Runtime.get_runtime_by_id id with
     | Some runtime -> runtime.Runtime_instance.quota_scope
@@ -222,7 +222,7 @@ let refused_binding ~path text =
 ;;
 
 let test_a_catalog_provider_typo_is_refused_at_load () =
-  with_fixture @@ fun ~root:_ ~path ->
+  with_fixture @@ fun ~path ->
   let text = runtime_toml ~a:(account "claude_a" key_a ~speaks_as:"claud") () in
   match refused_binding ~path text with
   | [ ( id
@@ -238,7 +238,7 @@ let test_a_catalog_provider_typo_is_refused_at_load () =
 ;;
 
 let test_a_catalog_row_that_names_another_row_is_refused () =
-  with_fixture @@ fun ~root:_ ~path ->
+  with_fixture @@ fun ~path ->
   let text =
     runtime_toml ~others:[ account "claude" key_a ~speaks_as:"deepseek-anthropic" ] ()
   in
@@ -266,7 +266,7 @@ let only_refusal ~path text =
    twice; the file is refused and names the key to remove, rather than the
    account being left out of every lane. *)
 let test_kind_beside_catalog_provider_is_refused_at_load () =
-  with_fixture @@ fun ~root:_ ~path ->
+  with_fixture @@ fun ~path ->
   let text =
     runtime_toml
       ~a:(account "claude_a" key_a ~speaks_as:"claude" ~extra:"kind = \"anthropic\"") ()
@@ -281,7 +281,7 @@ let test_kind_beside_catalog_provider_is_refused_at_load () =
    target matches the id as written. Without this refusal the account loads
    and its slot is left out of the lane at boot. *)
 let test_another_spelling_of_the_row_is_refused_at_load () =
-  with_fixture @@ fun ~root:_ ~path ->
+  with_fixture @@ fun ~path ->
   let text = runtime_toml ~a:(account "claude_a" key_a ~speaks_as:"Claude") () in
   match only_refusal ~path text with
   | id, Runtime_adapter.Names_alias row_id ->
@@ -316,47 +316,47 @@ let init ~path text =
 (* RFC §3.4: boot publishes without a slot the catalog cannot admit and keeps
    serving; the install check refuses the same file and says which slot. *)
 let test_install_check_refuses_a_slot_boot_drops () =
-  with_fixture @@ fun ~root ~path ->
+  with_fixture @@ fun ~path ->
   let text = runtime_toml ~b:(manual "claude_b" key_b) () in
   init ~path text;
-  (match Server_runtime_bootstrap.check_exact_output_registry ~config_root:root () with
+  (match Server_runtime_bootstrap.check_exact_output_registry () with
    | () -> fail "the install check passed a lane that boot would shorten"
    | exception Env_config_core.Config_error message ->
      let named = Printf.sprintf "lane %S slot 2 (%S) ignored because the binding it names resolved to no AGENT_CORE catalog row" lane_id slot_b in
      check bool ("names " ^ named) true (contains message named);
      check bool "says what to write" true (contains message Runtime_schema.catalog_provider_key);
      check bool "leaves the admitted account out" false (contains message (Printf.sprintf "(%S)" slot_a)));
-  boot ~root ~path text;
+  boot ~path text;
   let registry = Registry.current () |> require_ok "boot publishes without the slot" in
   check (list string) "boot keeps the admitted account" [ slot_a ] (selected_slots registry lane_id)
 ;;
 
 let test_install_check_passes_when_every_slot_is_admitted () =
-  with_fixture @@ fun ~root ~path ->
+  with_fixture @@ fun ~path ->
   init ~path (runtime_toml ());
-  Server_runtime_bootstrap.check_exact_output_registry ~config_root:root ()
+  Server_runtime_bootstrap.check_exact_output_registry ()
 ;;
 
 (* RFC exact-lane-walks-one-slot-list Q5: a slot whose account the operator
    turned off is dropped, not refused. The install check passes the file and
    boot publishes the lane without that slot. *)
 let test_install_check_passes_a_turned_off_slot () =
-  with_fixture @@ fun ~root ~path ->
+  with_fixture @@ fun ~path ->
   let text =
     runtime_toml ~b:(account "claude_b" key_b ~speaks_as:"claude" ~extra:"enabled = false") ()
   in
   init ~path text;
-  Server_runtime_bootstrap.check_exact_output_registry ~config_root:root ();
-  boot ~root ~path text;
+  Server_runtime_bootstrap.check_exact_output_registry ();
+  boot ~path text;
   let registry = Registry.current () |> require_ok "boot publishes without the turned-off slot" in
   check (list string) "boot keeps the slot that is on" [ slot_a ] (selected_slots registry lane_id)
 ;;
 
 (* #53032 review: the install check names each cause in the words boot logs,
    one sentence per slot joined by "; ". *)
-let install_refusal ~root ~path text =
+let install_refusal ~path text =
   init ~path text;
-  match Server_runtime_bootstrap.check_exact_output_registry ~config_root:root () with
+  match Server_runtime_bootstrap.check_exact_output_registry () with
   | () -> fail "the install check passed a lane that boot would shorten"
   | exception Env_config_core.Config_error message -> message
 ;;
@@ -372,7 +372,7 @@ let slot_in ?(lane = lane_id) position slot_id =
    load, naming the lane key and the id, before boot or the install check
    reads it. *)
 let test_a_slot_no_binding_carries_is_refused_at_load () =
-  with_fixture @@ fun ~root:_ ~path ->
+  with_fixture @@ fun ~path ->
   let typo = slot_a ^ "-typo" and removed = runtime_id "claude_c" in
   Fs_compat.save_file path (runtime_toml ~lanes:[ lane_id, [ slot_a; typo; removed ] ] ());
   match Runtime.init_default ~config_path:path with
@@ -400,12 +400,12 @@ max-context = 200000
    the runtime table: the install check passes it and boot publishes it in
    its declared place, ahead of the HTTP slot written after it. *)
 let test_install_check_passes_an_official_client_in_slots () =
-  with_fixture @@ fun ~root ~path ->
+  with_fixture @@ fun ~path ->
   let cli = runtime_id "official" in
   let text = runtime_toml ~others:[ official () ] ~lanes:[ lane_id, [ cli; slot_a ] ] () in
   init ~path text;
-  Server_runtime_bootstrap.check_exact_output_registry ~config_root:root ();
-  boot ~root ~path text;
+  Server_runtime_bootstrap.check_exact_output_registry ();
+  boot ~path text;
   let registry = Registry.current () |> require_ok "boot publishes the CLI slot" in
   check (list string) "the CLI slot keeps its declared place" [ cli; slot_a ]
     (selected_slots registry lane_id)
@@ -415,7 +415,7 @@ let test_install_check_passes_an_official_client_in_slots () =
    loads, is dropped by boot, and passes the install check; the lane walks the
    slot that is on. *)
 let test_install_check_passes_a_turned_off_official_client () =
-  with_fixture @@ fun ~root ~path ->
+  with_fixture @@ fun ~path ->
   let cli = runtime_id "official" in
   let text =
     runtime_toml ~others:[ official ~extra:"enabled = false" () ]
@@ -424,8 +424,8 @@ let test_install_check_passes_a_turned_off_official_client () =
   init ~path text;
   check (list string) "a turned-off official client is no CLI slot" []
     (Runtime.exact_output_cli_runtime_ids (Runtime.get_runtimes ()));
-  Server_runtime_bootstrap.check_exact_output_registry ~config_root:root ();
-  boot ~root ~path text;
+  Server_runtime_bootstrap.check_exact_output_registry ();
+  boot ~path text;
   let registry = Registry.current () |> require_ok "boot publishes without the turned-off client" in
   check (list string) "boot keeps the slot that is on" [ slot_a ] (selected_slots registry lane_id);
   check (list string) "and drops the turned-off client" [ cli ]
@@ -436,7 +436,7 @@ let test_install_check_passes_a_turned_off_official_client () =
 ;;
 
 let test_install_check_names_a_model_the_catalog_has_no_row_for () =
-  with_fixture @@ fun ~root ~path ->
+  with_fixture @@ fun ~path ->
   let model = "claude-mystery-9" in
   let mystery = runtime_id ~model "claude_a" in
   let calling_it =
@@ -448,7 +448,7 @@ let test_install_check_names_a_model_the_catalog_has_no_row_for () =
     }
   in
   let message =
-    install_refusal ~root ~path
+    install_refusal ~path
       (runtime_toml ~others:[ calling_it ] ~lanes:[ lane_id, [ slot_a; mystery ] ] ())
   in
   names
@@ -466,7 +466,7 @@ let test_install_check_names_a_model_the_catalog_has_no_row_for () =
    it. The deployment preflight refuses rule-3 gaps before this check, so
    this reaches the check directly. *)
 let test_install_check_names_a_deadline_gap_as_boot_does () =
-  with_fixture @@ fun ~root ~path ->
+  with_fixture @@ fun ~path ->
   let b = account "claude_b" key_b ~speaks_as:"claude" in
   let b =
     { b with
@@ -474,7 +474,7 @@ let test_install_check_names_a_deadline_gap_as_boot_does () =
         Str.global_replace (Str.regexp_string "exact-body-timeout-s = 1200.0\n") "" b.tables
     }
   in
-  let message = install_refusal ~root ~path (runtime_toml ~b ()) in
+  let message = install_refusal ~path (runtime_toml ~b ()) in
   let gaps =
     List.filter
       (fun (gap : Runtime_config_error.exact_slot_body_deadline_gap) ->

@@ -182,7 +182,7 @@ let with_runtime_fixture f =
     (match Runtime.init_default ~config_path:path with
      | Ok () -> ()
      | Error detail -> failf "runtime initialization: %s" detail);
-    Server_runtime_bootstrap.For_testing.configure_exact_output_registry ~config_root ()
+    Server_runtime_bootstrap.publish_exact_output_registry ()
   in
   (* What POST /api/v1/runtime/config/raw does once the text validates. *)
   let save text = Runtime.save_config_text ~runtime_config_path:path text in
@@ -256,6 +256,14 @@ let expected_lane_ids =
   List.sort_uniq String.compare
     (lane_id :: Standalone_lane.required_ids)
 
+(* The jobs of [runtime_toml] that are on: those it has a table for, and the
+   others, which follow the default order. *)
+let lane_ids_that_are_on =
+  Standalone_lane.all
+  |> List.filter (fun lane -> not (Standalone_lane.states_output_limit lane))
+  |> List.map Standalone_lane.to_id
+  |> List.sort String.compare
+
 let lane_unavailable registry lane =
   match Registry.resolve_lane registry ~lane_id:lane with
   | Error (Registry.No_admitted_lane_slots _) -> true
@@ -314,11 +322,9 @@ let test_connect_only_declaration_is_left_out_at_boot () =
        check string "the record names the slot" (slot Luna) gap.slot_id;
        check string "the record names the provider" "openai-responses" gap.provider_id)
     degradation.gaps;
-  check (list string) "every lane is emptied" expected_lane_ids
+  check (list string) "every lane is emptied" lane_ids_that_are_on
     (List.sort String.compare degradation.emptied_lane_ids);
-  Server_runtime_bootstrap.For_testing.configure_exact_output_registry
-    ~config_root:(Filename.dirname path)
-    ();
+  Server_runtime_bootstrap.publish_exact_output_registry ();
   let registry = Registry.current () |> require_ok "the registry still publishes" in
   List.iter
     (fun lane ->
@@ -334,14 +340,20 @@ let gap_slot = "nodeadline.no-deadline-model"
 
 let mixed_runtime_toml
     ?(emptied_slots = [ gap_slot ])
+    ?emptied_step
     ?(mixed_slots = [ gap_slot; slot Luna ])
     ~emptied ~keyed () =
   let slot_list ids = String.concat ", " (List.map (Printf.sprintf "%S") ids) in
+  let emptied_calls =
+    match emptied_step with
+    | Some step -> Printf.sprintf "steps = [%s]" step
+    | None -> Printf.sprintf "slots = [%s]" (slot_list emptied_slots)
+  in
   Printf.sprintf {|[runtime]
 default = "luna"
 
 [runtime.exact_output_lanes.%s]
-slots = [%s]
+%s
 max_output_tokens = 4096
 
 [runtime.exact_output_lanes.%s]
@@ -371,7 +383,7 @@ tools-support = false
 
 |}
     emptied
-    (slot_list emptied_slots)
+    emptied_calls
     keyed
     (slot_list [ slot Luna ])
     lane_id
@@ -399,9 +411,7 @@ let test_a_lane_emptied_by_gaps_is_unavailable_alone () =
     (List.sort String.compare
        (List.map (fun (gap : Runtime_config_error.exact_slot_body_deadline_gap) -> (Runtime_schema.exact_lane_key gap.owner))
           degradation.gaps));
-  Server_runtime_bootstrap.For_testing.configure_exact_output_registry
-    ~config_root:(Filename.dirname path)
-    ();
+  Server_runtime_bootstrap.publish_exact_output_registry ();
   let registry = Registry.current () |> require_ok "the other lanes publish" in
   check bool "the emptied mandatory lane is unavailable" true
     (lane_unavailable registry emptied);
@@ -424,21 +434,15 @@ let test_a_lane_emptied_by_gaps_is_unavailable_alone () =
    mandatory lane whose every slot is a gap or turned off is left empty and
    excused as a lane the gaps empty is: boot publishes, the lane alone is
    unavailable and reported, the other mandatory lane works. *)
-let boots_with_a_lane_left_empty ?mixed_slots ~path ~emptied_slots () =
-  let emptied, keyed =
-    match Standalone_lane.required_ids with
-    | [ emptied; keyed ] -> emptied, keyed
-    | _ -> fail "this case is written for two mandatory lanes"
-  in
-  Fs_compat.save_file path (mixed_runtime_toml ~emptied_slots ?mixed_slots ~emptied ~keyed ());
-  (match Runtime.init_default ~config_path:path with
-   | Ok () -> ()
-   | Error detail -> failf "boot must not refuse the file: %s" detail);
+let two_mandatory_lanes () =
+  match Standalone_lane.required_ids with
+  | [ emptied; keyed ] -> emptied, keyed
+  | _ -> fail "this case is written for two mandatory lanes"
+
+let publishes_without ~emptied ~keyed =
   check (list string) "the lane left empty is reported"
     [ emptied ] (Runtime.exact_slot_degradation ()).emptied_lane_ids;
-  Server_runtime_bootstrap.For_testing.configure_exact_output_registry
-    ~config_root:(Filename.dirname path)
-    ();
+  Server_runtime_bootstrap.publish_exact_output_registry ();
   let registry = Registry.current () |> require_ok "the other lanes publish" in
   check bool "the mandatory lane left empty is unavailable" true
     (lane_unavailable registry emptied);
@@ -446,8 +450,43 @@ let boots_with_a_lane_left_empty ?mixed_slots ~path ~emptied_slots () =
    | Ok resolved ->
      check (list string) "the other mandatory lane works" [ slot Luna ]
        (List.map Registry.lane_slot_id resolved.slots)
-   | Error _ -> failf "lane %s must resolve" keyed);
+   | Error _ -> failf "lane %s must resolve" keyed)
+
+let boots_with_a_lane_left_empty ?mixed_slots ~path ~emptied_slots () =
+  let emptied, keyed = two_mandatory_lanes () in
+  Fs_compat.save_file path (mixed_runtime_toml ~emptied_slots ?mixed_slots ~emptied ~keyed ());
+  (match Runtime.init_default ~config_path:path with
+   | Ok () -> ()
+   | Error detail -> failf "boot must not refuse the file: %s" detail);
+  publishes_without ~emptied ~keyed;
   emptied
+
+(* No save leaves a lane that is on without an answer, but an account can be
+   taken out of the file by hand. An install and the next save go on without
+   the lane as boot does. *)
+let test_a_mandatory_lane_nobody_answers_is_excused () =
+  with_runtime_fixture @@ fun ~path ~boot:_ ~save ->
+  let emptied, keyed = two_mandatory_lanes () in
+  let text =
+    mixed_runtime_toml
+      ~emptied_step:{|{ service = "codex", model = "gpt-5.6-luna" }|}
+      ~mixed_slots:[ slot Luna ]
+      ~emptied ~keyed ()
+  in
+  Fs_compat.save_file path text;
+  (match Runtime.init_default_degraded_report ~config_path:path with
+   | Ok (Runtime.Initialized | Initialized_degraded _) -> ()
+   | Error error ->
+     failf "boot must not refuse the file: %s" (Runtime.strict_init_error_to_string error));
+  publishes_without ~emptied ~keyed;
+  Server_runtime_bootstrap.check_exact_output_registry ();
+  match save (text ^ "# an unrelated edit\n") with
+  | Ok { Runtime.exact_output_registry = Exact_output_registry_replaced; _ } ->
+    let registry = Registry.current () |> require_ok "registry after the save" in
+    check bool "the lane is unavailable after the save too" true
+      (lane_unavailable registry emptied)
+  | Ok _ -> fail "the save did not reach the registry"
+  | Error detail -> failf "a save beside the lane was refused: %s" detail
 
 let test_a_mandatory_lane_of_a_gap_and_a_turned_off_slot_is_excused () =
   with_runtime_fixture @@ fun ~path ~boot:_ ~save:_ ->
@@ -456,7 +495,7 @@ let test_a_mandatory_lane_of_a_gap_and_a_turned_off_slot_is_excused () =
   in
   (* The install check still refuses the gap, as it refuses any gap. *)
   match
-    Server_runtime_bootstrap.check_exact_output_registry ~config_root:(Filename.dirname path) ()
+    Server_runtime_bootstrap.check_exact_output_registry ()
   with
   | () -> fail "the install check passed a gap"
   | exception Env_config_core.Config_error detail ->
@@ -473,7 +512,7 @@ let test_a_mandatory_lane_of_turned_off_slots_alone_is_excused () =
       ~mixed_slots:[ slot Luna ] ()
   in
   (* A slot turned off is shorter on purpose: the install check passes. *)
-  Server_runtime_bootstrap.check_exact_output_registry ~config_root:(Filename.dirname path) ()
+  Server_runtime_bootstrap.check_exact_output_registry ()
 
 (* Plan admission still refuses a target that reaches it without a body
    deadline -- through a catalog document, or a binding built outside
@@ -735,12 +774,7 @@ let test_save_over_a_file_that_already_breaks_the_registry_keeps_it () =
   (* Health says the kept registry no longer matches the file, and that the
      next boot will publish none, until a commit replaces it. *)
   let open Yojson.Safe.Util in
-  let health () =
-    Runtime.startup_degradation_to_yojson
-      ~exact_slots:(Runtime.exact_slot_degradation ())
-      ~exact_registry_stale:(Runtime.exact_output_registry_stale ())
-      (Runtime.startup_degradation ())
-  in
+  let health = Runtime.startup_report_to_yojson in
   let kept = health () in
   check string "a kept registry makes health degraded" "degraded"
     (kept |> member "status" |> to_string);
@@ -765,10 +799,7 @@ let test_save_over_a_file_that_already_breaks_the_registry_keeps_it () =
     (fixed |> member "exact_output_registry_stale" = `Null)
 
 let degradation_status () =
-  Runtime.startup_degradation_to_yojson
-    ~exact_slots:(Runtime.exact_slot_degradation ())
-    ~exact_registry_stale:(Runtime.exact_output_registry_stale ())
-    (Runtime.startup_degradation ())
+  Runtime.startup_report_to_yojson ()
   |> Yojson.Safe.Util.member "status"
   |> Yojson.Safe.Util.to_string
 
@@ -960,6 +991,8 @@ let () =
           test_a_mandatory_lane_of_a_gap_and_a_turned_off_slot_is_excused;
         test_case "a mandatory lane of turned-off slots alone is excused" `Quick
           test_a_mandatory_lane_of_turned_off_slots_alone_is_excused;
+        test_case "a mandatory lane nobody answers is excused" `Quick
+          test_a_mandatory_lane_nobody_answers_is_excused;
         test_case "missing body deadline refusal names provider and key" `Quick
           test_missing_body_deadline_refusal_names_provider_and_key ];
       "config commit", [

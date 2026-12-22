@@ -251,6 +251,14 @@ let catalog_evidence_sha256 (Catalog_evidence value) = value
 let resolver_catalog_generation (snapshot : resolver_snapshot) = snapshot.generation
 let resolver_catalog_evidence (snapshot : resolver_snapshot) = snapshot.evidence
 let resolver_rejected_target_bindings snapshot = snapshot.rejected_target_bindings
+
+let missing_catalog_row catalog ~provider_ref ~model_id =
+  match Binding.resolve_exact ~catalog ~provider_ref ~model_id with
+  | Ok (_ : Model_catalog.provider_entry * Model_catalog.model_entry) -> None
+  | Error Binding.Provider_missing -> Some Target_provider
+  | Error (Binding.Model_missing (_ : Model_catalog.provider_entry)) -> Some Target_model
+;;
+
 let target_identity_fingerprint identity = identity.fingerprint
 let selected_target_with_admission_class (target : selected_target) admission_class =
   { target with config = { target.config with admission_class } }
@@ -847,6 +855,14 @@ let load_resolver_snapshot
            | Catalog_provider_wire -> false
            | Binding_wire { config = binding; _ } -> binding.PC.cache_system_prompt
          in
+         (* Which hosts behind a router may see the prompt is for the binding to
+            say, whoever sends the request. *)
+         let provider_only, provider_ignore =
+           match target.wire with
+           | Catalog_provider_wire -> [], []
+           | Binding_wire { config = binding; _ } ->
+             binding.PC.provider_only, binding.PC.provider_ignore
+         in
          let projection_config =
            PC.make
              ~kind
@@ -857,6 +873,8 @@ let load_resolver_snapshot
              ~request_path
              ?max_context:capabilities.max_context_tokens
              ~cache_system_prompt
+             ~provider_only
+             ~provider_ignore
              ?enable_thinking:target.enable_thinking
              ?reasoning_effort:target.reasoning_effort
              ~model_capabilities_override:capabilities
@@ -904,6 +922,8 @@ let load_resolver_snapshot
               @ List.map
                   (fun (name, value) -> "declared-header\000" ^ name ^ "\000" ^ value)
                   (Exact_output_declared_headers.to_list declared_headers)
+              @ List.map (fun host -> "provider-only\000" ^ host) provider_only
+              @ List.map (fun host -> "provider-ignore\000" ^ host) provider_ignore
               @ Binding.functional_capability_projection
                   capabilities
                   ~anthropic_thinking_control)

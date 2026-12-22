@@ -558,6 +558,15 @@ let has_table content ~path =
   Option.is_some (find_structural_index (is_table ~path) lines)
 ;;
 
+let table_paths content =
+  let lines, _trailing = split_lines content in
+  List.combine lines (structural_lines lines)
+  |> List.filter_map (fun (line, structural) ->
+    match structural, header_of_line line with
+    | true, Some (Table path) -> Some path
+    | true, (Some (Table_array _) | None) | false, (Some _ | None) -> None)
+;;
+
 (* [scan_line] reads no further into a header, so the comment after one is
    asked for by itself. *)
 let comment_count content =
@@ -1465,6 +1474,10 @@ let row_text fields =
 
 let edit_table_rows content ~path ~key ~rows =
   edit_table_elements content ~path ~key (List.map row_text rows)
+;;
+
+let edit_table_row content ~path ~key ~row =
+  edit_table_text content ~path ~key ~value:(Option.map row_text row)
 ;;
 
 (* ── array-of-tables entries ───────────────────────────────────────────── *)

@@ -2392,7 +2392,7 @@ let test_boot_reports_every_unusable_mandatory_exact_output_lane_at_once () =
   in
   let lane_decl ?(slot_ids = []) id =
     { Runtime_schema.owner = Option.get (Runtime_schema.exact_lane_owner_of_key id)
-    ; enabled = true; slot_ids; max_output_tokens = None; thinking = None }
+    ; enabled = true; steps = Own []; slot_ids; max_output_tokens = None; thinking = None }
   in
   match lane_ids with
   | [] | [ _ ] -> fail "this case needs at least two mandatory lanes"
@@ -2416,9 +2416,7 @@ let test_boot_reports_every_unusable_mandatory_exact_output_lane_at_once () =
          (lane_decl ~slot_ids:[ "cli.runtime" ] first
           :: List.map (fun lane_id -> lane_decl ~slot_ids:[ "provider.model" ] lane_id) rest));
     (match
-       Server_runtime_bootstrap.For_testing.require_explicit_mandatory_exact_output_lanes
-         ~config_path:"runtime.toml"
-         declared
+       Server_runtime_bootstrap.For_testing.require_explicit_mandatory_exact_output_lanes declared
      with
      | () -> fail "unusable mandatory lanes must raise Config_error"
      | exception Env_config_core.Config_error message ->
@@ -4729,10 +4727,7 @@ let gaps_after_boot_load content =
      | Ok () -> ()
      | Error detail -> failf "boot must not refuse the file for rule 3: %s" detail);
     ( Runtime.exact_slot_body_deadline_gaps ()
-    , Runtime.startup_degradation_to_yojson
-        ~exact_slots:(Runtime.exact_slot_degradation ())
-        ~exact_registry_stale:(Runtime.exact_output_registry_stale ())
-        (Runtime.startup_degradation ()) ))
+    , Runtime.startup_report_to_yojson () ))
 ;;
 
 let gap_triples gaps =
@@ -4893,7 +4888,13 @@ let test_catalog_and_gap_degradation_name_both_reasons () =
     ; emptied_lane_ids = [ "librarian_exact" ]
     }
   in
-  let json = Runtime.startup_degradation_to_yojson ~exact_slots ~exact_registry_stale:None (Some degradation) in
+  let json =
+    Runtime.startup_degradation_to_yojson
+      ~exact_slots
+      ~exact_registry_stale:None
+      ~passed_over:[]
+      (Some degradation)
+  in
   let open Yojson.Safe.Util in
   check string "terminal_reason keeps the catalog" "missing_agent_core_catalog_models"
     (json |> member "terminal_reason" |> to_string);
@@ -5634,12 +5635,7 @@ let test_server_degraded_init_disables_unreferenced_uncatalogued_runtimes () =
               (Runtime_lane.ordered_candidates lane));
          check bool "runtime records startup degradation" true
            (Runtime.startup_degraded ());
-         let json =
-           Runtime.startup_degradation_to_yojson
-         ~exact_slots:(Runtime.exact_slot_degradation ())
-         ~exact_registry_stale:(Runtime.exact_output_registry_stale ())
-         (Runtime.startup_degradation ())
-         in
+         let json = Runtime.startup_report_to_yojson () in
          let rendered = Yojson.Safe.to_string json in
          check bool "json is operator-visible degraded" true
            (String_util.contains_substring rendered "\"status\":\"degraded\"");

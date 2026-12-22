@@ -77,9 +77,9 @@ val create_server_state :
     [Masc_http_client.Pool] can lazy-init with the full
     {!Eio_unix.Stdenv.base}. *)
 
-val check_exact_output_registry : ?config_root:string -> unit -> unit
-(** What boot's exact-output registry step refuses for the runtime.toml under
-    [config_root] and the runtimes {!Runtime} has loaded: an unusable
+val check_exact_output_registry : unit -> unit
+(** What boot's exact-output registry step refuses for the runtime.toml
+    {!Runtime} has loaded: an unusable
     mandatory lane, a resolver snapshot that does not build, a registry
     {!Runtime_exact_output_registry.publish} would refuse, or a registry it
     would publish without one of the declared lane slots. Publishes nothing.
@@ -89,25 +89,18 @@ val check_exact_output_registry : ?config_root:string -> unit -> unit
     runs it after {!Runtime.init_default_degraded_observation}. *)
 
 (** Why one of [Standalone_lane.required_ids] is unusable in the resolved
-    [runtime.toml]: it has no [\[runtime.exact_output_lanes.<id>\]] table, or
-    the table declares no [slots]. *)
+    [runtime.toml], whose default is no order it could follow: it has no
+    [\[runtime.exact_output_lanes.<id>\]] table, or the table declares neither
+    [slots] nor [steps]. *)
 type mandatory_exact_output_lane_violation =
   | Mandatory_lane_missing of { lane_id : string }
   | Mandatory_lane_without_slots of { lane_id : string }
 
-val publish_exact_output_registry_from_file : config_path:string -> unit
-(** Publish the exact-output lanes [config_path] declares and the catalog its
-    loaded runtimes give them, through the same publication boot uses. The
-    file is the authority even when its name is not [runtime.toml] and the
-    ambient configuration root names another file.
+val publish_exact_output_registry : unit -> unit
+(** Publish the exact-output lanes of the runtime.toml {!Runtime} has loaded,
+    with the catalog its runtimes give them. No file is read again.
     Raises [Env_config_core.Config_error] when a mandatory lane is unusable
     or the registry refuses the declarations. *)
-
-val publish_exact_output_registry_from_observation : Runtime.config_observation -> unit
-(** Same publication policy using the exact configuration bytes already
-    loaded by [Runtime.init_default_degraded_observation]. The caller must use
-    that observation for both operations without loading another runtime
-    table between them. Does not reopen the configuration path. *)
 
 val install_run_change_broadcasts : unit -> unit
 (** Set the change observers of the three run registries (task and Goal
@@ -117,8 +110,6 @@ val install_run_change_broadcasts : unit -> unit
     does, then restores the observers it replaced. *)
 
 module For_testing : sig
-  val configure_exact_output_registry : ?config_root:string -> unit -> unit
-
   val mandatory_exact_output_lane_violations :
     Runtime_schema.exact_output_lane_decl list ->
     mandatory_exact_output_lane_violation list
@@ -128,7 +119,7 @@ module For_testing : sig
       the contract every boot-path config fixture has to satisfy. *)
 
   val require_explicit_mandatory_exact_output_lanes :
-    config_path:string -> Runtime_schema.exact_output_lane_decl list -> unit
+    Runtime_schema.exact_output_lane_decl list -> unit
   (** Raises one [Env_config_core.Config_error] that names every violation. *)
 
   val install_domain_pool_references : ?read:Domain_pool.t -> Domain_pool.t -> unit

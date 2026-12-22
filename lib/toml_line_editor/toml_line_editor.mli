@@ -51,6 +51,9 @@ val has_table : string -> path:string -> bool
     written inside its parent and the headers of its children can hold a table
     too. None of them gives an editor a section to add to or to take out. *)
 
+val table_paths : string -> string list list
+(** The key path of every standard table a header opens, in file order. *)
+
 val comment_count : string -> int
 (** How many comments the text holds. No edit here writes one, so what an edit
     leaves fewer of went with the value or the table it replaced. *)
@@ -207,6 +210,12 @@ steps = [
     An array already there is replaced whole, the comments between its elements
     included. Same placement, trailing-comment and [Key_held_as_table] rules as
     {!edit_table_multiline_array}. *)
+
+val edit_table_row :
+  string -> path:string -> key:string -> row:(string * value) list option ->
+  (string, refusal) result
+(** Set [key] inside [[path]] to one such row, or remove it. Same rules as
+    {!edit_table_value}. *)
 
 type nested_edit_error =
   | Invalid_document

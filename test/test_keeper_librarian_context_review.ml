@@ -145,7 +145,7 @@ let test_case ~base_path ~registry scenario () =
   let resolver = Fixture.resolver_snapshot ~source:"context-review-fixture"
       [ { Fixture.id = "context-librarian"; base_url = librarian.base_url } ] in
   (match Runtime_exact_output_registry.publish ~cli_runtime_ids:[] ~lanes:[ { Runtime_schema.owner = Runtime_schema.Builtin Standalone_lane.Librarian
-      ; enabled = true; slot_ids = [ "context-librarian" ]; max_output_tokens = Some 4_096; thinking = None } ] resolver with
+      ; enabled = true; steps = Own []; slot_ids = [ "context-librarian" ]; max_output_tokens = Some 4_096; thinking = None } ] resolver with
    | Ok _ -> () | Error error -> Alcotest.fail (Runtime_exact_output_registry.publication_error_to_string error));
   Masc_test_deps.with_process_env "TYPESAFEAI_API_KEY" (Some "synthetic-context-key") @@ fun () ->
   Masc_test_deps.with_typesafeai_policy

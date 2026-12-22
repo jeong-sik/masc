@@ -46,16 +46,33 @@ type account =
         ({!Runtime_standing.account_fact_noted_at}). *)
   ; usage : usage list
   ; max_concurrent : int option
+  ; lists_models : bool
+    (** Whether it can be asked which models it has. No official client can,
+        nor an HTTP service whose listing masc does not read. *)
   }
 
 type t =
   { service : Runtime_service.t
+  ; label : string
   ; start : Runtime_lane.order
   ; accounts : account list
   ; undecided : bool
     (** Several accounts are on and the file does not say which answer. *)
   ; offers : Runtime_model_offers.t list
   }
+
+val in_catalog : Runtime_service.t -> bool
+(** Whether masc knows the service. A server connected by its address is a
+    service only the file knows. *)
+
+type logins = (string * (Runtime_account_email.account, Runtime_account_email.missing) result) list
+
+val logins : Runtime_schema.provider list -> logins
+(** Whom each account is signed in as, by its id. One that keeps no login
+    masc can read is left out. The login files are read now. *)
+
+val signed_in_as : logins -> Runtime_account_email.login -> string list
+(** The accounts of the login: they spend one limit. *)
 
 val load : now:float -> Runtime_schema.config -> t list
 (** Every service an account answers for or a table names. The login files are

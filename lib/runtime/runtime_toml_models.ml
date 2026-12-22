@@ -78,6 +78,9 @@ let parse_thinking_control_format ~(path : string) ~(token : string option) (raw
    matching keeps the misspelt-key typo guard whole. The value is ignored. *)
 let legacy_model_capability_keys = [ "supports-reasoning-budget" ]
 
+let supports_image_input_key = "supports-image-input"
+let supports_image_output_key = "supports-image-output"
+
 let parse_model_capabilities ~(path : string) (tbl : Otoml.t)
   : (Runtime_schema.model_capabilities, parse_error list) result
   =
@@ -92,8 +95,8 @@ let parse_model_capabilities ~(path : string) (tbl : Otoml.t)
     ; "supports-required-tool-choice"
     ; "supports-named-tool-choice"
     ; "supports-parallel-tool-calls"
-    ; "supports-image-input"
-    ; "supports-image-output"
+    ; supports_image_input_key
+    ; supports_image_output_key
     ; "supports-document-input"
     ; "supports-audio-input"
     ; "supports-video-input"
@@ -269,8 +272,8 @@ let parse_model_capabilities ~(path : string) (tbl : Otoml.t)
   let* supports_required_tool_choice = b "supports-required-tool-choice" in
   let* supports_named_tool_choice = b "supports-named-tool-choice" in
   let* supports_parallel_tool_calls = b "supports-parallel-tool-calls" in
-  let* supports_image_input = b "supports-image-input" in
-  let* supports_image_output = b "supports-image-output" in
+  let* supports_image_input = b supports_image_input_key in
+  let* supports_image_output = b supports_image_output_key in
   let* supports_document_input = b "supports-document-input" in
   let* supports_audio_input = b "supports-audio-input" in
   let* supports_video_input = b "supports-video-input" in

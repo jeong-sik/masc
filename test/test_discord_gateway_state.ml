@@ -2770,9 +2770,67 @@ let test_message_document () =
     check (list string) "only the displayed upload is eligible for download"
       [ "1" ] (List.map (fun file -> file.S.ia_id) attachments);
     check string "only visible components"
-      "본문 <@333>\n\n지도\n\n#### 자료\n\n수치\n\n분기별 실적\n\n한 장"
+      "본문 <@333>\n\n지도\n\n#### 자료\n\n수치\n\n분기별 실적\n\n한 장\n\n[지원하지 않는 Discord 구성 요소 1개를 생략했습니다]"
       (Discord_message_body.append ~content:raw_content rich_content)
   | Ok _ | Error _ -> fail "component message was not decoded"
+;;
+
+let test_rich_byte_budget () =
+  let file : S.inbound_attachment =
+    { ia_id = "123"; ia_filename = "도표.png"; ia_size = 7; ia_content_type = None }
+  in
+  let files = "\n[file] 도표.png · 7 bytes" in
+  let authored_content = "질문 <@123>" in
+  let project ?(authored_content = authored_content) ?(attachments = [file]) max_bytes extra =
+    let rich_content, _ = Discord_message_body.read
+      (`Assoc [ "embeds", `List [ `Assoc [ "type", `String "rich"; "description", `String extra ] ] ])
+    in
+    S.inbound_body ~max_bytes ~authored_content ~rich_content ~attachments
+  in
+  let large = String.make 4096 'z' in
+  let preview = authored_content ^ "\n\n서울\n[Discord rich content omitted]" in
+  let bytes = String.length (preview ^ files) in
+  for remaining = 0 to 3 do
+    let limited = project (bytes + remaining) ("서울🎨" ^ large) in
+    check string "stop before a split code point" preview limited.text;
+    check string "the file line always fits" (preview ^ files) limited.content;
+    check bool "partial display" true limited.rich_omitted
+  done;
+  let required = authored_content ^ files in
+  let exact = String.length required in
+  List.iter (fun budget ->
+    let limited = project budget large in
+    check string "no marker may displace required bytes" required limited.content;
+    check bool "omission survives outside the text" true limited.rich_omitted)
+    [exact - 1; exact; exact + 1];
+  let small = project (exact + 2 + String.length "그림") "그림" in
+  check string "an exact fit needs no marker" (authored_content ^ "\n\n그림" ^ files) small.content;
+  check bool "complete display" false small.rich_omitted;
+  let captionless = project ~authored_content:"" (String.length files - 1) large in
+  check string "an upload needs no leading newline" (String.trim files) captionless.content;
+  let only_display = project ~authored_content:"" ~attachments:[] 4096 ("글" ^ large) in
+  check bool "a display-only message remains visible and bounded" true
+    (String.length only_display.content <= 4096 &&
+     String.starts_with ~prefix:"글" only_display.content &&
+     String.ends_with ~suffix:"[Discord rich content omitted]" only_display.content)
+;;
+
+let test_unsupported_components () =
+  let message = Yojson.Safe.from_string {|{
+    "flags":32768,"components":[
+      {"type":14},{"type":1,"components":[{"type":2,"label":"hidden"}]},
+      {"type":4},{"type":18},{"type":19},{"type":21},{"type":22},{"type":23},
+      {"type":25},{"type":26},
+      {"type":17,"spoiler":true,"components":[{"type":987,"content":"secret"}]},
+      {"type":17,"components":[{"type":987,"content":"<@333>","custom_id":"secret"}]},
+      {"type":988,"spoiler":true,"content":"hidden"}
+    ]}|}
+  in
+  let display, files = Discord_message_body.read message in
+  check int "no file inferred" 0 (List.length files);
+  check string "only the exposed unknown is reported, without its data"
+    "[지원하지 않는 Discord 구성 요소 1개를 생략했습니다]"
+    (Discord_message_body.append ~content:"" display)
 ;;
 
 let test_attachment_visibility () =
@@ -3014,6 +3072,8 @@ let () =
   run "discord_gateway_state"
     [ ( "question controls"
       , [ test_case "visible components independent of triggers" `Quick test_message_document
+        ; test_case "rich content uses the remaining bytes" `Quick test_rich_byte_budget
+        ; test_case "unsupported visible components get a notice" `Quick test_unsupported_components
         ; test_case "attachment visibility controls file IDs and captions" `Quick test_attachment_visibility
         ; test_case "embed fields and actual poll counts" `Quick test_embed_and_poll
         ; test_case "native overflow menu actions" `Quick test_overflow

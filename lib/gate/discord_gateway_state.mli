@@ -82,6 +82,20 @@ type inbound_attachment =
 val content_with_attachments :
   content:string -> attachments:inbound_attachment list -> string
 
+type inbound_body =
+  { text : string
+  ; content : string
+  ; rich_omitted : bool
+  }
+
+val inbound_body :
+  max_bytes:int -> authored_content:string -> rich_content:Discord_message_body.t ->
+  attachments:inbound_attachment list -> inbound_body
+(** Reserve the authored text and file lines first. Only the intervening
+    display data can be shortened. [text] omits the file lines for the
+    timeline. [rich_omitted] survives even when no marker can fit.
+    A mandatory body over budget still reaches the caller's validation. *)
+
 type resolved_mention =
   { mention_id : string
   ; mention_name : string option

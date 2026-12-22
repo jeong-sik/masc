@@ -1025,29 +1025,35 @@ let test_passive_row_records_and_queues_nothing () =
       (List.length redelivered)
   | other -> failf "expected one chat row, got %d" (List.length other)
 
-let test_rich_mentions_stay_display_only () =
-  let message = Yojson.Safe.from_string {|{
+let check_rich_display ~description ~display ~omitted =
+  let message = Yojson.Safe.from_string (Printf.sprintf {|{
     "id":"9301","type":0,"channel_id":"C123","guild_id":"G123",
     "content":"hello @teammate","author":{"id":"900000000000000007","username":"operator"},
-    "embeds":[{"type":"rich","description":"@luna"}],
+    "embeds":[{"type":"rich","description":%s}],
     "attachments":[
       {"id":"9302","filename":"graph.png","description":"@caption","size":7,"url":"https://cdn.example/graph.png"},
       {"id":"9303","filename":"secret.png","description":"hidden","size":7,"url":"https://cdn.example/secret.png","flags":8}]
-  }|} in
+  }|} (Yojson.Safe.to_string (`String description))) in
   let event = match Discord_gateway_state.decode_dispatch ~bot_user_id:(Some discord_bot_id)
                       ~event_name:"MESSAGE_CREATE" ~payload:message with
     | Ok event -> event
     | Error detail -> fail detail
   in
-  let display = "hello @teammate\n\n@luna\n\n@caption\n[file] graph.png · 7 bytes" in
   let check_stored stance expected_mentions =
     with_bound_luna ~rows:[row ~unmentioned:stance (Channel "C123")] @@ fun ~base_dir ingress ->
     G.For_testing.submit_ambient_event ingress ~base_dir ~dispatch_for_delivery:no_turn event;
     fun () ->
+      let markers =
+        Keeper_external_attention.load_events ~base_path:base_dir ~keeper_name:"luna"
+        |> List.filter_map (fun (Keeper_external_attention.Recorded item) ->
+          List.assoc_opt "discord.rich_content_omitted" item.metadata)
+      in
       let rows = Keeper_chat_store.load ~base_dir ~keeper_name:"luna" in
       match rows with
       | [stored] ->
         check string "visible content survives storage" display stored.content;
+        check (list string) "the stored admission reports any omission"
+          (if omitted then ["true"] else []) markers;
         check (list string) "only authored addresses can be reactive" expected_mentions
           (List.map Keeper_identity.Keeper_id.to_string stored.mentions);
         check int "the embed creates no pending mention" 0
@@ -1061,8 +1067,11 @@ let test_rich_mentions_stay_display_only () =
   let delivered = ref false in
   let dispatch_for_delivery (delivery : Gate_keeper_backend.connector_delivery)
       ~channel:_ ~channel_user_id:_ ~channel_user_name:_ ~channel_workspace_id:_
-      ~keeper_name:_ ~idempotency_key:_ ~metadata:_ ~content =
+      ~keeper_name:_ ~idempotency_key:_ ~metadata ~content =
     check string "display reaches the queued turn" display content;
+    check (option string) "the admission reports an omission even if no marker fits"
+      (if omitted then Some "true" else None)
+      (List.assoc_opt "discord.rich_content_omitted" metadata);
     check (option string) "only the authored text supplies mention tokens"
       (Some "hello @teammate") delivery.authored_content;
     check bool "the spoiler is not submitted for download" true
@@ -1073,6 +1082,23 @@ let test_rich_mentions_stay_display_only () =
   G.For_testing.submit_triggered_event ~deliver:(fun () -> ()) ingress
     ~dispatch_for_delivery ~base_dir event;
   fun () -> check bool "a triggered event reached admission" true !delivered
+;;
+
+let test_rich_mentions_stay_display_only () =
+  let display = "hello @teammate\n\n@luna\n\n@caption\n[file] graph.png · 7 bytes" in
+  check_rich_display ~description:"@luna" ~display ~omitted:false
+;;
+
+let test_rich_ingress_limit () =
+  let run extra =
+    let display = "hello @teammate" ^ extra ^ "\n[file] graph.png · 7 bytes" in
+    let prefix = "@luna 서울" in
+    let description = prefix ^ String.make (4096 - String.length prefix) 'x' in
+    with_env "MASC_CHANNEL_GATE_MAX_CONTENT_LENGTH" (string_of_int (String.length display))
+      (fun () -> check_rich_display ~description ~display ~omitted:true)
+  in
+  run "\n\n@luna 서울\n[Discord rich content omitted]";
+  run ""
 ;;
 
 (* One reaction by the account [plain_message] writes as. *)
@@ -1819,6 +1845,7 @@ let () =
         ; test_case "ambient own bot mention reads as the bound Keeper" `Quick
             test_ambient_own_bot_mention_reads_as_the_bound_keeper
         ; test_case "rich text has no mention authority" `Quick test_rich_mentions_stay_display_only
+        ; test_case "direct, wake and passive reserve text and files" `Quick test_rich_ingress_limit
         ; test_case "the row's stance decides an unmentioned message" `Quick
             test_row_stance_decides_an_unmentioned_message
         ; test_case "Discord menu controls never wake a Keeper" `Quick

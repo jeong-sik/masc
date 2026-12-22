@@ -584,11 +584,49 @@ let attachment_lines attachments =
          | Some t -> " \xc2\xb7 " ^ t))
     attachments
 
-let content_with_attachments ~content ~attachments =
-  match attachment_lines attachments with
+let add_file_lines content = function
   | [] -> content
   | lines ->
     String.concat "\n" (if String.trim content = "" then lines else content :: lines)
+
+let content_with_attachments ~content ~attachments =
+  add_file_lines content (attachment_lines attachments)
+
+type inbound_body =
+  { text : string
+  ; content : string
+  ; rich_omitted : bool
+  }
+
+let inbound_body ~max_bytes ~authored_content ~rich_content ~attachments =
+  let files = attachment_lines attachments in
+  let result ~rich_omitted text =
+    { text; content = add_file_lines text files; rich_omitted }
+  in
+  if Discord_message_body.is_empty rich_content then result ~rich_omitted:false authored_content
+  else
+    (* Each file after a non-empty body needs one newline. If even the
+       required text and files are too large, leave validation to the gate. *)
+    let room =
+      List.fold_left (fun n file -> n - 1 - String.length file) (max 0 max_bytes) files
+    in
+    let prefix = if String.trim authored_content = "" then "" else authored_content ^ "\n\n" in
+    let available = room - String.length prefix in
+    let display = Discord_message_body.append ~content:"" rich_content in
+    if String.length display <= available then result ~rich_omitted:false (prefix ^ display)
+    else
+      let marker = "[Discord rich content omitted]" in
+      let text =
+        if available >= String.length marker then
+          let preview =
+            String_util.utf8_prefix ~max_bytes:(available - String.length marker - 1) display
+          in
+          prefix ^ (if preview = "" then marker else preview ^ "\n" ^ marker)
+        else if available >= String.length "…" then prefix ^ "…"
+        else authored_content
+      in
+      result ~rich_omitted:true text
+;;
 
 let inbound_attachment item =
   let ( let* ) = Option.bind in

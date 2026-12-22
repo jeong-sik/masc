@@ -127,6 +127,11 @@ let metadata_opt key = function
 
 let metadata_bool key value = [ (key, string_of_bool value) ]
 
+(* A full authored message can leave no room for a visible omission
+   marker. Keep the admission evidence separate from the author's words. *)
+let rich_omission_key = "discord.rich_content_omitted"
+let rich_omission omitted = if omitted then metadata_bool rich_omission_key true else []
+
 let discord_conversation ~guild_id ~channel_id ~channel_name ~parent_channel_id =
   let thread_id = Option.map (fun _ -> channel_id) parent_channel_id in
   let conversation : Keeper_external_attention.conversation_ref =
@@ -649,7 +654,7 @@ let attention_attachments attachments =
    message before those lines, which the timeline shows beside the files. *)
 let record_external_attention ~base_dir ~keeper_name ~guild_id ~channel_id
       ~(conversation : Keeper_external_attention.conversation_ref)
-      ~message_id ~author_id ~author_name ~display_name ~content ~text ~attachments
+      ~message_id ~author_id ~author_name ~display_name ~content ~text ~rich_omitted ~attachments
       ~mentions_bot ~author_is_user_message ~route ~urgency
   =
   Option.iter
@@ -691,6 +696,7 @@ let record_external_attention ~base_dir ~keeper_name ~guild_id ~channel_id
         ; "discord_channel_id", channel_id
         ]
         @ metadata_opt "discord_guild_id" guild_id
+        @ rich_omission rich_omitted
     ; attachments = Some (attention_attachments attachments)
     }
   in
@@ -844,9 +850,9 @@ let accept_message_create
     in
     let render = render_for_keeper ~base_dir ~bot_user_id ~keeper_name ~resolved_mentions in
     let authored_content = render raw_content in
-    let text = Discord_message_body.append ~content:authored_content rich_content in
-    let content =
-      Discord_gateway_state.content_with_attachments ~content:text ~attachments
+    let Discord_gateway_state.{ text; content; rich_omitted } =
+      Discord_gateway_state.inbound_body ~max_bytes:(Channel_gate.max_content_length ())
+        ~authored_content ~rich_content ~attachments
     in
     let channel_name = resolve_channel_name ~base_dir ~channel_id in
     let parent_channel_id = resolution.parent_channel_id in
@@ -914,13 +920,14 @@ let accept_message_create
     in
     (* Menu drafts and controls must never become Keeper input or attention.
        Only the confirmed question follows the ordinary admission boundary. *)
-    let submit purpose ~dispatch ~content ~text =
+    let submit purpose ~dispatch ~content ~text ~rich_omitted =
       let (_ : string option) =
         record_external_attention ~base_dir ~keeper_name ~guild_id ~channel_id ~conversation
-          ~message_id ~author_id ~author_name ~display_name ~content ~text ~attachments
+          ~message_id ~author_id ~author_name ~display_name ~content ~text ~rich_omitted ~attachments
           ~mentions_bot ~author_is_user_message ~route:"triggered" ~urgency
       in
-      Some (Channel_gate.handle_inbound ~dispatch { msg with content }, purpose)
+      let metadata = metadata @ rich_omission rich_omitted in
+      Some (Channel_gate.handle_inbound ~dispatch { msg with content; metadata }, purpose)
     in
     let local content posted =
       Some (Ok { Channel_gate.keeper_name; content; structured = None;
@@ -937,7 +944,7 @@ let accept_message_create
       | Error detail -> Some (Error (Channel_gate.Internal detail), Ordinary_turn)
       | Ok delivery ->
         let ordinary () =
-          submit Ordinary_turn ~dispatch:(dispatch_for_delivery delivery) ~content ~text
+          submit Ordinary_turn ~dispatch:(dispatch_for_delivery delivery) ~content ~text ~rich_omitted
         in
         match models with
         | None -> ordinary ()
@@ -974,7 +981,7 @@ let accept_message_create
               in
               submit (Model_control (Model_menu.notice_posted menu))
                 ~dispatch:(select ~model_choice ~delivery:{ delivery with authored_content = Some question })
-                ~content:question ~text:question
+                ~content:question ~text:question ~rich_omitted:false
     in
     let post = match models with Some routing -> routing.post | None -> post_reply in
     match outcome with
@@ -1084,6 +1091,7 @@ type unmentioned_message =
   ; authored_content : string
   ; text : string
       (** [content] before the file lines, for the timeline. *)
+  ; rich_omitted : bool
   ; conversation : Keeper_external_attention.conversation_ref
   ; thread_id : string option
   ; display_name : string option
@@ -1100,8 +1108,10 @@ let read_unmentioned_message ~(resolution : State.keeper_binding_resolution)
     let authored_content =
       render_for_keeper ~base_dir ~bot_user_id ~keeper_name ~resolved_mentions raw_content
     in
-    let text = Discord_message_body.append ~content:authored_content rich_content in
-    let content = Discord_gateway_state.content_with_attachments ~content:text ~attachments in
+    let Discord_gateway_state.{ text; content; rich_omitted } =
+      Discord_gateway_state.inbound_body ~max_bytes:(Channel_gate.max_content_length ())
+        ~authored_content ~rich_content ~attachments
+    in
     if String.equal (String.trim content) "" then
       Error Discord_observability.Ambient_dropped_empty
     else if String.length content > Channel_gate.max_content_length () then
@@ -1119,7 +1129,7 @@ let read_unmentioned_message ~(resolution : State.keeper_binding_resolution)
           ~parent_channel_id:resolution.parent_channel_id
       in
       let display_name = message_author_name ~author_name guild_nickname in
-      Ok { content; authored_content; text; conversation; thread_id; display_name }
+      Ok { content; authored_content; text; rich_omitted; conversation; thread_id; display_name }
     end
 
 let external_speaker ~author_id ~display_name =
@@ -1148,11 +1158,11 @@ let handle_ambient ~(resolution : State.keeper_binding_resolution) ~base_dir
         ~resolved_mentions ~bot_user_id ~attachments
     with
     | Error outcome -> Discord_observability.record_ambient outcome
-    | Ok { content; authored_content; text; conversation; thread_id; display_name } ->
+    | Ok { content; authored_content; text; rich_omitted; conversation; thread_id; display_name } ->
       let parent_channel_id = resolution.parent_channel_id in
       let attention_event_id =
         record_external_attention ~base_dir ~keeper_name ~guild_id ~channel_id ~conversation
-          ~message_id ~author_id ~author_name ~display_name ~content ~text ~attachments
+          ~message_id ~author_id ~author_name ~display_name ~content ~text ~rich_omitted ~attachments
           ~mentions_bot:false ~author_is_user_message ~route:"ambient"
           ~urgency:Keeper_external_attention.Ambient
       in
@@ -1214,11 +1224,11 @@ let retain_passive ~(resolution : State.keeper_binding_resolution) ~base_dir
     | Error outcome ->
       Discord_observability.record_ambient outcome;
       None
-    | Ok { content; authored_content = _; text; conversation; thread_id = _; display_name } ->
+    | Ok { content; authored_content = _; text; rich_omitted; conversation; thread_id = _; display_name } ->
       let record_attention ~content =
         try
           ignore (record_external_attention ~base_dir ~keeper_name ~guild_id ~channel_id
-            ~conversation ~message_id ~author_id ~author_name ~display_name ~content ~text
+            ~conversation ~message_id ~author_id ~author_name ~display_name ~content ~text ~rich_omitted
             ~attachments ~mentions_bot:false ~author_is_user_message ~route:"passive"
             ~urgency:Keeper_external_attention.Ambient : string option)
         with

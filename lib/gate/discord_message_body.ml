@@ -46,11 +46,30 @@ let append ~content = function
    group of text displays, but a button, a select and a modal submission
    are never traversed as content. Keep each upload reference with its
    component's alt text until the attachment flags are known. *)
-type part = Paragraph of string | Upload of string * string option
+type part = Paragraph of string | Upload of string * string option | Unread_component
+
+(* Controls, modal inputs, separators and known layouts in an ineligible
+   slot carry no text here. Never descend into an unfamiliar component. *)
+let unsupported_part node =
+  match int "type" node with
+  | Some (1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14
+         | 17 | 18 | 19 | 21 | 22 | 23 | 24 | 25 | 26) -> []
+  | Some n when n > 0 && visible node -> [ Unread_component ]
+  | Some _ | None -> []
+;;
+
+let unsupported parts =
+  match List.fold_left (fun count -> function
+    | Unread_component -> count + 1
+    | Paragraph _ | Upload _ -> count) 0 parts with
+  | 0 -> []
+  | n -> [ Printf.sprintf "[지원하지 않는 Discord 구성 요소 %d개를 생략했습니다]" n ]
+;;
+
 let paragraphs lines = List.map (fun line -> Paragraph line) lines
 
 let display node =
-  if int "type" node = Some text_display then paragraphs (text "content" node) else []
+  if int "type" node = Some text_display then paragraphs (text "content" node) else unsupported_part node
 ;;
 
 let alt node =
@@ -63,7 +82,7 @@ let alt node =
 ;;
 
 let thumbnail node =
-  if int "type" node = Some 11 then alt node else []
+  if int "type" node = Some 11 then alt node else unsupported_part node
 ;;
 
 let content_component node =
@@ -159,26 +178,27 @@ let poll node =
 
 let read message =
   let files = List.filter message_attachment (items "attachments" message) in
-  let body, attachments =
+  let body, attachments, notices =
     match flags message with
     | Some n when n land components_v2 <> 0 ->
       let parts = List.concat_map component (items "components" message) in
       let exposed file =
         List.exists (function
-          | Paragraph _ -> false
+          | Paragraph _ | Unread_component -> false
           | Upload (id, _) -> Wire.string "id" file = Some id) parts
       in
       let attachments = List.filter exposed files in
       let line = function
         | Paragraph s -> Some s
+        | Unread_component -> None
         | Upload (id, description) ->
           if List.exists (fun file -> Wire.string "id" file = Some id) attachments
           then description else None
       in
-      List.filter_map line parts, attachments
+      List.filter_map line parts, attachments, unsupported parts
     | Some _ ->
-      List.concat_map embed (items "embeds" message) @ sub "poll" poll message, files
-    | None -> [], []
+      List.concat_map embed (items "embeds" message) @ sub "poll" poll message, files, []
+    | None -> [], [], []
   in
-  body @ List.concat_map (text "description") attachments, attachments
+  body @ List.concat_map (text "description") attachments @ notices, attachments
 ;;

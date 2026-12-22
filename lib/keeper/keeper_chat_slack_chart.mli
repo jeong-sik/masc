@@ -30,8 +30,9 @@ type split =
             under each chart fence Slack cannot draw. *)
   ; visuals : Yojson.Safe.t list  (** [data_visualization] and [data_table] in source order. *)
   ; visual_fallback : string
-        (** Just the chart titles and table source, for blocks sent on their
-            own after Slack accepted the streamed prose. *)
+        (** Chart titles, labels and values, and the original table rows,
+            in block order. Guest replies include this with the prose.
+            A stream can also send these blocks on their own. *)
   }
 
 val split : ?block_budget:int -> open_fence:open_fence -> string -> split
@@ -55,6 +56,5 @@ val table_pages :
 
 val fallback_text : string -> string
 (** The text Slack shows for a message in notifications and wherever it
-    cannot draw blocks. It keeps all table data and omits drawn charts, or their titles,
-    one a line, when nothing else is left. A chart's JSON never shows
-    there. *)
+    cannot draw blocks. It keeps prose and all table data. When only drawn
+    charts remain, it describes their labels and values without the JSON. *)

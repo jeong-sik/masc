@@ -4,7 +4,7 @@
 
     {!process} judges the guest again, runs one walk as the host Keeper, the
     one a patch names for its guests or else the guest walk
-    ({!Keeper_slack_guest_walk}), judges again, writes
+    ({!Keeper_slack_guest_walk}), judges again, redacts the answer, writes
     [answering], sends the answer to the thread with the app that received
     the message, appends the exchange to the guest conversation and writes
     [answered]. Every walk failure maps to one row in one exhaustive match.
@@ -100,7 +100,7 @@ type deps =
       -> keeper_name:string
       -> channel_id:string
       -> thread_ts:string
-      -> text:string
+      -> text:Keeper_chat_slack.Guest_reply.text
       -> (string, Server_slack_in_process_gateway.reply_failure) result
         (** Calls [authorize] after the durable answering record and again
             before each network attempt. Posts to the thread for everyone in it: the [ts] of the posted

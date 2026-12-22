@@ -36,6 +36,19 @@ let rec all_ok = function
   | Error reason :: _ -> Error reason
 ;;
 
+(* Keep short decimals readable without rounding distinct points together. *)
+let number value =
+  let short = Printf.sprintf "%.16g" value in
+  if Float.equal (float_of_string short) value then short else Printf.sprintf "%.17g" value
+;;
+
+let axis_label = function
+  | Some text when String.trim text <> "" -> Some text
+  | Some _ | None -> None
+;;
+
+(* Descriptions use the validated slices and categories that go to Slack.
+   Defer number formatting when only the block or the prose is needed. *)
 let pie_segments (chart : Blocks.chart_block) =
   match Blocks.pie_slices chart with
   | [] -> Error "a pie needs a slice above zero"
@@ -53,7 +66,11 @@ let pie_segments (chart : Blocks.chart_block) =
               Ok (`Assoc [ "label", `String label; "value", `Float value ]))
            slices)
     in
-    Ok (`Assoc [ "type", `String "pie"; "segments", `List segments ])
+    let describe () =
+      let lines = List.map (fun (label, value) -> label ^ " = " ^ number value) slices in
+      String.concat "\n" (chart.title :: lines)
+    in
+    Ok (`Assoc [ "type", `String "pie"; "segments", `List segments ], describe)
 ;;
 
 let axis_chart ~kind (chart : Blocks.chart_block) =
@@ -111,15 +128,32 @@ let axis_chart ~kind (chart : Blocks.chart_block) =
          chart.series)
   in
   (* An empty axis title draws as no title, so it is left out. *)
-  let optional_label key = function
+  let optional_label key label =
+    match axis_label label with
     | None -> Ok []
-    | Some text when String.trim text = "" -> Ok []
     | Some text ->
       let* text = within ~what:key ~limit:axis_label_chars text in
       Ok [ key, `String text ]
   in
   let* x_label = optional_label "x_label" chart.x_label in
   let* y_label = optional_label "y_label" chart.y_label in
+  let describe () =
+    (* Print the shared labels once, even for a full 12 by 20 chart.
+       Repeating escaped labels per point can exceed the post limit. *)
+    let title = match axis_label chart.y_label with
+      | None -> chart.title
+      | Some unit -> chart.title ^ " (" ^ unit ^ ")"
+    in
+    let columns = String.concat ", " categories in
+    let heading = match axis_label chart.x_label with
+      | None -> columns
+      | Some label -> label ^ " · " ^ columns
+    in
+    let row (s : Blocks.chart_series) =
+      s.label ^ " = " ^ String.concat ", " (List.map number s.values)
+    in
+    String.concat "\n" (title :: heading :: List.map row chart.series)
+  in
   Ok
     (`Assoc
         [ "type", `String kind
@@ -129,20 +163,23 @@ let axis_chart ~kind (chart : Blocks.chart_block) =
               ([ "categories", `List (List.map (fun label -> `String label) categories) ]
                @ x_label
                @ y_label) )
-        ])
+        ], describe)
 ;;
 
-let data_visualization (chart : Blocks.chart_block) =
+let visualization (chart : Blocks.chart_block) =
   let* title = name ~what:"the title" ~limit:title_chars chart.title in
-  let* body =
+  let* body, describe =
     match chart.chart_type with
     | Some Blocks.Chart_pie -> pie_segments chart
     | Some Blocks.Chart_bar -> axis_chart ~kind:"bar" chart
     | Some Blocks.Chart_area -> axis_chart ~kind:"area" chart
     | Some Blocks.Chart_line | None -> axis_chart ~kind:"line" chart
   in
-  Ok (`Assoc [ "type", `String "data_visualization"; "title", `String title; "chart", body ])
+  let block = `Assoc [ "type", `String "data_visualization"; "title", `String title; "chart", body ] in
+  Ok (describe, block)
 ;;
+
+let data_visualization chart = Result.map snd (visualization chart)
 
 type open_fence =
   | Hold
@@ -273,7 +310,7 @@ let drawn ~audience ~block_budget ~open_fence source =
        | None -> walk cursor slots remaining charts rev rest
        | Some (remaining, block) ->
          copy cursor first;
-         let fallback = String.sub source first (stop - first) in
+         let fallback () = String.sub source first (stop - first) in
          walk (past_line_breaks stop) (slots - 1) remaining charts ((fallback, block) :: rev) rest)
     | Blocks.Closed_chart { first; stop; _ } :: _
       when open_fence = Hold && stop >= String.length source ->
@@ -286,13 +323,13 @@ let drawn ~audience ~block_budget ~open_fence source =
         if charts >= charts_per_message
         then Error (Printf.sprintf "a Slack message takes %d charts, and this is one more" charts_per_message)
         else if slots <= 0 then Error "there is no room for another block"
-        else data_visualization chart
+        else visualization chart
       in
       (match block with
-       | Ok block ->
+       | Ok visual ->
          copy cursor first;
          walk (past_line_breaks stop) (slots - 1) remaining (charts + 1)
-           ((chart.title, block) :: rev) rest
+           (visual :: rev) rest
        | Error reason ->
          copy cursor stop;
          Buffer.add_string text (note reason);
@@ -303,9 +340,13 @@ let drawn ~audience ~block_budget ~open_fence source =
   Buffer.contents text, visuals
 ;;
 
+let describe_visuals visuals =
+  String.concat "\n\n" (List.map (fun (describe, _) -> describe ()) visuals)
+;;
+
 let split ?(block_budget = Tool_shard_types.max_rich_blocks) ~open_fence source =
   let text, visuals = drawn ~audience:Message ~block_budget ~open_fence source in
-  { text; visuals = List.map snd visuals; visual_fallback = String.concat "\n\n" (List.map fst visuals) }
+  { text; visuals = List.map snd visuals; visual_fallback = describe_visuals visuals }
 ;;
 
 let fallback_text source =
@@ -313,5 +354,5 @@ let fallback_text source =
           ~open_fence:Keep source with
   | text, _ when String.trim text <> "" -> text
   | text, [] -> text
-  | _, charts -> String.concat "\n" (List.map fst charts)
+  | _, charts -> describe_visuals charts
 ;;

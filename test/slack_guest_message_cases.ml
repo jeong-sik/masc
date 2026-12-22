@@ -44,6 +44,35 @@ let test_an_answer_is_sent_and_kept () =
     | _ -> fail "the last row is not answered")
 ;;
 
+let test_redacted_answer_is_sent_and_kept () =
+  with_base_path (fun env base_path ->
+    let key = thread_key (message_ts 1) in
+    receive base_path (message key 1);
+    let walk ~host:_ ~key:_ ~guest:_ ~walk_id:_ =
+      run_of (Ok "A sample xoxb-fake-guest-token in the answer.")
+    in
+    let posts = ref [] in
+    let post body =
+      let open Yojson.Safe.Util in
+      let sent = Yojson.Safe.from_string body |> member "markdown_text" |> to_string in
+      posts := (List.rev (rows base_path), sent) :: !posts;
+      Ok (Some (message_ts 2))
+    in
+    let send ~authorize:_ ~keeper_name:_ ~channel_id ~thread_ts ~text =
+      match Keeper_chat_slack.Guest_reply.send ~channel:channel_id ~thread_ts ~post ~text with
+      | Ok ts -> Ok ts
+      | Error _ -> fail "could not render the guest reply"
+    in
+    answer_all env base_path { (deps ~walk (rig ())) with send };
+    match !posts with
+    | [ (Line.Answering { text; event_id = _ } :: _, sent) ] ->
+      check string "redacted before posting" "A sample [REDACTED] in the answer." text;
+      check string "Slack received the recorded answer" text sent;
+      check (list (pair string string)) "the next walk sees the posted answer"
+        [ "guest 1", sent ] (exchanges base_path key)
+    | _ -> fail "expected one post with an answering row already on disk")
+;;
+
 (* The gate's notice reaches only the guest: at the channel for the message
    that starts its thread, in the thread for a reply. *)
 let test_a_refusal_on_claim_is_told_only_to_the_guest () =
@@ -524,6 +553,7 @@ let test_a_person_s_keeper_asks_no_patch () =
 
 let one_message =
   [ test_case "an answer is sent and kept" `Quick test_an_answer_is_sent_and_kept
+  ; test_case "redaction precedes the inbox, post and history" `Quick test_redacted_answer_is_sent_and_kept
   ; test_case
       "a patch's walk answers in place of the guest walk"
       `Quick

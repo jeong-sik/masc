@@ -52,7 +52,7 @@ type deps =
       -> keeper_name:string
       -> channel_id:string
       -> thread_ts:string
-      -> text:string
+      -> text:Keeper_chat_slack.Guest_reply.text
       -> (string, Gateway.reply_failure) result
   ; send_ephemeral :
       authorize:(app_workspace:string -> bool)
@@ -87,6 +87,7 @@ let deliver_notice deps (received : Line.received) notice =
   let authorize ~app_workspace = String.equal team_id app_workspace in
   match thread with
   | Conversation.Direct_message ->
+    let text = Keeper_chat_slack.Guest_reply.prepare text in
     deps.send ~authorize ~keeper_name:engine_name ~channel_id ~thread_ts:(reply_thread received) ~text
     |> Result.map (fun (_ : string) -> ())
   | Conversation.Thread root_ts ->
@@ -263,7 +264,9 @@ let process deps ~base_path inbox ~engine_name ({ Inbox.claim; received } : Inbo
   in
   (* Steps 5-8. The posted ts is read before the exchange is kept, so the
      conversation never keeps an answer the inbox cannot record. *)
-  let send_answer ~guest answer =
+  let send_answer ~guest raw_answer =
+    let text = Keeper_chat_slack.Guest_reply.prepare raw_answer in
+    let answer = (text :> string) in
     match Inbox.answering inbox claim ~text:answer with
     | Error error -> not_written "answering" error
     | Ok () ->
@@ -285,7 +288,7 @@ let process deps ~base_path inbox ~engine_name ({ Inbox.claim; received } : Inbo
           ~keeper_name:received.conversation.engine_name
           ~channel_id:received.conversation.channel_id
           ~thread_ts:(reply_thread received)
-          ~text:answer
+          ~text
       in
       (match result, !refusal with
        | Error Gateway.Reply_too_long, _ ->

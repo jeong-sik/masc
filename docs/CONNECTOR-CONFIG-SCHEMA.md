@@ -452,7 +452,7 @@ memory or review. Operator Keepers use the same reply when no enabled guest
 patch applies, including when the server discards an invalid patch.
 
 A guest answer has one posting receipt. The host can render a Markdown table
-or a `chart` fence from the reviewed text, using the same limits as the
+or a `chart` fence from the answer text, using the same limits as the
 ordinary reply. This never adds file access, a button or a mention. Explicit
 block rejection allows a text fallback after another grant and installation
 check. An ambiguous result precludes fallback. When no complete representation

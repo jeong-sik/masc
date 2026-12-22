@@ -202,11 +202,14 @@ let deps
       ?send_ephemeral
       rig
   =
+  let send = Option.value send ~default:(recording_send rig) in
   { Message.recheck
   ; patch_walk
   ; resolve_host
   ; walk = Option.value walk ~default:(answering_walk rig)
-  ; send = Option.value send ~default:(recording_send rig)
+  ; send =
+      (fun ~authorize ~keeper_name ~channel_id ~thread_ts ~text ->
+         send ~authorize ~keeper_name ~channel_id ~thread_ts ~text:(text :> string))
   ; send_ephemeral = Option.value send_ephemeral ~default:(recording_ephemeral rig)
   }
 ;;

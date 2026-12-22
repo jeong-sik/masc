@@ -1002,10 +1002,12 @@ let fallback_chars text = utf8_codepoint_count (escape_mrkdwn_text text)
    its answer, create remote image blocks, or interpret markup as controls.
    Only raw cells and chart data can leave the text representation. *)
 module Guest_reply = struct
+  type text = string
   type failure = Too_long | Send_failed of error
 
+  let prepare = redact
+
   let send ~channel ~thread_ts ~post ~text =
-    let text = redact text in
     let submit body =
       Result.bind (post body) Slack_rest_client.require_message_ts
       |> Result.map_error (fun error -> Send_failed error)
@@ -1064,6 +1066,7 @@ let reply_pieces ~reserved text =
     let drawn = Keeper_chat_slack_chart.split ~block_budget ~open_fence:Keep text in
     utf8_codepoint_count (markdown_of_text ~mentionable:[] drawn.text)
     <= Slack_limits.markdown_text_chars
+    && fallback_chars drawn.visual_fallback <= slack_post_text_limit
     && fallback_chars (Keeper_chat_slack_chart.fallback_text text) <= slack_post_text_limit
   in
   match tables with
@@ -2979,8 +2982,14 @@ let adapter_loop ~authorize ~clock ~token ~channel ?thread_ts ?recipient
       ~send_plain:(fun ~on_post ~content ->
         send_message ~on_post ~authorize ~clock ?thread_ts ~token ~channel ~content ())
       ~send_blocks:(fun ~on_post ~content ~blocks ->
-        send_message_with_blocks ~on_post ~authorize ~clock ?thread_ts ~allow_subteam:true
-          ~mentionable:(current_mentionable ()) ~token ~channel ~content
+        (* Only a generated Markdown block can contain authored mentions.
+           A detached figure's notification text comes from data cells. *)
+        let prose =
+          List.exists (fun block -> Json_util.assoc_string_opt "type" block = Some "markdown") blocks
+        in
+        let mentionable = if prose then current_mentionable () else [] in
+        send_message_with_blocks ~on_post ~authorize ~clock ?thread_ts ~allow_subteam:prose
+          ~mentionable ~token ~channel ~content
           ~blocks () |> Result.map ignore)
       ~post_approval ~update_approval ~approval_context:{ channel_id = channel; thread_ts }
       ~keeper_name ~mentionable ~extra_mentionable ~events ?set_activity_status

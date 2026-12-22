@@ -63,12 +63,17 @@ val effect_disposition : error -> Tool_result.failure_effect_disposition
     {!Tool_result.Effect_outcome_unknown}. *)
 
 module Guest_reply : sig
+  type text = private string
   type failure = Too_long | Send_failed of error
+
+  val prepare : string -> text
+  (** Redact the full reply before recording it. The inbox, Slack renderer
+      and subsequent guest turns share this text. *)
 
   val send :
     channel:string -> thread_ts:string ->
     post:(string -> (string option, error) result) ->
-    text:string -> (string, failure) result
+    text:text -> (string, failure) result
   (** One isolated answer, confirmed by its message timestamp. [post] receives
       a chat.postMessage body and must recheck the installation and guest on
       every attempt. Only an explicit refusal of the blocks permits a plain

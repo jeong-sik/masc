@@ -4,7 +4,7 @@
  (name masc_workspace)
  (public_name masc.masc_workspace)
  (wrapped false)
- (private_modules workspace_document_presence workspace_verification_snapshot workspace_verdict_source workspace_task_number)
+ (private_modules workspace_message_store workspace_document_presence workspace_verification_snapshot workspace_verdict_source workspace_task_number)
  (flags
   (:standard -w +4 -w +33 -w +37))
  (modules
@@ -13,6 +13,7 @@
   workspace_backlog
   workspace_bootstrap
   workspace_document_presence
+  workspace_message_store
   workspace_broadcast
   workspace_request_id
   workspace_hooks

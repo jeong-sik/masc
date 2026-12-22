@@ -339,6 +339,25 @@ let with_failed_message_commit f =
       ())
     f
 
+let test_accepted_outbox_reserves_its_sequence () =
+  with_test_env (fun config ->
+    let open Alcotest in
+    let pending = with_failed_message_commit (fun () ->
+      Workspace.broadcast ~audience:Workspace_broadcast.System_record config ~from_agent:"claude"
+        ~content:"@gemini reserved before the message copy"
+      |> Result.get_ok) in
+    check string "outbox accepted" "deferred"
+      (Workspace_broadcast.mention_delivery_kind pending.mention_delivery);
+    let state = Workspace_state.read_state config in
+    let reset () = Workspace_state.write_state config {state with message_seq = 0} in
+    reset ();
+    Workspace_bootstrap.reconcile_message_seq config (Workspace_utils.state_path config);
+    let reconciled = (Workspace_state.read_state config).message_seq in
+    Workspace_utils.write_json config (Workspace_utils.state_path config) (`Assoc []);
+    let issued = Workspace_state.next_seq config in
+    check (pair int int) "boot and damaged-state recovery both reserve the outbox"
+      (pending.seq, pending.seq + 1) (reconciled, issued))
+
 let test_durable_outbox_defers_failed_message_commit () =
   with_test_env (fun config ->
     let previous_wake =
@@ -968,6 +987,8 @@ let () =
         test_repeated_mention_delivers_each_canonical_event;
       Alcotest.test_case "failed write suppresses fanout" `Quick
         test_failed_authoritative_write_suppresses_fanout;
+      Alcotest.test_case "accepted outbox reserves its sequence" `Quick
+        test_accepted_outbox_reserves_its_sequence;
       Alcotest.test_case "durable outbox defers failed message commit" `Quick
         test_durable_outbox_defers_failed_message_commit;
       Alcotest.test_case "malformed outbox quarantines before successor" `Quick

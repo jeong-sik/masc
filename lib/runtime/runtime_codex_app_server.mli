@@ -633,18 +633,6 @@ val probe_subscription :
 (** Start the official app-server and measure only [initialize] plus
     [account/read]. No thread or model turn is created. *)
 
-type listed_model = {
-  id : string; model : string; display_name : string; is_default : bool;
-  supported_reasoning_efforts : string list;
-  default_reasoning_effort : string;
-}
-val list_models :
-  mgr:_ Eio.Process.mgr -> clock:_ Eio.Time.clock -> cwd:Eio.Fs.dir_ty Eio.Path.t ->
-  account:authorized_account -> config -> (listed_model list, error) result
-(** Account admission followed by paginated model/list, without thread/start or
-    turn/start. The CLI owns cache policy; callers needing refresh use an isolated
-    connection home without a model cache. This response has no context window. *)
-
 (** One hook of [hooks/list]. An event, source, handler or trust status this
     client does not act on is carried by the name Codex gave it. *)
 type hook_event =

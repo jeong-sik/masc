@@ -1485,10 +1485,8 @@ class PickSeveral(unittest.TestCase):
 class InvalidWorkspaceDiagnostic(StepByStep):
     """An invalid check is named on screen, and every exit stays open.
 
-    `invalid` is not one condition. A dangling assignment is repaired by saving
-    a selection — runtime-default-set rewrites the staged file and that rewrite
-    is what publishes — while a dangling binding is refused ahead of it, because
-    validate_no_dangling_bindings is materialize_config's first check. Both
+    `invalid` is not one condition. A default that names nothing is repaired by
+    saving what Keepers call, and settings that cannot be read are not. Both
     reach this journey as the same string, so blocking on it would strand the
     repairable ones and close the only way to leave a broken workspace.
     """
@@ -1642,51 +1640,6 @@ class OfficialClientLookup(unittest.TestCase):
             self.assertEqual(ask(str(elsewhere) + ':/usr/bin:/bin'), str(on_path), 'PATH first, as the shell finds it')
             self.assertIsNone(ask('/usr/bin:/bin', '--command', 'my-claude'),
                               'a custom name is not looked for in the vendor directory')
-
-
-    @unittest.skipUnless(BINARY, 'requires CI-built native executable')
-    def test_a_subcommand_spawns_the_client_the_lookup_finds(self):
-        """The web setup path hands a configured command to these subcommands,
-        which spawn it. With ~/.local/bin off PATH the spawn used to fail as
-        "not found"; the fake client publishes its own effort metadata."""
-        with tempfile.TemporaryDirectory() as home:
-            marker = Path(home, 'spawned')
-            client = Path(home, '.local/bin/codex')
-            client.parent.mkdir(parents=True)
-            client.write_text('''#!/usr/bin/env python3
-import json, os, pathlib, sys
-(pathlib.Path(os.environ['HOME']) / 'spawned').write_text('spawned')
-for line in sys.stdin:
-    request = json.loads(line)
-    method = request['method']
-    if method == 'initialized': continue
-    if method == 'initialize': result = {'userAgent':'journey-fixture/1'}
-    elif method == 'account/read': result = {'account':{'type':'apiKey'}, 'requiresOpenaiAuth':True}
-    elif method == 'model/list': result = {'data':[{
-        'id':'journey-ui-id', 'model':'journey-model', 'displayName':'Journey model', 'isDefault':True,
-        'supportedReasoningEfforts':[
-            {'reasoningEffort':'medium', 'description':'Everyday tasks'},
-            {'reasoningEffort':'future-effort', 'description':'New account-specific level'}],
-        'defaultReasoningEffort':'future-effort'}], 'nextCursor':None}
-    else: raise AssertionError('unexpected operation ' + method)
-    print(json.dumps({'id':request['id'],'result':result}), flush=True)
-''')
-            client.chmod(0o700)
-            env = dict(os.environ, HOME=home, PATH='/usr/bin:/bin')
-            env.pop('CODEX_INSTALL_DIR', None)
-            workspace = Path(home, 'workspace')
-            workspace.mkdir()
-            result = subprocess.run([BINARY, 'runtime-codex-models', '--base-path', str(workspace),
-                                     '--cli-path', 'codex'],
-                                    env=env, cwd=home, capture_output=True, text=True, timeout=60)
-            self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertTrue(marker.is_file(),
-                            'masc did not spawn the client in the vendor directory: ' + result.stderr)
-            receipt = json.loads(result.stdout)
-            self.assertEqual(receipt['models'][0]['id'], 'journey-model')
-            self.assertEqual(receipt['models'][0]['supported_reasoning_efforts'],
-                             ['medium', 'future-effort'])
-            self.assertEqual(receipt['models'][0]['default_reasoning_effort'], 'future-effort')
 
 
 class QuickSetup(unittest.TestCase):

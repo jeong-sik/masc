@@ -62,5 +62,3 @@ val current_date : unit -> date
 
 val default_catalog_json : unit -> Yojson.Safe.t
 (** Unavailable embedded evidence is explicit and does not block model discovery. *)
-
-val default_model_json : publisher:string -> model_id:string -> Yojson.Safe.t

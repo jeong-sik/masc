@@ -140,6 +140,13 @@ let failure_detail = function
   | Model_unreported -> None
 ;;
 
+let usage_limit = function
+  | Rate_limited _ | Quota_exhausted _ -> true
+  | Unavailable _ | Provider_overloaded _ | Provider_auth_refused _ | Key_refused _
+  | Provider_unreachable _ | Model_not_found _ | Provider_rejected _ | Timed_out
+  | Tool_not_called | Tool_result_not_consumed | Empty_response | Model_unreported -> false
+;;
+
 (* Why the run stopped short of completing. A verification run declares one
    tool and asks one question, so every yield here is a refusal to answer it,
    and the operator needs to know which. *)

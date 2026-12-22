@@ -9,7 +9,6 @@ type connection = {
 }
 type model = {
   id : string;
-  label : string;
   context : int option;
   tools : bool option;
   supports_image_input : bool option;
@@ -17,7 +16,6 @@ type model = {
       declared catalog capability, including an explicit inherited base field.
       Effective defaults are not declarations. Anonymous endpoints borrow no catalog facts.
       [None] means unreported, not unsupported. *)
-  listed_at : Yojson.Safe.t option;
 }
 type error = Invalid_connection | Credential_unavailable | Request_failed
   | Http_error of int | Invalid_response | Repeated_page
@@ -37,6 +35,3 @@ val resolve_credential : connection -> (Llm_provider.Secret.t, error) result
 val list_models : sw:Eio.Switch.t -> net:[ `Generic | `Unix ] Eio.Net.ty Eio.Resource.t ->
   connection -> (model list, error) result
 (** Ask the server itself. No model is called. *)
-val discover : sw:Eio.Switch.t -> net:[ `Generic | `Unix ] Eio.Net.ty Eio.Resource.t ->
-  connection -> (Yojson.Safe.t, error) result
-val to_json : model list -> Yojson.Safe.t

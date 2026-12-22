@@ -1,6 +1,6 @@
 (** JSON projection of every enabled declared binding, including runtimes whose
     credential or executable is unavailable. Credential values and file paths
-    are omitted by default; credential values are never projected. Undeclared context limits stay null.
+    are never projected. Undeclared context limits stay null.
 
     ACP runtime rows retain [model] verbatim and expose the normalized
     [wire_model], null when the client chooses its own default.
@@ -22,10 +22,7 @@
     [integration_ids] and [runtime_ids] preserve every declared provider/binding.
     Groups are presentation identities, never mutation targets, provider account
     IDs or email-based guesses; credentials changing in place retain the scope. *)
-val to_json : ?include_credential_references:bool -> Runtime_schema.config -> Yojson.Safe.t
-(** [include_credential_references] is for the local setup CLI only. It adds
-    file references, never secret values, so new model bindings can preserve
-    protected credentials. HTTP callers leave it false. *)
+val to_json : Runtime_schema.config -> Yojson.Safe.t
 
 type setup_support = Existing_binding | New_connection | Unsupported
 (** [New_connection] and [Existing_binding] are the supported integrations:
@@ -79,21 +76,8 @@ val account_scope : Runtime_schema.provider -> Runtime_quota_window.scope option
     home or host store. Compare its opaque id to detect a changed selection.
     This identity does not grant permission to sign in. *)
 
-val integrations
-  :  include_credential_references:bool
-  -> Runtime_schema.config
-  -> integration list
+val integrations : Runtime_schema.config -> integration list
 (** The rows [to_json] projects as [integrations], in the same order. *)
-
-val binding_for_provider
-  :  Runtime_schema.config
-  -> Runtime_schema.provider
-  -> (Runtime_schema.binding, string) result
-(** The binding the install wizard offers for this provider: its declared
-    [wizard-default], the only enabled binding when there is exactly one, or
-    the one [runtime].default already names. Anything else is a real choice
-    the wizard will not guess. The installer and the seed-config guard read
-    the same rule from here. *)
 
 val account_groups_json : Runtime_schema.config -> Yojson.Safe.t
 (** Groups resolved in the server environment from this exact parsed configuration,

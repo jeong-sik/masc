@@ -98,6 +98,10 @@ val failure_code : failure -> string
 val failure_message : failure -> string
 val failure_detail : failure -> string option
 
+val usage_limit : failure -> bool
+(** A spent quota or a rate limit: the provider answered for the account and
+    declined for its usage. [masc setup] accepts such an account unmeasured. *)
+
 val failure_of_agent_core_error : ?on_a_key:bool -> Agent_core.Error.t -> failure
 (** The verification failure for a refused Agent Core run, read from the
     error's typed route ([Keeper_runtime_failure_route.route_of_error]), so a

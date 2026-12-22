@@ -1368,6 +1368,19 @@ supports-multimodal-inputs = true
 [kimi_coding.kimi-k3-1-pro-highspeed]
 cache-retention = "1h"
 
+[models.kimi-k3-2-flash]
+api-name = "k3.2-flash"
+max-context = 1048576
+tools-support = true
+streaming = true
+
+[models.kimi-k3-2-flash.capabilities]
+supports-image-input = true
+supports-multimodal-inputs = true
+
+[kimi_coding.kimi-k3-2-flash]
+cache-retention = "1h"
+
 # Kimi Anthropic-compatible Messages wire (/coding/v1/messages) bindings.
 [kimi_coding_anthropic.kimi-for-coding]
 wizard-default = true
@@ -1380,6 +1393,9 @@ cache-retention = "1h"
 cache-retention = "1h"
 
 [kimi_coding_anthropic.kimi-k3-1-pro-highspeed]
+cache-retention = "1h"
+
+[kimi_coding_anthropic.kimi-k3-2-flash]
 cache-retention = "1h"
 
 # K3 on the same plan, at both windows GET /coding/v1/models lists
@@ -2797,6 +2813,18 @@ streaming = true
 supports-image-input = true
 
 [kimi_acp.acp-kimi-k3-1-pro-highspeed]
+
+[models.acp-kimi-k3-2-flash]
+api-name = "kimi-code/k3.2-flash"
+max-context = 1048576
+tools-support = true
+thinking-support = true
+streaming = true
+
+[models.acp-kimi-k3-2-flash.capabilities]
+supports-image-input = true
+
+[kimi_acp.acp-kimi-k3-2-flash]
 
 [models.acp-kimi-k3]
 api-name = "kimi-code/k3"

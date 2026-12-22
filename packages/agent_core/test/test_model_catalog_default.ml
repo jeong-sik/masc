@@ -1058,7 +1058,7 @@ let test_kimi_coding_rows_leave_temperature_out () =
                    ~enable_thinking
                    Capabilities.Temperature))
             [ None; Some true; Some false ])
-      [ "kimi-for-coding"; "k3"; "k3-256k" ])
+      [ "kimi-for-coding"; "k3"; "k3-256k"; "k3.2-flash" ])
 ;;
 
 (* Expected declarations from the admitted OpenRouter rows. Historical wire
@@ -1772,7 +1772,8 @@ let test_vendor_docs_ssot_catalog_alignment () =
            check bool (model_id ^ " ignores top_p") true
              (Llm_provider.Reasoning_dialect.ignores_sampling_param
                 dialect ~enable_thinking:None Capabilities.Top_p))
-      [ "kimi-for-coding"; "kimi-for-coding-highspeed"; "k3.1-pro"; "k3.1-pro-highspeed" ];
+      [ "kimi-for-coding"; "kimi-for-coding-highspeed"; "k3.1-pro"; "k3.1-pro-highspeed"
+      ; "k3.2-flash" ];
     (* Reconciled bare model SSOT rows. *)
     (match
        Model_catalog.lookup catalog

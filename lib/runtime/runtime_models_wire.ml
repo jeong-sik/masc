@@ -446,6 +446,12 @@ let refusal_to_yojson refusal : Yojson.Safe.t =
   `Assoc (("code", text code) :: fields)
 ;;
 
+let step_refusal_to_yojson refusal : Yojson.Safe.t =
+  let code, fields = refusal_fields refusal in
+  let is_place (key, _) = List.mem key [ "order"; "job"; "seat"; "step"; "path" ] in
+  `Assoc (("code", text code) :: List.filter (fun field -> not (is_place field)) fields)
+;;
+
 let at_its_key ({ path; message } : Runtime_toml.parse_error) = path ^ ": " ^ message
 
 let refusal_text : refusal -> string = function

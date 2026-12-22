@@ -74,15 +74,17 @@ def _modifiers(value: object, score: Range, label: str) -> tuple[int, ...]:
     """One modifier for each score of [score], lowest first. A modifier never
     falls as the score rises."""
     fields = obj(value, label)
-    by_score: dict[int, int] = {}
-    for key, modifier in fields.items():
+    for key in fields:
         if WHOLE.fullmatch(key) is None:
             raise LogError(f"{label} keys must be whole numbers, not {key!r}")
-        by_score[int(key)] = integer(modifier, f"{label}.{key}")
-    expected = set(range(score.low, score.high + 1))
-    if set(by_score) != expected:
+    # Decimal keys are canonical. Check the span against the number supplied
+    # before walking it, and never convert a key of unbounded length to int.
+    if len(fields) != score.high - score.low + 1:
         raise LogError(f"{label} must hold exactly the scores {score}")
-    ordered = tuple(by_score[at] for at in sorted(expected))
+    try:
+        ordered = tuple(integer(fields[str(at)], f"{label}.{at}") for at in range(score.low, score.high + 1))
+    except KeyError as error:
+        raise LogError(f"{label} must hold exactly the scores {score}") from error
     for lower, higher in zip(ordered, ordered[1:]):
         if higher < lower:
             raise LogError(f"{label} must not fall as the score rises")

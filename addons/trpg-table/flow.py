@@ -18,9 +18,9 @@ import narrate as n
 from asks import Choice, decision_ask, decision_questions, operator_ask, operator_questions
 from answers import (Answered, AskResult, Chose, Output, OutputResult, Response, Skipped, Unanswered, Wrote,
                      ask_result_of, output_result_of, responses_to)
-from campaign_folders import Campaigns, OpenPicture, request_of
-from campaigns import (Empty, Open, Over, Picture, Play, Playing, State, designs_next, number, opens_next, state_opens_next,
-                       transition)
+from campaign_folders import Campaigns, OpenPicture, request_of, state_of
+from campaigns import (Empty, Open, Over, Picture, Play, Playing, State, designs_next, next_number, number,
+                       state_opens_next, transition)
 from designs import Design, Designs, Noted, ProposalId, Proposed, narrowed, note_problem
 from designs import proposal_problem, step as design_step
 from endings import Broken, Cause, Ending, StoppedByOperator, Then, said
@@ -144,6 +144,41 @@ def refusal(state: State) -> str:
             assert_never(state)
 
 
+@dataclass(frozen=True, slots=True)
+class CampaignSnapshot:
+    """The current table and the campaign summaries a worker can show.
+    Projections have no log handle and never read the folders again."""
+
+    state: State
+    table: Table | None
+    tallies: tuple[Tally, ...]
+
+    @property
+    def opens_next(self) -> bool:
+        return self.table is not None and state_opens_next(self.table.then, self.state)
+
+    @property
+    def designs_next(self) -> bool:
+        return (self.table is not None and isinstance(self.state, Over)
+                and designs_next(self.table.then, self.state.ending))
+
+    @property
+    def next(self) -> int:
+        return next_number(self.state)
+
+    def after(self, lines: Lines) -> CampaignSnapshot:
+        """Fold just the new events. An open starts a new tally, every
+        other write replaces the most recent one. One step can do both."""
+        if not lines:
+            return self
+        opening = isinstance(request_of(lines), Open)
+        campaign = self.next if opening else number(self.state)
+        table = advance(None if opening else self.table, lines)
+        kept = self.tallies if opening else self.tallies[1:]
+        shown = (tally_of(campaign, table), *kept)[:SHOWN]
+        return CampaignSnapshot(state_of(campaign, table), table, shown)
+
+
 class Flow:
     def __init__(self, campaigns: Campaigns, prompts: Prompts, fits: n.Fits, holds: Holds):
         self.campaigns = campaigns
@@ -175,7 +210,7 @@ class Flow:
     def table_after(self, lines: Lines) -> Table:
         """The table once [lines] are written: the next step of the last
         campaign's table, or the table they open."""
-        start = None if lines and isinstance(lines[0], e.CampaignOpened) else self.table()
+        start = None if isinstance(request_of(lines), Open) else self.table()
         if lines:
             return advance(start, lines)
         if start is None:
@@ -247,46 +282,9 @@ class Flow:
             return Refused("the table asks the operator's seat what it does: answer that question first")
         return (e.Ended(ending(table, StoppedByOperator()), now),)
 
-    def tallies(self) -> tuple[Tally, ...]:
-        """The tallies of the campaigns opened last, the last first."""
-        return self.campaigns.tallies(SHOWN)
-
-    def opens_next(self) -> bool:
-        """Whether the game master opens the next campaign now, as the proved
-        decision reads it from the state and the then of the campaign opened
-        last."""
+    def snapshot(self) -> CampaignSnapshot:
         current = self.campaigns.current()
-        return current.table is not None and state_opens_next(current.table.then, current.state)
-
-    def opens_next_after(self, lines: Lines) -> bool:
-        """The same once [lines] are written: only lines that end the campaign
-        can open the next."""
-        after = self.table_after(lines)
-        return after.ended is not None and opens_next(after.then, after.ended)
-
-    def designs_next(self) -> bool:
-        """Whether the next campaign opens from a design now: the campaign
-        opened last ended, asked for a design and did not break."""
-        current = self.campaigns.current()
-        match current.state:
-            case Over(_, ended) if current.table is not None:
-                return designs_next(current.table.then, ended)
-            case Empty() | Playing() | Over():
-                return False
-            case _:
-                assert_never(current.state)
-
-    def designs_next_after(self, lines: Lines) -> bool:
-        """The same once [lines] are written: only lines that end the campaign
-        can make the next one wait for a design."""
-        after = self.table_after(lines)
-        return after.ended is not None and designs_next(after.then, after.ended)
-
-    def next_after(self, lines: Lines) -> int:
-        """The number the next campaign opens with once [lines] are written:
-        one more after an open."""
-        current = self.campaigns.current()
-        return current.opens + 1 if lines and isinstance(request_of(lines), Open) else current.opens
+        return CampaignSnapshot(current.state, current.table, self.campaigns.tallies(SHOWN, current=current))
 
     def designs_now(self) -> Designs | str:
         """The proposals and notes, or why the design log cannot be read. The
@@ -295,15 +293,6 @@ class Flow:
             return self.read_designs()
         except LogError as error:
             return str(error)
-
-    def tallies_after(self, lines: Lines) -> tuple[Tally, ...]:
-        """The same once [lines] are written: an open puts the new campaign
-        first, any other write changes the last campaign's tally."""
-        current = self.campaigns.current()
-        kept = self.campaigns.tallies(SHOWN)
-        if isinstance(request_of(lines), Open):
-            return (tally_of(current.opens, self.table_after(lines)), *kept)[:SHOWN]
-        return (tally_of(number(current.state), self.table_after(lines)), *kept[1:])
 
     def set_then(self, then: Then, now: float) -> Outcome:
         """Change what follows the campaign being played once it ends. An

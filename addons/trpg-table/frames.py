@@ -292,7 +292,7 @@ class Frames:
                 kept = not self._read or (folder == self._folder and read[:len(self._lines)] == self._lines)
                 start = len(self._lines) if kept else 0
                 last, marks, pictures = _marked(read, start, self._last if kept else None)
-                tallies = self._campaigns.tallies(None)
+                tallies = self._campaigns.tallies(None, current=current)
             except (LogError, OSError) as error:
                 problem = str(error)
             else:

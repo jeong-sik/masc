@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path
 import re
 
-from campaigns import Empty, Finish, Open, Over, Picture, Play, Playing, Request, State, next_number
+from campaigns import Empty, Finish, Open, Over, Picture, Play, Playing, Request, State, next_number, number
 from designs import FOLDER as DESIGNS, DesignLog
 from endings import Ending
 from events import CampaignOpened, Ended, Event, PictureDrawn, PictureRefused
@@ -63,6 +63,11 @@ class Current:
         return next_number(self.state)
 
 
+def state_of(campaign: int, table: Table) -> Playing | Over:
+    """The same state for a recovered campaign and a projected one."""
+    return Playing(campaign) if table.ended is None else Over(campaign, table.ended)
+
+
 class Campaigns:
     """Reads the campaign folders under `<state>/trpg-table/campaigns`. The
     worker is their only writer. Each campaign's log is folded once, and
@@ -108,7 +113,7 @@ class Campaigns:
         self._tables[campaign] = (lines, table)
         return table
 
-    def numbers(self) -> list[int]:
+    def campaign_count(self) -> int:
         """The campaign folders, 1 to the highest. A folder named otherwise,
         or a number missing between, is an error the worker shows. A plain
         file is no campaign and is passed over: a file browser leaves one
@@ -119,7 +124,7 @@ class Campaigns:
             entries = sorted(self.root.iterdir()) if self.root.is_dir() else []
         except OSError as error:
             raise LogError(f"{self.root} cannot be listed: {error}") from error
-        found: list[int] = []
+        found: set[str] = set()
         for entry in entries:
             if not entry.is_dir():
                 # A file named by a number stands where that campaign's folder would go.
@@ -128,37 +133,43 @@ class Campaigns:
                 continue
             if NUMBER.fullmatch(entry.name) is None:
                 raise LogError(f"{entry} is not a campaign folder: each is named by its number from 1")
-            found.append(int(entry.name))
-        found.sort()
-        if found != list(range(1, len(found) + 1)):
-            missing = sorted(set(range(1, max(found) + 1)) - set(found))
-            raise LogError(f"campaign folders skip {', '.join(map(str, missing))} under {self.root}")
-        return found
+            found.add(entry.name)
+        # Each decimal name has one spelling. With n distinct names the
+        # only contiguous set is 1..n. Locate the first hole without ever
+        # allocating or iterating up to a number supplied by a folder.
+        for expected in range(1, len(found) + 1):
+            if str(expected) not in found:
+                raise LogError(f"campaign folders skip {expected} under {self.root}")
+        return len(found)
 
-    def _last(self, numbers: list[int]) -> int:
-        """The campaign whose table is the Add-on's now: the highest folder,
-        or the one below it while the highest is opened only in part, 0 when
-        that is the first. Only the highest may be opened in part: a write cut
-        short opens nothing below a campaign. Every campaign below the last
-        ended, and is read once and let go."""
-        highest = numbers[-1]
-        if self.table(highest) is not None:
-            return highest
-        last = highest - 1
-        if last > 0 and self.table(last) is None:
-            raise LogError(f"campaign {last} under {self.root} holds no complete line, and campaign {highest} "
-                           "follows it")
-        return last
+    def _latest(self) -> Current:
+        """Read each candidate once. An incomplete highest folder still
+        belongs to the next open. It may follow only an ended campaign."""
+        highest = last = self.campaign_count()
+        if not highest:
+            return Current(Empty(), None, None)
+        table = self.table(last)
+        if table is None:
+            if last == 1:
+                return Current(Empty(), None, None)
+            last -= 1
+            table = self.table(last)
+            if table is None:
+                raise LogError(f"campaign {last} under {self.root} holds no complete line, and campaign {highest} "
+                               "follows it")
+            if table.ended is None:
+                raise LogError(f"campaign {last} under {self.root} did not end, and campaign {highest} follows it")
+        return Current(state_of(last, table), table, self.log(last))
 
     def _closed_tally(self, campaign: int) -> tuple[Tally, Ending, tuple[PictureAsk, ...]]:
         """The tally, ending and open pictures of a campaign below the last.
         Every one of them was opened and ended before the next opened."""
         kept = self._closed.get(campaign)
         if kept is None:
-            tally = self.tally(campaign)
             table = self.table(campaign)
-            if tally is None or table is None:
+            if table is None:
                 raise LogError(f"campaign {campaign} under {self.root} holds no complete line")
+            tally = self._tally(campaign, table)
             if tally.finished is None:
                 raise LogError(f"campaign {campaign} under {self.root} did not end, and campaign {campaign + 1} "
                                "follows it")
@@ -176,10 +187,8 @@ class Campaigns:
         """The oldest open picture of the Add-on: the first one of the lowest
         campaign that waits for one. A campaign keeps its open pictures after
         it ended and after the next opened, so none is let go unanswered."""
-        numbers = self.numbers()
-        if not numbers:
-            return None
-        last = self._last(numbers)
+        latest = self._latest()
+        last = number(latest.state)
         for campaign in range(1, last + 1):
             open_asks = self._closed_tally(campaign)[2] if campaign < last else None
             if open_asks == ():
@@ -188,7 +197,7 @@ class Campaigns:
                     pending.require_synced()
                     del self._picture_checks[campaign]
                 continue
-            table = self.table(campaign)
+            table = self.table(campaign) if campaign < last else latest.table
             if campaign < last and table is not None:
                 # A failed sync may already have removed the oldest ask.
                 # Validate this log even when the new list is empty.
@@ -204,60 +213,28 @@ class Campaigns:
         waits for is read again."""
         self._closed.pop(campaign, None)
 
-    def tally(self, campaign: int) -> Tally | None:
-        """Campaign [campaign]'s tally, None before its first complete line.
-        It is counted again only once the campaign's table moved."""
-        table = self.table(campaign)
-        if table is None:
-            return None
+    def _tally(self, campaign: int, table: Table) -> Tally:
+        """Reuse a tally only for the same immutable table."""
         kept = self._tallies.get(campaign)
         if kept is None or kept[0] is not table:
             kept = (table, tally_of(campaign, table))
             self._tallies[campaign] = kept
         return kept[1]
 
-    def tallies(self, most: int | None) -> tuple[Tally, ...]:
-        """The tallies of the [most] campaigns opened last, or of all of them,
-        the last first. A campaign still being played comes first, without a
-        result. A highest folder opened in part holds no campaign yet and is
-        not shown; every folder below it holds an ended campaign, or it is an
-        error."""
-        numbers = self.numbers()
-        if not numbers:
+    def tallies(self, most: int | None, *, current: Current | None = None) -> tuple[Tally, ...]:
+        """Newest first, from the same read as the table. current() already
+        checked that every campaign below it ended and retained its tally."""
+        latest = self.current() if current is None else current
+        if latest.table is None or most == 0:
             return ()
-        last = self._last(numbers)
-        shown: list[Tally] = []
-        for campaign in reversed(numbers):
-            if len(shown) == most:
-                break
-            if campaign < last:
-                shown.append(self._closed_tally(campaign)[0])
-            elif (tally := self.tally(campaign)) is not None:
-                # Under a highest folder opened in part, the last campaign ended, as current() reads it.
-                if campaign < numbers[-1] and tally.finished is None:
-                    raise LogError(f"campaign {campaign} under {self.root} did not end, and campaign "
-                                   f"{numbers[-1]} follows it")
-                shown.append(tally)
-        return tuple(shown)
+        last = number(latest.state)
+        stop = 0 if most is None else max(0, last - most)
+        recent = (self._closed_tally(i)[0] for i in range(last - 1, stop, -1))
+        return (self._tally(last, latest.table), *recent)
 
     def current(self) -> Current:
         """The state of the Add-on, read from its folders."""
-        numbers = self.numbers()
-        if not numbers:
-            return Current(Empty(), None, None)
-        last = self._last(numbers)
-        for campaign in range(1, last):
+        latest = self._latest()
+        for campaign in range(1, number(latest.state)):
             self._closed_tally(campaign)
-        highest = numbers[-1]
-        table = self.table(highest)
-        if table is None:
-            # Opened in part: a write cut short. The next open writes here again.
-            below = None if last == 0 else self.table(last)
-            if below is None:
-                return Current(Empty(), None, None)
-            if below.ended is None:
-                raise LogError(f"campaign {last} under {self.root} did not end, and campaign {highest} follows it")
-            return Current(Over(last, below.ended), below, self.log(last))
-        if table.ended is None:
-            return Current(Playing(highest), table, self.log(highest))
-        return Current(Over(highest, table.ended), table, self.log(highest))
+        return latest

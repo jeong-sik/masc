@@ -7,17 +7,21 @@ declares. What moves between scenes, such as whose turn it is and whether
 the campaign ended, is the table's one status row."""
 from __future__ import annotations
 
+from functools import cached_property
 import hashlib
 import json
 import sys
-from typing import NamedTuple
+from typing import TYPE_CHECKING, NamedTuple
 
 from designs import Designs
 from endings import decision_name, ending_to_json
 from events import Chose, HeldBack
-from exports import option_of, proposal_of
+from exports import design_of, option_of, proposal_of, view
 from table import Declaration, Table
 from tally import Tally, tally_to_json
+
+if TYPE_CHECKING:
+    from flow import CampaignSnapshot
 
 # The time whose text is the longest: a sign, 17 digits, the point and an exponent of three digits.
 # A write is measured with the times that may follow it at this length.
@@ -152,3 +156,27 @@ def design_rows(designs: Designs | str, number: int) -> list[dict[str, object]]:
                         {"number": number, "proposal": str(note.proposal), "by": note.by, "note": note.note,
                          "notes": len(notes)}))
     return out
+
+
+class TableView:
+    """Render a single campaign snapshot for either side of the host.
+    A Keeper read needs no screen or event rows. Admission checks use both
+    views, sharing the summaries of the same campaigns."""
+
+    def __init__(self, snapshot: CampaignSnapshot, designs: Designs | str, *, latest_seconds: float | None = None):
+        self.snapshot = snapshot
+        self.designs = designs
+        self.campaigns = campaign_view(snapshot.tallies, latest_seconds=latest_seconds)
+
+    def rows(self, screen: dict[str, object]) -> list[dict[str, object]]:
+        return [*rows(self.snapshot.table), *self.campaigns.rows,
+                *design_rows(self.designs, self.snapshot.next), screen]
+
+    @cached_property
+    def _design(self) -> dict[str, object]:
+        # Shared by the seats of this projection only. Row-only reads skip it.
+        return design_of(self.designs, self.snapshot.next, self.snapshot.designs_next)
+
+    def keeper(self, caller: str) -> dict[str, object]:
+        return {**view(self.snapshot.table, caller), "campaigns": self.campaigns.summaries,
+                "opens_next": self.snapshot.opens_next, "design": self._design}

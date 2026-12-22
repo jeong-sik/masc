@@ -258,14 +258,14 @@ model. `--sandbox` is used with `--team` to configure the new team's Keepers.
 
 ### The model catalog
 
-The model catalog is built into the binary. List a provider's models and
-context limits with `masc runtime-model-list --provider <id>` and
-`masc runtime-model-info <model> --provider <id>`. ACP choices come from the
-client bindings in the built-in `runtime.toml`. Listing a model does not verify
-account access.
+The model catalog is built into the binary. It says how much text each model of
+a service takes in one request, which effort levels it has and what it costs. The
+**Models** screen lists the models of a service where you add one to an order. A
+model on the list is not proof that your account may use it.
 
-Declare a model the catalog does not have in `runtime.toml`, under
-`[models.<id>]` and `[models.<id>.capabilities]`.
+Describe a model the catalog does not have on the same screen, or in
+`runtime.toml` under
+[`[runtime.services.<service>.models."<model>"]`](RUNTIME-TOML-REFERENCE.md#runtimeservicesservicemodelsmodel).
 
 The **installed binary** provisions the built-in skills (including `browser-lanes`)
 and no Keeper: create the first one on the Patchbay once a model and an
@@ -296,6 +296,10 @@ installed if it is missing and signed in there, a key is typed where it is not
 shown, and a server of your own takes its address and then its key, if it needs
 one. **Later** leaves the settings as they are; a Keeper does not start until a
 model is connected.
+
+A new workspace has Claude Code and Codex in its order already. One of them that
+is not installed or signed in here, or whose mark you take away, is left out of
+the order, and setup names it.
 
 Everything you chose is saved at once. Keepers call the accounts in the order of
 the list, and the next one when one does not answer. In a workspace whose

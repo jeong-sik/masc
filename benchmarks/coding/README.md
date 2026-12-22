@@ -85,11 +85,14 @@ manifest is included when supplied. The same `--out` can resume only those
 unchanged inputs. Changed inputs, old unbound evidence or a foreign receipt
 are refused; use a new output directory for a new experiment. Increasing the
 repeat count with identical inputs adds new runs to the same experiment.
-A `provider:model` that names a binding in the copied `config/runtime.toml`,
-such as `glm-coding:glm-5-4`, runs with that binding and its model row
-unchanged. Any other request is declared under an alias that hashes the
-complete original provider/model pair. Run IDs hash
-provider, model, case, repeat index, experiment digest and memory mode; names
+Each `service:model`, such as `glm-coding:glm-5.4`, gets an order of its own in
+the copied `config/runtime.toml`. `masc models connect` writes it, and connects
+a service the copy has no account of by the key variable, the login or the local
+server it finds on this computer. The run stops when it finds none. The step
+states no effort, so the model thinks as much as its service has it by default.
+A model that masc's catalog does not describe is taken to read 32,768 tokens and
+to use tools. Run IDs hash
+service, model, case, repeat index, experiment digest and memory mode; names
 that differ only in punctuation remain independent. A resumed receipt must
 match every original identity field with the correct JSON type.
 
@@ -232,7 +235,7 @@ python3 scripts/harness/lib/coding_eval_swebench.py prepare \
   --revision "$revision" --row 0 --timeout-sec 1800 --cases "${study:?}/cases"
 ```
 
-On a configured execution host, set `arm` to the desired `provider:model`.
+On an execution host, set `arm` to the desired `service:model`.
 The driver rechecks the prepared input against the dataset, freezes the
 selection, and fetches only the specified base commit into a fresh worktree.
 The Docker Keeper receives the issue through the normal `masc_keeper_msg`

@@ -2,8 +2,9 @@
 """Step 2 of `masc setup`: one screen connects the models of a computer.
 
 A test types what a person types, a line for each time setup waits. The input
-ends there, so a screen too many is an error. A stand-in for `masc` answers
-(fixtures/stand_in_masc.py).
+ends there, so a screen too many is an error. Without --binary a stand-in for
+`masc` answers (fixtures/stand_in_masc.py); with it, the last class runs the
+same screen against the real executable, in a scratch workspace and HOME.
 """
 import contextlib
 import importlib.util
@@ -12,10 +13,19 @@ import json
 import os
 from pathlib import Path
 import shutil
+import subprocess
 import sys
 import tempfile
+import tomllib
 import unittest
 from unittest.mock import patch
+
+from setup_cli_fixtures import ModelServer, signed_in_client
+
+BINARY = None
+if len(sys.argv) > 2 and sys.argv[1] == '--binary':
+    BINARY = str(Path(sys.argv.pop(2)).resolve())
+    sys.argv.pop(1)
 
 HERE = Path(__file__).resolve().parent
 MODULE = importlib.util.spec_from_file_location('setup', HERE.parent / 'scripts/install-runtime-setup.py')
@@ -404,6 +414,59 @@ class OwnServer(Screen):
         self.assertEqual([change for change in order['changes'] if change['change'] != 'disconnect_account'], [
             dict(tiny, change='describe_model', max_context=32768, tools_support=True),
             {'change': 'set_order', 'order': 'main', 'steps': [tiny], 'max_context': None}])
+
+
+@unittest.skipUnless(BINARY, '--binary names the executable')
+class RealExecutable(unittest.TestCase):
+    def setUp(self):
+        assert BINARY is not None
+        self.masc = BINARY
+        temporary = tempfile.TemporaryDirectory(prefix='masc-setup-models-')
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name).resolve()
+        self.base, self.home = self.root / 'workspace', self.root / 'home'
+        self.home.mkdir()
+        environment = patch.dict(os.environ, {
+            'HOME': str(self.home), 'XDG_CONFIG_HOME': str(self.root / 'config'),
+            'PATH': f'{self.root / "bin"}:/usr/bin:/bin'}, clear=True)
+        environment.start()
+        self.addCleanup(environment.stop)
+        subprocess.run([self.masc, 'init', '--base-path', str(self.base)], check=True,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+    def connect(self, *keys, secrets=()):
+        with typing(self, keys, secrets) as screen:
+            goes_on = SETUP.connect_models(self.masc, self.base, PORT)
+            screen.seek(0)
+            self.assertIs(goes_on, True, screen.read())
+        settings = tomllib.loads((self.base / '.masc/config/runtime.toml').read_text())['runtime']
+        return settings['orders'][settings['default']]['steps']
+
+    def test_enter_is_all_it_takes_with_a_signed_in_client(self):
+        signed_in_client(self.root / 'bin/claude', self.home)
+        self.assertEqual(self.connect(''), [CLAUDE])
+
+    def test_enter_keeps_a_client_that_runs_on_a_key(self):
+        signed_in_client(self.root / 'bin/claude', self.home)
+        os.environ['CLAUDE_CODE_OAUTH_TOKEN'] = 'not-a-real-token'
+        self.assertEqual(self.connect(''), [CLAUDE])
+
+    def test_an_account_somebody_kept_stays_after_it_signs_out(self):
+        for name in ('claude', 'codex'):
+            signed_in_client(self.root / 'bin' / name, self.home)
+        self.assertEqual(self.connect(''), [CLAUDE, CODEX])
+        (self.home / '.codex/auth.json').unlink()
+        self.assertEqual(self.connect(''), [CLAUDE, CODEX])
+
+    def test_a_server_of_ones_own_answers_keepers(self):
+        server = ModelServer()
+        self.addCleanup(server.close)
+        found = json.loads(subprocess.run(
+            [self.masc, 'models', 'found', '--base-path', str(self.base), '--port', str(PORT)],
+            check=True, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE).stdout)
+        own = next(index for index, row in enumerate(found['services'], 1) if row['by'] == 'ADDRESS')
+        [step] = self.connect(str(own), server.address, secrets=[''])
+        self.assertEqual(step['model'], server.MODEL)
 
 
 if __name__ == '__main__':

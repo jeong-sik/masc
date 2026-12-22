@@ -30,6 +30,9 @@ type client_model =
   ; efforts : Llm_provider.Reasoning_effort.t list option
     (** The levels the vendor writes about. The client may take others, so
         this is for a screen to offer and not for a save to refuse by. *)
+  ; quota_pool : Runtime_schema.Antigravity_pool.t option
+    (** The pool of usage the model spends. Only Antigravity counts its models
+        in pools. *)
   }
 
 type t =
@@ -55,5 +58,9 @@ val shipped : unit -> file
 
 val find : Runtime_service.t -> t option
 (** The row of a service in {!shipped}. *)
+
+val antigravity_pools : unit -> (string * Runtime_schema.Antigravity_pool.t) list
+(** The pool of each Antigravity model that states one in {!shipped}, by the
+    name the client takes. *)
 
 val of_string : string -> (file, string) result

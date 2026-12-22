@@ -690,25 +690,17 @@ let test_config_council_preset_is_staged_eligible () =
      | presets ->
        Alcotest.failf "expected exactly one preset, got %d" (List.length presets))
 
-(* Every seat of a shipped preset must name something the same file declares:
-   a [runtime.lanes.X] route or a [provider.model] binding. A seat that names
-   neither resolves to nothing, and the preset that looks configured fails at
-   the first run instead of at the build. *)
+(* Every seat of a shipped preset must name an order the same file declares. A
+   seat that names none resolves to nothing, and the preset that looks
+   configured fails at the first run instead of at the build. *)
 let test_shipped_runtime_preset_seats_name_declared_routes () =
   let seed = In_channel.with_open_bin "../../config/runtime.toml" In_channel.input_all in
   let toml = Otoml.Parser.from_string seed in
-  let table path =
-    match Otoml.find_opt toml Otoml.get_table path with
+  let orders =
+    match Otoml.find_opt toml Otoml.get_table [ "runtime"; "orders" ] with
     | Some entries -> List.map fst entries
     | None -> []
   in
-  let lanes = table [ "runtime"; "lanes" ] in
-  let bindings =
-    List.concat_map
-      (fun provider -> List.map (fun model -> provider ^ "." ^ model) (table [ provider ]))
-      (table [ "providers" ])
-  in
-  let declared route = List.mem route lanes || List.mem route bindings in
   let policy =
     match Fusion_config.of_toml toml with
     | Ok policy -> policy
@@ -716,8 +708,6 @@ let test_shipped_runtime_preset_seats_name_declared_routes () =
       Alcotest.failf "shipped runtime.toml must load: %s"
         (String.concat "; " (List.map Fusion_config.config_error_message errors))
   in
-  Alcotest.(check bool) "the seed declares lanes and bindings to check against" true
-    (lanes <> [] && bindings <> []);
   List.iter
     (fun validated ->
        let preset = raw validated in
@@ -731,10 +721,10 @@ let test_shipped_runtime_preset_seats_name_declared_routes () =
                  preset.Fusion_policy.judges)
        in
        List.iter
-         (fun route ->
+         (fun order ->
             Alcotest.(check bool)
-              (Printf.sprintf "%s seat %s is declared" preset.Fusion_policy.name route)
-              true (declared route))
+              (Printf.sprintf "%s seat %s is declared" preset.Fusion_policy.name order)
+              true (List.mem order orders))
          seats)
     policy.Fusion_policy.presets
 ;;

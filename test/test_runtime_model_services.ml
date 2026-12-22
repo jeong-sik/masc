@@ -43,7 +43,7 @@ let steps_of (row : Services.t) =
   in
   let listed =
     List.concat_map
-      (fun ({ id; efforts; max_context = _ } : Services.client_model) ->
+      (fun ({ id; efforts; max_context = _; quota_pool = _ } : Services.client_model) ->
          match efforts with
          | None -> [ step row id None ]
          | Some efforts -> List.map (fun effort -> step row id (Some effort)) efforts)

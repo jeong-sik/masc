@@ -3539,7 +3539,6 @@ let cmd =
     ; voice_local_setup_cmd
     ; web_search_setup_cmd
     ; config_cmd
-    ; Masc_cli_model_catalog.runtime_model_list_cmd
     ; runtime_codex_models_cmd
     ; runtime_account_login_cmd
     ; runtime_setup_render_cmd
@@ -3549,7 +3548,6 @@ let cmd =
     ; runtime_store_credential_cmd
     ; runtime_serving_context_cmd
     ; Masc_cli_models.cmd ~base_path ~port
-    ; Masc_cli_model_catalog.runtime_model_info_cmd
     ; schedule_prune_cmd
     ; keeper_create_cmd
     ; keeper_github_cmd

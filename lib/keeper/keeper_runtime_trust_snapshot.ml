@@ -532,10 +532,7 @@ let latest_causal_event_summary ~observed_at_unix ~meta ~turn
     runtime_blocker_timeline_event ~observed_at_unix ~meta ~next_human_action
       runtime_blocker
   in
-  List.filter_map Fun.id
-      [ Option.bind latest_tool_call tool_call_timeline_event
-      ; Option.bind latest_approval_audit approval_event_timeline_event
-      ]
+  Option.to_list (Option.bind latest_approval_audit approval_event_timeline_event)
   |> sort_timeline_events ~completed_turn:(turn_events turn)
        ~tool_calls:(Option.to_list latest_tool_call)
   |> fun events -> latest_causal_event_of ~blocker_event (`List events)
@@ -743,9 +740,6 @@ let causal_timeline_json ~observed_at_unix ~recent_tool_call_rows
     ~recent_approval_audit_rows ~recent_transition_rows ~meta
     ~turn ~runtime_blocker ~next_human_action
     ~pending_approval_projection =
-  let tool_events =
-    List.filter_map tool_call_timeline_event (List.rev recent_tool_call_rows)
-  in
   let approval_events =
     List.filter_map approval_event_timeline_event recent_approval_audit_rows
   in
@@ -776,7 +770,7 @@ let causal_timeline_json ~observed_at_unix ~recent_tool_call_rows
   (* Each source contributes once. The newest call and newest approval
      are already in these reads. Different rows may share all display
      fields, so the presentation is never an event identifier. *)
-  tool_events @ approval_events @ transition_events
+  approval_events @ transition_events
   @ blocker_events @ live_pending_events @ approval_queue_state_events
   |> sort_timeline_events ~completed_turn:(turn_events turn) ~tool_calls:recent_tool_call_rows
   |> take timeline_limit

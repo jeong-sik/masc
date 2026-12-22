@@ -635,6 +635,33 @@ let test_tool_then_receipt () =
   check (turn 3) 1.125 false
 ;;
 
+let test_calls_tie_across_turns fraction () =
+  with_tool_rows @@ fun name trace append receipt observe ->
+  let ended_at = "2026-06-01T00:00:07Z" in
+  let ts = Option.get (Masc_domain.parse_iso8601_opt ended_at) +. fraction in
+  let call turn id = append ~ids:[ "keeper_turn_id", `Int turn ] name id ts in
+  call 3 "a";
+  call 3 "b";
+  receipt (effect_receipt ~trace ~turn:3 ~ended_at ~reason:"terminal_effect_failed" ~code:"opaque");
+  call 4 "c";
+  let summary, full = observe () in
+  let open Yojson.Safe.Util in
+  let tasks =
+    full |> member "causal_timeline" |> to_list
+    |> List.filter_map (fun event ->
+      match member "kind" event with
+      | `String "execution_receipt" -> Some "closed"
+      | `String "tool_call" -> to_string_option (member "task_id" event)
+      | _ -> None)
+  in
+  Alcotest.(check (list string)) "a receipt closes only its own turn"
+    [ "c"; "closed"; "b"; "a" ] tasks;
+  List.iter (fun json ->
+    Alcotest.(check (option string)) "the later turn owns the newest event" (Some "c")
+      (json |> member "latest_causal_event" |> member "task_id" |> to_string_option))
+    [summary; full]
+;;
+
 let test_tools_in_one_second () =
   with_tool_rows @@ fun name _ append _ observe ->
   append name "earlier" 1_700_000_000.125;
@@ -2014,6 +2041,8 @@ let () =
         ; Alcotest.test_case "action on equal timestamps" `Quick test_terminal_event_wins_equal_times
         ; Alcotest.test_case "same-second approval requests" `Quick test_parallel_approval_events
         ; Alcotest.test_case "direct turn completion and fractional tool times" `Quick test_tool_then_receipt
+        ; Alcotest.test_case "turn boundary at equal timestamps" `Quick (test_calls_tie_across_turns 0.)
+        ; Alcotest.test_case "turn boundary at equal subsecond timestamps" `Quick (test_calls_tie_across_turns 0.125)
         ; Alcotest.test_case "same-second tool calls" `Quick test_tools_in_one_second
         ; Alcotest.test_case "a quiet Keeper outside the shared tail" `Quick test_latest_outside_global_tail
         ; Alcotest.test_case "historical candidate evidence survives trust and compact projections"

@@ -966,6 +966,81 @@ let test_limited_rich_post_cannot_strand_a_draft () =
   List.iter run [image, link, "image"; link, image, "link"]
 ;;
 
+let held_image =
+  Masc.Keeper_chat_events.Agent_core_media_delta
+    { index = 0; media_type = "image/png"; source_type = Agent_core.Types.Base64_kind
+    ; media_ref = "https://private.example/old.png"
+    ; response = { response_generation = 1; response_scope = 1 } }
+
+let held_posts =
+  let module E = Masc.Keeper_chat_events in
+  [ E.Image_block { url = "https://private.example/draft.png"; caption = Some "private figure" }
+  ; E.Link_block
+      { url = "https://private.example/report"; title = "private report"
+      ; description = None; image = Some "https://private.example/thumbnail.png" }
+  ; E.Audio_block
+      { token = "private-clip"; mime = "audio/wav"; message_text = "private transcript"
+      ; duration_sec = None }
+  ; held_image ]
+
+let test_failed_turn_accounts_for_held_posts () =
+  let run ?reply_to_message_id edit =
+    let calls = ref [] and visible = ref [] in
+    let outcomes =
+      run_adapter ?reply_to_message_id ~base_url:"https://private.example"
+        ~on_visible_reply:(fun ~answer result -> visible := (answer, result) :: !visible)
+        ~post_message:(fun ~nonce:_ ~content -> calls := content :: !calls; Ok "42")
+        ~edit_message:(fun ~message_id ~content ->
+          check string "the existing draft" "42" message_id;
+          calls := content :: !calls; edit)
+        ~send_message:(fun ~content:_ -> fail "no audio or second notice")
+        ~send_embed:(fun ~reply_to_message_id:_ _ -> fail "no failed-attempt embeds")
+        ([ reply_started; reply_text "draft " ] @ held_posts
+         @ [ Masc.Keeper_chat_events.Event_error { message = "private provider detail" } ])
+    in
+    check (list string) "only the draft and public error edit"
+      [ "draft "; "Keeper error: The Keeper turn failed." ] (List.rev !calls);
+    check bool "the visible receipt belongs to the error notice" true
+      (!visible = [ None, edit ]);
+    outcomes
+  in
+  check_single_network_error "the original PATCH error has priority" "edit failed"
+    (run ~reply_to_message_id:"901" (Error (Discord_rest_client.Network "edit failed")));
+  List.iter (fun reply_to_message_id ->
+    match run ?reply_to_message_id (Ok ()) with
+    | [ Error (Discord_rest_client.Other { request_id; reason; body_bytes }) ] ->
+      check string "local omission" "keeper_chat_discord.media_withheld" request_id;
+      check int "no request body" 0 body_bytes;
+      check string "only the cause and counts leave the adapter"
+        "Discord withheld media because the turn failed (images=2, links=1, audio=1)" reason
+    | _ -> fail "an edited error notice cannot confirm the queued media")
+    [ Some "901"; None ]
+;;
+
+let test_retry_does_not_publish_held_posts () =
+  let module E = Masc.Keeper_chat_events in
+  let images = ref [] in
+  let next = "https://example.com/answer.png" in
+  let outcomes =
+    run_adapter ~base_url:"https://private.example" ~reply_to_message_id:"901"
+      ~post_message:(fun ~nonce:_ ~content:_ -> Ok "42")
+      ~edit_message:(fun ~message_id:_ ~content:_ -> Ok ())
+      ~send_message:(fun ~content:_ -> fail "no audio from the interrupted attempt")
+      ~send_embed:(fun ~reply_to_message_id:_ (embed : Discord_rest_client.embed) ->
+        images := embed.image :: !images; Ok ())
+      ([ reply_started
+       ; E.Text_delta { text = "draft "; response =
+           Observed_response { response_generation = 1; response_scope = 1 } } ]
+       @ held_posts
+       @ [ E.Agent_core_runtime_attempt_started { runtime_id = None; attempt_index = Some 1 }
+         ; held_image
+         ; E.Image_block { url = next; caption = None }
+         ; reply_details "new answer"; reply_finished ])
+  in
+  check_single_ok "the selected attempt settled normally" outcomes;
+  check (list (option string)) "only the selected attempt's image" [ Some next ] !images
+;;
+
 let test_zero_delay_post_still_batches_preview () =
   let posts = ref [] in
   let outcomes =
@@ -1826,6 +1901,10 @@ let () =
             test_draft_and_rich_messages_share_backoff
         ; test_case "a limited rich POST cannot strand a draft" `Quick
             test_limited_rich_post_cannot_strand_a_draft
+        ; test_case "an error notice accounts separately for withheld media" `Quick
+            test_failed_turn_accounts_for_held_posts
+        ; test_case "a retry cannot publish the retired attempt's media" `Quick
+            test_retry_does_not_publish_held_posts
         ; test_case "zero delay POST still batches previews" `Quick
             test_zero_delay_post_still_batches_preview
         ; test_case "narration never shown needs no edit" `Quick

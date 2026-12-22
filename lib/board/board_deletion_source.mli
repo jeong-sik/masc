@@ -14,7 +14,7 @@ val reobserve : store -> asked:Board_source_file.refusal -> (unit, board_error) 
     admits the ordinary source reloads. An observed decision remains for
     fresh-store recovery. *)
 val require_empty : store -> (unit, board_error) result
-(** Fresh marker admission for delete and ordinary snapshot flush. An observed
+(** Fresh marker admission for delete and an ordinary flush. An observed
     foreign decision is preserved for fresh-store initialization. *)
 
 type write =

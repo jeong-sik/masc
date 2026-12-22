@@ -82,8 +82,6 @@ val require_model_reload_allowed : store -> path:string -> (unit, string * exn) 
 
 val invalidate_post_caches : store -> unit
 val invalidate_comment_caches : store -> unit
-val mark_dirty_post : store -> string -> unit
-val mark_dirty_comment : store -> string -> unit
 val with_lock : store -> (unit -> 'a) -> 'a
 val with_persist_lock : store -> (unit -> 'a) -> 'a
 (** Observer exceptions propagate only after unlocking, so an instrumentation
@@ -114,13 +112,37 @@ val ensure_masc_dir : where:string -> store -> (unit, board_error) result
     [where] retains the requested operation in its one error/log diagnostic.
     Reserved precondition failures use the existing deferred settlement carrier. *)
 
-type posts_snapshot
-(** Frozen candidate rows and their exact expected source observation. *)
-val capture_posts_snapshot : ?replacement:post -> store -> posts_snapshot
-val save_posts_snapshot : store -> posts_snapshot -> posts_write_outcome
-(** Capture under persist then state; save retains persist and acquires no
-    recursive Board lock. A stale or unreadable source cannot authorize save.
-    Binding uses the physical workspace and exact source observation, not a store-owner token. *)
+(** {1 Rewrites that are due}
+
+    A file is rewritten only to make rows leave it. Everything below holds
+    persistence, which owns [store.rewrites_due]. *)
+
+val mark_rewrite : store -> Rewrites.file -> unit
+(** The file holds a row that has to go: one whose post, comment, vote or
+    reaction is no longer in memory, or one that a later row replaced. *)
+
+val settle_rewrite :
+  store -> Rewrites.file -> (unit -> (unit, board_error) result) ->
+  (unit, board_error) result
+(** Run the write that makes those rows leave the file, and take the mark away
+    once it is known to have landed, also when a reserved cause interrupts what
+    follows. After any other outcome the mark stays for the next flush. *)
+
+val rewrite_posts : store -> (unit, board_error) result
+val rewrite_comments : store -> (unit, board_error) result
+(** Make the file hold the table's rows and nothing else. The comments are
+    rewritten after the posts when both are due, and not when that fails: until
+    then the row of a removed comment can be all that says when its thread was
+    last active. *)
+
+val remove_dependents : store -> Board_content_removal.t -> int * int
+(** Remove the reactions and votes of the removed content, under the state lock
+    too, and mark the files that held any. Returns both counts. *)
+
+val replace_post : store -> post -> (unit, board_error) result
+(** Change an existing post: append its new row, then put it in the table. The
+    caller read the post in this persistence interval, outside the state lock. *)
+
 val require_posts_source_readable : store -> (unit, board_error) result
 (** Pure source gate; caller holds the persistence mutex. Refused and unsettled
     sources never grant a write. Definite transient nonwrites retain the expected
@@ -173,9 +195,6 @@ val inspect_posts_source_with_io_for_testing :
   workspace_masc_dir:string ->
   io:Fs_compat.private_jsonl_transaction_io_for_testing -> posts_inspection
 
-type comments_snapshot
-val capture_comments_snapshot : store -> comments_snapshot
-val save_comments_snapshot : store -> comments_snapshot -> (unit, board_error) result
 val require_comments_source_readable : store -> (unit, board_error) result
 val settle_comments_source : store -> (comments_recovery_receipt option, board_error) result
 val acknowledge_comments_recovery : store -> comments_recovery_receipt -> (unit, board_error) result
@@ -191,17 +210,13 @@ val confirm_comment_work : store -> comment_append_receipt -> comment -> (unit, 
 val append_comment : store -> reader:Board_access.reader -> comment -> (comment_append_receipt, board_error) result
 val publish_comment_append : store -> comment_append_receipt -> (unit, board_error) result
 (** Caller retains persistence through append and normal model publication.
-    On a typed publication rejection, record the owned row's cleanup as dirty
-    before acknowledging the receipt. Finish reserved cleanup after the state
-    callback, before any further IO. Exceptions retain unfinished publication. *)
-val rewrite_comments : store -> unit
-val rewrite_comments_under_persistence : store -> unit
-(** Same capture, write and dirty retry, for a caller already holding
-    persistence through an append's typed publication rejection. *)
+    On a typed publication rejection, mark the owned row's cleanup before
+    acknowledging the receipt. Finish reserved cleanup after the state callback,
+    before any further IO. Exceptions retain unfinished publication. *)
 val reactions_jsonl_unlocked : store -> string
 val save_reactions_jsonl_result : store -> string -> (unit, board_error) result
-(** Caller owns persistence; these bytes capture an already-installed deletion
-    or flush model. Known file success acknowledges its exact source receipt.
+(** Caller owns persistence; these bytes copy the installed model. Known file
+    success acknowledges its exact source receipt.
     Unknown effects remain owned and cannot be retried as a new ordinary write.
     Normal toggles publish their staged model before acknowledging instead. *)
 val append_post : store -> post -> posts_write_outcome

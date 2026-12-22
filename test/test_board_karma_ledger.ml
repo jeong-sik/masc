@@ -355,19 +355,8 @@ let test_delete_post_rewrites_persisted_snapshots () =
     (Board.reactions_path (Board.global ()))
     cid;
   let store = Board_dispatch.backend () in
-  Alcotest.(check bool) "dirty posts cleared after delete" false store.dirty_posts;
-  Alcotest.(check bool)
-    "dirty comments cleared after delete"
-    false
-    store.dirty_comments;
-  Alcotest.(check int)
-    "dirty post ids cleared after delete"
-    0
-    (Hashtbl.length store.dirty_post_ids);
-  Alcotest.(check int)
-    "dirty comment ids cleared after delete"
-    0
-    (Hashtbl.length store.dirty_comment_ids)
+  Alcotest.(check bool) "no file is due after the delete" true
+    (Board.Rewrites.is_empty store.rewrites_due)
 
 let test_karma_event_json_fields () =
   let post = create_post_exn ~author:"alice" ~content:"json test" in

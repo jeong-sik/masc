@@ -3624,19 +3624,12 @@ let test_post_get_a_sweep_between_pages_shows_in_the_next_page () =
   let comment_key = Board.Comment_id.to_string oldest.Board.id in
   (* Expired at epoch + 1s, then swept, the way the sweeper finds it. *)
   Hashtbl.replace store.Board.comments comment_key { oldest with Board.expires_at = 1.0 };
-  store.Board.dirty_posts <- false;
-  store.Board.dirty_comments <- false;
-  Hashtbl.reset store.Board.dirty_post_ids;
-  Hashtbl.reset store.Board.dirty_comment_ids;
   let _ : int * int = Board.sweep store in
   Alcotest.(check bool)
-    "the sweep schedules the post for the next flush"
+    "the comments file and the post's row are due at the next flush"
     true
-    (store.Board.dirty_posts && Hashtbl.mem store.Board.dirty_post_ids post_id);
-  Alcotest.(check bool)
-    "and the removed comment"
-    true
-    (store.Board.dirty_comments && Hashtbl.mem store.Board.dirty_comment_ids comment_key);
+    (Board.Rewrites.equal store.Board.rewrites_due
+       (Board.Rewrites.of_list [ Posts; Comments ]));
   let remaining = comment_count - 1 in
   let next =
     read_page

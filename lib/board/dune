@@ -20,7 +20,6 @@
   board_posts_inspection
   board_vote_transition
   board_voting
-  board_snapshot_batch
   board_sub_boards
   board_reactions
   board_reactions_source
@@ -61,7 +60,6 @@
   board_posts_source
   board_comments_source
   board_source_file
-  board_snapshot_batch
   board_sort
   board_sub_board_json
   board_sub_boards

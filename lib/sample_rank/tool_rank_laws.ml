@@ -37,6 +37,7 @@ type rule =
 | Rounded
 | Nearest_rank
 | Linear
+| Strict_coverage
 
 (** val bias : percentile -> rule -> int **)
 
@@ -45,6 +46,7 @@ let bias p = function
 | Nearest_rank ->
   (fun x y -> if x <= y then 0 else x - y) (percent p) (Stdlib.Int.succ 0)
 | Linear -> 0
+| Strict_coverage -> percent p
 
 (** val position : percentile -> int -> rule -> int **)
 
@@ -77,6 +79,11 @@ let nearest_rank p population =
     (fun _ -> None)
     (fun last -> Some (coverage p last))
     population
+
+(** val strict_coverage : percentile -> int -> int **)
+
+let strict_coverage p last =
+  position p last Strict_coverage
 
 (** val fraction : percentile -> int -> int **)
 

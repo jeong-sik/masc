@@ -24,6 +24,8 @@ Print Assumptions coverage_in_range.
 Print Assumptions nearest_rank_spec.
 Print Assumptions nearest_rank_empty.
 Print Assumptions coverage_ordered.
+Print Assumptions strict_coverage_spec.
+Print Assumptions strict_median_before_tail.
 Print Assumptions linear_position.
 Print Assumptions linear_rank_spec.
 Print Assumptions linear_upper_in_range.

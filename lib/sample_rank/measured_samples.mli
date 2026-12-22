@@ -37,9 +37,12 @@ type rule = Tool_rank_laws.rule =
   | Rounded
   | Nearest_rank
   | Linear
+  | Strict_coverage
 (** [Rounded] selects the nearest sample to p times the last index, with
     ties going up. [Nearest_rank] selects the first sample covering p of the
-    population. [Linear] interpolates between adjacent observations,
+    population. [Strict_coverage] selects the first observation strictly
+    above that fraction, taking the upper median on even populations.
+    [Linear] interpolates between adjacent observations,
     rounding the exact mean to the nearest float with ties to even. *)
 
 val percentile_in_place : rule -> Tool_rank_laws.percentile -> t -> float option

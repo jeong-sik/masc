@@ -17,6 +17,7 @@ type rule =
 | Rounded
 | Nearest_rank
 | Linear
+| Strict_coverage
 
 val bias : percentile -> rule -> int
 
@@ -29,6 +30,8 @@ val rank : percentile -> int -> int option
 val coverage : percentile -> int -> int
 
 val nearest_rank : percentile -> int -> int option
+
+val strict_coverage : percentile -> int -> int
 
 val fraction : percentile -> int -> int
 

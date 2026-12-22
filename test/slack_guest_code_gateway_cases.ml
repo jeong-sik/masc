@@ -13,6 +13,7 @@ module Gw = Slack_gateway_state
 let stranger = "U0STRANGER"
 let welcomed = "이 Keeper의 손님이 됐어요. 이제 하고 싶은 말을 보내 주세요."
 let not_welcomed = "손님이 되지 못했어요. 코드를 준 분에게 새 코드를 받아 다시 보내 주세요."
+let already_answered = "이미 이 Keeper와 대화할 수 있어요. 하고 싶은 말을 보내 주세요."
 
 let engine_name name =
   match Authz_types.Engine_name.of_string name with
@@ -57,6 +58,11 @@ let a_stranger_becomes_a_guest_by_sending_a_code () =
   check int "the code is not a guest message" 0 (List.length (rig.guest_rows ()));
   check (list string) "told they are a guest" [ welcomed ] !(rig.ephemerals);
   check bool "the code is spent" false (still_live code);
+  rig.ephemerals := [];
+  check string "Slack sends the same message again" "guest_code_sent"
+    (sent rig ~user_id:stranger ~text:("  " ^ code ^ "\n") ~ts:"1710000000.000801");
+  rig.drain ();
+  check (list string) "the guest is not told that it failed" [ already_answered ] !(rig.ephemerals);
   check string "the next message is a guest's" "durable"
     (sent rig ~user_id:stranger ~text:"안녕하세요" ~ts:"1710000000.000802");
   check (list string) "in the guest inbox" [ "안녕하세요" ]
@@ -163,6 +169,8 @@ let a_linked_writer_s_code_stays_private () =
   Rig.with_rig @@ fun rig ->
   let code = take_code rig.fixture.admin_user_id in
   check string "never published" "guest_code_sent" (sent rig ~user_id:"U0ADMIN1" ~text:code ~ts:"1710000000.000808");
+  rig.drain ();
+  check (list string) "told that they need no code" [ already_answered ] !(rig.ephemerals);
   check bool "the code is live" true (still_live code)
 ;;
 

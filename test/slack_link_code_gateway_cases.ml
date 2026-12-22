@@ -58,6 +58,8 @@ let linked_notice person =
   ^ "에 연결했어요. Keeper와 대화하려면 해당 Keeper의 주인 인증 또는 손님 초대가 필요해요."
 ;;
 
+let already_linked = "이 Slack 계정은 이미 MASC 사용자에게 연결돼 있어요."
+
 let an_unlinked_writer_links_by_sending_a_code () =
   Rig.with_rig @@ fun rig ->
   let player = rig.fixture.player_user_id in
@@ -70,7 +72,13 @@ let an_unlinked_writer_links_by_sending_a_code () =
   check (pair int int) "nothing of the message is kept" (0, 0) (rig.kept ());
   check (list string) "told who the account now speaks as" [ linked_notice player ] !(rig.ephemerals);
   check (option string) "the link" (Some (Authz_types.User_id.to_string player)) (owner rig stranger);
-  check bool "the code is spent" false (still_live code)
+  check bool "the code is spent" false (still_live code);
+  rig.ephemerals := [];
+  check string "Slack sends the same message again" "link_code_sent"
+    (Rig.receipt_label
+       (rig.own_app (direct ~user_id:stranger ~text:("  " ^ code ^ "\n") ~ts:"1710000000.000301" ())));
+  rig.drain ();
+  check (list string) "the linked writer is not told that it failed" [ already_linked ] !(rig.ephemerals)
 ;;
 
 let relinking_the_same_person_withdraws_the_original_notice () =
@@ -120,6 +128,7 @@ let a_linked_writer_s_code_is_private () =
   check (option string) "the link stays the Admin's"
     (Some (Authz_types.User_id.to_string rig.fixture.admin_user_id))
     (owner rig "U0ADMIN1");
+  check (list string) "told that the account has a link" [ already_linked ] !(rig.ephemerals);
   check bool "the code is live" true (still_live code)
 ;;
 

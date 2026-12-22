@@ -132,7 +132,22 @@ let owner_code_failed_notice =
 ;;
 
 (* Slack sends a message again when its acknowledgement is late. The code is
-   spent by then, and its writer is the owner it made. *)
+   spent by then, and its writer is what the code made them. The three
+   [unread_*_code_notice] say so instead of asking for a new code. *)
+let unread_link_code_notice = function
+  | Access.Linked_and_allowed (_ : Authz_types.User_id.t)
+  | Access.Linked_not_allowed (_ : Access.refusal)
+  | Access.Guest { grant = _; linked = true }
+  | Access.Guest_refused { linked = true; refusal = _ } ->
+    "이 Slack 계정은 이미 MASC 사용자에게 연결돼 있어요."
+  | Access.Guest { grant = _; linked = false }
+  | Access.Guest_refused { linked = false; refusal = _ }
+  | Access.Not_linked
+  | Access.Test_operator
+  | Access.Zone_uncertain (_ : Authz_zone.uncertain)
+  | Access.No_access_environment -> code_link_failed_notice
+;;
+
 let unread_owner_code_notice = function
   | Access.Linked_and_allowed (_ : Authz_types.User_id.t) ->
     "이 Slack 계정은 이미 이 Keeper의 주인이에요."
@@ -164,6 +179,17 @@ let owner_not_registered_notice error =
 
 let guest_code_failed_notice =
   "손님이 되지 못했어요. 코드를 준 분에게 새 코드를 받아 다시 보내 주세요."
+;;
+
+let unread_guest_code_notice = function
+  | Access.Guest { grant = _; linked = _ } | Access.Linked_and_allowed (_ : Authz_types.User_id.t) ->
+    "이미 이 Keeper와 대화할 수 있어요. 하고 싶은 말을 보내 주세요."
+  | Access.Test_operator
+  | Access.Not_linked
+  | Access.Linked_not_allowed (_ : Access.refusal)
+  | Access.Guest_refused { linked = _; refusal = _ }
+  | Access.Zone_uncertain (_ : Authz_zone.uncertain)
+  | Access.No_access_environment -> guest_code_failed_notice
 ;;
 
 let not_allowed_notice = "이 Slack 계정에 연결된 masc 계정은 이 Keeper와 대화할 수 없습니다."
@@ -571,7 +597,7 @@ let handle_codes
        code_sent ~tell notice Gw.Guest_code_sent
      | None when Option.fold ~none:false ~some:Slack_account.Link_codes.is_link_code text ->
        (match path with
-        | Turn -> code_sent ~tell (Information code_link_failed_notice) Gw.Link_code_sent
+        | Turn -> code_sent ~tell (Information (unread_link_code_notice decision)) Gw.Link_code_sent
         | Ambient | Home -> refused ~path ~notice:(fun () -> code_link_failed_notice) Gw.Link_code_sent)
      | None when Option.fold ~none:false ~some:Slack_account.Owner_codes.is_owner_code text ->
        (match path with
@@ -581,7 +607,7 @@ let handle_codes
        (* A spent, wrong-Keeper or misplaced invitation is still a control
           message. Do not write it to a model transcript or ambient history. *)
        (match path with
-        | Turn -> code_sent ~tell (Information guest_code_failed_notice) Gw.Guest_code_sent
+        | Turn -> code_sent ~tell (Information (unread_guest_code_notice decision)) Gw.Guest_code_sent
         | Ambient | Home -> refused ~path ~notice:(fun () -> guest_code_failed_notice) Gw.Guest_code_sent)
      | None ->
        judged ~path ~tell ~environment ~keeper_name ~channel_id ~event_id ~user_id ~sender_team_id ~place decision)

@@ -7,9 +7,9 @@
 (** Why a guest's turn does not open. *)
 type refusal =
   | No_guest_path of string
-      (** No enabled patch carries the Keeper's guest messages, or the one that
-          does is not open now. The text is for the operator's log: what to
-          turn on, or the patch and why. *)
+      (** The Keeper's guest path is shut ({!Patchbay_runtime.guest_path_shut}).
+          The text is for the operator's log: what to turn on, or the patch and
+          why. *)
   | Continuation_unread of string
       (** Whether the turn goes on after a wait could not be read. *)
 

@@ -342,37 +342,41 @@ val on_keeper_idle :
     rows it carried: {!on_keeper_rows_settled} and {!on_keeper_turn_finished}
     call this at that point. *)
 
-(** Where a guest's message goes when its turn opens. *)
-type guest_message_path =
-  | Into_guest_turn  (** A cable carries it into the Keeper's guest turn. *)
-  | No_guest_path
-      (** No enabled patch wires [keeper:<k>.out.guest_message], so the Keeper
-          takes no guest message. A patch file that was not read or was
-          refused is no enabled patch. *)
-  | Guest_path_closed of {
+(** Why no turn of the Keeper opens on a guest's message. *)
+type guest_path_shut =
+  | Guest_path_not_wired
+      (** No patch wires [keeper:<k>.out.guest_message]. A patch file that was
+          not read or was refused wires nothing. *)
+  | Guest_path_off of { patch_id : string }
+      (** The patch that wires it is off. *)
+  | Guest_path_not_vouched of {
       patch_id : string;
       reason : Patchbay_passage.not_delivered;
     }
       (** The patch that wires it does not vouch for the Keeper now
-          ({!Patchbay_toml.admission}), so the Keeper takes no guest message
-          through it. *)
+          ({!Patchbay_toml.admission}). *)
+
+val guest_path_shut :
+  keeper_name:string -> Patchbay_toml.patch_doc list -> guest_path_shut option
+(** [None] when a guest's message opens the Keeper's turn, by the
+    [active_patches] of a scan and the accounts as they stand now. *)
 
 val follow_guest_message :
   config:Workspace.config ->
   keeper_name:string ->
   arrived:string list ->
-  guest_message_path
+  (unit, guest_path_shut) result
 (** Follows the cable out of [keeper:<keeper_name>.out.guest_message] in the
-    patches as they stand now ({!Patchbay_guest_path.message_cable}; RFC
+    patches as they stand now ({!Patchbay_guest_path.message_path}; RFC
     a-slack-guest-turn-passes-through-patchbay-jacks §3.3). The engine routes
     nothing here: the message is in the Keeper's chat queue already, and the
     caller opens the turn on it or does not.
 
     [arrived] is the operations whose messages open this turn. Each adds one
-    line to the passage record of the cable, and a closed path's line says
-    why. A turn that goes on after a wait passes none, since its messages went
-    through when it opened. With no cable there is nothing to write a line
-    on. *)
+    line to the passage record of the cable, and the line says why when the
+    patch does not vouch for the Keeper. A turn that goes on after a wait
+    passes none, since its messages went through when it opened. With no cable
+    of an enabled patch there is nothing to write a line on. *)
 
 val keeper_receiver : string -> string Patchbay_loop_laws.Recipients.receiver
 (** Whose Keeper the name is, for a patch that is being saved

@@ -186,6 +186,25 @@ describe('Keeper Config → Slack 손님 (SlackGuestsCard)', () => {
     await waitFor(() => expect(view.getByTestId('slack-guest-banner').textContent).toBe('이미 허락한 손님입니다.'))
   })
 
+  // The grant of a guest already there is a 409 too, so the card reads the code.
+  it('says what to put right when the guest path is not opened', async () => {
+    const said = '패치베이의 「설정 오류」에 나온 패치를 고친 뒤'
+    const refused = () => jsonResp({ error: 'the guest path is not open', code: 'guest_path_patches_refused' }, 409)
+    guestServer({ grant: refused, code: refused })
+    const view = render(html`<${SlackGuestsCard} keeperName="sangsu" />`)
+    await waitFor(() => expect(view.getByTestId('slack-guest-empty')).toBeTruthy())
+    const banner = () => view.getByTestId('slack-guest-banner').textContent
+    fireEvent.click(button(view.container, 'take-code')!)
+    await waitFor(() => expect(banner()).toContain('손님 코드를 만들지 못했습니다'))
+    expect(banner()).toContain(said)
+    expect(view.queryByTestId('slack-guest-code')).toBeNull()
+    fireEvent.change(view.getByLabelText('워크스페이스 ID'), { target: { value: 'T0AAA' } })
+    fireEvent.change(view.getByLabelText('Slack 사용자 ID'), { target: { value: 'U0AAA' } })
+    fireEvent.click(button(view.container, 'grant')!)
+    await waitFor(() => expect(banner()).toContain('손님을 허락하지 못했습니다'))
+    expect(banner()).toContain(said)
+  })
+
   it('makes a guest code of this Keeper and shows it with the instant it ends', async () => {
     const { sent } = guestServer()
     const view = render(html`<${SlackGuestsCard} keeperName="sangsu" />`)

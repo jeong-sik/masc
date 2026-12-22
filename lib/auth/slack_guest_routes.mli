@@ -39,6 +39,18 @@ type reach =
           not parse. Why names a path of the server (issue #50018), so the
           server logs it and the answer does not carry it. *)
 
+(** Why the Keeper's guest path could not be opened, so no guest is let in
+    (RFC a-slack-guest-turn-passes-through-patchbay-jacks §3.9). *)
+type path_refusal =
+  | Not_the_granter  (** The person may not let guests in to the Keeper. *)
+  | Patches_refused
+      (** No patch wires the path, and a patch that was refused may hold it. *)
+  | Patch_not_saved
+      (** Why can name a path of the server (issue #50018), so the server logs
+          it and the answer does not carry it. *)
+
+val path_refusal_to_string : path_refusal -> string
+
 (** What the routes share. [may_change state signed_in keeper] says whether
     the person of [signed_in] may change the Keeper of engine name [keeper] in
     [state]: the server judges it with [Keeper_access.check] for that browser
@@ -46,13 +58,20 @@ type reach =
     an Admin on an Operator Keeper. [codes] holds the guest codes {!code}
     issues, the same store the Slack gateway redeems from. [reach keeper]
     says where the Keeper of engine name [keeper] meets Slack now; {!list}
-    asks it only after [may_change] let the person in. *)
+    asks it only after [may_change] let the person in.
+    [open_path ~author keeper] sees that a patch wires the Keeper's guest
+    path, and makes one when none does. {!grant} and {!code} ask it after
+    [may_change] and before they write anything. *)
 type t =
   { login : Login_routes.t
   ; may_change :
       Authz_state.t -> Authz_browser_session.signed_in -> Authz_types.Engine_name.t -> bool
   ; codes : Slack_guest_codes.store
   ; reach : Authz_types.Engine_name.t -> reach
+  ; open_path :
+      author:Authz_types.User_id.t
+      -> Authz_types.Engine_name.t
+      -> (unit, path_refusal) result
   }
 
 (** ["/api/v1/auth/keepers/slack-guests"]. *)
@@ -92,7 +111,9 @@ val list
     [{"grant_id": ...}], a 409 when the Keeper has a live grant of the same
     guest, or a JSON [{"error": ...}]: a 400 for a body that does not parse,
     a 403 for a Keeper the person may not change, a 503 when the zone cannot
-    be trusted. *)
+    be trusted. When the Keeper's guest path cannot be opened nothing is
+    granted: a 409 with [{"error": ..., "code": "guest_path_patches_refused"}]
+    for {!Patches_refused}, and a 500 for {!Patch_not_saved}. *)
 val grant : t -> Authz_browser_request.request -> body:string -> Login_routes.answer
 
 (** [grant_id] is the rest of the path after {!entry_prefix}, and [query]
@@ -112,5 +133,6 @@ val revoke
     to a Slack person who then sends it to the Keeper's app by direct
     message: a 200 [{"code": ..., "expires_at_ms": ...}] that no cache keeps.
     A 400 for a body that does not parse, and a 403 for a Keeper the person
-    may not change, whether the Keeper is there or not. *)
+    may not change, whether the Keeper is there or not. A Keeper whose guest
+    path cannot be opened gives no code, with the answers of {!grant}. *)
 val code : t -> Authz_browser_request.request -> body:string -> Login_routes.answer

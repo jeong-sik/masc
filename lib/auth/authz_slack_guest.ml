@@ -141,20 +141,27 @@ let admits (trusted : Authz_zone.trusted) ~engine_name ~team_id ~slack_user_id ~
      | None, [], [] -> Error Not_a_guest)
 ;;
 
-(* As {!Authz_slack_guest_state} lets them write a grant: the owner of a
-   Person Keeper, or an Admin on an Operator Keeper, while active. *)
+(* As the zone lets them write a grant: the owner of a Person Keeper, or an
+   Admin on an Operator Keeper, while active and not held (design 8.3). *)
 let granters (trusted : Authz_zone.trusted) ~engine_name =
   let state = (trusted :> Authz_zone.snapshot).Authz_zone.state in
   let principals = state.Authz_state.principals in
+  let writes user_id =
+    match Authz_state.revocation state (Subject.Principal (Principal.Human user_id)) with
+    | Revocation_state.Pending -> false
+    | Revocation_state.Not_pending -> Authz_principal_state.is_active principals user_id
+  in
   match
     Authz_keeper_state.engine_owner state.Authz_state.keepers (Engine_name.to_string engine_name)
   with
   | None -> []
   | Some (Authz_keeper_state.Person (owner, (_ : Keeper_id.t))) ->
-    if Authz_principal_state.is_active principals owner then [ owner ] else []
+    if writes owner then [ owner ] else []
   | Some Authz_keeper_state.Operator ->
     List.filter_map
       (fun (user_id, (_ : Authz_principal_state.principal)) ->
-        if Authz_principal_state.is_admin principals user_id then Some user_id else None)
+        if Authz_principal_state.is_admin principals user_id && writes user_id
+        then Some user_id
+        else None)
       (Authz_principal_state.bindings principals)
 ;;

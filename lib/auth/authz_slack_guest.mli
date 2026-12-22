@@ -101,9 +101,8 @@ val admits
 (** The people who may grant the Slack guests of the Keeper of [engine_name]
     in the state of one trusted snapshot, as the zone judges a grant they
     write: the owner of a Person Keeper, or every Admin on an Operator
-    Keeper, while active, in the order of their ids. Empty for a Keeper the
-    state does not know. A held revocation of one of them is not checked
-    here: the zone refuses their grant when it is written. *)
+    Keeper, while active and while no revocation of them is held, in the order
+    of their ids. Empty for a Keeper the state does not know. *)
 val granters
   :  Authz_zone.trusted
   -> engine_name:Authz_types.Engine_name.t

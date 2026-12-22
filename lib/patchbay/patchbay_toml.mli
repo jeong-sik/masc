@@ -118,6 +118,10 @@ val parse_stored : id:string -> string -> (patch_doc, parse_error) result
 (** {!parse_toml} for a patch file. A [Shared] patch that wires a guest path
     is [Invalid_schema]: it vouches for no Keeper, and no save writes one. *)
 
+val guest_path_keepers : patch_doc -> string list
+(** The Keepers whose guest jacks the patch wires, on or off, at either end of
+    a cable. Sorted, each once. *)
+
 val to_toml_string : patch_doc -> string
 (** Render a canonical TOML 1.0 document that round-trips through
     {!parse_toml}. *)
@@ -237,7 +241,7 @@ type scan_result = {
 
 val scan_dir : config_root:string -> scan_result
 (** Scan [<config_root>/patches] deterministically for [.toml] files, enforcing
-    regular-file reads, strict slug filenames, {!parse_toml}, and cross-patch
+    regular-file reads, strict slug filenames, {!parse_stored}, and cross-patch
     turnless cycle detection via {!Patchbay_first_class.validate_turnless_cycles}
     over {!Patchbay_signal.patch_edges} of all parsed [enabled] patches.
     Because each patch ID is derived from a unique [<id>.toml] filename stem in

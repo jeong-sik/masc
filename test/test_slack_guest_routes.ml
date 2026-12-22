@@ -21,7 +21,7 @@ let with_routes f =
   F.with_fixture_eio ~operator_keepers:[ operator_keeper ] (fun t ->
     Masc_test_deps.with_workspace t.F.base_path (fun () ->
       F.create_person_keeper t ~owner:t.F.worker_user_id ~keeper_id:"keeper-w" ~engine_name:person_keeper;
-      f t (Server_login_http.slack_guest_routes t.F.login_routes)))
+      f t (Server_login_http.slack_guest_routes ~base_path:t.F.base_path t.F.login_routes)))
 ;;
 
 let request ?(method_ = Q.Unsafe) ?(csrf = true) cookie =
@@ -237,7 +237,9 @@ let a_held_grant_is_listed_as_pending () =
       | Ok zone -> zone
       | Error error -> Alcotest.failf "zone not reopened: %s" (Authz_zone.open_error_to_string error)
     in
-    let routes = Server_login_http.slack_guest_routes { t.login_routes with R.zone } in
+    let routes =
+      Server_login_http.slack_guest_routes ~base_path:t.base_path { t.login_routes with R.zone }
+    in
     Alcotest.(check (list string))
       "the held grant is marked"
       (in_id_order
@@ -251,6 +253,47 @@ let a_held_grant_is_listed_as_pending () =
       "the block is closed"
       [ channel_entry channel "C0GENERAL" ]
       (listed routes t.worker_session person_keeper))
+;;
+
+(* The path is opened before anyone is let in, so a Keeper whose path cannot
+   be opened gets no guest and gives no code. *)
+let nobody_is_let_in_while_the_path_is_shut () =
+  with_routes (fun t routes ->
+    let take_code routes cookie =
+      G.code routes (request (Some cookie)) ~body:(Printf.sprintf {|{"keeper":%S}|} person_keeper)
+    in
+    let code_member (answer : R.answer) =
+      match Yojson.Safe.from_string answer.R.body with
+      | `Assoc members ->
+        (match List.assoc_opt "code" members with
+         | Some (`String code) -> Some code
+         | Some (_ : Yojson.Safe.t) | None -> None)
+      | (_ : Yojson.Safe.t) -> None
+    in
+    List.iter
+      (fun (refusal, status, refusal_code) ->
+        let shut = { routes with G.open_path = (fun ~author:_ _ -> Error refusal) } in
+        List.iter
+          (fun (what, (answer : R.answer)) ->
+            Alcotest.(check int) (what ^ ": " ^ answer.R.body) status (code answer);
+            Alcotest.(check (option string)) (what ^ " says which") refusal_code (code_member answer))
+          [ "the grant", G.grant shut (request (Some t.F.worker_session)) ~body:(person_body ())
+          ; "the code", take_code shut t.F.worker_session
+          ])
+      [ G.Not_the_granter, 403, None
+      ; G.Patches_refused, 409, Some "guest_path_patches_refused"
+      ; G.Patch_not_saved, 500, None
+      ];
+    Alcotest.(check (list string)) "nobody was let in" [] (listed routes t.F.worker_session person_keeper);
+    let unasked =
+      { routes with G.open_path = (fun ~author:_ _ -> Alcotest.fail "the path was opened") }
+    in
+    Alcotest.(check (list int))
+      "a person who may not change the Keeper opens no path"
+      [ 403; 403 ]
+      [ code (G.grant unasked (request (Some t.F.player_session)) ~body:(person_body ()))
+      ; code (take_code unasked t.F.player_session)
+      ])
 ;;
 
 let refused_requests_write_nothing () =
@@ -435,6 +478,8 @@ let () =
             `Quick
             a_keeper_the_person_may_not_change_is_refused
         ; Alcotest.test_case "a grant of another Keeper" `Quick a_grant_of_another_keeper_is_not_found
+        ; Alcotest.test_case "nobody is let in while the path is shut" `Quick
+            nobody_is_let_in_while_the_path_is_shut
         ; Alcotest.test_case "refused requests write nothing" `Quick refused_requests_write_nothing
         ] )
     ; ( "codes"

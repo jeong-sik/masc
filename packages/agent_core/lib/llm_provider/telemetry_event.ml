@@ -44,6 +44,12 @@ type streaming_terminal =
   | Terminal_error of string
 [@@deriving yojson, show]
 
+type gap_population =
+  { measured : int
+  ; retained : int
+  }
+[@@deriving yojson, show]
+
 type t =
   | Streaming_first_chunk of
       { provider : string
@@ -59,6 +65,7 @@ type t =
       ; ttft_ms : float option
       ; prefill_ms : float option
       ; total_ms : float option
+      ; inter_chunk_population : gap_population option [@default None]
       ; inter_chunk_ms_p50 : float option
       ; inter_chunk_ms_p95 : float option
       ; inter_chunk_ms_max : float option
@@ -83,3 +90,25 @@ type t =
       }
   | Wire_observer_failure of Wire_observer.failure
 [@@deriving yojson, show]
+
+(* The writer's sample limit can change between versions. Check the
+   population against its own dispatches and observations on replay. *)
+let of_yojson json =
+  match of_yojson json with
+  | Ok (Streaming_summary
+          { chunk_count; inter_chunk_population = Some { measured; retained }
+          ; inter_chunk_ms_p50; inter_chunk_ms_p95; inter_chunk_ms_max; _ }) as decoded ->
+    let valid_gaps =
+      match inter_chunk_ms_p50, inter_chunk_ms_p95, inter_chunk_ms_max with
+      | None, None, None -> measured = 0 && retained = 0
+      | Some p50, Some p95, Some peak ->
+        retained > 0 && Measured_samples.valid p50 && p50 <= p95 && p95 <= peak
+        && Float.is_finite peak
+      | _ -> false
+    in
+    if valid_gaps && retained <= measured && chunk_count >= 0 &&
+       measured <= max 0 (chunk_count - 1)
+    then decoded
+    else Error "Streaming_summary: inconsistent inter-chunk observations"
+  | decoded -> decoded
+;;

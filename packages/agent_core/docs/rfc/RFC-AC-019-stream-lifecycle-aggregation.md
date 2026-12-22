@@ -67,51 +67,21 @@ Registered in `lib/telemetry_sca_registry.ml:24` as a known signal (registry rem
 
 ## 4. Design
 
-### 4.1 New variant — `Streaming_summary`
+### 4.1 `Streaming_summary` contract
 
-Add to `lib/llm_provider/telemetry_event.ml`:
+The [telemetry interface](../../lib/llm_provider/telemetry_event.mli) defines the fields, units and availability of `Streaming_summary`. Existing readers should accept a missing `inter_chunk_population` when replaying records produced before the field was introduced.
 
-```ocaml
-| Streaming_summary of
-    { provider : string
-    ; model : string
-    ; chunk_count : int
-    ; kind_breakdown :
-        { thinking : int
-        ; answer : int
-        ; tool_call_start : int
-        ; tool_call_arg_delta : int
-        ; tool_call_complete : int
-        ; substrate : int
-        ; heartbeat : int
-        ; done_ : int
-        }
-    ; ttft_ms : float option        (* None if no first chunk observed *)
-    ; total_ms : float
-    ; inter_chunk_ms_p50 : float
-    ; inter_chunk_ms_p95 : float
-    ; inter_chunk_ms_max : float
-    ; terminal :
-        [ `Done | `Cancelled | `Error of string ]
-    }
-```
+### 4.2 Accumulation during a stream
 
-Register the signal in `lib/telemetry_sca_registry.ml` (registry removed 2026-07-21 — a revival of this phase must reintroduce a typed registry first). Yojson derivation mirrors existing variants.
-
-### 4.2 Accumulator in `complete.ml`
-
-The current per-chunk emit site (`lib/llm_provider/complete.ml:1058-1061`) is replaced by accumulator updates inside the stream loop:
-
-- Maintain `kind_breakdown` counters, `chunk_count`, `last_chunk_t`, a running `inter_chunk` reservoir (or rolling histogram for percentiles), `first_chunk_t` (for TTFT), and `terminal` (set on Done / Cancelled / Error).
-- No external `Telemetry_event` is published while the stream is open.
-
-At stream lifecycle end (the existing exit path that today completes a completion or releases the SSE switch), publish exactly one `Telemetry_event.Streaming_summary` via `Telemetry_bus.publish`.
+[Complete_stream](../../lib/llm_provider/complete_stream.ml) records a gap only when both adjacent dispatches have usable timestamps. The metrics hook still receives diagnostic values such as a backwards interval. The accumulator counts the dispatches, tracks chunk kinds and emits one lifecycle summary on the terminal path. `Streaming_first_chunk` remains a distinct event.
 
 ### 4.3 Percentile computation
 
 Only finite, nonnegative gaps between adjacent measured dispatches contribute. The p50 and p95 ranks are the first observations whose cumulative fractions strictly exceed 50% and 95%. In particular an even population uses the upper median. Missing endpoints do not connect nonadjacent dispatches.
 
 `Telemetry_event.stream_gap_capacity` bounds the retained population. All valid gaps up to that limit are retained. Thereafter Algorithm R draws once from all positions seen so far, replacing a retained slot only for a draw inside the sample. Both percentiles use this one sample. The maximum covers all valid gaps, including discarded ones. A stream with no such gaps has no gap estimates.
+
+The optional `inter_chunk_population` in the summary reports `measured` valid adjacent intervals and `retained` sampled intervals. Equal positive counts indicate exact percentiles. Zero counts indicate no valid intervals. A missing population on legacy records carries no information about sample coverage. Writers set both counts even on cancellation or an unavailable clock.
 
 ### 4.4 Terminal classification
 
@@ -203,4 +173,4 @@ Rejected. Sampling preserves a degraded version of the same noise pattern and fo
 
 - Whether `Streaming_summary` should also carry the first-token text fragment for human triage (could be PII / large). Default: no, defer to a logging-focused follow-up.
 - Whether `terminal` deserves a richer error classification (timeout, parse_failed, http_5xx) — defer; `string` payload is forward-compatible for refinement. **Scope note:** this open item concerns only the *telemetry* `Streaming_summary.terminal` field. The *caller-facing error return* of a streamed completion is now typed independently: a provider-reported mid-stream error (`SSEError`) is carried as a typed `Types.stream_error` and converges onto the same `Http_client.HttpError {code; body}` → `Retry.classify_error` path as a non-streaming error (`Complete.http_error_of_stream_error` + `Retry.status_of_provider_error_type`), so a streamed rate-limit / auth / server error reaches the consumer as a typed `sdk_error` rather than `NetworkError {Unknown}`. Typing the telemetry `terminal` string remains deferred and is the separate follow-up; do not assume the return path is still string-classified.
-- Reservoir size 256 is a guess; revisit after first deployment metrics.
+- Compare observed stream lengths with retained sample counts before changing the storage limit in `Telemetry_event`.

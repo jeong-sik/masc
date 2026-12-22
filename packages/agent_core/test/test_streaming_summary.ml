@@ -1,13 +1,5 @@
-(** Agent Core contract Phase 1 unit tests.
-
-    Minimal Phase 1 coverage: the new [Streaming_summary] variant
-    serialises round-trip, and the [streaming_terminal] /
-    [streaming_kind_breakdown] auxiliary types round-trip too.
-
-    Full integration coverage (100-chunk synthetic completion, cancel
-    mid-stream, provider error) is deferred to a follow-up PR — those
-    paths require an SSE mock that does not exist yet in this test
-    suite and would scope-creep the Phase 1 change. *)
+(** Streaming summary replay and token classification. The HTTP stream
+    tests in [test_complete_http.ml] exercise real dispatch and delivery. *)
 
 module T = Llm_provider.Telemetry_event
 
@@ -32,6 +24,7 @@ let sample_summary : T.t =
     ; ttft_ms = Some 250.0
     ; prefill_ms = None
     ; total_ms = Some 12_000.0
+    ; inter_chunk_population = Some { measured = 313; retained = 200 }
     ; inter_chunk_ms_p50 = Some 40.0
     ; inter_chunk_ms_p95 = Some 80.0
     ; inter_chunk_ms_max = Some 150.0
@@ -45,6 +38,31 @@ let test_yojson_roundtrip_summary () =
   | Ok roundtripped ->
     Alcotest.(check bool) "structural equality" true (roundtripped = sample_summary)
   | Error msg -> Alcotest.fail (Printf.sprintf "of_yojson failed: %s" msg)
+;;
+
+let test_gap_population_replay () =
+  let set fields =
+    match T.to_yojson sample_summary with
+    | `List [ tag; `Assoc existing ] ->
+      let rest = List.filter (fun (k, _) ->
+        not (String.equal k "inter_chunk_population" || List.mem_assoc k fields)) existing in
+      `List [ tag; `Assoc (fields @ rest) ]
+    | _ -> Alcotest.fail "expected summary payload"
+  in
+  (match T.of_yojson (set []) with
+   | Ok (T.Streaming_summary { inter_chunk_population = None; _ }) -> ()
+   | _ -> Alcotest.fail "legacy summary gained an invented count");
+  let population measured retained =
+    "inter_chunk_population", `Assoc [ "measured", `Int measured; "retained", `Int retained ]
+  in
+  List.iter (fun fields ->
+    Alcotest.(check bool) "contradictory observation rejected" true
+      (Result.is_error (T.of_yojson (set fields))))
+    [ [population 1 2]; [population 314 1]; [population 0 0]
+    ; [population 2 0]; [population (-1) (-1)]
+    ; [population 313 200; "inter_chunk_ms_p50", `Float 99.]
+    ; [population 313 200; "inter_chunk_ms_max", `Null]
+    ]
 ;;
 
 let test_terminal_error_roundtrip () =
@@ -66,6 +84,7 @@ let test_terminal_error_roundtrip () =
       ; ttft_ms = Some 110.0
       ; prefill_ms = Some 35.0
       ; total_ms = Some 2_400.0
+      ; inter_chunk_population = None
       ; inter_chunk_ms_p50 = Some 25.0
       ; inter_chunk_ms_p95 = Some 60.0
       ; inter_chunk_ms_max = Some 120.0
@@ -166,6 +185,7 @@ let () =
             "Streaming_summary round-trip (Terminal_done)"
             `Quick
             test_yojson_roundtrip_summary
+        ; Alcotest.test_case "gap population replay" `Quick test_gap_population_replay
         ; Alcotest.test_case
             "Streaming_summary round-trip (Terminal_error)"
             `Quick

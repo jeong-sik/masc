@@ -751,6 +751,8 @@ let complete_stream_http
                ; ttft_ms
                ; prefill_ms
                ; total_ms = latency_ms_float latency_counter
+               ; inter_chunk_population =
+                   Some { measured = Gaps.seen gaps; retained = Gaps.retained gaps }
                ; inter_chunk_ms_p50 = p50
                ; inter_chunk_ms_p95 = p95
                ; inter_chunk_ms_max = pmax

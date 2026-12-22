@@ -4283,6 +4283,7 @@
 (include stanzas/test_keeper_oauth_identity.inc)
 (include stanzas/test_keeper_rest_surface.inc)
 (include stanzas/test_keeper_call_subject.inc)
+(include stanzas/test_connector_turns.inc)
 
 (include stanzas/test_keeper_oauth_pending_cross_context.inc)
 

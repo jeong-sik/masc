@@ -13,6 +13,18 @@ let execution_for_binding config binding =
   |> Result.map (fun (selected : Runtime_adapter.execution_materialization) -> selected.execution)
 ;;
 
+(* The model called by the only binding of the settings. *)
+let only_model (config : Runtime_schema.config) =
+  match List.map (Runtime_schema.model_of_binding config) config.bindings with
+  | [ Some model ] -> model
+  | models -> failf "expected one binding and its model, got %d" (List.length models)
+;;
+
+(* The end of a step: what it asks for besides its service and its model. *)
+let and_also = function
+  | "" -> ""
+  | values -> ", " ^ values
+;;
 
 let header_count name headers =
   headers
@@ -119,34 +131,33 @@ let runpod_binding =
   ; spec = None
   }
 
-let runtime_toml_with_credentials ?(provider_extra = "") ?(model_extra = "") credentials =
+let runtime_toml_with_credentials ?(provider_extra = "") ?(step_extra = "") credentials =
   Printf.sprintf
     {|
 [runtime]
-default = "runpod_mtp.qwen"
+default = "main"
 
 [providers.runpod_mtp]
 display-name = "RunPod"
 protocol = "openai-compatible-http"
 endpoint = "https://example-runpod.proxy.runpod.net/v1"
+max-concurrent = 4
 
 %s
 
 %s
 
-[models.qwen]
-api-name = "qwen"
+[runtime.orders.main]
+steps = [{ service = "runpod_mtp", model = "qwen"%s }]
+
+[runtime.services.runpod_mtp.models.qwen]
 max-context = 160000
 tools-support = true
-%s
-
-[runpod_mtp.qwen]
-is-default = true
-max-concurrent = 4
+capabilities = { supports-top-k = true, supports-min-p = true }
 |}
     provider_extra
     credentials
-    model_extra
+    (and_also step_extra)
 
 let check_parse_error errors expected_path expected_message =
   let matches =
@@ -274,10 +285,7 @@ let test_declared_credential_headers_never_reach_provider_config () =
 let test_runtime_toml_threads_model_sampling_config () =
   let content =
     runtime_toml_with_credentials
-      ~model_extra:{|top-p = 0.91
-top-k = 42
-min-p = 0.07
-|}
+      ~step_extra:"top-p = 0.91, top-k = 42, min-p = 0.07"
       inline_credentials
   in
   match Runtime_toml.parse_string content with
@@ -291,8 +299,9 @@ min-p = 0.07
                Printf.sprintf "%s: %s" err.path err.message)
             errors))
   | Ok cfg ->
-    (match cfg.models, cfg.bindings with
-     | [ model ], [ binding ] ->
+    (match cfg.bindings with
+     | [ binding ] ->
+       let model = only_model cfg in
        check (option (float 0.0001)) "model top_p" (Some 0.91)
          model.Runtime_schema.top_p;
        check (option int) "model top_k" (Some 42) model.Runtime_schema.top_k;
@@ -307,10 +316,7 @@ min-p = 0.07
             provider_cfg.top_k;
           check (option (float 0.0001)) "provider config min_p" (Some 0.07)
             provider_cfg.min_p)
-     | models, bindings ->
-       failf "expected one model/binding, got %d/%d"
-         (List.length models)
-         (List.length bindings))
+     | bindings -> failf "expected one binding, got %d" (List.length bindings))
 
 let test_runtime_toml_rejects_non_positive_provider_connect_timeout () =
   let content =
@@ -414,21 +420,21 @@ let test_runtime_toml_rejects_unknown_protocol () =
   let content =
     {|
 [runtime]
-default = "invalid_protocol.test_model"
+default = "main"
 
 [providers.invalid_protocol]
 display-name = "Invalid protocol"
 protocol = "future-wire"
 endpoint = "https://invalid.example/v1"
+max-concurrent = 1
 
-[models.test_model]
-api-name = "test-model"
+[runtime.orders.main]
+steps = [{ service = "invalid_protocol", model = "test_model" }]
+
+[runtime.services.invalid_protocol.models.test_model]
 max-context = 8192
 tools-support = true
 streaming = true
-
-[invalid_protocol.test_model]
-max-concurrent = 1
 |}
   in
   match Runtime_toml.parse_string content with
@@ -487,24 +493,24 @@ let test_runtime_toml_accepts_messages_caching_capability () =
   let content =
     {|
 [runtime]
-default = "anthropic.claude-opus-4"
+default = "main"
 
 [providers.anthropic]
 display-name = "Anthropic"
 protocol = "messages-http"
 endpoint = "https://api.anthropic.com"
+max-concurrent = 2
 
 [providers.anthropic.capabilities]
 uses-messages-caching = true
 
-[models.claude-opus-4]
-api-name = "claude-opus-4"
+[runtime.orders.main]
+steps = [{ service = "anthropic", model = "claude-opus-4" }]
+
+[runtime.services.anthropic.models.claude-opus-4]
 max-context = 200000
 tools-support = true
 streaming = true
-
-[anthropic.claude-opus-4]
-max-concurrent = 2
 |}
   in
   match Runtime_toml.parse_string content with
@@ -528,20 +534,20 @@ let test_runtime_adapter_uses_canonical_anthropic_headers () =
   let content =
     {|
 [runtime]
-default = "claude.claude-opus-4"
+default = "main"
 
 [providers.claude]
 display-name = "Anthropic"
 protocol = "messages-http"
 endpoint = "https://api.anthropic.com"
 
-[models.claude-opus-4]
-api-name = "claude-opus-4"
+[runtime.orders.main]
+steps = [{ service = "claude", model = "claude-opus-4" }]
+
+[runtime.services.claude.models.claude-opus-4]
 max-context = 200000
 tools-support = true
 streaming = true
-
-[claude.claude-opus-4]
 |}
   in
   match Runtime_toml.parse_string content with
@@ -578,7 +584,7 @@ streaming = true
 let kimi_runtime_toml =
   {|
 [runtime]
-default = "kimi.kimi-for-coding"
+default = "main"
 
 [providers.kimi]
 display-name = "Kimi Code Plan"
@@ -589,13 +595,13 @@ endpoint = "https://example.invalid/kimi"
 type = "inline"
 value = "test-kimi-key"
 
-[models.kimi-for-coding]
-api-name = "kimi-for-coding"
+[runtime.orders.main]
+steps = [{ service = "kimi", model = "kimi-for-coding" }]
+
+[runtime.services.kimi.models.kimi-for-coding]
 max-context = 256000
 tools-support = true
 streaming = true
-
-[kimi.kimi-for-coding]
 |}
 
 let kimi_runtime_config_or_fail () =
@@ -646,39 +652,39 @@ let test_runtime_adapter_materializes_kimi_messages_http () =
 let unregistered_messages_http_toml =
   {|
 [runtime]
-default = "local.model"
+default = "main"
 
 [providers.local]
 display-name = "Local Messages API"
 protocol = "messages-http"
 endpoint = "https://example.invalid/messages"
 
-[models.model]
-api-name = "model"
+[runtime.orders.main]
+steps = [{ service = "local", model = "model" }]
+
+[runtime.services.local.models.model]
 max-context = 8192
 tools-support = true
 streaming = true
-
-[local.model]
 |}
 
 let incompatible_messages_http_toml =
   {|
 [runtime]
-default = "deepseek.model"
+default = "main"
 
 [providers.deepseek]
 display-name = "DeepSeek over wrong protocol"
 protocol = "messages-http"
 endpoint = "https://api.deepseek.com/v1/messages"
 
-[models.model]
-api-name = "model"
+[runtime.orders.main]
+steps = [{ service = "deepseek", model = "model" }]
+
+[runtime.services.deepseek.models.model]
 max-context = 8192
 tools-support = true
 streaming = true
-
-[deepseek.model]
 |}
 
 let test_runtime_adapter_rejects_unregistered_messages_http () =
@@ -738,33 +744,33 @@ let test_runtime_adapter_rejects_incompatible_messages_http_kind () =
 let deepseek_runtime_toml =
   {|
 [runtime]
-default = "deepseek.deepseek-v4-pro"
+default = "main"
 
 [providers.deepseek]
 display-name = "DeepSeek API"
 protocol = "openai-compatible-http"
 endpoint = "https://api.deepseek.com"
+max-concurrent = 2
 
 [providers.deepseek.credentials]
 type = "env"
 key = "DEEPSEEK_API_KEY"
 
-[models.deepseek-v4-pro]
-api-name = "deepseek-v4-pro"
+[runtime.orders.main]
+steps = [{ service = "deepseek", model = "deepseek-v4-pro" }]
+
+[runtime.services.deepseek.models.deepseek-v4-pro]
 max-context = 1000000
 tools-support = true
 thinking-support = true
 streaming = true
 
-[models.deepseek-v4-pro.capabilities]
+[runtime.services.deepseek.models.deepseek-v4-pro.capabilities]
 max-output-tokens = 384000
 supports-tool-choice = true
 thinking-control-format = "reasoning-effort"
 supports-response-format-json = true
 supports-structured-output = true
-
-[deepseek.deepseek-v4-pro]
-max-concurrent = 2
 |}
 
 let deepseek_runtime_config_or_fail () =
@@ -794,33 +800,32 @@ let with_deepseek_env deepseek f = with_env "DEEPSEEK_API_KEY" deepseek f
 let glm_coding_runtime_toml =
   {|
 [runtime]
-default = "glm-coding.glm-5-2-coding"
+default = "main"
 
 [providers.glm-coding]
 display-name = "GLM Coding Plan"
 protocol = "openai-compatible-http"
 endpoint = "https://api.z.ai/api/coding/paas/v4"
+max-concurrent = 3
 
 [providers.glm-coding.credentials]
 type = "env"
 key = "ZAI_CODING_API_KEY"
 
-[models.glm-5-2-coding]
-api-name = "glm-5.2"
+[runtime.orders.main]
+steps = [{ service = "glm-coding", model = "glm-5.2", preserve-thinking = true }]
+
+[runtime.services.glm-coding.models."glm-5.2"]
 max-context = 200000
 tools-support = true
 thinking-support = true
-preserve-thinking = true
 streaming = true
 
-[models.glm-5-2-coding.capabilities]
+[runtime.services.glm-coding.models."glm-5.2".capabilities]
 max-output-tokens = 128000
 supports-tool-choice = false
 supports-response-format-json = true
 supports-structured-output = false
-
-[glm-coding.glm-5-2-coding]
-max-concurrent = 3
 |}
 
 let glm_coding_runtime_config_or_fail () =
@@ -850,41 +855,38 @@ let with_glm_coding_env general coding f =
   with_env "ZAI_API_KEY" general (fun () -> with_env "ZAI_CODING_API_KEY" coding f)
 
 let test_runtime_toml_accepts_deepseek_reasoning_effort_capability () =
-  let cfg = deepseek_runtime_config_or_fail () in
-  match cfg.models with
-  | [ model ] ->
-    (match model.capabilities with
-     | Some caps ->
-       check bool "reasoning effort parsed" true
-         (caps.thinking_control_format = Runtime_schema.Reasoning_effort);
-       check (option int) "max output" (Some 384000) caps.max_output_tokens
-     | None -> fail "expected model capabilities")
-  | models -> failf "expected one model, got %d" (List.length models)
+  let model = only_model (deepseek_runtime_config_or_fail ()) in
+  match model.capabilities with
+  | Some caps ->
+    check bool "reasoning effort parsed" true
+      (caps.thinking_control_format = Runtime_schema.Reasoning_effort);
+    check (option int) "max output" (Some 384000) caps.max_output_tokens
+  | None -> fail "expected model capabilities"
 
 let test_runtime_toml_accepts_chat_template_token_capability () =
   let toml =
     {|
 [runtime]
-default = "ollama.gemma4"
+default = "main"
 
 [providers.ollama]
 display-name = "Local Ollama"
 protocol = "ollama-http"
 endpoint = "http://localhost:11434"
+max-concurrent = 1
 
-[models.gemma4]
-api-name = "hf.co/unsloth/gemma-4-26B-A4B-it-qat-GGUF:UD-Q4_K_XL"
+[runtime.orders.main]
+steps = [{ service = "ollama", model = "gemma4" }]
+
+[runtime.services.ollama.models.gemma4]
 max-context = 262144
 tools-support = true
 thinking-support = true
 streaming = true
 
-[models.gemma4.capabilities]
+[runtime.services.ollama.models.gemma4.capabilities]
 thinking-control-format = "chat_template_token"
 thinking-control-token = "<|think|>"
-
-[ollama.gemma4]
-max-concurrent = 1
 |}
   in
   match Runtime_toml.parse_string toml with
@@ -898,15 +900,12 @@ max-concurrent = 1
                Printf.sprintf "%s: %s" err.path err.message)
             errors))
   | Ok cfg ->
-    (match cfg.models with
-     | [ model ] ->
-       (match model.capabilities with
-        | Some caps ->
-          check bool "chat template token parsed" true
-            (caps.thinking_control_format
-             = Runtime_schema.Chat_template_token "<|think|>")
-        | None -> fail "expected model capabilities")
-     | models -> failf "expected one model, got %d" (List.length models))
+    (match (only_model cfg).capabilities with
+     | Some caps ->
+       check bool "chat template token parsed" true
+         (caps.thinking_control_format
+          = Runtime_schema.Chat_template_token "<|think|>")
+     | None -> fail "expected model capabilities")
 
 (* [ollama_cloud] serves two surfaces. Its catalog row declares
    [identity_kinds = ["ollama"; "openai_compat"]] and one [request_path],
@@ -918,25 +917,25 @@ max-concurrent = 1
 let ollama_cloud_openai_compat_toml =
   {|
 [runtime]
-default = "ollama_cloud.glm-5-3"
+default = "main"
 
 [providers.ollama_cloud]
 display-name = "Ollama Cloud"
 protocol = "openai-compatible-http"
 endpoint = "https://ollama.com/v1"
+max-concurrent = 2
 
 [providers.ollama_cloud.credentials]
 type = "env"
 key = "OLLAMA_CLOUD_API_KEY"
 
-[models.glm-5-3]
-api-name = "glm-5.3"
+[runtime.orders.main]
+steps = [{ service = "ollama_cloud", model = "glm-5.3" }]
+
+[runtime.services.ollama_cloud.models."glm-5.3"]
 max-context = 262144
 tools-support = true
 streaming = true
-
-[ollama_cloud.glm-5-3]
-max-concurrent = 2
 |}
 
 let test_openai_compat_surface_keeps_the_chat_completions_path () =
@@ -1017,20 +1016,17 @@ let test_runtime_adapter_max_tokens_wire_omission_and_explicit_override () =
     | _ -> fail "expected explicit OpenAI request object")
 
 let test_runtime_toml_accepts_glm_coding_capability () =
-  let cfg = glm_coding_runtime_config_or_fail () in
-  match cfg.models with
-  | [ model ] ->
-    check (option bool) "thinking enabled" (Some true) model.thinking_support;
-    check (option bool) "preserve thinking" (Some true) model.preserve_thinking;
-    (match model.capabilities with
-     | Some caps ->
-       check (option int) "max output" (Some 128000) caps.max_output_tokens;
-       (* This test is about the parser accepting the declaration, so the
-          declaration is what it asserts. *)
-       check (option bool) "forced tool choice declared off" (Some false)
-         caps.supports_tool_choice
-     | None -> fail "expected model capabilities")
-  | models -> failf "expected one model, got %d" (List.length models)
+  let model = only_model (glm_coding_runtime_config_or_fail ()) in
+  check (option bool) "thinking enabled" (Some true) model.thinking_support;
+  check (option bool) "preserve thinking" (Some true) model.preserve_thinking;
+  match model.capabilities with
+  | Some caps ->
+    check (option int) "max output" (Some 128000) caps.max_output_tokens;
+    (* This test is about the parser accepting the declaration, so the
+       declaration is what it asserts. *)
+    check (option bool) "forced tool choice declared off" (Some false)
+      caps.supports_tool_choice
+  | None -> fail "expected model capabilities"
 
 let test_runtime_adapter_materializes_glm_coding_provider () =
   with_glm_coding_env "general-key" "coding-key" (fun () ->
@@ -1213,7 +1209,7 @@ let with_model_catalog toml f =
 
 (* The declaration is consumed by the materialized wire configuration as well
    as Keeper admission: multimodal=true alone must not send an unread PDF. *)
-let materialized_document_config ~protocol ~capabilities_table =
+let materialized_document_config ~protocol ~capabilities =
   let toml = Printf.sprintf {|
 [providers.runpod_mtp]
 protocol = "%s"
@@ -1221,13 +1217,13 @@ endpoint = "https://example.invalid/v1"
 [providers.runpod_mtp.credentials]
 type = "inline"
 value = "fixture-key"
-[models.qwen]
-api-name = "qwen"
+[runtime.orders.main]
+steps = [{ service = "runpod_mtp", model = "qwen" }]
+[runtime.services.runpod_mtp.models.qwen]
 max-context = 8192
 tools-support = true
 %s
-[runpod_mtp.qwen]
-|} protocol capabilities_table in
+|} protocol capabilities in
   let runtime = match Runtime_toml.parse_string toml with
     | Ok runtime -> runtime
     | Error errors -> failf "document fixture did not parse: %s"
@@ -1242,9 +1238,9 @@ tools-support = true
 
 let test_document_declaration_reaches_catalogued_and_uncatalogued_wire () =
   let check_scope catalog = with_model_catalog catalog (fun () ->
-    List.iter (fun (capabilities_table, expected) ->
+    List.iter (fun (capabilities, expected) ->
       let config = materialized_document_config
-        ~protocol:"openai-compatible-http" ~capabilities_table in
+        ~protocol:"openai-compatible-http" ~capabilities in
       let caps = match Llm_provider.Provider_config.capabilities_for_config_model config with
         | Some caps -> caps
         | None -> fail "document declaration lost materialized capabilities" in
@@ -1273,9 +1269,9 @@ let test_document_declaration_reaches_catalogued_and_uncatalogued_wire () =
            | `Assoc _ ->
              fail "unexpected serialized user content"))
       [ "", false
-      ; "[models.qwen.capabilities]\nsupports-multimodal-inputs = true", false
-      ; "[models.qwen.capabilities]\nsupports-document-input = false", false
-      ; "[models.qwen.capabilities]\nsupports-document-input = true", true ]) in
+      ; "capabilities = { supports-multimodal-inputs = true }", false
+      ; "capabilities = { supports-document-input = false }", false
+      ; "capabilities = { supports-document-input = true }", true ]) in
   (* The catalog declares document support so absence must actively narrow it.
      The provider preset case exercises a model with no matching catalog row. *)
   check_scope {|
@@ -1304,7 +1300,7 @@ max_context_tokens = 8192
 supports_document_input = true
 |} (fun () ->
     let config = materialized_document_config ~protocol:"ollama-http"
-      ~capabilities_table:"[models.qwen.capabilities]\nsupports-document-input = true" in
+      ~capabilities:"capabilities = { supports-document-input = true }" in
     match Llm_provider.Provider_config.capabilities_for_config_model config with
     | None -> fail "Ollama document fixture lost capabilities"
     | Some caps -> check bool "native wire cannot acquire a document part" false
@@ -1582,23 +1578,21 @@ let test_embedded_glm_vision_catalog_ceiling_reaches_wire () =
 let ollama_keep_alive_runtime_toml =
   {|
 [runtime]
-default = "ollama.qwen-local"
+default = "main"
 
 [providers.ollama]
 display-name = "Local Ollama"
 protocol = "ollama-http"
 endpoint = "http://localhost:11434"
+max-concurrent = 1
 
-[models.qwen-local]
-api-name = "qwen3:32b"
+[runtime.orders.main]
+steps = [{ service = "ollama", model = "qwen-local", keep-alive = "30m", num-ctx = 16384 }]
+
+[runtime.services.ollama.models.qwen-local]
 max-context = 32768
 tools-support = true
 streaming = true
-
-[ollama.qwen-local]
-max-concurrent = 1
-keep-alive = "30m"
-num-ctx = 16384
 |}
 
 let test_shared_dispatch_is_bound_to_the_declared_host_account () =
@@ -1794,7 +1788,7 @@ value = "fixture-key"
   in
   let toml = Printf.sprintf
     {|[runtime]
-default = "glm-coding.probe"
+default = "main"
 [providers.glm-coding]
 protocol = "openai-compatible-http"
 endpoint = "http://127.0.0.1:1"
@@ -1806,17 +1800,21 @@ endpoint = "http://127.0.0.1:1"
 [providers.ollama]
 protocol = "ollama-http"
 endpoint = "http://127.0.0.1:2"
-[models.probe]
-api-name = "probe-model"
+[runtime.orders.main]
+steps = [
+  { service = "glm-coding", model = "probe-model", max-tokens = 1024 },
+  { service = "openrouter", model = "probe-model", max-tokens = 1024 },
+  { service = "ollama", model = "probe-model", max-tokens = 1024 },
+]
+[runtime.services.glm-coding.models.probe-model]
 tools-support = true
-[models.probe.capabilities]
-max-output-tokens = 4096
-[glm-coding.probe]
-max-tokens = 1024
-[openrouter.probe]
-max-tokens = 1024
-[ollama.probe]
-max-tokens = 1024
+capabilities = { max-output-tokens = 4096 }
+[runtime.services.openrouter.models.probe-model]
+tools-support = true
+capabilities = { max-output-tokens = 4096 }
+[runtime.services.ollama.models.probe-model]
+tools-support = true
+capabilities = { max-output-tokens = 4096 }
 |} (credentials "glm-coding") (credentials "openrouter")
   in
   match Runtime_toml.parse_string toml with
@@ -2630,25 +2628,17 @@ let test_openai_responses_round_trip_through_runtime_toml () =
          Printf.sprintf
            {|
 [runtime]
-default = "%s.fixture"
+default = "main"
 [providers.%s]
 protocol = "openai-compatible-http"
 endpoint = "http://127.0.0.1:%d%s"
 [providers.%s.credentials]
 type = "inline"
 value = "local-fixture-key"
-[models.fixture]
-api-name = "%s"
-tools-support = true
-thinking-support = true
-reasoning-effort = "high"
-temperature = 0.3
-top-p = 0.8
-streaming = false
-[%s.fixture]
-is-default = true
+[runtime.orders.main]
+steps = [{ service = "%s", model = "%s", effort = "high", temperature = 0.3, top-p = 0.8 }]
 |}
-           provider_id provider_id port suffix provider_id model_id provider_id
+           provider_id port suffix provider_id provider_id model_id
        in
        let runtime =
          match Runtime_toml.parse_string toml with
@@ -2673,7 +2663,7 @@ is-default = true
        in
        check (option string) "provider qualifier survives binding"
          (Some provider_id) config.provider_id;
-       check string "model api-name survives binding" model_id config.model_id;
+       check string "the step's model survives binding" model_id config.model_id;
        check (option (float 0.0001)) "explicit temperature survives binding"
          (Some 0.3) config.temperature;
        check (option (float 0.0001)) "explicit top_p survives binding"
@@ -3466,29 +3456,25 @@ let test_clock_failfast_names_idle_when_both_deadlines_set () =
     fail (Printf.sprintf "expected InvalidConfig, got %s" (Agent_core.Error.to_string err))
   | Ok _ -> fail "expected typed error when both deadlines set without clock"
 
-(* The binding is execution intent. The catalog still says these models can
+(* The step is execution intent. The catalog still says these models can
    return several tool calls, while fresh and resumed Keeper requests can ask
    for one. Assert the actual provider bodies, not a rendered TOML spelling. *)
 let parallel_policy_runtime ~provider_id ~protocol ~model_id ~policy =
   let toml = Printf.sprintf
     {|[runtime]
-default = "%s.probe"
+default = "main"
 [providers.%s]
 protocol = "%s"
 endpoint = "http://127.0.0.1:1"
 [providers.%s.credentials]
 type = "inline"
 value = "fixture-no-account"
-[models.probe]
-api-name = "%s"
+[runtime.orders.main]
+steps = [{ service = "%s", model = "%s", max-tokens = 4096%s }]
+[runtime.services.%s.models."%s"]
 tools-support = true
-reasoning-uncontrolled = true
-[models.probe.capabilities]
-max-output-tokens = 64000
-[%s.probe]
-max-tokens = 4096
-%s
-|} provider_id provider_id protocol provider_id model_id provider_id policy
+capabilities = { max-output-tokens = 64000 }
+|} provider_id protocol provider_id provider_id model_id (and_also policy) provider_id model_id
   in
   match Runtime_toml.parse_string toml with
   | Error errors -> failf "parallel policy config failed: %s"
@@ -3564,8 +3550,8 @@ let test_parallel_policy_rejects_unsupported_runtimes () =
     let provider = { provider with Runtime_schema.api_format; protocol } in
     let cfg = { cfg with Runtime_schema.providers = [ provider ] } in
     let expected = Printf.sprintf
-        "binding claude.probe declares disable-parallel-tool-use = true, but protocol %s cannot carry that request policy"
-        protocol in
+        "binding %s declares disable-parallel-tool-use = true, but protocol %s cannot carry that request policy"
+        (Runtime_schema.binding_key binding) protocol in
     let check_refusal = function
       | Error error -> check string "unsupported policy is named" expected error
       | Ok _ -> failf "%s silently accepted the parallel-disable policy" protocol in
@@ -3581,15 +3567,14 @@ let test_parallel_policy_wrong_type_is_rejected () =
   let toml = {|[providers.p]
 protocol = "openai-compatible-http"
 endpoint = "http://127.0.0.1:1"
-[models.m]
-[p.m]
-disable-parallel-tool-use = "true"
+[runtime.orders.main]
+steps = [{ service = "p", model = "m", disable-parallel-tool-use = "true" }]
 |} in
   match Runtime_toml.parse_string toml with
   | Ok _ -> fail "string parallel policy silently loaded"
-  | Error errors -> check bool "wrong-type error names the binding key" true
+  | Error errors -> check bool "wrong-type error names the step's key" true
       (List.exists (fun (error : Runtime_toml.parse_error) ->
-           String.equal error.path "p.m.disable-parallel-tool-use") errors)
+           String.equal error.path "runtime.orders.main.steps.1.disable-parallel-tool-use") errors)
 
 let test_parallel_policy_requires_provider_contract () =
   List.iter (fun provider_id ->
@@ -3597,8 +3582,8 @@ let test_parallel_policy_requires_provider_contract () =
         ~protocol:"openai-compatible-http" ~model_id:"glm-5.3"
         ~policy:"disable-parallel-tool-use = true" in
     let expected = Printf.sprintf
-        "binding %s.probe declares disable-parallel-tool-use = true, but provider %S has no catalog-declared parallel tool suppression contract"
-        provider_id provider_id in
+        "binding %s declares disable-parallel-tool-use = true, but provider %S has no catalog-declared parallel tool suppression contract"
+        (Runtime_schema.binding_key binding) provider_id in
     let check_refusal = function
       | Error error -> check string "missing provider contract is explicit" expected error
       | Ok _ -> fail "wire compatibility silently accepted suppression" in
@@ -3638,7 +3623,7 @@ auth = "none"
       error
   | Ok _ -> fail "provider contract silently accepted a string"
 
-(* RFC a-request-part-sits-where-its-change-rate-fits §3.1. A binding declares
+(* RFC a-request-part-sits-where-its-change-rate-fits §3.1. A step declares
    the cache lifetime its requests write. The Messages wire carries it only
    where the catalog provider row documents the one-hour lifetime; another
    wire refuses the declaration at load time. *)
@@ -3646,21 +3631,22 @@ let test_cache_retention_requires_a_provider_contract () =
   let toml = {|[providers.p]
 protocol = "openai-compatible-http"
 endpoint = "http://127.0.0.1:1"
-[models.m]
-[p.m]
-cache-retention = "2h"
+[runtime.orders.main]
+steps = [{ service = "p", model = "m", cache-retention = "2h" }]
 |} in
   (match Runtime_toml.parse_string toml with
    | Ok _ -> fail "an unknown cache lifetime silently loaded"
-   | Error errors -> check bool "the error names the binding key" true
+   | Error errors -> check bool "the error names the step's key" true
        (List.exists (fun (error : Runtime_toml.parse_error) ->
-            String.equal error.path "p.m.cache-retention") errors));
+            String.equal error.path "runtime.orders.main.steps.1.cache-retention") errors));
   let cfg, binding = parallel_policy_runtime ~provider_id:"glm-coding"
       ~protocol:"openai-compatible-http" ~model_id:"glm-5.3"
       ~policy:"cache-retention = \"1h\"" in
   (match provider_config_for_binding cfg binding with
    | Error error -> check string "another wire refuses the declaration"
-       "binding glm-coding.probe declares cache-retention = \"1h\", but protocol openai-compatible-http cannot carry that request policy"
+       (Printf.sprintf
+          "binding %s declares cache-retention = \"1h\", but protocol openai-compatible-http cannot carry that request policy"
+          (Runtime_schema.binding_key binding))
        error
    | Ok _ -> fail "a Chat Completions binding silently accepted a cache lifetime");
   let cfg, binding = parallel_policy_runtime ~provider_id:"claude"
@@ -3730,15 +3716,15 @@ auth = "none"
     ]
 
 let test_provider_routing_filter_requires_a_provider_contract () =
-  let parse_invalid ~label ~policy ~expected_path =
+  let parse_invalid ~label ~policy ~expected_key =
+    let expected_path = "runtime.orders.main.steps.1." ^ expected_key in
     let toml =
       Printf.sprintf
         {|[providers.p]
 protocol = "openai-compatible-http"
 endpoint = "http://127.0.0.1:1"
-[models.m]
-[p.m]
-%s
+[runtime.orders.main]
+steps = [{ service = "p", model = "m", %s }]
 |}
         policy
     in
@@ -3752,33 +3738,33 @@ endpoint = "http://127.0.0.1:1"
            errors)
   in
   parse_invalid ~label:"empty provider-only" ~policy:"provider-only = []"
-    ~expected_path:"p.m.provider-only";
+    ~expected_key:"provider-only";
   parse_invalid ~label:"empty provider-ignore" ~policy:"provider-ignore = []"
-    ~expected_path:"p.m.provider-ignore";
+    ~expected_key:"provider-ignore";
   parse_invalid ~label:"blank slug" ~policy:{|provider-only = [""]|}
-    ~expected_path:"p.m.provider-only";
+    ~expected_key:"provider-only";
   parse_invalid ~label:"whitespace slug" ~policy:{|provider-only = ["alibaba us-east-1"]|}
-    ~expected_path:"p.m.provider-only";
+    ~expected_key:"provider-only";
   parse_invalid ~label:"control-char slug" ~policy:{|provider-ignore = ["amazon\tbedrock"]|}
-    ~expected_path:"p.m.provider-ignore";
+    ~expected_key:"provider-ignore";
   parse_invalid ~label:"duplicate slug case-insensitive"
     ~policy:{|provider-only = ["alibaba/us-east-1", "Alibaba/US-EAST-1"]|}
-    ~expected_path:"p.m.provider-only";
+    ~expected_key:"provider-only";
   parse_invalid ~label:"overlap case-insensitive"
-    ~policy:"provider-only = [\"Alibaba/us-east-1\"]\nprovider-ignore = [\"alibaba/us-east-1\"]"
-    ~expected_path:"p.m.provider-only";
+    ~policy:"provider-only = [\"Alibaba/us-east-1\"], provider-ignore = [\"alibaba/us-east-1\"]"
+    ~expected_key:"provider-only";
   parse_invalid ~label:"provider-order rejected as unknown key"
     ~policy:{|provider-order = ["alibaba"]|}
-    ~expected_path:"p.m.provider-order";
+    ~expected_key:"provider-order";
   parse_invalid ~label:"provider-sort rejected as unknown key"
     ~policy:{|provider-sort = "price"|}
-    ~expected_path:"p.m.provider-sort";
-  (* OpenRouter accepts binding-level provider-only and provider-ignore (including
+    ~expected_key:"provider-sort";
+  (* OpenRouter accepts a step's provider-only and provider-ignore (including
      endpoint sub-tags) and threads them into Provider_config.t. *)
   let or_cfg, or_binding =
     parallel_policy_runtime ~provider_id:"openrouter"
       ~protocol:"openai-compatible-http" ~model_id:"qwen/qwen3.8-max-0902"
-      ~policy:"provider-only = [\"alibaba/us-east-1\", \"deepinfra\"]\nprovider-ignore = [\"amazon-bedrock\"]"
+      ~policy:"provider-only = [\"alibaba/us-east-1\", \"deepinfra\"], provider-ignore = [\"amazon-bedrock\"]"
   in
   (match provider_config_for_binding or_cfg or_binding with
    | Ok pc ->
@@ -3796,7 +3782,9 @@ endpoint = "http://127.0.0.1:1"
   (match provider_config_for_binding glm_cfg glm_binding with
    | Error error ->
      check string "non-supporting chat provider refuses filter"
-       "binding glm-coding.probe declares provider-only/provider-ignore, but provider \"glm-coding\" has no catalog-declared provider routing filter contract"
+       (Printf.sprintf
+          "binding %s declares provider-only/provider-ignore, but provider \"glm-coding\" has no catalog-declared provider routing filter contract"
+          (Runtime_schema.binding_key glm_binding))
        error
    | Ok _ -> fail "glm-coding silently accepted provider-ignore");
   let claude_cfg, claude_binding =
@@ -3807,7 +3795,9 @@ endpoint = "http://127.0.0.1:1"
   (match provider_config_for_binding claude_cfg claude_binding with
    | Error error ->
      check string "messages-http refuses filter"
-       "binding claude.probe declares provider-only/provider-ignore, but protocol messages-http cannot carry that request policy"
+       (Printf.sprintf
+          "binding %s declares provider-only/provider-ignore, but protocol messages-http cannot carry that request policy"
+          (Runtime_schema.binding_key claude_binding))
        error
    | Ok _ -> fail "messages-http silently accepted provider-only");
   let catalog_bad_type = {|[[providers]]
@@ -3828,30 +3818,27 @@ supports_provider_routing_filter = "true"
 
 (* #37849. A config that names a provider reads bare rows only when that
    provider declares serves_bare_models. The runtime mirrors the Terminal-Bench
-   anthropic lane: reasoning-effort = "high" and a capabilities block that keeps
+   anthropic lane: effort = "high" and a capabilities block that keeps
    the binding on the catalogued branch. The model id carries a date suffix that
    only the bare row's prefix covers, since a scoped row would need the exact
    id. *)
 let bare_rows_runtime ~provider_id ~model_id =
   let toml = Printf.sprintf
     {|[runtime]
-default = "%s.probe"
+default = "main"
 [providers.%s]
 protocol = "messages-http"
 endpoint = "http://127.0.0.1:1"
 [providers.%s.credentials]
 type = "inline"
 value = "fixture-no-account"
-[models.probe]
-api-name = "%s"
+[runtime.orders.main]
+steps = [{ service = "%s", model = "%s", effort = "high", max-tokens = 4096 }]
+[runtime.services.%s.models."%s"]
 tools-support = true
-reasoning-effort = "high"
 thinking-support = true
-[models.probe.capabilities]
-max-output-tokens = 64000
-[%s.probe]
-max-tokens = 4096
-|} provider_id provider_id provider_id model_id provider_id
+capabilities = { max-output-tokens = 64000 }
+|} provider_id provider_id provider_id model_id provider_id model_id
   in
   match Runtime_toml.parse_string toml with
   | Error errors -> failf "bare rows config failed: %s"
@@ -3976,12 +3963,13 @@ let snapshot_auth_runtime ?credential () =
 protocol = "openai-compatible-http"
 endpoint = "https://dispatch.invalid/v1"
 |} ^ credential ^ {|
-[models.selected]
-api-name = "dispatch-model"
-max-context = 4096
-[dispatch-snapshot.selected]
 [runtime]
-default = "dispatch-snapshot.selected"
+default = "main"
+[runtime.orders.main]
+steps = [{ service = "dispatch-snapshot", model = "dispatch-model" }]
+[runtime.services.dispatch-snapshot.models.dispatch-model]
+max-context = 4096
+tools-support = false
 |} in
   let cfg = match Runtime_toml.parse_string source with
     | Ok cfg -> cfg | Error _ -> fail "dispatch auth fixture must parse" in
@@ -4233,11 +4221,11 @@ let test_dashboard_probe_preserves_unrequired_selection ~auth () =
       ~credential_required:false ~auth_present:false ~authorization:None
       (snapshot_auth_runtime ()))
 
-let responses_toml ?(model_id = "gpt-5.5") ?(provider_extra = "") ?(binding_extra = "")
+let responses_toml ?(model_id = "gpt-5.5") ?(provider_extra = "") ?(step_extra = "")
     ?(request_path = Some "/responses") () =
     Printf.sprintf
       {|[runtime]
-default = "openai-responses.probe"
+default = "main"
 
 [providers.openai-responses]
 protocol = "openai-compatible-http"
@@ -4249,16 +4237,11 @@ endpoint = "https://api.openai.com/v1"
 type = "inline"
 value = "sk-fixture"
 
-[models.probe]
-api-name = "%s"
-tools-support = true
-streaming = true
-
-[openai-responses.probe]
-%s
+[runtime.orders.main]
+steps = [{ service = "openai-responses", model = "%s"%s }]
 |}
       (Option.fold ~none:"" ~some:(Printf.sprintf "request-path = %S") request_path)
-      provider_extra model_id binding_extra
+      provider_extra model_id (and_also step_extra)
 ;;
 
 let test_responses_shared_dispatch_materialization () =
@@ -4300,7 +4283,7 @@ let test_openai_responses_cache_retention_store_and_truncation () =
            (responses_toml
               ~model_id:"gpt-5.5"
               ~provider_extra:"store = false\ntruncation = \"disabled\""
-              ~binding_extra:(Printf.sprintf "cache-retention = %S" raw)
+              ~step_extra:(Printf.sprintf "cache-retention = %S" raw)
               ())
        in
        match cfg.bindings with
@@ -4339,7 +4322,7 @@ let test_openai_responses_cache_retention_store_and_truncation () =
          parse_ok
            (responses_toml
               ~model_id:"gpt-6-sol"
-              ~binding_extra:(Printf.sprintf "cache-retention = %S" raw)
+              ~step_extra:(Printf.sprintf "cache-retention = %S" raw)
               ())
        in
        match provider_config_for_binding cfg (List.hd cfg.bindings) with
@@ -4351,7 +4334,7 @@ let test_openai_responses_cache_retention_store_and_truncation () =
   (* Anthropic TTLs ("5m" | "1h") must fail closed on OpenAI Responses. *)
   List.iter
     (fun raw ->
-       let cfg = parse_ok (responses_toml ~binding_extra:(Printf.sprintf "cache-retention = %S" raw) ()) in
+       let cfg = parse_ok (responses_toml ~step_extra:(Printf.sprintf "cache-retention = %S" raw) ()) in
        match provider_config_for_binding cfg (List.hd cfg.bindings) with
        | Error _ -> ()
        | Ok _ -> failf "openai-responses must reject cache-retention = %S" raw)
@@ -4375,13 +4358,13 @@ let test_openai_responses_cache_retention_store_and_truncation () =
     ; "kimi_coding", "openai-compatible-http", "kimi-for-coding"
     ];
   (* Invalid cache-retention error names all four valid spellings. *)
-  (match Runtime_toml.parse_string (responses_toml ~binding_extra:"cache-retention = \"2h\"" ()) with
+  (match Runtime_toml.parse_string (responses_toml ~step_extra:"cache-retention = \"2h\"" ()) with
    | Ok _ -> fail "invalid cache-retention must fail at TOML parse"
    | Error errors ->
      check bool "cache-retention error lists 5m, 1h, in_memory, 24h" true
        (List.exists
           (fun (e : Runtime_toml.parse_error) ->
-             String.equal e.path "openai-responses.probe.cache-retention"
+             String.equal e.path "runtime.orders.main.steps.1.cache-retention"
              && String_util.contains_substring e.message "\"in_memory\""
              && String_util.contains_substring e.message "\"24h\""
              && String_util.contains_substring e.message "\"5m\""
@@ -4399,7 +4382,7 @@ let test_openai_responses_cache_retention_store_and_truncation () =
        let toml =
          Printf.sprintf
            {|[runtime]
-default = "%s.probe"
+default = "main"
 [providers.%s]
 protocol = "%s"
 endpoint = "%s"
@@ -4408,12 +4391,10 @@ truncation = "auto"
 [providers.%s.credentials]
 type = "inline"
 value = "fixture-key"
-[models.probe]
-api-name = "%s"
-max-context = 65536
-[%s.probe]
+[runtime.orders.main]
+steps = [{ service = "%s", model = "%s" }]
 |}
-           provider_id provider_id protocol endpoint provider_id model_id provider_id
+           provider_id protocol endpoint provider_id provider_id model_id
        in
        let cfg = parse_ok toml in
        match provider_config_for_binding cfg (List.hd cfg.bindings) with
@@ -4426,10 +4407,10 @@ max-context = 65536
     ];
   (* A non-OpenAI_compat wire kind (e.g. Glm) must fail closed on store,
      truncation, and prompt_cache_retention even when request-path is "/v1/responses". *)
-  let glm_responses_path_toml ?(provider_extra = "") ?(binding_extra = "") () =
+  let glm_responses_path_toml ?(provider_extra = "") ?(step_extra = "") () =
     Printf.sprintf
       {|[runtime]
-default = "glm-coding.probe"
+default = "main"
 [providers.glm-coding]
 protocol = "openai-compatible-http"
 endpoint = "https://api.z.ai/api/coding/paas/v4"
@@ -4438,12 +4419,10 @@ request-path = "/v1/responses"
 [providers.glm-coding.credentials]
 type = "inline"
 value = "fixture-glm-key"
-[models.probe]
-api-name = "glm-5.3"
-[glm-coding.probe]
-%s
+[runtime.orders.main]
+steps = [{ service = "glm-coding", model = "glm-5.3"%s }]
 |}
-      provider_extra binding_extra
+      provider_extra (and_also step_extra)
   in
   let cfg_glm_opts =
     parse_ok (glm_responses_path_toml ~provider_extra:"store = false\ntruncation = \"disabled\"" ())
@@ -4466,7 +4445,7 @@ supports_prompt_cache_retention = true
     List.iter
       (fun raw ->
          let cfg_glm_ret =
-           parse_ok (glm_responses_path_toml ~binding_extra:(Printf.sprintf "cache-retention = %S" raw) ())
+           parse_ok (glm_responses_path_toml ~step_extra:(Printf.sprintf "cache-retention = %S" raw) ())
          in
          match provider_config_for_binding cfg_glm_ret (List.hd cfg_glm_ret.bindings) with
          | Error _ -> ()
@@ -4484,10 +4463,10 @@ let test_gemini_explicit_context_cache_ttl_wiring () =
         (String.concat "; "
            (List.map (fun (e : Runtime_toml.parse_error) -> e.path ^ ": " ^ e.message) errors))
   in
-  let gemini_toml ?(provider_extra = "") ?(model_extra = "") ~model_id () =
+  let gemini_toml ?(provider_extra = "") ?(step_extra = "") ~model_id () =
     Printf.sprintf
       {|[runtime]
-default = "gemini.probe"
+default = "main"
 
 [providers.gemini]
 protocol = "gemini-http"
@@ -4498,15 +4477,10 @@ endpoint = "https://generativelanguage.googleapis.com/v1beta"
 type = "inline"
 value = "fixture-gemini-key"
 
-[models.probe]
-api-name = "%s"
-tools-support = true
-streaming = true
-%s
-
-[gemini.probe]
+[runtime.orders.main]
+steps = [{ service = "gemini", model = "%s"%s }]
 |}
-      provider_extra model_id model_extra
+      provider_extra model_id (and_also step_extra)
   in
   (* Gemini 3 inherits provider TTL and honors model override. *)
   let cfg_prov =
@@ -4521,7 +4495,7 @@ streaming = true
     parse_ok
       (gemini_toml
          ~provider_extra:"explicit-context-cache-ttl-s = 600"
-         ~model_extra:"explicit-context-cache-ttl-s = 1200"
+         ~step_extra:"explicit-context-cache-ttl-s = 1200"
          ~model_id:"gemini-3.8-flash"
          ())
   in
@@ -4541,7 +4515,7 @@ streaming = true
        pc.explicit_context_cache_ttl_s
    | Error msg -> fail ("gemini-4-neon under shared Gemini provider TTL failed: " ^ msg));
   let cfg_g4_model =
-    parse_ok (gemini_toml ~model_extra:"explicit-context-cache-ttl-s = 600" ~model_id:"gemini-4-neon" ())
+    parse_ok (gemini_toml ~step_extra:"explicit-context-cache-ttl-s = 600" ~model_id:"gemini-4-neon" ())
   in
   (match provider_config_for_binding cfg_g4_model (List.hd cfg_g4_model.bindings) with
    | Error _ -> ()
@@ -4549,25 +4523,20 @@ streaming = true
   (* Vertex AI (protocol = "vertex-gemini" without catalog-provider) resolves
      Gemini catalog capabilities so Gemini 3 wires explicit-context-cache-ttl-s
      and Gemini 4 skips provider TTL / refuses model TTL. *)
-  let vertex_toml ?(provider_extra = "") ?(model_extra = "") ~model_id () =
+  let vertex_toml ?(provider_extra = "") ?(step_extra = "") ~model_id () =
     Printf.sprintf
       {|[runtime]
-default = "vertex.probe"
+default = "main"
 
 [providers.vertex]
 protocol = "vertex-gemini"
 endpoint = "https://us-central1-aiplatform.googleapis.com/v1/projects/fixture-project/locations/us-central1/publishers/google"
 %s
 
-[models.probe]
-api-name = "%s"
-tools-support = true
-streaming = true
-%s
-
-[vertex.probe]
+[runtime.orders.main]
+steps = [{ service = "vertex", model = "%s"%s }]
 |}
-      provider_extra model_id model_extra
+      provider_extra model_id (and_also step_extra)
   in
   let cfg_v_prov =
     parse_ok (vertex_toml ~provider_extra:"explicit-context-cache-ttl-s = 600" ~model_id:"gemini-3.8-flash" ())
@@ -4586,7 +4555,7 @@ streaming = true
     parse_ok
       (vertex_toml
          ~provider_extra:"explicit-context-cache-ttl-s = 600"
-         ~model_extra:"explicit-context-cache-ttl-s = 1200"
+         ~step_extra:"explicit-context-cache-ttl-s = 1200"
          ~model_id:"gemini-3.8-flash"
          ())
   in
@@ -4604,7 +4573,7 @@ streaming = true
        pc.explicit_context_cache_ttl_s
    | Error msg -> fail ("vertex gemini-4-neon under shared provider TTL failed: " ^ msg));
   let cfg_v_g4_model =
-    parse_ok (vertex_toml ~model_extra:"explicit-context-cache-ttl-s = 600" ~model_id:"gemini-4-neon" ())
+    parse_ok (vertex_toml ~step_extra:"explicit-context-cache-ttl-s = 600" ~model_id:"gemini-4-neon" ())
   in
   (match provider_config_for_binding cfg_v_g4_model (List.hd cfg_v_g4_model.bindings) with
    | Error _ -> ()
@@ -4613,7 +4582,7 @@ streaming = true
   let cfg_non_gemini =
     parse_ok
       {|[runtime]
-default = "openai.probe"
+default = "main"
 [providers.openai]
 protocol = "openai-compatible-http"
 endpoint = "https://api.openai.com/v1"
@@ -4621,9 +4590,8 @@ explicit-context-cache-ttl-s = 600
 [providers.openai.credentials]
 type = "inline"
 value = "sk-fixture"
-[models.probe]
-api-name = "gpt-5.5"
-[openai.probe]
+[runtime.orders.main]
+steps = [{ service = "openai", model = "gpt-5.5" }]
 |}
   in
   (match provider_config_for_binding cfg_non_gemini (List.hd cfg_non_gemini.bindings) with

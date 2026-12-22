@@ -4385,6 +4385,94 @@ let test_replaced_approval_prompt_cannot_be_claimed () =
     check bool "the replacement late click remains available" true
       (A.claim_late_settlement ~now:2. ~prompt:current))
 
+let test_approval_card_waits_for_its_registration () =
+  Eio_mock.Backend.run_full @@ fun env ->
+  let keeper_name = feedback_keeper and token = session_token in
+  let clock = env#clock and limit = Slack_rest_client.default_http_timeout_sec in
+  let bot : Slack_app.bot_identity =
+    { bot_user_id = "USESSION"; team_id = "TSESSION"; bot_app_id = "ASESSION"
+    ; bot_name = None; team_name = None }
+  in
+  let previous = Env_config_slack.connector_state () in
+  Fun.protect ~finally:(fun () ->
+    Slack_apps.set_keeper_apps ~folder_problems:[] [];
+    Env_config_slack.configure_connector previous) @@ fun () ->
+  Env_config_slack.configure_connector Env_config_slack.Enabled;
+  Eio.Switch.run @@ fun sw ->
+  let failures = ref [] in
+  let ingress = Connector_ingress_lane.create ~sw
+      ~on_failure:(fun failure -> failures := failure :: !failures) () in
+  let verifying bot_token =
+    Slack_apps.set_keeper_apps ~folder_problems:[] [keeper_name, Slack_apps.Bot_checked { bot_token; bot }]
+  in
+  let submit = function
+    | Ok () -> ()
+    | Error reason -> fail (Connector_ingress_lane.submit_error_to_string reason)
+  in
+  let run ~hello ~same_registration =
+    let registration = ref true and edits = ref [] in
+    let approval_id = "retired-card" and message_ts = "1700000100.000055" in
+    let retired () =
+      Option.is_none (Slack_tool_approval.find_prompt ~now:(Eio.Time.now clock) ~approval_id)
+    in
+    Slack_tool_approval.register_prompt ~approval_id ~tool_call_id:"retired-call" ~keeper_name
+      ~tool_call_name:"read" ~channel_id:session_channel ~message_ts ();
+    ignore (Slack_tool_approval.take_prompt ~approval_id);
+    verifying token;
+    let start = Eio.Time.now clock in
+    let edit ~authorize =
+      check bool "a worker never reopens a question" true (retired ());
+      if authorize () then edits := message_ts :: !edits;
+      Ok ()
+    in
+    Eio.Cancel.protect (fun () ->
+      submit (Masc.Keeper_chat_slack.enqueue_approval_update ~ingress ~clock
+        ~keeper_name ~token ~opaque_id:message_ts ~authorize:(fun () -> !registration) ~edit));
+    check (float 0.) "no wait on the submitter" start (Eio.Time.now clock);
+    let done_, signal = Eio.Promise.create () in
+    submit (Connector_ingress_lane.submit ingress ~lane:(Keeper_lane keeper_name)
+      ~event_id:{ source = "test"; opaque_id = approval_id }
+      (fun () -> Eio.Promise.resolve signal ()));
+    Eio.Time.sleep clock (limit /. 2.);
+    check bool "the pending edit still owns its place" false (Eio.Promise.is_resolved done_);
+    registration := same_registration;
+    Option.iter (fun live ->
+      verifying live;
+      match Slack_apps.claim_keeper_hello ~keeper_name ~bot ~app_id:(Some bot.bot_app_id) with
+      | Ok () -> ()
+      | Error _ -> fail "hello failed") hello;
+    Eio.Promise.await done_;
+    check bool "bounded verification" true (Eio.Time.now clock -. start <= limit);
+    check bool "the question remains retired" true (retired ());
+    !edits
+  in
+  check (list string) "same app, one edit" [ "1700000100.000055" ]
+    (run ~hello:(Some token) ~same_registration:true);
+  check (list string) "a different registration" [] (run ~hello:(Some token) ~same_registration:false);
+  check (list string) "a replacement token" [] (run ~hello:(Some "replacement") ~same_registration:true);
+  check (list string) "no hello" [] (run ~hello:None ~same_registration:true);
+  check int "callbacks finished" 0 (List.length !failures);
+  (* Server shutdown cancels the pending edit, without adopting a new
+     switch or leaving a worker behind for the next installation. *)
+  let cancelled = ref false in
+  (match Eio.Switch.run (fun sw ->
+     let on_failure (failure : Connector_ingress_lane.failure) =
+       match failure.reason with
+       | Callback_cancelled _ -> cancelled := true
+       | Callback_raised _ | Owner_released -> ()
+     in
+     let ingress = Connector_ingress_lane.create ~sw ~on_failure () in
+     verifying token;
+     submit (Masc.Keeper_chat_slack.enqueue_approval_update ~ingress ~clock
+       ~keeper_name ~token ~opaque_id:"shutdown" ~authorize:(fun () -> true)
+       ~edit:(fun ~authorize:_ -> fail "the cancelled edit was sent"));
+     Eio.Time.sleep clock (limit /. 2.);
+     raise Exit) with
+   | exception Exit -> ()
+   | () -> fail "shutdown was swallowed");
+  check bool "shutdown cancels the worker" true !cancelled
+;;
+
 let test_tool_approval_prompt_post_and_settle_updates_message () =
   let posted = ref [] in
   let updated = ref [] in
@@ -4626,6 +4714,31 @@ let test_tool_approval_stale_buttons_cleared_on_error_close_restart_and_interrup
       ; because = "policy"
       }
   in
+  (* A stale press can remove a gateway-owned prompt before the adapter
+     sees the terminal event. That still leaves exactly one edit owner. *)
+  let stale_claim () =
+    let module E = Masc.Keeper_chat_events in
+    let approval_id = "ap-consumed" and events = E.create () in
+    List.iter (E.publish events)
+      [ E.Run_started { run_id = "consumed"; thread_id = "t" }
+      ; make_req "consumed"
+      ; E.Tool_approval_settled { approval_id; tool_call_id = "tc-consumed"; outcome = Cancelled }
+      ];
+    E.close events;
+    Eio_main.run @@ fun _ ->
+    S.adapter_loop ~keeper_name:feedback_keeper ~events ~approval_channel_id:session_channel
+      ~now:(fun () -> 1000.)
+      ~post_approval:(fun ~wait:_ ~content:_ ~blocks:_ ->
+        let prompt = Slack_tool_approval.find_prompt ~now:1000. ~approval_id |> Option.get in
+        check bool "the gateway claimed the stale prompt" true
+          (Slack_tool_approval.claim_slack_settlement ~prompt ~actor:"UOP" ~outcome_label:"expired");
+        Slack_tool_approval.remove_prompt ~approval_id;
+        Ok "1700000100.000056")
+      ~send_plain:(fun ~content:_ -> Ok ())
+      ~send_blocks:(fun ~content:_ ~blocks:_ -> Ok ())
+      ~update_approval:(fun ~ts:_ ~content:_ ~blocks:_ -> fail "duplicate card update") ()
+  in
+  stale_claim ();
   let run_and_count_updates ~events =
     let updates = ref [] in
     let seq = ref 0 in
@@ -5552,6 +5665,8 @@ let () =
             test_stream_plan_mode_and_session_title_builders
         ; test_case "production wiring selects plan mode, consumes initial title once, and derives root DM title" `Quick
             test_production_wiring_task_display_mode_initial_title_and_dm_derivation
+        ; test_case "a settled card waits for its original app" `Quick
+            test_approval_card_waits_for_its_registration
         ; test_case "tool approval posts interactive buttons and updates on settlement" `Quick
             test_tool_approval_prompt_post_and_settle_updates_message
         ; test_case "a replaced prompt cannot be claimed after authorization" `Quick

@@ -1443,6 +1443,13 @@ let adapter_loop_with_transport
     ref String_map.empty
   in
   let registered_approval_ids : string list ref = ref [] in
+  let owns_card_update = function
+    | Some { Slack_tool_approval.settlement = Settled_via_slack _; _ } -> false
+    | Some { Slack_tool_approval.settlement = Open | Timed_out_pending_late _; _ } -> true
+    (* A gateway that claimed a stale question may already have consumed
+       the prompt. Only transports without a registry still own such a card. *)
+    | None -> Option.is_none approval_context
+  in
   let update_posted_approval ~ts ~tool_call_name ~outcome_label ~actor =
     match update_approval with
     | None -> ()
@@ -1472,10 +1479,7 @@ let adapter_loop_with_transport
           | None -> None
           | Some _ -> Slack_tool_approval.take_prompt ~approval_id
         in
-        match prompt with
-        | Some { Slack_tool_approval.settlement = Settled_via_slack _; _ } -> None
-        | Some { Slack_tool_approval.settlement = Open | Timed_out_pending_late _; _ }
-        | None -> Some message) pending
+        if owns_card_update prompt then Some message else None) pending
     in
     (match approval_context with
      | Some _ -> List.iter (fun approval_id ->
@@ -2930,17 +2934,7 @@ let adapter_loop_with_transport
          | None -> ()
          | Some { ts; tool_call_name } ->
            approval_messages := String_map.remove approval_id !approval_messages;
-           let skip_update =
-             match global_prompt with
-             | Some { Slack_tool_approval.settlement = Settled_via_slack _; _ } ->
-               true
-             | Some
-                 { Slack_tool_approval.settlement =
-                     Open | Timed_out_pending_late _
-                 ; _ }
-             | None -> false
-           in
-           if not skip_update then
+           if owns_card_update global_prompt then
              update_posted_approval ~ts ~tool_call_name
                ~outcome_label:(approval_settlement_label outcome) ~actor:None);
         (match !open_approvals with
@@ -3032,8 +3026,30 @@ let make_initial_title_status_sender ?initial_session_title ~send () =
     in
     send ?title ~status ()
 
+(* The gateway owns this FIFO beyond the turn's cancellation scope.
+   A socket ACK and protected adapter cleanup only hand off the edit.
+   No worker may claim, settle or re-register a prompt. *)
+let enqueue_approval_update ~ingress ~keeper_name ~clock ~token ~opaque_id ~authorize ~edit =
+  let lane = Connector_ingress_lane.Keeper_lane keeper_name in
+  let event_id = Connector_ingress_lane.{ source = "slack_tool_approval"; opaque_id } in
+  let permitted () =
+    Slack_apps.permits_delivery ~keeper_name ~token (fun ~app_workspace:_ -> authorize ())
+  in
+  Connector_ingress_lane.submit ingress ~lane ~event_id (fun () ->
+    match Slack_apps.await_verified_app ~keeper_name ~clock ~timeout_sec:None with
+    | App_ready when permitted () ->
+      (match edit ~authorize:permitted with
+       | Ok () -> ()
+       | Error _ -> Log.Keeper.warn ~keeper_name "Slack approval card edit failed")
+    | App_ready | App_unavailable ->
+      Log.Keeper.warn ~keeper_name "Slack approval card edit no longer authorized"
+    | Verification_timed_out ->
+      Log.Keeper.warn ~keeper_name "Slack approval card edit timed out during verification")
+;;
+
 let adapter_loop ~authorize ~clock ~token ~channel ?thread_ts ?recipient
-    ?initial_session_title ?approval_registration ?(interactive_tool_approval = fun () -> false) ~keeper_name
+    ?initial_session_title ?approval_registration ?(interactive_tool_approval = fun () -> false)
+    ?approval_ingress ~keeper_name
     ~mentionable ?(extra_mentionable = fun () -> []) ~events ?base_path
     ?base_url ~release_reply ?on_upload ?on_visible_reply ?on_send_result () =
   let current_mentionable () =
@@ -3119,13 +3135,21 @@ let adapter_loop ~authorize ~clock ~token ~channel ?thread_ts ?recipient
       None
   in
   let post_approval () =
-    if Option.is_some approval_registration && interactive_tool_approval () then
+    if Option.is_some approval_registration && Option.is_some approval_ingress
+       && interactive_tool_approval () then
       Some (fun ~wait ~content ~blocks ->
         post_message_with_blocks_ts ~authorize:interactive_tool_approval ~wait ~clock ?thread_ts ~token ~channel ~content ~blocks ())
     else None
   in
   let update_approval ~ts ~content ~blocks =
-    edit_message_with_blocks ~authorize:interactive_tool_approval ~clock ~token ~channel ~ts ~content ~blocks ()
+    match approval_ingress with
+    | None -> Error Delivery_withdrawn
+    | Some ingress ->
+      enqueue_approval_update ~ingress ~keeper_name ~clock ~token ~opaque_id:ts
+        ~authorize:interactive_tool_approval
+        ~edit:(fun ~authorize ->
+          edit_message_with_blocks ~authorize ~clock ~token ~channel ~ts ~content ~blocks ())
+      |> Result.map_error (fun reason -> Other (Connector_ingress_lane.submit_error_to_string reason))
   in
   let run session_turn =
     (* A reload can put the app back into verification after token lookup.

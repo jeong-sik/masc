@@ -1159,18 +1159,18 @@ let handle_tool_approval_action ~(app : gateway_app) ~ingress ~clock ~base_dir
     ~message_ts ~thread_ts ~user_team_id ~user_id ~keeper_name ~approval_id ~decision =
   Slack_observability.record_gateway_event ~route:Slack_observability.Control
     Slack_observability.Tool_approval_answered;
+  let handoff = function
+    | Ok () -> ()
+    | Error error ->
+      Log.Server.warn ~keeper_name "Slack approval UI handoff failed: %s"
+        (Connector_ingress_lane.submit_error_to_string error)
+  in
   let schedule_slack_ui ~opaque_id run =
     let lane = Connector_ingress_lane.Keeper_lane keeper_name in
     let event_id =
       Connector_ingress_lane.{ source = "slack_tool_approval"; opaque_id }
     in
-    match Connector_ingress_lane.submit ingress ~lane ~event_id run with
-    | Ok () -> ()
-    | Error error ->
-      Log.Server.warn
-        "Slack tool approval UI update handoff failed keeper=%s approval_id=%s: %s"
-        keeper_name approval_id
-        (Connector_ingress_lane.submit_error_to_string error)
+    handoff (Connector_ingress_lane.submit ingress ~lane ~event_id run)
   in
   let send_ephemeral ~reply_thread_ts ~text =
     schedule_slack_ui ~opaque_id:(approval_id ^ ":ephemeral") (fun () ->
@@ -1269,14 +1269,11 @@ let handle_tool_approval_action ~(app : gateway_app) ~ingress ~clock ~base_dir
                Slack_tool_approval.settled_fallback_text
                  ~tool_call_name:prompt.tool_call_name ~outcome_label ~actor
              in
-             schedule_slack_ui ~opaque_id:(approval_id ^ opaque_suffix) (fun () ->
-               if authorize () then
-               match edit_message authorize ~channel_id ~ts:message_ts ~text ~blocks with
-               | Ok () -> ()
-               | Error detail ->
-                 Log.Server.warn
-                   "Slack tool approval chat.update failed keeper=%s approval_id=%s channel=%s: %s"
-                   keeper_name approval_id channel_id detail)
+             Keeper_chat_slack.enqueue_approval_update ~ingress ~keeper_name ~clock
+               ~token:app.bot_token ~opaque_id:(approval_id ^ opaque_suffix) ~authorize
+               ~edit:(fun ~authorize ->
+                 edit_message authorize ~channel_id ~ts:message_ts ~text ~blocks)
+             |> handoff
            in
            let reviewer = Outside_text_laws.Slack_account (user_team_id, user_id) in
            let try_remember_late () =
@@ -2590,6 +2587,14 @@ let controller_mu = Stdlib.Mutex.create ()
 let lifecycle_mu = Eio.Mutex.create ()
 let host_runtime_ref : host_runtime option ref = ref None
 let supervisor_state : supervisor_state ref = ref Never_started
+
+let approval_ingress () =
+  Stdlib.Mutex.protect controller_mu (fun () ->
+    match !supervisor_state with
+    | Running sup -> Some sup.ingress
+    | Never_started | Stopped -> None)
+;;
+
 let keeper_controllers : (string, fiber_controller) Hashtbl.t = Hashtbl.create 8
 let next_controller_gen = Atomic.make 0
 let last_enabled_commit_order : Runtime.config_commit_order option ref = ref None

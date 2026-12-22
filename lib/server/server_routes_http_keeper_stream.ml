@@ -3596,6 +3596,7 @@ let operation_executor ~state ~clock ~turn_reactions : Keeper_owner.operation_ex
                            ~team_id ~user_id)
                       ?initial_session_title
                       ~interactive_tool_approval
+                      ?approval_ingress:(Server_slack_in_process_gateway.approval_ingress ())
                       ~keeper_name
                       ~mentionable:
                         (Keeper_surface_post.slack_mentionable

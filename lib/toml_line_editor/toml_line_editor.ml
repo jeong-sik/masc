@@ -1351,7 +1351,7 @@ let edit_nested_fields content ~required edits =
   apply original lines edits
 ;;
 
-let edit_nested_scalar content ~path ~key ~value =
+let edit_nested_values content edits =
   let module T = Otoml in
   let exact = function
     | String x -> T.TomlString x
@@ -1361,8 +1361,11 @@ let edit_nested_scalar content ~path ~key ~value =
     | String_list xs -> T.TomlArray (List.map (fun x -> T.TomlString x) xs)
     | Inline_table pairs ->
       T.TomlInlineTable (List.map (fun (k, v) -> k, T.TomlString v) pairs) in
-  edit_nested_fields content ~required:None [ path, key, Option.map exact value ]
+  edit_nested_fields content ~required:None
+    (List.map (fun (path, key, value) -> path, key, Option.map exact value) edits)
 ;;
+
+let edit_nested_scalar content ~path ~key ~value = edit_nested_values content [ path, key, value ]
 
 let edit_fields_in_table content ~table fields =
   let path_of field =

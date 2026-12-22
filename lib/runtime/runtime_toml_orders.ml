@@ -177,6 +177,28 @@ let parse_step ~providers ~path value =
     }
 ;;
 
+let value_of_request : Schema.request_value -> Toml_line_editor.value = function
+  | Text text -> String text
+  | Whole number -> Int number
+  | Fraction number -> Float number
+  | Flag flag -> Bool flag
+  | Texts texts -> String_list texts
+;;
+
+let row_of_step (step : Schema.order_step) : (string * Toml_line_editor.value) list =
+  let stated key write = Option.fold ~none:[] ~some:(fun value -> [ key, write value ]) in
+  [ service_key, Toml_line_editor.String (Runtime_service.name step.service)
+  ; model_key, Toml_line_editor.String step.model
+  ]
+  @ stated
+      effort_key
+      (fun effort -> Toml_line_editor.String (Llm_provider.Reasoning_effort.to_string effort))
+      step.effort
+  @ stated thinking_key (fun switch -> Toml_line_editor.Bool switch) step.thinking
+  @ stated Services.accounts_key (fun accounts -> Toml_line_editor.String_list accounts) step.accounts
+  @ List.map (fun (key, value) -> key, value_of_request value) step.request
+;;
+
 (* --- Orders --- *)
 
 type stated_order =

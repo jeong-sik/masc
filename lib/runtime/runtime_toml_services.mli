@@ -19,6 +19,19 @@ val thinking_support_key : string
 val accounts_key : string
 (** The accounts of a service in its table, and of one step in the step. *)
 
+val start_key : string
+
+val start_name : Runtime_lane.order -> string
+(** The word {!start_key} writes for where a walk enters the accounts. *)
+
+val unstated_accounts :
+  providers:Runtime_schema.provider list -> Runtime_service.t -> Runtime_schema.service_accounts
+(** Which accounts answer for a service whose table does not say. *)
+
+val table_segments : Runtime_service.t -> string list
+val model_segments : Runtime_service.t -> string -> string list
+(** {!service_path} and {!model_path} as the keys of the path. *)
+
 val parse :
   providers:Runtime_schema.provider list ->
   Otoml.t ->

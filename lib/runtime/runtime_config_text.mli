@@ -1,5 +1,8 @@
 (** Pure runtime TOML transformations. Callers own file reads and commits. *)
 
+val assignments_path : string list
+(** The table of the Keeper assignments, as the keys of its path. *)
+
 val edit_runtime_assignment_text :
   string -> keeper_name:string -> runtime_id:string option -> (string, string) result
 (** Set or clear the assignment for one keeper, regardless of how the

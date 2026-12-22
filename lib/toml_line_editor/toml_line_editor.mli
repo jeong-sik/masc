@@ -214,6 +214,12 @@ val edit_nested_scalar :
     The parsed result must match the requested edit and preserve the other
     values in the document. *)
 
+val edit_nested_values :
+  string -> (string list * string * value option) list ->
+  (string, nested_edit_error) result
+(** {!edit_nested_scalar} for several keys, each with the path of its table,
+    in one reading of the document. An error returns no partial document. *)
+
 val edit_fields_in_table :
   string -> table:string -> (string * Otoml.t option) list ->
   (string, nested_edit_error) result

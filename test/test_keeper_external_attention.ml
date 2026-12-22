@@ -217,6 +217,113 @@ let write_file path contents =
     (fun () -> output_string channel contents)
 ;;
 
+let test_first_admission_returns_the_decoded_original () =
+  with_temp_base "original-decoded-" @@ fun base_path ->
+  let slack thread_ts =
+    A.Slack { team_id = Some "T1"; channel_id = "C1"; channel_name = None; thread_ts }
+  in
+  let surface = slack (Some " ") in
+  let incoming =
+    item ~dedupe_key:"slack:C1:123.456"
+      ~conversation:(conversation ~surface "slack:C1")
+      ~external_message:(external_message ~surface "123.456") ()
+  in
+  let incoming =
+    { incoming with source_label = "slack"; actor = { incoming.actor with display_name = Some "" } }
+  in
+  let first =
+    match A.record_original ~base_path incoming with
+    | Ok (`Recorded original) -> original
+    | Ok (`Duplicate _) -> Alcotest.fail "first event was already present"
+    | Error detail -> Alcotest.fail detail
+  in
+  Alcotest.(check (option string)) "blank display name" None first.actor.display_name;
+  Alcotest.(check bool) "no blank thread on first delivery" true
+    (first.conversation.surface = slack None);
+  Alcotest.(check bool) "confirmation returns the first delivery" true
+    (A.confirm_original ~base_path ~keeper_name:incoming.keeper_name ~event_id:incoming.event_id
+     = Ok (Some first));
+  Alcotest.(check bool) "duplicate returns the first delivery" true
+    (A.record_original ~base_path incoming = Ok (`Duplicate first))
+;;
+
+let test_original_admission_across_the_tail () =
+  with_temp_base "original-admission-" @@ fun base_path ->
+  let first = item ~preview:"first @alpha" () in
+  let keeper_name = first.keeper_name in
+  let confirm () = A.confirm_original ~base_path ~keeper_name ~event_id:first.event_id in
+  Alcotest.(check bool) "lookup never admits a new event" true (confirm () = Ok None);
+  let commit value =
+    match A.record_original ~base_path ~authored_text:value.A.content_preview value with
+    | Ok result -> result
+    | Error detail -> Alcotest.fail detail
+  in
+  let admitted = match commit first with
+    | `Recorded value -> value
+    | `Duplicate _ -> Alcotest.fail "first event was already present" in
+  let later = item ~dedupe_key:"another" ~preview:(String.make (2 * A.dedup_window_bytes) 'x') () in
+  ignore (commit later);
+  let path = A.attention_path ~base_path ~keeper_name in
+  let before = Fs_compat.load_file path in
+  Alcotest.(check bool) "a control retry finds the original" true (confirm () = Ok (Some admitted));
+  let edited = { first with content_preview = "edited @beta" } in
+  Alcotest.(check bool) "replay returns the original including its timestamp" true
+    (commit edited = `Duplicate admitted);
+  Alcotest.(check bool) "no new attention row" true (String.equal before (Fs_compat.load_file path));
+  (* Older versions could write a second copy after the first left the tail. *)
+  write_file path (before ^ Yojson.Safe.to_string (A.event_to_json (A.Recorded edited)) ^ "\n");
+  Alcotest.(check bool) "legacy duplicate cannot replace the first writer" true
+    (commit edited = `Duplicate admitted);
+  let event_ids = [ later.event_id; first.event_id; "absent"; first.event_id ] in
+  match A.recorded_items_by_event_ids ~base_path ~keeper_name ~event_ids with
+  | Ok [_, last; _, original; _, repeated] ->
+    Alcotest.(check bool) "request order, duplicates and original value" true
+      (last.event_id = later.event_id && original = admitted && repeated = admitted)
+  | Ok _ | Error _ -> Alcotest.fail "batch lookup lost an original"
+;;
+
+let test_original_index_requires_the_actual_bytes () =
+  with_temp_base "attention-index-" @@ fun base_path ->
+  let record = item ~preview:"first" () in
+  let keeper_name = record.keeper_name in
+  let path = A.attention_path ~base_path ~keeper_name in
+  let row item = Yojson.Safe.to_string (A.event_to_json (A.Recorded item)) ^ "\n" in
+  let first = row record in
+  let original () = A.record_original ~base_path record in
+  write_file path first;
+  Alcotest.(check bool) "warm the lookup" true (original () = Ok (`Duplicate record));
+  let changed = { record with content_preview = "other" } in
+  let replacement = row changed in
+  Alcotest.(check int) "same byte count" (String.length first) (String.length replacement);
+  write_file path replacement;
+  Alcotest.(check bool) "read changed row" true (original () = Ok (`Duplicate changed));
+  let bad = Bytes.of_string replacement in
+  Bytes.set bad 0 '!';
+  List.iter (fun content ->
+    write_file path content;
+    Alcotest.(check bool) "an invalid log cannot admit a message" true (Result.is_error (original ()));
+    Alcotest.(check string) "refusal leaves the exact log" content (Fs_compat.load_file path))
+    [Bytes.to_string bad; replacement ^ "{"; replacement ^ "bad\n"];
+  write_file path "";
+  match original () with
+  | Ok (`Recorded _) -> ()
+  | Ok (`Duplicate _) | Error _ -> Alcotest.fail "old index survived truncation"
+;;
+
+let test_competing_originals () =
+  with_temp_base "attention-competitors-" @@ fun base_path ->
+  let submit text = A.record_original ~base_path ~authored_text:text (item ~preview:text ()) in
+  let left, right = Eio_main.run (fun _ ->
+      Eio.Fiber.pair (fun () -> submit "@first") (fun () -> submit "@second")) in
+  match left, right with
+  | Ok (`Recorded first), Ok (`Duplicate other)
+  | Ok (`Duplicate other), Ok (`Recorded first) ->
+    Alcotest.(check bool) "both callers observe the same original" true (first = other);
+    Alcotest.(check bool) "exactly one durable event" true
+      (A.load_events_result ~base_path ~keeper_name:first.keeper_name = Ok [A.Recorded first])
+  | _ -> Alcotest.fail "expected one original and one duplicate"
+;;
+
 let test_unsupported_account_does_not_hide_stored_observations () =
   with_temp_base "keeper-external-attention-account-version" @@ fun base_path ->
   let first = item () in
@@ -571,7 +678,7 @@ let test_strict_reader_waits_for_admission () =
       Unix.close started_read;
       Unix.close result_read;
       List.iter (fun pid ->
-        match Unix.waitpid [] pid with
+        match Safe_ops.waitpid_nointr pid with
         | _, Unix.WEXITED 0 -> ()
         | _ -> Alcotest.fail "admission lock fixture child failed") [writer; reader])
     (fun () ->
@@ -613,6 +720,11 @@ let () =
       );
       ( "store",
         [
+          Alcotest.test_case "first delivery returns the decoded original" `Quick
+            test_first_admission_returns_the_decoded_original;
+          Alcotest.test_case "replay beyond the tail" `Quick test_original_admission_across_the_tail;
+          Alcotest.test_case "validate cached offsets against current bytes" `Quick
+            test_original_index_requires_the_actual_bytes;
           Alcotest.test_case "only the first authored mentions reach a replay" `Quick
             test_mentions_are_admitted_once;
           Alcotest.test_case "passive Discord activity" `Quick test_discord_ambient_activity;
@@ -622,6 +734,8 @@ let () =
             test_tail_boundary_keeps_complete_row;
           Alcotest.test_case "strict reader waits for timestamped admission" `Quick
             test_strict_reader_waits_for_admission;
+          (* Run the process-isolation case before starting Eio workers. *)
+          Alcotest.test_case "competing originals have one winner" `Quick test_competing_originals;
           Alcotest.test_case "admission refuses a torn log" `Quick
             test_admission_refuses_an_incomplete_log;
           Alcotest.test_case "record dedupes and reads pending" `Quick

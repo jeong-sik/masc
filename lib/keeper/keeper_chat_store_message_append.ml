@@ -403,44 +403,52 @@ let delivery_name delivery_key =
   Yojson.Safe.to_string (Keeper_chat_delivery_identity.delivery_key_to_yojson delivery_key)
 ;;
 
-let accepted_user_row ~base_dir ~keeper_name ~delivery_key =
+let indexed_accepted_user_row index ~delivery_key =
+  let open Result.Syntax in
   let provenance =
     { Keeper_chat_delivery_identity.delivery_key; transcript_slot = Accepted_user }
   in
+  let* row_id = find_indexed_provenance index ~provenance in
+  match row_id with
+  | None -> Ok None
+  | Some row_id ->
+    let* row = find_indexed_user_row index ~row_id in
+    (match row with
+     | Some ({ delivery = Accepted_for key; _ } as row)
+       when Keeper_chat_delivery_identity.delivery_key_equal key delivery_key ->
+       Ok (Some (row_id, row))
+     | Some { delivery = Accepted_for _ | No_accepted_delivery; _ } ->
+       Error
+         (Printf.sprintf "user row %s is not the accepted user row of %s" row_id
+            (delivery_name delivery_key))
+     | None ->
+       Error
+         (Printf.sprintf "the index names user row %s for %s and holds no such row" row_id
+            (delivery_name delivery_key)))
+;;
+
+let accepted_user_row ~base_dir ~keeper_name ~delivery_key =
   read_index ~base_dir ~keeper_name (fun index ->
-    match find_indexed_provenance index ~provenance with
-    | Error detail -> Error detail
-    | Ok None -> Ok None
-    | Ok (Some row_id) ->
-      (match find_indexed_user_row index ~row_id with
-       | Error detail -> Error detail
-       | Ok (Some ({ delivery = Accepted_for key; _ } as row))
-         when Keeper_chat_delivery_identity.delivery_key_equal key delivery_key -> Ok (Some row)
-       | Ok (Some { delivery = Accepted_for _ | No_accepted_delivery; _ }) ->
-         Error
-           (Printf.sprintf "user row %s is not the accepted user row of %s" row_id
-              (delivery_name delivery_key))
-       | Ok None ->
-         Error
-           (Printf.sprintf "the index names user row %s for %s and holds no such row" row_id
-              (delivery_name delivery_key))))
+    indexed_accepted_user_row index ~delivery_key |> Result.map (Option.map snd))
 ;;
 
 let user_text_sha256 ~base_dir ~keeper_name text =
   content_sha256 (Keeper_secret_redaction.redact_text (redaction_for ~base_dir ~keeper_name) text)
 ;;
 
-let confirm_accepted_user_row ~base_dir ~keeper_name ~delivery_key =
-  let provenance =
-    { Keeper_chat_delivery_identity.delivery_key; transcript_slot = Accepted_user }
-  in
+let confirm_user_row ~base_dir ~keeper_name ~delivery_key ~expected_row_id =
   let decide contents =
     let open Result.Syntax in
     let result =
       let* rows = scan_transcript_rows ~first_line:1 contents in
       let index = empty_provenance_index () in
       let* () = add_scanned_provenances index rows.scanned in
-      find_indexed_provenance index ~provenance
+      let* accepted = indexed_accepted_user_row index ~delivery_key in
+      match accepted, expected_row_id with
+      | Some (id, _), Some expected when not (String.equal id expected) ->
+        Error "accepted connector row changed before confirmation"
+      | Some (id, _), (Some _ | None) -> Ok (Some id)
+      | None, (Some _ | None) -> Ok None
     in
     match result with
     | Ok (Some _) -> Fs_compat.Confirm_existing result
@@ -459,6 +467,22 @@ let confirm_accepted_user_row ~base_dir ~keeper_name ~delivery_key =
   | Eio.Cancel.Cancelled _ as exn -> raise exn
   | Sys_error detail -> Error detail
   | Unix.Unix_error (error, _, _) -> Error (Unix.error_message error)
+;;
+
+let confirm_accepted_user_row ~base_dir ~keeper_name ~delivery_key =
+  confirm_user_row ~base_dir ~keeper_name ~delivery_key ~expected_row_id:None
+;;
+
+let confirm_user_append ~base_dir ~keeper_name ~delivery_key = function
+  | Appended _ -> Ok ()
+  | Already_present { row_id } ->
+    let open Result.Syntax in
+    let* observed =
+      confirm_user_row ~base_dir ~keeper_name ~delivery_key ~expected_row_id:(Some row_id)
+    in
+    (match observed with
+     | Some _ -> Ok ()
+     | None -> Error "accepted connector row disappeared before confirmation")
 ;;
 
 let append_user_message_once

@@ -181,10 +181,21 @@ val record :
     A new item's persisted [received_at]
     is sampled under that lock, replacing the caller's ingress timestamp;
     duplicate admission preserves the stored item and samples no new time.
-    The dedup scan is bounded to
-    that recent tail (gateway redelivery is typically recent), so a
-    duplicate older than the window is re-appended rather than
-    suppressed — a rare, harmless duplicate, never data loss. *)
+    An event outside the bounded window can be appended again.
+    Use {!record_original} when the observation drives a delivery. *)
+
+val record_original :
+  ?slack_activity_team_id:string -> ?activity_text:string -> ?authored_text:string ->
+  base_path:string -> item -> ([ `Recorded of item | `Duplicate of item ], string) result
+(** Find the earliest event with this ID or append the new observation in
+    one locked transaction. The complete log must decode. A damaged row or
+    unfinished tail blocks admission. Sync the existing row on replay and
+    return the stored observation including the original routing facts. *)
+
+val confirm_original :
+  base_path:string -> keeper_name:string -> event_id:string -> (item option, string) result
+(** Sync and return the first observation, if any, without adding an event.
+    For replays whose current payload would be a control or empty input. *)
 
 val activity_channel : item -> External_activity.channel option
 (** The server or workspace {!record} gave the item's activity row. A reader

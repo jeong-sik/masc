@@ -1079,6 +1079,10 @@ type config =
 
 (** {1 Lookups} *)
 
+let same_question (left : order_step) (right : order_step) =
+  equal_order_step { left with accounts = None } { right with accounts = None }
+;;
+
 let steps_by_place (cfg : config) =
   List.map (fun (order : order) -> Order order.id, order.steps) cfg.orders.declared
   @ List.filter_map

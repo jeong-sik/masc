@@ -10,6 +10,17 @@
     is still judged on its service, its window and the efforts somebody lists.
     Whether its request can go out is known once an account makes one. *)
 
+type faults
+(** What does not work in a file: the steps that do not answer where they stand,
+    the jobs that are on with nobody to call, and the service tables nobody
+    reads. A step no account answers yet is among them, and is no refusal. *)
+
+val no_faults : faults
+
+val faults : Runtime_schema.config -> Runtime_instance.t list -> faults
+
+val refusals : faults -> Runtime_config_error.order_refusal list
+
 val check :
   Runtime_schema.config ->
   Runtime_instance.t list ->
@@ -33,15 +44,6 @@ val unmatched :
 (** The items [known] does not account for. Each known one stands for one item,
     so a copy is one more. One in the same place ([here]) is matched first, so
     that what is left is the copy and not the item it was made from. *)
-
-val beyond :
-  Runtime_config_error.order_refusal list ->
-  Runtime_config_error.order_refusal list ->
-  Runtime_config_error.order_refusal list
-(** [beyond known refusals]: the refusals [known] does not hold. It is the same
-    fault of the same step wherever the step stands now, and whatever its order
-    is called ({!unmatched}). A job nobody answered is the same fault whichever
-    steps it lists now. *)
 
 type passed =
   { refusals : Runtime_config_error.order_refusal list
@@ -78,11 +80,14 @@ type stop =
 val stop_refusals : stop -> Runtime_config_error.order_refusal list
 
 val check_change :
-  on_disk:(unit -> Runtime_config_error.order_refusal list) ->
+  on_disk:(unit -> faults) ->
   Runtime_schema.config ->
   Runtime_instance.t list ->
   (passed, stop) result
-(** The same faults, for a save: the ones {!beyond} those of the file on disk
-    refuse it, all of them. The others are gone past like {!pass_over} does, so
-    a step that no longer runs blocks neither a save about something else nor
-    the repair of another step. *)
+(** The same faults, for a save. It is refused for each step it writes that
+    cannot run, and for each one it stops from running. A step that did not
+    answer in the file on disk either is gone past like {!pass_over} does, even
+    when the save brings out something else that is wrong with it: a window
+    somebody states now, or an account that is turned on, may be all that kept
+    the rest from being seen. A step of an order may stand in another order,
+    since the order can have a new name. A copy is a step more. *)

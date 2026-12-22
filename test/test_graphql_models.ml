@@ -726,6 +726,27 @@ let test_a_job_waits_for_the_time_a_provider_stated () =
     (job |> member "resumesAt" |> to_float)
 ;;
 
+(* An account that rests with no stated time is called last, except by a review:
+   that one takes its accounts as the steps list them. *)
+let test_a_review_takes_its_accounts_as_listed () =
+  with_jobs
+    ~text:
+      (settings_with_jobs
+       ^ {|
+[runtime.exact_output_lanes.verifier_exact]
+steps = [{ service = "claude-code", model = "claude-opus-5-6", effort = "high" }]
+|})
+  @@ fun config ->
+  Runtime_candidate_backpressure.note_rate_limit
+    ~candidate:(runtime first).Runtime_instance.candidate_backpressure
+    ~retry_after:None;
+  let settings = settings config in
+  check json "another job calls its sibling first" (position "second" second)
+    (job_of settings "board_attention_exact" |> member "answersNow");
+  check json "the review does not" (position "first" first)
+    (job_of settings "verifier_exact" |> member "answersNow")
+;;
+
 (* Codex runs its own tools, and a judge must not. No save writes it as one, and
    a server that finds it in the file goes past the step. *)
 let test_a_model_that_cannot_judge_answers_no_review () =
@@ -1148,6 +1169,10 @@ let () =
             test_a_model_that_cannot_judge_answers_no_review
         ; test_case "a job nobody of the default order can do" `Quick
             test_a_job_nobody_of_the_default_order_can_do
+        ; test_case
+            "a review takes its accounts as listed"
+            `Quick
+            test_a_review_takes_its_accounts_as_listed
         ; test_case
             "the jobs of MASC and of its add-ons"
             `Quick

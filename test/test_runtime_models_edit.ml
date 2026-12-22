@@ -1433,7 +1433,9 @@ max_output_tokens = 8192
     match refusals ~path ~read "an account a job calls" [ turned "own" false ] with
     | [ Invalid { path = ""; message } ] ->
       check bool ("the refusal names what is gone: " ^ message) true
-        (String_util.contains_substring message "own.small")
+        (String_util.contains_substring message "own.small");
+      check bool "and not where the file is" false
+        (String_util.contains_substring message (Filename.dirname path))
     | refusals -> failf "an account a job calls: %s" (refusals_text refusals))
 ;;
 

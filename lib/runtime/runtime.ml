@@ -370,6 +370,7 @@ type materialized_config =
   }
 
 let degrade_loaded_for_missing_catalog
+    ~called
     (loaded : materialized_config)
     (report : missing_catalog_report)
   : (materialized_config * startup_degradation, string) result
@@ -460,11 +461,11 @@ let degrade_loaded_for_missing_catalog
       (Printf.sprintf
          "%s: all configured runtime models are absent from the AGENT_CORE capability \
           catalog; cannot degrade without dispatching through provider_default"
-         report.config_path)
+         called)
   | _ when has_routing_references ->
     Error
       (missing_reference_error
-         ~config_path:report.config_path
+         ~config_path:called
          ~configured_default_runtime_id:configured_default.id
          ~default_drop
          ~unavailable_assignments
@@ -496,7 +497,7 @@ let degrade_loaded_for_missing_catalog
    ones the file on disk has already, and refuses the ones it adds. *)
 type purpose =
   | Strict
-  | Save of { on_disk : unit -> order_refusal list }
+  | Save of { on_disk : unit -> Runtime_order_admission.faults }
   | Boot
 
 let warn_steps_passed_over refusals =
@@ -1417,20 +1418,22 @@ let init_default_strict ~config_path =
   |> Result.map_error strict_init_error_to_string
 
 (* Prepare one immutable runtime publication. Boot and config edits share the
-   same catalog exclusion so a save cannot reactivate an unavailable route. *)
-let prepare_degraded_loaded ~config_path
+   same catalog exclusion so a save cannot reactivate an unavailable route.
+   [called] is what a refusal calls the file, here and in the checks of a save:
+   an answer over HTTP holds no path of this computer. *)
+let prepare_degraded_loaded ~config_path ?(called = config_path)
     ((loaded : materialized_config), exact_output_lane_decls) =
   let* loaded, startup_degradation =
     match missing_runtime_model_capabilities ~config_path loaded.runtimes with
     | None -> Ok (loaded, None)
     | Some report ->
-        let* loaded, degradation = degrade_loaded_for_missing_catalog loaded report in
+        let* loaded, degradation = degrade_loaded_for_missing_catalog ~called loaded report in
         Ok (loaded, Some degradation)
   in
   let* () =
     (let* () = validate_runtime_max_context loaded.runtimes in
      validate_runtime_thinking_requests loaded.runtimes)
-    |> Result.map_error (to_diagnostic_text ~config_path)
+    |> Result.map_error (to_diagnostic_text ~config_path:called)
   in
   Ok
     ( loaded
@@ -2356,9 +2359,7 @@ let runtime_parse_errors_to_string errs =
 
 let order_faults (config : Runtime_schema.config) =
   let runtimes, _ = partition_bindings config config.bindings in
-  match Runtime_order_admission.check config runtimes with
-  | Ok () -> []
-  | Error refusals -> refusals
+  Runtime_order_admission.faults config runtimes
 ;;
 
 (* The clients the jobs would start with no number to keep to. *)
@@ -2371,24 +2372,24 @@ let undeclared_seats ~runtimes jobs =
    against, so every fault of the new text counts as added. *)
 let order_faults_on_disk ~config_path () =
   match load_file_result config_path with
-  | Error _ -> []
+  | Error _ -> Runtime_order_admission.no_faults
   | Ok text ->
     (match Runtime_toml.parse_string text with
-     | Error _ -> []
+     | Error _ -> Runtime_order_admission.no_faults
      | Ok config -> order_faults config)
 ;;
 
-let materialize_runtime_config_text ~config_path content =
+let materialize_runtime_config_text ~config_path ~called content =
   let* cfg =
     Runtime_toml.parse_string content
     |> Result.map_error (fun errs ->
       Printf.sprintf
         "runtime config parse failed (%s): %s"
-        config_path
+        called
         (runtime_parse_errors_to_string errs))
   in
   materialize_config ~purpose:(Save { on_disk = order_faults_on_disk ~config_path }) cfg
-  |> Result.map_error (to_diagnostic_text ~config_path)
+  |> Result.map_error (to_diagnostic_text ~config_path:called)
 ;;
 
 let runtime_config_commit_order = ref Int64.zero
@@ -2522,15 +2523,15 @@ let runtime_config_write_outcome
 (* The runtime half of the save precondition: TOML parse, config
    materialization, and dispatch-cap validation, with no write and no
    [set_loaded]. [validate_save_text] adds the [fusion] half. *)
-let parse_and_validate_config_text ~config_path content =
+let parse_and_validate_config_text ~config_path ?(called = config_path) content =
   let* () =
     match Skill_source_config.validate_text content with
     | Ok () -> Ok ()
     | Error diagnostics ->
-      Error (Skill_source_config.rejection_message ~config_path diagnostics)
+      Error (Skill_source_config.rejection_message ~config_path:called diagnostics)
   in
-  let* parsed = materialize_runtime_config_text ~config_path content in
-  prepare_degraded_loaded ~config_path parsed
+  let* parsed = materialize_runtime_config_text ~config_path ~called content in
+  prepare_degraded_loaded ~config_path ~called parsed
 ;;
 
 (* The [fusion] table as the grammar reads it, printed. Two files whose
@@ -2742,7 +2743,7 @@ let validate_exact_slot_body_deadline_change ~config_path ~validated =
    disk already has is the operator's and does not block an unrelated save.
    A file on disk that cannot be read offers nothing to compare against, so
    every declaration in the new text counts as added. *)
-let validate_table_redefinition_change ~config_path content =
+let validate_table_redefinition_change ~config_path ~called content =
   let on_disk =
     match load_file_result config_path with
     | Error _ -> []
@@ -2756,7 +2757,7 @@ let validate_table_redefinition_change ~config_path content =
     Error
       (Printf.sprintf
          "runtime config save refused (%s): %s"
-         config_path
+         called
          (Toml_table_redefinition.unreadable_to_string unreadable))
   | Ok found ->
     (match
@@ -2770,17 +2771,17 @@ let validate_table_redefinition_change ~config_path content =
        Error
          (Printf.sprintf
             "runtime config save refused (%s): %s"
-            config_path
+            called
             (String.concat "; " (List.map Toml_table_redefinition.to_string added))))
 ;;
 
-let validate_save_text ~config_path content =
+let validate_save_text ~config_path ?(called = config_path) content =
   let* () = Keeper_runtime_config.validate_turn_timeouts content in
-  let* validated = parse_and_validate_config_text ~config_path content in
-  let* () = validate_table_redefinition_change ~config_path content in
+  let* validated = parse_and_validate_config_text ~config_path ~called content in
+  let* () = validate_table_redefinition_change ~config_path ~called content in
   let* () =
     validate_exact_slot_body_deadline_change ~config_path ~validated
-    |> Result.map_error (to_diagnostic_text ~config_path)
+    |> Result.map_error (to_diagnostic_text ~config_path:called)
   in
   let* () = validate_fusion_change ~config_path content in
   let* () = validate_fusion_seats ~config_path ~validated content in
@@ -3384,6 +3385,7 @@ let notify_config_commit_observers ~runtime_config_path =
 let commit_config_text_locked_attempt
     ?catalog
     ?(replace_file = Fs_compat.save_file_atomic_strict_staged)
+    ?called
     ~runtime_config_path:path
     content
   =
@@ -3396,7 +3398,7 @@ let commit_config_text_locked_attempt
   let* () = check_catalog () in
   let observation = config_observation ~path content in
   let* (loaded : materialized_config), exact_output_lanes, startup_degradation =
-    validate_save_text ~config_path:path content
+    validate_save_text ~config_path:path ?called content
     |> Result.map_error (fun detail -> Config_commit_refused detail)
   in
   let previous_view = exact_output_report_view () in
@@ -3496,12 +3498,13 @@ let commit_config_text_locked_attempt
 
 (* A failed commit can still have replaced the file (an atomic rename that
    lands before a later stage fails), so every attempt is reported. *)
-let commit_checked_text_locked ?catalog ?replace_file ~runtime_config_path content =
+let commit_checked_text_locked ?catalog ?replace_file ?called ~runtime_config_path content =
   Fun.protect
     ~finally:(fun () ->
       forget_config_observation_cache runtime_config_path;
       notify_config_commit_observers ~runtime_config_path)
-    (fun () -> commit_config_text_locked_attempt ?catalog ?replace_file ~runtime_config_path content)
+    (fun () ->
+      commit_config_text_locked_attempt ?catalog ?replace_file ?called ~runtime_config_path content)
 ;;
 
 let commit_config_text_locked ?replace_file ~runtime_config_path content =
@@ -4502,15 +4505,10 @@ type unasked_step =
       ; reason : string
       }
 
-(* The accounts a step states say who answers it, not what it asks. *)
-let same_question (left : Runtime_schema.order_step) (right : Runtime_schema.order_step) =
-  Runtime_schema.equal_order_step { left with accounts = None } { right with accounts = None }
-;;
-
 let runtimes_in_use (config : Runtime_schema.config) ~account step =
   List.concat_map snd (Runtime_schema.steps_by_place config)
   |> List.concat_map (fun (answered : Runtime_schema.answered_step) ->
-    if same_question step answered.step then answered.calls else [])
+    if Runtime_schema.same_question step answered.step then answered.calls else [])
   |> List.filter_map (fun (call : Runtime_schema.step_call) ->
     if String.equal call.account account then get_runtime_by_id call.runtime_id else None)
 ;;
@@ -4592,7 +4590,7 @@ let commit_models_plan ?runtime_config_path ~expected_source_revision plan =
       in
       let* () = admit_change ~on_disk:config after in
       let+ receipt =
-        commit_checked_text_locked ~runtime_config_path:path text
+        commit_checked_text_locked ~called:(Filename.basename path) ~runtime_config_path:path text
         |> Result.map_error (function
           | Config_commit_refused message ->
             Models_refused [ Runtime_models_edit.Invalid { path = ""; message } ]

@@ -218,17 +218,30 @@ let walk_from_the_first ~now readings ids =
 ;;
 
 (* An internal job reads no failure, does not call an account before the time
-   its provider stated, and goes on past one that names no key. *)
-let walk_of_a_job ~now readings ids =
+   its provider stated, and goes on past one that names no key. A completion
+   review takes the accounts as its steps list them, and the other jobs leave
+   the ones at rest for last. *)
+let walk_of_a_job ~now readings (owner : Runtime_schema.exact_lane_owner) ids =
   let is_passed { path; _ } =
     match path with
     | Ends_the_walk -> true
     | Callable | Held_until _ | Needs_a_person -> false
   in
-  let { Runtime_candidate_standing.walk; held = _ } =
+  let taken =
     List.filter_map (Hashtbl.find_opt readings) ids
     |> List.filter (fun reading -> not (is_passed reading))
-    |> Runtime_candidate_standing.order_exact ~now ~quota_scope_of ~candidate_backpressure_of
+  in
+  let walk =
+    match owner with
+    | Builtin Verifier -> taken
+    | Builtin
+        ( Librarian | Hitl_auto_judge | Board_attention | Candle_appraiser | Librarian_memory
+        | Workspace_memory_curator )
+    | Addon (_ : Runtime_schema.addon_lane) ->
+      let { Runtime_candidate_standing.walk; held = _ } =
+        Runtime_candidate_standing.order_exact ~now ~quota_scope_of ~candidate_backpressure_of taken
+      in
+      walk
   in
   List.map (fun { runtime; _ } -> runtime.id) walk
 ;;
@@ -417,7 +430,7 @@ let job_view ~now ~step_of ~called readings (job : Runtime_schema.exact_output_l
     positions_of steps
     |> List.filter (fun (position : position) ->
       Option.fold called ~none:false ~some:(List.mem position.runtime_id))
-    |> answer_of ~now readings ~walk:(walk_of_a_job readings)
+    |> answer_of ~now readings ~walk:(fun ~now -> walk_of_a_job ~now readings job.owner)
   in
   { name
   ; required = is_required job.owner

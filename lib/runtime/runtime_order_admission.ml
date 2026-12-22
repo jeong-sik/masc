@@ -75,10 +75,27 @@ let step_faults ~snapshot ~knows ~described ~made (step : order_step) : Refusal.
       List.filter_map Fun.id [ window_fault made; thinking_fault ~takes ~made step ])
 ;;
 
-type refused_step =
-  { refusal : Refusal.order_refusal
+type verdict =
+  | Answers
+  | Silent  (** No account that is on takes the step. *)
+  | Refused of Refusal.step_fault list  (** Nobody can call it, here or elsewhere. *)
+  | Unfit of Refusal.unfit  (** It does not do the work of this place. *)
+
+type judged =
+  { place : step_place
+  ; index : int
+  ; step : order_step
   ; asked_for : string list  (** The runtimes the step makes. *)
+  ; verdict : verdict
   }
+
+let refusals_of { place; index; step; verdict; asked_for = _ } =
+  let refused fault = Refusal.Step_refused { place; index; step; fault } in
+  match verdict with
+  | Answers | Silent -> []
+  | Refused faults -> List.map refused faults
+  | Unfit unfit -> [ refused (Refusal.Unfit unfit) ]
+;;
 
 let knows ~snapshot (config : config) service =
   Catalog.knows snapshot service
@@ -91,53 +108,67 @@ let knows_service config service =
   knows ~snapshot:(Llm_provider.Catalog_snapshot.current ()) config service
 ;;
 
-(* The service tables nobody reads, and each list of steps with the ones that
-   cannot run. *)
-let judge (config : config) (runtimes : Runtime_instance.t list) =
-  let snapshot = Llm_provider.Catalog_snapshot.current () in
+let judge ~snapshot (config : config) (runtimes : Runtime_instance.t list) =
   let knows = knows ~snapshot config in
   let services = config.orders.services in
   let described (step : order_step) =
     List.find_opt (fun (service : service) -> Runtime_service.equal service.name step.service) services
     |> Fun.flip Option.bind (fun service -> described_model service step.model)
   in
-  let of_step place index { step; calls; start = _ } =
-    let made =
-      List.filter
-        (fun (runtime : Runtime_instance.t) ->
-           List.exists (fun call -> String.equal call.runtime_id runtime.id) calls)
-        runtimes
-    in
+  let of_step place index ({ step; calls; start = _ } : answered_step) =
     let asked_for = List.map (fun (call : step_call) -> call.runtime_id) calls in
-    let refused fault =
-      { refusal = Refusal.Step_refused { place; index; step; fault }; asked_for }
+    let made =
+      List.filter (fun (runtime : Runtime_instance.t) -> List.mem runtime.id asked_for) runtimes
     in
-    match step_faults ~snapshot ~knows ~described:(described step) ~made step with
-    | _ :: _ as faults -> List.map refused faults
-    | [] ->
-      List.find_map (Runtime_step_fitness.unfit place) made
-      |> Option.map (fun unfit -> refused (Refusal.Unfit unfit))
-      |> Option.to_list
+    let verdict =
+      match step_faults ~snapshot ~knows ~described:(described step) ~made step, made with
+      | (_ :: _ as faults), ([] | _ :: _) -> Refused faults
+      | [], [] -> Silent
+      | [], _ :: _ ->
+        (match List.find_map (Runtime_step_fitness.unfit place) made with
+         | Some unfit -> Unfit unfit
+         | None -> Answers)
+    in
+    { place; index; step; asked_for; verdict }
   in
-  ( List.filter_map
-      (fun (service : service) ->
-         if knows service.name then None else Some (Refusal.Service_table_unknown service.name))
-      services
-  , List.map
-      (fun (place, steps) -> place, steps, List.concat (List.mapi (of_step place) steps))
-      (steps_by_place config) )
+  List.concat_map
+    (fun (place, steps) -> List.mapi (of_step place) steps)
+    (steps_by_place config)
 ;;
 
-let refusals_of refused = List.map (fun { refusal; asked_for = _ } -> refusal) refused
+type faults =
+  { tables : Runtime_service.t list  (** The service tables nobody reads. *)
+  ; unanswered : exact_output_lane_decl list
+  ; steps : judged list  (** The ones that do not answer. *)
+  }
+
+let no_faults = { tables = []; unanswered = []; steps = [] }
+
+let faults (config : config) runtimes =
+  let snapshot = Llm_provider.Catalog_snapshot.current () in
+  let unread (service : service) =
+    if knows ~snapshot config service.name then None else Some service.name
+  in
+  { tables = List.filter_map unread config.orders.services
+  ; unanswered = Runtime_toml_orders.unanswered_jobs config
+  ; steps =
+      List.filter
+        (fun { verdict; _ } ->
+           match verdict with
+           | Answers -> false
+           | Silent | Refused _ | Unfit _ -> true)
+        (judge ~snapshot config runtimes)
+  }
+;;
+
+let refusals { tables; unanswered; steps } =
+  List.map (fun service -> Refusal.Service_table_unknown service) tables
+  @ List.map (fun job -> Refusal.Job_unanswered job) unanswered
+  @ List.concat_map refusals_of steps
+;;
 
 let check config runtimes =
-  let tables, places = judge config runtimes in
-  let unanswered =
-    List.map (fun job -> Refusal.Job_unanswered job) (Runtime_toml_orders.unanswered_jobs config)
-  in
-  match
-    tables @ unanswered @ List.concat_map (fun (_, _, refused) -> refusals_of refused) places
-  with
+  match refusals (faults config runtimes) with
   | [] -> Ok ()
   | _ :: _ as refusals -> Error refusals
 ;;
@@ -172,71 +203,56 @@ let nothing_passed config runtimes =
   { refusals = []; runtime_ids = []; jobs = jobs_of config runtimes }
 ;;
 
-(* The place whose work the step does not do, which leaves its runtimes to the
-   other places that call them. *)
-let unfit_at { refusal; asked_for = _ } =
-  match refusal with
-  | Step_refused { place; fault = Unfit _; index = _; step = _ } -> Some place
-  | Step_refused
-      { fault =
-          ( Unknown_service | Unknown_window | Effort_not_taken _ | Window_below_client_floor _
-          | Request_refused _ )
-      ; place = _
-      ; index = _
-      ; step = _
-      }
-  | Service_table_unknown _ | Job_unanswered _ -> None
-;;
+let is_at place judged = equal_step_place judged.place place
 
-let asked_for refused = List.concat_map (fun { asked_for; refusal = _ } -> asked_for) refused
-
-let without_unfit refused (job : exact_output_lane_decl) =
-  let is_its_own one = Option.equal equal_step_place (unfit_at one) (Some (Job job.owner)) in
-  let unfit = asked_for (List.filter is_its_own refused) in
+(* What does not do the work of a job goes on answering the other places that
+   call it. *)
+let without_unfit steps (job : exact_output_lane_decl) =
+  let unfit =
+    List.concat_map
+      (fun { verdict; asked_for; _ } ->
+         match verdict with
+         | Unfit (_ : Refusal.unfit) -> asked_for
+         | Answers | Silent | Refused _ -> [])
+      (List.filter (is_at (Job job.owner)) steps)
+  in
   { job with slot_ids = List.filter (fun id -> not (List.mem id unfit)) job.slot_ids }
 ;;
 
 let pass_over (config : config) (runtimes : Runtime_instance.t list) =
-  let tables, places = judge config runtimes in
-  let refused = List.concat_map (fun (_, _, refused) -> refused) places in
-  let runtime_ids = asked_for (List.filter (fun one -> Option.is_none (unfit_at one)) refused) in
+  let ({ steps; _ } as faults) = faults config runtimes in
+  let refused =
+    List.filter
+      (fun { verdict; _ } ->
+         match verdict with
+         | Refused _ -> true
+         | Answers | Silent | Unfit _ -> false)
+      steps
+  in
+  let runtime_ids = List.concat_map (fun { asked_for; _ } -> asked_for) refused in
   let runs ({ runtime_id; account = _ } : step_call) =
     (not (List.mem runtime_id runtime_ids))
     && List.exists (fun (r : Runtime_instance.t) -> String.equal r.id runtime_id) runtimes
   in
-  let calls_nobody steps = not (List.exists (fun step -> List.exists runs step.calls) steps) in
+  let calls_nobody (order : order) =
+    not (List.exists (fun (step : answered_step) -> List.exists runs step.calls) order.steps)
+  in
   (* A job or a seat left with nobody to call is unavailable by itself, as a job
      whose slots are all turned off is. *)
-  let emptied (place, steps, refused) =
-    match place, refused with
-    | Order id, _ :: _ when calls_nobody steps -> Some (id, refusals_of refused)
-    | (Order _ | Seat _ | Job _), ([] | _ :: _) -> None
+  let emptied (order : order) =
+    match List.filter (is_at (Order order.id)) refused with
+    | _ :: _ as refused when calls_nobody order ->
+      Some (order.id, List.concat_map refusals_of refused)
+    | [] | _ :: _ -> None
   in
-  match List.filter_map emptied places with
+  match List.filter_map emptied config.orders.declared with
   | [] ->
     Ok
-      { refusals = tables @ refusals_of refused
+      { refusals = refusals { faults with unanswered = [] }
       ; runtime_ids
-      ; jobs = List.map (without_unfit refused) (jobs_of config runtimes)
+      ; jobs = List.map (without_unfit steps) (jobs_of config runtimes)
       }
   | _ :: _ as emptied -> Error emptied
-;;
-
-(* The step may stand elsewhere by now, and its order may have another name. *)
-let same_fault (left : Refusal.order_refusal) (right : Refusal.order_refusal) =
-  match left, right with
-  | Service_table_unknown left, Service_table_unknown right -> Runtime_service.equal left right
-  | Job_unanswered left, Job_unanswered right -> equal_exact_lane_owner left.owner right.owner
-  | Step_refused left, Step_refused right ->
-    equal_order_step left.step right.step && left.fault = right.fault
-  | ( (Service_table_unknown _ | Job_unanswered _ | Step_refused _)
-    , (Service_table_unknown _ | Job_unanswered _ | Step_refused _) ) -> false
-;;
-
-let place_of : Refusal.order_refusal -> step_place option = function
-  | Step_refused { place; index = _; step = _; fault = _ } -> Some place
-  | Job_unanswered job -> Some (Job job.owner)
-  | Service_table_unknown _ -> None
 ;;
 
 let pair ~alike known items =
@@ -257,12 +273,34 @@ let unmatched ~here ~alike known items =
   snd (pair ~alike known items)
 ;;
 
-let beyond known refusals =
-  unmatched
-    ~here:(fun left right -> Option.equal equal_step_place (place_of left) (place_of right))
-    ~alike:same_fault
-    known
-    refusals
+(* A step that did not answer where it stands keeps no other change out,
+   whatever is found wrong with it now. The accounts it states say who answers
+   it, not what it asks. An order may have another name by now, so a step of one
+   may stand in another. *)
+let added ~before now =
+  let here left right = equal_step_place left.place right.place in
+  let may_be left right =
+    match left.place, right.place with
+    | Order _, Order _ -> true
+    | (Order _ | Job _ | Seat _), (Order _ | Job _ | Seat _) -> here left right
+  in
+  let alike left right = may_be left right && same_question left.step right.step in
+  let is_known equal known one = List.exists (equal one) known in
+  let is_refused judged = not (List.is_empty (refusals_of judged)) in
+  { tables =
+      List.filter
+        (fun service -> not (is_known Runtime_service.equal before.tables service))
+        now.tables
+  ; unanswered =
+      List.filter
+        (fun job ->
+           let is_of (left : exact_output_lane_decl) (right : exact_output_lane_decl) =
+             equal_exact_lane_owner left.owner right.owner
+           in
+           not (is_known is_of before.unanswered job))
+        now.unanswered
+  ; steps = unmatched ~here ~alike before.steps (List.filter is_refused now.steps)
+  }
 ;;
 
 type stop =
@@ -275,10 +313,11 @@ let stop_refusals = function
 ;;
 
 let check_change ~on_disk config runtimes =
-  match check config runtimes with
-  | Ok () -> Ok (nothing_passed config runtimes)
-  | Error refusals ->
-    (match beyond (on_disk ()) refusals with
+  let now = faults config runtimes in
+  match refusals now with
+  | [] -> Ok (nothing_passed config runtimes)
+  | _ :: _ ->
+    (match refusals (added ~before:(on_disk ()) now) with
      | [] -> Result.map_error (fun orders -> Orders_emptied orders) (pass_over config runtimes)
      | _ :: _ as added -> Error (More_faults added))
 ;;

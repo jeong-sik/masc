@@ -684,6 +684,79 @@ let test_a_save_answers_for_the_faults_it_adds () =
       (config ~runtime:"max-context = 200000\n" [ short ] ^ waiting))
 ;;
 
+(* A step that did not run where it stands is no news to a save about something
+   else. A window somebody states, or an account that is turned on, can be all
+   that hid what else is wrong with it. *)
+let test_a_step_that_did_not_run_keeps_no_change_out () =
+  with_file (fun ~path ~write ->
+    let save text = Runtime.validate_config_text ~runtime_config_path:path text in
+    let saved label ~from text =
+      write from;
+      match save text with
+      | Ok () -> ()
+      | Error detail -> failf "%s: %s" label detail
+    in
+    let refused label ~from ~names text =
+      write from;
+      match save text with
+      | Ok () -> failf "%s was saved" label
+      | Error detail ->
+        check bool (label ^ " is named: " ^ detail) true
+          (String_util.contains_substring detail names)
+    in
+    let job ?(state = "") name step =
+      Printf.sprintf "\n[runtime.exact_output_lanes.%s]\n%ssteps = [{ %s }]\n" name state step
+    in
+    let fresh = {|service = "own", model = "fresh"|} in
+    let window =
+      "\n[runtime.services.own.models.fresh]\nmax-context = 65536\ntools-support = true\n"
+    in
+    let both = config [ short; fresh ] ^ job "librarian_exact" fresh in
+    saved "the window of a model that an order calls, and a job that cannot use it" ~from:both
+      (both ^ window);
+    refused "the same model written into the job"
+      ~from:(config [ short; fresh ] ^ window)
+      ~names:"runtime.exact_output_lanes.librarian_exact.steps.1.service"
+      (both ^ window);
+    refused "a window taken from an order that used it"
+      ~from:(config [ short; fresh ] ^ window)
+      ~names:(step_path 2 ".model")
+      (config [ short; fresh ]);
+    let other state =
+      Printf.sprintf
+        {|
+[providers.other]
+display-name = "Another server"
+protocol = "openai-compatible-http"
+endpoint = "https://other.invalid/v1"
+enabled = %s
+
+[runtime.services.other.models.local]
+max-context = 65536
+tools-support = true
+|}
+        state
+      ^ job "librarian_exact" ~state:"enabled = false\n" {|service = "other", model = "local"|}
+    in
+    saved "an account that a job which is off waits for"
+      ~from:(config [ roomy ] ^ other "false")
+      (config [ roomy ] ^ other "true");
+    refused "a step moved to another job"
+      ~from:(config [ short ] ^ job "librarian_exact" gone)
+      ~names:"runtime.exact_output_lanes.board_attention_exact.steps.1.model"
+      (config [ short ] ^ job "board_attention_exact" gone);
+    saved "the accounts of the step"
+      ~from:(config [ gone ^ {|, accounts = ["subscription"]|}; short ])
+      (config [ gone; short ]);
+    saved "another name for its order"
+      ~from:(config [ gone; short ])
+      (accounts
+       ^ Printf.sprintf
+           "[runtime]\ndefault = \"other\"\n[runtime.orders.other]\nsteps = [{ %s }, { %s }]\n"
+           gone
+           short))
+;;
+
 (* The shipped catalog, not the one above: what a client offers in the model
    list has to load when it is chosen. *)
 let test_a_model_a_client_offers_is_a_step () =
@@ -737,6 +810,9 @@ let () =
         ; case "a server comes up past a refused step" test_a_server_comes_up_past_a_refused_step
         ; case "a server comes up without a job" test_a_server_comes_up_without_a_job
         ; case "a save answers for the faults it adds" test_a_save_answers_for_the_faults_it_adds
+        ; case
+            "a step that did not run keeps no change out"
+            test_a_step_that_did_not_run_keeps_no_change_out
         ; test_case
             "a model a client offers is a step"
             `Quick

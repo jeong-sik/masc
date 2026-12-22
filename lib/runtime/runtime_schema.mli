@@ -966,6 +966,10 @@ type config =
 
 (** {1 Lookups} *)
 
+val same_question : order_step -> order_step -> bool
+(** Whether the steps ask a service for the same thing. The accounts a step
+    states say who answers it, not what it asks. *)
+
 val steps_by_place : config -> (step_place * answered_step list) list
 (** Every step of the file, by the place that lists it. A job that lists
     [slots] or follows the default order has none of its own. *)

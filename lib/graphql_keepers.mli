@@ -13,14 +13,27 @@ type authorized =
   ; observer_instance_id : string
   }
 
-type 'ctx roster_page_typ
-(** The [KeeperRosterPage] type and the roster types under it. *)
+type keeper
+(** A [Keeper] Node: a Keeper's name and the roster row observed for it
+    (RFC every-entity-is-a-node §3.5). *)
 
-val make_roster_page_typ : unit -> 'ctx roster_page_typ
-(** Builds the roster types. The entity graph's [Schema.fix] calls it once
-    (RFC every-entity-is-a-node §3.1 point 3). It takes no [recurse] and no
-    Node accessors yet: layer 2 gives it both when Keeper becomes a Node and
-    its first edges need them. *)
+type 'ctx roster_page_typ
+(** The [KeeperRosterPage] type, the [Keeper] Node type and the roster types
+    under them. *)
+
+val make_roster_page_typ :
+  node_typ:('ctx, [ `Node ]) Gql_field_error.Schema.abstract_typ -> unit -> 'ctx roster_page_typ
+(** Builds the roster types and adds [Keeper] to [node_typ]. The entity
+    graph's [Schema.fix] calls it once (RFC every-entity-is-a-node §3.1
+    point 3). It takes no [recurse] yet: the first Keeper edge gives it one. *)
+
+val keeper_typ : 'ctx roster_page_typ -> ('ctx, keeper option) Gql_field_error.Schema.typ
+val keeper_as_node :
+  'ctx roster_page_typ -> keeper -> ('ctx, [ `Node ]) Gql_field_error.Schema.abstract_value
+
+val read_keeper : auth:authorized -> Keeper_id.Keeper_name.t -> keeper Graphql_node_ref.loaded
+(** The Keeper the roster lists under this name: [Hidden] when the roster
+    gives the name no row, [Failed] when the Keeper census cannot be read. *)
 
 val make_fields :
   roster_page_typ:'ctx roster_page_typ ->

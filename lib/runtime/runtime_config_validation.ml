@@ -89,10 +89,15 @@ let assignment_references (assignments : (string * string) list) =
     assignments
 ;;
 
-let media_override_references (media : Runtime_schema.media_overrides) =
-  let of_opt key = function
-    | None -> []
-    | Some id ->
+let media_override_references ~dropped_bindings (media : Runtime_schema.media_overrides) =
+  let of_opt key runtime_id =
+    match runtime_id, Option.bind runtime_id (Fun.flip List.assoc_opt dropped_bindings) with
+    | None, (Some _ | None) | Some _, Some Passed_over -> []
+    | ( Some id
+      , ( Some
+            ( Binding_disabled | Provider_disabled _ | Provider_not_declared _
+            | Model_not_declared _ | Catalog_provider_refused _ | Execution_unbuildable _ )
+        | None ) ) ->
       [ { site = "[runtime.media]." ^ key
         ; shape = Scalar
         ; id

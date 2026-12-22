@@ -420,6 +420,11 @@ let fault_fields : Runtime_config_error.step_fault -> string * json_fields = fun
   | Window_below_client_floor { window; floor } ->
     "window_too_small", [ "window", whole window; "floor", whole floor ]
   | Request_refused detail -> "request_refused", [ "detail", text detail ]
+  | Unfit (Answer_form_unstated keys) -> "answer_form_unstated", [ "keys", texts keys ]
+  | Unfit Service_does_no_jobs -> "service_does_no_jobs", []
+  | Unfit (Cannot_judge detail) -> "cannot_judge", [ "detail", text detail ]
+  | Unfit Reads_no_images -> "reads_no_images", []
+  | Unfit Makes_no_images -> "makes_no_images", []
 ;;
 
 let refusal_fields : refusal -> string * json_fields = function
@@ -434,6 +439,10 @@ let refusal_fields : refusal -> string * json_fields = function
   | Accounts_undecided { service; accounts } ->
     "accounts_undecided", [ "service", service_json service; "accounts", texts accounts ]
   | Nobody_answers { place; step } -> "nobody_answers", place_fields place ~step
+  | Count_missing { owner; provider_id; slot_id = _ } ->
+    "count_missing", ("account", text provider_id) :: place_fields (Schema.Job owner) ~step:None
+  | Deadline_missing { owner; provider_id; slot_id = _ } ->
+    "deadline_missing", ("account", text provider_id) :: place_fields (Schema.Job owner) ~step:None
   | Step_at_fault (Service_table_unknown service) ->
     "unknown_service", [ "service", service_json service ]
   | Step_at_fault (Job_unanswered job) ->
@@ -457,6 +466,8 @@ let step_refusal_to_yojson refusal : Yojson.Safe.t =
   let is_place (key, _) = List.mem key [ "order"; "job"; "seat"; "step"; "path" ] in
   `Assoc (("code", text code) :: List.filter (fun field -> not (is_place field)) fields)
 ;;
+
+let at_its_key ({ path; message } : Runtime_toml.parse_error) = path ^ ": " ^ message
 
 let refusal_text : refusal -> string = function
   | Already_connected account -> Printf.sprintf "account %S gets in the same way" account
@@ -484,9 +495,9 @@ let refusal_text : refusal -> string = function
     Printf.sprintf
       "no account that is on answers %s"
       (Runtime_toml_orders.step_path place index)
-  | Step_at_fault refusal ->
-    let { Runtime_toml.path; message } = Runtime_config_error.error_of_order_refusal refusal in
-    path ^ ": " ^ message
+  | Count_missing lack -> at_its_key (Runtime_config_error.error_of_undeclared_seats lack)
+  | Deadline_missing gap -> at_its_key (Runtime_config_error.error_of_absent_deadline gap)
+  | Step_at_fault refusal -> at_its_key (Runtime_config_error.error_of_order_refusal refusal)
   | Invalid { path = ""; message } -> message
   | Invalid { path; message } -> path ^ ": " ^ message
 ;;

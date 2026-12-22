@@ -400,6 +400,7 @@ jobs:
             bin/deployment_preflight_helper.exe bin/masc_exec_ssh_bootstrap.exe \
             bin/masc_native_addon_launcher.exe bin/masc_browser_addon_worker.exe \
             bin/masc_addon_worker.exe
+          (cd tools/result-filter && rustup toolchain install && cargo build --release --locked)
           test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
           git diff --exit-code HEAD --
       - name: Bundle relocatable runtime with release filenames
@@ -412,6 +413,7 @@ jobs:
           cp _build/default/bin/masc_native_addon_launcher.exe "$PROBE_OUT/masc-native-addon-launcher-macos-arm64"
           cp _build/default/bin/masc_browser_addon_worker.exe "$PROBE_OUT/masc-browser-addon-worker-macos-arm64"
           cp _build/default/bin/masc_addon_worker.exe "$PROBE_OUT/masc-addon-worker-macos-arm64"
+          cp tools/result-filter/target/release/masc-result-filter "$PROBE_OUT/masc-result-filter-macos-arm64"
           cp scripts/check-runtime-deployment-preflight.sh "$PROBE_OUT/masc-check-runtime-deployment-preflight-macos-arm64"
           python3 scripts/package-macos-runtime.py --dist "$PROBE_OUT" \
             --stage "$PROBE_STAGE" --platform macos-arm64 --source-commit "$SOURCE_SHA" \

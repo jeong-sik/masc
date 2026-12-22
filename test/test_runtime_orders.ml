@@ -745,6 +745,28 @@ let test_refusals_name_the_job_or_the_seat () =
     (own_server ^ reads_images wrong)
 ;;
 
+(* MASC writes the request of a job for its one question. A value it left out
+   without a word would look like one that is in force. *)
+let test_a_job_refuses_a_value_it_does_not_send () =
+  let warm = own ^ ", temperature = 0.2" in
+  refused_at
+    "a value of a turn"
+    ~path:(librarian ^ ".steps.1.temperature")
+    ~saying:"carries no temperature"
+    (own_server ^ listing librarian [ warm ]);
+  refused_at
+    "what MASC does with a conversation"
+    ~path:(librarian ^ ".steps.1.tail-window-messages")
+    ~saying:"carries no tail-window-messages"
+    (three_accounts ^ used ^ listing librarian [ opus ^ ", tail-window-messages = 40" ]);
+  let review = "runtime.exact_output_lanes.verifier_exact" in
+  check
+    int
+    "a completion review goes out like a turn"
+    1
+    (List.length (loaded (own_server ^ listing review [ warm ])).bindings)
+;;
+
 let () =
   run
     "runtime_orders"
@@ -785,6 +807,10 @@ let () =
             "refusals name the job or the seat"
             `Quick
             test_refusals_name_the_job_or_the_seat
+        ; test_case
+            "a job refuses a value it does not send"
+            `Quick
+            test_a_job_refuses_a_value_it_does_not_send
         ] )
     ]
 ;;

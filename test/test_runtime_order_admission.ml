@@ -45,6 +45,7 @@ accepted_reasoning_efforts = ["low", "medium"]
 [[models]]
 model_id = "short"
 provider_name = "wire"
+supports_image_input = false
 base = "openai_chat_extended"
 thinking_control_format = "reasoning_effort"
 supports_reasoning = true
@@ -349,6 +350,66 @@ vision_reader = { %s, effort = "medium" }
         ^ Printf.sprintf "[runtime]\nmax-context = 50000\n[%s]\nsteps = [{ %s }]\n" librarian roomy))
 ;;
 
+(* An order takes any answer. A job asks for one in a form it states, a review
+   for a judge MASC can keep to its own tools, and a seat for a model that reads
+   or makes images. *)
+let test_a_place_needs_a_model_that_does_its_work () =
+  let librarian = "runtime.exact_output_lanes.librarian_exact" in
+  let fresh = {|service = "wire", model = "fresh"|} in
+  let text ?(facts = "") () =
+    Printf.sprintf
+      "[runtime.services.wire.models.fresh]\nmax-context = 65536\ntools-support = true\n%s" facts
+    ^ config [ roomy; short; wired; local; fresh ]
+    ^ Printf.sprintf
+        {|
+[%s]
+steps = [{ %s }, { %s }, { %s }]
+
+[runtime.exact_output_lanes.verifier_exact]
+steps = [{ %s }, { %s }]
+
+[runtime.media]
+vision_reader = { %s }
+image_generator = { %s }
+|}
+        librarian
+        wired
+        local
+        fresh
+        wired
+        short
+        wired
+        roomy
+  in
+  let others =
+    [ "runtime.exact_output_lanes.verifier_exact.steps.2.model"
+    ; "runtime.media.vision_reader.model"
+    ; "runtime.media.image_generator.model"
+    ]
+  in
+  check
+    (list string)
+    "a server the catalog does not know, a model nobody describes, a judge with tools of its own, \
+     and models without images"
+    ([ librarian ^ ".steps.2.service"; librarian ^ ".steps.3.model" ] @ others)
+    (refused (text ()));
+  check
+    (list string)
+    "a model the file describes in full does the job"
+    ((librarian ^ ".steps.2.service") :: others)
+    (refused
+       (text
+          ~facts:
+            {|
+[runtime.services.wire.models.fresh.capabilities]
+accepted-reasoning-efforts = ["low"]
+supports-response-format-json = true
+supports-structured-output = false
+max-output-tokens = 8192
+|}
+          ()))
+;;
+
 (* The catalog knows the service, and the file has no account of it. *)
 let absent = {|service = "claude", model = "roomy"|}
 
@@ -489,9 +550,8 @@ let test_a_server_comes_up_past_a_refused_step () =
            (step_path 1 ".model")))
 ;;
 
-(* The same for a job and a seat. A job left with nobody to call is unavailable
-   by itself, and the others work. A seat has no other step, so the file is
-   refused. *)
+(* The same for a job and a seat. One left with nobody to call is unavailable by
+   itself: the others work, and the file takes other changes. *)
 let test_a_server_comes_up_without_a_job () =
   with_file (fun ~path ~write ->
     let come_up text =
@@ -531,17 +591,60 @@ steps = [{ %s }, { %s }]
          ; "runtime.exact_output_lanes.librarian_exact.steps.1.model"
          ]
          (passed_over ()));
-    match come_up (Printf.sprintf "\n[runtime.media]\nvision_reader = { %s }\n" gone) with
-    | Ok (Runtime.Initialized | Initialized_degraded _) ->
-      fail "a seat with nobody to answer came up"
-    | Error error ->
-      check
-        bool
-        "the refusal names the seat"
-        true
-        (String_util.contains_substring
-           (Runtime.strict_init_error_to_string error)
-           "runtime.media.vision_reader.model"))
+    (* A review by Codex and a reader of [wire] are faults of the place: the
+       same models go on answering the order. *)
+    let alone =
+      Printf.sprintf
+        {|
+[runtime.exact_output_lanes.board_attention_exact]
+steps = [{ %s }]
+
+[runtime.exact_output_lanes.verifier_exact]
+steps = [{ %s }]
+
+[runtime.media]
+vision_reader = { %s }
+image_generator = { %s }
+|}
+        gone
+        short
+        wired
+        gone
+    in
+    write (config [ short; wired ] ^ alone);
+    (match Runtime.init_default_degraded_report ~config_path:path with
+     | Error error ->
+       failf "a place kept the server down: %s" (Runtime.strict_init_error_to_string error)
+     | Ok (Runtime.Initialized | Initialized_degraded _) ->
+       check
+         (list string)
+         "a job MASC needs and one whose model cannot judge are left empty"
+         [ "board_attention_exact"; "verifier_exact" ]
+         (List.sort String.compare (Runtime.exact_slot_degradation ()).emptied_lane_ids);
+       check
+         (list string)
+         "each step says why"
+         [ "runtime.exact_output_lanes.board_attention_exact.steps.1.model"
+         ; "runtime.exact_output_lanes.verifier_exact.steps.1.model"
+         ; "runtime.media.image_generator.model"
+         ; "runtime.media.vision_reader.model"
+         ]
+         (passed_over ());
+       match Runtime.resolve_assignment "main" with
+       | `Lane lane ->
+         check
+           (list string)
+           "the order still calls both"
+           [ "codex-one.short"; "wire.short" ]
+           (Runtime_lane.ordered_candidates lane)
+       | `Unavailable _ | `Missing -> fail "the order is gone");
+    match
+      Runtime.validate_config_text
+        ~runtime_config_path:path
+        (config ~runtime:"max-context = 200000\n" [ short; wired ] ^ alone)
+    with
+    | Ok () -> ()
+    | Error detail -> failf "a cap waited for the job and the seats: %s" detail)
 ;;
 
 (* Every writer of the file commits through one check, so a step it held
@@ -619,6 +722,9 @@ let () =
       , [ case "each service has its own window" test_each_service_has_its_own_window
         ; case "a fault names its step" test_a_fault_names_its_step
         ; case "a fault names its job or seat" test_a_fault_names_its_job_or_seat
+        ; case
+            "a place needs a model that does its work"
+            test_a_place_needs_a_model_that_does_its_work
         ; case "a job that is on needs an account" test_a_job_that_is_on_needs_an_account
         ; case "a job starts a client within its seats" test_a_job_starts_a_client_within_its_seats
         ; case "a step is judged before its account comes" test_a_step_is_judged_before_its_account_comes

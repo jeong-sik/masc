@@ -80,7 +80,15 @@ type spare_lane_refusal =
   | Spare_names_exact_lane
   | Spare_names_runtime
 
-(* What a step asks for that its service cannot do. *)
+type unfit =
+  | Answer_form_unstated of string list
+  | Service_does_no_jobs
+  | Cannot_judge of string
+  | Reads_no_images
+  | Makes_no_images
+
+(* What a step asks for that its service cannot do, or what its place asks for
+   that the model cannot. *)
 type step_fault =
   | Unknown_service
   | Unknown_window
@@ -90,6 +98,7 @@ type step_fault =
       ; floor : int
       }
   | Request_refused of string
+  | Unfit of unfit
 
 type order_refusal =
   | Service_table_unknown of Runtime_service.t
@@ -226,6 +235,22 @@ let error_of_undeclared_seats
   }
 ;;
 
+let error_of_absent_deadline (gap : exact_slot_body_deadline_gap) : Runtime_toml.parse_error =
+  { path =
+      Runtime_toml_base.dotted
+        [ Runtime_toml_namespace.(path Providers) gap.provider_id
+        ; Runtime_schema.exact_body_timeout_s_key
+        ]
+  ; message =
+      Printf.sprintf
+        "[%s] calls %S, and nothing ends a request of this account that is never answered; state \
+         %s = <seconds>"
+        (Runtime_schema.exact_lane_table_name gap.owner)
+        gap.slot_id
+        Runtime_schema.exact_body_timeout_s_key
+  }
+;;
+
 let error_of_order_refusal refusal : Runtime_toml.parse_error =
   let nobody = "no account answers for it, and the catalog has no provider of that name" in
   match refusal with
@@ -244,6 +269,18 @@ let error_of_order_refusal refusal : Runtime_toml.parse_error =
     let path = Runtime_toml_orders.step_path place index in
     let key name = Runtime_toml_base.dotted [ path; name ] in
     let service = Runtime_service.name step.service in
+    let does_no_images ~what ~stated_by : Runtime_toml.parse_error =
+      { path = key Runtime_toml_orders.model_key
+      ; message =
+          Printf.sprintf
+            "nothing says %S %s images at %s; if it does, state capabilities.%s = true in [%s]"
+            step.model
+            what
+            service
+            stated_by
+            (Runtime_toml_services.model_path step.service step.model)
+      }
+    in
     (match fault with
      | Unknown_service -> { path = key Runtime_toml_orders.service_key; message = nobody }
      | Unknown_window ->
@@ -292,7 +329,32 @@ let error_of_order_refusal refusal : Runtime_toml.parse_error =
               | Some _ -> Runtime_toml_orders.effort_key
               | None -> Runtime_toml_orders.thinking_key)
        ; message = reason
-       })
+       }
+     | Unfit (Answer_form_unstated keys) ->
+       { path = key Runtime_toml_orders.model_key
+       ; message =
+           Printf.sprintf
+             "an internal job asks for its answer in a stated form, and nothing says whether %S \
+              gives one at %s; state %s in [%s]"
+             step.model
+             service
+             (String.concat ", " keys)
+             (Runtime_toml_services.model_path step.service step.model)
+       }
+     | Unfit Service_does_no_jobs ->
+       { path = key Runtime_toml_orders.service_key
+       ; message =
+           Printf.sprintf
+             "an internal job asks for its answer in a stated form, and the catalog has no \
+              provider to say how %s takes one"
+             service
+       }
+     | Unfit (Cannot_judge reason) ->
+       { path = key Runtime_toml_orders.model_key; message = reason }
+     | Unfit Reads_no_images ->
+       does_no_images ~what:"reads" ~stated_by:Runtime_toml_models.supports_image_input_key
+     | Unfit Makes_no_images ->
+       does_no_images ~what:"makes" ~stated_by:Runtime_toml_models.supports_image_output_key)
 ;;
 
 let lines_of_errors errors =

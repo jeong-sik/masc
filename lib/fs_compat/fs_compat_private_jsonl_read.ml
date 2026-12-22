@@ -450,6 +450,46 @@ let window_rows fd ~from ~rows_end ~max_rows ~prefetched chunk =
       forward (from + used) rows))
 ;;
 
+(* The nearest row before [row_end] that [wanted] accepts, as its start and its
+   bytes without the '\n'. It walks back a row at a time, to the first row when
+   none is accepted. The file is read a chunk at a time, and the rows a chunk
+   holds are taken from it without reading them again. *)
+let nearest_row_before fd ~row_end ~wanted =
+  let chunk = Bytes.create (Int.min row_end private_jsonl_read_chunk_bytes) in
+  let load ~until =
+    let start = Int.max 0 (until - Bytes.length chunk) in
+    private_jsonl_read_at fd ~offset:start chunk ~length:(until - start);
+    start
+  in
+  (* [chunk] holds the file from [start] to [until]. The row at hand is what
+     lies before [until] in the file, back to its start, and then [after]: its
+     parts that lay in the chunks read before this one. *)
+  let rec walk ~start ~until ~after =
+    let row_start =
+      match Bytes.rindex_from_opt chunk (until - start - 1) '\n' with
+      | Some newline -> Some (start + newline + 1)
+      | None -> if start = 0 then Some 0 else None
+    in
+    match row_start with
+    | None ->
+      let part = Bytes.sub_string chunk 0 (until - start) in
+      walk ~start:(load ~until:start) ~until:start ~after:(part :: after)
+    | Some row_start ->
+      let part = Bytes.sub_string chunk (row_start - start) (until - row_start) in
+      let row = String.concat "" (part :: after) in
+      if wanted row
+      then Some (row_start, row)
+      else if row_start = 0
+      then None
+      else walk ~start ~until:(row_start - 1) ~after:[]
+  in
+  if row_end = 0
+  then None
+  else (
+    let until = row_end - 1 in
+    walk ~start:(load ~until) ~until ~after:[])
+;;
+
 (* The rows framing of [read_private_jsonl_rows_locked_with_io], under the same
    lock, for a reader that needs only some rows: where the complete rows end,
    the row before [from], and at most [max_rows] rows from [from]. The ends are
@@ -468,7 +508,6 @@ let window_reader ~from ~max_rows ~previous_row_wanted =
     in
     let size = if probe then window_probe_bytes else private_jsonl_read_chunk_bytes in
     let chunk = Bytes.create (Int.min end_offset size) in
-    let read_at = private_jsonl_read_at fd in
     let newline_before = private_jsonl_newline_before fd ~chunk in
     let floor = end_offset - Bytes.length chunk in
     let rows_end =
@@ -502,38 +541,14 @@ let window_reader ~from ~max_rows ~previous_row_wanted =
         ; end_offset
         }
     else (
-      (* The nearest row before [row_end] that [wanted] accepts, as its start
-         and its bytes without the '\n'. It walks back a row at a time, to the
-         first row when none is accepted. *)
-      let rec previous ~wanted ~row_end =
-        if row_end <= 0
-        then None
-        else (
-          let row_start =
-            match newline_before ~until:(row_end - 1) ~floor:0 with
-            | Some newline -> newline + 1
-            | None -> 0
-          in
-          let line = Bytes.create (row_end - 1 - row_start) in
-          read_at ~offset:row_start line ~length:(Bytes.length line);
-          let line = Bytes.unsafe_to_string line in
-          if wanted line
-          then Some (row_start, line)
-          else previous ~wanted ~row_end:row_start)
-      in
       let previous_row =
         match previous_row_wanted with
         | No_previous_row -> None
-        | Nearest_accepted wanted -> previous ~wanted ~row_end:from
+        | Nearest_accepted wanted -> nearest_row_before fd ~row_end:from ~wanted
       in
       (* A complete row at or beyond [floor] means the backward search
-         stopped in its first block. A previous-row walk, unlike a
-         boundary check, may already have overwritten that block. *)
-      let prefetched =
-        match previous_row_wanted with
-        | No_previous_row when from >= floor -> Some floor
-        | No_previous_row | Nearest_accepted _ -> None
-      in
+         stopped in its first block, so [chunk] still holds it. *)
+      let prefetched = if from >= floor then Some floor else None in
       let rows = window_rows fd ~from ~rows_end ~max_rows ~prefetched chunk in
       Window_present
         { previous_row

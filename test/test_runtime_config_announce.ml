@@ -81,7 +81,7 @@ let test_committed_text_announces_and_publications_do_not () =
   (match Runtime.init_default ~config_path:path with
    | Ok () -> ()
    | Error detail -> failf "runtime initialization: %s" detail);
-  Server_runtime_bootstrap.For_testing.configure_exact_output_registry ~config_root ();
+  Server_runtime_bootstrap.publish_exact_output_registry ();
   expect_quiet "a startup load writes no text";
   (match Runtime.save_config_text ~runtime_config_path:path (runtime_toml ()) with
    | Ok _ -> ()

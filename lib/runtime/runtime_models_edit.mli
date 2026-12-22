@@ -21,8 +21,8 @@ type job =
 val equal_job : job -> job -> bool
 
 val stated_jobs : Runtime_schema.config -> job list
-(** The jobs the file says something of. A job of MASC that is not here is on,
-    without an output limit of its own, and follows the default order. *)
+(** The jobs the file says something of. A job of MASC that is not here follows
+    the default order, or does not run when it has to state an output limit. *)
 
 type order =
   { id : string
@@ -157,6 +157,11 @@ type refusal =
             step left to call. A {!Step_at_fault} follows for each step that
             has an account and still cannot be called. *)
       }  (** A job that is off may have nobody. *)
+  | Count_missing of Runtime_config_error.exact_lane_cli_slot_seats_undeclared
+    (** A job starts a client of an account that does not say how many of them
+        may run at once. *)
+  | Deadline_missing of Runtime_config_error.exact_slot_body_deadline_gap
+    (** A job calls an account that does not say when to give up on an answer. *)
   | Step_at_fault of Runtime_config_error.order_refusal
   | Invalid of
       { path : string

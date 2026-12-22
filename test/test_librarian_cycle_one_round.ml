@@ -274,7 +274,7 @@ let test_a_closed_turn_is_asked_committed_and_shown () =
   (match Runtime.init_default ~config_path:runtime_path with
    | Ok () -> ()
    | Error detail -> failf "the runtime table was not read: %s" detail);
-  Server_runtime_bootstrap.For_testing.configure_exact_output_registry ~config_root ();
+  Server_runtime_bootstrap.publish_exact_output_registry ();
   (* The writers, started as the bootstrap starts them. *)
   Prompt_registry.set_markdown_dir (Masc_test_deps.source_path "config/prompts");
   let prompt =

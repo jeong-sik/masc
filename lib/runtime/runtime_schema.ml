@@ -558,6 +558,12 @@ let thinking_request (model : model_spec) =
   | As_supported -> model.thinking_support
 ;;
 
+let stated_thinking (model : model_spec) =
+  match model.thinking_control with
+  | Switched on -> Some on
+  | Uncontrolled | As_supported -> None
+;;
+
 (** {1 Layer 3: Binding — provider × model} *)
 
 type cache_retention =
@@ -988,18 +994,18 @@ let empty_media_overrides =
   }
 ;;
 
+let runtime_of_seat (media : media_overrides) = function
+  | Reads_images -> media.vision_reader
+  | Makes_images -> media.image_generator
+;;
+
 let models_of_seat (media : media_overrides) seat =
   let step =
     List.find_map
       (fun (known, step) -> if equal_media_seat known seat then Some step else None)
       media.steps
   in
-  let runtime_id =
-    match seat with
-    | Reads_images -> media.vision_reader
-    | Makes_images -> media.image_generator
-  in
-  match step, runtime_id with
+  match step, runtime_of_seat media seat with
   | Some step, (Some _ | None) -> Steps [ step ]
   | None, Some id -> Runtime_ids [ id ]
   | None, None -> No_model

@@ -128,7 +128,7 @@ let with_runtime_fixture f =
     (match Runtime.init_default ~config_path:path with
      | Ok () -> ()
      | Error detail -> failf "runtime initialization: %s" detail);
-    Server_runtime_bootstrap.For_testing.configure_exact_output_registry ~config_root ()
+    Server_runtime_bootstrap.publish_exact_output_registry ()
   in
   (* What POST /api/v1/runtime/config/raw does once the text validates. *)
   let save text = Runtime.save_config_text ~runtime_config_path:path text in
@@ -262,9 +262,7 @@ let test_connect_only_declaration_is_left_out_at_boot () =
     degradation.gaps;
   check (list string) "every lane is emptied" expected_lane_ids
     (List.sort String.compare degradation.emptied_lane_ids);
-  Server_runtime_bootstrap.For_testing.configure_exact_output_registry
-    ~config_root:(Filename.dirname path)
-    ();
+  Server_runtime_bootstrap.publish_exact_output_registry ();
   let registry = Registry.current () |> require_ok "the registry still publishes" in
   List.iter
     (fun lane ->
@@ -352,9 +350,7 @@ let test_a_lane_emptied_by_gaps_is_unavailable_alone () =
     (List.sort String.compare
        (List.map (fun (gap : Runtime_config_error.exact_slot_body_deadline_gap) -> (Runtime_schema.exact_lane_key gap.owner))
           degradation.gaps));
-  Server_runtime_bootstrap.For_testing.configure_exact_output_registry
-    ~config_root:(Filename.dirname path)
-    ();
+  Server_runtime_bootstrap.publish_exact_output_registry ();
   let registry = Registry.current () |> require_ok "the other lanes publish" in
   check bool "the emptied mandatory lane is unavailable" true
     (lane_unavailable registry emptied);
@@ -382,12 +378,10 @@ let two_mandatory_lanes () =
   | [ emptied; keyed ] -> emptied, keyed
   | _ -> fail "this case is written for two mandatory lanes"
 
-let publishes_without ~path ~emptied ~keyed =
+let publishes_without ~emptied ~keyed =
   check (list string) "the lane left empty is reported"
     [ emptied ] (Runtime.exact_slot_degradation ()).emptied_lane_ids;
-  Server_runtime_bootstrap.For_testing.configure_exact_output_registry
-    ~config_root:(Filename.dirname path)
-    ();
+  Server_runtime_bootstrap.publish_exact_output_registry ();
   let registry = Registry.current () |> require_ok "the other lanes publish" in
   check bool "the mandatory lane left empty is unavailable" true
     (lane_unavailable registry emptied);
@@ -403,7 +397,7 @@ let boots_with_a_lane_left_empty ?mixed_slots ~path ~emptied_slots () =
   (match Runtime.init_default ~config_path:path with
    | Ok () -> ()
    | Error detail -> failf "boot must not refuse the file: %s" detail);
-  publishes_without ~path ~emptied ~keyed;
+  publishes_without ~emptied ~keyed;
   emptied
 
 (* No save leaves a lane that is on without an answer, but an account can be
@@ -423,8 +417,8 @@ let test_a_mandatory_lane_nobody_answers_is_excused () =
    | Ok (Runtime.Initialized | Initialized_degraded _) -> ()
    | Error error ->
      failf "boot must not refuse the file: %s" (Runtime.strict_init_error_to_string error));
-  publishes_without ~path ~emptied ~keyed;
-  Server_runtime_bootstrap.check_exact_output_registry ~config_root:(Filename.dirname path) ();
+  publishes_without ~emptied ~keyed;
+  Server_runtime_bootstrap.check_exact_output_registry ();
   match save (text ^ "# an unrelated edit\n") with
   | Ok { Runtime.exact_output_registry = Exact_output_registry_replaced _; _ } ->
     let registry = Registry.current () |> require_ok "registry after the save" in
@@ -440,7 +434,7 @@ let test_a_mandatory_lane_of_a_gap_and_a_turned_off_slot_is_excused () =
   in
   (* The install check still refuses the gap, as it refuses any gap. *)
   match
-    Server_runtime_bootstrap.check_exact_output_registry ~config_root:(Filename.dirname path) ()
+    Server_runtime_bootstrap.check_exact_output_registry ()
   with
   | () -> fail "the install check passed a gap"
   | exception Env_config_core.Config_error detail ->
@@ -457,7 +451,7 @@ let test_a_mandatory_lane_of_turned_off_slots_alone_is_excused () =
       ~mixed_slots:[ "openai-responses.probe" ] ()
   in
   (* A slot turned off is shorter on purpose: the install check passes. *)
-  Server_runtime_bootstrap.check_exact_output_registry ~config_root:(Filename.dirname path) ()
+  Server_runtime_bootstrap.check_exact_output_registry ()
 
 (* Plan admission still refuses a target that reaches it without a body
    deadline -- through a catalog document, or a binding built outside

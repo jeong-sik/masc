@@ -574,6 +574,15 @@ val resolver_catalog_evidence : resolver_snapshot -> catalog_evidence
 val resolver_rejected_target_bindings
   :  resolver_snapshot
   -> rejected_target_binding list
+
+(** The row the catalog does not have for a target. One without a model row is
+    still bound when it brings a [Declared_model]. *)
+val missing_catalog_row
+  :  Model_catalog.t
+  -> provider_ref:string
+  -> model_id:string
+  -> resolver_binding_component option
+
 val catalog_generation_fingerprint : catalog_generation -> string
 val catalog_evidence_sha256 : catalog_evidence -> string
 val target_identity_fingerprint : target_identity -> string

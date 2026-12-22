@@ -635,6 +635,10 @@ val steps_passed_over : unit -> Runtime_config_error.order_refusal list
 (** The steps the loaded file asks for and this server goes past, because its
     catalog says they cannot run. *)
 
+val jobs : unit -> Runtime_schema.exact_output_lane_decl list
+(** The internal jobs of the loaded file. A job does not call the runtimes of a
+    step whose model cannot do it. *)
+
 val runtimes_and_media : unit -> t list * Runtime_schema.media_overrides
 (** Atomically consistent snapshot of configured runtimes plus optional
     [\[runtime.media\]] overrides. *)
@@ -765,9 +769,6 @@ type verifier_exact_lane_slots =
   { admitted_slots : (string * Types_core.verifier_slot_kind) list
         (** The slots that can judge, with their kind, in declared order. *)
   ; slot_rejections : verifier_slot_rejection list
-  ; follows_default : bool
-        (** The slots are of the default order, and nobody chose them to judge:
-            a rejected one is no fault of the file. *)
   }
 
 val verifier_slot_rejection_to_string : verifier_slot_rejection -> string

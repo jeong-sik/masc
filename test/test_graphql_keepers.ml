@@ -43,22 +43,21 @@ let id_or_fail label = function
 let test_runtime_toml =
   {|
 [runtime]
-default = "test_provider.test_model"
+default = "main"
 
 [providers.test_provider]
 display-name = "Test Provider"
 protocol = "openai-compatible-http"
 endpoint = "http://127.0.0.1:1"
+max-concurrent = 1
 
-[models.test_model]
-api-name = "test-model"
+[runtime.orders.main]
+steps = [{ service = "test_provider", model = "test_model" }]
+
+[runtime.services.test_provider.models.test_model]
 max-context = 8192
 tools-support = true
 streaming = true
-
-[test_provider.test_model]
-is-default = true
-max-concurrent = 1
 |}
 
 let runtime_initialized = ref false
@@ -257,16 +256,29 @@ let test_field_permissions_and_denied_callers () =
   Alcotest.(check bool) "a missing policy omits permission extensions" true
     (Yojson.Safe.Util.member "extensions" (only_error no_policy) = `Null)
 
+(* [node(id:)] for a Keeper reads the same roster, so it fails as
+   [Query.keepers] does: same message, same [KEEPER_ROSTER_UNAVAILABLE] code,
+   which a client reads to keep the Keeper it has. *)
 let test_keeper_roster_read_error () =
   with_workspace @@ fun ~base_path:_ ~config ->
   let open Yojson.Safe.Util in
   let read () = exec_ok ~config "{ keepers { total } }" in
+  let alpha_id =
+    match Keeper_id.Keeper_name.of_string "alpha" with
+    | Ok name -> Graphql_node_ref.encode (Graphql_node_ref.Keeper name)
+    | Error reason -> Alcotest.fail reason
+  in
+  let read_node () =
+    exec_ok ~config ~variables_json:(`Assoc [ ("id", `String alpha_id) ])
+      "query Q($id: ID!) { node(id: $id) { id } }"
+  in
   let only_error json =
     match json |> member "errors" |> to_list with
     | [ error ] -> error
     | _ -> Alcotest.fail "expected one roster error"
   in
   Alcotest.(check (list string)) "initial roster" [] (error_messages (read ()));
+  Alcotest.(check (list string)) "initial node" [] (error_messages (read_node ()));
   let path = Workspace.keepers_runtime_dir config in
   let saved = path ^ ".fixture-retained" in
   Unix.rename path saved;
@@ -282,8 +294,17 @@ let test_keeper_roster_read_error () =
       Alcotest.(check (list string)) "root field" [ "keepers" ]
         (error |> member "path" |> to_list |> List.map to_string);
       Alcotest.(check string) "typed census failure" "KEEPER_ROSTER_UNAVAILABLE"
-        (error |> member "extensions" |> member "code" |> to_string));
-  Alcotest.(check (list string)) "roster recovers" [] (error_messages (read ()))
+        (error |> member "extensions" |> member "code" |> to_string);
+      let node_error = only_error (read_node ()) in
+      Alcotest.(check (list string)) "node field" [ "node" ]
+        (node_error |> member "path" |> to_list |> List.map to_string);
+      Alcotest.(check string) "node fails with the root's message"
+        (error |> member "message" |> to_string)
+        (node_error |> member "message" |> to_string);
+      Alcotest.(check string) "node fails with the root's code" "KEEPER_ROSTER_UNAVAILABLE"
+        (node_error |> member "extensions" |> member "code" |> to_string));
+  Alcotest.(check (list string)) "roster recovers" [] (error_messages (read ()));
+  Alcotest.(check (list string)) "node recovers" [] (error_messages (read_node ()))
 
 let test_keepers_roster_rows_ownership_pagination_and_admin_candle_gate () =
   with_workspace @@ fun ~base_path ~config ->

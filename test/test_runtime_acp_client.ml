@@ -7295,7 +7295,8 @@ let test_layer3_policy_mode_redaction_and_oauth_security () =
             ; total_tokens = Some 7870
             }) -> ()
      | _ -> fail "expected camelCase _meta Usage_updated fields");
-    (* 7. Explicit oauth_source fails closed when missing, world-readable, or symlink *)
+    (* 7. Explicit oauth_source fails closed when world-readable or a symlink. One that
+       is not there is a client nobody logged in to, which the next account answers for. *)
     let world_oauth = Filename.concat canonical_tmp "world-oauth.json" in
     Out_channel.with_open_text world_oauth (fun oc -> output_string oc "{}");
     Unix.chmod world_oauth 0o644;
@@ -7304,7 +7305,7 @@ let test_layer3_policy_mode_redaction_and_oauth_security () =
     Eio_main.run (fun env ->
       let clock = Eio.Stdenv.clock env in
       let proc_mgr = Runtime_acp_client.foreground_process_mgr ~clock ~grace_seconds:1.0 () in
-      let check_oauth_rejected label path =
+      let start_error label path =
         Eio.Switch.run (fun sw ->
           let cfg =
             { (Runtime_acp_client.default_config ~driver:Antigravity ~cwd:iso_cwd) with
@@ -7314,14 +7315,25 @@ let test_layer3_policy_mode_redaction_and_oauth_security () =
             }
           in
           match Runtime_acp_client.start ~sw ~proc_mgr ~clock ~fs:(Eio.Stdenv.fs env) ~config:cfg () with
-          | Error (Runtime_acp_client.Invalid_config _) -> ()
-          | Error err ->
-            failf "%s expected Invalid_config, got %s" label (Runtime_acp_client.error_to_string err)
+          | Error err -> err
           | Ok client ->
             Runtime_acp_client.close client;
             failf "%s unexpectedly succeeded" label)
       in
-      check_oauth_rejected "missing oauth_source" (Filename.concat canonical_tmp "missing-oauth");
+      let check_oauth_rejected label path =
+        match start_error label path with
+        | Runtime_acp_client.Invalid_config _ -> ()
+        | err ->
+          failf "%s expected Invalid_config, got %s" label (Runtime_acp_client.error_to_string err)
+      in
+      let logged_out =
+        start_error "missing oauth_source" (Filename.concat canonical_tmp "missing-oauth")
+      in
+      (match Keeper_acp_runtime.For_testing.acp_error_to_core_error logged_out with
+       | Agent_core.Error.Provider (Llm_provider.Error.AuthError _) -> ()
+       | error ->
+         failf "a missing login is an authentication error, got %s"
+           (Agent_core.Error.to_string error));
       check_oauth_rejected "0644 oauth_source" world_oauth;
       check_oauth_rejected "symlink oauth_source" symlink_oauth))
 ;;

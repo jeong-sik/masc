@@ -93,6 +93,9 @@ val error_of_undeclared_seats :
   exact_lane_cli_slot_seats_undeclared -> Runtime_toml.parse_error
 (** The gap at the key to add: the account's own [max-concurrent]. *)
 
+val error_of_absent_deadline : exact_slot_body_deadline_gap -> Runtime_toml.parse_error
+(** The gap at the key to add: the account's own [exact-body-timeout-s]. *)
+
 (** Why [\[runtime\].spare] names nothing an operator Keeper turn can walk.
     The spare is looked up among the declared [\[runtime.lanes\]] first, so
     each case below is an id no conversation lane has. *)
@@ -104,6 +107,21 @@ type spare_lane_refusal =
   | Spare_names_runtime
       (** A runtime's id. Unlike [\[runtime\].default], the spare names a lane,
           so its candidates and their order are written in one place. *)
+
+(** What the work of an internal job or a media seat needs, and the model of
+    its step does not give. An order needs none of it. *)
+type unfit =
+  | Answer_form_unstated of string list
+    (** An internal job takes its answer in a stated form. The catalog does not
+        list the model, and the file leaves out these keys of its table. *)
+  | Service_does_no_jobs
+    (** The same for a service: no provider of the catalog says how it takes a
+        form. *)
+  | Cannot_judge of string  (** It answers, and a completion review needs more. *)
+  | Reads_no_images
+    (** The catalog, the model's table or the client says so, or an HTTP model
+        nobody describes. *)
+  | Makes_no_images  (** The same for making one. *)
 
 (** What a step asks for that its service cannot do. *)
 type step_fault =
@@ -122,6 +140,9 @@ type step_fault =
   | Request_refused of string
       (** Why no request can carry the thinking the step states, and the key
           that would let it. *)
+  | Unfit of unfit
+      (** The step could answer a Keeper, and does not do the work of the place
+          it stands in. *)
 
 type order_refusal =
   | Service_table_unknown of Runtime_service.t

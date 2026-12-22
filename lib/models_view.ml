@@ -116,13 +116,31 @@ type path =
   | Held_until of float
   | Needs_a_person
     (** It is called and refused, until someone gives the account a key, logs it
-        in or pays for it. *)
+        in or pays for it. The walk goes on to the next one. *)
+  | Ends_the_walk
+    (** The account needs a key and the file does not say where one is. The turn
+        ends there and says what to write, so nobody behind it is called. *)
+
+(* The walk's own rule says which missing key it goes past. *)
+let without_a_key (runtime : Runtime_instance.t) =
+  match runtime.execution with
+  | Runtime_execution.Claude_code _ | Codex_app_server _ | Acp _ -> Needs_a_person
+  | Agent_core sealed ->
+    let provider_config = Runtime_account_access.api_declaration sealed in
+    (match Runtime_instance.validate_dispatch_credential ~provider_config runtime with
+     | Ok () -> Needs_a_person
+     | Error refusal ->
+       if
+         Keeper_turn_driver_try_runtime.candidate_access_should_try_next
+           (Runtime_instance.dispatch_credential_error_to_core_error refusal)
+       then Needs_a_person
+       else Ends_the_walk)
+;;
 
 let path_of ~now (runtime : Runtime_instance.t) (standing : Standing.standing) =
   match standing.st_state, standing.st_cause with
-  | ( Laws.Blocked_account
-    , Some (Laws.Cause_key_missing | Cause_credential | Cause_payment | Cause_request) ) ->
-    Needs_a_person
+  | Laws.Blocked_account, Some Laws.Cause_key_missing -> without_a_key runtime
+  | Blocked_account, Some (Cause_credential | Cause_payment | Cause_request) -> Needs_a_person
   | ( Blocked_account
     , (Some (Cause_rate | Cause_window | Cause_provider | Cause_connection) | None) )
   | (Verified | Unverified | Blocked | Deferred), (Some _ | None) ->
@@ -173,22 +191,15 @@ let standing_of readings id =
   Option.map (fun reading -> reading.now.Standing.standing) (Hashtbl.find_opt readings id)
 ;;
 
-let paths readings ids =
+(* A stated time that has passed by [now] holds nobody back. *)
+let paths ~now readings ids =
+  let by_now = function
+    | Held_until until when until <= now -> Callable
+    | (Held_until _ | Callable | Needs_a_person | Ends_the_walk) as path -> path
+  in
   List.filter_map
-    (fun id -> Option.map (fun { path; _ } -> id, path) (Hashtbl.find_opt readings id))
+    (fun id -> Option.map (fun { path; _ } -> id, by_now path) (Hashtbl.find_opt readings id))
     ids
-;;
-
-(* When nobody of [ids] answers, the first time one is called again. *)
-let resumption readings ids =
-  List.filter_map
-    (function
-      | _, Held_until until -> Some until
-      | _, (Callable | Needs_a_person) -> None)
-    (paths readings ids)
-  |> function
-  | [] -> None
-  | first :: rest -> Some (List.fold_left Float.min first rest)
 ;;
 
 let quota_scope_of { runtime; _ } = Some (Runtime_instance.quota_scope_of_runtime runtime)
@@ -206,41 +217,62 @@ let walk_from_the_first ~now readings ids =
   |> List.map (fun { runtime; _ } -> runtime.id)
 ;;
 
-(* The one of [ids] that answers a walk that takes them in this order. An
-   account that refuses it makes it put the rest in order again with [walk]. An
-   account it waits for is not called, so it changes nothing. *)
-let rec answering readings ~walk ids =
-  match paths readings ids with
-  | [] -> None
-  | (id, Callable) :: _ -> Some id
-  | (_, Held_until _) :: rest -> answering readings ~walk (List.map fst rest)
-  | (_, Needs_a_person) :: rest -> answering readings ~walk (walk (List.map fst rest))
-;;
-
-(* An internal job reads no failure, and does not call an account before the
-   time its provider stated. *)
+(* An internal job reads no failure, does not call an account before the time
+   its provider stated, and goes on past one that names no key. *)
 let walk_of_a_job ~now readings ids =
+  let is_passed { path; _ } =
+    match path with
+    | Ends_the_walk -> true
+    | Callable | Held_until _ | Needs_a_person -> false
+  in
   let { Runtime_candidate_standing.walk; held = _ } =
     List.filter_map (Hashtbl.find_opt readings) ids
+    |> List.filter (fun reading -> not (is_passed reading))
     |> Runtime_candidate_standing.order_exact ~now ~quota_scope_of ~candidate_backpressure_of
   in
   List.map (fun { runtime; _ } -> runtime.id) walk
 ;;
 
-(* Which of [positions] a walk that starts now is answered at, and when nobody
-   answers, the first time one of them is called again. *)
-let answer_of readings ~walk positions =
-  let ids = List.map (fun (position : position) -> position.runtime_id) positions in
-  let answers_now =
-    Option.bind
-      (answering readings ~walk (walk ids))
-      (fun id ->
-         List.find_opt (fun (position : position) -> String.equal position.runtime_id id) positions)
+(* The one of [ids] that answers a walk that takes them in this order. An
+   account that refuses it makes it put the rest in order with [again]. An
+   account it waits for is not called, so it changes nothing. *)
+let rec answering ~now readings ~again ids =
+  match paths ~now readings ids with
+  | [] | (_, Ends_the_walk) :: _ -> None
+  | (id, Callable) :: _ -> Some id
+  | (_, Held_until _) :: rest -> answering ~now readings ~again (List.map fst rest)
+  | (_, Needs_a_person) :: rest ->
+    answering ~now readings ~again (again ~now (List.map fst rest))
+;;
+
+(* Who of [ids] answers a walk that starts now, or else the first of the stated
+   times at which one is answered. [start] is the order a walk that starts then
+   takes them in. *)
+let answered ~now readings ~start ~again ids =
+  let at now = answering ~now readings ~again (start ~now ids) in
+  match at now with
+  | Some id -> Some id, None
+  | None ->
+    let stated =
+      List.filter_map
+        (function
+          | _, Held_until until -> Some until
+          | _, (Callable | Needs_a_person | Ends_the_walk) -> None)
+        (paths ~now readings ids)
+      |> List.sort_uniq Float.compare
+    in
+    None, List.find_opt (fun until -> Option.is_some (at until)) stated
+;;
+
+(* The same of [positions]. *)
+let answer_of ~now readings ~walk positions =
+  let answers, resumes_at =
+    List.map (fun (position : position) -> position.runtime_id) positions
+    |> answered ~now readings ~start:walk ~again:walk
   in
-  ( answers_now
-  , match answers_now with
-    | Some _ -> None
-    | None -> resumption readings ids )
+  ( Option.bind answers (fun id ->
+      List.find_opt (fun (position : position) -> String.equal position.runtime_id id) positions)
+  , resumes_at )
 ;;
 
 let refusal_in refusals ~place ~step =
@@ -319,7 +351,7 @@ let order_view ~now ~step_of ~fusion_seats_of readings (order : Runtime_schema.o
   let steps = List.mapi (step_of ~place:(Runtime_schema.Order order.id)) order.steps in
   let positions = positions_of steps in
   let answers_now, resumes_at =
-    answer_of readings ~walk:(walk_from_the_first ~now readings) positions
+    answer_of ~now readings ~walk:(walk_from_the_first readings) positions
   in
   ( { name = order.id
     ; context_limit = order.max_context
@@ -385,7 +417,7 @@ let job_view ~now ~step_of ~called readings (job : Runtime_schema.exact_output_l
     positions_of steps
     |> List.filter (fun (position : position) ->
       Option.fold called ~none:false ~some:(List.mem position.runtime_id))
-    |> answer_of readings ~walk:(walk_of_a_job ~now readings)
+    |> answer_of ~now readings ~walk:(walk_of_a_job readings)
   in
   { name
   ; required = is_required job.owner
@@ -434,13 +466,25 @@ let job_views ~now ~step_of readings settings =
     (jobs_of settings)
 ;;
 
+(* A seat calls the first account that is on, and no other after it. The ones
+   that are off are shown, as in an order. *)
+let without_uncalled runtime_id (step : step) =
+  let is_shown (call : call) =
+    (not call.enabled) || Option.equal String.equal runtime_id (Some call.runtime_id)
+  in
+  { step with calls = List.filter is_shown step.calls }
+;;
+
 let seat_views ~step_of (media : Runtime_schema.media_overrides) =
   List.filter_map
     (fun seat ->
        steps_shown (Runtime_schema.models_of_seat media seat)
        |> Option.map (fun steps ->
-         let steps = List.mapi (step_of ~place:(Runtime_schema.Seat seat)) steps in
-         { seat; step = List.nth_opt steps 0 }))
+         { seat
+         ; step =
+             List.nth_opt (List.mapi (step_of ~place:(Runtime_schema.Seat seat)) steps) 0
+             |> Option.map (without_uncalled (Runtime_schema.runtime_of_seat media seat))
+         }))
     Runtime_schema.all_of_media_seat
 ;;
 
@@ -475,7 +519,7 @@ let place_in positions ~order ~spare id =
 let turn_start ~now ~snapshot ~spare ~readings ~positions ~keeper_name order =
   let spill = Runtime.spill_of_keeper ~keeper_name in
   let place = place_in positions ~order ~spare in
-  let walked, declared =
+  let walk ~now =
     match
       Keeper_turn_driver.assignment_walk_order
         ~now
@@ -490,19 +534,32 @@ let turn_start ~now ~snapshot ~spare ~readings ~positions ~keeper_name order =
          | `Lane lane -> Runtime_lane.walk_ids (Runtime.lane_walk ~keeper_name ~spill lane)
          | `Unavailable _ | `Missing -> walk.declared) )
   in
-  (* After a refusal every mark sends its account back, the Keeper's own too. *)
-  let next = answering readings ~walk:(walk_from_the_first ~now readings) walked in
+  let _, declared = walk ~now in
+  let next, resumes_at =
+    answered
+      ~now
+      readings
+      ~start:(fun ~now (_ : string list) -> fst (walk ~now))
+      (* After a refusal every mark sends its account back, the Keeper's own too. *)
+      ~again:(walk_from_the_first readings)
+      declared
+  in
+  let ends_the_walk id =
+    match Hashtbl.find_opt readings id with
+    | Some { path = Ends_the_walk; _ } -> true
+    | Some { path = Callable | Held_until _ | Needs_a_person; _ } | None -> false
+  in
   let rec before = function
     | [] -> []
     | id :: rest ->
-      if Option.fold next ~none:false ~some:(String.equal id) then [] else id :: before rest
+      (match next with
+       | Some next when String.equal next id -> []
+       | None when ends_the_walk id -> [ id ]
+       | Some _ | None -> id :: before rest)
   in
   { order
   ; next = Option.bind next place
-  ; resumes_at =
-      (match next with
-       | Some _ -> None
-       | None -> resumption readings walked)
+  ; resumes_at
   ; skipped =
       List.filter_map
         (fun id ->

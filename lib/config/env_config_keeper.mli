@@ -577,6 +577,18 @@ end
 
 (** {1 Peer artifact handoff} *)
 
+module KeeperResultFilter : sig
+  val memory_bytes_env : string
+  val memory_bytes_toml_key : string
+  val memory_bytes : unit -> int
+  val fuel_env : string
+  val fuel_toml_key : string
+  val fuel : unit -> int
+  val concurrent_env : string
+  val concurrent_toml_key : string
+  val concurrent : unit -> int
+end
+
 module KeeperPeerArtifact : sig
   val max_bytes_env : string
   val max_bytes_toml_key : string

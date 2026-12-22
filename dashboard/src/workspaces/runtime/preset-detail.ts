@@ -361,7 +361,7 @@ function Body({ show, catalog }: { show: PresetShow; catalog: PromptCatalog | nu
           ${l.steps === null
             ? html`<div style=${noteStyle}>기본 순서를 따릅니다.</div>`
             : html`
-              <ol className="mono" style=${{ ...noteStyle, margin: 0, paddingLeft: 'var(--sp-4)', overflowWrap: 'anywhere' }}>
+              <ol className="mono" style=${{ ...noteStyle, margin: 0, paddingLeft: 'var(--sp-5)', overflowWrap: 'anywhere' }}>
                 ${l.steps.map((step, index) => html`<li key=${index}>${stepWords(step)}</li>`)}
               </ol>
             `}

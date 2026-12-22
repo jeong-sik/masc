@@ -1,9 +1,10 @@
 (** What the loader can say about the steps of the file once the catalog and
     their runtimes are at hand: whether each step names a service that exists,
-    a model whose window somebody states, and thinking the model takes. Every
-    step at fault is named, not the first, and one of a job that is off is
-    judged like any other. A job that is on also needs an account that is on for
-    one of its steps.
+    a model whose window somebody states, thinking the model takes, and a model
+    that does the work of the place ({!Runtime_step_fitness}). Every step at
+    fault is named, not the first, and one of a job that is off is judged like
+    any other. A job that is on also needs an account that is on for one of its
+    steps.
 
     [runtimes] are the ones that are on. A step whose service has no account yet
     is still judged on its service, its window and the efforts somebody lists.
@@ -46,29 +47,33 @@ type passed =
   { refusals : Runtime_config_error.order_refusal list
     (** What this build's catalog refuses. A job nobody answers is not here:
         its accounts are off in the file, whichever build reads it. *)
-  ; runtime_ids : string list  (** What the refused steps ask for. *)
+  ; runtime_ids : string list
+    (** What the steps ask for that no place can call. What is only wrong for
+        the work of its own place is not here, since another may call it. *)
+  ; jobs : Runtime_schema.exact_output_lane_decl list
+    (** The jobs of the file, each without the calls that do not do its work: a
+        step of its own with a refusal, and what the default order it follows
+        has for others. *)
   }
 
-val nothing_passed : passed
+val nothing_passed : Runtime_schema.config -> Runtime_instance.t list -> passed
 
 val pass_over :
   Runtime_schema.config ->
   Runtime_instance.t list ->
-  ( passed
-  , (Runtime_schema.step_place * Runtime_config_error.order_refusal list) list )
-  result
+  (passed, (string * Runtime_config_error.order_refusal list) list) result
 (** The same faults, for a server that comes up: its build can have a catalog
     that refuses a step the last one took, and the other steps still answer. An
-    error only when an order or a media seat is left with no step to call: each
-    such place, with its refusals. A job left with none is unavailable by
+    error only when an order is left with no step to call: each such order, with
+    its refusals. A job or a media seat left with none is unavailable by
     itself. *)
 
 (** Why a save stops. *)
 type stop =
   | More_faults of Runtime_config_error.order_refusal list
-  | Emptied of (Runtime_schema.step_place * Runtime_config_error.order_refusal list) list
+  | Orders_emptied of (string * Runtime_config_error.order_refusal list) list
     (** The file had these faults already. What the save takes away, an account
-        say, was all the place had left to call. *)
+        say, was all the order had left to call. *)
 
 val stop_refusals : stop -> Runtime_config_error.order_refusal list
 

@@ -58,7 +58,7 @@ let with_lane_config ?(runtime_text = runtime_toml) f =
   let path = Filename.concat root "runtime.toml" in
   Fs_compat.save_file path runtime_text;
   Runtime.init_default ~config_path:path |> require_ok "runtime initialization";
-  Server_runtime_bootstrap.For_testing.configure_exact_output_registry ~config_root:root ();
+  Server_runtime_bootstrap.publish_exact_output_registry ();
   let registry = Registry.current () |> require_ok "published registry" in
   let resolved =
     Registry.resolve_lane registry ~lane_id:"board_attention_exact"

@@ -10,19 +10,19 @@
 (* Directory Creation (no lock)                                     *)
 (* ================================================================ *)
 
-(* [ensure_dir] held one process-wide Eio mutex while it
-   checked that a cached directory still existed. The check is a stat that
-   eio_posix runs on a system thread, so the holder suspended inside the
-   lock and every other caller, on every domain, queued behind the slowest
-   stat. [keeper_meta_path] ensures [.masc/keepers] on every Keeper meta
-   read; on 2026-10-28 fibers waited 2,972 s on that mutex in 180 s, up to
-   45 s for one wait, and [gate/keepers] spent 95% of its wall time waiting.
+(* Every call checks the directory itself, so one removed outside is made
+   again. There is no lock: with one process-wide mutex around the check, all
+   callers queued behind the slowest one, and on 2026-10-28 fibers waited
+   2,972 s for it in 180 s. [mkdir_p] accepts a directory that already exists,
+   so two callers racing on one path only check twice.
 
-   It now takes no lock and keeps no cache. A cached path was stat'ed on
-   every call anyway, so a directory removed outside would be made again;
-   one stat per call is what an existing directory costs now. [mkdir_p]
-   accepts a directory that already exists, so two callers racing on one
-   path only stat twice. *)
+   The check runs on the calling thread. [keeper_meta_path] ensures
+   [.masc/keepers] on every Keeper meta read, so a walk over the fleet asks
+   once for each Keeper, about directories the kernel has at hand. Both ways
+   were timed on 2026-12-22 on the machine the server runs on (M3 Max, load
+   320): 6,000 calls of [Sys.file_exists] took 1.5 us at the median and 2.7 us
+   at the 90th percentile; 6,465 file checks through [Eio.Path], which wait on
+   a system thread for the domain's runtime lock, took 0.6 ms and 57 ms. *)
 let note_ensure_dir_failure ~site path =
   Otel_metric_store.inc_counter
     Keeper_metrics.(to_string FsFailures)
@@ -30,7 +30,7 @@ let note_ensure_dir_failure ~site path =
     ()
 
 let ensure_dir (path : string) : string =
-  if Fs_compat.file_exists path
+  if Sys.file_exists path
   then path
   else
     match Fs_compat.mkdir_p path with

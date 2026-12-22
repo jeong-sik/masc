@@ -35,6 +35,7 @@ type t =
   | Vision
   | Generated_media
   | Peer_artifact
+  | Result_filter
   | Attachments
   | Maintenance
   | Operator
@@ -97,6 +98,7 @@ let key = function
   | Vision -> "vision"
   | Generated_media -> "generated_media"
   | Peer_artifact -> "peer_artifact"
+  | Result_filter -> "result_filter"
   | Attachments -> "attachments"
   | Maintenance -> "maintenance"
   | Operator -> "operator"

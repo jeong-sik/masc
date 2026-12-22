@@ -87,7 +87,7 @@ steps = [{ service = "own", model = "small" }]
 let jobs_table =
   {|[runtime.exact_output_lanes.librarian_exact]
 steps = [
-  { service = "own", model = "small", temperature = 0.2 },
+  { service = "own", model = "small", provider-only = ["one-host"] },
   { service = "own", model = "large" },
 ]
 
@@ -121,7 +121,8 @@ let jobs =
   let author = Runtime_schema.addon_lane ~declaration_id:"team.quiz" ~output:"author" in
   [ job
       (Builtin Librarian)
-      ~steps:[ step "own" "small" ~request:[ "temperature", Fraction 0.2 ]; step "own" "large" ]
+      ~steps:
+        [ step "own" "small" ~request:[ "provider-only", Texts [ "one-host" ] ]; step "own" "large" ]
   ; job (Builtin Verifier) ~enabled:false
   ; job (Builtin Hitl_auto_judge) ~max_output_tokens:4096
   ; job (Addon (Result.get_ok author)) ~steps:[ step "own" "large" ]

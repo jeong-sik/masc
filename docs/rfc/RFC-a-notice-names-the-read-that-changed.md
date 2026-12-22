@@ -429,7 +429,7 @@ TUI: `dashboard_observation` 프레임의 모르는 topic 을 다른 디코드 �
 | `Keeper Event_queue`, `Waiting_inventory (Event_queue \| Chat_operation)` | 같음 | `keeper_queue`(K) | 서버의 REST composite 캐시(§3.5). 대시보드는 예약 쪽·이력(`schedules`)이 따른다. 예약 쪽은 Workspace 읽기라 그 Keeper 를 읽을 수 없는 사람은 이 알림을 받지 않는다. 예약된 깨움이 큐에서 움직이면 서버가 Workspace `scheduled_automation` 도 낸다(`server_keeper_event_queue_broadcast.ml:29-41`). 그 알림이 예약 증거를 바꾸는 큐 변경을 모두 덮는지 확인한 뒤 이 줄을 뺀다(L7) |
 | `Keeper Waiting_inventory (Approval_count \| Approval_detail)` | 같음 | `gate_queue`(W) | ④ `DashboardGateQueueQuery` |
 | `Gate Approvals` (`approval:*`) | `gate`, `gate_tool_events` | `gate_queue`, `gate_tool_events` | ④ |
-| `Keeper_approval_audit` | `keeper_composite`(K), `gate`·`gate_tool_events`·`telemetry`(W) | `gate` 자리만 `gate_queue` | ④ |
+| `Keeper_approval_audit` | `keeper_composite`(K), `gate`·`gate_tool_events`·`telemetry`(W) | `gate` 자리만 `gate_queue`. `Gate_allowed` 는 `gate_queue` 를 내지 않는다 | ④ |
 | 외부 활동 Gate 라벨(직접 커밋, `external_activity_capture.ml:29`) | `gate` | `gate_queue` | ④ |
 | `Gate Rules` | `gate`, `gate_tool_events` | `gate_policy`, `gate_tool_events` | Gate 화면(`dashboard-gate-read.ts:170`) |
 | `Gate Mode`, `Gate External_mode` | `gate`, `gate_tool_events` | `gate_policy`, `gate_queue`, `gate_tool_events` | Gate 화면, ④ |
@@ -442,6 +442,7 @@ TUI: `dashboard_observation` 프레임의 모르는 topic 을 다른 디코드 �
 - `keeper_composite` 는 이 층에서 그대로 둔다. L3 이 정한다.
 - 규칙과 두 모드를 `gate_policy` 하나로 묶을지는 §9-5 다. 표는 묶는 쪽으로 적었다.
 - `keeper_queue` 는 만든다. composite 는 대기열 깊이를 담고, REST composite 캐시는 알림 이름으로 비운다(§3.5). 이름이 없으면 그 캐시가 대기열 변경 뒤 TTL 동안 낡는다.
+- `Gate_allowed` 는 기다림 없이 허용한 호출의 기록이다. 대기열에 들어가지 않고, 결정 이력은 `Resolved` 만 싣는다. 도구 호출마다 쓰이므로 `gate_queue` 를 내면 호출마다 대기열을 다시 읽는다.
 - `gate_queue` 는 Workspace 다. 대기열은 Keeper 를 가리지 않고 한 목록으로 읽는다(`dashboard-gate-read.ts:141-167`).
 - Keeper scope 이름은 그 Keeper 를 볼 수 없는 사람에게 가지 않는다(§2.1 의 3). 지금 `gate`(W)는 Workspace 사건이라 Keeper 가시성 검사를 받지 않는다(`workspace_dataset_event.ml:293-298`).
 - 같은 커밋이 `approval:*` 와 대기열 승인 종류를 함께 내면 둘 다 `gate_queue`(W) 가 된다. key 가 같아서 둘이 함께 대기 중이면 하나로 합쳐진다(`server_workspace_invalidation.ml:1-25`).

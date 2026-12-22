@@ -10,18 +10,18 @@ let init_fixture_runtime base_path =
   Out_channel.with_open_bin path (fun output -> output_string output {|
 version = 1
 [runtime]
-default = "test_provider.test_model"
+default = "main"
 [providers.test_provider]
 display-name = "Test Provider"
 protocol = "openai-compatible-http"
 endpoint = "http://127.0.0.1:1"
-[models.test_model]
-api-name = "test-model"
+max-concurrent = 1
+[runtime.orders.main]
+steps = [{ service = "test_provider", model = "test_model" }]
+[runtime.services.test_provider.models.test_model]
 max-context = 8192
 tools-support = true
 streaming = true
-[test_provider.test_model]
-max-concurrent = 1
 |});
   match Runtime.init_default ~config_path:path with
   | Ok () -> () | Error detail -> failf "fixture Runtime.init_default failed: %s" detail

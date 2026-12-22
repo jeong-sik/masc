@@ -92,7 +92,7 @@ let with_registry runtime_text f =
   let path = Filename.concat root "runtime.toml" in
   Fs_compat.save_file path runtime_text;
   init_runtime path;
-  Server_runtime_bootstrap.For_testing.configure_exact_output_registry ~config_root:root ();
+  Server_runtime_bootstrap.publish_exact_output_registry ();
   f ~root (Registry.current () |> require_ok "published registry")
 
 let schema = `Assoc [ "type", `String "object" ]

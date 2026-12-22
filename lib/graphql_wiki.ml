@@ -42,8 +42,7 @@ let load_wiki_page_node ~base_path slug =
   | Error
       ((Wiki_detail_page.Unreadable _ | Wiki_detail_page.Unavailable _) as
        refused) ->
-      Graphql_node_ref.Failed
-        (Gql_field_error.message_of_field_error (wiki_page_error refused))
+      Graphql_node_ref.Failed (wiki_page_error refused)
 
 let map_connection_nodes (f : 'a -> 'b)
     (conn : 'a Graphql_relay_connection.connection) :

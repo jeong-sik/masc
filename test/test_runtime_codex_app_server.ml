@@ -8255,55 +8255,42 @@ let turn_units lines =
   List.rev units
 ;;
 
-(* The byte offset at which each whole line of [raw] starts, by its number
-   from 1. *)
-let line_starts raw =
-  let rec go number offset starts =
-    match String.index_from_opt raw offset '\n' with
-    | None -> List.rev starts
-    | Some stop -> go (number + 1) (stop + 1) ((number, offset) :: starts)
-  in
-  go 1 0 []
-;;
-
 (* One official-client file against the units of the turn log. The bytes of a
    unit hold the lines that name its turn, every one of them and no other
    line, and the last unit ends where the file ends. Returns how many lines
    each unit holds. *)
 let official_client_lines_in_units ~session_dir file ~bytes units =
   let path = Keeper_turn_fragments.path ~session_dir file in
-  let raw = if Sys.file_exists path then Fs_compat.load_file path else "" in
-  let starts = line_starts raw in
+  let length = Option.value (Fs_compat.file_size path) ~default:0 in
   let lines =
-    match Keeper_turn_fragments.read ~session_dir file with
+    match Keeper_turn_fragments.read ~session_dir ~from:0 file with
     | Ok lines -> lines
     | Error detail -> fail detail
   in
   let by_turn = Keeper_turn_fragments.group_by_turn lines in
   (match List.rev units with
    | (_, _, last) :: _ ->
-     check int "the last unit ends where the file ends" (String.length raw) (bytes last)
+     check int "the last unit ends where the file ends" length (bytes last)
    | [] -> fail "the turn log ends no unit");
   List.map
     (fun (turn_ref, from, through) ->
        let named = Ids.Turn_ref.to_string turn_ref in
        let in_unit =
          List.filter
-           (fun (number, (_ : (Keeper_turn_fragments.line, Keeper_turn_fragments.read_error) result)) ->
-              let start = List.assoc number starts in
+           (fun (start, (_ : (Keeper_turn_fragments.line, Keeper_turn_fragments.read_error) result)) ->
               start >= bytes from && start < bytes through)
            lines
        in
        List.iter
-         (fun (number, line) ->
+         (fun (start, line) ->
             match line with
             | Ok (Keeper_turn_fragments.Fragment fragment) ->
               check string
-                (Printf.sprintf "line %d lies in the unit of the turn it names" number)
+                (Printf.sprintf "the line at %d lies in the unit of the turn it names" start)
                 named
                 (Ids.Turn_ref.to_string (Keeper_turn_fragments.fragment_turn_ref fragment))
             | Ok Keeper_turn_fragments.Untagged ->
-              fail (Printf.sprintf "line %d of the unit of %s names no turn" number named)
+              fail (Printf.sprintf "the line at %d of the unit of %s names no turn" start named)
             | Error error -> fail (Keeper_turn_fragments.read_error_to_string error))
          in_unit;
        check int

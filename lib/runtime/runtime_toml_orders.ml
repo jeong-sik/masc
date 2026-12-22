@@ -57,8 +57,8 @@ let binding_value_keys =
   Number.
     [ "disable-parallel-tool-use"
     ; "cache-retention"
-    ; "provider-only"
-    ; "provider-ignore"
+    ; Runtime_toml_bindings.provider_only_key
+    ; Runtime_toml_bindings.provider_ignore_key
     ; name Max_tokens
     ; "keep-alive"
     ; name Num_ctx
@@ -82,22 +82,45 @@ let client_value_keys =
     ]
 ;;
 
-let request_value_refusals ~path (service : Runtime_service.t) fields =
-  match service with
-  | Http _ -> []
-  | Claude_code | Codex | Acp _ ->
-    List.concat_map
-      (fun (key, _) ->
-         if List.mem key request_keys && not (List.mem key client_value_keys)
-         then
-           error
-             (dotted [ path; key ])
-             (Printf.sprintf
-                "%s writes its own requests and takes no %s; leave it out of the step"
-                (Runtime_service.name service)
-                key)
-         else [])
-      fields
+(* The request of an internal job is written for its one question. Of the values
+   of a step it carries which hosts behind a router may see the prompt. *)
+let job_value_keys = Runtime_toml_bindings.[ provider_only_key; provider_ignore_key ]
+
+(* A completion review goes out like a turn of a Keeper. *)
+let values_sent (place : Schema.step_place) (service : Runtime_service.t) =
+  match place, service with
+  | (Order _ | Seat _ | Job (Builtin Verifier)), Http _ -> request_keys
+  | (Order _ | Seat _), (Claude_code | Codex | Acp _) -> client_value_keys
+  | ( Job
+        ( Builtin
+            ( Librarian | Hitl_auto_judge | Board_attention | Candle_appraiser | Librarian_memory
+            | Workspace_memory_curator )
+        | Addon _ )
+    , Http _ ) -> job_value_keys
+  | Job (Builtin _ | Addon _), (Claude_code | Codex | Acp _) -> []
+;;
+
+let request_value_refusals ~path (place : Schema.step_place) service fields =
+  let sent = values_sent place service in
+  let why key =
+    match place with
+    | Order _ | Seat _ ->
+      Printf.sprintf
+        "%s writes its own requests and takes no %s; leave it out of the step"
+        (Runtime_service.name service)
+        key
+    | Job _ ->
+      Printf.sprintf
+        "the request of an internal job is written for its one question and carries no %s; leave it \
+         out of the step"
+        key
+  in
+  List.concat_map
+    (fun (key, _) ->
+       if List.mem key request_keys && not (List.mem key sent)
+       then error (dotted [ path; key ]) (why key)
+       else [])
+    fields
 ;;
 
 let request_value ~path : Otoml.t -> (Schema.request_value, parse_error list) result = function
@@ -143,7 +166,7 @@ let reasoning_contradiction ~effort ~thinking =
   | None, (Some _ | None) -> false
 ;;
 
-let parse_step ~providers ~path value =
+let parse_step ~providers ~path place value =
   let* fields = table_fields ~path ~what:"a step" value in
   let* () = only_keys ~path (step_keys @ request_keys) fields in
   let text key message = required_non_empty_string value ~path ~key ~message in
@@ -169,7 +192,7 @@ let parse_step ~providers ~path value =
               (Runtime_service.name service)))
     | (Claude_code | Codex | Acp _), None | Http _, (Some _ | None) -> Ok ()
   in
-  let* () = no_errors (request_value_refusals ~path service fields) in
+  let* () = no_errors (request_value_refusals ~path place service fields) in
   let* () =
     if reasoning_contradiction ~effort ~thinking
     then
@@ -259,7 +282,9 @@ let parse_steps ~providers place table =
   | None | Some [] -> Error (error (dotted [ path; steps_key ]) "list the steps, one at least")
   | Some (_ :: _ as steps) ->
     partition_results
-      (List.mapi (fun index step -> parse_step ~providers ~path:(step_path place index) step) steps)
+      (List.mapi
+         (fun index step -> parse_step ~providers ~path:(step_path place index) place step)
+         steps)
 ;;
 
 (* --- Orders --- *)
@@ -310,7 +335,7 @@ let parse_seat ~providers toml seat =
     Some
       (Result.map
          (fun step -> seat, step)
-         (parse_step ~providers ~path:(place_path (Seat seat)) step))
+         (parse_step ~providers ~path:(place_path (Seat seat)) (Seat seat) step))
   | Some
       ( TomlString _ | TomlInteger _ | TomlFloat _ | TomlBoolean _ | TomlOffsetDateTime _
       | TomlLocalDateTime _ | TomlLocalDate _ | TomlLocalTime _ | TomlArray _ | TomlTableArray _ )

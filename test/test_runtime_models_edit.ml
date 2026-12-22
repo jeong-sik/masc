@@ -132,6 +132,45 @@ image_generator = "own.qwen"
 |}
 ;;
 
+(* What a job or a seat needs of a model on the server of the file is the
+   catalog's to say. *)
+let catalog =
+  {|
+[[providers]]
+id = "own"
+kind = "openai_compat"
+base_url = "https://example.invalid/v1"
+request_path = "/chat/completions"
+auth = "api-key"
+capabilities_base = "openai_chat"
+
+[[models]]
+model_id = "big/model:1"
+provider_name = "own"
+base = "openai_chat"
+max_context_tokens = 262144
+supports_image_input = true
+
+[[models]]
+model_id = "small"
+provider_name = "own"
+base = "openai_chat"
+max_context_tokens = 32768
+supports_image_input = true
+|}
+;;
+
+let with_catalog test () =
+  let previous = Llm_provider.Catalog_snapshot.current () in
+  (match Llm_provider.Model_catalog.of_toml_string ~source:"models edit" catalog with
+   | Error detail -> fail detail
+   | Ok models ->
+     (match Llm_provider.Catalog_snapshot.of_catalogs ~models:(Some models) ~providers:None with
+      | Error error -> fail (Llm_provider.Catalog_snapshot.error_to_string error)
+      | Ok snapshot -> Llm_provider.Catalog_snapshot.publish snapshot));
+  Fun.protect ~finally:(fun () -> Llm_provider.Catalog_snapshot.publish previous) test
+;;
+
 let step ?effort ?thinking ?accounts ?(request = []) service model : Schema.order_step =
   { service = Runtime_service.of_name service; model; effort; thinking; accounts; request }
 ;;
@@ -1470,8 +1509,45 @@ steps = [{ service = "codex", model = "gpt-6.2-sol" }]
      | Error (Models_refused [ Nobody_answers { place = Job (Builtin Librarian); step = Some 1 } ]) -> ()
      | Error error -> failf "one more step to wait was refused otherwise: %s" (failure error)
      | Ok _ -> fail "one more step to wait was saved");
-    let repaired = saved ~path ~read "a step somebody answers" (steps [ step "own" "small" ]) in
+    let repaired =
+      saved
+        ~path
+        ~read
+        "a step somebody answers"
+        (steps [ step "claude-code" "claude-opus-5-6" ~accounts:[ "second" ] ])
+    in
     check bool "a save does not take the answer away" true (repaired.undo = None))
+;;
+
+(* The refusal names the step, or the account that does not say what a job needs
+   of it, so a screen can point at it. *)
+let test_a_place_takes_a_model_that_does_its_work () =
+  Eio_main.run
+  @@ fun _ ->
+  with_file (with_part "exact-body-timeout-s = 120.0\n" "" file) (fun ~path ~write:_ ~read ->
+    let refusals label change =
+      match save ~path ~on:(read ()) [ change ] with
+      | Error (Models_refused refusals) -> refusals
+      | Error error -> failf "%s was refused without a place: %s" label (failure error)
+      | Ok _ -> failf "%s was saved" label
+    in
+    (match
+       refusals
+         "a painter without images"
+         (Edit.Set_media
+            { seat = Makes_images; step = Some (step "claude-code" "claude-opus-5-6") })
+     with
+     | [ Step_at_fault
+           (Step_refused { place = Seat Makes_images; index = 0; fault = Unfit Makes_no_images; _ })
+       ] -> ()
+     | others -> failf "refused otherwise: %s" (refusals_text others));
+    match
+      refusals
+        "a job on an account that waits for ever"
+        (set_job "librarian_exact" ~steps:(Some [ step "own" "small" ]))
+    with
+    | [ Deadline_missing { owner = Builtin Librarian; provider_id = "own"; slot_id = _ } ] -> ()
+    | others -> failf "refused otherwise: %s" (refusals_text others))
 ;;
 
 (* A client process starts for each call of a job, and only the operator knows
@@ -1493,12 +1569,11 @@ let test_a_job_needs_the_seats_of_its_clients () =
         (loaded (read ())).exact_output_lane_decls
     in
     (match save ~path ~on:file [ reads ~accounts:[ "first" ] () ] with
-     | Error (Models_refused [ Invalid { path; message = _ } ]) ->
-       check
-         string
-         "the account that states none, once for both of its runtimes"
-         "providers.first.max-concurrent"
-         path
+     | Error
+         (Models_refused
+           [ Count_missing { owner = Builtin Librarian; provider_id = "first"; slot_id = _ } ]) ->
+       (* Once for both of its runtimes. *)
+       ()
      | Error error -> failf "refused otherwise: %s" (failure error)
      | Ok _ -> fail "a job was given a client with no seats");
     check string "nothing is written" file (read ());
@@ -1527,11 +1602,11 @@ let () =
   run
     "runtime_models_edit"
     [ ( "changes"
-      , [ test_case "a change is taken back" `Quick test_a_change_is_taken_back
+      , [ test_case "a change is taken back" `Quick (with_catalog test_a_change_is_taken_back)
         ; test_case
             "a job and a seat go back to the same text"
             `Quick
-            test_a_job_and_a_seat_go_back_to_the_same_text
+            (with_catalog test_a_job_and_a_seat_go_back_to_the_same_text)
         ; test_case
             "a job of an add-on outlives its last word"
             `Quick
@@ -1591,6 +1666,10 @@ let () =
             test_an_undo_no_save_takes_is_not_offered
         ; test_case "a refusal says where" `Quick test_a_refusal_says_where
         ; test_case "a job may wait for its account" `Quick test_a_job_may_wait_for_its_account
+        ; test_case
+            "a place takes a model that does its work"
+            `Quick
+            (with_catalog test_a_place_takes_a_model_that_does_its_work)
         ; test_case
             "a job needs the seats of its clients"
             `Quick

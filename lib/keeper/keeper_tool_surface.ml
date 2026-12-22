@@ -119,20 +119,20 @@ let listed_names ~(config : Workspace.config) ~named ~with_declarations persiste
   in
   names, declarations
 
-(* A whole-row page can hold fewer rows than names when a listed name has no
-   metadata: such a name has nothing to put in a row. *)
+(* A listed name with no metadata has nothing to put in a row, so a
+   whole-row page can hold fewer rows than names. *)
+let whole_row ~config ~declarations name =
+  match
+    List.find_opt
+      (fun (declaration : Keeper_declared_roster.t) ->
+         Keeper_id.Keeper_name.equal declaration.name name)
+      declarations
+  with
+  | Some declaration -> Some (Keeper_roster_row.Declared declaration)
+  | None -> keeper_detail_list_row ~runtime_class:"keeper" config name
+
 let whole_rows ~config ~declarations names =
-  List.filter_map
-    (fun name ->
-       match
-         List.find_opt
-           (fun (declaration : Keeper_declared_roster.t) ->
-              Keeper_id.Keeper_name.equal declaration.name name)
-           declarations
-       with
-       | Some declaration -> Some (Keeper_roster_row.Declared declaration)
-       | None -> keeper_detail_list_row ~runtime_class:"keeper" config name)
-    names
+  List.filter_map (whole_row ~config ~declarations) names
 
 (* Equipment bypasses the metadata TTL; one immutable ledger read serves
    all rows, including failures, for this response. A short page carries no
@@ -263,6 +263,27 @@ let keeper_list_body ?observer_instance ?candle ?offset ~(config : Workspace.con
 let observer_detailed_page ?candle ?offset ~instance ~config request =
   Result.map
     (detailed_page ~observer_instance:instance ?candle ?offset ~config request)
+    (read_census config)
+
+type keeper_answer = {
+  keeper_row : Keeper_roster_row.row;
+  keeper_portrait : string -> Keeper_portrait_equipment.reading;
+}
+
+(* One Keeper's whole row, for [node(id:)]. The listed names hold each name
+   once, so the answer is one row or none. Like a named list read, it is
+   never cached. *)
+let observer_keeper ?candle ~config name =
+  Result.map
+    (fun persisted_names ->
+       let listed, declarations =
+         listed_names ~config ~named:None ~with_declarations:true persisted_names
+       in
+       Option.map
+         (fun keeper_row ->
+            { keeper_row; keeper_portrait = portrait_reader ?candle ~config () })
+         (Option.bind (List.find_opt (Keeper_id.Keeper_name.equal name) listed)
+            (whole_row ~config ~declarations)))
     (read_census config)
 
 let observer_list ?candle ?offset ~instance ~config args =

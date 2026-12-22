@@ -65,9 +65,7 @@ let test_mandatory_lanes_and_publication_fences ~clock ~mono_clock ~net ~proc_mg
     (match Runtime.init_default ~config_path:runtime_path with
      | Ok () -> ()
      | Error detail -> Alcotest.failf "runtime initialization failed: %s" detail);
-    Server_runtime_bootstrap.For_testing.configure_exact_output_registry
-      ~config_root
-      ()
+    Server_runtime_bootstrap.publish_exact_output_registry ()
   in
   require_registry_unpublished "fresh process";
   let require_missing_mandatory_lane_rejected ~lane_id content =
@@ -817,22 +815,6 @@ let test_unknown_slots_degrade_locally_and_preserve_required_lane_atomicity () =
        "unknown required slot returned the wrong typed error: %s"
        (Registry.publication_error_to_string error)
    | Ok _ -> Alcotest.fail "unknown required slot must block publication");
-  (* The same slot in a job that follows the default order was nobody's choice
-     for the job, so it stops no other job and is no fault of the file. *)
-  let main = { Runtime_schema.id = "main"; steps = []; max_context = None } in
-  (match
-     Registry.check_publication
-       ~required_lane_ids:[ required_lane ]
-       ~lanes:[ { owner = Option.get (Runtime_schema.exact_lane_owner_of_key required_lane); enabled = true; steps = Follows_default main; slot_ids = [ unknown_target ]; max_output_tokens = None; thinking = None } ]
-       snapshot
-   with
-   | Ok rejected ->
-     Alcotest.(check int) "a job that follows the default order rejects nothing" 0
-       (List.length rejected)
-   | Error error ->
-     Alcotest.failf
-       "a job that follows the default order blocked publication: %s"
-       (Registry.publication_error_to_string error));
   match Registry.current () with
   | Ok current ->
     Alcotest.(check bool)
@@ -870,9 +852,7 @@ let test_hitl_auto_judge_lane_bootstrap ~clock ~mono_clock ~net ~proc_mgr ~fs ()
     (match Runtime.init_default ~config_path:runtime_path with
      | Ok () -> ()
      | Error detail -> Alcotest.failf "runtime initialization failed: %s" detail);
-    Server_runtime_bootstrap.For_testing.configure_exact_output_registry
-      ~config_root
-      ()
+    Server_runtime_bootstrap.publish_exact_output_registry ()
   in
   write_file
     runtime_path
@@ -1137,9 +1117,7 @@ let test_repo_seed_board_attention_lane_admits () =
         previous_credentials)
     (fun () ->
        let require_published_seed label =
-         Server_runtime_bootstrap.For_testing.configure_exact_output_registry
-           ~config_root
-           ();
+         Server_runtime_bootstrap.publish_exact_output_registry ();
          let registry = current_registry label in
          List.iter
            (fun (lane : Runtime_schema.exact_output_lane_decl) ->

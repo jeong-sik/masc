@@ -1,0 +1,23 @@
+[package]
+name = "masc-result-filter"
+version = "0.1.0"
+edition = "2021"
+publish = false
+license = "MIT"
+
+[workspace]
+
+# 36 is a long-term support release of Wasmtime.
+[dependencies]
+wasmtime = { version = "36", default-features = false, features = ["std", "runtime"] }
+
+[build-dependencies]
+serde_json = "1"
+wasmtime = { version = "36", default-features = false, features = ["std", "cranelift"] }
+
+[profile.release]
+strip = true
+
+# build.rs runs the Cranelift compiler, which takes minutes unoptimized.
+[profile.release.build-override]
+opt-level = 2

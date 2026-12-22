@@ -120,8 +120,10 @@ val load_keeper_declaration_for_base_path :
   ?existing_file:(string -> bool) ->
   ?list_dir:(string -> (string list, string) result) ->
   base_path:string -> string -> (keeper_declaration, keeper_toml_load_error) result
-(** The file must have an exact directory entry. The optional filesystem
-    operations allow tests to model case-insensitive lookup and read errors. *)
+(** The file must have an exact directory entry. [list_dir] is asked for the
+    directory only when this file has changed since the last answer. The
+    optional filesystem operations allow tests to model case-insensitive lookup
+    and read errors. *)
 
 (** One projection's immutable declaration reads. Capture a new snapshot for
     each projection so edits, additions, removals, and parse/instruction errors

@@ -441,6 +441,11 @@ val thinking_request : model_spec -> bool option
     sends no thinking control at all. Every request built from a model row
     reads this, not [thinking_support]. *)
 
+val stated_thinking : model_spec -> bool option
+(** Whether a step turned thinking on or off. A step says so only where its
+    request can carry it, or the loader refuses the step. [None] when only the
+    model's own row speaks. *)
+
 (** {1 Layer 3: Binding} *)
 
 (** How long the provider keeps the request prefix it caches, declared as a
@@ -886,6 +891,9 @@ type media_overrides =
 [@@deriving show, eq]
 
 val empty_media_overrides : media_overrides
+
+val runtime_of_seat : media_overrides -> media_seat -> string option
+(** The runtime the seat calls: the one it names, or the first of its step. *)
 
 val models_of_seat : media_overrides -> media_seat -> named_models
 (** One step or one runtime id. MASC finds a model for a seat of [No_model] by

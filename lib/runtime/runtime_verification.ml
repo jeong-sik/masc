@@ -585,6 +585,9 @@ let verify ~secure_random ~sw ~net ~mgr ~clock ?fs ~cwd ~cwd_path ~timeout_s ~ac
                  Error (Unavailable (Client_not_started (Runtime_acp_client.error_to_string err)))
                | Runtime_acp_client.Invalid_config _ as err ->
                  Error (Unavailable (Invalid_configuration (Runtime_acp_client.error_to_string err)))
+               | Runtime_acp_client.Login_missing as err ->
+                 Error
+                   (Unavailable (Client_not_authenticated (Runtime_acp_client.error_to_string err)))
                | Runtime_acp_client.Timeout _ -> Error Timed_out
                | ( Runtime_acp_client.Rpc_error { refusal; _ }
                  | Runtime_acp_client.Host_turn_failed { refusal; _ } ) as err ->

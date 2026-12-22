@@ -1125,6 +1125,38 @@ let test_official_client_recovery_required_failover_vs_last_candidate () =
     [ "agent_core", KFR.Agent_core_execution; "masc", KFR.Masc_execution ]
 ;;
 
+(* No request goes out without the key, and the next candidate has an account of
+   its own. *)
+let test_missing_key_failover_vs_last_candidate () =
+  let missing =
+    Agent_core.Error.Config (Agent_core.Error.MissingEnvVar { var_name = "PROVIDER_KEY" })
+  in
+  let undeclared =
+    Agent_core.Error.Config
+      (Agent_core.Error.CredentialUnavailable
+         { provider_id = "keyed"; carrier = Agent_core.Error.UndeclaredCredential })
+  in
+  let stops = KFR.Exhausted_visible_alive { terminal = KFR.Config_mismatch } in
+  List.iter
+    (fun (label, boundary) ->
+       let routes ~has_backup_candidates error =
+         KFR.route_of_error ~has_backup_candidates ~boundary error
+       in
+       Alcotest.check route
+         (label ^ ": with backup candidates -> Rotate_now Admission")
+         (KFR.Rotate_now { rotate = KFR.Admission })
+         (routes ~has_backup_candidates:true missing);
+       Alcotest.check route
+         (label ^ ": last candidate -> Exhausted_visible_alive Config_mismatch")
+         stops
+         (routes ~has_backup_candidates:false missing);
+       Alcotest.check route
+         (label ^ ": an account that declares no key -> Exhausted_visible_alive Config_mismatch")
+         stops
+         (routes ~has_backup_candidates:true undeclared))
+    [ "agent_core", KFR.Agent_core_execution; "masc", KFR.Masc_execution ]
+;;
+
 (* P1-5: Retry-After hints above max_retry_after_s (including misparsed Unix
    timestamps) clamp cleanly to max_retry_after_s instead of parking forever. *)
 let test_retry_after_hint_clamps_to_max_retry_after_s () =
@@ -1205,6 +1237,10 @@ let () =
             "P0-4 official_client_recovery_required rotates only with backup candidates"
             `Quick
             test_official_client_recovery_required_failover_vs_last_candidate
+        ; Alcotest.test_case
+            "a missing key rotates only with backup candidates"
+            `Quick
+            test_missing_key_failover_vs_last_candidate
         ; Alcotest.test_case
             "P1-5 retry_after_hint clamps to max_retry_after_s"
             `Quick

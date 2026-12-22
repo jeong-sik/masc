@@ -42,36 +42,6 @@ let config_load_failure_diagnostic ~detail =
      Fix the configuration above or move the file aside. Run masc runtime-verify <RUNTIME_ID> to re-check a model connection afterwards."
     detail
 
-let load_exact_output_lane_declarations ?config_path ?config_root () =
-  let runtime_config_path =
-    match config_path, config_root with
-    | Some path, _ -> Some path
-    | None, Some config_root ->
-      let path =
-        Filename.concat config_root Config_dir_resolver.runtime_toml_filename
-      in
-      if Sys.file_exists path then Some path else None
-    | None, None -> Runtime.config_path ()
-  in
-  match runtime_config_path with
-  | None ->
-    raise
-      (Env_config_core.Config_error
-         "exact-output registry: runtime.toml path is unavailable")
-  | Some config_path ->
-    (match Runtime_toml.parse_file config_path with
-     | Error errors ->
-       raise
-         (Env_config_core.Config_error
-            (Printf.sprintf
-               "exact-output registry: runtime config parse failed (%s): %d error(s)"
-               config_path
-               (List.length errors)))
-     | Ok (config : Runtime_schema.config) ->
-       ( config_path
-       , config.exact_output_lane_decls ))
-;;
-
 type mandatory_exact_output_lane_violation =
   | Mandatory_lane_missing of { lane_id : string }
   | Mandatory_lane_without_slots of { lane_id : string }
@@ -100,42 +70,42 @@ let mandatory_exact_output_lane_violation_to_string = function
   | Mandatory_lane_missing { lane_id } ->
     Printf.sprintf
       "lane %S is missing: name an order in [runtime].default for it to follow, \
-       or add [runtime.exact_output_lanes.%s] with a non-empty slots array \
-       (runtime ids)"
+       or add [runtime.exact_output_lanes.%s] with the services and models that \
+       do its work as steps"
       lane_id
       lane_id
   | Mandatory_lane_without_slots { lane_id } ->
     Printf.sprintf
-      "lane %S has no slots: set runtime.exact_output_lanes.%s.slots \
-       (runtime ids) to a non-empty array"
+      "lane %S names no model: write the services and models that do its work as \
+       runtime.exact_output_lanes.%s.steps"
       lane_id
       lane_id
 ;;
 
 (* Every violation goes into one error, so the first failed boot names every
    key the operator has to set. *)
-let require_explicit_mandatory_exact_output_lanes ~config_path lanes =
+let require_explicit_mandatory_exact_output_lanes lanes =
   match mandatory_exact_output_lane_violations lanes with
   | [] -> ()
   | violations ->
     raise
       (Env_config_core.Config_error
          (Printf.sprintf
-            "exact-output registry: %d mandatory lane(s) unusable in %s: %s; \
-             choose target refs or runtime ids this deployment defines; \
+            "exact-output registry: %d mandatory lane(s) unusable in runtime.toml: %s; \
+             name models this deployment has an account for; \
              existing runtime configs are never migrated automatically"
             (List.length violations)
-            config_path
             (violations
              |> List.map mandatory_exact_output_lane_violation_to_string
              |> String.concat "; ")))
 ;;
 
-(* The lanes runtime.toml declares, refused when a mandatory one is unusable,
-   and the catalog the loaded runtimes give them. Boot publishes from these;
-   the deployment preflight only asks whether it could. *)
-let exact_output_catalog_for_lanes ~config_path lanes =
-  require_explicit_mandatory_exact_output_lanes ~config_path lanes;
+(* The lanes of the loaded runtime.toml, refused when a mandatory one is
+   unusable, and the catalog the loaded runtimes give them. Boot publishes from
+   these; the deployment preflight only asks whether it could. *)
+let exact_output_lanes_and_catalog () =
+  let lanes = Runtime.jobs () in
+  require_explicit_mandatory_exact_output_lanes lanes;
   let runtimes = Runtime.get_runtimes () in
   match
     Runtime.exact_output_resolver_catalog
@@ -149,11 +119,6 @@ let exact_output_catalog_for_lanes ~config_path lanes =
       (Env_config_core.Config_error
          ("exact-output slots of the runtime table: "
           ^ Runtime_account_access.refusal_to_string refusal))
-;;
-
-let exact_output_lanes_and_catalog ?config_path ?config_root () =
-  let config_path, lanes = load_exact_output_lane_declarations ?config_path ?config_root () in
-  exact_output_catalog_for_lanes ~config_path lanes
 ;;
 
 let exact_output_resolver_snapshot (catalog : Runtime.exact_output_catalog) =
@@ -180,7 +145,8 @@ let exact_output_registry_refused detail =
   Env_config_core.Config_error ("exact-output resolver-and-lane registry: " ^ detail)
 ;;
 
-let publish_exact_output_catalog (lanes, catalog, runtimes) =
+let publish_exact_output_registry () =
+  let lanes, catalog, runtimes = exact_output_lanes_and_catalog () in
   (* Logged before the registry is published, so it is said even when
      publication fails. *)
   Runtime.warn_exact_slot_degradation catalog.Runtime.catalog_exact_slots;
@@ -206,21 +172,8 @@ let publish_exact_output_catalog (lanes, catalog, runtimes) =
       catalog.Runtime.catalog_description
 ;;
 
-let configure_exact_output_registry ?config_path ?config_root () =
-  publish_exact_output_catalog (exact_output_lanes_and_catalog ?config_path ?config_root ())
-;;
-
-let publish_exact_output_registry_from_observation (observation : Runtime.config_observation) =
-  let lanes = match Runtime_toml.parse_string observation.source_text with
-    | Ok (config : Runtime_schema.config) -> config.exact_output_lane_decls
-    | Error errors -> raise (Env_config_core.Config_error
-        (Printf.sprintf "exact-output registry: runtime config observation parse failed (%s): %d error(s)"
-          observation.path (List.length errors))) in
-  publish_exact_output_catalog (exact_output_catalog_for_lanes ~config_path:observation.path lanes)
-;;
-
-let check_exact_output_registry ?config_root () =
-  let lanes, catalog, runtimes = exact_output_lanes_and_catalog ?config_root () in
+let check_exact_output_registry () =
+  let lanes, catalog, runtimes = exact_output_lanes_and_catalog () in
   let resolver_snapshot = exact_output_resolver_snapshot catalog in
   match
     Runtime_exact_output_registry.check_publication
@@ -275,13 +228,7 @@ let create_domain_pools ~sw ~domain_mgr ~shared ~read =
   , Domain_pool.create ~sw ~domain_count:read domain_mgr )
 ;;
 
-let publish_exact_output_registry_from_file ~config_path =
-  configure_exact_output_registry ~config_path ()
-;;
-
 module For_testing = struct
-  let configure_exact_output_registry ?config_root () =
-    configure_exact_output_registry ?config_root ()
   let mandatory_exact_output_lane_violations = mandatory_exact_output_lane_violations
 
   let require_explicit_mandatory_exact_output_lanes =
@@ -1233,8 +1180,8 @@ let initialize_owner_state_blocking
           ~runtime_config_path:runtime_config_observation.Runtime.path
           ~source_text:runtime_config_observation.Runtime.source_text)));
   (match runtime_initialization, runtime_config_path with
-   | Ok _, Some path ->
-     (try configure_exact_output_registry ~config_root:(Filename.dirname path) () with
+   | Ok _, Some _ ->
+     (try publish_exact_output_registry () with
       | Env_config_core.Config_error reason ->
         Log.Server.warn
           "Exact-output authority unavailable: %s. Conversational runtime remains available. Configure internal lanes to enable affected features."
@@ -1778,7 +1725,7 @@ let resume_model_configuration () =
         Error detail
       | Ok _ ->
         let registry_published =
-          try configure_exact_output_registry ~config_root:(Filename.dirname path) (); true
+          try publish_exact_output_registry (); true
           with Env_config_core.Config_error _ -> false
         in
         let withdrawn =

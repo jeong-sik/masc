@@ -145,6 +145,7 @@ let acp_error_is_binding_rest : Runtime_acp_client.error -> bool = function
   | Runtime_acp_client.Host_turn_failed { refusal; _ } ->
     signal_refusal_is_binding_rest refusal
   | Runtime_acp_client.Invalid_config _
+  | Runtime_acp_client.Login_missing
   | Runtime_acp_client.Spawn_refused _
   | Runtime_acp_client.Protocol_error _
   | Runtime_acp_client.Timeout _
@@ -232,6 +233,7 @@ let refused_for_input_size = function
       { cause =
           Fusion_official_client.Acp_failure
             ( Runtime_acp_client.Invalid_config _
+            | Runtime_acp_client.Login_missing
             | Runtime_acp_client.Spawn_refused _
             | Runtime_acp_client.Protocol_error _
             | Runtime_acp_client.Rpc_error

@@ -2416,9 +2416,7 @@ let test_boot_reports_every_unusable_mandatory_exact_output_lane_at_once () =
          (lane_decl ~slot_ids:[ "cli.runtime" ] first
           :: List.map (fun lane_id -> lane_decl ~slot_ids:[ "provider.model" ] lane_id) rest));
     (match
-       Server_runtime_bootstrap.For_testing.require_explicit_mandatory_exact_output_lanes
-         ~config_path:"runtime.toml"
-         declared
+       Server_runtime_bootstrap.For_testing.require_explicit_mandatory_exact_output_lanes declared
      with
      | () -> fail "unusable mandatory lanes must raise Config_error"
      | exception Env_config_core.Config_error message ->

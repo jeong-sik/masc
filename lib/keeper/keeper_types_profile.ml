@@ -210,6 +210,20 @@ let materialization_defaults_of_content ~path bytes =
   Result.bind (inspect_keeper_toml_content ~path bytes) (fun (name, defaults) ->
     load_keeper_instructions_for_file ~toml_path:path ~file_name name defaults)
 
+let spelled_as_opened : bool File_version_cache.Strict.t = File_version_cache.Strict.create ()
+
+(* Whether [path]'s directory spells its name as [path] does: a file system
+   that does not tell case apart opens [Alpha.toml] at [alpha.toml]. Every load
+   of a Keeper's settings asks this, and a walk over the fleet asks it for each
+   Keeper, so the answer is kept with the file it is about: renaming a file
+   gives it a new change time. The directory's own version would not do. It
+   also holds the Keepers' memory files, and changed 27 times in the minute it
+   was watched (2026-12-22). *)
+let spelled_in_directory ~list_dir path =
+  File_version_cache.Strict.load_lstat_regular spelled_as_opened path ~decode:(fun () ->
+    list_dir (Filename.dirname path)
+    |> Result.map (List.exists (String.equal (Filename.basename path))))
+
 let load_keeper_declaration_for_base_path
     ?(existing_file = Env_config_core.existing_file)
     ?(list_dir = Safe_ops.list_dir_safe)
@@ -220,9 +234,7 @@ let load_keeper_declaration_for_base_path
   let exact_file =
     if not (existing_file keeper_toml_path)
     then Ok false
-    else
-      list_dir (Filename.dirname keeper_toml_path)
-      |> Result.map (List.exists (String.equal (Filename.basename keeper_toml_path)))
+    else spelled_in_directory ~list_dir keeper_toml_path
   in
   match exact_file with
   | Ok false -> declaration_not_found ~expected_path:keeper_toml_path name

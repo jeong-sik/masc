@@ -126,6 +126,8 @@ type refusal =
       { place : Runtime_schema.step_place
       ; step : int option
       }
+  | Count_missing of Runtime_config_error.exact_lane_cli_slot_seats_undeclared
+  | Deadline_missing of Runtime_config_error.exact_slot_body_deadline_gap
   | Step_at_fault of Runtime_config_error.order_refusal
   | Invalid of
       { path : string

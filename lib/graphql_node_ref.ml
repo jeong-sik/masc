@@ -15,6 +15,7 @@ type node_type =
   | Attachment_node
   | Repository_node
   | Published_artifact_node
+  | Keeper_node
 [@@deriving enumerate]
 
 let type_name = function
@@ -34,6 +35,7 @@ let type_name = function
   | Attachment_node -> "Attachment"
   | Repository_node -> "Repository"
   | Published_artifact_node -> "PublishedArtifact"
+  | Keeper_node -> "Keeper"
 
 module Keeper_group_ref = struct
   type t =
@@ -85,6 +87,7 @@ type node_ref =
   | Attachment of string
   | Repository of string
   | Published_artifact of string
+  | Keeper of Keeper_id.Keeper_name.t
 
 let type_of_ref = function
   | Goal _ -> Goal_node
@@ -103,6 +106,7 @@ let type_of_ref = function
   | Attachment _ -> Attachment_node
   | Repository _ -> Repository_node
   | Published_artifact _ -> Published_artifact_node
+  | Keeper _ -> Keeper_node
 
 (* A field of two columns. Each column is written as one RFC 3986 path segment,
    which holds no ['/'], so the ['/'] between them is the only one. *)
@@ -136,6 +140,7 @@ let field_of_ref = function
   | Keeper_ask { keeper_name; ask_id } -> field_of_columns keeper_name ask_id
   | Lane_addon (Ask { declaration_id; ask_id }) ->
       field_of_columns declaration_id ask_id
+  | Keeper name -> Keeper_id.Keeper_name.to_string name
 
 let separator = ':'
 
@@ -183,6 +188,9 @@ let ref_of_field node_type field =
   | Published_artifact_node ->
       if Published_artifact.valid_id field then Some (Published_artifact field)
       else None
+  | Keeper_node ->
+      Option.map (fun name -> Keeper name)
+        (Result.to_option (Keeper_id.Keeper_name.of_string field))
 
 let node_type_of_name name =
   List.find_opt
@@ -205,13 +213,13 @@ type 'a loaded =
   | Found of 'a
   | Hidden
   | Forbidden of string
-  | Failed of string
+  | Failed of Gql_field_error.t
 
 let answer_one = function
   | Found value -> Ok (Some value)
   | Hidden -> Ok None
   | Forbidden reason -> Error (Gql_field_error.Forbidden reason)
-  | Failed detail -> Error (Gql_field_error.Failed detail)
+  | Failed error -> Error error
 
 let answer_each load items =
   let rec keep kept = function
@@ -220,6 +228,6 @@ let answer_each load items =
         (match load item with
          | Found value -> keep (value :: kept) rest
          | Hidden | Forbidden _ -> keep kept rest
-         | Failed detail -> Error (Gql_field_error.Failed detail))
+         | Failed error -> Error error)
   in
   keep [] items

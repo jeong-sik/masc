@@ -371,6 +371,27 @@ let test_gate_mode_names_the_queue_read () =
     (List.mem `Gate_queue (names Server_observation_input.Rules))
 ;;
 
+(* Every tool call the Gate allows at once writes [Gate_allowed]. The call never
+   waited, so the queue read has nothing new. *)
+let test_an_allowed_call_leaves_the_queue_read_alone () =
+  let names event =
+    List.map
+      (fun (payload : Sse_event.Types.dashboard_observation_changed_payload) -> payload.topic)
+      (Broadcast.observations
+         (Server_observation_input.Keeper_approval_audit { keeper = "piano"; event }))
+  in
+  check bool "an allowed call does not name the queue read" false
+    (List.mem `Gate_queue (names Keeper_approval.Audit.Gate_allowed));
+  check bool "an allowed call names the Gate's tool events" true
+    (List.mem `Gate_tool_events (names Keeper_approval.Audit.Gate_allowed));
+  List.iter
+    (fun event ->
+      check bool
+        (Keeper_approval.Audit.event_to_string event ^ " names the queue read") true
+        (List.mem `Gate_queue (names event)))
+    Keeper_approval.Audit.[ Pending; Resolved; Summary_updated; Grant_consumed ]
+;;
+
 (* The runtime document lists lanes for the Keeper names, and nothing else
    tells its readers that the roster moved. *)
 let test_roster_change_names_the_runtime_document () =
@@ -420,6 +441,8 @@ let () = run "dashboard commit observation"
    "notice names", [
     test_case "a Gate mode change names the queue read" `Quick
       test_gate_mode_names_the_queue_read;
+    test_case "an allowed call leaves the queue read alone" `Quick
+      test_an_allowed_call_leaves_the_queue_read_alone;
     test_case "a roster change names the runtime document" `Quick
       test_roster_change_names_the_runtime_document;
     test_case "a change joins a key that still waits" `Quick

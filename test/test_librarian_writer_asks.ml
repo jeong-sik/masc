@@ -125,7 +125,7 @@ let publish fixture lane =
   (match Runtime.init_default ~config_path:path with
    | Ok () -> ()
    | Error detail -> failf "runtime initialization: %s" detail);
-  Server_runtime_bootstrap.For_testing.configure_exact_output_registry ~config_root:fixture.root ()
+  Server_runtime_bootstrap.publish_exact_output_registry ()
 ;;
 
 (* The lane value under the registry published now, as the server's watcher

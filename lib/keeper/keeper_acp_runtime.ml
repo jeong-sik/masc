@@ -156,8 +156,13 @@ let start_list_messages = function
 let hydrate_start_list ?(appended_nudges = []) ~keepers_dir ~keeper_id ~prefer_handoff messages =
   if prefer_handoff
   then (
-    match Keeper_canonical_turn_store.load_handoff_context ~keepers_dir ~keeper_id with
-    | Ok handoff when handoff.messages <> [] ->
+    match
+      Keeper_canonical_turn_store.load_handoff_context ~keepers_dir ~keeper_id
+      |> Result.map (fun handoff ->
+        Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
+          Keeper_canonical_turn_store.handoff_messages handoff))
+    with
+    | Ok (_ :: _ as handoff_messages) ->
       let carried_system =
         List.filter
           (fun (m : Agent_core.Types.message) ->
@@ -165,10 +170,10 @@ let hydrate_start_list ?(appended_nudges = []) ~keepers_dir ~keeper_id ~prefer_h
           messages
       in
       let safe_nudges = List.filter is_non_carried_message appended_nudges in
-      Start_from_handoff (carried_system @ handoff.messages @ safe_nudges)
-    | Ok _ | Error _ ->
+      Start_from_handoff (carried_system @ handoff_messages @ safe_nudges)
+    | Ok [] | Error _ ->
       (match
-         Keeper_canonical_turn_store.hydrate_missing_turns
+         Keeper_canonical_hydrate.missing_turns
            ~keepers_dir
            ~keeper_id
            ~existing_messages:messages
@@ -178,7 +183,7 @@ let hydrate_start_list ?(appended_nudges = []) ~keepers_dir ~keeper_id ~prefer_h
        | Error _ -> Start_from_turn messages))
   else (
     match
-      Keeper_canonical_turn_store.hydrate_missing_turns
+      Keeper_canonical_hydrate.missing_turns
         ~keepers_dir
         ~keeper_id
         ~existing_messages:messages
@@ -232,6 +237,10 @@ let host_message_length message =
 
 let acp_error_to_core_error = function
   | Acp.Invalid_config detail -> config_error ~field:"acp" detail
+  | Acp.Login_missing as missing ->
+    Agent_core.Error.Provider
+      (Llm_provider.Error.AuthError
+         { provider = "acp"; detail = Acp.error_to_string missing })
   | Acp.Spawn_refused refusal ->
     Agent_core.Error.Provider
       (Llm_provider.Error.ProviderUnavailable
@@ -329,6 +338,7 @@ let should_evict_persistent_child_on_error = function
      | Some (Llm_provider.Retry.Signal_provider_unavailable _)
      | None -> true)
   | Acp.Invalid_config _
+  | Acp.Login_missing
   | Acp.Spawn_refused _
   | Acp.Protocol_error _
   | Acp.Timeout _
@@ -339,7 +349,7 @@ let should_evict_persistent_child_on_error = function
 ;;
 
 let recovery_failure_of_acp_error = function
-  | Acp.Invalid_config _ -> Session_store.Pre_dispatch_failed
+  | Acp.Invalid_config _ | Acp.Login_missing -> Session_store.Pre_dispatch_failed
   | Acp.Spawn_refused refusal -> Session_store.recovery_failure_of_spawn_refusal refusal
   | Acp.Protocol_error _ -> Session_store.Protocol_failed
   | Acp.Rpc_error { refusal = Some (Llm_provider.Retry.Signal_context_overflow _); _ }
@@ -460,6 +470,7 @@ let classify_prompt_error ~is_gate_continuation ~activity_observed = function
            (host_message_length message))
       ~before_activity_error:(acp_error_to_core_error failed)
   | ( Acp.Invalid_config _
+    | Acp.Login_missing
     | Acp.Spawn_refused _
     | Acp.Protocol_error _
     | Acp.Rpc_error
@@ -494,6 +505,7 @@ let classify_prompt_error ~is_gate_continuation ~activity_observed = function
 let should_evict_on_session_setup_error = function
   | Acp.Timeout _ | Acp.Protocol_error _ | Acp.Process_exited _ | Acp.Client_closed -> true
   | Acp.Invalid_config _
+  | Acp.Login_missing
   | Acp.Spawn_refused _
   | Acp.Rpc_error _
   | Acp.Host_turn_failed _
@@ -2126,11 +2138,12 @@ type next_start =
 
 let next_start_list ~keepers_dir ~keeper_id ~history =
   match Keeper_canonical_turn_store.load_handoff_context ~keepers_dir ~keeper_id with
-  | Ok { Keeper_canonical_turn_store.anchor = Some _; messages; turns_after_anchor = _ } ->
-    Ok (Handoff_list messages)
-  | Ok { Keeper_canonical_turn_store.anchor = None; messages; turns_after_anchor = rows } ->
+  | Ok ({ Keeper_canonical_turn_store.anchor = Some _; turns_after_anchor = _ } as handoff) ->
+    Ok (Handoff_list (Keeper_canonical_turn_store.handoff_messages handoff))
+  | Ok ({ Keeper_canonical_turn_store.anchor = None; turns_after_anchor = rows } as handoff) ->
     (match first_atom_with_row ~rows history with
-     | _, Some 0, _ | _, None, 0 -> Ok (Handoff_list messages)
+     | _, Some 0, _ | _, None, 0 ->
+       Ok (Handoff_list (Keeper_canonical_turn_store.handoff_messages handoff))
      | history, Some before_rows, _ -> Ok (History_before_rows { history; before_rows })
      | history, None, atom_count -> Ok (History_without_rows { history; atom_count }))
   | Error (Keeper_canonical_turn_store.Compaction_store err) ->
@@ -2215,11 +2228,14 @@ let compact_rows_after_summary ?keep_ratio ~keepers_dir ~keeper_id ~trigger hand
     Rows_kept_whole
   in
   match handoff with
-  | Ok { Keeper_canonical_turn_store.anchor = Some _; messages; turns_after_anchor = _ } ->
-    (match compact_handoff_list ?keep_ratio ~keepers_dir ~keeper_id ~trigger messages with
+  | Ok ({ Keeper_canonical_turn_store.anchor = Some _; turns_after_anchor = _ } as handoff) ->
+    (match
+       Keeper_canonical_turn_store.handoff_messages handoff
+       |> compact_handoff_list ?keep_ratio ~keepers_dir ~keeper_id ~trigger
+     with
      | Ok (Some _ | None) -> Start_compacted
      | Error err -> rows_kept (Keeper_compaction.store_error_to_string err))
-  | Ok { Keeper_canonical_turn_store.anchor = None; messages = _; turns_after_anchor = _ } ->
+  | Ok { Keeper_canonical_turn_store.anchor = None; turns_after_anchor = _ } ->
     Log.Keeper.warn
       ~keeper_name:keeper_id
       "ACP compaction summarized the history before the rows, and the history was \
@@ -3449,6 +3465,7 @@ let run_without_lifecycle
                    | Error err -> `Failed err)
                 | Error
                     (( Acp.Invalid_config _
+                     | Acp.Login_missing
                      | Acp.Spawn_refused _
                      | Acp.Protocol_error _
                      | Acp.Rpc_error _
@@ -3695,6 +3712,7 @@ let run_without_lifecycle
                  | Error (Acp.Rpc_error _ | Acp.Host_turn_failed _) -> cancel_settled := true
                  | Error
                      ( Acp.Invalid_config _
+                     | Acp.Login_missing
                      | Acp.Spawn_refused _
                      | Acp.Protocol_error _
                      | Acp.Timeout _
@@ -3850,6 +3868,7 @@ let run_without_lifecycle
            when not activity_observed ->
            observe_effect_quiet ()
          | Acp.Invalid_config _
+         | Acp.Login_missing
          | Acp.Spawn_refused _
          | Acp.Protocol_error _
          | Acp.Rpc_error

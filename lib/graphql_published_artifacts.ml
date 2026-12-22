@@ -117,7 +117,8 @@ let load_published_artifact (auth : authorized) id =
       ((Store.Invalid _ | Store.Unavailable _ | Store.Conflict _
        | Store.Commit_uncertain _) as error) ->
       Graphql_node_ref.Failed
-        (sanitize_store_error ~host_detail:(host_detail_of_caller auth.caller) error)
+        (Gql_field_error.Failed
+           (sanitize_store_error ~host_detail:(host_detail_of_caller auth.caller) error))
 
 let read_published_artifacts ~(auth : authorized) =
   let* () = require_human_member auth in

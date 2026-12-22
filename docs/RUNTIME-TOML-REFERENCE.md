@@ -659,7 +659,7 @@ steps = [
 | `effort` | optional reasoning level, one the model takes at that service. `none` turns reasoning off: at an HTTP service by the switch of its wire, at a client when the model lists it |
 | `thinking` | bool, optional, HTTP only: the switch by itself, for a model without levels |
 | `accounts` | optional account ids that answer this step, in order. Omitted, the service's accounts answer |
-| request values | `temperature`, `top-p`, `top-k`, `min-p`, `max-tokens`, `preserve-thinking`, `cache-retention`, `disable-parallel-tool-use`, `provider-only`, `provider-ignore`, the Ollama knobs of §4, `context-rollover-threshold`, `tail-window-messages`, `compaction-keep-ratio` and `agent-compaction-threshold`, as a model or a binding states them. An official client writes its own requests, so its step takes only the last four |
+| request values | `temperature`, `top-p`, `top-k`, `min-p`, `max-tokens`, `preserve-thinking`, `cache-retention`, `disable-parallel-tool-use`, `provider-only`, `provider-ignore`, the Ollama knobs of §4, `context-rollover-threshold`, `tail-window-messages`, `compaction-keep-ratio` and `agent-compaction-threshold`, as a model or a binding states them. An official client writes its own requests, so its step takes only the last four. An internal job takes fewer (§7) |
 
 - A step without `effort` and `thinking` sends no reasoning control: the
   provider does what it does on its own.
@@ -713,9 +713,13 @@ overrides. (`[runtime].media_failover` was removed and is rejected at load.)
 Either key may hold one step (the keys of an order's step, above) instead of a
 runtime binding id, as in
 `vision_reader = { service = "gemini", model = "gemini-3.5-flash" }`. The seat
-then calls the first account of that step that is on. It has no other step to go
-past to, so a server whose catalog refuses the step refuses the file: it starts
-without a model and waits for setup.
+then calls the first account of that step that is on, and a file with none on is
+refused. A save refuses a model that nothing says reads images (`vision_reader`)
+or makes them (`image_generator`);
+`supports-image-input` and `supports-image-output` in the model's own table say
+it for one the catalog does not know. A server whose catalog refuses the step
+comes up without it. No other model reads images in place of the one chosen;
+images are made by the next model MASC finds.
 
 | Key | Type | Meaning |
 | --- | --- | --- |
@@ -765,9 +769,10 @@ refused at load.
 
 An account takes jobs when a client states `max-concurrent`, or an HTTP account
 `exact-body-timeout-s`. A lane that follows the order calls only the accounts of
-it that do, and is unavailable by itself when none does. A step of a lane's own
-that names no `accounts` leaves out the others too. When no account of its
-service takes jobs, or the step names one that does not, the rules below apply.
+it that do, and of their models only those that do its work (below). It is
+unavailable by itself when none is left. A step of a lane's own that names no
+`accounts` leaves out the other accounts too. When no account of its service
+takes jobs, or the step names one that does not, the rules below apply.
 
 `[runtime].max-context` caps the window of these runtimes as it does for an
 order. A save refuses to leave an enabled lane without an account that is on for
@@ -775,6 +780,21 @@ any of its steps; the steps of a disabled lane may wait for one. A server that
 comes up goes past a refused step (§5) and walks the lane's others. A lane left
 with nobody to call is unavailable by itself: the other lanes and the orders
 work, and other changes are still saved.
+
+A step of a lane needs more than a step of an order, and a save refuses one that
+does not have it:
+
+- A lane takes its answer in a form it states. At an HTTP service the catalog has
+  to know the provider, and the model too unless its table states `max-context`
+  and, under `capabilities`, `accepted-reasoning-efforts`,
+  `supports-response-format-json`, `supports-structured-output` and
+  `max-output-tokens`.
+- `verifier_exact` judges with the tools MASC hands it, so its model takes tools
+  and a system prompt. Codex runs tools of its own and cannot be kept to these.
+- MASC writes the request for the lane's one question. Of the request values a
+  step takes only `provider-only` and `provider-ignore`, and none at an official
+  client. A review goes out like a turn of a Keeper, so an HTTP step of
+  `verifier_exact` takes them all.
 
 A table may list runtime ids instead:
 

@@ -687,6 +687,10 @@ val cli_admitted_reasoning_effort :
     becomes [Low] and [Ultra] becomes [Max]. Other declared values stay exact.
     [command] rejects either unsupported value if a caller skips admission. *)
 
+val takes_effort : Llm_provider.Reasoning_effort.t -> bool
+(** Whether the client has a flag for the effort. The model behind it may take
+    less. *)
+
 val command :
   system_prompt_file:string option ->
   prompt_notations:prompt_notations ->

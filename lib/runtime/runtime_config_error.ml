@@ -217,20 +217,29 @@ let error_of_order_refusal refusal : Runtime_toml.parse_error =
     (match fault with
      | Unknown_service -> { path = key Runtime_toml_orders.service_key; message = nobody }
      | Unknown_window ->
+       let facts =
+         match step.service with
+         | Http _ -> [ Runtime_toml_orders.max_context_key; Runtime_toml_services.tools_support_key ]
+         | Claude_code | Codex | Acp _ -> [ Runtime_toml_orders.max_context_key ]
+       in
        { path = key Runtime_toml_orders.model_key
        ; message =
            Printf.sprintf
-             "the catalog does not list %S for %s; state its %s in [%s]"
+             "the catalog does not say how large a window %S has at %s; state its %s in [%s]"
              step.model
              service
-             Runtime_toml_orders.max_context_key
+             (String.concat " and " facts)
              (Runtime_toml_services.model_path step.service step.model)
        }
-     | Effort_not_taken takes ->
+     | Effort_not_taken [] ->
+       { path = key Runtime_toml_orders.effort_key
+       ; message = Printf.sprintf "%S takes no effort at %s; leave it out" step.model service
+       }
+     | Effort_not_taken (_ :: _ as takes) ->
        { path = key Runtime_toml_orders.effort_key
        ; message =
            Printf.sprintf
-             "%S takes one of %s from %s"
+             "%S takes one of %s at %s"
              step.model
              (String.concat ", " (List.map Llm_provider.Reasoning_effort.to_string takes))
              service

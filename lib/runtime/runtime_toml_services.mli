@@ -11,8 +11,10 @@ val service_path : Runtime_service.t -> string
 val model_path : Runtime_service.t -> string -> string
 (** The table of a model of the service that the catalog does not describe. *)
 
+val tools_support_key : string
 val thinking_support_key : string
-(** In that table, whether the model can reason at all. *)
+(** In that table, whether the model takes tools and whether it can reason at
+    all. *)
 
 val accounts_key : string
 (** The accounts of a service in its table, and of one step in the step. *)

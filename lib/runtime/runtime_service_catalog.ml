@@ -1,5 +1,6 @@
 module Snapshot = Llm_provider.Catalog_snapshot
 module Client = Runtime_client_models
+module Effort = Llm_provider.Reasoning_effort
 
 (* --- The names a client gives a model --- *)
 
@@ -148,7 +149,17 @@ let max_context snapshot (service : Runtime_service.t) ~model =
 
 let efforts snapshot (service : Runtime_service.t) ~model =
   match service with
-  | Claude_code -> Client.efforts_in_snapshot ~client:Claude_code snapshot model
+  | Claude_code ->
+    (* The client turns thinking off by a flag of its own, which no row lists
+       among the levels of its model, and it has levels of its own for a model
+       without a row. *)
+    let row = Client.efforts_in_snapshot ~client:Claude_code snapshot model in
+    let takes effort =
+      Runtime_claude_code.takes_effort effort
+      && (Effort.equal effort None_
+          || Option.fold ~none:true ~some:(List.exists (Effort.equal effort)) row)
+    in
+    Some (List.filter takes Effort.all)
   | Codex -> Client.efforts_in_snapshot ~client:Codex snapshot model
   | Http name -> Client.efforts_in_snapshot ~provider:name snapshot model
   | Acp _ -> None

@@ -48,7 +48,7 @@ let with_gate ?(redact_text = Fun.id) ~timeout_sec f =
       let registry = Registry.create () in
       let events = Events.create () in
       let gate =
-        Gate.create ~redact_text ~registry
+        Gate.create ~origin:Gate.Non_slack ~redact_text ~registry
           ~late_approvals:(Masc.Keeper_late_approval.create ())
           ~publish:(Keeper_chat_events_publish.publish events)
           ~clock ~base_path:workspace ~keeper_name:keeper ~timeout_sec:(Some timeout_sec)
@@ -298,7 +298,7 @@ let test_unbounded_wait_stays_open_without_timer () =
       let late = Masc.Keeper_late_approval.create () in
       let events = Events.create () in
       let gate =
-        Gate.create ~redact_text:Fun.id ~registry
+        Gate.create ~origin:Gate.Non_slack ~redact_text:Fun.id ~registry
           ~late_approvals:late
           ~publish:(Keeper_chat_events_publish.publish events)
           ~clock ~base_path:workspace ~keeper_name:keeper ~timeout_sec:None

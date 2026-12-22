@@ -1317,7 +1317,7 @@ let test_turn_declarations_are_isolated () =
     [ first_index; second_index ];
   Eio_main.run (fun env ->
     let module Gate = Masc.Keeper_tool_approval_gate in
-    let gate = Gate.create
+    let gate = Gate.create ~origin:Gate.Non_slack
       ~registry:(Masc.Keeper_tool_approval_registry.create ())
       ~late_approvals:(Masc.Keeper_late_approval.create ())
       ~publish:(fun _ -> ()) ~redact_text:Fun.id ~clock:env#clock

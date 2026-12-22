@@ -368,6 +368,7 @@ type prompt_settlement =
 
 type active_prompt =
   { approval_id : string
+  ; registration : string option
   ; tool_call_id : string
   ; keeper_name : string
   ; tool_call_name : string
@@ -394,9 +395,10 @@ let reap_expired ~now map =
     map
 
 let register_prompt ~approval_id ~tool_call_id ~keeper_name ~tool_call_name
-    ~channel_id ?thread_ts ?message_ts ?now () =
+    ~channel_id ?registration ?thread_ts ?message_ts ?now () =
   let entry =
     { approval_id
+    ; registration
     ; tool_call_id
     ; keeper_name
     ; tool_call_name
@@ -428,16 +430,16 @@ let find_prompt ~now ~approval_id =
     if now <= expires_at then Some entry else None
   | Some ({ settlement = Open | Settled_via_slack _; _ } as entry) -> Some entry
 
-let claim_slack_settlement ~approval_id ~actor ~outcome_label =
+let claim_slack_settlement ~prompt ~actor ~outcome_label =
+  let approval_id = prompt.approval_id in
   cas_update (fun map ->
     match String_map.find_opt approval_id map with
-    | Some ({ settlement = Open; _ } as entry) ->
+    | Some ({ settlement = Open; _ } as entry) when entry == prompt ->
       let updated =
         { entry with settlement = Settled_via_slack { actor; outcome_label } }
       in
       String_map.add approval_id updated map, true
-    | None
-    | Some { settlement = Timed_out_pending_late _ | Settled_via_slack _; _ } ->
+    | None | Some { settlement = Open | Timed_out_pending_late _ | Settled_via_slack _; _ } ->
       map, false)
 
 let update_slack_settlement ~approval_id ~actor ~outcome_label =
@@ -470,12 +472,13 @@ let mark_timed_out ~now ~ttl_sec ~approval_id =
     | Some ({ settlement = Timed_out_pending_late _; _ } as entry) ->
       map, Some entry)
 
-let claim_late_settlement ~now ~approval_id =
+let claim_late_settlement ~now ~prompt =
+  let approval_id = prompt.approval_id in
   cas_update (fun map ->
     let map = reap_expired ~now map in
     match String_map.find_opt approval_id map with
-    | Some { settlement = Timed_out_pending_late { expires_at }; _ }
-      when now <= expires_at ->
+    | Some ({ settlement = Timed_out_pending_late { expires_at }; _ } as entry)
+      when entry == prompt && now <= expires_at ->
       String_map.remove approval_id map, true
     | None
     | Some

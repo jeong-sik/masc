@@ -4356,6 +4356,35 @@ let test_local_media_delivery () =
            [media_only, false; reply_details "Here.", true])
          [made meta.id; delta; missing_voice])
 
+let test_replaced_approval_prompt_cannot_be_claimed () =
+  let module A = Slack_tool_approval in
+  let approval_id = "ap-replacement" in
+  let register registration =
+    A.register_prompt ~approval_id ~tool_call_id:"tc-replacement"
+      ~keeper_name:"luna" ~tool_call_name:"keeper_shell" ~channel_id:"D777"
+      ~message_ts:"1700000100.000003" ~registration:(String.make 64 registration) ();
+    Option.get (A.find_prompt ~now:0. ~approval_id)
+  in
+  let timed_out registration =
+    ignore (register registration);
+    ignore (A.mark_timed_out ~now:1. ~ttl_sec:10. ~approval_id);
+    Option.get (A.find_prompt ~now:2. ~approval_id)
+  in
+  let claim prompt =
+    A.claim_slack_settlement ~prompt ~actor:"U123" ~outcome_label:"approved"
+  in
+  Fun.protect ~finally:(fun () -> A.remove_prompt ~approval_id) (fun () ->
+    let old = register 'a' in
+    let current = register 'b' in
+    check bool "a stale lookup cannot claim its replacement" false (claim old);
+    check bool "the replacement remains available" true (claim current);
+    let old = timed_out 'a' in
+    let current = timed_out 'b' in
+    check bool "a stale late lookup cannot consume its replacement" false
+      (A.claim_late_settlement ~now:2. ~prompt:old);
+    check bool "the replacement late click remains available" true
+      (A.claim_late_settlement ~now:2. ~prompt:current))
+
 let test_tool_approval_prompt_post_and_settle_updates_message () =
   let posted = ref [] in
   let updated = ref [] in
@@ -4464,8 +4493,11 @@ let test_tool_approval_prompt_post_and_settle_updates_message () =
          ~send_blocks:(fun ~content:_ ~blocks:_ -> Ok ())
          ~approval_channel_id:"C123"
          ~post_approval:(fun ~wait:_ ~content:_ ~blocks:_ ->
+           let prompt =
+             Slack_tool_approval.find_prompt ~now:1000.0 ~approval_id:claimed_id |> Option.get
+           in
            check bool "gateway claims settlement before Tool_approval_settled" true
-             (Slack_tool_approval.claim_slack_settlement ~approval_id:claimed_id
+             (Slack_tool_approval.claim_slack_settlement ~prompt
                 ~actor:"U_OP" ~outcome_label:"승인됨");
            Ok "1700000100.000002")
          ~update_approval:(fun ~ts ~content ~blocks ->
@@ -4510,7 +4542,12 @@ let test_tool_approval_prompt_post_and_settle_updates_message () =
          ~send_plain:(fun ~content:_ -> Ok ())
          ~send_blocks:(fun ~content:_ ~blocks:_ -> Ok ())
          ~approval_channel_id:"C123"
-         ~post_approval:(fun ~wait:_ ~content:_ ~blocks:_ -> Ok "1700000100.000003")
+         ~approval_registration:(String.make 64 'a')
+         ~post_approval:(fun ~wait:_ ~content ~blocks ->
+           check bool "registration stays off Slack" false
+             (String_util.contains_substring
+                (content ^ Yojson.Safe.to_string (`List blocks)) (String.make 64 'a'));
+           Ok "1700000100.000003")
          ~update_approval:(fun ~ts ~content ~blocks ->
            timeout_updates := (ts, content, blocks) :: !timeout_updates;
            Ok ())
@@ -4525,7 +4562,9 @@ let test_tool_approval_prompt_post_and_settle_updates_message () =
             { Slack_tool_approval.settlement =
                 Slack_tool_approval.Timed_out_pending_late _
             ; message_ts = Some "1700000100.000003"
-            ; _ } -> ()
+            ; registration; _ } ->
+          check (option string) "late approval keeps its original registration"
+            (Some (String.make 64 'a')) registration
         | Some _ | None ->
           fail "timed-out prompt must stay retained for late approval within TTL");
        check bool "timed-out prompt expires after ttl_sec" true
@@ -5515,6 +5554,8 @@ let () =
             test_production_wiring_task_display_mode_initial_title_and_dm_derivation
         ; test_case "tool approval posts interactive buttons and updates on settlement" `Quick
             test_tool_approval_prompt_post_and_settle_updates_message
+        ; test_case "a replaced prompt cannot be claimed after authorization" `Quick
+            test_replaced_approval_prompt_cannot_be_claimed
         ; test_case "rate-limited private approvals drop the prompt without retry" `Quick
             test_approval_rate_limit_releases_prompt_without_retry
         ; test_case "stale tool approval buttons are cleared on error, close, restart, and interrupt" `Quick

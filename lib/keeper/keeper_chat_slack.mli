@@ -184,6 +184,7 @@ val adapter_loop :
   ?thread_ts:string ->
   ?recipient:Slack_chat_stream.recipient ->
   ?initial_session_title:string ->
+  ?approval_registration:string ->
   ?interactive_tool_approval:(unit -> bool) ->
   keeper_name:string ->
   mentionable:string list ->
@@ -240,7 +241,8 @@ val adapter_loop :
     turn without an answer carries none.
 
     When a mid-turn [Tool_approval_requested] arrives, the adapter moves the
-    session to [suspended]. [interactive_tool_approval] rechecks the
+    session to [suspended]. An interactive prompt requires the original
+    [approval_registration] from the turn. [interactive_tool_approval] rechecks the
     current owner, app and DM before preparing the private Block Kit
     prompt. Otherwise approval stays on the Dashboard or TUI. When
     [Tool_approval_settled] arrives — or when the run ends, errors, restarts,
@@ -415,6 +417,7 @@ module For_testing : sig
     ?update_approval:
       (ts:string -> content:string -> blocks:Yojson.Safe.t list -> (unit, error) result) ->
     ?approval_channel_id:string ->
+    ?approval_registration:string ->
     ?set_activity_status:(status:session_status -> (unit, error) result) ->
     ?session_turn:Slack_session_turn.t ->
     ?now:(unit -> float) ->

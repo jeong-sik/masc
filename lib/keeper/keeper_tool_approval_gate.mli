@@ -29,7 +29,18 @@ type t =
           admitted offering before dispatch. Retained gates are unaffected. *)
   }
 
+type origin =
+  | Non_slack
+  | Slack of { registration : string option; authorize : unit -> bool }
+      (** The original turn's verified registration and a fresh authority
+          check for that exact route. A missing binding permits no reuse. *)
+
+val origin_of_channel : keeper_name:string -> Keeper_continuation_channel.t -> origin
+(** Capture the source once. Resolve its permissions again when the gate
+    opens a wait, consumes a remembered answer or releases an approval. *)
+
 val create :
+  origin:origin ->
   registry:Keeper_tool_approval_registry.t ->
   late_approvals:Keeper_late_approval.t ->
   publish:(Keeper_chat_events.keeper_chat_event -> unit) ->

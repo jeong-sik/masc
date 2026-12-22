@@ -24,6 +24,7 @@ type outcome =
 val stop :
   base_path:string ->
   keeper_name:string ->
+  registration:string ->
   team_id:string ->
   user_id:string ->
   authorize:(unit -> (bool, string) result) ->
@@ -31,7 +32,9 @@ val stop :
   thread_ts:string ->
   pressed_at:string ->
   (outcome, string) result
-(** [authorize] checks live owner and workspace membership at each Owner
+(** [registration] identifies the owner registration that admitted this
+    press. Only operations carrying that same registration may stop.
+    [authorize] checks that registration and live membership at each Owner
     effect, including cancellation after a running child requeues. It must
     also work on a store worker. A lost permission halts the walk. An
     uncertain read refuses the receipt for retry.

@@ -46,8 +46,18 @@ let with_parent path f =
 
 external read_link_at : Unix.file_descr -> string -> string = "caml_masc_owned_read_link"
 
-let read_link path =
-  with_parent path (fun ~parents parent name -> parents, child read_link_at parent name)
+external stored_name_at : Unix.file_descr -> string -> string = "caml_masc_owned_stored_name"
+
+type alias = Link of { name : string; destination : string } | Same_entry
+
+let read_alias ~resolved path =
+  with_parent path (fun ~parents parent requested ->
+    let name = child stored_name_at parent requested in
+    match child read_link_at parent name with
+    | destination -> parents, Link { name; destination }
+    | exception Unix.Unix_error (Unix.EINVAL, _, _)
+      when String.equal resolved (Filename.concat (Filename.dirname path) name) ->
+      parents, Same_entry)
 ;;
 
 let with_regular_file path f =

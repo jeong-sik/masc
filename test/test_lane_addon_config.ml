@@ -1900,7 +1900,7 @@ let manifest_and_schema_move_together () =
       Lane_addon_manifest.load ~path:(Filename.concat packages "lane.toml")
       |> Result.map_error Lane_addon_manifest.error_to_string)) [false; true]
 
-let check_schema_group ?(mixed = false) ?(linked_schema = false) ~linked ~indirect () = with_directory (fun _root packages _other ->
+let check_schema_group ?(alternate = false) ?(mixed = false) ?(linked_schema = false) ~linked ~indirect () = with_directory (fun _root packages _other ->
   let schemas = Filename.concat packages "schemas" in
   Unix.mkdir schemas 0o700;
   let group name tag =
@@ -1922,7 +1922,11 @@ let check_schema_group ?(mixed = false) ?(linked_schema = false) ~linked ~indire
   in
   let left = group "current" "one" and right = group "next" "two" in
   let output name =
-    let raw = "schemas/current/" ^ name ^ "/schema.json" in
+    let slot =
+      if alternate && Sys.file_exists (Filename.concat schemas "Current") then
+        (if String.equal name "x" then "CURRENT" else "Current")
+      else "current" in
+    let raw = "schemas/" ^ slot ^ "/" ^ name ^ "/schema.json" in
     if not indirect then raw
     else (
       let leaf = name ^ ".json" in
@@ -1975,14 +1979,79 @@ let link_below_replaced_directory () = with_directory (fun _root packages _ ->
   let next = Filename.concat packages "next" in
   Unix.symlink second next;
   let leaf = Filename.concat dir "leaf" in
-  let parents, target = Chain.read_link leaf in
-  check string "original destination" original target;
+  let other_spelling = Filename.concat dir "LEAF" in
+  let requested =
+    if Sys.file_exists other_spelling
+       && String.equal (Unix.realpath (Filename.concat dir "FILE")) original
+    then other_spelling else leaf in
+  let parents, target = Chain.read_alias ~resolved:original requested in
+  (match target with
+   | Chain.Link {name; destination} ->
+       check string "stored leaf" "leaf" name;
+       check string "original destination" original destination
+   | Chain.Same_entry -> fail "a link was treated as an alternate spelling");
   check int "held directory" (Unix.stat dir).st_ino (List.assoc dir parents).st_ino;
   Fs_compat.exchange_paths dir next;
   check string "pathname now reaches the other link" replacement (Unix.readlink leaf);
-  match Chain.read_link leaf with
+  match Chain.read_alias ~resolved:original leaf with
   | _ -> fail "link lookup followed a replaced directory"
   | exception Unix.Unix_error ((Unix.ENOTDIR | Unix.ELOOP), _, _) -> ())
+
+let alternate_package_spelling () = with_directory (fun _root packages declarations ->
+  let module Chain = Fs_compat_internal.Directory_descriptor in
+  let path = Filename.concat (Unix.realpath packages) in
+  let original = path "quiz/lane.toml" in
+  Unix.mkdir (path "quiz") 0o700;
+  let manifest = package ~title:"original" () in
+  write original manifest;
+  Unix.symlink "quiz" (path "link");
+  let read name expected =
+    let observed, bytes = Lane_addon_package_files.read (path name) in
+    check string name expected bytes;
+    check bool "reusable" true (Lane_addon_package_files.current [observed]) in
+  (* Ask the filesystem whether the other spelling is the same entry. *)
+  let same = Sys.file_exists (path "quiz/Lane.toml") in
+  if same then (
+    read "Quiz/lane.toml" manifest;
+    read "link/Lane.toml" manifest)
+  else write (path "quiz/Lane.toml") (package ~title:"second" ());
+  read "quiz/lane.toml" manifest;
+  let declaration = Filename.concat declarations "installation.toml" in
+  write declaration (Printf.sprintf
+    "id=\"demo\"\nrun_id=\"game\"\noperator_authority=true\nmanifest_path=\"../packages/quiz/Lane.toml\"\n%s"
+    msx_binding);
+  let loaded = unwrap (load_declaration ~path:declaration) in
+  check string "operator manifest" (if same then "original" else "second") loaded.package.title;
+  let refused label ~resolved candidate =
+    match Chain.read_alias ~resolved candidate with
+    | _ -> fail label
+    | exception Unix.Unix_error (Unix.EINVAL, _, _) -> () in
+  write (path "quiz/other") manifest;
+  refused "different file in the same parent" ~resolved:original (path "quiz/other");
+  Unix.link original (path "lane.toml");
+  refused "same inode in another parent" ~resolved:original (path "lane.toml"))
+
+let renamed_alias_parent () = with_directory (fun root packages _ ->
+  let module Files = Lane_addon_package_files in
+  let root = Unix.realpath root and packages = Unix.realpath packages in
+  let path name = Filename.concat packages name in
+  write (path "x") "one";
+  write (path "y") "two";
+  Unix.symlink "y" (path "current");
+  let first, _ = Files.read (path "x") in
+  let old_link, _ = Files.read (path "current") in
+  write (Filename.concat root "unrelated") "outside";
+  check bool "another ancestor can change" true (Files.current [first; old_link]);
+  Unix.rename (path "current") (path "Current");
+  (* Distinguish directory versions even on a coarse clock. *)
+  let previous = (Unix.stat packages).st_mtime in
+  Unix.utimes packages previous (previous -. 1.);
+  let link, _ = Files.read (path "Current") in
+  check bool "each physical file still matches" true (Files.current [first] && Files.current [link]);
+  check bool "one spelling changed between reads" false (Files.current [first; link]);
+  check bool "read order does not matter" false (Files.current [link; first]);
+  let fresh, _ = Files.read (path "x") in
+  check bool "both under the new name" true (Files.current [link; fresh]))
 
 let directory_left_by_dotdot () = with_directory (fun _root packages _ ->
   let path = Filename.concat packages "entry" in
@@ -2083,12 +2152,16 @@ let () = run "Lane Add-on declarative composition"
     [test_case "unreadable worker prevents deletion" `Quick unreadable_worker_defers_reconciliation;
      test_case "a child link cannot hide a shared folder change" `Quick
        (check_schema_group ~linked:true ~mixed:true ~linked_schema:true ~indirect:false);
+     test_case "alternate spellings share the same directory or link" `Quick
+       (check_schema_group ~linked:true ~mixed:true ~alternate:true ~indirect:true);
      test_case "a shared name cannot be a folder and a link" `Quick
        (check_schema_group ~linked:true ~mixed:true ~indirect:false);
      test_case "two incomplete workers cannot form one installation" `Quick two_incomplete_workers_never_make_one_package;
      test_case "cached package moves under a new parent" `Quick cached_package_under_new_parent;
      test_case "declaration agrees with package after replacement" `Quick declaration_moves_with_package;
      test_case "a link cannot replace its previously resolved parent" `Quick link_below_replaced_directory;
+     test_case "alternate package spelling is decided by the filesystem" `Quick alternate_package_spelling;
+     test_case "shared parent changes spelling between inputs" `Quick renamed_alias_parent;
      test_case "a directory left by .. is still an input" `Quick directory_left_by_dotdot;
      test_case "dot components follow the link target" `Quick parent_of_link_target;
      test_case "operator path changes retain the caller's scope" `Quick observed_operator_path;

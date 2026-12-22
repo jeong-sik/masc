@@ -11,11 +11,16 @@ val directory_chain : string -> (string * Unix.stats) list
     directory it names. Return the observations below the filesystem
     root in order. No component can be a link. *)
 
-val read_link : string -> (string * Unix.stats) list * string
-(** Read a link through its held physical parent. The parent path must be
-    absolute and canonical. Return the directories traversed, outermost
-    first, and the unmodified destination of the link. The walk refuses a
-    link replacing any of these directories. *)
+type alias = Link of { name : string; destination : string } | Same_entry
+
+val read_alias : resolved:string -> string -> (string * Unix.stats) list * alias
+(** Inspect a leaf through its held physical parent. The parent path must
+    be absolute and canonical. Return the directories traversed, outermost
+    first, and either the stored link name and raw destination, or
+    [Same_entry] when both names identify the same non-link entry in
+    this directory. [resolved] is the canonical name already obtained
+    from [Unix.realpath]. A link replacing a directory, or a non-link
+    different from [resolved], fails the walk. *)
 
 val with_regular_file :
   string -> (parents:(string * Unix.stats) list -> Unix.file_descr -> Unix.stats -> 'a) -> 'a

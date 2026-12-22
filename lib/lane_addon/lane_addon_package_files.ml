@@ -1,7 +1,7 @@
 module Version = File_version_cache.Strict
 module Chain = Fs_compat_internal.Directory_descriptor
 
-type parent = Directory of int * int | Resolves_to of string
+type parent = Directory of Unix.stats | Link of string | Spelling of string
 
 type t = {
   path : string;
@@ -10,15 +10,15 @@ type t = {
   parents : (string * parent) list;
 }
 
-let identity (stat : Unix.stats) = Directory (stat.st_dev, stat.st_ino)
+let identity (stat : Unix.stats) = stat.st_dev, stat.st_ino
 
 let directory path =
   let stat = Unix.stat path in
   { path; resolved = None; version = Version.version_of_stats stat;
-    parents = [path, identity stat] }
+    parents = [path, Directory stat] }
 
 let physical_parents parents =
-  List.map (fun (name, stat) -> name, identity stat) parents
+  List.map (fun (name, stat) -> name, Directory stat) parents
 
 let during_resolution read path =
   match read path with
@@ -57,13 +57,18 @@ let aliases path resolved =
           else if not (String.equal (Unix.realpath name) target) then raise End_of_file
           else
             (* A second pathname walk could follow a replacement link
-               above this leaf. Require the same physical directories as
-               every other input, and a link in the held parent. *)
-            let parents, destination = during_resolution Chain.read_link name in
-            let next = if Filename.is_relative destination then
-              Filename.concat resolved_parent destination else destination in
-            let acc = List.rev_append (physical_parents parents) ((name, Resolves_to target) :: acc) in
-            observe stack next target acc
+               above this leaf. Check both links and alternate spellings
+               of the same entry through a held physical parent. *)
+            let parents, alias = during_resolution (Chain.read_alias ~resolved:target) name in
+            let acc = List.rev_append (physical_parents parents) acc in
+            match alias with
+            | Chain.Same_entry -> (name, Spelling target) :: acc
+            | Chain.Link { name = stored; destination } ->
+                let key = Filename.concat resolved_parent stored in
+                let acc = (key, Link target) :: acc in
+                let next = if Filename.is_relative destination then
+                  Filename.concat resolved_parent destination else destination in
+                observe stack next target acc
   in
   let absolute = if Filename.is_relative path then Filename.concat (Sys.getcwd ()) path else path in
   observe [] absolute resolved []
@@ -96,29 +101,48 @@ let memo read =
         Hashtbl.add results path result;
         result
 
+(* The same lookup may also acquire a different stored spelling during
+   a swap. Check the immediate directory of each alias against every
+   traversal of it, including canonical paths read before the alias.
+   Keep identity-only checks on unrelated ancestors: a sibling change
+   elsewhere, e.g. in the system temporary directory, is not an input. *)
+let parent_checks ~(stat : string -> Unix.stats) ~resolves =
+  let memberships = lazy (Hashtbl.create 4) in
+  let alias path target =
+    let dir = stat (Filename.dirname path) in
+    Hashtbl.replace (Lazy.force memberships) (identity dir) (Version.version_of_stats dir);
+    resolves path target
+  in
+  let matches (path, parent) =
+    let entry = stat path in
+    match parent with
+    | Directory held ->
+        entry.st_kind = Unix.S_DIR &&
+        held.st_dev = entry.st_dev && held.st_ino = entry.st_ino
+    | Link target -> entry.st_kind = Unix.S_LNK && alias path target
+    | Spelling target -> entry.st_kind <> Unix.S_LNK && alias path target
+  in
+  let agrees = function
+    | _, Directory held ->
+        (match Hashtbl.find_opt (Lazy.force memberships) (identity held) with
+         | None -> true
+         | Some expected -> Version.same_version expected (Version.version_of_stats held))
+    | _, (Link _ | Spelling _) -> true
+  in
+  matches, (fun parents -> not (Lazy.is_val memberships) || List.for_all agrees parents)
+
 let current files =
   let stat = memo Unix.lstat and resolve = memo Unix.realpath in
-  let seen = Hashtbl.create 16 in
-  let matches (path, id) =
-    (* A shared name cannot be a physical directory for one input and
-       a symbolic link for another. Bind the kind as well as its value. *)
-    match Hashtbl.find_opt seen path with
-    | Some expected -> expected = id
-    | None ->
-        Hashtbl.add seen path id;
-        match id with
-        | Resolves_to target -> String.equal target (resolve path)
-        | Directory _ ->
-            let entry = stat path in
-            entry.st_kind = Unix.S_DIR && identity entry = id
-  in
+  let matches, agrees =
+    parent_checks ~stat ~resolves:(fun path target -> String.equal target (resolve path)) in
   let check {path; resolved; version; parents} =
     let source = Option.value resolved ~default:path in
     Option.fold ~none:true ~some:(fun name -> String.equal name (resolve path)) resolved
     && Version.same_version version (Version.version_of_stats (stat source))
     && List.for_all matches parents
   in
-  try List.for_all check files with Unix.Unix_error _ -> false
+  try List.for_all check files && List.for_all (fun file -> agrees file.parents) files
+  with Unix.Unix_error _ -> false
 
 module Names = Map.Make (String)
 type entry = Folder of entry Names.t | Contents of string
@@ -194,7 +218,7 @@ let verify_tree ~path files =
       let stat = Unix.fstat fd in
       if not (Version.same_version root.version (version stat)) then raise End_of_file;
       let held = {path; resolved = None; version = version stat;
-                  parents = [resolved, identity stat]} in
+                  parents = [resolved, Directory stat]} in
       let tracked = walk resolved fd "" expected [root; held] in
       Ok tracked)
   with

@@ -13,6 +13,9 @@
 #include <string.h>
 #include <unistd.h>
 #include <sys/stat.h>
+#ifdef __APPLE__
+#include <sys/attr.h>
+#endif
 #include <caml/alloc.h>
 #include <caml/fail.h>
 #include <caml/memory.h>
@@ -69,6 +72,44 @@ CAMLprim value caml_masc_owned_directory_search_root(value v_path)
 {
   CAMLparam1(v_path);
   CAMLreturn(caml_masc_owned_directory_search(Val_int(AT_FDCWD), v_path));
+}
+
+/* On Darwin realpath returns the stored spelling, even for a different
+   case or Unicode normalization. Get the name *before* following a link,
+   so each spelling of that link has the same key as a physical component.
+   No directory enumeration or read permission on the parent is needed. */
+CAMLprim value caml_masc_owned_stored_name(value v_parent, value v_name)
+{
+  CAMLparam2(v_parent, v_name);
+#ifdef __APPLE__
+  require_c_safe(v_name, "owned name holds a NUL byte");
+  struct attrlist attrs = { .bitmapcount = ATTR_BIT_MAP_COUNT, .commonattr = ATTR_CMN_NAME };
+  struct { uint32_t length; attrreference_t ref; char text[PATH_MAX]; } entry = {0};
+  int parent = Int_val(v_parent), saved_errno = 0;
+  char *name = caml_stat_strdup(String_val(v_name));
+  caml_enter_blocking_section();
+  if (getattrlistat(parent, name, &attrs, &entry, sizeof(entry), FSOPT_NOFOLLOW) < 0)
+    saved_errno = errno;
+  else if (entry.length > sizeof(entry) || entry.ref.attr_dataoffset != sizeof(entry.ref) ||
+           entry.ref.attr_length < 2 || entry.ref.attr_length > sizeof(entry.text) ||
+           sizeof(entry.length) + sizeof(entry.ref) + entry.ref.attr_length > entry.length ||
+           entry.text[entry.ref.attr_length - 1] != '\0')
+    saved_errno = EINVAL;
+  else if (strcmp(name, entry.text) != 0) {
+    struct stat a, b;
+    if (fstatat(parent, name, &a, AT_SYMLINK_NOFOLLOW) < 0 ||
+        fstatat(parent, entry.text, &b, AT_SYMLINK_NOFOLLOW) < 0)
+      saved_errno = errno;
+    else if (a.st_dev != b.st_dev || a.st_ino != b.st_ino)
+      saved_errno = EINVAL;
+  }
+  caml_leave_blocking_section();
+  caml_stat_free(name);
+  if (saved_errno) { errno = saved_errno; uerror("getattrlistat", v_name); }
+  CAMLreturn(caml_alloc_initialized_string(entry.ref.attr_length - 1, entry.text));
+#else
+  CAMLreturn(v_name);
+#endif
 }
 
 /* Read the leaf in the directory we opened. A full buffer may be a

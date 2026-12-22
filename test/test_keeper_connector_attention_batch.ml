@@ -422,13 +422,13 @@ let test_scheduled_batches_preserve_result_delivery () =
       [first.post_id; last.post_id; board.post_id] (ids general);
     check bool "general batch has no captured reply route" true
       (Option.is_none (Keeper_unified_turn.continuation_channel_of_wake
-        (Batch.for_turn ~reactive:true general |> Batch.wake)));
+        (Batch.for_turn ~channel:Keeper_world_observation.Reactive general |> Batch.wake)));
     complete general;
     let routed_a = (intake ()).source_batch in
     check (list string) "distinct requests to the same exact reply route share a turn"
       [a1.post_id; a2.post_id] (ids routed_a);
     let channel = Keeper_unified_turn.continuation_channel_of_wake
-      (Batch.for_turn ~reactive:true routed_a |> Batch.wake) in
+      (Batch.for_turn ~channel:Keeper_world_observation.Reactive routed_a |> Batch.wake) in
     check bool "the origin reply route survives batching" true
       (Option.exists (Keeper_continuation_channel.same_route a) channel);
     (* A checkpoint retains both original requests; it cannot certify their
@@ -444,7 +444,7 @@ let test_scheduled_batches_preserve_result_delivery () =
     check bool "another thread in the same Slack channel keeps its own route" true
       (Option.exists (Keeper_continuation_channel.same_route b)
         (Keeper_unified_turn.continuation_channel_of_wake
-          (Batch.for_turn ~reactive:true routed_b |> Batch.wake)));
+          (Batch.for_turn ~channel:Keeper_world_observation.Reactive routed_b |> Batch.wake)));
     complete routed_b;
     let resumed_a = (intake ()).source_batch in
     check (list string) "the original requests resume together"
@@ -580,7 +580,7 @@ let test_fork_delivery_protects_one_source () =
         check (list string) "one readable source in this turn" [expected.post_id]
           (Batch.stimuli batch |> List.map (fun (s : Q.stimulus) -> s.post_id));
         let actual = Keeper_unified_turn.continuation_channel_of_wake
-          (Batch.for_turn ~reactive:true batch |> Batch.wake) in
+          (Batch.for_turn ~channel:Keeper_world_observation.Reactive batch |> Batch.wake) in
         let original = match Q.continuation_channel_of_payload expected.payload with
           | Some c when Keeper_continuation_channel.is_routable c -> Some c
           | Some _ | None -> None in
@@ -677,7 +677,7 @@ let test_unrouted_schedule_does_not_take_a_connector_reply_route () =
           | [source] -> Q.continuation_channel_of_payload source.payload
           | [] | _ :: _ :: _ -> fail "a no-delivery schedule swallowed routed input" in
         let actual = Keeper_unified_turn.continuation_channel_of_wake
-          (Batch.for_turn ~reactive:true batch |> Batch.wake) in
+          (Batch.for_turn ~channel:Keeper_world_observation.Reactive batch |> Batch.wake) in
         check bool "each batch preserves its original reply route" true
           (Option.equal Keeper_continuation_channel.same_route expected actual);
         List.iter (fun selection ->
@@ -1156,7 +1156,7 @@ let test_slack_replies_keep_their_thread () =
       check (list string) "only the selected thread enters this turn" expected
         (List.map (fun (s : Q.stimulus) -> s.post_id) stimuli);
       let actual = Keeper_unified_turn.continuation_channel_of_wake
-        (Batch.for_turn ~reactive:true batch |> Batch.wake) in
+        (Batch.for_turn ~channel:Keeper_world_observation.Reactive batch |> Batch.wake) in
       check bool "exact destination" true
         (Option.equal Keeper_continuation_channel.same_route channel actual);
       let peek () = Some Q.{approval_id="foreign";decision=Hitl_approved;channel=second} in
@@ -1234,7 +1234,7 @@ let test_discord_answers_keep_their_channel () =
       check (list string) "only the selected channel enters this turn" expected
         (List.map (fun (s : Q.stimulus) -> s.post_id) stimuli);
       let actual = Keeper_unified_turn.continuation_channel_of_wake
-        (Batch.for_turn ~reactive:true batch |> Batch.wake) in
+        (Batch.for_turn ~channel:Keeper_world_observation.Reactive batch |> Batch.wake) in
       check bool "exact destination" true
         (Option.equal Keeper_continuation_channel.same_route channel actual);
       let peek () = Some Q.{approval_id="foreign";decision=Hitl_approved;channel=second} in
@@ -2501,7 +2501,7 @@ let test_exact_batch_reaches_dispatch_and_settlement () =
       ~ctx ~meta_after_triage:meta ~pending_board_events:[] in
     check bool "successful intake has no diagnostic authority" true
       (Option.is_none intake.diagnostic_selection);
-    let input = Batch.for_turn ~reactive:false intake.source_batch in
+    let input = Batch.for_turn ~channel:Keeper_world_observation.Scheduled_autonomous intake.source_batch in
     let batch = Batch.sources input in
     check bool "all exact identities reach turn input" true
       (Batch.selections batch = expected);

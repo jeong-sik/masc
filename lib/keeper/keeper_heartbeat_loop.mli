@@ -379,7 +379,6 @@ val run_keepalive_unified_turn :
   pending_board_events:Keeper_world_observation.pending_board_event list ->
   stop:bool Atomic.t ->
   proactive_warmup_elapsed:bool ->
-  reactive_wake:bool ->
   shared_context:Agent_core.Context.t ->
   deferred_runtime_lane:
     (assignment_id:string -> Keeper_turn_driver.deferred_runtime_lane option) ->

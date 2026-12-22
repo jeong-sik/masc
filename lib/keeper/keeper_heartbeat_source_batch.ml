@@ -54,14 +54,18 @@ let validate ~diagnostic ~standing batch =
      | [] -> Ok (batch, withdrawn)
      | _ :: _ -> Ok ({ batch with admitted = kept }, withdrawn))
 
-type turn_input = { batch : t; reactive : bool }
-let for_turn ~reactive batch = { batch; reactive }
+type turn_input =
+  { batch : t
+  ; channel : Keeper_world_observation.keeper_cycle_channel
+  }
+
+let for_turn ~channel batch = { batch; channel }
 let sources input = input.batch
 let wake input =
-  match input.batch.admitted, input.reactive with
+  match input.batch.admitted, input.channel with
   | _ :: _, _ ->
     Keeper_registry.Woken
       (List.map (fun (source : Keeper_event_queue.stimulus) -> source.payload)
          (stimuli input.batch))
-  | [], true -> Keeper_registry.Woken []
-  | [], false -> Keeper_registry.Proactive_tick
+  | [], Keeper_world_observation.Reactive -> Keeper_registry.Woken []
+  | [], Keeper_world_observation.Scheduled_autonomous -> Keeper_registry.Proactive_tick

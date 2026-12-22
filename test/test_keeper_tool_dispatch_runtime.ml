@@ -8188,7 +8188,7 @@ let test_direct_gate_current_history_resume ?(through_cycle=false) ?(failed_prod
         ignore (Masc.Keeper_heartbeat_loop.run_keepalive_unified_turn
           ~periodic_due:(fun () -> false) ~ctx ~registry_entry ~meta_after_triage:meta
           ~pending_board_events:[] ~stop:(Atomic.make false) ~proactive_warmup_elapsed:false
-          ~reactive_wake:true ~shared_context:(Agent_core.Context.create_sync ())
+          ~shared_context:(Agent_core.Context.create_sync ())
           ~deferred_runtime_lane:(fun ~assignment_id:_ -> None)
           ~on_deferred_runtime_consumed:(fun _ -> ())
           ~settle_deferred_runtime_lane:(fun _ -> ())

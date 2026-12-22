@@ -183,7 +183,9 @@ let human_request config keeper_name =
 ;;
 
 let ask (call : Gate.request) =
-  let authorize ~reviewer:_ ~approved_input:_ = Alcotest.fail "there is no decision yet" in
+  let authorize ~reviewer ~approved_input =
+    String.equal reviewer "reviewer" && Yojson.Safe.equal approved_input call.input
+  in
   match Gate.decide_human ~authorize call with
   | Ok (Gate.Deferred { approval_id; reason = Gate.Human_requested; _ }) -> approval_id
   | Ok (Unavailable why) -> Alcotest.fail (Gate.unavailable_reason_to_string why)
@@ -325,6 +327,40 @@ let test_human_scope_rechecks_before_release () =
       | Ok Resolution_consumed -> false
       | Error error -> Alcotest.fail (Masc.Keeper_approval_queue_result.grant_error_to_string error));
     refused call (human_grant call id))
+;;
+
+let test_human_replaces_an_obsolete_decision () =
+  with_workspace (fun config keeper_name ->
+    let call = human_request config keeper_name in
+    let base_path = call.base_path in
+    let original = ask call in
+    resolve_human ~base_path original;
+    reload base_path;
+    let no_longer_current ~reviewer ~approved_input =
+      Alcotest.(check string) "the reviewer from the decision" "reviewer" reviewer;
+      Alcotest.(check bool) "same request" true (Yojson.Safe.equal call.input approved_input);
+      false
+    in
+    let retry () =
+      match Gate.decide_human ~authorize:no_longer_current call with
+      | Ok (Gate.Deferred { approval_id; reason = Human_requested; _ }) -> approval_id
+      | Ok _ | Error _ -> Alcotest.fail "the current manager needs a pending question"
+    in
+    let next = retry () in
+    Alcotest.(check bool) "the obsolete decision is not a pending question"
+      false (String.equal original next);
+    reload base_path;
+    Alcotest.(check string) "one replacement after reload" next (retry ());
+    check_untouched "visible in the pending queue" (pending ~base_path next);
+    let approve ~reviewer:_ ~approved_input:_ = true in
+    (match Gate.decide_human ~cycle_grant:(human_grant call original) ~authorize:approve call with
+     | Error Gate.Approval_not_applicable -> ()
+     | Ok _ | Error _ -> Alcotest.fail "the retired review cannot be spent later");
+    resolve_human ~base_path next;
+    match Gate.decide_human ~cycle_grant:(human_grant call next) ~authorize:approve call with
+    | Ok (Gate.Allow { source = One_shot_resolution id; _ }) ->
+      Alcotest.(check string) "only the new review" next id
+    | Ok _ | Error _ -> Alcotest.fail "expected the replacement decision")
 ;;
 
 let test_human_wake_settlement () =
@@ -521,6 +557,8 @@ let () =
             `Quick test_human_wake_settlement
         ; Alcotest.test_case "bind the route and recheck before release" `Quick
             test_human_scope_rechecks_before_release
+        ; Alcotest.test_case "a superseded decision needs one visible question" `Quick
+            test_human_replaces_an_obsolete_decision
         ; Alcotest.test_case "the session may decide the stored Keeper" `Quick
             test_dashboard_review_checks_the_pending_keeper
         ; Alcotest.test_case "two wakes can spend a review only once" `Quick

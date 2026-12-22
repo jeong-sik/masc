@@ -113,6 +113,9 @@ val decide_human :
   (decision, human_refusal) result
 (** Only for {!outside_text_gate_operation}. With no grant, park a request
     for one human decision, including under Always Allow or Auto Judge.
+    Resubmission checks a matching unspent decision outside the queue lock.
+    If that decision has become obsolete, close it without running the tool
+    and request a new decision. A pending question remains a single question.
     A Keeper asking for itself without a channel receives its own wake.
     An explicitly unrouted request is refused. With a grant, bind the
     original Keeper, workspace and exact continuation

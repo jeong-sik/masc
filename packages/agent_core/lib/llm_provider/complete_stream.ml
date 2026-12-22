@@ -625,11 +625,8 @@ let complete_stream_http
       let n_substrate = ref 0 in
       let n_heartbeat = ref 0 in
       let n_done = ref 0 in
-      let max_inter_chunk_samples = 4096 in
-      let inter_chunk_samples = Array.make max_inter_chunk_samples 0.0 in
-      let inter_chunk_sample_count = ref 0 in
-      let inter_chunk_total_seen = ref 0 in
-      let inter_chunk_max = ref None in
+      let module Gaps = Measured_samples.Reservoir in
+      let gaps = Gaps.create ~capacity:Telemetry_event.stream_gap_capacity () in
       let terminal_state = ref Telemetry_event.Terminal_done in
       let summary_published = ref false in
       let position = ref (Before_first_output Http_client.Awaiting_first_event) in
@@ -721,25 +718,13 @@ let complete_stream_http
         | Types.Timeout _ -> `Wire_error active_wire_format
         | Types.StreamIncomplete _ -> `Skip
       in
-      let percentiles () =
-        let n = !inter_chunk_sample_count in
-        if n = 0
-        then None
-        else (
-          let sorted = Array.sub inter_chunk_samples 0 n in
-          Array.sort Float.compare sorted;
-          let nth k = sorted.(max 0 (min (n - 1) k)) in
-          let idx q = int_of_float (Float.of_int n *. q) in
-          let pmax = Option.value !inter_chunk_max ~default:(nth (n - 1)) in
-          Some (nth (idx 0.5), nth (idx 0.95), pmax))
-      in
       let publish_summary ~terminal () =
         if not !summary_published
         then (
           summary_published := true;
           let p50, p95, pmax =
-            match percentiles () with
-            | Some (p50, p95, pmax) -> Some p50, Some p95, Some pmax
+            match Gaps.summary_in_place Strict_coverage ~tail:P95 gaps with
+            | Some s -> Some s.median, Some s.tail, Some s.maximum
             | None -> None, None, None
           in
           let ttft_ms = !first_token_at_ref in
@@ -1005,37 +990,15 @@ let complete_stream_http
                     (* Preserve the raw pair for diagnostics. Only usable
                        intervals enter the distribution. Missing endpoints
                        never create a gap across nonadjacent dispatches. *)
-                    let gap =
-                      match elapsed_ms, !last_chunk_t with
-                      | Some now, Some last ->
-                        let inter_chunk_ms = now -. last in
-                        Metrics.deliver (fun () ->
-                          metrics.on_streaming_chunk
-                            ~provider ~model_id:model ~chunk_index:!chunk_counter
-                            ~inter_chunk_ms);
-                        (match Metrics.Duration.of_ms inter_chunk_ms with
-                         | Ok _ -> Some inter_chunk_ms
-                         | Error _ -> None)
-                      | Some _, None | None, _ -> None
-                    in
-                    Option.iter (fun inter_chunk_ms ->
-                       let seen = !inter_chunk_total_seen in
-                       inter_chunk_total_seen := seen + 1;
-                       inter_chunk_max
-                       := (match !inter_chunk_max with
-                           | None -> Some inter_chunk_ms
-                           | Some current -> Some (Float.max current inter_chunk_ms));
-                       if !inter_chunk_sample_count < max_inter_chunk_samples
-                       then (
-                         inter_chunk_samples.(!inter_chunk_sample_count)
-                         <- inter_chunk_ms;
-                         incr inter_chunk_sample_count)
-                       else (
-                         let slot =
-                           (seen * 2654435761) land (max_inter_chunk_samples - 1)
-                         in
-                         inter_chunk_samples.(slot) <- inter_chunk_ms)
-                    ) gap;
+                    (match elapsed_ms, !last_chunk_t with
+                     | Some now, Some last ->
+                       let inter_chunk_ms = now -. last in
+                       Metrics.deliver (fun () ->
+                         metrics.on_streaming_chunk
+                           ~provider ~model_id:model ~chunk_index:!chunk_counter
+                           ~inter_chunk_ms);
+                       Gaps.add gaps inter_chunk_ms
+                     | Some _, None | None, _ -> ());
                     last_chunk_t := elapsed_ms;
                     incr chunk_counter);
                 match tel_opt with

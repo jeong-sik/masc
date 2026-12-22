@@ -15,6 +15,9 @@ type timeout_type =
   | Unknown_timeout
 [@@deriving yojson, show]
 
+(* Per-request storage limit for inter-chunk percentiles. *)
+let stream_gap_capacity = 4096
+
 (* Agent Core contract §4.1 — typed kind breakdown for [Streaming_summary].
    Counts of SSE-level deltas observed during a stream lifecycle, used
    by downstream operators to triage what a stream actually did without

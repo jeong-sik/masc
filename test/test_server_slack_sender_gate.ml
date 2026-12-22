@@ -258,12 +258,21 @@ let only_the_registered_viewer_updates_context () =
   changed None [];
   changed (Some Slack_guest_gateway_cases.guest) [];
   let context () =
-    Slack_context_cache.lookup rig.context_cache ~keeper_name:Rig.keeper
+    let registration = Authz_record.Hash.to_hex (Rig.F.slack_owner_link rig.fixture ~keeper:Rig.keeper) in
+    Slack_context_cache.lookup ~registration rig.context_cache ~keeper_name:Rig.keeper
       ~team_id:(Some Rig.team) ~user_id:owner
   in
   check bool "only the owner can replace or clear their context" true (context () = [ channel ]);
   changed (Some owner) [];
-  check bool "the owner can clear it" true (context () = [])
+  check bool "the owner can clear it" true (context () = []);
+  changed (Some owner) [ channel ];
+  List.iter
+    (fun app_id ->
+       ignore (Rig.F.register_slack_owner rig.fixture ~app_id ~keeper:Rig.keeper
+          ~owner:rig.fixture.admin_user_id ~team:Rig.team ~user:owner))
+    [ "AREPLACEMENT"; "AOWN" ];
+  check bool "returning to the first app does not restore its old viewing context" true
+    (context () = [])
 ;;
 
 (* ---- a tool approval button ---- *)

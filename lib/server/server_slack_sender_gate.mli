@@ -155,7 +155,10 @@ val gate
   -> sender_team_id:string option
   -> place:Slack_sender_access.place
   -> text:string option
-  -> 'paths verdict
+  -> 'paths verdict * string option
+(** The registration belongs to the snapshot that admitted this writer.
+    Only the test operator may be admitted without one. A guest registration
+    identifies both the current owner and the specific invitation. *)
 
 (** The presser of a tool approval button, judged like the writer of a
     message on the Keeper the button names. A guest settles no tool

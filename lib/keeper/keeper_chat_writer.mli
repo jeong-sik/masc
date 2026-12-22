@@ -4,7 +4,7 @@
 type t = Authz_types.User_id.t Slack_turn_admission_laws.writer
 
 val of_route : keeper_name:string -> Keeper_continuation_channel.t option -> t
-(** Read the zone now: {!Slack_sender_access.decide} for a Slack route's
+(** Read the zone now: {!Slack_sender_access.decide_saved} for a Slack route's
     sender and place. A route that is not Slack's is [Not_slack] and reads
     nothing.
 
@@ -12,11 +12,6 @@ val of_route : keeper_name:string -> Keeper_continuation_channel.t option -> t
     connector-requests-and-human-approval §3.2): the input speaker,
     the turn owner and the principal all take the value the server read. *)
 
-val for_queued_turn : keeper_name:string -> Keeper_continuation_channel.t -> t
-(** An old non-guest request cannot acquire a later guest invitation. *)
-
-(** Why the Keeper's own posts stay out of a conversation (RFC
-    connector-requests-and-human-approval §3.5). *)
 type no_posts =
   | To_a_guest
       (** A guest is answered through the Keeper's answer cable and in no other
@@ -29,11 +24,6 @@ type no_posts =
 val takes_posts :
   keeper_name:string -> Keeper_continuation_channel.t option -> (unit, no_posts) result
 (** Whether a post the Keeper writes itself may go into the conversation of the
-    route, by who {!of_route} says is there now. An installation that does not
-    judge Slack writers takes them all.
-
-    So does a Slack route that names no workspace of its writer. The gate lets
-    a guest in by the account their message names
-    ({!Slack_sender_access.account}), so a guest's route always names one. The
-    route without one is that of a channel message which did not call the
-    Keeper: it wakes a turn whose only way to answer is a post. *)
+    route. Direct requests require the current owner. An operator may
+    post after a channel observation only when its original registration
+    still holds. Missing authority and stale invitations refuse the post. *)

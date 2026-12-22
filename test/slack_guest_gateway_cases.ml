@@ -3,7 +3,7 @@
    ({!Slack_sender_gate_rig}): a guest's message is a turn of the Keeper's
    chat queue as the owner's is, the turn start judges the guest the gate
    admitted, no fork takes a guest's message, and a thread a guest called is
-   joined for everyone. *)
+   joined only for the same invitation. *)
 
 open Alcotest
 open Masc
@@ -194,11 +194,8 @@ let reply (rig : Rig.t) ?(text = "and one more thing") ~root ~user_id ~ts () =
     (rig.thread (Rig.message ~thread_ts:(Some root) ~mentions_bot:false ~text ~user_id ~ts ()))
 ;;
 
-(* A guest's turn joins its thread as the owner's does: the next reply there
-   is judged on the turn path, whoever writes it. The guest's and the
-   owner's replies are turns, and a writer the Keeper does not answer is
-   told so. A reply in a thread nobody called stays ambient, where no guest
-   is taken. *)
+(* A thread joined by an invitation remains ambient to other writers,
+   including the owner until the owner explicitly calls the Keeper. *)
 let a_thread_a_guest_called_is_joined () =
   Rig.with_rig @@ fun rig ->
   let (_ : string) = Rig.grant_guest rig guest_subject in
@@ -213,18 +210,48 @@ let a_thread_a_guest_called_is_joined () =
   check string "a reply where nobody called" "sender_not_linked"
     (reply rig ~root:"1710000000.000400" ~user_id:guest ~ts:"1710000000.000401" ());
   rig.drain ();
-  check (list (option string)) "three turns in the thread"
-    [ Some root; Some root; Some root ]
+  check (list (option string)) "two turns in the thread"
+    [ Some root; Some root ]
     (List.rev_map
        (fun (asked : Rig.asked) ->
          let (_ : string), thread_ts, (_ : string) = slack_route asked in
          thread_ts)
        !(rig.asked));
-  check (list string) "the writers at the turn start" [ "guest"; "guest"; "allowed" ]
+  check (list string) "the writers at the turn start" [ "guest"; "guest" ]
     (judged_at_turn_start rig);
-  check (list string) "the bystander is told whom to ask"
-    [ Rig.told ~by_direct_message:true Slack_sender_access.Not_linked ]
-    !(rig.ephemerals)
+  check (list string) "ambient bystanders receive no notice" [] !(rig.ephemerals)
+;;
+
+let a_new_grant_does_not_inherit_a_join () =
+  Rig.with_rig @@ fun rig ->
+  let first = Rig.grant_guest rig guest_subject in
+  let root = "1710000000.000501" in
+  let mention ~user_id ~ts =
+    Rig.receipt_label (rig.submit (Rig.message ~thread_ts:(Some root) ~user_id ~ts ()))
+  in
+  check string "the original call" "durable" (mention ~user_id:guest ~ts:"1710000000.000502");
+  let visitor = "U0GUEST2" in
+  let subject = Authz_slack_guest_event.Person
+    { team_id = ok_or_fail (Authz_types.Slack_team_id.of_string Rig.team)
+    ; slack_user_id = ok_or_fail (Authz_types.Slack_user_id.of_string visitor) }
+  in
+  ignore (Rig.grant_guest ~draw:"grant-visitor" rig subject);
+  check string "another guest joins independently" "sender_not_linked"
+    (reply rig ~root ~user_id:visitor ~ts:"1710000000.000503" ());
+  Authz_slack_guest.revoke rig.fixture.zone ~author:rig.fixture.admin_user_id
+    (ok_or_fail (Authz_types.Slack_guest_grant_id.of_string first)) |> Result.get_ok;
+  ignore (Rig.grant_guest ~draw:"grant-again" rig guest_subject);
+  check string "a replay cannot transfer the original call to the new invitation"
+    "sender_not_allowed" (mention ~user_id:guest ~ts:"1710000000.000502");
+  check string "the same account has a different grant" "sender_not_linked"
+    (reply rig ~root ~user_id:guest ~ts:"1710000000.000504" ());
+  check string "the new grant calls explicitly" "durable"
+    (mention ~user_id:guest ~ts:"1710000000.000505");
+  check string "and can follow up" "durable"
+    (reply rig ~root ~user_id:guest ~ts:"1710000000.000506" ());
+  rig.drain ();
+  check (list string) "only the replacement's turns are still authorized"
+    [ "refused"; "guest"; "guest" ] (judged_at_turn_start rig)
 ;;
 
 (* A guest calls the Keeper by a mention: a channel message that mentions
@@ -243,38 +270,12 @@ let a_guest_s_unmentioned_channel_message_is_not_kept () =
   check (list string) "nobody is told" [] !(rig.ephemerals)
 ;;
 
-let an_old_message_is_not_requeued_on_a_different_invitation () =
-  Rig.with_rig @@ fun rig ->
-  let first = Rig.grant_guest rig guest_subject in
-  let submit ts =
-    let dm = Rig.message ~channel_id:"D0GUEST" ~thread_ts:None
-        ~conversation:(Some Gw.Direct_message) ~team_id:(Some Rig.team)
-        ~mentions_bot:false ~user_id:guest ~ts () in
-    Rig.receipt_label (rig.own_app dm)
-  in
-  let old_ts = "1710000000.000941" in
-  check string "first admission" "durable" (submit old_ts);
-  let fx = rig.fixture in
-  (match Authz_slack_guest.revoke fx.zone ~author:fx.admin_user_id
-           (ok_or_fail (Authz_types.Slack_guest_grant_id.of_string first)) with
-   | Ok () -> ()
-   | Error error -> fail (Authz_slack_guest.error_to_string error));
-  let (_ : string) = Rig.grant_guest ~draw:"different-grant" rig guest_subject in
-  check string "old message" "sender_not_allowed" (submit old_ts);
-  check string "fresh message" "durable" (submit "1710000000.000942");
-  rig.drain ();
-  check int "no dispatch for the old retry" 2 (List.length !(rig.asked));
-  check (list string) "the queued operations have separate invitations"
-    [ "refused"; "guest" ] (judged_at_turn_start rig)
-;;
-
 let cases =
   [ test_case "a direct message" `Quick a_guest_s_direct_message_is_a_turn
   ; test_case "the Messages tab" `Quick the_messages_tab_is_a_guest_s_turn
   ; test_case "one operation per mention" `Quick both_events_of_a_guest_s_mention_are_one_operation
-  ; test_case "the original attention binds a retried message" `Quick
-      an_old_message_is_not_requeued_on_a_different_invitation
   ; test_case "a channel cannot admit a guest" `Quick channel_membership_never_admits
+  ; test_case "thread membership belongs to the current grant" `Quick a_new_grant_does_not_inherit_a_join
   ; test_case "no fork" `Quick no_fork_takes_a_guest_s_message
   ; test_case "a thread the guest called" `Quick a_thread_a_guest_called_is_joined
   ; test_case "an unmentioned channel message" `Quick a_guest_s_unmentioned_channel_message_is_not_kept

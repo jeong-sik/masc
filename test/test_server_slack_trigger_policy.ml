@@ -1623,7 +1623,7 @@ let test_personal_keeper_records_ambient_without_waking () =
     ; bot_name = None; team_name = None }
   in
   Slack_apps.set_keeper_apps ~folder_problems:[]
-    [ keeper_name, Starting { bot_token = luna_app.bot_token } ];
+    [ keeper_name, Bot_checked { bot_token = luna_app.bot_token; bot } ];
   Slack_apps.claim_keeper_hello ~keeper_name ~bot ~app_id:(Some bot.bot_app_id) |> Result.get_ok;
   let dispatched = ref 0 in
   let reply, mention = thread_lanes env sw base ~dispatched in
@@ -1639,7 +1639,15 @@ let test_personal_keeper_records_ambient_without_waking () =
   check int "no ambient operation" 0 !dispatched;
   check int "no autonomous wake" 0 (List.length (pending_queue base));
   expect_ingress (mention (slack_message ~sender_team_id:"T123" ~ts:"1710000302.000001" ()));
-  check int "explicit owner mention still starts a turn" 1 !dispatched
+  check int "explicit owner mention still starts a turn" 1 !dispatched;
+  List.iter (fun app_id ->
+      ignore (Fixture.register_slack_owner fixture ~app_id ~keeper:keeper_name ~owner ~team:"T123" ~user:"U123"))
+    [ "AREPLACEMENT"; "ALUNA" ];
+  check bool "old personal observation cannot be readmitted after A-B-A" true
+    (reply event = Ok (Gw.Intentionally_ignored Gw.Sender_not_allowed));
+  check int "no new transcript row on the stale retry" 1
+    (List.length (Keeper_chat_store.load_all ~base_dir:base ~keeper_name));
+  check int "no stale turn" 1 !dispatched
 
 let test_a_thread_reply_is_a_turn_only_in_a_joined_thread () =
   with_luna_app @@ fun env sw base ->

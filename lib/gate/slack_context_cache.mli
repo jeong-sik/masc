@@ -20,22 +20,25 @@ val length : t -> int
 (** Current number of stored entries, exposed for diagnostics and tests. *)
 
 val update :
+  ?registration:string ->
   t ->
   keeper_name:string ->
   team_id:string option ->
   user_id:string ->
   Slack_gateway_state.app_context_entity list ->
   unit
-(** Store [entities] for [(keeper_name, team_id, user_id)]. An empty list
+(** Store [entities] for [(registration, keeper_name, team_id, user_id)]. An empty list
     clears only that entry. *)
 
 val lookup :
+  ?registration:string ->
   t ->
   keeper_name:string ->
   team_id:string option ->
   user_id:string ->
   Slack_gateway_state.app_context_entity list
-(** Return only the exact account's viewing context, or [[]] when absent. *)
+(** Return only the exact registration and account's viewing context.
+    An unregistered lookup never matches a registered entry. *)
 
 val clear : t -> unit
 (** Drop every cached entry. *)

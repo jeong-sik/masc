@@ -34,6 +34,7 @@ type keeper =
   { config : Workspace.config
   ; fx : F.t
   ; let_in : Authz_types.Slack_guest_grant_id.t  (* The grant of the guest. *)
+  ; route : Keeper_continuation_channel.t
   ; told : string list ref  (* What the host posted, newest first. *)
   ; ready : bool ref  (* Whether the Owner may start a turn. *)
   ; real_clock : float Eio.Time.clock_ty Eio.Resource.t
@@ -54,6 +55,32 @@ let grant_guest ?(id = "grant-guest") (fx : F.t) =
 ;;
 
 let owner = "U0OWNER"
+
+let registered_route (fx : F.t) ~user_id ~expected =
+  let decision, registration =
+    Slack_sender_access.decide_with_registration
+      (Runtime_account_access.Multi_account_zone fx.zone)
+      ~keeper:keeper_name ~sender_team_id:(Some team) ~sender_user_id:user_id
+      ~place:(Slack_sender_access.Direct_message (Some team))
+  in
+  let reference =
+    match expected, decision, registration with
+    | Some id, Slack_sender_access.Guest { grant; _ }, Some reference
+      when Authz_types.Slack_guest_grant_id.equal id grant -> reference
+    | None, Linked_and_allowed person, Some reference
+      when Authz_types.User_id.equal fx.admin_user_id person -> reference
+    | _ -> fail "expected a current admission for this Slack account"
+  in
+  let route =
+    Keeper_continuation_channel.slack_direct_message ~sender_team_id:(Some team)
+      ~direct_messages_team_id:team ~team_id:(Some team) ~channel_id:direct_message
+      ~thread_ts:(Some thread) ~user_id
+    |> require Fun.id
+  in
+  Keeper_continuation_channel.with_slack_registration route reference |> require Fun.id
+;;
+
+let conversation fx grant_id = registered_route fx ~user_id:guest ~expected:(Some grant_id)
 
 let install (fx : F.t) =
   let app_id = "A0LUNA" in
@@ -88,6 +115,7 @@ let with_keeper f =
       @@ fun fx ->
       install fx;
       let let_in = grant_guest fx in
+      let route = conversation fx let_in in
       Eio.Switch.run
       @@ fun sw ->
       let state = Mcp_server.For_testing.create_state ~base_path in
@@ -123,6 +151,7 @@ let with_keeper f =
         { config
         ; fx
         ; let_in
+        ; route
         ; told
         ; ready
         ; real_clock = (Eio.Stdenv.clock env :> float Eio.Time.clock_ty Eio.Resource.t)
@@ -135,25 +164,11 @@ let start_turns keeper =
   |> require Keeper_owner_registry.command_error_to_string
 ;;
 
-(* Where the guest writes, and is answered. *)
-let conversation () =
-  Keeper_continuation_channel.slack_direct_message ~sender_team_id:(Some team)
-    ~direct_messages_team_id:team ~team_id:(Some team) ~channel_id:direct_message
-    ~thread_ts:(Some thread) ~user_id:guest
-  |> require Fun.id
-;;
-
-let invited grant =
-  Keeper_continuation_channel.with_slack_registration (conversation ())
-    (Slack_sender_access.invitation_receipt ~keeper:keeper_name grant)
-  |> require Fun.id
-;;
-
 (* A message of the guest, queued as the Slack gateway queues it. Its id is
    its Slack [ts], so the same [ts] again is Slack sending it a second time.
    True when the queue had it already. *)
 let write keeper ts text =
-  let continuation_channel = invited keeper.let_in in
+  let continuation_channel = keeper.route in
   let source =
     Keeper_chat_operation_payload.source_to_json ~submitted_by:guest ~thread_id:keeper_name
       ~continuation_channel
@@ -462,7 +477,7 @@ let a_turn_that_goes_on_is_asked_again_and_leaves_no_line () =
   with_keeper (fun keeper ->
     let goes_on () =
       match
-        Path.open_turn ~config:keeper.config ~keeper_name ~route:(conversation ())
+        Path.open_turn ~config:keeper.config ~keeper_name ~route:keeper.route
           ~chat_writer:Slack_turn_admission_laws.Guest
           ~pending_continuation:(fun () ->
             Ok (Some Keeper_direct_gate_continuation.Checkpoint_reconciliation))
@@ -486,7 +501,7 @@ let another_writer_s_turn_is_asked_nothing () =
       (fun (who, chat_writer) ->
         check bool who true
           (Result.is_ok
-             (Path.open_turn ~config:keeper.config ~keeper_name ~route:(conversation ()) ~chat_writer
+             (Path.open_turn ~config:keeper.config ~keeper_name ~route:keeper.route ~chat_writer
                 ~pending_continuation:(fun () -> fail "the turn's wait was read")
                 [])))
       [ "a person the Keeper allows", Slack_turn_admission_laws.Allowed keeper.fx.admin_user_id
@@ -496,7 +511,7 @@ let another_writer_s_turn_is_asked_nothing () =
       ];
     List.iter (fun (chat_writer, reason) ->
         let result =
-          Path.open_turn ~config:keeper.config ~keeper_name ~route:(conversation ())
+          Path.open_turn ~config:keeper.config ~keeper_name ~route:keeper.route
             ~chat_writer ~pending_continuation:(fun () -> fail "refused writer") []
         in
         check bool "refusal before persisting the batch" true
@@ -506,7 +521,7 @@ let another_writer_s_turn_is_asked_nothing () =
       ; Slack_turn_admission_laws.No_environment, Slack_turn_admission_laws.Authorization_uncertain
       ];
     let unread =
-      Path.open_turn ~config:keeper.config ~keeper_name ~route:(conversation ())
+      Path.open_turn ~config:keeper.config ~keeper_name ~route:keeper.route
         ~chat_writer:Slack_turn_admission_laws.Guest
         ~pending_continuation:(fun () -> Error "the wait's record is unreadable")
         []
@@ -539,7 +554,7 @@ let only_selected_writers_meet_the_gate_when_a_turn_resumes () =
       in
       !read, Result.is_ok result
     in
-    let slack = conversation () and discord = discord () in
+    let slack = keeper.route and discord = discord () in
     let owner = Slack_turn_admission_laws.Allowed keeper.fx.admin_user_id in
     let decision = pair bool bool in
     save_patch keeper ~name:"channel" ~message_when:"writer:guest,linked_person"
@@ -620,7 +635,7 @@ let asked ?(ground = nobody_judges) ?(chat_writer = Slack_turn_admission_laws.Gu
   let told = ref [] in
   let release =
     Path.release_answer ~ground ~config:keeper.config ~keeper_name ~chat_writer
-      ~operation_id:"answer-1" ~message ~route:(invited keeper.let_in)
+      ~operation_id:"answer-1" ~message ~route:keeper.route
       ~tell:(fun text -> told := text :: !told)
   in
   let decided =
@@ -701,7 +716,7 @@ let revocation_before_review_keeps_the_draft_private () =
     let release =
       Path.release_answer ~ground:nobody_judges ~config:keeper.config ~keeper_name
         ~chat_writer:Guest ~operation_id:"answer-2" ~message:"When do we meet?"
-        ~route:(invited keeper.let_in) ~tell:(fun _ -> fail "the guest is no longer admitted")
+        ~route:keeper.route ~tell:(fun _ -> fail "the guest is no longer admitted")
     in
     revoke keeper;
     match release with
@@ -724,13 +739,14 @@ let unreadable_wiring_never_selects_the_ordinary_route () =
         fail "an unreadable cable was treated as absent"
     in
     let linked = Slack_turn_admission_laws.Allowed keeper.fx.admin_user_id in
-    closed (conversation ()) linked;
+    let room = registered_route keeper.fx ~user_id:owner ~expected:None in
+    closed room linked;
     closed (discord ()) Not_slack;
     let draft route chat_writer =
       Path.release_draft ~ground:nobody_judges ~config ~keeper_name ~route ~chat_writer
         ~operation_id:"held" ~message:"question" ~tell:ignore
     in
-    let drafts = [ draft (conversation ()) linked; draft (discord ()) Not_slack ] in
+    let drafts = [ draft room linked; draft (discord ()) Not_slack ] in
     save_patch keeper ~name:"channel" ();
     List.iter (function
       | None -> fail "unreadable wiring allowed a preview"
@@ -921,7 +937,8 @@ let a_late_notice_belongs_to_the_original_invitation () =
     await started;
     tell old "old";
     revoke keeper;
-    let fresh = { keeper with let_in = grant_guest ~id:"replacement" keeper.fx } in
+    let let_in = grant_guest ~id:"replacement" keeper.fx in
+    let fresh = { keeper with let_in; route = conversation keeper.fx let_in } in
     tell (queued fresh "1710000000.000982") "current";
     Eio.Promise.resolve release ();
     await drained;
@@ -932,14 +949,14 @@ let a_late_notice_belongs_to_the_original_invitation () =
 let a_new_invitation_cannot_inherit_a_review_or_a_batch () =
   with_keeper (fun keeper ->
     save_patch keeper ~name:"guests" ~reviewed:true ();
-    let before = invited keeper.let_in in
+    let before = keeper.route in
+    check bool "same grant" true
+      (Keeper_continuation_channel.same_route before (conversation keeper.fx keeper.let_in));
     let meanwhile () =
       revoke keeper;
-      let after = invited (grant_guest ~id:"replacement" keeper.fx) in
+      let after = conversation keeper.fx (grant_guest ~id:"replacement" keeper.fx) in
       check bool "a fresh grant may start a turn" true
-        (Keeper_chat_writer.for_queued_turn ~keeper_name after = Slack_turn_admission_laws.Guest);
-      check bool "same grant" true
-        (Keeper_continuation_channel.same_route before (invited keeper.let_in));
+        (Keeper_chat_writer.of_route ~keeper_name (Some after) = Slack_turn_admission_laws.Guest);
       check bool "do not batch old and fresh grants" false
         (Keeper_continuation_channel.same_route before after)
     in
@@ -961,7 +978,7 @@ let a_guest_let_out_meanwhile_gets_nothing () =
 (* A record the read-only log does not take stops the log, and the zone answers
    for no one until the process starts again. The superuser writes whatever the
    mode is. A stopped zone cannot vouch for a notice either. *)
-let an_unreadable_zone_holds_the_answer_and_notice () =
+let an_answer_is_held_while_the_zone_cannot_be_read () =
   if Unix.geteuid () = 0 then skip ();
   with_keeper (fun keeper ->
     save_patch keeper ~name:"guests" ~reviewed:true ();
@@ -1307,8 +1324,8 @@ let () =
             a_new_invitation_cannot_inherit_a_review_or_a_batch
         ; test_case "a guest let out meanwhile gets nothing" `Quick
             a_guest_let_out_meanwhile_gets_nothing
-        ; test_case "an unreadable zone holds the answer and notice"
-            `Quick an_unreadable_zone_holds_the_answer_and_notice
+        ; test_case "no answer or notice while the zone cannot be read"
+            `Quick an_answer_is_held_while_the_zone_cannot_be_read
         ; test_case "a zone that cannot be read is not a guest let out" `Quick
             a_zone_that_cannot_be_read_is_not_a_guest_let_out
         ] )

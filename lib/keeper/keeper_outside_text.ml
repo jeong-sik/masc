@@ -48,7 +48,7 @@ let facts turn = read_facts ~keeper:turn.meta.name
 
 let read_sender ~keeper ~continuation facts =
   match (continuation : Keeper_continuation_channel.t option) with
-  | Some (Slack { sender_team_id; direct_messages_team_id; user_id; registration; _ } as route) ->
+  | Some (Slack { sender_team_id; direct_messages_team_id; user_id; _ } as route) ->
     let facts = Lazy.force facts in
     (match Writer.slack_admission facts ~keeper route with
      | Zone_uncertain _ -> Unverified Authority_snapshot
@@ -59,8 +59,6 @@ let read_sender ~keeper ~continuation facts =
         | Ok _ | Error (Slack_app.Slack_disabled | Slack_app.Slack_config_invalid _
                       | Slack_app.App_unreachable (No_app_file | App_not_started _ | App_closed _)) ->
           Refused)
-     | decision when not (Slack_sender_access.same_invitation ~keeper registration decision) ->
-       Refused
      | _ when Option.is_none sender_team_id && Option.is_none direct_messages_team_id ->
        if Writer.observation_current facts ~keeper route then Observation else Refused
      | Linked_and_allowed person -> Manager person

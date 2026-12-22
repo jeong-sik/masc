@@ -8,17 +8,22 @@
        to Slack Socket Mode ({!Slack_socket_client.run}).
     2. For each triggered [Message_create] / [App_mention] event, gives the
        turn to the app's Keeper and durably accepts the exact source event
-       before the socket callback returns. The socket sends its envelope ACK only after a typed durable receipt;
-       the Keeper-scoped connector lane marks the source message with a receipt reaction; the Keeper Owner operation owns the
-       eventual turn and connector reply.
+       before the socket callback returns. The socket sends its envelope
+       ACK after a typed receipt. The connector lane marks only the
+       owner's source message with a receipt reaction. The Keeper Owner
+       operation owns the eventual turn and connector reply.
        Before it keeps anything, the writer passes the sender gate
-       ({!Server_slack_sender_gate}). A guest of the Keeper is admitted as
-       its owner is, to the same chat queue, and its turn joins the thread
-       as the owner's does (RFC connector-requests-and-human-approval
-       §3.1). A fork never takes a guest's message: it waits for the
-       Keeper's turn. A reply that mentions no bot, in a thread the Keeper
-       has not joined, is ambient whoever writes it, and the ambient lane
-       takes no guest.
+       ({!Server_slack_sender_gate}). A guest's message enters the Keeper's
+       chat queue under that invitation's registration. Only the same
+       registration joins a thread. A guest cannot use a fork or the
+       owner's context and prompts.
+
+    A saved message can start a turn only under its original owner
+    registration or guest invitation. A reaction requires the original
+    owner registration. The registration reference stays in private
+    admission data and the continuation channel. A retry cannot supply it.
+    A session stop additionally verifies the writer's own workspace and
+    applies only to their own work in the same conversation and thread.
 
     An admitted ambient message leaves a durable external attention item
     and one transcript line. Only a registered operator Keeper also gets a
@@ -95,7 +100,8 @@ module For_testing : sig
     (unit -> (Slack_gateway_state.ingress_receipt, Slack_gateway_state.ingress_refusal) result) ->
     (Slack_gateway_state.ingress_receipt, Slack_gateway_state.ingress_refusal) result
   (** Reject a displaced socket before its event can consume a code, including
-      when the installation changed during a sender lookup. *)
+      when the installation changed during a sender lookup. A pending
+      verification of the same app returns a retryable refusal immediately. *)
 
   val with_sender_team :
     clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
@@ -177,10 +183,10 @@ module For_testing : sig
     clock:_ Eio.Time.clock -> base_dir:string -> Slack_gateway_state.slack_event ->
     (Slack_gateway_state.ingress_receipt, Slack_gateway_state.ingress_refusal) result
   (** A person's channel thread reply the trigger policy left to the host:
-      a turn in a thread the Keeper joined or this app's bot opened, whoever
-      writes it; ambient otherwise, where no guest is taken.
-      [post_ephemeral] catches what the writer is told, as in
-      {!submit_event}. *)
+      a turn in a thread the Keeper joined under the current registration.
+      Each invitation has its own registration.
+      Other replies are ambient. [post_ephemeral] catches
+      what the writer is told, as in {!submit_event}. *)
 
   val suggested_prompts_for_keeper :
     keeper_name:string ->

@@ -129,6 +129,17 @@ let invitation_scope current previous same_link same_app =
 let same_installation =
   (&&)
 
+(** val same_registration :
+    ('a1 -> 'a1 -> bool) -> 'a1 option -> 'a1 option -> bool **)
+
+let same_registration equal saved live =
+  match saved with
+  | Some original ->
+    (match live with
+     | Some current -> equal original current
+     | None -> false)
+  | None -> false
+
 type invitation =
 | No_code
 | Another_owner_link
@@ -427,6 +438,17 @@ let permit_delivery who current_app what =
            | Isolated_reply -> false
            | Decline -> false))
   else false
+
+(** val permit_writer_access : role -> bool -> bool -> bool -> bool **)
+
+let permit_writer_access who current_app same_team original =
+  match route_for who Conversation with
+  | Owner_turn ->
+    (&&) original
+      (permit_delivery who ((&&) current_app same_team) Ordinary_answer)
+  | Isolated_reply ->
+    permit_delivery who current_app (Isolated_answer original)
+  | Decline -> false
 
 type failed_reply =
 | Nothing_visible

@@ -13,6 +13,7 @@ Print Assumptions owner_login_independent_of_shared.
 Print Assumptions invitation_scope_stable.
 Print Assumptions invitation_scope_renewed.
 Print Assumptions same_installation_exact.
+Print Assumptions same_registration_exact.
 Print Assumptions no_takeover.
 Print Assumptions invitation_exact.
 Print Assumptions owner_only.
@@ -46,6 +47,7 @@ Print Assumptions settlement_tracks_unresolved.
 Print Assumptions private_owner_only.
 Print Assumptions stopped_app_cannot_post.
 Print Assumptions answer_authority.
+Print Assumptions writer_access_exact.
 Print Assumptions isolated_authority.
 Print Assumptions prompt_authority.
 Print Assumptions no_authority_after_revocation.

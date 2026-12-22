@@ -136,8 +136,8 @@ let slack ~base_path ~keeper_name ~app_team_id ~bot_user_id ~role ~now
   if not (String.equal app_team_id press.team_id && bot_user_id = Some press.bot_user_id)
   then Not_this_message
   else
-    let source _ =
-      match role () with
+    let source (ask : Keeper_ask.ask) =
+      match role ask.continuation with
       | Ok who -> Ok (Connector_laws.SlackActor who)
       | Error () -> Error Keeper_ask_store.Cannot_verify
     in

@@ -125,6 +125,30 @@ Theorem same_installation_exact : forall app workspace,
   same_installation app workspace = true <-> app = true /\ workspace = true.
 Proof. intros [] []; simpl; intuition discriminate. Qed.
 
+(** Old routes without a reference, and new routes without a live owner,
+    cannot be resumed. No absent value equals another absent value here. *)
+Definition same_registration {K} (equal : K -> K -> bool) (saved live : option K) :=
+  match saved, live with
+  | Some original, Some current => equal original current
+  | _, _ => false
+  end.
+
+Theorem same_registration_exact : forall K (equal : K -> K -> bool) saved live,
+  same_registration equal saved live = true <->
+  exists original current,
+    saved = Some original /\ live = Some current /\ equal original current = true.
+Proof.
+  intros K eq [x|] [y|]; simpl; split.
+  - intros H. exists x, y. auto.
+  - intros [a [b [Ha [Hb H]]]]. congruence.
+  - discriminate.
+  - intros [a [b [_ [H _]]]]. discriminate.
+  - discriminate.
+  - intros [a [b [H _]]]. discriminate.
+  - discriminate.
+  - intros [a [b [H _]]]. discriminate.
+Qed.
+
 (** The owner link and grant have independent revocation histories. *)
 Inductive invitation := No_code | Another_owner_link | Held | Current.
 Definition guest_permitted (owner_active : bool) (grant : invitation) : bool :=
@@ -480,6 +504,24 @@ Definition permit_delivery (who : role) (current_app : bool) (what : delivery) :
       end
     end
   else false.
+
+(** Reading a file or the conversation and notifying the writer share
+    one admission check. Posting and approvals have their own checks.
+    An owner's Slack account
+    must belong to the receiving workspace. For an invited writer the
+    original grant binds the sending account, including on Slack Connect. *)
+Definition permit_writer_access (who : role) (current_app same_team original : bool) : bool :=
+  match route_for who Conversation with
+  | Owner_turn => original && permit_delivery who (current_app && same_team) Ordinary_answer
+  | Isolated_reply => permit_delivery who current_app (Isolated_answer original)
+  | Decline => false
+  end.
+
+Theorem writer_access_exact : forall who app team original,
+  permit_writer_access who app team original = true <->
+  app = true /\ original = true /\
+  ((who = Owner /\ team = true) \/ who = Code_guest).
+Proof. destruct who, app, team, original; simpl; intuition discriminate. Qed.
 
 Theorem stopped_app_cannot_post : forall who what,
   permit_delivery who false what = false.

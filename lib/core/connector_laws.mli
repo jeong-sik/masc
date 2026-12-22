@@ -55,6 +55,9 @@ val invitation_scope : 'a1 -> 'a1 option -> bool -> bool -> 'a1
 
 val same_installation : bool -> bool -> bool
 
+val same_registration :
+  ('a1 -> 'a1 -> bool) -> 'a1 option -> 'a1 option -> bool
+
 type invitation =
 | No_code
 | Another_owner_link
@@ -191,6 +194,8 @@ type delivery =
 | Home_suggestions
 
 val permit_delivery : role -> bool -> delivery -> bool
+
+val permit_writer_access : role -> bool -> bool -> bool -> bool
 
 type failed_reply =
 | Nothing_visible

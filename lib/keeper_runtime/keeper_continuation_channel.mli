@@ -41,9 +41,9 @@ type t = private
               own app received it (RFC a-keeper-has-its-own-slack-app §3.8).
               [None] for a channel message. *)
       registration : string option;
-          (** Internal reference to the admission that opened this route.
-              An invited writer needs the original grant. Never infer a
-              missing reference from the current invitation. *)
+          (** Internal reference to this Keeper's original app and owner
+              registration. An invited writer also needs the original
+              grant. Never infer a missing reference from live state. *)
     }
   | Telegram of {
       bot_user_id : int64;

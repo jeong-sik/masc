@@ -96,4 +96,5 @@ val tell : t -> keeper_name:string -> Keeper_chat_operation.t -> string -> unit
     behind what was asked before it: what the writer of a turn that does not
     run is told lands before the message's [Failed]. Posted once at most: a
     text Slack refuses is logged, and one still queued when the server stops
-    is lost. Only the admitted requester may receive the notice. Never waits on Slack. *)
+    is lost. Delivery requires the original owner's link or the original
+    guest grant. Never waits on Slack. *)

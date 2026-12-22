@@ -1259,7 +1259,7 @@ let read_back state =
   in
   let read = state_of ~text:state.text config in
   let apart alike place_of read planned =
-    let read, planned = Admission.pair ~alike read planned in
+    let _, read, planned = Admission.pair ~alike read planned in
     List.map (fun stated -> Orders.place_path (place_of stated)) (read @ planned)
   in
   match

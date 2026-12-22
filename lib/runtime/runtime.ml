@@ -497,7 +497,7 @@ let degrade_loaded_for_missing_catalog
    ones the file on disk has already, and refuses the ones it adds. *)
 type purpose =
   | Strict
-  | Save of { on_disk : unit -> Runtime_order_admission.faults }
+  | Save of { on_disk : unit -> Runtime_order_admission.judgement }
   | Boot
 
 let warn_steps_passed_over refusals =
@@ -2357,9 +2357,9 @@ let runtime_parse_errors_to_string errs =
   |> String.concat "; "
 ;;
 
-let order_faults (config : Runtime_schema.config) =
+let judged_orders (config : Runtime_schema.config) =
   let runtimes, _ = partition_bindings config config.bindings in
-  Runtime_order_admission.faults config runtimes
+  Runtime_order_admission.judge config runtimes
 ;;
 
 (* The clients the jobs would start with no number to keep to. *)
@@ -2370,16 +2370,16 @@ let undeclared_seats ~runtimes jobs =
 
 (* A file on disk that cannot be read or parsed offers nothing to compare
    against, so every fault of the new text counts as added. *)
-let order_faults_on_disk ~config_path () =
+let judged_orders_on_disk ~config_path () =
   match load_file_result config_path with
-  | Error _ -> Runtime_order_admission.no_faults
+  | Error _ -> Runtime_order_admission.nothing
   | Ok text ->
     (match Runtime_toml.parse_string text with
-     | Error _ -> Runtime_order_admission.no_faults
-     | Ok config -> order_faults config)
+     | Error _ -> Runtime_order_admission.nothing
+     | Ok config -> judged_orders config)
 ;;
 
-let materialize_runtime_config_text ~config_path ~called content =
+let materialize_runtime_config_text ~config_path ?(called = config_path) content =
   let* cfg =
     Runtime_toml.parse_string content
     |> Result.map_error (fun errs ->
@@ -2388,7 +2388,7 @@ let materialize_runtime_config_text ~config_path ~called content =
         called
         (runtime_parse_errors_to_string errs))
   in
-  materialize_config ~purpose:(Save { on_disk = order_faults_on_disk ~config_path }) cfg
+  materialize_config ~purpose:(Save { on_disk = judged_orders_on_disk ~config_path }) cfg
   |> Result.map_error (to_diagnostic_text ~config_path:called)
 ;;
 
@@ -3718,7 +3718,7 @@ let set_api_concurrency_if_revision ?runtime_config_path ~runtime_id ~max_concur
     then Error (Config_source_conflict observation)
     else
       let* (loaded, _) =
-        materialize_runtime_config_text ~config_path:path observation.source_text
+        materialize_runtime_config_text ~config_path:path ~called:path observation.source_text
         |> as_edit_error
       in
       let capped_api (rt : t) =
@@ -4459,7 +4459,7 @@ let refused_once_an_account ~account ~refusal lacking =
 let admit_change ~on_disk (config : Runtime_schema.config) =
   let runtimes, _ = partition_bindings config config.bindings in
   let* (passed : Runtime_order_admission.passed) =
-    Runtime_order_admission.check_change ~on_disk:(fun () -> order_faults on_disk) config runtimes
+    Runtime_order_admission.check_change ~on_disk:(fun () -> judged_orders on_disk) config runtimes
     |> Result.map_error (fun (stop : Runtime_order_admission.stop) ->
       Models_refused
         (match stop with

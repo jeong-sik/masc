@@ -757,6 +757,66 @@ tools-support = true
            short))
 ;;
 
+(* What answered goes on answering, or the save says so. A step beside it that
+   nobody answered yet does not take the blame. *)
+let test_a_save_stops_nobody_who_answered () =
+  with_file (fun ~path ~write ->
+    let refused label ~from ~names text =
+      write from;
+      match Runtime.validate_config_text ~runtime_config_path:path text with
+      | Ok () -> failf "%s was saved" label
+      | Error detail ->
+        List.iter
+          (fun name ->
+             check bool (Printf.sprintf "%s names %s: %s" label name detail) true
+               (String_util.contains_substring detail name))
+          names
+    in
+    let one_account_then_the_rest = [ roomy ^ {|, accounts = ["subscription"]|}; roomy; local ] in
+    refused "a window the first step cannot use"
+      ~from:(config one_account_then_the_rest)
+      ~names:[ step_path 1 "" ]
+      (config ~head:"max-context = 65536\n" one_account_then_the_rest);
+    let unknown = {|service = "claude-code", model = "unheard-of"|} in
+    refused "a step mended in one order and broken in another"
+      ~from:(config [ unknown; local ])
+      ~names:[ "runtime.orders.narrow.steps.1" ]
+      (config [ unknown; local ]
+       ^ Printf.sprintf
+           {|
+[runtime.orders.narrow]
+max-context = 65536
+steps = [{ %s }, { %s }]
+
+[runtime.services.claude-code.models.unheard-of]
+max-context = 1000000
+|}
+           unknown
+           local);
+    let review ?(state = "") steps =
+      Printf.sprintf
+        "\n[runtime.exact_output_lanes.verifier_exact]\n%ssteps = [%s]\n"
+        state
+        (String.concat ", " (List.map (Printf.sprintf "{ %s }") steps))
+    in
+    let without name =
+      let table = Printf.sprintf "[providers.%s]\n" name in
+      String_util.replace_substring ~needle:table ~by:(table ^ "enabled = false\n")
+    in
+    let reviewed = config [ wired ] ^ review [ roomy; short ] in
+    refused "a review that goes from the one who judges to the one who cannot"
+      ~from:(without "codex-one" reviewed)
+      ~names:
+        [ "runtime.exact_output_lanes.verifier_exact: "
+        ; "runtime.exact_output_lanes.verifier_exact.steps.2.model"
+        ]
+      (without "subscription" reviewed);
+    refused "a review turned on with nobody who judges"
+      ~from:(config [ wired ] ^ review ~state:"enabled = false\n" [ short ])
+      ~names:[ "runtime.exact_output_lanes.verifier_exact: " ]
+      (config [ wired ] ^ review [ short ]))
+;;
+
 (* The shipped catalog, not the one above: what a client offers in the model
    list has to load when it is chosen. *)
 let test_a_model_a_client_offers_is_a_step () =
@@ -813,6 +873,7 @@ let () =
         ; case
             "a step that did not run keeps no change out"
             test_a_step_that_did_not_run_keeps_no_change_out
+        ; case "a save stops nobody who answered" test_a_save_stops_nobody_who_answered
         ; test_case
             "a model a client offers is a step"
             `Quick

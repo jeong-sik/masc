@@ -10,16 +10,14 @@
     is still judged on its service, its window and the efforts somebody lists.
     Whether its request can go out is known once an account makes one. *)
 
-type faults
-(** What does not work in a file: the steps that do not answer where they stand,
-    the jobs that are on with nobody to call, and the service tables nobody
-    reads. A step no account answers yet is among them, and is no refusal. *)
+type judgement
+(** Whether each step of a file answers where it stands, which jobs are on with
+    steps and none that does, and which service tables nobody reads. *)
 
-val no_faults : faults
+val nothing : judgement
+(** Where there is no file to judge. *)
 
-val faults : Runtime_schema.config -> Runtime_instance.t list -> faults
-
-val refusals : faults -> Runtime_config_error.order_refusal list
+val judge : Runtime_schema.config -> Runtime_instance.t list -> judgement
 
 val check :
   Runtime_schema.config ->
@@ -31,9 +29,12 @@ val knows_service : Runtime_schema.config -> Runtime_service.t -> bool
     lists, or one an account of the file answers for. *)
 
 val pair :
-  alike:('item -> 'known -> bool) -> 'known list -> 'item list -> 'known list * 'item list
-(** Pairs each item with one known item like it, and gives what is left of
-    both. *)
+  alike:('item -> 'known -> bool) ->
+  'known list ->
+  'item list ->
+  ('item * 'known) list * 'known list * 'item list
+(** Pairs each item with one known item like it, and gives the pairs and what is
+    left of both. *)
 
 val unmatched :
   here:('item -> 'known -> bool) ->
@@ -80,13 +81,14 @@ type stop =
 val stop_refusals : stop -> Runtime_config_error.order_refusal list
 
 val check_change :
-  on_disk:(unit -> faults) ->
+  on_disk:(unit -> judgement) ->
   Runtime_schema.config ->
   Runtime_instance.t list ->
   (passed, stop) result
 (** The same faults, for a save. It is refused for each step it writes that
-    cannot run, and for each one it stops from running. A step that did not
-    answer in the file on disk either is gone past like {!pass_over} does, even
+    cannot run, for each one that answered in the file on disk and that it
+    breaks, and for each job that is on and that it leaves with nobody to call.
+    What did not answer on disk either is gone past like {!pass_over} does, even
     when the save brings out something else that is wrong with it: a window
     somebody states now, or an account that is turned on, may be all that kept
     the rest from being seen. A step of an order may stand in another order,

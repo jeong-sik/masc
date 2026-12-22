@@ -860,3 +860,33 @@ describe('style nonce of a preview', () => {
     expect(readDashboardStyleNonce(bare)).toBeUndefined()
   })
 })
+
+describe('prepareArtifactHtmlPreview code highlighting', () => {
+  const parse = (out: string) => new DOMParser().parseFromString(out, 'text/html')
+
+  it('colours a language-tagged block without changing its text, once', () => {
+    const source = '(* note *)\nlet answer = 42\n'
+    const once = prepareArtifactHtmlPreview(`<pre><code class="language-ocaml">${source}</code></pre>`)
+    const code = parse(once).querySelector('pre > code')
+    expect(code?.textContent).toBe(source)
+    expect(code?.querySelector('.masc-tok-kw')?.textContent).toBe('let')
+    expect(code?.querySelector('.masc-tok-cmt')?.textContent).toBe('(* note *)')
+    expect(once).toContain(':where(.masc-tok-kw)')
+    expect(prepareArtifactHtmlPreview(once)).toBe(once)
+  })
+
+  it('leaves blocks it cannot or should not colour', () => {
+    for (const raw of [
+      '<pre><code>let x = 1</code></pre>',
+      '<pre><code class="language-nosuchlang">let x = 1</code></pre>',
+      '<pre><code class="language-ocaml"><b>let</b> x = 1</code></pre>',
+      '<pre style="background:#111"><code class="language-ocaml">let x = 1</code></pre>',
+      '<style>.snippet{background:#111;color:#eee}</style><pre class="snippet"><code class="language-ocaml">let x = 1</code></pre>',
+      '<html data-masc-foundation="theme"><style>pre{background:#111}</style><pre><code class="language-ocaml">let x = 1</code></pre></html>',
+    ]) {
+      const code = parse(prepareArtifactHtmlPreview(raw)).querySelector('pre > code')
+      expect(code?.querySelector('[class^="masc-tok-"]'), raw).toBeNull()
+      expect(code?.textContent, raw).toBe('let x = 1')
+    }
+  })
+})

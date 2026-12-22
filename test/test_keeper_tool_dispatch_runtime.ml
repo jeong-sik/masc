@@ -4711,6 +4711,7 @@ let test_approved_background_execute_refused_start_settles_failed () =
       let cwd = KES.keeper_playground_root ~config ~meta in
       let gate_input =
         Masc.Keeper_tool_execute_runtime.execute_gate_input
+          ~stdin:None
           ~input:(background_command_input ~config ~meta "touch background-refused-marker")
           ~cwd
           ~sandbox_profile:"docker"

@@ -38,6 +38,11 @@ val requests_named_endpoint_delegation : Keeper_tool_execute_typed_input.execute
 (** A bare reserved command on a named endpoint would delegate back to the
     current Keeper turn. The Execute boundary refuses it before dispatch. *)
 
+val requests_delegation_with_stdin : Keeper_tool_execute_typed_input.execute_input -> bool
+(** A bare reserved command that also names a [stdin_result]. A tool call reads
+    no standard input, so the Execute boundary refuses it before dispatch
+    instead of dropping the input. *)
+
 val refuse_reserved_command : Masc_exec.Shell_ir.t -> (Masc_exec.Shell_ir.t, string) result
 (** The shell surface of a lane that has no turn: it refuses a line naming the
     reserved word and passes everything else through.

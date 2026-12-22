@@ -548,6 +548,7 @@ let sandbox_pipeline_specs stages =
   in
   loop None None [] stages
 
+(* A runner takes its input as one string and frames it whole. *)
 let max_sandbox_stdin_bytes = 16 * 1024 * 1024
 
 let read_sandbox_stdin_file ~path =

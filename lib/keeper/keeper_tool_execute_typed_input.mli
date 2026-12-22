@@ -66,6 +66,7 @@ type execute_input = {
   timeout_sec : float option;
   background : bool;
   endpoint : string option;
+  stdin_result : string option;
 }
 (** [cwd] applies to the command. [timeout_sec] is the caller's explicit
     execution boundary. Absence is not unbounded: this module leaves the
@@ -77,7 +78,10 @@ type execute_input = {
     both modes. [endpoint] is the registered SSH endpoint the caller named
     for this one call, trimmed and non-empty; [None] is the Keeper's own
     sandbox. Whether the name is declared, and whether this Keeper may use
-    it, is the dispatcher's question, not this module's. *)
+    it, is the dispatcher's question, not this module's. [stdin_result] is the
+    sha256 of the stored result the command reads as its standard input;
+    [None] is an empty input. The id is well formed; whether the store holds
+    it is the dispatcher's question too. *)
 
 type validation_error =
   | Empty_argv

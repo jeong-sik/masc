@@ -31,6 +31,7 @@ let classification =
    emitting contradictory labels. *)
 let gate_input ?(profile = "docker") ?(target = "docker:masc-keeper-sandbox:local") argv =
   Keeper_tool_execute_runtime.execute_gate_input
+    ~stdin:None
     ~input:(`Assoc [ "argv", `List (List.map (fun s -> `String s) argv) ])
     ~cwd:"/home/keeper/playground"
     ~sandbox_profile:profile
@@ -41,6 +42,7 @@ let gate_input ?(profile = "docker") ?(target = "docker:masc-keeper-sandbox:loca
 
 let command_gate_input ?(profile = "docker") ?(target = "docker:masc-keeper-sandbox:local") script =
   Keeper_tool_execute_runtime.execute_gate_input
+    ~stdin:None
     ~input:(`Assoc [ "command", `String script ])
     ~cwd:"/home/keeper/playground"
     ~sandbox_profile:profile
@@ -52,6 +54,7 @@ let command_gate_input ?(profile = "docker") ?(target = "docker:masc-keeper-sand
 let test_network_none_does_not_allow_mounted_writes () =
   let input network_mode =
     Keeper_tool_execute_runtime.execute_gate_input
+      ~stdin:None
       ~input:(`Assoc [ "argv", `List [ `String "touch"; `String "mounted-file" ] ])
       ~cwd:"/home/keeper/playground"
       ~sandbox_profile:"docker" ~sandbox_target:"docker:fixture" ~ssh_endpoint:None ~network_mode

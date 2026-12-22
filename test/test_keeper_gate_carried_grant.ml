@@ -47,6 +47,7 @@ let with_workspace f =
 
 let execute_input argv =
   Masc.Keeper_tool_execute_runtime.execute_gate_input
+    ~stdin:None
     ~input:
       (`Assoc
          [ "argv", `List (List.map (fun arg -> `String arg) argv)

@@ -41,8 +41,8 @@ let stub_main () =
   let header = read_exact Unix.stdin 8 in
   let length = Bytes.get_int64_be (Bytes.unsafe_of_string header) 0 |> Int64.to_int in
   let frame = header ^ read_exact Unix.stdin length in
-  let request = match Exec_ssh_protocol.decode_request frame with
-    | Ok (request, _) -> request
+  let request, stdin = match Exec_ssh_protocol.decode_request frame with
+    | Ok decoded -> decoded
     | Error error -> failwith error in
   let previous = lines request_log in
   let ordinal = List.length previous + 1 in
@@ -53,7 +53,8 @@ let stub_main () =
     | _ -> failwith "unexpected fixture command" in
   let row = `Assoc
       ["mode", `String (Exec_ssh_protocol.mode_to_string request.mode)
-      ; "argv", `List (List.map (fun arg -> `String arg) request.argv)] in
+      ; "argv", `List (List.map (fun arg -> `String arg) request.argv)
+      ; "stdin", `String stdin] in
   save request_log (String.concat "\n" (previous @ [Yojson.Safe.to_string row]) ^ "\n");
   if String.equal response_kind "transport-lost" then (
     print_string (String.make 100_000 'x');
@@ -125,6 +126,10 @@ let with_workspace ?(private_home = false) ~response_kind f =
       (`Assoc ["name", `String name; "trace_id", `String "receipt-owner-trace"]) with
     | Error error -> fail error
     | Ok meta -> { meta with sandbox_profile = Keeper_types_profile_sandbox.Remote_ssh } in
+  (* An approval is delivered to a Keeper that exists. *)
+  (match Keeper_meta_store.replace_snapshot config meta with
+   | Ok () -> ()
+   | Error error -> fail error);
   let cwd = Keeper_sandbox.host_root_abs_of_meta ~config meta in
   Fs_compat.mkdir_p cwd;
   save (Filename.concat base_path ".masc/config/keepers/receipt-owner.toml")
@@ -154,12 +159,13 @@ let with_workspace ?(private_home = false) ~response_kind f =
   Unix.chmod ssh 0o700;
   with_env "PATH" (bin_dir ^ ":" ^ Option.value (Sys.getenv_opt "PATH") ~default:"") @@ fun () ->
   with_env "MASC_KEEPER_SANDBOX_PREFLIGHT_ENABLED" "false" @@ fun () ->
-  let run ?(rewrite = Keeper_shell_tool_command.refuse_reserved_command) ~always_allow argv =
+  let run ?(rewrite = Keeper_shell_tool_command.refuse_reserved_command) ?gate_grant ?replay_gate_input
+        ?(fields = []) ~always_allow argv =
     Keeper_tool_execute_runtime.handle_tool_execute_with_outcome ~result_projection:Tool_output.default_model_projection
-      ~shell_ir_rewrite:rewrite
+      ~shell_ir_rewrite:rewrite ?gate_grant ?replay_gate_input
       ~turn_sandbox_factory:None ~config ~meta:{ meta with always_allow = Some always_allow }
-      ~args:(`Assoc ["argv", `List (List.map (fun arg -> `String arg) argv)
-                   ; "cwd", `String cwd]) () in
+      ~args:(`Assoc (["argv", `List (List.map (fun arg -> `String arg) argv)
+                     ; "cwd", `String cwd] @ fields)) () in
   let execute ~always_allow argv =
     let execution = run ~always_allow argv in
     (match execution.disposition with
@@ -457,12 +463,93 @@ let test_recorded_shim_refusal_proves_nothing_ran () =
   check (list string) "the stream reports the same observation" ["refused"]
     (List.map (text "outcome") !recorded)
 
+let store ~base_path content =
+  (Tool_blob_store.put_durable (Tool_blob_store.create ~base_path) ~bytes:content ~mime:"text/plain").sha256
+
+let stdin_result sha256 = ["stdin_result", `String sha256]
+
+(* Longer than one page of keeper_artifact_read, which is what the Keeper
+   would otherwise page through. *)
+let long_result = String.concat "\n" (List.init 20_000 (Printf.sprintf "row-%d"))
+
+let test_a_stored_result_is_the_commands_stdin () =
+  with_workspace ~private_home:true ~response_kind:"recorded" @@ fun _execute requests run base_path ->
+  let fields = stdin_result (store ~base_path long_result) in
+  ignore (run ~fields ~always_allow:false ["git"; "status"]);
+  ignore (run ~fields ~always_allow:true ["echo"; "first"]);
+  ignore (run ~always_allow:true ["echo"; "second"]);
+  check (list (pair string string)) "both modes read all of it, and a call that names none reads nothing"
+    ["observe", long_result; "effect", long_result; "effect", ""]
+    (List.map (fun row -> text "mode" row, text "stdin" row) (requests ()))
+
+let test_a_call_without_its_stored_result_runs_nothing () =
+  with_workspace ~response_kind:"recorded" @@ fun _execute requests run base_path ->
+  let too_large = String.make (Masc_exec.Exec_dispatch.max_sandbox_stdin_bytes + 1) 'x' in
+  List.iter (fun (code, class_, sha256, argv) ->
+    let result = run ~fields:(stdin_result sha256) ~always_allow:false argv in
+    check string "the refusal names its cause" code
+      (Yojson.Safe.from_string result.raw_output |> text "code");
+    check bool (code ^ " is refused before the Gate is asked") true
+      (match result.disposition, result.failure_effect_disposition with
+       | Tool_result.Failed actual, Tool_result.Proven_pre_effect -> actual = class_
+       | (Tool_result.Completed _ | Deferred _ | Failed _), _ -> false))
+    [ "stored_result_not_found", Tool_result.Workflow_rejection, String.make 64 'a', ["echo"; "first"]
+    ; "stored_result_too_large", Tool_result.Policy_rejection, store ~base_path too_large, ["echo"; "first"]
+    ; "tool_command_reads_no_stdin", Tool_result.Policy_rejection, store ~base_path "rows", ["masc"; "board"; "list"] ];
+  check int "nothing was dispatched" 0 (List.length (requests ()))
+
+(* The approver reads the request long before the command runs. What the
+   command reads then is what the request showed, and the blob sweep finds the
+   reference that keeps it. *)
+let test_an_approved_call_reads_the_stored_result_it_named () =
+  with_workspace ~response_kind:"recorded" @@ fun _execute requests run base_path ->
+  let get show = function Ok value -> value | Error error -> fail (show error) in
+  ignore (Keeper_gate_mode.set (Workspace.default_config base_path) ~actor:"fixture" Keeper_gate_mode.Manual
+          |> get Fun.id);
+  let sha256 = store ~base_path long_result in
+  let fields = ("intent", `String "request_effect") :: stdin_result sha256 in
+  let asked = run ~fields ~always_allow:false ["echo"; "first"] in
+  check bool "the call waits for an approval" true
+    (match asked.disposition with
+     | Tool_result.Deferred _ -> true
+     | Completed _ | Failed _ -> false);
+  let entry =
+    match Keeper_approval_queue.list_pending_entries_for_workspace ~base_path
+          |> get Keeper_approval_queue_result.storage_error_to_string with
+    | [entry] -> entry
+    | entries -> failf "expected one pending approval, got %d" (List.length entries) in
+  check (list (pair string int)) "the request carries the store's reference to its input"
+    [sha256, String.length long_result]
+    (Tool_output.normalized_artifact_refs_in_json entry.input
+     |> List.map (fun (reference : Tool_output.artifact_ref) -> reference.sha256, reference.bytes));
+  ignore (Keeper_approval_queue.resolve_with_policy ~base_path ~id:entry.id
+            ~decision:Keeper_approval_queue_rules_types.Decision.Approve
+            ~source:Keeper_approval_queue_rules_types.Human_operator ()
+          |> get Keeper_approval_queue.resolve_error_to_string);
+  let gate_grant =
+    Keeper_gate.cycle_grant_of_resolution
+      { Keeper_event_queue.approval_id = entry.id
+      ; decision = Keeper_event_queue.Hitl_approved
+      ; channel = Keeper_continuation_channel.unrouted "stored stdin fixture" }
+    |> Option.get in
+  let approved = run ~gate_grant ~replay_gate_input:entry.input ~fields ~always_allow:false ["echo"; "first"] in
+  check bool "the approved call completes" true
+    (match approved.disposition with
+     | Tool_result.Completed () -> true
+     | Failed _ | Deferred _ -> false);
+  check (list (pair string string)) "it ran once and read what the request named"
+    ["effect", long_result]
+    (List.map (fun row -> text "mode" row, text "stdin" row) (requests ()))
+
 let () =
   if Array.length Sys.argv > 1 && String.equal Sys.argv.(1) "--ssh-receipt-stub"
   then stub_main ()
   else Alcotest.run "keeper_execute_shim_evidence"
     ["actual-owner", [
       test_case "each call keeps its own receipt and nonzero exit" `Quick test_each_owner_call_retains_only_its_own_receipt;
+      test_case "a stored result is the command's stdin" `Quick test_a_stored_result_is_the_commands_stdin;
+      test_case "a call without its stored result runs nothing" `Quick test_a_call_without_its_stored_result_runs_nothing;
+      test_case "an approved call reads the stored result it named" `Quick test_an_approved_call_reads_the_stored_result_it_named;
       test_case "Observe result is reused without Effect redispatch" `Quick test_observe_result_is_reused_by_actual_owner;
       test_case "missing and malformed receipts preserve exit and streams" `Quick test_unavailable_receipt_does_not_erase_process_result;
       test_case "boxed observation publishes no unapproved content" `Quick test_box_observation_stream_hides_unapproved_content;

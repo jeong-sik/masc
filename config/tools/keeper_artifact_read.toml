@@ -20,6 +20,10 @@ hit's offset to see around it. If eof=false the scan stopped early; call \
 again with offset = next_offset. skipped_lines counts lines over 1 MiB that \
 were not searched.
 
+To filter, count or reshape the whole result, or to search it by pattern, \
+pass its sha256 as stdin_result to Execute instead of paging through it: the \
+command reads all of it from stdin and you read only what it prints.
+
 The runtime never re-inlines a stored artifact into model history. \
 A reply too large to show whole reaches the model with its beginning as a \
 text block of its own; this tool is the only way to read all of it."""

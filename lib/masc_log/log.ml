@@ -152,6 +152,19 @@ let protect ~default f =
   | Eio.Cancel.Cancelled _ as e -> raise e
   | _ -> default
 
+(* What the log says about itself goes to stderr, which can be a file on the
+   disk that just refused the log's own write. As with the console mirror, a
+   failure to print it stays here and the log call returns. *)
+let notice fmt =
+  Printf.ksprintf
+    (fun line ->
+      try
+        prerr_string line;
+        flush stderr
+      with
+      | Sys_error _ -> ())
+    fmt
+
 let source_to_string = function
   | Structured -> "structured"
   | Legacy_stderr -> "legacy_stderr"
@@ -190,8 +203,8 @@ let routine_level () =
             match routine_level_of_string_opt s with
             | Some level -> level
             | None ->
-                Printf.eprintf
-                  "[masc_log] WARN: %s=%S is not a valid level/off; defaulting to Debug\n%!"
+                notice
+                  "[masc_log] WARN: %s=%S is not a valid level/off; defaulting to Debug\n"
                   routine_level_env_key s;
                 Some Debug)
       in
@@ -208,8 +221,8 @@ let init_from_env () =
       match level_of_string_opt s with
       | Some lvl -> Atomic.set current_level (level_to_int lvl)
       | None ->
-          Printf.eprintf
-            "[masc_log] WARN: unrecognised log level %S, defaulting to Info\n%!"
+          notice
+            "[masc_log] WARN: unrecognised log level %S, defaulting to Info\n"
             s;
           Atomic.set current_level (level_to_int Info))
 
@@ -435,19 +448,6 @@ module Ring = struct
   let ensure_dir dir =
     if not (Sys.file_exists dir) then
       protect ~default:() (fun () -> Sys.mkdir dir 0o700)
-
-  (* What the sink says about itself goes to stderr, which can be a file on the
-     disk that just refused the sink's own write. As with the console mirror, a
-     failure to print it stays here and the log call returns. *)
-  let notice fmt =
-    Printf.ksprintf
-      (fun line ->
-        try
-          prerr_string line;
-          flush stderr
-        with
-        | Sys_error _ -> ())
-      fmt
 
   let close_sink () =
     match !file_channel with
@@ -1603,8 +1603,8 @@ module Make (M : sig val name : string end) = struct
       match level_of_string_opt s with
       | Some lvl -> Some (level_to_int lvl)
       | None ->
-        Printf.eprintf
-          "[masc_log] WARN: %s=%S is not a valid level; ignoring override\n%!"
+        notice
+          "[masc_log] WARN: %s=%S is not a valid level; ignoring override\n"
           env_key s;
         None
 

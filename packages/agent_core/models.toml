@@ -305,6 +305,54 @@ accepted_reasoning_efforts = ["low", "medium", "high", "max"]
 max_context_tokens = 1000000
 max_output_tokens = 128000
 
+# Claude Opus 5.6 and Sonnet 5.6 (released 2026-12-21). Specs from the model
+# pages (checked 2026-12-22): 1M/128K, $4/$20 and $2/$10, cache writes 1.25x
+# and 2x, cache reads 0.05x. Adaptive thinking is always on, so Sonnet 5.5's
+# between_tools has no counterpart here.
+# https://platform.claude.com/docs/en/models/opus-5-6/overview
+# https://platform.claude.com/docs/en/models/sonnet-5-6/overview
+[[models]]
+model_id = "claude-opus-5-6"
+suggested_clients = ["claude_code"]
+base = "anthropic"
+supports_deferred_tool_loading = true
+reasoning_replay = "turn_scoped_system_context_preserve_always"
+supports_top_k = false
+ignored_sampling_parameters = ["temperature", "top_p", "top_k"]
+supports_assistant_prefill = false
+anthropic_thinking_control = "always_adaptive"
+accepted_reasoning_efforts = ["low", "medium", "high", "xhigh", "max"]
+max_context_tokens = 1000000
+max_output_tokens = 128000
+supports_required_tool_choice = false
+supports_named_tool_choice = false
+input_per_million = 4.0
+output_per_million = 20.0
+cache_write_multiplier = 1.25
+cache_write_1h_multiplier = 2.0
+cache_read_multiplier = 0.05
+
+[[models]]
+model_id = "claude-sonnet-5-6"
+suggested_clients = ["claude_code"]
+base = "anthropic"
+supports_deferred_tool_loading = true
+reasoning_replay = "turn_scoped_system_context_preserve_always"
+supports_top_k = false
+ignored_sampling_parameters = ["temperature", "top_p", "top_k"]
+supports_assistant_prefill = false
+anthropic_thinking_control = "always_adaptive"
+accepted_reasoning_efforts = ["low", "medium", "high", "xhigh", "max"]
+max_context_tokens = 1000000
+max_output_tokens = 128000
+supports_required_tool_choice = false
+supports_named_tool_choice = false
+input_per_million = 2.0
+output_per_million = 10.0
+cache_write_multiplier = 1.25
+cache_write_1h_multiplier = 2.0
+cache_read_multiplier = 0.05
+
 # Claude Opus 5.5 (released 2026-09-22). Specs from the platform model page
 # and pricing table (checked 2026-09-23): 1M/128K, $4/$20, 5m cache write $5
 # = 1.25x, cache read $0.20 = 0.05x.
@@ -2463,7 +2511,7 @@ default_cache_ttl_s = 300.0
 # preset and was refused any reasoning effort (#37849). deepseek-anthropic
 # below takes the same wire but answers claude-* ids with its own models, so it
 # does not declare this.
-serves_bare_models = ["claude-fable-5", "claude-fable-5-1", "claude-fable-5-2", "claude-mythos-5", "claude-mythos-preview", "claude-opus-5-5", "claude-sonnet-5-5", "claude-sonnet-5", "claude-haiku-5-5"]
+serves_bare_models = ["claude-fable-5", "claude-fable-5-1", "claude-fable-5-2", "claude-mythos-5", "claude-mythos-preview", "claude-opus-5-6", "claude-sonnet-5-6", "claude-opus-5-5", "claude-sonnet-5-5", "claude-sonnet-5", "claude-haiku-5-5"]
 kind = "anthropic"
 base_url = "https://api.anthropic.com"
 request_path = "/v1/messages"

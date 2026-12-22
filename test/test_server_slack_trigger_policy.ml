@@ -2508,7 +2508,7 @@ let test_tool_approval_authorized_approve_and_deny () =
     let late = Keeper_late_approval.create () in
     let may_review = ref false in
     let check_reviewer = function
-      | Outside_text_laws.Slack_account (_, "U0OPERATOR") when !may_review ->
+      | Outside_text_laws.Slack_account (Some "T123", "U0OPERATOR") when !may_review ->
         Keeper_tool_approval_registry.Authorized
       | _ -> Keeper_tool_approval_registry.Unauthorized
     in
@@ -2517,7 +2517,7 @@ let test_tool_approval_authorized_approve_and_deny () =
     let registered_p, registered_r = Eio.Promise.create () in
     let outcome_p, outcome_r = Eio.Promise.create () in
     Eio.Fiber.fork ~sw (fun () ->
-      let outcome, _ =
+      let outcome =
         Keeper_tool_approval_registry.await_reviewed ~check_reviewer ~base_path:base registry ~clock
           ~on_registered:(fun () -> Eio.Promise.resolve registered_r ())
           ~keeper_name:"luna" ~tool_call_id:"tc-1" ~approval_id
@@ -2574,8 +2574,11 @@ let test_tool_approval_authorized_approve_and_deny () =
           | _ -> fail "the same Slack buttons must remain open");
          may_review := true;
          expect_ingress (click ());
+         let outcome, reviewer = Eio.Promise.await outcome_p in
          check bool "registry wait settled with expected decision" true
-           (Eio.Promise.await outcome_p = expected_outcome);
+           (outcome = expected_outcome);
+         check bool "the decision carries the Slack account that clicked" true
+           (reviewer = Some (Outside_text_laws.Slack_account (Some "T123", "U0OPERATOR")));
          (* Second click on already-claimed prompt must not emit a duplicate update. *)
          (match click () with
           | Ok (Gw.Intentionally_ignored Gw.Observational_event) -> ()
@@ -2933,11 +2936,16 @@ let test_tool_approval_late_answer_remembered () =
        drain_keeper_lane ingress ~keeper_name:"luna";
        check int "chat.update replaced buttons once on late approval" 1
          (List.length !edits);
-       check bool "late approval remembered for identical retry" true
-         (Keeper_late_approval.take late ~now:(Eio.Time.now clock)
-            ~base_path:base ~keeper_name:"luna" ~tool_name:"keeper_shell"
-            ~args:args_json ()
-          = Some Keeper_tool_approval_registry.Approve))
+       let retry () =
+         Keeper_late_approval.take_reviewed late ~now:(Eio.Time.now clock)
+           ~base_path:base ~keeper_name:"luna" ~tool_name:"keeper_shell"
+           ~args:args_json ()
+       in
+       check bool "the retry carries the Slack account that approved" true
+         (retry ()
+          = Some (Keeper_tool_approval_registry.Approve,
+                  Some (Outside_text_laws.Slack_account (Some "T123", "U0OPERATOR"))));
+       check bool "the same approval cannot be used twice" true (retry () = None))
 
 let () =
   run "server_slack_trigger_policy"

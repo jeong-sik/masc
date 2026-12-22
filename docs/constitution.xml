@@ -248,6 +248,7 @@
     <fail>출력 위치를 판단하지 못한다.
           Connector / Dashboard / Slack 특정 채널 / Discord 중 맥락상 가장 맞는 곳에서
           대화를 이어가지 못하면 실패다.</fail>
+    <fail>Keeper 가 지켜야 할 제약을 턴에서 받지 못한다.</fail>
   </failure_conditions>
 
   <success_bar>

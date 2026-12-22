@@ -17,6 +17,8 @@ import { transmit, retire, place } from './terminal.mjs'
 import { barSpan, meterSegments } from './meter-bars.mjs'
 
 const targetPath = value => value.startsWith('~/') ? join(homedir(), value.slice(2)) : resolve(value)
+// What the song plays a track with: the instrument set for it, or the file's.
+const programOf = track => track.sound?.program ?? track.program
 const noteValues = ['1/1', '1/2', '1/4', '1/8', '1/16', '1/32', '1/64']
 const help = [
   't  focus track list · arrows select · Enter edit · f follows the playhead',
@@ -215,7 +217,7 @@ export async function viewStudio(project, options) {
     const t = track()
     if (!t || isMuted(t)) return
     const clock = projectClock(current)
-    audition.note(t.channel, t.program ?? 0, n, clock.seconds(n.tick + n.duration) - clock.seconds(n.tick))
+    audition.note(t.channel, programOf(t) ?? 0, n, clock.seconds(n.tick + n.duration) - clock.seconds(n.tick))
   }
   async function save(asTitle) {
     if (!asTitle && !dirty()) return
@@ -359,7 +361,7 @@ export async function viewStudio(project, options) {
       tracks: trackList(all, t, trackFocus, isMuted, isSolo, view.body, view.sidebar && t ? [
         [['Inspector', [bold]]],
         current.parts.includes(t) ? 'MIDI part' : current.kind === 'gp' ? 'Guitar Pro track' : 'MIDI source',
-        `Ch ${(t.channels ?? [t.channel]).map(ch => ch + 1).join(', ')}${t.program === undefined ? '' : '   Program ' + (t.program + 1)}`,
+        `Ch ${(t.channels ?? [t.channel]).map(ch => ch + 1).join(', ')}${programOf(t) === undefined ? '' : '   Program ' + (programOf(t) + 1)}`,
         `${t.notes.length} notes`,
         [['m Mute ', [mutedInk]], [isMuted(t) ? 'on' : 'off', isMuted(t) ? [attention] : []],
           ['   o Solo ', [mutedInk]], [isSolo(t) ? 'on' : 'off', isSolo(t) ? [green] : []]],

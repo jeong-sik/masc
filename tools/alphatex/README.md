@@ -380,6 +380,16 @@ beat and enter notes in the piano roll. `:bass Bass` and `:drums Drums` create
 those parts in the TUI. The Dashboard supports pointer and keyboard entry,
 and sounds through the browser's SoundFont output.
 
+In the Dashboard, the bar above the piano roll sets the selected track's
+instrument, volume and pan, for the tracks of an opened file as well as for
+added parts. **원본** keeps the instrument the file names. Volume 100 and pan
+**가운데** keep the levels it sets; other values raise, lower or shift them over
+the whole song. The settings are saved with the project, play on both surfaces
+and are written into the exported MIDI. Tracks that share a MIDI channel would
+change together, so one with a setting of its own moves to a free channel.
+Putting a Cubase project in again keeps the settings of each track whose name
+is still there.
+
 For step entry in the Dashboard Key Editor, choose a note value and **리듬**.
 Focus the piano roll and press **Enter** to write a note and advance. **R**
 rests for one step in an empty position. With a note selected, it silences

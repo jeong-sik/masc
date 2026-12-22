@@ -380,6 +380,45 @@ let run_with ~resolve ~resolve_reviewer ~drive ~review_drive ~pool ~base_path ~c
       })
 ;;
 
+(* The review of an answer no walk wrote: a Keeper's turn wrote it, and the
+   cable it leaves by names the reviewer. The slot and the reviewer's host are
+   taken as a walk's are, and the laws offer it what they offer a review
+   stage. The Keeper's queue waits for both, so the log says how long each
+   was. *)
+let review_guest_answer_with ~resolve_reviewer ~review_drive ~pool ~base_path ~config_dir
+    ~patch_id ~(reviewer : reviewer) ~event ~draft ~record_tool_call =
+  let log detail =
+    log_ending ~patch_id ~walk:reviewer.walk ("review of a guest answer: " ^ detail)
+  in
+  let asked_at = Time_compat.now () in
+  with_slot pool (fun () ->
+    let began_at = Time_compat.now () in
+    let review_end, cleanup =
+      match resolve_reviewer reviewer.walk with
+      | Error refusal ->
+        log (host_refusal_to_string refusal);
+        review_end_of_host_refusal refusal, Ok ()
+      | Ok host ->
+        let decl = decl_on_operator ~patch_id reviewer.walk in
+        (match Laws.review_tools Patchbay_walks.equal_law_walk [ decl ] decl.Laws.wd_id with
+         | None ->
+           log "the laws offer this reviewer no tools";
+           Laws.Review_crashed, Ok ()
+         | Some offered ->
+           review_on_host ~review_drive ~base_path ~config_dir ~log ~offered ~reviewer ~event
+             ~draft ~record_tool_call host)
+    in
+    Log.Keeper.info
+      "patch walk %s/%s: a guest answer was reviewed in %.1fs, after %.1fs waiting for a slot"
+      patch_id
+      (Patchbay_first_class.slug_to_string reviewer.walk.id)
+      (Time_compat.now () -. began_at)
+      (began_at -. asked_at);
+    { outcome = Laws.guest_answer_outcome (Some reviewer) draft (fun (_ : answer) -> review_end)
+    ; cleanup
+    })
+;;
+
 (* The model run of a walk, or of a reviewer: [walk] is the one that runs. *)
 let drive_model ~patch_id ~host ~(walk : Patchbay_walks.walk) ~workspace ~system_prompt ~goal ~tools =
   Keeper_turn_driver.run_patch_walk
@@ -420,6 +459,21 @@ let run ~pool ~config ~patch_id walk ~memory ~reviewer ~event ~record_tool_call 
     ~memory
     ~reviewer
     ~event
+    ~record_tool_call
+;;
+
+let review_guest_answer ~pool ~config ~patch_id ~reviewer ~event ~draft ~record_tool_call =
+  review_guest_answer_with
+    ~resolve_reviewer:(fun (reviewer : Patchbay_walks.walk) ->
+      resolve_host ~config reviewer.keeper)
+    ~review_drive:(drive_review ~patch_id)
+    ~pool
+    ~base_path:config.Workspace.base_path
+    ~config_dir:(Env_config_core.masc_config_dir_opt ())
+    ~patch_id
+    ~reviewer
+    ~event
+    ~draft
     ~record_tool_call
 ;;
 
@@ -478,6 +532,21 @@ module For_testing = struct
       ~memory
       ~reviewer
       ~event
+      ~record_tool_call
+  ;;
+
+  let review_guest_answer ~review_drive ~reviewer ~reviewer_host ~pool ~base_path ~config_dir
+      ~patch_id ~event ~draft ~record_tool_call =
+    review_guest_answer_with
+      ~resolve_reviewer:(fun (_ : Patchbay_walks.walk) -> Ok (reviewer_host ()))
+      ~review_drive:(fun ~host:(_ : host) ~walk:(_ : Patchbay_walks.walk) -> review_drive)
+      ~pool
+      ~base_path
+      ~config_dir
+      ~patch_id
+      ~reviewer
+      ~event
+      ~draft
       ~record_tool_call
   ;;
 end

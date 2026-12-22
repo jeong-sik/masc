@@ -353,8 +353,16 @@ let test_fence_excludes_another_process () =
     let probe_inside = ref (-1) in
     with_owner_read_hook
       (fun ~key:hook_key ->
-        if String.equal hook_key key then
-          probe_inside := probe_fence_from_another_process fence_path)
+        if String.equal hook_key key then begin
+          let fence = lock_key key ^ ".fence" in
+          (* Even closing an unrelated descriptor would drop this process's
+             fcntl lock. Observe exclusion after attempting the lookup. *)
+          let lookup = Backend.FileSystem.get backend fence in
+          probe_inside := probe_fence_from_another_process fence_path;
+          (match lookup with
+           | Error (Backend.InvalidKey _) -> ()
+           | _ -> failf "private fence accessible, other process exit %d" !probe_inside)
+        end)
       (fun () ->
         match
           Backend.FileSystem.commit_under_lease backend ~key ~owner:"holder-a"

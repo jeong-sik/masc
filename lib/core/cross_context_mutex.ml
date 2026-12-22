@@ -1,20 +1,31 @@
-(* [state_mu] only protects [locked] and [os_cond] signaling. It is never held
-   across user callbacks, Eio yields, or [Eio.Condition.broadcast], preventing
-   OS-thread blocking inside Eio and eliminating polling loops. *)
-type t =
-  { state_mu : Stdlib.Mutex.t
-  ; mutable locked : bool
-  ; os_cond : Stdlib.Condition.t
+module Context = Fs_compat_internal.Execution_context
+
+(* Most path locks have a single user before the registry drops them.
+   Allocate the two ways to wait only on contention. [state_mu] protects
+   publication and [locked], never a caller, Eio yield, or broadcast. *)
+type waiters =
+  { os_cond : Stdlib.Condition.t
   ; eio_cond : Eio.Condition.t
   }
 
-let create () =
-  { state_mu = Stdlib.Mutex.create ()
-  ; locked = false
-  ; os_cond = Stdlib.Condition.create ()
-  ; eio_cond = Eio.Condition.create ()
+type t =
+  { state_mu : Stdlib.Mutex.t
+  ; mutable locked : bool
+  ; mutable waiters : waiters option
   }
-;;
+
+let create () = { state_mu = Stdlib.Mutex.create (); locked = false; waiters = None }
+
+(* Caller holds [state_mu]. Once published, neither queue is replaced. *)
+let waiters_locked t =
+  match t.waiters with
+  | Some queues -> queues
+  | None ->
+      let queues =
+        { os_cond = Stdlib.Condition.create (); eio_cond = Eio.Condition.create () }
+      in
+      t.waiters <- Some queues;
+      queues
 
 let try_acquire t =
   Stdlib.Mutex.lock t.state_mu;
@@ -30,56 +41,47 @@ let try_acquire t =
 ;;
 
 let acquire_non_eio t =
-  Stdlib.Mutex.lock t.state_mu;
-  Fun.protect
-    ~finally:(fun () -> Stdlib.Mutex.unlock t.state_mu)
-    (fun () ->
-       while t.locked do
-         Stdlib.Condition.wait t.os_cond t.state_mu
-       done;
-       t.locked <- true)
+  Stdlib.Mutex.protect t.state_mu (fun () ->
+    while t.locked do
+      Stdlib.Condition.wait (waiters_locked t).os_cond t.state_mu
+    done;
+    t.locked <- true)
 ;;
 
 let acquire_eio t =
-  Eio.Condition.loop_no_mutex t.eio_cond (fun () ->
+  let queues = Stdlib.Mutex.protect t.state_mu (fun () -> waiters_locked t) in
+  (* [loop_no_mutex] registers before retrying. A release between the
+     initial attempt and registration therefore needs no special signal. *)
+  Eio.Condition.loop_no_mutex queues.eio_cond (fun () ->
     if try_acquire t then Some () else None)
 ;;
 
 let release t =
   Stdlib.Mutex.lock t.state_mu;
   t.locked <- false;
-  Stdlib.Condition.signal t.os_cond;
+  let waiters = t.waiters in
+  Option.iter (fun q -> Stdlib.Condition.signal q.os_cond) waiters;
   Stdlib.Mutex.unlock t.state_mu;
-  Eio.Condition.broadcast t.eio_cond
+  Option.iter (fun q -> Eio.Condition.broadcast q.eio_cond) waiters
 ;;
 
-type cancellation_mode =
-  | Cancellable
-  | Durable
-
-let with_eio_lock cancellation_mode t f =
-  acquire_eio t;
-  let run_locked () = Fun.protect ~finally:(fun () -> release t) f in
-  match cancellation_mode with
-  | Cancellable -> run_locked ()
-  | Durable -> Eio.Cancel.protect run_locked
-;;
-
-let with_non_eio_lock t f =
-  acquire_non_eio t;
-  Fun.protect ~finally:(fun () -> release t) f
+let wait t = function
+  | Context.Non_eio -> acquire_non_eio t
+  | Context.Eio_fiber -> acquire_eio t
 ;;
 
 let with_lock t f =
-  match Eio_guard.execution_context () with
-  | Eio_guard.Non_eio -> with_non_eio_lock t f
-  | Eio_guard.Eio_fiber -> with_eio_lock Cancellable t f
+  if not (try_acquire t) then wait t (Context.current ());
+  Fun.protect ~finally:(fun () -> release t) f
 ;;
 
 let with_durable_lock t f =
-  match Eio_guard.execution_context () with
-  | Eio_guard.Non_eio -> with_non_eio_lock t f
-  | Eio_guard.Eio_fiber -> with_eio_lock Durable t f
+  let context = Context.current () in
+  if not (try_acquire t) then wait t context;
+  let run_locked () = Fun.protect ~finally:(fun () -> release t) f in
+  match context with
+  | Context.Non_eio -> run_locked ()
+  | Context.Eio_fiber -> Eio.Cancel.protect run_locked
 ;;
 
 let try_with_lock t f =

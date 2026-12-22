@@ -443,13 +443,13 @@ let tmp_dirname = "tmp"
 let tmp_dir ~base_path =
   Filename.concat (masc_root ~base_path) tmp_dirname
 
-let locks_dirname = "locks"
+let locks_dirname = Storage_lock_path.directory_name
 
 let locks_dir ~base_path =
   Filename.concat (masc_root ~base_path) locks_dirname
 
 let config_patch_lock_path ~base_path =
-  Filename.concat (locks_dir ~base_path) "config-patch.lock"
+  Filename.concat (locks_dir ~base_path) Storage_lock_path.config_patch_name
 
 let packages_dirname = "packages"
 

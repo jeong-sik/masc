@@ -118,7 +118,7 @@ module FileSystem = struct
 
   module Key = Backend_file_key
 
-  type access = Read | Write | Atomic_update
+  type access = Prefix | Read | Write | Atomic_update
 
   let validate access key =
     if String.length key = 0 then
@@ -138,13 +138,14 @@ module FileSystem = struct
         | [] ->
             (match Key.classify key, access with
              | Staging, _ -> Error (InvalidKey "Reserved atomic temp key suffix")
-             | (Sidecar | Fence), (Write | Atomic_update) ->
+             | (Sidecar | Fence), (Write | Atomic_update) | Fence, Read ->
                  Error (InvalidKey "Reserved storage key")
              | Lease, Atomic_update ->
                  (* The sidecar for [locks:job] would collide with a lease
                     record named [job.lock]. Lease mutations use fences. *)
                  Error (InvalidKey "Atomic update cannot create a sidecar in the lease namespace")
-             | Payload, _ | Lease, (Read | Write) | (Sidecar | Fence), Read -> Ok key)
+             | Payload, _ | Lease, (Prefix | Read | Write)
+             | Sidecar, (Prefix | Read) | Fence, Prefix -> Ok key)
         | seg :: rest ->
             if seg = "" then
               Error (InvalidKey "Consecutive colons not allowed")
@@ -180,37 +181,6 @@ module FileSystem = struct
       a caller outside Eio runs it inline. *)
   let run_blocking_file_op f =
     Systhread_host.run ~label:"backend-blocking-io" f
-
-  (* Canonicalize the nearest existing ancestor directory and reattach any
-     not-yet-created segments plus the leaf basename. Never call [realpath]
-     on the target file itself: at lock acquisition time the file may not
-     exist yet, and a symlinked parent directory must converge to one key. *)
-  let canonicalize_parent_and_leaf path_str =
-    let rec strip_trailing_slashes s =
-      let len = String.length s in
-      if len > 1 && Char.equal s.[len - 1] '/'
-      then strip_trailing_slashes (String.sub s 0 (len - 1))
-      else s
-    in
-    let trimmed = strip_trailing_slashes path_str in
-    if String.equal trimmed "" || String.equal trimmed "/"
-    then trimmed
-    else (
-      let rec resolve_dir dir suffix =
-        match Unix.realpath dir with
-        | real_dir -> List.fold_left Filename.concat real_dir suffix
-        | exception Unix.Unix_error _ ->
-          let parent = Filename.dirname dir in
-          if String.equal parent dir
-          then List.fold_left Filename.concat dir suffix
-          else resolve_dir parent (Filename.basename dir :: suffix)
-      in
-      if String.equal trimmed "." || String.equal trimmed ".."
-      then resolve_dir trimmed []
-      else
-        Filename.concat
-          (resolve_dir (Filename.dirname trimmed) [])
-          (Filename.basename trimmed))
 
   let release_sidecar_lock_fd lock_fd =
     (try Unix.lockf lock_fd Unix.F_ULOCK 0 with Unix.Unix_error _ -> ());
@@ -277,7 +247,7 @@ module FileSystem = struct
 
   let with_locked_rw_fd ?clock path_str f =
     let canonical_path =
-      run_blocking_file_op (fun () -> canonicalize_parent_and_leaf path_str)
+      run_blocking_file_op (fun () -> File_lock_eio.canonical_table_key path_str)
     in
     let lock_path = File_lock_eio.lock_file_path canonical_path in
     let rec open_data_no_eintr () =
@@ -287,7 +257,7 @@ module FileSystem = struct
       with
       | Unix.Unix_error (Unix.EINTR, _, _) -> open_data_no_eintr ()
     in
-    File_lock_eio.with_mutex canonical_path (fun () ->
+    File_lock_eio.with_mutex_canonical canonical_path (fun () ->
       let lock_fd =
         acquire_sidecar_lock_fd ?clock ~lock_path
           ~open_flags:[ Unix.O_WRONLY; Unix.O_CREAT; Unix.O_CLOEXEC ] ()
@@ -353,9 +323,34 @@ module FileSystem = struct
 
   let next_replacement = Atomic.make 0
 
+  let is_legacy_file path =
+    let stat = Eio.Path.stat ~follow:false path in
+    stat.kind = `Regular_file && stat.nlink = 1L
+
+  (* A legacy payload can have the name used by a sidecar. Opening and
+     closing a busy lock file could release our process's fcntl lock. Take
+     both possible mutex names in each registry, without waiting on a
+     caller that may itself already own the target. *)
+  let read_sidecar path read =
+    match Eio.Path.native path with
+    | None -> Error (IOError "cannot establish sidecar ownership")
+    | Some native ->
+        let load_legacy () =
+          if is_legacy_file path then read ()
+          else Error (InvalidKey "Cannot establish a single owner for this sidecar")
+        in
+        Eio.Fiber.check ();
+        let result =
+          Storage_lock_path.with_sidecar_mutexes ~try_with:File_lock_eio.try_with_mutex
+            ~busy:(Error (IOError "storage sidecar in use")) native load_legacy
+        in
+        (* File_lock_eio defers cancellation through descriptor close. *)
+        Eio.Fiber.check ();
+        result
+
   (** Get value by key.
 
-      Reads run lock-free: writers in this module go through a sibling
+      Ordinary payload reads run lock-free. Writers in this module go through a sibling
       [.tmp-atomic] file and [Eio.Path.rename] into place (see [set] and
       [set_if_not_exists] below). Because POSIX rename is atomic, a
       concurrent reader either observes the old inode or the new one —
@@ -363,11 +358,14 @@ module FileSystem = struct
       serialise readers against unrelated writers without buying any extra
       atomicity, and would queue dashboard reads behind every keeper's
       write cycle. *)
-  (* Explicit reads of preexisting keys still work. A lookup does not
-     authorize replacing a durable lock file with a data payload. *)
   let get t key =
     let* path = key_to_path ~access:Read t key in
-    try Ok (Eio.Path.load path)
+    let read () = Ok (Eio.Path.load path) in
+    try
+      match Key.classify key with
+      | Sidecar -> read_sidecar path read
+      | Payload | Lease -> read ()
+      | Fence | Staging -> Error (InvalidKey "Reserved storage key")
     with
     | Eio.Io (Eio.Fs.E (Eio.Fs.Not_found _), _) ->
         Error (NotFound key)
@@ -453,9 +451,6 @@ module FileSystem = struct
           Error (IOError (Printexc.to_string exn))
     )
 
-  (** List keys with prefix *)
-
-
   let validate_prefix prefix =
     if prefix = "" then
       Ok ()
@@ -467,7 +462,7 @@ module FileSystem = struct
         else
           prefix
       in
-      let* _ = validate Read key in
+      let* _ = validate Prefix key in
       Ok ()
 
   (* The final partial segment selects children of the scan root. Do this
@@ -528,7 +523,12 @@ module FileSystem = struct
     match key_to_path ~access:Read t key with
     | Error _ -> false
     | Ok path ->
-        (try Eio.Path.kind ~follow:true path = `Regular_file with
+        (try
+           match Key.classify key with
+           | Payload | Lease -> Eio.Path.kind ~follow:true path = `Regular_file
+           | Sidecar -> is_legacy_file path
+           | Fence | Staging -> false
+         with
          | Eio.Cancel.Cancelled _ as e -> raise e
          | _ -> false)
 

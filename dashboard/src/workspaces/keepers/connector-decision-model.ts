@@ -36,7 +36,6 @@ export interface TimelineDecision {
   readonly connection: { providerId: string; providerLabel: string }
   readonly operation: string
   readonly scopes: readonly ActivityScope[]
-  readonly goalSpecified: boolean
   readonly search: string
   readonly outcome: keyof typeof decisionStates
 }
@@ -56,7 +55,7 @@ function row(source: DecisionSource, decision: Decision, keeper: string, request
   const connection = connections[source]
   const scopes = workScopes(work?.task, work?.goal)
   return {
-    flow: 'decision', source, decision, keeper, requestId, goalSpecified: work !== null && work.goal !== null,
+    flow: 'decision', source, decision, keeper, requestId,
     id: JSON.stringify(['decision', source, keeper, requestId]),
     ts, instant, day: instant ? calendarDay(instant) : '', connection, operation, scopes, outcome,
     search: normalizeActivity(['HITL', '결정', keeper, requestId, operation, connection.providerLabel,

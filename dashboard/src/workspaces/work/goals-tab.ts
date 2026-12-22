@@ -78,7 +78,7 @@ import {
   type GoalPhase,
   type VerificationRequestItem,
 } from './types'
-import { ROUTE, connectorTimelinePath, entityPath } from '../../routes/paths'
+import { ROUTE, entityPath } from '../../routes/paths'
 import { TASK_STATUS_COPY } from '../../lib/copy'
 import {
   GOAL_READS,
@@ -1198,12 +1198,6 @@ export function GoalsTab(props: GoalsTabProps) {
                 popoverTestId="goal-detail-actions-menu"
                 ariaLabel="목표 추가 작업"
                 items=${[
-                  {
-                    id: 'connectors',
-                    label: '커넥터 타임라인',
-                    description: '연결한 작업의 활동과 결정 보기',
-                    onSelect: () => props.onNavigate(connectorTimelinePath({ kind: 'goal', id: selectedGoal.id })),
-                  },
                   {
                     id: 'copy-id',
                     testId: 'goal-action-copy-id',

@@ -371,18 +371,12 @@ see call summaries. Admins can switch to **서버 전체** for operator Keepers,
 their own Keepers and shared server events. Other users’ private Keepers stay
 outside this view.
 
-#### Compare activity for one piece of work
+#### Open a Task's records and compare simultaneous events
 
-1. Open **작업별 보기**. Pick **작업**, **Goal** or **패치** and select a row to
-   see its activity and pending decisions. **미연결** collects unlinked events.
-   Patch activity is available in the server view. On larger screens, the work list
-   shows icons for the services in the filtered events. Counts appear for repeated
-   services. Hover over the icons for the full breakdown.
-2. Follow a related Task or Goal. A recorded Goal takes priority.
-   **현재 작업 연결 기준** counts events grouped using the Task’s current
-   Goal when the event had none. From a Task or Goal link, select **내 보기로**
-   to restore your previous filters.
-3. In **열 나누기**, select **Keeper별**, **계정별** or **서비스별** to compare
+1. On a Task, select **커넥터 타임라인** to list only its records. **내 보기로**
+   restores your previous filters. To follow one pull request or Jira issue
+   across turns, use **이어지는 일** in the feed.
+2. In **열 나누기**, select **Keeper별**, **계정별** or **서비스별** to compare
    simultaneous events. **계정별** groups by owner. The server view also offers
    **실행 계정별**, based on the current runtime login, which can change over time.
    Approvals matching an attached tool on that Keeper appear under its service.
@@ -390,17 +384,11 @@ outside this view.
    Verified service and operation names stay searchable after disconnection.
    **대기** counts all pending requests matching the column's filters. Select
    it to reveal the first one, even beyond the current page.
-4. Choose 1 second, 1 minute, 10 minutes or 1 hour under **시간축 단위**.
+3. Choose 1 second, 1 minute, 10 minutes or 1 hour under **시간축 단위**.
    Events in a time window share a row. Empty intervals collapse. Use each
    timestamp to check elapsed time. Select **필터 접기** for more space or
-   **한 열** for a single chronological feed. On mobile, tap the work title
-   to open item selection, search and details.
-5. In the work comparison, the colored dot marks the latest event's time.
-   Select **기록 재생** to follow the displayed, dated events from oldest to
-   newest. Playback runs locally and keeps decisions read-only. Pause to
-   step between records. Select **재생 종료** to answer a request. Switching
-   work items or filters also stops playback. On larger screens, **참조 정보**
-   beside the title reveals repeated Task and Goal links and request IDs.
+   **한 열** for a single chronological list. With several columns, the colored
+   dot marks the latest event's time.
 
 #### Respond and check the outcome
 

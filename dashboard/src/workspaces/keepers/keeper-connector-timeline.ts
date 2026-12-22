@@ -294,8 +294,7 @@ function TimelineFeed(props: ConnectedProps & { requested: ConnectorTimelineTarg
   const { requested } = props
   // Settings links only narrow the personal feed. Never use a URL to
   // expand the owned roster or choose a tool, patch, or operator reader.
-  const target = requested.kind !== 'records' && (!personal || requested.kind === 'task' || requested.kind === 'goal'
-    || requested.kind === 'webhook'
+  const target = requested.kind !== 'records' && (!personal || requested.kind === 'task' || requested.kind === 'webhook'
     || (requested.kind === 'turn' && props.readers.includes(requested.keeper))
     || (requested.kind === 'service' && (!requested.keeper || props.readers.includes(requested.keeper))))
     ? requested : undefined
@@ -384,8 +383,9 @@ function TimelineFeed(props: ConnectedProps & { requested: ConnectorTimelineTarg
       <${ArrowLeft} size=${14} aria-hidden="true" /><span>Keeper 목록</span>
     </button>
   `
-  const scopeSwitch = (work?: ConnectorTimelineTarget) =>
-    html`<${ScopeSwitch} personal=${personal} accountLabel=${props.accountLabel} target=${work ?? RECORDS} />`
+  // A Task is the same one in both lists. Any other link may name what only this list has.
+  const scopeSwitch = html`<${ScopeSwitch} personal=${personal} accountLabel=${props.accountLabel}
+    target=${target?.kind === 'task' ? target : RECORDS} />`
   const notice = html`
     ${decisions.feedback && html`<span className="ct-feedback" role=${decisions.feedback.ok ? 'status' : 'alert'}>
       ${decisions.feedback.message}
@@ -452,7 +452,6 @@ function TimelineFeed(props: ConnectedProps & { requested: ConnectorTimelineTarg
     moreReceipts=${!!external.next} sourcesReady=${!props.resolving && !props.unavailable && !external.pending && !external.failed}
     incomplete=${decisions.incomplete || !!props.partial || issues.length > 0 || props.unavailable || !!external.failed || !!patchIssue} notice=${notice}
     onResetTarget=${() => navigate(connectorTimelinePath(RECORDS, personal), { replace: true })}
-    onWorkTarget=${(item: ConnectorTimelineTarget) => navigate(connectorTimelinePath(item, personal))}
     renderResult=${render} onSelection=${onSelection} onFilter=${pageReader?.focus}
     onKeeper=${props.onKeeper} actions=${actions} />`
 }

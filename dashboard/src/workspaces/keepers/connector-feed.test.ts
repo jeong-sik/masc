@@ -425,7 +425,6 @@ describe('connector timeline links', () => {
       receipt: { kind: 'receipt', id: 'r-1' },
       patch: { kind: 'patch', id: 'p-1' },
       task: { kind: 'task', id: 'task-1' },
-      goal: { kind: 'goal', id: 'goal-1' },
     }
     for (const personal of [false, true]) {
       expect(target(connectorTimelinePath(undefined, personal))).toBeUndefined()

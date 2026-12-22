@@ -20,7 +20,6 @@ import { connectorTimelinePath } from '../../routes/paths'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { renderInShell } from '../../test-support/relay-shell'
 import { RoutedScreen } from '../../test-support/routed-screen'
-import { loadTaskSources } from '../work/task-sources'
 import { recentRange, timelinePreferenceKey } from './connector-timeline-preferences'
 import { decodeSelections } from './connector-recorded-answers'
 import { useTimelineDecisions } from './connector-decision-read'
@@ -515,81 +514,21 @@ describe('Keeper workspace connector timeline', () => {
     expect(within(selected()).getByRole('button', { name: '답변 보내기' }).hasAttribute('disabled')).toBe(false)
   })
 
-  it('opens one Task from its exact link and follows Goal links without moving a recorded decision to a new Goal', async () => {
-    const title = '온보딩 개편'
-    let updating: Promise<void> | undefined
-    network({ githubTask: 'team:42', extra: url => {
-      switch (url.searchParams.get('operationName')) {
-        case 'ConnectorQuestionsQuery': return asksResponse(
-          { ...ask, taskId: 'team:42', goalId: 'goal:old' },
-          { ...ask, askId: 'second', taskId: 'team:420', goalId: 'Q4 Launch', context: '별개 요청' })
-        case 'TaskSourcesPlanningQuery': return Response.json({ data: { planning: { __typename: 'PlanningSnapshot',
-          goals: [{ id: btoa('Goal:goal:old'), goalId: 'goal:old', title: '이전 목표', phase: { kind: 'EXECUTING' } },
-            { id: btoa('Goal:Q4 Launch'), goalId: 'Q4 Launch', title: '현재 목표', phase: { kind: 'EXECUTING' } }] } } })
-        case 'TaskSourcesExecutionQuery': return Promise.resolve(updating).then(() => Response.json({ data: { tasks: { __typename: 'TasksSnapshot',
-          currentTasks: [{ taskId: 'team:42', title, goalId: 'Q4 Launch', id: btoa('Task:team:42'), description: null,
-            createdAt: null, lastTransitionAt: null, priority: 2, lifecycle: { __typename: 'TaskInProgress', assigneeName: 'art' },
-            unansweredRejection: null, flawRejections: [], handoff: null }],
-          backlog: { todo: 0, claimed: 0, inProgress: 1, awaitingVerification: 0, done: 0, cancelled: 0 } } } }))
-      }
-      return undefined
-    } })
-    const key = timelinePreferenceKey(authSession.value)!
+  it('opens the records of one Task from its exact link, and all of them once the Task is let go', async () => {
+    network({ githubTask: 'team:42', extra: url => url.searchParams.get('operationName') === 'ConnectorQuestionsQuery'
+      ? asksResponse({ ...ask, taskId: 'team:42' }, { ...ask, askId: 'second', taskId: 'team:420', context: '별개 요청' })
+      : undefined })
     resetRouterForTests(connectorTimelinePath({ kind: 'task', id: 'team:42' }))
     const view = render(html`<${route} />`)
-    await view.findByRole('heading', { name: title })
-    expect(view.queryByText(/별개 요청/)).toBeNull()
     await view.findByText(/주말 여행/)
     await waitFor(() => expect(view.getAllByText('PR 조회')).toHaveLength(2))
-    const search = view.getByLabelText('Keeper, 서비스, 작업 검색')
-    fireEvent.change(search, { target: { value: '주말 여행' } })
-    await waitFor(() => expect(view.queryByRole('article', { name: /GitHub/ })).toBeNull())
-    fireEvent.change(search, { target: { value: '' } })
-    fireEvent.click(view.getByRole('button', { name: '전체 활동' }))
-    expect(currentRoute.value.query.task).toBe('team:42')
-    await waitFor(() => expect(view.getAllByText('PR 조회')).toHaveLength(2))
-    const currentWork = () => view.getByRole('button', { name: /온보딩 개편 .*건/ })
-    expect(currentWork().getAttribute('aria-description')).toContain('GitHub 2건')
-    fireEvent.click(view.getByRole('button', { name: '인천' }))
-    fireEvent.click(view.getByRole('button', { name: '결정' }))
-    expect(currentWork().getAttribute('aria-description')).toBe('AskUser 1건')
-    fireEvent.click(view.getByRole('button', { name: /Goal · 이전 목표/ }))
-    await view.findByRole('heading', { name: '이전 목표' })
-    expect(view.queryByRole('article', { name: /GitHub/ })).toBeNull()
-    expect(view.getByText(/주말 여행/)).toBeTruthy()
-    expect(currentRoute.value.query.goal).toBe('goal:old')
-    expect(view.getByRole('button', { name: '결정' }).getAttribute('aria-pressed')).toBe('true')
-    expect(view.getByRole('button', { name: '인천' }).getAttribute('aria-pressed')).toBe('true')
-    fireEvent.click(view.getByRole('button', { name: '전체 활동' }))
-    const titleSearch = view.getByLabelText('작업 제목이나 ID 검색')
-    fireEvent.change(titleSearch, { target: { value: '현재 목표' } })
-    expect(view.getByRole('heading', { name: '이전 목표' })).toBeTruthy()
-    expect(view.getByText(/선택한 항목은 검색 결과에 없습니다/)).toBeTruthy()
-    expect((view.getByLabelText('작업 타임라인 선택') as HTMLSelectElement).selectedOptions[0]?.textContent).toContain('이전 목표')
-    fireEvent.click(view.getByRole('button', { name: '검색어 지우기' }))
-    expect(view.getByRole('button', { name: /이전 목표 .*건/ }).getAttribute('aria-current')).toBe('true')
-    fireEvent.click(view.getByRole('button', { name: /현재 목표 .*건/ }))
+    expect(view.queryByText(/별개 요청/)).toBeNull()
+    fireEvent.click(view.getByRole('button', { name: 'Task · team:42 필터 해제' }))
     await view.findByText(/별개 요청/)
-    expect(view.queryByText(/주말 여행/)).toBeNull()
-    expect(view.getAllByRole('article', { name: /GitHub/ })).toHaveLength(2)
-    expect(currentRoute.value.query.goal).toBe('Q4 Launch')
-    const stream = view.container.querySelector<HTMLDivElement>('.ct-work-stream')!
-    stream.scrollTop = 70
-    let finish!: () => void
-    updating = new Promise<void>(resolve => { finish = resolve })
-    let refreshed!: ReturnType<typeof loadTaskSources>
-    act(() => { refreshed = loadTaskSources('manual') })
-    await view.findByText(/갱신하는 동안 이전 조회/)
-    expect(view.container.querySelector('.ct-work-stream')).toBe(stream)
-    expect(stream.scrollTop).toBe(70)
-    expect(view.getAllByRole('article', { name: /GitHub/ })).toHaveLength(2)
-    await act(async () => { finish(); await refreshed })
-    expect(view.queryByText(/갱신하는 동안 이전 조회/)).toBeNull()
-    expect(view.container.querySelector('.ct-work-stream')).toBe(stream)
-    expect(window.localStorage.getItem(key) ?? '').not.toContain('goal:old')
+    expect(currentRoute.value.query).toEqual({ view: 'connectors', mode: 'records' })
   })
 
-  it('leaves unusable Goal IDs off actionable decisions without assigning them the current Task Goal', async () => {
+  it('leaves unusable Task and Goal IDs off actionable decisions', async () => {
     const pending = {
       id: 'gate-1', keeper_name: 'studio', tool_name: 'record', input_hash: 'a'.repeat(64), sequence: 3,
       requested_at: 800, waiting_s: 30, turn_id: null, task_id: 'team:42', goal_id: 123, phase: 'queued',
@@ -607,31 +546,19 @@ describe('Keeper workspace connector timeline', () => {
           { ...ask, taskId: 'team:42', goalId: 'goal:uncatalogued', askId: 'unknown' },
           { ...ask, taskId: 'bad.task', goalId: null, askId: 'invalid' },
           { ...ask, taskId: 'x'.repeat(129), goalId: null, askId: 'too-long' })
-        case 'TaskSourcesPlanningQuery': return Response.json({ data: { planning: { __typename: 'PlanningSnapshot', goals: [] } } })
-        case 'TaskSourcesExecutionQuery': return Response.json({ data: { tasks: { __typename: 'TasksSnapshot',
-          currentTasks: [{ taskId: 'team:42', title: '검토', goalId: 'now', id: btoa('Task:team:42'), description: null,
-            createdAt: null, lastTransitionAt: null, priority: 2, lifecycle: { __typename: 'TaskInProgress', assigneeName: 'art' },
-            unansweredRejection: null, flawRejections: [], handoff: null }],
-          backlog: { todo: 0, claimed: 0, inProgress: 1, awaitingVerification: 0, done: 0, cancelled: 0 } } } })
       }
       return undefined
     } })
-    resetRouterForTests(connectorTimelinePath({ kind: 'task', id: 'team:42' }))
+    resetRouterForTests(records)
     const view = render(html`<${route} />`)
-    await view.findByRole('heading', { name: '검토' })
     await waitFor(() => expect(view.getAllByRole('button', { name: '이번만 승인' })).toHaveLength(2))
     expect(view.getAllByRole('link', { name: 'Goal 열기' })).toHaveLength(1)
     expect(view.queryByText(/sk-hidden-value/)).toBeNull()
-    expect(view.getByRole('button', { name: 'Goal · goal:uncatalogued' })).toBeTruthy()
-    expect(view.queryByRole('button', { name: /Goal · padded/ })).toBeNull()
-    expect(view.queryByRole('button', { name: /bad.task .*건/ })).toBeNull()
-    expect(view.queryByRole('button', { name: /xxxxxxxxx .*건/ })).toBeNull()
-    fireEvent.click(await view.findByRole('button', { name: /Goal · now/ }))
-    await waitFor(() => expect(view.getAllByRole('article', { name: /GitHub/ })).toHaveLength(2))
-    expect(view.queryByRole('article', { name: /Gate|AskUser/ })).toBeNull()
+    expect(view.getByRole('button', { name: 'Goal · goal:uncatalogued 범위만 보기' })).toBeTruthy()
+    expect(view.queryByRole('button', { name: /padded|bad\.task|xxxxx/ })).toBeNull()
   })
 
-  it('keeps the selected Task or Goal in the address across account switches and related links', async () => {
+  it('keeps the Task in the address across account switches', async () => {
     network({ extra: url => {
       switch (url.searchParams.get('operationName')) {
         case 'PersonalKeepersWireListQuery': return Response.json({ data: { personalKeepers: [
@@ -639,22 +566,14 @@ describe('Keeper workspace connector timeline', () => {
         ] } })
         case 'KeeperIdentityConnectionsQuery': return Response.json({ data: { keeperIdentityConnections: [] } })
         case 'ConnectorQuestionsQuery': return asksResponse({ ...ask, taskId: 'team:42', goalId: 'Q4 Launch' })
-        case 'TaskSourcesPlanningQuery': return Response.json({ data: { planning: { __typename: 'PlanningSnapshot', goals: [] } } })
-        case 'TaskSourcesExecutionQuery': return Response.json({ data: { tasks: { __typename: 'TasksSnapshot',
-          currentTasks: [], backlog: { todo: 0, claimed: 0, inProgress: 0, awaitingVerification: 0, done: 0, cancelled: 0 } } } })
       }
       return undefined
     } })
     resetRouterForTests(connectorTimelinePath({ kind: 'task', id: 'team:42' }))
     const view = render(html`<${route} />`)
-    await view.findByRole('heading', { name: 'team:42' })
-    fireEvent.click(view.getByRole('button', { name: '내 계정' }))
+    fireEvent.click(await view.findByRole('button', { name: '내 계정' }))
     expect(currentRoute.value.query).toEqual({ view: 'connectors', task: 'team:42', scope: 'personal' })
-    fireEvent.click(await view.findByRole('button', { name: 'Goal · Q4 Launch' }))
-    expect(currentRoute.value.query).toEqual({ view: 'connectors', goal: 'Q4 Launch', scope: 'personal' })
-    fireEvent.click(view.getByRole('button', { name: '서버 전체' }))
-    expect(currentRoute.value.query).toEqual({ view: 'connectors', goal: 'Q4 Launch' })
-    fireEvent.click(await view.findByRole('button', { name: '작업 · team:42' }))
+    fireEvent.click(await view.findByRole('button', { name: '서버 전체' }))
     expect(currentRoute.value.query).toEqual({ view: 'connectors', task: 'team:42' })
   })
 
@@ -918,7 +837,6 @@ describe('Keeper workspace connector timeline', () => {
     const selected = await view.findByText('선택한 기록')
     expect(selected.closest('article')?.textContent).toContain('product-reviews')
     expect(activity.mock.calls.map(([url]) => url.search)).toEqual(['?from_id=' + incoming.id])
-    expect(view.queryByRole('button', { name: '작업별 보기' })).toBeNull()
     expect(view.getByRole('link', { name: '내 타임라인으로' }).getAttribute('href')).toBe('#' + records)
     fireEvent.click(view.getByRole('button', { name: '이전 수발신 더 보기' }))
     const link = await view.findByRole('link', { name: /Slack · .*부터 수발신 보기/ })

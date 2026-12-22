@@ -73,7 +73,6 @@ interface EventProps {
   onKeeper?: (name: string) => void
   onService?: (row: TimelineCall) => void
   inKeeperColumn: boolean
-  playing?: boolean
   selected?: boolean
   remember: ReturnType<typeof useDeliverySummaries>['remember']
   byOccurrence: boolean
@@ -144,7 +143,7 @@ export function eventStatus(row: TimelineRow) {
   return row.flow === 'decision' || row.flow === 'change' ? outcomes[row.outcome] : '호출 ' + outcomes[row.outcome]
 }
 
-export function TimelineEvent({ row, services, names, state, personal, compact, decisions, renderResult, playing, selected,
+export function TimelineEvent({ row, services, names, state, personal, compact, decisions, renderResult, selected,
   patch, onKeeper, onService, inKeeperColumn, byOccurrence, remember, open, toggle }: EventProps) {
   const { connection, instant, outcome } = row
   const keeper = rowKeeper(row)
@@ -173,7 +172,7 @@ export function TimelineEvent({ row, services, names, state, personal, compact, 
   const eventLabel = [actor, label, request?.connection.providerLabel, operation, labelOverride]
     .filter(Boolean).join(' · ')
   return html`
-    <article className="ct-row" tabIndex=${outcome === 'waiting' ? -1 : undefined} aria-current=${selected ? 'location' : playing ? 'step' : undefined}
+    <article className="ct-row" tabIndex=${outcome === 'waiting' ? -1 : undefined} aria-current=${selected ? 'location' : undefined}
       data-flow=${row.flow} data-outcome=${outcome} aria-label=${eventLabel}>
       <div className="ct-line">
         <time dateTime=${instant?.toISOString()} title=${instant?.toISOString()}>

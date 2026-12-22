@@ -201,7 +201,7 @@ export type ConnectorTimelineTarget =
   | { kind: 'webhook'; installation: string; binding?: string }
   | { kind: 'receipt'; id: string }
   | { kind: 'patch'; id: string }
-  | { kind: 'task' | 'goal'; id: string }
+  | { kind: 'task'; id: string }
 
 /** Only record identifiers travel between the settings and timeline routes. */
 export function connectorTimelinePath(target?: ConnectorTimelineTarget, personal = false): string {
@@ -227,7 +227,6 @@ export function connectorTimelinePath(target?: ConnectorTimelineTarget, personal
       if (target.binding) params.set('binding', target.binding)
       break
     case 'task':
-    case 'goal':
     case 'patch':
     case 'receipt':
       params.set(target.kind, target.id)
@@ -246,7 +245,6 @@ export function connectorTimelineTarget(query: Readonly<Record<string, string>>)
   if (query.installation) return { kind: 'webhook', installation: query.installation, binding: query.binding }
   if (query.patch) return { kind: 'patch', id: query.patch }
   if (query.task) return { kind: 'task', id: query.task }
-  if (query.goal) return { kind: 'goal', id: query.goal }
   if (query.tools) return { kind: 'tools', keeper: query.tools }
   if (query.service) return { kind: 'service', service: query.service, keeper: query.keeper }
   if (query.turn) return { kind: 'turn', keeper: query.turn, from: Number(query.from), until: Number(query.until) }

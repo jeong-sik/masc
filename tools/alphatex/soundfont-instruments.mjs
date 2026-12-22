@@ -8,6 +8,8 @@ const velocityRange = 44
 const playsInstrument = 41
 const playsSample = 53
 const everywhere = { keys: [0, 127], velocities: [0, 127] }
+// The flag of a sample that lies in a sound card's ROM, not in the file.
+const romSample = 0x8000
 
 const programs = 128
 const drumBank = 128
@@ -53,12 +55,12 @@ function zonesOf(owners, bags, generators, plays) {
     const zones = []
     let usual = everywhere
     for (let bag = first; bag < owners[index + 1].bag; bag++) {
-      const zone = { ...usual }
-      for (const { kind, low, high, value } of generators.slice(bags[bag], bags[bag + 1])) {
-        if (kind === keyRange) zone.keys = [low, high]
-        else if (kind === velocityRange) zone.velocities = [low, high]
-        else if (kind === plays) zone.plays = value
-      }
+      const own = generators.slice(bags[bag], bags[bag + 1])
+      const zone = { ...usual, plays: own.find(({ kind }) => kind === plays)?.value }
+      // A range counts only at the front of its zone, the keys before the velocities.
+      const [keys, velocities] = own[0]?.kind === keyRange ? own : [undefined, own[0]]
+      if (keys) zone.keys = [keys.low, keys.high]
+      if (velocities?.kind === velocityRange) zone.velocities = [velocities.low, velocities.high]
       if (zone.plays !== undefined) zones.push(zone)
       else if (bag === first) usual = zone
     }
@@ -71,10 +73,12 @@ const sounds = (key, velocity) => zone => within(zone.keys, key) && within(zone.
 const address = (bank, program) => bank * programs + program
 
 export function readSoundFont(path) {
-  const { phdr, pbag, pgen, inst, ibag, igen } = tablesOf(path)
+  const { phdr, pbag, pgen, inst, ibag, igen, shdr } = tablesOf(path)
   const presets = rows(phdr, 38, row => ({ name: row.toString('latin1', 0, 20).split('\0')[0].trim(),
     program: row.readUInt16LE(20), bank: row.readUInt16LE(22), bag: row.readUInt16LE(24) }))
+  const audible = rows(shdr, 46, row => row.readUInt32LE(20) < row.readUInt32LE(24) && !(row.readUInt16LE(44) & romSample))
   const samples = zonesOf(rows(inst, 22, row => ({ bag: row.readUInt16LE(20) })), rows(ibag, 4, firstRow), rows(igen, 4, generator), playsSample)
+    .map(zones => zones.filter(zone => audible[zone.plays]))
   return new Map(zonesOf(presets, rows(pbag, 4, firstRow), rows(pgen, 4, generator), playsInstrument).map((zones, index) => {
     const { name, bank, program } = presets[index]
     return [address(bank, program), { name, plays: (key, velocity) => {

@@ -3,7 +3,7 @@
 // adds up the ports, ends the sound, levels it and writes the WAV.
 import { spawn } from 'node:child_process'
 import { closeSync, mkdtempSync, openSync, readSync, rmSync, statSync, writeFileSync } from 'node:fs'
-import { basename, dirname, join } from 'node:path'
+import { basename, dirname, join, resolve } from 'node:path'
 import { audioTooLarge, waveHeaderBytes, writeExporterWave } from './audio.mjs'
 import { exportMidiSource, exportMidiSourcePattern, importMidiSource, midiSourceFromEvents, midiSourcePattern } from './midi-source.mjs'
 import { readSoundFont, unplayedNotes } from './soundfont-instruments.mjs'
@@ -123,8 +123,9 @@ export async function exportFluidWave(source, path, { soundfontPath, pattern, ma
   if (written > mostFrames) throw audioTooLarge(maxBytes, Math.max(0, mostFrames) / sampleRate)
 
   // Beside the output, so a caller that stops the export and removes its folder
-  // leaves nothing.
-  const directory = mkdtempSync(join(dirname(path), '.fluid-wave-'))
+  // leaves nothing. fluidsynth would take a relative name in -this form for an
+  // option.
+  const directory = mkdtempSync(join(dirname(resolve(path)), '.fluid-wave-'))
   const stopping = new AbortController()
   const stop = signal => {
     stopping.abort()
@@ -137,7 +138,7 @@ export async function exportFluidWave(source, path, { soundfontPath, pattern, ma
     for (const [index, bytes] of portFiles(performance).entries()) {
       const midiPath = join(directory, `${index}.mid`), samplesPath = join(directory, `${index}.raw`)
       writeFileSync(midiPath, bytes)
-      const message = await play(midiPath, samplesPath, soundfontPath, directory, stopping.signal)
+      const message = await play(midiPath, samplesPath, resolve(soundfontPath), directory, stopping.signal)
       // fluidsynth ends with 0 on a full disk too.
       const bytesPlayed = statSync(samplesPath, { throwIfNoEntry: false })?.size ?? 0
       if (bytesPlayed < written * channels * Float32Array.BYTES_PER_ELEMENT) {
@@ -147,7 +148,10 @@ export async function exportFluidWave(source, path, { soundfontPath, pattern, ma
       played.push(samplesPath)
     }
     const peaks = Array.from(mixed(played), loudest), peak = loudest(peaks)
-    const silent = peak < silence, unplayed = unplayedNotes(performance.events, instruments)
+    // A song's own SysEx can make fluidsynth read bank numbers as GS, XG or GM
+    // does, and then which instrument a note takes is not known here.
+    const unplayed = performance.events.some(event => event.kind === 'sysex') ? [] : unplayedNotes(performance.events, instruments)
+    const silent = peak < silence
     if (silent && performance.notes.length > 0) {
       throw new Error([`${basename(soundfontPath)} made no sound for this score; `
         + (unplayed.length ? `it has no sample for ${unplayed.join('; ')}` : 'its parts are muted or too quiet'),

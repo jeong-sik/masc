@@ -36,9 +36,9 @@ let executable_name = "masc-alphatex"
 (* A score of a few hundred bars is a few KiB of alphaTex. *)
 let source_max_bytes = 64 * 1024
 
-(* A five-part song of three and a half minutes takes about 8 s on the
-   development host. The bound stops a wedged process from holding the turn; a
-   score of a dozen dense parts can reach it too while the host is busy. *)
+(* The largest WAV holds about two minutes of sound. On a busy development host
+   96 s of a dozen dense parts took 75 s; most scores take a few. The bound
+   stops a wedged process from holding the turn. *)
 let render_timeout_sec = 120.0
 
 (* sysexits EX_DATAERR: masc-alphatex exits with it when the alphaTex does

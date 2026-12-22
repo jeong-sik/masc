@@ -120,7 +120,8 @@ With `--soundfont PATH` the host's `fluidsynth` plays `--audio` with that
 SoundFont: the last note rings out past the last bar, and the loudest sample
 sits at -1 dB. An instrument the SoundFont lacks is played by another one, as
 `fluidsynth` chooses. A note its instrument has no sample for is silent, and
-`unplayed` in the printed line names it. Without `--soundfont` alphaTab plays its
+`unplayed` in the printed line names it, except for a MIDI file with SysEx, which
+can change what its bank numbers mean. Without `--soundfont` alphaTab plays its
 small Sonivox SoundFont and stops at the last bar. `--audio-max-bytes N` stops the WAV
 before the files of the export pass N bytes together: a score that plays longer
 leaves no WAV and exits 73, and a FluidSynth WAV keeps as much of the ring as

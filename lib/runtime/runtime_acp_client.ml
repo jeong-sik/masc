@@ -3591,7 +3591,13 @@ let muse_contributor_args mode = [ "--contributor-mode"; contributor_mode_to_str
 (* The value of [-c] is JSON. muse acp 1.5.1 exits with status 2 on a second
    [-c reasoning_effort], even one with the same level ("refusing run: one
    setting, one occurrence", 2026-12-22), so an operator [args] that sets it
-   beside a declared effort stops the host with that message. *)
+   beside a declared effort stops the host with that message.
+   [-c model_reasoning_efforts], which gives an effort per model, is another
+   setting: the host starts with both. Which of the two a model then runs at
+   was not measured. The echo provider, the only one tried, has no model for
+   that setting to name. So one in [args] may win over the declared effort
+   without a word, and the runtime.toml reference has the operator remove both
+   settings from [args] before declaring an effort. *)
 let muse_effort_args = function
   | None -> []
   | Some effort ->

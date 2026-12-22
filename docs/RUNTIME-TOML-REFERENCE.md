@@ -276,9 +276,12 @@ credential naming an absolute path (`oauth_source` for Antigravity); `env` and
   Keeper whose runtime changes effort gets a new host. The levels are `none`,
   `minimal`, `low`, `medium`, `high`, `xhigh`, `max` and `ultra`; any other is
   refused at load. A turn that asks for an effort other than the one its host
-  started with is refused before the session gets a request. Do not also set
-  `reasoning_effort` in `args`: the host refuses to start on a repeated key
-  ("one setting, one occurrence", muse 1.5.1).
+  started with is refused before the session gets a request.
+- Before declaring an effort for a Muse Code account, remove `reasoning_effort`
+  and `model_reasoning_efforts` from its `args`. With `reasoning_effort` left
+  there the host refuses to start ("one setting, one occurrence", muse 1.5.1).
+  With `model_reasoning_efforts` left there it starts, and the declared effort
+  may not take effect: which of the two a model runs at was not measured.
 - Sessions live under `.local/share/muse` in the host's own `HOME` (first
   bullet), not in the operator's store. Every run's skill catalog holds Muse's
   bundled skills and its bundled plugins' skills; the operator's personal

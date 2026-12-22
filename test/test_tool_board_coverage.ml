@@ -4256,7 +4256,7 @@ let test_dispatch_unknown_tool () =
 
 let test_tools_count () =
   let names = List.map (fun (t : Masc_domain.tool_schema) -> t.name) Board_tool.tools in
-  Alcotest.(check int) "23 tool schemas" 23 (List.length names);
+  Alcotest.(check int) "20 tool schemas" 20 (List.length names);
   Alcotest.(check bool)
     "cleanup schema advertised"
     true

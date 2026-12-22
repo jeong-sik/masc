@@ -116,7 +116,7 @@ let declared_identity_fields : Tool_name.Board_name.t -> string list = function
 ;;
 
 let test_identity_fields_are_the_declared_literals () =
-  check int "every board tool is pinned" 23 (List.length Tool_name.Board_name.all);
+  check int "every board tool is pinned" 20 (List.length Tool_name.Board_name.all);
   List.iter
     (fun board ->
       check

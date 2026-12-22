@@ -25,3 +25,11 @@ test('a part that one editor took away while the other changed it is left to the
   assert.equal(merged(state(bass, lead), changed, state(bass)), undefined)
   assert.equal(merged(state(bass, lead), state(bass), changed), undefined)
 })
+
+test('two edits of one recording go together only where they are the same', () => {
+  const edit = gainDb => ({ audioEdit: { startFrame: 0, endFrame: 8000, gainDb, fadeInFrames: 0, fadeOutFrames: 0 } })
+  const saved = edit(-6), take = mine => mergedSong({ id: 'take', kind: 'audio' }, edit(0), mine, saved)
+  // As after a save whose answer was lost.
+  assert.equal(take(edit(-6)), saved)
+  assert.equal(take(edit(-3)), undefined)
+})

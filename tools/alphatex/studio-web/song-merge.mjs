@@ -80,9 +80,9 @@ function clashes(tracks, parts, saved) {
 
 // What another editor saved, with what was changed here since `base` on top, or
 // `theirs` itself where it has all of that. Undefined where the two do not go together,
-// as with two edits of one recording or two new parts on one channel of a phrase file.
+// as with different edits of one recording or two new parts on one channel of a phrase file.
 export function mergedSong(song, base, mine, theirs) {
-  if (song.kind === 'audio') return undefined
+  if (song.kind === 'audio') return sameFields(mine.audioEdit, theirs.audioEdit, Object.keys(theirs.audioEdit)) ? theirs : undefined
   const tracks = mergedItems(base.tracks, mine.tracks, theirs.tracks, mergedTrack)
   const parts = mergedItems(base.parts, mine.parts, theirs.parts, mergedPart)
   if (!tracks || !parts || clashes(tracks, parts, theirs.tracks)) return undefined

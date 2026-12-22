@@ -1206,12 +1206,15 @@ let broadcast_once_internal ?explicit_mention ?(fleet_delivery=Immediate_fleet) 
          | Resolve_mentions (_ :: _) -> ignore (deliver_delivery delivery)
          | Exact_keeper | Routing_unrecorded | Resolve_mentions [] -> ());
         Ok {delivery with fanout_state=Fanout_finished}
-      | Immediate_fleet, Routing_unrecorded, Mention_accepted ->
-        (* A terminal receipt predating routing is evidence of the previous
-           outcome, not permission to dispatch again under today's aliases. *)
+      | Immediate_fleet, routing, Mention_accepted ->
+        (* Pass the actual receipt to the server. It may repair a missed
+           wake for the existing direct intake, never create another one.
+           Pre-routing acceptances have no evidence of an addressing mode. *)
+        (match routing with
+         | Routing_unrecorded -> ()
+         | Resolve_mentions _ | Exact_keeper -> ignore (deliver_delivery delivery));
         Ok {delivery with fanout_state=Fanout_finished}
-      | Immediate_fleet, Routing_unrecorded, (Mention_passive | Mention_pending)
-      | Immediate_fleet, (Resolve_mentions _ | Exact_keeper), (Mention_pending | Mention_passive | Mention_accepted) ->
+      | Immediate_fleet, _, (Mention_pending | Mention_passive) ->
         Ok {delivery with mention_delivery=deliver_committed_mention ~audience config message;
           fanout_state=Fanout_finished} in
     match message.mention with

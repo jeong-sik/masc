@@ -287,6 +287,11 @@ let workspace_message_speaker ~is_registered_keeper ~from_agent ~sender_origin
 
 (* Older projections can occupy the same accepted-user slot as a direct
    request. Check its surface and provenance before acknowledging or waking. *)
+let direct_user_index ~base_path ~keeper_name ~delivery_key message_id =
+  let index = Keeper_chat_store.load_observation ~base_dir:base_path ~keeper_name in
+  if Keeper_chat_observation_index.contains_direct_user ~message_id ~delivery_key index
+  then Some index else None
+
 let confirm_workspace_mention ~base_path ~recipient ~request_id =
   let open Result.Syntax in
   let keeper_name = Keeper_id.Keeper_name.to_string recipient in
@@ -294,11 +299,21 @@ let confirm_workspace_mention ~base_path ~recipient ~request_id =
   let delivery_key = Keeper_chat_delivery_identity.Workspace_message request_id in
   let* row = Keeper_chat_store.accepted_user_row_id ~base_dir:base_path ~keeper_name ~delivery_key in
   match row with
-  | Some message_id when Keeper_chat_observation_index.contains_direct_user ~message_id ~delivery_key
-      (Keeper_chat_store.load_observation ~base_dir:base_path ~keeper_name) ->
+  | Some message_id when Option.is_some
+      (direct_user_index ~base_path ~keeper_name ~delivery_key message_id) ->
     Ok ()
   | Some _ | None -> Error "Direct intake at the named Keeper could not be confirmed"
 ;;
+
+(* A current alias lookup only identifies a possible owner. A terminal
+   workspace acceptance never gives that Keeper a new accepted-user slot. *)
+let primary_intake ~base_path ~keeper_name ~delivery_key ~outcome append =
+  match outcome with
+  | Workspace_broadcast.Accepted | Already_accepted ->
+      Keeper_chat_store.accepted_user_row_id ~base_dir:base_path ~keeper_name ~delivery_key
+      |> Result.map (Option.map (fun row_id -> Keeper_chat_store.Already_present {row_id}))
+  | Rejected _ -> Ok None
+  | Pending | Deferred _ | Passive -> Result.map Option.some (append ())
 
 let deliver_broadcast_mention
       ~config
@@ -437,7 +452,7 @@ let deliver_broadcast_mention
                   "broadcast mention accepted for stopped keeper; pending chat row retained keeper=%s request_id=%s seq=%d"
                   target delivery.request_id delivery.seq
           in
-          (match
+          let append () =
              Keeper_chat_store.append_user_message_once
                ~base_dir:base_path
                ~keeper_name:target
@@ -447,23 +462,21 @@ let deliver_broadcast_mention
                ~external_message_id:delivery.request_id
                ~speaker
                ~extra_mentions:mention_ids
-               ()
-           with
-           | Ok (Keeper_chat_store.Appended _) ->
+               () in
+          (match primary_intake ~base_path ~keeper_name:target ~delivery_key
+                   ~outcome:delivery.mention_delivery append with
+           | Ok None -> delivery.mention_delivery
+           | Ok (Some (Keeper_chat_store.Appended _)) ->
              request_wake ();
              Workspace_broadcast.Accepted
-           | Ok (Keeper_chat_store.Already_present { row_id }) ->
-             let index =
-               Keeper_chat_store.load_observation ~base_dir:base_path ~keeper_name:target
-             in
-             if not (Keeper_chat_observation_index.contains_direct_user
-                       ~message_id:row_id ~delivery_key index)
-             then (
+           | Ok (Some (Keeper_chat_store.Already_present {row_id})) ->
+             (match direct_user_index ~base_path ~keeper_name:target ~delivery_key row_id with
+              | None ->
                Log.Keeper.error
                  "broadcast mention direct intake unconfirmed keeper=%s request_id=%s row_id=%s"
                  target delivery.request_id row_id;
-               Workspace_broadcast.Deferred Workspace_broadcast.Intake_store_unavailable)
-             else (
+               Workspace_broadcast.Deferred Workspace_broadcast.Intake_store_unavailable
+              | Some index ->
                let pending =
                  Keeper_world_observation_message_scope.pending_messages_of_index
                    ?ack_id:meta.runtime.message_scope_ack_id
@@ -648,14 +661,18 @@ let deliver_workspace_message
       (delivery : Workspace_broadcast.broadcast_delivery)
   =
   let base_path = config.Workspace.base_path in
+  let deliver () =
+    deliver_broadcast_mention
+      ~config ~base_path ~is_running ~is_registered_keeper ~wakeup delivery in
   let mention_outcome =
     match delivery.mention_delivery with
     | Workspace_broadcast.Rejected _ as rejection ->
         (* Only the named context recipients remain eligible on replay. *)
         rejection
-    | Passive | Pending | Accepted | Already_accepted | Deferred _ ->
-        deliver_broadcast_mention
-          ~config ~base_path ~is_running ~is_registered_keeper ~wakeup delivery
+    | Accepted | Already_accepted ->
+        ignore (deliver ());
+        Workspace_broadcast.Already_accepted
+    | Passive | Pending | Deferred _ -> deliver ()
   in
   (* An additional name can be an alias of the first. Do not let an
      unstamped copy claim its key while the primary is still pending. *)

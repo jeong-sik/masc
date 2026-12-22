@@ -43,22 +43,14 @@ let delivery ~target ~request_id ~seq ~content : Workspace_broadcast.broadcast_d
 ;;
 
 let with_workspace_env f =
-  let root = Filename.temp_file "broadcast-wakeup-" "" in
-  Sys.remove root;
-  Unix.mkdir root 0o755;
   Eio_main.run @@ fun env ->
-  Fs_compat.set_fs (Eio.Stdenv.fs env);
-  (* The server projects fleet messages with the guard enabled; with it off,
-     guarded store mutexes are skipped and a wrong-context call passes. *)
+  Masc_test_deps.with_scratch_workspace ~fs:env#fs @@ fun config ->
+  let was_ready = Eio_guard.is_ready () in
   Eio_guard.enable ();
-  let config = Workspace.default_config root in
-  ignore (Workspace.init config ~agent_name:None);
-  Fun.protect
-    ~finally:(fun () ->
-      Eio_guard.disable ();
-      ignore (Workspace.reset config);
-      Unix.rmdir root)
-    (fun () -> f env config)
+  Fun.protect ~finally:(fun () -> if not was_ready then Eio_guard.disable ())
+    (fun () ->
+       ignore (Workspace.init config ~agent_name:None);
+       f env config)
 ;;
 
 let with_workspace f = with_workspace_env (fun _ config -> f config)
@@ -790,6 +782,18 @@ let test_addressed_broadcast_and_retry () =
     (count_delivery_rows ~base_path ~keeper_name:"beta" ~request_id);
   check int "bystander has no queue entry" 0
     (List.length (queued_workspace_messages ~base_path ~keeper_name:"beta"));
+  configure_mention_targets config "alpha" [ "alpha" ];
+  configure_mention_targets config "beta" [ "review" ];
+  check_effective_mention_targets config "beta" [ "review" ];
+  check bool "alias moved after acceptance" true
+    ((send ()).mention_delivery = Workspace_broadcast.Already_accepted);
+  check int "the new alias owner gets no historical intake" 0
+    (count_delivery_rows ~base_path ~keeper_name:"beta" ~request_id);
+  check int "the new alias owner receives no wake" 0
+    (List.length (queued_workspace_messages ~base_path ~keeper_name:"beta"));
+  configure_mention_targets config "beta" [ "beta" ];
+  check bool "the receipt survives the alias" true
+    ((send ()).mention_delivery = Workspace_broadcast.Already_accepted);
   let records = Workspace.get_all_messages_raw config ~since_seq:(first.seq - 1) in
   check (list string) "workspace history retains the public message" [ request_id ]
     (List.map (fun (m : Masc_domain.message) -> m.request_id) records)

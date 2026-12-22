@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 
+import { graphqlOperation } from '../../test-support/graphql-request'
 import { act, cleanup, render, waitFor } from '@testing-library/react'
 import { commitLocalUpdate } from 'relay-runtime'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -514,7 +515,7 @@ describe('pulse/pulse-task-loop', () => {
     await waitFor(() => {
       expect(verdictsText(view.container)).toBe('승인 6 · 반려 4 (반려 40%)')
     })
-    const graphqlReads = transportGet.mock.calls.filter(([path]) => String(path).includes('pulseTaskLoopQuery'))
+    const graphqlReads = transportGet.mock.calls.filter(([path]) => graphqlOperation(String(path)) === 'pulseTaskLoopQuery')
     expect(graphqlReads).toHaveLength(1)
     expect(graphqlReads[0]?.[1]?.timeoutMs).toBe(DEFAULT_GET_TIMEOUT_MS)
   })

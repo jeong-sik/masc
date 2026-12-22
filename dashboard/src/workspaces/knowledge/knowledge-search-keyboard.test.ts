@@ -1,3 +1,4 @@
+import { parseGraphqlRequest } from '../../test-support/graphql-request'
 import { act, fireEvent, render, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { html } from '../../lib/html'
@@ -18,8 +19,9 @@ import {
 import { RoutedScreen } from '../../test-support/routed-screen'
 import { normalizeWikiGraphqlFixture } from '../../test-support/wiki-graphql'
 import { isWorldMemoryGraphql, worldMemoryGraphqlBody } from '../../test-support/world-memory-graphql'
-import { KnowledgeWorkspace } from './index'
+import { KnowledgeWorkspace, preloadKnowledgeSubroute } from './index'
 import { AtlasIndex } from './memory-atlas-index'
+import type { KnowledgeSubroute } from './types'
 import type { GraphClusterBox } from './memory-graph-model'
 import { emptyWorldMemoryScope, WorldMemoryScopePanel } from './world-memory-scope'
 
@@ -48,37 +50,6 @@ function jsonResponse(body: unknown, status = 200): Response {
     status,
     headers: { 'content-type': 'application/json' },
   })
-}
-
-function parseGraphqlOp(
-  input: RequestInfo | URL,
-  init?: RequestInit,
-): { op: string; vars: Record<string, unknown> } | null {
-  const raw = String(input)
-  if (!raw.startsWith('/graphql')) return null
-  if (typeof init?.body === 'string' && init.body) {
-    try {
-      const body = JSON.parse(init.body) as { operationName?: unknown; variables?: unknown }
-      return {
-        op: typeof body.operationName === 'string' ? body.operationName : '',
-        vars: body.variables && typeof body.variables === 'object' ? (body.variables as Record<string, unknown>) : {},
-      }
-    } catch {
-      return { op: '', vars: {} }
-    }
-  }
-  const u = new URL(raw, 'http://local')
-  let vars: Record<string, unknown> = {}
-  const varsRaw = u.searchParams.get('variables')
-  if (varsRaw) {
-    try {
-      const parsed = JSON.parse(varsRaw) as unknown
-      if (parsed && typeof parsed === 'object') vars = parsed as Record<string, unknown>
-    } catch {
-      vars = {}
-    }
-  }
-  return { op: u.searchParams.get('operationName') ?? '', vars }
 }
 
 function gqlBoardPostRow(overrides: Record<string, unknown> = {}): Record<string, unknown> {
@@ -159,6 +130,11 @@ describe('Knowledge keyboard Home/End navigation and IME-safe Escape parity', ()
   let viewportSpy: ReturnType<typeof vi.spyOn>
   let scrollHeightSpy: ReturnType<typeof vi.spyOn>
 
+  async function openTab(subroute: KnowledgeSubroute) {
+    await preloadKnowledgeSubroute(subroute)
+    render(html`<${RoutedScreen} screen=${KnowledgeWorkspace} subroute=${subroute} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+  }
+
   beforeEach(() => {
     container = document.createElement('div')
     document.body.appendChild(container)
@@ -203,7 +179,7 @@ describe('Knowledge keyboard Home/End navigation and IME-safe Escape parity', ()
       createdAtIso: new Date(Date.UTC(2026, 10, 26, 0, i, 0)).toISOString(),
     }))
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const gql = parseGraphqlOp(input, init)
+      const gql = parseGraphqlRequest(input, init)
       if (gql?.op === 'BoardTabHearthsQuery') return jsonResponse({ data: { boardHearths: [] } })
       if (gql?.op === 'BoardTabSubBoardsQuery') {
         return jsonResponse({ data: { boardSubBoards: { __typename: 'BoardSubBoardsReady', subBoards: [] } } })
@@ -230,7 +206,7 @@ describe('Knowledge keyboard Home/End navigation and IME-safe Escape parity', ()
       return jsonResponse({})
     }) as typeof fetch
 
-    render(html`<${RoutedScreen} screen=${KnowledgeWorkspace} subroute="board" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    await openTab('board')
     await vi.waitFor(() => {
       expect(container.querySelectorAll('.vlist-row').length).toBeGreaterThan(0)
     })
@@ -294,7 +270,7 @@ describe('Knowledge keyboard Home/End navigation and IME-safe Escape parity', ()
       return jsonResponse({ checks: [] })
     }) as typeof fetch
 
-    render(html`<${RoutedScreen} screen=${KnowledgeWorkspace} subroute="artifacts" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    await openTab('artifacts')
     await vi.waitFor(() => {
       expect(container.querySelectorAll('.vlist-row').length).toBeGreaterThan(0)
     })
@@ -355,7 +331,7 @@ describe('Knowledge keyboard Home/End navigation and IME-safe Escape parity', ()
   it('supports Home/End on WikiTab and 2-step IME-safe Escape on Wiki 검색', async () => {
     const pages = Array.from({ length: 40 }, (_, i) => makeWikiPage(i))
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const gql = parseGraphqlOp(input, init)
+      const gql = parseGraphqlRequest(input, init)
       if (gql?.op === 'WikiTabIndexQuery') {
         return jsonResponse({
           data: {
@@ -400,7 +376,7 @@ describe('Knowledge keyboard Home/End navigation and IME-safe Escape parity', ()
       return jsonResponse({})
     }) as typeof fetch
 
-    render(html`<${RoutedScreen} screen=${KnowledgeWorkspace} subroute="wiki" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    await openTab('wiki')
     await vi.waitFor(() => {
       expect(container.querySelectorAll('.vlist-row').length).toBeGreaterThan(0)
     })
@@ -469,7 +445,7 @@ describe('Knowledge keyboard Home/End navigation and IME-safe Escape parity', ()
       return jsonResponse({ ...envelope, data: { range: { window: '24h' }, revisions: [] } })
     }) as typeof fetch
 
-    render(html`<${RoutedScreen} screen=${KnowledgeWorkspace} subroute="memory" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    await openTab('memory')
     fireEvent.click(await within(container).findByRole('button', { name: 'Dive · 관계와 상세' }))
     const search = await within(container).findByRole('searchbox', { name: 'Claim 검색' }) as HTMLInputElement
     search.focus()

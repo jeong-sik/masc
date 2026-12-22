@@ -379,10 +379,12 @@ describe('shell notifications · feeds to badge to panel', () => {
 
   it('requests Query.boardPosts, Query.tasks, Query.keeperAsks, and Query.scheduledAutomation via GraphQL for shell notification diffs', async () => {
     const requested: string[] = []
+    const operations: string[] = []
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       requested.push(url)
       const gql = parseGraphqlRequest(input, init)
+      if (gql) operations.push(gql.op)
       if (gql?.op === 'FeedBoardPostsQuery') return json({ data: { boardPosts: { posts: world.posts } } })
       if (gql?.op === 'FeedTasksQuery') {
         return json({ data: { tasks: { __typename: 'TasksSnapshot', currentTasks: world.tasks } } })
@@ -402,10 +404,10 @@ describe('shell notifications · feeds to badge to panel', () => {
     }))
 
     await refreshShellNotifications('manual')
-    expect(requested.some((u) => u.startsWith('/graphql') && u.includes('FeedBoardPostsQuery'))).toBe(true)
-    expect(requested.some((u) => u.startsWith('/graphql') && u.includes('FeedTasksQuery'))).toBe(true)
-    expect(requested.some((u) => u.startsWith('/graphql') && u.includes('KeeperAsksOpenQuery'))).toBe(true)
-    expect(requested.some((u) => u.startsWith('/graphql') && u.includes('ScheduledAutomationPageQuery'))).toBe(true)
+    expect(operations).toContain('FeedBoardPostsQuery')
+    expect(operations).toContain('FeedTasksQuery')
+    expect(operations).toContain('KeeperAsksOpenQuery')
+    expect(operations).toContain('ScheduledAutomationPageQuery')
     expect(requested.some((u) => u.includes('/api/v1/dashboard/board'))).toBe(false)
     expect(requested.some((u) => u.includes('/api/v1/dashboard/execution'))).toBe(false)
     expect(requested.some((u) => u.includes('/api/v1/keepers/asks'))).toBe(false)

@@ -1,3 +1,4 @@
+import { graphqlOperation } from '../../test-support/graphql-request'
 import { html } from '../../lib/html'
 import { act, render } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -33,7 +34,7 @@ function jsonResponse(body: unknown, status = 200): Response {
 }
 
 function isReposGql(url: string): boolean {
-  return url.startsWith('/graphql') && url.includes('operationName=ReposReadsRepositoriesQuery')
+  return graphqlOperation(url) === 'ReposReadsRepositoriesQuery'
 }
 
 function sandboxesGqlResponse(data: Record<string, unknown>, status = 200): Response {
@@ -41,7 +42,7 @@ function sandboxesGqlResponse(data: Record<string, unknown>, status = 200): Resp
 }
 
 function isPullsGql(url: string): boolean {
-  return url.startsWith('/graphql') && url.includes('operationName=ReposReadsRepositoryPullsQuery')
+  return graphqlOperation(url) === 'ReposReadsRepositoryPullsQuery'
 }
 
 function gqlReposResponse(repositories: readonly unknown[]): Response {

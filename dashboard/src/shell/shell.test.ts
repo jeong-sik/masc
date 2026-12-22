@@ -83,7 +83,7 @@ import {
   makeSignedOutSession,
 } from '../test-support/auth-session'
 import { isKeeperToolApprovalsRead, keeperToolApprovalsData } from '../test-support/keeper-tool-approvals'
-import { parseGraphqlRequest } from '../test-support/graphql-request'
+import { graphqlOperation, parseGraphqlRequest } from '../test-support/graphql-request'
 import {
   gqlKeeperAsk,
   gqlKeeperAsksListData,
@@ -663,10 +663,10 @@ describe('Proposal A+ Shell components', () => {
     expect(container.textContent).toContain('Release v0.83')
 
     authSession.value = makeSignedInSession({ role: 'admin', authMethods: AUTH_METHODS })
-    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       const json = (d: unknown) => new Response(JSON.stringify(d), { status: 200, headers: { 'Content-Type': 'application/json' } })
-      if (url.startsWith('/graphql') && url.includes('QueueContextOverlayShellQuery')) {
+      if (graphqlOperation(url, init) === 'QueueContextOverlayShellQuery') {
         return json({ data: { dashboardShell: { counts: { keepers: 3, tasks: 7, agents: 2 } } } })
       }
       if (isScheduledAutomationPageRead(url)) {
@@ -782,9 +782,9 @@ describe('Proposal A+ Shell components', () => {
     const json = (d: unknown) =>
       new Response(JSON.stringify(d), { status: 200, headers: { 'content-type': 'application/json' } })
 
-    const hangingFetch = vi.fn((input: RequestInfo | URL) => {
+    const hangingFetch = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
-      if (url.includes('ShellVerificationRequestsQuery')) {
+      if (graphqlOperation(url, init) === 'ShellVerificationRequestsQuery') {
         // Simulate a hung endpoint that never responds (even ignores AbortSignal)
         return new Promise<Response>(() => {})
       }
@@ -1062,7 +1062,7 @@ describe('Proposal A+ Shell components', () => {
       authMethods: AUTH_METHODS,
     })
     const requestedUrls: string[] = []
-    const unifiedFetch = vi.fn(async (input: RequestInfo | URL) => {
+    const unifiedFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       requestedUrls.push(url)
       const json = (d: unknown) => new Response(JSON.stringify(d), { status: 200, headers: { 'content-type': 'application/json' } })
@@ -1082,7 +1082,7 @@ describe('Proposal A+ Shell components', () => {
       if (isKeeperAsksOpenRead(url)) return json({ data: gqlKeeperAsksListData() })
       if (isScheduledAutomationPageRead(url)) return json(EMPTY_ACTIVE_SCHEDULES)
       if (isDashboardGateQueueRead(url)) return json({ data: gqlDashboardGateQueueData() })
-      if (url.includes('/graphql') && url.includes('QueueContextOverlayShellQuery')) {
+      if (graphqlOperation(url, init) === 'QueueContextOverlayShellQuery') {
         return json({ data: { dashboardShell: { counts: { keepers: 2, tasks: 4, agents: 1 } } } })
       }
       if (url.includes('/graphql')) {
@@ -1117,13 +1117,13 @@ describe('Proposal A+ Shell components', () => {
     // 3. Source failure surfaces explicit (조회 실패) in Quick-Peek & FastApprovalStrip
     resetShellStateForTests()
     authSession.value = makeSignedInSession({ role: 'admin', authMethods: AUTH_METHODS })
-    const failFetch = vi.fn(async (input: RequestInfo | URL) => {
+    const failFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       const json = (d: unknown) => new Response(JSON.stringify(d), { status: 200, headers: { 'content-type': 'application/json' } })
       if (isKeeperToolApprovalsRead(url)) {
         return new Response(JSON.stringify({ error: 'approval store offline' }), { status: 503, headers: { 'content-type': 'application/json' } })
       }
-      if (url.includes('/graphql') && url.includes('QueueContextOverlayShellQuery')) {
+      if (graphqlOperation(url, init) === 'QueueContextOverlayShellQuery') {
         return json({ data: { dashboardShell: { counts: { keepers: 2, tasks: 4, agents: 1 } } } })
       }
       if (isScheduledAutomationPageRead(url)) return json(EMPTY_ACTIVE_SCHEDULES)
@@ -1166,15 +1166,16 @@ describe('Proposal A+ Shell components', () => {
       unreadableTotal: 2,
       awaitingUnresolvedTotal: 0,
     }
-    const verifFetch = vi.fn(async (input: RequestInfo | URL) => {
+    const verifFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
-      if (url.includes('/graphql') && url.includes('QueueContextOverlayShellQuery')) {
+      const operation = graphqlOperation(url, init)
+      if (operation === 'QueueContextOverlayShellQuery') {
         return json({ data: { dashboardShell: { counts: { keepers: 1, tasks: 2, agents: 1 } } } })
       }
       if (isScheduledAutomationPageRead(url)) {
         return json(EMPTY_ACTIVE_SCHEDULES)
       }
-      if (url.includes('ShellVerificationRequestsQuery')) {
+      if (operation === 'ShellVerificationRequestsQuery') {
         return json({ data: { verificationRequests: verifPayload } })
       }
       for (const [prefix, body] of Object.entries(EMPTY_HITL)) {
@@ -2386,7 +2387,7 @@ describe('Proposal A+ Shell components', () => {
       })
       await new Promise((r) => setTimeout(r, 20))
       expect(requestedUrls.some((u) => u.includes('/api/v1/dashboard/shell'))).toBe(false)
-      expect(requestedUrls.some((u) => u.includes('QueueContextOverlayShellQuery'))).toBe(false)
+      expect(requestedUrls.some((u) => graphqlOperation(u) === 'QueueContextOverlayShellQuery')).toBe(false)
       expect(requestedUrls.some((u) => u.includes('/api/v1/dashboard/scheduled-automation'))).toBe(false)
       expect(container.querySelector('[data-testid="inbox-pill"]')?.textContent).not.toContain('?')
       expect(buildPaletteCommands(authSession.value).some((c) => c.id === 'action:queue-context')).toBe(false)

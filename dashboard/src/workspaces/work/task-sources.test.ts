@@ -4,7 +4,7 @@ import { extractObserverTopics, observerFrame } from '../../core/observer'
 import { resetRelayEnvironmentForTest } from '../../core/relay-environment'
 import { resourceCache } from '../../core/resource-cache'
 import { makeSignedInSession } from '../../test-support/auth-session'
-import { parseGraphqlRequest } from '../../test-support/graphql-request'
+import { graphqlOperation, parseGraphqlRequest } from '../../test-support/graphql-request'
 import { gqlScheduledAutomationPageData } from '../../test-support/gate-graphql'
 import { schedulePagePath } from './schedule-observation'
 import { loadSchedulePage } from './schedule-read'
@@ -29,11 +29,12 @@ function countTaskAndScheduleReads() {
       reads.schedules++
       return Response.json({ data: gqlScheduledAutomationPageData([]) })
     }
-    if (url.startsWith('/graphql') && url.includes('operationName=TaskSourcesPlanningQuery')) {
+    const operation = graphqlOperation(url, init)
+    if (operation === 'TaskSourcesPlanningQuery') {
       reads.planning++
       return Response.json({ data: { planning: { __typename: 'PlanningSnapshot', goals: [] } } })
     }
-    if (url.startsWith('/graphql') && url.includes('operationName=TaskSourcesExecutionQuery')) {
+    if (operation === 'TaskSourcesExecutionQuery') {
       reads.execution++
       return Response.json({
         data: {
@@ -96,12 +97,13 @@ it('reads the planning list again for a Goal notice and both Task lists for a ba
 it('decodes Query.tasks lifecycles, TaskHandoff variants, unansweredRejection, backlog omitted count, and TasksBacklogUnavailable', async () => {
   authSession.value = makeSignedInSession({ role: 'worker' })
   let unavailable = false
-  vi.stubGlobal('fetch', async (input: RequestInfo | URL) => {
+  vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input)
-    if (url.startsWith('/graphql') && url.includes('operationName=TaskSourcesPlanningQuery')) {
+    const operation = graphqlOperation(url, init)
+    if (operation === 'TaskSourcesPlanningQuery') {
       return Response.json({ data: { planning: { __typename: 'PlanningSnapshot', goals: [] } } })
     }
-    if (url.startsWith('/graphql') && url.includes('operationName=TaskSourcesExecutionQuery')) {
+    if (operation === 'TaskSourcesExecutionQuery') {
       if (unavailable) {
         return Response.json({
           data: {

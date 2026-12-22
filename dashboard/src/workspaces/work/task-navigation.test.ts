@@ -9,7 +9,7 @@ import { resourceCache } from '../../core/resource-cache'
 import { currentRoute, navigate, resetRouterForTests } from '../../routes/router'
 import { scheduleHistoryRoute } from '../../routes/work-tasks-view'
 import { makeSignedInSession } from '../../test-support/auth-session'
-import { parseGraphqlRequest } from '../../test-support/graphql-request'
+import { graphqlOperation, parseGraphqlRequest } from '../../test-support/graphql-request'
 import {
   gqlScheduledAutomationPageData,
 } from '../../test-support/gate-graphql'
@@ -31,11 +31,11 @@ vi.mock('./tasks-tab', async importOriginal => {
 const ZERO_BACKLOG = { todo: 0, claimed: 0, inProgress: 0, awaitingVerification: 0, done: 0, cancelled: 0 }
 
 function isPlanningQuery(url: string): boolean {
-  return url.startsWith('/graphql') && url.includes('operationName=TaskSourcesPlanningQuery')
+  return graphqlOperation(url) === 'TaskSourcesPlanningQuery'
 }
 
 function isTasksQuery(url: string): boolean {
-  return url.startsWith('/graphql') && url.includes('operationName=TaskSourcesExecutionQuery')
+  return graphqlOperation(url) === 'TaskSourcesExecutionQuery'
 }
 
 function gqlTaskRow(id: string, title: string, status: 'todo' | 'in_progress') {

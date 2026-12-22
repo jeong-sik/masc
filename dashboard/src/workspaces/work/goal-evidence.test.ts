@@ -1,3 +1,4 @@
+import { graphqlOperation } from '../../test-support/graphql-request'
 import { fireEvent, render, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { authSession, resetAuthStateForTests } from '../../core/auth'
@@ -78,12 +79,11 @@ function text(element: Element | null): string {
 
 async function openGoal(goals: readonly Fixture[], goalId: string) {
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-    const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
-    const body = typeof init?.body === 'string' ? init.body : ''
-    if (url.startsWith('/graphql') && (url.includes('GoalsTabGoalsQuery') || body.includes('GoalsTabGoalsQuery'))) {
+    const operation = graphqlOperation(input, init)
+    if (operation === 'GoalsTabGoalsQuery') {
       return Response.json({ data: { goals: { __typename: 'GoalsSnapshot', goals } } })
     }
-    if (url.startsWith('/graphql') && (url.includes('GoalsTabReadsVerificationRequestsQuery') || body.includes('GoalsTabReadsVerificationRequestsQuery'))) {
+    if (operation === 'GoalsTabReadsVerificationRequestsQuery') {
       return Response.json({
         data: {
           verificationRequests: {

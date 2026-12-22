@@ -320,7 +320,8 @@ export function useTimelineDecisions(readers: ReadonlySet<string>, personal: boo
     read.refresh.current()
     if (row.source === 'approvals') history.refresh.current()
     if (row.source === 'inputs') return
-    resourceCache.invalidateTopic(topics[row.source][0]!)
+    // The server's `tool_approval_waits` notice marks the lists of approvals stale.
+    if (row.source !== 'approvals') resourceCache.invalidateTopic(topics[row.source][0]!)
     // Shell Gate refreshes read the entire workspace, including unrelated requests.
     if (row.source === 'gate') return
     rereadHitlAfterDecision([row.source])

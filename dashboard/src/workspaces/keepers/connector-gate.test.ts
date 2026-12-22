@@ -129,10 +129,11 @@ describe('connector timeline Gate decisions', () => {
       // Opening the stream reads every source once more.
       await waitFor(() => expect(reads()).toEqual({ approvals: 2, decisions: 2 }))
       const before = reads()
-      // Every message queued for a Keeper sends the first one.
+      // Every message queued for a Keeper sends the first one. The last one comes with the notice below.
       await send([
         { type: 'keeper_waiting_inventory_changed', keeper_name: 'studio', queue_kind: 'event_queue' },
         { type: 'keeper_tool_approval_mode_changed', name: 'studio' },
+        { type: 'keeper_tool_approval_waits_changed', name: 'studio' },
       ])
       await new Promise(resolve => setTimeout(resolve, 20))
       expect(reads()).toEqual(before)

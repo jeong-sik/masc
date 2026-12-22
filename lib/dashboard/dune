@@ -28,6 +28,8 @@
   eio
   eio.unix
   masc.tool_types
+  masc.tool_schemas
+  masc.masc_tool_surface
   masc.time_codec
   masc.keeper_registry
   masc.keeper_metrics

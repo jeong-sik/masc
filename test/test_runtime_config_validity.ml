@@ -1160,7 +1160,7 @@ let test_model_reasoning_uncontrolled_parses_into_the_spec () =
          bool
          "reasoning-uncontrolled true reaches the model spec"
          true
-         model.Runtime_schema.reasoning_uncontrolled
+         (Runtime_schema.equal_thinking_control Uncontrolled model.thinking_control)
      | _ -> fail "exactly one model must parse")
 
 let test_model_declaring_both_reasoning_controls_is_rejected () =
@@ -1190,8 +1190,8 @@ let test_model_without_reasoning_uncontrolled_stays_silent () =
        check
          bool
          "an undeclared reasoning-uncontrolled is false, not a declaration"
-         false
-         model.Runtime_schema.reasoning_uncontrolled
+         true
+         (Runtime_schema.equal_thinking_control As_supported model.thinking_control)
      | _ -> fail "exactly one model must parse")
 
 let test_model_with_turn_timeout_fails_to_load () =

@@ -762,8 +762,7 @@ let parse_model_row ~(path : string) (id : string) (tbl : Otoml.t)
         ; top_k
         ; min_p
         ; reasoning_effort
-        ; order_thinking = None
-        ; reasoning_uncontrolled
+        ; thinking_control = (if reasoning_uncontrolled then Uncontrolled else As_supported)
         ; context_rollover_threshold
         ; tail_window_messages
         ; compaction_keep_ratio

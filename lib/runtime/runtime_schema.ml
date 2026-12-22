@@ -267,8 +267,8 @@ type provider =
   ; max_context : int option
     (** Provider context default; a binding override takes precedence, then the model default. *)
   ; max_concurrent : int option
-    (** How many calls this account may have running at once. A binding that
-        declares its own [max-concurrent] keeps it. *)
+    (** How many calls this account may have running at once, over all its
+        runtimes. A binding that states another number is refused. *)
   ; account_home : string option
   ; capabilities : capabilities option
   ; healthcheck : healthcheck option
@@ -451,6 +451,14 @@ module Antigravity_pool = struct
   let name = function Gemini -> "gemini" | Third_party -> "3p"
 end
 
+(** What a runtime asks of its service about reasoning, apart from a level.
+    What the model can do is [thinking_support]. *)
+type thinking_control =
+  | As_supported
+  | Uncontrolled
+  | Switched of bool
+[@@deriving show, eq]
+
 (** [models.<id>] — capability declaration. A requested model id resolves by
     exact [api_name] equality; there is no longest-prefix matcher. *)
 type model_spec =
@@ -484,14 +492,14 @@ type model_spec =
     (** [min_p] — per-model minimum probability sampling value forwarded through
         the materialized AGENT_CORE [Provider_config]. [None] leaves the caller/AGENT_CORE
         profile unchanged. *)
-  ; order_thinking : bool option
-  ; reasoning_uncontrolled : bool
-    (** [reasoning-uncontrolled] — this lane sends no thinking control at all
-        and takes whatever the provider does on its own. Only a wire that
-        enables reasoning without a control needs it said: there, a row that
-        declares neither an effort nor this is refused, because silence and a
-        deliberate provider default make the same request and nothing else
-        tells them apart. Default [false]. *)
+  ; thinking_control : thinking_control
+    (** [Uncontrolled] is [reasoning-uncontrolled = true], or a step of an
+        order that says nothing about reasoning: no control is sent and the
+        provider does what it does on its own. Only a wire that enables
+        reasoning without a control needs it said: there, a row that declares
+        neither an effort nor this is refused, because silence and a deliberate
+        provider default make the same request and nothing else tells them
+        apart. *)
   ; reasoning_effort : Llm_provider.Reasoning_effort.t option
        [@equal fun a b -> a = b]
     (* Reasoning_effort.t is a plain variant with no derived [equal];
@@ -539,15 +547,15 @@ type model_spec =
   }
 [@@deriving show, eq]
 
-(* [reasoning-uncontrolled] sends no thinking control at all, so the row's
-   [thinking-support] stays a statement about the model and never becomes an
-   enable or disable request. Every request built from a model row reads this,
-   not [thinking_support]. *)
+(* [thinking_support] stays a statement about the model. A request that
+   replaced it with what a step asks for would tell the wire that a model
+   switched off never reasoned, and the switch would go unsent. Every request
+   built from a model row reads this. *)
 let thinking_request (model : model_spec) =
-  match model.reasoning_uncontrolled, model.order_thinking with
-  | true, _ -> None
-  | false, (Some _ as request) -> request
-  | false, None -> model.thinking_support
+  match model.thinking_control with
+  | Uncontrolled -> None
+  | Switched on -> Some on
+  | As_supported -> model.thinking_support
 ;;
 
 (** {1 Layer 3: Binding — provider × model} *)

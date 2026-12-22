@@ -295,10 +295,13 @@ let binding_of_account ~cap ~described ~model_id stated (provider : Schema.provi
     ; capabilities = facts.capabilities
     ; max_context = facts.max_context
     ; thinking_support = facts.thinking_support
-    ; order_thinking = switch
-      (* A step that says nothing about reasoning leaves it to the service,
-         and says so: a wire that reasons on its own refuses silence. *)
-    ; reasoning_uncontrolled = Option.is_none step.effort && Option.is_none step.thinking
+    ; thinking_control =
+        (match switch, effort with
+         | Some on, (Some _ | None) -> Switched on
+         | None, Some _ -> As_supported
+         (* A step that says nothing about reasoning leaves it to the service,
+            and says so: a wire that reasons on its own refuses silence. *)
+         | None, None -> Uncontrolled)
     }
   in
   Ok

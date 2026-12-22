@@ -59,6 +59,13 @@ type writer =
 val writer : facts -> principal -> identity -> writer
 (** [Principal] when the identity is the principal; its standing otherwise. *)
 
+val may_review :
+  facts -> keeper:string -> principal:principal ->
+  record:(person, string) Outside_text_laws.record_state -> identity -> bool
+(** Check an authenticated human's current authority over this Keeper and
+    the session's writers on one snapshot. The identity comes from the
+    authenticated transport, never from a name inside a tool argument. *)
+
 val writer_label : writer -> string
 (** [principal], or the standing in snake case: [linked_person], [guest],
     [stranger], [bot], [web], [addon_outside], [workspace_file], [unknown].

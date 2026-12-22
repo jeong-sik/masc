@@ -4,6 +4,9 @@
     writers could not be recorded does not run: refusing it afterwards would
     leave its effect done and invite the model to do it again. *)
 
+val session_dir : config:Workspace.config -> meta:Keeper_meta_contract.keeper_meta -> string
+(** The same trace directory for recording input and approving effects. *)
+
 val record :
   config:Workspace.config ->
   meta:Keeper_meta_contract.keeper_meta ->

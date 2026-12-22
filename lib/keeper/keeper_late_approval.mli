@@ -170,6 +170,7 @@ val ttl_sec : float
 
 val note_timed_out :
   t ->
+  ?scope:Yojson.Safe.t ->
   ?now:float ->
   base_path:string ->
   keeper_name:string ->
@@ -210,6 +211,7 @@ type remember_outcome =
 
 val remember_late :
   t ->
+  ?reviewer:Outside_text_writer.identity ->
   ?now:float ->
   base_path:string ->
   keeper_name:string ->
@@ -234,6 +236,19 @@ val remember_late :
     [actor] is the authenticated caller recorded at the HTTP boundary
     (task-1662) — who made this decision outlives the HTTP request, so it is
     threaded here rather than read back from the answering client. *)
+
+val take_reviewed :
+  t ->
+  ?scope:Yojson.Safe.t ->
+  ?now:float ->
+  base_path:string ->
+  keeper_name:string ->
+  tool_name:string ->
+  args:Yojson.Safe.t ->
+  unit ->
+  (Keeper_tool_approval_registry.decision * Outside_text_writer.identity option) option
+(** Consume one answer under the exact principal and writer scope.
+    Supply the recorded transport identity for a fresh authority check. *)
 
 val take :
   t ->

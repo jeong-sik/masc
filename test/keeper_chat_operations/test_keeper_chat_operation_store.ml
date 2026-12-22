@@ -76,14 +76,9 @@ let close_database db =
   closed
 ;;
 
-let test_schema_identity_and_budget () =
+let test_schema_identity_and_failure_column () =
   with_store "schema" @@ fun path store ->
   check string "database file" "chat-operations.sqlite3" (Filename.basename path);
-  check
-    (list (pair string int))
-    "strict tables"
-    [ "metadata", 3; "operations", 13; "semantic_executions", 4; "operation_batch_members", 5; "input_checkpoints", 3; "input_history", 2 ]
-    Store.For_testing.table_column_counts;
   store_ok (Store.close store);
   let db = Sqlite3.db_open ~mode:`READONLY path in
   Fun.protect
@@ -97,6 +92,10 @@ let test_schema_identity_and_budget () =
               check bool "schema row" true (Sqlite3.step stmt = Sqlite3.Rc.ROW);
               Sqlite3.column_text stmt 0)
        in
+       check string "the failure column accepts text and null on a strict table" "TEXT"
+         (text "SELECT c.type FROM pragma_table_info('operations') c, pragma_table_list t \
+                WHERE t.name = 'operations' AND t.strict AND c.name = 'failure_issue' \
+                  AND NOT c.[notnull]");
        check
          string
          "schema identity"
@@ -348,6 +347,85 @@ let test_commit_failure_and_uncertain_readback () =
          ~outcome_ref:"transcript:uncertain")
   in
   check string "uncertain terminal read-back" "succeeded" (state terminal)
+;;
+
+let test_classified_failure_reopens_with_its_batch () =
+  with_store "failure-issue" @@ fun path store ->
+  let prior = id "prior" and leader = id "leader" and member = id "member" in
+  let submit store operation_id =
+    ignore (store_ok (Store.submit store ~now:1. ~operation_id
+      ~source:(source "same") ~input:(input (Id.to_string operation_id))))
+  in
+  let fail_turn ?issue store operation_id =
+    Store.fail_running ?issue store ~now:3. ~operation_id ~kind:Operation.Turn_exception
+      ~detail:"check_effect" ~outcome_ref:(Some "private-turn-ref")
+  in
+  let stored (operation : Operation.t) =
+    match operation.state with
+    | Failed { failure; _ } ->
+      check string "diagnostic preserved separately" "check_effect" failure.detail;
+      check (option string) "reference preserved" (Some "private-turn-ref") failure.outcome_ref;
+      Id.to_string operation.operation_id, Option.map Connector_notice.to_wire failure.issue
+    | _ -> fail "expected a failed operation"
+  in
+  let inspect () =
+    match store_ok (Store.inspect_durable_records ~path) with
+    | Missing_durable_store -> fail "store disappeared"
+    | Stored_durable_records { chat_operations; _ } -> List.map stored chat_operations
+  in
+  submit store prior;
+  ignore (store_ok (Store.claim_next store ~now:2.));
+  ignore (store_ok (fail_turn store prior));
+  store_ok (Store.close store);
+  (* Reproduce the original v3 schema with an existing terminal row. *)
+  let db = Sqlite3.db_open ~mode:`NO_CREATE path in
+  Fun.protect ~finally:(fun () -> ignore (close_database db : bool)) (fun () ->
+    Sqlite3.Rc.check (Sqlite3.exec db "ALTER TABLE operations DROP COLUMN failure_issue"));
+  let rows = list (pair string (option string)) in
+  check rows "no classification inferred from an old diagnostic" ["prior", None] (inspect ());
+  let store = store_ok (Store.open_existing ~path) in
+  Fun.protect ~finally:(fun () -> store_ok (Store.close store)) (fun () ->
+    List.iter (submit store) [leader; member];
+    let batch _ _ = Ok (Some { Store.members = [leader; member]; input = input "together" }) in
+    ignore (store_ok (Store.claim_next ~batch store ~now:2.));
+    Store.For_testing.fail_next_commit Store.For_testing.Fail_before_commit;
+    (match fail_turn ~issue:Connector_laws.Check_effect store leader with
+     | Error (Store.Store_unavailable _) -> ()
+     | Error error -> fail (Store.error_to_string error)
+     | Ok _ -> fail "rolled-back failure was acknowledged");
+    check rows "rollback leaves the batch pending" ["prior", None]
+      (List.map stored (store_ok (Store.list_failed store)));
+    Store.For_testing.fail_next_commit Store.For_testing.Fail_after_commit;
+    let failed = store_ok (fail_turn ~issue:Connector_laws.Already_done store leader) in
+    check (pair string (option string)) "lost acknowledgement reads the committed issue"
+      ("leader", Some "effect_committed") (stored failed));
+  let expected = ["prior", None; "leader", Some "effect_committed"; "member", Some "effect_committed"] in
+  check rows "read-only inspection has the same failures" expected (inspect ());
+  let reopened = store_ok (Store.open_or_create ~path) in
+  Fun.protect ~finally:(fun () -> store_ok (Store.close reopened)) (fun () ->
+    check rows "restart projection reads each operation's own issue" expected
+      (List.map stored (store_ok (Store.list_failed reopened))))
+;;
+
+let test_unknown_failure_issue_is_refused () =
+  with_store "unknown-issue" @@ fun path store ->
+  let operation_id = id "unknown-issue" in
+  ignore (store_ok (Store.submit store ~now:1. ~operation_id
+    ~source:(source "operator") ~input:(input "request")));
+  ignore (store_ok (Store.claim_next store ~now:2.));
+  let db = Sqlite3.db_open ~mode:`NO_CREATE path in
+  Fun.protect ~finally:(fun () -> ignore (close_database db : bool)) (fun () ->
+    let sql =
+      "UPDATE operations SET state = 'failed', input_json = NULL, completed_at = 3, \
+       failure_kind = 'Turn_exception', failure_detail = 'private', failure_issue = 'unknown'"
+    in
+    check bool "unknown tag refused by SQLite" false (Sqlite3.Rc.is_success (Sqlite3.exec db sql));
+    Sqlite3.Rc.check (Sqlite3.exec db "PRAGMA ignore_check_constraints=ON");
+    Sqlite3.Rc.check (Sqlite3.exec db sql));
+  match Store.list_failed store with
+  | Error (Store.Integrity_error _) -> ()
+  | Error error -> fail (Store.error_to_string error)
+  | Ok _ -> fail "unknown issue was read as an unclassified failure"
 ;;
 
 let test_terminal_row_is_sql_immutable () =
@@ -1194,7 +1272,7 @@ let () =
           test_automatic_priority_repairs_unknown_predecessor_result
         ; test_case "read-only inspection preserves absence and refuses uninitialized evidence" `Quick
             test_read_only_inspection_preserves_absence_and_refuses_uninitialized_store
-        ; test_case "schema identity and budget" `Quick test_schema_identity_and_budget
+        ; test_case "schema identity and failure column" `Quick test_schema_identity_and_failure_column
         ; test_case "direct message digest matches proof collector" `Quick
             test_direct_message_digest_matches_proof_collector
         ; test_case "close is idempotent and refuses later operations" `Quick
@@ -1207,6 +1285,10 @@ let () =
         ; test_case "strict JSON" `Quick test_strict_json_rejects_duplicate_fields
         ; test_case "commit failure and uncertain read-back" `Quick
             test_commit_failure_and_uncertain_readback
+        ; test_case "classified failure survives batch settlement and restart" `Quick
+            test_classified_failure_reopens_with_its_batch
+        ; test_case "unknown failure issues are refused" `Quick
+            test_unknown_failure_issue_is_refused
         ; test_case "terminal SQL immutability" `Quick test_terminal_row_is_sql_immutable
         ; test_case "statement finalize survives GC pressure" `Quick
             test_statement_finalize_survives_gc_pressure

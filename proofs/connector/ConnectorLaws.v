@@ -380,6 +380,37 @@ Definition all_issues : list issue :=
 Theorem issue_coverage : forall i, In i all_issues.
 Proof. intros [ [] | | ]; simpl; tauto. Qed.
 
+(** The operation store records a notice from this execution. An open
+    native call that has to be closed without a disposition, or its existing
+    unknown-effect receipt, is an additional reason to check before retrying.
+    An earlier turn's journal is never an input. *)
+Definition settlement_issue (current : option issue) (unresolved : bool)
+    : option issue :=
+  match unresolved, current with
+  | false, _ => current
+  | true, Some Already_done => Some Already_done
+  | true, _ => Some Check_effect
+  end.
+
+Theorem settlement_preserves_current : forall current,
+  settlement_issue current false = current.
+Proof. reflexivity. Qed.
+
+Theorem settlement_committed_iff : forall current unresolved,
+  settlement_issue current unresolved = Some Already_done <->
+  current = Some Already_done.
+Proof. intros [ [] | ] []; simpl; split; congruence. Qed.
+
+Theorem settlement_check_required : forall current,
+  current <> Some Already_done ->
+  settlement_issue current true = Some Check_effect.
+Proof. intros [ [] | ]; simpl; congruence. Qed.
+
+Theorem settlement_tracks_unresolved : forall current a b,
+  settlement_issue (settlement_issue current a) b =
+  settlement_issue current (orb a b).
+Proof. intros [ [] | ] [] []; reflexivity. Qed.
+
 (** Tool approval displays the question and the arguments. A shared
     conversation never receives this private operator UI. *)
 Definition show_approval (who : role) (operator private_room : bool) : bool :=

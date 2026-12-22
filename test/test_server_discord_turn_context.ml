@@ -1069,6 +1069,7 @@ let test_only_a_succeeded_operation_counts_as_read () =
   let failure =
     { Keeper_chat_operation.kind = Keeper_chat_operation.Delivery_failed
     ; detail = "the reply was written and not delivered"
+    ; issue = None
     ; outcome_ref = None
     }
   in

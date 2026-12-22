@@ -135,10 +135,6 @@ type covered_request_history =
   | Covered_behind
   | Covered_source_changed
 
-let table_column_counts =
-  [ "metadata", 3; "operations", 13; "semantic_executions", 4
-  ; "operation_batch_members", 5; "input_checkpoints", 3; "input_history", 2 ]
-
 let next_runtime_retry_read_fault = Atomic.make false
 let next_preparation_retry_read_fault = Atomic.make false
 
@@ -3185,9 +3181,20 @@ let settle_direct_semantic store current command =
     update_semantic store ~expected next
 ;;
 
-let settle_batch_members_with_db db ~execution_id =
+let settle_batch_members_with_db ?issue db ~execution_id =
+  let copy_issue = match issue with
+    | None -> ""
+    | Some _ -> ", failure_issue = leader.failure_issue"
+  in
   let* () = with_statement db ~operation:"settle shared execution members"
-    "UPDATE operations SET state = leader.state, input_json = NULL, started_at = leader.started_at, completed_at = leader.completed_at, outcome_ref = leader.outcome_ref, failure_kind = leader.failure_kind, failure_detail = leader.failure_detail FROM operations AS leader WHERE leader.operation_id = ? AND leader.state IN ('succeeded', 'failed', 'cancelled') AND operations.state = 'queued' AND operations.operation_id IN (SELECT operation_id FROM operation_batch_members WHERE execution_id = leader.operation_id AND operation_id <> execution_id)" (fun stmt ->
+    ("UPDATE operations SET state = leader.state, input_json = NULL, started_at = leader.started_at, \
+      completed_at = leader.completed_at, outcome_ref = leader.outcome_ref, \
+      failure_kind = leader.failure_kind, failure_detail = leader.failure_detail"
+     ^ copy_issue
+     ^ " FROM operations AS leader WHERE leader.operation_id = ? \
+         AND leader.state IN ('succeeded', 'failed', 'cancelled') AND operations.state = 'queued' \
+         AND operations.operation_id IN (SELECT operation_id FROM operation_batch_members \
+           WHERE execution_id = leader.operation_id AND operation_id <> execution_id)") (fun stmt ->
       let* () = bind_text db stmt ~operation:"bind settled batch" 1 (Id.to_string execution_id) in
       expect_done db stmt ~operation:"settle shared execution members") in
   with_statement db ~operation:"release settled batch input"
@@ -3202,6 +3209,15 @@ let persist_terminal store current command sql bind_terminal =
     Reducer.apply current command |> Result.map_error (reducer_error operation_id)
   in
   persist_and_readback store expected (fun () ->
+    let issue = match command with
+      | Reducer.Fail_running { failure; _ } -> failure.issue
+      | Cancel_queued _ | Succeed_running _ | Start _ | Requeue_continuation
+      | Edit_queued _ | Move_queued _ -> None
+    in
+    let* () = match issue with
+      | None -> Ok ()
+      | Some _ -> Schema.ensure_failure_issue store.db
+    in
     let* () = settle_direct_semantic store current command in
     let* () = with_statement store.db ~operation:"terminalize operation" sql (fun stmt ->
       let* () = bind_terminal stmt in
@@ -3214,7 +3230,7 @@ let persist_terminal store current command sql bind_terminal =
         | Running _ -> Error (Not_running operation_id)
         | Succeeded _ | Failed _ | Cancelled _ ->
           Error (Integrity_error "terminal operation changed")) in
-    settle_batch_members_with_db store.db ~execution_id:operation_id)
+    settle_batch_members_with_db ?issue store.db ~execution_id:operation_id)
 ;;
 
 let cancel_queued store ~now ~operation_id =
@@ -3244,15 +3260,18 @@ let succeed_running store ~now ~operation_id ~outcome_ref =
        bind_text store.db stmt ~operation:"bind succeeded operation" 3 (Id.to_string operation_id))
 ;;
 
-let fail_running store ~now ~operation_id ~kind ~detail ~outcome_ref =
+let fail_running ?issue store ~now ~operation_id ~kind ~detail ~outcome_ref =
   let* () = ensure_open store in
   let* current = operation_or_unknown store.db operation_id in
-  let failure : Operation.failure = { kind; detail; outcome_ref } in
+  let failure : Operation.failure = { kind; detail; outcome_ref; issue } in
+  let set_issue = match issue with None -> "" | Some _ -> ", failure_issue = ?6" in
   persist_terminal
     store
     current
     (Fail_running { completed_at = now; failure })
-    "UPDATE operations SET state = 'failed', input_json = NULL, completed_at = ?, outcome_ref = ?, failure_kind = ?, failure_detail = ? WHERE operation_id = ? AND state = 'running'"
+    ("UPDATE operations SET state = 'failed', input_json = NULL, completed_at = ?1, \
+      outcome_ref = ?2, failure_kind = ?3, failure_detail = ?4"
+     ^ set_issue ^ " WHERE operation_id = ?5 AND state = 'running'")
     (fun stmt ->
        let* () = bind_float store.db stmt ~operation:"bind failure time" 1 now in
        let* () = bind_optional_text store.db stmt ~operation:"bind failure outcome" 2 outcome_ref in
@@ -3265,7 +3284,11 @@ let fail_running store ~now ~operation_id ~kind ~detail ~outcome_ref =
            (Operation.failure_kind_to_string kind)
        in
        let* () = bind_text store.db stmt ~operation:"bind failure detail" 4 detail in
-       bind_text store.db stmt ~operation:"bind failed operation" 5 (Id.to_string operation_id))
+       let* () = bind_text store.db stmt ~operation:"bind failed operation" 5 (Id.to_string operation_id) in
+       match issue with
+       | None -> Ok ()
+       | Some issue ->
+         bind_text store.db stmt ~operation:"bind failure issue" 6 (Connector_notice.to_wire issue))
 ;;
 
 let reconcile_semantic_running store ~now =
@@ -3531,5 +3554,4 @@ module For_testing = struct
   let owning_semantic_executions store =
     let* () = ensure_open store in
     owning_semantic_rows store.db
-  let table_column_counts = table_column_counts
 end

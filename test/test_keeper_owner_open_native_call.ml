@@ -138,12 +138,19 @@ let await_terminal ~clock owner id =
 
 let native_state owner id = owner_ok (Owner.direct_native_call owner ~operation_id:id)
 
-let failed_kind (operation : Chat_operation.t) =
+let failure_of (operation : Chat_operation.t) =
   match operation.state with
-  | Chat_operation.Failed { failure; _ } -> failure.kind
+  | Chat_operation.Failed { failure; _ } -> failure
   | Chat_operation.Queued | Chat_operation.Running _ | Chat_operation.Succeeded _
   | Chat_operation.Cancelled _ ->
     fail ("operation did not fail: " ^ Chat_operation.state_to_string operation.state)
+;;
+
+let failed_kind operation = (failure_of operation).kind
+
+let check_unresolved operation =
+  check bool "the public notice requires checking the effect" true
+    ((failure_of operation).issue = Some Connector_laws.Check_effect)
 ;;
 
 let cancelled_by_turn =
@@ -323,6 +330,7 @@ let test_raised_exception_closes_the_call () =
   submit owner id "runner raises";
   let settled = await_terminal ~clock owner id in
   check bool "fails as an exception" true (failed_kind settled = Chat_operation.Turn_exception);
+  check_unresolved settled;
   check bool "the unknown effect stays on record" true (is_unknown_effect (native_state owner id));
   (match Eio.Promise.peek finished with
    | Some (Error (reported, _trace)) ->
@@ -353,7 +361,8 @@ let test_reported_failure_closes_the_call_and_the_queue_moves () =
       Owner.Operation_failed
         { kind = Chat_operation.Turn_exception
         ; detail = "continuation could not be loaded"
-        ; issue = None; outcome_ref = None
+        ; issue = Some (Connector_laws.Explain Timeout)
+        ; outcome_ref = None
         })
     else Owner.Operation_succeeded { outcome_ref = "later" }
   in
@@ -369,6 +378,7 @@ let test_reported_failure_closes_the_call_and_the_queue_moves () =
   let settled = await_terminal ~clock owner id in
   check bool "fails with the runner's own kind" true
     (failed_kind settled = Chat_operation.Turn_exception);
+  check_unresolved settled;
   check bool "the unknown effect stays on record" true (is_unknown_effect (native_state owner id));
   check bool "the Owner is not fenced" false (Owner.operation_projection owner).store_unavailable;
   let ran = await_terminal ~clock owner next in
@@ -438,6 +448,7 @@ let test_success_without_a_disposition_is_not_recorded () =
   let settled = await_terminal ~clock owner id in
   check bool "recorded as an invariant failure, not a success" true
     (failed_kind settled = Chat_operation.Turn_invariant);
+  check_unresolved settled;
   check bool "the Owner is not fenced" false (Owner.operation_projection owner).store_unavailable;
   check bool "the unknown effect stays on record" true (is_unknown_effect (native_state owner id))
 ;;
@@ -475,6 +486,7 @@ let test_success_over_an_unknown_effect_receipt_is_not_recorded () =
   let settled = await_terminal ~clock owner id in
   check bool "recorded as an invariant failure, not a success" true
     (failed_kind settled = Chat_operation.Turn_invariant);
+  check_unresolved settled;
   check bool "the Owner is not fenced" false (Owner.operation_projection owner).store_unavailable;
   check bool "the unknown effect stays on record" true (is_unknown_effect (native_state owner id))
 ;;

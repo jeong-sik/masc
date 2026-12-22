@@ -18,7 +18,7 @@ let mark =
     ( = )
 
 let failed kind =
-  Op.Failed { completed_at = 0.; failure = { kind; detail = "test"; outcome_ref = None } }
+  Op.Failed { completed_at = 0.; failure = { kind; detail = "test"; issue = None; outcome_ref = None } }
 
 let test_each_state_has_its_mark () =
   check mark "queued" Reactions.Received (Reactions.mark_of_state Op.Queued);

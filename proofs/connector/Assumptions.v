@@ -37,6 +37,10 @@ Print Assumptions preserve_commit.
 Print Assumptions effects_associate.
 Print Assumptions no_uncertainty_loss.
 Print Assumptions issue_coverage.
+Print Assumptions settlement_preserves_current.
+Print Assumptions settlement_committed_iff.
+Print Assumptions settlement_check_required.
+Print Assumptions settlement_tracks_unresolved.
 Print Assumptions private_owner_only.
 Print Assumptions stopped_app_cannot_post.
 Print Assumptions answer_authority.

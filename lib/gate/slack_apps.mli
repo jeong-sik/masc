@@ -68,9 +68,12 @@ val begin_keeper_app_load : unit -> unit
     startup error and every app's observation. Until {!set_keeper_apps}, no
     Keeper's app is known. *)
 
-val set_keeper_apps : folder_problems:folder_problem list -> (string * keeper_start) list -> unit
+val set_keeper_apps :
+  ?reservations:(string * string) list ->
+  folder_problems:folder_problem list -> (string * keeper_start) list -> unit
 (** Once, when the server starts, by Keeper name. Replaces every Keeper entry
-    and the folder problems, and announces. *)
+    and the folder problems, and announces. [reservations] pairs each Keeper
+    with its previously saved app ID. It cannot authorize a socket. *)
 
 val upsert_keeper_app : keeper_name:string -> keeper_start -> unit
 (** Atomically insert or replace [keeper_name]'s entry (starting
@@ -79,9 +82,8 @@ val upsert_keeper_app : keeper_name:string -> keeper_start -> unit
     ({!Gate_connector_announce.changed}). *)
 
 val remove_keeper_app : keeper_name:string -> unit
-(** Atomically remove [keeper_name]'s entry and its socket observation, so
-    the Keeper no longer reaches Slack, and announce when an entry was
-    present. *)
+(** Atomically remove [keeper_name]'s entry, its socket observation and the
+    corresponding stray-file warning. Announce when something changed. *)
 
 val duplicate_bot_token_owner :
   ?except_keeper:string -> bot_token:string -> unit -> string option
@@ -96,12 +98,18 @@ val verify_file_bot :
   (Slack_app.bot_identity, Slack_app.slack_call_error) result option
 (** Record scopes during identification and reserve the checked app ID
     before starting its socket. Return [None] if this file's verifying slot
-    is no longer current. Only a matching hello can open the app. *)
+    is no longer current or its saved app ID disagrees with Slack (closed
+    with [App_id_mismatch]). Only a matching hello can open the app. *)
 
 val app_claimant : except_keeper:string -> app_id:string -> string option
-(** Before saving, check every identified bot, including file-backed apps
-    waiting for hello and closed apps. A claim lasts until replacement or
-    removal. A configuration may rotate its own token. *)
+(** A saved or verified claim lasts until replacement or removal, even
+    before identification or after closure. *)
+
+type assignment = Available | Assigned of string | Identification_pending
+
+val check_assignment : keeper_name:string -> bot_token:string -> app_id:string -> assignment
+(** Compare in one snapshot. While an older file without an app ID awaits
+    identification, only an existing registration may rotate in place. *)
 
 val discovery_pending : unit -> bool
 (** [true] while the Slack connector is enabled, {!begin_keeper_app_load}

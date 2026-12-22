@@ -2910,8 +2910,8 @@ let load_keeper_apps ~state =
     Slack_apps.set_keeper_apps ~folder_problems:[ Slack_apps.Folder_unread detail ] [];
     Log.Server.error "Slack app files unread; no Keeper app starts: %s" detail;
     []
-  | Ok { decisions; stray_files } ->
-    Slack_apps.set_keeper_apps
+  | Ok { decisions; stray_files; reservations } ->
+    Slack_apps.set_keeper_apps ~reservations
       ~folder_problems:(List.map (fun name -> Slack_apps.Stray_file name) stray_files)
       (List.map
          (fun (keeper_name, (decision : Server_slack_keeper_apps.decision)) ->

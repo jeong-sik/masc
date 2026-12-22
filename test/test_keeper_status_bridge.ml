@@ -826,6 +826,13 @@ let test_turn_failures_summary_names_the_newest_failed_receipt () =
               (Some (Keeper_registry.Turn_consecutive_failures 2));
             Keeper_registry.get ~base_path keeper_name)
       in
+      let retired = Keeper_status_bridge.read_runtime config meta ~registry_entry:entry in
+      (match retired.fault with
+       | Some surface -> Alcotest.(check bool) "a retired trace cannot explain a live streak"
+           false (contains (Lazy.force surface.summary) "api_error_rate_limited")
+       | None -> Alcotest.fail "the registry still has its failure streak");
+      let trace_id = Result.get_ok (Keeper_id.Trace_id.of_string "trace-turn-failures") in
+      let meta = { meta with runtime = { meta.runtime with trace_id } } in
       let held = Keeper_status_bridge.read_runtime config meta ~registry_entry:entry in
       let failed = summary () in
       List.iter

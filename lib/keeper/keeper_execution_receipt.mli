@@ -372,6 +372,23 @@ type latest_observation =
   ; diagnosis : latest_receipt_reading Lazy.t
   }
 
+type operator_disposition = operator_disposition_kind * operator_disposition_reason
+
+type operator_actions = private
+  { recorded : operator_disposition option
+  ; effective : operator_disposition option
+  }
+
+val operator_actions :
+  trace_id:string -> intervention:intervention option -> latest_observation -> operator_actions
+(** Keep the disposition recorded with the historical lane. A live
+    intervention takes precedence over an applicable receipt. A retired or
+    malformed trace cannot supply the current action. *)
+
+val diagnosis_for_trace : trace_id:string -> latest_observation -> latest_receipt_reading
+(** Ignore retired receipts when explaining a live failure. Report strict
+    store errors even when a lenient row was available. *)
+
 (** Capture the store once. [row] has the same lenient fallback as
     {!latest_json}. [diagnosis] preserves a strict read failure, even if
     the fallback found a row. Both delayed projections are pure and share

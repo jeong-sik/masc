@@ -482,13 +482,13 @@ let ready_row ~runtime_class ~now config ~name (meta : keeper_meta) ~group
   let runtime_lane =
     Option.map (fun row -> Lazy.force row.Keeper_execution_receipt.lane) receipt.row
   in
-  let recorded =
-    Option.bind receipt.row (fun row -> Keeper_execution_receipt.receipt_operator_disposition row.json)
+  let actions =
+    Keeper_execution_receipt.operator_actions
+      ~trace_id:(Keeper_id.Trace_id.to_string meta.runtime.trace_id) ~intervention receipt
   in
-  let actions = { Keeper_roster_row.intervention; recorded } in
   let attention =
     Keeper_status_bridge_blocker.attention_of_blocker
-      ~disposition:(Keeper_roster_row.effective_disposition actions)
+      ~disposition:actions.effective
       ~wakes_on_its_own:(keepalive_running && not meta.paused)
       fault
   in

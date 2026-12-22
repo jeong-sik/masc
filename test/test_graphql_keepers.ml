@@ -174,7 +174,7 @@ let test_roster_receipt_and_live_action () =
               ; "runtime", `Assoc [ "lane_evidence", `Null ] ])
   in
   let open Yojson.Safe.Util in
-  let read () =
+  let read ~review () =
     let result = exec_ok ~config
       {|query { keepers(fresh: true, name: "receipt-action") {
            members { observation { ... on KeeperRosterReady {
@@ -184,20 +184,25 @@ let test_roster_receipt_and_live_action () =
     Alcotest.(check (list string)) "query resolves" [] (error_messages result);
     let row = result |> member "data" |> member "keepers" |> member "members" |> index 0
       |> member "observation" in
-    Alcotest.(check string) "current review" "effect_review_required"
-      (row |> member "operatorDisposition" |> to_string);
-    Alcotest.(check string) "current reason" "terminal_effect_failed"
-      (row |> member "operatorDispositionReason" |> to_string);
+    Alcotest.(check (option string)) "current review"
+      (if review then Some "effect_review_required" else None)
+      (row |> member "operatorDisposition" |> to_string_option);
+    Alcotest.(check (option string)) "current reason"
+      (if review then Some "terminal_effect_failed" else None)
+      (row |> member "operatorDispositionReason" |> to_string_option);
     row |> member "receiptDisposition"
   in
-  Alcotest.(check bool) "no recorded action" true (read () = `Null);
+  Alcotest.(check bool) "no recorded action" true (read ~review:true () = `Null);
   append "provider_runtime_error";
-  let recorded = read () in
+  let recorded = read ~review:true () in
   Alcotest.(check string) "recorded kind" "RETRY_LATER" (member "kind" recorded |> to_string);
   Alcotest.(check string) "recorded reason" "PROVIDER_RUNTIME_ERROR"
     (member "reason" recorded |> to_string);
+  Keeper_registry.set_failure_reason ~base_path name None;
+  Alcotest.(check bool) "the old receipt remains history when the current failure clears"
+    true (read ~review:false () = recorded);
   append "healthy";
-  Alcotest.(check bool) "contradictory evidence" true (read () = `Null)
+  Alcotest.(check bool) "contradictory evidence" true (read ~review:false () = `Null)
 
 let test_field_permissions_and_denied_callers () =
   with_workspace @@ fun ~base_path:_ ~config ->

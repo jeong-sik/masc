@@ -158,7 +158,7 @@ type roster_ready_row =
   ; rr_attention : attention
   ; rr_runtime_lane_observation_json : string option
   ; rr_runtime_path_rest : path_rest
-  ; rr_actions : Keeper_roster_row.operator_actions
+  ; rr_actions : Keeper_execution_receipt.operator_actions
   ; rr_failing_since : float option
   ; rr_turn_failure_streak : turn_failure_streak option
   ; rr_recent_turns : recent_turns option
@@ -1528,13 +1528,13 @@ let make_roster_types ~node_typ ~turn_entry_union ~inject_turn_entry ~turns_snap
             ~args:Arg.[]
             ~resolve:(fun _ (r : roster_ready_row) ->
               Option.map (fun (kind, _) -> Receipt.operator_disposition_kind_to_string kind)
-                (Keeper_roster_row.effective_disposition r.rr_actions))
+                r.rr_actions.effective)
         ; Schema.field "operatorDispositionReason"
             ~typ:Schema.string
             ~args:Arg.[]
             ~resolve:(fun _ (r : roster_ready_row) ->
               Option.map (fun (_, reason) -> Receipt.operator_disposition_reason_to_string reason)
-                (Keeper_roster_row.effective_disposition r.rr_actions))
+                r.rr_actions.effective)
         ; Schema.field "receiptDisposition"
             ~typ:receipt_disposition
             ~args:Arg.[]

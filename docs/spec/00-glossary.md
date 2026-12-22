@@ -1021,7 +1021,9 @@ status: reference
   `KeeperRosterReady.receiptDisposition { kind reason }`은 `runtimeLaneObservationJson`과
   같은 영수증에서 읽은 판정이다. REST와 도구의 상세 명단은 `receipt_disposition`에
   같은 쌍을 소문자로 담는다. 직전 요청의 제공자 오류를 그릴 때는 이 판정을 사용한다.
-  현재 조치가 바뀌어도 직전 요청의 경로와 완료 시각은 보존된다.
+  현재 조치가 바뀌어도 직전 요청의 경로와 완료 시각은 보존된다. 영수증의 추적 ID가
+  현재 Keeper와 다르거나 유효하지 않으면 해당 판정은 이력으로만 남는다. 추적 ID 필드가
+  없는 구형 영수증은 기존대로 처리한다.
 
   → [Keeper_roster_row](../../lib/keeper/keeper_roster_row.mli),
   [Keeper_execution_receipt](../../lib/keeper/keeper_execution_receipt.mli),

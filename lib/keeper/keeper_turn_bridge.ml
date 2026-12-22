@@ -389,7 +389,8 @@ let events_of_first_turn = function
   | (_, (Keeper_turn_log.Opened _ as opened)) :: later ->
     let rec through scan = function
       | [] | (_, Keeper_turn_log.Opened _) :: _ -> scan.events_rev
-      | (_, line) :: later -> through (turn_scan_step scan line) later
+      | (_, ((Keeper_turn_log.Log_started _ | Closed _ | Reset _) as line)) :: later ->
+        through (turn_scan_step scan line) later
     in
     through (turn_scan_step (turn_scan_start Between_turns) opened) later
   | (_, (Keeper_turn_log.Log_started _ | Closed _ | Reset _)) :: _ | [] -> []

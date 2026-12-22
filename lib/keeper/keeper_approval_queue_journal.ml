@@ -5,6 +5,7 @@ open Keeper_approval_queue_registry
 open Keeper_approval_queue_persist
 
 type resolve_error =
+  | Human_resolution_required of string
   | Not_found of string
   | Already_resolved of string
   | Delivery_failed of
@@ -17,6 +18,8 @@ type resolve_error =
       }
 
 let resolve_error_to_string = function
+  | Human_resolution_required id ->
+    Printf.sprintf "approval %s requires one decision from an identified human" id
   | Not_found id -> Printf.sprintf "approval %s not found" id
   | Already_resolved id -> Printf.sprintf "approval %s already resolved" id
   | Delivery_failed { approval_id; reason } ->
@@ -94,6 +97,11 @@ let journal_resolution ~base_path ~id ~decision ~source ~remember_rule ~rule_exp
     match resolution_target_unlocked ~base_path ~id with
     | Error _ as error -> error
     | Ok (Journaled_resolution delivery) -> Ok (Previously_journaled delivery)
+    | Ok (Pending_resolution entry)
+      when Keeper_gate_types.requires_human entry.tool_name
+           && Option.is_none
+                (Keeper_approval_queue_grant.human_reviewer ~source ~created_by ~remember_rule) ->
+      Error (Human_resolution_required id)
     | Ok (Pending_resolution entry) ->
       let open Result.Syntax in
       let* resolution_sequence =

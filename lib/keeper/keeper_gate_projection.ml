@@ -94,6 +94,7 @@ let deferred_reason_to_string = function
 ;;
 
 let unavailable_reason_to_string = function
+  | Human_review_required -> "this operation requires a scoped human review"
   | Queue_storage_unavailable error ->
     Keeper_approval_queue_result.storage_error_to_string error
   | Approval_grant_unavailable error ->

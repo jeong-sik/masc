@@ -374,7 +374,74 @@ let decide_without_cycle_grant ~intent ~read_mode ?shell_ir ?observe ~keeper_alw
   | Plan_observe -> decide_after_observation request ~observe
 ;;
 
+let allow_consumed request approval_id grant_audit_receipt =
+  let source = One_shot_resolution approval_id in
+  let gate_audit_receipt = audit_allow request ~source_approval_id:approval_id source in
+  allow request source [ grant_audit_receipt; gate_audit_receipt ]
+;;
+
+type human_refusal =
+  | Wrong_operation
+  | Approval_not_applicable
+  | Authority_changed
+
+(* When a Keeper asks for itself, route the decision to that Keeper.
+   An explicit unroutable origin must never acquire a new destination. *)
+let review_channel (request : request) =
+  match request.continuation_channel with
+  | None -> Keeper_continuation_channel.keeper ~keeper_name:request.keeper_name |> Result.to_option
+  | Some channel when Keeper_continuation_channel.is_routable channel -> Some channel
+  | Some _ -> None
+;;
+
+let decide_human ?cycle_grant ~authorize (request : request) =
+  if not (requires_human request.operation) then Error Wrong_operation
+  else
+    match canonical_base_path request.base_path, review_channel request with
+    | Error reason, _ ->
+      Ok (Unavailable (Queue_storage_unavailable { path = request.base_path; reason }))
+    | Ok _, None -> Error Approval_not_applicable
+    | Ok base_path, Some channel ->
+      let request = { request with base_path; continuation_channel = Some channel } in
+      match cycle_grant with
+      | None -> Ok (defer request Human_requested)
+      | Some grant ->
+        match Atomic.get grant.state with
+        | Cycle_grant_consumed | Cycle_grant_carried _ -> Error Approval_not_applicable
+        | Cycle_grant_available wake when not (Keeper_continuation_channel.same_route channel wake.channel) ->
+          Error Approval_not_applicable
+        | Cycle_grant_available { approval_id; channel } ->
+          let module Grants = Keeper_approval_queue_grant in
+          let unavailable error =
+            match Keeper_approval_queue_result.resolution_absence_of_grant_error error with
+            | Some _ -> Error Approval_not_applicable
+            | None -> Ok (Unavailable (Approval_grant_unavailable error))
+          in
+          match Grants.approved_human_review ~base_path ~id:approval_id
+                  ~keeper_name:request.keeper_name ~channel with
+          | Error error -> unavailable error
+          | Ok None -> Error Approval_not_applicable
+          | Ok (Some review) ->
+            let current () =
+              authorize ~reviewer:review.reviewer ~approved_input:review.reviewed_entry.input
+            in
+            if not (current ()) then Error Authority_changed
+            else
+              (* The queue serializes the durable consume across concurrent
+                 retries and different wakes. Never hold a lock over [current]. *)
+              match Grants.consume_human_review review with
+              | Error error -> unavailable error
+              | Ok (Consumption_already_committed | Consumption_not_matching) ->
+                Error Approval_not_applicable
+              | Ok (Consumption_committed receipt) ->
+                Atomic.set grant.state Cycle_grant_consumed;
+                let decision = allow_consumed request approval_id receipt in
+                if current () then Ok decision else Error Authority_changed
+;;
+
 let decide_with_mode ?(intent = Keeper_tool_execute_typed_input.Auto) ~read_mode ?cycle_grant ?shell_ir ?observe ~keeper_always_allow request =
+  if requires_human request.operation then Unavailable Human_review_required
+  else
   match canonical_base_path request.base_path with
   | Error reason ->
     Unavailable
@@ -388,11 +455,7 @@ let decide_with_mode ?(intent = Keeper_tool_execute_typed_input.Auto) ~read_mode
   in
   match grant_result with
   | Cycle_grant_authorized (approval_id, grant_audit_receipt) ->
-    let source = One_shot_resolution approval_id in
-    let gate_audit_receipt =
-      audit_allow request ~source_approval_id:approval_id source
-    in
-    allow request source [ grant_audit_receipt; gate_audit_receipt ]
+    allow_consumed request approval_id grant_audit_receipt
   | Cycle_grant_not_applicable ->
     decide_without_cycle_grant ~intent ~read_mode ?shell_ir ?observe ~keeper_always_allow request
   | Cycle_grant_temporarily_unavailable (approval_id, reason) ->
@@ -432,6 +495,8 @@ type standing =
   | Would_be_unavailable of unavailable_reason
 
 let standing ~keeper_always_allow request =
+  if requires_human request.operation then Would_be_unavailable Human_review_required
+  else
   match canonical_base_path request.base_path with
   | Error reason ->
     Would_be_unavailable (Queue_storage_unavailable { path = request.base_path; reason })

@@ -24,7 +24,8 @@ let resolve_judgment (entry : Keeper_approval_queue_rules_types.pending_approval
          ()
      with
      | Ok _ -> Ok Judgment_finalized
-     | Error (Keeper_approval_queue.Not_found _ | Keeper_approval_queue.Already_resolved _) ->
+     | Error (Keeper_approval_queue.Human_resolution_required _
+             | Keeper_approval_queue.Not_found _ | Keeper_approval_queue.Already_resolved _) ->
        Ok Judgment_skipped
      | Error
          (( Keeper_approval_queue.Delivery_failed _
@@ -171,6 +172,8 @@ type auto_judge_entry_class =
 let classify_auto_judge_entry
       (entry : Keeper_approval_queue_rules_types.pending_approval)
   =
+  if Keeper_gate_types.requires_human entry.tool_name then Auto_judge_ineligible
+  else
   match
     entry.summary_attempt_disposition,
     entry.exact_attempt,
@@ -264,7 +267,8 @@ let judge_takes ~base_path =
     workspace && in_auto_judge (Keeper_gate_mode.read_external ~base_path)
   in
   fun (entry : Keeper_approval_queue_rules_types.pending_approval) ->
-    match Keeper_gate_types.lane_of_operation entry.tool_name with
+    not (Keeper_gate_types.requires_human entry.tool_name)
+    && match Keeper_gate_types.lane_of_operation entry.tool_name with
     | Keeper_gate_types.Workspace_lane -> workspace
     | Keeper_gate_types.External_service_lane -> external_service
 ;;

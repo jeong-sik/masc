@@ -12,6 +12,29 @@ type grant_consumption_commit =
   | Consumption_without_audit of grant_consumption
   | Consumption_with_audit of persisted_delivery
 
+type human_review =
+  { reviewed_entry : pending_approval
+  ; reviewer : string
+  ; reviewed_sequence : int
+  }
+
+let human_reviewer ~source ~created_by ~remember_rule =
+  match source, created_by with
+  | Human_operator, Some reviewer when not remember_rule && String.trim reviewer <> "" ->
+    Some reviewer
+  | (Human_operator | Always_allowed | Auto_judge), (Some _ | None) -> None
+;;
+
+let human_review (delivery : persisted_delivery) =
+  let entry = delivery.entry in
+  if not (Keeper_gate_types.requires_human entry.tool_name) then None
+  else
+    human_reviewer ~source:delivery.source ~created_by:delivery.created_by
+      ~remember_rule:delivery.remember_rule
+    |> Option.map (fun reviewer ->
+         { reviewed_entry = entry; reviewer; reviewed_sequence = delivery.resolution_sequence })
+;;
+
 let grant_workspace_mismatch ~base_path approval_id stored_base_path =
   Grant_workspace_mismatch
     { approval_id
@@ -63,6 +86,17 @@ let approved_resolution_request ~base_path ~id =
            ; tool_name = delivery.entry.tool_name
            ; input = delivery.entry.input
            }))
+;;
+
+let approved_human_review ~base_path ~id ~keeper_name ~channel =
+  with_pending_store_lock (fun () ->
+    match approved_delivery_unlocked ~base_path ~id with
+    | Error _ as error -> error
+    | Ok (Approved_delivery_unconsumed delivery)
+      when String.equal keeper_name delivery.entry.keeper_name
+           && Keeper_continuation_channel.same_route channel delivery.entry.continuation_channel ->
+      Ok (human_review delivery)
+    | Ok (Approved_delivery_unconsumed _ | Approved_delivery_consumed _) -> Ok None)
 ;;
 
 let approved_resolution_state ~base_path ~id =
@@ -175,7 +209,23 @@ let record_consumed_resolution_replay ~base_path ~id ~outcome =
                Error (Grant_replay_projection_unavailable error)))))
 ;;
 
-let consume_approved_resolution
+(* The approval can be reloaded while its caller checks permissions.
+   Revalidate its identity in the same critical section as consumption. *)
+let matches_review review (delivery : persisted_delivery) =
+  match review with
+  | None -> not (Keeper_gate_types.requires_human delivery.entry.tool_name)
+  | Some review ->
+    (match human_review delivery with
+     | None -> false
+     | Some current ->
+       current.reviewed_sequence = review.reviewed_sequence
+       && String.equal current.reviewer review.reviewer
+       && Keeper_continuation_channel.same_route current.reviewed_entry.continuation_channel
+            review.reviewed_entry.continuation_channel)
+;;
+
+let consume
+      ~review
       ~base_path
       ~id
       ~keeper_name
@@ -192,7 +242,8 @@ let consume_approved_resolution
         let entry = delivery.entry in
         if
           not
-            (String.equal entry.keeper_name keeper_name
+            (matches_review review delivery
+             && String.equal entry.keeper_name keeper_name
              && String.equal entry.tool_name tool_name
              && String.equal
                   entry.input_hash
@@ -235,4 +286,12 @@ let consume_approved_resolution
         ()
     in
     Ok (Consumption_committed audit_receipt)
+;;
+
+let consume_approved_resolution = consume ~review:None
+
+let consume_human_review review =
+  let entry = review.reviewed_entry in
+  consume ~review:(Some review) ~base_path:entry.audit_base_path ~id:entry.id
+    ~keeper_name:entry.keeper_name ~tool_name:entry.tool_name ~input:entry.input
 ;;

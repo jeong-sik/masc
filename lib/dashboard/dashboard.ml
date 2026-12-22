@@ -35,7 +35,7 @@ let min_border_length () = Runtime_params.get Runtime_settings.dashboard_min_bor
 (* ===== Masc_domain ===== *)
 
 (** Dashboard section *)
-type section = {
+type section = Dashboard_section.t = {
   title: string;
   content: string list;
   empty_msg: string;
@@ -96,20 +96,7 @@ type workspace_snapshot = Dashboard_labels.workspace_snapshot = {
 }
 
 (** Format a section *)
-let format_section (s : section) : string =
-  let header = Printf.sprintf "== %s ==" s.title in
-  let border_len = max (min_border_length ()) (String.length header + 4) in
-  let top_border = header ^ String.make (border_len - String.length header) '=' in
-  let bottom_border = String.make border_len '-' in
-  let content =
-    if Stdlib.List.length s.content = 0 then
-      [Printf.sprintf "  %s" s.empty_msg]
-    else
-      List.map (fun line ->
-        Printf.sprintf "  %s" line
-      ) s.content
-  in
-  String.concat "\n" ([top_border] @ content @ [bottom_border])
+let format_section section = Dashboard_section.format ~min_border_length:(min_border_length ()) section
 
 (** Delegate to Dashboard_labels (canonical implementation) *)
 let parse_iso_timestamp = Dashboard_labels.parse_iso_timestamp
@@ -186,24 +173,8 @@ let task_rows tasks =
   let active, pending, count = List.fold_left add ([], [], 0) tasks in
   List.rev_append active (List.rev pending), max 0 (count - limit)
 
-(* Rows past [max_rows] collapse into one line that counts them together with
-   the pending tasks the pending cap already left out. *)
 let cap_task_rows ?max_rows ~pending_more rows =
-  let hidden_pending = max 0 pending_more in
-  match Option.map (max 0) max_rows with
-  | Some limit when limit < List.length rows ->
-      let shown = List.filteri (fun index _ -> index < limit) rows in
-      shown
-      @ [Printf.sprintf "   ... +%d more not shown" (List.length rows - limit + hidden_pending)]
-  | Some _ | None ->
-      if hidden_pending > 0 then
-        rows @ [Printf.sprintf "   ... +%d more pending" hidden_pending]
-      else
-        rows
-
-let task_lines (tasks : Masc_domain.task list) =
-  let (rows, pending_more) = task_rows tasks in
-  cap_task_rows ~pending_more rows
+  (Dashboard_section.tasks ?max_rows ~pending_more rows).content
 
 let message_lines (messages : Masc_domain.message list) =
   List.map (fun (message : Masc_domain.message) ->
@@ -248,9 +219,9 @@ let agents_section now (agents : Masc_domain.agent list) : section =
   let content = agent_lines now agents in
   { title = "Agents"; content; empty_msg = "(no agents)" }
 
-let tasks_section (tasks : Masc_domain.task list) : section =
-  let content = task_lines tasks in
-  { title = "Tasks"; content; empty_msg = "(no tasks)" }
+let tasks_section tasks =
+  let rows, pending_more = task_rows tasks in
+  Dashboard_section.tasks ~pending_more rows
 
 let messages_section (messages : Masc_domain.message list) : section =
   let content = message_lines messages in
@@ -401,18 +372,15 @@ let attention_section items : section =
   let content = Dashboard_attention.format_items items in
   { title = "Attention Required"; content; empty_msg = "No action needed" }
 
-(* [render max_rows] is the whole text with the Tasks section cut to
-   [max_rows] rows. The full text is returned when it fits [limit]; otherwise
-   the text with the most rows that fits, or with none when even that is over.
-   Tasks is the longest section and the only one that grows with the backlog,
-   so it gives up rows first and the other sections stay whole. *)
+(* An arbitrary callback does not promise monotonic output lengths.
+   [generate] knows the section boundaries and budgets the bytes directly. *)
 let render_within ~limit ~row_count render =
   let rec fit shown =
     let text = render (Some shown) in
     if shown <= 0 || String.length text <= limit then text else fit (shown - 1)
   in
   let full = render None in
-  if String.length full <= limit then full else fit (row_count - 1)
+  if String.length full <= limit then full else fit (if row_count <= 0 then 0 else row_count - 1)
 
 let generate ?max_bytes (config : Workspace_utils.config) : string =
   let now = Time_compat.now () in
@@ -448,24 +416,14 @@ let generate ?max_bytes (config : Workspace_utils.config) : string =
     [ format_section (messages_section messages) ]
   in
   let (task_row_list, pending_more) = task_rows work.tasks in
-  let tasks_text max_rows =
-    format_section
-      { title = "Tasks";
-        content = cap_task_rows ?max_rows ~pending_more task_row_list;
-        empty_msg = "(no tasks)" }
-  in
   let tempo = Tempo.get_tempo () in
   let footer =
     Printf.sprintf "-- Tempo: %.0fs | Locks: %s"
       tempo.Tempo.current_interval_s (locks_summary config ~now)
   in
-  let render max_rows =
-    String.concat "\n\n"
-      ([header] @ before_tasks @ [tasks_text max_rows] @ after_tasks @ [footer])
-  in
-  match max_bytes with
-  | None -> render None
-  | Some limit -> render_within ~limit ~row_count:(List.length task_row_list) render
+  Dashboard_section.render_with_tasks ~min_border_length:(min_border_length ())
+    ?max_bytes ~before:(header :: before_tasks) ~after:(after_tasks @ [footer])
+    ~pending_more task_row_list
 
 let generate_compact (config : Workspace_utils.config) : string =
   let now = Time_compat.now () in

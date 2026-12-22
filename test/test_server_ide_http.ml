@@ -677,6 +677,11 @@ let test_repository_activity_needs_no_canonical_remote () =
       (List.map (fun row -> row |> Json.member "keeper" |> Json.to_string) changes);
     check_status "an unknown repository id is still not found" 404
       (get "/api/v1/ide/repository-activity?repo_id=missing&window_hours=24");
+    (* A tab opened before [Repository.id] became the global id sends that. *)
+    let node_id = Masc.Graphql_node_ref.(encode (Repository "local")) in
+    check_status "the repository's GraphQL id is not a repository id" 404
+      (get ("/api/v1/ide/repository-activity?window_hours=24&repo_id="
+            ^ Uri.pct_encode ~component:`Query_value node_id));
     (* File activity keys rows by codebase too, so it still refuses. *)
     check_status "file activity still needs a canonical codebase" 400
       (get "/api/v1/ide/file-activity?repo_id=local&file_path=a.ml&window_hours=24")))

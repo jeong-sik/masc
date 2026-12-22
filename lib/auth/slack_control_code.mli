@@ -8,5 +8,11 @@ val draw : kind -> string
 val contains : kind -> string -> bool
 (** A complete code of this kind occurs anywhere in the text, including
     after a mention or inside a quote. Used to keep codes out of conversation
-    even after they expire. Redemption requires the entire trimmed DM to
-    match a live entry in the relevant store. *)
+    even after they expire. A direct message redeems a code only when it is
+    {!whole} and still has a live entry in the relevant store. *)
+
+val whole : kind -> string -> string option
+(** The code, when the text is one code of this kind and nothing else. Blanks
+    around it do not count, nor do the marks Slack puts around text that was
+    set as code, which a code copied from a page can arrive as, or in bold,
+    italics or strikethrough. *)

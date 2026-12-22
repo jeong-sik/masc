@@ -240,7 +240,7 @@ export const SLACK_LINK_WORDS = Object.freeze({
   unlinked: 'Slack 계정 연결을 끊었습니다.',
   codeTitle: '다른 워크스페이스의 Slack 계정',
   codeLead:
-    'Slack 연결로 닿지 않는 워크스페이스라면, 코드를 받아 그 워크스페이스의 Keeper 앱에 DM으로 보내세요. 보낸 Slack 계정이 내 계정에 연결됩니다.',
+    'Slack 연결로 닿지 않는 워크스페이스라면, 코드를 받아 그 워크스페이스의 Keeper 앱에 DM으로 코드만 보내세요. 보낸 Slack 계정이 내 계정에 연결됩니다.',
   takeCode: '연결 코드 받기',
   takeAnotherCode: '새 코드 받기',
   takingCode: '코드를 받는 중…',

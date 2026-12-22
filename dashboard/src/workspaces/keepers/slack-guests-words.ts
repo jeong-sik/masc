@@ -15,7 +15,7 @@ export const SLACK_GUEST_WORDS = Object.freeze({
   withdrawConfirm: '폐기 확인',
   withdrawing: '폐기하는 중…',
   withdrawn: '초대 코드를 폐기했습니다.',
-  codeLead: '손님 코드를 받은 사람이 이 Keeper의 Slack 앱에 DM으로 코드를 보내면 손님이 됩니다. ID를 몰라도 됩니다.',
+  codeLead: '손님 코드를 받은 사람이 이 Keeper의 Slack 앱에 DM으로 코드만 보내면 손님이 됩니다. ID를 몰라도 됩니다.',
   takeCode: '손님 코드 만들기',
   takeAnotherCode: '새 코드 만들기',
   takingCode: '코드를 만드는 중…',

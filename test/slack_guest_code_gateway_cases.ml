@@ -13,6 +13,12 @@ module Gw = Slack_gateway_state
 let stranger = "U0STRANGER"
 let welcomed = "이 Keeper의 손님이 됐어요. 이제 하고 싶은 말을 보내 주세요."
 let not_welcomed = "손님이 되지 못했어요. 코드를 준 분에게 새 코드를 받아 다시 보내 주세요."
+let already_answered = "이 Keeper와는 이미 대화할 수 있어요. 코드 없이 하고 싶은 말을 보내 주세요."
+let not_passed_on = "코드가 든 글은 Keeper에게 전하지 않았어요. "
+let send_it_alone = not_passed_on ^ "Keeper 앱의 DM에 코드만 적어 보내 주세요."
+let no_good_here =
+  "손님이 되지 못했어요. 코드는 초대받은 Keeper의 앱에서만 쓸 수 있어요. 앱이 맞으면 코드를 준 분에게 새 코드를 받아 보내 주세요."
+let not_allowed = "이 Slack 계정에 연결된 masc 계정은 이 Keeper와 대화할 수 없습니다."
 
 let engine_name name =
   match Authz_types.Engine_name.of_string name with
@@ -60,6 +66,11 @@ let a_stranger_becomes_a_guest_by_sending_a_code () =
   check int "the code is not a guest message" 0 (List.length (rig.guest_rows ()));
   check (list string) "told they are a guest" [ welcomed ] !(rig.ephemerals);
   check bool "the code is spent" false (still_live code);
+  rig.ephemerals := [];
+  check string "Slack sends the same message again" "guest_code_sent"
+    (sent rig ~user_id:stranger ~text:("  " ^ code ^ "\n") ~ts:"1710000000.000801");
+  rig.drain ();
+  check (list string) "the guest is not told that it failed" [ already_answered ] !(rig.ephemerals);
   check string "the next message is a guest's" "durable"
     (sent rig ~user_id:stranger ~text:"안녕하세요" ~ts:"1710000000.000802");
   check (list string) "in the guest inbox" [ "안녕하세요" ]
@@ -187,6 +198,8 @@ let a_code_of_another_keeper_is_not_read () =
   let code = take_code rig ~keeper:Rig.other_keeper rig.fixture.admin_user_id in
   check string "reserved invitation" "guest_code_sent"
     (sent rig ~user_id:stranger ~text:code ~ts:"1710000000.000803");
+  rig.drain ();
+  check (list string) "told which app reads it, not to send it here again" [ no_good_here ] !(rig.ephemerals);
   check bool "the code is live for its Keeper" true (still_live ~keeper:Rig.other_keeper code)
 ;;
 
@@ -228,6 +241,35 @@ let a_code_in_a_channel_is_not_read () =
   let code = take_code rig rig.fixture.admin_user_id in
   check string "reserved invitation" "guest_code_sent"
     (Rig.receipt_label (rig.submit (Rig.message ~user_id:stranger ~text:code ~ts:"1710000000.000806" ())));
+  rig.drain ();
+  check (list string) "told where to send it" [ send_it_alone ] !(rig.ephemerals);
+  check bool "the code is live" true (still_live code)
+;;
+
+let a_code_in_a_sentence_works_once_sent_alone () =
+  Rig.with_rig @@ fun rig ->
+  let code = take_code rig rig.fixture.admin_user_id in
+  check string "reserved invitation" "guest_code_sent"
+    (sent rig ~user_id:stranger ~text:("안녕하세요, " ^ code ^ " 입니다") ~ts:"1710000000.000819");
+  rig.drain ();
+  check (list string) "told how to send it, not to get another" [ send_it_alone ] !(rig.ephemerals);
+  rig.ephemerals := [];
+  check string "the same code alone, set as code" "guest_code_sent"
+    (sent rig ~user_id:stranger ~text:("`" ^ code ^ "`") ~ts:"1710000000.000820");
+  rig.drain ();
+  check (list string) "a guest" [ welcomed ] !(rig.ephemerals)
+;;
+
+let an_account_no_code_lets_in_is_not_sent_for_one () =
+  Rig.with_rig @@ fun rig ->
+  (match Rig.link rig.fixture ~person:rig.fixture.player_user_id ~account:stranger with
+   | Ok _ -> ()
+   | Error error -> fail (Authz_slack_link.error_to_string error));
+  let code = take_code rig rig.fixture.admin_user_id in
+  check string "reserved invitation" "guest_code_sent"
+    (sent rig ~user_id:stranger ~text:code ~ts:"1710000000.000838");
+  rig.drain ();
+  check (list string) "told that this account is refused" [ not_allowed ] !(rig.ephemerals);
   check bool "the code is live" true (still_live code)
 ;;
 
@@ -240,6 +282,8 @@ let a_withdrawn_code_stays_private () =
        ~owner_link:(owner_link rig) ~author ~engine_name:(engine_name Rig.keeper) issued.invitation.id);
   check string "consumed as a control message" "guest_code_sent"
     (sent rig ~user_id:stranger ~text:issued.code ~ts:"1710000000.000817");
+  rig.drain ();
+  check (list string) "told that it is no good" [ no_good_here ] !(rig.ephemerals);
   check string "still outside" "sender_not_linked"
     (sent rig ~user_id:stranger ~text:"안녕하세요" ~ts:"1710000000.000818");
   rig.drain ();
@@ -257,13 +301,24 @@ let a_code_past_its_day_is_not_read () =
   in
   let code = take_code rig ~now:a_day_and_a_second_ago rig.fixture.admin_user_id in
   check string "reserved invitation" "guest_code_sent"
-    (sent rig ~user_id:stranger ~text:code ~ts:"1710000000.000807")
+    (sent rig ~user_id:stranger ~text:code ~ts:"1710000000.000807");
+  rig.drain ();
+  check (list string) "sent for another, not to send it again" [ no_good_here ] !(rig.ephemerals)
 ;;
 
 let a_linked_writer_s_code_stays_private () =
   Rig.with_rig @@ fun rig ->
   let code = take_code rig rig.fixture.admin_user_id in
   check string "never published" "guest_code_sent" (sent rig ~user_id:"U0ADMIN1" ~text:code ~ts:"1710000000.000808");
+  rig.drain ();
+  check (list string) "told that they need no code" [ already_answered ] !(rig.ephemerals);
+  rig.ephemerals := [];
+  check string "a question with the code in it" "guest_code_sent"
+    (sent rig ~user_id:"U0ADMIN1" ~text:("이 코드 뭐야? " ^ code) ~ts:"1710000000.000829");
+  rig.drain ();
+  check int "no turn" 0 !(rig.turns);
+  check (list string) "told that the question did not go through" [ not_passed_on ^ already_answered ]
+    !(rig.ephemerals);
   check bool "the code is live" true (still_live code)
 ;;
 
@@ -345,6 +400,10 @@ let cases =
   ; test_case "a code whose taker may not change the Keeper grants nothing" `Quick
       a_code_whose_taker_may_not_change_the_keeper_grants_nothing
   ; test_case "a code in a channel is not read" `Quick a_code_in_a_channel_is_not_read
+  ; test_case "a code in a sentence works once sent alone" `Quick
+      a_code_in_a_sentence_works_once_sent_alone
+  ; test_case "an account no code lets in is not sent for one" `Quick
+      an_account_no_code_lets_in_is_not_sent_for_one
   ; test_case "a withdrawn code stays private" `Quick a_withdrawn_code_stays_private
   ; test_case "a code past its day is not read" `Quick a_code_past_its_day_is_not_read
   ; test_case "a linked writer's code stays private" `Quick a_linked_writer_s_code_stays_private

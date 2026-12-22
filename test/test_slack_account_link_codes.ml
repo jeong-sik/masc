@@ -157,6 +157,32 @@ let control_codes_are_distinct () =
   check bool "spent invitation remains private" true (Slack_guest_codes.is_invitation (embedded guest))
 ;;
 
+(* A code is redeemed only when a direct message holds nothing else. *)
+let only_a_whole_code_is_read () =
+  let module Control = Slack_control_code in
+  let code = Control.draw Control.Link in
+  let read = Control.whole Control.Link in
+  List.iter
+    (fun (label, text) -> check (option string) label (Some code) (read text))
+    [ "alone", code
+    ; "with blanks around", "  " ^ code ^ "\r\n"
+    ; "set as inline code", "`" ^ code ^ "`"
+    ; "set as a code block", "```\n" ^ code ^ "\n```"
+    ; "in bold", "*" ^ code ^ "*"
+    ; "in struck italics", "_~" ^ code ^ "~_"
+    ];
+  List.iter
+    (fun (label, text) -> check (option string) label None (read text))
+    [ "empty", ""
+    ; "backticks alone", "```"
+    ; "in a sentence", "코드: `" ^ code ^ "`"
+    ; "two codes", code ^ " " ^ code
+    ; "one digit short", String.sub code 0 (String.length code - 1)
+    ; "one digit more", code ^ "a"
+    ; "of the other kind", Control.draw Control.Guest
+    ]
+;;
+
 module Guests = Slack_guest_codes
 
 let engine = id Authz_types.Engine_name.of_string "keeper"
@@ -241,6 +267,7 @@ let () =
         ; test_case "other people" `Quick other_people_keep_their_codes
         ; test_case "unknown text" `Quick an_unknown_text_is_no_code
         ; test_case "the shape" `Quick control_codes_are_distinct
+        ; test_case "only a whole code is read" `Quick only_a_whole_code_is_read
         ; test_case "two redeems at once" `Quick two_redeems_at_once_use_it_once
         ] )
     ]

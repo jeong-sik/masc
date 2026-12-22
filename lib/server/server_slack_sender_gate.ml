@@ -41,7 +41,7 @@ let ask_notice { givers; by_direct_message } =
     in
     let request =
       if by_direct_message
-      then "손님 코드를 받아 이 앱에 DM으로 보내 주세요."
+      then "손님 코드를 받아 이 앱의 DM에 코드만 적어 보내 주세요."
       else "손님으로 허락해 달라고 해 주세요."
     in
     String.concat " " [ answers_only_the_allowed; who; request ]
@@ -108,11 +108,69 @@ let notice_current ~keeper_name ~app_workspace ~sender_team_id ~user_id = functi
 
 let code_link_failed_notice = "연결하지 못했어요. masc 대시보드에서 새 코드를 받아 다시 보내 주세요."
 
+(* How a message carried a code that it did not redeem. A code is read only
+   when it is the whole of a direct message. *)
+type carried =
+  | Alone
+  | Among_words
+  | In_a_channel
+
+let carried kind ~place ~text =
+  match (place : Access.place), Option.bind text (Slack_control_code.whole kind) with
+  | Access.Direct_message _, Some (_ : string) -> Alone
+  | Access.Direct_message _, None -> Among_words
+  | Access.Channel { team_id = _; channel_id = _ }, (Some _ | None) -> In_a_channel
+;;
+
+(* A message that holds a code never reaches the Keeper, whatever else it
+   says. A code that was not read may still work, so its writer is told how to
+   send it. One that came [Alone] is spent, expired or another Keeper's, and
+   sending it again does not help. Slack also sends a message again when its
+   acknowledgement is late: by then its writer is what the code made them, and
+   is told that. *)
+let not_passed_on = "코드가 든 글은 Keeper에게 전하지 않았어요. "
+let send_it_alone_notice = not_passed_on ^ "Keeper 앱의 DM에 코드만 적어 보내 주세요."
+
+let already_notice carried notice =
+  match carried with
+  | Alone -> notice
+  | Among_words | In_a_channel -> not_passed_on ^ notice
+;;
+
+(* Whoever sends a link code first ties their Slack account to the person who
+   took it, so one that a channel has read is not sent on: taking another ends
+   it. *)
+let link_code_shown_notice =
+  not_passed_on
+  ^ "다른 사람이 이 코드를 보고 쓸 수 있으니, masc 대시보드에서 새 코드를 받아 Keeper 앱의 DM에 코드만 적어 보내 주세요."
+;;
+
+let unread_link_code_notice carried = function
+  | Access.Linked_and_allowed (_ : Authz_types.User_id.t)
+  | Access.Linked_not_allowed (_ : Access.refusal)
+  | Access.Guest { grant = _; linked = true }
+  | Access.Guest_refused { linked = true; refusal = _ } ->
+    already_notice carried "이 Slack 계정은 이미 MASC 사용자에게 연결돼 있어요."
+  | Access.Guest { grant = _; linked = false }
+  | Access.Guest_refused { linked = false; refusal = _ }
+  | Access.Not_linked
+  | Access.Test_operator
+  | Access.Zone_uncertain (_ : Authz_zone.uncertain)
+  | Access.No_access_environment | Access.Wrong_installation ->
+    (match carried with
+     | Alone -> code_link_failed_notice
+     | Among_words -> send_it_alone_notice
+     | In_a_channel -> link_code_shown_notice)
+;;
+
 let guest_code_failed_notice =
   "손님이 되지 못했어요. 코드를 준 분에게 새 코드를 받아 다시 보내 주세요."
 ;;
 
 let not_allowed_notice = "이 Slack 계정에 연결된 masc 계정은 이 Keeper와 대화할 수 없습니다."
+
+(* What a writer is told whom no code would let in. *)
+let no_code_notice ~linked = if linked then not_allowed_notice else answers_only_the_allowed
 
 (* The notice is made only for the turn path, so whom to ask is looked up
    only for a writer who is told. *)
@@ -148,6 +206,24 @@ let takes_guest_code = function
   | Access.No_access_environment | Access.Wrong_installation -> false
 ;;
 
+let unread_guest_code_notice carried decision =
+  match decision with
+  | Access.Guest { grant = _; linked = _ } | Access.Linked_and_allowed (_ : Authz_types.User_id.t) ->
+    already_notice carried "이 Keeper와는 이미 대화할 수 있어요. 코드 없이 하고 싶은 말을 보내 주세요."
+  | Access.Linked_not_allowed (_ : Access.refusal) -> no_code_notice ~linked:true
+  | Access.Guest_refused { linked; refusal = _ } when not (takes_guest_code decision) ->
+    no_code_notice ~linked
+  | Access.Guest_refused { linked = _; refusal = _ }
+  | Access.Not_linked
+  | Access.Test_operator
+  | Access.Zone_uncertain (_ : Authz_zone.uncertain)
+  | Access.No_access_environment | Access.Wrong_installation ->
+    (match carried with
+     | Alone ->
+       "손님이 되지 못했어요. 코드는 초대받은 Keeper의 앱에서만 쓸 수 있어요. 앱이 맞으면 코드를 준 분에게 새 코드를 받아 보내 주세요."
+     | Among_words | In_a_channel -> send_it_alone_notice)
+;;
+
 let verdict
   : type paths.
     path:paths path
@@ -170,8 +246,9 @@ let verdict
   | (Owner_turn | Isolated_reply | Decline), Access.Not_linked -> refused ~path ~notice:ask_for_a_code Gw.Sender_not_linked
   | (Owner_turn | Isolated_reply | Decline), Access.Guest_refused { linked; refusal = _ } ->
     (* Told to ask for a code only when one would let them in. *)
-    let no_code () = if linked then not_allowed_notice else answers_only_the_allowed in
-    let notice = if takes_guest_code decision then ask_for_a_code else no_code in
+    let notice =
+      if takes_guest_code decision then ask_for_a_code else fun () -> no_code_notice ~linked
+    in
     refused ~path ~notice (link_reason ~linked)
   | (Owner_turn | Isolated_reply | Decline), Access.Linked_not_allowed (_ : Access.refusal) ->
     refused ~path ~notice:(fun () -> not_allowed_notice) Gw.Sender_not_allowed
@@ -244,7 +321,7 @@ let link_by_code
     | Turn, Access.Channel { team_id = _; channel_id = _ }
     | (Ambient | Home), (Access.Direct_message _ | Access.Channel { team_id = _; channel_id = _ }) -> None
   in
-  let* text = text in
+  let* code = Option.bind text (Slack_control_code.whole Slack_control_code.Link) in
   let* team = sender_team_id in
   let* zone =
     match environment with
@@ -259,7 +336,7 @@ let link_by_code
       ~now:(Ptime_clock.now ())
       ~team_id
       ~slack_user_id
-      (String.trim text)
+      code
   in
   Some (person, Authz_slack_link.link zone ~person ~draw:(fun () -> Random_id.hex ~bytes:record_id_bytes) account)
 ;;
@@ -290,7 +367,7 @@ let guest_by_code
     | Turn, Access.Channel { team_id = _; channel_id = _ }
     | (Ambient | Home), (Access.Direct_message _ | Access.Channel { team_id = _; channel_id = _ }) -> None
   in
-  let* text = text in
+  let* code = Option.bind text (Slack_control_code.whole Slack_control_code.Guest) in
   let* zone =
     match environment with
     | Runtime_account_access.Multi_account_zone zone -> Some zone
@@ -303,7 +380,7 @@ let guest_by_code
       Server_slack_guest_codes.store
       ~now:(Ptime_clock.now ())
       ~engine_name
-      (String.trim text)
+      code
   in
   Some
     ( author
@@ -435,13 +512,17 @@ let handle_codes
        code_sent ~tell notice Gw.Guest_code_sent
      | None when Option.fold ~none:false ~some:Slack_account.Link_codes.is_link_code text ->
        (match path with
-        | Turn -> code_sent ~tell (Information code_link_failed_notice) Gw.Link_code_sent
+        | Turn ->
+          let carried = carried Slack_control_code.Link ~place ~text in
+          code_sent ~tell (Information (unread_link_code_notice carried decision)) Gw.Link_code_sent
         | Ambient | Home -> refused ~path ~notice:(fun () -> code_link_failed_notice) Gw.Link_code_sent)
      | None when Option.fold ~none:false ~some:Slack_guest_codes.is_invitation text ->
        (* A spent, wrong-Keeper or misplaced invitation is still a control
           message. Do not write it to a model transcript or ambient history. *)
        (match path with
-        | Turn -> code_sent ~tell (Information guest_code_failed_notice) Gw.Guest_code_sent
+        | Turn ->
+          let carried = carried Slack_control_code.Guest ~place ~text in
+          code_sent ~tell (Information (unread_guest_code_notice carried decision)) Gw.Guest_code_sent
         | Ambient | Home -> refused ~path ~notice:(fun () -> guest_code_failed_notice) Gw.Guest_code_sent)
      | None ->
        judged ~path ~tell ~environment ~keeper_name ~channel_id ~event_id ~user_id ~sender_team_id ~place decision)

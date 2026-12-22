@@ -235,7 +235,7 @@ let page routes ~nonce =
                ; "<ul id=\"links\" class=\"notes\"></ul>"
                ; "<p><button id=\"connect\" type=\"button\" class=\"primary block\" hidden>Slack 계정 연결하기</button></p>"
                ; "<h2>다른 워크스페이스의 Slack 계정</h2>"
-               ; "<p>위 버튼으로 연결되지 않는 워크스페이스라면, 코드를 받아 그 워크스페이스의 Keeper 앱에 DM으로 보내 주세요.</p>"
+               ; "<p>위 버튼으로 연결되지 않는 워크스페이스라면, 코드를 받아 그 워크스페이스의 Keeper 앱 DM에 코드만 적어 보내 주세요.</p>"
                ; "<p><button id=\"take-code\" type=\"button\" class=\"block\" hidden>연결 코드 받기</button></p>"
                ; "<div id=\"code-box\" hidden><p><code id=\"code\"></code></p>"
                ; "<p class=\"hint\"><span id=\"code-until\"></span>까지 한 번 쓸 수 있어요. 이 코드를 남에게 주지 마세요. 보낸 사람의 Slack 계정이 내 계정에 연결돼요. Keeper 사용 권한은 별도예요.</p></div>"

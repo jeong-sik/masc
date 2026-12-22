@@ -26,3 +26,22 @@ let contains kind text =
   in
   search 0
 ;;
+
+(* Slack writes text that was set as code between backticks, and bold, italic
+   and struck text between its own marks. *)
+let around_a_code = function
+  | '`' | '*' | '_' | '~' | ' ' | '\t' | '\n' | '\r' | '\012' -> true
+  | _ -> false
+;;
+
+let whole kind text =
+  let rec first at =
+    if at < String.length text && around_a_code text.[at] then first (at + 1) else at
+  in
+  let start = first 0 in
+  let rec last at = if at > start && around_a_code text.[at - 1] then last (at - 1) else at in
+  let code = String.sub text start (last (String.length text) - start) in
+  if String.length code = String.length (prefix kind) + hex_length && contains kind code
+  then Some code
+  else None
+;;

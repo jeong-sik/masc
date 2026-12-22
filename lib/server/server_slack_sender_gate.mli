@@ -122,10 +122,11 @@ val notice_current
     [text] is the raw message on the turn and ambient paths, and [None]
     for events without message text. An uncertain zone requests a retry
     before any code handling. A workspace mismatch is acknowledged silently
-    without consuming a code. On the turn path, a direct message from a writer whose account
+    without consuming a code. A code is read only when it is the {!Slack_control_code.whole}
+    of a direct message on the turn path. One from a writer whose account
     no live link names, a guest's included, is first read as a link code
-    (RFC a-keeper-app-links-its-owners-slack-account, D6): when its trimmed
-    text is a live code of {!Server_slack_link_codes.store}, the code is
+    (RFC a-keeper-app-links-its-owners-slack-account, D6): when it is a live
+    code of {!Server_slack_link_codes.store}, the code is
     spent, the account is linked to the code's person, the writer is told
     whether it was, and the verdict is [Turned_away] with
     {!Slack_gateway_state.Link_code_sent}, so no turn runs.
@@ -133,7 +134,7 @@ val notice_current
     Then a direct message from a writer the Keeper answers neither by a link
     nor by a guest grant, and whom a new grant would let in ([Not_linked],
     or [Guest_refused] with [Not_a_guest]), is read as a guest code (user
-    decision 2026-12-18): when its trimmed text is a live code of
+    decision 2026-12-18): when it is a live code of
     {!Server_slack_guest_codes.store} for [keeper_name], the code is spent,
     the writer's account is granted as a guest of the Keeper with the code's
     taker as the author ({!Authz_slack_guest.grant}), the writer is told

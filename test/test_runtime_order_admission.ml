@@ -75,6 +75,7 @@ command = "claude"
 display-name = "Codex"
 protocol = "codex-app-server"
 command = "codex"
+max-concurrent = 2
 
 [providers.wire]
 display-name = "Wire"

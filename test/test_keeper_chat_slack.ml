@@ -2833,6 +2833,198 @@ let test_tool_approval_stale_buttons_cleared_on_error_close_restart_and_interrup
   check bool "close_interrupted update removes actions" false
     (contains (json_string (`List (snd (List.hd !interrupted_updates)))) "\"actions\"")
 
+(* ---- a reply that has to be released (RFC
+   a-slack-guest-turn-passes-through-patchbay-jacks §3.5) ---- *)
+
+(* A Keeper's files with one picture its model made, and the event a turn that
+   made it leaves. *)
+let with_made_picture f =
+  let base_path = Filename.temp_dir "keeper-chat-slack-release-" "" in
+  Eio_main.run @@ fun env ->
+  Fs_compat.set_fs (Eio.Stdenv.fs env);
+  Fun.protect
+    ~finally:(fun () ->
+      Fs_compat.remove_tree base_path;
+      Fs_compat.clear_fs ())
+    (fun () ->
+       match
+         Attachment_store.put ~declared_mime:"image/png" ~filename:"made.png"
+           ~origin:Attachment_store.Model_generated ~created_by:feedback_keeper
+           ~retention:Attachment_store.Durable
+           (Attachment_store.create ~base_path)
+           ~bytes:
+             (Base64.decode_exn
+                "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jpTcAAAAASUVORK5CYII=")
+       with
+       | Error error -> fail (Attachment_store.put_error_to_string error)
+       | Ok (meta : Attachment_store.meta) ->
+         f ~base_path
+           (Masc.Keeper_chat_events.Attachment_emitted
+              { attachment_id = meta.id
+              ; role = Masc.Keeper_chat_events.Attachment_tool
+              ; tool_call_id = Some "tc-1"
+              ; caption = None
+              }))
+
+(* What one run does to a channel that could be shown all of it (a stream,
+   approval buttons, files), with [release] to ask first: every call in order,
+   how the run settles, and the blocks that were sent. *)
+let run_to_release ~base_path ~release events =
+  let calls = ref [] and outcomes = ref [] and sent = ref [] in
+  let note call = calls := call :: !calls in
+  let noted call =
+    note call;
+    Ok ()
+  in
+  let bus = Masc.Keeper_chat_events.create () in
+  List.iter (Masc.Keeper_chat_events.publish bus)
+    (Masc.Keeper_chat_events.Run_started
+       { run_id = "run-answer"; thread_id = "thread-answer" }
+     :: events);
+  Masc.Keeper_chat_events.close bus;
+  S.adapter_loop ~keeper_name:feedback_keeper ~events:bus ~base_path
+    ~stream_transport:
+      { S.start_stream =
+          (fun ~chunks ->
+            note ("start: " ^ chunks_line chunks);
+            Ok "s1")
+      ; append_stream = (fun ~ts:_ ~chunks -> noted ("append: " ^ chunks_line chunks))
+      ; stop_stream =
+          (fun ~wait:_ ~ts:_ ~chunks ~blocks:_ ~session_status:_ ->
+            noted ("stop: " ^ chunks_line chunks))
+      ; delete_stream = (fun ~ts -> noted ("delete: " ^ ts))
+      }
+    ~post_approval:(fun ~content ~blocks:_ ->
+      note ("buttons: " ^ content);
+      Ok "1700000200.000001")
+    ~upload_file:(fun ~filename ~title:_ ~content_type:_ ~bytes:_ ->
+      note ("file: " ^ filename);
+      Ok "F_UP")
+    ~send_plain:(fun ~content -> noted ("plain: " ^ content))
+    ~send_blocks:(fun ~content ~blocks ->
+      sent := blocks @ !sent;
+      noted ("sent: " ^ content))
+    ~release_reply:(fun ({ text; blocks; files } : Masc.Keeper_chat_slack.outgoing_reply) ->
+      note
+        (Printf.sprintf "asked: %s + %d blocks + files [%s]" text (List.length blocks)
+           (String.concat "; "
+              (List.map
+                 (fun (file : Masc.Keeper_chat_slack.outgoing_file) -> file.filename)
+                 files)));
+      release)
+    ~on_visible_reply:(fun ~answer:_ _ -> note "seen")
+    ~on_send_result:(fun result -> outcomes := result :: !outcomes)
+    ();
+  List.rev !calls, !outcomes, json_string (`List !sent)
+
+let working_run picture =
+  [ said 0 "Let me look. " ]
+  @ tool_call 0 "Read"
+  @ [ Masc.Keeper_chat_events.Tool_approval_requested
+        { tool_call_id = "tc-2"
+        ; approval_id = "ap-release"
+        ; tool_call_name = "keeper_shell"
+        ; args = "{}"
+        ; question = "Allow?"
+        ; because = "policy"
+        }
+    ; Masc.Keeper_chat_events.Tool_approval_settled
+        { tool_call_id = "tc-2"
+        ; approval_id = "ap-release"
+        ; outcome = Masc.Keeper_chat_events.Answered_approve
+        }
+    ; link_block
+    ; picture
+    ; said 1 "Here it is. "
+    ; reply_details "Here it is."
+    ; run_finished
+    ]
+
+let test_a_reply_to_release_leaves_whole () =
+  with_made_picture @@ fun ~base_path picture ->
+  let asked = "asked: Here it is. + 1 blocks + files [made.png]" in
+  let calls, outcomes, (_ : string) =
+    run_to_release ~base_path ~release:(Ok ()) (working_run picture)
+  in
+  check (list string) "nothing before it is released, and all of it after"
+    [ asked; "file: made.png"; "sent: Here it is."; "seen" ]
+    calls;
+  check bool "delivered" true (outcomes = [ Ok () ]);
+  let calls, outcomes, (_ : string) =
+    run_to_release ~base_path ~release:(Error "kept by the test") (working_run picture)
+  in
+  check (list string) "nothing of a reply that is not released" [ asked ] calls;
+  check bool "the run settles with why" true
+    (outcomes = [ Error (Masc.Keeper_chat_slack.Other "kept by the test") ])
+
+(* A run that stopped to wait is over for this adapter, and another one sends
+   the answer. *)
+let test_a_waiting_turn_shows_no_status_before_release () =
+  with_made_picture @@ fun ~base_path picture ->
+  let waits =
+    [ reply_details ~turn_outcome:Masc.Keeper_turn_outcome.Continuation_checkpoint ""
+    ; Masc.Keeper_chat_events.Status_block
+        { kind = Masc.Keeper_chat_blocks.Continuation_checkpoint }
+    ; run_finished
+    ]
+  in
+  let calls, outcomes, (_ : string) = run_to_release ~base_path ~release:(Ok ()) waits in
+  check (list string) "the guest is not told that the turn waits" [] calls;
+  check bool "nothing was to be delivered" true (outcomes = [ Ok () ]);
+  let calls, outcomes, sent =
+    run_to_release ~base_path ~release:(Ok ()) (picture :: link_block :: waits)
+  in
+  check (list string) "what it made is asked for and goes"
+    [ "asked:  + 1 blocks + files [made.png]"; "file: made.png"; "sent: "; "seen" ]
+    calls;
+  check bool "delivered" true (outcomes = [ Ok () ]);
+  check bool "without the status" false (contains sent "체크포인트");
+  List.iter
+    (fun (made, shown, asked) ->
+      let calls, outcomes, (_ : string) =
+        run_to_release ~base_path ~release:(Error "kept by the test") (shown @ waits)
+      in
+      check (list string) (made ^ ": none of it goes when it is not released") [ asked ] calls;
+      check bool (made ^ ": the run settles with why") true
+        (outcomes = [ Error (Masc.Keeper_chat_slack.Other "kept by the test") ]))
+    [ "a file and a link", [ picture; link_block ], "asked:  + 1 blocks + files [made.png]"
+    ; "a file alone", [ picture ], "asked:  + 0 blocks + files [made.png]"
+    ; "a link alone", [ link_block ], "asked:  + 1 blocks + files []"
+    ]
+
+(* The stop button fails the switch the adapter runs on, and a review may take
+   long: whoever is asked is stopped with the turn. *)
+let test_a_stopped_turn_ends_the_wait_for_release () =
+  Eio_main.run @@ fun _env ->
+  let bus = Masc.Keeper_chat_events.create () in
+  let asked, ask = Eio.Promise.create () in
+  let asked_was_stopped = ref false in
+  (match
+     Eio.Switch.run @@ fun turn_sw ->
+     Eio.Fiber.fork ~sw:turn_sw (fun () ->
+       S.adapter_loop ~keeper_name:feedback_keeper ~events:bus
+         ~send_plain:(fun ~content:_ -> fail "a stopped turn sends nothing")
+         ~send_blocks:(fun ~content:_ ~blocks:_ -> fail "a stopped turn sends nothing")
+         ~release_reply:(fun (_ : Masc.Keeper_chat_slack.outgoing_reply) ->
+           Eio.Promise.resolve ask ();
+           Fun.protect
+             ~finally:(fun () -> asked_was_stopped := true)
+             Eio.Fiber.await_cancel)
+         ~on_send_result:(fun _ -> fail "a stopped turn settles no delivery")
+         ());
+     List.iter (Masc.Keeper_chat_events.publish bus)
+       [ Masc.Keeper_chat_events.Run_started
+           { run_id = "run-answer"; thread_id = "thread-answer" }
+       ; reply_details "Here it is."
+       ; run_finished
+       ];
+     Eio.Promise.await asked;
+     Eio.Switch.fail turn_sw Exit
+   with
+   | () -> fail "the stopped turn's switch did not fail"
+   | exception Exit -> ());
+  check bool "whoever was asked is stopped" true !asked_was_stopped
+
 let () =
   run "keeper_chat_slack"
     [
@@ -3016,5 +3208,13 @@ let () =
             test_local_media_uploads_and_fallback
         ; test_case "a tool's model-made files go with the reply" `Quick
             test_tool_made_files_go_with_the_reply
+        ] )
+    ; ( "release"
+      , [ test_case "a reply to release leaves whole" `Quick
+            test_a_reply_to_release_leaves_whole
+        ; test_case "a waiting turn shows no status" `Quick
+            test_a_waiting_turn_shows_no_status_before_release
+        ; test_case "a stopped turn ends the wait" `Quick
+            test_a_stopped_turn_ends_the_wait_for_release
         ] )
     ]

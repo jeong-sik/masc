@@ -234,13 +234,14 @@ type reviewer =
   | Not_reviewed
   | Reviewed_by of walk
 
-let reviewer walks walk =
-  match walk.review with
+let reviewer_named walks = function
   | None -> Ok Not_reviewed
   | Some id -> (
-      match List.find_opt (fun other -> FC.equal_slug other.id id) walks with
-      | Some other -> Ok (Reviewed_by other)
+      match List.find_opt (fun (walk : walk) -> FC.equal_slug walk.id id) walks with
+      | Some walk -> Ok (Reviewed_by walk)
       | None -> Error id)
+
+let reviewer walks walk = reviewer_named walks walk.review
 
 type guest_keeper = { guests_of : string; patch_id : string }
 

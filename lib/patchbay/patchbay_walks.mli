@@ -87,17 +87,27 @@ val declaration_hash : walk -> string
     declares is not in this hash. A receipt keeps the reviewer's own hash
     beside this one ({!Patch_walk_key.policy}). *)
 
-(** Who reviews a walk's answers (§3.7). *)
+(** Who reviews a walk's answers (§3.7), or the answers a cable from
+    [out.guest_answer] carries. *)
 type reviewer =
-  | Not_reviewed  (** The walk names no reviewer. *)
+  | Not_reviewed  (** No reviewer is named. *)
   | Reviewed_by of walk
-      (** The walk its [review] names, as the same patch declares it. *)
+      (** The walk [review] names, as the same patch declares it. *)
 
 val reviewer : walk list -> walk -> (reviewer, Patchbay_first_class.slug) result
 (** The reviewer of [walk] among [walks], the walks of its patch. [Error id]
     when [walk] names a reviewer [walks] does not declare: the laws refuse
     such a patch when it is saved or read ([Review_missing]), so a caller
     holding one runs nothing for it. *)
+
+val reviewer_named :
+  walk list ->
+  Patchbay_first_class.slug option ->
+  (reviewer, Patchbay_first_class.slug) result
+(** {!reviewer} for a [review] line read apart from a walk: the one of a cable
+    from [out.guest_answer] ({!Patchbay_first_class.guest_review}). The laws
+    refuse a cable that names a walk its patch does not declare
+    ([Unknown_walk]). *)
 
 (** A Keeper as the law names one: the Keeper Slack guests write to, or the
     Keeper a walk borrows. Two are the same when [guests_of] is: one Keeper's

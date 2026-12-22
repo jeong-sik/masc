@@ -12,6 +12,7 @@ type receiver =
   | Fusion of { preset : Patchbay_first_class.slug }
   | Walk of { walk_id : Patchbay_first_class.slug }
   | Guest_turn of { keeper : string }
+  | Guest_reply of { keeper : string }
   | Cable_end of Patchbay_first_class.in_jack
 
 type not_delivered =
@@ -89,6 +90,8 @@ let receiver_to_yojson : receiver -> Yojson.Safe.t = function
         ]
   | Guest_turn { keeper } ->
       `Assoc [ kind "guest_turn"; ("keeper", `String keeper) ]
+  | Guest_reply { keeper } ->
+      `Assoc [ kind "guest_reply"; ("keeper", `String keeper) ]
   | Cable_end jack ->
       `Assoc
         [
@@ -97,6 +100,10 @@ let receiver_to_yojson : receiver -> Yojson.Safe.t = function
         ]
 
 let receiver_of_yojson ~ctx j =
+  let keeper_alone fields =
+    let* () = check_allowed_fields ~ctx ~allowed:[ "kind"; "keeper" ] fields in
+    require_non_blank_string ~ctx fields "keeper"
+  in
   let* fields = expect_json_assoc ~ctx j in
   let* kind = require_string ~ctx fields "kind" in
   match kind with
@@ -150,11 +157,11 @@ let receiver_of_yojson ~ctx j =
       | Ok walk_id -> Ok (Walk { walk_id })
       | Error detail -> Error (Printf.sprintf "%s.walk_id: %s" ctx detail))
   | "guest_turn" ->
-      let* () =
-        check_allowed_fields ~ctx ~allowed:[ "kind"; "keeper" ] fields
-      in
-      let+ keeper = require_non_blank_string ~ctx fields "keeper" in
+      let+ keeper = keeper_alone fields in
       Guest_turn { keeper }
+  | "guest_reply" ->
+      let+ keeper = keeper_alone fields in
+      Guest_reply { keeper }
   | "cable_end" -> (
       let* () = check_allowed_fields ~ctx ~allowed:[ "kind"; "jack" ] fields in
       let* raw = require_string ~ctx fields "jack" in
@@ -416,7 +423,7 @@ let tally_of_line (line : t) =
           (match line.receiver with
           | Keeper { name; wake = _ } -> [ name ]
           | Addon_refresh _ | Addon_act _ | Fusion _ | Walk _ | Guest_turn _
-          | Cable_end _ ->
+          | Guest_reply _ | Cable_end _ ->
               []);
       }
   | Already_held _ -> { empty_tally with already_held = 1 }
@@ -533,7 +540,7 @@ let index_delivered_row rows (line : t) =
         rows
   | Keeper _, (Already_held _ | Refused _ | Not_delivered _)
   | ( ( Addon_refresh _ | Addon_act _ | Fusion _ | Walk _ | Guest_turn _
-      | Cable_end _ ),
+      | Guest_reply _ | Cable_end _ ),
       (Delivered _ | Already_held _ | Refused _ | Not_delivered _) ) ->
       rows
 

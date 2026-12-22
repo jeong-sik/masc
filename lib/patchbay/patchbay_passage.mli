@@ -21,6 +21,10 @@ type receiver =
       (** The Keeper's turn for a Slack guest's message. The host followed the
           cable when the turn opened. The message is a row of the Keeper's chat
           queue, not of its event queue, so it is no row that waits here. *)
+  | Guest_reply of { keeper : string }
+      (** The guest conversation the Keeper's answer was for. The host
+          followed the cable when the answer was about to leave, and wrote the
+          line once it was settled whether it may. *)
   | Cable_end of Patchbay_first_class.in_jack
       (** The jack the cable ends at. The patchbay stopped before it chose
           who receives there, or the jack is a Gate's or a Switch's, which
@@ -78,9 +82,10 @@ val not_delivered_to_string : not_delivered -> string
 type outcome =
   | Delivered of { row_id : string option }
       (** The receiver took it. [row_id] is the Keeper queue row, the
-          add-on act request or the Fusion run, and for a guest turn the
-          operation of the chat queue. A refresh makes none, and neither does
-          an event that went on through a Gate or a Switch. *)
+          add-on act request or the Fusion run, and for a guest turn or a
+          guest reply the operation of the chat queue. Whether Slack then took
+          the reply is that operation's to say. A refresh makes none, and
+          neither does an event that went on through a Gate or a Switch. *)
   | Already_held of { row_id : string }
       (** The Keeper's queue already held this event, or a turn had taken
           it; or the event had already started this act or this
@@ -88,7 +93,9 @@ type outcome =
   | Refused of { detail : string }
       (** The receiver's store refused the delivery, the call to the receiver
           failed, or the Keeper could not be given the webhook body the event
-          points at. *)
+          points at. A guest reply is refused when the review its cable names
+          did not pass the answer, or the guest may no longer hear the
+          Keeper. *)
   | Not_delivered of not_delivered
 
 type t = {

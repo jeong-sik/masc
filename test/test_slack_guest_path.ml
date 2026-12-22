@@ -1,9 +1,11 @@
-(* The way in for a Slack guest's message (RFC
-   a-slack-guest-turn-passes-through-patchbay-jacks §3.3). The messages go
-   through a Keeper's real chat queue and the server's own turn runner, on a
-   real zone where the writer is the Keeper's guest: a turn opens only where
-   an enabled patch carries the message. The Keeper has no Slack app, and what
-   the host would post is caught before Slack. No network. *)
+(* The way in for a Slack guest's message and the way out for the answer (RFC
+   a-slack-guest-turn-passes-through-patchbay-jacks §3.3, §3.5). The messages
+   go through a Keeper's real chat queue and the server's own turn runner, on
+   a real zone where the writer is the Keeper's guest: a turn opens only where
+   an enabled patch carries the message. An answer is asked about as the Slack
+   adapter asks, with a stand-in for the reviewer's model run. The Keeper has
+   no Slack app, and what the host would post is caught before Slack. No
+   network. *)
 
 open Alcotest
 open Masc
@@ -11,6 +13,7 @@ module F = Masc_test_rbac_fixture
 module Op = Keeper_chat_operation
 module Path = Server_slack_guest_path
 module Reactions = Server_slack_turn_reactions
+module Run = Keeper_patch_walk_run
 
 let keeper_name = "luna"
 let team = "T0TEAM1"
@@ -31,6 +34,7 @@ let require to_string = function
 type keeper =
   { config : Workspace.config
   ; fx : F.t
+  ; let_in : Authz_types.Slack_guest_grant_id.t  (* The grant of the guest. *)
   ; told : string list ref  (* What the host posted, newest first. *)
   ; ready : bool ref  (* Whether the Owner may start a turn. *)
   ; real_clock : float Eio.Time.clock_ty Eio.Resource.t
@@ -43,13 +47,10 @@ let grant_guest (fx : F.t) =
       ; slack_user_id = get (Authz_types.Slack_user_id.of_string guest)
       }
   in
-  let (_ : Authz_types.Slack_guest_grant_id.t) =
-    Authz_slack_guest.grant fx.zone ~author:fx.admin_user_id
-      ~engine_name:(get (Authz_types.Engine_name.of_string keeper_name))
-      ~subject ~draw:(fun () -> "grant-guest")
-    |> require Authz_slack_guest.error_to_string
-  in
-  ()
+  Authz_slack_guest.grant fx.zone ~author:fx.admin_user_id
+    ~engine_name:(get (Authz_types.Engine_name.of_string keeper_name))
+    ~subject ~draw:(fun () -> "grant-guest")
+  |> require Authz_slack_guest.error_to_string
 ;;
 
 (* One Operator Keeper with one guest, whose Owner runs the server's runner.
@@ -66,7 +67,7 @@ let with_keeper f =
       Fs_compat.set_fs (Eio.Stdenv.fs env);
       F.with_fixture ~base_path ~operator_keepers:[ keeper_name ]
       @@ fun fx ->
-      grant_guest fx;
+      let let_in = grant_guest fx in
       Eio.Switch.run
       @@ fun sw ->
       let state = Mcp_server.For_testing.create_state ~base_path in
@@ -100,6 +101,7 @@ let with_keeper f =
       f
         { config
         ; fx
+        ; let_in
         ; told
         ; ready
         ; real_clock = (Eio.Stdenv.clock env :> float Eio.Time.clock_ty Eio.Resource.t)
@@ -112,16 +114,19 @@ let start_turns keeper =
   |> require Keeper_owner_registry.command_error_to_string
 ;;
 
+(* Where the guest writes, and is answered. *)
+let conversation () =
+  Keeper_continuation_channel.slack_direct_message ~sender_team_id:(Some team)
+    ~direct_messages_team_id:team ~team_id:(Some team) ~channel_id:direct_message
+    ~thread_ts:(Some thread) ~user_id:guest
+  |> require Fun.id
+;;
+
 (* A message of the guest, queued as the Slack gateway queues it. Its id is
    its Slack [ts], so the same [ts] again is Slack sending it a second time.
    True when the queue had it already. *)
 let write keeper ts text =
-  let continuation_channel =
-    Keeper_continuation_channel.slack_direct_message ~sender_team_id:(Some team)
-      ~direct_messages_team_id:team ~team_id:(Some team) ~channel_id:direct_message
-      ~thread_ts:(Some thread) ~user_id:guest
-    |> require Fun.id
-  in
+  let continuation_channel = conversation () in
   let source =
     Keeper_chat_operation_payload.source_to_json ~submitted_by:guest ~thread_id:keeper_name
       ~continuation_channel
@@ -204,7 +209,7 @@ let patches_dir keeper =
 ;;
 
 let save_patch keeper ~name ?(enabled = true) ?(message = true) ?(of_keeper = keeper_name)
-    ?(by = Operator) () =
+    ?(by = Operator) ?(reviewed = false) () =
   let vouched =
     match by with
     | Operator -> "operator_authority = true"
@@ -219,6 +224,17 @@ to = "keeper:%s.in.guest_turn"
 |}
       of_keeper of_keeper
   in
+  let reviewer =
+    Printf.sprintf
+      {|[[walks]]
+id = "check"
+keeper = "%s"
+tools = []
+memory = "none"
+instructions = "Judge the answer."
+|}
+      of_keeper
+  in
   let dir = patches_dir keeper in
   Fs_compat.mkdir_p dir;
   let toml =
@@ -229,25 +245,30 @@ enabled = %b
 %s
 
 %s
+%s
 [[cables]]
 id = "answer-to-reply"
 from = "keeper:%s.out.guest_answer"
 to = "keeper:%s.in.guest_reply"
-review = ""
+review = "%s"
 |}
-      enabled vouched (if message then message_cable else "") of_keeper of_keeper
+      enabled vouched
+      (if reviewed then reviewer else "")
+      (if message then message_cable else "")
+      of_keeper of_keeper
+      (if reviewed then "check" else "")
   in
   match Fs_compat.save_file_atomic (Filename.concat dir (name ^ ".toml")) toml with
   | Ok () -> ()
   | Error detail -> fail ("the patch was not saved: " ^ detail)
 ;;
 
-(* The lines of the passage record under the message cable of [patch]. *)
-let passages keeper patch_id =
+(* The lines of the passage record under one cable of [patch]. *)
+let passages ?(cable_id = "message-to-turn") keeper patch_id =
   let ({ newest; total } : Patchbay_passage_store.cable_lines) =
     Patchbay_passage_store.cable_lines
       ~masc_root:(Workspace.masc_dir keeper.config)
-      ~now:(Unix.gettimeofday ()) ~patch_id ~cable_id:"message-to-turn" ~limit:10
+      ~now:(Unix.gettimeofday ()) ~patch_id ~cable_id ~limit:10
     |> require Fun.id
   in
   check int "every line is read" total (List.length newest);
@@ -256,12 +277,14 @@ let passages keeper patch_id =
       let receiver =
         match line.receiver with
         | Patchbay_passage.Guest_turn { keeper } -> "guest turn of " ^ keeper
+        | Patchbay_passage.Guest_reply { keeper } -> "guest reply of " ^ keeper
         | _ -> "another receiver"
       in
       let row =
         match line.outcome with
         | Patchbay_passage.Delivered { row_id = Some row_id } -> row_id
         | Patchbay_passage.Not_delivered reason -> Patchbay_passage.not_delivered_to_string reason
+        | Patchbay_passage.Refused { detail = (_ : string) } -> "refused"
         | _ -> "no row"
       in
       String.concat " "
@@ -425,6 +448,218 @@ let another_writer_s_turn_is_asked_nothing () =
        | Ok () | Error (Path.No_guest_path (_ : string)) -> false))
 ;;
 
+(* ---- the answer on its way out ---- *)
+
+let verdict fields = `Assoc (List.map (fun (name, value) -> name, `String value) fields)
+let passes = verdict [ "verdict", "pass" ]
+let blocks = verdict [ "verdict", "block"; "reason", "secret" ]
+
+(* The server's review, with a reviewer whose model reads what it is given into
+   [read] and then sends [judgement] to the verdict tool. *)
+let judged_by ?(meanwhile = fun () -> ()) ?(read = ref []) keeper judgement () =
+  let review_drive ~workspace:_ ~system_prompt:_ ~goal:_ ~tools =
+    meanwhile ();
+    match
+      List.find_opt
+        (fun (tool : Agent_core.Tool.t) ->
+          String.equal tool.Agent_core.Tool.schema.name Keeper_patch_walk_verdict.name)
+        tools
+    with
+    | None -> fail "the reviewer was not given the verdict tool"
+    | Some tool ->
+      ignore (Agent_core.Tool.execute tool judgement : Agent_core.Types.tool_result);
+      Ok Keeper_patch_walk_ending.Turn_ended
+  in
+  Ok
+    { Patchbay_walk_host.fork = (fun (_ : unit -> unit) -> fail "an answer waits for its review")
+    ; memory = (fun ~keeper:(_ : string) -> fail "this reviewer keeps no memory")
+    ; run =
+        (fun ~patch_id:_ _ ~memory:_ ~reviewer:_ ~event:_ ~record_tool_call:_ ->
+          fail "an answer starts no walk")
+    ; review_guest_answer =
+        (fun ~patch_id ~reviewer ~event ~draft ~record_tool_call ->
+          read := (event, draft) :: !read;
+          Run.For_testing.review_guest_answer ~review_drive ~reviewer
+            ~reviewer_host:(fun () ->
+              Run.For_testing.host ~name:keeper_name ~runtime_id:"fixture.runtime" ~persona:""
+                ~keeper_always_allow:false)
+            ~pool:(Run.For_testing.pool ~max_concurrent:1)
+            ~base_path:keeper.config.base_path ~config_dir:None ~patch_id ~event ~draft
+            ~record_tool_call)
+    }
+;;
+
+let nobody_judges () = fail "no walk is named for this answer"
+
+let answer : Keeper_chat_slack.outgoing_reply =
+  { text = "Tomorrow at three."; blocks = []; files = [] }
+;;
+
+(* What the adapter is told of [reply], and what the guest is told meanwhile. *)
+let asked ?(ground = nobody_judges) ?(chat_writer = Slack_turn_admission_laws.Guest)
+    ?(reply = answer) keeper =
+  let told = ref [] in
+  let release =
+    Path.release_answer ~ground ~config:keeper.config ~keeper_name ~chat_writer
+      ~operation_id:"answer-1" ~guest_message:"When do we meet?" ~route:(conversation ())
+      ~tell:(fun text -> told := text :: !told)
+  in
+  let decided =
+    match release with
+    | None -> "not asked"
+    | Some release ->
+      (match release reply with
+       | Ok () -> "goes"
+       | Error (_ : string) -> "held")
+  in
+  decided, List.rev !told
+;;
+
+let outcome = pair string (list string)
+let held_and_told = "held", [ Path.answer_not_sent_notice ]
+let answers_of keeper = passages ~cable_id:"answer-to-reply" keeper
+
+let a_guest_s_answer_goes_by_its_cable () =
+  with_keeper (fun keeper ->
+    check outcome "no patch" held_and_told (asked keeper);
+    save_patch keeper ~name:"guests" ~enabled:false ();
+    check outcome "a patch that is off" held_and_told (asked keeper);
+    save_patch keeper ~name:"guests" ();
+    check outcome "straight to the guest" ("goes", []) (asked keeper);
+    List.iter
+      (fun (who, chat_writer) ->
+        check outcome who ("not asked", []) (asked ~chat_writer keeper))
+      [ "a person the Keeper allows", Slack_turn_admission_laws.Allowed keeper.fx.admin_user_id
+      ; "one it refuses", Slack_turn_admission_laws.Refused
+      ; "one it cannot place", Slack_turn_admission_laws.Zone_unreadable
+      ; "links off", Slack_turn_admission_laws.Links_off
+      ; "no environment", Slack_turn_admission_laws.No_environment
+      ; "a turn from elsewhere", Slack_turn_admission_laws.Not_slack
+      ];
+    save_patch keeper ~name:"guests"
+      ~by:(Owner (Authz_types.User_id.to_string keeper.fx.worker_user_id)) ();
+    check outcome "a patch that may not open the Keeper" held_and_told (asked keeper);
+    check (list string) "one line for each answer that had a cable"
+      [ "guest_answer answer-1 -> guest reply of luna answer-1"
+      ; "guest_answer answer-1 -> guest reply of luna operator_patch_required"
+      ]
+      (answers_of keeper "guests"))
+;;
+
+let a_reviewed_answer_goes_only_when_it_passes () =
+  with_keeper (fun keeper ->
+    save_patch keeper ~name:"guests" ~reviewed:true ();
+    check outcome "passed" ("goes", []) (asked ~ground:(judged_by keeper passes) keeper);
+    check outcome "blocked" held_and_told (asked ~ground:(judged_by keeper blocks) keeper);
+    check outcome "no verdict the tool takes" held_and_told
+      (asked ~ground:(judged_by keeper (verdict [ "verdict", "maybe" ])) keeper);
+    check outcome "no server to review on" held_and_told
+      (asked ~ground:(fun () -> Error "no server switch takes work") keeper);
+    check (list string) "one line for each"
+      [ "guest_answer answer-1 -> guest reply of luna answer-1"
+      ; "guest_answer answer-1 -> guest reply of luna refused"
+      ; "guest_answer answer-1 -> guest reply of luna refused"
+      ; "guest_answer answer-1 -> guest reply of luna refused"
+      ]
+      (answers_of keeper "guests"))
+;;
+
+(* What the reviewer is not shown goes to the guest unread. *)
+let the_reviewer_reads_all_the_guest_would_be_shown () =
+  with_keeper (fun keeper ->
+    save_patch keeper ~name:"guests" ~reviewed:true ();
+    let block text = `Assoc [ "type", `String "section"; "text", `String text ] in
+    let file : Keeper_chat_slack.outgoing_file =
+      { filename = "plan.mp3"
+      ; title = Some "the spoken plan"
+      ; content_type = "audio/mpeg"
+      ; size_bytes = 48213
+      ; stand_in = Some (block "what the voice says")
+      }
+    in
+    let read = ref [] in
+    let ground = judged_by ~read keeper passes in
+    check outcome "with a link and a file" ("goes", [])
+      (asked ~ground ~reply:{ answer with blocks = [ block "the link" ]; files = [ file ] } keeper);
+    check outcome "files alone" ("goes", [])
+      (asked ~ground ~reply:{ text = ""; blocks = []; files = [ file ] } keeper);
+    match List.rev !read with
+    | [ (event, whole); ((_ : string), alone) ] ->
+      check string "it judges the answer to what the guest wrote" "When do we meet?" event;
+      List.iter
+        (fun (what, draft, shown) ->
+          List.iter
+            (fun part ->
+              check bool (what ^ ": " ^ part) true (Astring.String.is_infix ~affix:part draft))
+            shown)
+        [ "all of it", whole, [ "Tomorrow at three."; "the link"; "plan.mp3"; "the spoken plan"
+                              ; "audio/mpeg"; "48213"; "what the voice says" ]
+        ; "the files", alone, [ "plan.mp3"; "what the voice says" ]
+        ]
+    | [] | [ _ ] | _ :: _ :: _ :: _ -> fail "each answer is reviewed once")
+;;
+
+let a_guest_let_out_meanwhile_gets_nothing () =
+  with_keeper (fun keeper ->
+    save_patch keeper ~name:"guests" ~reviewed:true ();
+    let let_out () =
+      Authz_slack_guest.revoke keeper.fx.zone ~author:keeper.fx.admin_user_id keeper.let_in
+      |> require Authz_slack_guest.error_to_string
+    in
+    check outcome "the answer passed, and nobody is there to get it" ("held", [])
+      (asked ~ground:(judged_by ~meanwhile:let_out keeper passes) keeper);
+    check (list string) "the line says it did not go"
+      [ "guest_answer answer-1 -> guest reply of luna refused" ]
+      (answers_of keeper "guests"))
+;;
+
+(* A record the read-only log does not take stops the log, and the zone answers
+   for no one until the process starts again. The superuser writes whatever the
+   mode is. Nobody let this guest out, so they are told that no answer came. *)
+let an_answer_is_held_and_told_while_the_zone_cannot_be_read () =
+  if Unix.geteuid () = 0 then skip ();
+  with_keeper (fun keeper ->
+    save_patch keeper ~name:"guests" ~reviewed:true ();
+    let log = keeper.fx.log_path in
+    let stop_the_log () =
+      Unix.chmod log 0o400;
+      Fun.protect
+        ~finally:(fun () -> Unix.chmod log 0o600)
+        (fun () ->
+          match
+            Authz_slack_guest.revoke keeper.fx.zone ~author:keeper.fx.admin_user_id keeper.let_in
+          with
+          | Ok () -> fail "the read-only log took the revoke"
+          | Error (_ : Authz_slack_guest.error) -> ())
+    in
+    check outcome "the answer passed, and who would get it cannot be read" held_and_told
+      (asked ~ground:(judged_by ~meanwhile:stop_the_log keeper passes) keeper);
+    check (list string) "the line says it did not go"
+      [ "guest_answer answer-1 -> guest reply of luna refused" ]
+      (answers_of keeper "guests"))
+;;
+
+(* The Patchbay shows why an answer did not go. A zone that could not be read
+   is for the operator to mend, and a guest let out is not. *)
+let a_zone_that_cannot_be_read_is_not_a_guest_let_out () =
+  with_keeper (fun keeper ->
+    save_patch keeper ~name:"guests" ();
+    let refused_for standing =
+      match
+        Patchbay_runtime.follow_guest_answer ~ground:nobody_judges ~config:keeper.config
+          ~keeper_name ~operation_id:"answer-1" ~event:"When do we meet?"
+          ~draft:"Tomorrow at three." ~standing:(fun () -> standing)
+      with
+      | Error (Patchbay_runtime.Guest_answer_refused refusal) -> refusal
+      | Error (Patchbay_runtime.Guest_answer_path_shut _) | Ok () ->
+        fail "the answer was not refused at the send"
+    in
+    check bool "let out" true
+      (refused_for Patchbay_runtime.Guest_let_out = Patchbay_runtime.Guest_not_receiving);
+    check bool "not read" true
+      (refused_for Patchbay_runtime.Guest_unread = Patchbay_runtime.Guest_standing_unread))
+;;
+
 (* ---- the patch made when a guest is let in ---- *)
 
 let stored keeper =
@@ -543,6 +778,19 @@ let () =
             a_turn_that_goes_on_is_asked_again_and_leaves_no_line
         ; test_case "another writer's turn is asked nothing" `Quick
             another_writer_s_turn_is_asked_nothing
+        ] )
+    ; ( "answer"
+      , [ test_case "a guest's answer goes by its cable" `Quick a_guest_s_answer_goes_by_its_cable
+        ; test_case "a reviewed answer goes only when it passes" `Quick
+            a_reviewed_answer_goes_only_when_it_passes
+        ; test_case "the reviewer reads all the guest would be shown" `Quick
+            the_reviewer_reads_all_the_guest_would_be_shown
+        ; test_case "a guest let out meanwhile gets nothing" `Quick
+            a_guest_let_out_meanwhile_gets_nothing
+        ; test_case "an answer is held, and the guest told, while the zone cannot be read"
+            `Quick an_answer_is_held_and_told_while_the_zone_cannot_be_read
+        ; test_case "a zone that cannot be read is not a guest let out" `Quick
+            a_zone_that_cannot_be_read_is_not_a_guest_let_out
         ] )
     ; ( "patch"
       , [ test_case "a Keeper without a path gets the template's" `Quick

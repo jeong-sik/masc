@@ -3,7 +3,7 @@ rfc: "a-slack-guest-speaks-in-the-keepers-chat-queue"
 title: "Slack 손님의 말도 Keeper 채팅 큐로 들어간다"
 status: Draft
 created: 2026-12-21
-updated: 2026-12-21
+updated: 2026-12-22
 author: claude
 related: ["a-keeper-answers-its-slack-guests", "a-keeper-uses-slack-to-the-full", "a-turn-that-read-others-text-asks-before-acting-outward", "a-patch-cable-runs-a-named-keeper-walk"]
 ---
@@ -209,7 +209,7 @@ type person =
     - 나머지 `match` 는 모두 `Person_keeper_turn` 과 같은 무리에 둔다. `Guest_walk` 자리를 이름만 바꾸면 틀린다: 턴 주인 판정(`keeper_agent_run.ml:697-706`)이 거절하고, 입력 짝(`walk_input_pairing`, `keeper_turn_driver.ml:2526-2545`)이 Slack 손님 출처만 받는다. 실패 기록(:1372-1383), 이어짐(:2761-2767), `fresh_walk_of`(:307-315), masc 도구, 내장 도구 등급, 예비 lane, 좌석도 `Person_keeper_turn` 을 따른다.
   - 운영 Keeper `Run ()`·`Run_guest_turn`: 지금처럼 `Fleet_keeper_turn`. 둘의 차이는 말한 사람 종류(§3.2)뿐이다.
 - 거절된 말은 operation 실패라 ❌ 만 달린다. 안내는 없다. 기다리는 사이 연결이 풀린 주인의 말이 지금 받는 대우와 같다.
-- 승인 버튼은 지금처럼 손님이 누르지 못한다(`presser_of_decision`, `server_slack_sender_gate.ml:417-427`). 손님 턴의 승인과 `masc_ask` 질문은 주인이 대시보드에서 푼다. 손님 잭 RFC 의 J4 부터 승인 버튼은 손님 대화에 뜨지 않는다.
+- 승인 버튼은 지금처럼 손님이 누르지 못한다(`presser_of_decision`, `server_slack_sender_gate.ml:417-427`). 손님 턴의 승인과 `masc_ask` 질문은 주인이 대시보드에서 푼다. 승인 버튼은 손님 대화에 뜨지 않는다(손님 잭 RFC §3.5).
 - Rocq 가 덮는 것은 이 판정뿐이다. 판정 입력을 만드는 배관(게이트웨이, 자리, 이름, 반응)은 §6 의 시험과 운영 실측이 덮는다.
 
 ### 3.5 손님을 등록할 때 이름을 적는다
@@ -278,7 +278,7 @@ type person =
   - 운영 Keeper 의 위임·배포 승인처럼 안내문으로만 지키던 규칙도 손님 턴에서는 Patchbay 규칙이 막는다(§4). 프롬프트에 손님 규칙을 더하지 않는다.
 - 운영 Keeper 의 손님 턴은 운영 턴이라 Keeper 기억을 읽고(`keeper_agent_run.ml:991-992`), 막히면 예비 lane 으로 넘친다(`keeper_turn_driver.ml:364-368`).
 - 손님이 올린 파일도 도구가 있는 턴에 들어간다.
-- 손님 턴의 `masc_ask` 질문과 승인은 손님이 누르지 못한다. 주인이 대시보드에서 푼다(§3.4). 손님 잭 RFC 의 J4 전까지는 승인 버튼이 모델이 쓴 인자와 함께 손님 DM 에 뜬다.
+- 손님 턴의 `masc_ask` 질문과 승인은 손님이 누르지 못한다. 주인이 대시보드에서 푼다(§3.4).
 - 운영 Keeper 의 손님 턴이 `masc_ask` 로 묻고 주인이 대시보드에서 답하면, 자율 턴이 손님 대화의 continuation 으로 깬다(`lib/mcp_tool_runtime_ask.ml:119-137`). 그 턴은 판정하지 않는다(§3.4). 말한 사람은 `Host_prompt`(`Autonomous_wake`, `keeper_unified_prompt.ml:867-875`)라 `guest` 가 아니다. 도구를 다 쓴다. 답을 고른 사람이 주인이라 받아들인다. 손님 잭 RFC 의 J4 부터 그 턴은 손님에게 답하지 않고, 결과는 운영자 화면에 남는다(그 RFC §3.5).
   - 손님 거르기 RFC(§4)는 이 턴을 `speaker=guest` 로 찾지 못한다. 세션 글쓴이(그 대화에 손님 글이 들었다는 사실)로 맞춰야 한다.
 - 손님 턴은 Keeper 큐에 쌓인 사건 줄을 읽는다. 패치의 `Wake_carry` 줄은 다음에 열리는 턴을 기다리고(`patchbay_runtime.mli:248-254`), 그 턴이 손님 턴일 수 있다. 대화를 이어받는 것과 같은 값이다.

@@ -3544,7 +3544,8 @@ let operation_executor ~state ~clock ~turn_reactions : Keeper_owner.operation_ex
                       ~external_message_id:operation_payload.source.external_message_id
                       ~prompt:payload.message
                   in
-                  (* Every Operator Keeper turn offers the buttons; the
+                  (* Every Operator Keeper turn offers the buttons, except a
+                     guest's, whose [release_reply] keeps them out; the
                      gateway lets only a presser the sender gate admits
                      settle them, so no trigger policy names an approver. *)
                   let interactive_tool_approval =
@@ -3553,8 +3554,18 @@ let operation_executor ~state ~clock ~turn_reactions : Keeper_owner.operation_ex
                       ~scope:Keeper_access_scope.Private_mutate
                       ~keeper:keeper_name
                   in
+                  let release_reply =
+                    let config = Mcp_server.workspace_config state in
+                    Server_slack_guest_path.release_answer
+                      ~ground:(fun () -> Patchbay_walk_host.live_ground ~config)
+                      ~config ~keeper_name ~chat_writer ~operation_id
+                      ~guest_message:payload.message
+                      ~route:operation_payload.source.continuation_channel
+                      ~tell:(Server_slack_turn_reactions.tell turn_reactions ~keeper_name operation)
+                  in
                   fork_adapter (fun () ->
                     Keeper_chat_slack.adapter_loop
+                      ~release_reply
                       ~on_visible_reply:(observe_reply
                         (External_activity_capture.post_channel `Slack ~channel_id
                            (Some operation_payload.source.continuation_channel)))

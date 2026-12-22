@@ -54,7 +54,8 @@ let turn_end (envelope : Patchbay_signal.trigger_envelope) =
   | Patchbay_signal.Board_comment_published
   | Patchbay_signal.Board_upvoted | Patchbay_signal.Fusion_settled
   | Patchbay_signal.Fusion_degraded | Patchbay_signal.Walk_ended _
-  | Patchbay_signal.Check_ended _ | Patchbay_signal.Guest_message ->
+  | Patchbay_signal.Check_ended _ | Patchbay_signal.Guest_message
+  | Patchbay_signal.Guest_answer ->
       None
 
 let compare_receiver a b =

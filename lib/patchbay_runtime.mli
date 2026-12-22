@@ -388,6 +388,55 @@ val follow_guest_message :
     passes none, since its messages went through when it opened. With no cable
     of an enabled patch there is nothing to write a line on. *)
 
+(** Why the end of a guest's answer cable did not take the answer. *)
+type guest_answer_refusal =
+  | Review_blocked of Patch_walk_laws.block_reason
+      (** The walk the cable names read the answer and blocked it. *)
+  | Review_failed of Patch_walk_laws.failure
+      (** That walk gave no verdict on it, or could not run. *)
+  | Guest_not_receiving
+      (** Whoever wrote is no longer let in to the Keeper. *)
+  | Guest_standing_unread
+      (** Whether they are still let in could not be read. *)
+
+(** Why an answer does not go to the guest who asked. *)
+type guest_answer_held =
+  | Guest_answer_path_shut of guest_path_shut
+  | Guest_answer_refused of guest_answer_refusal
+
+(** Whether whoever wrote may hear the Keeper, as one read of the accounts
+    says for the moment it is made. *)
+type guest_standing =
+  | Guest_let_in
+  | Guest_let_out
+  | Guest_unread
+
+val follow_guest_answer :
+  ground:(unit -> (Patchbay_walk_host.ground, string) result) ->
+  config:Workspace.config ->
+  keeper_name:string ->
+  operation_id:string ->
+  event:string ->
+  draft:string ->
+  standing:(unit -> guest_standing) ->
+  (unit, guest_answer_held) result
+(** Follows the cable out of [keeper:<keeper_name>.out.guest_answer] for the
+    answer of the turn that ran [operation_id], in the patches as they stand
+    when the answer comes (§3.5). [Ok ()] is the only leave to send it, and
+    nothing is sent here.
+
+    When the cable names a walk, {!Patchbay_walk_host.guest_answer} asks it
+    about [draft], the answer to [event], in the caller's fiber. [standing] is
+    asked last, right before [Ok ()], because the guest may have been let out
+    meanwhile, and only [Guest_let_in] lets the answer go. A patch saved while
+    the walk reads is for the next answer.
+
+    The passage record of the cable gets one line once that is settled, with
+    the reason and nothing of the answer. A shut path has no cable to write it
+    on, unless its patch does not vouch for the Keeper now. A review that is
+    cancelled leaves no line: the turn was stopped, and its answer is no
+    longer to go. *)
+
 val keeper_receiver : string -> string Patchbay_loop_laws.Recipients.receiver
 (** Whose Keeper the name is, for a patch that is being saved
     ({!Patchbay_toml.authorize_write}). Each call reads the accounts. *)

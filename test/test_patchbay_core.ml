@@ -907,14 +907,27 @@ let test_signal_tool_and_bidirectional_addon_jacks () =
   Alcotest.(check bool)
     "Out_all matches Tool_succeeded" true
     (Patchbay_signal.out_port_matches_fact Patchbay_first_class.Out_all f_ok);
-  (* A guest's message leaves its Keeper on the guest path alone. *)
-  Alcotest.(check (pair bool bool))
-    "a guest's message is heard on its own jack and not on Out_all"
-    (true, false)
-    ( Patchbay_signal.out_port_matches_fact Patchbay_first_class.Out_guest_message
-        Patchbay_signal.Guest_message,
-      Patchbay_signal.out_port_matches_fact Patchbay_first_class.Out_all
+  (* A guest's message and its answer leave their Keeper on the guest path
+     alone. *)
+  List.iter
+    (fun (label, jack, fact) ->
+      Alcotest.(check (pair bool bool))
+        (label ^ " is heard on its own jack and not on Out_all")
+        (true, false)
+        ( Patchbay_signal.out_port_matches_fact jack fact,
+          Patchbay_signal.out_port_matches_fact Patchbay_first_class.Out_all fact ))
+    [
+      ( "a guest's message",
+        Patchbay_first_class.Out_guest_message,
         Patchbay_signal.Guest_message );
+      ( "an answer to a guest",
+        Patchbay_first_class.Out_guest_answer { review = None },
+        Patchbay_signal.Guest_answer );
+      ( "an answer to a guest that a walk reviews",
+        Patchbay_first_class.Out_guest_answer
+          { review = Some (Result.get_ok (Patchbay_first_class.validate_slug "check")) },
+        Patchbay_signal.Guest_answer );
+    ];
   let tool_filter = Patchbay_signal.Filter_tool_name "masc_transition" in
   Alcotest.(check bool)
     "Filter_tool_name matches Tool_called" true
@@ -4052,6 +4065,7 @@ let fact_samples : Patchbay_signal.trigger_fact list =
       Walk_ended (Walk_blocked Patch_walk_laws.Secret);
       Walk_ended (Walk_failed Patch_walk_laws.Walk_error);
       Guest_message;
+      Guest_answer;
     ]
   @
   let named step rest = Failure_progress_laws.Items (step, rest) in
@@ -4097,8 +4111,9 @@ let fact_constructor_rank : Patchbay_signal.trigger_fact -> int = function
   | Patchbay_signal.Walk_ended _ -> 20
   | Patchbay_signal.Check_ended _ -> 21
   | Patchbay_signal.Guest_message -> 22
+  | Patchbay_signal.Guest_answer -> 23
 
-let fact_constructor_count = 23
+let fact_constructor_count = 24
 
 let test_every_fact_constructor_has_a_sample () =
   Alcotest.(check (list int))

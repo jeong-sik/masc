@@ -124,6 +124,7 @@ type trigger_fact =
   | Walk_ended of walk_ending
   | Check_ended of { check : FC.slug; ending : Keeper_check_ending.Event.t }
   | Guest_message
+  | Guest_answer
 
 let check_port : Keeper_check_ending.Event.t -> FC.out_port = function
   | Passed -> FC.Out_check_passed
@@ -155,7 +156,8 @@ let schedule_tick_of_fact = function
   | Fusion_degraded
   | Walk_ended _
   | Check_ended _
-  | Guest_message ->
+  | Guest_message
+  | Guest_answer ->
       None
 
 let trigger_fact_to_string = function
@@ -189,6 +191,7 @@ let trigger_fact_to_string = function
   | Check_ended { check; ending } ->
       FC.out_port_to_string (check_port ending) ^ ":" ^ FC.slug_to_string check
   | Guest_message -> "guest_message"
+  | Guest_answer -> "guest_answer"
 
 type trigger_envelope = {
   event_id : string;
@@ -375,13 +378,16 @@ let out_ports_of_fact = function
       [ FC.Out_walk_failed ]
   | Check_ended { check = _; ending } -> [ check_port ending ]
   | Guest_message -> [ FC.Out_guest_message ]
+  | Guest_answer -> [ FC.Out_guest_answer { review = None } ]
 
-(* [out.all] does not hear a fact of a guest jack, so a guest's message
-   reaches no cable but its own even when someone hands it to the engine. *)
+(* [out.all] does not hear a fact of a guest jack, so a guest's message and
+   its answer reach no cable but their own even when someone hands one to the
+   engine. *)
 let out_port_matches_fact port fact =
   let ports = out_ports_of_fact fact in
   let on_guest_jack = List.exists FC.is_guest_source ports in
-  List.exists (FC.equal_out_port port) ports
+  (* The reviewer a guest answer's cable names is no part of its jack. *)
+  List.exists (FC.equal_out_port (FC.port_as_written port)) ports
   || (FC.equal_out_port port FC.Out_all && not on_guest_jack)
 
 let dedup_addrs addrs =
@@ -436,7 +442,7 @@ let heard_fact_class = function
   | Addon_output_committed _ | Addon_action_completed _ | Schedule_tick _
   | Group_all_idle | Board_post_published | Board_comment_published
   | Board_upvoted | Fusion_settled | Fusion_degraded | Walk_ended _
-  | Guest_message ->
+  | Guest_message | Guest_answer ->
       Patchbay_heard_at_laws.FK_Other
 ;;
 
@@ -454,7 +460,7 @@ let heard_keeper_ref (env : trigger_envelope) =
       | Group_all_idle
       | Board_post_published | Board_comment_published | Board_upvoted
       | Fusion_settled | Fusion_degraded | Walk_ended _ | Check_ended _
-      | Guest_message ->
+      | Guest_message | Guest_answer ->
           None)
   | FC.Mod_group _ -> (
       match env.fact with
@@ -467,7 +473,8 @@ let heard_keeper_ref (env : trigger_envelope) =
       | Addon_output_committed _ | Addon_action_completed _ | Schedule_tick _
       | Group_all_idle
       | Board_post_published | Board_comment_published | Board_upvoted
-      | Fusion_settled | Fusion_degraded | Walk_ended _ | Guest_message ->
+      | Fusion_settled | Fusion_degraded | Walk_ended _ | Guest_message
+      | Guest_answer ->
           None)
   | FC.Mod_goal _ | FC.Mod_board _ | FC.Mod_schedule _ | FC.Mod_keeper _
   | FC.Mod_fusion _
@@ -536,7 +543,7 @@ let filter_matches_envelope filter (env : trigger_envelope) =
       | Addon_action_completed _ | Schedule_tick _ | Group_all_idle
       | Board_post_published | Board_comment_published | Board_upvoted
       | Fusion_settled | Fusion_degraded | Walk_ended _ | Check_ended _
-      | Guest_message ->
+      | Guest_message | Guest_answer ->
           false)
   | Filter_tool_name expected -> (
       match env.fact with
@@ -552,7 +559,7 @@ let filter_matches_envelope filter (env : trigger_envelope) =
       | Group_all_idle
       | Board_post_published | Board_comment_published | Board_upvoted
       | Fusion_settled | Fusion_degraded | Walk_ended _ | Check_ended _
-      | Guest_message ->
+      | Guest_message | Guest_answer ->
           false)
   | Filter_goal_id expected ->
       List.exists

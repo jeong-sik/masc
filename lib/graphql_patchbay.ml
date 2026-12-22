@@ -275,7 +275,8 @@ let passage_line_outcome_name = function
 let passage_line_keeper (line : Patchbay_passage.t) =
   match line.receiver with
   | Patchbay_passage.Keeper { name; wake = _ }
-  | Patchbay_passage.Guest_turn { keeper = name } ->
+  | Patchbay_passage.Guest_turn { keeper = name }
+  | Patchbay_passage.Guest_reply { keeper = name } ->
       Some name
   | Patchbay_passage.Addon_refresh _
   | Patchbay_passage.Addon_act _
@@ -995,6 +996,7 @@ let line_in_queue (passages : passages) (line : Patchbay_passage.t) =
   | Patchbay_passage.Fusion _
   | Patchbay_passage.Walk _
   | Patchbay_passage.Guest_turn _
+  | Patchbay_passage.Guest_reply _
   | Patchbay_passage.Cable_end _ ->
       None
   | Patchbay_passage.Keeper { name; wake = _ } -> (

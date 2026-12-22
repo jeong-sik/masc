@@ -40,10 +40,10 @@ val with_delivery_mutex : config -> (unit -> 'a) -> 'a
 (** Local admission for retention, which independently checks the marker
     and the identity and bytes of the old document before removal. *)
 
-val create_receipt :
+val create_document :
   config -> string -> Yojson.Safe.t -> (Workspace_utils_ops.write_json_commit, string) result
-(** Restore a missing receipt while holding the delivery lock. A competing
-    receipt is never a replacement target. *)
+(** Recreate a missing document under the delivery lock. A competing
+    document is never a replacement target. *)
 
 val filename : string -> string
 val file : config -> string -> string
@@ -58,6 +58,17 @@ type entry = (Masc_domain.message, rejection * string) result
 
 val message_file : config -> Masc_domain.message -> string
 
+val bind_exact :
+  config -> source:[ `Marker | `Receipt ] -> Masc_domain.message ->
+  (Masc_domain.message * Workspace_utils.write_json_commit, string) result
+(** Bind a matching legacy retry under the delivery lock. Keep the original
+    envelope, including any owner established before the interruption. *)
+
+val restore_marker :
+  config -> Masc_domain.message -> (Workspace_utils.write_json_commit, string) result
+(** Recreate a missing marker from a unique pending receipt with a known
+    Keeper. Never infer a prior assignment from today's alias registry. *)
+
 val pending_owner :
   config -> request_id:string ->
   (Masc_domain.message * [ `Assigned of Keeper_id.Keeper_name.t
@@ -70,11 +81,6 @@ val pending_owner :
 val receipt_owner :
   config -> request_id:string -> seq:int -> from_agent:string ->
   (Keeper_id.Keeper_name.t option, string) result
-
-val rewrite_routing :
-  config -> string -> before:Masc_domain.message -> after:Masc_domain.message ->
-  (Workspace_utils.write_json_commit, string) result
-(** Change only routing in the observed stored envelope under the delivery lock. *)
 
 val settle :
   config -> Masc_domain.message -> Masc_domain.message_mention_delivery ->

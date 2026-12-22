@@ -140,7 +140,7 @@ let without_owner = function
   | `Assoc fields -> `Assoc (List.remove_assoc owner_key fields)
   | _ -> invalid_arg "workspace assignment"
 
-let create_receipt config path json =
+let create_document config path json =
   let* owner = assignment json in
   match config.backend, key_of_path config path with
   | _, None -> Error "message has no storage key"
@@ -385,13 +385,6 @@ let update_field key value = function
   | `Assoc fields -> `Assoc ((key, value) :: List.remove_assoc key fields)
   | _ -> invalid_arg "workspace message envelope"
 
-let rewrite_routing config path ~(before : Masc_domain.message) ~(after : Masc_domain.message) =
-  let* current, envelope = read_receipt config path in
-  let* () =
-    if current = before then Ok () else Error "workspace message changed before routing update" in
-  let routing = Yojson.Safe.Util.member "routing" (Masc_domain.message_to_yojson after) in
-  commit_document ~previous:envelope config path (update_field "routing" routing envelope)
-
 let with_status status =
   update_field "mention_delivery" (Masc_domain.message_mention_delivery_to_yojson status)
 
@@ -405,6 +398,8 @@ let settle config (message : Masc_domain.message) status =
 (* Failure after the Memory key has advanced must be repeatable. Before
    appending to chat, repair only a missing or still-unassigned mirror of
    the same request. An already verified projection requires no write. *)
+let with_owner owner = update_field owner_key (`String (Name.to_string owner))
+
 let bind config path json owner =
   let* previous = assignment json in
   match previous, config.backend with
@@ -413,16 +408,69 @@ let bind config path json owner =
   | Some _, Memory _ ->
       repair_mirror ~previous:(without_owner json) path json
   | None, _ ->
-      let bound = update_field owner_key (`String (Name.to_string owner)) json in
+      let bound = with_owner owner json in
       let* written = commit_document ~previous:json config path bound in
       match written.mirror_error with None -> Ok () | Some detail -> Error detail
+
+(* Assignment commits to the marker first. Only that direction of
+   interruption can be repaired without making a new routing decision. *)
+let recorded_owner source receipt =
+  let* owner = assignment source in
+  let* projected = assignment receipt in
+  match projected with
+  | None -> Ok owner
+  | Some _ when owner = projected -> Ok owner
+  | Some _ -> Error "disputed assigned Keeper"
+
+let check_destination (message : Masc_domain.message) owner =
+  match message.mention with
+  | None -> Error "missing exact Keeper"
+  | Some target ->
+      let* keeper = Name.of_string target in
+      if Option.for_all ((=) keeper) owner then Ok ()
+      else Error "the assigned Keeper differs from the requested Keeper"
+
+let restore_marker config (message : Masc_domain.message) =
+  let* current, envelope = read_receipt config (message_file config message) in
+  if current <> message || current.mention_delivery <> Mention_pending
+     || Option.is_none message.mention then Error "expected the original pending request"
+  else
+    let* owner = assignment envelope in
+    let* () = match message.routing, owner with
+      | Exact_keeper, _ -> check_destination message owner
+      | (Resolve_mentions _ | Routing_unrecorded), Some _ -> Ok ()
+      | (Resolve_mentions _ | Routing_unrecorded), None ->
+          Error "no recorded Keeper for the lost outbox marker" in
+    create_document config (file config message.request_id) envelope
+
+let bind_exact config ~source (message : Masc_domain.message) =
+  let request_id = message.request_id in
+  let* path, current, previous, owner = match source with
+    | `Marker ->
+        let* row = read_outbox_document config ~request_id in
+        let* marker, envelope = Option.to_result ~none:"missing pending mention" row in
+        let+ owner = assignment envelope in
+        file config request_id, marker, envelope, owner
+    | `Receipt ->
+        let* _, marker, committed, receipt = read_pair config ~request_id in
+        let+ owner = recorded_owner marker receipt in
+        message_file config committed, committed, receipt, owner in
+  if current <> message || current.routing <> Routing_unrecorded
+     || current.mention_delivery <> Mention_pending || current.sender_origin <> None
+  then Error "expected the same unrouted pending message"
+  else
+    let* () = check_destination message owner in
+    let bound = {message with routing = Exact_keeper} in
+    let routing = Yojson.Safe.Util.member "routing" (Masc_domain.message_to_yojson bound) in
+    let envelope = match owner with None -> previous | Some name -> with_owner name previous in
+    let+ written = commit_document ~previous config path (update_field "routing" routing envelope) in
+    bound, written
 
 let pending_owner config ~request_id =
   let* _ = Workspace_request_id.of_string request_id in
   let* initial = read_pair config ~request_id in
   let marker, source, committed, receipt = initial in
-  let* owner = assignment source in
-  let* projected = assignment receipt in
+  let* owner = recorded_owner source receipt in
   let assign owner =
     let* current = read_pair config ~request_id in
     if current <> initial then Error "pending mention changed during resolution"
@@ -432,12 +480,15 @@ let pending_owner config ~request_id =
   in
   if committed.mention_delivery <> Mention_pending || marker.mention_delivery <> Mention_pending
   then Error "expected pending mention"
-  else match owner, projected with
-    | None, None -> Ok (committed, `Assign assign)
-    | Some name, (None | Some _) when Option.for_all ((=) name) projected ->
+  else
+    let* () = match committed.routing with
+      | Exact_keeper -> check_destination committed owner
+      | Resolve_mentions _ | Routing_unrecorded -> Ok () in
+    match owner with
+    | None -> Ok (committed, `Assign assign)
+    | Some name ->
         let+ () = assign name in
         committed, `Assigned name
-    | None, Some _ | Some _, _ -> Error "disputed assigned Keeper"
 
 let remove_settled config (message : Masc_domain.message) =
   let path = message_file config message in

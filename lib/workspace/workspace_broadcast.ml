@@ -323,16 +323,18 @@ let mention_outbox_quarantine_dir config =
 
 let mention_outbox_file = Store.file
 
+let observe_marker_commit (message : Masc_domain.message) ({mirror_error} : write_json_commit) =
+  Option.iter
+    (fun detail ->
+       Log.Misc.warn
+         "workspace mention outbox mirror write failed request_id=%s: %s"
+         message.request_id detail)
+    mirror_error
+
 let write_outbox_marker config message =
   let path = mention_outbox_file config message.Masc_domain.request_id in
   write_json_commit_result config path (message_to_yojson message)
-  |> Result.map (fun { mirror_error } ->
-    Option.iter
-      (fun detail ->
-         Log.Misc.warn
-           "workspace mention outbox mirror write failed request_id=%s: %s"
-           message.request_id detail)
-      mirror_error)
+  |> Result.map (observe_marker_commit message)
 
 let durable_delivery_status = function
   | Passive -> Mention_passive
@@ -563,18 +565,15 @@ let read_claim config ~request_id = function
           then Ok (Some message)
           else Error (Committed_message_corrupt "committed Broadcast filename and content disagree")
 
-let record_mention_row write config message json =
-  match write config (message_file config message) json with
-  | Error detail -> Error detail
-  | Ok { mirror_error } ->
-    Option.iter
-      (fun detail ->
-         Log.Misc.warn
-           "workspace mention recovery rematerialization mirror failed request_id=%s: %s"
-           message.request_id detail)
-      mirror_error;
-    notify_workspace_message_mutation config message;
-    Ok message
+let record_mention_commit config (message : Masc_domain.message) ({mirror_error} : write_json_commit) =
+  Option.iter
+    (fun detail ->
+       Log.Misc.warn
+         "workspace mention recovery rematerialization mirror failed request_id=%s: %s"
+         message.request_id detail)
+    mirror_error;
+  notify_workspace_message_mutation config message;
+  message
 
 (* An ambiguous alias has no selected Keeper. It still orders later uses of
    that address, but cannot hold a producer's exact Keeper of the same name.
@@ -668,7 +667,8 @@ let reconcile_pending_mentions_unlocked ?before config =
                         |> Result.map_error (fun detail -> Committed_message_corrupt detail) in
                       message
                   | None ->
-                      record_mention_row Store.create_receipt config marker envelope
+                      Store.create_document config (message_file config marker) envelope
+                      |> Result.map (record_mention_commit config marker)
                       |> Result.map_error (fun detail -> Committed_message_unavailable detail))
              | Ok (Some _) | Ok None ->
                  Error (Committed_message_unavailable "outbox changed during recovery")
@@ -1134,6 +1134,10 @@ type keeper_delivery =
 
 let confirm_replay_marker config (message : Masc_domain.message) =
   match Store.read_outbox config ~request_id:message.request_id with
+  | Ok None when message.mention_delivery = Mention_pending ->
+      Store.restore_marker config message
+      |> Result.map (observe_marker_commit message)
+      |> Result.map_error (fun detail -> Broadcast_dependency_unavailable detail)
   | Ok None -> Ok ()
   | Ok (Some marker) when Store.same_submission ~marker ~committed:message ->
       Store.confirm_assignment config message
@@ -1175,22 +1179,14 @@ let broadcast_once_internal ?explicit_mention ?(fleet_delivery=Immediate_fleet) 
       match current with
       | Some (Committed_broadcast (m, delivery)) when needs_route current ->
         let* () = confirm_replay_marker config m in
-        let bound = {m with routing} in
-        let rewrite config path _ = Store.rewrite_routing config path ~before:m ~after:bound in
-        let* updated = record_mention_row rewrite config bound (message_to_yojson bound)
+        let* bound, written = Store.bind_exact config ~source:`Receipt m
           |> Result.map_error unavailable in
+        let updated = record_mention_commit config bound written in
         Ok (Some (Committed_broadcast (updated, {delivery with routing})))
       | Some (Deferred_outbox (m, delivery)) when needs_route current ->
-        let updated = {m with routing} in
-        let path = mention_outbox_file config m.request_id in
-        let* { mirror_error } =
-          Store.rewrite_routing config path ~before:m ~after:updated |> Result.map_error unavailable in
-        Option.iter
-          (fun detail ->
-             Log.Misc.warn
-               "workspace mention outbox mirror write failed request_id=%s: %s"
-               m.request_id detail)
-          mirror_error;
+        let* updated, written = Store.bind_exact config ~source:`Marker m
+          |> Result.map_error unavailable in
+        observe_marker_commit updated written;
         Ok (Some (Deferred_outbox (updated, {delivery with routing})))
       | Some (Committed_broadcast _ | Deferred_outbox _) | None -> Ok current
   in

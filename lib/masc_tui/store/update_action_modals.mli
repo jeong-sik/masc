@@ -50,13 +50,3 @@ val open_harness_overrule_for_selected :
   now:Clock.Mono.t -> Model.t -> Model.t * Cmd.t list
 
 val open_connector_form_populated : Model.t -> Model.t * Cmd.t list
-
-val open_setup_account_key_modal :
-  Model.t -> ?integration_default:string -> ?expected_scope_id:string ->
-  unit -> Model.t * Cmd.t list
-(** The admin Setup API key form ([/api/v1/setup/credential]), its provider
-    field filled with [integration_default]. Opened from the account overlay,
-    it returns there. *)
-
-val open_setup_login_modal :
-  Model.t -> ?integration_default:string -> unit -> Model.t * Cmd.t list

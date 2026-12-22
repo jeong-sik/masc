@@ -647,46 +647,6 @@ let submit_inline_modal ~now (m : Model.t) =
                       req = Cmd.Put_wiki_page { page = slug; request };
                     };
                 ] )
-          | Nav.Setup_account_key_form -> (
-              let integration_id =
-                String.trim
-                  (Model.modal_field_value ~key:"setup_key_integration" modal)
-              in
-              let key =
-                String.trim (Model.modal_field_value ~key:"setup_key_secret" modal)
-              in
-              match Observed.to_option m.runtime.runtime_config_raw with
-              | None ->
-                  let next, _ =
-                    set_modal_error
-                      "The settings are still being read. Press Enter again in a moment."
-                  in
-                  ( next
-                  , [
-                      Cmd.Http_get
-                        { epoch = next.epoch; req = Cmd.Get_runtime_config_raw };
-                    ] )
-              | Some meta ->
-                  ( close_with_inflight_toast
-                      ~msg:
-                        (Say.make
-                           ~ko:("API 키 등록 요청 중: " ^ integration_id)
-                           ~en:("Registering API key for " ^ integration_id))
-                      m
-                  , [
-                      Cmd.Http_post
-                        {
-                          epoch = m.epoch;
-                          req =
-                            Cmd.Post_setup_account_key
-                              {
-                                integration_id;
-                                key;
-                                source_revision = meta.source_revision;
-                                expected_scope_id = modal.setup_key_scope_id;
-                              };
-                        };
-                    ] ))
           | Nav.Github_token_form keeper ->
               let token = Model.modal_field_value ~key:"token" modal in
               let hostname_raw = Model.modal_field_value ~key:"hostname" modal in
@@ -1189,13 +1149,11 @@ let submit_inline_modal ~now (m : Model.t) =
                               };
                         };
                     ] ))
-          | Nav.Setup_login_input_form { login_id } -> (
-              (* The input goes to the route that started this login. *)
-              match Runtime_store.setup_login_owner ~login_id m.runtime with
-              | None ->
-                  set_modal_error
-                    "This login is no longer the latest one — start it again"
-              | Some owner ->
+          | Nav.Setup_login_input_form { login_id }
+            when not (Runtime_store.is_setup_login ~login_id m.runtime) ->
+              set_modal_error
+                "This login is no longer the latest one — start it again"
+          | Nav.Setup_login_input_form { login_id } ->
               let trimmed =
                 String.trim
                   (Model.modal_field_value ~key:"setup_login_input" modal)
@@ -1226,9 +1184,9 @@ let submit_inline_modal ~now (m : Model.t) =
                   Cmd.Http_post
                     {
                       epoch = m.epoch;
-                      req = Cmd.Post_setup_login_input { owner; login_id; input };
+                      req = Cmd.Post_setup_login_input { login_id; input };
                     };
-                ] ))
+                ] )
           | Nav.Keeper_control_confirm { keeper; action } -> (
               let typed = String.trim (Model.modal_field_value ~key:"confirm" modal) in
               if not (String.equal typed keeper) then
@@ -1705,35 +1663,6 @@ let submit_inline_modal ~now (m : Model.t) =
                                 };
                           };
                       ] ))
-          | Nav.Setup_login_start_form -> (
-              let integration_id =
-                String.trim
-                  (Model.modal_field_value ~key:"setup_login_integration" modal)
-              in
-              let attempt, runtime = Runtime_store.begin_setup_login m.runtime in
-                ( close_with_inflight_toast
-                    ~msg:
-                      (Say.make
-                         ~ko:("계정 로그인 시작 요청 중: " ^ integration_id)
-                         ~en:("Starting official CLI login for " ^ integration_id))
-                    { m with runtime }
-                , [
-                    Cmd.Http_post
-                      {
-                        epoch = m.epoch;
-                        req =
-                          Cmd.Post_setup_login_start
-                            {
-                              owner = Wire_runtime.Setup_login_person;
-                              attempt;
-                              integration_id;
-                              expected_scope_id = None;
-                              terminal_size =
-                                Wire_runtime.clamp_setup_login_terminal_size
-                                  ~rows:m.viewport.rows ~columns:m.viewport.cols;
-                            };
-                      };
-                  ] ))
           | Nav.Ma_provider_login_form ->
               let integration_id =
                 String.trim
@@ -1756,10 +1685,8 @@ let submit_inline_modal ~now (m : Model.t) =
                         req =
                           Cmd.Post_setup_login_start
                             {
-                              owner = Wire_runtime.Setup_login_person;
                               attempt;
                               integration_id;
-                              expected_scope_id = None;
                               terminal_size =
                                 Wire_runtime.clamp_setup_login_terminal_size
                                   ~rows:m.viewport.rows ~columns:m.viewport.cols;

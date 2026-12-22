@@ -649,8 +649,6 @@ and execute_action ~now (m : Model.t) action =
                | Nav.Goal_confirmation_proof
                | Nav.Memory_act_form
                | Nav.Wiki_edit_form
-               | Nav.Setup_account_key_form
-               | Nav.Setup_login_start_form
                | Nav.Ma_provider_login_form
                | Nav.Ma_provider_key_add_form
                | Nav.Ma_provider_key_replace_form _
@@ -1549,16 +1547,6 @@ and execute_action ~now (m : Model.t) action =
                              ~en:"Select an addon instance to invoke an action")
                           m
                       , [] ))
-                else if
-                  Nav.equal_workspace m.nav.workspace Nav.Runtime
-                  && Nav.equal_runtime_tab m.runtime.active_tab
-                       Nav.Runtime_models
-                then (
-                  match Runtime_store.active_setup_login_id m.runtime with
-                  | Some login_id ->
-                      Update_nav.open_inline_modal m
-                        (Nav.Setup_login_input_form { login_id })
-                  | None -> (m, []))
                 else if
                   Nav.equal_workspace m.nav.workspace Nav.Runtime
                   && Nav.equal_runtime_tab m.runtime.active_tab

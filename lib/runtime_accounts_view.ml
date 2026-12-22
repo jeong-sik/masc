@@ -28,6 +28,7 @@ type group =
   { scope : Runtime_quota_window.scope
   ; source : Runtime_quota_window.source
   ; runtimes : Runtime_instance.t list
+  ; credential_state : Runtime_credential_state.t
   }
 
 (* The accounts read lists the operator's accounts, each with where its
@@ -63,7 +64,9 @@ let by_scope (runtimes : Runtime_instance.t list) =
 
 (* Every configured scope, then any scope that reported and is no longer
    configured. {!operator_source} reads real paths, so it is asked once for an
-   account and not once for each of its runtimes. *)
+   account and not once for each of its runtimes. It and the credential state
+   may wait for a file; the standings do not, so one read of them after this
+   gives every account its standing at one moment. *)
 let groups_of (runtimes : Runtime_instance.t list) : group list =
   let configured = by_scope runtimes in
   let is_configured scope =
@@ -78,7 +81,16 @@ let groups_of (runtimes : Runtime_instance.t list) : group list =
   in
   List.filter_map
     (fun (scope, runtimes) ->
-       Option.map (fun source -> { scope; source; runtimes }) (operator_source scope))
+       Option.map
+         (fun source ->
+            { scope
+            ; source
+            ; runtimes
+            ; credential_state =
+                Runtime_credential_state.best
+                  (List.map Runtime_credential_state.of_runtime runtimes)
+            })
+         (operator_source scope))
     (configured @ reported_only)
 ;;
 
@@ -97,10 +109,10 @@ let providers_of (runtimes : Runtime_instance.t list) : provider_ref list =
 (* The account's standing from its runtimes' standings in this read, all read
    against the same account facts and rest. A scope with no runtime left (only
    recorded windows) has none. *)
-let standing_of ~now ~credential_state (group : group) =
+let standing_of ~now (group : group) =
   let reading =
     Runtime_standing.read_scope ~now
-      ~key_missing:(Runtime_credential_state.key_missing credential_state)
+      ~key_missing:(Runtime_credential_state.key_missing group.credential_state)
       ~scope:group.scope
   in
   let standings =
@@ -118,16 +130,13 @@ let standing_of ~now ~credential_state (group : group) =
 (* A model's standing and the usage rows it is derived from belong to
    the same provider report, even when a fresh read arrives mid-response. *)
 let account_of ~now index (group : group) : account =
-  let credential_state =
-    Runtime_credential_state.best (List.map Runtime_credential_state.of_runtime group.runtimes)
-  in
-  let standing, usage = standing_of ~now ~credential_state group in
+  let standing, usage = standing_of ~now group in
   { label = Printf.sprintf "account:%d" (index + 1)
   ; scope_id = Runtime_quota_window.scope_id group.scope
   ; scope = group.scope
   ; credential_source = group.source
   ; runtime_ids = List.map (fun (rt : Runtime_instance.t) -> rt.id) group.runtimes
-  ; credential_state
+  ; credential_state = group.credential_state
   ; providers = providers_of group.runtimes
   ; usage
   ; standing

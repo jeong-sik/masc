@@ -30,19 +30,38 @@ static void require_c_safe(value s, const char *field)
   if (!caml_string_is_c_safe(s)) caml_invalid_argument(field);
 }
 
-CAMLprim value caml_masc_owned_directory_open(value v_parent, value v_path)
+static value open_directory_at(value v_parent, value v_path, int access_mode)
 {
   CAMLparam2(v_parent, v_path);
   require_c_safe(v_path, "owned directory: path holds a NUL byte");
   char *path = caml_stat_strdup(String_val(v_path));
   int parent = Int_val(v_parent), result, saved_errno;
   caml_enter_blocking_section();
-  result = openat(parent, path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+  result = openat(parent, path, access_mode | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
   saved_errno = errno;
   caml_leave_blocking_section();
   caml_stat_free(path);
   if (result == -1) { errno = saved_errno; uerror("openat", v_path); }
   CAMLreturn(Val_int(result));
+}
+
+CAMLprim value caml_masc_owned_directory_open(value v_parent, value v_path)
+{
+  return open_directory_at(v_parent, v_path, O_RDONLY);
+}
+
+/* Opening a file by name requires search permission on its parents.
+   Directory enumeration and the existing inventory operations still use
+   readable handles. Keep the search-only walk on the same no-follow path. */
+CAMLprim value caml_masc_owned_directory_search(value v_parent, value v_path)
+{
+#if defined(O_PATH)
+  return open_directory_at(v_parent, v_path, O_PATH);
+#elif defined(O_SEARCH)
+  return open_directory_at(v_parent, v_path, O_SEARCH);
+#else
+#error "descriptor-relative traversal requires O_PATH or O_SEARCH"
+#endif
 }
 
 CAMLprim value caml_masc_owned_directory_root(value v_path)

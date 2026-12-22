@@ -1799,9 +1799,114 @@ replacement_check = {read="status", scope="channel", revision="version", tools=%
      load ~mode:"ephemeral" ~invocation:"host_context" {|["send"]|};
      load ~mode:"persistent" ~invocation:"direct" {|["send"]|}])
 
+(* Both versions are valid at every instant. During replacement a reader
+   may detect a change or read either whole version. Check stable reads at
+   both ends independently, without making an assertion about scheduling. *)
+let check_exchange left right read =
+  let exchange () = Fs_compat.exchange_paths left right in
+  check string "original package" "one" (unwrap (read ()));
+  exchange ();
+  check string "replacement package" "two" (unwrap (read ()));
+  let running = Atomic.make true in
+  let worker = Domain.spawn (fun () -> while Atomic.get running do exchange () done) in
+  Fun.protect ~finally:(fun () -> Atomic.set running false; Domain.join worker)
+    (fun () -> for _ = 1 to 100 do ignore (read ()) done);
+  ignore (unwrap (read ()))
+
+let output_file path tag =
+  write path (Printf.sprintf {|{"type":"object","properties":{"%s":{"type":"string"}},"additionalProperties":false}|} tag)
+
+let output_tag (output : Lane_addon_types.exact_output) =
+  match Yojson.Safe.Util.member "properties" output.schema with
+  | `Assoc [field, _] -> field
+  | _ -> fail "missing schema field"
+
+let with_swapped_packages ?(nested = false) load = with_directory (fun root left right ->
+  let place folder tag =
+    let folder = if nested then (
+      let child = Filename.concat folder "pkg" in Unix.mkdir child 0o700; child)
+      else folder in
+    write (Filename.concat folder "lane.toml")
+      (package ~title:tag () ^
+       "\n[world]\nexact_protocol=1\n[world.exact_outputs.sample]\nschema=\"sample.json\"\n");
+    output_file (Filename.concat folder "sample.json") tag;
+    write (Filename.concat folder "installation.toml")
+      (Printf.sprintf "id=%S\nrun_id=\"game\"\nmanifest_path=\"lane.toml\"\n%s" tag msx_binding);
+    folder
+  in
+  let packages = place left "one" in
+  ignore (place right "two");
+  check_exchange left right (fun () ->
+    Result.map (fun (pkg : Lane_addon_types.package) ->
+      match pkg.exact_outputs with
+      | [output] -> check string "schema and manifest" pkg.title (output_tag output); pkg.title
+      | _ -> fail "missing exact output") (load ~root ~packages)))
+
+let manifest_and_schema_move_together () =
+  List.iter (fun nested ->
+    with_swapped_packages ~nested (fun ~root:_ ~packages ->
+      Lane_addon_manifest.load ~path:(Filename.concat packages "lane.toml")
+      |> Result.map_error Lane_addon_manifest.error_to_string)) [false; true]
+
+let check_schema_group ~linked ~indirect () = with_directory (fun _root packages _other ->
+  let schemas = Filename.concat packages "schemas" in
+  Unix.mkdir schemas 0o700;
+  let group name tag =
+    let slot = Filename.concat schemas name in
+    let path = if linked then Filename.concat schemas tag else slot in
+    Unix.mkdir path 0o700;
+    List.iter (fun group ->
+      let dir = Filename.concat path group in
+      Unix.mkdir dir 0o700;
+      output_file (Filename.concat dir "schema.json") tag) ["x"; "y"];
+    if linked then Unix.symlink tag slot;
+    slot
+  in
+  let left = group "current" "one" and right = group "next" "two" in
+  let output name =
+    let raw = "schemas/current/" ^ name ^ "/schema.json" in
+    if not indirect then raw
+    else (
+      let leaf = name ^ ".json" in
+      Unix.symlink raw (Filename.concat packages leaf);
+      leaf)
+  in
+  let path = Filename.concat packages "lane.toml" in
+  write path (package () ^ Printf.sprintf {|
+[world]
+exact_protocol = 1
+[world.exact_outputs.x]
+schema = %S
+[world.exact_outputs.y]
+schema = %S
+|} (output "x") (output "y"));
+  check_exchange left right (fun () ->
+    Lane_addon_manifest.load ~path
+    |> Result.map_error Lane_addon_manifest.error_to_string
+    |> Result.map (fun (pkg : Lane_addon_types.package) ->
+        match pkg.exact_outputs with
+        | [x; y] ->
+            let tag = output_tag x in
+            check string "shared schema folder" tag (output_tag y);
+            tag
+        | _ -> fail "missing exact outputs")))
+
+let search_only_parent () = with_directory (fun root packages _ ->
+  let path = Filename.concat packages "lane.toml" in
+  write path (package ());
+  Unix.chmod root 0o111;
+  Fun.protect ~finally:(fun () -> Unix.chmod root 0o700) (fun () ->
+    ignore (unwrap (Lane_addon_manifest.load ~path
+      |> Result.map_error Lane_addon_manifest.error_to_string))))
+
 let () = run "Lane Add-on declarative composition"
   ["configuration",
-    [test_case "replacement checks require compatible declared tools" `Quick replacement_check_requires_declared_tools;
+    [test_case "schemas agree on their shared folder" `Quick (check_schema_group ~linked:false ~indirect:false);
+     test_case "schemas agree on a shared link" `Quick (check_schema_group ~linked:true ~indirect:false);
+     test_case "separate links agree on a shared link" `Quick (check_schema_group ~linked:true ~indirect:true);
+     test_case "reading does not require listing every parent" `Quick search_only_parent;
+     test_case "a schema belongs to the observed package" `Quick manifest_and_schema_move_together;
+     test_case "replacement checks require compatible declared tools" `Quick replacement_check_requires_declared_tools;
      test_case "webhook declaration requires the plugin's actual named Patchbay jack" `Quick webhook_connections_name_real_jacks;
      test_case "webhook package installs through normal declaration and catalog" `Quick shipped_webhook_package_and_catalog;
      test_case "camera example names the carried package" `Quick shipped_camera_package;

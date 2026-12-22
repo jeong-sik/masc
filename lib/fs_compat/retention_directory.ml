@@ -2,11 +2,8 @@ type io = { run : 'a. (unit -> 'a) -> 'a }
 let inline = { run = (fun f -> f ()) }
 type t = { fd : Unix.file_descr; mutable active : bool; io : io; path : string }
 
-external open_root : string -> Unix.file_descr = "caml_masc_owned_directory_root"
-external open_child : Unix.file_descr -> string -> Unix.file_descr
-  = "caml_masc_owned_directory_open"
-external directory_names : Unix.file_descr -> string list
-  = "caml_masc_owned_directory_names"
+module Descriptor = Directory_descriptor
+
 external remove_regular : Unix.file_descr -> string -> float option -> bool
   = "caml_masc_retention_remove_regular"
 external unlink_entry_at : Unix.file_descr -> string -> bool
@@ -44,7 +41,7 @@ let scope io path fd f =
 
 let with_child directory name f =
   leaf name;
-  match directory.io.run (fun () -> open_child (descriptor directory) name) with
+  match directory.io.run (fun () -> Descriptor.open_child (descriptor directory) name) with
   | fd -> Some (scope directory.io (Filename.concat directory.path name) fd f)
   | exception Unix.Unix_error ((Unix.ENOENT | Unix.ENOTDIR | Unix.ELOOP), _, _) -> None
 
@@ -56,16 +53,16 @@ let with_root ?(io = inline) path f =
   let rec walk directory = function
     | [] -> Some (f directory)
     | name :: rest ->
-      (match directory.io.run (fun () -> open_child (descriptor directory) name) with
+      (match directory.io.run (fun () -> Descriptor.open_child (descriptor directory) name) with
        | fd -> scope directory.io (Filename.concat directory.path name) fd
            (fun child -> walk child rest)
        | exception Unix.Unix_error (Unix.ENOENT, _, _) -> None)
   in
-  scope io "/" (io.run (fun () -> open_root "/"))
+  scope io "/" (io.run (fun () -> Descriptor.open_root "/"))
     (fun directory -> walk directory components)
 
 let names directory =
-  directory.io.run (fun () -> directory_names (descriptor directory))
+  directory.io.run (fun () -> Descriptor.names (descriptor directory))
   |> List.filter (fun name -> name <> "." && name <> "..")
 
 let fold_children directory ~init ~f =

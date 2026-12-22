@@ -601,6 +601,7 @@ class AirSignalsMixin:
             self._host_turns.clear()
             for channel in list(self._song_tasks):
                 self._drop_song(channel)
+            self.scripts.stop_recordings()
         # Close the cue gate before waiting on any subprocess. A slow local
         # monitor or standby render must not hold the playout lock.
         await self.panel_mix.stop()

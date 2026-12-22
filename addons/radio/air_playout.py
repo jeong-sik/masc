@@ -10,7 +10,7 @@ from dataclasses import replace
 from itertools import pairwise
 
 from air_playback import HeadCut, _PanelWindow, _safe_unlink
-from inputs import Refusal
+from inputs import NoAirtime, Refusal
 from models import (
     LIVE_QUEUE,
     AskState,
@@ -597,16 +597,16 @@ class AirPlayoutMixin:
                         return
                     if (cut > end and seg["kind"] == SegmentKind.TRACK
                             and self.scripts.has_pending_song_request(ch.id, seg["id"])):
-                        raise ValueError("The panel reply would cut short a listener request")
+                        raise NoAirtime("The panel reply would cut short a listener request")
                 if seg["id"] == line["id"]:
                     if cut + self._air_tick_seconds() >= end:
-                        raise ValueError("Not enough airtime for the panel turn before handover")
+                        raise NoAirtime("Not enough airtime for the panel turn before handover")
                     if not seg["is_panel"]:
                         return
                     if reserve_guest and self._scheduled_conflict(
                         seg["speaker"], ch.id, int(cut - seg["duration"]), math.ceil(cut)
                     ):
-                        raise ValueError("The reply overlaps the guest's shift on another channel")
+                        raise NoAirtime("The reply overlaps the guest's shift on another channel")
                     inserted = seg["duration"]
         if inserted is None:
             raise ValueError("Panel turn is no longer queued")
@@ -1123,6 +1123,7 @@ class AirPlayoutMixin:
         buffer = self._buffer(ch.id)
         ended = None
         reviewing_host = self.scripts.reconcile(ch.id, now)
+        self.scripts.record_approved(ch.id, now)
         tz = st.tz()
         show, slot_start, slot_end = ch.current_show(now, tz)
         stage_active = self.stage_active_fn is not None and self.stage_active_fn(ch.id, now)

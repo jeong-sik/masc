@@ -9,6 +9,20 @@ class Refusal(InvalidInput):
         self.code = code
 
 
+class SpeechUnavailable(Refusal):
+    """No engine returned audio. The words, the turn and any approval are still good."""
+
+    def __init__(self, message: str):
+        super().__init__("speech_unavailable", message)
+
+
+class NoAirtime(Refusal):
+    """The turn cannot finish in the time its programme has left."""
+
+    def __init__(self, message: str):
+        super().__init__("no_airtime", message)
+
+
 def fields(value, required=(), optional=()):
     value = object_value(value, "fields")
     missing = set(required) - value.keys()

@@ -302,7 +302,9 @@ TOOL_SPECS = {
         "For panel_report check the source and date, distinguish fact, attributed claim and commentary, "
         "then approve with verified_source=true and feedback, or return revise if unsupported. "
         "Check the revision against that feedback. On approval only, confirm an attached excerpt with its "
-        "verified_excerpt_id after verifying the source, timing and permission. Approval queues only this revision.",
+        "verified_excerpt_id after verifying the source, timing and permission. Approval queues only this revision. "
+        "If no speech engine answers, awaiting_recording=true means the approval stands and the station keeps "
+        "trying to record it. There is no need to approve it again.",
         closed({**SCRIPT_REF, "webhook_event_id": STR, "decision": {"type": "string", "enum": list(Verdict)},
                 "verified_excerpt_id": {**STR, "maxLength": 64},
                 "verified_source": BOOL,

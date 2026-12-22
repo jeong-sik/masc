@@ -97,37 +97,32 @@ let test_identity_and_walk () =
 let test_materialized_candidates () =
   let config assignment = Printf.sprintf {|
 [runtime]
-default = "host.red"
+default = "red"
 spare = "reserve"
 [runtime.assignments]
 luna = "%s"
-[runtime.lanes.writing]
-candidates = [ "host.red", "host.blue" ]
-[runtime.lanes.reserve]
-candidates = [ "host.green" ]
 [providers.host]
 display-name = "A private provider"
 protocol = "openai-compatible-http"
 endpoint = "http://127.0.0.1:1"
-[models.red]
-api-name = "red"
+[runtime.orders.red]
+steps = [{ service = "host", model = "red" }]
+[runtime.orders.writing]
+steps = [
+  { service = "host", model = "red" },
+  { service = "host", model = "blue:31b" },
+]
+[runtime.orders.reserve]
+steps = [{ service = "host", model = "green" }]
+[runtime.services.host.models.red]
 max-context = 200000
 tools-support = true
-streaming = true
-[models.blue]
-api-name = "blue:31b"
+[runtime.services.host.models."blue:31b"]
 max-context = 200000
 tools-support = true
-streaming = true
-[models.green]
-api-name = "green"
+[runtime.services.host.models.green]
 max-context = 200000
 tools-support = true
-streaming = true
-[host.red]
-is-default = true
-[host.blue]
-[host.green]
 |} assignment in
   let saved = Runtime.For_testing.snapshot () in
   let path = Filename.temp_file "model-choice" ".toml" in
@@ -148,10 +143,10 @@ is-default = true
   let changed = Choice.apply ~keeper_name preferred assigned |> require in
   let walk = Runtime.lane_walk ~keeper_name ~spill:Operator_keeper_spill changed in
   check (list string) "same fallback set with the preferred head"
-    ["host.blue"; "host.red"; "host.green"] (Runtime_lane.walk_ids walk);
+    ["host.blue-31b"; "host.red"; "host.green"] (Runtime_lane.walk_ids walk);
   check bool "no persistent edit" true
     (Runtime.same_keeper_dispatch before (Runtime.keeper_dispatch_snapshot ~keeper_name));
-  load (config "host.red");
+  load (config "red");
   check bool "a queued preference cannot outlive reassignment" true
     (Result.is_error (Choice.apply ~keeper_name preferred assigned))
 ;;

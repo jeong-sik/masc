@@ -239,7 +239,13 @@ let run installation caller tool ~arguments =
   | Keepers -> judged Auth_preview.keeper_owner caller (Auth_preview_keeper.list (state caller))
   | Keeper_create ->
     judged Auth_preview.keeper_owner caller (fun user_id ->
-      with_body [ "keeper_id" ] arguments (Auth_preview_keeper.make installation.zone user_id))
+      (* The route function refuses what is not one of its members or not a
+         string, so the arguments go to it as they came. *)
+      Auth_preview_keeper.make
+        installation.zone
+        user_id
+        ~base_path:installation.base_path
+        ~body:(Yojson.Safe.to_string (`Assoc (fields_of arguments))))
   | Keeper_assign ->
     judged Auth_preview.keeper_owner caller (fun user_id ->
       with_body [ "keeper_id"; "runtime_id" ] arguments (Auth_preview_keeper.assign installation.zone user_id))

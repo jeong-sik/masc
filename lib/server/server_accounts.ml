@@ -312,7 +312,11 @@ let preflight_operator_keepers ~base_path =
     in
     let name = Filename.remove_extension (Filename.basename path) in
     match Authz_types.Engine_name.of_string name with
-    | Ok engine_name -> Ok (engine_name :: names)
+    | Ok engine_name ->
+      Ok
+        (if Person_keeper_declaration.written_for_a_person contents
+         then names
+         else engine_name :: names)
     | Error error -> invalid (Authz_id.error_to_string error)
   in
   Result.map List.rev (List.fold_left read (Ok []) paths)
@@ -341,7 +345,7 @@ let operator_registration_error_to_string = function
   | Migration_preflight_refused error -> keeper_migration_refusal_to_string error
   | Registration_zone_refused error -> refusal_to_string error
   | Definition_not_found name ->
-    Printf.sprintf "no validated Keeper definition for %S" (Engine_name.to_string name)
+    Printf.sprintf "no validated operator Keeper definition for %S" (Engine_name.to_string name)
   | Name_owned_by_person name ->
     Printf.sprintf "Keeper engine name %S already belongs to a user" (Engine_name.to_string name)
   | Registration_body_refused error -> Authz_body.error_to_string error

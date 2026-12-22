@@ -95,9 +95,10 @@ let declared ~config ~all_names ~all_metas candidate =
 ;;
 
 (* A person's Keeper of a multi-account process is a record of the
-   authorization log: the engine does not run it, so it has no settings to
-   read above. The log names its engine name, and that name is declared (issue
-   #55858). Its owner reads what is addressed to it
+   authorization log. It has settings to read above once the engine has
+   started it from its definition, and until then only the log names it. The
+   log names its engine name, and that name is declared (issue #55858). Its
+   owner reads what is addressed to it
    ([Board_access.Workspace_member]). The log is asked only for a name no
    settings declare, at most once per write. A log that cannot be trusted
    now is not "no such Keeper": the write is refused, as for settings that

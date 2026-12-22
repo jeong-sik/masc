@@ -96,7 +96,7 @@ MCP 의 `masc_my_keeper_create` 는 권한 기록만 남기고 Keeper 정의(TOM
 그래서 이 RFC 만으로는 MCP 로 만든 Keeper 가 패치 신호를 받지 못한다.
 운영자가 정의를 써 준 개인 Keeper 만 받는다.
 MCP 로 만든 Keeper 를 엔진에 올리는 일은 [사람의 Keeper 가 엔진에서 돈다](RFC-a-persons-keeper-runs-on-the-engine.md) 의 S2·S3 가 한다.
-이 RFC 다음에 그 일을 한다.
+그 작업 뒤로 `masc_my_keeper_create` 는 정의를 같이 쓴다. 그 전에 만든 Keeper 는 같은 이름으로 다시 만들면 정의가 생긴다.
 
 ## 2. 설계
 
@@ -265,7 +265,7 @@ Definition admission {U} (same : U -> U -> bool) (standing_of : U -> standing)
 - 저장과 지우기는 `Patchbay_patch_store.save`·`delete` 를 부른다. GraphQL `savePatch`·`deletePatch` 도 이 두 함수를 부른다.
   성공하면 MCP 길이 `Patchbay` 데이터셋을 알린다. 화면이 패치를 다시 읽는다.
   store 는 알리지 않는다. GraphQL 은 저장을 IO 풀 도메인에서 돌리므로, 알림은 부른 쪽 fiber 에서 한다.
-- `undelivered_cables` 는 패치를 켜도 신호를 넣지 않을 케이블을 까닭과 함께 말한다. MCP 로 만든 Keeper 는 정의가 없을 수 있다(1.7).
+- `undelivered_cables` 는 패치를 켜도 신호를 넣지 않을 케이블을 까닭과 함께 말한다. 정의를 쓰기 전의 서버에서 MCP 로 만든 Keeper 는 정의가 없다(1.7).
   그때 저장은 성공하는데 아무 일도 일어나지 않는다. 저장은 막지 않는다.
   - 판정은 배달과 같은 두 물음이다. 엔진의 `Patchbay_engine.admission`(2.3) 다음에 Keeper 정의가 있는지 본다. 까닭 이름은 통과 기록의 것이다.
   - Keeper 의 `in.inbox` 로 가는 케이블만 본다. 그룹으로 가는 케이블은 받을 구성원을 사건마다 고르므로 저장할 때 판정하지 않는다.

@@ -3,7 +3,8 @@
 
 (** The Keeper routes of the localhost preview (plan D1-5): a person makes a
     Keeper, gives it one of their Runtimes, and lists their Keepers. The
-    records are those of {!Authz_keeper}; no Keeper TOML is written. The
+    records are those of {!Authz_keeper}, and {!make} also writes the definition
+    the engine starts the Keeper from ({!Person_keeper_declaration}). The
     preview command judges the request with {!Auth_preview.keeper_owner} and
     hands the person here. A turn of a Keeper made here runs through
     {!turn_path} (plan D2-8), which the server answers.
@@ -40,8 +41,8 @@ val conversation_path : string
     ([Server_preview_keeper_conversation.delete], plan S1b-3c). *)
 val conversation_entry_prefix : string
 
-(** A Keeper name of the Keeper grammar ({!Keeper_id.Keeper_name}), which is
-    also the name of its TOML, as an id of the log. For a name that is not
+(** A Keeper name of the Keeper grammar ({!Keeper_id.Keeper_name}) as an id of
+    the log. For a name that is not
     both, the error is the sentence that says why; a route answers it 400. *)
 val keeper_id_of : string -> (Authz_types.Keeper_id.t, string) result
 
@@ -53,16 +54,39 @@ val keeper_id_of : string -> (Authz_types.Keeper_id.t, string) result
     ({!Authz_keeper_event.readers_to_string}). *)
 val list : Authz_state.t -> Authz_types.User_id.t -> Login_routes.answer
 
+(** What a server reads of a body for {!make}: room for the longest instructions
+    however the client escapes them. *)
+val max_make_body_bytes : int
+
 (** The body is [{"keeper_id": <name>}], a name of the Keeper grammar
-    ({!Keeper_id.Keeper_name}). When new, a fresh installation-wide unique
-    {!Authz_types.Engine_name} is drawn for the Keeper: ["kp-"] and 16
-    random bytes in hex, 35 bytes, short enough to be a Board id. A 200 JSON
-    [{"keeper_id":...,"record":"made"}], or ["existing"] when the person
-    made it before. A Keeper of that name which another person made does
-    not count. ["existing"] is read in a
-    state the zone can be trusted for; a zone that cannot gets the 503 of
-    {!Login_routes.zone_uncertain}. *)
-val make : Authz_zone.t -> Authz_types.User_id.t -> body:string -> Login_routes.answer
+    ({!Keeper_id.Keeper_name}), with ["instructions"] and ["activation_mode"]
+    (["on_demand"] or ["autonomous"]) when the person chooses them. The
+    defaults are {!Person_keeper_declaration.default_instructions} and
+    {!Person_keeper_declaration.default_activation_mode}. When new, a fresh
+    installation-wide unique {!Authz_types.Engine_name} is drawn for the
+    Keeper: ["kp-"] and 16 random bytes in hex, 35 bytes, short enough to be a
+    Board id. A Keeper of that name which another person made does not count.
+
+    A 200 JSON [{"keeper_id":...,"record":...,"definition":...}]. [record] is
+    ["made"], or ["existing"] when the person made the Keeper before.
+    [definition] is ["written"], or ["existing"] when the Keeper had one with
+    every value the request chose. The engine starts the Keeper on a later
+    supervisor sweep; this answer does not say that it did.
+
+    - 400: the body is not that, the instructions are longer than 12 KiB, or
+      the engine would refuse them. Nothing is recorded.
+    - 409: the Keeper has a definition with another value than the request
+      chose. The definition stays. When this request made the Keeper and
+      another one defined it first, the answer says so.
+    - 503: the zone cannot be trusted ({!Login_routes.zone_uncertain}), or the
+      Keeper is recorded and its definition could not be read or written.
+      Making it again writes a missing one. *)
+val make
+  :  Authz_zone.t
+  -> Authz_types.User_id.t
+  -> base_path:string
+  -> body:string
+  -> Login_routes.answer
 
 (** The body is [{"keeper_id": <name>, "runtime_id": <id>}]. A 200 JSON
     [{"keeper_id":...,"runtime_id":...,"record":"assigned"}], or ["existing"]

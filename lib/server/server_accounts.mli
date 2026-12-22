@@ -159,6 +159,10 @@ val keeper_migration_refusal_to_string : keeper_migration_refusal -> string
     ({!validate_keepers_for_boot}) and the materialization validator for
     each definition. The result
     contains engine names only and makes no registration or Runtime change.
+    A definition the server wrote for a person's Keeper
+    ([keeper.owned_by_person]) is validated and left out: it outlives a log
+    that was started over, and is not enrolled with the operator's. An Admin
+    who then brings it up by its name takes it over: no log says whose it is.
     The caller must hold the workspace lease. *)
 val preflight_operator_keepers
   :  base_path:string
@@ -178,7 +182,7 @@ val preflight_operator_keepers
     Keeper lifecycle, only [up] registers it as an Operator Keeper, and only
     when an Admin asks. The host operator registers definitions too: the
     first boot of a multi-account installation registers every definition
-    it lists, and [masc auth register-operator-keepers] the ones it names
+    {!preflight_operator_keepers} lists, and [masc auth register-operator-keepers] the ones it names
     ({!register_operator_keepers}). *)
 val validate_keepers_for_boot : base_path:string -> (unit, refusal) result
 

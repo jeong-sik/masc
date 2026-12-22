@@ -116,7 +116,7 @@ let a_code_of_another_keeper_is_not_read () =
 
 let an_invitation_with_figures_uses_only_its_wire_text () =
   Rig.with_rig @@ fun rig ->
-  let code = take_code rig.fixture.admin_user_id in
+  let code = take_code rig rig.fixture.admin_user_id in
   let payload =
     `Assoc [ "channel", `String "D0GUESTCODE"; "channel_type", `String "im";
              "user", `String stranger; "user_team", `String Rig.team;

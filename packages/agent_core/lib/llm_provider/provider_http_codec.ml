@@ -278,8 +278,9 @@ module Cache_usage = struct
     match next.creation with
     | Reported _ -> next.creation, None
     | Invalid when Option.is_none (value (total_creation previous)) ->
-      (* An invalid initial total contradicts a same-frame breakdown. *)
-      Invalid, None
+      (* An invalid initial total contradicts a same-frame breakdown.
+         Repeating it cannot reset the refresh of a valid lifetime. *)
+      Invalid, previous.newer_lifetime
     | Invalid | Absent ->
       (* A later malformed total cannot supersede an established reading.
          Valid lifetime updates alongside it still count towards refresh. *)
@@ -430,6 +431,16 @@ module Timing = struct
   ;;
 
   let ollama_count fields key = value (ollama_counter fields key)
+  let ollama_fields json =
+    ollama_counter json "prompt_eval_count", ollama_counter json "eval_count"
+  ;;
+
+  let ollama_counts json =
+    match ollama_fields json with
+    | Absent, Absent -> None
+    | prompt, output -> Some (value prompt, value output)
+  ;;
+
   let ollama_ms fields key = Option.map (fun ns -> ns /. 1e6) (value (number fields key))
 
   let section json name =
@@ -570,11 +581,8 @@ module Token_usage = struct
          ; reasoning = count fields "thoughtsTokenCount"
          }
        | Ollama_chat ->
-         { cache; timing
-         ; input = Timing.ollama_counter fields "prompt_eval_count"
-         ; output = Timing.ollama_counter fields "eval_count"
-         ; reasoning = Absent
-         })
+         let input, output = Timing.ollama_fields fields in
+         { cache; timing; input; output; reasoning = Absent })
   ;;
 
   let merge codec previous next =

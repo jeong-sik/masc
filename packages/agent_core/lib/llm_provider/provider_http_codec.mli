@@ -79,6 +79,10 @@ module Timing : sig
     Types.inference_timings option
 
   val ollama_count : Yojson.Safe.t -> string -> int option
+  val ollama_counts : Yojson.Safe.t -> (int option * int option) option
+  (** [None] if neither counter was supplied. Within a reading each
+      unmeasured direction stays [None], including malformed counts. *)
+
   val ollama_ms : Yojson.Safe.t -> string -> float option
 end
 

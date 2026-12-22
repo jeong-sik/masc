@@ -607,13 +607,16 @@ let complete_stream_http
       let on_payload json = on_model_json json; on_usage_json json in
       let parse_gemini = Gemini_wire.stream_parser ~on_usage_json in
       let ollama_reading = ref (None, None) in
+      let stream_timings : Types.inference_timings option ref = ref None in
       let on_ollama_usage json ~usage ~cache_read =
+        (* The parsed frame supplies its own timings below. No older rate
+           may survive the replacement of the underlying counters. *)
+        stream_timings := None;
         ollama_reading := (usage, cache_read);
         on_usage_json json
       in
-      let stream_timings : Types.inference_timings option ref = ref None in
       let observe_chat_timings update =
-        stream_timings := Provider_http_codec.Timing.merge_chat ~previous:!stream_timings update
+        stream_timings := Provider_http_codec.Timing.merge_chat ~previous:!stream_timings (Some update)
       in
       let stream_upstream_provider = ref None in
       (* Gemini reports [usageMetadata.totalTokenCount] beside the counts the
@@ -1143,13 +1146,12 @@ let complete_stream_http
                                events
                              | Provider_http_codec.Openai_chat | Provider_http_codec.Glm_chat ->
                                let parsed =
-                                 Openai_wire.parse_openai_sse_chunk ~on_payload
+                                 Openai_wire.parse_openai_sse_chunk ~on_payload ~on_timings:observe_chat_timings
                                    ~streaming_reasoning
                                    data
                                in
                                (match parsed with
                                 | Openai_wire.Openai_chunk chunk ->
-                                  observe_chat_timings chunk.chunk_timings;
                                   (match chunk.chunk_upstream_provider with
                                    | Some _ as p -> stream_upstream_provider := p
                                    | None -> ())

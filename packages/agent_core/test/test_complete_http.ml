@@ -6975,7 +6975,7 @@ let test_gemini_explicit_cache_timeout_budget_deduction () =
   Gemini_context_cache.clear_for_tests ()
 ;;
 
-let exercise_token_usage ?stream_input ?cache_priced ?lifetimes ?prefill_ms ?prefill_hit ?cache_evidence
+let exercise_token_usage ?response_id ?decode_rate ?stream_input ?cache_priced ?lifetimes ?prefill_ms ?prefill_hit ?cache_evidence
     ?models ?reasoning ?compatibility ?cache ?reported_cache stream label config_of body expected =
     Eio_main.run (fun env ->
       try Eio.Switch.run (fun sw ->
@@ -7007,6 +7007,12 @@ let exercise_token_usage ?stream_input ?cache_priced ?lifetimes ?prefill_ms ?pre
         (match outcome.Completion_outcome.result with
          | Error _ -> failf "%s failed to complete" label
          | Ok response ->
+           Option.iter (fun id -> check string (label ^ " id") id response.id) response_id;
+           Option.iter (fun rate ->
+             check (option (float 1e-8)) (label ^ " decoder rate") rate
+               (Option.bind response.telemetry (fun t ->
+                  Option.bind t.timings (fun timings -> timings.predicted_per_second))))
+             decode_rate;
            let verify_pricing source (response : Types.api_response) expected =
              let pricing : Pricing.pricing =
                { input_per_million = 1.; output_per_million = 1.; long_context = None
@@ -7108,6 +7114,20 @@ let test_ollama_stream_model () =
 |} in
   let reported = Some "local-release" in
   exercise_token_usage ~models:(reported, reported) true "Ollama model" config body [ None, Some 3 ]
+;;
+
+let test_timing_only_frame_does_not_start_an_answer () =
+  let body =
+    {|data: {"id":"before","model":"m","choices":[],"timings":{"predicted_per_second":4}}
+
+data: {"id":"actual","model":"m","choices":[{"index":0,"delta":{"content":"ok"},"finish_reason":"stop"}],"usage":{"completion_tokens":1}}
+
+data: [DONE]
+
+|}
+  in
+  exercise_token_usage ~response_id:"actual" ~decode_rate:(Some 4.) true "timing-only"
+    make_openai_config body [ None, Some 1 ]
 ;;
 
 let test_chat_stream_model () =
@@ -7324,13 +7344,12 @@ data: {"type":"message_stop"}
   run {|{"output_tokens":2,"cache_read_input_tokens":-1}|} (Some 5) 8
 ;;
 
-let exercise_anthropic_lifetimes ?middle ~start ~update ~total ~priced lifetimes =
+let exercise_anthropic_lifetimes ?(middle = []) ~start ~update ~total ~priced lifetimes =
   let intermediate =
-    match middle with
-    | None -> ""
-    | Some update ->
+    List.map (fun fields ->
       {|event: message_delta
-data: {"type":"message_delta","delta":{},"usage":{|} ^ update ^ "}}\n\n"
+data: {"type":"message_delta","delta":{},"usage":{|} ^ fields ^ "}}\n\n") middle
+    |> String.concat ""
   in
   let body =
     {|event: message_start
@@ -7427,7 +7446,7 @@ let test_full_bucket_in_update () =
   List.iter (fun (fields, recovery, lifetimes) ->
     let update = cache_write_snapshot ^ "," ^ fields in
     exercise_anthropic_lifetimes ~start:cache_write_snapshot ~update ~total:10 ~priced:false lifetimes;
-    exercise_anthropic_lifetimes ~start:cache_write_snapshot ~middle:update ~update:recovery
+    exercise_anthropic_lifetimes ~start:cache_write_snapshot ~middle:[ update ] ~update:recovery
       ~total:10 ~priced:true lifetimes)
     masked_lifetimes
 ;;
@@ -7475,7 +7494,7 @@ let test_fresh_lifetimes_after_flat_count () =
   let refresh middle =
     exercise_anthropic_lifetimes
       ~start:{|"cache_creation_input_tokens":0|}
-      ~middle
+      ~middle:[ middle ]
       ~update:{|"cache_creation":{"ephemeral_1h_input_tokens":7}|}
       ~total:12 ~priced:true (5, 7)
   in
@@ -7486,7 +7505,7 @@ let test_fresh_lifetimes_after_flat_count () =
 let test_malformed_lifetime_does_not_rollback_sibling () =
   exercise_anthropic_lifetimes
     ~start:{|"cache_creation":{"ephemeral_5m_input_tokens":5}|}
-    ~middle:{|"cache_creation":{"ephemeral_5m_input_tokens":6,"ephemeral_1h_input_tokens":-1}|}
+    ~middle:[ {|"cache_creation":{"ephemeral_5m_input_tokens":6,"ephemeral_1h_input_tokens":-1}|} ]
     ~update:{|"cache_creation":{"ephemeral_1h_input_tokens":7}|}
     ~total:13 ~priced:true (6, 7)
 ;;
@@ -7600,6 +7619,15 @@ data: {"type":"response.completed","response":{"id":"resp-prelude-1","model":"gp
     body [ Some 12, Some 3 ]
 ;;
 
+let test_repeated_malformed_total () =
+  exercise_anthropic_lifetimes
+    ~start:{|"cache_creation_input_tokens":-1|}
+    ~middle:[ {|"cache_creation":{"ephemeral_5m_input_tokens":5}|}
+            ; {|"cache_creation_input_tokens":-1|} ]
+    ~update:{|"cache_creation":{"ephemeral_1h_input_tokens":7}|}
+    ~total:12 ~priced:true (5, 7)
+;;
+
 let test_chat_invalidates_prior_cache_write () =
   let body =
     {|data: {"id":"c","model":"m","choices":[{"index":0,"delta":{"content":"ok"},"finish_reason":"stop"}],"usage":{"prompt_tokens":10,"prompt_tokens_details":{"cache_write_tokens":5}}}
@@ -7651,16 +7679,17 @@ data: {"candidates":[{"content":{"role":"model","parts":[{"text":"."}]},"finishR
 ;;
 
 let test_replaced_ollama_usage () =
-  let run ?reported_cache label fields compatibility expected =
+  let run ?reported_cache ?decode_rate label fields compatibility expected =
     let body =
-      {|{"model":"qwen3:8b","done":false,"message":{"role":"assistant","content":"ok"},"prompt_eval_count":5,"eval_count":2,"prompt_eval_cached_count":2}
+      {|{"model":"qwen3:8b","done":false,"message":{"role":"assistant","content":"ok"},"prompt_eval_count":5,"eval_count":2,"eval_duration":1000000000,"prompt_eval_cached_count":2}
 {"model":"qwen3:8b","done":true,"done_reason":"stop","message":{"role":"assistant","content":"."},|}
       ^ fields ^ "}\n"
     in
-    exercise_token_usage ?reported_cache ~compatibility true label
+    exercise_token_usage ?reported_cache ?decode_rate ~compatibility true label
       (fun base_url -> Provider_config.make ~kind:Provider_config.Ollama ~model_id:"qwen3:8b" ~base_url ())
       body expected
   in
+  run ~decode_rate:None "invalid last reading replaces earlier counters" {|"eval_count":-1|} None [];
   run "explicit terminal zero" {|"prompt_eval_count":0,"eval_count":0|} None
     [ Some 0, Some 0 ];
   run ~reported_cache:2 "a timing is not a token reading" {|"eval_duration":20000000|} (Some (5, 2))
@@ -7763,13 +7792,13 @@ data: {"type":"message_stop"}
 
 let test_ollama_kv_cache_telemetry_sync_and_stream () =
   let cases =
-    [ "native prefix hit", 11, ["prompt_eval_cached_count", `Int 8], 11, Some 8, 3
-    ; "native full hit", 11, ["prompt_eval_cached_count", `Int 11], 11, Some 11, 0
-    ; "reported zero", 11, ["prompt_eval_cached_count", `Int 0], 11, Some 0, 11
-    ; "unreported cache", 11, [], 11, None, 11
-    ; "negative count on a full hit", -1, ["prompt_eval_cached_count", `Int 200], 200, Some 200, 0
-    ; "llama.cpp timings", 50, ["timings", `Assoc ["cache_n", `Int 120]], 170, Some 120, 50
-    ; "compatible inclusive count", 100, ["prompt_tokens_details", `Assoc ["cached_tokens", `Int 60]], 100, Some 60, 40
+    [ "native prefix hit", 11, ["prompt_eval_cached_count", `Int 8], 11, Some 8, Some 3
+    ; "native full hit", 11, ["prompt_eval_cached_count", `Int 11], 11, Some 11, Some 0
+    ; "reported zero", 11, ["prompt_eval_cached_count", `Int 0], 11, Some 0, Some 11
+    ; "unreported cache", 11, [], 11, None, Some 11
+    ; "invalid count with measured cache", -1, ["prompt_eval_cached_count", `Int 200], 200, Some 200, None
+    ; "llama.cpp timings", 50, ["timings", `Assoc ["cache_n", `Int 120]], 170, Some 120, Some 50
+    ; "compatible inclusive count", 100, ["prompt_tokens_details", `Assoc ["cached_tokens", `Int 60]], 100, Some 60, Some 40
     ] in
   let exercise stream (label, wire_count, cache_fields, total, cached, evaluated) =
     Eio_main.run (fun env ->
@@ -7808,15 +7837,15 @@ let test_ollama_kv_cache_telemetry_sync_and_stream () =
            check (option int) (label ^ " reported cache") cached (Types.reported_cache_read_input_tokens resp);
            let timings = match Option.bind resp.Types.telemetry (fun t -> t.Types.timings) with
              | Some t -> t | None -> fail (label ^ " missing timings") in
-           check (option int) (label ^ " fresh prefill tokens") (Some evaluated) timings.prompt_n;
+           check (option int) (label ^ " fresh prefill tokens") evaluated timings.prompt_n;
            check (option int) (label ^ " cache timing") cached timings.cache_n;
            check (option (float 0.000001)) (label ^ " prefill tokens per second")
-             (Some (float_of_int evaluated /. 0.4)) timings.prompt_per_second;
+             (Option.map (fun n -> float_of_int n /. 0.4) evaluated) timings.prompt_per_second;
            if stream then (
              check (option (pair (option int) (option int))) (label ^ " usage delta")
                (Some (Some total, cached)) !delta;
              check (option (pair int (option bool))) (label ^ " prefill event")
-               (Some (evaluated, Option.map (fun n -> n > 0) cached)) !prefill));
+               (Option.map (fun n -> n, Option.map (fun c -> c > 0) cached) evaluated) !prefill));
         Eio.Switch.fail sw Exit)
       with Exit -> ()) in
   List.iter (fun case -> exercise false case; exercise true case) cases
@@ -8164,6 +8193,10 @@ let () =
         ; test_case "first token with no clock" `Quick (test_stream_clock_discontinuity `Missing_first)
         ; test_case "Ollama stream model" `Quick test_ollama_stream_model
         ; test_case "chat stream model" `Quick test_chat_stream_model
+        ; test_case "a pure timing frame cannot choose response identity" `Quick
+            test_timing_only_frame_does_not_start_an_answer
+        ; test_case "a repeated invalid total cannot erase a lifetime update" `Quick
+            test_repeated_malformed_total
         ; test_case "conflicting stream model" `Quick test_conflicting_stream_model
         ; test_case "ambiguous chat model" `Quick test_ambiguous_chat_model
         ; test_case "empty choice model" `Quick test_empty_choice_model

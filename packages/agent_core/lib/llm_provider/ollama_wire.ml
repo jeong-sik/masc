@@ -133,9 +133,8 @@ let resolve_prompt_tokens ~prompt_eval_count ~kv_cache_read =
     max prompt_eval_count tokens, tokens, Some tokens
 ;;
 
-let response_measurements json =
-  let prompt_count = non_negative_int_member "prompt_eval_count" json in
-  let predicted_n = non_negative_int_member "eval_count" json in
+let measurements ~counts json =
+  let prompt_count, predicted_n = Option.value counts ~default:(None, None) in
   let cache = extract_kv_cache_read json in
   let input_tokens, cache_read_input_tokens, cache_n =
     resolve_prompt_tokens ~prompt_eval_count:(Option.value ~default:0 prompt_count)
@@ -162,6 +161,10 @@ let response_measurements json =
            ; predicted_n; predicted_ms; predicted_per_second = Types.tokens_per_second ~tokens:predicted_n ~ms:predicted_ms
            ; cache_n } in
   usage, timings
+;;
+
+let response_measurements json =
+  measurements ~counts:(Provider_http_codec.Timing.ollama_counts json) json
 ;;
 
 let ollama_required_fields json =
@@ -254,14 +257,11 @@ let parse_ollama_ndjson_chunk ?on_model_json ?on_usage data_str : ollama_ndjson_
            | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `Assoc _ -> [])
         | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> []
       in
-      let oll_usage, oll_timings = response_measurements json in
-      (* A zero reading has no compatibility usage. The presence of the
-         wire counters distinguishes it from a timing-only frame. *)
-      (match on_usage, oll_usage, oll_timings with
-       | None, _, _
-       | Some _, None, (None | Some { prompt_n = None; predicted_n = None; cache_n = None; _ }) -> ()
-       | Some observe, usage, timings ->
-         observe json ~usage ~cache_read:(Option.bind timings (fun t -> t.cache_n)));
+      let counts = Provider_http_codec.Timing.ollama_counts json in
+      let oll_usage, oll_timings = measurements ~counts json in
+      let cache_read = Option.bind oll_timings (fun t -> t.cache_n) in
+      if Option.is_some counts || Option.is_some cache_read then
+        Option.iter (fun observe -> observe json ~usage:oll_usage ~cache_read) on_usage;
       Ollama_chunk
         { oll_model
         ; oll_delta_content

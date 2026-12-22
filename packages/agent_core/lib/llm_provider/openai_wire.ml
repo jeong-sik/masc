@@ -299,7 +299,7 @@ let openai_parse_failed ~raw reason = Openai_parse_failed { reason; raw }
     particular, [delta.tool_calls] is one atomic protocol batch: one malformed
     member rejects the whole chunk, so no valid sibling can be executed after a
     malformed sibling was silently discarded. *)
-let parse_openai_sse_chunk ?on_payload ~streaming_reasoning data_str : openai_sse_parse_result =
+let parse_openai_sse_chunk ?on_payload ?on_timings ~streaming_reasoning data_str : openai_sse_parse_result =
   if String.equal data_str openai_done_sentinel
   then Openai_done
   else (
@@ -337,11 +337,12 @@ let parse_openai_sse_chunk ?on_payload ~streaming_reasoning data_str : openai_ss
                   for the final [choices=[]] usage chunk. *)
                let chunk_usage = Backend_openai_parse.delta_usage_of_openai_stream_json json in
                let chunk_timings = Provider_http_codec.Timing.chat json in
+               Option.iter (fun observe -> Option.iter observe chunk_timings) on_timings;
                match Json_util.assoc_member_opt "choices" json with
                | Some (`List []) ->
-                 (match chunk_usage, chunk_timings with
-                  | None, None -> Openai_empty
-                  | Some _, _ | None, Some _ ->
+                 (match chunk_usage with
+                  | None -> Openai_empty
+                  | Some _ ->
                     Openai_chunk
                       { chunk_id
                       ; chunk_model

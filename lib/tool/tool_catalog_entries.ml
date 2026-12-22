@@ -273,7 +273,6 @@ let catalog_rows : (string * Keeper_access_scope.column * metadata) list =
        outcome. *)
     ("masc_keeper_msg", Names_keeper { argument = "name"; scope = Private_mutate }, broadcast_tool);
     ("masc_keeper_delegate_cancel", Names_keeper { argument = "target"; scope = Private_mutate }, broadcast_tool);
-    ("masc_keeper_delegate_list", Names_keeper { argument = "target"; scope = Private_read }, read_state_tool);
     ("masc_keeper_delegate_targets", No_keeper, read_state_tool);
     ("masc_keeper_audit", Carries_keepers, read_state_tool);
     ("masc_keeper_waiting_inventory", Carries_keepers, read_state_tool);

@@ -6434,21 +6434,7 @@ let test_agent_delegate_submits_owner_operation_without_waiting ?(with_artifact=
                ~config
                ~caller:"agent-operation-caller"
                (`Assoc [ "operations", `List [] ])));
-       let listed =
-         Keeper_tool_surface_ops.keeper_delegate_list_body
-           ~config
-           ~caller:"agent-operation-caller"
-           (`Assoc [ "target", target ])
-       in
-       check bool "agent list reads queued operations" true
-         (Tool_result.is_success listed);
-       check int "agent list has one operation" 1
-         Yojson.Safe.Util.(Tool_result.data listed |> to_list |> List.length);
-       check bool "agent list keeps the queued input" true
-         (match Tool_result.data listed with
-          | `List [ `Assoc fields ] -> List.mem_assoc "input" fields
-          | _ -> false);
-       (* A caller that has not submitted yet reads the same queue first, and a
+       (* A caller that has not submitted yet reads the queue first, and a
           name the inventory does not hold answers with a reason, not facts. *)
        let read_targets extra =
          let args = `Assoc
@@ -6601,14 +6587,6 @@ let test_agent_delegate_submits_owner_operation_without_waiting ?(with_artifact=
        check string "agent cancel is terminal" "Cancelled"
          Yojson.Safe.Util.(Tool_result.data cancelled |> member "state" |> to_string);
        check_cancel_refused "Cancelled";
-       let listed_after_cancel =
-         Keeper_tool_surface_ops.keeper_delegate_list_body
-           ~config
-           ~caller:"agent-operation-caller"
-           (`Assoc [ "target", target ])
-       in
-       check int "cancelled operation leaves queued list" 0
-         Yojson.Safe.Util.(Tool_result.data listed_after_cancel |> to_list |> List.length);
        (* A Keeper that delegates is answered on its own event queue and woken
           for it, so a still-pending answer says so in the result it reads.
           The caller above watches a screen and is not told it. *)

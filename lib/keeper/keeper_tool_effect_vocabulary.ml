@@ -40,7 +40,7 @@ let keeper =
   of_name Kname.of_string (function
     | Kname.Keeper_list | Kname.Keeper_delegate_targets -> known L.Within nothing
     (* A delegation's status carries the other Keeper's answer. *)
-    | Kname.Keeper_status | Kname.Keeper_audit | Kname.Keeper_delegate_list
+    | Kname.Keeper_status | Kname.Keeper_audit
     | Kname.Keeper_delegate_status | Kname.Keeper_delegate_status_many ->
       known L.Within unknown
     | Kname.Keeper_delegate | Kname.Keeper_delegate_cancel | Kname.Keeper_msg

@@ -411,7 +411,6 @@ let test_keeper_management_projection_is_explicit () =
   List.iter
     (fun name -> check_projection name Descriptor.Operator_only)
     [ "masc_keeper_waiting_inventory"
-    ; "masc_keeper_delegate_list"
     ; "masc_keeper_clear"
     ; "masc_keeper_sandbox_start"
     ; "masc_keeper_sandbox_stop"
@@ -1627,7 +1626,6 @@ let test_concurrent_execution_opt_ins_are_exact () =
     (* Keeper file reads plus pure check evaluation. *)
     ; "masc_keeper_audit"
     (* Owner-registry reads behind its Eio.Mutex. *)
-    ; "masc_keeper_delegate_list"
     ; "masc_keeper_delegate_status"
     ; "masc_keeper_delegate_status_many"
     (* An immutable lock-free operation inventory and a registry lookup. *)
@@ -1797,7 +1795,6 @@ let cluster_projection_table =
   ; "masc_keeper_delegate_status", "tool_masc_keeper_dispatch"
   ; "masc_keeper_delegate_status_many", "tool_masc_keeper_dispatch"
   ; "masc_keeper_delegate_cancel", "tool_masc_keeper_dispatch"
-  ; "masc_keeper_delegate_list", "tool_masc_keeper_dispatch"
   ; "masc_keeper_delegate_targets", "tool_masc_keeper_dispatch"
   ; "masc_keeper_clear", "tool_masc_keeper_dispatch"
   ; "masc_keeper_sandbox_start", "tool_masc_keeper_dispatch"

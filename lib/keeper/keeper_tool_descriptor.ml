@@ -2610,10 +2610,6 @@ let internal_descriptors : t list =
       (* Concurrent: the owner's operation inventory is an immutable lock-free
          projection and the registry read is a map lookup; pure render. *)
       ~readonly:true
-  ; masc_keeper_descriptor ~keeper_model_projection:Operator_only
-      ~ordinary_execution_mode:Concurrent "delegate_list" Keeper_tool_name.(to_string Keeper_delegate_list)
-      (* Concurrent: owner-registry reads behind its Eio.Mutex; pure render. *)
-      ~readonly:true
   ; masc_keeper_descriptor ~keeper_model_projection:Operator_only "clear" Keeper_tool_name.(to_string Keeper_clear)
       ~readonly:false
   ; masc_keeper_descriptor ~keeper_model_projection:Operator_only "sandbox_start" Keeper_tool_name.(to_string Keeper_sandbox_start)

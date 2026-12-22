@@ -45,8 +45,8 @@ let route_of network root : D.route = match network with
 ;;
 
 let once network () =
-  with_runtime ~port:1 @@ fun ~sw ~base_path env ->
-  let lab = install ~sw ~base_path in
+  with_runtime ~port:1 @@ fun ~sw lab env ->
+  let base_path = lab.base_path in
   let sent = ref [] in
   let send (address : D.address) wire = sent := (address, wire) :: !sent; Ok "202" in
   (* [settled] only puts a reaction on the Slack message. *)

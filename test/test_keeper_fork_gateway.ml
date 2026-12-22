@@ -59,8 +59,8 @@ let settle lab ~confirmed =
 ;;
 
 let ingress () =
-  with_runtime ~port:1 @@ fun ~sw ~base_path _ ->
-  let lab = install ~sw ~base_path in
+  with_runtime ~port:1 @@ fun ~sw:_ lab _ ->
+  let base_path = lab.base_path in
   let ready = require (Keeper_fork_access.capture ~base_path ~keeper) in
   check "the operator route is assigned" (ready.route=route);
   let slack root = D.Slack {root;sender_team=Some "123"} in

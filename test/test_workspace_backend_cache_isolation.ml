@@ -2,35 +2,14 @@ open Alcotest
 
 module Workspace = Masc.Workspace
 
-let rec remove_tree path =
-  match Unix.lstat path with
-  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> ()
-  | stat ->
-      (match stat.Unix.st_kind with
-       | Unix.S_DIR ->
-           Array.iter (fun name -> remove_tree (Filename.concat path name)) (Sys.readdir path);
-           Unix.rmdir path
-       | Unix.S_REG | Unix.S_CHR | Unix.S_BLK | Unix.S_LNK | Unix.S_FIFO | Unix.S_SOCK ->
-           Unix.unlink path)
-
 let with_workspace f =
-  let dir = Filename.temp_file "masc-backend-cache-" "" in
-  Sys.remove dir;
-  Unix.mkdir dir 0o700;
-  Fun.protect ~finally:(fun () -> remove_tree dir) (fun () ->
-    Eio_main.run (fun env ->
-      let fs = Eio.Stdenv.fs env in
-      Fs_compat.set_fs fs;
-      let backend_config = Workspace_utils.backend_config_for dir in
-      let backend = Backend.FileSystem.create ~fs backend_config in
-      let config : Workspace_utils.config =
-        { base_path = dir; workspace_path = dir; lock_expiry_minutes = 2
-        ; backend_config; backend = Workspace_utils.FileSystem backend } in
-      let guard_was_ready = Eio_guard.is_ready () in
-      Eio_guard.enable ();
-      Fun.protect ~finally:(fun () -> if not guard_was_ready then Eio_guard.disable ()) (fun () ->
-        ignore (Workspace.init config ~agent_name:None);
-        f env config)))
+  Eio_main.run @@ fun env ->
+  Masc_test_deps.with_scratch_workspace ~fs:env#fs @@ fun config ->
+  let guard_was_ready = Eio_guard.is_ready () in
+  Eio_guard.enable ();
+  Fun.protect ~finally:(fun () -> if not guard_was_ready then Eio_guard.disable ()) (fun () ->
+    ignore (Workspace.init config ~agent_name:None);
+    f env config)
 
 let memory_config config =
   let backend = Backend.Memory.create () in

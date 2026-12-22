@@ -25,9 +25,6 @@ let container_resource_id instance =
 let list key value = member key value |> Yojson.Safe.Util.to_list
 let write path bytes = Out_channel.with_open_bin path (fun out -> output_string out bytes)
 let json_file path value = write path (Yojson.Safe.pretty_to_string value ^ "\n")
-let rec remove_tree path = match (Unix.lstat path).Unix.st_kind with
-  | Unix.S_DIR -> Array.iter (fun name -> remove_tree (Filename.concat path name)) (Sys.readdir path); Unix.rmdir path
-  | Unix.S_REG | Unix.S_CHR | Unix.S_BLK | Unix.S_LNK | Unix.S_FIFO | Unix.S_SOCK -> Unix.unlink path
 let dispatch ?caller config operation fields =
   R.dispatch ?caller ~access:Lane_addon_sources.Operator_configuration
     ~config ~operation (`Assoc fields)
@@ -61,7 +58,6 @@ let run ~repo_root ~output_dir ~head_sha ~worker_binary =
   let last_snapshot = ref `Null and cleanup_receipt = ref `Null in
   let http_receipts = ref [] and container_receipts = ref [] in
   let summary = ref [] in
-  let root = Filename.temp_dir "masc-container-probe-" "" |> Unix.realpath in
   let scope = ["scope",`String "real_docker_real_host_sampling_synthetic_http";
     "head_sha",`String head_sha; "production",`Bool false; "live_provider",`Bool false;
     "live_keeper_use",`String "not_proven"] in
@@ -69,10 +65,9 @@ let run ~repo_root ~output_dir ~head_sha ~worker_binary =
     (`Assoc (scope @ ["status",`String status;"error",error;
       "last_runtime_snapshot",!last_snapshot;"containers",`List (List.rev !container_receipts);
       "http_requests",`List (List.rev !http_receipts);"cleanup",!cleanup_receipt] @ !summary)) in
-  try Fun.protect ~finally:(fun () -> remove_tree root) (fun () ->
-    Masc_test_deps.with_workspace root (fun () ->
-    Eio_main.run (fun env ->
-      Fs_compat.set_fs env#fs;
+  try Eio_main.run (fun env ->
+    Masc_test_deps.with_scratch_workspace ~fs:env#fs (fun config ->
+      let root = config.Workspace.base_path in
       let old_context = Eio_context.snapshot_state () in
       let old_runtime = Runtime.For_testing.snapshot () in
       let old_startup = Runtime_startup_state.get () in
@@ -127,7 +122,6 @@ let run ~repo_root ~output_dir ~head_sha ~worker_binary =
       summary := ["embedded_head_sha",`String compiled_sha;"mounted_head_sha",`String mounted_sha;
         "qualification_control_timeout_s",`Float control_timeout_s;
         "docker_server_version",`String daemon_version];
-      let config = Workspace.default_config root in
       ignore (Workspace.init config ~agent_name:(Some "container-probe-operator"));
       let directory = R.configuration_directory config in
       Fs_compat.mkdir_p directory;
@@ -411,7 +405,7 @@ let run ~repo_root ~output_dir ~head_sha ~worker_binary =
         record "passed" `Null
       with
       | Eio.Cancel.Cancelled _ as exn -> record "failed" (`String (Printexc.to_string exn)); raise exn
-      | exn -> record "failed" (`String (Printexc.to_string exn)); raise exn))))
+      | exn -> record "failed" (`String (Printexc.to_string exn)); raise exn)))
   with
   | Eio.Cancel.Cancelled _ as exn -> record "failed" (`String (Printexc.to_string exn)); raise exn
   | exn -> record "failed" (`String (Printexc.to_string exn)); raise exn

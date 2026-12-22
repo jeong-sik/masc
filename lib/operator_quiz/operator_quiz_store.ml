@@ -121,6 +121,9 @@ let rec before session_id = function
   | (session : Session.t) :: rest ->
     if String.equal session.session_id session_id then [] else session :: before session_id rest
 
+let next_read_id (session : Session.t) =
+  Printf.sprintf "%s-read-%d" session.session_id (List.length session.material)
+
 let next_read store (session : Session.t) sessions =
   (* A session reached asked when it posed questions, even if the host later
      refused its ask, so the start of a session never moves. Material of a
@@ -134,7 +137,7 @@ let next_read store (session : Session.t) sessions =
     | Some cursor -> Ok (Request.After (Some cursor))
     | None -> Ok (Request.Since first_opened) in
   let* reads = reads store session in
-  Read.next_read ~request_id:(Printf.sprintf "%s-read-%d" session.session_id (List.length session.material))
+  Read.next_read ~request_id:(next_read_id session)
     session.grants reads ~start
 
 let author_body store session ~history ~scope records =

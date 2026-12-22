@@ -324,6 +324,31 @@ let changed_author_body state =
     Alcotest.(check bool) "grade still deliverable" true (H.ok "deliver grade" (H.deliver quiz grade result)));
   Alcotest.(check bool) "author recovers" true (Yojson.Safe.equal author (one "author" (H.listing quiz)))
 
+let missing_cursor_page state =
+  let module H = Operator_quiz_fake_host in
+  let quiz = H.quiz state in
+  let session = H.asked quiz [ first_quote ] in
+  H.answer quiz session [ Q.Parts.Response.Wrote "facts" ];
+  let grade = one "pending grade" (H.listing quiz) in
+  let page = (List.hd (H.session quiz session).material).digest in
+  let file = H.ok "page" (Addon_records.Blobs.path (Q.Log.blobs state Q.Log.Pages) page) in
+  ignore (H.compose ~action:"next" quiz);
+  let earlier = H.listing quiz in
+  let read = one "next read" (List.filter (fun row -> get "kind" row = `String "read_records") earlier) in
+  let fresh = H.quiz state in
+  let initial = log_events fresh in
+  let result = `Assoc ["status", `String "invalid_output"] in
+  Sys.rename file (file ^ ".held");
+  Fun.protect ~finally:(fun () -> Sys.rename (file ^ ".held") file) (fun () ->
+    let remaining = one "independent grade" (H.listing fresh) in
+    Alcotest.(check bool) "same grade" true (Yojson.Safe.equal remaining grade);
+    Alcotest.(check bool) "blocked read is not superseded" true (Result.is_error (H.deliver fresh read result));
+    Alcotest.(check bool) "grade delivers without the cursor" true (H.ok "grade" (H.deliver fresh grade result));
+    Alcotest.(check bool) "only blocked read" true (Result.is_error (Q.Flow.listing fresh.flow)));
+  Alcotest.(check bool) "original read resumes" true
+    (Yojson.Safe.equal read (one "recovered read" (H.listing fresh)));
+  check_int "one grade consumed" (initial + 1) (log_events fresh)
+
 let torn_frame_error ~dispute state =
   let module H = Operator_quiz_fake_host in
   let quiz = H.quiz state in
@@ -369,6 +394,7 @@ let () =
         case "independent grades with one missing body" (independent_grades ~copy_other:false);
         case "independent grades with one copied body" (independent_grades ~copy_other:true);
         case "a changed author cannot hold up an earlier grade" changed_author_body;
+        case "a lost cursor page cannot strand a pending grade" missing_cursor_page;
         case "missing regrade after a session opened" (recovered_regrade ~complete:false);
         case "a dispute lost its oversized grade refusal" (torn_frame_error ~dispute:true);
         case "a compose lost its oversized grade refusal" (torn_frame_error ~dispute:false);

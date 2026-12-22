@@ -62,6 +62,10 @@ val reads : t -> Session.t -> (Addon_records.Read.t list, [> error ]) result
 val history : Session.t -> Session.t list -> (Operator_quiz_grading.item list, [> error ]) result
 (** The review items every other session posed. *)
 
+val next_read_id : Session.t -> string
+(** Identifies the next possible read even if a cursor page is unavailable.
+    Only [next_read] decides whether a read is still needed. *)
+
 val next_read : t -> Session.t -> Session.t list -> (Addon_records.Request.t option, [> error ]) result
 (** The session's next read, or [None] when everything is read. A grant's
     first page starts after the cursor the last earlier session that posed

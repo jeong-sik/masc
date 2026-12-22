@@ -26,32 +26,39 @@ let to_json = function
 (* Identify requests before opening any retained bodies. A delivery only
    needs its own body. A listing can still serve the readable requests. *)
 type pending =
-  | Ready of t
+  | Next_read of Session.t
   | Pending_author of Session.t * Event.Exact_requested.t
   | Pending_grade of Event.Grade_requested.t
+  | Open_ask of Session.t * string
 
 let pending_id = function
-  | Ready req -> request_id req
+  | Next_read session -> Store.next_read_id session
   | Pending_author (_, requested) -> requested.request_id
   | Pending_grade requested -> requested.request_id
+  | Open_ask (_, ask_id) -> ask_id
 
-let resolve store = function
-  | Ready request -> Ok request
+let resolve store sessions = function
+  | Next_read session ->
+    let* next = Store.next_read store session sessions in
+    Ok (Option.map (fun request -> Read { session; request }) next)
   | Pending_author (session, requested) ->
     let* body = Store.read_author store requested in
-    Ok (Author {session; request_id = requested.request_id; body})
+    Ok (Some (Author { session; request_id = requested.request_id; body }))
   | Pending_grade requested ->
     let* retained = Store.load_grade store requested in
     let* body = Store.verified_body retained in
-    Ok (Grade {requested; body})
+    Ok (Some (Grade { requested; body }))
+  | Open_ask (session, ask_id) ->
+    let body = Operator_quiz_bodies.ask ~ask_id session.posed in
+    Ok (Some (Ask { session; ask_id; body }))
 
-let writing store sessions (session : Session.t) =
-  match session.state, last session.requests with
-  | Session.Writing, Some requested -> Ok [ Pending_author (session, requested) ]
-  | Session.Writing, None ->
-    let* next = Store.next_read store session sessions in
-    Ok (Option.to_list (Option.map (fun request -> Ready (Read { session; request })) next))
-  | (Session.Asked | Session.Answered _ | Session.Failed _ | Session.Superseded _), (Some _ | None) -> Ok []
+let writing (session : Session.t) =
+  match session.state with
+  | Session.Writing ->
+    (match last session.requests with
+     | Some requested -> Some (Pending_author (session, requested))
+     | None -> Some (Next_read session))
+  | Session.Asked | Session.Answered _ | Session.Failed _ | Session.Superseded _ -> None
 
 let grades (session : Session.t) =
   match session.state with
@@ -62,32 +69,30 @@ let grades (session : Session.t) =
   | Session.Writing | Session.Asked | Session.Failed _ | Session.Superseded _ -> []
 
 let open_ask (session : Session.t) =
-  match session.state, Session.ask_id session with
-  | Session.Asked, Some ask_id ->
-    [ Ready (Ask { session; ask_id; body = Operator_quiz_bodies.ask ~ask_id session.posed }) ]
-  | (Session.Writing | Session.Answered _ | Session.Failed _ | Session.Superseded _), (Some _ | None)
-  | Session.Asked, None -> []
+  match session.state with
+  | Session.Asked -> Option.map (fun id -> Open_ask (session, id)) (Session.ask_id session)
+  | Session.Writing | Session.Answered _ | Session.Failed _ | Session.Superseded _ -> None
 
-let pending store sessions =
-  let* writing = Masc_result_list.map (writing store sessions) sessions in
-  Ok (List.concat writing @ List.concat_map grades sessions @ List.concat_map open_ask sessions)
+let pending sessions =
+  List.filter_map writing sessions @ List.concat_map grades sessions @ List.filter_map open_ask sessions
 
 let find store sessions ~request_id =
-  let* requests = pending store sessions in
+  let requests = pending sessions in
   match List.find_opt (fun entry -> String.equal request_id (pending_id entry)) requests with
   | None -> Ok None
-  | Some entry -> Result.map Option.some (resolve store entry)
+  | Some entry -> resolve store sessions entry
 
 let listed store sessions =
-  let* requests = pending store sessions in
+  let requests = pending sessions in
   let rec collect available first_error = function
     | [] ->
       (match available, first_error with
        | [], Some error -> Error error
        | [], None | _ :: _, _ -> Ok (List.rev available))
     | entry :: rest ->
-      match resolve store entry with
-      | Ok request -> collect (request :: available) first_error rest
+      match resolve store sessions entry with
+      | Ok None -> collect available first_error rest
+      | Ok (Some request) -> collect (request :: available) first_error rest
       | Error error ->
         let first_error = match first_error with None -> Some error | Some _ -> first_error in
         collect available first_error rest in

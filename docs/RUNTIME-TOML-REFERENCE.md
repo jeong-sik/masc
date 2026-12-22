@@ -6,7 +6,7 @@ status: reference
 
 Key-by-key reference for the provider-to-lane axis of
 `<base-path>/.masc/config/runtime.toml`: `[providers.<id>]`, `[models.<id>]`,
-binding tables `[<provider>.<model>]`, `[runtime]` lanes, exact-output lanes,
+binding tables `[<provider>.<model>]`, `[runtime]` orders and lanes, exact-output lanes,
 `[runtime.assignments]`, and `[[media_readers]]` declarations.
 
 Workspace administrators can add and edit declarations in **Runtime → Config**
@@ -102,6 +102,7 @@ Optional:
 | `driver` (+ `args`, `strip-env`, `skills-dirs`, `effort`, `mode`, `contributor-mode`) | `antigravity`\|`kimi_code`\|`mistral_vibe`\|`muse_code`\|`grok_build` (string arrays; `low`\|`medium`\|`high`; string; `on`\|`off`) | `acp` only — refused on every other protocol. `driver` is **required**; `args`, `strip-env`, `skills-dirs` (absolute paths), `effort`, `mode` and `contributor-mode` are optional. An `acp` provider that declares `timeout-s` fails to load: no ACP request has a silence deadline. `contributor-mode` is accepted for `muse_code` only and is `off` when absent. An ACP request (`initialize`, `session/new`, `session/load`, `session/prompt`, …) has no silence deadline: it ends on the agent's answer, the agent's exit, or the caller's cancel, and a failure names the request and the agent's last activity |
 | `account-home` | non-empty absolute path | accepted for `claude-code`/`codex-app-server`; refused elsewhere |
 | `admission-account` | string | Optional public name of an HTTP provider's upstream capacity. Capped bindings for the same name share one process-local queue across keys, endpoints and wire protocols. Use the same name when rotating a key. [Provider admission guide](guides/provider-admission-fairness.md) |
+| `max-concurrent` | positive int | how many calls the account may have running at once, over all its runtimes. A binding of the account that states another number is refused. When an order (§5) calls an HTTP account, a limit stated only in one of its bindings is refused too: state it here |
 | `admission-priority-run-limit` | positive int | bounds consecutive `Priority` grants while a `Standard` request waits, and combined `Priority`/`Standard` grants while `Background` work (`Librarian`, `Librarian_memory`, `Workspace_memory_curator`) waits. Omitted means strict `Priority` → `Standard` → `Background` ordering (FIFO within each class; `Background` runs only when `Priority` and `Standard` queues are empty). Set only to bound `Background`/`Standard` starvation on an intentionally shared account, not to protect Keepers. Refused on official-client providers and when none of the provider's bindings declares `max-concurrent`. See [provider admission fairness](guides/provider-admission-fairness.md) |
 
 Claude Code and Codex capture their selected home and permitted credential
@@ -619,6 +620,77 @@ assignments. Unknown keys are load errors.
 | --- | --- |
 | `default` | the runtime binding id used when nothing more specific applies. May name a lane or a runtime — lanes resolve first, and a lane name enters on the lane's head (`lib/runtime/runtime.ml`) |
 | `spare` | optional. A `[runtime.lanes.<name>]` id. An operator Keeper's turn walks its candidates after its own route's; a person's Keeper, a guest walk and a one-shot walk do not. A candidate whose context window is smaller than the smallest of the route's own is left out. Omitted, no turn walks past its own route |
+
+| `max-context` | optional. The widest context window an order may use; an order's own `max-context` takes its place. Needs `[runtime.orders]` |
+
+### `[runtime.orders.<name>]` — which model answers first
+
+An order lists steps. A step names a service and a model, and the accounts of
+that service answer it one after another before the next step is called. A
+model is written once, however many accounts call it. `default`, `spare` and
+`[runtime.assignments]` name an order the way they name a lane.
+
+```toml
+[runtime]
+default = "main"
+max-context = 400000
+
+[runtime.orders.main]
+steps = [
+  { service = "codex", model = "gpt-6.2-sol", effort = "medium" },
+  { service = "claude-code", model = "claude-opus-5-6", effort = "high" },
+]
+```
+
+| Key of the order | Meaning |
+| --- | --- |
+| `steps` | the steps, first to last |
+| `max-context` | positive int, optional. The widest window this order may use |
+
+| Key of a step | Meaning |
+| --- | --- |
+| `service` | `claude-code`, `codex`, an ACP driver (`antigravity`, `kimi_code`, `mistral_vibe`, `muse_code`, `grok_build`), or for HTTP the catalog provider id. An HTTP account the catalog does not know is a service of its own id |
+| `model` | the model id the service takes |
+| `effort` | optional reasoning level. `none` switches the reasoning of an HTTP model off |
+| `thinking` | bool, optional, HTTP only: the switch by itself, for a model without levels |
+| `accounts` | optional account ids that answer this step, in order. Omitted, the service's accounts answer |
+| request values | `temperature`, `top-p`, `top-k`, `min-p`, `max-tokens`, `preserve-thinking`, `cache-retention`, `disable-parallel-tool-use`, `provider-only`, `provider-ignore`, the Ollama knobs of §4 and the compaction keys of §3, with the meaning they have there |
+
+- A step without `effort` and `thinking` sends no reasoning control: the
+  provider does what it does on its own.
+- `effort = "none"` or `thinking = false` for a model that reasons needs a wire
+  that can say it. For a model described under `[runtime.services]` that is its
+  `thinking-control-format`; without one the load is refused
+  (`Thinking_requests_inadmissible`).
+- A step none of whose accounts is on is passed over, and the load logs which
+  one. An order with no step anybody answers is refused.
+- Two steps that ask for the same thing share their runtimes, and a walk calls
+  each runtime once.
+
+### `[runtime.services.<service>]` — the accounts and models of a service
+
+| Key | Meaning |
+| --- | --- |
+| `accounts` | account ids in the order they answer. Needed when two or more accounts of the service are on and a step does not name its own. An empty list means no account answers for the service |
+| `start` | `"fixed"` (default): every Keeper starts at the first account. `"by_keeper"`: each Keeper starts at its own and goes round |
+| `models."<model>"` | what a model is, when the catalog does not know it |
+
+A model table takes `max-context` and `capabilities` (§3). For an HTTP service
+it also takes `tools-support` (required), `thinking-support`, `streaming`,
+`price-input` and `price-output`:
+
+```toml
+[runtime.services.my-server]
+accounts = ["my-server"]
+
+[runtime.services.my-server.models."big/model:1"]
+max-context = 262144
+tools-support = true
+thinking-support = true
+
+[runtime.services.my-server.models."big/model:1".capabilities]
+thinking-control-format = "chat-template-kwargs"
+```
 
 ### `[runtime.media]` — optional media overrides
 

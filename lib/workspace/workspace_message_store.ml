@@ -38,20 +38,34 @@ let committed_request name =
     | Some i -> Some (String.sub name (i + 1) (stop - i - 1))
 
 let committed_names config requested =
-  match requested with
-  | [] -> Ok (fun _ -> String_assoc.Missing)
-  | _ :: _ ->
-      let* names = list_dir_result config (messages_dir config) in
-      let table = Hashtbl.create (List.length requested) in
-      List.iter (fun id -> Hashtbl.replace table id String_assoc.Missing) requested;
-      List.iter (fun name ->
-        match committed_request name with
-        | None -> ()
-        | Some id ->
-            match Hashtbl.find_opt table id with
-            | None -> ()
-            | Some old -> Hashtbl.replace table id (String_assoc.observe old name)) names;
-      Ok (fun id -> Hashtbl.find table id)
+  let directory = messages_dir config in
+  let index () =
+    let table = Hashtbl.create (List.length requested) in
+    List.iter (fun id -> Hashtbl.replace table id String_assoc.Missing) requested;
+    let add id name =
+      match Hashtbl.find_opt table id with
+      | None -> ()
+      | Some old -> Hashtbl.replace table id (String_assoc.observe old name) in
+    let visit = match requested with
+      | [id] ->
+          (* The usual retry looks for one id. Do not allocate a substring
+             for every other message in the workspace. *)
+          let suffix = "_" ^ id ^ committed_message_suffix in
+          (fun name -> if String.ends_with ~suffix name then add id name)
+      | [] | _ :: _ :: _ ->
+          (fun name -> match committed_request name with
+             | None -> ()
+             | Some id -> add id name) in
+    let* () = match config.backend with
+      | Memory _ -> Result.map (List.iter visit) (list_dir_result config directory)
+      | FileSystem _ -> Workspace_document_presence.iter_local_names directory visit in
+    Ok (Hashtbl.find table)
+  in
+  match requested, config.backend with
+  | [], _ -> Ok (fun _ -> String_assoc.Missing)
+  | _ :: _, Memory _ -> index ()
+  | _ :: _, FileSystem _ ->
+      Fs_compat.Systhread_host.run ~label:"workspace-mention-identities" index
 
 let outbox_dirname = "message-mention-outbox"
 let outbox_dir config = Filename.concat (masc_dir config) outbox_dirname

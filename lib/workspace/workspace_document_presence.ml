@@ -10,14 +10,18 @@ let local_presence path =
       Unavailable
         (Printf.sprintf "%s(%s): %s" operation argument (Unix.error_message error))
 
-let local_names path =
+let directory path =
   match Sys.readdir path with
-  | names -> Ok (Array.to_list names)
+  | names -> Ok names
   | exception Sys_error detail ->
       (* [Sys.readdir] loses the errno. Check the entry itself. *)
       match local_presence path with
-      | Absent -> Ok []
+      | Absent -> Ok [||]
       | Present | Unavailable _ -> Error detail
+
+let local_names path = Result.map Array.to_list (directory path)
+
+let iter_local_names path f = Result.map (Array.iter f) (directory path)
 
 let local_contents path =
   match Fs_compat.load_regular_file_opt path with

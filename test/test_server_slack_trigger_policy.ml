@@ -1045,6 +1045,48 @@ let test_checked_slack_app_has_one_first_url () =
     Slack_apps.remove_keeper_app ~keeper_name:"other";
     check bool "app released" true (Result.is_ok (save ())))
 
+let test_a_failed_handshake_releases_only_the_provisional_app_id () =
+  let module Check = Server_slack_app_token_check in
+  let keeper_name = "file" and bot_token = "file-token" in
+  let bot : Slack_app.bot_identity =
+    { bot_app_id = "A"; bot_user_id = "U"; team_id = "T"; bot_name = None; team_name = None }
+  in
+  let api : Check.slack =
+    { ask_bot = (fun ~bot_token:_ -> Ok { identity = bot; granted_scopes = None })
+    ; ask_app = (fun ~app_token:_ -> Ok "new-opening") }
+  in
+  let save () =
+    Check.check api ~keeper_name:"other" { bot_token = "new-bot"; app_token = "new-app" }
+  in
+  let expect_reserved () =
+    check bool "another Keeper cannot save this app" true
+      (save () = Error (Check.Already_assigned keeper_name))
+  in
+  let verify () =
+    Slack_apps.set_keeper_apps ~folder_problems:[] [ keeper_name, Starting { bot_token } ];
+    Slack_apps.verify_file_bot ~keeper_name ~bot_token
+      ~identify:(fun ~bot_token:_ ~on_scopes:_ -> Ok bot)
+    |> Option.get |> Result.get_ok |> ignore
+  in
+  Fun.protect ~finally:(fun () -> Slack_apps.set_keeper_apps ~folder_problems:[] []) @@ fun () ->
+  List.iter (fun (app_id, expected) ->
+    verify ();
+    expect_reserved ();
+    check bool "the unconfirmed socket is closed" true
+      (Slack_apps.claim_keeper_hello ~keeper_name ~bot ~app_id = Error expected);
+    check bool "no traffic through the refused pair" true
+      (Option.is_none (Slack_apps.open_keeper_bot ~keeper_name));
+    check (option string) "the literal token still belongs to the file"
+      (Some keeper_name) (Slack_apps.duplicate_bot_token_owner ~bot_token ());
+    check bool "another pair can now save the bot's app" true (Result.is_ok (save ())))
+    [ Some "B", Slack_app.App_id_mismatch; None, Slack_app.Hello_without_app_id ];
+  verify ();
+  Slack_apps.claim_keeper_hello ~keeper_name ~bot ~app_id:(Some "A") |> Result.get_ok;
+  check bool "a failed reconnect closes an established socket" true
+    (Slack_apps.claim_keeper_hello ~keeper_name ~bot ~app_id:(Some "B")
+     = Error Slack_app.App_id_mismatch);
+  expect_reserved ()
+
 let test_file_bot_reserves_app_before_hello_and_after_failure () =
   let module Check = Server_slack_app_token_check in
   let bot : Slack_app.bot_identity =
@@ -3482,6 +3524,8 @@ let () =
             test_checked_slack_app_has_one_first_url
         ; test_case "a checked file blocks duplicate saves before hello and after failure" `Quick
             test_file_bot_reserves_app_before_hello_and_after_failure
+        ; test_case "only a failed first handshake releases a provisional app ID" `Quick
+            test_a_failed_handshake_releases_only_the_provisional_app_id
         ; test_case "an opening call retries only what may pass" `Quick
             test_an_opening_call_retries_only_what_may_pass
         ; test_case "a Keeper app's event reaches its Keeper from any channel" `Quick

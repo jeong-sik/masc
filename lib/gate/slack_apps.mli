@@ -99,9 +99,10 @@ val verify_file_bot :
     is no longer current. Only a matching hello can open the app. *)
 
 val app_claimant : except_keeper:string -> app_id:string -> string option
-(** Before saving, check every identified bot, including file-backed apps
-    waiting for hello and closed apps. A claim lasts until replacement or
-    removal. A configuration may rotate its own token. *)
+(** An identified bot holds its app ID while awaiting hello. A missing
+    or mismatched socket ID releases only that provisional claim. A stale
+    hello cannot release another bot's claim. Established apps and verified
+    conflicts remain reserved until replacement or removal. *)
 
 val discovery_pending : unit -> bool
 (** [true] while the Slack connector is enabled, {!begin_keeper_app_load}

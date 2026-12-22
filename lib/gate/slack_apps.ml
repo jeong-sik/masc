@@ -224,10 +224,15 @@ let verify_file_bot ~keeper_name ~bot_token ~identify =
              | Unidentified | Provisional _ | Verified _ -> false) ->
        let reason = Slack_app.Identity Slack_app.App_id_mismatch in
        let closed = With_app { state = Slack_app.Closed reason; bot_token; registration } in
-       ignore (publish (fun current ->
-         { current with
-           apps = set_phase current.apps keeper_name (Slack_gateway_state.Failed reason)
-         ; keepers = Name_map.add keeper_name closed current.keepers }));
+       let closed_current =
+         publish (fun current ->
+           { current with
+             apps = set_phase current.apps keeper_name (Slack_gateway_state.Failed reason)
+           ; keepers = Name_map.add keeper_name closed current.keepers })
+       in
+       if closed_current then
+         Log.Slack.warn "Slack app of keeper=%s closed before opening: saved App ID mismatch"
+           keeper_name;
        None
      | Ok bot as checked ->
        let registration =

@@ -31,6 +31,9 @@ val discover_with : get:(url:string -> (string, error) result) -> connection ->
 val resolve_credential : connection -> (Llm_provider.Secret.t, error) result
 (** An unnamed custom endpoint without a credential requests anonymous access;
     a named provider retains its catalog credential requirement. *)
+val list_models : sw:Eio.Switch.t -> net:[ `Generic | `Unix ] Eio.Net.ty Eio.Resource.t ->
+  connection -> (model list, error) result
+(** Ask the server itself. No model is called. *)
 val discover : sw:Eio.Switch.t -> net:[ `Generic | `Unix ] Eio.Net.ty Eio.Resource.t ->
   connection -> (Yojson.Safe.t, error) result
 val to_json : model list -> Yojson.Safe.t

@@ -87,6 +87,7 @@ let display_name_of_catalog_id = function
   | "xai" -> "xAI"
   | "deepseek" -> "DeepSeek API"
   | "deepseek-anthropic" -> "DeepSeek (Anthropic Messages)"
+  | "deepseek-responses" -> "DeepSeek (Responses)"
   | "openrouter" -> "OpenRouter"
   | "glm-coding" -> "GLM Coding Plan"
   | "zai" -> "Z.AI"
@@ -96,6 +97,11 @@ let display_name_of_catalog_id = function
   | "together" -> "Together AI"
   | "perplexity" -> "Perplexity"
   | "kimi" -> "Kimi"
+  | "kimi_coding_anthropic" -> "Kimi For Coding (Anthropic Messages)"
+  | "minimax_responses" -> "MiniMax (Responses)"
+  | "mimo" -> "Xiaomi MiMo"
+  | "nous" -> "Nous Research"
+  | "siliconflow" -> "SiliconFlow"
   | "qwen" -> "Qwen"
   | id -> id
 ;;

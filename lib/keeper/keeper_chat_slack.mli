@@ -193,6 +193,12 @@ val adapter_loop :
   unit
 (** [authorize] rechecks the live owner and the Keeper app before
     every write, including rate-limit retries and each file upload step.
+    While the app is being verified again, what the reader is owed waits for
+    it. Ending a stream with nothing more to show, and deleting a message of
+    this run, ask only whether [token] is still this Keeper's app. When the
+    reader loses access while the answer is written, the rest does not go out
+    and every message of this run is deleted. A file already shared stays. A
+    stream that already shows the whole answer only ends.
     [adapter_loop ~token ~channel ~events ?base_url ?on_send_result ()]
     blocks on the event stream until [Run_finished] or [Error].
 
@@ -361,7 +367,6 @@ module For_testing : sig
         blocks:Yojson.Safe.t list ->
         session_status:session_status ->
         (unit, Slack_chat_stream.error) result
-    ; delete_stream : ts:string -> (unit, error) result
     }
 
   val adapter_loop :
@@ -372,7 +377,8 @@ module For_testing : sig
     ?stream_transport:stream_transport ->
     ?begin_post:((Slack_rest_client.post_state -> unit) -> unit) ->
     send_plain:(content:string -> (unit, error) result) ->
-    send_blocks:(content:string -> blocks:Yojson.Safe.t list -> (unit, error) result) ->
+    send_blocks:(content:string -> blocks:Yojson.Safe.t list -> (string option, error) result) ->
+    ?delete_message:(ts:string -> (unit, error) result) ->
     ?post_approval:
       (wait:Slack_rest_client.rate_limit_wait ->
        content:string -> blocks:Yojson.Safe.t list -> (string, error) result) ->
@@ -394,7 +400,9 @@ module For_testing : sig
     unit ->
     unit
   (** Test seam for the outbound transport. Without [stream_transport] the
-      answer goes out through [send_blocks] as a plain message. Activity
+      answer goes out through [send_blocks] as a plain message, which it may
+      name. [delete_message] takes back a message or a stream of the run and
+      refuses by default. Activity
       failures never settle terminal delivery. [begin_post] plays the
       authorization and rate-limit stages of a mock message, stream start
       or stop. It defaults to a single authorized attempt. *)

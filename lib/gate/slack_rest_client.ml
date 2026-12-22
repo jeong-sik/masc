@@ -186,10 +186,11 @@ let resend_after_rate_limit ?(on_post = fun _ -> ()) ?authorize ~wait ~pause ~ti
   let rate_limited (response : Masc_http_client.response) =
     response.status = http_too_many_requests
   in
-  let post ~timeout_sec =
+  let post ~leaving ~timeout_sec =
     match authorize with
     | Some allowed when not (allowed ()) -> Error Delivery_withdrawn
     | Some _ | None ->
+      leaving ();
       on_post In_flight;
       let answer = post ~timeout_sec in
       (match answer with
@@ -198,23 +199,24 @@ let resend_after_rate_limit ?(on_post = fun _ -> ()) ?authorize ~wait ~pause ~ti
       answer
   in
   match pause with
-  | None -> post ~timeout_sec
+  | None -> post ~leaving:ignore ~timeout_sec
   | Some pause ->
-    let started = pause.now () in
-    (match post ~timeout_sec with
+    (* A slow permission check is not time that Slack took. *)
+    let started = ref (pause.now ()) in
+    (match post ~leaving:(fun () -> started := pause.now ()) ~timeout_sec with
      | Ok response when rate_limited response ->
        (match wait, retry_after_sec response.headers with
         | Wait_once, Some seconds ->
           (* The second try gets what the first try and the wait left of the
-             call's time, so a caller's deadline holds. It goes only when that
-             is as long as the first try took: a shorter one would end as a
-             timeout, which reads as "maybe applied", where the 429 says
-             "applied nothing" and lets the caller send another way. *)
-          let took = pause.now () -. started in
+             call's time. It goes only when that is as long as the first try
+             took: a shorter one would end as a timeout, which reads as "maybe
+             applied", where the 429 says "applied nothing" and lets the
+             caller send another way. *)
+          let took = pause.now () -. !started in
           let left = timeout_sec -. took -. seconds in
           if left > 0. && left >= took then (
             pause.sleep seconds;
-            post ~timeout_sec:left)
+            post ~leaving:ignore ~timeout_sec:left)
           else Ok response
         | (Wait_once | Return_at_once), (Some _ | None) -> Ok response)
      | (Ok _ | Error _) as answer -> answer)
@@ -320,6 +322,13 @@ let parse_ok_unit_response ~status ~body =
 let parse_edit_message_response ~status ~body =
   parse_ok_unit_response ~status ~body
 
+(* A message that is already gone is what a delete asks for. *)
+let parse_delete_response ~status ~body =
+  match parse_ok_unit_response ~status ~body with
+  | Error (Slack_api { error = "message_not_found"; messages = _; outcome = _ }) -> Ok ()
+  | (Ok () | Error (Delivery_withdrawn | Network _ | Http_status _ | Slack_api _ | Other _)) as
+    answer -> answer
+
 let post_message_body ?on_post ?authorize ?wait ?clock ?(timeout_sec = default_http_timeout_sec) ~token body =
   let headers = ("Content-Type", "application/json") :: auth_headers ~token in
   call ?on_post ?authorize ?wait ?clock ~timeout_sec ~parse:parse_post_body_response
@@ -331,7 +340,7 @@ let delete_message ?authorize ?clock ?(timeout_sec = default_http_timeout_sec) ~
   let body =
     Yojson.Safe.to_string (`Assoc [ ("channel", `String channel_id); ("ts", `String ts) ])
   in
-  call ?authorize ?clock ~timeout_sec ~parse:parse_ok_unit_response
+  call ?authorize ?clock ~timeout_sec ~parse:parse_delete_response
     (Slack_web_method.(url Chat_delete), headers, body)
 
 let edit_message ?authorize ?clock ?(timeout_sec = default_http_timeout_sec) ~token

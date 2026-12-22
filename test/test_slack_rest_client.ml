@@ -1002,6 +1002,15 @@ let test_edit_message_request_and_response () =
    | Error (R.Http_status { code = 500; _ }) -> ()
    | Ok () | Error _ -> fail "expected Http_status 500")
 
+let test_a_message_already_gone_counts_as_deleted () =
+  let answer body = R.parse_delete_response ~status:200 ~body in
+  check bool "deleted" true (answer {|{"ok":true,"ts":"1700000020.000100"}|} = Ok ());
+  check bool "gone before the call" true
+    (answer {|{"ok":false,"error":"message_not_found"}|} = Ok ());
+  match answer {|{"ok":false,"error":"cant_delete_message"}|} with
+  | Error (R.Slack_api { error = "cant_delete_message"; _ }) -> ()
+  | Ok () | Error _ -> fail "a message Slack keeps is not deleted"
+
 let test_post_ephemeral_request_and_response () =
   let url, headers, body =
     R.build_post_ephemeral_request ~token:"xoxb-secret" ~channel_id:"C123"
@@ -1263,7 +1272,16 @@ let test_a_rate_limit_that_fits_waits_once () =
   check int "the second answer is returned" 200 (status_of answer);
   check (list (float 0.)) "Slack's wait is kept" [ 2.0 ] !waits;
   check (list (float 0.)) "the second try gets what the first try and the wait left"
-    [ 10.0; 7.0 ] (List.rev !asked)
+    [ 10.0; 7.0 ] (List.rev !asked);
+  let _, pause, tick = clock ~post_takes:1.0 in
+  let asked, post =
+    posts ~tick [ answered 429 [ "Retry-After", "2" ]; answered 200 [] ]
+  in
+  let authorize () = List.iter tick (List.init 9 ignore); true in
+  check int "a slow permission check leaves the second try its time" 200
+    (status_of (R.resend_after_rate_limit ~authorize ~wait:R.Wait_once ~pause:(Some pause)
+                  ~timeout_sec:10.0 post));
+  check (list (float 0.)) "neither try pays for the check" [ 10.0; 7.0 ] (List.rev !asked)
 
 let test_a_rate_limit_that_does_not_fit_is_the_answer () =
   (* Each post takes [post_takes] of the 10 seconds. *)
@@ -1431,6 +1449,8 @@ let () =
         [
           test_case "chat.update request and response" `Quick
             test_edit_message_request_and_response;
+          test_case "a message already gone counts as deleted" `Quick
+            test_a_message_already_gone_counts_as_deleted;
           test_case "chat.postEphemeral request and response" `Quick
             test_post_ephemeral_request_and_response;
         ] );

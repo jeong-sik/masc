@@ -471,6 +471,19 @@ let parse_empty_response ?request_id ~status ~body () =
   if status >= 200 && status < 300 then Ok ()
   else Error (error_of_non2xx ~request_id ~status ~body)
 
+(* https://discord.com/developers/docs/topics/opcodes-and-status-codes#json *)
+let unknown_message_code = 10008
+
+(* A message that is already gone is what a delete asks for. *)
+let parse_delete_response ?request_id ~status ~body () =
+  match parse_empty_response ?request_id ~status ~body () with
+  | Error (Discord_api { code; request_id = _; http_status = _ }) when code = unknown_message_code ->
+    Ok ()
+  | ( Ok ()
+    | Error
+        ( Request_refused _ | Delivery_withdrawn | Network _ | Http_status _ | Discord_api _
+        | Rate_limited _ | Other _ ) ) as answer -> answer
+
 let with_retry_after ~request_id ~status ~headers result =
   if status <> http_too_many_requests then result
   else
@@ -661,7 +674,7 @@ let delete_message ?clock ?(timeout_sec = Masc_http_client.default_request_timeo
   | Ok channel_id, Ok message_id ->
     let (url, headers) = build_delete_request ~token ~channel_id ~message_id () in
     request ?clock ~timeout_sec ~url ~headers ~method_:`DELETE
-      ~request_id:(next_request_id "delete") parse_empty_response
+      ~request_id:(next_request_id "delete") parse_delete_response
 
 let trigger_typing ?clock ?(timeout_sec = Masc_http_client.default_request_timeout_sec)
     ~token ~channel_id () =

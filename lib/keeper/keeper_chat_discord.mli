@@ -78,7 +78,10 @@ val adapter_loop :
     external post suppress pending rich messages.
 
     Each write rechecks the workspace, current token and channel binding
-    against the recorded [guild_id] and [parent_channel_id].
+    against the recorded [guild_id] and [parent_channel_id]. Deleting a
+    message of its own rechecks only the workspace and token. When the
+    binding changes while the text is written, the rest does not go out and
+    every part of it already in the channel is deleted.
     [reply_to_message_id] binds text, retries, overflow, rich blocks and
     error notices to the original message in the routed channel or thread.
 
@@ -155,7 +158,7 @@ module For_testing : sig
        nonce:Discord_rest_client.nonce -> content:string -> (string, error) result) ->
     edit_message:(message_id:string -> content:string -> (unit, error) result) ->
     delete_message:(message_id:string -> (unit, error) result) ->
-    send_message:(reply_to_message_id:string option -> content:string -> (unit, error) result) ->
+    send_message:(reply_to_message_id:string option -> content:string -> (string, error) result) ->
     send_embed:(reply_to_message_id:string option -> Discord_rest_client.embed -> (unit, error) result) ->
     ?destination:Keeper_chat_discord_media.destination ->
     ?prepare_files:(reply_to_message_id:string option ->
@@ -174,7 +177,8 @@ module For_testing : sig
     unit
   (** Test seam for outgoing messages and activity. Production uses
       {!Discord_rest_client}; tests can inject exact POST/PATCH outcomes while
-      exercising the real event-loop state machine. [show_activity] represents
+      exercising the real event-loop state machine. [authorize] guards every
+      write but [delete_message]. [show_activity] represents
       one native typing refresh; its failure is observational and never settles
       [on_send_result]. [now] and [sleep] make edit pacing deterministic;
       [sleep] defaults to the clock's. Without either, a required write

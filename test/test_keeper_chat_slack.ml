@@ -364,16 +364,19 @@ let reply_details ?(turn_outcome = Masc.Keeper_turn_outcome.Visible_reply) ?term
   Masc.Keeper_chat_events.Reply_details
     { reply; turn_outcome; turn_ref = answer_turn; terminal_stream_scope }
 
-let run_adapter ?on_visible_reply ?stream_transport ?set_activity_status
+let run_adapter ?on_visible_reply ?stream_transport ?delete_message ?set_activity_status
     ?session_turn ?now ?mentionable ?extra_mentionable events ~send_plain ~send_blocks =
   Eio_main.run @@ fun _env ->
   let stream = Masc.Keeper_chat_events.create () in
   List.iter (Masc.Keeper_chat_events.publish stream) events;
   (* The turn closes its bus when it returns; the adapter reads to that close. *)
   Masc.Keeper_chat_events.close stream;
-  let outcomes = ref [] in
-  S.adapter_loop ~keeper_name:feedback_keeper ?mentionable ?extra_mentionable ~events:stream ~send_plain ~send_blocks
-    ?stream_transport ?set_activity_status ?session_turn ?now
+  let outcomes = ref [] and posts = ref 0 in
+  S.adapter_loop ~keeper_name:feedback_keeper ?mentionable ?extra_mentionable ~events:stream ~send_plain
+    ~send_blocks:(fun ~content ~blocks ->
+      send_blocks ~content ~blocks
+      |> Result.map (fun () -> incr posts; Some (Printf.sprintf "p%d" !posts)))
+    ?stream_transport ?delete_message ?set_activity_status ?session_turn ?now
     ?on_visible_reply
     ~on_send_result:(fun result -> outcomes := result :: !outcomes)
     ();
@@ -567,7 +570,7 @@ let test_publisher_is_not_wedged_behind_the_settled_adapter () =
   let outcomes = ref [] in
   S.adapter_loop ~keeper_name:feedback_keeper ~events:stream
     ~send_plain:(fun ~content:_ -> Ok ())
-    ~send_blocks:(fun ~content:_ ~blocks:_ -> Ok ())
+    ~send_blocks:(fun ~content:_ ~blocks:_ -> Ok None)
     ~on_send_result:(fun result -> outcomes := result :: !outcomes)
     ();
   check int "delivery settles exactly once" 1 (List.length !outcomes);
@@ -748,7 +751,7 @@ let test_an_interrupted_turn_leaves_the_session_active () =
      Eio.Fiber.fork ~sw:turn_sw (fun () ->
        S.adapter_loop ~keeper_name:feedback_keeper ~events:stream
          ~send_plain:(fun ~content:_ -> Ok ())
-         ~send_blocks:(fun ~content:_ ~blocks:_ -> Ok ())
+         ~send_blocks:(fun ~content:_ ~blocks:_ -> Ok None)
          ~set_activity_status:(fun ~status ->
            statuses := status :: !statuses;
            ignore (Eio.Promise.try_resolve saw_processing ());
@@ -951,11 +954,10 @@ let stream_calls_of_run
             (fun ~wait ~ts ~chunks ~blocks ~session_status ->
               note (stop_line ~wait ~ts ~chunks ~blocks ~session_status);
               stop ~ts ~chunks ~blocks)
-        ; delete_stream =
-            (fun ~ts ->
-              note ("delete: " ^ ts);
-              delete ~ts)
         }
+      ~delete_message:(fun ~ts ->
+        note ("delete: " ^ ts);
+        delete ~ts)
       (Masc.Keeper_chat_events.Run_started
          { run_id = "run-answer"; thread_id = "thread-answer" }
        :: events)
@@ -1284,7 +1286,23 @@ let test_a_run_without_an_answer_deletes_its_stream () =
     (stream_calls_of_run [ said 0 "Let me read. "; tool_started 0 "Read"; run_finished ]);
   check (list string) "live preview without Reply_details is deleted"
     [ "start: text half an answer"; "stop s1 active: "; "delete: s1" ]
-    (stream_calls_of_run [ said 0 "half an answer "; run_finished ])
+    (stream_calls_of_run [ said 0 "half an answer "; run_finished ]);
+  let refused = ref false in
+  check (list string) "a draft that would not go is gone at the end, and nothing is left to report"
+    [ "start: text Let me read."
+    ; "stop s1 processing: "
+    ; "delete: s1"
+    ; "start: plan Working on tools | card tool-0-1 Read in_progress"
+    ; "stop s2 active: "
+    ; "delete: s1"
+    ; "delete: s2"
+    ]
+    (stream_calls_of_run [ said 0 "Let me read. "; tool_started 0 "Read"; run_finished ]
+       ~delete:(fun ~ts:_ ->
+         if !refused then Ok ()
+         else (
+           refused := true;
+           Error (Slack_rest_client.refusal_of_code "internal_error"))))
 
 let test_blocks_of_a_turn_without_an_answer_still_go_out () =
   check (list string) "the link ends the stream"
@@ -1440,6 +1458,110 @@ let test_discarded_draft_is_not_a_receipt () =
       if !n = 1 then Ok () else Error (Slack_chat_stream.Transport Rest.Delivery_withdrawn))
     (tool_call 0 "Read" @ [said 1 "A preview "; failed])
 
+(* The reader loses access while the answer is being written. The rest may
+   not go out. A half answer is taken back, and one already whole only ends. *)
+let test_a_withdrawn_answer_is_not_left_half_written () =
+  let module Rest = Slack_rest_client in
+  let withdrawn = Error Rest.Delivery_withdrawn in
+  let run ?delete ~settles ~receipt events =
+    let receipts = ref [] in
+    let calls =
+      stream_calls_of_run ?delete ~settles ~now:(fun () -> 0.) events
+        ~stop:(fun ~ts:_ ~chunks ~blocks ->
+          match chunks, blocks with
+          | [], [] -> Ok ()
+          | _ :: _, _ | [], _ :: _ ->
+            Error (Slack_chat_stream.Transport Rest.Delivery_withdrawn))
+        ~on_visible_reply:(fun ~answer:_ result -> receipts := result :: !receipts)
+    in
+    check bool "what the channel may still show" true (!receipts = [receipt]);
+    calls
+  in
+  let half = [said 0 "Hello "; reply_details "Hello world."; run_finished] in
+  let taken_back =
+    [ "start: text Hello"; "stop s1 active: text  world. +1 blocks"; "stop s1 active: "; "delete: s1" ]
+  in
+  check (list string) "the half goes, and nothing is posted in its place" taken_back
+    (run ~settles:withdrawn ~receipt:(Error Connector_laws.Nothing_visible) half);
+  check (list string) "a half that stays is not called unsent" taken_back
+    (run ~settles:withdrawn ~receipt:(Error Connector_laws.Possibly_visible) half
+       ~delete:(fun ~ts:_ -> Error (Rest.refusal_of_code "cant_delete_message")));
+  check (list string) "a whole answer stays, and its stream ends"
+    [ "start: text Done."; "stop s1 active:  +1 blocks"; "stop s1 active (no wait): " ]
+    (run ~settles:(Ok ()) ~receipt:(Ok ())
+       [said 0 "Done. "; reply_details "Done."; run_finished]);
+  let with_table = "Done.\n\n" ^ table_of_values ["10"] in
+  check (list string) "its words stay when only the table below them is lost"
+    [ "start: text Done."; "stop s1 active:  +2 blocks"; "stop s1 active (no wait): " ]
+    (run ~settles:withdrawn ~receipt:(Ok ())
+       [said 0 (with_table ^ " "); reply_details with_table; run_finished])
+
+(* An answer of three messages loses its reader before the last. The first
+   two would read as the whole answer, so neither stays, with a stream or
+   without one. *)
+let test_a_withdrawn_answer_takes_back_every_part () =
+  let withdrawn = Error Slack_rest_client.Delivery_withdrawn in
+  let answer = String.make (5 * Slack_limits.markdown_text_chars / 2) 'a' in
+  let run ?stream_transport ?(before = []) ?(delete = fun _ -> Ok ()) ~posts ~gone receipt =
+    let tried = ref 0 and deleted = ref [] and receipts = ref [] in
+    let outcomes =
+      run_adapter ?stream_transport
+        ~delete_message:(fun ~ts -> deleted := ts :: !deleted; delete ts)
+        ~on_visible_reply:(fun ~answer result -> receipts := (answer, result) :: !receipts)
+        ((Masc.Keeper_chat_events.Run_started { run_id = "run-parts"; thread_id = "thread" }
+          :: before)
+         @ [ reply_details answer; run_finished ])
+        ~send_plain:(fun ~content:_ -> fail "unexpected plain post")
+        ~send_blocks:(fun ~content:_ ~blocks:_ ->
+          incr tried;
+          if !tried <= posts then Ok () else withdrawn)
+    in
+    check bool "the answer was withdrawn" true (outcomes = [withdrawn]);
+    check (list string) "every part goes" gone (List.rev !deleted);
+    check bool "what may still be visible" true (!receipts = [None, Error receipt])
+  in
+  let stream_transport =
+    { S.start_stream = (fun ~chunks:_ -> Ok "s1")
+    ; append_stream = (fun ~ts:_ ~chunks:_ -> fail "no preview to extend")
+    ; stop_stream = (fun ~wait:_ ~ts:_ ~chunks:_ ~blocks:_ ~session_status:_ -> Ok ())
+    }
+  in
+  let refused = Error (Slack_rest_client.refusal_of_code "cant_delete_message") in
+  let open Connector_laws in
+  run ~stream_transport ~posts:1 ~gone:["s1"; "p1"] Nothing_visible;
+  run ~posts:2 ~gone:["p1"; "p2"] Nothing_visible;
+  run ~stream_transport ~posts:1 ~gone:["s1"; "p1"] Possibly_visible
+    ~delete:(fun ts -> if ts = "s1" then refused else Ok ());
+  (* A draft that could not be deleted when another took its place is tried
+     again with the rest. *)
+  let started = ref 0 and kept = ref true in
+  run ~posts:1 ~before:[said 0 "bbb "] ~gone:["s1"; "s1"; "s2"; "p1"] Nothing_visible
+    ~stream_transport:
+      { stream_transport with
+        S.start_stream = (fun ~chunks:_ -> incr started; Ok (Printf.sprintf "s%d" !started)) }
+    ~delete:(fun ts -> if ts = "s1" && !kept then (kept := false; refused) else Ok ());
+  (* Slack ended the cards of s1, and a draft took s2. An answer that may not
+     start on a third message leaves neither. *)
+  let started = ref 0 and appended = ref false in
+  run ~posts:0 ~before:(tool_call 0 "Read" @ [said 1 "bbb "]) ~gone:["s2"; "s1"] Nothing_visible
+    ~stream_transport:
+      { stream_transport with
+        S.start_stream =
+          (fun ~chunks:_ ->
+            incr started;
+            if !started > 2 then Error (Slack_chat_stream.Transport Slack_rest_client.Delivery_withdrawn)
+            else Ok (Printf.sprintf "s%d" !started))
+      ; append_stream =
+          (fun ~ts:_ ~chunks:_ ->
+            if !appended then Error Slack_chat_stream.Not_in_streaming_state
+            else (appended := true; Ok ())) };
+  (* A preview whose start was never answered has no name to delete it by. *)
+  run ~posts:1 ~before:[said 0 "aaa "] ~gone:["p1"] Possibly_visible
+    ~stream_transport:
+      { stream_transport with
+        S.start_stream = (fun ~chunks:_ ->
+          Error (Slack_chat_stream.Transport (Slack_rest_client.Other "lost acknowledgement"))) }
+
 let test_unclosed_stream_keeps_the_visible_receipt () =
   let module Stream = Slack_chat_stream in
   let rejected = Stream.Rejected { error = "invalid_blocks"; messages = [] } in
@@ -1525,7 +1647,6 @@ let test_interrupted_stream_receipt () =
             if !ready then (interrupt_next := true; start) else Ok "draft")
         ; append_stream = (fun ~ts:_ ~chunks:_ -> Ok ())
         ; stop_stream = (fun ~wait:_ ~ts:_ ~chunks:_ ~blocks:_ ~session_status:_ -> Ok ())
-        ; delete_stream = (fun ~ts:_ -> ready := true; Ok ())
         }
       in
       let begin_post on_post =
@@ -1535,6 +1656,7 @@ let test_interrupted_stream_receipt () =
         else on_post Slack_rest_client.In_flight
       in
       S.adapter_loop ~keeper_name:feedback_keeper ~events ~stream_transport ~begin_post
+        ~delete_message:(fun ~ts:_ -> ready := true; Ok ())
         ~send_plain:(fun ~content:_ -> fail "unexpected plain post")
         ~send_blocks:(fun ~content:_ ~blocks:_ -> fail "unexpected completed post")
         ~on_visible_reply ()) expected
@@ -2116,9 +2238,8 @@ let test_an_interrupted_turn_stops_its_stream () =
                (fun ~wait ~ts ~chunks ~blocks ~session_status ->
                  calls := stop_line ~wait ~ts ~chunks ~blocks ~session_status :: !calls;
                  Ok ())
-           ; delete_stream =
-               (fun ~ts:_ -> fail "an interrupted stream is stopped, not deleted")
            }
+         ~delete_message:(fun ~ts:_ -> fail "an interrupted stream is stopped, not deleted")
          ~send_plain:(fun ~content:_ -> fail "an interrupted turn sends nothing")
          ~send_blocks:(fun ~content:_ ~blocks:_ ->
            fail "an interrupted turn sends nothing")
@@ -2572,12 +2693,12 @@ let test_cancel_discard_queued_behind_close () =
           Eio.Fiber.check ();
           calls := stop_line ~wait ~ts ~chunks ~blocks ~session_status :: !calls;
           Ok ())
-      ; delete_stream = (fun ~ts:_ -> fail "interrupted discard must not delete")
       }
     in
     (match Eio.Switch.run (fun turn_sw ->
        Eio.Fiber.fork ~sw:turn_sw (fun () ->
          S.adapter_loop ~keeper_name:feedback_keeper ~session_turn ~events ~stream_transport
+           ~delete_message:(fun ~ts:_ -> fail "interrupted discard must not delete")
            ~send_plain:(fun ~content:_ -> fail "unexpected plain post")
            ~send_blocks:(fun ~content:_ ~blocks:_ -> fail "unexpected blocks post") ());
        Eio.Promise.await opened;
@@ -2756,9 +2877,8 @@ let test_fifty_card_rollover_preserves_suspended_status_and_syncs_activity () =
                   Error (Slack_chat_stream.Rejected { error = "invalid_blocks"; messages = [] })
                 end
                 else Ok ())
-          ; delete_stream =
-              (fun ~ts:_ -> fail "rollover run with answer must not delete streams")
           }
+        ~delete_message:(fun ~ts:_ -> fail "rollover run with answer must not delete streams")
         ~set_activity_status:(fun ~status ->
           statuses := status :: !statuses;
           Ok ())
@@ -2986,6 +3106,50 @@ let test_reload_during_session_registration () =
   check bool "only the ordinary reply still requests authorization" true
     (run [ reply_details "Done." ] = (1, [ Error Slack_rest_client.Delivery_withdrawn ]))
 
+(* The app's settings are saved again while a turn owes its answer. The
+   answer waits for the app's hello, and another token does not carry it. *)
+let test_an_answer_waits_while_its_app_is_verified () =
+  let module Events = Masc.Keeper_chat_events in
+  Eio_main.run @@ fun env ->
+  with_session_app @@ fun _ ->
+  let keeper_name = feedback_keeper in
+  let bot, token =
+    match Slack_apps.open_keeper_bot ~keeper_name with
+    | Some app -> app
+    | None -> fail "missing app before reload"
+  in
+  let run ~saved_token =
+    let events = Events.create () in
+    let asked = ref 0 and outcomes = ref [] in
+    let authorize () = incr asked; false in
+    let verify bot_token =
+      Slack_apps.upsert_keeper_app ~keeper_name (Slack_apps.Bot_checked { bot_token; bot })
+    in
+    verify token;
+    Eio.Fiber.both
+      (fun () ->
+        Masc.Keeper_chat_slack.adapter_loop ~authorize ~clock:(Eio.Stdenv.clock env)
+          ~keeper_name ~token ~channel:session_channel ~mentionable:[] ~events
+          ~on_send_result:(fun result -> outcomes := result :: !outcomes) ())
+      (fun () ->
+        List.iter (Events.publish events)
+          [ Events.Run_started { run_id = "run-answer"; thread_id = "thread" }
+          ; reply_details "Done."; run_finished ];
+        Events.close events;
+        for _ = 1 to 8 do Eio.Fiber.yield () done;
+        check int "no access is read before the hello" 0 !asked;
+        check bool "the answer is still owed" true (!outcomes = []);
+        verify saved_token;
+        match Slack_apps.claim_keeper_hello ~keeper_name ~bot ~app_id:(Some bot.bot_app_id) with
+        | Ok () -> ()
+        | Error _ -> fail "hello failed");
+    check bool "the answer settles once" true
+      (!outcomes = [ Error Slack_rest_client.Delivery_withdrawn ]);
+    !asked
+  in
+  check int "the same app reads the access as it now is" 1 (run ~saved_token:token);
+  check int "another token sends nothing" 0 (run ~saved_token:"xoxb-other")
+
 (* Of the files a tool call named, what the model made goes with the reply; a
    capture and the asker's own upload stay behind. *)
 let accept_files record ~on_sharing files =
@@ -3039,7 +3203,7 @@ let test_tool_made_files_go_with_the_reply () =
        let outcomes = ref [] in
        S.adapter_loop ~keeper_name:feedback_keeper ~events:stream
          ~send_plain:(fun ~content:_ -> Ok ())
-         ~send_blocks:(fun ~content:_ ~blocks:_ -> Ok ())
+         ~send_blocks:(fun ~content:_ ~blocks:_ -> Ok None)
          ~base_path
          ~upload_files:(accept_files (fun file -> uploads := file.filename :: !uploads))
          ~on_send_result:(fun r -> outcomes := r :: !outcomes)
@@ -3077,8 +3241,7 @@ let test_supplementary_file_before_refused_text () =
   let module E = Masc.Keeper_chat_events in
   let module R = Slack_rest_client in
   with_generated_image @@ fun ~base_path ~store:_ ~tiny_png:_ (meta : Attachment_store.meta) ->
-  let refusal = R.refusal_of_code "invalid_blocks" in
-  let run ~upload_files ~status expected =
+  let run refusal ~upload_files ~status expected =
     let events = E.create () in
     List.iter (E.publish events)
       [ E.Run_started { run_id = "run-answer"; thread_id = "thread" }
@@ -3107,14 +3270,17 @@ let test_supplementary_file_before_refused_text () =
     check bool "no answer reference, retain conversation visibility" true
       (!receipts = [None, Error expected])
   in
-  run ~upload_files:(fun ~on_sharing:_ _ -> Error (R.Staging_failed R.Delivery_withdrawn))
-    ~status:Connector_laws.Unshared Connector_laws.Nothing_visible;
-  run ~upload_files:(fun ~on_sharing _ ->
-      on_sharing R.In_flight;
-      Error (R.Sharing_failed (R.Other "share response lost")))
-    ~status:Connector_laws.Share_unknown Connector_laws.Possibly_visible;
-  run ~upload_files:(accept_files ignore)
-    ~status:(Connector_laws.Shared (Some ["F1"])) Connector_laws.Possibly_visible
+  (* Neither takes back a file that is already there. *)
+  List.iter (fun refusal ->
+      run refusal ~upload_files:(fun ~on_sharing:_ _ -> Error (R.Staging_failed R.Delivery_withdrawn))
+        ~status:Connector_laws.Unshared Connector_laws.Nothing_visible;
+      run refusal ~upload_files:(fun ~on_sharing _ ->
+          on_sharing R.In_flight;
+          Error (R.Sharing_failed (R.Other "share response lost")))
+        ~status:Connector_laws.Share_unknown Connector_laws.Possibly_visible;
+      run refusal ~upload_files:(accept_files ignore)
+        ~status:(Connector_laws.Shared (Some ["F1"])) Connector_laws.Possibly_visible)
+    [ R.refusal_of_code "invalid_blocks"; R.Delivery_withdrawn ]
 
 let test_the_notice_of_missing_files () =
   let module L = Masc.Keeper_chat_left_out in
@@ -3143,6 +3309,7 @@ let test_local_media_delivery () =
        let audio_file = Filename.concat audio_dir (voice_token ^ ".mp3") in
        Fs_compat.save_file audio_file audio_bytes;
        let run_with ?base_url ?on_upload ?on_visible_reply ?stream_transport
+           ?(delete_message = fun ~ts:_ -> Ok ())
            ?(send_plain = fun ~content:_ -> Ok ()) ~upload_files events =
          let sent_blocks = ref [] in
          let outcomes = ref [] in
@@ -3152,8 +3319,8 @@ let test_local_media_delivery () =
          S.adapter_loop ~keeper_name:feedback_keeper ~events:stream ~send_plain
            ~send_blocks:(fun ~content:_ ~blocks ->
              sent_blocks := blocks @ !sent_blocks;
-             Ok ())
-           ~base_path ~upload_files ?stream_transport ?base_url ?on_upload ?on_visible_reply
+             Ok None)
+           ~base_path ~upload_files ?stream_transport ~delete_message ?base_url ?on_upload ?on_visible_reply
            ~on_send_result:(fun r -> outcomes := r :: !outcomes)
            ();
          (!sent_blocks, List.rev !outcomes)
@@ -3285,11 +3452,10 @@ let test_local_media_delivery () =
        cancel_at ~batch:2 ~signals:[] Connector_laws.Possibly_visible;
        cancel_at ~batch:2 ~signals:[In_flight; Rejected_429] Connector_laws.Possibly_visible;
        let transport ?(start = Ok "s1") ?(append = fun ~ts:_ ~chunks:_ -> Ok ())
-           ?(stop = fun () -> Ok ()) ?(delete = fun () -> Ok ()) () =
+           ?(stop = fun () -> Ok ()) () =
          { S.start_stream = (fun ~chunks:_ -> start)
          ; append_stream = append
          ; stop_stream = (fun ~wait:_ ~ts:_ ~chunks:_ ~blocks:_ ~session_status:_ -> stop ())
-         ; delete_stream = (fun ~ts:_ -> delete ())
          }
        in
        let cancel_with_preview ?start ?append ?(scope = 0) ?(signals = []) preview answer expected =
@@ -3325,15 +3491,15 @@ let test_local_media_delivery () =
          let attempts = ref 0 in
          interrupt_reply (fun ~notify ~on_visible_reply ->
            let pause () = notify (); Eio.Fiber.await_cancel () in
-           let stream_transport = transport
-               ~stop:(fun () -> if point = `Stop then pause () else Ok ())
-               ~delete:(fun () -> if point = `Delete then pause () else Ok ()) () in
+           let stream_transport =
+             transport ~stop:(fun () -> if point = `Stop then pause () else Ok ()) () in
+           let delete_message ~ts:_ = if point = `Delete then pause () else Ok () in
            let upload_files ~on_sharing files =
              incr attempts;
              if fail_first && !attempts = 1 then Error (R.Staging_failed lost)
              else accept_files ignore ~on_sharing files
            in
-           run_with ~stream_transport ~upload_files ~on_visible_reply
+           run_with ~stream_transport ~delete_message ~upload_files ~on_visible_reply
              (started :: tool_call 0 "Read" @ media @ [media_only; run_finished])) expected;
          check int "all file groups attempted before cleanup" (List.length full) !attempts
        in
@@ -3707,14 +3873,14 @@ let test_local_media_delivery () =
            in
            let stream_transport, body =
              if required then
-               Some (transport ~delete:pause ()), tool_call 0 "Read" @ [file; media_only]
+               Some (transport ()), tool_call 0 "Read" @ [file; media_only]
              else None, [file; reply_details "Here."]
            in
            let events = E.create () in
            List.iter (E.publish events) (started :: body @ [run_finished]);
            E.close events;
            S.adapter_loop ~keeper_name:feedback_keeper ~events ~base_path
-             ?stream_transport ?upload_files
+             ?stream_transport ?upload_files ~delete_message:(fun ~ts:_ -> pause ())
              ~on_upload:(fun report -> reports := report :: !reports)
              ~send_plain:(fun ~content:_ -> fail "unexpected plain send")
              ~send_blocks:(fun ~content:_ ~blocks:_ ->
@@ -3729,7 +3895,8 @@ let test_local_media_delivery () =
        cancel_after_refusal (made named) ~required:true Connector_laws.Nothing_visible;
        (* A later post after file settlement uses the REST client's own
           transitions, including the interval before retry authorization. *)
-       let cancel_terminal ?stream_transport ?(preview = []) ?(ready = fun () -> true)
+       let cancel_terminal ?stream_transport ?(delete_message = fun ~ts:_ -> Ok ())
+           ?(preview = []) ?(ready = fun () -> true)
            ?(attachment = Some meta.id) ?(on_terminal_post = fun () -> ())
            ?set_activity_status stage expected =
          let reports = ref [] and cancelled = ref false in
@@ -3752,7 +3919,7 @@ let test_local_media_delivery () =
                [reply_details ~terminal_stream_scope:0 "Done. More follows."; run_finished]);
            E.close events;
            S.adapter_loop ~keeper_name:feedback_keeper ~events ~base_path ?stream_transport
-             ~upload_files:(accept_files ignore) ~begin_post ?set_activity_status
+             ~delete_message ~upload_files:(accept_files ignore) ~begin_post ?set_activity_status
              ~on_upload:(fun report -> reports := report :: !reports)
              ~send_plain:(fun ~content:_ -> fail "unexpected plain post")
              ~send_blocks:(fun ~content:_ ~blocks:_ -> fail "unexpected completed post")
@@ -3779,10 +3946,10 @@ let test_local_media_delivery () =
          ["processing"; "active"] (List.rev_map session_status_name !statuses);
        let after_delete result expected =
          let deleted = ref false in
-         let delete () = deleted := true; result in
+         let delete_message ~ts:_ = deleted := true; result in
          let stop () = Error (Slack_chat_stream.Rejected
              { error = "invalid_blocks"; messages = [] }) in
-         cancel_terminal ~stream_transport:(transport ~delete ~stop ())
+         cancel_terminal ~stream_transport:(transport ~stop ()) ~delete_message
            ~preview:done_text ~ready:(fun () -> !deleted) `Wait expected
        in
        after_delete (Ok ()) Connector_laws.Nothing_visible;
@@ -3878,7 +4045,7 @@ let test_tool_approval_prompt_post_and_settle_updates_message () =
   Masc.Keeper_chat_events.close stream;
   S.adapter_loop ~keeper_name:feedback_keeper ~events:stream
     ~send_plain:(fun ~content:_ -> Ok ())
-    ~send_blocks:(fun ~content:_ ~blocks:_ -> Ok ())
+    ~send_blocks:(fun ~content:_ ~blocks:_ -> Ok None)
     ~post_approval:(fun ~wait:_ ~content ~blocks ->
       posted := (content, blocks) :: !posted;
       Ok "1700000100.000001")
@@ -3948,7 +4115,7 @@ let test_tool_approval_prompt_post_and_settle_updates_message () =
     (fun () ->
        S.adapter_loop ~keeper_name:feedback_keeper ~events:claimed_stream
          ~send_plain:(fun ~content:_ -> Ok ())
-         ~send_blocks:(fun ~content:_ ~blocks:_ -> Ok ())
+         ~send_blocks:(fun ~content:_ ~blocks:_ -> Ok None)
          ~approval_channel_id:"C123"
          ~post_approval:(fun ~wait:_ ~content:_ ~blocks:_ ->
            check bool "gateway claims settlement before Tool_approval_settled" true
@@ -3995,7 +4162,7 @@ let test_tool_approval_prompt_post_and_settle_updates_message () =
     (fun () ->
        S.adapter_loop ~keeper_name:feedback_keeper ~events:timeout_stream
          ~send_plain:(fun ~content:_ -> Ok ())
-         ~send_blocks:(fun ~content:_ ~blocks:_ -> Ok ())
+         ~send_blocks:(fun ~content:_ ~blocks:_ -> Ok None)
          ~approval_channel_id:"C123"
          ~post_approval:(fun ~wait:_ ~content:_ ~blocks:_ -> Ok "1700000100.000003")
          ~update_approval:(fun ~ts ~content ~blocks ->
@@ -4053,7 +4220,7 @@ let test_approval_rate_limit_releases_prompt_without_retry () =
     ; E.Run_finished { run_id = "approval-rate-limit" } ];
   E.close stream;
   S.adapter_loop ~keeper_name:feedback_keeper ~events:stream
-    ~send_plain:(fun ~content:_ -> Ok ()) ~send_blocks:(fun ~content:_ ~blocks:_ -> Ok ())
+    ~send_plain:(fun ~content:_ -> Ok ()) ~send_blocks:(fun ~content:_ ~blocks:_ -> Ok None)
     ~approval_channel_id:"D123" ~now:(fun () -> 1000.) ~post_approval
     ~set_activity_status:(fun ~status ->
       if status = Masc.Keeper_chat_slack.Session_suspended then
@@ -4083,7 +4250,7 @@ let test_tool_approval_stale_buttons_cleared_on_error_close_restart_and_interrup
     Masc.Keeper_chat_events.close stream;
     S.adapter_loop ~keeper_name:feedback_keeper ~events:stream
       ~send_plain:(fun ~content:_ -> Ok ())
-      ~send_blocks:(fun ~content:_ ~blocks:_ -> Ok ())
+      ~send_blocks:(fun ~content:_ ~blocks:_ -> Ok None)
       ~post_approval:(fun ~wait:_ ~content:_ ~blocks:_ ->
         incr seq;
         Ok (Printf.sprintf "1700000200.%06d" !seq))
@@ -4173,7 +4340,7 @@ let test_tool_approval_stale_buttons_cleared_on_error_close_restart_and_interrup
      Eio.Fiber.fork ~sw:turn_sw (fun () ->
        S.adapter_loop ~keeper_name:feedback_keeper ~events:stream
          ~send_plain:(fun ~content:_ -> Ok ())
-         ~send_blocks:(fun ~content:_ ~blocks:_ -> Ok ())
+         ~send_blocks:(fun ~content:_ ~blocks:_ -> Ok None)
          ~post_approval:(fun ~wait:_ ~content:_ ~blocks:_ ->
            Eio.Promise.resolve posted_r ();
            Ok "1700000300.000001")
@@ -4333,6 +4500,10 @@ let () =
             test_discarded_draft_is_not_a_receipt
         ; test_case "an unresolved close does not retract accepted content" `Quick
             test_unclosed_stream_keeps_the_visible_receipt
+        ; test_case "a withdrawn answer is not left half written" `Quick
+            test_a_withdrawn_answer_is_not_left_half_written
+        ; test_case "a withdrawn answer takes back every part" `Quick
+            test_a_withdrawn_answer_takes_back_every_part
         ; test_case "an interrupted stop preserves only acknowledged answer text or notice" `Quick
             test_interrupted_stream_receipt
         ; test_case "a receipt distinguishes withdrawal from partial delivery" `Quick
@@ -4424,6 +4595,8 @@ let () =
             test_message_body_preserves_reply_thread
         ; test_case "a same-token hello cannot enable an unregistered adapter" `Quick
             test_reload_during_session_registration
+        ; test_case "an answer waits while its app is verified again" `Quick
+            test_an_answer_waits_while_its_app_is_verified
         ; test_case "settled media uses file uploads and reports unavailable files" `Quick
             test_local_media_delivery
         ; test_case "a supplementary file may remain visible after Slack refuses the answer" `Quick

@@ -193,7 +193,8 @@ val delete_message :
   (unit, error) result
 (** [delete_message ~token ~channel_id ~message_id ()] sends
     [DELETE /api/v10/channels/{channel_id}/messages/{message_id}]. Discord
-    answers 204 on success. Deleting a message the bot did not author in a
+    answers 204 on success. A message that is already gone counts as
+    deleted. Deleting a message the bot did not author in a
     guild channel needs MANAGE_MESSAGES; the bot's own message needs no extra
     permission. A keeper reply removes its own streaming draft with this.
 
@@ -782,6 +783,15 @@ val parse_empty_response :
     - 2xx → [Ok ()]
     - non-2xx with Discord error envelope → [Error (Discord_api _)]
     - non-2xx without that envelope → [Error (Http_status _)] *)
+
+val parse_delete_response :
+  ?request_id:string ->
+  status:int ->
+  body:string ->
+  unit ->
+  (unit, error) result
+(** {!parse_empty_response} for a delete: Discord's "Unknown Message" is
+    [Ok ()], since the message is gone. *)
 
 val parse_json_response :
   ?request_id:string ->

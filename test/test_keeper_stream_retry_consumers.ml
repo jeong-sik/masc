@@ -78,7 +78,7 @@ let test_slack failure () =
   let outcomes = consume fixture (fun events settle ->
     Masc.Keeper_chat_slack.For_testing.adapter_loop ~keeper_name:"slack-keeper" ~events
       ~send_plain:(fun ~content:_ -> incr diagnostics; Ok ())
-      ~send_blocks:(fun ~content ~blocks:_ -> delivered := content :: !delivered; Ok ())
+      ~send_blocks:(fun ~content ~blocks:_ -> delivered := content :: !delivered; Ok None)
       ~on_send_result:(fun result ->
         check (list string) "the next answer is delivered before settlement" [answer] !delivered;
         settle result)
@@ -98,7 +98,7 @@ let test_discord failure () =
         incr posts; delivered := Some content; Ok "reply-message")
       ~edit_message:(fun ~message_id:_ ~content -> delivered := Some content; Ok ())
       ~delete_message:(fun ~message_id:_ -> fail "the answered reply is not deleted")
-      ~send_message:(fun ~reply_to_message_id:_ ~content:_ -> incr diagnostics; Ok ())
+      ~send_message:(fun ~reply_to_message_id:_ ~content:_ -> incr diagnostics; Ok "diagnostic")
       ~send_embed:(fun ~reply_to_message_id:_ _ -> Ok ())
       ~on_send_result:(fun result ->
         check (option string) "the next answer is delivered before settlement" (Some answer) !delivered;

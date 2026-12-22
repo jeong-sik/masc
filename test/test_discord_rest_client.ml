@@ -452,6 +452,15 @@ let test_parse_empty_response_discord_error_envelope () =
         "expected Discord_api 50013, got %s"
         (Format.asprintf "%a" R.pp_error e)
 
+let test_a_message_already_gone_counts_as_deleted () =
+  let answer ~status body = R.parse_delete_response ~status ~body () in
+  check bool "deleted" true (answer ~status:204 "" = Ok ());
+  check bool "gone before the call" true
+    (answer ~status:404 {|{"code":10008,"message":"Unknown Message"}|} = Ok ());
+  match answer ~status:404 {|{"code":10003,"message":"Unknown Channel"}|} with
+  | Error (R.Discord_api { http_status = 404; code = 10003; request_id = _ }) -> ()
+  | Ok () | Error _ -> fail "an unknown channel says nothing of the message"
+
 let test_429_carries_discords_wait () =
   let body = {|{"message":"You are being rate limited.","retry_after":1.5,"global":false}|} in
   (match R.parse_response ~status:429 ~body () with
@@ -1423,6 +1432,8 @@ let () =
             test_parse_empty_response_204_returns_ok
         ; test_case "empty non-2xx Discord envelope => Discord_api"
             `Quick test_parse_empty_response_discord_error_envelope
+        ; test_case "a message already gone counts as deleted" `Quick
+            test_a_message_already_gone_counts_as_deleted
         ; test_case "JSON response accepts array" `Quick
             test_parse_json_response_accepts_array
         ] )

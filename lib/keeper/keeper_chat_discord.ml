@@ -216,6 +216,10 @@ let combine_delivery_results primary overflow =
   | Error _ -> primary
   | Ok () -> overflow
 
+let withdrawn = function
+  | Rest.Delivery_withdrawn -> true
+  | Request_refused _ | Network _ | Http_status _ | Discord_api _ | Rate_limited _ | Other _ -> false
+
 let adapter_loop_with_transport ?(authorize = fun () -> true) ?reply_to_message_id ~events ~post_message
     ~edit_message ~delete_message ~send_message ~send_embed
     ?destination ?prepare_files ?show_activity ?clock ?base_url
@@ -241,7 +245,6 @@ let adapter_loop_with_transport ?(authorize = fun () -> true) ?reply_to_message_
     tracked_attempt text_in_flight (fun () -> post_message ~reply_to_message_id ~nonce ~content) in
   let edit_message ~message_id ~content =
     tracked_attempt text_in_flight (fun () -> edit_message ~message_id ~content) in
-  let delete_message ~message_id = attempt (fun () -> delete_message ~message_id) in
   let pacing = Pacing.create ?now () in
   let limited = ref None in
   let wait =
@@ -295,12 +298,12 @@ let adapter_loop_with_transport ?(authorize = fun () -> true) ?reply_to_message_
         | Other _ ) as result -> result
   in
   let post_reply = post_message ~reply_to_message_id in
-  let send_text ~in_flight ~content =
+  let send_text ?(on_sent = ignore) ~in_flight ~content () =
     send_text_chunks ~content ~post:(fun ~content ->
       finally_write (fun () ->
-        tracked_attempt in_flight (fun () -> send_message ~reply_to_message_id ~content)))
+        tracked_attempt in_flight (fun () -> send_message ~reply_to_message_id ~content))
+      |> Result.map on_sent)
   in
-  let send_reply = send_text ~in_flight:text_in_flight in
   let receipt = ref Connector_laws.No_receipt in
   let record outcome = receipt := Connector_laws.record_part !receipt outcome in
   let observe ?(may_exist = false) result =
@@ -316,8 +319,23 @@ let adapter_loop_with_transport ?(authorize = fun () -> true) ?reply_to_message_
     | Reply_complete -> on_visible_reply ~answer (Ok ())
     | Reply_failed failure -> on_visible_reply ~answer:None (Error failure)
   in
+  (* Whether every one of these messages is gone. *)
+  let take_back =
+    List.fold_left (fun gone message_id ->
+      match finally_write ~owed:false (fun () -> delete_message ~message_id) with
+      | Ok () -> gone
+      | Error error ->
+        Log.Keeper.warn "keeper_chat_discord: could not delete a part of a withdrawn reply: %s"
+          (Format.asprintf "%a" Rest.pp_error error);
+        false) true
+  in
   let deliver ~message ~nonce ~selected ~text ~trail =
     let body, activity = final_parts ~text ~trail in
+    (* The messages that hold this text so far, and whether another may that
+       has no id here: a preview whose request was never answered. *)
+    let written = ref [] in
+    let unnamed = ref false in
+    let on_sent id = written := id :: !written in
     let from_selected response = Some response = selected in
     let required ~may_exist request =
       match request () with
@@ -327,12 +345,16 @@ let adapter_loop_with_transport ?(authorize = fun () -> true) ?reply_to_message_
         raise exn
     in
     let send_part content =
-      observe (required ~may_exist:false (fun () -> send_reply ~content))
+      observe
+        (required ~may_exist:false (fun () ->
+           send_text ~on_sent ~in_flight:text_in_flight ~content ()))
     in
     let head content =
       let patch ~may_exist mid =
-        observe ~may_exist (required ~may_exist (fun () ->
-          finally_write (fun () -> edit_message ~message_id:mid ~content)))
+        on_sent mid;
+        observe ~may_exist
+          (required ~may_exist (fun () ->
+             finally_write (fun () -> edit_message ~message_id:mid ~content)))
       in
       match message with
       | Not_requested | Preview_refused -> send_part content
@@ -351,19 +373,28 @@ let adapter_loop_with_transport ?(authorize = fun () -> true) ?reply_to_message_
         | Error error ->
           Log.Keeper.warn "keeper_chat_discord: final POST failed: %s"
             (Format.asprintf "%a" Rest.pp_error error);
+          unnamed := may_exist;
           observe ~may_exist (Error error)
     in
     let rec send_rest = function
-      | [] ->
-        (match activity with
-         | Some content -> send_reply ~content
-         | None -> Ok ())
+      | [] -> Ok ()
       | content :: rest ->
         Result.bind (send_part content) (fun () -> send_rest rest)
     in
     match body with
     | [] -> Ok ()
-    | first :: rest -> Result.bind (head first) (fun () -> send_rest rest)
+    | first :: rest ->
+      (match Result.bind (head first) (fun () -> send_rest rest) with
+       | Ok () ->
+         (match activity with
+          | Some content -> send_text ~in_flight:text_in_flight ~content ()
+          | None -> Ok ())
+       | Error error as lost ->
+         (* The channel no longer takes this answer. What it already shows
+            goes too: left there, it would read as the whole. *)
+         if withdrawn error && take_back !written && not !unnamed then
+           receipt := Connector_laws.Reply_failed Nothing_visible;
+         lost)
   in
   let fresh_payload () = Rich.create ?destination ?base_url () in
   let payload = ref (fresh_payload ()) in
@@ -396,9 +427,8 @@ let adapter_loop_with_transport ?(authorize = fun () -> true) ?reply_to_message_
     let as_text coverages outcome =
       let refused =
         match outcome with
-        | Ok _ | Error Rest.Delivery_withdrawn -> false
-        | Error ((Request_refused _ | Network _ | Http_status _ | Discord_api _ | Rate_limited _
-                 | Other _) as error) -> Rest.rejected_before_effect error
+        | Ok _ -> false
+        | Error error -> Rest.rejected_before_effect error && not (withdrawn error)
       in
       if not refused then []
       else
@@ -436,7 +466,7 @@ let adapter_loop_with_transport ?(authorize = fun () -> true) ?reply_to_message_
     let write in_flight item =
       let send request = finally_write (fun () -> tracked_attempt in_flight request) in
       match item with
-      | Table_text content -> observe (send_text ~in_flight ~content), []
+      | Table_text content -> observe (send_text ~in_flight ~content ()), []
       | Rich_write (Embed embed) ->
         let result = send (fun () -> send_embed ~reply_to_message_id embed) in
         Result.iter_error (fun error ->
@@ -491,7 +521,8 @@ let adapter_loop_with_transport ?(authorize = fun () -> true) ?reply_to_message_
     | Some content ->
       let told =
         send_text_chunks ~content ~post:(fun ~content ->
-          finally_write (fun () -> attempt (fun () -> send_message ~reply_to_message_id ~content)))
+          finally_write (fun () -> attempt (fun () -> send_message ~reply_to_message_id ~content))
+          |> Result.map ignore)
       in
       match told, delivery, !untold_error with
       | Error _, Ok (), Some lost -> Error lost
@@ -848,10 +879,11 @@ let adapter_loop_with_transport ?(authorize = fun () -> true) ?reply_to_message_
 let adapter_loop ~clock ~token ~channel_id ~parent_channel_id ~guild_id ~base_path ~keeper_name
     ?reply_to_message_id ~events ?base_url
     ?on_upload ?on_visible_reply ?(on_send_result = fun _ -> ()) () =
+  let installed () = Channel_gate_discord_state.current_installation ~base_path ~token in
   let authorize () =
     Channel_gate_discord_state.current_recipient ~base_path ~keeper_name
       ~channel_id ~parent_channel_id ~guild_id
-    && Channel_gate_discord_state.current_installation ~base_path ~token
+    && installed ()
   in
   adapter_loop_with_transport ~authorize ?reply_to_message_id ~events
     ~post_message:(fun ~reply_to_message_id ~nonce ~content ->
@@ -860,10 +892,12 @@ let adapter_loop ~clock ~token ~channel_id ~parent_channel_id ~guild_id ~base_pa
     ~edit_message:(fun ~message_id ~content ->
       edit_message ~clock ~token ~channel_id ~message_id ~content ())
     ~delete_message:(fun ~message_id ->
-      Discord_rest_client.delete_message ~clock ~token ~channel_id ~message_id ())
+      (* The bot takes back its own message even from a channel that now
+         belongs to another Keeper. *)
+      Rest.if_authorized ~authorize:installed (fun () ->
+        Discord_rest_client.delete_message ~clock ~token ~channel_id ~message_id ()))
     ~send_message:(fun ~reply_to_message_id ~content ->
-      Rest.send_message ~clock ~token ~channel_id ?reply_to_message_id ~content ()
-      |> Result.map ignore)
+      Rest.send_message ~clock ~token ~channel_id ?reply_to_message_id ~content ())
     ~send_embed:(fun ~reply_to_message_id embed ->
       Discord_rest_client.send_embed_message ~clock ~token ~channel_id ~content:""
         ?reply_to_message_id ~embeds:[embed] ()

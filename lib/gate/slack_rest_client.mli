@@ -249,7 +249,11 @@ val delete_message :
   ts:string ->
   unit ->
   (unit, error) result
-(** [chat.delete] of the message [ts] in [channel_id]. *)
+(** [chat.delete] of the message [ts] in [channel_id]. A message that is
+    already gone counts as deleted. *)
+
+val parse_delete_response : status:int -> body:string -> (unit, error) result
+(** Classifies a [chat.delete] response, exposed for unit tests. *)
 
 val build_edit_message_request :
   token:string ->

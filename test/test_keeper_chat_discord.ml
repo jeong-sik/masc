@@ -18,7 +18,7 @@ let run_adapter ?on_upload ?authorize ?destination ?send_files ?prepare_files ?b
   List.iter (Masc.Keeper_chat_events.publish stream) events;
   (* The turn closes its bus when it returns; the adapter reads to that close. *)
   Masc.Keeper_chat_events.close stream;
-  let outcomes = ref [] in
+  let outcomes = ref [] and parts = ref 0 in
   let prepare_files = match send_files with
     | None -> prepare_files
     | Some post -> Some (fun ~reply_to_message_id ~files ->
@@ -31,7 +31,8 @@ let run_adapter ?on_upload ?authorize ?destination ?send_files ?prepare_files ?b
       post_message ~nonce ~content)
     ~send_message:(fun ~reply_to_message_id ~content ->
       note_target reply_to_message_id;
-      send_message ~content)
+      send_message ~content
+      |> Result.map (fun () -> incr parts; Printf.sprintf "part-%d" !parts))
     ?show_activity ?clock ?now ?sleep ?fresh_nonce
     ?on_visible_reply
     ~on_send_result:(fun result -> outcomes := result :: !outcomes) ();
@@ -359,7 +360,7 @@ let test_publisher_is_not_wedged_behind_the_settled_adapter () =
     ~post_message:(fun ~reply_to_message_id:_ ~nonce:_ ~content:_ -> Ok "stream-message")
     ~edit_message:(fun ~message_id:_ ~content:_ -> Ok ())
     ~delete_message:(fun ~message_id:_ -> fail "the answered draft stays")
-    ~send_message:(fun ~reply_to_message_id:_ ~content:_ -> Ok ())
+    ~send_message:(fun ~reply_to_message_id:_ ~content:_ -> Ok "part")
     ~send_embed:(fun ~reply_to_message_id:_ _ -> Ok ())
     ~on_send_result:(fun result -> outcomes := result :: !outcomes) ();
   check int "delivery settles exactly once" 1 (List.length !outcomes);
@@ -1599,23 +1600,30 @@ let test_rebinding_retires_writes_after_a_wait () =
   check bool "no part was delivered" true (!receipts = [Error Connector_laws.Nothing_visible])
 ;;
 
-let test_rebinding_after_first_part_preserves_the_receipt () =
-  let live = ref true and receipts = ref [] in
-  let answer = String.make Discord_rest_client.message_content_limit 'a' ^ " tail" in
-  let results =
-    run_adapter ~authorize:(fun () -> !live)
-      ~post_message:(fun ~nonce:_ ~content:_ -> fail "no preview")
-      ~edit_message:(fun ~message_id:_ ~content:_ -> fail "no patch")
-      ~send_message:(fun ~content:_ ->
-        if not !live then fail "a continuation escaped";
-        live := false; Ok ())
-      ~on_visible_reply:(fun ~answer:_ result -> receipts := result :: !receipts)
-      [ reply_started; reply_details answer; reply_finished ]
+(* The channel passes to another Keeper while the answer is being written.
+   The rest may not go there, and the half already there is taken back. *)
+let test_rebinding_takes_back_the_draft () =
+  let run ~delete ~receipt ending =
+    let live = ref true and deleted = ref [] and receipts = ref [] in
+    let results =
+      run_adapter ~authorize:(fun () -> !live)
+        ~post_message:(fun ~nonce:_ ~content:_ -> live := false; Ok "draft")
+        ~edit_message:(fun ~message_id:_ ~content:_ -> fail "an edit reached the new binding")
+        ~send_message:(fun ~content:_ -> fail "text reached the new binding")
+        ~delete_message:(fun ~message_id -> deleted := message_id :: !deleted; delete)
+        ~on_visible_reply:(fun ~answer:_ result -> receipts := result :: !receipts)
+        [ reply_started; reply_text "same "; ending ]
+    in
+    check bool "the answer was withdrawn" true
+      (results = [Error Discord_rest_client.Delivery_withdrawn]);
+    check (list string) "the draft is deleted once" ["draft"] !deleted;
+    check bool "what may still be visible" true (!receipts = [Error receipt])
   in
-  check bool "no follow-up after withdrawal" true
-    (results = [Error Discord_rest_client.Delivery_withdrawn]);
-  check bool "an earlier visible part cannot be retried" true
-    (!receipts = [Error Connector_laws.Possibly_visible])
+  run ~delete:(Ok ()) ~receipt:Connector_laws.Nothing_visible reply_finished;
+  run ~delete:(Error (Discord_rest_client.Network "reset"))
+    ~receipt:Connector_laws.Possibly_visible reply_finished;
+  run ~delete:(Ok ()) ~receipt:Connector_laws.Nothing_visible
+    (Masc.Keeper_chat_events.event_error "stopped")
 ;;
 
 let test_draft_and_rich_messages_share_backoff () =
@@ -1762,6 +1770,53 @@ let run_finished = Masc.Keeper_chat_events.Run_finished { run_id = "run-answer" 
 let refused_write =
   Error (Discord_rest_client.Http_status { request_id = "refused"; code = 403; body_bytes = 0 })
 
+(* An answer of three messages loses its channel before the last. The first
+   two would read as the whole answer, so neither stays. *)
+let test_rebinding_takes_back_every_part () =
+  let answer = String.make (3 * Discord_rest_client.message_content_limit) 'a' in
+  let run ?(before = []) ?(delete = fun _ -> Ok ()) ~parts ~gone receipt =
+    let live = ref true and sent = ref 0 and deleted = ref [] and receipts = ref [] in
+    let results =
+      run_adapter ~authorize:(fun () -> !live)
+        ~post_message:(fun ~nonce:_ ~content:_ -> Ok "draft")
+        ~edit_message:(fun ~message_id:_ ~content:_ -> Ok ())
+        ~send_message:(fun ~content:_ -> incr sent; live := !sent < parts; Ok ())
+        ~delete_message:(fun ~message_id ->
+          deleted := message_id :: !deleted;
+          delete message_id)
+        ~on_visible_reply:(fun ~answer result -> receipts := (answer, result) :: !receipts)
+        ((reply_started :: before) @ [ reply_details answer; reply_finished ])
+    in
+    check bool "the answer was withdrawn" true
+      (results = [Error Discord_rest_client.Delivery_withdrawn]);
+    check (list string) "every part goes, the newest first" gone (List.rev !deleted);
+    check bool "what may still be visible" true (!receipts = [None, Error receipt])
+  in
+  let open Connector_laws in
+  run ~parts:2 ~gone:["part-2"; "part-1"] Nothing_visible;
+  run ~before:[reply_text "aaa "] ~parts:1 ~gone:["part-1"; "draft"] Nothing_visible;
+  run ~parts:2 ~gone:["part-2"; "part-1"] Possibly_visible
+    ~delete:(fun id -> if id = "part-2" then refused_write else Ok ())
+;;
+
+(* The trail did not fit under the answer and has a message of its own. The
+   answer is whole without it. *)
+let test_rebinding_before_the_trail_keeps_the_answer () =
+  let live = ref true and receipts = ref [] in
+  let results =
+    run_adapter ~authorize:(fun () -> !live)
+      ~post_message:(fun ~nonce:_ ~content:_ -> fail "no preview")
+      ~edit_message:(fun ~message_id:_ ~content:_ -> fail "no patch")
+      ~send_message:(fun ~content:_ -> live := false; Ok ())
+      ~on_visible_reply:(fun ~answer result -> receipts := (Option.is_some answer, result) :: !receipts)
+      [ reply_started; tool_started 0 "Read"; tool_ended 0 "Read"
+      ; reply_details (String.make Discord_rest_client.message_content_limit 'a'); reply_finished ]
+  in
+  check bool "the trail had no channel left" true
+    (results = [Error Discord_rest_client.Delivery_withdrawn]);
+  check bool "the answer arrived" true (!receipts = [true, Ok ()])
+;;
+
 let test_withheld_uploads_after_text_failure () =
   let module R = Discord_rest_client in
   let module U = Masc.Connector_upload in
@@ -1854,14 +1909,15 @@ let test_cancelled_draft_cleanup_reports_unsent_media () =
   run [] []
 ;;
 
-let check_receipt ~expected ~answer ?now ?(post = fun ~nonce:_ ~content:_ -> fail "unexpected preview")
+let check_receipt ~expected ~answer ?authorize ?now
+    ?(post = fun ~nonce:_ ~content:_ -> fail "unexpected preview")
     ?(patch = fun ~message_id:_ ~content:_ -> fail "unexpected edit")
     ?(delete = fun ~message_id:_ -> fail "unexpected delete")
     ?(send = fun ~content:_ -> fail "unexpected message")
     ?(embed = fun ~reply_to_message_id:_ _ -> fail "unexpected embed") events =
   let receipts = ref [] in
   let results =
-    run_adapter ?now ~post_message:post ~edit_message:patch ~delete_message:delete
+    run_adapter ?authorize ?now ~post_message:post ~edit_message:patch ~delete_message:delete
       ~send_message:send ~send_embed:embed
       ~on_visible_reply:(fun ~answer result ->
         receipts := (Option.is_some answer, result) :: !receipts)
@@ -1911,6 +1967,12 @@ let test_receipt_preserves_nonce_and_draft_evidence () =
   check_receipt ~answer:false ~expected:[Error Possibly_visible]
     ~post:(fun ~nonce:_ ~content:_ ->
       if !again then refused_write else (again := true; lost_post))
+    [reply_text "same "];
+  (* The channel is lost after a preview that was never answered: nothing
+     names the message to take back. *)
+  let live = ref true in
+  check_receipt ~answer:false ~expected:[Error Possibly_visible] ~authorize:(fun () -> !live)
+    ~post:(fun ~nonce:_ ~content:_ -> live := false; lost_post)
     [reply_text "same "]
 
 let advancing_clock () =
@@ -2682,8 +2744,12 @@ let () =
             test_ambiguous_patch_requires_retirement
         ; test_case "rebind during a provider wait" `Quick
             test_rebinding_retires_writes_after_a_wait
-        ; test_case "rebind after one reply part" `Quick
-            test_rebinding_after_first_part_preserves_the_receipt
+        ; test_case "a rebind takes back the draft" `Quick
+            test_rebinding_takes_back_the_draft
+        ; test_case "a rebind takes back every part" `Quick
+            test_rebinding_takes_back_every_part
+        ; test_case "a rebind before the trail keeps the answer" `Quick
+            test_rebinding_before_the_trail_keeps_the_answer
         ; test_case "draft and rich message POSTs share backoff" `Quick
             test_draft_and_rich_messages_share_backoff
         ; test_case "the answer waits out a long pause" `Quick

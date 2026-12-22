@@ -5223,6 +5223,7 @@ type ModelAccount {
   accountFactNotedAt: Float
   usage: [ModelUsage!]!
   maxConcurrent: Int
+  listsModels: Boolean!
 }
 
 enum ModelBilling {

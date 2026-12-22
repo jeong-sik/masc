@@ -41,7 +41,7 @@ let test_callback ?(cli_errors = []) ?expected_limit ~base_path ~registry ~keepe
       ~cli_runtime_ids:(List.map fst cli_errors)
       ~lanes:[{Runtime_schema.owner = Runtime_schema.Builtin Standalone_lane.Librarian;
         enabled = true;
-        steps = [];
+        steps = Own [];
         slot_ids =
           List.map (fun (target : Fixture.target_fixture) -> target.id) targets
           @ List.map fst cli_errors;

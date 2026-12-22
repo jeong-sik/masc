@@ -4074,6 +4074,13 @@ let slice m ~access args =
   let* reading = runtime_result (match named with
     | None -> read_retained_bindings m
     | Some instance_id -> read_retained_binding m ~instance_id) in
+  (* The reading of one instance can still carry the fault of another whose
+     cleanup is being recovered. A fault that names no instance is the opened
+     file's own: it is not JSON, so nothing in it could be read. *)
+  let faults = match named with
+    | None -> reading.faults
+    | Some instance -> List.filter (fun fault ->
+        Option.fold ~none:true ~some:(String.equal instance) fault.fault_instance) reading.faults in
   let* selected = match named with
     | None -> Ok reading.readable
     | Some instance ->
@@ -4084,11 +4091,11 @@ let slice m ~access args =
          | [] ->
              (* As in [snapshot]: only the operator is told that the record is
                 there and unreadable. *)
-             (match access, List.find_opt (fun fault -> fault.fault_instance = Some instance) reading.faults with
-              | Lane_addon_sources.Operator_configuration, Some fault ->
+             (match access, faults with
+              | Lane_addon_sources.Operator_configuration, fault :: _ ->
                   Error (Runtime_failed (retained_fault_message fault.fault_reason))
-              | Lane_addon_sources.Operator_configuration, None
-              | (Keeper _ | Unauthenticated), (Some _ | None) ->
+              | Lane_addon_sources.Operator_configuration, []
+              | (Keeper _ | Unauthenticated), _ ->
                   Error (Request_rejected "Lane instance is unavailable to this caller"))) in
   let rec read acc statuses = function
     | [] -> Ok (List.rev acc, List.rev statuses)
@@ -4120,7 +4127,7 @@ let slice m ~access args =
      File parsing and filtering happened outside the owner domain. *)
   let rows = List.concat_map (fun output -> output.rows) outputs in
   let coverage = List.concat_map (fun output -> output.coverage) outputs @ statuses
-    @ unreadable_coverage ~access reading.faults in
+    @ unreadable_coverage ~access faults in
   let complete = outputs <> [] && List.for_all (fun (c : coverage) -> c.complete) coverage in
   Ok (`Assoc (("complete", `Bool complete) :: output_fields { rows; coverage }))
 

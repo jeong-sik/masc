@@ -870,7 +870,7 @@ let test_unreadable_retained_bindings_are_isolated () = with_fixture (fun env _ 
   let slice_refusal access instance_id =
     match Runtime.dispatch ~config ~access ~operation:Runtime.Slice
       (`Assoc ["instance_id", `String instance_id]) with
-    | Error error -> Runtime.error_to_string error
+    | Error message -> message
     | Ok _ -> fail "an unreadable or absent instance has no slice" in
   List.iter (fun retained_id ->
     check string "another caller's slice does not tell an unreadable record from an absent one"

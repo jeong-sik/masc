@@ -100,6 +100,9 @@ val write_lane_candidates :
 val lane_references :
   Runtime_schema.config -> (string * Fusion_policy.seat_kind * string) list ->
   lane_id:string -> route_reference list
+val fusion_seats : route_reference list -> string list
+(** The Fusion seats among them, each as [<preset>.<seat>], e.g.
+    [trio.judge]. *)
 val lane_edit_toml : string -> (Otoml.t, string) result
 val lane_fusion_seats :
   Otoml.t -> lane_id:string -> ((string * Fusion_policy.seat_kind * string) list, string) result

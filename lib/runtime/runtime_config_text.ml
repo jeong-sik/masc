@@ -326,6 +326,14 @@ let lane_references config seats ~lane_id =
     (route_references config seats)
 ;;
 
+let fusion_seats references =
+  List.filter_map
+    (function
+      | Fusion_seat { preset; seat } -> Some (preset ^ "." ^ Fusion_policy.seat_kind_key seat)
+      | Keeper_assignment _ | Default_runtime | Spare_lane -> None)
+    references
+;;
+
 let lane_edit_toml content =
   Result.map_error
     (fun detail -> "runtime config parse failed: " ^ detail)

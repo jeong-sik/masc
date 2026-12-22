@@ -682,6 +682,14 @@ let handle
       ~result:(Some result)
       ~usage_resolution:(Some usage_resolution)
       ());
+  (match terminal_outcome with
+   | Terminal_done | Terminal_checkpoint ->
+     Keeper_turn_pulse.note_answer
+       ~base_path:config.Workspace.base_path
+       ~keeper_name:meta.name
+       ~at:(Time_compat.now ())
+       ~runtime_id:result.Keeper_agent_run.runtime_id
+   | Terminal_input_required -> ());
   (* A direct turn counts in the pulse right after its decision row, so a
      later step that raises cannot leave a row the seed counts but the live
      pulse missed. A failed direct request writes no decision row (#49984),

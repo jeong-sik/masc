@@ -856,6 +856,7 @@ let test_permission_set_narrowing_denies_reads () =
     ; ("harnessHealth", "{ harnessHealth { generatedAt } }")
     ; ("runtimeConfigRaw", "{ runtimeConfigRaw { path } }")
     ; ("runtimeAccounts", "{ runtimeAccounts { label } }")
+    ; ("modelSettings", "{ modelSettings { generatedAt } }")
     ; ( "verificationEvidence"
       , "{ verificationEvidence(taskId: \"t\", verificationId: \"v\") { taskId } }" )
     ; ("toolQuality", "{ toolQuality(windowHours: 24.0) { total } }")
@@ -4566,6 +4567,7 @@ let test_runtime_defaults_query () =
     ; ("publishedArtifactChecks", "{ publishedArtifactChecks { __typename } }")
     ; ("runtimeConfigRaw", "{ runtimeConfigRaw { path } }")
     ; ("runtimeAccounts", "{ runtimeAccounts { label } }")
+    ; ("modelSettings", "{ modelSettings { generatedAt } }")
     ; ( "verificationEvidence"
       , "{ verificationEvidence(taskId: \"t\", verificationId: \"v\") { taskId } }" )
     ; ("toolQuality", "{ toolQuality(windowHours: 24.0) { total } }")

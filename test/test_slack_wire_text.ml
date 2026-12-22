@@ -7,7 +7,8 @@ module W = Slack_wire_text
 
 let no_names ~user_id:_ ~label = label
 let no_channels ~channel_id:_ = None
-let render = W.render ~user:no_names ~channel:no_channels
+let no_groups ~usergroup_id:_ = None
+let render = W.render ~user:no_names ~channel:no_channels ~usergroup:no_groups
 
 let test_entities_decode () =
   check string "the three entities" "a < b && c > d" (render "a &lt; b &amp;&amp; c &gt; d");
@@ -33,6 +34,11 @@ let test_channels_groups_and_broadcasts () =
   check string "user group with a label" "hey @devs" (render "hey <!subteam^SAZ94GDB8|@devs>");
   check string "user group without a label" "<!subteam^SAZ94GDB8>"
     (render "<!subteam^SAZ94GDB8>");
+  check string "user group named by its handle" "hey @devs, <!subteam^S0OTHER>"
+    (W.render ~user:no_names ~channel:no_channels
+       ~usergroup:(fun ~usergroup_id ->
+         if String.equal usergroup_id "SAZ94GDB8" then Some "devs" else None)
+       "hey <!subteam^SAZ94GDB8>, <!subteam^S0OTHER>");
   check string "broadcasts" "@here @channel @everyone"
     (render "<!here> <!channel> <!everyone>");
   check string "a labelled broadcast reads by its range" "@here" (render "<!here|here>")
@@ -47,15 +53,15 @@ let test_dates_and_unknown_specials () =
 
 let test_user_mentions () =
   let named ~user_id ~label:_ = if String.equal user_id "U1ALICE" then Some "alice" else None in
-  check string "named mention" "@alice hi" (W.render ~user:named ~channel:no_channels "<@U1ALICE> hi");
+  check string "named mention" "@alice hi" (W.render ~user:named ~channel:no_channels ~usergroup:no_groups "<@U1ALICE> hi");
   check string "unnamed mention keeps its wire form" "<@U2BOB> hi"
-    (W.render ~user:named ~channel:no_channels "<@U2BOB> hi");
+    (W.render ~user:named ~channel:no_channels ~usergroup:no_groups "<@U2BOB> hi");
   check (list string) "ids in first-mention order, once each" [ "U1ALICE"; "W2BOB" ]
     (W.user_ids "<@U1ALICE> <@W2BOB|bob> <@U1ALICE>");
   check (list string) "a typed escape is text, not a mention" []
     (W.user_ids "&lt;@U1ALICE&gt;");
   check string "a typed escape renders as the text the sender typed" "<@U1ALICE>"
-    (W.render ~user:named ~channel:no_channels "&lt;@U1ALICE&gt;");
+    (W.render ~user:named ~channel:no_channels ~usergroup:no_groups "&lt;@U1ALICE&gt;");
   check string "blank label is not a mention" "<@U1ALICE|> hi" (render "<@U1ALICE|> hi");
   check string "short id is not a mention" "<@U> hi" (render "<@U> hi")
 

@@ -417,6 +417,32 @@ val parse_users_info_response :
 (** Classifies a [users.info] response. Non-2xx HTTP status is
     [Http_status]; 2xx Slack [ok=false] is [Slack_api]. *)
 
+(** One user group of a workspace, as [usergroups.list] gives it. *)
+type usergroup =
+  { usergroup_id : string
+  ; handle : string option  (** What a person types after [@]. *)
+  ; group_name : string option  (** The group's display name. *)
+  }
+
+val usergroups_list :
+  ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
+  ?timeout_sec:float ->
+  token:string ->
+  unit ->
+  (usergroup list, error) result
+(** [usergroups.list]: the workspace's user groups that are not disabled.
+    Needs [usergroups:read]; without it Slack answers [missing_scope].
+
+    https://docs.slack.dev/reference/methods/usergroups.list *)
+
+val build_usergroups_list_request :
+  token:string -> string * (string * string) list * string
+
+val parse_usergroups_list_response :
+  status:int -> body:string -> (usergroup list, error) result
+(** Non-2xx HTTP status is [Http_status]; Slack's [ok=false] is [Slack_api].
+    A group without an id is left out. *)
+
 (** One message from [conversations.history] or [conversations.replies]. Who
     wrote it and where it sits are typed; text carries the body as Slack
     rendered it. *)

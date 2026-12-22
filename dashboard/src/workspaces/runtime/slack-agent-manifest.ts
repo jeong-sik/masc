@@ -39,6 +39,7 @@ const SLACK_AGENT_MANIFEST = {
         'reactions:write',
         'emoji:read',
         'users:read',
+        'usergroups:read',
         'files:read',
         'files:write',
       ],

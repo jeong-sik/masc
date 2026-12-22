@@ -1520,6 +1520,43 @@ let test_own_bot_mention_reads_as_its_keeper () =
   check (list string) "the ambient record reads it the same way"
     [ "@luna 듄 @luna @Vincent" ] ambient
 
+(* A mention [users.info] does not name reads by the name seen before, and a
+   group by the handle [usergroups.list] gave: the record keeps what is
+   written here. *)
+let test_ambient_mentions_read_by_names_seen_before () =
+  with_luna_app @@ fun env sw base ->
+  Keeper_connector_names.remember ~base_dir:base ~connector:State.channel
+    ~scope:Keeper_connector_names.Person ~id:"U999" ~name:"Ada" ();
+  let learn body =
+    Keeper_slack_usergroup_names.learn ~base_dir:base ~keeper_name:"luna"
+      ~fetch:(fun () -> Slack_rest_client.parse_usergroups_list_response ~status:200 ~body)
+  in
+  learn {|{"ok":true,"usergroups":[{"id":"S999","handle":"fe-crew","name":"FE"}]}|};
+  learn {|{"ok":false,"error":"missing_scope"}|};
+  let directory =
+    Slack_user_directory.create ~success_ttl_sec:3600. ~failure_ttl_sec:300.
+      ~fetch:(fun ~user_id:_ -> Error (Slack_rest_client.refusal_of_code "ratelimited"))
+      ~now:(fun () -> 0.) ()
+  in
+  let ingress = Connector_ingress_lane.create ~sw ~on_failure:(fun _ -> ()) () in
+  expect_ingress
+    (G.For_testing.submit_ambient_event ~context_cache:(fresh_context_cache ())
+       ~app:luna_app ~team_id:"T123" ~user_directory:directory ingress
+       ~dispatch_for_delivery:(fun _ -> fail "ambient work must not dispatch")
+       ~clock:(Eio.Stdenv.clock env) ~base_dir:base
+       (Gw.Message_create
+          { channel_id = "C123"; thread_ts = None; user_id = "U123"
+          ; user_name = Some "operator"; text = "<@U999> <!subteam^S999> <@U111>"
+          ; ts = "1710000011.000001"; parent_user_id = None
+          ; mentioned_user_ids = [ "U999"; "U111" ]; mentions_bot = false; bot_id = None
+          ; files = []; conversation = None; team_id = None; sender_team_id = None
+          ; context_entities = [] }));
+  check (list string) "stored name, group handle, and an unknown id as written"
+    [ "@Ada @fe-crew <@U111>" ]
+    (Keeper_external_attention.load_events ~base_path:base ~keeper_name:"luna"
+     |> List.map (fun (Keeper_external_attention.Recorded item) ->
+          item.Keeper_external_attention.content_preview))
+
 (* RFC a-slack-app-is-one-keepers-agent §3.1-3.2: every person's DM with the
    app is its own channel. The app is one Keeper's, so every DM with it is
    that Keeper's: the message starts a turn without a mention, and its
@@ -2912,6 +2949,7 @@ let () =
         ; test_case "a reaction being read holds up no message" `Quick test_a_reaction_being_read_holds_up_no_message
         ; test_case "a reaction's failed ACK leaves the gateway running" `Quick test_a_reactions_failed_ack_leaves_the_gateway_running
         ; test_case "ambient original survives lost ACK and consumption" `Quick test_ambient_original_survives_lost_ack_and_consumption
+        ; test_case "ambient mentions read by names seen before" `Quick test_ambient_mentions_read_by_names_seen_before
         ; test_case "partial ambient failure keeps original without ACK" `Quick test_partial_ambient_failure_retains_original_without_ack
         ; test_case "triggered unproven reply withholds ACK" `Quick test_triggered_unproven_dispatch_withholds_ack
         ; test_case "an app's message retains exact Slack ts" `Quick

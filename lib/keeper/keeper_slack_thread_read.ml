@@ -159,7 +159,7 @@ let string_list_field name = function
   | values -> [ name, `List (List.map (fun value -> `String value) values) ]
 ;;
 
-let message_json ~writer ~user_name ~channel { Rest.message; files; reactions }
+let message_json ~writer ~user_name ~channel ~usergroup { Rest.message; files; reactions }
   : Yojson.Safe.t =
   let author_name =
     match message.Rest.bot_id, message.Rest.user_id with
@@ -194,6 +194,7 @@ let message_json ~writer ~user_name ~channel { Rest.message; files; reactions }
                   | Some _ -> label
                   | None -> user_name ~user_id)
                 ~channel
+                ~usergroup
                 message.Rest.text) ) ]
      @ string_list_field "mentioned_user_ids" mentioned_users
      @ string_list_field "subteam_ids" mentioned_groups
@@ -203,11 +204,11 @@ let message_json ~writer ~user_name ~channel { Rest.message; files; reactions }
 
 (* A thread page and a channel page share every field but the one naming
    the thread. *)
-let page_fields ~mode ~channel_id ~read_of ~writer ~user_name ~channel
+let page_fields ~mode ~channel_id ~read_of ~writer ~user_name ~channel ~usergroup
     (page : Rest.conversations_replies_ok) =
   [ "surface", `String "slack"; "mode", `String mode; "channel_id", `String channel_id ]
   @ read_of
-  @ [ "data", `List (List.map (message_json ~writer ~user_name ~channel) page.Rest.messages)
+  @ [ "data", `List (List.map (message_json ~writer ~user_name ~channel ~usergroup) page.Rest.messages)
     ; "data_count", `Int (List.length page.Rest.messages)
     ; "has_more", `Bool page.Rest.has_more
     ; ( "next_cursor"
@@ -218,7 +219,8 @@ let page_fields ~mode ~channel_id ~read_of ~writer ~user_name ~channel
 ;;
 
 let result_fields ~channel_id ~thread_ts ~writer
-    ?(user_name = fun ~user_id:_ -> None) ~channel page
+    ?(user_name = fun ~user_id:_ -> None)
+    ?(usergroup = fun ~usergroup_id:_ -> None) ~channel page
   : (string * Yojson.Safe.t) list
   =
   page_fields
@@ -228,12 +230,15 @@ let result_fields ~channel_id ~thread_ts ~writer
     ~writer
     ~user_name
     ~channel
+    ~usergroup
     page
 ;;
 
 let channel_result_fields ~channel_id ~writer
-    ?(user_name = fun ~user_id:_ -> None) ~channel (page : Rest.channel_messages_ok)
+    ?(user_name = fun ~user_id:_ -> None)
+    ?(usergroup = fun ~usergroup_id:_ -> None) ~channel (page : Rest.channel_messages_ok)
   : (string * Yojson.Safe.t) list
   =
-  page_fields ~mode:"messages" ~channel_id ~read_of:[] ~writer ~user_name ~channel page
+  page_fields ~mode:"messages" ~channel_id ~read_of:[] ~writer ~user_name ~channel
+    ~usergroup page
 ;;

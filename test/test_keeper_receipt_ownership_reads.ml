@@ -223,6 +223,39 @@ let test_journal_damaged_after_load () =
     check bool "original still pending" true (holds Outbox.Every_receipt base_path free_request))
 ;;
 
+let test_registration_stays_in_the_receipt () =
+  with_workspace (fun base_path ->
+    let module Route = Keeper_continuation_channel in
+    let registration = String.make 64 'b' in
+    let route =
+      Route.slack_direct_message ~sender_team_id:(Some "T123")
+        ~direct_messages_team_id:"T123" ~team_id:(Some "T123") ~channel_id:"D123"
+        ~thread_ts:None ~user_id:"U123"
+      |> get
+    in
+    let origin = get (Route.with_slack_registration route registration) in
+    let response = `Assoc [ "registration", `String "enrollment" ] in
+    get (Outbox.retain ~base_path ~keeper_name ~origin
+      { thread_id = "thread"; turn_id = "turn"; call_id = "read"
+      ; tool_name = "Read"; arguments = Outbox.Known (`Assoc []); response });
+    let loaded = get (Outbox.load ~base_path ~keeper_name ~viewer:Outbox.Unowned_only) in
+    let receipt_id =
+      match Outbox.receipt_ids loaded with
+      | [ id ] -> id
+      | [] | _ :: _ :: _ -> fail "expected one retained receipt"
+    in
+    let context = String.concat "" (Outbox.developer_context loaded) in
+    check bool "the prompt omits the registration" false
+      (String_util.contains_substring context registration);
+    check bool "the tool result stays in the prompt" true
+      (String_util.contains_substring context "enrollment");
+    let saved = get (Outbox.receipt_origin loaded ~receipt_id) in
+    check bool "resumption reads the original binding" true (Route.same_route origin saved);
+    get (Outbox.settle_after_turn loaded ~stop_reason:(Completed {provider_turn_ordinal=1}));
+    let after = get (Outbox.load ~base_path ~keeper_name ~viewer:Outbox.Unowned_only) in
+    check (list string) "acknowledgement matches the stored receipt" [] (Outbox.receipt_ids after))
+;;
+
 let test_receipt_visible_covers_every_pair () =
   let owner = task_scope "owner" in
   let other = task_scope "other" in
@@ -243,7 +276,8 @@ let () =
   run
     "keeper_receipt_ownership_reads"
     [ ( "viewer"
-      , [ test_case "an owned receipt is invisible to other runs" `Quick test_an_owned_receipt_is_invisible_to_other_runs
+      , [ test_case "a Slack registration stays in the receipt" `Quick test_registration_stays_in_the_receipt
+        ; test_case "an owned receipt is invisible to other runs" `Quick test_an_owned_receipt_is_invisible_to_other_runs
         ; test_case "without an owner every run reads every receipt" `Quick test_without_an_owner_every_run_reads_every_receipt
         ; test_case "an unreadable journal is not an empty owner set" `Quick test_an_unreadable_journal_is_not_an_empty_owner_set
         ; test_case "receipt_visible covers every pair" `Quick test_receipt_visible_covers_every_pair

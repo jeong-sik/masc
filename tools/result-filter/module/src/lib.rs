@@ -80,8 +80,8 @@ fn answer(program: &str, input: &[u8], limit: usize) -> (Kind, Vec<u8>) {
     let (kind, value) = parse(input);
     let ctx = Ctx::<data::JustLut<Val>>::new(&filter.lut, Vars::new([]));
     let mut out = Vec::new();
-    for value in filter.id.run((ctx, value)).map(unwrap_valr) {
-        if !out.is_empty() {
+    for (index, value) in filter.id.run((ctx, value)).map(unwrap_valr).enumerate() {
+        if index > 0 {
             out.push(b'\n');
         }
         match value {

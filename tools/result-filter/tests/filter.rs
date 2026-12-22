@@ -38,6 +38,7 @@ fn says_how_the_bytes_were_read() {
     assert_eq!(filter(r#"split("\n")[]|select(test("FAIL"))"#, "ok a\nFAIL b\nFAIL c"), is("answer text", "FAIL b\nFAIL c"));
     assert_eq!(filter("length", ""), is("answer text", "0"));
     assert_eq!(filter("empty", "1"), is("answer json", ""));
+    assert_eq!(filter(".[]", r#"["","a","","b"]"#), is("answer json", "\na\n\nb"));
 }
 
 #[test]

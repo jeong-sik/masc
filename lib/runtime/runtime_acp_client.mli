@@ -82,8 +82,8 @@ val effort_of_driver_string : driver:driver -> string -> Llm_provider.Reasoning_
     as {!Llm_provider.Reasoning_effort.None_} exclusively for {!Mistral_vibe}
     (live-verified against [vibe-acp 3.1.0]; [agy acp 1.5.14] advertises
     [low/medium/high/xhigh] and [kimi acp 2.7.2] advertises [low/high/max]).
-    [muse acp 1.4.25] advertises no effort option; its profile has no
-    [effort_config_id] and the runtime.toml parser refuses [effort] for it. *)
+    [muse 1.5.1] lists the eight canonical values for the setting its process
+    takes ({!Effort_at_start}). *)
 
 val effort_values_for_log : driver:driver -> string
 (** Human-readable list of effort values accepted by {!effort_of_driver_string}
@@ -95,10 +95,11 @@ val resolve_effective_effort
   -> ?provider_effort:Llm_provider.Reasoning_effort.t
   -> unit
   -> Llm_provider.Reasoning_effort.t option
-(** Canonical ACP reasoning-effort precedence shared across Keeper, Fusion, and
-    Runtime Verification: [turn_effort > model_effort > provider_effort]
-    (most-specific per-turn hook override, then binding/model declaration, then
-    provider-wide ACP default). *)
+(** Canonical ACP reasoning-effort precedence:
+    [turn_effort > model_effort > provider_effort] (most-specific per-turn hook
+    override, then binding/model declaration, then provider-wide ACP default).
+    The last two are resolved once, into [Runtime_execution.acp_client.effort];
+    a Keeper's turn puts its own over that. *)
 
 type mcp_wiring =
   | Session_new_http_mcp
@@ -250,6 +251,15 @@ type bridge_naming =
           or a [.mcp.json] it loads, and the operator can write any fixed
           name. *)
 
+(** How a driver's host takes its reasoning effort. *)
+type effort_channel =
+  | Effort_in_session of { config_id : string }
+      (** An option of each session, set under the id [config_id], so one host
+          can run its sessions at different efforts. *)
+  | Effort_at_start
+      (** A setting of the process, for every session it serves (Muse Code,
+          [-c reasoning_effort="<level>"]). Another effort is another host. *)
+
 (** How a driver's host takes the point at which it compacts its own session
     during a turn (checked 2026-11-26). *)
 type compaction_point_channel =
@@ -309,9 +319,7 @@ type driver_profile =
   ; mode_for_native_read : string
   ; mode_for_native_full : string
   ; model_config_id : string
-  ; effort_config_id : string option
-      (** ACP config option id that carries reasoning effort. [None] when the
-          client takes effort only as a process setting ([muse acp]). *)
+  ; effort_channel : effort_channel
   ; compaction_point : compaction_point_channel
   ; message_limit : message_limit
       (** [Keeps_messages_through antigravity_message_max_bytes] for
@@ -344,9 +352,6 @@ val bridge_server_name : driver -> owner:string -> string
     started bridge from the bridge
     ([Runtime_official_client_mcp_http.server_name]). *)
 
-val validate_session_effort :
-  driver:driver -> Llm_provider.Reasoning_effort.t option -> (unit, string) result
-(** Check whether the driver accepts a request to set reasoning effort on a session. *)
 val mode_of_posture : driver -> Runtime_native_tools.posture -> string
 
 val resolve_mode_for_posture
@@ -400,6 +405,10 @@ type config =
   ; contributor_mode : contributor_mode
       (** Passed to the host as [--contributor-mode] for [Muse_code]; the
           other drivers ignore it. *)
+  ; start_effort : Llm_provider.Reasoning_effort.t option
+      (** The effort an {!Effort_at_start} host starts with. [None] leaves the
+          host's own default. The other drivers ignore it: their session calls
+          take [?effort]. *)
   ; cwd : string
   ; oauth_source : string option
       (** Optional Antigravity OAuth token file; when [None] on Antigravity,
@@ -1041,7 +1050,13 @@ val stderr_tail : t -> string
 
     With [require_model], a requested explicit model must already be active
     or the driver must accept the selection. Readiness checks use this
-    before sending their challenge. CLI defaults need no selection. *)
+    before sending their challenge. CLI defaults need no selection.
+
+    [effort] is what the session is to run at. An {!Effort_in_session} driver
+    sets it on the session. An {!Effort_at_start} host runs every session at
+    its [start_effort]: that effort leaves nothing to set, and another returns
+    [Invalid_config] before any request is sent. The other session calls take
+    [effort] the same way. *)
 val new_session
   :  t
   -> cwd:string

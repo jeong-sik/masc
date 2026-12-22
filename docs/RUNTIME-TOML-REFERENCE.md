@@ -270,10 +270,18 @@ credential naming an absolute path (`oauth_source` for Antigravity); `env` and
   ([subscriptions](https://dev.meta.ai/docs/muse-code/subscriptions)). `on`
   with a model that has no contributor variant, Ember for example, fails as
   measured above. The key is refused on the other drivers.
-- Muse bindings reject provider and binding `effort`, model `reasoning-effort`, and
-  effort variants at load. Per-turn effort overrides are also refused. Put
-  `-c reasoning_effort="<level>"` in `args`, for example
-  `args = ["acp", "-c", "reasoning_effort=\"low\""]`.
+- Muse Code takes reasoning effort when its process starts. Declare it as for the
+  other drivers (provider or binding `effort`, model `reasoning-effort`, effort
+  variants) and MASC starts the host with `-c reasoning_effort="<level>"`; a
+  Keeper whose runtime changes effort gets a new host. The levels are `none`,
+  `minimal`, `low`, `medium`, `high`, `xhigh`, `max` and `ultra`; any other is
+  refused at load. A turn that asks for an effort other than the one its host
+  started with is refused before the session gets a request.
+- Before declaring an effort for a Muse Code account, remove `reasoning_effort`
+  and `model_reasoning_efforts` from its `args`. With `reasoning_effort` left
+  there the host refuses to start ("one setting, one occurrence", muse 1.5.1).
+  With `model_reasoning_efforts` left there it starts, and the declared effort
+  may not take effect: which of the two a model runs at was not measured.
 - Sessions live under `.local/share/muse` in the host's own `HOME` (first
   bullet), not in the operator's store. Every run's skill catalog holds Muse's
   bundled skills and its bundled plugins' skills; the operator's personal

@@ -53,7 +53,7 @@ let profile_of_driver driver =
     ; mode_for_native_read = "default"
     ; mode_for_native_full = "auto"
     ; model_config_id = "model"
-    ; effort_config_id = Some "thought_level"
+    ; effort_channel = Effort_in_session { config_id = "thought_level" }
     (* [AGY_CLI_AUTO_COMPACT_OVERRIDE] reaches only the interactive client:
        with 30000 its /context reads "Auto-compact at 30.0k tokens", while
        [agy acp] with the same variable let a session grow to 51,026 tokens
@@ -87,7 +87,7 @@ let profile_of_driver driver =
     ; mode_for_native_read = "plan"
     ; mode_for_native_full = "yolo"
     ; model_config_id = "model"
-    ; effort_config_id = Some "thinking"
+    ; effort_channel = Effort_in_session { config_id = "thinking" }
     (* [kimi acp] takes only --login and --region. The window behind its
        compaction ratio comes from the model in its settings, and the one
        variable that sets it ([KIMI_MODEL_MAX_CONTEXT_SIZE]) is read only for
@@ -130,7 +130,7 @@ let profile_of_driver driver =
     ; mode_for_native_read = "ask"
     ; mode_for_native_full = "auto-approve"
     ; model_config_id = "model"
-    ; effort_config_id = Some "thinking"
+    ; effort_channel = Effort_in_session { config_id = "thinking" }
     (* [VIBE_AUTO_COMPACT_THRESHOLD] fills only a model without a threshold of
        its own, and the model catalog gives mistral-large-4-0-3 400,000 of its
        own; the settings' environment layer refuses a per-model value. A point
@@ -231,7 +231,14 @@ let profile_of_driver driver =
     ; mode_for_native_read = "onRequest"
     ; mode_for_native_full = "allowAll"
     ; model_config_id = "model"
-    ; effort_config_id = None
+    (* [-c reasoning_effort="<level>"]. By the protocol schema of muse 1.5.1 an
+       effort set on a session (session/setReasoningEffort) is kept with the
+       session and overrides the process setting, so MASC sets none there: a
+       resumed session runs at the effort of the host that loads it.
+       session/new of muse 1.5.1 offered no effort option (2026-12-22), on the
+       echo provider without a sign-in, which offers no [model] option either;
+       a signed-in session was not tried. *)
+    ; effort_channel = Effort_at_start
     (* Its soft fraction must stay below its hard fraction, 0.9 unless set, so
        MASC sets the hard one to the whole limit. On muse-spark-1.3 with a
        60,000 limit and 0.95 the host compacted during the turn, from about
@@ -317,7 +324,7 @@ let profile_of_driver driver =
     ; model_config_id = "model"
     (* configOptions on grok 1.0.92: [reasoning_effort] (category
        thought_level) [xhigh; high; medium; low], default high. *)
-    ; effort_config_id = Some "reasoning_effort"
+    ; effort_channel = Effort_in_session { config_id = "reasoning_effort" }
     ; compaction_point = No_compaction_point
     ; message_limit = Message_limit_not_measured
     }
@@ -343,17 +350,6 @@ let bridge_server_name driver ~owner =
   | Per_owner_name stem ->
     let digest = Agent_core_sha256.(digest_string owner |> to_hex) in
     stem ^ "_" ^ String.sub digest 0 bridge_owner_hex_digits
-;;
-
-let validate_session_effort ~driver effort =
-  match effort, (profile_of_driver driver).effort_config_id with
-  | Some requested, None ->
-    Error
-      (Printf.sprintf
-         "%s takes reasoning effort at process start. Set -c reasoning_effort=\"%s\" in the provider args."
-         (driver_to_string driver)
-         (Llm_provider.Reasoning_effort.to_string requested))
-  | None, _ | Some _, Some _ -> Ok ()
 ;;
 
 let mode_of_posture driver (posture : Runtime_native_tools.posture) =

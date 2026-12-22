@@ -635,6 +635,7 @@ let verify ~secure_random ~sw ~net ~mgr ~clock ?fs ~cwd ~cwd_path ~timeout_s ~ac
                  ; strip_env = execution.strip_env
                  ; skills_dirs = []
                  ; contributor_mode = execution.contributor_mode
+                 ; start_effort = execution.effort
                  ; cwd = isolated_cwd
                  ; oauth_source = execution.oauth_source
                  ; dangerously_skip_permissions = false
@@ -662,12 +663,6 @@ let verify ~secure_random ~sw ~net ~mgr ~clock ?fs ~cwd ~cwd_path ~timeout_s ~ac
                      ~posture:Runtime_native_tools.Native_none
                      ~configured_mode:execution.mode
                  in
-                 let effort =
-                   Runtime_acp_client.resolve_effective_effort
-                     ?model_effort:runtime.model.reasoning_effort
-                     ?provider_effort:execution.effort
-                     ()
-                 in
                  Fun.protect
                    ~finally:(fun () ->
                      Atomic.set active_client None;
@@ -681,7 +676,7 @@ let verify ~secure_random ~sw ~net ~mgr ~clock ?fs ~cwd ~cwd_path ~timeout_s ~ac
                           ~mode
                           ~model:execution.model
                           ~require_model:true
-                          ?effort
+                          ?effort:execution.effort
                           ()
                       with
                       | Error err -> map_err err

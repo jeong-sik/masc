@@ -9,6 +9,14 @@ let start_key = "start"
 let models_key = "models"
 let services_path = Ns.(path Runtime) services_key
 
+let service_path service =
+  dotted [ services_path; Toml_line_editor.render_key (Runtime_service.name service) ]
+;;
+
+let model_path service name =
+  dotted [ service_path service; models_key; Toml_line_editor.render_key name ]
+;;
+
 (* --- Accounts --- *)
 
 let account_refusals ~path ~providers ~service names =
@@ -75,8 +83,8 @@ let client_fact_keys = [ Number.(name Max_context); Number.capabilities_table ]
 let price_keys = Number.[ name Price_input; name Price_output ]
 let http_fact_keys = (tools_support_key :: "thinking-support" :: "streaming" :: client_fact_keys) @ price_keys
 
-let service_model ~path ~service (name, value) =
-  let path = dotted [ path; Toml_line_editor.render_key name ] in
+let service_model ~service (name, value) =
+  let path = model_path service name in
   let* fields = table_fields ~path ~what:"a model" value in
   let* () =
     match (service : Runtime_service.t) with
@@ -148,7 +156,7 @@ let service ~providers tables name =
       ; models = []
       }
   | Some value ->
-    let path = dotted [ services_path; Toml_line_editor.render_key (Runtime_service.name name) ] in
+    let path = service_path name in
     let* fields = table_fields ~path ~what:"a service" value in
     let* () = only_keys ~path [ accounts_key; start_key; models_key ] fields in
     let* accounts = account_names ~path ~providers ~service:name value in
@@ -159,7 +167,7 @@ let service ~providers tables name =
       | Some value ->
         let path = dotted [ path; models_key ] in
         let* fields = table_fields ~path ~what:"the models of a service" value in
-        partition_results (List.map (service_model ~path ~service:name) fields)
+        partition_results (List.map (service_model ~service:name) fields)
     in
     let accounts : Schema.service_accounts =
       match accounts with

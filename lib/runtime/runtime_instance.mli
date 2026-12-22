@@ -27,6 +27,10 @@ type t =
         media-input capability inheritance never depends on mutable global
         catalog state and never leaks provider-wide presets onto uncatalogued
         models. *)
+  ; client_window : int option
+    (** What the catalog says the model takes in the official client that runs
+        it, read at materialization. [None] for a model it does not list, and
+        for an HTTP runtime, whose request policy carries its own. *)
   ; media_capabilities : Llm_provider.Capabilities.media_capabilities
     (** Bidirectional media capabilities snapshot computed at materialization
         for both HTTP [Agent_core] and official-client bindings (catalog row ->
@@ -128,9 +132,10 @@ val max_context_source_to_string : max_context_source -> string
     declaration scope and any genuine capability clamping. *)
 
 val resolve_max_context_of_runtime : t -> (int * max_context_source) option
-(** Effective input context window and the source that produced it. [None]
-    when no binding, provider or model declaration and no AGENT_CORE capability
-    catalog declares a positive context window for this binding;
+(** Effective input context window and the source that produced it: the
+    declared window, and never more than the catalog says the model takes.
+    [None] when no binding, provider or model declaration and no AGENT_CORE
+    capability catalog declares a positive context window for this binding;
     {!Runtime.load_list} rejects such a runtime at load (fail-closed), so a
     materialized [t] obtained from {!Runtime.get_runtimes}/{!Runtime.get_runtime_by_id} never
     observes [None] here in practice. *)

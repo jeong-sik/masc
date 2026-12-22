@@ -10,6 +10,12 @@ let orders_key = "orders"
 let max_context_key = Number.(name Max_context)
 let orders_path = Ns.(path Runtime) orders_key
 
+let steps_key = "steps"
+let order_path id = dotted [ orders_path; Toml_line_editor.render_key id ]
+
+(* Steps are counted from 1, as the screen numbers them. *)
+let step_path ~order index = dotted [ order_path order; steps_key; Int.to_string (index + 1) ]
+
 let max_context_of ~path tbl =
   Runtime_toml_providers.positive_int_opt_field ~path ~key:max_context_key tbl
 ;;
@@ -173,8 +179,6 @@ let parse_step ~providers ~path value =
 
 (* --- Orders --- *)
 
-let steps_key = "steps"
-
 type stated_order =
   { id : string
   ; path : string
@@ -183,7 +187,7 @@ type stated_order =
   }
 
 let parse_order ~providers (id, value) =
-  let path = dotted [ orders_path; Toml_line_editor.render_key id ] in
+  let path = order_path id in
   let* () =
     if String.equal (String.trim id) "" then Error (error path "an order needs a name") else Ok ()
   in
@@ -195,13 +199,9 @@ let parse_order ~providers (id, value) =
   match steps with
   | None | Some [] -> Error (error steps_path "an order lists its steps, one at least")
   | Some (_ :: _ as steps) ->
-    (* Steps are counted from 1, as the screen numbers them. *)
     let* steps =
       partition_results
-        (List.mapi
-           (fun index step ->
-              parse_step ~providers ~path:(dotted [ steps_path; Int.to_string (index + 1) ]) step)
-           steps)
+        (List.mapi (fun index step -> parse_step ~providers ~path:(step_path ~order:id index) step) steps)
     in
     Ok { id; path; steps; max_context }
 ;;
@@ -338,7 +338,6 @@ let answering ~service { path; step; _ } =
   | None, Some { accounts = Only account; start; _ } -> Ok ([ account ], start)
   | None, Some { accounts = In_order accounts; start; _ } -> Ok (accounts, start)
   | None, Some { name; accounts = Undecided several; _ } ->
-    let name = Runtime_service.name name in
     Error
       (error
          path
@@ -346,9 +345,8 @@ let answering ~service { path; step; _ } =
             "accounts %s all answer for %S; [%s] has to say which of them answer, in order: %s = \
              [...]"
             (String.concat ", " several)
-            name
-            (dotted
-               [ Ns.(path Runtime) Services.services_key; Toml_line_editor.render_key name ])
+            (Runtime_service.name name)
+            (Services.service_path name)
             Services.accounts_key))
 ;;
 
@@ -361,10 +359,7 @@ let expand_step ~providers ~services ~declared_ids ~window ~cap (made, walked) s
   in
   let* accounts, start = answering ~service stated in
   let described =
-    Option.bind service (fun (service : Schema.service) ->
-      List.find_opt
-        (fun (model : Schema.service_model) -> String.equal model.spec.api_name step.model)
-        service.models)
+    Option.bind service (fun service -> Schema.described_model service step.model)
   in
   let model_id = model_id_of_step ~window step in
   (* The accounts are asked the same thing, so the first refusal speaks for

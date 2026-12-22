@@ -183,7 +183,7 @@ let lanes_of_decls
 (* A client that counts its own window takes the resolved one as the point
    it compacts at. A window below the least point it takes would hold only
    on paper, and every turn would fail on it, so it is refused here. *)
-let client_compact_window_refusal (r : t) =
+let window_below_client_floor (r : t) =
   match r.execution with
   | Runtime_execution.Claude_code _ ->
     (match resolve_max_context_of_runtime r with
@@ -191,16 +191,21 @@ let client_compact_window_refusal (r : t) =
      | Some (tokens, (_ : max_context_source)) ->
        (match Runtime_claude_code.autocompact_window tokens with
         | Ok (_ : Runtime_claude_code.autocompact_window) -> None
-        | Error (_ : string) ->
-          Some
-            (Client_compact_window_below_floor
-               { runtime_id = r.id
-               ; declared_window = tokens
-               ; client_floor = Runtime_claude_code.autocompact_window_floor_tokens
-               })))
+        | Error (_ : string) -> Some tokens))
   | Runtime_execution.Agent_core _
   | Runtime_execution.Codex_app_server _
   | Runtime_execution.Acp _ -> None
+;;
+
+let client_compact_window_refusal (r : t) =
+  Option.map
+    (fun declared_window ->
+       Client_compact_window_below_floor
+         { runtime_id = r.id
+         ; declared_window
+         ; client_floor = Runtime_claude_code.autocompact_window_floor_tokens
+         })
+    (window_below_client_floor r)
 ;;
 
 (* Every materialized runtime must resolve a positive context window from the
@@ -231,6 +236,24 @@ let validate_runtime_max_context (runtimes : t list)
      | Some failure -> Error failure)
 ;;
 
+(* The request a turn on [r] sends carries the row's seed, so admission is asked
+   about that request. *)
+let request_refusal (r : t) =
+  match r.execution with
+  | Runtime_execution.Agent_core sealed ->
+    let request =
+      Runtime_thinking_seed.apply
+        (Runtime_thinking_seed.of_model r.model)
+        (Runtime_account_access.api_declaration sealed)
+    in
+    (match Llm_provider.Complete_common.request_admission request with
+     | Ok () -> None
+     | Error reason -> Some reason)
+  | Runtime_execution.Codex_app_server _
+  | Runtime_execution.Claude_code _
+  | Runtime_execution.Acp _ -> None
+;;
+
 (* A row that decides its thinking request decides it for every turn on the
    runtime: the turn applies the same seed and meets the same admission before
    it sends anything. When admission refuses that request, the runtime loads,
@@ -241,26 +264,17 @@ let validate_runtime_thinking_requests (runtimes : t list)
   : (unit, load_failure) result
   =
   let refusal (r : t) : thinking_request_refusal option =
-    match r.execution, Runtime_schema.thinking_request r.model with
-    | Runtime_execution.Agent_core sealed, Some _ ->
-      let provider_config = Runtime_account_access.api_declaration sealed in
-      let request =
-        Runtime_thinking_seed.apply (Runtime_thinking_seed.of_model r.model) provider_config
-      in
-      (match Llm_provider.Complete_common.request_admission request with
-       | Ok () -> None
-       | Error reason ->
-         Some
+    match Runtime_schema.thinking_request r.model with
+    | None -> None
+    | Some (_ : bool) ->
+      Option.map
+        (fun reason ->
            { runtime_id = r.id
-           ; execution_model = provider_config.Llm_provider.Provider_config.model_id
+           ; execution_model = r.model.api_name
            ; declared_model = r.model.id
            ; reason
            })
-    | Runtime_execution.Agent_core _, None
-    | ( ( Runtime_execution.Codex_app_server _
-        | Runtime_execution.Claude_code _
-        | Runtime_execution.Acp _ )
-      , (Some _ | None) ) -> None
+        (request_refusal r)
   in
   match List.filter_map refusal runtimes with
   | [] -> Ok ()

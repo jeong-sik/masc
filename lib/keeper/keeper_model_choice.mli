@@ -14,9 +14,10 @@ val of_json : Yojson.Safe.t -> (t, string) result
 
 val apply :
   keeper_name:string -> t -> Runtime_lane.t -> (Runtime_lane.t, string) result
-(** Check the current assignment and move a single eligible candidate to
-    the front of this walk. Preserve the order of all other visits, including
-    duplicates. Quota, modality and tool admission still run afterwards. *)
+(** Check the current assignment and move every visit that answers with the
+    chosen model to the front of this walk. The visits keep their order on
+    both sides, duplicates included. Quota, modality and tool admission still
+    run afterwards. *)
 
 val for_request :
   keeper_name:string option -> t option -> Runtime_lane.t ->

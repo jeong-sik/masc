@@ -1,0 +1,260 @@
+(* What loading says of [runtime.orders] against the catalog: every step names
+   a service that exists, a model whose window somebody states, and an effort
+   the model takes (RFC models-are-accounts-and-orders, D4, D5 and D8). *)
+
+open Alcotest
+
+(* [roomy] is one model at two windows: Claude Code takes what the API takes,
+   and Codex less than the Responses API does. *)
+let catalog =
+  {|
+[[providers]]
+id = "claude"
+aliases = ["anthropic"]
+kind = "anthropic"
+base_url = "https://claude.invalid"
+request_path = "/v1/messages"
+auth = "api-key"
+capabilities_base = "anthropic"
+serves_bare_models = ["roomy"]
+
+[[providers]]
+id = "wire"
+kind = "openai_compat"
+base_url = "https://wire.invalid/v1"
+request_path = "/chat/completions"
+auth = "api-key"
+capabilities_base = "openai_chat_extended"
+
+[[models]]
+model_id = "roomy"
+suggested_clients = ["claude_code"]
+base = "anthropic"
+max_context_tokens = 1000000
+accepted_reasoning_efforts = ["low", "high"]
+
+[[models]]
+model_id = "short"
+suggested_clients = ["codex"]
+base = "openai_chat_extended"
+max_context_tokens = 272000
+accepted_reasoning_efforts = ["low", "medium"]
+
+[[models]]
+model_id = "short"
+provider_name = "wire"
+base = "openai_chat_extended"
+thinking_control_format = "reasoning_effort"
+supports_reasoning = true
+max_context_tokens = 1050000
+accepted_reasoning_efforts = ["low", "high"]
+|}
+;;
+
+let with_catalog test () =
+  let previous = Llm_provider.Catalog_snapshot.current () in
+  let models =
+    match Llm_provider.Model_catalog.of_toml_string ~source:"order admission" catalog with
+    | Ok models -> models
+    | Error detail -> fail detail
+  in
+  Llm_provider.Catalog_snapshot.publish
+    (Masc_test_deps.admit_catalogs ~models:(Some models) ~providers:None);
+  Fun.protect ~finally:(fun () -> Llm_provider.Catalog_snapshot.publish previous) test
+;;
+
+let accounts =
+  {|
+[providers.subscription]
+display-name = "Subscription"
+protocol = "claude-code"
+command = "claude"
+
+[providers.codex-one]
+display-name = "Codex"
+protocol = "codex-app-server"
+command = "codex"
+
+[providers.wire]
+display-name = "Wire"
+protocol = "openai-compatible-http"
+endpoint = "https://wire.invalid/v1"
+
+[providers.own]
+display-name = "Own server"
+protocol = "openai-compatible-http"
+endpoint = "https://own.invalid/v1"
+
+[runtime.services.own.models.local]
+max-context = 65536
+tools-support = true
+|}
+;;
+
+let config ?(runtime = "") ?(head = "") steps =
+  Printf.sprintf
+    "%s\n[runtime]\ndefault = \"main\"\n%s\n[runtime.orders.main]\n%ssteps = [\n%s]\n"
+    accounts
+    runtime
+    head
+    (String.concat "" (List.map (fun step -> "  { " ^ step ^ " },\n") steps))
+;;
+
+let load text =
+  match Runtime_toml.parse_string text with
+  | Ok config -> Runtime.runtimes_of_config config
+  | Error errors ->
+    failf
+      "not read: %s"
+      (String.concat
+         "; "
+         (List.map (fun (e : Runtime_toml.parse_error) -> e.path ^ ": " ^ e.message) errors))
+;;
+
+let describe failure = Runtime_config_error.to_diagnostic_text ~config_path:"runtime.toml" failure
+
+let windows text =
+  match load text with
+  | Error failure -> failf "refused: %s" (describe failure)
+  | Ok runtimes ->
+    List.map
+      (fun (runtime : Runtime_instance.t) ->
+         runtime.id, Runtime_instance.max_context_of_runtime runtime)
+      runtimes
+;;
+
+(* The keys the refusal sends the operator to. *)
+let refused text =
+  match load text with
+  | Ok _ -> fail "the order was accepted"
+  | Error (Runtime_config_error.Orders_refused refusals) ->
+    List.map
+      (fun refusal -> (Runtime_config_error.error_of_order_refusal refusal).path)
+      refusals
+  | Error failure -> failf "refused for another reason: %s" (describe failure)
+;;
+
+let roomy = {|service = "claude-code", model = "roomy"|}
+let short = {|service = "codex", model = "short"|}
+let wired = {|service = "wire", model = "short"|}
+let local = {|service = "own", model = "local"|}
+
+let test_each_service_has_its_own_window () =
+  check
+    (list (pair string int))
+    "with no cap, what the catalog says of the model at that service"
+    [ "subscription.roomy", 1000000
+    ; "codex-one.short", 272000
+    ; "wire.short", 1050000
+    ; "own.local", 65536
+    ]
+    (windows (config [ roomy; short; wired; local ]));
+  check
+    (list (pair string int))
+    "the cap holds where the model takes more"
+    [ "subscription.roomy", 400000
+    ; "codex-one.short", 272000
+    ; "wire.short", 400000
+    ; "own.local", 65536
+    ]
+    (windows (config ~runtime:"max-context = 400000\n" [ roomy; short; wired; local ]))
+;;
+
+let at key = "runtime.orders.main.steps.2" ^ key
+
+let test_a_fault_names_its_step () =
+  let refuse label ~path step = check (list string) label [ path ] (refused (config [ roomy; step ])) in
+  refuse "a service nobody has" ~path:(at ".service") {|service = "nobody", model = "roomy"|};
+  refuse
+    "a service written as an alias of the catalog"
+    ~path:(at ".service")
+    {|service = "anthropic", model = "roomy"|};
+  refuse
+    "a model nobody describes"
+    ~path:(at ".model")
+    {|service = "claude-code", model = "unheard-of"|};
+  refuse
+    "a model of the catalog on a server the catalog does not know"
+    ~path:(at ".model")
+    {|service = "own", model = "short"|};
+  refuse "an effort the client's model does not take" ~path:(at ".effort") (short ^ {|, effort = "high"|});
+  refuse "an effort the API's model does not take" ~path:(at ".effort") (wired ^ {|, effort = "medium"|});
+  check
+    (list string)
+    "every fault at once"
+    [ "runtime.orders.main.steps.1.model"; "runtime.orders.main.steps.2.effort" ]
+    (refused
+       (config [ {|service = "claude-code", model = "unheard-of"|}; short ^ {|, effort = "high"|} ]))
+;;
+
+let test_a_step_is_judged_before_its_account_comes () =
+  check
+    (list string)
+    "no account answers for the service yet"
+    [ at ".effort" ]
+    (refused (config [ roomy; {|service = "claude", model = "roomy", effort = "medium"|} ]))
+;;
+
+let test_a_window_the_client_does_not_take () =
+  check
+    (list string)
+    "an order's cap below the client's least window"
+    [ "runtime.orders.main.steps.1" ]
+    (refused (config ~head:"max-context = 50000\n" [ roomy ]))
+;;
+
+let test_a_service_table_nobody_reads () =
+  check
+    (list string)
+    "a service written another way"
+    [ "runtime.services.claude_code" ]
+    (refused ("[runtime.services.claude_code]\nstart = \"by_keeper\"\n" ^ config [ roomy ]))
+;;
+
+(* The shipped catalog, not the one above: what a client offers in the model
+   list has to load when it is chosen. *)
+let test_a_model_a_client_offers_is_a_step () =
+  let module Client = Runtime_client_models in
+  let shipped = Llm_provider.Catalog_snapshot.current () in
+  let step service (model : Client.model) =
+    Printf.sprintf
+      "service = %S, model = %S%s"
+      service
+      model.api_name
+      (Option.fold
+         ~none:""
+         ~some:(fun effort ->
+           Printf.sprintf ", effort = %S" (Llm_provider.Reasoning_effort.to_string effort))
+         model.reasoning_effort)
+  in
+  List.iter
+    (fun (client, service) ->
+       match Client.models_for_snapshot client shipped with
+       | Error detail -> fail detail
+       | Ok [] -> failf "%s offers no model" service
+       | Ok (_ :: _ as models) ->
+         check
+           int
+           (service ^ ": one runtime for each model it offers")
+           (List.length models)
+           (List.length (windows (config (List.map (step service) models)))))
+    [ Client.Claude_code, "claude-code"; Client.Codex, "codex" ]
+;;
+
+let () =
+  let case name test = test_case name `Quick (with_catalog test) in
+  run
+    "runtime_order_admission"
+    [ ( "orders against the catalog"
+      , [ case "each service has its own window" test_each_service_has_its_own_window
+        ; case "a fault names its step" test_a_fault_names_its_step
+        ; case "a step is judged before its account comes" test_a_step_is_judged_before_its_account_comes
+        ; case "a window the client does not take" test_a_window_the_client_does_not_take
+        ; case "a service table nobody reads" test_a_service_table_nobody_reads
+        ; test_case
+            "a model a client offers is a step"
+            `Quick
+            test_a_model_a_client_offers_is_a_step
+        ] )
+    ]
+;;

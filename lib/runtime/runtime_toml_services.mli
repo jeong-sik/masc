@@ -5,6 +5,12 @@ open Runtime_toml_base
 
 val services_key : string
 
+val service_path : Runtime_service.t -> string
+(** The table of a service, as an error names it. *)
+
+val model_path : Runtime_service.t -> string -> string
+(** The table of a model of the service that the catalog does not describe. *)
+
 val accounts_key : string
 (** The accounts of a service in its table, and of one step in the step. *)
 

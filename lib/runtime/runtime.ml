@@ -534,6 +534,10 @@ let materialize_config
      binding makes a runtime the operator declared not exist, and the messages
      below can only describe an id something else referenced. *)
   let* () = validate_no_dangling_bindings ~dropped_bindings in
+  let* () =
+    Runtime_order_admission.check cfg runtimes
+    |> Result.map_error (fun refusals -> Orders_refused refusals)
+  in
   let assignments = cfg.keeper_assignments in
   (* Assignments name a declared lane or a runtime, so they are
      validated with the materialized lanes, like every other route id (#25394).

@@ -1,4 +1,5 @@
 """One station notice at each booked minute. Songs cover a quiet presenter in between."""
+import asyncio
 from datetime import datetime
 import hashlib
 from pathlib import Path
@@ -35,6 +36,7 @@ class TimedNotices(test_radio_reserve.ReserveStation):
             self.now += STEP_SECONDS
             await self.prepare()
             await self.air.tick()
+            await asyncio.gather(*self.air.scripts.recordings.values())
             current = self.store.current_segment()
             if current and current["id"] != last:
                 last = current["id"]
@@ -96,6 +98,50 @@ class TimedNotices(test_radio_reserve.ReserveStation):
         # The window from 16:30 to 16:38 has no notice to give, so songs go on inside it.
         songs = self.minutes([s for s in started if s["kind"] == SegmentKind.TRACK])
         self.assertTrue(any("16:30" <= m < "16:38" for m in songs), songs)
+
+    async def songs_around_a_silent_engine(self, *, requested):
+        """The host's next song is approved, but no engine speaks for the host during the first ten minutes."""
+        song = self.store.upsert_track(track_id="NEXTSONG001", source=TrackSource.YOUTUBE, artist="다음 가수",
+                                       title="다음 노래", seconds=190)
+        asked = self.now - self.config.station.request_hold_seconds
+        request = (self.store.add_listener_request(listener_name="청취자", query_text="신청", track_id=song["id"],
+                                                   now=asked)["id"] if requested else None)
+        draft = await self.air.speak(actor="host-a", channel="main", text="다음 곡입니다. {song}.", consent=True,
+                                     delivery="scripted", listen_for="첫 소절을 들어 보세요.", track_id=song["id"],
+                                     request_id=request)
+        event, = self.store.db.execute("SELECT review_event_id FROM radio_script_versions WHERE script_id=?",
+                                       (draft["script_id"],)).fetchone()
+        speak = self.voice.synthesize
+
+        async def silent_host(speaker, words, **options):
+            return (None, 0.0) if speaker == "host-a" else await speak(speaker, words, **options)
+
+        with patch.object(self.voice, "synthesize", silent_host):
+            await self.air.scripts.review("editor", draft["script_id"], 1, Verdict.APPROVE, None, None, event, lambda: None)
+            self.assertFalse(self.observe().world.listener)
+            waiting = self.songs(await self.broadcast(self.now + 600))
+        # The booking itself stands: nobody else can answer the request or choose another next song.
+        self.assertTrue(self.air.scripts.next_song_reserved("main"))
+        if request:
+            with self.assertRaises(ValueError):
+                self.air.scripts.check_request_available("main", request, self.now)
+        return song["id"], waiting, self.songs(await self.broadcast(self.now + 900))
+
+    async def test_station_songs_cover_an_approved_request_that_has_no_audio_yet(self):
+        self.use(timed_minutes=[0, 30])
+        await self.stock(*[200] * 8)
+        song, waiting, later = await self.songs_around_a_silent_engine(requested=True)
+        self.assertGreater(len(waiting), 1)
+        self.assertNotIn(song, waiting)
+        self.assertEqual(later.count(song), 1)
+
+    async def test_station_songs_cover_an_approved_next_song_that_has_no_audio_yet(self):
+        self.use()
+        await self.stock(*[200] * 8)
+        song, waiting, later = await self.songs_around_a_silent_engine(requested=False)
+        self.assertGreater(len(waiting), 1)
+        self.assertNotIn(song, waiting)
+        self.assertEqual(later.count(song), 1)
 
     async def test_the_longest_rested_song_returns_when_no_fresh_one_is_left(self):
         self.use(timed_minutes=[0, 30])

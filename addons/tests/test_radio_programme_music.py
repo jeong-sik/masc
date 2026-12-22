@@ -6,6 +6,7 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+from unittest.mock import AsyncMock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_radio_addon import FakeVoice, MULTI_CHANNEL_TOML, _kst_ts
@@ -14,6 +15,7 @@ from clock_decider import Decider
 from clock_model import Action, Request
 from clock_shadow import LOG_NAME, ClockShadow
 from models import ControlCommand, LiveConfig, ReplyDecision, SegmentKind, SegmentStatus, TrackSource
+from script_desk import Verdict
 from station_breaks import Rotation, StationBreaks, StationClip
 from store import RadioStore
 
@@ -165,6 +167,19 @@ bpm = 120
         self.assertEqual((await self.at(t))["title"], "Usual")
         self.assertEqual((await self.at(t + 9))["title"], "First")
         self.assertEqual(self.store.count_pending_requests("cinema"), 1)
+
+    async def test_gap_covers_an_approved_next_song_that_has_no_audio_yet(self):
+        t = await self.gap_reel()
+        self.limit_songs("one_song_ahead = true")
+        self.air.wired_outputs |= {"script_review", "script-host-b"}
+        self.store.upsert_track(track_id="ABCDEFGHIJK", source=TrackSource.YOUTUBE, artist="하늘", title="먼 바다", seconds=221)
+        draft = await self.talk(track_id="ABCDEFGHIJK", listen_for="첫 소절을 들어 보세요.", delivery="scripted")
+        self.assertEqual((await self.at(t))["title"], "Usual")
+        event, = self.store.db.execute("SELECT review_event_id FROM radio_script_versions WHERE script_id=?",
+                                       (draft["script_id"],)).fetchone()
+        self.air.voice.synthesize = AsyncMock(return_value=(None, 0.0))
+        await self.air.scripts.review("editor", draft["script_id"], 1, Verdict.APPROVE, None, None, event, lambda: None)
+        self.assertEqual((await self.at(t + 9))["title"], "First")
 
     async def test_elapsed_request_hold_does_not_spend_the_requested_master(self):
         t = await self.gap_reel()

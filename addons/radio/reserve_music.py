@@ -238,7 +238,8 @@ class MusicReserve:
             turn = air._host_turns.get(ch.id)
             if ((not booking and air.store.announcement_seconds(ch.id, key, now) < plan.after_seconds)
                     or (turn and turn.lock.locked())
-                    or (st.one_song_ahead and air.scripts.next_song_reserved(ch.id, excluding=view.skipped))):
+                    or (st.one_song_ahead and air.scripts.next_song_reserved(ch.id, excluding=view.skipped,
+                                                                             for_fill=True))):
                 return None
         if ((air.stage_active_fn and air.stage_active_fn(ch.id, now))
                 or air.listener_has_priority(ch, now, for_fill=True, view=view)

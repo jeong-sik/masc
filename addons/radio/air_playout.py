@@ -1092,7 +1092,7 @@ class AirPlayoutMixin:
         elapsed = self.store.announcement_seconds(ch.id, key, now)
         if (not elapsed or self.listener_has_priority(ch, now, for_fill=True)
                 or self.store.count_open_panel_asks(ch.id) or self.pickup_holds_floor(ch.id, key, now)
-                or (st.one_song_ahead and self.scripts.next_song_reserved(ch.id))
+                or (st.one_song_ahead and self.scripts.next_song_reserved(ch.id, for_fill=True))
                 or (self.stage_active_fn and self.stage_active_fn(ch.id, now))):
             return None
         turn = self._host_turns.get(ch.id)

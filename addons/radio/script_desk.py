@@ -1440,21 +1440,24 @@ class ScriptDesk:
             return self.store.cancel_queued(channel)
 
     def next_song_reserved(self, channel: str, *, replacing_script: str | None = None,
-                           excluding: tuple[str, ...] = ()) -> bool:
-        """An edit can reverse a temporary mismatch. Only actual withdrawal frees the slot."""
+                           excluding: tuple[str, ...] = (), for_fill: bool = False) -> bool:
+        """An edit can reverse a temporary mismatch. Only actual withdrawal frees the slot.
+
+        With `for_fill` an approved song without audio does not count: a station song can cover its wait.
+        """
         if self.store.mode() != PlaybackMode.LIVE:
             return False
         # With timed notices a station song covers the wait. It does not take the presenter's slot.
         if self.store.queued_song(channel, station_songs=not self.air.config.station.timed_minutes,
                                   excluding=excluding):
             return True
-        return self.db.execute(
-            """SELECT 1 FROM radio_scripts s JOIN radio_script_versions v USING(script_id, revision)
+        rows = self.db.execute(
+            """SELECT s.state, v.decision FROM radio_scripts s JOIN radio_script_versions v USING(script_id, revision)
                WHERE s.channel=? AND s.state IN (?,?) AND json_extract(v.copy_json, '$.track_id') IS NOT NULL
-                 AND s.script_id IS NOT ?
-               LIMIT 1""",
+                 AND s.script_id IS NOT ?""",
             (channel, State.REVIEW, State.CHANGES, replacing_script),
-        ).fetchone() is not None
+        )
+        return any(not (for_fill and self._awaiting_recording(row)) for row in rows)
 
     def check_unreserved(self, channel: str, track_id: str, now: float, *, replacing_script: str | None = None):
         if self.air.config.station.one_song_ahead and self.next_song_reserved(channel, replacing_script=replacing_script):
@@ -1470,7 +1473,7 @@ class ScriptDesk:
 
     def reserved_requests(self, channel: str, now: float, *, only: str | None = None,
                           include_queued: bool = True, submitted_since: float | None = None,
-                          view: PanelQueue = LIVE_QUEUE) -> set[str]:
+                          for_fill: bool = False, view: PanelQueue = LIVE_QUEUE) -> set[str]:
         # On speech-only copy the voice owns the request.
         rows = self.db.execute(
             f"""WITH active(id) AS (
@@ -1480,7 +1483,7 @@ class ScriptDesk:
                    CROSS JOIN radio_scripts s INDEXED BY idx_radio_scripts_voice ON s.voice_segment_id=seg.id
                    WHERE seg.channel=?1 AND seg.status=?4 AND s.track_segment_id IS NULL
                )
-               SELECT s.channel, s.author, s.programme, s.state, v.copy_json,
+               SELECT s.channel, s.author, s.programme, s.state, v.copy_json, v.decision,
                       coalesce(s.track_segment_id, s.voice_segment_id) AS reserved_segment,
                       json_extract(v.copy_json, '$.request_id') AS request_id
                FROM active CROSS JOIN radio_scripts s ON s.rowid=active.id
@@ -1495,12 +1498,15 @@ class ScriptDesk:
         skipped = frozenset(view.skipped)
         return {row["request_id"] for row in rows
                 if not (row["state"] == State.QUEUED and row["reserved_segment"] in skipped)
+                and not (for_fill and self._awaiting_recording(row))
                 and self._current(row, now, view=view)}
 
     def has_reserved_request(self, channel: str, now: float, *, include_queued: bool = True,
-                             submitted_since: float | None = None, view: PanelQueue = LIVE_QUEUE) -> bool:
+                             submitted_since: float | None = None, for_fill: bool = False,
+                             view: PanelQueue = LIVE_QUEUE) -> bool:
+        """With `for_fill` an approved answer without audio does not count: a station song can cover its wait."""
         ids = self.reserved_requests(channel, now, include_queued=include_queued,
-                                     submitted_since=submitted_since, view=view)
+                                     submitted_since=submitted_since, for_fill=for_fill, view=view)
         return any(self._request_pending(rid) for rid in ids)
 
     def check_request_available(self, channel: str, request_id: str, now: float):

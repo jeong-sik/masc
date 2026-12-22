@@ -1731,6 +1731,8 @@ is 180 seconds, from 1 to 3,600. Channels without a schedule keep their usual pr
 The request remains pending and visible to its presenter, even when the
 panel preparation and request reminders appear together. Replies in review,
 revision, live synthesis or the queue still take priority over station filler.
+An approved reply that no speech engine has recorded yet keeps the request but
+not the air. Station songs cover its wait, and it follows the song on air.
 Reserve music skips recordings explicitly selected in
 pending requests, including known equivalents. The presenter still handles
 free-text requests. Reserve music never marks a request as answered.
@@ -3048,8 +3050,9 @@ authorize a review. No editor name or group membership belongs in station data.
    the reason its last attempt failed in `last_refusal`. The station records
    it again until it is queued. The first pause is `speech_retry_seconds`
    under `[station]` (default 30, from 5 to 600), and each failure makes the
-   next pause that much longer. The presenter can speak and music plays on
-   during these attempts. A restart keeps the approval.
+   next pause that much longer. The presenter can speak during these
+   attempts, and station songs can cover the wait, even with `one_song_ahead`.
+   A restart keeps the approval.
    The editor can still ask for changes, and the author can still cancel. The
    end of the programme, a closed request, or a guest or newsreader who starts
    hosting another channel withdraws the script as usual. A recording that

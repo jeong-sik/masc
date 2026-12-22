@@ -156,7 +156,7 @@ def _listener(air: AirEngine, ch: ChannelConfig, st: StationConfig, slot_start: 
         return True
     since = air._request_start(slot_start if ch.shows else 0, now, st.request_hold_seconds)
     return (air.store.has_pending_listener_request(ch.id, since=since, excluding=skipped)
-            or air.scripts.has_reserved_request(ch.id, now, include_queued=True, submitted_since=since,
+            or air.scripts.has_reserved_request(ch.id, now, include_queued=True, submitted_since=since, for_fill=True,
                                                view=PanelQueue(tuple(skipped), observe=True)))
 
 

@@ -308,12 +308,13 @@ let startup_count_superseded_lanes (state : Mcp_server.server_state) =
 ;;
 
 (* [typesafeai].excluded_keepers names keepers by name, so a misspelt name
-   excludes nobody and looks as if it did. The keepers of a base path are the
-   names discovery gives its <keepers_dir>/*.toml files, as for every other
-   roster: a file whose name is not a Keeper name declares nobody. Each
-   excluded name with no such declaration is reported, one line per name,
-   when the server is up and the runtime table is loaded. The directory is a
-   parameter so a test can point it at one of its own. *)
+   excludes nobody and looks as if it did. The keepers of a base path are
+   declared by <keepers_dir>/<name>.toml. The name a file holds inside is not
+   asked: a file that names another Keeper is refused under both names, so it
+   must not vouch for the second one. Each excluded name with no such
+   declaration is reported, one line per name, when the server is up and the
+   runtime table is loaded. The directory is a parameter so a test can point
+   it at one of its own. *)
 let declared_keeper_names ~keepers_dir =
   match Keeper_types_profile_toml.keeper_toml_files keepers_dir with
   | exception Sys_error detail -> Error detail
@@ -322,9 +323,9 @@ let declared_keeper_names ~keepers_dir =
     Ok
       (List.filter_map
          (fun path ->
-            Option.map Keeper_id.Keeper_name.to_string
-              (Keeper_types_profile_toml.keeper_toml_discovery_name
-                 (Keeper_types_profile_toml.discover_keeper_toml_path path)))
+            Keeper_types_profile_toml.keeper_name_of_toml_path path
+            |> Result.to_option
+            |> Option.map Keeper_id.Keeper_name.to_string)
          paths)
 ;;
 

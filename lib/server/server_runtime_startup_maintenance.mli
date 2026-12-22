@@ -145,10 +145,10 @@ val startup_sweep_orphan_hygiene : Mcp_server.server_state -> unit
 
 val declared_keeper_names :
   keepers_dir:string -> (string list, string) result
-(** The keepers a directory declares: the names discovery gives its [.toml]
-    files ({!Keeper_types_profile_toml.discover_keeper_toml_path}), so a file
-    whose name is not a Keeper name declares nobody. A missing or unreadable
-    directory is an error, not an empty roster. *)
+(** The keepers a directory declares: the file names of its [.toml] files that
+    are Keeper names ({!Keeper_types_profile_toml.keeper_name_of_toml_path}).
+    The files are not read. A missing or unreadable directory is an error, not
+    an empty roster. *)
 
 val unknown_typesafeai_exclusions :
   keepers_dir:string -> (string list, string) result

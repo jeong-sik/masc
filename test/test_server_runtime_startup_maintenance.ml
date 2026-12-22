@@ -376,10 +376,10 @@ let test_passage_prune_announces_the_patchbay () =
       prune ();
       Alcotest.(check int) "a pass that removed nothing does not announce" 1 !heard)
 
-(* An excluded keeper is named; the names a base path declares are the names
-   discovery gives the .toml files of its keepers directory. Every other file
-   there (memory stores share the directory) declares nobody, and so does a
-   .toml whose name is not a Keeper name. *)
+(* An excluded keeper is named; the names a base path declares are the file
+   names of the .toml files of its keepers directory. Every other file there
+   (memory stores share the directory) declares nobody, and so does a .toml
+   whose name is not a Keeper name. *)
 let test_unknown_typesafeai_exclusions_come_from_declarations () =
   let root = fresh_dir "masc_typesafeai_exclusions" in
   List.iter
@@ -406,6 +406,28 @@ let test_unknown_typesafeai_exclusions_come_from_declarations () =
     "an unreadable directory cannot accuse every excluded keeper"
     true
     (Result.is_error (SM.unknown_typesafeai_exclusions ~keepers_dir:missing))
+
+(* alpha.toml names beta inside. The declaration index refuses that file under
+   both names, so excluding beta excludes nobody and has to be reported. *)
+let test_a_name_inside_a_file_declares_nobody () =
+  let root = fresh_dir "masc_typesafeai_exclusion_mismatch" in
+  let path = Filename.concat root "alpha.toml" in
+  Out_channel.with_open_text path (fun oc ->
+    output_string oc "[keeper]\nname = \"beta\"\ninstructions = \"Collect.\"\n");
+  (match Masc.Keeper_types_profile_toml.discover_keeper_toml_path path with
+   | Loaded { keeper_name; _ } ->
+     Alcotest.(check string) "the file loads and names beta" "beta"
+       (Keeper_id.Keeper_name.to_string keeper_name)
+   | Invalid { error; _ } | Not_a_keeper { error } ->
+     Alcotest.fail (Masc.Keeper_types_profile_toml.keeper_toml_load_error_to_string error));
+  let inherited = Runtime_typesafeai_policy.current () in
+  Runtime_typesafeai_policy.publish
+    { (Masc_test_deps.shipped_typesafeai ()) with excluded_keepers = [ "alpha"; "beta" ] };
+  Fun.protect
+    ~finally:(fun () -> Runtime_typesafeai_policy.publish inherited)
+    (fun () ->
+       Alcotest.(check (list string)) "beta is no keeper" [ "beta" ]
+         (SM.unknown_typesafeai_exclusions ~keepers_dir:root |> Result.get_ok))
 
 (* Keep live-referenced and recent settled executions, remove aged settled. *)
 let test_prune_settled_verifier_executions () =
@@ -2081,6 +2103,8 @@ let () =
         [
           Alcotest.test_case "unknown names come from the declarations" `Quick
             test_unknown_typesafeai_exclusions_come_from_declarations;
+          Alcotest.test_case "a name inside a file declares nobody" `Quick
+            test_a_name_inside_a_file_declares_nobody;
         ] );
       ( "prune_shared_jsonl_stores",
         [

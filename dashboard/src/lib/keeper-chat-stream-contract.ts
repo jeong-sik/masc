@@ -80,22 +80,35 @@ export type KeeperRunOutcome = { type: 'success' } | { type: 'cancelled' }
 
 export type KeeperChatCustomEventName = typeof KEEPER_CHAT_CUSTOM_EVENT_NAMES[number]
 
-export type KeeperStreamUsage = {
-  input_tokens?: number
-  output_tokens?: number
+export const KEEPER_TOKEN_COUNTERS = [
+  'input_tokens', 'output_tokens', 'cache_creation_input_tokens', 'cache_read_input_tokens',
+] as const
+export const KEEPER_DELTA_COUNTERS = [...KEEPER_TOKEN_COUNTERS, 'reasoning_tokens'] as const
+export const KEEPER_CACHE_WRITE_LIFETIMES = ['provider_default', 'one_hour'] as const
+export const KEEPER_CACHE_WRITE_BUCKETS = [
+  'provider_default_input_tokens', 'one_hour_input_tokens', 'twelve_hour_input_tokens',
+] as const
+export const KEEPER_CACHE_WRITE_FIELDS = [
+  'Write_total', 'Default_bucket', 'One_hour_bucket', 'Twelve_hour_bucket',
+] as const
+
+type CacheWriteBreakdown = Record<typeof KEEPER_CACHE_WRITE_BUCKETS[number], number> & {
+  // The provider codec writes a nullary OCaml variant as a singleton array.
+  rejected_fields?: [typeof KEEPER_CACHE_WRITE_FIELDS[number]][]
+}
+
+export type KeeperStreamUsage = Partial<Record<typeof KEEPER_TOKEN_COUNTERS[number], number>> & {
   total_tokens?: number
-  cache_creation_input_tokens?: number
-  cache_read_input_tokens?: number
   cost_usd?: number
 }
 
-// Cumulative mid-stream counters: only the fields the delta actually
-// reported appear, and the producer never emits a total or a cost here.
-export type KeeperStreamDeltaUsage = {
-  input_tokens?: number
-  output_tokens?: number
-  cache_creation_input_tokens?: number
-  cache_read_input_tokens?: number
+// Cumulative partial observations. A cache snapshot replaces the previous
+// cache fields together, including fields the new snapshot omits.
+export type KeeperStreamDeltaUsage = Partial<Record<typeof KEEPER_DELTA_COUNTERS[number], number>> & {
+  cache_snapshot?: boolean
+  cache_write_lifetime?: typeof KEEPER_CACHE_WRITE_LIFETIMES[number]
+  cache_write_breakdown?: CacheWriteBreakdown
+  cost_usd?: number
 }
 
 // One list for the wire kinds of KEEPER_STREAM_PROTOCOL_ERROR. The decoder in

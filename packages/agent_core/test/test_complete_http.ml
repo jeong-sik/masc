@@ -7196,6 +7196,44 @@ let test_split_chat_cache () =
     {|"usage":{"prompt_tokens":10,"completion_tokens":2}|} (Some 10) (Some 6)
 ;;
 
+let test_timing_after_done () =
+  let body =
+    {|data: {"id":"c","model":"m","choices":[{"index":0,"delta":{"content":"ok"},"finish_reason":"stop"}],"usage":{"prompt_tokens":10,"completion_tokens":2}}
+
+data: [DONE]
+
+data: {"choices":[],"timings":{"cache_n":6}}
+
+|}
+  in
+  (* The closed event log describes what was known at MessageStop. Keep
+     the trailing timing in the returned receipt without reopening the log
+     or holding back the stop until the socket drains. *)
+  Eio_main.run @@ fun env ->
+  try Eio.Switch.run @@ fun sw ->
+    let url = start_mock_server ~sw ~net:env#net body in
+    let replay = Complete_stream_acc.create_stream_acc () in
+    let after_stop = ref false in
+    let on_event event =
+      if Complete_stream_acc.message_stopped replay then after_stop := true;
+      Complete_stream_acc.accumulate_event replay event
+    in
+    let result = Complete.complete_stream ~sw ~net:env#net ~config:(make_openai_config url)
+        ~messages ~on_event () in
+    (match result.Completion_outcome.result, Complete_stream_acc.finalize_stream_acc replay with
+     | Ok response, Ok events ->
+       check bool "delivered MessageStop" true (Complete_stream_acc.message_stopped replay);
+       check bool "no event after MessageStop" false !after_stop;
+       check (option int) "not reported at stop" None (Types.reported_cache_read_input_tokens events);
+       check (option int) "timing on final receipt" (Some 6)
+         (Types.reported_cache_read_input_tokens response);
+       check (option int) "cache on returned usage" (Some 6)
+         (Option.map (fun (u : Types.api_usage) -> u.cache_read_input_tokens) response.usage)
+     | _ -> fail "a timing after DONE lost the completed response");
+    Eio.Switch.fail sw Exit
+  with Exit -> ()
+;;
+
 let test_last_cache_frame () =
   let run start last expected =
     let body =
@@ -7648,7 +7686,7 @@ let test_nullable_anthropic_write_stream () =
   let missing = {|"cache_creation_input_tokens":null,"cache_creation":null|} in
   let full = cache_write_snapshot ^ {|,"cache_creation":{"ephemeral_5m_input_tokens":10}|} in
   exercise_anthropic_lifetimes ~start:missing ~update:full ~total:10 ~priced:true (10, 0);
-  exercise_anthropic_lifetimes ~start:full ~middle:missing ~update:cache_write_snapshot
+  exercise_anthropic_lifetimes ~start:full ~middle:[ missing ] ~update:cache_write_snapshot
     ~total:10 ~priced:true (10, 0)
 ;;
 
@@ -8354,6 +8392,7 @@ let () =
         ; test_case "sync cache observations" `Quick (test_chat_cache_observations false)
         ; test_case "stream cache observations" `Quick (test_chat_cache_observations true)
         ; test_case "split cache" `Quick test_split_chat_cache
+        ; test_case "timing after DONE preserves completed Chat" `Quick test_timing_after_done
         ; test_case "last cache evidence reaches replay" `Quick test_last_cache_frame
         ; test_case "Anthropic cache observations" `Quick test_anthropic_cache_observations
         ; test_case "split Gemini token counters" `Quick test_split_gemini_usage

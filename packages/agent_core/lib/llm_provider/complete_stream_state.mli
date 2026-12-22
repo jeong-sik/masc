@@ -60,6 +60,10 @@ val transition_with_resolution
   -> Types.sse_event
   -> t * Types.stream_event_resolution
 
+(** A MessageStop has been accepted. A finish reason alone leaves the
+    message open for later usage events. *)
+val message_stopped : t -> bool
+
 (** Whether a typed provider or wire failure has been captured. *)
 val has_failed : t -> bool
 

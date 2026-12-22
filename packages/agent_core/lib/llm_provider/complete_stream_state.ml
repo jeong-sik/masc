@@ -362,6 +362,8 @@ let capture_failure failure state =
   | None -> { state with failure = Some failure }
 ;;
 
+let message_stopped state = state.message_lifecycle = Message_stopped
+
 (* The kind the provider announced for block [index], whether the block is
    still open or already closed; [None] for a block never announced. *)
 let block_kind_at state index =
@@ -954,7 +956,7 @@ let transition_open state = function
            })
             state))
   | Types.ContentBlockStop { index } ->
-    if state.message_lifecycle = Message_stopped
+    if message_stopped state
     then terminal_event_failure "content_block_stop_after_message_stop" state
     else
       (match Blocks.find_opt index state.blocks with
@@ -989,7 +991,7 @@ let transition_open state = function
       | Some previous when previous=groups -> state
       | Some _ -> terminal_event_failure "conflicting_responses_output_items" state)
   | Types.MessageDelta { stop_reason; usage } ->
-    if state.message_lifecycle = Message_stopped
+    if message_stopped state
     then terminal_event_failure "message_delta_after_message_stop" state
     else
       let usage =

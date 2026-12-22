@@ -1190,9 +1190,12 @@ let complete_stream_http
                                in
                                (match parsed with
                                 | (Openai_wire.Openai_empty | Openai_wire.Openai_chunk { chunk_usage = None; _ })
-                                  when Usage.cache_changed http_codec ~before !observed_usage ->
-                                  (* A late timing or a rejected usage can change
-                                     the cache evidence without a parsed usage. *)
+                                  when not (Complete_stream_acc.message_stopped acc)
+                                       && Usage.cache_changed http_codec ~before !observed_usage ->
+                                  (* A timing or rejected usage can change cache
+                                     evidence without a parsed usage. After stop
+                                     the response can retain that observation,
+                                     but the event stream is already closed. *)
                                   let delta = Types.MessageDelta
                                     { stop_reason = None; usage = Some Types.empty_delta_usage } in
                                   events @ [ delta ], telemetry

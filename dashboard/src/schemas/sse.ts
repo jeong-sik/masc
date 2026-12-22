@@ -7,8 +7,13 @@ import { decodeKeeperChatDeliveryProvenance } from '../api/schemas/keeper-chat-d
 // guarantees the handlers rely on.
 
 import {
+  KEEPER_CACHE_WRITE_BUCKETS,
+  KEEPER_CACHE_WRITE_FIELDS,
+  KEEPER_CACHE_WRITE_LIFETIMES,
   KEEPER_CHAT_CUSTOM_EVENT_NAMES,
+  KEEPER_DELTA_COUNTERS,
   KEEPER_STREAM_PROTOCOL_ERROR_KINDS,
+  KEEPER_TOKEN_COUNTERS,
 } from '../lib/keeper-chat-stream-contract'
 import type { KeeperChatCustomEventName, KeeperChatStreamEvent, KeeperInterruptSkipped } from '../lib/keeper-chat-stream-contract'
 import { isRecord } from '../lib/type-guards'
@@ -151,7 +156,7 @@ function exactCustomObject(
   }
   const allowed = new Set(allowedFields)
   const unknown = Object.keys(value).find(key => !allowed.has(key))
-  return unknown
+  return unknown !== undefined
     ? fail(`${path}.${unknown}`, `Unexpected ${name} payload field`)
     : ok(value)
 }
@@ -170,13 +175,14 @@ function requiredInteger(
   value: Record<string, unknown>,
   field: string,
   minimum = 0,
+  path = 'ag_ui_event.value',
 ): SafeParseResult<true> {
   const fieldValue = value[field]
   return typeof fieldValue === 'number'
     && Number.isSafeInteger(fieldValue)
     && fieldValue >= minimum
     ? ok(true)
-    : fail(`ag_ui_event.value.${field}`, `Expected ${field} integer >= ${minimum}`)
+    : fail(`${path}.${field}`, `Expected ${field} integer >= ${minimum}`)
 }
 
 function validateResponseOwner(value: unknown): SafeParseResult<true> {
@@ -285,24 +291,19 @@ function validateQuarantinedToolOccurrence(value: unknown): SafeParseResult<true
   return validateToolStreamOccurrence(occurrence.data, path)
 }
 
+const usageCounters = [...KEEPER_TOKEN_COUNTERS, 'total_tokens']
+const usageFields = [...usageCounters, 'cost_usd']
+const deltaFields = [
+  ...KEEPER_DELTA_COUNTERS, 'cache_snapshot', 'cache_write_lifetime', 'cache_write_breakdown', 'cost_usd',
+]
+const breakdownFields = [...KEEPER_CACHE_WRITE_BUCKETS, 'rejected_fields']
+const usagePath = 'ag_ui_event.value.usage'
+
 function validateUsage(value: unknown): SafeParseResult<true> {
-  const result = exactCustomObject(value, 'usage', [
-    'input_tokens',
-    'output_tokens',
-    'total_tokens',
-    'cache_creation_input_tokens',
-    'cache_read_input_tokens',
-    'cost_usd',
-  ])
+  const result = exactCustomObject(value, 'usage', usageFields, usagePath)
   if (!result.success) return result
-  for (const field of [
-    'input_tokens',
-    'output_tokens',
-    'total_tokens',
-    'cache_creation_input_tokens',
-    'cache_read_input_tokens',
-  ]) {
-    const valid = requiredInteger(result.data, field)
+  for (const field of usageCounters) {
+    const valid = requiredInteger(result.data, field, 0, usagePath)
     if (!valid.success) return valid
   }
   return result.data.cost_usd === undefined
@@ -311,29 +312,39 @@ function validateUsage(value: unknown): SafeParseResult<true> {
     : fail('ag_ui_event.value.usage.cost_usd', 'Expected finite cost_usd')
 }
 
-// KEEPER_STREAM_MESSAGE_DELTA usage carries cumulative counters and emits
-// only the ones the wire actually reported, so every field is optional and
-// there is no total_tokens. Provider-reported cost_usd is optional too.
-// Requiring the full set here silently
-// dropped every classic (output-only) delta once the producer stopped
-// zero-filling unreported counters.
-function validateDeltaUsage(value: unknown): SafeParseResult<true> {
-  const result = exactCustomObject(value, 'usage', [
-    'input_tokens',
-    'output_tokens',
-    'cache_creation_input_tokens',
-    'cache_read_input_tokens',
-    'cost_usd',
-  ])
+function validateCacheWriteBreakdown(value: unknown): SafeParseResult<true> {
+  const path = `${usagePath}.cache_write_breakdown`
+  const result = exactCustomObject(value, 'cache write breakdown', breakdownFields, path)
   if (!result.success) return result
-  for (const field of [
-    'input_tokens',
-    'output_tokens',
-    'cache_creation_input_tokens',
-    'cache_read_input_tokens',
-  ]) {
+  for (const field of KEEPER_CACHE_WRITE_BUCKETS) {
+    const valid = requiredInteger(result.data, field, 0, path)
+    if (!valid.success) return valid
+  }
+  const rejected = result.data.rejected_fields
+  if (rejected === undefined) return ok(true)
+  return Array.isArray(rejected) && rejected.every(field =>
+    Array.isArray(field) && field.length === 1 && KEEPER_CACHE_WRITE_FIELDS.some(tag => field[0] === tag))
+    ? ok(true)
+    : fail(`${path}.rejected_fields`, 'Expected cache write field variants')
+}
+
+function validateDeltaUsage(value: unknown): SafeParseResult<true> {
+  const result = exactCustomObject(value, 'usage', deltaFields, usagePath)
+  if (!result.success) return result
+  for (const field of KEEPER_DELTA_COUNTERS) {
     if (result.data[field] === undefined) continue
-    const valid = requiredInteger(result.data, field)
+    const valid = requiredInteger(result.data, field, 0, usagePath)
+    if (!valid.success) return valid
+  }
+  const { cache_snapshot, cache_write_lifetime, cache_write_breakdown } = result.data
+  if (cache_snapshot !== undefined && typeof cache_snapshot !== 'boolean') {
+    return fail(`${usagePath}.cache_snapshot`, 'Expected a boolean')
+  }
+  if (cache_write_lifetime !== undefined && !KEEPER_CACHE_WRITE_LIFETIMES.some(ttl => ttl === cache_write_lifetime)) {
+    return fail(`${usagePath}.cache_write_lifetime`, 'Expected a cache write lifetime')
+  }
+  if (cache_write_breakdown !== undefined) {
+    const valid = validateCacheWriteBreakdown(cache_write_breakdown)
     if (!valid.success) return valid
   }
   return result.data.cost_usd === undefined

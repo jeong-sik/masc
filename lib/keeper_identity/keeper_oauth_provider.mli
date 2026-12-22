@@ -201,6 +201,11 @@ type t = private {
       (** The GET reads the service offers over REST, with the entry of the
           Keeper's secrets that holds the key for them. Absent when the
           service declares none. Nothing in the OAuth exchange reads it. *)
+  works_on : Keeper_call_subject.declared list;
+      (** Which arguments of a call to this service name the thing the call
+          worked on: a pull request, a ticket, a mail conversation. Empty when
+          the service declares none. Only screens that put one piece of work
+          together read it. *)
 }
 
 val load : file_name:string -> contents:string -> (t, error) result

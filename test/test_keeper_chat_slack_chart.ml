@@ -202,6 +202,11 @@ let test_a_table_keeps_its_place_while_text_follows () =
   let below = split_keep ("설명\n\n" ^ long ^ "\n\n다음") in
   check string "a table past the Markdown allowance goes below" "설명\n\n다음" below.text;
   check (list string) "whole" [ "data_table" ] (kinds below);
+  let page_size (split : Chart.split) =
+    Yojson.Safe.Util.(member "page_size" (List.hd split.visuals) |> to_int)
+  in
+  check int "a short table is there without paging" 1 (page_size last);
+  check int "a long one turns pages" 20 (page_size below);
   same "a cell that calls a person shows the name" "| 담당 |\n| --- |\n| <@U123> |"
 
 (* The notification text never carries a chart's JSON. *)

@@ -200,6 +200,9 @@ let table_chars = Slack_limits.data_table_chars
 let max_columns = Slack_limits.max_columns
 let max_body_rows = Slack_limits.data_table_rows - 1
 
+(* Slack shows five rows and a pager when the page size is left out. *)
+let rows_per_page = 20
+
 let row_chars =
   List.fold_left (fun count cell -> count + utf_16_units (Blocks.table_cell_text cell)) 0
 ;;
@@ -240,6 +243,7 @@ let data_table (table : Blocks.table_block) =
   let caption = List.map Blocks.table_cell_text table.head |> String.concat " · " in
   `Assoc [ "type", `String "data_table"
          ; "caption", `String caption
+         ; "page_size", `Int (Int.min rows_per_page (List.length table.rows))
          ; "rows", `List (List.map (fun row -> `List (List.map cell row)) (table.head :: table.rows)) ]
 ;;
 

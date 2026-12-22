@@ -347,6 +347,11 @@ type ignored_reason =
           code by direct message (RFC a-keeper-app-links-its-owners-slack-account,
           D6). The account was linked to the code's person, or the link
           failed; the writer was told which, and no turn ran. *)
+  | Owner_code_sent
+      (** A live owner code of that Keeper came by direct message (user
+          decision 2026-12-22). The account was registered as the Keeper's
+          owner, or the registration failed; the writer was told which, and
+          no turn ran. *)
   | Guest_code_sent
       (** A writer the Keeper does not answer sent a live guest code of
           that Keeper by direct message (user decision 2026-12-18). The

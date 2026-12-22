@@ -1,5 +1,5 @@
 import { copyToClipboard } from '../../components/common/copyable-code'
-import { registerSlackOwner } from '../account/slack-links-wire'
+import { registerSlackOwner, takeSlackOwnerCode, type SlackLinkCode } from '../account/slack-links-wire'
 import { html } from '../../lib/html'
 import { type ReactElement, useCallback, useEffect, useRef, useState } from 'react'
 import { currentSessionEpoch, isEpochCurrent, sessionEpoch } from '../../core/auth'
@@ -31,6 +31,7 @@ type Removal = { readonly kind: 'withdraw' | 'revoke'; readonly id: string }
 /** At most one change of the card is out at a time. */
 type Busy =
   | { readonly kind: 'taking-code' }
+  | { readonly kind: 'taking-owner-code' }
   | { readonly kind: 'registering' }
   | Removal
 
@@ -43,6 +44,18 @@ const invitationReference = (id: string) => html`
   <div className="kp-wrap-text">${words.invitationId} <span className="mono">${id}</span></div>
 `
 
+/** Only the issuing response contains the secret. The server controls redemption, so a browser with a skewed clock
+ *  hides the code early or late and changes nothing else. */
+function useCodeUntilItEnds<Code extends { readonly expiresAtMs: number }>() {
+  const [code, setCode] = useState<Code | null>(null)
+  useEffect(() => {
+    if (!code) return
+    const timer = setTimeout(() => setCode(null), Math.max(0, code.expiresAtMs - Date.now()))
+    return () => clearTimeout(timer)
+  }, [code])
+  return [code, setCode] as const
+}
+
 export function SlackGuestsCard({ keeperName }: SlackGuestsCardProps): ReactElement {
   return html`<${OwnerPanel} key=${JSON.stringify([sessionEpoch.value, keeperName])} keeperName=${keeperName} />`
 }
@@ -51,7 +64,8 @@ function OwnerPanel({ keeperName }: SlackGuestsCardProps): ReactElement {
   const [read, setRead] = useState<Read>({ kind: 'loading' })
   const [busy, setBusy] = useState<Busy | null>(null)
   const [confirming, setConfirming] = useState<Removal | null>(null)
-  const [code, setCode] = useState<SlackGuestCode | null>(null)
+  const [code, setCode] = useCodeUntilItEnds<SlackGuestCode>()
+  const [ownerCode, setOwnerCode] = useCodeUntilItEnds<SlackLinkCode>()
   const [banner, setBanner] = useState<string | null>(null)
   const mountedRef = useRef(true)
   const loadAbortRef = useRef<AbortController | null>(null)
@@ -63,12 +77,13 @@ function OwnerPanel({ keeperName }: SlackGuestsCardProps): ReactElement {
     const startEpoch = currentSessionEpoch()
     setRead({ kind: 'loading' })
     setCode(null)
+    setOwnerCode(null)
     setConfirming(null)
     const res = await listSlackGuests(keeperName, ctrl.signal)
     if (!mountedRef.current || ctrl.signal.aborted || !isEpochCurrent(startEpoch)) return
     if (res.ok) setRead({ kind: 'loaded', guests: res.value })
     else if (!isMoot(res.error)) setRead({ kind: 'failed', words: slackGuestFailureWords('read', res.error) })
-  }, [keeperName])
+  }, [keeperName, setCode, setOwnerCode])
 
   useEffect(() => {
     mountedRef.current = true
@@ -79,19 +94,12 @@ function OwnerPanel({ keeperName }: SlackGuestsCardProps): ReactElement {
     }
   }, [reload])
 
-  // Only the issuing response contains the secret. The server controls redemption
-  // and returns live references on reload, even if this browser has a skewed clock.
-  useEffect(() => {
-    if (!code) return
-    const timer = setTimeout(() => setCode(null), Math.max(0, code.expiresAtMs - Date.now()))
-    return () => clearTimeout(timer)
-  }, [code])
-
   const mutationFailed = (action: Exclude<SlackGuestAct, 'read'>, error: ApiError) => {
     if (isMoot(error)) return
     const message = slackGuestFailureWords(action, error)
     if (error.kind === 'unauthorized') {
       setCode(null)
+      setOwnerCode(null)
       setConfirming(null)
       setRead({ kind: 'failed', words: message })
       return
@@ -125,16 +133,26 @@ function OwnerPanel({ keeperName }: SlackGuestsCardProps): ReactElement {
     }
   }
 
-  const copyCode = async () => {
-    if (!code || code.expiresAtMs <= Date.now()) {
-      setCode(null)
+  const copyCode = async (shown: SlackLinkCode, hide: () => void) => {
+    if (shown.expiresAtMs <= Date.now()) {
+      hide()
       return
     }
     const startEpoch = currentSessionEpoch()
-    const copied = await copyToClipboard(code.code)
+    const copied = await copyToClipboard(shown.code)
     if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
     pushShellToast(copied ? words.copied : words.copyFailed, copied ? 'success' : 'warning')
   }
+
+  const oneTimeCode = (shown: SlackLinkCode, hide: () => void, label: string, below: unknown) => html`
+    <div>${label} <code className="mono">${shown.code}</code></div>
+    <div className="ap-acct-actions">
+      <button type="button" className="btn-ghost" data-action="copy-code" disabled=${busy !== null}
+        onClick=${() => { void copyCode(shown, hide) }}>${words.copy}</button>
+      <button type="button" className="btn-ghost" data-action="hide-code" onClick=${hide}>${words.hide}</button>
+    </div>
+    ${below}
+  `
 
   const guests = read.kind === 'loaded' ? read.guests : null
   const owner = guests?.owner
@@ -150,6 +168,19 @@ function OwnerPanel({ keeperName }: SlackGuestsCardProps): ReactElement {
     setBusy(null)
     if (res.ok) window.location.assign(res.value)
     else mutationFailed('register', res.error)
+  }
+
+  const takeOwnerCode = async () => {
+    if (busy !== null) return
+    const epoch = currentSessionEpoch()
+    setOwnerCode(null)
+    setBusy({ kind: 'taking-owner-code' })
+    setBanner(null)
+    const res = await takeSlackOwnerCode(keeperName)
+    if (!mountedRef.current || !isEpochCurrent(epoch)) return
+    setBusy(null)
+    if (res.ok) setOwnerCode(res.value)
+    else mutationFailed('owner-code', res.error)
   }
 
   const remove = async (target: Removal) => {
@@ -252,10 +283,27 @@ function OwnerPanel({ keeperName }: SlackGuestsCardProps): ReactElement {
           <span>${owner.state === 'unregistered'
             ? '이 Keeper의 앱을 설치한 워크스페이스로 로그인하세요. 처음 인증을 마친 관리자의 Slack 계정이 주인으로 고정됩니다.'
             : '연결이 중단되었습니다. 처음 등록한 Slack 계정으로 다시 인증해 주세요.'}</span>
-          <button type="button" className="btn-primary" data-action="register-owner"
-            disabled=${busy !== null} onClick=${() => { void register() }}>
-            ${busy?.kind === 'registering' ? 'Slack으로 이동 중…' : 'Slack으로 주인 인증'}
-          </button>
+          <span className="kp-wrap-text">${words.ownerCodeLead}</span>
+          <div className="ap-acct-actions">
+            <button type="button" className="btn-primary" data-action="register-owner"
+              disabled=${busy !== null} onClick=${() => { void register() }}>
+              ${busy?.kind === 'registering' ? 'Slack으로 이동 중…' : 'Slack으로 주인 인증'}
+            </button>
+            <button type="button" className="btn-ghost" data-action="take-owner-code"
+              disabled=${busy !== null} onClick=${() => { void takeOwnerCode() }}>
+              ${busy?.kind === 'taking-owner-code' ? words.takingOwnerCode : words.takeOwnerCode}
+            </button>
+          </div>
+          ${ownerCode && html`
+            <div className="kp-wrap-text" data-testid="slack-owner-code">
+              ${oneTimeCode(ownerCode, () => setOwnerCode(null), words.ownerCode, html`
+                <p className="kp-roster-sub kp-wrap-text">
+                  ${words.ownerCodeUntil(new Date(ownerCode.expiresAtMs).toLocaleString())}
+                </p>
+                <p className="kp-roster-sub kp-wrap-text">${words.ownerCodeWarning}</p>
+              `)}
+            </div>
+          `}
         </div>
       `}
       ${owner?.state === 'active' && html`
@@ -270,16 +318,11 @@ function OwnerPanel({ keeperName }: SlackGuestsCardProps): ReactElement {
         </div>
         ${code && html`
           <div className="kp-wrap-text" data-testid="slack-guest-code">
-            <div>${words.code} <code className="mono">${code.code}</code></div>
-            <div className="ap-acct-actions">
-              <button type="button" className="btn-ghost" data-action="copy-code" disabled=${busy !== null}
-                onClick=${() => { void copyCode() }}>${words.copy}</button>
-              <button type="button" className="btn-ghost" data-action="hide-code"
-                onClick=${() => setCode(null)}>${words.hide}</button>
-            </div>
-            ${code.invitation && invitationReference(code.invitation.invitationId)}
-            <p className="kp-roster-sub kp-wrap-text">${words.codeUntil(new Date(code.expiresAtMs).toLocaleString())}</p>
-            <p className="kp-roster-sub kp-wrap-text">${words.codeWarning}</p>
+            ${oneTimeCode(code, () => setCode(null), words.code, html`
+              ${code.invitation && invitationReference(code.invitation.invitationId)}
+              <p className="kp-roster-sub kp-wrap-text">${words.codeUntil(new Date(code.expiresAtMs).toLocaleString())}</p>
+              <p className="kp-roster-sub kp-wrap-text">${words.codeWarning}</p>
+            `)}
           </div>
         `}
       </div>

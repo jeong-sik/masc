@@ -147,6 +147,7 @@ let link
      person when it writes the link, and not the session, so the session is
      judged again here: one that ended meanwhile writes no link. *)
   let* () = still_bound zone ~now_ms:(ms_of (now ())) taken ~browser in
+  let account = Slack_account.of_id_token identity in
   let record result =
     Result.map_error (fun error -> Link_refused error) result
   in
@@ -167,11 +168,11 @@ let link
       in
       let* registered =
         record (Authz_slack_link.register_owner zone ~person:taken.person ~engine_name
-                  ~installation_matches ~draw identity)
+                  ~installation_matches ~draw account)
       in
       Option.to_result ~none:Installation_changed registered
     | Transaction.Slack_link.Page | Transaction.Slack_link.Dashboard ->
-      record (Authz_slack_link.link zone ~person:taken.person ~draw (Slack_account.of_id_token identity))
+      record (Authz_slack_link.link zone ~person:taken.person ~draw account)
   in
   Ok ()
 ;;

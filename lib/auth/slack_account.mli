@@ -9,11 +9,11 @@
     - an ID token of Sign in with Slack ({!of_id_token});
     - the sender of a direct message that a Keeper app received over its
       Socket Mode connection, whose text was a live one-time code
-      ({!Link_codes.redeem}).
+      ({!Link_codes.redeem}, {!Owner_codes.redeem}).
 
-    {!Authz_slack_link.link} links only a value of this type. The type is
-    abstract and these two are its only makers, so a link route cannot build
-    one from the parameters of a request. *)
+    {!Authz_slack_link.link} and {!Authz_slack_link.register_owner} take only
+    a value of this type. The type is abstract and these are its only makers,
+    so a link route cannot build one from the parameters of a request. *)
 
 type t
 
@@ -80,4 +80,58 @@ module Link_codes : sig
     -> slack_user_id:Authz_types.Slack_user_id.t
     -> string
     -> redeemed option
+end
+
+(** One-time codes with which a person who manages a Keeper registers its
+    Slack owner from that Keeper's own app (user decision 2026-12-22). The
+    sign-in with Slack knows only the workspaces its client is installed in,
+    so an app of another workspace has no other way to name its owner.
+
+    The Keeper, its app and the manager are fixed when the code is issued,
+    from the signed-in session that asked, and whoever sends the code by
+    direct message only chooses the Slack account. Unlike a link code, it is
+    read by the one Keeper it was issued for, while its app stays the same.
+    It has its own reserved prefix, lives for {!lifetime}, is used once, and
+    is the only live code of its manager for that Keeper. A restart forgets
+    every code.
+
+    Whether the account becomes the owner is judged when the registration is
+    written ({!Authz_slack_link.register_owner}): an owner who still manages
+    the Keeper stays its owner. *)
+module Owner_codes : sig
+  type store
+
+  val create : unit -> store
+
+  (** Ten minutes. *)
+  val lifetime : Ptime.Span.t
+
+  (** [manager] must be the person of the signed-in session that asked, who
+      may manage [engine_name], and [app] its verified app at that time. *)
+  val issue
+    :  store
+    -> now:Ptime.t
+    -> manager:Authz_types.User_id.t
+    -> engine_name:Authz_types.Engine_name.t
+    -> app:Oidc_login_transaction.Slack_link.installation
+    -> string
+
+  (** Detect a full owner code anywhere in a message, as
+      {!Link_codes.is_link_code} does a link code. *)
+  val is_owner_code : string -> bool
+
+  (** [redeem store ~now ~engine_name ~app ~slack_user_id text] ends the
+      live code [text] of [engine_name] and pairs its manager with the
+      account that sent it, [slack_user_id] of the app's workspace. [None] as
+      {!Link_codes.redeem}, and for a code of another Keeper or of an app the
+      Keeper no longer has. The account and [text] come from a direct message
+      that [app] received. Only the Slack gateway calls this. *)
+  val redeem
+    :  store
+    -> now:Ptime.t
+    -> engine_name:Authz_types.Engine_name.t
+    -> app:Oidc_login_transaction.Slack_link.installation
+    -> slack_user_id:Authz_types.Slack_user_id.t
+    -> string
+    -> (Authz_types.User_id.t * t) option
 end

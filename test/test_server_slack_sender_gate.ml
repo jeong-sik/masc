@@ -360,6 +360,7 @@ let () =
         ] )
     ; "reaction", Slack_reaction_turn_cases.cases
     ; "guest", Slack_guest_gateway_cases.cases
+    ; "owner code", Slack_owner_code_gateway_cases.cases
     ; "link code", Slack_link_code_gateway_cases.cases
     ; "guest code", Slack_guest_code_gateway_cases.cases
     ; "writer's workspace", Slack_sender_team_lookup_cases.cases

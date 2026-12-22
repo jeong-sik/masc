@@ -21,6 +21,7 @@ type t =
   ; slack : slack option
   ; installation : Authz_types.Engine_name.t -> Oidc_login_transaction.Slack_link.installation option
   ; codes : Slack_account.Link_codes.store
+  ; owner_codes : Slack_account.Owner_codes.store
   }
 
 let page_path = Page.page_path
@@ -28,9 +29,11 @@ let start_path = page_path ^ "/start"
 let callback_path = page_path ^ "/callback"
 let unlink_path = page_path ^ "/unlink"
 let code_path = page_path ^ "/code"
+let owner_code_path = page_path ^ "/owner-code"
 let links_path = "/api/v1/auth/slack-links"
 let return_member = "return"
 let dashboard_return = "dashboard"
+let keeper_member = "keeper"
 let link_id_member = "link_id"
 let code_member = "code"
 let expires_at_ms_member = "expires_at_ms"
@@ -75,6 +78,23 @@ let list t request =
       ]
 ;;
 
+(* ---- a Keeper's own app ---- *)
+
+(* The app whose owner [user_id] may register. Both ways to register ask
+   this, so a person learns the same reason from either. *)
+let managed_app t state user_id engine =
+  if not (S.slack_manager state user_id engine)
+  then Error (json_failure Failure.Not_allowed)
+  else (
+    match t.installation engine with
+    | Some app -> Ok app
+    | None ->
+      let failure = Failure.Keeper_app_unavailable in
+      Error (R.json (Failure.status failure)
+        [ "code", `String "slack_keeper_app_unavailable"
+        ; "error", `String (Failure.sentence failure) ]))
+;;
+
 (* ---- the start ---- *)
 
 let start_shape = {|expected {}, {"return":"dashboard"} or {"keeper":"<name>"}|}
@@ -87,19 +107,11 @@ let start_request t ~state ~user_id body =
   match Yojson.Safe.from_string body with
   | exception Yojson.Json_error (_ : string) -> malformed "the body is not JSON"
   | `Assoc [] -> Ok T.Slack_link.Page
-  | `Assoc [ "keeper", `String keeper ] ->
+  | `Assoc [ (name, `String keeper) ] when String.equal name keeper_member ->
     (match Authz_types.Engine_name.of_string keeper with
      | Error (_ : Authz_id.error) -> malformed start_shape
-     | Ok engine when not (S.slack_manager state user_id engine) ->
-       Error (json_failure Failure.Not_allowed)
      | Ok engine ->
-       (match t.installation engine with
-        | None ->
-          let failure = Failure.Keeper_app_unavailable in
-          Error (R.json (Failure.status failure)
-            [ "code", `String "slack_keeper_app_unavailable"
-            ; "error", `String (Failure.sentence failure) ])
-        | Some app -> Ok (T.Slack_link.Keeper (engine, app))))
+       Result.map (fun app -> T.Slack_link.Keeper (engine, app)) (managed_app t state user_id engine))
   | `Assoc [ (name, `String label) ] when String.equal name return_member ->
     if String.equal label dashboard_return
     then Ok T.Slack_link.Dashboard
@@ -289,6 +301,15 @@ let empty_request body =
 
 let ms_of_s seconds = Float.to_int (seconds *. 1000.)
 
+let code_answer ~now ~lifetime text =
+  let expires_at_ms = ms_of_s (Ptime.to_float_s now) + ms_of_s (Ptime.Span.to_float_s lifetime) in
+  { R.status = R.Ok_200
+  ; headers = [ "content-type", "application/json"; no_store ]
+  ; body =
+      Yojson.Safe.to_string (`Assoc [ code_member, `String text; expires_at_ms_member, `Int expires_at_ms ])
+  }
+;;
+
 (* The person comes from the session alone: the body names no one, so no
    request can take a code for another person. *)
 let code t request ~body =
@@ -299,14 +320,37 @@ let code t request ~body =
      | Error text -> refused R.Bad_request_400 text
      | Ok () ->
        let now = t.login.R.now () in
-       let link_code = Slack_account.Link_codes.issue t.codes ~now ~person:user_id in
-       let expires_at_ms =
-         ms_of_s (Ptime.to_float_s now) + ms_of_s (Ptime.Span.to_float_s Slack_account.Link_codes.lifetime)
-       in
-       { R.status = R.Ok_200
-       ; headers = [ "content-type", "application/json"; no_store ]
-       ; body =
-           Yojson.Safe.to_string
-             (`Assoc [ code_member, `String link_code; expires_at_ms_member, `Int expires_at_ms ])
-       })
+       code_answer ~now ~lifetime:Slack_account.Link_codes.lifetime
+         (Slack_account.Link_codes.issue t.codes ~now ~person:user_id))
+;;
+
+(* ---- a one-time owner code (user decision 2026-12-22) ---- *)
+
+let owner_code_request body =
+  let malformed text = Error (refused R.Bad_request_400 text) in
+  match Yojson.Safe.from_string body with
+  | exception Yojson.Json_error (_ : string) -> malformed "the body is not JSON"
+  | `Assoc [ (name, `String keeper) ] when String.equal name keeper_member ->
+    Result.map_error
+      (fun error -> refused R.Bad_request_400 ("the Keeper name is refused: " ^ Authz_id.error_to_string error))
+      (Authz_types.Engine_name.of_string keeper)
+  | `Assoc _ | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ ->
+    malformed {|the body is not {"keeper": "..."}|}
+;;
+
+(* The manager comes from the session, and the Keeper from the body once the
+   session may manage it. Without a verified app the code could not be sent
+   to anyone, so none is made. *)
+let owner_code t request ~body =
+  let issued =
+    let* ({ Bs.user_id; session_id = _; expires_at_ms = _ }, state) = R.acting_reading t.login request in
+    let* engine_name = owner_code_request body in
+    let* app = managed_app t state user_id engine_name in
+    let now = t.login.R.now () in
+    Ok
+      (code_answer ~now ~lifetime:Slack_account.Owner_codes.lifetime
+         (Slack_account.Owner_codes.issue t.owner_codes ~now ~manager:user_id ~engine_name ~app))
+  in
+  match issued with
+  | Ok answer | Error answer -> answer
 ;;

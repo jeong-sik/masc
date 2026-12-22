@@ -1,7 +1,8 @@
-type kind = Link | Guest
+type kind = Link | Owner | Guest
 
 let prefix = function
   | Link -> "masc-link-"
+  | Owner -> "masc-owner-"
   | Guest -> "masc-guest-"
 ;;
 
@@ -26,3 +27,5 @@ let contains kind text =
   in
   search 0
 ;;
+
+let is_control text = List.exists (fun kind -> contains kind text) [ Link; Owner; Guest ]

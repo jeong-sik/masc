@@ -132,7 +132,7 @@ let verify_shadow () =
     let verdict = W.assess request ~recorded ~observed ~evidence in
     Alcotest.(check bool) name true (verdict = expected)
   in
-  let plain = { started = M_other; cut = false; asked_ahead = false; timed_deadline = false } in
+  let plain = { started = M_other; cut = false; asked_ahead = false; turn_held = false; timed_deadline = false } in
   let id = { plain with started = M_id } in
   let due = set [ ("occurrence", notice 5 true) ] in
   compare "false agreement" quiet A_queue A_queue plain (Drift A_song);
@@ -146,6 +146,9 @@ let verify_shadow () =
   compare "the station ID starts" free A_timed A_timed id Matched;
   compare "same occurrence already served" ~served:5 due A_timed A_timed plain (Drift A_song);
   compare "paid occurrence cannot be free" due A_timed A_queue plain Unexplained;
+  compare "a due clip left out" due A_timed A_silence plain Unexplained;
+  compare "a turn kept for a request" due A_timed A_silence { plain with turn_held = true }
+    (Explained (Timed_waits_for_turn, []));
   compare "preserve all matching rows" quiet A_song A_silence plain
     (Explained (Notice_fills, [ Reserve_deferred; Turn_kept_for_request ]));
   compare "an ID when a song fits" quiet A_song A_timed id (Explained (Notice_fills, []));
@@ -160,6 +163,10 @@ let verify_shadow () =
   compare "no question" weather A_report A_song plain Unexplained;
   compare "question asked in advance" weather A_report A_song { plain with asked_ahead = true }
     (Explained (Report_waits, []));
+  compare "a song while the turn is kept for a request" weather A_report A_song { plain with turn_held = true }
+    (Explained (Station_audio_for_listener, []));
+  compare "a kept turn cannot explain a song the clock did not have" (set [ ("left", `Int 10) ])
+    A_ambience A_song { plain with turn_held = true } Unexplained;
   compare "a timed deadline alone cannot explain a song that fits"
     weather A_report A_song { plain with timed_deadline = true } Unexplained;
   let minute = { plain with timed_deadline = true } in

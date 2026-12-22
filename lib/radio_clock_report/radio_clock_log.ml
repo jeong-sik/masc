@@ -131,7 +131,7 @@ let deadline label value =
   | "answer_window" | "slot_end" | "day_end" -> Ok false
   | _ -> Error "unknown deadline"
 
-let pair_keys = D.request_keys @ [ "model"; "python"; "bound"; "cut"; "started"; "asked_ahead" ]
+let pair_keys = D.request_keys @ [ "model"; "python"; "bound"; "cut"; "started"; "asked_ahead"; "turn_held" ]
 
 let pair label fields =
   let core, rest = List.partition (fun (key, _) -> List.mem key D.request_keys) fields in
@@ -144,13 +144,16 @@ let pair label fields =
   let* material = optional label "started" (started observed cut_id) rest in
   let* ahead = optional label "asked_ahead" D.flag rest in
   let asked_ahead = Option.value ~default:false ahead in
+  let* held = optional label "turn_held" D.flag rest in
+  let turn_held = Option.value ~default:false held in
   if starts observed <> Option.is_some material then Error "missing or unexpected start"
   else if asked_ahead && (w.w_head = HD_ready || w.w_panel = PA_answer_ready || w.w_slot = SL_hostless)
   then Error "question in advance disagrees with the stored input"
+  else if turn_held && w.w_listener then Error "held turn disagrees with the stored input"
   else
     let evidence =
       { started = Option.value ~default:M_other material; timed_deadline;
-        cut = Option.is_some cut_id; asked_ahead }
+        cut = Option.is_some cut_id; asked_ahead; turn_held }
     in
     Ok (Pair { request; observed; evidence; answer })
 

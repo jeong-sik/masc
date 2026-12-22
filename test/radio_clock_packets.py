@@ -18,8 +18,8 @@ def emit(request: Request, observed: Observation, model: Action | Unanswered) ->
     sys.stdout.buffer.write(log_line(packet))
 
 
-play = Observation(Action.SONG, Deadline.TIMED_MINUTE, song, None, False)
-emit(Request(4, world), Observation(Action.TIMED, Deadline.SLOT_END, notice, None, False), Action.TIMED)
+play = Observation(Action.SONG, Deadline.TIMED_MINUTE, song, None, False, False)
+emit(Request(4, world), Observation(Action.TIMED, Deadline.SLOT_END, notice, None, False, False), Action.TIMED)
 emit(Request(5, world), play, Action.SONG)
 for left in (199, 200):
     emit(Request(5, replace(world, left=left, report=30)), play, Action.REPORT)

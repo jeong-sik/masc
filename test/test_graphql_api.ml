@@ -6786,6 +6786,9 @@ let test_node_answers_like_its_root () =
     | Graphql_node_ref.Board_sub_board_node ->
         "{ boardSubBoards { __typename } }"
     | Graphql_node_ref.Repository_node -> "{ repositories { __typename } }"
+    | Graphql_node_ref.Published_artifact_node ->
+        Printf.sprintf "{ publishedArtifact(artifactId: %S) { __typename } }"
+          ("artifact-" ^ String.make 32 '0')
     | Graphql_node_ref.Keeper_ask_node -> "{ keeperAsks { __typename } }"
     | Graphql_node_ref.Lane_addon_ask_node ->
         "{ laneAddonAsks { __typename } }"
@@ -6829,6 +6832,8 @@ let test_node_answers_like_its_root () =
         Graphql_node_ref.Attachment ("att_" ^ String.make 64 '0')
     | Graphql_node_ref.Repository_node ->
         Graphql_node_ref.Repository "no-such-repository"
+    | Graphql_node_ref.Published_artifact_node ->
+        Graphql_node_ref.Published_artifact ("artifact-" ^ String.make 32 '0')
   in
   let errors_of json =
     match gql_member "errors" json with `Null -> [] | errors -> gql_list errors

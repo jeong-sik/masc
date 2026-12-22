@@ -103,15 +103,17 @@ let service (settings : Wire_models.t) name =
     settings.services
   |> Option.value ~default:name
 
-let account (settings : Wire_models.t) name =
+let account_named (settings : Wire_models.t) name =
   List.find_map
     (fun (s : service) ->
-      List.find_map
-        (fun (a : account) ->
-          if String.equal a.name name then Some a.label else None)
-        s.accounts)
+      Option.map
+        (fun account -> (s, account))
+        (List.find_opt (fun (a : account) -> String.equal a.name name) s.accounts))
     settings.services
-  |> Option.value ~default:name
+
+let account settings name =
+  Option.fold ~none:name ~some:(fun (_, (a : account)) -> a.label)
+    (account_named settings name)
 
 let joined names = String.concat " " (List.map (fun name -> "「" ^ name ^ "」") names)
 

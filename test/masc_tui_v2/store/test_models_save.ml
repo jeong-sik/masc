@@ -258,19 +258,38 @@ let test_a_refusal_of_a_whole_order_lands_on_its_name () =
   let store, _ = Models_store.answered (Ok (Refused [ Nobody_answers { place } ])) store in
   Alcotest.(check bool) "the refusal names no step" true (store.row = Some (Order "spare"))
 
-(* An internal job calls only an account that says how many calls it takes. *)
 let test_a_missing_number_lands_on_its_account () =
-  let line_of path =
-    let leave = Models_edit.Leave_default "workspace_memory_curator" in
-    let store, _ = Models_store.ask (Change leave) (opened Fixture.settings) in
-    let refusal = Wire_models_answer.Invalid { path; message = "state it" } in
-    (fst (Models_store.answered (Ok (Refused [ refusal ])) store)).row
-  in
+  let leave = Models_edit.Leave_default { job = "workspace_memory_curator"; without = [] } in
+  let store, _ = Models_store.ask (Change leave) (opened Fixture.settings) in
+  let refused = Ok (Wire_models_answer.Refused [ Count_missing { account = "codex-home" } ]) in
+  let store, _ = Models_store.answered refused store in
   Alcotest.(check bool) "it can be set there" true
-    (line_of "providers.codex-home.max-concurrent"
-     = Some (Account { service = "codex"; account = "codex-home" }));
-  Alcotest.(check bool) "another key of the file has no line here" true
-    (line_of "providers.codex-home.exact-body-timeout-s" = (opened Fixture.settings).row)
+    (store.row = Some (Account { service = "codex"; account = "codex-home" }))
+
+(* The server passes over such a model while the job follows the order. *)
+let test_a_copy_goes_without_a_model_that_cannot_do_the_job () =
+  let job = "workspace_memory_curator" in
+  let cannot step (spec : spec) : Wire_models_answer.refusal =
+    let place : Wire_models_answer.place = { owner = Some (In_job job); step = Some step } in
+    Cannot_judge { place; service = spec.service; model = spec.model }
+  in
+  let refuse specs store =
+    Models_store.answered (Ok (Refused (List.mapi cannot specs))) store
+  in
+  let leave = Models_edit.Leave_default { job; without = [] } in
+  let store, _ = Models_store.ask (Change leave) (opened Fixture.settings) in
+  let all = specs Fixture.settings "main" in
+  let store, asked = refuse (List.take 1 all) store in
+  let rest = List.drop 1 all in
+  Alcotest.check requests "the others are saved"
+    (writes [ Set_job_steps { job; steps = Some rest } ])
+    asked;
+  let store, asked = refuse rest store in
+  Alcotest.check requests "when none can do it there is nothing to save" [] asked;
+  Alcotest.(check bool) "and a person reads why" true
+    (match store.save.progress with
+     | Stopped { why = Refused _; _ } -> true
+     | Stopped _ | Quiet | Sending _ | Rereading _ | Settling _ -> false)
 
 let test_an_unknown_window_is_asked_for () =
   let settings = Fixture.settings in
@@ -354,6 +373,8 @@ let () =
             test_a_refusal_of_a_whole_order_lands_on_its_name;
           Alcotest.test_case "of a missing number" `Quick
             test_a_missing_number_lands_on_its_account;
+          Alcotest.test_case "of a model that cannot do a job" `Quick
+            test_a_copy_goes_without_a_model_that_cannot_do_the_job;
           Alcotest.test_case "asks for the window" `Quick
             test_an_unknown_window_is_asked_for;
         ] );

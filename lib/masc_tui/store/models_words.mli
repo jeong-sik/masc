@@ -39,6 +39,9 @@ val account : Wire_models.t -> string -> string
 (** The label a person knows a service or an account by. The id when the
     settings no longer hold it. *)
 
+val account_named : Wire_models.t -> string -> (service * account) option
+(** An account by its id, and the service it is of. *)
+
 val joined : string list -> string
 (** Quoted and next to each other. *)
 

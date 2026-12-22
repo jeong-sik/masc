@@ -88,11 +88,6 @@ val is_off : service -> bool
 
 val of_service : service -> t list
 
-val without_count : Wire_models.t -> path:string -> (service * account) option
-(** The account that has to say how many calls it takes at once, when that is the
-    key the server names in an [Invalid] refusal. An internal job calls only an
-    account that says it. *)
-
 val of_refusal : Wire_models.t -> refusal -> t option
 (** The line a refusal is about. [None] when the server names none. *)
 

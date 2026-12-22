@@ -320,9 +320,9 @@ let test_a_job_leaves_the_default_order_with_its_steps () =
   let follows = "workspace_memory_curator" and has_its_own = "board_attention_exact" in
   Alcotest.check changes "the steps of the order become its own"
     [ Set_job_steps { job = follows; steps = Some (specs settings "main") } ]
-    (made settings (Leave_default follows));
+    (made settings (Leave_default { job = follows; without = [] }));
   Alcotest.check changes "one with its own has nothing to leave" []
-    (made settings (Leave_default has_its_own));
+    (made settings (Leave_default { job = has_its_own; without = [] }));
   Alcotest.check changes "without any it follows the order again"
     [ Set_job_steps { job = has_its_own; steps = None } ]
     (made settings (Follow_default has_its_own));
@@ -331,6 +331,25 @@ let test_a_job_leaves_the_default_order_with_its_steps () =
   Alcotest.(check bool) "and the steps it goes by are the order's alone" true
     (Models_edit.steps_calling settings ~service:"codex" ~model:"gpt-6.2-sol"
      = [ at settings "main" 0 ])
+
+let test_a_job_takes_over_only_what_it_can_send () =
+  let job = "workspace_memory_curator" in
+  let routes = ("provider-only", `List [ `String "z-ai" ]) in
+  let send request (s : step) = { s with spec = { s.spec with request } } in
+  let main (o : order) = String.equal o.name "main" in
+  let steps = (List.find main Fixture.settings.orders).steps in
+  let follows (j : job) =
+    if String.equal j.name job then
+      { j with steps = Followed (List.map (send [ ("temperature", `Float 0.2); routes ]) steps) }
+    else j
+  in
+  let settings = { Fixture.settings with jobs = List.map follows Fixture.settings.jobs } in
+  let of_service (s : step) =
+    (send (if String.equal s.spec.service "glm-coding" then [ routes ] else []) s).spec
+  in
+  Alcotest.check changes "which providers a router may go to, and nothing of a client's"
+    [ Set_job_steps { job; steps = Some (List.map of_service steps) } ]
+    (made settings (Leave_default { job; without = [] }))
 
 let () =
   Alcotest.run "models edit"
@@ -373,5 +392,7 @@ let () =
         [
           Alcotest.test_case "of its own and back" `Quick
             test_a_job_leaves_the_default_order_with_its_steps;
+          Alcotest.test_case "of what is sent along" `Quick
+            test_a_job_takes_over_only_what_it_can_send;
         ] );
     ]

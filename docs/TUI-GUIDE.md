@@ -540,10 +540,10 @@ Six 1st-class sub-tabs (`[` / `]`, and Left Navigation Sidebar `b`):
      ago an account that needs you refused.
    - **Internal jobs**: the models for work that is not a Keeper's answer. A job
      without models of its own follows the default order. `Enter` on that line
-     copies the models of the order into the job, `+` gives it one model
-     instead, and the settings of the job make it follow the order again. A job
-     that does not run says what it lacks: a limit on its answers, a model, or an
-     account that can do the job.
+     copies the models of the order that can do the job into it, `+` gives it
+     one model instead, and the settings of the job make it follow the order
+     again. A job that does not run says what it lacks: a limit on its answers,
+     a model, or an account that can do the job.
 
    The last lines of the screen name the keys that work on the selected line:
 

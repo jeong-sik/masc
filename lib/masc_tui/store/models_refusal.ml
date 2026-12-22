@@ -34,6 +34,18 @@ let users ~keepers ~default ~spare ~fusion_seats =
               [ Say.make ~ko:seats ~en:("by " ^ seats) ]);
        ])
 
+(* An account as the screen calls it, with its service. *)
+let account settings name =
+  match Models_words.account_named settings name with
+  | Some (service, account) ->
+      Say.make
+        ~ko:(Printf.sprintf "%s 「%s」" service.label account.label)
+        ~en:(Printf.sprintf "the %s account “%s”" service.label account.label)
+  | None ->
+      Say.make
+        ~ko:(Printf.sprintf "「%s」" name)
+        ~en:(Printf.sprintf "the account “%s”" name)
+
 let refusal settings = function
   | Unknown_service { service; _ } ->
       let service = Models_words.service settings service in
@@ -66,6 +78,52 @@ let refusal settings = function
       Say.make
         ~ko:(owner.ko ^ "에 부를 수 있는 모델이 하나도 안 남습니다.")
         ~en:(Printf.sprintf "This would leave %s without a model that can be called." owner.en)
+  | Count_missing { account = name } ->
+      let account = account settings name in
+      Say.make
+        ~ko:(account.ko ^ " 계정의 「한 번에 부르는 수」를 먼저 정해 주세요.")
+        ~en:(Printf.sprintf "Set “Calls at once” of %s first." account.en)
+  | Deadline_missing { account = name } ->
+      let account = account settings name in
+      Say.make
+        ~ko:
+          (Printf.sprintf
+             "내부 작업은 %s 계정의 답을 언제까지 기다릴지 알아야 합니다. Ctrl+E로 설정 파일을 열어 \
+              [providers.%s] 아래에 exact-body-timeout-s 값을 적어 주세요."
+             account.ko name)
+        ~en:
+          (Printf.sprintf
+             "An internal job has to know how long to wait for %s. Press Ctrl+E and set \
+              exact-body-timeout-s under [providers.%s]."
+             account.en name)
+  | Answer_form_unstated { model; _ } ->
+      Say.make
+        ~ko:
+          (model
+          ^ " 모델이 정해진 형식으로 답하는지 알 수 없어 내부 작업에는 쓸 수 없습니다. 다른 모델을 \
+             고르세요.")
+        ~en:
+          (Printf.sprintf
+             "Nothing says whether %s answers in a set form, so an internal job cannot use it. \
+              Choose another model."
+             model)
+  | Service_does_no_jobs { service; _ } ->
+      let service = Models_words.service settings service in
+      Say.make
+        ~ko:(service ^ " 모델은 내부 작업에 쓸 수 없습니다. 순서에는 쓸 수 있습니다.")
+        ~en:(Printf.sprintf "Internal jobs cannot use the models of %s. Orders can." service)
+  | Cannot_judge { model; _ } ->
+      Say.make
+        ~ko:(model ^ " 모델은 이 일을 할 수 없습니다. 다른 모델을 고르세요.")
+        ~en:(model ^ " cannot do this job. Choose another model.")
+  | Reads_no_images { model; _ } ->
+      Say.make
+        ~ko:(model ^ " 모델은 그림을 읽지 못합니다. 다른 모델을 고르세요.")
+        ~en:(model ^ " does not read images. Choose another model.")
+  | Makes_no_images { model; _ } ->
+      Say.make
+        ~ko:(model ^ " 모델은 그림을 만들지 못합니다. 다른 모델을 고르세요.")
+        ~en:(model ^ " does not make images. Choose another model.")
   | Accounts_undecided { service; _ } ->
       let service = Models_words.service settings service in
       Say.make
@@ -98,17 +156,7 @@ let refusal settings = function
       Say.make
         ~ko:(Printf.sprintf "%s 모델을 아직 부르는 곳이 있습니다: %s" model places.ko)
         ~en:(Printf.sprintf "%s is still called by %s." model places.en)
-  | Invalid { path; message } -> (
-      match Models_rows.without_count settings ~path with
-      | None -> Say.literal message
-      | Some (service, account) ->
-          Say.make
-            ~ko:
-              (Printf.sprintf "%s 「%s」 계정의 「한 번에 부르는 수」를 먼저 정해 주세요."
-                 service.label account.label)
-            ~en:
-              (Printf.sprintf "Set “Calls at once” of the %s account “%s” first."
-                 service.label account.label))
+  | Invalid { message; _ } -> Say.literal message
 
 let obstacle settings : Models_edit.obstacle -> Say.t = function
   | Order_missing order -> refusal settings (Order_absent { order })

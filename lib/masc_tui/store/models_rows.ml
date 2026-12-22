@@ -153,30 +153,28 @@ let of_place : place -> t option = function
   | { owner = Some (In_job name); step = None } -> Some (Job name)
   | { owner = Some (In_seat _ as owner); step = None } -> Some (Step { owner; step = 0 })
 
-let without_count (settings : Wire_models.t) ~path =
-  let asks (a : account) =
-    String.equal path (Printf.sprintf "providers.%s.max-concurrent" a.name)
-  in
-  List.find_map
-    (fun (s : service) -> Option.map (fun a -> (s, a)) (List.find_opt asks s.accounts))
-    settings.services
-
 let of_refusal settings = function
   | Unknown_service { place; _ }
   | Unknown_window { place; _ }
   | Effort_not_taken { place; _ }
   | Window_too_small { place; _ }
   | Request_refused { place; _ }
-  | Nobody_answers { place } ->
+  | Nobody_answers { place }
+  | Answer_form_unstated { place; _ }
+  | Service_does_no_jobs { place; _ }
+  | Cannot_judge { place; _ }
+  | Reads_no_images { place; _ }
+  | Makes_no_images { place; _ } ->
       of_place place
   | Accounts_undecided { service; _ } -> Some (Service service)
   | Order_in_use { order; _ } | Order_exists { order } | Order_absent { order } ->
       Some (Order order)
   | Model_in_use { service; model; _ } -> Some (Described { service; model })
-  | Invalid { path; _ } ->
+  | Count_missing { account } | Deadline_missing { account } ->
       Option.map
-        (fun ((s : service), (a : account)) -> Account { service = s.name; account = a.name })
-        (without_count settings ~path)
+        (fun ((s : service), _) -> Account { service = s.name; account })
+        (Models_words.account_named settings account)
+  | Invalid _ -> None
 
 let of_edit settings : Models_edit.t -> t option = function
   | Add_step { owner; _ } -> (
@@ -189,7 +187,7 @@ let of_edit settings : Models_edit.t -> t option = function
         (Models_edit.place settings at)
   | New_order { name; _ } | Set (Rename_order { name; _ }) ->
       Some (Order name)
-  | Leave_default job -> Some (Step { owner = In_job job; step = 0 })
+  | Leave_default { job; _ } -> Some (Step { owner = In_job job; step = 0 })
   | Set
       ( Set_default _ | Set_spare _ | Set_context_cap _ | Describe_model _
       | Forget_model _ | Enable_account _ | Label_account _ | Limit_account _

@@ -29,7 +29,7 @@ type t =
   | Keep_aside of { service : string; account : string }
   | Put_in_order of { service : string; account : string }
   | Start_from of { service : string; start : service_start }
-  | Leave_default of string
+  | Leave_default of { job : string; without : (string * string) list }
   | Follow_default of string
 
 type obstacle =
@@ -188,6 +188,32 @@ let calling settings { spec; describe } =
   | Some _ -> []
   | None -> ordering settings spec.service
 
+(* {1 What a job takes over from the default order} *)
+
+(* MASC writes the request of an internal job itself. Of what a step sends
+   along, a job takes only which providers a router may go to. *)
+let routing = [ "provider-only"; "provider-ignore" ]
+
+let for_a_job settings (spec : spec) =
+  let takes (key, _) =
+    match service_named settings spec.service with
+    | Some { kind = Api; _ } -> List.mem key routing
+    | Some { kind = Client; _ } | None -> false
+  in
+  { spec with request = List.filter takes spec.request }
+
+let taken_over settings name ~without =
+  let* job = job_named settings name in
+  match job.steps with
+  | Own _ | No_steps -> Ok []
+  | Followed steps ->
+      Ok
+        (List.filter_map
+           (fun ({ spec; _ } : step) ->
+             if List.mem (spec.service, spec.model) without then None
+             else Some (for_a_job settings spec))
+           steps)
+
 (* {1 The request} *)
 
 let names_order name = Option.equal String.equal (Some name)
@@ -320,15 +346,27 @@ let changes settings = function
   | Start_from { service; start } ->
       let* s = some_or (Service_missing service) (service_named settings service) in
       Ok [ Set_service { service; accounts = account_order s; start } ]
-  | Leave_default name -> (
-      let* job = job_named settings name in
-      match job.steps with
-      | Own _ | No_steps -> Ok []
-      | Followed steps ->
-          let steps = Some (List.map (fun (s : step) -> s.spec) steps) in
-          Ok [ Set_job_steps { job = name; steps } ])
+  | Leave_default { job; without } -> (
+      let* steps = taken_over settings job ~without in
+      match steps with
+      | [] -> Ok []
+      | _ :: _ -> Ok [ Set_job_steps { job; steps = Some steps } ])
   | Follow_default name -> (
       let* job = job_named settings name in
       match job.steps with
       | Followed _ | No_steps -> Ok []
       | Own _ -> Ok [ Set_job_steps { job = name; steps = None } ])
+
+let passing_over settings unable = function
+  | Leave_default { job; without } -> (
+      let add all one = if List.mem one all then all else all @ [ one ] in
+      let fewer = List.fold_left add without unable in
+      match taken_over settings job ~without, taken_over settings job ~without:fewer with
+      | Ok before, Ok (_ :: _ as after) when List.compare_lengths after before < 0 ->
+          Some (Leave_default { job; without = fewer })
+      | (Ok _ | Error _), (Ok _ | Error _) -> None)
+  | Set _ | Add_step _ | Change_step _ | Drop_values _ | Move_step _ | Remove_step _
+  | New_order _ | Limit_order _ | Remove_order _ | Put_keepers _ | For_everybody _
+  | Replace_model _ | Move_account _ | Keep_aside _ | Put_in_order _ | Start_from _
+  | Follow_default _ ->
+      None

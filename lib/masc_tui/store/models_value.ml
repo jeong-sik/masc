@@ -20,14 +20,6 @@ let order_named (settings : Wire_models.t) name =
 let job_named (settings : Wire_models.t) name =
   List.find_opt (fun (j : job) -> String.equal j.name name) settings.jobs
 
-let account_named (settings : Wire_models.t) name =
-  List.find_map
-    (fun (s : service) ->
-      Option.map
-        (fun account -> (s, account))
-        (List.find_opt (fun (a : account) -> String.equal a.name name) s.accounts))
-    settings.services
-
 let tokens = function None -> "" | Some count -> Models_words.tokens count
 
 let now settings = function
@@ -38,9 +30,9 @@ let now settings = function
   | Context_of_every_order -> tokens settings.context_cap
   | Label_of_account name ->
       Option.fold ~none:"" ~some:(fun (_, (a : account)) -> a.label)
-        (account_named settings name)
+        (Models_words.account_named settings name)
   | Calls_of_account name ->
-      Option.bind (account_named settings name) (fun (_, (a : account)) ->
+      Option.bind (Models_words.account_named settings name) (fun (_, (a : account)) ->
           a.max_concurrent)
       |> Option.fold ~none:"" ~some:string_of_int
   | Answer_of_job name ->
@@ -101,7 +93,7 @@ let note settings = function
                ~en:"Left empty, each model uses what it takes.";
            ])
   | Calls_of_account name -> (
-      match account_named settings name with
+      match Models_words.account_named settings name with
       | Some ({ kind = Client; _ }, _) ->
           Some
             (Say.make

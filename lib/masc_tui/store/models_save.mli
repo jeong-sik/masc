@@ -7,7 +7,9 @@
       change is made on the new ones. If it still asks for the same it is sent
       again. If it does not, the person decides.
     - A change that was not saved stays with its reason until the person sends
-      it again, lets it go or does something else. *)
+      it again, lets it go or does something else. A job that leaves the
+      default order does so without the models that cannot do its work, and
+      that is said once it is saved. *)
 
 open Masc_tui_core
 open Masc_tui_protocol

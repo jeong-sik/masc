@@ -116,9 +116,11 @@ let refused settings refusals t =
       (function
         | Wire_models_answer.Unknown_window _ -> true
         | Unknown_service _ | Effort_not_taken _ | Window_too_small _
-        | Request_refused _ | Nobody_answers _ | Accounts_undecided _
-        | Order_in_use _ | Order_exists _ | Order_absent _ | Model_in_use _
-        | Invalid _ ->
+        | Request_refused _ | Nobody_answers _ | Count_missing _
+        | Deadline_missing _ | Answer_form_unstated _ | Service_does_no_jobs _
+        | Cannot_judge _ | Reads_no_images _ | Makes_no_images _
+        | Accounts_undecided _ | Order_in_use _ | Order_exists _ | Order_absent _
+        | Model_in_use _ | Invalid _ ->
             false)
       refusals
   in

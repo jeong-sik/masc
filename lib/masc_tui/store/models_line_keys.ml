@@ -206,7 +206,7 @@ let bindings (store : Models_store.t) (settings : Wire_models.t) (row : Models_r
   | Follows_default job ->
       [
         on ~key:Enter "Enter" ~ko:"모델 따로 정하기" ~en:"Give it its own models"
-          (save (Leave_default job));
+          (save (Leave_default { job; without = [] }));
         on "+" ~ko:"모델 하나만 쓰기" ~en:"Use just one model"
           (open_model settings (Add (In_job job)));
       ]

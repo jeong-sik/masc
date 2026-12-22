@@ -62,9 +62,10 @@ type t =
   | Keep_aside of { service : string; account : string }
   | Put_in_order of { service : string; account : string }  (** Last. *)
   | Start_from of { service : string; start : service_start }
-  | Leave_default of string
+  | Leave_default of { job : string; without : (string * string) list }
       (** The job gets steps of its own. They begin as those of the default
-          order, which it followed until now. *)
+          order, which it followed until now. [without] are the models of it,
+          by service and id, that cannot do the job. *)
   | Follow_default of string  (** The job gives its own steps up. *)
 
 type obstacle =
@@ -88,6 +89,12 @@ val changes : Wire_models.t -> t -> (change list, obstacle) result
     A change that makes a step call a service whose accounts have no order
     yet also gives the service the order its accounts are listed in, which the
     screen says before it saves. *)
+
+val passing_over : Wire_models.t -> (string * string) list -> t -> t option
+(** The change without these models, which the server said cannot do the work
+    they are asked for. Only a job that leaves the default order goes without
+    them: they were passed over while it followed. [None] when that leaves
+    nothing to save. *)
 
 val own_steps : job -> step list
 (** Those of a job that follows the default order are the order's, not its

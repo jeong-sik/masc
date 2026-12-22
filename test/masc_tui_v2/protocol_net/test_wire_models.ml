@@ -183,8 +183,22 @@ let test_a_refusal_names_its_step () =
        {"code":"effort_not_taken","order":"main","step":1,"takes":["low","medium"]},
        {"code":"unknown_window","job":"verifier_exact","step":0,"service":"s","model":"m"},
        {"code":"nobody_answers","seat":"makes_images"},
+       {"code":"count_missing","account":"codex-home","job":"verifier_exact"},
+       {"code":"deadline_missing","account":"glm-home","job":"verifier_exact"},
+       {"code":"cannot_judge","job":"verifier_exact","step":0,"service":"s","model":"m",
+        "detail":"why"},
+       {"code":"answer_form_unstated","job":"verifier_exact","step":0,"service":"s",
+        "model":"m","keys":["max-context"]},
+       {"code":"service_does_no_jobs","job":"verifier_exact","step":0,"service":"s",
+        "model":"m"},
+       {"code":"reads_no_images","seat":"reads_images","service":"s","model":"m"},
+       {"code":"makes_no_images","seat":"makes_images","service":"s","model":"m"},
        {"code":"model_in_use","service":"s","model":"m","orders":["main"],"jobs":[],
         "seats":["reads_images"]}]}|}
+  in
+  let seat which : Wire_models_answer.place = { owner = Some (In_seat which); step = None } in
+  let first : Wire_models_answer.place =
+    { owner = Some (In_job "verifier_exact"); step = Some 0 }
   in
   Alcotest.(check bool) "each on its own step" true
     (declined text
@@ -196,14 +210,15 @@ let test_a_refusal_names_its_step () =
                   place = { owner = Some (In_order "main"); step = Some 1 };
                   takes = [ Effort_low; Effort_medium ];
                 };
-              Unknown_window
-                {
-                  place = { owner = Some (In_job "verifier_exact"); step = Some 0 };
-                  service = "s";
-                  model = "m";
-                };
-              Nobody_answers
-                { place = { owner = Some (In_seat Makes_images); step = None } };
+              Unknown_window { place = first; service = "s"; model = "m" };
+              Nobody_answers { place = seat Makes_images };
+              Count_missing { account = "codex-home" };
+              Deadline_missing { account = "glm-home" };
+              Cannot_judge { place = first; service = "s"; model = "m" };
+              Answer_form_unstated { place = first; service = "s"; model = "m" };
+              Service_does_no_jobs { place = first; service = "s"; model = "m" };
+              Reads_no_images { place = seat Reads_images; model = "m" };
+              Makes_no_images { place = seat Makes_images; model = "m" };
               Model_in_use
                 {
                   service = "s"; model = "m"; orders = [ "main" ]; jobs = [];

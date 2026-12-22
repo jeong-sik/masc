@@ -11,6 +11,13 @@ type refusal =
   | Window_too_small of { place : place; window : int; floor : int }
   | Request_refused of { place : place; detail : string }
   | Nobody_answers of { place : place }
+  | Count_missing of { account : string }
+  | Deadline_missing of { account : string }
+  | Answer_form_unstated of { place : place; service : string; model : string }
+  | Service_does_no_jobs of { place : place; service : string; model : string }
+  | Cannot_judge of { place : place; service : string; model : string }
+  | Reads_no_images of { place : place; model : string }
+  | Makes_no_images of { place : place; model : string }
   | Accounts_undecided of { service : string; accounts : string list }
   | Order_in_use of {
       order : string;
@@ -60,6 +67,13 @@ let place json =
   in
   Ok { owner; step }
 
+(* The step that is refused, and what it calls. *)
+let called json =
+  let* place = place json in
+  let* service = required_string_field json "service" in
+  let* model = required_string_field json "model" in
+  Ok (place, service, model)
+
 let refusal json =
   let* code = required_string_field json "code" in
   match code with
@@ -68,9 +82,7 @@ let refusal json =
       let* service = required_string_field json "service" in
       Ok (Unknown_service { place; service })
   | "unknown_window" ->
-      let* place = place json in
-      let* service = required_string_field json "service" in
-      let* model = required_string_field json "model" in
+      let* place, service, model = called json in
       Ok (Unknown_window { place; service; model })
   | "effort_not_taken" ->
       let* place = place json in
@@ -91,6 +103,27 @@ let refusal json =
   | "nobody_answers" ->
       let* place = place json in
       Ok (Nobody_answers { place })
+  | "count_missing" ->
+      let* account = required_string_field json "account" in
+      Ok (Count_missing { account })
+  | "deadline_missing" ->
+      let* account = required_string_field json "account" in
+      Ok (Deadline_missing { account })
+  | "answer_form_unstated" ->
+      let* place, service, model = called json in
+      Ok (Answer_form_unstated { place; service; model })
+  | "service_does_no_jobs" ->
+      let* place, service, model = called json in
+      Ok (Service_does_no_jobs { place; service; model })
+  | "cannot_judge" ->
+      let* place, service, model = called json in
+      Ok (Cannot_judge { place; service; model })
+  | "reads_no_images" ->
+      let* place, _, model = called json in
+      Ok (Reads_no_images { place; model })
+  | "makes_no_images" ->
+      let* place, _, model = called json in
+      Ok (Makes_no_images { place; model })
   | "accounts_undecided" ->
       let* service = required_string_field json "service" in
       let* accounts = require_string_list json "accounts" in

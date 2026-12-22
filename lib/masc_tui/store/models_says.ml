@@ -230,11 +230,23 @@ let saved settings : Models_edit.t -> Say.t = function
       Say.make
         ~ko:(service ^ " 계정을 Keeper마다 나눠서 씁니다.")
         ~en:(Printf.sprintf "Each Keeper now starts at its own %s account." service)
-  | Leave_default job ->
+  | Leave_default { job; without = [] } ->
       let job = owner (In_job job) in
       Say.make
         ~ko:(job.ko ^ "에 모델을 따로 정했습니다. 기본 순서의 모델을 그대로 가져왔습니다.")
         ~en:(job.en ^ " now has models of its own, copied from the default order.")
+  | Leave_default { job; without = _ :: _ as unable } ->
+      let job = owner (In_job job) in
+      let models = String.concat ", " (List.map snd unable) in
+      Say.make
+        ~ko:
+          (Printf.sprintf "%s에 모델을 따로 정했습니다. 이 일을 할 수 없는 %s 모델은 뺐습니다."
+             job.ko models)
+        ~en:
+          (Printf.sprintf
+             "%s now has models of its own, copied from the default order except for %s, \
+              which cannot do this job."
+             job.en models)
   | Follow_default job ->
       let job = owner (In_job job) in
       Say.make

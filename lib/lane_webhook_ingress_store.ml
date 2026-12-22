@@ -259,16 +259,31 @@ let transaction_at ~path ~mode ~missing ?(after_commit = fun _ -> ()) run =
    than that, every arrival behind it was refused and lost. One server
    process writes this file, so its writes wait for one another here instead,
    as fibers and without a limit. [use_ro] opens the line again when a write
-   raises; its connection is closed by then, which rolls the write back.
-   Outside an Eio loop a free mutex is taken without an effect; a write there
-   must not meet one that is taken, because it has no fiber to suspend. *)
+   raises; its connection is closed by then, which rolls the write back. *)
 let writers = Eio.Mutex.create ()
+
+(* A wait this long means that an earlier write is stuck, not that the line is busy. *)
+let long_wait_s = 5.0
+
+let in_line write =
+  match Eio_guard.execution_context () with
+  (* Only a fiber can wait for the mutex. Outside one, a taken mutex would raise
+     with its inner lock held and stop the domain that holds it, so this write
+     competes for SQLite's own lock. *)
+  | Non_eio -> write ()
+  | Eio_fiber ->
+    let asked = Monotonic_deadline.start () in
+    Eio.Mutex.use_ro writers (fun () ->
+      let waited = Monotonic_deadline.elapsed_seconds asked in
+      if waited >= long_wait_s
+      then Log.Keeper.warn "webhook inbox write waited %.1fs behind earlier writes" waited;
+      write ())
 
 let with_db_at ~path ~mode ~missing ?after_commit run =
   let transaction () = transaction_at ~path ~mode ~missing ?after_commit run in
   match mode with
   | Read -> transaction ()
-  | Admit | Acknowledge | Prune -> Eio.Mutex.use_ro writers transaction
+  | Admit | Acknowledge | Prune -> in_line transaction
 
 let with_db ~config ~mode ~missing ?after_commit run =
   with_db_at ~path:(database_path config) ~mode ~missing ?after_commit run

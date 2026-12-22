@@ -1591,6 +1591,10 @@ let test_interrupted_stream_receipt () =
     run ~answer:answer_turn stage
       [done_text; reply_details ~terminal_stream_scope:0 "Done."; run_finished] (Ok ());
     run ~answer:answer_turn stage [done_text; link_block; reply_details "Done."; run_finished] (Ok ());
+    run stage [reply_details ("Done.\n\n" ^ sales_chart_fence); run_finished]
+      (Error Connector_laws.Possibly_visible);
+    run stage [done_text; reply_details ("Done.\n\n" ^ table_of_values ["7"]); run_finished]
+      (Error Connector_laws.Possibly_visible);
     run ~replacement:true stage (draft @ [E.event_error "private detail"]) (Ok ());
     run stage [done_text; reply_details "Done. More follows."; run_finished]
       (Error Connector_laws.Possibly_visible))
@@ -2035,6 +2039,45 @@ let test_a_refused_table_keeps_its_accessible_text () =
       (stream_calls_of_run ~stop:refuse_what_is_not_cards
          (live @ [reply_details answer; run_finished])))
     [ []; [said 0 (answer ^ " ")] ]
+
+(* The visual carries part of the answer. Only a confirmed post of the
+   data, together with the prose, supplies the identity used for feedback. *)
+let test_a_visual_is_part_of_the_answer () =
+  let module R = Slack_rest_client in
+  let module C = Connector_laws in
+  let one visual live =
+    let answer = "Intro\n\n" ^ visual in
+    let events = live @ [reply_details answer; run_finished] in
+    let run ?delete ?blocks_result ~stop ~settles ~receipt ~posts ~deletes () =
+      let receipts = ref [] and posted = ref [] in
+      let calls = stream_calls_of_run ?delete ?blocks_result ~stop ~settles
+        ~on_blocks:(fun blocks -> posted := blocks :: !posted)
+        ~on_visible_reply:(fun ~answer result -> receipts := (answer, result) :: !receipts)
+        events in
+      check bool "only a complete reply identifies the turn" true (!receipts = [receipt]);
+      check int "one fallback only after a refusal" posts (List.length !posted);
+      check int "only an unauthorized draft is withdrawn" deletes
+        (List.length (List.filter (String.starts_with ~prefix:"delete: ") calls))
+    in
+    let refused = Error (R.refusal_of_code "invalid_blocks") in
+    let partial = None, Error C.Possibly_visible in
+    run ~stop:refuse_what_is_not_cards ~blocks_result:refused ~settles:refused
+      ~receipt:partial ~posts:1 ~deletes:0 ();
+    run ~stop:refuse_what_is_not_cards ~settles:(Ok ())
+      ~receipt:(Some answer_turn, Ok ()) ~posts:1 ~deletes:0 ();
+    let lost = R.Other "lost stop acknowledgement" in
+    let lost_stop ~ts:_ ~chunks:_ ~blocks:_ = Error (Slack_chat_stream.Transport lost) in
+    run ~stop:lost_stop ~settles:(Error lost) ~receipt:partial ~posts:0 ~deletes:0 ();
+    let stop ~ts:_ ~chunks:_ ~blocks =
+      if blocks = [] then Ok () else Error (Slack_chat_stream.Transport R.Delivery_withdrawn) in
+    let withdrawn = Error R.Delivery_withdrawn in
+    run ~stop ~settles:withdrawn ~receipt:(None, Error C.Nothing_visible)
+      ~posts:0 ~deletes:1 ();
+    run ~stop ~settles:withdrawn ~delete:(fun ~ts:_ -> withdrawn)
+      ~receipt:partial ~posts:0 ~deletes:1 ()
+  in
+  List.iter (fun visual -> one visual []; one visual [said 0 "Intro "])
+    [table_of_values ["42"]; sales_chart_fence]
 
 let test_rate_limited_stop_reports_cleanup_and_visible_fallback () =
   let run retry_after_sec =
@@ -4388,6 +4431,8 @@ let () =
             test_table_pages_never_stream_as_markdown
         ; test_case "a refused table keeps its accessible fallback" `Quick
             test_a_refused_table_keeps_its_accessible_text
+        ; test_case "visual data is part of the reply receipt" `Quick
+            test_a_visual_is_part_of_the_answer
         ; test_case "a streamed answer mentions only mentionable people" `Quick
             test_a_streamed_answer_mentions_only_mentionable_people
         ; test_case "live text past the first piece waits" `Quick

@@ -53,6 +53,8 @@ Print Assumptions suggestions_authority.
 Print Assumptions nothing_visible_exact.
 Print Assumptions silent_exact.
 Print Assumptions completed_exact.
+Print Assumptions head_complete_exact.
+Print Assumptions pending_blocks_exact.
 Print Assumptions interrupted_unsent_exact.
 Print Assumptions confirmation_survives_cleanup.
 Print Assumptions deletion_preserves_other_effects.

@@ -2166,21 +2166,23 @@ let adapter_loop_with_transport
         | [] -> Ok ()
         | _ :: _ -> send_blocks ~content:drawn.visual_fallback ~blocks
       in
-      (* The text was acknowledged before the final blocks. Its receipt
-         survives a failed block write, but the whole reply does not.
-         Only a definite refusal permits posting those blocks separately. *)
+      (* A chart or table replaces part of the text. Acknowledging the
+         prose cannot confirm those values, even on a one-page answer. *)
+      let has_prose = target_wire <> "" in
+      let remainder = Connector_laws.after_prose has_prose (drawn.visuals <> []) (rest <> []) in
       let confirm_head () =
-        match rest with
-        | [] when target_wire <> "" -> confirm_reply answer
-        | [] | _ :: _ -> ()
+        match remainder with
+        | Head_complete -> confirm_reply answer
+        | Pending_blocks | Pending_pages -> ()
       in
       let finish_after_text outcome =
         let delivered block_result =
-          if String.equal target_wire "" then Head_sent block_result
-          else (
-            remember Connector_laws.Committed;
+          if has_prose then remember Connector_laws.Committed;
+          match remainder with
+          | Pending_blocks -> Head_sent block_result
+          | Pending_pages | Head_complete ->
             Result.iter_error remember_media_error block_result;
-            Head_sent (Ok ()))
+            Head_sent (Ok ())
         in
         match outcome with
         | Withdrawn error -> Head_sent (Error error)

@@ -265,9 +265,10 @@ val adapter_loop :
     or a 429 wait preserves earlier evidence. Only an issued request with no
     result adds uncertainty. Intermediate diagnostics, discarded
     drafts and silent turns have no such result. [answer] is the turn whose
-    answer text the channel received in full
-    ({!Keeper_chat_reply_draft.answer_turn}); a failed or partial send, a
-    status, a rich message alone and an error notice carry [None].
+    answer the channel received in full, including tables and charts
+    extracted from its text ({!Keeper_chat_reply_draft.answer_turn}).
+    A failed or partial send, a status, a rich message alone and an error
+    notice carry [None].
     A supplementary file failure leaves the received text and its [answer]
     intact. After Slack acknowledges the entire text or notice, interrupting
     a stop that adds only feedback, supplementary blocks or session cleanup

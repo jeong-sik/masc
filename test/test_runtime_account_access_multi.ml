@@ -2597,12 +2597,13 @@ supports-tool-choice = true
             }
         in
         allowed "bob turn on alice delegated CLI runtime" bob_on_alice alice_account;
-        (* A guest walk borrows a person's Keeper and its Runtime. It runs on
-           the owner's own Runtime, and on one another person lent the owner
-           it is refused: the grant serves the owner, not their guests. It
-           starts no host client and no native tools. *)
+        (* A guest's turn of a person's Keeper, and a guest walk of one,
+           borrows the Keeper and its Runtime. It runs on the owner's own
+           Runtime, and on one another person lent the owner it is refused:
+           the grant serves the owner, not their guests. It starts no host
+           client. *)
         let guest_walk (who : person) ~keeper_id ~runtime =
-          Access.Guest_walk
+          Access.Guest_turn
             { owner = who.user_id; keeper_id; runtime_id = Runtime_id.to_string runtime }
         in
         let alice_guest =

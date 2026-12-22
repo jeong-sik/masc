@@ -4,8 +4,8 @@
    through its own. The Admin's and a member's Slack accounts are linked
    through ID tokens signed with the shared fixture key. Both channels'
    names are known, so no app asks Slack for them; every ephemeral,
-   suggested prompt and [users.info] lookup is caught, and so is the wake of
-   the guest walk runner. *)
+   suggested prompt and [users.info] lookup is caught, and so is the hand-off
+   of each receipt mark. *)
 
 open Alcotest
 open Masc
@@ -80,6 +80,9 @@ type t =
         (** Through [other_keeper]'s own app, in [host_team]. *)
   ; own_app : Gw.slack_event -> receipt  (** Through [keeper]'s own app, in [team]. *)
   ; own_app_thread : Gw.slack_event -> receipt
+  ; with_bot : Gw.slack_event -> receipt
+        (** Through [keeper]'s own app in [team], whose bot is [own_bot]:
+            a channel message there can be offered to a fork. *)
   ; thread : Gw.slack_event -> receipt
         (** A thread reply the trigger policy left to the host. *)
   ; ambient : Gw.slack_event -> receipt
@@ -103,11 +106,7 @@ type t =
   ; drain : unit -> unit  (** Runs what both Keepers' lanes hold. *)
   ; kept : unit -> int * int  (** Attention rows and queued stimuli of [keeper]. *)
   ; remembered : string -> string option  (** The name kept on disk for a Slack id. *)
-  ; woken : string list ref
-        (** The Keepers whose guest walk runner was woken, newest first. The
-            rig sets {!G.guest_runner} to a [Running] that records here. *)
-  ; guest_rows : unit -> Keeper_slack_guest_inbox_line.received list
-        (** The [received] rows of [keeper]'s guest inbox, in order. *)
+  ; marked : int ref  (** Receipt marks handed to the Keeper's lane. *)
   }
 
 let display_name user_id = "name of " ^ user_id
@@ -175,18 +174,8 @@ let with_rig f =
   in
   let prompts_sent = ref 0 in
   let context_cache = Slack_context_cache.create ~max_entries:16 () in
-  let woken = ref [] in
-  let runner_before = Atomic.get G.guest_runner in
-  Atomic.set G.guest_runner (G.Running (fun ~engine_name -> woken := engine_name :: !woken));
-  Eio.Switch.on_release sw (fun () -> Atomic.set G.guest_runner runner_before);
-  let guest_rows () =
-    match Keeper_slack_guest_inbox.load ~base_path:base_dir ~engine_name:keeper with
-    | Error error -> fail (Keeper_slack_guest_inbox.error_to_string error)
-    | Ok inbox ->
-      List.map
-        (fun (entry : Keeper_slack_guest_inbox_table.entry) -> entry.received)
-        (Keeper_slack_guest_inbox_table.entries (Keeper_slack_guest_inbox.table inbox))
-  in
+  let marked = ref 0 in
+  let mark () = incr marked in
   let own_app_gateway : G.gateway_app =
     { keeper_name = keeper; team_id = team; bot_token = "xoxb-fixture" }
   in
@@ -238,12 +227,17 @@ let with_rig f =
           ~user_directory ~approval_trigger_policy:Gw.Mention_or_thread ~post_ephemeral ingress
           ~dispatch_for_delivery ~clock ~base_dir
     ; own_app =
-        G.For_testing.submit_event ~app:own_app_gateway ~context_cache ~deliver:ignore ~user_directory
+        G.For_testing.submit_event ~app:own_app_gateway ~context_cache ~deliver:mark ~user_directory
           ~approval_trigger_policy:Gw.Mention_or_thread ~post_ephemeral ingress
           ~dispatch_for_delivery ~clock ~base_dir
     ; own_app_thread =
-        G.For_testing.submit_thread_message ~app:own_app_gateway ~context_cache ~deliver:ignore ~user_directory
+        G.For_testing.submit_thread_message ~app:own_app_gateway ~context_cache ~deliver:mark ~user_directory
           ~post_ephemeral ingress ~dispatch_for_delivery ~clock ~base_dir
+    ; with_bot =
+        G.For_testing.submit_event ~app:own_app_gateway ~context_cache ~team_id:team
+          ~bot_user_id:own_bot ~deliver:mark ~user_directory
+          ~approval_trigger_policy:Gw.Mention_or_thread ~post_ephemeral ingress
+          ~dispatch_for_delivery ~clock ~base_dir
     ; thread =
         G.For_testing.submit_thread_message ~app:host_app ~context_cache ~team_id:host_team
           ~deliver:ignore ~user_directory ~post_ephemeral ingress ~dispatch_for_delivery ~clock
@@ -272,8 +266,7 @@ let with_rig f =
         (fun id ->
           Keeper_connector_names.recall ~base_dir ~connector:State.channel
             ~scope:Keeper_connector_names.Person ~id)
-    ; woken
-    ; guest_rows
+    ; marked
     }
 ;;
 

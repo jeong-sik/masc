@@ -120,7 +120,7 @@ let a_guest_links_by_sending_a_code () =
   let code = take_code player in
   check string "acknowledged, not a guest message" "link_code_sent"
     (Rig.receipt_label (rig.own_app (direct ~user_id:guest ~text:code ~ts:"1710000000.000305" ())));
-  check int "no guest row" 0 (List.length (rig.guest_rows ()));
+  check int "no turn" 0 !(rig.turns);
   check (option string) "the link" (Some (Authz_types.User_id.to_string player)) (owner rig guest)
 ;;
 

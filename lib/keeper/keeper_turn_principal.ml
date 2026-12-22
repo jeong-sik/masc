@@ -61,6 +61,9 @@ let speaker ~(walk_owner : Keeper_turn_driver.walk_owner)
      | Keeper_input_speaker.Person (Keeper_input_speaker.Guest _) -> Laws.Unverified_channel_person
      | Keeper_input_speaker.Person (Keeper_input_speaker.Keeper _) -> Laws.Keeper_sender Laws.Nobody
      | Keeper_input_speaker.Person (Keeper_input_speaker.Agent_session _) -> Laws.Agent_session)
+  (* A guest's turn of a person's Keeper reads its speaker as an operator
+     Keeper's turn does, and a guest there is nobody to act for. *)
+  | Keeper_turn_driver.Person_keeper_guest_turn _
   | Keeper_turn_driver.Fleet_keeper_turn _ | Keeper_turn_driver.Fork_walk _
   | Keeper_turn_driver.Patch_walk _ | Keeper_turn_driver.Guest_walk _
   | Keeper_turn_driver.One_shot_walk ->

@@ -29,9 +29,13 @@ val speaker :
   channel_person:(unit -> Authz_types.User_id.t option) ->
   Authz_types.User_id.t Outside_text_laws.speaker
 (** Who spoke, as the laws name it.
-    - A person's Keeper runs only its owner's turns, so a dashboard message,
-      a channel message, an autonomous wake and a resume are the owner's.
-    - On any other Keeper a dashboard message is the person the route
+    - A person's Keeper turn ([Person_keeper_turn]) is its owner's, so a
+      dashboard message, a channel message, an autonomous wake and a resume
+      are the owner's.
+    - A turn a guest of its owner opened ([Person_keeper_guest_turn]) is
+      judged as an Operator Keeper's: the guest is an unverified channel
+      person, and a resume is nobody's.
+    - On an Operator Keeper and every walk, a dashboard message is the person the route
       verified as its writer ([dashboard_sender]). Without one it is the
       console's when the installation runs without accounts
       ([accounts_off]) and nobody's otherwise.

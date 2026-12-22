@@ -195,14 +195,15 @@ let only_a_person_the_keeper_answers_opens_a_turn () =
   check (option string) "no name on disk" None (rig.remembered "U0STRANGER")
 ;;
 
-(* The guest inbox holds what a guest wrote, and an emoji is not that. *)
+(* A guest calls the Keeper by writing to it; an emoji opens no guest turn
+   (RFC a-slack-guest-speaks-in-the-keepers-chat-queue §3.1). *)
 let a_guest_s_reaction_is_not_taken () =
   Rig.with_rig @@ fun rig ->
   let (_ : string) = Rig.grant_guest rig Slack_guest_gateway_cases.guest_subject in
   check string "turned away" "sender_not_linked"
     (react ~read:not_read rig (reaction ~user_id:Slack_guest_gateway_cases.guest ()));
   check int "no turn" 0 (List.length !(rig.asked));
-  check int "no row in the guest inbox" 0 (List.length (rig.guest_rows ()))
+  check (pair int int) "nothing is kept" (0, 0) (rig.kept ())
 ;;
 
 let a_message_slack_does_not_give_opens_no_turn () =

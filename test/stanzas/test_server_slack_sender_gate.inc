@@ -5,9 +5,10 @@
 ; workspace decides, the ambient lane keeps only admitted writers, only an
 ; admitted opener of the Messages tab gets the Keeper's prompts, a tool
 ; approval presser is judged by their link, and an untrusted zone turns
-; every entry into a retry. A Keeper's guests: what reaches the guest inbox,
-; which thread replies go there, who is told what, and the bot token a
-; guest's answer is posted with. A person's reaction on the bot's message
+; every entry into a retry. A Keeper's guests: a guest's message is a turn
+; of the chat queue that the turn start judges a guest's, no fork takes it,
+; a thread a guest called is joined, and the bot token an answer is posted
+; with. A person's reaction on the bot's message
 ; opens a turn in that message's thread. The verdict of each decision on each path
 ; is checked without the gateway. A link code sent by direct message links
 ; the writer's account to the person who took it, and a guest code sent the

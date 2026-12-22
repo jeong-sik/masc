@@ -460,6 +460,17 @@ let refusal_of_reason = function
   | Slack_turn_admission_laws.Authorization_uncertain -> Authz_decision.Authorization_uncertain
 ;;
 
+(* Whom a person Keeper's turn is for, before the owner check: a person on
+   a channel with a scope (none for the owner's autonomous wake), or a guest
+   of the owner, who names no person. *)
+type person_turn_start =
+  | Owner_turn of
+      { channel : Authz_types.Channel.t
+      ; stored_scope : Authz_types.Authorization_scope.t
+      ; caller : Authz_types.User_id.t option
+      }
+  | Guest_of_owner_turn
+
 let resolve_turn_walk_owner
       ~keeper_name
       ~(turn_kind : Turn_record.turn_kind)
@@ -500,10 +511,11 @@ let resolve_turn_walk_owner
          (Runtime_account_access.Turn_refused
             (Authz_keeper_turn.Denied Authz_decision.Authorization_uncertain)))
   | Runtime_account_access.Active_person_keeper { owner; keeper_id; runtime_assigned = _ } ->
-    let channel_and_caller =
+    let owner_turn channel stored_scope caller = Ok (Owner_turn { channel; stored_scope; caller }) in
+    let turn_start =
       match turn_kind, wake_reason, person_caller with
       | Turn_record.Direct, (None | Some Keeper_registry.Chat_request), Some caller ->
-        Ok (Authz_types.Channel.Direct, caller.stored_scope, Some caller.user_id)
+        owner_turn Authz_types.Channel.Direct caller.stored_scope (Some caller.user_id)
       | Turn_record.Direct, (None | Some Keeper_registry.Chat_request), None ->
         (* No dashboard person: a chat route names an account, which the
            judgment read when the turn opened turns into a person. Its scope
@@ -512,16 +524,10 @@ let resolve_turn_walk_owner
            every caller is. *)
         (match Slack_turn_admission_laws.judge_person (Lazy.force chat_writer) with
          | Slack_turn_admission_laws.Run person ->
-           Ok
-             ( Authz_types.Channel.Direct
-             , Authz_types.Pat_binding.scope Authz_types.Pat_binding.Not_pat
-             , Some person )
-         (* A guest's message reaches a person Keeper's queue only once the
-            gateway admits guests (RFC
-            a-slack-guest-speaks-in-the-keepers-chat-queue L2a, which opens
-            the guest turn here). Until then it is refused as before. *)
-         | Slack_turn_admission_laws.Run_guest_turn ->
-           refused_turn Authz_decision.Invocation_not_allowed
+           owner_turn Authz_types.Channel.Direct
+             (Authz_types.Pat_binding.scope Authz_types.Pat_binding.Not_pat)
+             (Some person)
+         | Slack_turn_admission_laws.Run_guest_turn -> Ok Guest_of_owner_turn
          | Slack_turn_admission_laws.Refuse reason -> refused_turn (refusal_of_reason reason))
       | Turn_record.Direct, Some (Keeper_registry.Proactive_tick | Keeper_registry.Woken _), _ ->
         Error
@@ -534,10 +540,10 @@ let resolve_turn_walk_owner
            batch: the wake does not tell them apart, so a person's Keeper is
            kept from the second where the cycle is decided
            ([Keeper_world_observation.keeper_cycle_decision]). *)
-        Ok (Authz_types.Channel.Autonomous, Authz_types.Authorization_scope.all, None)
+        owner_turn Authz_types.Channel.Autonomous Authz_types.Authorization_scope.all None
       | Turn_record.Autonomous, Some (Keeper_registry.Woken (_ :: _ as stimuli)), None
         when List.for_all Keeper_person_wake.row_opens_a_turn stimuli ->
-        Ok (Authz_types.Channel.Autonomous, Authz_types.Authorization_scope.all, None)
+        owner_turn Authz_types.Channel.Autonomous Authz_types.Authorization_scope.all None
       | Turn_record.Autonomous, Some (Keeper_registry.Woken _), _
       | Turn_record.Autonomous, Some Keeper_registry.Proactive_tick, Some _
       | Turn_record.Autonomous, Some Keeper_registry.Chat_request, _
@@ -548,9 +554,13 @@ let resolve_turn_walk_owner
                 (Authz_keeper_turn.Denied
                    (Authz_decision.Channel_out_of_scope [ Authz_decision.Policy_scope ]))))
     in
-    (match channel_and_caller with
+    (match turn_start with
      | Error _ as err -> err
-     | Ok (channel, stored_scope, expected_owner) ->
+     | Ok Guest_of_owner_turn ->
+       Ok
+         (Keeper_turn_driver.Person_keeper_guest_turn
+            { owner; keeper_id; engine_name = keeper_name })
+     | Ok (Owner_turn { channel; stored_scope; caller = expected_owner }) ->
        (match expected_owner with
         | Some caller_id when not (Authz_types.User_id.equal owner caller_id) ->
           Error
@@ -671,6 +681,9 @@ let run_turn
     | Error _ as err -> err
     | Ok (Keeper_turn_driver.Fleet_keeper_turn _ as walk_owner) -> Ok walk_owner
     | Ok (Keeper_turn_driver.One_shot_walk as walk_owner) -> Ok walk_owner
+    (* Only a direct chat turn is a guest's, which the judgment above
+       gave. *)
+    | Ok (Keeper_turn_driver.Person_keeper_guest_turn _ as walk_owner) -> Ok walk_owner
     (* A guest, fork or patch walk never runs as a Keeper turn: a turn reads
        and writes its host's session, turn log and Memory. *)
     | Ok (Keeper_turn_driver.Fork_walk _)
@@ -968,8 +981,8 @@ let run_turn
   (match walk_owner with
    | Keeper_turn_driver.Fleet_keeper_turn _ -> Keeper_turn_log_turn.prepare_memory_read turn_log
    (* The walk owner check above refused a guest walk, so none reaches here. *)
-   | Person_keeper_turn _ | Fork_walk _ | Patch_walk _ | Guest_walk (Person_host _ | Operator_host _)
-   | One_shot_walk -> ());
+   | Person_keeper_turn _ | Person_keeper_guest_turn _ | Fork_walk _ | Patch_walk _
+   | Guest_walk (Person_host _ | Operator_host _) | One_shot_walk -> ());
   let seq_ref = Atomic.make 0 in
   let runtime_manifest_context =
     Turn_helpers.runtime_manifest_context

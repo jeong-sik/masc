@@ -1,8 +1,8 @@
 (* A guest code sent to a Keeper's own app by direct message (user decision
    2026-12-18), against a real zone ({!Slack_sender_gate_rig}): a writer the
    Keeper does not answer becomes its guest, with the person who took the
-   code as the author, and runs no turn; their next message reaches the
-   guest inbox. A code of another Keeper, a code in a channel, a code past
+   code as the author, and runs no turn; their next message is a turn of
+   the Keeper's chat queue. A code of another Keeper, a code in a channel, a code past
    its day and a code from a writer the Keeper answers are judged as any
    other message, and a code whose taker may not change the Keeper is spent
    and grants nothing. A writer the Keeper turns away is told whom to ask
@@ -52,13 +52,13 @@ let a_stranger_becomes_a_guest_by_sending_a_code () =
     (sent rig ~user_id:stranger ~text:("  " ^ code ^ "\n") ~ts:"1710000000.000801");
   rig.drain ();
   check int "no turn" 0 !(rig.turns);
-  check int "the code is not a guest message" 0 (List.length (rig.guest_rows ()));
   check (list string) "told they are a guest" [ welcomed ] !(rig.ephemerals);
   check bool "the code is spent" false (still_live code);
   check string "the next message is a guest's" "durable"
     (sent rig ~user_id:stranger ~text:"안녕하세요" ~ts:"1710000000.000802");
-  check (list string) "in the guest inbox" [ "안녕하세요" ]
-    (List.map (fun (row : Keeper_slack_guest_inbox_line.received) -> row.text) (rig.guest_rows ()))
+  rig.drain ();
+  check (list string) "a turn of the Keeper's queue" [ "안녕하세요" ]
+    (List.map (fun (asked : Rig.asked) -> asked.content) !(rig.asked))
 ;;
 
 let a_code_of_another_keeper_is_not_read () =

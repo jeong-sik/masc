@@ -386,11 +386,11 @@ let a_linked_person_is_judged_as_their_session () =
 (* ---- the turn finds its speaker when it starts ---- *)
 
 (* A DM to the Person Keeper's own app, as the gateway routes it. *)
-let dm_route ?(sender_team_id = Some team) account =
+let dm_route ?(sender_team_id = Some team) ?thread_ts account =
   match
     Keeper_continuation_channel.slack_direct_message ~sender_team_id
       ~direct_messages_team_id:team ~team_id:(Some team) ~channel_id:"D0WORKER"
-      ~thread_ts:None ~user_id:account
+      ~thread_ts ~user_id:account
   with
   | Ok route -> route
   | Error detail -> failf "the fixture route was refused: %s" detail
@@ -408,11 +408,13 @@ let turn_owner ?route keeper =
   with
   | Ok (Keeper_turn_driver.Person_keeper_turn { owner; _ }) ->
     "person " ^ Authz_types.User_id.to_string owner
+  | Ok (Keeper_turn_driver.Person_keeper_guest_turn { owner; _ }) ->
+    "guest of " ^ Authz_types.User_id.to_string owner
   | Ok (Keeper_turn_driver.Fleet_keeper_turn _) -> "fleet"
   | Ok (Keeper_turn_driver.Fork_walk _) -> "fork"
   | Ok (Keeper_turn_driver.Patch_walk _) -> "patch walk"
   | Ok Keeper_turn_driver.One_shot_walk -> "one-shot"
-  | Ok (Keeper_turn_driver.Guest_walk (Person_host _ | Operator_host _)) -> "guest"
+  | Ok (Keeper_turn_driver.Guest_walk (Person_host _ | Operator_host _)) -> "guest walk"
   | Error (_ : Agent_core.Error.t) -> "refused"
 ;;
 
@@ -448,14 +450,24 @@ let an_unlink_while_the_message_waits_stops_the_turn () =
     check string "unlinked before it started" "refused" (turn_owner ~route person_keeper))
 ;;
 
-(* A person Keeper does not take a guest's turn yet: a queued message of an
-   account that is now its guest starts no turn. *)
-let a_guest_s_message_starts_no_turn () =
+(* A person Keeper's guest opens a turn of that Keeper, which asks for its
+   accounts as the owner's guest; a grant revoked while the message waits
+   opens none (RFC a-slack-guest-speaks-in-the-keepers-chat-queue §3.4). *)
+let a_guest_s_message_is_a_guest_turn_of_the_owner_s_keeper () =
   with_installation (fun t ->
     grant t ~author:t.worker_user_id ~keeper:person_keeper (person_subject "U0STRANGER");
     check string "the gate sees a guest" "guest"
       (code (decide t ~place:A.Direct_message ~keeper:person_keeper "U0STRANGER"));
-    check string "the turn" "refused" (turn_owner ~route:(dm_route "U0STRANGER") person_keeper))
+    check string "the turn" ("guest of " ^ Authz_types.User_id.to_string t.worker_user_id)
+      (turn_owner ~route:(dm_route "U0STRANGER") person_keeper);
+    (match
+       Authz_slack_guest.revoke t.zone ~author:t.worker_user_id
+         (get (Authz_types.Slack_guest_grant_id.of_string ("grant-" ^ person_keeper)))
+     with
+     | Ok () -> ()
+     | Error error -> failf "the revoke was refused: %s" (Authz_slack_guest.error_to_string error));
+    check string "the grant revoked before the turn" "refused"
+      (turn_owner ~route:(dm_route "U0STRANGER") person_keeper))
 ;;
 
 (* An Operator Keeper reads its writer too (RFC
@@ -480,6 +492,136 @@ let an_operator_keeper_s_turn_reads_its_writer () =
      | Error error -> failf "the revoke was refused: %s" (Authz_slack_guest.error_to_string error));
     check string "the guest's grant revoked before the turn" "refused"
       (turn_owner ~route:(dm_route "U0STRANGER") operator_keeper))
+;;
+
+(* Messages waiting in a Keeper's queue share a turn only when their writer
+   and route agree ({!Keeper_chat_operation_batch}). A guest's two replies
+   in one thread are one turn, each judged a guest's at the turn start; the
+   owner's reply between them and the guest's after it are turns of their
+   own (RFC a-slack-guest-speaks-in-the-keepers-chat-queue §3.4). A guest's
+   message shows its turn as the owner's does: ⏳ while it runs, then ✅,
+   or ❌ when its answer could not be posted (§6 tests 1 and 8). *)
+let a_guest_s_messages_share_a_turn_and_the_owner_s_do_not () =
+  with_installation (fun t ->
+    grant t ~author:t.admin_user_id ~keeper:operator_keeper (person_subject "U0STRANGER");
+    let module Store = Keeper_chat_operation_store in
+    let ok label = function
+      | Ok value -> value
+      | Error error -> failf "%s: %s" label (Store.error_to_string error)
+    in
+    let store = ok "open" (Store.open_or_create ~path:(Filename.concat t.root "operations.sqlite3")) in
+    Fun.protect ~finally:(fun () -> ignore (Store.close store : (unit, Store.error) result))
+    @@ fun () ->
+    let root = "1710000000.000100" in
+    (* The source the Slack gateway's delivery is queued with
+       ({!Gate_keeper_backend}). *)
+    let submit account ts =
+      let source =
+        match
+          Keeper_chat_operation_payload.source_to_json ~submitted_by:account
+            ~thread_id:operator_keeper ~continuation_channel:(dm_route ~thread_ts:root account)
+            ~surface:
+              (Surface_ref.Slack
+                 { team_id = Some team; channel_id = "D0WORKER"; channel_name = None
+                 ; thread_ts = Some root })
+            ~channel:"slack" ~channel_user_id:account ~channel_user_name:account
+            ~channel_workspace_id:team ~conversation_id:(Some "D0WORKER")
+            ~external_message_id:(Some ts) ~workspace_id:(Some team) ~extra_mentions:[]
+            ~sender_keeper:None ~user_row_origin:Keeper_chat_store.Needs_append
+        with
+        | Ok source -> source
+        | Error detail -> failf "no source: %s" detail
+      in
+      let input =
+        Keeper_chat_operation_payload.input_to_json ~message:ts ~user_blocks:[]
+          ~turn_instructions:None ~surface_context:None ~attachments:[]
+      in
+      match
+        ok "submit"
+          (Store.submit store ~now:1.0
+             ~operation_id:(get (Keeper_chat_operation.Operation_id.of_string ts)) ~source ~input)
+      with
+      | Store.Accepted (_ : Keeper_chat_operation.t) -> ()
+      | Store.Existing (_ : Keeper_chat_operation.t) -> fail "a replay"
+    in
+    let judged (member : Keeper_chat_operation.t) =
+      match Keeper_chat_operation_payload.source_of_json member.source with
+      | Error detail -> failf "an unreadable source: %s" detail
+      | Ok source ->
+        (match
+           Keeper_turn_principal.chat_writer ~keeper_name:operator_keeper
+             (Some source.continuation_channel)
+         with
+         | Slack_turn_admission_laws.Guest -> "guest"
+         | Slack_turn_admission_laws.Allowed (_ : Authz_types.User_id.t) -> "allowed"
+         | Slack_turn_admission_laws.Refused | Slack_turn_admission_laws.Zone_unreadable
+         | Slack_turn_admission_laws.Links_off | Slack_turn_admission_laws.No_environment
+         | Slack_turn_admission_laws.Not_slack -> "refused")
+    in
+    let mark_label = function
+      | Server_slack_turn_reactions.Received -> "received"
+      | Server_slack_turn_reactions.Working -> "working"
+      | Server_slack_turn_reactions.Answered -> "answered"
+      | Server_slack_turn_reactions.Failed -> "failed"
+      | Server_slack_turn_reactions.Stopped -> "stopped"
+    in
+    (* The message a member's reactions go on. *)
+    let marked (member : Keeper_chat_operation.t) =
+      match Server_slack_turn_reactions.target_of_source member.source with
+      | Some { Server_slack_turn_reactions.channel_id; message_ts } -> channel_id ^ "/" ^ message_ts
+      | None -> "no message"
+    in
+    let marks members =
+      List.map
+        (fun ((_ : Keeper_chat_operation.t), mark) -> mark_label mark)
+        (Server_slack_turn_reactions.marks_of_batch members)
+    in
+    (* One turn: each member's id, writer at the turn start and marked
+       message, then each member's mark while it runs and after [settle]
+       ends it. *)
+    let next_turn settle =
+      match ok "claim" (Store.claim_next ~batch:Keeper_chat_operation_batch.select store ~now:2.0) with
+      | None -> fail "no turn waits"
+      | Some head ->
+        let members () = ok "members" (Store.batch_operations store ~operation_id:head.operation_id) in
+        let running = members () in
+        let (_ : Keeper_chat_operation.t) = ok "settle" (settle head.operation_id) in
+        ( List.map
+            (fun (member : Keeper_chat_operation.t) ->
+              String.concat " "
+                [ Keeper_chat_operation.Operation_id.to_string member.operation_id
+                ; judged member
+                ; marked member
+                ])
+            running
+        , marks running
+        , marks (members ()) )
+    in
+    let answered operation_id =
+      Store.succeed_running store ~now:2.5 ~operation_id ~outcome_ref:"answered"
+    in
+    let not_posted operation_id =
+      Store.fail_running store ~now:2.5 ~operation_id ~kind:Keeper_chat_operation.Delivery_failed
+        ~detail:"the answer was not posted" ~outcome_ref:None
+    in
+    let turn = triple (list string) (list string) (list string) in
+    submit "U0STRANGER" "1710000000.000101";
+    submit "U0STRANGER" "1710000000.000102";
+    submit "U0ADMIN1" "1710000000.000103";
+    submit "U0STRANGER" "1710000000.000104";
+    check turn "the guest's two replies"
+      ( [ "1710000000.000101 guest D0WORKER/1710000000.000101"
+        ; "1710000000.000102 guest D0WORKER/1710000000.000102"
+        ]
+      , [ "working"; "working" ]
+      , [ "answered"; "answered" ] )
+      (next_turn answered);
+    check turn "the owner's"
+      ([ "1710000000.000103 allowed D0WORKER/1710000000.000103" ], [ "working" ], [ "answered" ])
+      (next_turn answered);
+    check turn "the guest's after it, whose answer was not posted"
+      ([ "1710000000.000104 guest D0WORKER/1710000000.000104" ], [ "working" ], [ "failed" ])
+      (next_turn not_posted))
 ;;
 
 (* An Operator Keeper that cannot read the zone does not know whether the
@@ -859,6 +1001,13 @@ let the_speaker_decides_the_principal () =
       }
   in
   let fleet = Keeper_turn_driver.Fleet_keeper_turn { keeper_name = operator_keeper } in
+  let guest_turn =
+    Keeper_turn_driver.Person_keeper_guest_turn
+      { owner
+      ; keeper_id = get (Authz_types.Keeper_id.of_string "keeper-w")
+      ; engine_name = person_keeper
+      }
+  in
   let never () = fail "asked for what this speaker does not need" in
   let principal ?dashboard_sender ?(accounts_off = never) ?(channel_person = never) walk_owner
       input_speaker =
@@ -885,6 +1034,12 @@ let the_speaker_decides_the_principal () =
       check string (label ^ ": another Keeper") "nobody" (principal walk_owner other_keeper);
       check string (label ^ ": an agent session") "nobody" (principal walk_owner agent))
     [ "a person's Keeper", own_keeper; "an Operator Keeper", fleet ];
+  (* A guest's turn of a person's Keeper acts for nobody, the owner
+     included: the guest is no person it may act for. *)
+  List.iter
+    (fun (label, input_speaker) ->
+      check string ("a guest's turn: " ^ label) "nobody" (principal guest_turn input_speaker))
+    [ "the guest", guest_speaker "U0GUEST1"; "a resume", resume ];
   check string "the console of an install without accounts" "operator"
     (principal ~accounts_off:(fun () -> true) fleet dashboard);
   check string "a dashboard person the route does not name" "nobody"
@@ -954,7 +1109,13 @@ let a_slack_turn_works_for_the_linked_person () =
     check string "the stranger, now a guest" "nobody"
       (slack_turn ~input_speaker:guest_speaker "U0STRANGER" operator_keeper);
     check string "the owner, their Keeper" (person t.worker_user_id)
-      (slack_turn "U0MEMBER1" person_keeper))
+      (slack_turn "U0MEMBER1" person_keeper);
+    grant t ~author:t.worker_user_id ~keeper:person_keeper (person_subject "U0STRANGER");
+    check string "the stranger, a guest of the owner's Keeper" "nobody"
+      (slack_turn ~input_speaker:guest_speaker "U0STRANGER" person_keeper);
+    check string "a resume of the guest's message" "nobody"
+      (turn_principal ~resumes:(guest_speaker "U0STRANGER") ~route:(dm_route "U0STRANGER")
+         ~input_speaker:(guest_speaker "U0STRANGER") person_keeper))
 ;;
 
 (* The console works for the operator only while the installation runs
@@ -1084,8 +1245,10 @@ let () =
       , [ test_case "the owner's DM" `Quick the_owner_s_slack_message_starts_their_keeper_s_turn
         ; test_case "anyone else" `Quick an_account_that_is_not_the_owner_starts_no_turn
         ; test_case "unlinked while queued" `Quick an_unlink_while_the_message_waits_stops_the_turn
-        ; test_case "a guest" `Quick a_guest_s_message_starts_no_turn
+        ; test_case "a guest" `Quick a_guest_s_message_is_a_guest_turn_of_the_owner_s_keeper
         ; test_case "an Operator Keeper" `Quick an_operator_keeper_s_turn_reads_its_writer
+        ; test_case "a batch of a guest's messages" `Quick
+            a_guest_s_messages_share_a_turn_and_the_owner_s_do_not
         ; test_case "an unreadable zone" `Quick an_operator_keeper_refuses_a_turn_it_cannot_place
         ; test_case "another connector" `Quick
             a_person_keeper_s_turn_from_another_connector_starts_no_turn

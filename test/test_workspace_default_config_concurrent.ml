@@ -9,15 +9,6 @@
 open Alcotest
 open Masc
 
-let rec rm_rf path =
-  if Sys.file_exists path then
-    if Sys.is_directory path then begin
-      Sys.readdir path
-      |> Array.iter (fun name -> rm_rf (Filename.concat path name));
-      Unix.rmdir path
-    end else
-      Sys.remove path
-
 (* Both base paths start cold: the cache is emptied before the scheduler runs
    and the Eio filesystem is installed, so a build has to stat through Eio. *)
 let with_cold_cache f =
@@ -26,8 +17,8 @@ let with_cold_cache f =
   Fun.protect
     ~finally:(fun () ->
       Workspace.reset_default_config_cache ();
-      rm_rf first;
-      rm_rf second)
+      Fs_compat.remove_tree first;
+      Fs_compat.remove_tree second)
     (fun () ->
       Workspace.reset_default_config_cache ();
       Eio_main.run (fun env ->
@@ -67,6 +58,117 @@ let test_other_base_path_waits_instead_of_raising () =
           config.Workspace.workspace_path)
       [ first; second ] configs)
 
+let in_scratch ~parent f =
+  let fs = Option.get (Fs_compat.get_fs_opt ()) in
+  Workspace.with_scratch_config ~fs ~temp_dir:parent f
+
+let test_scratch_owns_its_files () =
+  with_cold_cache (fun ~first ~second ->
+    let git = Filename.concat first ".git" in
+    Unix.mkdir git 0o700;
+    Out_channel.with_open_bin (Filename.concat git "HEAD") (fun _ -> ());
+    let parent = Filename.concat first "artifacts" in
+    Unix.mkdir parent 0o700;
+    Adopted_workspace.with_adopted (Some second) @@ fun () ->
+    let path = in_scratch ~parent (fun config ->
+      let root = config.Workspace.base_path in
+      check string "private directory below requested parent"
+        (Unix.realpath parent) (Filename.dirname (Filename.dirname root));
+      check string "requested and resolved roots agree" root config.workspace_path;
+      check string "backend under fresh root"
+        (Filename.concat root Common.masc_dirname) config.backend_config.base_path;
+      (match config.backend with
+       | FileSystem _ -> ()
+       | Memory _ -> fail "scratch store degraded to Memory");
+      ignore (Workspace.init config ~agent_name:None);
+      check bool "state in fresh store" true (Sys.file_exists (Workspace.state_path config));
+      check bool "backlog in fresh store" true (Sys.file_exists (Workspace.backlog_path config));
+      check (option string) "ambient workspace unchanged" (Some second) (Adopted_workspace.root ());
+      root)
+    in
+    check bool "child removed" false (Sys.file_exists path);
+    check (array string) "private parent removed" [||] (Sys.readdir parent);
+    List.iter (fun workspace ->
+      check bool "no state written to the parent or the adopted workspace"
+        false (Sys.file_exists (Filename.concat workspace Common.masc_dirname)))
+      [ first; parent; second ])
+
+let test_scratch_concurrent_cleanup () =
+  with_cold_cache (fun ~first ~second ->
+    let released, release = Eio.Promise.create () in
+    let first_ready, signal_ready = Eio.Promise.create () in
+    let root = ref None in
+    let exception Interrupted in
+    Eio.Fiber.both
+      (fun () ->
+         try
+           in_scratch ~parent:first (fun a ->
+             root := Some a.base_path;
+             Eio.Promise.resolve signal_ready a;
+             Eio.Promise.await released;
+             raise Interrupted)
+         with Interrupted -> ())
+      (fun () ->
+         let a = Eio.Promise.await first_ready in
+         let other = in_scratch ~parent:first (fun b ->
+           check bool "concurrent roots differ" false (String.equal a.base_path b.base_path);
+           Unix.symlink second (Filename.concat b.base_path "external");
+           b.base_path)
+         in
+         check bool "completed root removed" false (Sys.file_exists other);
+         check bool "sibling still live" true (Sys.is_directory a.base_path);
+         check bool "link target intact" true (Sys.is_directory second);
+         Eio.Promise.resolve release ());
+    check bool "raised callback cleaned up" false (Sys.file_exists (Option.get !root)))
+
+let test_scratch_replaced_before_cleanup () =
+  with_cold_cache (fun ~first ~second ->
+    let marker = ref None in
+    let replaced =
+      try
+        in_scratch ~parent:first (fun config ->
+          let path = config.base_path in
+          Unix.rename path (Filename.concat second "moved");
+          Unix.mkdir path 0o700;
+          let file = Filename.concat path "keep" in
+          Out_channel.with_open_bin file (fun channel -> output_string channel "other");
+          marker := Some file);
+        false
+      with Failure _ -> true
+    in
+    check bool "replacement reported" true replaced;
+    check string "replacement survived" "other"
+      (In_channel.with_open_bin (Option.get !marker) In_channel.input_all))
+
+let test_scratch_unavailable_store () =
+  with_cold_cache (fun ~first ~second ->
+    let fs = Option.get (Fs_compat.get_fs_opt ()) in
+    let closed =
+      Eio.Switch.run (fun sw -> Eio.Path.open_dir ~sw Eio.Path.(fs / second))
+    in
+    let invoked = ref false in
+    let unavailable =
+      try
+        Workspace.with_scratch_config ~temp_dir:first ~fs:closed (fun _ -> invoked := true);
+        false
+      with Eio.Io _ | Invalid_argument _ -> true
+    in
+    check bool "closed filesystem refused" true unavailable;
+    check bool "no callback with an unusable store" false !invoked;
+    check (array string) "failed setup cleaned up" [||] (Sys.readdir first))
+
+let test_scratch_cancellation () =
+  with_cold_cache (fun ~first ~second:_ ->
+    let created, signal_created = Eio.Promise.create () in
+    let path = Eio.Fiber.first
+        (fun () ->
+           in_scratch ~parent:first (fun config ->
+             Eio.Promise.resolve signal_created config.base_path;
+             Eio.Fiber.await_cancel ()))
+        (fun () -> Eio.Promise.await created)
+    in
+    check bool "cancelled callback cleaned up" false (Sys.file_exists path))
+
 let () =
   run "workspace default_config concurrent"
     [ ( "cold cache"
@@ -74,5 +176,14 @@ let () =
             test_waiters_share_the_first_build
         ; test_case "another base path waits instead of raising" `Quick
             test_other_base_path_waits_instead_of_raising
+        ] )
+    ; ( "scratch store"
+      , [ test_case "writes stay in the allocated directory" `Quick
+            test_scratch_owns_its_files
+        ; test_case "overlapping lifetimes and cleanup on error" `Quick
+            test_scratch_concurrent_cleanup
+        ; test_case "replacement survives cleanup" `Quick test_scratch_replaced_before_cleanup
+        ; test_case "store creation failed" `Quick test_scratch_unavailable_store
+        ; test_case "cleanup on cancellation" `Quick test_scratch_cancellation
         ] )
     ]

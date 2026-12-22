@@ -8,8 +8,6 @@ import { fileURLToPath } from 'node:url'
 import { writeExporterWave } from '../audio.mjs'
 
 const viewer = fileURLToPath(new URL('../viewer.mjs', import.meta.url))
-// The bend is what needs smf1Mode: alphaTab otherwise emits a MIDI 2.0
-// per-note bend that a Standard MIDI File cannot hold.
 const riff = '\\title "Riff"\n.\n:4 3.6{b (0 4)} 5.6 7.6 5.6 | 3.5 5.5 7.5 5.5\n'
 
 function exportScore(args) {

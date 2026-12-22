@@ -110,13 +110,14 @@ pnpm test
 `--render` draws the whole score as one PNG. `--export-midi` writes a
 Standard MIDI File with a track for each part. A part has one channel for its
 unbent notes and further ones for notes that bend, slide or shake apart from
-the others; a score that needs more than fifteen beside the drums goes on to
-the next MIDI port. `--audio` plays the same performance and writes
-44.1 kHz stereo WAV, about 10 MB a minute. `--audio-max-bytes N` stops the
-WAV before it passes N bytes, header included: the partial file is removed
-and the export exits 73. Each prints one JSON line: engine, version, title,
-tracks and bars. Source that does not parse exits 65 with alphaTab's
-diagnostics on stderr; any other failure exits 1. MASC's
+the others. A score that needs more than fifteen beside the drums goes on to
+the next MIDI port, and a player that passes over ports mixes those parts up.
+`--audio` plays the same performance and writes 44.1 kHz stereo WAV, about
+10 MB a minute. `--audio-max-bytes N` stops the WAV before it passes N bytes,
+header included: the partial file is removed and the export exits 73. Each
+prints one JSON line: engine, version, title, tracks and bars. Source that
+does not parse exits 65 with alphaTab's diagnostics on stderr; any other
+failure exits 1. MASC's
 `keeper_music_render` tool runs these exports on the server host and passes
 the largest WAV the attachment store could keep as `--audio-max-bytes`.
 

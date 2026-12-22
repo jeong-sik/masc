@@ -35,6 +35,8 @@ function wave(t, text, options) {
   exportWave(text, path, options)
   return readFileSync(path)
 }
+// Without the list of differences, which takes minutes for a whole file.
+const sameWave = (a, b, message) => assert.ok(a.equals(b), message)
 
 test('a note held beside one that moves keeps its own pitch', () => {
   const [low, high] = heard(':2 (3.6 5.1{sl}) (3.6 12.1)').toSorted((a, b) => a.pitch - b.pitch || a.start - b.start).filter(note => note.start === 0)
@@ -46,19 +48,44 @@ test('a note held beside one that moves keeps its own pitch', () => {
   near(half.at(half.end), 63, 'a half step up')
 })
 
-test('a legato slide stays where it arrives, and its target shakes or slides on', () => {
-  const [vibrato] = heard(':2 5.3{sl} 7.3{v}')
-  const shaken = Array.from({ length: 120 }, (_, index) => vibrato.at(1920 + index * 16))
-  near((Math.max(...shaken) + Math.min(...shaken)) / 2, 62, 'the middle of the vibrato')
-  assert.ok(Math.max(...shaken) > 62.1, 'the target shakes')
+// The middle and the reach of a note's vibrato between two ticks.
+function shaken(note, from, to) {
+  const pitches = Array.from({ length: (to - from) / 16 }, (_, index) => note.at(from + index * 16))
+  return [(Math.max(...pitches) + Math.min(...pitches)) / 2, Math.max(...pitches) - Math.min(...pitches)]
+}
+
+test('what a legato slide arrives at moves on by itself', () => {
   near(heard(':4 5.3{sl} 7.3{sl} 9.3 r')[0].at(2400), 64, 'the end of two slides')
+  near(heard(':2 5.3{sl} 7.3{b (0 4)}')[0].at(3840), 64, 'a bend')
+  near(heard(':2 5.3{sl} 7.3{tb dive (0 -4)}')[0].at(3840), 60, 'a dive')
+  near(heard(':4 5.3{sl} 7.3{b (0 4)} 7.3{t} r')[0].at(2400), 63.5, 'a bend that goes on over a tie')
+  for (const target of ['7.3{v}', '7.3.2{v}']) {
+    const [middle, reach] = shaken(heard(':2 5.3{sl} ' + target)[0], 1920, 3840)
+    near(middle, 62, 'the middle of the vibrato of ' + target)
+    assert.ok(reach > 0.2, target + ' shakes')
+  }
+  // alphaTab plays no slide from a note that has a bend or a whammy bar.
+  near(heard(':2 5.3{b (0 2) sl} 9.3')[0].at(2400), 64, 'a slide from a bent note')
+  const picked = heard(':2 5.3{sl} 7.3{tp 16}').filter(note => note.pitch === 62)
+  assert.deepEqual(picked.map(note => note.at(note.end)), [62, 62, 62, 62], 'a target picked again')
 })
 
 test('a whammy bar bends its own beat once', () => {
   near(heard(':1 7.3{tb predive (4 4)}')[0].at(0), 64, 'a bar raised a whole step before the beat')
+  const [held] = heard(':2 7.3{tb dive (0 -4)} 7.3{t}{tb custom (-4 0)}')
+  near(held.at(1920), 60, 'a tied note where the bar holds it')
+  near(held.at(3840), 62, 'the bar let go')
   const [, next] = heard(':2 7.3{tb dive (0 -8)} 7.3{b (0 4)}')
   near(next.at(1920), 62, 'the note after a dive')
   near(next.at(next.end), 64, 'its bend')
+})
+
+test('each part shakes by itself where two have beat vibrato at once', () => {
+  const [lead, pad] = heard(String.raw`\track "Lead" 5.3.1 | :2 5.3 7.3.2{v} \track "Pad" 5.4.1 | 5.4{t}.1{v}`)
+    .filter(note => note.pitch !== 60)
+  assert.ok(shaken(lead, 5760, 7680)[1] > 0.2, 'the lead shakes')
+  assert.equal(shaken(pad, 0, 3840)[1], 0, 'the pad is still until its vibrato')
+  assert.ok(shaken(pad, 3840, 7680)[1] > 0.2, 'the pad shakes')
 })
 
 test('every part plays its own instrument, however many there are', () => {
@@ -70,17 +97,27 @@ test('every part plays its own instrument, however many there are', () => {
     assert.equal(note.program, programs[note.track] ?? 0, 'track ' + note.track)
     assert.equal(note.drums, note.track === programs.length, 'track ' + note.track)
   }
+  // Drums play the standard kit until their score names another. Some players
+  // leave the kit for a bank number on channel 10.
+  const drums = String.raw`\instrument percussion :1 38 | 38{instrument 40} | 38{instrument 25}`
+  assert.deepEqual(heard(drums).map(note => note.program), [0, 40, 25])
+  assert.ok(midiSourcePattern(scoreMidi(drums)).events.every(({ bytes: [status, number] = [] }) =>
+    status !== 0xb9 || number !== 0 && number !== 32))
   // Fast vibrato takes a channel for each note that still rings, and fewer of
   // them before a second port.
   const solo = index => `\\track "S${index}" \\instrument ${24 + index} :16 ${Array(16).fill('5.1{v} 7.1{v}').join(' ')}`
   assert.deepEqual(new Set(heard([0, 1, 2, 3, 4].map(solo).join(' ')).map(note => note.port)), new Set([0]))
+  // Parts without notes take no channel from one that plays.
+  const last = [...Array(20).fill(String.raw`\track "Rest" \instrument 80 r.1`), solo(20)].join(' ')
+  assert.deepEqual(new Set(heard(last).map(note => [note.port, note.program].join())), new Set(['0,44']))
+  assert.ok(midiSourcePattern(scoreMidi(last)).events.every(event => event.port === 0))
   const many = heard(Array.from({ length: 18 }, (_, index) => solo(index)).join(' '))
   assert.ok(new Set(many.map(note => note.port)).size > 1)
   for (const note of many) assert.equal(note.program, 24 + note.track)
 })
 
 test('a brush longer than its beat leaves no note sounding', () => {
-  for (const note of heard(':32 (0.1 0.2 0.3 0.4 0.5 0.6){bd 480} r')) assert.ok(note.end > note.start)
+  for (const note of heard(':32 (0.1 0.2 0.3 0.4 0.5 0.6){bd 480} r')) assert.ok(note.end - note.start >= 10)
 })
 
 test('some parts alone keep the timing, tempo and meter of the whole score', () => {
@@ -109,13 +146,13 @@ test('a tempo too slow for a MIDI file is refused, not written as another', () =
 
 test('the WAV plays a transposed staff at the pitch its MIDI has', t => {
   const staff = String.raw`\track "Flute" \instrument 73 \staff{score} \tuning piano `
-  assert.deepEqual(wave(t, staff + String.raw`\transpose 12 :1 c4`), wave(t, staff + ':1 c5'))
+  sameWave(wave(t, staff + String.raw`\transpose 12 :1 c4`), wave(t, staff + ':1 c5'), 'an octave up')
 })
 
 test('one drum part alone sounds as it does by itself', t => {
   const parts = [String.raw`\track "Kick" \instrument percussion :4 36 36 36 36`, String.raw`\track "Snare" \instrument percussion :4 38 38 38 38`]
   const [kick, snare] = [0, 1].map(track => wave(t, parts.join(' | '), { tracks: [track] }))
-  assert.deepEqual(kick, wave(t, parts[0]))
-  assert.deepEqual(snare, wave(t, parts[1]))
-  assert.notDeepEqual(kick, snare)
+  sameWave(kick, wave(t, parts[0]), 'the kick')
+  sameWave(snare, wave(t, parts[1]), 'the snare')
+  assert.ok(!kick.equals(snare))
 })

@@ -8,9 +8,16 @@ import * as alphaTab from '@coderline/alphatab'
 import { readScore } from './engine.mjs'
 import { meterBytes, midiSourceFromTracks, tempoBytes } from './midi-source.mjs'
 
+const legatoSlide = alphaTab.model.SlideOutType.Legato
+const instrumentChange = alphaTab.model.AutomationType.Instrument
 const ticksPerQuarter = 960
+// A brush longer than its beat gives notes that end before they start, and
+// some players drop a note that ends as it starts. This is about 5 ms.
+const shortestNote = 10
 const drumChannel = 9
 const melodicChannels = [0, 1, 2, 3, 4, 5, 6, 7, 8, 10, 11, 12, 13, 14, 15]
+const alphaTexProgram = 25
+const standardKit = 0
 const wheelCenter = 8192
 const wheelMax = 16383
 // alphaTab sets every channel to a bend range of sixteen semitones.
@@ -22,43 +29,84 @@ const wheelPerSemitone = wheelCenter / 16
 const restTicks = [960, 480, 240, 120, 0]
 
 const type = { off: 0x80, on: 0x90, control: 0xb0, program: 0xc0, bend: 0xe0 }
+const bankSelect = [0, 32]
 // At one tick a note ends before its channel changes for the next note.
 const order = [type.off, type.control, type.program, type.bend, type.on]
 const meta = (tick, type, data) => ({ tick, kind: 'meta', type, data })
 const clamp = (value, max) => Math.max(0, Math.min(max, Math.round(value)))
 
-// alphaTab's calls for one score, track by track. It sends a struck note's own
-// bends just before the note. Bends that no note follows go on with one that
-// sounds already: a tie, or the target of a legato slide.
+const keyOf = note => note.calculateRealValue(true, true)
+const isSlideTarget = note => !note.isTieDestination && note.slideOrigin?.slideOutType === legatoSlide
+
+// A tie or the target of a legato slide is not struck: the note struck before
+// it goes on sounding, as many semitones away as the slides took it.
+function struckNote(note) {
+  let slid = 0
+  for (;;) {
+    if (isSlideTarget(note)) {
+      slid += keyOf(note) - keyOf(note.slideOrigin)
+      note = note.slideOrigin
+    } else if (note.isTieDestination) note = note.tieOrigin
+    else return { struck: note, slid }
+  }
+}
+
+// alphaTab's calls for one score, track by track. A call names a channel and a
+// key but not its note, so this follows the generator from note to note, in two
+// methods the pinned alphaTab keeps private. What moves a string is kept in
+// parts that add up: its own bends and slides, the whammy bar, beat vibrato.
 function performance(score, settings) {
-  const tracks = score.tracks.map(() => ({ controls: [], notes: [], held: [], wheels: [] }))
-  const conductor = []
-  let shift = 0, end = 0, bends = [], wheel
-  // A whammy bar that starts raised is set one tick before its note.
+  const tracks = score.tracks.map(() => ({ controls: [], notes: [], runs: [] }))
+  const conductor = [], strings = new Map()
+  let shift = 0, end = 0, beatNow, noteNow
   const at = tick => Math.max(0, Math.round(tick + shift))
-  const hold = bends => { for (const bend of bends) tracks[bend.track].held.push(bend) }
-  new alphaTab.midi.MidiFileGenerator(score, settings, {
+
+  class Generator extends alphaTab.midi.MidiFileGenerator {
+    _generateBeat(beat, ...args) {
+      beatNow = { hasBar: beat.hasWhammyBar, run: { moves: [] }, strings: [] }
+      super._generateBeat(beat, ...args)
+      for (const moves of beatNow.strings) moves.push(...beatNow.run.moves)
+    }
+    _generateNote(note, beatStart, ...args) {
+      const { struck, slid } = struckNote(note), start = at(beatStart), offset = slid * wheelPerSemitone
+      if (struck === note) strings.set(note, [])
+      const moves = strings.get(struck) ?? []
+      beatNow.strings.push(moves)
+      // alphaTab leaves out a slide from a note with a bend or a whammy bar.
+      if (isSlideTarget(note)) moves.push({ tick: start, part: 'own', bend: offset })
+      noteNow = { moves, start, offset, isBarFirst: !note.hasBend && note.beat.hasWhammyBar }
+      super._generateNote(note, beatStart, ...args)
+      noteNow = undefined
+    }
+  }
+  new Generator(score, settings, {
     addTickShift(ticks) { shift = ticks },
     addTimeSignature(tick, numerator, denominator) { conductor.push(meta(at(tick), 0x58, meterBytes({ numerator, denominator }))) },
     addTempo(tick, bpm) { conductor.push(meta(at(tick), 0x51, tempoBytes(bpm))) },
     addRest() {},
+    // alphaTab raises a bend or the bar one tick before its beat, where the last
+    // note still sounds. Here it starts with the beat.
     addNoteBend(track, tick, channel, key, value) {
-      wheel = undefined
-      bends.push({ track, channel, key, tick: at(tick), value })
+      const { moves, start, offset, isBarFirst } = noteNow, bend = value - wheelCenter
+      // Under a whammy bar, a note's first bend is the first value of the bar.
+      if (isBarFirst) moves.push({ tick: start, part: 'bar', bend })
+      else moves.push({ tick: Math.max(at(tick), start), part: 'own', bend: bend + offset })
+      noteNow.isBarFirst = false
+    },
+    addBend(track, tick, channel, value) {
+      const { hasBar, run } = beatNow, from = Math.max(at(tick), noteNow?.start ?? 0)
+      if (!run.moves.length) {
+        tracks[track].runs.push(Object.assign(run, { channel }))
+        // Beat vibrato is made with the bar as well, and starts from its rest.
+        if (!hasBar) run.moves.push({ tick: from, part: 'bar', bend: 0 })
+      }
+      run.moves.push({ tick: from, part: noteNow ? 'bar' : 'beat', bend: value - wheelCenter })
     },
     addNote(track, start, length, key, velocity, channel) {
-      wheel = undefined
-      const on = at(start), own = bend => bend.track === track && bend.channel === channel && bend.key === key && bend.tick >= on
-      hold(bends.filter(bend => !own(bend)))
-      // A brush longer than its beat gives notes that end before they start.
+      const on = at(start)
+      // A tremolo or a trill strikes the target of a slide, at the target's key.
       tracks[track].notes.push({ channel, key: clamp(key, 127), velocity: clamp(velocity, 127), on,
-        off: Math.max(on + 1, at(start + length)), bends: bends.filter(own) })
-      bends = []
-    },
-    // One whammy bar or beat vibrato is an unbroken run of these.
-    addBend(track, tick, channel, value) {
-      if (!wheel) tracks[track].wheels.push(wheel = { channel, bends: [] })
-      wheel.bends.push({ tick: at(tick), value })
+        off: Math.max(on + shortestNote, at(start + length)), moves: noteNow?.moves ?? [], offset: noteNow?.offset ?? 0 })
     },
     addControlChange(track, tick, channel, controller, value) {
       tracks[track].controls.push({ tick: at(tick), channel, type: type.control, data: [controller, clamp(value, 127)] })
@@ -68,45 +116,19 @@ function performance(score, settings) {
     },
     finishTrack(track, tick) { end = Math.max(end, at(tick)) },
   }).generate()
-  hold(bends)
   return { tracks, conductor, end }
-}
-
-const bentTo = (note, tick) => note.bends.findLast(bend => bend.tick <= tick)?.value ?? wheelCenter
-
-// The target of a legato slide is not struck. alphaTab bends it by its own key,
-// but the note that slid there is what sounds, at exactly that pitch.
-function holdBends({ notes, held }) {
-  const carriers = new Map()
-  for (const { channel, key, tick, value } of held) {
-    const id = channel + ' ' + key
-    if (!(carriers.get(id)?.note.off >= tick)) {
-      const sounding = notes.filter(note => note.channel === channel && note.on < tick && note.off >= tick)
-      const note = sounding.findLast(note => note.key === key)
-        ?? sounding.findLast(note => note.key + (bentTo(note, tick) - wheelCenter) / wheelPerSemitone === key)
-      if (!note) continue
-      carriers.set(id, { note, offset: (key - note.key) * wheelPerSemitone })
-    }
-    const { note, offset } = carriers.get(id)
-    note.bends.push({ tick, value: value + offset })
-  }
 }
 
 // The pitch wheel a note hears while it sounds, as [tick, value] steps; none
 // for a note that never leaves its own pitch. Equal text is an equal bend.
-function wheelSteps(note, wheels) {
-  const bars = wheels.filter(({ channel, bends }) => channel === note.channel && bends[0].tick <= note.off && bends.at(-1).tick > note.on)
-    .flatMap(wheel => wheel.bends).sort((a, b) => a.tick - b.tick)
-  let { bends } = note
-  // The first value of a whammy bar comes twice, for the note and for the bar.
-  if (bends.length === 1 && bends[0].value === bentTo({ bends: bars }, note.on)) bends = []
-  const steps = [[note.on, wheelCenter]]
-  let own = wheelCenter, bar = wheelCenter
-  for (const { tick, value, isBar } of [...bends, ...bars.map(bend => ({ ...bend, isBar: true }))].sort((a, b) => a.tick - b.tick)) {
-    if (tick > note.off) break
-    if (isBar) bar = value
-    else own = value
-    const step = [Math.max(tick, note.on), clamp(own + bar - wheelCenter, wheelMax)]
+// A whammy bar or the vibrato of a beat moves whatever sounds on its channel.
+function wheelSteps({ channel, on, off, moves, offset }, runs) {
+  const around = runs.filter(run => run.channel === channel && run.moves[0].tick < off && run.moves.at(-1).tick > on)
+  const steps = [[on, wheelCenter]], parts = { own: offset, bar: 0, beat: 0 }
+  for (const { tick, part, bend } of [...moves, ...around.flatMap(run => run.moves)].sort((a, b) => a.tick - b.tick)) {
+    if (tick > off) break
+    parts[part] = bend
+    const step = [Math.max(tick, on), clamp(wheelCenter + parts.own - offset + parts.bar + parts.beat, wheelMax)]
     if (step[0] === steps.at(-1)[0]) steps[steps.length - 1] = step
     else if (step[1] !== steps.at(-1)[1]) steps.push(step)
   }
@@ -116,7 +138,7 @@ function wheelSteps(note, wheels) {
 // The channels one track's notes need. Unbent notes share one, except two of
 // one key at a time; bent notes share one only as a chord bent as a whole.
 function channelsFor(notes, rest) {
-  const lanes = [{ bent: false, notes: [], sounding: [] }]
+  const lanes = []
   for (const note of notes) {
     const bent = note.wheel.text !== '', pause = bent ? rest : 0
     const shares = other => other.off + pause <= note.on
@@ -163,6 +185,13 @@ function trackEvents({ controls, lanes, routes }) {
   })
 }
 
+// alphaTex starts every track as the steel guitar, and hands that number to the
+// first beat of the drums too. There it would pick a TR-808 kit.
+function startOnStandardKit(track) {
+  const start = track.staves[0].bars[0].voices[0].beats[0].automations.find(({ type }) => type === instrumentChange)
+  if (start.value === alphaTexProgram) start.value = standardKit
+}
+
 function selected(tracks, count) {
   if (tracks === undefined) return () => true
   if (!Array.isArray(tracks) || tracks.length === 0 || tracks.some(index => !Number.isInteger(index) || index < 0 || index >= count)) {
@@ -177,14 +206,16 @@ function selected(tracks, count) {
 export function scoreMidi(source, { tracks, notation } = {}) {
   const { score, settings } = readScore(source)
   const sounds = selected(tracks, score.tracks.length)
+  const isDrums = track => track.staves.some(staff => staff.isPercussion)
+  if (!(source instanceof Uint8Array)) score.tracks.filter(isDrums).forEach(startOnStandardKit)
   const played = performance(score, settings)
   const parts = played.tracks.map((track, index) => {
-    const drums = score.tracks[index].staves.some(staff => staff.isPercussion)
-    if (!drums) holdBends(track)
+    const drums = isDrums(score.tracks[index])
     const notes = sounds(index) ? track.notes.toSorted((a, b) => a.on - b.on) : []
-    for (const note of notes) note.wheel = drums ? { steps: [], text: '' } : wheelSteps(note, track.wheels)
-    // alphaTab gives a drum track kit 0, then its first beat the default guitar.
-    const controls = drums ? track.controls.filter(({ type: kind, data }) => kind !== type.program || data[0] === 0) : track.controls
+    for (const note of notes) note.wheel = drums ? { steps: [], text: '' } : wheelSteps(note, track.runs)
+    // A bank number takes the drum channel off its kits in some players.
+    const controls = drums ? track.controls.filter(({ type: kind, data: [number] }) =>
+      kind !== type.control || !bankSelect.includes(number)) : track.controls
     return { drums, notes, controls }
   })
   const lanesWith = rest => parts.map(part => part.drums ? [part.notes] : channelsFor(part.notes, rest))
@@ -196,8 +227,14 @@ export function scoreMidi(source, { tracks, notation } = {}) {
     if (melodic(fit) <= melodicChannels.length) { lanes = fit; break }
   }
   const ports = []
-  const lists = parts.map((part, index) => trackEvents({ controls: part.controls, lanes: lanes[index],
-    routes: part.drums ? [{ port: 0, channel: drumChannel }] : takeChannels(ports, lanes[index].length) }))
+  const routes = parts.map((part, index) => part.drums ? [{ port: 0, channel: drumChannel }] : takeChannels(ports, lanes[index].length))
+  // A part without notes still names its instrument, on a channel no other part needs.
+  for (const [index, own] of routes.entries()) {
+    if (own.length || !ports[0].free.length) continue
+    own.push({ port: 0, channel: ports[0].free.shift() })
+    lanes[index].push([])
+  }
+  const lists = parts.map(({ controls }, index) => trackEvents({ controls, lanes: lanes[index], routes: routes[index] }))
   lists[0] = [...played.conductor, ...lists[0]].sort((a, b) => a.tick - b.tick)
   const end = parts.flatMap(part => part.notes).reduce((end, note) => Math.max(end, note.off), played.end)
   return midiSourceFromTracks(lists.map((events, index) => {

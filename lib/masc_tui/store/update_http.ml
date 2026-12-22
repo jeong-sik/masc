@@ -4763,18 +4763,29 @@ let apply_http_reply ~now (m : Model.t) reply =
           runtime_resolved = Observed.invalidate m.runtime.runtime_resolved;
         }
       in
+      let level, runtime_ko, runtime_en =
+        match rep.runtime_outcome with
+        | Wire_runtime.Preset_runtime_unchanged ->
+            (Model.Toast_success, "그대로", "unchanged")
+        | Wire_runtime.Preset_runtime_committed { comments_lost = false } ->
+            (Model.Toast_success, "바뀜", "changed")
+        | Wire_runtime.Preset_runtime_committed { comments_lost = true } ->
+            ( Model.Toast_warning
+            , "바뀜, 다시 쓴 설정 안의 주석은 사라짐"
+            , "changed, comments inside what was rewritten are gone" )
+      in
       let toast =
         Say.make
           ~ko:
-            (Printf.sprintf "프리셋 복원 완료: %s (백업=%s, 오버라이드=%d, 지침=%d, 런타임=%s)"
+            (Printf.sprintf "프리셋 복원: %s (백업=%s, 오버라이드=%d, 지침=%d, 런타임=%s)"
                name rep.autosave rep.overrides_applied_count
-               rep.instructions_applied_count rep.runtime_status)
+               rep.instructions_applied_count runtime_ko)
           ~en:
             (Printf.sprintf "Preset restored: %s (autosave=%s, overrides=%d, instructions=%d, runtime=%s)"
                name rep.autosave rep.overrides_applied_count
-               rep.instructions_applied_count rep.runtime_status)
+               rep.instructions_applied_count runtime_en)
       in
-      ( { m with runtime } |> Model.with_toast ~now ~level:Model.Toast_success toast
+      ( { m with runtime } |> Model.with_toast ~now ~level toast
       , [
           Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_prompts };
           Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_presets };

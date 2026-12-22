@@ -10,11 +10,12 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_radio_addon import FakeVoice, MULTI_CHANNEL_TOML, _kst_ts
 from air import AirEngine
-from models import LiveConfig, PlaybackMode, SegmentStatus, TrackSource
+from models import LiveConfig, PlaybackMode, RequestStatus, SegmentStatus, TrackSource
 from script_desk import Verdict
 from search import TrackSearcher
 from station_breaks import Rotation, StationBreaks, StationClip
 from store import RadioStore
+from voice import VoiceSynthesizer
 from worker import RadioWorker
 
 
@@ -747,6 +748,53 @@ sha256="{digest}"
         self.now = self.store.current_segment()["ends_at"]
         await self.prepare()
         self.assertIn("main", self.air.reserve.prepared)
+
+    def paid_recordings(self):
+        """The real synthesizer finds an earlier file by its name. Only the paid call is replaced."""
+        def record(_, speaker, words, dest, *args, **options):
+            dest.write_bytes(b"ID3" + bytes(512))
+            return True
+
+        self.air.voice = VoiceSynthesizer(self.store.audio_dir)
+        length = patch("voice._probe_mp3_duration", return_value=6.0)
+        length.start()
+        self.addCleanup(length.stop)
+        paid = patch.object(VoiceSynthesizer, "_synth_elevenlabs_sync", autospec=True, side_effect=record)
+        self.addCleanup(paid.stop)
+        return paid.start()
+
+    async def test_a_songs_introduction_is_recorded_once_a_day(self):
+        await self.history()
+        self.configure(introductions=[f"인사말 {n}. {{artist}}, {{title}}." for n in range(5)])
+        paid = self.paid_recordings()
+        await self.gap()
+        first = self.air.reserve.prepared["main"].clip
+        for _ in range(3):
+            # A listener's request closes the opening, and the station drops what it prepared.
+            request = self.store.add_listener_request(channel="main", listener_name="L", query_text="신청", now=self.now)
+            await self.gap()
+            self.assertNotIn("main", self.air.reserve.prepared)
+            self.store.update_listener_request(request["id"], status=RequestStatus.DISMISSED, now=self.now)
+            await self.gap()
+            again = self.air.reserve.prepared["main"].clip
+            self.assertEqual((again.notice, again.filename), (first.notice, first.filename))
+        self.assertEqual(paid.call_count, 1)
+        self.assertEqual((await self.boundary())["audio_file"], first.filename)
+        self.assertEqual((await self.boundary())["track_id"], self.track["id"])
+
+    async def test_the_next_day_records_the_same_words_again(self):
+        # A stand-in voice may have made yesterday's file.
+        await self.history()
+        paid = self.paid_recordings()
+        await self.gap()
+        first = self.air.reserve.prepared["main"].clip
+        self.now += 86400
+        await self.air.tick()
+        await self.gap()
+        again = self.air.reserve.prepared["main"].clip
+        self.assertEqual(again.notice, first.notice)
+        self.assertNotEqual(again.filename, first.filename)
+        self.assertEqual(paid.call_count, 2)
 
     async def test_unreviewed_history_is_not_eligible(self):
         await self.history(reviewed=False)

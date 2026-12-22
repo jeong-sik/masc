@@ -18,7 +18,7 @@ from string import Formatter
 import reserve_desk
 from audio_files import AudioStamp
 from models import (AIR_TICK_SECONDS, LIVE_QUEUE, PanelQueue, PlaybackMode, SegmentKind, ShiftStatus, SlotFormat,
-                    TrackSource, handle, plain, read_private_file, slug, speech_label, spoken)
+                    TrackSource, handle, identity, plain, read_private_file, slug, speech_label, spoken)
 from song_rotation import expand, used_in_rotation
 from station_breaks import Rotation, StationClip
 from voice import voice_stamp
@@ -445,7 +445,10 @@ class MusicReserve:
             credit = plan.credits.get(song.track_id)
             if credit and credit.match != f"{song.artist} - {song.title}":
                 credit = None
-            text = secrets.choice(plan.introductions).format(
+            # Most openings close before the song can start. The same words under the same name are
+            # recorded once. A stand-in voice may have made that file, so the next day records again.
+            wording = int(identity("reserve-introduction", song.script, day)[:8], 16) % len(plan.introductions)
+            text = plan.introductions[wording].format(
                 artist=credit.artist if credit else speech_label(song.artist),
                 title=credit.title if credit else speech_label(song.title, maximum=180),
                 month=when.month, day=when.day,
@@ -461,7 +464,7 @@ class MusicReserve:
 
             name, duration = await air.render_speech(
                 air.speaker_voice("station") or air.voice, "station", text, station=st,
-                key=f"reserve:{ch.id}:{song.script}:{now}", eligible=eligible,
+                key=f"reserve:{ch.id}:{song.script}:{day}", eligible=eligible,
             )
             if (not name or not math.isfinite(duration) or duration <= 0 or not eligible()
                     or air.clock() + duration + song.seconds + AIR_TICK_SECONDS > deadline

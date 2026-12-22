@@ -100,12 +100,15 @@ type openai_sse_parse_result =
 val openai_done_sentinel : string
 
 val parse_openai_sse_chunk
-  :  ?on_payload:(Yojson.Safe.t -> unit)
+  :  ?after_message_stop:bool
+  -> ?on_payload:(Yojson.Safe.t -> unit)
   -> ?on_timings:(Types.inference_timings -> unit)
   -> streaming_reasoning:Reasoning_dialect.streaming_reasoning
   -> string
   -> openai_sse_parse_result
-(** [on_payload] sees each decoded payload before empty choices or missing
+(** After [after_message_stop] only a metadata trailer can reach the
+    observation hooks. A new message or ambiguous envelope is a wire error.
+    [on_payload] sees each decoded payload before empty choices or missing
     usage can hide model observations. [on_timings] also observes timing-only
     packets, which do not start an answer or establish its identity.
     [streaming_reasoning] is the catalog row's declaration of where readable

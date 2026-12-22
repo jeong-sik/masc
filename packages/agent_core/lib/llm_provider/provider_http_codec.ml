@@ -579,9 +579,12 @@ module Token_usage = struct
   let invalid =
     { input = Invalid; output = Invalid; reasoning = Invalid; cache = Cache_usage.invalid; timing = Invalid }
 
-  let empty_usage_object json =
-    match member "usage" json with
-    | Reported (`Assoc []) -> true
+  let chat_metadata_only json =
+    match member "choices" json with
+    | Reported (`List []) ->
+      (match member "usage" json with
+       | Absent | Reported (`Null | `Assoc []) -> true
+       | Invalid | Reported _ -> false)
     | Absent | Invalid | Reported _ -> false
   ;;
 

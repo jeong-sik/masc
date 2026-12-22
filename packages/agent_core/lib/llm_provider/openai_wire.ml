@@ -299,7 +299,8 @@ let openai_parse_failed ~raw reason = Openai_parse_failed { reason; raw }
     particular, [delta.tool_calls] is one atomic protocol batch: one malformed
     member rejects the whole chunk, so no valid sibling can be executed after a
     malformed sibling was silently discarded. *)
-let parse_openai_sse_chunk ?on_payload ?on_timings ~streaming_reasoning data_str : openai_sse_parse_result =
+let parse_openai_sse_chunk ?(after_message_stop = false) ?on_payload ?on_timings
+    ~streaming_reasoning data_str : openai_sse_parse_result =
   if String.equal data_str openai_done_sentinel
   then Openai_done
   else (
@@ -313,6 +314,11 @@ let parse_openai_sse_chunk ?on_payload ?on_timings ~streaming_reasoning data_str
        | `Assoc _ ->
          (match openai_provider_error_of_json ~raw:data_str json with
           | Some provider_error -> provider_error
+          | None when after_message_stop
+                      && not (Provider_http_codec.Token_usage.chat_metadata_only json) ->
+            (* Check the envelope before either observer can replace the
+               completed response's evidence with a conflicting reading. *)
+            openai_parse_failed ~raw:data_str "message_after_message_stop"
           | None ->
             let open Yojson.Safe.Util in
             (try
@@ -342,7 +348,7 @@ let parse_openai_sse_chunk ?on_payload ?on_timings ~streaming_reasoning data_str
                | Some (`List []) ->
                  (match chunk_usage with
                   | None -> Openai_empty
-                  | Some _ when Provider_http_codec.Token_usage.empty_usage_object json ->
+                  | Some _ when after_message_stop || Provider_http_codec.Token_usage.chat_metadata_only json ->
                     (* Metadata was observed above. No reported counter or
                        choice calls for a message event. *)
                     Openai_empty

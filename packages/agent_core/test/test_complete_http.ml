@@ -7246,12 +7246,16 @@ let test_timing_after_done () =
 ;;
 
 let test_message_after_done () =
-  let verify _ result _ =
-    match result with Error _ -> () | Ok _ -> fail "accepted a message after DONE"
+  let verify trailer _ result _ =
+    match result with
+    | Error _ -> ()
+    | Ok _ -> failf "accepted a message after DONE: %s" trailer
   in
-  List.iter (fun trailer -> chat_after_done trailer verify)
+  List.iter (fun trailer -> chat_after_done trailer (verify trailer))
     [ {|{"choices":[],"usage":{"completion_tokens":0},"timings":{"cache_n":6}}|}
     ; {|{"choices":[],"usage":{},"usage":{"completion_tokens":0}}|}
+    ; {|{"choices":[],"usage":null,"usage":{"completion_tokens":0}}|}
+    ; {|{"choices":[],"usage":{},"choices":[{"index":0,"delta":{"content":"late"}}]}|}
     ; {|{"choices":[{"index":0,"delta":{"content":"late"}}]}|} ]
 ;;
 

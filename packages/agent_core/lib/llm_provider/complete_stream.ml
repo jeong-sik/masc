@@ -1170,8 +1170,10 @@ let complete_stream_http
                                events
                              | Provider_http_codec.Openai_chat | Provider_http_codec.Glm_chat ->
                                let before = !observed_usage in
+                               let after_message_stop = Complete_stream_acc.message_stopped acc in
                                let parsed =
-                                 Openai_wire.parse_openai_sse_chunk ~on_payload ~on_timings:observe_chat_timings
+                                 Openai_wire.parse_openai_sse_chunk ~after_message_stop
+                                   ~on_payload ~on_timings:observe_chat_timings
                                    ~streaming_reasoning
                                    data
                                in
@@ -1190,7 +1192,7 @@ let complete_stream_http
                                in
                                (match parsed with
                                 | (Openai_wire.Openai_empty | Openai_wire.Openai_chunk { chunk_usage = None; _ })
-                                  when not (Complete_stream_acc.message_stopped acc)
+                                  when not after_message_stop
                                        && Usage.cache_changed http_codec ~before !observed_usage ->
                                   (* A timing or rejected usage can change cache
                                      evidence without a parsed usage. After stop

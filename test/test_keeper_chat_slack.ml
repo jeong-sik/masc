@@ -1440,6 +1440,51 @@ let test_discarded_draft_is_not_a_receipt () =
       if !n = 1 then Ok () else Error (Slack_chat_stream.Transport Rest.Delivery_withdrawn))
     (tool_call 0 "Read" @ [said 1 "A preview "; failed])
 
+(* The reader loses access while the answer is being written. The rest may
+   not go out. A half answer is taken back, and one already whole only ends. *)
+let test_a_withdrawn_answer_is_not_left_half_written () =
+  let module Rest = Slack_rest_client in
+  let withdrawn = Error Rest.Delivery_withdrawn in
+  let run ?delete ?(withdraw_on_empty = false) ~settles ~receipt events =
+    let receipts = ref [] and first_stop = ref true in
+    let calls =
+      stream_calls_of_run ?delete ~settles ~now:(fun () -> 0.) events
+        ~stop:(fun ~ts:_ ~chunks ~blocks ->
+          let denied = !first_stop && (withdraw_on_empty || chunks <> [] || blocks <> []) in
+          first_stop := false;
+          if denied then Error (Slack_chat_stream.Transport Rest.Delivery_withdrawn)
+          else Ok ())
+        ~on_visible_reply:(fun ~answer:_ result -> receipts := result :: !receipts)
+    in
+    check bool "what the channel may still show" true (!receipts = [receipt]);
+    calls
+  in
+  let half = [said 0 "Hello "; reply_details "Hello world."; run_finished] in
+  let taken_back =
+    [ "start: text Hello"; "stop s1 active: text  world. +1 blocks"; "stop s1 active: "; "delete: s1" ]
+  in
+  check (list string) "the half goes, and nothing is posted in its place" taken_back
+    (run ~settles:withdrawn ~receipt:(Error Connector_laws.Nothing_visible) half);
+  check (list string) "a half that stays is not called unsent" taken_back
+    (run ~settles:withdrawn ~receipt:(Error Connector_laws.Possibly_visible) half
+       ~delete:(fun ~ts:_ -> Error (Rest.refusal_of_code "cant_delete_message")));
+  let head = String.make Slack_limits.markdown_text_chars 'a' in
+  let split = [reply_details (head ^ " and more."); run_finished] in
+  let removed = [ "start: text " ^ head; "stop s1 active: "; "stop s1 active: "; "delete: s1" ] in
+  List.iter (fun events ->
+      check (list string) "one page is not the whole answer, and no tail follows cleanup" removed
+        (run ~withdraw_on_empty:true ~settles:withdrawn
+           ~receipt:(Error Connector_laws.Nothing_visible) events);
+      check (list string) "a lost installation cannot confirm deletion of the first page" removed
+        (run ~withdraw_on_empty:true ~settles:withdrawn
+           ~delete:(fun ~ts:_ -> withdrawn)
+           ~receipt:(Error Connector_laws.Possibly_visible) events))
+    [split; said 0 (head ^ " ") :: split];
+  check (list string) "a whole answer stays, and its stream ends"
+    [ "start: text Done."; "stop s1 active:  +1 blocks"; "stop s1 active (no wait): " ]
+    (run ~settles:(Ok ()) ~receipt:(Ok ())
+       [said 0 "Done. "; reply_details "Done."; run_finished])
+
 let test_unclosed_stream_keeps_the_visible_receipt () =
   let module Stream = Slack_chat_stream in
   let rejected = Stream.Rejected { error = "invalid_blocks"; messages = [] } in
@@ -2986,6 +3031,51 @@ let test_reload_during_session_registration () =
   check bool "only the ordinary reply still requests authorization" true
     (run [ reply_details "Done." ] = (1, [ Error Slack_rest_client.Delivery_withdrawn ]))
 
+(* The app's settings are saved again while a turn owes its answer. The
+   answer waits for the app's hello, and another token does not carry it. *)
+let test_an_answer_waits_while_its_app_is_verified () =
+  let module Events = Masc.Keeper_chat_events in
+  Eio_main.run @@ fun env ->
+  with_session_app @@ fun _ ->
+  let keeper_name = feedback_keeper in
+  let bot, token =
+    match Slack_apps.open_keeper_bot ~keeper_name with
+    | Some app -> app
+    | None -> fail "missing app before reload"
+  in
+  let run ~saved_token =
+    let events = Events.create () in
+    let asked = ref 0 and outcomes = ref [] in
+    let authorize () = incr asked; false in
+    let verify bot_token =
+      Slack_apps.upsert_keeper_app ~keeper_name (Slack_apps.Bot_checked { bot_token; bot })
+    in
+    verify token;
+    List.iter (Events.publish events)
+      [ Events.Run_started { run_id = "run-answer"; thread_id = "thread" }
+      ; reply_details "Done."; run_finished ];
+    Events.close events;
+    Eio.Fiber.both
+      (fun () ->
+        Masc.Keeper_chat_slack.adapter_loop ~authorize ~clock:(Eio.Stdenv.clock env)
+          ~keeper_name ~token ~channel:session_channel ~mentionable:[] ~events
+          ~on_send_result:(fun result -> outcomes := result :: !outcomes) ())
+      (fun () ->
+        check bool "the adapter has read the terminal event" true
+          (Option.is_none (Events.take_nonblocking events));
+        check int "no access is read before the hello" 0 !asked;
+        check bool "the answer is still owed" true (!outcomes = []);
+        verify saved_token;
+        match Slack_apps.claim_keeper_hello ~keeper_name ~bot ~app_id:(Some bot.bot_app_id) with
+        | Ok () -> ()
+        | Error _ -> fail "hello failed");
+    check bool "the answer settles once" true
+      (!outcomes = [ Error Slack_rest_client.Delivery_withdrawn ]);
+    !asked
+  in
+  check int "the same app reads the access as it now is" 1 (run ~saved_token:token);
+  check int "another token sends nothing" 0 (run ~saved_token:"rotated-fixture-token")
+
 (* Of the files a tool call named, what the model made goes with the reply; a
    capture and the asker's own upload stay behind. *)
 let accept_files record ~on_sharing files =
@@ -4330,6 +4420,8 @@ let () =
             test_discarded_draft_is_not_a_receipt
         ; test_case "an unresolved close does not retract accepted content" `Quick
             test_unclosed_stream_keeps_the_visible_receipt
+        ; test_case "a withdrawn answer is not left half written" `Quick
+            test_a_withdrawn_answer_is_not_left_half_written
         ; test_case "an interrupted stop preserves only acknowledged answer text or notice" `Quick
             test_interrupted_stream_receipt
         ; test_case "a receipt distinguishes withdrawal from partial delivery" `Quick
@@ -4421,6 +4513,8 @@ let () =
             test_message_body_preserves_reply_thread
         ; test_case "a same-token hello cannot enable an unregistered adapter" `Quick
             test_reload_during_session_registration
+        ; test_case "an answer waits while its app is verified again" `Quick
+            test_an_answer_waits_while_its_app_is_verified
         ; test_case "settled media uses file uploads and reports unavailable files" `Quick
             test_local_media_delivery
         ; test_case "a supplementary file may remain visible after Slack refuses the answer" `Quick

@@ -1605,6 +1605,34 @@ let test_rebinding_retires_writes_after_a_wait () =
   check bool "no part was delivered" true (!receipts = [Error Connector_laws.Nothing_visible])
 ;;
 
+(* The channel passes to another Keeper while the answer is being written.
+   The rest may not go there, and the half already there is taken back. *)
+let test_rebinding_takes_back_the_draft () =
+  let run ~delete ~receipt ending =
+    let live = ref true and deleted = ref [] and receipts = ref [] in
+    let results =
+      run_adapter ~authorize:(fun () -> !live)
+        ~post_message:(fun ~nonce:_ ~content:_ -> live := false; Ok "draft")
+        ~edit_message:(fun ~message_id:_ ~content:_ -> fail "an edit reached the new binding")
+        ~send_message:(fun ~content:_ -> fail "text reached the new binding")
+        ~delete_message:(fun ~message_id -> deleted := message_id :: !deleted; delete)
+        ~on_visible_reply:(fun ~answer:_ result -> receipts := result :: !receipts)
+        [ reply_started; reply_text "same "; ending ]
+    in
+    check bool "the answer was withdrawn" true
+      (results = [Error Discord_rest_client.Delivery_withdrawn]);
+    check (list string) "the draft is deleted once" ["draft"] !deleted;
+    check bool "what may still be visible" true (!receipts = [Error receipt])
+  in
+  run ~delete:(Ok ()) ~receipt:Connector_laws.Nothing_visible reply_finished;
+  run ~delete:(Error (Discord_rest_client.Network "reset"))
+    ~receipt:Connector_laws.Possibly_visible reply_finished;
+  run ~delete:(Error Discord_rest_client.Delivery_withdrawn)
+    ~receipt:Connector_laws.Possibly_visible reply_finished;
+  run ~delete:(Ok ()) ~receipt:Connector_laws.Nothing_visible
+    (Masc.Keeper_chat_events.event_error "stopped")
+;;
+
 let test_rebinding_after_first_part_preserves_the_receipt () =
   let live = ref true and receipts = ref [] in
   let answer = String.make Discord_rest_client.message_content_limit 'a' ^ " tail" in
@@ -2736,6 +2764,8 @@ let () =
             test_ambiguous_patch_requires_retirement
         ; test_case "rebind during a provider wait" `Quick
             test_rebinding_retires_writes_after_a_wait
+        ; test_case "a rebind takes back the draft" `Quick
+            test_rebinding_takes_back_the_draft
         ; test_case "rebind after one reply part" `Quick
             test_rebinding_after_first_part_preserves_the_receipt
         ; test_case "draft and rich message POSTs share backoff" `Quick

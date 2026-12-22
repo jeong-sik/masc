@@ -216,6 +216,10 @@ let combine_delivery_results primary overflow =
   | Error _ -> primary
   | Ok () -> overflow
 
+let withdrawn = function
+  | Rest.Delivery_withdrawn -> true
+  | Request_refused _ | Network _ | Http_status _ | Discord_api _ | Rate_limited _ | Other _ -> false
+
 let adapter_loop_with_transport ?(authorize = fun () -> true) ?reply_to_message_id ~events ~post_message
     ~edit_message ~delete_message ~send_message ~send_embed
     ?destination ?prepare_files ?show_activity ?clock ?base_url
@@ -241,7 +245,6 @@ let adapter_loop_with_transport ?(authorize = fun () -> true) ?reply_to_message_
     tracked_attempt text_in_flight (fun () -> post_message ~reply_to_message_id ~nonce ~content) in
   let edit_message ~message_id ~content =
     tracked_attempt text_in_flight (fun () -> edit_message ~message_id ~content) in
-  let delete_message ~message_id = attempt (fun () -> delete_message ~message_id) in
   let pacing = Pacing.create ?now () in
   let limited = ref None in
   let remember_limit (error : error) =
@@ -299,6 +302,15 @@ let adapter_loop_with_transport ?(authorize = fun () -> true) ?reply_to_message_
     | Reply_complete -> on_visible_reply ~answer (Ok ())
     | Reply_failed failure -> on_visible_reply ~answer:None (Error failure)
   in
+  (* The channel no longer takes this answer, so its first half goes too:
+     left there, it would read as the whole. *)
+  let retire_draft message_id =
+    match finally_write ~wait:Best_effort (fun () -> delete_message ~message_id) with
+    | Ok () -> true
+    | Error _ ->
+      Log.Keeper.warn "keeper_chat_discord: deletion of the withdrawn draft was not confirmed";
+      false
+  in
   let deliver ~message ~nonce ~selected ~text ~trail =
     let body, activity = final_parts ~text ~trail in
     let from_selected response = Some response = selected in
@@ -314,8 +326,17 @@ let adapter_loop_with_transport ?(authorize = fun () -> true) ?reply_to_message_
     in
     let head content =
       let patch ~may_exist mid =
-        observe ~may_exist (required ~may_exist (fun () ->
-          finally_write (fun () -> edit_message ~message_id:mid ~content)))
+        let result, draft_gone =
+          required ~may_exist (fun () ->
+            let result = finally_write (fun () -> edit_message ~message_id:mid ~content) in
+            let deleted =
+              match result with
+              | Error error when withdrawn error -> retire_draft mid
+              | Ok () | Error _ -> false
+            in
+            result, deleted)
+        in
+        observe ~may_exist:(may_exist && not draft_gone) result
       in
       match message with
       | Not_requested | Preview_refused -> send_part content
@@ -380,9 +401,8 @@ let adapter_loop_with_transport ?(authorize = fun () -> true) ?reply_to_message_
     let as_text coverages outcome =
       let refused =
         match outcome with
-        | Ok _ | Error Rest.Delivery_withdrawn -> false
-        | Error ((Request_refused _ | Network _ | Http_status _ | Discord_api _ | Rate_limited _
-                 | Other _) as error) -> Rest.rejected_before_effect error
+        | Ok _ -> false
+        | Error error -> Rest.rejected_before_effect error && not (withdrawn error)
       in
       if not refused then []
       else
@@ -833,10 +853,11 @@ let adapter_loop_with_transport ?(authorize = fun () -> true) ?reply_to_message_
 let adapter_loop ~clock ~token ~channel_id ~parent_channel_id ~guild_id ~base_path ~keeper_name
     ?reply_to_message_id ~events ?base_url
     ?on_upload ?on_visible_reply ?(on_send_result = fun _ -> ()) () =
+  let installed () = Channel_gate_discord_state.current_installation ~base_path ~token in
   let authorize () =
     Channel_gate_discord_state.current_recipient ~base_path ~keeper_name
       ~channel_id ~parent_channel_id ~guild_id
-    && Channel_gate_discord_state.current_installation ~base_path ~token
+    && installed ()
   in
   adapter_loop_with_transport ~authorize ?reply_to_message_id ~events
     ~post_message:(fun ~reply_to_message_id ~nonce ~content ->
@@ -845,7 +866,10 @@ let adapter_loop ~clock ~token ~channel_id ~parent_channel_id ~guild_id ~base_pa
     ~edit_message:(fun ~message_id ~content ->
       edit_message ~clock ~token ~channel_id ~message_id ~content ())
     ~delete_message:(fun ~message_id ->
-      Discord_rest_client.delete_message ~clock ~token ~channel_id ~message_id ())
+      (* The bot takes back its own message even from a channel that now
+         belongs to another Keeper. *)
+      Rest.if_authorized ~authorize:installed (fun () ->
+        Discord_rest_client.delete_message ~clock ~token ~channel_id ~message_id ()))
     ~send_message:(fun ~reply_to_message_id ~content ->
       Rest.send_message ~clock ~token ~channel_id ?reply_to_message_id ~content ()
       |> Result.map ignore)

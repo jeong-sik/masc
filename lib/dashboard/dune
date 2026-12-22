@@ -55,6 +55,7 @@
   masc.board_tool_adapter
   masc.masc_tool_dispatch
   masc_workspace
+  masc_backend
   masc_goal
   masc.goal_measure
   masc.config

@@ -205,51 +205,24 @@ let add_group label lines empty_msg =
   else
     (label ^ ":") :: List.map (fun line -> "  " ^ line) lines
 
-let rec count_lock_files path =
-  try
-    if Sys.file_exists path then
-      if Sys.is_directory path then
-        let entries = Sys.readdir path |> Array.to_list in
-        List.fold_left (fun acc name ->
-          let full = Filename.concat path name in
-          if Sys.is_directory full then
-            acc + count_lock_files full
-          else if Filename.check_suffix name ".flock" then
-            acc
-          else
-            acc + 1
-        ) 0 entries
-      else
-        0
-    else
-      0
-  with Sys_error _ -> 0
-
-let count_locks_for_dir (config : Workspace_utils.config) locks_dir =
+let locks_summary (config : Workspace_utils.config) ~now =
   match config.backend with
-  | Workspace_utils.FileSystem _ -> count_lock_files locks_dir
-  | Workspace_utils.Memory _ ->
-      (match Workspace_utils.key_of_path config locks_dir with
-       | Some key_prefix ->
-           (match Workspace_utils.backend_list_keys config ~prefix:(key_prefix ^ ":") with
-            | Ok keys -> List.length keys
-            | Error _ -> 0)
-       | None -> 0)
-
-let count_locks_for_workspace (config : Workspace_utils.config) =
-  let locks_dir = Filename.concat (Workspace.masc_dir config) "locks" in
-  count_locks_for_dir config locks_dir
+  | Workspace_utils.Memory _ -> "not tracked (in memory)"
+  | Workspace_utils.FileSystem store ->
+      match Backend.FileSystem.observe_leases store ~now with
+      | Error _ -> "unavailable"
+      | Ok { held; expired; malformed } ->
+          Printf.sprintf "%d held / %d expired / %d malformed (stored records)"
+            held expired malformed
 
 let active_workspace_id = "workspace"
 
-let workspace_snapshot (config : Workspace_utils.config) =
-  {
-    workspace_id = active_workspace_id;
-    agents = Workspace.get_active_agents config;
-    tasks = Workspace.get_tasks_safe config;
-    messages = Workspace.get_messages_raw config ~since_seq:0 ~limit:(max_recent_messages ());
-    locks = count_locks_for_workspace config;
-  }
+let observe_work config ~now =
+  let agents = Workspace.get_active_agents config in
+  let tasks = Workspace.get_tasks_safe config in
+  let operator_tasks = Operator_task_attention.project ~config tasks in
+  let attention = Dashboard_attention.collect_work ~now ~operator_tasks ~agents ~tasks in
+  agents, tasks, attention
 
 let agents_section now (agents : Masc_domain.agent list) : section =
   let content = agent_lines now agents in
@@ -440,8 +413,7 @@ let keepers_section_for ?base_path now : section =
 let keepers_section now = keepers_section_for now
 
 (** Attention section: items requiring operator action *)
-let attention_section now ~operator_tasks (snapshots : workspace_snapshot list) : section =
-  let items = Dashboard_attention.collect ~now ~operator_tasks snapshots in
+let attention_section items : section =
   let content = Dashboard_attention.format_items items in
   { title = "Attention Required"; content; empty_msg = "No action needed" }
 
@@ -466,12 +438,8 @@ let generate ?max_bytes (config : Workspace_utils.config) : string =
       (tm.Unix.tm_year + 1900) (tm.Unix.tm_mon + 1) tm.Unix.tm_mday
       tm.Unix.tm_hour tm.Unix.tm_min tm.Unix.tm_sec
   in
-  let snapshots = [ workspace_snapshot config ] in
+  let all_agents, all_tasks, attention_items = observe_work config ~now in
   let workspace_id = active_workspace_id in
-  let all_agents = List.concat_map (fun s -> s.agents) snapshots in
-  let all_tasks = List.concat_map (fun s -> s.tasks) snapshots in
-  (* The same rows, asked one more question: can anyone still move this. *)
-  let operator_tasks = Operator_task_attention.project ~config all_tasks in
   let header =
     Printf.sprintf
       "========================================\n   MASC Dashboard   %s\n   Workspace: %s | %d agents\n========================================"
@@ -484,14 +452,16 @@ let generate ?max_bytes (config : Workspace_utils.config) : string =
   let before_tasks =
     List.map format_section
       [
-        attention_section now ~operator_tasks snapshots;
+        attention_section attention_items;
         agents_grouped_section now all_agents;
         keepers_section_for ~base_path:config.base_path now;
       ]
   in
   let after_tasks =
-    List.map format_section
-      [ messages_section (List.concat_map (fun s -> s.messages) snapshots) ]
+    let messages =
+      Workspace.get_messages_raw config ~since_seq:0 ~limit:(max_recent_messages ())
+    in
+    [ format_section (messages_section messages) ]
   in
   let (task_row_list, pending_more) = task_rows all_tasks in
   let tasks_text max_rows =
@@ -501,12 +471,9 @@ let generate ?max_bytes (config : Workspace_utils.config) : string =
         empty_msg = "(no tasks)" }
   in
   let tempo = Tempo.get_tempo () in
-  let total_locks =
-    List.fold_left (fun acc s -> acc + s.locks) 0 snapshots
-  in
   let footer =
-    Printf.sprintf "-- Tempo: %.0fs | Locks: %d"
-      tempo.Tempo.current_interval_s total_locks
+    Printf.sprintf "-- Tempo: %.0fs | Locks: %s"
+      tempo.Tempo.current_interval_s (locks_summary config ~now)
   in
   let render max_rows =
     String.concat "\n\n"
@@ -518,12 +485,8 @@ let generate ?max_bytes (config : Workspace_utils.config) : string =
 
 let generate_compact (config : Workspace_utils.config) : string =
   let now = Time_compat.now () in
-  let snapshots = [ workspace_snapshot config ] in
+  let all_agents, all_tasks, attention_items = observe_work config ~now in
   let workspace_id = active_workspace_id in
-  let all_agents = List.concat_map (fun s -> s.agents) snapshots in
-  let all_tasks = List.concat_map (fun s -> s.tasks) snapshots in
-  (* The same rows, asked one more question: can anyone still move this. *)
-  let operator_tasks = Operator_task_attention.project ~config all_tasks in
   let (active_tasks, pending_tasks) = split_tasks all_tasks in
   let blocked_tasks =
     List.filter (fun (t : Masc_domain.task) ->
@@ -565,7 +528,6 @@ let generate_compact (config : Workspace_utils.config) : string =
   let k_running = keeper_by_phase Running in
   let k_other = List.length keeper_entries - k_running in
   (* Attention *)
-  let attention_items = Dashboard_attention.collect ~now ~operator_tasks snapshots in
   let attention_line = Dashboard_attention.compact_summary attention_items in
   String.concat "\n"
     [

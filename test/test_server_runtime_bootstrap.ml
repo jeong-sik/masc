@@ -727,6 +727,41 @@ default = "main"
 %s|}
        endpoint orders)
 
+(* The same two models in the tables that orders replace. What the server
+   leaves out of those is a runtime, and its health names it. *)
+let write_partial_catalog_bindings ~base_path ~endpoint =
+  let config_root = Filename.concat base_path ".masc/config" in
+  mkdir_p config_root;
+  write_file
+    (Filename.concat config_root "runtime.toml")
+    (Printf.sprintf
+       {|[providers.custom]
+protocol = "openai-compatible-http"
+endpoint = %S
+
+[models.stable]
+api-name = "startup-catalogued-fixture"
+max-context = 8192
+tools-support = true
+
+[models.stable.capabilities]
+max-output-tokens = 512
+thinking-control-format = "none"
+supports-system-prompt = true
+
+[models.uncatalogued]
+api-name = "startup-uncatalogued-fixture"
+max-context = 8192
+
+[custom.stable]
+
+[custom.uncatalogued]
+
+[runtime]
+default = "custom.stable"
+|}
+       endpoint)
+
 (* The wait must end even when SIGTERM cannot stop the child: an unbounded
    waitpid turned one stalled shutdown into a suite-wide hang that also
    swallowed the failure message that names the child's own log (task-3902).
@@ -6632,7 +6667,10 @@ let test_main_eio_uncatalogued_runtime_serves_setup_without_fallback () =
           let dashboard = read_dashboard_runtime_defaults ~output_dir:dir ~port ~session_headers in
           check_no_dashboard_runtime_fallback dashboard))
 
-let test_main_eio_partial_catalog_excludes_uncatalogued_optional_runtime () =
+(* A server that is up on the file [write] leaves, where one of two models has
+   no catalog row: its health, its default model as the health and the dashboard
+   give it, and its log. *)
+let with_server_on_a_partial_catalog ~write judge =
   with_temp_dir "startup-partial-runtime" (fun dir ->
       let exe = Masc_test_runtime.find_main_eio_exe () in
       let port = find_free_port () in
@@ -6647,15 +6685,7 @@ let test_main_eio_partial_catalog_excludes_uncatalogued_optional_runtime () =
       in
       with_cwd (project_root ()) @@ fun () ->
       Server_runtime_bootstrap.bootstrap_base_path_config_root ~base_path:dir;
-      write_partial_catalog_runtime ~base_path:dir
-        ~endpoint:(Printf.sprintf "http://127.0.0.1:%d/v1" mock_port)
-        ~orders:
-          {|[runtime.orders.main]
-steps = [
-  { service = "custom", model = "startup-catalogued-fixture" },
-  { service = "custom", model = "startup-uncatalogued-fixture" },
-]
-|};
+      write ~base_path:dir ~endpoint:(Printf.sprintf "http://127.0.0.1:%d/v1" mock_port);
       let env =
         main_eio_env_overrides
           [
@@ -6678,20 +6708,48 @@ steps = [
           let session_headers =
             curl_local_operator_session_headers ~output_dir:dir ~base_path:dir ~port
           in
-          let _, model_runtime = read_startup_health ~output_dir:dir ~port ~session_headers in
-          Alcotest.(check string) "catalogued default remains available" "available"
-            Yojson.Safe.Util.(model_runtime |> member "status" |> to_string);
-          Alcotest.(check bool) "the log names the uncatalogued step" true
-            (String_util.contains_substring (read_file log_file)
-               "runtime.orders.main.steps.2.model");
+          let health, model_runtime = read_startup_health ~output_dir:dir ~port ~session_headers in
           let dashboard = read_dashboard_runtime_defaults ~output_dir:dir ~port ~session_headers in
-          Alcotest.(check string) "dashboard retains configured default"
-            "custom.startup-catalogued-fixture"
-            Yojson.Safe.Util.(dashboard |> member "defaultRuntimeId" |> to_string);
-          Alcotest.(check (list string)) "dashboard lists only admitted runtime"
-            ["custom.startup-catalogued-fixture"]
-            Yojson.Safe.Util.(dashboard |> member "runtimes" |> to_list
-              |> List.map (fun row -> row |> member "runtimeId" |> to_string))))
+          judge ~health ~model_runtime ~dashboard ~log:(read_file log_file)))
+
+let check_only_the_catalogued_model_serves ~model_runtime ~dashboard runtime_id =
+  let open Yojson.Safe.Util in
+  Alcotest.(check string) "catalogued default remains available" "available"
+    (model_runtime |> member "status" |> to_string);
+  Alcotest.(check string) "dashboard retains configured default" runtime_id
+    (dashboard |> member "defaultRuntimeId" |> to_string);
+  Alcotest.(check (list string)) "dashboard lists only admitted runtime" [ runtime_id ]
+    (dashboard |> member "runtimes" |> to_list
+     |> List.map (fun row -> row |> member "runtimeId" |> to_string))
+
+let test_main_eio_partial_catalog_excludes_uncatalogued_step () =
+  with_server_on_a_partial_catalog
+    ~write:
+      (write_partial_catalog_runtime
+         ~orders:
+           {|[runtime.orders.main]
+steps = [
+  { service = "custom", model = "startup-catalogued-fixture" },
+  { service = "custom", model = "startup-uncatalogued-fixture" },
+]
+|})
+    (fun ~health:_ ~model_runtime ~dashboard ~log ->
+       check_only_the_catalogued_model_serves ~model_runtime ~dashboard
+         "custom.startup-catalogued-fixture";
+       Alcotest.(check bool) "the log names the uncatalogued step" true
+         (String_util.contains_substring log "runtime.orders.main.steps.2.model"))
+
+let test_main_eio_partial_catalog_excludes_uncatalogued_binding () =
+  with_server_on_a_partial_catalog ~write:write_partial_catalog_bindings
+    (fun ~health ~model_runtime ~dashboard ~log:_ ->
+       check_only_the_catalogued_model_serves ~model_runtime ~dashboard "custom.stable";
+       let degradation = Yojson.Safe.Util.member "runtime_startup_degradation" health in
+       Alcotest.(check bool) "uncatalogued optional runtime is surfaced" true
+         Yojson.Safe.Util.(degradation |> member "degraded" |> to_bool);
+       Alcotest.(check (list string)) "only uncatalogued runtime is excluded"
+         [ "custom.uncatalogued" ]
+         Yojson.Safe.Util.(degradation |> member "disabled_runtime_ids"
+           |> to_list |> List.map to_string))
 
 let test_main_eio_uncatalogued_default_never_selects_catalogued_alternative () =
   with_temp_dir "startup-default-uncatalogued-runtime" (fun dir ->
@@ -7570,9 +7628,13 @@ let () =
             "port announcement refusal reaches stderr while console mirror is stalled"
             `Quick test_port_announcement_refusal_reaches_stderr_when_console_mirror_stalled;
           Alcotest.test_case
-            "main_eio partial catalog excludes uncatalogued optional runtime"
+            "main_eio partial catalog excludes uncatalogued step"
             `Slow
-            test_main_eio_partial_catalog_excludes_uncatalogued_optional_runtime;
+            test_main_eio_partial_catalog_excludes_uncatalogued_step;
+          Alcotest.test_case
+            "main_eio partial catalog excludes uncatalogued binding"
+            `Slow
+            test_main_eio_partial_catalog_excludes_uncatalogued_binding;
           Alcotest.test_case
             "main_eio uncatalogued default never selects catalogued alternative"
             `Slow

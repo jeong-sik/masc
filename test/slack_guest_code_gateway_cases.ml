@@ -62,7 +62,7 @@ let a_new_grant_withdraws_the_original_welcome () =
   Rig.with_open_app @@ fun rig ->
   let author = rig.fixture.admin_user_id in
   check string "invitation handled" "guest_code_sent"
-    (sent rig ~user_id:stranger ~text:(take_code author) ~ts:"1710000000.000810");
+    (sent rig ~user_id:stranger ~text:(take_code rig author) ~ts:"1710000000.000810");
   let zone = rig.fixture.zone in
   let trusted = Result.get_ok (Authz_zone.read zone) in
   let team_id = Result.get_ok (Authz_types.Slack_team_id.of_string Rig.team) in

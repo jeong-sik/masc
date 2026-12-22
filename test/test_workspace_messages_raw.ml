@@ -775,21 +775,44 @@ let test_get_messages_raw_large_directory_metered_yields_and_order () =
        deterministically even on slow CI runners where >50ms may have elapsed
        since [write_msg 2500], without opening any message file via
        [Fs_compat.load_file]. *)
-    Workspace.clear_message_dir_cache ();
-    let done_flag = Atomic.make false in
-    let rival_ticks = ref 0 in
+    let measure_rival_ticks f =
+      let done_flag = Atomic.make false in
+      let rival_ticks = ref 0 in
+      Eio.Fiber.both
+        (fun () -> Fun.protect ~finally:(fun () -> Atomic.set done_flag true) f)
+        (fun () ->
+           while not (Atomic.get done_flag) do
+             incr rival_ticks;
+             Eio.Fiber.yield ()
+           done);
+      !rival_ticks
+    in
+    (* #61777 removed the [is_initialized] TTL cache, so the gate stat at the
+       entry of [get_messages_raw] suspends on its own and inflates the rival
+       count by a varying amount. Measure that wait alone and take the
+       remainder as the scan's own yields; minima over repeated runs keep
+       both estimates stable. *)
+    let baseline_ticks =
+      List.fold_left
+        (fun acc _ ->
+           min acc
+             (measure_rival_ticks (fun () ->
+                  ignore (Workspace.is_initialized config))))
+        max_int
+        [ 1; 2; 3 ]
+    in
     let empty_ref = ref [] in
-    Eio.Fiber.both
-      (fun () ->
-         Fun.protect
-           ~finally:(fun () -> Atomic.set done_flag true)
-           (fun () ->
-              empty_ref := Workspace.get_messages_raw config ~since_seq:2500 ~limit:1))
-      (fun () ->
-         while not (Atomic.get done_flag) do
-           incr rival_ticks;
-           Eio.Fiber.yield ()
-         done);
+    let scan_ticks =
+      List.fold_left
+        (fun acc _ ->
+           Workspace.clear_message_dir_cache ();
+           min acc
+             (measure_rival_ticks (fun () ->
+                  empty_ref :=
+                    Workspace.get_messages_raw config ~since_seq:2500 ~limit:1)))
+        max_int
+        [ 1; 2; 3 ]
+    in
     Alcotest.(check int)
       "since_seq at head returns empty without reading files"
       0
@@ -797,11 +820,11 @@ let test_get_messages_raw_large_directory_metered_yields_and_order () =
     Alcotest.(check bool)
       "metered yield still cooperates on 2500-file scan"
       true
-      (!rival_ticks >= 2);
+      (scan_ticks >= 2);
     Alcotest.(check bool)
       "metered yield avoids per-file yield storm"
       true
-      (!rival_ticks <= 20))
+      (scan_ticks - baseline_ticks <= 20))
 
 let write_fixture_message ~template ~msgs_dir ~filename ~seq ~from_agent ~content =
   let msg =

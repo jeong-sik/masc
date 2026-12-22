@@ -325,6 +325,10 @@ val list_failed : t -> (Operation.t list, error) result
 (** Every durable [Failed] record, including settled
     batch members. Re-reading after startup permits interrupted projection
     writes to retry; it is independent of newly running operations. *)
+val running_operation_id : t -> (Operation.Operation_id.t option, error) result
+(** Only the current running leader, if present. Used by the Owner before
+    recovery to hold its identity across an uncertain settlement commit. *)
+
 val inventory : t -> (inventory, error) result
 (** Pure selector receives the contiguous fresh, unbound queued operations
     starting at the claimable head and ending before the next continuation.
@@ -638,6 +642,9 @@ module For_testing : sig
     | Fail_after_commit
 
   val fail_next_commit : commit_fault -> unit
+  val fail_next_recovery_commit : commit_fault -> unit
+  val fail_next_batch_read : unit -> unit
+  val fail_next_inventory_read : unit -> unit
   val clear_commit_fault : unit -> unit
   val fail_next_runtime_retry_read : unit -> unit
   val clear_runtime_retry_read_fault : unit -> unit

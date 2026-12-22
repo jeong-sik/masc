@@ -1,0 +1,435 @@
+import { act, cleanup, fireEvent, waitFor, within } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { resetAuthStateForTests } from '../../core/auth'
+import { resetRelayEnvironmentForTest } from '../../core/relay-environment'
+import { html } from '../../lib/html'
+import { connectorTimelinePath, connectorTimelineTarget, type ConnectorTimelineTarget } from '../../routes/paths'
+import { resolveRoute } from '../../routes/router'
+import { renderInShell } from '../../test-support/relay-shell'
+import { ConnectorFeed } from './connector-feed'
+
+const SEEN = 'feed.seen'
+const DAY = 1_766_000_000
+
+interface TurnFixture {
+  readonly at: number
+  readonly keeper?: string
+  readonly text?: string
+  readonly cause?: Record<string, unknown>
+  readonly outcome?: string
+  readonly subjects?: readonly string[]
+  /** Subjects whose id says nothing to a person. */
+  readonly mails?: readonly string[]
+  /** Calls among its two that were put to an approval. */
+  readonly held?: number
+}
+
+const schedule = (id: string) => ({ __typename: 'KeeperTurnScheduleCause', scheduleId: id, title: `${id} check` })
+const direct = { __typename: 'KeeperTurnOtherCause', kind: 'NOT_RECORDED', sender: null }
+
+function edge({ at, keeper = 'alpha', text = `post ${at}`, cause = direct, outcome = 'COMPLETED', subjects = [], mails = [], held = 0 }: TurnFixture) {
+  return {
+    cursor: `cursor-${at}`,
+    node: {
+      __typename: 'KeeperTurn', id: `turn-${keeper}-${at}`, keeperName: keeper, openedAt: DAY + at - 60, closedAt: DAY + at,
+      outcome, cause,
+      services: [{ providerId: 'tracker', label: 'Tracker', calls: 2, failed: 0, held }],
+      subjects: [
+        ...subjects.map(reference => ({
+          providerId: 'tracker', label: 'Ticket', reference, opaque: false, url: `https://tracker.example/${reference}`,
+        })),
+        ...mails.map(reference => ({ providerId: 'post-office', label: 'Mail', reference, opaque: true, url: null })),
+      ],
+      closing: { __typename: 'KeeperTurnClosingText', text },
+    },
+  }
+}
+
+interface PageFixture {
+  readonly turns: readonly TurnFixture[]
+  /** The cursor of a page before this one. */
+  readonly next?: string
+  readonly lookedBackTo?: number
+  /** Keepers whose records were not read to the end, and why. */
+  readonly unread?: readonly (readonly [keeperName: string, detail: string])[]
+}
+
+/** Answers each read from `pages`, by the cursor it asks after and the Keepers it names. */
+function serve(answer: (variables: { after?: string | null; keepers?: string[] | null }) => PageFixture | Response) {
+  const asked: { after?: string | null; keepers?: string[] | null }[] = []
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+    const url = new URL(String(input), 'http://localhost')
+    if (!url.searchParams.get('operationName')?.startsWith('ConnectorFeed')) return Response.json({})
+    const variables = JSON.parse(url.searchParams.get('variables') ?? '{}') as (typeof asked)[number]
+    asked.push(variables)
+    const page = answer(variables)
+    if (page instanceof Response) return page
+    const oldest = page.turns.at(-1)?.at ?? 0
+    return Response.json({ data: { connectorTurns: {
+      edges: page.turns.map(edge),
+      pageInfo: { endCursor: page.next ?? null, hasNextPage: page.next !== undefined },
+      lookedBackTo: DAY + (page.lookedBackTo ?? oldest), hiddenKeepers: 0,
+      unread: (page.unread ?? []).map(([keeperName, detail]) => ({ keeperName, detail })),
+    } } })
+  }))
+  return asked
+}
+
+/** Reports the elements the feed watches, so a test can bring one onto the screen. */
+function watchScreen() {
+  const watched = new Map<Element, (entries: { isIntersecting: boolean }[]) => void>()
+  vi.stubGlobal('IntersectionObserver', class {
+    private readonly report: (entries: { isIntersecting: boolean }[]) => void
+    private readonly mine: Element[] = []
+    constructor(report: (entries: { isIntersecting: boolean }[]) => void) { this.report = report }
+    observe(element: Element) {
+      this.mine.push(element)
+      watched.set(element, this.report)
+    }
+    disconnect() { for (const element of this.mine) watched.delete(element) }
+  })
+  return (element: Element) => act(() => {
+    for (const [holder, report] of watched) if (holder.contains(element)) report([{ isIntersecting: true }])
+  })
+}
+
+const feed = (props: Record<string, unknown> = {}) => renderInShell(html`<${ConnectorFeed} personal=${false} keepers=${null}
+  connected=${[]} seenKey=${SEEN} nameOf=${(name: string) => name} onKeeper=${vi.fn()} controls=${null} ...${props} />`)
+
+type View = ReturnType<typeof feed>
+const list = (view: View) => within(view.getByRole('region', { name: '최신 글' }))
+const side = (view: View) => within(view.getByRole('region', { name: '이어지는 일' }))
+const texts = (scope: ReturnType<typeof within>) => scope.queryAllByText(/^post \d+$/).map((node: HTMLElement) => node.textContent)
+const line = (view: View) => list(view).queryByText(/^여기까지 봤습니다/)
+// The panes of the first read give way to the panes of the posts, so each look finds the pane anew.
+const older = (view: View) => waitFor(() => list(view).getByRole('button', { name: '이전 글 더 보기' }))
+const reread = (view: View) => fireEvent.click(view.getByRole('button', { name: '새로고침' }))
+const seenAt = (at: number) => window.localStorage.setItem(SEEN, String(DAY + at))
+const seen = () => Number(window.localStorage.getItem(SEEN)) - DAY
+
+describe('connector feed', () => {
+  beforeEach(() => {
+    window.localStorage.clear()
+    resetAuthStateForTests()
+    resetRelayEnvironmentForTest()
+    vi.stubGlobal('IntersectionObserver', undefined)
+  })
+  afterEach(() => {
+    cleanup()
+    vi.unstubAllGlobals()
+    vi.restoreAllMocks()
+  })
+
+  it('has one card for a thread, with its last post, and opens the whole thread oldest first', async () => {
+    serve(() => ({ turns: [
+      { at: 500, cause: schedule('morning') }, { at: 400 }, { at: 300, cause: schedule('morning'), keeper: 'beta' },
+      { at: 200 }, { at: 100, cause: schedule('evening') },
+    ] }))
+    const view = feed()
+    await view.findByText('post 500')
+    // The two turns nobody named a cause for are not one thread.
+    expect(texts(list(view))).toEqual(['post 500', 'post 400', 'post 200', 'post 100'])
+
+    fireEvent.click(list(view).getByRole('button', { name: /타래 보기/ }))
+    expect(texts(side(view))).toEqual(['post 300', 'post 500'])
+
+    fireEvent.click(side(view).getByRole('button', { name: '이어지는 일 목록' }))
+    expect(texts(side(view))).toEqual([])
+  })
+
+  it('joins the posts on one subject across threads and Keepers', async () => {
+    serve(() => ({ turns: [
+      { at: 300, cause: schedule('morning'), subjects: ['T-1', 'T-2'] },
+      { at: 200, keeper: 'beta', subjects: ['T-1'] },
+      { at: 100, subjects: ['T-3'] },
+    ] }))
+    const view = feed()
+    await view.findByText('post 300')
+    const continuing = side(view).getAllByRole('listitem')
+    expect(continuing).toHaveLength(1)
+    expect(continuing[0]!.textContent).toContain('T-1')
+
+    fireEvent.click(within(continuing[0]!).getByRole('button'))
+    expect(texts(side(view))).toEqual(['post 200', 'post 300'])
+    // From the subject back to the thread one of its posts is in.
+    fireEvent.click(side(view).getByRole('button', { name: /morning check/ }))
+    expect(texts(side(view))).toEqual(['post 300'])
+  })
+
+  it('counts the subjects it cannot name, and opens one from its posts', async () => {
+    serve(() => ({ turns: [{ at: 200, mails: ['0a1b'] }, { at: 100, mails: ['0a1b'] }] }))
+    const view = feed()
+    await view.findByText('post 200')
+    expect(side(view).queryAllByRole('listitem')).toHaveLength(0)
+    expect(side(view).getByText(/Mail 1개/)).toBeTruthy()
+    fireEvent.click(list(view).getAllByRole('button', { name: /^Mail/ })[0]!)
+    expect(texts(side(view))).toEqual(['post 100', 'post 200'])
+  })
+
+  it('draws the line where the last visit ended, and moves it once the reader has passed it', async () => {
+    const pages = [{ turns: [{ at: 100 }] }, { turns: [{ at: 300 }, { at: 200 }, { at: 100 }] }]
+    serve(() => pages[0]!)
+    const first = feed()
+    await first.findByText('post 100')
+    expect(line(first)).toBeNull()
+    first.unmount()
+
+    serve(() => pages[1]!)
+    const bring = watchScreen()
+    const second = feed()
+    await second.findByText('post 300')
+    expect(line(second)!.compareDocumentPosition(second.getByText('post 200'))).toBe(Node.DOCUMENT_POSITION_PRECEDING)
+    expect(line(second)!.compareDocumentPosition(second.getByText('post 100'))).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
+    second.unmount()
+
+    // Leaving before the line was on the screen keeps it where it was.
+    const third = feed()
+    await third.findByText('post 300')
+    expect(line(third)).not.toBeNull()
+    bring(line(third)!)
+    expect(line(third)).not.toBeNull()
+    third.unmount()
+
+    const fourth = feed()
+    await fourth.findByText('post 300')
+    expect(line(fourth)).toBeNull()
+  })
+
+  it('draws the line below the last card when every thread has news', async () => {
+    seenAt(150)
+    serve(() => ({ turns: [{ at: 300, cause: schedule('morning') }, { at: 200 }, { at: 100, cause: schedule('morning') }] }))
+    const bring = watchScreen()
+    const view = feed()
+    await view.findByText('post 300')
+    expect(texts(list(view))).toEqual(['post 300', 'post 200'])
+    expect(line(view)!.compareDocumentPosition(list(view).getByText('post 200'))).toBe(Node.DOCUMENT_POSITION_PRECEDING)
+    // The thread's own older post says that no news is left to load.
+    expect(list(view).getByText('새 글 2개')).toBeTruthy()
+    bring(line(view)!)
+    expect(seen()).toBe(300)
+  })
+
+  it('keeps the place while every loaded post is new, until the records end', async () => {
+    seenAt(10)
+    serve(({ after }) => after == null ? { turns: [{ at: 300 }], next: 'page-2' } : { turns: [{ at: 200 }] })
+    const bring = watchScreen()
+    const view = feed()
+    const more = await older(view)
+    expect(list(view).getByText('새 글 1개 이상')).toBeTruthy()
+    bring(more)
+    expect(seen()).toBe(10)
+
+    fireEvent.click(more)
+    await view.findByText('post 200')
+    expect(list(view).getByText('새 글 2개')).toBeTruthy()
+    expect(line(view)).toBeNull()
+    bring(list(view).getByText('남아 있는 기록은 여기까지입니다.'))
+    expect(seen()).toBe(300)
+  })
+
+  it('takes nothing for seen while a phone shows the other pane', async () => {
+    seenAt(100)
+    serve(() => ({ turns: [{ at: 300, cause: schedule('morning') }, { at: 200, cause: schedule('morning') }, { at: 100 }] }))
+    // The stylesheet of a narrow screen hides the pane that is not shown.
+    vi.spyOn(window, 'getComputedStyle').mockImplementation((element) => {
+      const shown = element.closest('.md-split')?.getAttribute('data-pane')
+      const hidden = element.closest('.md-master, .md-detail')?.classList.contains(`md-${shown}`) === false
+      return { visibility: hidden ? 'hidden' : 'visible', getPropertyValue: () => '' } as unknown as CSSStyleDeclaration
+    })
+    const bring = watchScreen()
+    const view = feed()
+    await view.findByText('post 300')
+    const mark = line(view)!
+    fireEvent.click(list(view).getByRole('button', { name: /타래 보기/ }))
+    expect(texts(side(view))).toEqual(['post 200', 'post 300'])
+    bring(mark)
+    expect(seen()).toBe(100)
+
+    fireEvent.click(view.getByRole('button', { name: '최신 글' }))
+    bring(mark)
+    expect(seen()).toBe(300)
+  })
+
+  it('lets the reader drop the news without scrolling through it', async () => {
+    seenAt(100)
+    serve(() => ({ turns: [{ at: 300 }, { at: 100 }] }))
+    const view = feed()
+    await view.findByText('post 300')
+    fireEvent.click(view.getByRole('button', { name: '모두 본 것으로' }))
+    expect(line(view)).toBeNull()
+    expect(seen()).toBe(300)
+  })
+
+  it('leaves the place alone when another tab got further', async () => {
+    seenAt(100)
+    serve(() => ({ turns: [{ at: 200 }, { at: 100 }] }))
+    const view = feed()
+    await view.findByText('post 200')
+    seenAt(300)
+    fireEvent.click(view.getByRole('button', { name: '모두 본 것으로' }))
+    expect(seen()).toBe(300)
+  })
+
+  it('says when the browser does not keep the place', async () => {
+    vi.stubGlobal('localStorage', { getItem: () => null, setItem: () => { throw new Error('full') } })
+    serve(() => ({ turns: [{ at: 100 }] }))
+    const view = feed()
+    await view.findByText('이 기기에 읽은 곳을 저장하지 못했습니다.')
+  })
+
+  it.each([
+    ['at the first new post', 150, /^여기까지 봤습니다/],
+    ['at its last post when none is new', 300, /post 300/],
+    ['at its top when all are new', 50, null],
+  ])('opens a thread %s', async (_where, place, expected) => {
+    seenAt(place)
+    serve(() => ({ turns: [300, 200, 100].map(at => ({ at, cause: schedule('morning') })) }))
+    const shown: (string | null)[] = []
+    vi.spyOn(Element.prototype, 'scrollIntoView').mockImplementation(function (this: Element) { shown.push(this.textContent) })
+    const view = feed()
+    await view.findByText('post 300')
+    fireEvent.click(list(view).getByRole('button', { name: /타래 보기/ }))
+    expect(texts(side(view))).toEqual(['post 100', 'post 200', 'post 300'])
+    // It scrolls in the frame after the one that drew it.
+    await act(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(undefined)))))
+    if (expected === null) expect(shown).toEqual([])
+    else expect(shown).toEqual([expect.stringMatching(expected)])
+  })
+
+  it('adds older posts to the threads they belong to, and keeps the list when that read fails', async () => {
+    let broken = true
+    const asked = serve(({ after }) => {
+      if (after == null) return { turns: [{ at: 300, cause: schedule('morning') }], next: 'page-2' }
+      return broken ? Response.json({ errors: [{ message: 'ledger busy' }] }) : { turns: [{ at: 200, cause: schedule('morning') }, { at: 100 }] }
+    })
+    const view = feed()
+    fireEvent.click(await older(view))
+    expect((await list(view).findByRole('alert')).textContent).toContain('ledger busy')
+    expect(texts(list(view))).toEqual(['post 300'])
+
+    broken = false
+    fireEvent.click(await older(view))
+    await view.findByText('post 100')
+    expect(asked.map(({ after }) => after ?? null)).toEqual([null, 'page-2', 'page-2'])
+    expect(texts(list(view))).toEqual(['post 300', 'post 100'])
+    expect(view.queryByRole('button', { name: '이전 글 더 보기' })).toBeNull()
+    fireEvent.click(list(view).getByRole('button', { name: /타래 보기/ }))
+    expect(texts(side(view))).toEqual(['post 200', 'post 300'])
+  })
+
+  it('names every Keeper whose records a loaded page did not read, until the list is read again', async () => {
+    serve(({ after }) => after == null
+      ? { turns: [{ at: 300 }], next: 'page-2', unread: [['gamma', 'bad line'], ['gamma', 'bad catalog']] }
+      : { turns: [{ at: 200 }], unread: [['delta', 'bad row']] })
+    const view = feed()
+    const more = await older(view)
+    expect(view.getByText('기록을 다 읽지 못한 Keeper 1명')).toBeTruthy()
+    fireEvent.click(more)
+    await view.findByText('post 200')
+    expect(view.getByText('기록을 다 읽지 못한 Keeper 2명')).toBeTruthy()
+    expect(view.getByText(/bad line · bad catalog/)).toBeTruthy()
+
+    reread(view)
+    await view.findByText('기록을 다 읽지 못한 Keeper 1명')
+    expect(texts(list(view))).toEqual(['post 300'])
+  })
+
+  it('reads one Keeper from the server when it is picked', async () => {
+    const asked = serve(({ keepers }) => keepers?.[0] === 'beta'
+      ? { turns: [{ at: 200, keeper: 'beta' }, { at: 50, keeper: 'beta' }] }
+      : { turns: [{ at: 300 }, { at: 200, keeper: 'beta' }] })
+    const view = feed({ connected: ['alpha', 'beta', 'quiet'] })
+    await view.findByText('post 300')
+    const faces = () => within(view.getByRole('group', { name: 'Keeper 고르기' })).getAllByRole('button').map(node => node.textContent)
+    const beta = () => within(view.getByRole('group', { name: 'Keeper 고르기' })).getByRole('button', { name: /beta/ })
+    const before = faces()
+    beta().focus()
+    fireEvent.click(beta())
+    await view.findByText('post 50')
+    // The row is drawn anew, and a reader on the keyboard goes on from the same face.
+    expect(document.activeElement).toBe(beta())
+    expect(texts(list(view))).toEqual(['post 200', 'post 50'])
+    expect(faces()).toEqual(before)
+    // One Keeper's posts do not tell how far the reader got in everyone's.
+    expect(seen()).toBe(300)
+
+    fireEvent.click(within(view.getByRole('group', { name: 'Keeper 고르기' })).getByRole('button', { pressed: true }))
+    await view.findByText('post 300')
+    expect(asked.map(({ keepers }) => keepers ?? null)).toEqual([null, ['beta'], null])
+  })
+
+  it('says how far it looked when a page holds no post, and reads on from there', async () => {
+    const asked = serve(({ after }) => after == null
+      ? { turns: [], next: 'before-the-quiet-hours', lookedBackTo: 100 } : { turns: [{ at: 50 }] })
+    const view = feed()
+    const more = await older(view)
+    expect(list(view).getByText(/까지 살펴봤습니다\.$/)).toBeTruthy()
+    fireEvent.click(more)
+    await view.findByText('post 50')
+    expect(asked.at(-1)?.after).toBe('before-the-quiet-hours')
+  })
+
+  it('keeps the posts it has when reading the newest again fails', async () => {
+    let down = false
+    serve(() => down ? Response.json({ errors: [{ message: 'not now' }] }) : { turns: [{ at: 100 }] })
+    const view = feed()
+    await view.findByText('post 100')
+    down = true
+    reread(view)
+    expect((await view.findByRole('alert')).textContent).toContain('not now')
+    expect(texts(list(view))).toEqual(['post 100'])
+    down = false
+    reread(view)
+    await waitFor(() => expect(view.queryByRole('alert')).toBeNull())
+  })
+
+  it('says how many calls were put to an approval', async () => {
+    serve(() => ({ turns: [{ at: 100, held: 1 }] }))
+    const view = feed()
+    expect(await view.findByText('승인 요청 1번')).toBeTruthy()
+  })
+
+  it('names a cause and an ending that only a newer server knows', async () => {
+    serve(() => ({ turns: [{ at: 100, cause: { ...direct, kind: 'FULL_MOON' }, outcome: 'EVAPORATED' }] }))
+    const view = feed()
+    await view.findByText('post 100')
+    expect(view.getByText('이 화면이 모르는 이유 (FULL_MOON)')).toBeTruthy()
+    expect(view.getByText('이 화면이 모르는 끝 (EVAPORATED)')).toBeTruthy()
+  })
+
+  it.each([
+    ['the newest page', reread],
+    ['an older page', async (view: View) => { fireEvent.click(await older(view)) }],
+  ])('takes the posts away when the session may no longer read %s', async (_what, readAgain) => {
+    let allowed = true
+    serve(() => allowed ? { turns: [{ at: 100 }], next: 'page-2' } : Response.json({}, { status: 403 }))
+    const view = feed()
+    await view.findByText('post 100')
+    allowed = false
+    await readAgain(view)
+    await view.findByRole('alert')
+    expect(view.queryByText('post 100')).toBeNull()
+  })
+})
+
+describe('connector timeline links', () => {
+  const target = (path: string) => connectorTimelineTarget(resolveRoute(path).query)
+
+  it('opens the feed first, and the records for a link that names some', () => {
+    const links: Readonly<Record<ConnectorTimelineTarget['kind'], ConnectorTimelineTarget>> = {
+      records: { kind: 'records' },
+      turn: { kind: 'turn', keeper: 'alpha', from: 1_766_000_000.25, until: 1_766_000_060.5 },
+      service: { kind: 'service', service: 'tracker', keeper: 'alpha' },
+      tools: { kind: 'tools', keeper: 'alpha' },
+      webhook: { kind: 'webhook', installation: 'door', binding: 'bell' },
+      receipt: { kind: 'receipt', id: 'r-1' },
+      patch: { kind: 'patch', id: 'p-1' },
+      task: { kind: 'task', id: 'task-1' },
+      goal: { kind: 'goal', id: 'goal-1' },
+    }
+    for (const personal of [false, true]) {
+      expect(target(connectorTimelinePath(undefined, personal))).toBeUndefined()
+      for (const link of Object.values(links)) expect(target(connectorTimelinePath(link, personal))).toEqual(link)
+    }
+  })
+})

@@ -18,6 +18,7 @@ import { releaseAllViewStreams } from '../../core/view-stream-slot'
 import { currentRoute, resetRouterForTests } from '../../routes/router'
 import { connectorTimelinePath } from '../../routes/paths'
 import { makeSignedInSession } from '../../test-support/auth-session'
+import { renderInShell } from '../../test-support/relay-shell'
 import { RoutedScreen } from '../../test-support/routed-screen'
 import { loadTaskSources } from '../work/task-sources'
 import { recentRange, timelinePreferenceKey } from './connector-timeline-preferences'
@@ -38,6 +39,7 @@ vi.mock(import('./keeper-identity-connections'), async original => ({
 
 const github: IdentityConnection = { providerId: 'github', providerLabel: 'GitHub', state: { kind: 'on' } }
 const notion: IdentityConnection = { providerId: 'notion', providerLabel: 'Notion', state: { kind: 'off' } }
+const records = connectorTimelinePath({ kind: 'records' })
 const operator = { kind: 'operator' }
 const keepers = [
   { name: 'studio', ownership: operator },
@@ -223,7 +225,7 @@ describe('Keeper workspace connector timeline', () => {
 
   it('narrows the timeline to the Keeper and period a summary names', async () => {
     const { periods } = network({ extra: summaryAnswer })
-    resetRouterForTests('/keepers?view=connectors')
+    resetRouterForTests(records)
     const view = render(html`<${route} />`)
     await view.findByText('#1 · studio revision')
     fireEvent.click(view.getByRole('button', { name: '요약' }))
@@ -247,7 +249,7 @@ describe('Keeper workspace connector timeline', () => {
       compact: false, webhooks: 'hidden', filters: { from: '2026-01-01', to: '2026-01-02', hour: 3 },
     }))
     network({ extra: summaryAnswer })
-    resetRouterForTests('/keepers?view=connectors')
+    resetRouterForTests(records)
     const view = render(html`<${route} />`)
     await view.findByRole('button', { name: /^03:00.* 필터 해제$/ })
     fireEvent.click(view.getByRole('button', { name: '요약' }))
@@ -302,7 +304,7 @@ describe('Keeper workspace connector timeline', () => {
       }
       return undefined
     } })
-    resetRouterForTests('/keepers?view=connectors')
+    resetRouterForTests(records)
     const view = render(html`<${route} />`)
     const send = await view.findByRole('button', { name: '답변 보내기' })
     expect(view.queryByText(/다른 사람의 질문/)).toBeNull()
@@ -368,7 +370,7 @@ describe('Keeper workspace connector timeline', () => {
     network({ extra: url => url.pathname === '/api/v1/external-activity/decisions'
       ? Response.json({ schema: 'masc.tool_decisions.v1', next: null, entries: [stopped] })
       : undefined })
-    resetRouterForTests('/keepers?view=connectors')
+    resetRouterForTests(records)
     const view = render(html`<${route} />`)
     await view.findByText('권한 재확인 중 실행 중단 · 이전 결정은 재사용 불가')
     expect(view.queryByRole('button', { name: '이번만 승인' })).toBeNull()
@@ -395,7 +397,7 @@ describe('Keeper workspace connector timeline', () => {
       }
       return undefined
     } })
-    resetRouterForTests('/keepers?view=connectors')
+    resetRouterForTests(records)
     const view = render(html`<${route} />`)
     await view.findByText('이번 호출 승인')
     expect(view.queryByRole('button', { name: '이번만 승인' })).toBeNull()
@@ -465,7 +467,7 @@ describe('Keeper workspace connector timeline', () => {
       extra: url => url.searchParams.get('operationName') === 'ConnectorQuestionsQuery'
         ? asksResponse(ask, { ...ask, askId: 'older', askedAt: 350, questions: [{ ...question, header: '이전 일정' }] }) : undefined,
     })
-    resetRouterForTests('/keepers?view=connectors')
+    resetRouterForTests(records)
     const view = render(html`<${route} />`)
     await view.findByRole('button', { name: /응답 대기 2/ })
     fireEvent.change(view.getByLabelText('열 나누기'), { target: { value: 'keeper' } })
@@ -485,7 +487,7 @@ describe('Keeper workspace connector timeline', () => {
   it('aligns simultaneous Keepers, carries the draft across layouts, and stores only the view', async () => {
     network({ extra: url => url.searchParams.get('operationName') === 'ConnectorQuestionsQuery'
       ? asksResponse(ask, { ...ask, askId: 'parallel', keeper: 'art' }) : undefined })
-    resetRouterForTests('/keepers?view=connectors')
+    resetRouterForTests(records)
     const view = render(html`<${route} />`)
     const first = await view.findByRole('article', { name: /unattached · AskUser/ })
     fireEvent.click(within(first).getByRole('button', { name: '인천' }))
@@ -721,7 +723,7 @@ describe('Keeper workspace connector timeline', () => {
       return activityPage([discord, { ...hook, ts: 400 }], hook.id)
     })
     network({ roster: [{ name: 'unattached', ownership: operator }], activity })
-    resetRouterForTests('/keepers?view=connectors')
+    resetRouterForTests(records)
     const view = render(html`<${route} />`)
     await view.findByText('#product-reviews')
     expect(view.getAllByText('#design')).toHaveLength(1)
@@ -747,7 +749,7 @@ describe('Keeper workspace connector timeline', () => {
         ])
       : activityPage([issue], issue.id))
     network({ roster: [{ name: 'unattached', ownership: operator }], activity })
-    resetRouterForTests('/keepers?view=connectors')
+    resetRouterForTests(records)
     const view = render(html`<${route} />`)
     await view.findByText('#product-reviews')
     expect(view.queryByText('#other-room')).toBeNull()
@@ -764,7 +766,7 @@ describe('Keeper workspace connector timeline', () => {
       return activityPage([newerHook], hook.id)
     })
     network({ roster: [{ name: 'unattached', ownership: operator }], activity })
-    resetRouterForTests('/keepers?view=connectors')
+    resetRouterForTests(records)
     const view = render(html`<${route} />`)
     await view.findByText('HTTP 202')
     expect(view.queryByRole('button', { name: 'Slack만 보기' })).toBeNull()
@@ -799,7 +801,7 @@ describe('Keeper workspace connector timeline', () => {
       return Response.json({}, { status: 503 })
     })
     network({ roster: [{ name: 'unattached', ownership: operator }], activity })
-    resetRouterForTests('/keepers?view=connectors')
+    resetRouterForTests(records)
     const view = render(html`<${route} />`)
     await view.findByText('#fresh')
     const more = () => view.getByRole('button', { name: '이전 수발신 더 보기' })
@@ -862,7 +864,7 @@ describe('Keeper workspace connector timeline', () => {
     }))
     const activity = vi.fn(() => activityPage([hook], hook.id))
     network({ roster: [{ name: 'unattached', ownership: operator }], activity })
-    resetRouterForTests('/keepers?view=connectors')
+    resetRouterForTests(records)
     const view = render(html`<${route} />`)
     await view.findByText('수발신 1건')
     expect(view.container.querySelector('.ct-empty')?.textContent).not.toContain('이전 수발신')
@@ -917,7 +919,7 @@ describe('Keeper workspace connector timeline', () => {
     expect(selected.closest('article')?.textContent).toContain('product-reviews')
     expect(activity.mock.calls.map(([url]) => url.search)).toEqual(['?from_id=' + incoming.id])
     expect(view.queryByRole('button', { name: '작업별 보기' })).toBeNull()
-    expect(view.getByRole('link', { name: '내 타임라인으로' }).getAttribute('href')).toBe('#/keepers?view=connectors')
+    expect(view.getByRole('link', { name: '내 타임라인으로' }).getAttribute('href')).toBe('#' + records)
     fireEvent.click(view.getByRole('button', { name: '이전 수발신 더 보기' }))
     const link = await view.findByRole('link', { name: /Slack · .*부터 수발신 보기/ })
     expect(link.getAttribute('href')).toBe('#/keepers?view=connectors&receipt=' + cursor)
@@ -1044,7 +1046,7 @@ describe('Keeper workspace connector timeline', () => {
     fireEvent.click(view.getByRole('button', { name: '발신' }))
     fireEvent.change(view.getByRole('searchbox', { name: '수발신 검색' }), { target: { value: 'deploy' } })
     expect(JSON.parse(window.localStorage.getItem(key)!)).toEqual(saved)
-    act(() => resetRouterForTests(connectorTimelinePath()))
+    act(() => resetRouterForTests(records))
     await view.findByText('#product-reviews')
     expect(activity.mock.calls.at(-1)?.[0].searchParams.get('webhooks')).toBe('hidden')
     expect(view.getByRole('button', { name: 'Slack 필터 해제' })).toBeTruthy()
@@ -1089,7 +1091,7 @@ describe('Keeper workspace connector timeline', () => {
     expect(reads.map(url => url.pathname)).toEqual(['/api/v1/external-activity/mine'])
     expect(view.getByRole('link', { name: /Slack · .*부터 수발신 보기/ }).getAttribute('href'))
       .toBe('#/keepers?view=connectors&receipt=' + '7'.repeat(64) + '&scope=personal')
-    expect(view.getByRole('link', { name: '내 타임라인으로' }).getAttribute('href')).toBe('#/keepers?view=connectors&scope=personal')
+    expect(view.getByRole('link', { name: '내 타임라인으로' }).getAttribute('href')).toBe('#' + records + '&scope=personal')
     expect(view.queryByRole('button', { name: '연결 추가' })).toBeNull()
   })
 
@@ -1118,7 +1120,7 @@ describe('Keeper workspace connector timeline', () => {
       }, { status: 409 })
       return undefined
     } })
-    resetRouterForTests('/keepers?view=connectors')
+    resetRouterForTests(records)
     const view = render(html`<${route} />`)
     await view.findByText(/내 질문/)
     expect(view.queryByLabelText('원문 전용 호출 표시')).toBeNull()
@@ -1181,7 +1183,7 @@ describe('Keeper workspace connector timeline', () => {
       }
       return undefined
     } })
-    resetRouterForTests('/keepers?view=connectors')
+    resetRouterForTests(records)
     const view = render(html`<${route} />`)
     await view.findByText('PR 조회')
     fireEvent.click(view.getByRole('button', { name: '요약' }))
@@ -1219,7 +1221,7 @@ describe('Keeper workspace connector timeline', () => {
         { ...label, approval_id: 'other', keeper: 'art' }, { ...label, approval_id: 'multiple' },
         { ...label, approval_id: 'multiple', remote_name: 'another_tool' }],
     }) : undefined })
-    resetRouterForTests('/keepers?view=connectors')
+    resetRouterForTests(records)
     const view = render(html`<${route} />`)
     const detached = await view.findByRole('article', { name: /unattached · Gate · slack_post_message/ })
     expect(within(detached).getByText('Slack · 메시지 보내기')).toBeTruthy()
@@ -1262,7 +1264,7 @@ describe('Keeper workspace connector timeline', () => {
       }
       return undefined
     } })
-    resetRouterForTests('/keepers?view=connectors')
+    resetRouterForTests(records)
     const view = render(html`<${route} />`)
     const attached = { name: /studio · GitHub · 도구 승인/ }
     const other = { name: /unattached · 도구 승인/ }
@@ -1308,7 +1310,7 @@ describe('Keeper workspace connector timeline', () => {
       }
       return undefined
     } })
-    resetRouterForTests('/keepers?view=connectors')
+    resetRouterForTests(records)
     const view = render(html`<${route} />`)
     const tool = within(await view.findByRole('article', { name: /art · 도구 승인/ }))
     expect(view.container.textContent).not.toContain('do-not-print')
@@ -1331,7 +1333,7 @@ describe('Keeper workspace connector timeline', () => {
     network({ extra: url => url.searchParams.get('operationName') === 'ConnectorQuestionsQuery'
       ? asksResponse(ask, { ...ask, askId: 'bad', context: 'unknown', resolution: { __typename: 'KeeperAskOpen', open: false } })
       : undefined })
-    resetRouterForTests('/keepers?view=connectors')
+    resetRouterForTests(records)
     const view = render(html`<${route} />`)
     await view.findByText(/주말 여행/)
     expect(view.queryByText('unknown')).toBeNull()
@@ -1342,7 +1344,7 @@ describe('Keeper workspace connector timeline', () => {
 
   it('separates chat, webhook and device routes and only offers tool settings for operator Keepers', async () => {
     const { calls } = network()
-    resetRouterForTests('/keepers?view=connectors')
+    resetRouterForTests(records)
     const view = render(html`<${route} />`)
     await view.findByText('#1 · studio revision')
     const add = view.getByRole('button', { name: '연결 추가' })
@@ -1376,7 +1378,7 @@ describe('Keeper workspace connector timeline', () => {
       ],
     }))
     network({ catalog })
-    resetRouterForTests('/keepers?view=connectors&setup=add')
+    resetRouterForTests(records + '&setup=add')
     const view = render(html`<${route} />`)
     const search = await view.findByRole('searchbox', { name: '연결 검색' }, { timeout: 5000 })
     fireEvent.change(search, { target: { value: 'doc' } })
@@ -1407,7 +1409,7 @@ describe('Keeper workspace connector timeline', () => {
         { provider: 'gmail', provider_label: 'Gmail', keywords: ['구글', '메일'], attached: false },
       ],
     }) })
-    resetRouterForTests('/keepers?view=connectors&setup=add')
+    resetRouterForTests(records + '&setup=add')
     const view = render(html`<${route} />`)
     const search = await view.findByRole('searchbox', { name: '연결 검색' }, { timeout: 5000 })
     fireEvent.change(search, { target: { value: '캘린더' } })
@@ -1420,13 +1422,24 @@ describe('Keeper workspace connector timeline', () => {
     expect(view.getByRole('link', { name: 'Google Calendar 설정' })).not.toBeNull()
   })
 
+  it('shows the calls of one turn, read from the server by its period, and refuses a link whose period is empty', async () => {
+    const { periods } = network()
+    resetRouterForTests(connectorTimelinePath({ kind: 'turn', keeper: 'studio', from: 100.25, until: 160.5 }))
+    const view = render(html`<${route} />`)
+    await view.findByText('#1 · studio revision')
+    await waitFor(() => expect(periods).toContain('studio:100.25-160.5'))
+    expect(view.getAllByRole('article').map(row => row.getAttribute('aria-label'))).toEqual(['studio · GitHub · PR 조회'])
+    act(() => resetRouterForTests(connectorTimelinePath({ kind: 'turn', keeper: 'studio', from: 160.5, until: 100.25 })))
+    await view.findByText(/턴 기록 링크가 올바르지 않습니다/)
+  })
+
   it('looks up first connections only for the selected Keeper and retires results on switch', async () => {
     vi.mocked(readKeeperIdentityConnections).mockReturnValue(observedValue({ byKeeper: new Map() }))
     const catalog = vi.fn((url: URL) => Response.json({ providers: url.searchParams.get('keeper') === 'art'
       ? [{ provider: 'slack', provider_label: 'Slack', attached: false }]
       : [{ provider: 'googledrive', provider_label: 'Google Drive', attached: false }] }))
     network({ catalog })
-    resetRouterForTests('/keepers?view=connectors')
+    resetRouterForTests(records)
     const view = render(html`<${route} />`)
     fireEvent.click(await view.findByRole('button', { name: '연결 추가' }))
     const search = await view.findByRole('searchbox', { name: '연결 검색' }, { timeout: 5000 })
@@ -1485,7 +1498,7 @@ describe('Keeper workspace connector timeline', () => {
   it('keeps the timeline readable without offering setup in a shared read-only session', async () => {
     authSession.value = makeSignedInSession({ role: 'admin', contentAccess: 'shared_read_only' })
     network({ activity: () => activityPage([hook]) })
-    resetRouterForTests('/keepers?view=connectors&setup=add')
+    resetRouterForTests(records + '&setup=add')
     const view = render(html`<${route} />`)
     await view.findByText('HTTP 202')
     expect(view.queryByRole('dialog')).toBeNull()
@@ -1500,7 +1513,7 @@ describe('Keeper workspace connector timeline', () => {
         kind: 'reply', state: 'unconfirmed', label: 'graphics' },
     ]))
     const { calls, originals } = network({ activity })
-    resetRouterForTests('/keepers?view=connectors')
+    resetRouterForTests(records)
     const view = render(html`<${route} />`)
     await view.findByText('#1 · studio revision')
     await view.findByText('HTTP 202')
@@ -1531,7 +1544,7 @@ describe('Keeper workspace connector timeline', () => {
       attachments: [{ name: null, media_type: 'image/png', bytes: 68 }] }
     const activity = vi.fn(() => activityPage([{ ...incoming, message: shown }]))
     network({ activity })
-    resetRouterForTests('/keepers?view=connectors')
+    resetRouterForTests(records)
     const view = render(html`<${route} />`)
     const chip = await view.findByText('이름 없는 파일')
     const row = chip.closest('article')!
@@ -1551,7 +1564,7 @@ describe('Keeper workspace connector timeline', () => {
       { ...incoming, id: 'e'.repeat(64), ts: 310 },
     ]))
     network({ activity })
-    resetRouterForTests('/keepers?view=connectors')
+    resetRouterForTests(records)
     const view = render(html`<${route} />`)
     const text = await view.findByText('<b>시안</b> 확인 부탁해요…')
     const line = (article: Element) => article.querySelector('.ct-message')?.textContent?.replaceAll(/\s+/g, ' ').trim()
@@ -1575,7 +1588,7 @@ describe('Keeper workspace connector timeline', () => {
       { ...post, id: 'e'.repeat(64), ts: 310, kind: 'reply', message: { ...shown, text: '제가 대신 답해요', writer: 'operator' } },
     ]))
     network({ activity })
-    resetRouterForTests('/keepers?view=connectors')
+    resetRouterForTests(records)
     const view = render(html`<${route} />`)
     await view.findByText('악보와 그림이에요')
     const flat = (node: Element | null | undefined) => node?.textContent?.replaceAll(/\s+/g, ' ').trim()
@@ -1596,7 +1609,7 @@ describe('Keeper workspace connector timeline', () => {
       { ...incoming, id: 'c'.repeat(64) },
     ]))
     network({ activity })
-    resetRouterForTests('/keepers?view=connectors')
+    resetRouterForTests(records)
     const view = render(html`<${route} />`)
     const search = await view.findByRole('searchbox', { name: /Keeper, 서비스/ })
     await view.findByText('T2')
@@ -1614,7 +1627,7 @@ describe('Keeper workspace connector timeline', () => {
       { ...incoming, ts: new Date(2026, 11, 13, 0, 5).getTime() / 1000 },
     ]))
     network({ roster: [{ name: 'unattached', ownership: operator }], activity })
-    resetRouterForTests('/keepers?view=connectors')
+    resetRouterForTests(records)
     const view = render(html`<${route} />`)
     const overview = await view.findByRole('button', { name: '시간대별 활동 열기' })
     fireEvent.click(overview)
@@ -1639,7 +1652,7 @@ describe('Keeper workspace connector timeline', () => {
     let release!: () => void
     const hold = new Promise<void>(resolve => { release = resolve })
     const { originals } = network({ activity, hold })
-    resetRouterForTests('/keepers?view=connectors')
+    resetRouterForTests(records)
     const view = render(html`<${route} />`)
     const click = (name: string) => fireEvent.click(view.getByRole('button', { name }))
     await view.findByText('T10')
@@ -1677,7 +1690,7 @@ describe('Keeper workspace connector timeline', () => {
       })),
     } } }))
     network({ patchbay })
-    resetRouterForTests('/keepers?view=connectors')
+    resetRouterForTests(records)
     const view = render(html`<${route} />`)
     const clear = () => view.queryByRole('button', { name: 'Keeper 필터 해제' })
     await waitFor(() => expect(clear()).not.toBeNull())
@@ -1730,7 +1743,7 @@ describe('Keeper workspace connector timeline', () => {
           fromJack: 'domain:tasks.out.task_done', toJack: 'keeper:studio.in.inbox', passage: null }] }],
       } } }),
     })
-    resetRouterForTests('/keepers?view=connectors')
+    resetRouterForTests(records)
     const view = render(html`<${route} />`)
     await view.findByRole('link', { name: 'audio 패치 열기' })
     fireEvent.change(view.getByRole('combobox', { name: '패치베이 표시' }), { target: { value: 'hidden' } })
@@ -1747,7 +1760,7 @@ describe('Keeper workspace connector timeline', () => {
     window.localStorage.setItem(key, JSON.stringify({
       compact: false, webhooks: 'all', patches: 'hidden', filters: { services: ['patchbay'] },
     }))
-    resetRouterForTests('/keepers?view=connectors')
+    resetRouterForTests(records)
     const byService = render(html`<${route} />`)
     fireEvent.click(await byService.findByRole('button', { name: '패치베이 모두로 변경' }))
     await byService.findByRole('link', { name: 'audio 패치 열기' })
@@ -1757,7 +1770,7 @@ describe('Keeper workspace connector timeline', () => {
     window.localStorage.setItem(key, JSON.stringify({
       compact: false, webhooks: 'all', patches: 'hidden', filters: { keepers: ['studio'], flow: 'patch' },
     }))
-    resetRouterForTests('/keepers?view=connectors')
+    resetRouterForTests(records)
     const byKeeper = render(html`<${route} />`)
     fireEvent.click(await byKeeper.findByRole('button', { name: '패치베이 모두로 변경' }))
     await byKeeper.findByRole('button', { name: 'Keeper 필터 해제' })
@@ -1773,7 +1786,7 @@ describe('Keeper workspace connector timeline', () => {
   it('hides untemplated tool calls by the saved choice, explains hidden matches, and reveals them on a tools link', async () => {
     const key = timelinePreferenceKey(authSession.value)!
     network({ activity: () => activityPage([incoming]) })
-    resetRouterForTests('/keepers?view=connectors')
+    resetRouterForTests(records)
     const view = render(html`<${route} />`)
     await view.findByText('#1 · art revision')
     expect(view.getByRole('article', { name: 'art · Notion · misc' })).toBeTruthy()
@@ -1818,7 +1831,7 @@ describe('Keeper workspace connector timeline', () => {
       ],
     } } }))
     network({ activity: () => activityPage([incoming, hook]), patchbay })
-    resetRouterForTests('/keepers?view=connectors')
+    resetRouterForTests(records)
     const view = render(html`<${route} />`)
     const article = (text: string) => view.getByText(text).closest('article')
     await view.findByText('받는 쪽이 거절함 · 2건')
@@ -1853,7 +1866,7 @@ describe('Keeper workspace connector timeline', () => {
       }] }],
     } } }))
     network({ roster: [], activity: () => activityPage([hook]), patchbay })
-    resetRouterForTests('/keepers?view=connectors')
+    resetRouterForTests(records)
     const view = render(html`<${route} />`)
     await view.findByText('HTTP 202')
     await view.findByText('받는 쪽이 거절함 · 1건')
@@ -1889,7 +1902,7 @@ describe('Keeper workspace connector timeline', () => {
           cables: [{ id: 'red', lastFiredAt: i + 5, fromJack: 'domain:tasks.out.task_done', toJack: 'keeper:studio.in.inbox' }],
         })),
       } } }) })
-    resetRouterForTests('/keepers?view=connectors')
+    resetRouterForTests(records)
     const view = render(html`<${route} />`)
     await view.findByText('HTTP 202')
     fireEvent.click(view.getByRole('button', { name: '범위' }))
@@ -1914,7 +1927,7 @@ describe('Keeper workspace connector timeline', () => {
         },
       }] }],
     } } }) })
-    resetRouterForTests('/keepers?view=connectors')
+    resetRouterForTests(records)
     const view = render(html`<${route} />`)
     await view.findByText('받는 쪽이 거절함 · 1건')
     const times = view.getAllByRole('article').map(row => row.querySelector('time')?.getAttribute('datetime'))
@@ -1929,7 +1942,7 @@ describe('Keeper workspace connector timeline', () => {
         refusedPatches: [], passageRecord: { readError: 'unreadable', unreadQueues: [] }, patches: [],
       } } }))
     network({ activity, patchbay })
-    resetRouterForTests('/keepers?view=connectors')
+    resetRouterForTests(records)
     const view = render(html`<${route} />`)
     await view.findByText('#product-reviews')
     fireEvent.click(await view.findByRole('button', { name: '패치 다시 읽기' }))
@@ -1959,7 +1972,7 @@ describe('Keeper workspace connector timeline', () => {
     fireEvent.click(view.getByRole('button', { name: '필터 초기화' }))
     await waitFor(() => expect(view.getAllByRole('article')).toHaveLength(3))
     expect(activity).toHaveBeenCalledTimes(2)
-    expect(currentRoute.value.query).toEqual({ view: 'connectors' })
+    expect(currentRoute.value.query).toEqual({ view: 'connectors', mode: 'records' })
   })
 
   it('keeps list mode on a link reset without reading tools, and closes expanded rows on the next link', async () => {
@@ -1974,7 +1987,7 @@ describe('Keeper workspace connector timeline', () => {
     fireEvent.click(view.getByRole('button', { name: '목록' }))
     fireEvent.click(view.getByRole('button', { name: '필터 초기화' }))
     await view.findByRole('article', { name: 'art · GitHub · PR 조회' })
-    expect(currentRoute.value.query).toEqual({ view: 'connectors' })
+    expect(currentRoute.value.query).toEqual({ view: 'connectors', mode: 'records' })
     expect(originals).toEqual([])
     expect(view.getByRole('button', { name: '목록' }).getAttribute('aria-pressed')).toBe('true')
 
@@ -1989,7 +2002,7 @@ describe('Keeper workspace connector timeline', () => {
   it.each(['session', 'owners'])('preserves only the display mode when the %s boundary changes for the same account', async boundary => {
     const roster = keepers.slice(0, 2)
     network({ roster })
-    resetRouterForTests('/keepers?view=connectors')
+    resetRouterForTests(records)
     const view = render(html`<${route} />`)
     await view.findByText('#1 · studio revision')
     fireEvent.click(view.getByRole('button', { name: '목록' }))
@@ -2010,7 +2023,7 @@ describe('Keeper workspace connector timeline', () => {
     const roster = [{ name: 'unattached', ownership: operator }]
     const activity = vi.fn(() => activityPage([{ ...incoming, tenant_id: 'T1' }, hook]))
     network({ roster, activity })
-    resetRouterForTests('/keepers?view=connectors')
+    resetRouterForTests(records)
     const view = render(html`<${route} />`)
     fireEvent.click(await view.findByRole('button', { name: 'Slack · T1 범위만 보기' }))
     fireEvent.click(view.getByRole('button', { name: '목록' }))
@@ -2045,7 +2058,7 @@ describe('Keeper workspace connector timeline', () => {
   it.each(['account', 'workspace'])('keeps Webhook visibility local to the %s and releases a direct link back to it', async kind => {
     const activity = vi.fn((url: URL) => activityPage(url.searchParams.has('webhooks') ? [incoming] : [incoming, hook]))
     const { calls } = network({ activity, roster: keepers.filter(k => ['studio', 'unattached'].includes(k.name)) })
-    resetRouterForTests('/keepers?view=connectors')
+    resetRouterForTests(records)
     const view = render(html`<${route} />`)
     await view.findByText('HTTP 202')
     fireEvent.change(view.getByRole('combobox', { name: '웹훅 표시' }), { target: { value: 'hidden' } })
@@ -2073,7 +2086,7 @@ describe('Keeper workspace connector timeline', () => {
   it('never brings a cleared search back from the in-memory view after a link', async () => {
     const roster = [{ name: 'unattached', ownership: operator }]
     network({ roster, activity: () => activityPage([incoming, hook]) })
-    resetRouterForTests('/keepers?view=connectors')
+    resetRouterForTests(records)
     const view = render(html`<${route} />`)
     await view.findByText('#product-reviews')
     const search = () => view.getByRole('searchbox', { name: /Keeper, 서비스/ }) as HTMLInputElement
@@ -2094,7 +2107,7 @@ describe('Keeper workspace connector timeline', () => {
     const activity = vi.fn((url: URL) => activityPage(url.searchParams.has('webhooks') ? [incoming]
       : [incoming, { ...hook, installation: 'exhibition', label: 'github-events' }]))
     network({ roster, activity })
-    resetRouterForTests('/keepers?view=connectors')
+    resetRouterForTests(records)
     const view = render(html`<${route} />`)
     await view.findByText('HTTP 202')
     fireEvent.click(view.getByRole('button', { name: '수신' }))
@@ -2105,7 +2118,7 @@ describe('Keeper workspace connector timeline', () => {
     expect(view.getByText('이 링크를 보는 동안 웹훅을 모두 표시합니다.')).toBeTruthy()
     const name = action === '마지막 칩' ? '웹훅 연결 · exhibition / github-events 필터 해제' : action
     fireEvent.click(view.getByRole('button', { name }))
-    expect(currentRoute.value.query).toEqual({ view: 'connectors' })
+    expect(currentRoute.value.query).toEqual({ view: 'connectors', mode: 'records' })
     await view.findByText('#product-reviews')
     expect(view.queryByText('HTTP 202')).toBeNull()
     expect((view.getByRole('combobox', { name: '웹훅 표시' }) as HTMLSelectElement).value).toBe('hidden')
@@ -2119,7 +2132,7 @@ describe('Keeper workspace connector timeline', () => {
       ? activityPage([incoming], incoming.id)
       : activityPage([incoming, received, hook], hook.id))
     network({ roster: [{ name: 'unattached', ownership: operator }], activity })
-    resetRouterForTests('/keepers?view=connectors')
+    resetRouterForTests(records)
     const view = render(html`<${route} />`)
     fireEvent.click((await view.findAllByRole('button', { name: 'Webhook만 보기' }))[0]!)
     fireEvent.change(view.getByRole('combobox', { name: '작업' }), { target: { value: 'receipt:webhook_in' } })
@@ -2143,7 +2156,7 @@ describe('Keeper workspace connector timeline', () => {
     const activity = vi.fn((url: URL) => url.searchParams.has('webhooks')
       ? activityPage([incoming], incoming.id) : activityPage([incoming, hook], hook.id))
     network({ roster: [{ name: 'unattached', ownership: operator }], activity })
-    resetRouterForTests('/keepers?view=connectors')
+    resetRouterForTests(records)
     const view = render(html`<${route} />`)
     fireEvent.click(await view.findByRole('button', { name: selection }))
     fireEvent.change(view.getByRole('combobox', { name: '웹훅 표시' }), { target: { value: mode } })
@@ -2169,7 +2182,7 @@ describe('Keeper workspace connector timeline', () => {
       ? activityPage([{ ...incoming, id: 'd'.repeat(64), ts: 100 }])
       : activityPage([{ ...incoming, service: 'discord' }], incoming.id)
     network({ roster: [{ name: 'unattached', ownership: operator }], activity })
-    resetRouterForTests('/keepers?view=connectors')
+    resetRouterForTests(records)
     const view = render(html`<${route} />`)
     await view.findByText(/이전 수발신 더 보기로/)
     expect(view.queryByRole('button', { name: '웹훅 모두로 변경' })).toBeNull()
@@ -2185,7 +2198,7 @@ describe('Keeper workspace connector timeline', () => {
       compact: false, webhooks: 'hidden', filters: { scopes: [...absent, tenant] },
     }))
     network({ roster: [{ name: 'unattached', ownership: operator }], activity: () => activityPage([incoming], incoming.id) })
-    resetRouterForTests('/keepers?view=connectors')
+    resetRouterForTests(records)
     const view = render(html`<${route} />`)
     await view.findByText(/이전 수발신 더 보기로/)
     expect(view.queryByRole('button', { name: '웹훅 모두로 변경' })).toBeNull()
@@ -2209,7 +2222,7 @@ describe('Keeper workspace connector timeline', () => {
       return before ? activityPage([problem]) : activityPage([incoming], incoming.id)
     })
     network({ activity, roster: [{ name: 'unattached', ownership: operator }] })
-    resetRouterForTests('/keepers?view=connectors')
+    resetRouterForTests(records)
     const view = render(html`<${route} />`)
     fireEvent.click(await view.findByRole('button', { name: '이전 수발신 더 보기' }))
     await waitFor(() => expect(activity).toHaveBeenCalledTimes(2))
@@ -2253,7 +2266,7 @@ describe('Keeper workspace connector timeline', () => {
     window.localStorage.setItem(key, JSON.stringify({ compact: true, webhooks: 'hidden', filters: { scopes } }))
     network({ githubInput: { repository_full_name: 'team/show' } })
     connectStudio(true)
-    resetRouterForTests('/keepers?view=connectors')
+    resetRouterForTests(records)
     const view = render(html`<${route} />`)
     await view.findByRole('button', { name: 'GitHub · team/show 필터 해제' })
     expect(view.container.querySelectorAll('.ct-row')).toHaveLength(1)
@@ -2269,7 +2282,7 @@ describe('Keeper workspace connector timeline', () => {
     }))
     network({ activity: () => activityPage([{ ...incoming, tenant_id: 'T1' }]) })
     connectStudio(true)
-    resetRouterForTests('/keepers?view=connectors')
+    resetRouterForTests(records)
     const view = render(html`<${route} />`)
     await view.findByText('#product-reviews')
     expect(JSON.parse(window.localStorage.getItem(key)!).filters.scopes).toEqual([project, ...keep])
@@ -2288,7 +2301,7 @@ describe('Keeper workspace connector timeline', () => {
       compact: false, webhooks: 'all', filters: { scopes: [activityScope('tenant', 'studio', 'atlassian').key] },
     }))
     network({ roster: [{ name: 'unattached', ownership: operator }], activity: () => activityPage([incoming], incoming.id) })
-    resetRouterForTests('/keepers?view=connectors')
+    resetRouterForTests(records)
     const view = render(html`<${route} />`)
     await view.findByText('수발신 1건')
     expect(view.container.querySelector('.ct-empty')?.textContent).not.toContain('이전 수발신')
@@ -2297,7 +2310,7 @@ describe('Keeper workspace connector timeline', () => {
   it('does not restore an already retired tool-only filter on return from a link', async () => {
     network({ activity: () => activityPage([hook]) })
     connectStudio(true)
-    resetRouterForTests('/keepers?view=connectors')
+    resetRouterForTests(records)
     const view = render(html`<${route} />`)
     await view.findByText('#1 · studio revision')
     fireEvent.click(view.getByRole('button', { name: 'GitHub만 보기' }))
@@ -2323,7 +2336,7 @@ describe('Keeper workspace connector timeline', () => {
     const midnight = new Date()
     midnight.setHours(0, 0, 0, 0)
     network({ roster: [], activity: () => activityPage([{ ...hook, ts: midnight.getTime() / 1000 }]) })
-    resetRouterForTests('/keepers?view=connectors')
+    resetRouterForTests(records)
     const view = render(html`<${route} />`)
     await view.findByText('HTTP 202')
     fireEvent.click(view.getByRole('button', { name: /^기간/ }))
@@ -2431,7 +2444,7 @@ describe('Keeper workspace connector timeline', () => {
       hook,
     ]))
     network({ activity })
-    resetRouterForTests('/keepers?view=connectors')
+    resetRouterForTests(records)
     const view = render(html`<${route} />`)
     const link = (id: string) => view.getByRole('link', { name: '웹훅 설정 · ' + id + ' / deployed' })
     await view.findByText('HTTP 202')
@@ -2453,7 +2466,7 @@ describe('Keeper workspace connector timeline', () => {
       ? activityPage([{ ...hook, id: 'f'.repeat(64), ts: 10, state: 'unconfirmed', http_status: 503 }])
       : activityPage([hook], hook.id))
     const { calls } = network({ roster: [], activity })
-    resetRouterForTests('/keepers?view=connectors')
+    resetRouterForTests(records)
     const view = render(html`<${route} />`)
     await view.findByText('HTTP 202')
     fireEvent.click(view.getByRole('button', { name: '발신' }))
@@ -2470,7 +2483,7 @@ describe('Keeper workspace connector timeline', () => {
     vi.mocked(readKeeperIdentityConnections).mockReturnValue(observedLoading())
     const activity = vi.fn(() => activityPage([incoming, hook]))
     network({ activity })
-    resetRouterForTests('/keepers?view=connectors')
+    resetRouterForTests(records)
     const view = render(html`<${route} />`)
     await view.findByText('HTTP 202')
     fireEvent.click(view.getByRole('button', { name: '발신' }))
@@ -2492,7 +2505,7 @@ describe('Keeper workspace connector timeline', () => {
     const activity = (url: URL) => url.searchParams.has('before')
       ? activityPage([hook]) : activityPage([incoming], incoming.id)
     network({ roster: [keepers[3]!], activity })
-    resetRouterForTests('/keepers?view=connectors')
+    resetRouterForTests(records)
     const view = render(html`<${route} />`)
     await view.findByText('#product-reviews')
     fireEvent.click(view.getByRole('button', { name: '발신' }))
@@ -2506,7 +2519,7 @@ describe('Keeper workspace connector timeline', () => {
     const activity = vi.fn().mockImplementationOnce(() => activityPage([{ ...hook, http_status: 502 }]))
       .mockImplementation(() => activityPage([incoming]))
     const { calls } = network({ activity })
-    resetRouterForTests('/keepers?view=connectors')
+    resetRouterForTests(records)
     const view = render(html`<${route} />`)
     await view.findByText('#1 · studio revision')
     expect(view.queryByText('HTTP 502')).toBeNull()
@@ -2524,7 +2537,7 @@ describe('Keeper workspace connector timeline', () => {
       .mockImplementationOnce(() => activityPage([incoming], incoming.id))
       .mockImplementation(() => activityPage([hook]))
     const { calls } = network({ activity })
-    resetRouterForTests('/keepers?view=connectors')
+    resetRouterForTests(records)
     const view = render(html`<${route} />`)
     await view.findByText('#product-reviews')
     await view.findByText('#1 · studio revision')
@@ -2547,7 +2560,7 @@ describe('Keeper workspace connector timeline', () => {
     const delayed = new Promise<Response>(resolve => { finish = resolve })
     const activity = vi.fn().mockImplementationOnce(() => delayed).mockImplementation(() => activityPage([hook]))
     network({ activity })
-    resetRouterForTests('/keepers?view=connectors')
+    resetRouterForTests(records)
     const view = render(html`<${route} />`)
     await view.findByText('#1 · studio revision')
     expect(activity).toHaveBeenCalledTimes(1)
@@ -2561,12 +2574,13 @@ describe('Keeper workspace connector timeline', () => {
     expect(view.getByText('HTTP 202')).toBeTruthy()
   })
 
-  it('opens on demand, joins only visible connected Keepers and filters without another history read', async () => {
+  it('opens on demand on the feed, and the records join only visible connected Keepers and filter without another history read', async () => {
     const { calls, originals } = network()
-    const view = render(html`<${route} />`)
-    const open = await view.findByRole('button', { name: '커넥터 타임라인' })
+    const view = renderInShell(html`<${route} />`)
+    fireEvent.click(await view.findByRole('button', { name: '커넥터 타임라인' }))
+    const tab = await view.findByRole('link', { name: '기록' }, { timeout: 4500 })
     expect(calls).toEqual([])
-    fireEvent.click(open)
+    act(() => resetRouterForTests(tab.getAttribute('href')!.slice(1)))
     await view.findByText('#1 · studio revision', {}, { timeout: 4500 })
     expect(view.getByText('#1 · art revision')).toBeTruthy()
     expect(calls.sort()).toEqual(['art', 'offline', 'studio'])
@@ -2602,7 +2616,7 @@ describe('Keeper workspace connector timeline', () => {
     let release!: () => void
     const hold = new Promise<void>(resolve => { release = resolve })
     const { calls } = network({ roster, hold })
-    resetRouterForTests('/keepers?view=connectors')
+    resetRouterForTests(records)
     const view = render(html`<${route} />`)
     fireEvent.click(await view.findByRole('button', { name: 'Keeper' }))
     const choice = view.getByRole('button', { name: 'voice' })
@@ -2634,7 +2648,7 @@ describe('Keeper workspace connector timeline', () => {
       opened.push(keeper)
       return keeper === 'studio' ? studio.response : art.response
     } })
-    resetRouterForTests('/keepers?view=connectors')
+    resetRouterForTests(records)
     const view = render(html`<${route} />`)
     await view.findByText('#1 · studio revision')
     fireEvent.click(view.getByRole('button', { name: '변경 구독' }))
@@ -2682,7 +2696,7 @@ describe('Keeper workspace connector timeline', () => {
 
   it('retains a Keeper filter and the deeper history across a connection switch, but evicts detached results', async () => {
     const { limits, originals } = network({ full: true })
-    resetRouterForTests('/keepers?view=connectors')
+    resetRouterForTests(records)
     const view = render(html`<${route} />`)
     await view.findByText('#1 · studio revision')
     const pane = view.getByRole('region', { name: '워크스페이스 커넥터' })
@@ -2720,7 +2734,7 @@ describe('Keeper workspace connector timeline', () => {
 
   it('keeps partial roster coverage after a single Keeper update and never treats a partial empty list as complete', async () => {
     const { calls } = network({ truncated: true })
-    resetRouterForTests('/keepers?view=connectors')
+    resetRouterForTests(records)
     const view = render(html`<${route} />`)
     await view.findByText('#1 · studio revision')
     await act(async () => { await loadKeeperRosterSource('listing', 'manual', 'studio') })
@@ -2736,7 +2750,7 @@ describe('Keeper workspace connector timeline', () => {
 
   it('drops the previous observer’s results even when names, services, account and execution ids are the same', async () => {
     const { instance, calls } = network()
-    resetRouterForTests('/keepers?view=connectors')
+    resetRouterForTests(records)
     const view = render(html`<${route} />`)
     await view.findByText('#1 · art revision')
     instance.id = 'two'
@@ -2751,7 +2765,7 @@ describe('Keeper workspace connector timeline', () => {
 
   it('does not retain calls on a different account or open a private trail for a worker', async () => {
     const { calls } = network()
-    resetRouterForTests('/keepers?view=connectors')
+    resetRouterForTests(records)
     const view = render(html`<${route} />`)
     await view.findByText('#1 · studio revision')
     const before = calls.length

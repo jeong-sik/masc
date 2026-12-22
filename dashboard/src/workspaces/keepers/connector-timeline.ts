@@ -91,6 +91,7 @@ function timelineEntry(target?: ConnectorTimelineTarget): { filters: TimelineFil
   switch (target?.kind) {
     case 'service': return { filters: { services: [target.service], keepers: target.keeper ? [target.keeper] : [] } }
     case 'tools': return { filters: { flow: 'tool', keepers: [target.keeper] } }
+    case 'turn': return { filters: { flow: 'tool', keepers: [target.keeper], period: { from: target.from, until: target.until } } }
     case 'patch':
     case 'webhook': {
       const scope = target.kind === 'patch' ? activityScope('patch', target.id) : webhookScope(target.installation, target.binding)
@@ -160,9 +161,9 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
     && r.receipt.delivery?.cloudEvent?.occurredAt != null)
   const received = useMemo(() => timeBasis === 'occurred' ? loaded.map(onEventClock) : loaded, [loaded, timeBasis])
   const [entry] = useState(() => timelineEntry(target))
-  // A patch or tools link shows its own records whatever the saved choice.
+  // A patch, tools or turn link shows its own records whatever the saved choice.
   const directPatch = target?.kind === 'patch'
-  const directTools = target?.kind === 'tools'
+  const directTools = target?.kind === 'tools' || target?.kind === 'turn'
   const hidePatches = preferences?.view.patches === 'hidden' && !directPatch
   const hideRawTools = !summaries && preferences?.view.rawTools === 'hidden' && !directTools
   const { rows, hidden, hiddenRawTools } = useMemo(() => {

@@ -58,13 +58,10 @@ let scalar_line ~key ~value =
   Printf.sprintf "%s = \"%s\"" (render_key key) (escape_string value)
 ;;
 
-(* Multi-line array block: [key = \[], one indented quoted element per line, then
-   a closing []]. Mirrors the checked-in runtime.toml panel layout. *)
-let multiline_array_lines ~key ~values =
-  let elements =
-    List.map (fun value -> Printf.sprintf "  \"%s\"," (escape_string value)) values
-  in
-  (Printf.sprintf "%s = [" (render_key key) :: elements) @ [ "]" ]
+(* Multi-line array block: [key = \[], one indented element per line, then a
+   closing []]. Mirrors the checked-in runtime.toml panel layout. *)
+let multiline_array_lines ~key elements =
+  (Printf.sprintf "%s = [" (render_key key) :: List.map (Printf.sprintf "  %s,") elements) @ [ "]" ]
 ;;
 
 let split_lines content =
@@ -1401,8 +1398,7 @@ let edit_table_float content ~path ~key ~value =
    The span ends where the scanner says the value closes, rather than at the
    first closing bracket outside a comment: a bracket can also sit inside a
    string element. *)
-let replace_or_append_multiline_array section_lines ~table ~headers ~key ~values =
-  let block = multiline_array_lines ~key ~values in
+let replace_or_append_multiline_array section_lines ~table ~headers ~key ~block =
   let append_comment comment lines =
     if String.equal comment "" then lines
     else
@@ -1423,14 +1419,26 @@ let replace_or_append_multiline_array section_lines ~table ~headers ~key ~values
        Ok (before @ append_comment comment block @ after))
 ;;
 
-let edit_table_multiline_array content ~path ~key ~values =
+let edit_table_elements content ~path ~key elements =
   let table = path_segments path in
+  let block = multiline_array_lines ~key elements in
   let append_table lines =
-    append_table_section lines ~table ~key
-      ~section:(Printf.sprintf "[%s]" path :: multiline_array_lines ~key ~values)
+    append_table_section lines ~table ~key ~section:(Printf.sprintf "[%s]" path :: block)
   in
   with_table content ~path ~on_missing:append_table ~edit:(fun ~lines section ->
-    replace_or_append_multiline_array section ~table ~headers:lines ~key ~values)
+    replace_or_append_multiline_array section ~table ~headers:lines ~key ~block)
+;;
+
+let edit_table_multiline_array content ~path ~key ~values =
+  edit_table_elements content ~path ~key (List.map basic_string values)
+;;
+
+let row_text fields =
+  "{ " ^ String.concat ", " (List.map (fun (key, value) -> value_line ~key ~value) fields) ^ " }"
+;;
+
+let edit_table_rows content ~path ~key ~rows =
+  edit_table_elements content ~path ~key (List.map row_text rows)
 ;;
 
 (* ── array-of-tables entries ───────────────────────────────────────────── *)

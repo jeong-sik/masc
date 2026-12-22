@@ -274,6 +274,7 @@ val submit_pending :
   (pending_submission, storage_error) result
 
 type resolve_error =
+  | Human_resolution_required of string
   | Not_found of string
   | Already_resolved of string
   | Delivery_failed of

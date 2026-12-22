@@ -516,6 +516,8 @@ let dashboard_gate_resolve_http_json ?workspace_config ~base_path ~created_by ~(
                          Keeper_approval.Audit.receipt_to_yojson
                          result.audit_receipts) )
                 ])
+        | Error (Keeper_approval_queue.Human_resolution_required _ as err) ->
+          Error (Bad_request (Keeper_approval_queue.resolve_error_to_string err))
         | Error (Keeper_approval_queue.Delivery_failed _ as err) ->
           Error (Unavailable err)
         | Error (Keeper_approval_queue.Persistence_failed _ as err) ->

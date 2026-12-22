@@ -101,6 +101,27 @@ val decide :
   request ->
   decision
 
+type human_refusal =
+  | Wrong_operation
+  | Approval_not_applicable
+  | Authority_changed
+
+val decide_human :
+  ?cycle_grant:cycle_grant ->
+  authorize:(reviewer:string -> approved_input:Yojson.Safe.t -> bool) ->
+  request ->
+  (decision, human_refusal) result
+(** Only for {!outside_text_gate_operation}. With no grant, park a request
+    for one human decision, including under Always Allow or Auto Judge.
+    A Keeper asking for itself without a channel receives its own wake.
+    An explicitly unrouted request is refused. With a grant, bind the
+    original Keeper, workspace and exact continuation
+    route, then ask [authorize] to compare the approved call, effect, writers,
+    principal and reviewer with the live request. The callback runs outside
+    locks before consumption and immediately before returning the effect.
+    A refusal never creates another request. A grant spent before the second
+    check stays spent even if that check refuses the effect. *)
+
 (** {!decide} for an effect that leaves the workspace for an attached outside
     service. Identical evaluation — one-shot grants, the Keeper profile
     switch, and exact Always Allow rules all apply — except the mode comes

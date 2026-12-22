@@ -549,7 +549,8 @@ let test_mixed_hitl_board_origin_keeps_exact_grant_separate () =
        AQ.For_testing.reset_runtime_state ();
        (match decide (current 2) input_a with
         | Gate.Unavailable (Gate.Approval_grant_unavailable _) -> ()
-        | Gate.Unavailable ((Gate.Queue_storage_unavailable _ | Gate.Approval_grant_consumption_in_progress _) as error) ->
+        | Gate.Unavailable ((Gate.Human_review_required | Gate.Queue_storage_unavailable _
+                             | Gate.Approval_grant_consumption_in_progress _) as error) ->
           Alcotest.fail (Gate.unavailable_reason_to_string error)
         | Gate.Allow _ | Gate.Deferred _ -> Alcotest.fail "store failure spent grant or submitted again");
        ignore (install_exn ~base_path);

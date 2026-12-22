@@ -2468,13 +2468,19 @@ let test_tool_approval_authorized_approve_and_deny () =
   let run_case decision expected_outcome expected_label approval_id =
     let registry = Keeper_tool_approval_registry.create () in
     let late = Keeper_late_approval.create () in
+    let may_review = ref false in
+    let check_reviewer = function
+      | Outside_text_laws.Slack_account (_, "U0OPERATOR") when !may_review ->
+        Keeper_tool_approval_registry.Authorized
+      | _ -> Keeper_tool_approval_registry.Unauthorized
+    in
     let edits = ref [] in
     let ephemerals = ref [] in
     let registered_p, registered_r = Eio.Promise.create () in
     let outcome_p, outcome_r = Eio.Promise.create () in
     Eio.Fiber.fork ~sw (fun () ->
-      let outcome =
-        Keeper_tool_approval_registry.await ~base_path:base registry ~clock
+      let outcome, _ =
+        Keeper_tool_approval_registry.await_reviewed ~check_reviewer ~base_path:base registry ~clock
           ~on_registered:(fun () -> Eio.Promise.resolve registered_r ())
           ~keeper_name:"luna" ~tool_call_id:"tc-1" ~approval_id
           ~tool_name:"keeper_shell" ~args:{|{"cmd":"ls"}|}
@@ -2513,6 +2519,23 @@ let test_tool_approval_authorized_approve_and_deny () =
                 ; team_id = Some "T123"; user_team_id = None
                 })
          in
+         (* This account can use the Keeper but cannot yet review this call. *)
+         (match click () with
+          | Ok (Gw.Intentionally_ignored Gw.Observational_event) -> ()
+          | Ok _ | Error _ -> fail "the question's reviewer check must still apply");
+         drain_keeper_lane ingress ~keeper_name:"luna";
+         check int "no shared edit on a rejected review" 0 (List.length !edits);
+         (match !ephemerals with
+          | [ ("C123", "U0OPERATOR", Some "1765400000.000001", text) ] ->
+            check bool "a private permission notice" true (contains_substring text "권한")
+          | _ -> fail "only the presser gets the reviewer refusal");
+         ephemerals := [];
+         check int "the same question is pending" 1
+           (List.length (Keeper_tool_approval_registry.pending ~base_path:base registry));
+         (match Slack_tool_approval.find_prompt ~now:(Eio.Time.now clock) ~approval_id with
+          | Some { settlement = Open; _ } -> ()
+          | _ -> fail "the same Slack buttons must remain open");
+         may_review := true;
          expect_ingress (click ());
          check bool "registry wait settled with expected decision" true
            (Eio.Promise.await outcome_p = expected_outcome);

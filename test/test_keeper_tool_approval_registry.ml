@@ -83,6 +83,37 @@ let test_only_the_accepted_person_settles () =
     check bool "actual answerer" true (reviewer = Some owner);
     check bool "exactly once" false (settle ~reviewer:owner ()))
 
+let test_review_does_not_reserve_the_question () =
+  with_env (fun ~clock ->
+    let registry = Registry.create () in
+    let owner = Outside_text_laws.Slack_account (Some "team", "owner") in
+    let other = Outside_text_laws.Slack_account (Some "team", "other") in
+    let settle reviewer claim decision =
+      Registry.settle_reviewed ~reviewer ~claim registry ~keeper_name:keeper
+        ~tool_call_id:"same-call" ~approval_id:"same-question" decision
+    in
+    let check_reviewer reviewer =
+      if reviewer = owner then Registry.Authorized
+      else (
+        (* The owner answers while the other actor's check is in progress. *)
+        check bool "the owner's denial wins" true
+          (settle owner (fun () -> true) Registry.Deny = Registry.Settled);
+        Registry.Unauthorized)
+    in
+    let result, reviewer =
+      Registry.await_reviewed ~check_reviewer registry ~clock ~timeout_sec:5.0
+        ~keeper_name:keeper ~tool_call_id:"same-call" ~approval_id:"same-question"
+        ~tool_name:"Execute" ~question:"run?" ~because:"review" ~args:"{}"
+        ~on_registered:(fun () ->
+          check bool "losing the prompt claim leaves the wait open" true
+            (settle owner (fun () -> false) Registry.Approve = Registry.Claim_lost);
+          check bool "the other actor never claims or replaces the owner's decision" true
+            (settle other (fun () -> fail "unauthorized claim") Registry.Approve
+             = Registry.Reviewer_unauthorized))
+    in
+    check outcome "denied once" (Registry.Answered Registry.Deny) result;
+    check bool "reviewer is the winner" true (reviewer = Some owner))
+
 let test_a_denial_is_carried_as_itself () =
   with_env (fun ~clock ->
       let registry = Registry.create () in
@@ -566,6 +597,7 @@ let () =
         ; test_case "an answer settled as the timeout passed is the answer" `Quick
             test_an_answer_settled_as_the_timeout_passed_is_the_answer
         ; test_case "only the authorized human settles" `Quick test_only_the_accepted_person_settles
+        ; test_case "review does not reserve the question" `Quick test_review_does_not_reserve_the_question
         ; test_case "a denial is carried as itself" `Quick
             test_a_denial_is_carried_as_itself
         ; test_case "decision labels round-trip" `Quick

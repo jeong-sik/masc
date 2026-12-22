@@ -39,6 +39,13 @@ val approved_human_review :
 
 val consume_human_review : human_review -> (grant_consumption, grant_error) result
 
+(** End the exact review when its recipient turn has settled, whether
+    or not the model used it. This cannot authorize a call. Retrying after
+    the receipt failed is idempotent. *)
+val close_human_review :
+  base_path:string -> id:string -> keeper_name:string ->
+  channel:Keeper_continuation_channel.t -> (grant_consumption, grant_error) result
+
 val approved_resolution_request :
   base_path:string ->
   id:string ->

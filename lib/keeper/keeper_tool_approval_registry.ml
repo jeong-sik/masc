@@ -218,7 +218,14 @@ let await ?base_path ?on_timed_out ?timeout_sec t ~clock ~on_registered
   wait ~reviewed_by:(ref None) ?base_path ?on_timed_out ?timeout_sec t ~clock
     ~on_registered ~keeper_name ~tool_call_id ~approval_id ~tool_name ~args ~question ~because
 
-let settle ?base_path ?reviewer t ~keeper_name ~tool_call_id ~approval_id decision =
+type settlement =
+  | Settled
+  | Reviewer_unauthorized
+  | Claim_lost
+  | Question_obsolete
+  | No_waiter
+
+let settle_reviewed ?base_path ?reviewer ~claim t ~keeper_name ~tool_call_id ~approval_id decision =
   let matches_key (key : key) =
     matches_base_path ~requested:base_path ~waiter:key.key_base_path
     && String.equal key.key_keeper_name keeper_name
@@ -235,19 +242,20 @@ let settle ?base_path ?reviewer t ~keeper_name ~tool_call_id ~approval_id decisi
   in
   let status =
     match candidate with
-    | None -> Unauthorized
-    | Some { check_reviewer = None; _ } -> Authorized
+    | None -> None
+    | Some { check_reviewer = None; _ } -> Some Authorized
     | Some { check_reviewer = Some check; _ } ->
-      Option.fold ~none:Unauthorized ~some:check reviewer
+      Some (Option.fold ~none:Unauthorized ~some:check reviewer)
   in
   let checked waiter =
-    status <> Unauthorized
-    && Option.fold ~none:false ~some:(fun current -> waiter == current) candidate
+    Option.fold ~none:false ~some:(fun current -> waiter == current) candidate
   in
   let action =
-    Stdlib.Mutex.protect t.mutex (fun () ->
+    if status = Some Unauthorized then `Unauthorized
+    else if not (claim ()) then `Claim_lost
+    else Stdlib.Mutex.protect t.mutex (fun () ->
       match take_locked t checked with
-      | Some waiter when status = Obsolete -> `Invalidated waiter
+      | Some waiter when status = Some Obsolete -> `Invalidated waiter
       | Some waiter ->
         (* Counted atomically under [t.mutex] on the resolved answer: the wait
            this removes is an answer reaching an operator's call either way. *)
@@ -265,19 +273,27 @@ let settle ?base_path ?reviewer t ~keeper_name ~tool_call_id ~approval_id decisi
          | None -> `Absent))
   in
   match action with
-  | `Absent -> false
+  | `Unauthorized -> Reviewer_unauthorized
+  | `Claim_lost -> Claim_lost
+  | `Absent -> No_waiter
   | `Timing_out ready ->
     Eio.Promise.await ready;
-    false
+    No_waiter
   | `Invalidated waiter ->
     Eio.Promise.resolve waiter.resolve Invalidated;
     Keeper_tool_approval_broadcast.waits_changed ~keeper_name;
-    false
+    Question_obsolete
   | `Taken waiter ->
     waiter.reviewed_by := reviewer;
     Eio.Promise.resolve waiter.resolve (Answered decision);
     Keeper_tool_approval_broadcast.waits_changed ~keeper_name;
-    true
+    Settled
+
+let settle ?base_path ?reviewer t ~keeper_name ~tool_call_id ~approval_id decision =
+  match settle_reviewed ?base_path ?reviewer ~claim:(fun () -> true)
+          t ~keeper_name ~tool_call_id ~approval_id decision with
+  | Settled -> true
+  | Reviewer_unauthorized | Claim_lost | Question_obsolete | No_waiter -> false
 
 let pending ?base_path t =
   Stdlib.Mutex.protect t.mutex (fun () ->

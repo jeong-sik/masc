@@ -125,6 +125,29 @@ val await :
     {!Keeper_tool_approval_broadcast.waits_changed}; a timeout and an ending
     turn broadcast it after the entry is removed. *)
 
+type settlement =
+  | Settled
+  | Reviewer_unauthorized
+  | Claim_lost
+  | Question_obsolete
+  | No_waiter
+
+val settle_reviewed :
+  ?base_path:string ->
+  ?reviewer:Outside_text_writer.identity ->
+  claim:(unit -> bool) ->
+  t ->
+  keeper_name:string ->
+  tool_call_id:string ->
+  approval_id:string ->
+  decision ->
+  settlement
+(** [Reviewer_unauthorized] leaves the question open without calling [claim].
+    Otherwise the channel can claim its prompt before this call wakes the
+    waiter. A lost claim consumes nothing. Only [No_waiter] can refer to an
+    ask handed over to the late-answer store. The check and claim both run
+    outside the registry lock. *)
+
 val settle :
   ?base_path:string ->
   ?reviewer:Outside_text_writer.identity ->

@@ -88,15 +88,23 @@ let approved_resolution_request ~base_path ~id =
            }))
 ;;
 
-let approved_human_review ~base_path ~id ~keeper_name ~channel =
+(* The same keeper and exact continuation own both the opportunity to
+   act and the receipt ending that opportunity. Only settlement may read
+   an already spent review. *)
+let review_on_route ~base_path ~id ~keeper_name ~channel ~spent =
   with_pending_store_lock (fun () ->
     match approved_delivery_unlocked ~base_path ~id with
     | Error _ as error -> error
-    | Ok (Approved_delivery_unconsumed delivery)
-      when String.equal keeper_name delivery.entry.keeper_name
-           && Keeper_continuation_channel.same_route channel delivery.entry.continuation_channel ->
-      Ok (human_review delivery)
-    | Ok (Approved_delivery_unconsumed _ | Approved_delivery_consumed _) -> Ok None)
+    | Ok (Approved_delivery_consumed _) when not spent -> Ok None
+    | Ok (Approved_delivery_unconsumed delivery | Approved_delivery_consumed delivery) ->
+      if String.equal keeper_name delivery.entry.keeper_name
+         && Keeper_continuation_channel.same_route channel delivery.entry.continuation_channel
+      then Ok (human_review delivery)
+      else Ok None)
+;;
+
+let approved_human_review ~base_path ~id ~keeper_name ~channel =
+  review_on_route ~base_path ~id ~keeper_name ~channel ~spent:false
 ;;
 
 let approved_resolution_state ~base_path ~id =
@@ -294,4 +302,11 @@ let consume_human_review review =
   let entry = review.reviewed_entry in
   consume ~review:(Some review) ~base_path:entry.audit_base_path ~id:entry.id
     ~keeper_name:entry.keeper_name ~tool_name:entry.tool_name ~input:entry.input
+;;
+
+let close_human_review ~base_path ~id ~keeper_name ~channel =
+  match review_on_route ~base_path ~id ~keeper_name ~channel ~spent:true with
+  | Error _ as error -> error
+  | Ok None -> Ok Consumption_not_matching
+  | Ok (Some review) -> consume_human_review review
 ;;

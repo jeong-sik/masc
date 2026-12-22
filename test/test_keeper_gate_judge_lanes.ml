@@ -327,6 +327,84 @@ let test_human_scope_rechecks_before_release () =
     refused call (human_grant call id))
 ;;
 
+let test_human_wake_settlement () =
+  let module Intake = Masc.Keeper_heartbeat_stimulus_intake in
+  let module Result_row = Masc.Keeper_approval_queue_result in
+  with_workspace (fun config keeper_name ->
+    let call = human_request config keeper_name in
+    let base_path = call.base_path in
+    let pending_wakes () =
+      Keeper_event_queue_persistence.pending_selections_result ~base_path ~keeper_name
+      |> get Fun.id
+      |> List.filter_map (fun (selection : Keeper_event_queue_state.pending_selection) ->
+           match selection.source.payload with
+           | Hitl_resolved resolution -> Some (selection, resolution)
+           | _ -> None)
+    in
+    let first_wake id =
+      match pending_wakes () with
+      | (selection, resolution) :: _ ->
+        Alcotest.(check string) "first pending approval" id resolution.approval_id;
+        selection, resolution
+      | [] -> Alcotest.fail "the keeper lost its wake"
+    in
+    let settle record id =
+      let selection, resolution = first_wake id in
+      let write () =
+        match record ~base_path ~keeper_name ~resolution with
+        | Ok AQ.Continuation_projection_recorded -> ()
+        | Ok Continuation_projection_not_ready -> Alcotest.fail "no host replay is due"
+        | Error reason -> Alcotest.fail reason
+      in
+      write ();
+      reload base_path;
+      write ();
+      let delivery = AQ.approved_resolution_delivery ~base_path ~id
+        |> get Result_row.grant_error_to_string in
+      Alcotest.(check bool) "a closed review claims no host replay" true
+        (delivery.state = Resolution_consumed && delivery.replay_outcome = None);
+      let message = Masc.Keeper_gate_replay.user_message_with_hitl_resolution
+          ~base_path ~user_message:"continue" (Some resolution) in
+      Alcotest.(check string) "no retry or lost-result prompt" "continue" message.text;
+      (match Intake.reconcile_spent_selection ~config ~keeper_name selection with
+       | Ok Spent_grant_replay_acknowledged -> ()
+       | Ok _ -> Alcotest.fail "the next decision is still blocked"
+       | Error reason -> Alcotest.fail reason)
+    in
+    let first = ask call in
+    resolve_human ~base_path first;
+    let _, wake = first_wake first in
+    let other = Keeper_continuation_channel.dashboard ~thread_id:"other" |> get Fun.id in
+    (match AQ.ensure_settled_continuation_chat_projection ~base_path ~keeper_name
+             ~resolution:{ wake with channel = other } with
+     | Error _ | Ok Continuation_projection_not_ready -> ()
+     | Ok Continuation_projection_recorded -> Alcotest.fail "a different route cannot close a review");
+    let changed = { call with input =
+      `Assoc [ "call", `String "publish"; "writers", `List [`String "first"; `String "new"] ] } in
+    let authorize ~reviewer ~approved_input =
+      String.equal "reviewer" reviewer && Yojson.Safe.equal changed.input approved_input
+    in
+    (match Gate.decide_human ~authorize ~cycle_grant:(human_grant call first) changed with
+     | Error Authority_changed -> ()
+     | _ -> Alcotest.fail "the writers changed");
+    let next = ask changed in
+    resolve_human ~base_path next;
+    settle AQ.ensure_settled_continuation_chat_projection first;
+    ignore (first_wake next);
+    (match Gate.decide_human ~authorize ~cycle_grant:(human_grant changed next) changed with
+     | Ok (Gate.Allow { source = One_shot_resolution id; _ }) ->
+       Alcotest.(check string) "only the new decision authorizes the effect" next id
+     | _ -> Alcotest.fail "the new call cannot run");
+    settle AQ.ensure_settled_continuation_chat_projection next;
+    let unused = ask call in
+    Alcotest.(check bool) "the skipped decision cannot return" false (String.equal first unused);
+    resolve_human ~base_path unused;
+    settle AQ.record_native_continuation_delivery unused;
+    Alcotest.(check bool) "a settled native review grants no further call" false
+      (String.equal unused (ask call));
+    Alcotest.(check int) "no pending wake after a settled turn" 0 (List.length (pending_wakes ())))
+;;
+
 let test_dashboard_review_checks_the_pending_keeper () =
   let module R = Server_keeper_event_readers in
   let module F = Masc_test_rbac_fixture in
@@ -439,6 +517,8 @@ let () =
     [ ( "scoped human review"
       , [ Alcotest.test_case "one decision across modes and recovery" `Quick
             test_human_scope_survives_modes_and_restart
+        ; Alcotest.test_case "a changed scope, spent review and skipped call release the queue"
+            `Quick test_human_wake_settlement
         ; Alcotest.test_case "bind the route and recheck before release" `Quick
             test_human_scope_rechecks_before_release
         ; Alcotest.test_case "the session may decide the stored Keeper" `Quick

@@ -1,6 +1,7 @@
 module Law = Outside_text_laws
 module Writer = Outside_text_writer
 module Word = Outside_text_vocabulary
+module Target = Keeper_outside_text_target
 module Person = Authz_types.User_id
 module Gate = Keeper_gate
 module Registry = Keeper_tool_approval_registry
@@ -18,8 +19,8 @@ type review =
   { turn : t
   ; tool_name : string
   ; input : Yojson.Safe.t
-  ; resolve : unit -> (Law.effect_kind, string) result
-  ; kind : Law.effect_kind
+  ; resolve : unit -> (Target.t, string) result
+  ; target : Target.t
   ; writers : Writer.identity list
   ; facts : Writer.facts
   }
@@ -49,18 +50,18 @@ let classify turn ~identity_tool_index ~tool_name ~input () =
   let module D = Keeper_tool_descriptor_resolution in
   match D.validated_descriptor_and_input_for_tool_call ~tool_name ~input with
   | None ->
-    Ok (Keeper_tool_approval_policy.undescribed_effect ~identity_tool_index ~tool_name)
+    Ok (Target.fixed (Keeper_tool_approval_policy.undescribed_effect ~identity_tool_index ~tool_name))
   | Some (Error _) ->
     (* The handler refuses the same invalid input before it can act. *)
-    Ok Law.Within
+    Ok (Target.fixed Law.Within)
   | Some (Ok (descriptor, args)) ->
     let sandbox = Keeper_sandbox_runner.effective_sandbox_profile ~meta:turn.meta in
     match Keeper_tool_effect.of_call ~sandbox descriptor args with
-    | Known { effect_kind = Before_call kind; _ } -> Ok kind
+    | Known { effect_kind = Before_call kind; _ } -> Ok (Target.fixed kind)
     | Known { effect_kind = At_handler; _ } ->
-      Keeper_outside_text_target.kind ~config:turn.config ~meta:turn.meta
+      Target.resolve ~config:turn.config ~meta:turn.meta
         ~continuation:turn.continuation ~descriptor ~args
-    | Unresolved -> Ok Law.Writes_outside
+    | Unresolved -> Ok (Target.fixed Law.Writes_outside)
 ;;
 
 type decision = Run | Reject of string | Ask of review
@@ -81,8 +82,9 @@ let check turn ~identity_tool_index ~tool_name ~input =
     let resolve = classify turn ~identity_tool_index ~tool_name ~input in
     match resolve () with
     | Error reason -> Reject reason
-    | Ok kind when not (Law.outward kind) -> Run
-    | Ok kind ->
+    | Ok target when not (Law.outward target.kind) -> Run
+    | Ok target ->
+      let kind = target.kind in
       match applicable with
       | Some rows when not (List.exists (Law.rule_asks kind) rows) -> Run
       | Some _ | None ->
@@ -98,7 +100,7 @@ let check turn ~identity_tool_index ~tool_name ~input =
                "Outside action held. Restore this trace's matching writer record from backup \
                 or start an empty session under a new Keeper name. Existing history was preserved.";
              Reject "The session record is unavailable. The tool did not run."
-           | Recorded writers -> Ask { turn; tool_name; input; resolve; kind; writers; facts })
+           | Recorded writers -> Ask { turn; tool_name; input; resolve; target; writers; facts })
 ;;
 
 let because review =
@@ -110,7 +112,7 @@ let because review =
   in
   let sources = String.concat ", " (List.filter_map describe review.writers) in
   Printf.sprintf "Patchbay requires human approval for %s. Sources: %s"
-    (Word.effect_name review.kind) sources
+    (Word.effect_name review.target.kind) sources
 ;;
 
 let scope review =
@@ -131,12 +133,12 @@ let scope review =
      route, writers and trace without copying their serialized values into
      either view. The continuation itself lives in the queue's route field. *)
   let private_scope = `Assoc
-    [ "trace", `String (Keeper_id.Trace_id.to_string turn.meta.runtime.trace_id)
+    ([ "trace", `String (Keeper_id.Trace_id.to_string turn.meta.runtime.trace_id)
     ; "principal", principal
     ; "writers", writers
-    ; "effect", `String (Word.effect_name review.kind)
+    ; "effect", `String (Word.effect_name review.target.kind)
     ; "route", Option.fold ~none:`Null ~some:Keeper_continuation_channel.to_yojson route
-    ]
+    ] @ (match Target.private_destination review.target with None -> [] | Some at -> ["destination", at]))
   in
   `String (Keeper_approval_request_fingerprint.request_fingerprint private_scope)
 ;;
@@ -146,8 +148,7 @@ let check_reviewer review reviewer =
   let grant = { Law.granted_record = review.writers; granted_principal = turn.principal } in
   let current = record turn in
   if not (Law.grant_applies Person.equal String.equal grant current turn.principal
-          && Result.fold ~ok:(Law.effect_eqb review.kind) ~error:(Fun.const false)
-               (review.resolve ()))
+          && Target.still_applies review.target (Result.to_option (review.resolve ())))
   then Registry.Obsolete
   else if Writer.may_review (facts turn) ~keeper:turn.meta.name ~principal:turn.principal
             ~record:current reviewer

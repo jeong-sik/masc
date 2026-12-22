@@ -1299,57 +1299,53 @@ let handle_tool_approval_action ~(app : gateway_app) ~ingress ~clock ~base_dir
                 Ok (Gw.Intentionally_ignored Gw.Observational_event))
             | Slack_tool_approval.Open ->
               let outcome_label = tool_approval_outcome_label decision in
-              (* Claim exclusive [chat.update] ownership BEFORE calling
-                 [Keeper_tool_approval_registry.settle] so {!Keeper_chat_slack}
-                 never races to issue a duplicate update or erase [<@USER>]. *)
-              if
-                not
-                  (Slack_tool_approval.claim_slack_settlement ~approval_id
-                     ~actor:user_id ~outcome_label)
-              then (
+              (* A rejected reviewer must never take the shared prompt, even
+                 briefly. Claim it after the check but before waking the adapter. *)
+              let claim () =
+                Slack_tool_approval.claim_slack_settlement ~approval_id ~actor:user_id ~outcome_label
+              in
+              match
+                Keeper_tool_approval_registry.settle_reviewed ~reviewer ~claim
+                  ~base_path:base_dir approval_registry ~keeper_name
+                  ~tool_call_id:prompt.tool_call_id ~approval_id registry_decision
+              with
+              | Reviewer_unauthorized ->
+                send_ephemeral ~reply_thread_ts
+                  ~text:"이 도구 요청에 응답할 권한이 없습니다.";
+                Ok (Gw.Intentionally_ignored Gw.Observational_event)
+              | Claim_lost ->
                 send_ephemeral ~reply_thread_ts ~text:expired_notice;
-                Ok (Gw.Intentionally_ignored Gw.Observational_event))
-              else
-                let settled =
-                  Keeper_tool_approval_registry.settle
-                    ~reviewer
-                    ~base_path:base_dir
-                    approval_registry
-                    ~keeper_name
-                    ~tool_call_id:prompt.tool_call_id
-                    ~approval_id
-                    registry_decision
-                in
-                if settled then (
-                  Log.Server.info
-                    "Slack tool approval settled keeper=%s tool=%s approval_id=%s decision=%s actor=%s"
-                    keeper_name prompt.tool_call_name approval_id
-                    (Slack_tool_approval.decision_to_string decision)
-                    user_id;
-                  schedule_update ~opaque_suffix:":update" ~outcome_label
-                    ~actor:(Some user_id);
-                  Ok Gw.Durable_accepted)
-                else if try_remember_late () then (
-                  let late_label = tool_approval_late_outcome_label decision in
-                  Slack_tool_approval.update_slack_settlement ~approval_id
-                    ~actor:user_id ~outcome_label:late_label;
-                  Log.Server.info
-                    "Slack late tool approval remembered keeper=%s tool=%s approval_id=%s decision=%s actor=%s"
-                    keeper_name prompt.tool_call_name approval_id
-                    (Slack_tool_approval.decision_to_string decision)
-                    user_id;
-                  schedule_update ~opaque_suffix:":late_update"
-                    ~outcome_label:late_label ~actor:(Some user_id);
-                  Ok Gw.Durable_accepted)
-                else (
-                  Slack_tool_approval.remove_prompt ~approval_id;
-                  Log.Server.info
-                    "Slack tool approval already settled or expired keeper=%s approval_id=%s user=%s"
-                    keeper_name approval_id user_id;
-                  schedule_update ~opaque_suffix:":stale_update"
-                    ~outcome_label:"이미 처리됨 / 만료됨" ~actor:None;
-                  send_ephemeral ~reply_thread_ts ~text:expired_notice;
-                  Ok (Gw.Intentionally_ignored Gw.Observational_event))))
+                Ok (Gw.Intentionally_ignored Gw.Observational_event)
+              | Settled ->
+                Log.Server.info
+                  "Slack tool approval settled keeper=%s tool=%s approval_id=%s decision=%s actor=%s"
+                  keeper_name prompt.tool_call_name approval_id
+                  (Slack_tool_approval.decision_to_string decision)
+                  user_id;
+                schedule_update ~opaque_suffix:":update" ~outcome_label
+                  ~actor:(Some user_id);
+                Ok Gw.Durable_accepted
+              | No_waiter when try_remember_late () ->
+                let late_label = tool_approval_late_outcome_label decision in
+                Slack_tool_approval.update_slack_settlement ~approval_id
+                  ~actor:user_id ~outcome_label:late_label;
+                Log.Server.info
+                  "Slack late tool approval remembered keeper=%s tool=%s approval_id=%s decision=%s actor=%s"
+                  keeper_name prompt.tool_call_name approval_id
+                  (Slack_tool_approval.decision_to_string decision)
+                  user_id;
+                schedule_update ~opaque_suffix:":late_update"
+                  ~outcome_label:late_label ~actor:(Some user_id);
+                Ok Gw.Durable_accepted
+              | No_waiter | Question_obsolete ->
+                Slack_tool_approval.remove_prompt ~approval_id;
+                Log.Server.info
+                  "Slack tool approval already settled or expired keeper=%s approval_id=%s user=%s"
+                  keeper_name approval_id user_id;
+                schedule_update ~opaque_suffix:":stale_update"
+                  ~outcome_label:"이미 처리됨 / 만료됨" ~actor:None;
+                send_ephemeral ~reply_thread_ts ~text:expired_notice;
+                Ok (Gw.Intentionally_ignored Gw.Observational_event)))
 
 (* The ephemeral a writer the sender gate turns away is told, posted on the
    Keeper's lane like every other notice of the gateway. *)

@@ -127,9 +127,10 @@ type continuation_projection_result =
   | Continuation_projection_recorded
   | Continuation_projection_not_ready
 
-(** Record the post-resolution continuation receipt only when the turn can
-    truthfully settle it: rejections need no replay; approvals require a
-    consumed grant with a durable replay outcome. *)
+(** At turn settlement a rejection needs no replay. Host-replayed approvals
+    require a consumed grant and a durable outcome. A human review of a
+    model-issued call expires with this turn, including an unused approval.
+    The receipt only attests that the turn received the decision. *)
 val ensure_settled_continuation_chat_projection :
   base_path:string ->
   keeper_name:string ->
@@ -137,8 +138,9 @@ val ensure_settled_continuation_chat_projection :
   (continuation_projection_result, string) result
 
 (** Record instruction delivery after an official client transmitted the admitted
-    resolution and a later turn settled in the same captured session. This is
-    not an effect receipt and does not consume an available one-shot grant. *)
+    resolution and a later turn settled in the same captured session.
+    This ends human reviews for the receiving turn. Other native grants
+    remain available. The receipt makes no claim about a tool result. *)
 val record_native_continuation_delivery :
   base_path:string -> keeper_name:string ->
   resolution:Keeper_event_queue.hitl_resolution ->
@@ -147,8 +149,8 @@ val record_native_continuation_delivery :
 (** Record the continuation as failed when the turn that received the
     replay failed after the provider answered ([route] satisfies
     {!Keeper_runtime_failure_route.response_observed}). The same readiness
-    rule applies, so a grant the turn never spent is not settled by its
-    failure. The row shares the continuation slot with the recorded
+    rule applies. A human review expires at settlement while an unused
+    host replay grant remains pending. The row shares the continuation slot with the recorded
     receipt: one settlement per approval, and the intake retires the queued
     wake on either (#32956). *)
 val ensure_failed_continuation_chat_projection :

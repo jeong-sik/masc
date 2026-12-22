@@ -1951,6 +1951,33 @@ let test_pending_owner_evidence () =
   check int "the producer retries the same message" first.seq (send ()).seq
 ;;
 
+let test_removed_assignment_does_not_block_later_alias_deliveries () =
+  with_workspace @@ fun config ->
+  configure_mention_targets config "beta" ["review"];
+  with_broadcast_handler config ["beta"] @@ fun () ->
+  let request_id = Workspace_request_id.(create () |> to_string) in
+  let handler (delivery : Workspace_broadcast.broadcast_delivery) =
+    let assign = match Workspace_mention_intake.pending config delivery with
+      | Ok (Unassigned assign) -> assign
+      | Ok (Assigned _) | Error _ -> fail "new mention must permit assignment" in
+    assign (Keeper_id.Keeper_name.of_string "absent" |> Result.get_ok) |> Result.get_ok;
+    Workspace_broadcast.Deferred Intake_store_unavailable in
+  let original = Workspace_broadcast.For_testing.replace_on_broadcast_mention handler in
+  Fun.protect ~finally:(fun () -> Workspace_broadcast.set_on_broadcast_mention original)
+    (fun () ->
+      let receipt = Workspace_broadcast.broadcast_once config ~request_id ~from_agent:"sender"
+          ~content:"@review held work" |> committed in
+      check bool "old assignment was left pending" true
+        (receipt.mention_delivery = Deferred Intake_store_unavailable));
+  let report = Workspace_broadcast.reconcile_pending_mentions config |> Result.get_ok in
+  check int "missing assigned Keeper is terminal" 1 report.rejected;
+  check int "old work does not transfer to the current alias owner" 0
+    (count_delivery_rows ~base_path:config.Workspace.base_path ~keeper_name:"beta" ~request_id);
+  let next = broadcast config "@review new work" in
+  check bool "current alias can accept later work" true
+    (next.mention_delivery = Accepted)
+;;
+
 let test_changed_marker_during_resolution () =
   with_workspace @@ fun config ->
   let request_id = Workspace_request_id.(create () |> to_string) in
@@ -2353,6 +2380,8 @@ let () =
             test_interrupted_acceptance_does_not_move_to_a_new_alias_owner
         ; test_case "assigned mentions retain unavailable and damaged owners" `Quick
             test_pending_owner_evidence
+        ; test_case "a removed assignment does not block later uses of the alias" `Quick
+            test_removed_assignment_does_not_block_later_alias_deliveries
         ; test_case "a replacement owner survives terminal cleanup" `Quick
             (test_replaced_owner_survives_terminal_cleanup ~marker:true)
         ; test_case "a replacement receipt cannot inherit a previous result" `Quick

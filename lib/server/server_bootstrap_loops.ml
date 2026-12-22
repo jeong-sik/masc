@@ -324,10 +324,10 @@ let resolve_delivery ~config ~(delivery : Workspace_broadcast.broadcast_delivery
       let* pending = Workspace_mention_intake.pending config delivery |> Result.map_error unavailable in
       (match pending with
        | Assigned keeper ->
-           let* selected = resolve_selected_keeper config keeper in
-           (match selected with
-            | Some _ -> Ok selected
-            | None -> unavailable_recipient "the pending Keeper is no longer configured")
+           (* A removed assignment is terminal, but an unreadable Keeper is
+              still deferred by [resolve_selected_keeper]. Never re-resolve
+              the alias after a Keeper has been assigned. *)
+           resolve_selected_keeper config keeper
        | Unassigned assign ->
            let* selected = resolve () in
            match selected with

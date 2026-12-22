@@ -1,6 +1,6 @@
 /**
- * @generated SignedSource<<2fb89fdc2e26b08854597f97823a98f0>>
- * @relayHash 9680fb8f96a175d12461845ad9c30259
+ * @generated SignedSource<<438d663b2af0ad0e785c77fa64a8fe50>>
+ * @relayHash 5fe17ddb3765ed4234bad576d3cca939
  * @lightSyntaxTransform
  */
 
@@ -8,7 +8,7 @@
 /* eslint-disable */
 // @ts-nocheck
 
-// @relayRequestID f98a42f69eb0b3c1c3479d334f906f0ef4394b880099d3aa05714406e45fcb95
+// @relayRequestID bd1b452b13414b8f90a5b2dad414e3e01ad2f4ad6f3185037ec25b269a26c950
 
 import { ConcreteRequest } from 'relay-runtime';
 import { FragmentRefs } from "relay-runtime";
@@ -140,6 +140,13 @@ v12 = {
 },
 v13 = [
   (v3/*:: as any*/),
+  {
+    "alias": null,
+    "args": null,
+    "kind": "ScalarField",
+    "name": "revision",
+    "storageKey": null
+  },
   {
     "alias": null,
     "args": null,
@@ -682,12 +689,12 @@ return {
     ]
   },
   "params": {
-    "cacheID": "9680fb8f96a175d12461845ad9c30259",
-    "id": "f98a42f69eb0b3c1c3479d334f906f0ef4394b880099d3aa05714406e45fcb95",
+    "cacheID": "5fe17ddb3765ed4234bad576d3cca939",
+    "id": "bd1b452b13414b8f90a5b2dad414e3e01ad2f4ad6f3185037ec25b269a26c950",
     "metadata": {},
     "name": "PatchbayRelayDraftQuery",
     "operationKind": "query",
-    "text": "query PatchbayRelayDraftQuery(\n  $patchId: String!\n  $toml: String!\n) {\n  patchbayDraft(patchId: $patchId, toml: $toml) {\n    __typename\n    ... on PatchbayDraftView {\n      patch {\n        ...PatchbayRelayPatch_patch\n      }\n    }\n    ... on PatchValidationFailure {\n      reason\n    }\n  }\n}\n\nfragment PatchbayRelayPatch_patch on PatchbayPatch {\n  id\n  name\n  description\n  enabled\n  authority {\n    __typename\n  }\n  archetype\n  cover\n  mounted\n  bays {\n    bayId\n    title\n    modules\n  }\n  layout {\n    bays {\n      index\n      bayId\n      title\n      pinned\n      modules {\n        address\n        kind\n        slotIndex\n      }\n    }\n    cables {\n      cableId\n      geometry\n      fromBay\n      fromSlot\n      toBay\n      toSlot\n    }\n  }\n  toml\n  utilities {\n    id\n    kind\n    fusionPreset\n    fusionMember\n    gate\n    branches {\n      branch\n      whenFilter\n    }\n  }\n  outsideText {\n    keeper\n    writers\n    ask\n  }\n  walks {\n    id\n    keeper\n    tools\n    memory\n    review\n    instructions\n  }\n  cables {\n    id\n    fromJack\n    fromJackProduced\n    toJack\n    wake\n    whenFilter\n    excludeActor\n    gate\n    review\n    lastSubjectKey\n    lastFiredAt\n    passage {\n      undelivered {\n        reason\n        lastAt\n      }\n      waiting {\n        rowCount\n        oldestAt\n      }\n    }\n  }\n  selfRunningLoop {\n    patchId\n    cableId\n    keeperName\n  }\n}\n"
+    "text": "query PatchbayRelayDraftQuery(\n  $patchId: String!\n  $toml: String!\n) {\n  patchbayDraft(patchId: $patchId, toml: $toml) {\n    __typename\n    ... on PatchbayDraftView {\n      patch {\n        ...PatchbayRelayPatch_patch\n      }\n    }\n    ... on PatchValidationFailure {\n      reason\n    }\n  }\n}\n\nfragment PatchbayRelayPatch_patch on PatchbayPatch {\n  id\n  revision\n  name\n  description\n  enabled\n  authority {\n    __typename\n  }\n  archetype\n  cover\n  mounted\n  bays {\n    bayId\n    title\n    modules\n  }\n  layout {\n    bays {\n      index\n      bayId\n      title\n      pinned\n      modules {\n        address\n        kind\n        slotIndex\n      }\n    }\n    cables {\n      cableId\n      geometry\n      fromBay\n      fromSlot\n      toBay\n      toSlot\n    }\n  }\n  toml\n  utilities {\n    id\n    kind\n    fusionPreset\n    fusionMember\n    gate\n    branches {\n      branch\n      whenFilter\n    }\n  }\n  outsideText {\n    keeper\n    writers\n    ask\n  }\n  walks {\n    id\n    keeper\n    tools\n    memory\n    review\n    instructions\n  }\n  cables {\n    id\n    fromJack\n    fromJackProduced\n    toJack\n    wake\n    whenFilter\n    excludeActor\n    gate\n    review\n    lastSubjectKey\n    lastFiredAt\n    passage {\n      undelivered {\n        reason\n        lastAt\n      }\n      waiting {\n        rowCount\n        oldestAt\n      }\n    }\n  }\n  selfRunningLoop {\n    patchId\n    cableId\n    keeperName\n  }\n}\n"
   }
 };
 })();

@@ -371,6 +371,7 @@ export function extractQuorumPorts(groupId: string, cables: readonly PatchbayCab
 export function clonePatch(patch: PatchbayPatch): PatchbayPatch {
   return {
     ...patch,
+    editBase: patch.editBase ?? { current: patch.revision ? patch : null },
     archetype: patch.archetype ?? null,
     cover: patch.cover ?? null,
     mounted: [...(patch.mounted ?? [])],

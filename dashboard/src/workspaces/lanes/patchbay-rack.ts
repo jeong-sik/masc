@@ -10,6 +10,8 @@
  * - 1-step Preset Keeper Role Assignment Sheet (`saveKeeperGroup -> setKeeperGroup -> savePatch`).
  */
 
+import { copyToClipboard } from '../../components/common/copyable-code'
+import { ok } from '../../lib/result'
 import { PopoverMenu, type PopoverMenuControls } from '../../components/primitives/popover-menu'
 import { useFocusScope } from '../../../design-system/headless-react/use-focus-scope'
 import { isDismissEscape, preventRepeatedEnter } from '../../lib/keyboard'
@@ -404,7 +406,8 @@ export function PatchbayRack(input: PatchbayRackProps) {
   })
   // The read-only IT example always follows the server template, including its removal.
   const draft = practice === 'it-studio' ? activePreset?.patch ?? null : editableDraft
-  const [isNewPatch, setIsNewPatch] = useState(restored?.isNew ?? false)
+  const [startedNew, setIsNewPatch] = useState(restored?.isNew ?? false)
+  const isNewPatch = startedNew && !draft?.editBase?.current
   const [dirty, setDirty] = useState(restored !== undefined)
   const [saving, setSaving] = useState(false)
   const [noticeText, setOpError] = useState<string | null>(null)
@@ -764,16 +767,20 @@ export function PatchbayRack(input: PatchbayRackProps) {
   const draftHeldRef = useRef(false)
   const selectedPatchIdRef = useRef(selectedPatchId)
   selectedPatchIdRef.current = selectedPatchId
-  const syncFromSnapshot = useCallback((next: PatchbaySnapshot) => {
+  const syncFromSnapshot = useCallback((next: PatchbaySnapshot, discard = false) => {
     const asked = askedPatchIdRef.current
     askedPatchIdRef.current = null
+    if (discard) {
+      forgetUnsavedPatch()
+      restoredAwaitsFirstLoadRef.current = false
+    }
     if (restoredAwaitsFirstLoadRef.current) {
       restoredAwaitsFirstLoadRef.current = false
       setSnapshot(next)
       setLoadError(null)
       return
     }
-    if (editsOnRackRef.current) {
+    if (!discard && editsOnRackRef.current) {
       setSnapshot(next)
       setLoadError(null)
       pushShellToast(REFRESH_KEPT_EDITS_NOTICE, 'info')
@@ -855,7 +862,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
 
   // Use one reader for mount, manual refresh and observer frames. Otherwise
   // Relay can join a read after a receipt to a request sent before it.
-  const requestedRead = useRef<'refresh' | { readonly takenId: string } | null>(null)
+  const requestedRead = useRef<'refresh' | { readonly takenId: string } | { readonly discard: PatchbayPatch } | null>(null)
   const [refreshAfterPreset, setRefreshAfterPreset] = useState(false)
   const portsDuringApply = useRef<readonly PatchbayAddonPort[] | undefined>(undefined)
   const rereads = usePatchbayLiveReread(transport, (res) => {
@@ -885,10 +892,11 @@ export function PatchbayRack(input: PatchbayRackProps) {
     if (request !== null) {
       requestedRead.current = null
       setLoading(false)
-      if (request !== 'refresh') takeFreeId(request.takenId, res.ok ? res.value : null)
-      else if (res.ok && (hasFormInput || savingInFlightRef.current)) syncFromAnnouncedChange(res.value)
-      else if (res.ok) syncFromSnapshot(res.value)
-      else setLoadError(res.error.message)
+      if (request !== 'refresh' && 'takenId' in request) takeFreeId(request.takenId, res.ok ? res.value : null)
+      else if (!res.ok) setLoadError(res.error.message)
+      else if (hasFormInput || savingInFlightRef.current || (request !== 'refresh' && request.discard !== draft)) {
+        syncFromAnnouncedChange(res.value)
+      } else syncFromSnapshot(res.value, request !== 'refresh')
       return
     }
     if (res.ok) {
@@ -1055,7 +1063,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
     // The coach promises a switched-off draft, and the power switch also works in practice mode.
     setDraft((prev) => {
       if (prev === null) return null
-      const next = { ...prev, enabled: false }
+      const next = { ...prev, enabled: false, revision: undefined, editBase: { current: null } }
       return { ...next, toml: renderPatchToml(next) }
     })
     setIsNewPatch(true)
@@ -1786,8 +1794,12 @@ export function PatchbayRack(input: PatchbayRackProps) {
     }
     setActivePresetId(preset.id)
     setSelectedPatchId(preset.patch.id)
-    setDraft(clonePatch(preset.patch))
-    setIsNewPatch(!patches.some((p) => p.id === preset.patch.id))
+    const target = patches.find((p) => p.id === preset.patch.id) ?? null
+    // A preset can replace the version we saw. Its preview does not
+    // edit the target's approval rules, even if a local rule is undone.
+    const current = target && { id: target.id, revision: target.revision }
+    setDraft({ ...clonePatch(preset.patch), editBase: { current } })
+    setIsNewPatch(target === null)
     setDirty(false)
     setConfirmDelete(false)
     setFocusedGoalId(null)
@@ -1815,8 +1827,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
       new Map([...previous].filter(([, group]) => groups.has(group)))),
   )
   const outputBlocked = bindingPreview && (!outputs?.patch || outputs.stale)
-  const presetHasConflict =
-    activePreset !== null && patches.some((p) => p.id === activePreset.patch.id)
+  const presetHasConflict = activePreset !== null && !isNewPatch
   const priorDraftId = savedBeforePresetRef.current?.dirty ? savedBeforePresetRef.current.draft?.id : undefined
   const protectsDraftId = activePreset !== null && activePreset.patch.id === priorDraftId
   const suggestedPresetId = useMemo(() => {
@@ -1856,6 +1867,13 @@ export function PatchbayRack(input: PatchbayRackProps) {
   const executeApplyPreset = async (assignKeepers: boolean) => {
     if (activePreset === null || presetPatch === null || !props.canWrite || saving || groupReadBlocked) return
     if (assignKeepers && roster?.invalid.length) return
+    const creating = !presetHasConflict || isDisabledCopy
+    const base = draft?.editBase?.current
+    const revision = !creating && base?.id === presetPatch.id ? base.revision : undefined
+    if (!creating && !revision) {
+      setPresetSheetError('기존 패치의 버전을 읽지 못했습니다. 목록을 새로고침한 뒤 다시 열어 주세요.')
+      return
+    }
     // All the sheet's controls become disabled during a write.
     presetPanel.current?.focus({ preventScroll: true })
     setSaving(true)
@@ -1962,8 +1980,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
     if (!readyForWrite()) return
     setPresetProgress('패치 저장 중…')
     const toml = renderPatchToml(presetPatch)
-    // Only replacing a patch this screen lists may write over a stored one.
-    const pRes = await transport.savePatch(presetPatch.id, toml, !presetHasConflict || isDisabledCopy)
+    const pRes = await transport.savePatch(presetPatch.id, toml, creating, revision)
     if (!mountedRef.current) return
     if (!pRes.ok) {
       failPresetApply(pRes.error.message, '프리셋 저장 오류')
@@ -2089,7 +2106,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
     setActiveWalkthroughId(null)
     setPulsedCableIds([])
     setSelectedPatchId(patch.id)
-    setDraft({ ...patch, toml: renderPatchToml(patch) })
+    setDraft({ ...patch, revision: undefined, editBase: { current: null }, toml: renderPatchToml(patch) })
     setIsNewPatch(true)
     setDirty(true)
     setConfirmDelete(false)
@@ -2135,19 +2152,15 @@ export function PatchbayRack(input: PatchbayRackProps) {
       case 'template':
         openTemplate(move.template, alsoTaken)
         return
-      case 'revert': {
-        const stored = patches.find((p) => p.id === draft?.id)
-        if (stored === undefined) {
-          setOpError('저장된 패치를 목록에서 찾지 못해 되돌리지 못했습니다. 새로고침한 뒤 다시 해 주세요.')
-          return
-        }
-        setDraft(clonePatch(stored))
-        setDirty(false)
-        setConfirmDelete(false)
+      case 'revert':
+        if (draft === null) return
+        // The list may predate the failed write. Keep the draft until a
+        // fresh read succeeds, and only discard the exact edit confirmed.
+        requestedRead.current = { discard: draft }
         setOpError(null)
-        clearBar2Modes()
+        setLoading(true)
+        rereads.restart(0)
         return
-      }
     }
   }
 
@@ -2182,7 +2195,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
     const freeId = nextFreePatchId(takenId, usedIds)
     setDraft((prev) => {
       if (prev === null) return prev
-      const renamed = { ...prev, id: freeId, name: prev.name === takenId ? freeId : prev.name }
+      const renamed = { ...prev, id: freeId, editBase: { current: null }, name: prev.name === takenId ? freeId : prev.name }
       return { ...renamed, toml: renderPatchToml(renamed) }
     })
     setSelectedPatchId(freeId)
@@ -2191,17 +2204,22 @@ export function PatchbayRack(input: PatchbayRackProps) {
     pushShellToast(notice, 'error')
   }
 
-  // The draft outlives the screen. A late success can advance only its
-  // own edit history, never undo a later success or change another file.
-  const saveDraft = async (patch: PatchbayPatch, stored: PatchbayPatch | null | undefined, creating: boolean) => {
-    const source = patch.outsideTextEdit?.source
+  // Never rebase an edit on another tab’s update. A successful write can
+  // advance just the draft that submitted it, even while Rack is unmounted.
+  const saveDraft = async (patch: PatchbayPatch, isNew: boolean) => {
+    const source = patch.editBase
+    const base = source?.current
+    const revision = base?.id === patch.id ? base.revision : undefined
+    const creating = isNew && base == null
+    if (!creating && !revision) {
+      return ok({ kind: 'validation_failure' as const, reason: '편집을 시작한 버전을 읽지 못했습니다. 초안을 복사하고 변경을 버린 뒤 다시 읽어 주세요.' })
+    }
     const startEpoch = currentSessionEpoch()
-    const request = source === undefined ? 0 : ++source.started
-    const res = await transport.savePatch(patch.id, renderPatchToml(patch, creating ? null : stored), creating)
-    if (source?.id === patch.id && isEpochCurrent(startEpoch) && request > source.accepted
-      && res.ok && res.value.kind === 'saved' && res.value.patch.id === patch.id) {
-      source.accepted = request
-      source.rules = res.value.patch.outsideText ?? []
+    const res = await transport.savePatch(patch.id, renderPatchToml(patch), creating, revision)
+    if (source && source.current === base && isEpochCurrent(startEpoch)
+      && res.ok && res.value.kind === 'saved' && res.value.patch.id === patch.id
+      && res.value.patch.revision !== revision) {
+      source.current = res.value.patch
     }
     return res
   }
@@ -2215,14 +2233,16 @@ export function PatchbayRack(input: PatchbayRackProps) {
     setSaving(true)
     setOpError(null)
     setWalkRefusals(null)
+    const startEpoch = currentSessionEpoch()
     let res
     try {
-      res = await saveDraft(draft, savedShownPatch, isNewPatch)
+      res = await saveDraft(draft, isNewPatch)
     } finally {
       savingInFlightRef.current = false
     }
     if (!mountedRef.current) return false
     setSaving(false)
+    if (!isEpochCurrent(startEpoch)) return false
     if (!res.ok) {
       setOpError(res.error.message)
       pushShellToast(`저장 오류: ${res.error.message}`, 'error')
@@ -2747,8 +2767,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
     setSaving(true)
     setOpError(null)
     try {
-      const stored = creatingNew ? null : ctx.snapshot?.patches.find(p => p.id === candidate.id)
-      const res = await saveDraft(candidate, stored, creatingNew)
+      const res = await saveDraft(candidate, creatingNew)
       if (!mountedRef.current || !isEpochCurrent(startEpoch)) {
         return { state: 'failed', message: '세션이 변경되어 케이블 저장 결과를 반영하지 않았습니다.' }
       }
@@ -2866,8 +2885,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
     setSaving(true)
     setOpError(null)
     try {
-      const stored = creatingNew ? null : ctx.snapshot?.patches.find(p => p.id === candidate.id)
-      const res = await saveDraft(candidate, stored, creatingNew)
+      const res = await saveDraft(candidate, creatingNew)
       if (!mountedRef.current || !isEpochCurrent(startEpoch)) {
         return { ok: false, message: '세션이 변경되어 패치 저장 결과를 반영하지 않았습니다.' }
       }
@@ -5358,7 +5376,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
               </div>
             `}
 
-            ${!viewing && editsOnRack && !isNewPatch && !isReadOnly && html`
+            ${editsOnRack && !isNewPatch && html`
               <button
                 type="button"
                 className="pb-btn pb-btn--quiet"
@@ -5660,12 +5678,23 @@ export function PatchbayRack(input: PatchbayRackProps) {
           `}
           <button
             type="button"
+            className="pb-btn pb-btn--sm pb-btn--quiet"
+            data-testid="patchbay-unsaved-copy"
+            onClick=${async () => {
+              const copied = await copyToClipboard(renderPatchToml(draft))
+              pushShellToast(copied ? '초안 TOML을 복사했습니다.' : '초안을 복사하지 못했습니다.', copied ? 'success' : 'error')
+            }}
+          >
+            초안 TOML 복사
+          </button>
+          <button
+            type="button"
             className="pb-btn pb-btn--sm pb-btn--danger"
             data-testid="patchbay-unsaved-discard"
             disabled=${saving}
             onClick=${() => performMove(pendingMove, [])}
           >
-            ${pendingMove.kind === 'revert' ? '버리기' : '버리고 계속'}
+            ${pendingMove.kind === 'revert' ? '버리고 다시 읽기' : '버리고 계속'}
           </button>
           <button
             type="button"
@@ -5703,16 +5732,13 @@ export function PatchbayRack(input: PatchbayRackProps) {
           onChange=${(outsideText: PatchbayPatch['outsideText']) =>
             mutateDraft((prev) => ({
               ...prev, outsideText,
-              outsideTextEdit: {
-                source: prev.outsideTextEdit?.source ?? { id: prev.id, rules: prev.outsideText ?? [], started: 0, accepted: 0 },
-                cleared: outsideText?.length === 0 && (prev.outsideText?.length ?? 0) > 0,
-              },
+              clearedOutsideText: outsideText?.length === 0 && (prev.outsideText?.length ?? 0) > 0,
             }))}
         />
       `}
 
       ${showToml && draft !== null && html`
-        <pre className="pb-toml-drawer mono" data-testid="patchbay-toml-preview">${renderPatchToml(draft, savedShownPatch)}</pre>
+        <pre className="pb-toml-drawer mono" data-testid="patchbay-toml-preview">${renderPatchToml(draft)}</pre>
       `}
 
       ${showPresetSheet && html`
@@ -6044,9 +6070,10 @@ export function PatchbayRack(input: PatchbayRackProps) {
                 ? '따라해보기에서는 선반에서 잇습니다.'
                 : null)}
           onDocked=${(patch: PatchbayPatch, what: string) => {
-            const next = clonePatch(draft?.id === patch.id
-              ? { ...patch, outsideTextEdit: draft.outsideTextEdit }
-              : patch)
+            if (draft?.id !== patch.id) return
+            const next = clonePatch({
+              ...patch, revision: draft.revision, editBase: draft.editBase, clearedOutsideText: draft.clearedOutsideText,
+            })
             laidOutDraftRef.current = next
             setDraft(next)
             setDirty(true)

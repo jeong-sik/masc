@@ -7,6 +7,7 @@ import { act, fireEvent, render, waitFor, within } from '@testing-library/react'
 import { h } from '../../lib/html'
 import { err, ok } from '../../lib/result'
 import { bumpSessionEpoch, resetAuthStateForTests } from '../../core/auth'
+import * as clipboard from '../../components/common/copyable-code'
 import * as observer from '../../core/observer'
 import type { ObserverFrame, ObserverListener } from '../../core/observer'
 import { resourceCache } from '../../core/resource-cache'
@@ -143,6 +144,7 @@ function makeUtilities(): readonly PatchbayUtility[] {
 function makeFixtureSnapshot(overrides?: { readonly operatorAuthority?: boolean }): PatchbaySnapshot {
   const patch: PatchbayPatch = {
     id: 'build-review-loop',
+    revision: 'saved-original',
     name: 'Build Review Loop',
     description: '',
     enabled: true,
@@ -2336,6 +2338,7 @@ describe('PatchbayRack DOM integration', () => {
     ...makeFixtureSnapshot(),
     patches: [{
       id: 'blank-rack',
+      revision: 'blank-original',
       name: 'blank-rack',
       description: '',
       enabled: true,
@@ -5184,7 +5187,7 @@ describe('PatchbayRack DOM integration', () => {
       return {
         ...base, configuredKeeperNames: ['b-1'],
         outsideTextPolicy: { readable: true, problems: [], writers: ['guest'], effects: ['runs_code'] },
-        patches: [{ ...base.patches[0]!, outsideText }, { ...base.patches[1]!, outsideText: [] }],
+        patches: [{ ...base.patches[0]!, outsideText, revision: JSON.stringify(outsideText ?? []) }, { ...base.patches[1]!, outsideText: [] }],
       }
     }
     const click = async (el: Element) => { await act(async () => { fireEvent.click(el) }) }
@@ -5205,6 +5208,140 @@ describe('PatchbayRack DOM integration', () => {
       await click(container.querySelector('.pb-approval summary')!)
     }
 
+    it('keeps the editing revision after an announced rule and copies a rejected draft before a fresh read', async () => {
+      const first = withRules([rule])
+      const next = { current: withRules([rule, { ...rule, ask: ['writes_outside'] }]) }
+      const { transport, send } = await mountListening(first, next)
+      const copy = vi.spyOn(clipboard, 'copyToClipboard').mockResolvedValue(true)
+      vi.mocked(transport.savePatch).mockResolvedValueOnce(ok({ kind: 'validation_failure', reason: 'changed elsewhere' }))
+      await click(powerButton())
+      await send(patchbayChanged())
+      await waitFor(() => expect(transport.loadSnapshot).toHaveBeenCalledTimes(2))
+      await save()
+      const firstCall = vi.mocked(transport.savePatch).mock.calls[0]!
+      expect(firstCall.slice(2)).toEqual([false, first.patches[0]!.revision])
+      expect(q('patchbay-error')?.textContent).toContain('changed elsewhere')
+      expect(leavePage()).toBe(true)
+      await click(q('patchbay-revert-btn')!)
+      await click(q('patchbay-unsaved-copy')!)
+      expect(copy).toHaveBeenCalledWith(firstCall[1])
+      expect(leavePage()).toBe(true)
+      next.current = withRules([rule, rule, rule])
+      await click(q('patchbay-unsaved-discard')!)
+      expect(transport.loadSnapshot).toHaveBeenCalledTimes(3)
+      expect(leavePage()).toBe(false)
+      await leaveRack()
+      await mountRack(next.current, { transport })
+      expect(saveButton().disabled).toBe(true)
+      await click(powerButton())
+      await save()
+      expect(vi.mocked(transport.savePatch).mock.calls[1]![3]).toBe(next.current.patches[0]!.revision)
+      expect(wrote(transport, 1).match(/\[\[outside_text\]\]/gu)).toHaveLength(3)
+    })
+
+    it.each(['error', 'edit'] as const)('keeps the draft when discard is interrupted by a read %s', async cause => {
+      const initial = withRules([rule])
+      const transport = makeMockTransport([])
+      let release!: () => void
+      const held = new Promise<void>(resolve => { release = resolve })
+      vi.mocked(transport.loadSnapshot).mockImplementationOnce(async () => {
+        await held
+        return cause === 'error'
+          ? err({ kind: 'network', status: 0, code: 'network', message: 'offline', retryable: true })
+          : ok(withRules([]))
+      })
+      await mountRack(initial, { transport })
+      await click(powerButton())
+      await click(q('patchbay-revert-btn')!)
+      await click(q('patchbay-unsaved-discard')!)
+      if (cause === 'edit') await connectByDrag()
+      await act(async () => { release() })
+      expect(leavePage()).toBe(true)
+      if (cause === 'error') expect(q('patchbay-error')?.textContent).toContain('offline')
+      await save()
+      expect(vi.mocked(transport.savePatch).mock.calls[0]![3]).toBe(initial.patches[0]!.revision)
+      expect(wrote(transport)).toContain('enabled = false')
+      if (cause === 'edit') expect(wrote(transport)).toContain(OUT_JACK)
+    })
+
+    it.each(['before', 'after'] as const)('advances an ordinary edit only from the save received %s returning to Rack', async when => {
+      const initial = withRules([rule])
+      const transport = makeMockTransport([])
+      let finish!: () => void
+      const held = new Promise<void>(resolve => { finish = resolve })
+      vi.mocked(transport.savePatch).mockImplementationOnce(async () => {
+        await held
+        return ok({ kind: 'saved', patch: { ...initial.patches[0]!, revision: 'accepted' } })
+      })
+      await mountRack(initial, { transport })
+      await click(powerButton())
+      await save()
+      await connectByDrag()
+      await leaveRack()
+      if (when === 'before') await act(async () => { finish() })
+      await mountRack(withRules([rule, rule]), { transport })
+      if (when === 'after') await act(async () => { finish() })
+      await save()
+      expect(vi.mocked(transport.savePatch).mock.calls.map(call => call[3]))
+        .toEqual([initial.patches[0]!.revision, 'accepted'])
+      expect(wrote(transport, 1)).toContain(OUT_JACK)
+    })
+
+    it('cannot resume a previous session’s save in a new session with the same file id', async () => {
+      const initial = withRules([rule])
+      const transport = makeMockTransport([])
+      let finish!: () => void
+      const held = new Promise<void>(resolve => { finish = resolve })
+      vi.mocked(transport.savePatch).mockImplementationOnce(async () => {
+        await held
+        return ok({ kind: 'saved', patch: { ...initial.patches[0]!, revision: 'old-session' } })
+      })
+      await mountRack(initial, { transport })
+      await click(powerButton())
+      await save()
+      await leaveRack()
+      await act(async () => { bumpSessionEpoch() })
+      const next = withRules([rule, rule])
+      await mountRack(next, { transport })
+      expect(leavePage()).toBe(false)
+      await click(powerButton())
+      await act(async () => { finish() })
+      await save()
+      expect(vi.mocked(transport.savePatch).mock.calls[1]![3]).toBe(next.patches[0]!.revision)
+    })
+
+    it('remembers a new patch’s first save across unmount without borrowing a newer tab’s revision', async () => {
+      const initial = { ...withRules([]), patches: [] }
+      const transport = makeMockTransport([])
+      let finish!: () => void
+      const held = new Promise<void>(resolve => { finish = resolve })
+      const saved = { ...blankRackSnapshot().patches[0]!, id: 'patch-1', revision: 'first-save' }
+      vi.mocked(transport.savePatch).mockImplementationOnce(async () => {
+        await held
+        return ok({ kind: 'saved', patch: saved })
+      })
+      await mountRack(initial, { transport })
+      await connectByDrag()
+      await save()
+      await leaveRack()
+      await act(async () => { finish() })
+      await mountRack({ ...initial, patches: [{ ...saved, revision: 'another-tab' }] }, { transport })
+      await click(powerButton())
+      await save()
+      expect(vi.mocked(transport.savePatch).mock.calls.map(call => call.slice(2)))
+        .toEqual([[true, undefined], [false, 'first-save']])
+    })
+
+    it('never writes an existing document without its version', async () => {
+      const transport = makeMockTransport([])
+      const snapshot = withRules([rule])
+      await mountRack({ ...snapshot, patches: [{ ...snapshot.patches[0]!, revision: undefined }] }, { transport })
+      await click(powerButton())
+      await save()
+      expect(transport.savePatch).not.toHaveBeenCalled()
+      expect(leavePage()).toBe(true)
+    })
+
     it.each(['before', 'after'] as const)('outside_text history consumes a save that finished %s the editor returned', async when => {
       const initial = withRules([rule])
       const transport = makeMockTransport([])
@@ -5212,7 +5349,7 @@ describe('PatchbayRack DOM integration', () => {
       const held = new Promise<void>((resolve) => { release = resolve })
       vi.mocked(transport.savePatch).mockImplementationOnce(async () => {
         await held
-        return ok({ kind: 'saved', patch: { ...initial.patches[0]!, outsideText: [] } })
+        return ok({ kind: 'saved', patch: withRules([]).patches[0]! })
       })
       await mountRack(initial, { transport })
       await start()
@@ -5250,14 +5387,14 @@ describe('PatchbayRack DOM integration', () => {
       expect(wrote(transport, 1)).toMatch(rootClear)
     })
 
-    it('outside_text history preserves a later deletion while saving an addition off screen', async () => {
+    it.each(['old', 'saved'] as const)('outside_text history preserves a later deletion while an addition was saved off screen (%s list)', async list => {
       const initial = withRules([])
       const transport = makeMockTransport([])
       let release!: () => void
       const held = new Promise<void>((resolve) => { release = resolve })
       vi.mocked(transport.savePatch).mockImplementationOnce(async () => {
         await held
-        return ok({ kind: 'saved', patch: { ...initial.patches[0]!, outsideText: [rule] } })
+        return ok({ kind: 'saved', patch: withRules([rule]).patches[0]! })
       })
       await mountRack(initial, { transport })
       await start()
@@ -5266,9 +5403,10 @@ describe('PatchbayRack DOM integration', () => {
       await remove()
       await act(async () => { render(null, { container }) })
       await act(async () => { release() })
-      await mountRack(withRules([rule]), { transport })
+      await mountRack(list === 'old' ? initial : withRules([rule]), { transport })
       await save()
       expect(wrote(transport, 1)).toMatch(rootClear)
+      expect(vi.mocked(transport.savePatch).mock.calls[1]![3]).toBe(withRules([rule]).patches[0]!.revision)
     })
 
     it.each(['succeeded', 'failed'] as const)('outside_text history handles reversed responses when the later write %s', async later => {
@@ -5316,7 +5454,7 @@ describe('PatchbayRack DOM integration', () => {
       const snapshot = withRules([rule])
       vi.mocked(transport.savePatch)
         .mockResolvedValueOnce(ok({ kind: 'storage_failure', reason: 'disk_full' }))
-        .mockResolvedValueOnce(ok({ kind: 'saved', patch: { ...snapshot.patches[0]!, outsideText: [] } }))
+        .mockResolvedValueOnce(ok({ kind: 'saved', patch: withRules([]).patches[0]! }))
       await mountRack(snapshot, { transport })
       await start()
       await remove()
@@ -5371,7 +5509,7 @@ describe('PatchbayRack DOM integration', () => {
       const held = new Promise<void>((resolve) => { release = resolve })
       vi.mocked(transport.savePatch).mockImplementationOnce(async () => {
         await held
-        return ok({ kind: 'saved', patch: { ...initial.patches[0]!, outsideText: timing === 'before' ? [] : [rule] } })
+        return ok({ kind: 'saved', patch: withRules(timing === 'before' ? [] : [rule]).patches[0]! })
       })
       await start()
       await connectByDrag()
@@ -5389,15 +5527,23 @@ describe('PatchbayRack DOM integration', () => {
     })
 
     it('does not authorize deletion of replacement rules announced after a local removal', async () => {
-      const { send, transport } = await mountListening(withRules([rule]), {
-        current: withRules([{ ...rule, ask: ['hands_off'] }]),
+      const first = withRules([rule])
+      const newer = withRules([{ ...rule, ask: ['hands_off'] }])
+      const { send, transport } = await mountListening(first, { current: newer })
+      vi.mocked(transport.savePatch).mockImplementationOnce(async (_id, _toml, createOnly, revision) => {
+        expect(createOnly).toBe(false)
+        expect(revision).toBe(first.patches[0]!.revision)
+        expect(revision).not.toBe(newer.patches[0]!.revision)
+        return ok({ kind: 'validation_failure', reason: 'revision conflict' })
       })
       await start()
       await remove()
       await send(patchbayChanged())
       await waitFor(() => expect(transport.loadSnapshot).toHaveBeenCalledTimes(2))
       await save()
-      noClear(wrote(transport))
+      expect(wrote(transport)).toMatch(rootClear)
+      expect(q('patchbay-error')?.textContent).toContain('revision conflict')
+      expect(leavePage()).toBe(true)
     })
 
     it('can remove a newly added row while its first save is still pending', async () => {
@@ -5407,7 +5553,7 @@ describe('PatchbayRack DOM integration', () => {
       const held = new Promise<void>((resolve) => { release = resolve })
       vi.mocked(transport.savePatch).mockImplementationOnce(async () => {
         await held
-        return ok({ kind: 'saved', patch: { ...snapshot.patches[0]!, outsideText: [rule] } })
+        return ok({ kind: 'saved', patch: withRules([rule]).patches[0]! })
       })
       await mountRack(snapshot, { transport })
       await start()
@@ -5431,7 +5577,7 @@ describe('PatchbayRack DOM integration', () => {
       await add()
       await remove()
       await save()
-      expect(vi.mocked(transport.savePatch).mock.calls[0]![2]).toBe(true)
+      expect(vi.mocked(transport.savePatch).mock.calls[0]!.slice(2)).toEqual([true, undefined])
       noClear(wrote(transport))
     })
 
@@ -5439,7 +5585,7 @@ describe('PatchbayRack DOM integration', () => {
       const transport = makeMockTransport([])
       const base = withRules([rule])
       const template = makeAndReview()
-      const patch = { ...template.patch, outsideText: [rule] }
+      const patch = { ...template.patch, outsideText: [rule], revision: 'template' }
       await mountRack({ ...base, patches: [patch], templates: [{ ...template, patch }] }, { transport })
       await openPresetMenu()
       await click(templateItem(template.templateId)!)
@@ -5447,22 +5593,33 @@ describe('PatchbayRack DOM integration', () => {
       await remove()
       await save()
       expect(vi.mocked(transport.savePatch).mock.calls[0]![0]).toBe(template.templateId + '-1')
-      expect(vi.mocked(transport.savePatch).mock.calls[0]![2]).toBe(true)
+      expect(vi.mocked(transport.savePatch).mock.calls[0]!.slice(2)).toEqual([true, undefined])
       noClear(wrote(transport))
     })
 
-    it.each(['copy', 'overwrite'])('never treats a preset %s as a deliberate rule removal', async mode => {
-      const transport = makeMockTransport([])
+    it.each([
+      ['copy', false], ['overwrite', false], ['copy', true], ['overwrite', true],
+    ] as const)('never treats a preset %s as a deliberate rule removal (undone preview rule %s)', async (mode, undo) => {
       const base = withRules([rule])
       const patch = { ...base.patches[0]!, id: 'preset-it-studio' }
-      await mountRack({ ...base, patches: [patch] }, { transport })
+      const { send, transport: listening } = await mountListening({ ...base, patches: [patch] }, {
+        current: { ...base, patches: [{ ...patch, revision: 'other-tab' }] },
+      })
       await openPresetMenu()
       await click(q('pb-preset-preset-it-studio')!)
+      if (undo) {
+        await start()
+        await add()
+        await remove()
+      }
       await click(q('pb-preset-apply')!)
       if (mode === 'overwrite') await click(q('pb-preset-mode-overwrite')!)
+      await send(patchbayChanged())
+      await waitFor(() => expect(listening.loadSnapshot).toHaveBeenCalledTimes(2))
       await click(q('pb-preset-sheet-submit')!)
-      expect(vi.mocked(transport.savePatch).mock.calls[0]![2]).toBe(mode === 'copy')
-      noClear(wrote(transport))
+      expect(vi.mocked(listening.savePatch).mock.calls[0]!.slice(2))
+        .toEqual(mode === 'copy' ? [true, undefined] : [false, patch.revision])
+      noClear(wrote(listening))
     })
 
     it('keeps an unsaved deletion when the same stored document is reopened', async () => {
@@ -5488,7 +5645,7 @@ describe('PatchbayRack DOM integration', () => {
       })
       const stored = { ...base.patches[0]!, mounted: ['domain:tasks', 'group:builders'], layout: stages(false) }
       const afterDrop: PatchbayPatch = {
-        ...stored, outsideText: [],
+        ...stored, outsideText: [], revision: 'unsaved-layout',
         cables: [{ id: 'c1', fromJack: OUT_JACK, toJack: IN_JACK, wake: 'NOW', whenFilter: 'any', excludeActor: true, gate: null }],
         layout: stages(true),
       }
@@ -5513,6 +5670,7 @@ describe('PatchbayRack DOM integration', () => {
       await click(q('pb-stage-drop-group:builders')!)
       await waitFor(() => expect(q('pb-stage-wire-c1')).not.toBeNull())
       await save()
+      expect(vi.mocked(transport.savePatch).mock.calls[0]![3]).toBe(stored.revision)
       if (change === 'removed') expect(wrote(transport)).toMatch(rootClear)
       else noClear(wrote(transport))
     })
@@ -6644,6 +6802,7 @@ describe('PatchbayRack DOM integration', () => {
         patches: [
           {
             id: 'wkbl-handoff',
+            revision: 'handoff-base',
             name: 'WKBL 넘겨주기',
             description: '',
             enabled: true,
@@ -8228,6 +8387,7 @@ describe('defaultPatchbayTransport (Relay artifacts + schema.graphql contract)',
                       branches: [{ branch: 'ok', whenFilter: 'verdict:approved' }],
                     },
                   ],
+                  revision: 'relay-document',
                   outsideText: [{ keeper: 'b-1', writers: ['guest', 'web'], ask: ['runs_code'] }],
                   walks: [
                     {
@@ -8281,6 +8441,7 @@ describe('defaultPatchbayTransport (Relay artifacts + schema.graphql contract)',
                       branches: [],
                     },
                   ],
+                  revision: 'relay-document',
                   outsideText: [],
                   walks: [],
                   cables: [
@@ -8305,6 +8466,7 @@ describe('defaultPatchbayTransport (Relay artifacts + schema.graphql contract)',
                   templateId: 'make-and-review',
                   patch: {
                     id: 'make-and-review',
+                    revision: 'relay-template',
                     name: '만들고 검수하기',
                     description: 'coordinator 는 조정자 Keeper 자리예요.',
                     enabled: false,
@@ -8411,6 +8573,7 @@ describe('defaultPatchbayTransport (Relay artifacts + schema.graphql contract)',
       problems: ['b-1의 내장 도구를 확인해 주세요.'],
     })
     const [protectedPatch] = res.value.patches
+    expect(protectedPatch!.revision).toBe('relay-document')
     expect(protectedPatch!.outsideText).toEqual([{ keeper: 'b-1', writers: ['guest', 'web'], ask: ['runs_code'] }])
     expect(renderPatchToml({ ...protectedPatch!, name: 'Renamed' }))
       .toContain('[[outside_text]]\nkeeper = "b-1"\nwriters = ["guest", "web"]\nask = ["runs_code"]')
@@ -8606,8 +8769,10 @@ describe('defaultPatchbayTransport (Relay artifacts + schema.graphql contract)',
     const res = await defaultPatchbayTransport.savePatch('patch-1', '[patch]\nname="x"\n', true)
     expect(res.ok).toBe(true)
     if (!res.ok) return
-    expect(sentVariables).toEqual([{ id: 'patch-1', toml: '[patch]\nname="x"\n', createOnly: true }])
+    expect(sentVariables).toEqual([{ id: 'patch-1', toml: '[patch]\nname="x"\n', createOnly: true, expectedRevision: null }])
     expect(res.value).toEqual({ kind: 'already_exists', id: 'patch-1' })
+    await defaultPatchbayTransport.savePatch('patch-1', 'edited', false, 'opened-version')
+    expect(sentVariables[1]).toEqual({ id: 'patch-1', toml: 'edited', createOnly: false, expectedRevision: 'opened-version' })
   })
 
   it('sends Mutation.cancelCheckRun with the run id and fails closed on an answer it does not know', async () => {
@@ -8732,6 +8897,7 @@ describe('defaultPatchbayTransport (Relay artifacts + schema.graphql contract)',
                   },
                   toml: '[patch]\nname = "Draft 1"\n',
                   utilities: [],
+                  revision: 'relay-document',
                   outsideText: [],
                   walks: [],
                   cables: [],
@@ -8824,6 +8990,7 @@ describe('defaultPatchbayTransport (Relay artifacts + schema.graphql contract)',
           },
           toml: '[patch]\nname = "Draft 1"\n',
           utilities: [],
+          revision: 'relay-document',
           outsideText: [],
           walks: [],
           cables: [],

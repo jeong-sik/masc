@@ -19,29 +19,45 @@ val data_visualization : Keeper_chat_blocks.chart_block -> (Yojson.Safe.t, strin
 (** The block, or the Slack limit the chart is past
     (https://docs.slack.dev/reference/block-kit/blocks/data-visualization-block). *)
 
-(** What to do with a chart fence that has no closing fence. *)
+(** What to do with a chart or table that can still change. *)
 type open_fence =
   | Hold  (** Leave it, and all after it, out: a stream shows a chart only once it is whole. *)
   | Keep  (** Keep it as code, as the server parser reads it. *)
 
 type split =
   { text : string
-        (** The text with each chart Slack draws taken out, and a note line
+        (** The text with each chart and table Slack draws taken out, and a note line
             under each chart fence Slack cannot draw. *)
-  ; charts : Yojson.Safe.t list  (** The [data_visualization] blocks, in order. *)
+  ; visuals : Yojson.Safe.t list  (** [data_visualization] and [data_table] in source order. *)
+  ; visual_fallback : string
+        (** Just the chart titles and table source, for blocks sent on their
+            own after Slack accepted the streamed prose. *)
   }
 
-val split : open_fence:open_fence -> string -> split
-(** One message takes two charts; a third and later stay code with a note.
+val split : ?block_budget:int -> open_fence:open_fence -> string -> split
+(** Blocks come after the whole text. A rectangular table at the end of it
+    that meets Slack's data table limits becomes a sortable [data_table]
+    block. A table with text after it keeps its place as Markdown so that
+    the caller can paginate the reply in order. A table that calls a person
+    in a cell stays Markdown, which shows the name. See
+    https://docs.slack.dev/reference/block-kit/blocks/data-table-block/.
+    One message takes two charts; a third and later stay code with a note.
     A chart fence whose JSON is not a chart stays code without a note, as
     the server parser keeps it. [split] reads only the text. A stream splits
     each prefix it sends, cut where a word ends, with [Hold], which also
-    holds a fence whose closing line has no line break yet; the end of the
-    turn splits the answer's first piece with [Keep]; the first text is a
-    prefix of the second. *)
+    holds an unfinished table (including a partial first row) or a fence
+    whose closing line has no line break yet. Prose after a completed table
+    can stream immediately. The end of the turn uses [Keep]. *)
+
+val table_pages :
+  fallback_chars:(string -> int) -> fallback_limit:int ->
+  source:string -> Keeper_chat_blocks.table_block -> string list option
+(** A supported table stays whole when possible. Each further message starts
+    with the original header and separator, and contains complete data rows.
+    [None] means a column, cell or single row cannot be represented. *)
 
 val fallback_text : string -> string
 (** The text Slack shows for a message in notifications and wherever it
-    cannot draw blocks: the text without its drawn charts, or their titles,
+    cannot draw blocks. It keeps all table data and omits drawn charts, or their titles,
     one a line, when nothing else is left. A chart's JSON never shows
     there. *)

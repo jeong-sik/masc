@@ -6,19 +6,41 @@ description: "Answers on Slack with native question buttons and dropdowns via ma
 # Slack 에 블록으로 답한다
 
 Slack 에서 받은 요청의 답에 표, 숫자 비교, 상태 목록, 차트, 미리보기가 필요한 링크가 들어가면 블록으로 답한다.
-블록 표는 Slack 이 쪽 넘김·열 정렬·검색을 붙이고, 숫자만 있는 열은 숫자 순서로 정렬한다.
-마크다운 표도 표로 그려지지만 정렬·검색·쪽 넘김이 없다.
+정렬과 검색이 필요하면 Markdown 표를 답 끝에 둔다. 머리줄과 구분선이 있고 열 수가 같은 표는 Slack의 `data_table`로 보낸다.
+글 사이의 표는 Markdown으로 제자리에 둔다. 메시지를 나눠야 할 때도 앞 문단, 표, 뒷 문단 순서를 지킨다.
+각 줄 양끝에 `|`를 쓴다. 값은 `001`처럼 앞자리 0까지 보존한다. 숫자 순서로 정렬하려면 직접 `raw_number` 칸을 지정한다.
+멘션·링크·이미지나 빈 칸이 있는 표는 Markdown으로 보인다. 긴 표는 행 단위로 나누고 각 쪽에 머리줄을 반복한다.
 몇 문장짜리 대화 답은 평소처럼 글로 쓴다.
 
 ## 어느 길이 무엇을 그리나
 
 | 쓰는 곳 | Slack 에 보이는 것 |
 |---|---|
-| 평소 답(도구 없이 턴을 끝내는 글) | 표준 Markdown. 마크다운 표도 표로 그려진다(2026-12-14, Keeper 앱 DM 실측) |
-| `keeper_surface_post` 의 `content` 만 | Slack `markdown` 블록 하나. 표·체크리스트·가로줄·코드 색칠도 그린다(Slack 문서). 그림 문법은 링크 글자가 된다 |
-| `keeper_surface_post` 의 `blocks` | 준 Block Kit 블록 그대로. `content` 는 알림과 미리보기에 쓰인다 |
+| 평소 답 | 표준 Markdown. 조건을 충족하는 표는 `data_table`, `chart` 울타리는 `data_visualization`으로 그린다 |
+| `keeper_surface_post` 의 `content`만 | 글과 표, 차트는 평소 답과 같은 규칙을 쓴다. 파일을 함께 지정하면 `content`는 파일 설명이다 |
+| `keeper_surface_post` 의 `blocks` | 직접 작성한 Block Kit 블록을 보낸다. 파일 없이 보낼 때 `content`는 알림과 미리보기에 쓰인다 |
 
-「Slack 은 표를 못 그린다」는 틀린 말이다. 표를 글로 풀어 쓰거나 코드 블록에 넣지 않는다.
+````markdown
+| 분기 | 주문 |
+| --- | --- |
+| 1분기 | 124 |
+| 2분기 | 168 |
+
+```chart
+{"type":"bar","title":"분기별 주문","labels":["1분기","2분기"],"series":[{"label":"주문","values":[124,168]}]}
+```
+````
+
+## 서식과 파일
+
+- 강조, 인용, 목록, 링크를 함께 쓸 때는 [`rich_text`](https://docs.slack.dev/reference/block-kit/blocks/rich-text-block/)를 쓴다. `rich_text_section`과 `rich_text_quote` 안에는 `text`나 `link` 같은 요소를 넣는다.
+- 공개해도 되는 이미지는 [`image`](https://docs.slack.dev/reference/block-kit/blocks/image-block/)의 `image_url`과 내용을 설명하는 `alt_text`를 함께 쓴다. 인증이 필요한 MASC 경로, 다운로드 토큰, 내부 서비스 URL을 넣지 않는다.
+- 이미지, 음성, 문서는 `attachment_ids`로 올린다. 샌드박스 파일은 `keeper_artifact_transfer`의 `action = "attach"`와 `path`로 받은 `attachment_id`를 쓴다. 파일과 `blocks`를 함께 보내면 멘션과 `content`도 앞쪽 블록 수에 포함되어 총 50개까지다.
+- [파일 업로드](https://docs.slack.dev/reference/methods/files.completeUploadExternal/) 결과가 불확실하면 이미 공유되었는지 먼저 확인한다. 전달 실패를 해결하려고 수신한 파일이나 도구 캡처를 다른 곳에 자동 게시하지 않는다.
+
+```json
+[{"type":"rich_text","elements":[{"type":"rich_text_section","elements":[{"type":"text","text":"2분기 주문 ","style":{"bold":true}},{"type":"text","text":"168건 · "},{"type":"link","url":"https://example.org/reports","text":"집계 기준"}]}]}]
+```
 
 ## 블록으로 답하는 순서
 
@@ -176,14 +198,13 @@ Slack API error: invalid_blocks
 - 워크스페이스가 직접 만든 이모지는 `keeper_surface_read` 에 `surface = "slack"`, `mode = "emojis"` 를 주어 찾는다. 많으면 `query` 에 이름 일부를 준다. `missing_scope` 로 거절되면 앱에 `emoji:read` 권한이 없는 것이다. 기본 이모지 이름으로 달고, 운영자에게 권한을 더해 앱을 다시 설치해야 한다고 알린다.
 - 👀·⏳·✅·❌·⏹️ 는 답의 뜻으로 달지 않는다. masc 가 받은 메시지에 턴 상태를 보이려고 스스로 달고 뗀다.
 - 이 턴에 내가 만든 그림·음성·음악은 답에 저절로 붙는다. 그 파일만 보내려고 `keeper_surface_post` 를 부르지 않아도 된다. `keeper_surface_post` 로 턴을 끝내면 답이 없으니, 그 글의 `attachment_ids` 에 넣는다.
-- 파일은 `attachment_ids` 로 올린다. 내 샌드박스에서 만든 파일은 `keeper_artifact_transfer` 에 `action = "attach"`, `path` 를 주어 받은 `attachment_id` 를 넣는다. Slack 에서는 파일과 직접 만든 `blocks` 를 한 메시지에 넣지 못한다. 답의 중심이 파일이면 파일로 보내고, 표가 중심이면 블록으로 보낸다.
 - 출처는 `context` 의 `mrkdwn` 글에 `<https://주소|이름>` 으로 단다. `markdown` 블록 안에서는 `[이름](https://주소)` 다.
 - 답 글에 `<@U…>`(또는 `<@W…>`)를 쓰면 이 채널에 기록되었거나 `keeper_surface_read`로 확인한 사람을 멘션해 알림을 보낸다. 그룹은 `<!subteam^S…>`로 멘션한다. 다른 채널의 사람 id와 `@here`·`@channel`은 글자로 보인다.
 - 여러 사람이나 그룹에 스레드 알림을 확실히 보내려면 `keeper_surface_post`의 `mention_user_ids`에 `U…`/`W…` 또는 `S…` id를 넘긴다(별도의 `mrkdwn` 멘션 블록과 알림 글로 전송된다). 블록 안 직접 멘션도 `<@U…>`·`<!subteam^S…>`를 그대로 쓰고, id는 문맥이나 `keeper_surface_read`(`user_id`·`user_name`·`mentioned_user_ids`·`subteam_ids`)에서 가져오며 이름으로 짐작하지 않는다.
 
 ## 함정
 
-- 줄이 많거나 비교할 표를 마크다운 표로 보내지 않는다. 그려지기는 하지만 정렬·검색·쪽 넘김이 없어 긴 표를 읽기 어렵다. `data_table` 로 보낸다.
+- 표를 코드 블록 안에 넣으면 원문 코드로 보인다. 긴 표는 [`data_table` 제한](https://docs.slack.dev/reference/block-kit/blocks/data-table-block/)에 맞춰 나눈다.
 - 블록 메시지를 보내기 전에 글로 길게 설명하지 않는다. 그 글은 도구를 부를 때 지워진다.
 - 숫자 칸 `text` 에는 읽는 모양(`1,250`, `12.5%`)을 쓰고 `value` 에는 숫자만 넣는다.
 - 카드에 `icon`·`hero_image` 를 달지 않는다. Slack 은 그림 주소를 가져가므로, 링크 펼침을 끈 까닭이 그림 주소에도 똑같이 걸린다.

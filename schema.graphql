@@ -6727,8 +6727,8 @@ type Query {
   webPushSubscriptions: [WebPushSubscription!]!
 }
 
-type Repository {
-  id: String!
+type Repository implements Node {
+  id: ID!
   repositoryId: String!
   name: String!
   url: String!

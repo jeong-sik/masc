@@ -440,6 +440,29 @@ jobs:
       - name: Type-check the tree (dune build @check)
         run: opam exec -- dune build --root . @check
 
+      # The radio add-on asks masc-radio-recording which recording is the same
+      # song, and nothing else judges it. These tests ask the program this
+      # commit builds, so a change that only one side follows fails here. No
+      # other workflow ran them, and on a Mac they ask whichever program is
+      # installed. A skip fails the step, as it does for the radio web tests in
+      # `changes`.
+      - name: Run the radio add-on's recording tests with this commit's program
+        if: needs.changes.outputs.radio_web == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          opam exec -- dune build --root . bin/masc_radio_recording.exe
+          mkdir "$RUNNER_TEMP/radio-bin"
+          ln -s "$PWD/_build/default/bin/masc_radio_recording.exe" "$RUNNER_TEMP/radio-bin/masc-radio-recording"
+          export PATH="$RUNNER_TEMP/radio-bin:$PATH"
+          python3 -m venv "$RUNNER_TEMP/radio-venv"
+          python="$RUNNER_TEMP/radio-venv/bin/python"
+          "$python" -m pip install --quiet --disable-pip-version-check \
+            --no-deps --only-binary=:all: --require-hashes -r addons/tests/radio_ci_requirements.txt
+          for tests in test_radio_recording_decider test_radio_canonical_recordings; do
+            "$python" -I scripts/ci/run_tests_without_skips.py "addons/tests/$tests.py"
+          done
+
   rocq-proofs:
     needs: [changes]
     # Skipped here, like `type-check`, so every pull request has the context

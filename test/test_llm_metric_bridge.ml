@@ -360,6 +360,34 @@ let genai_token_labels ~provider ~model_id ~token_type =
   genai_base_labels ~provider ~model_id
   @ [ (Otel_genai.Attr_key.gen_ai_token_type, token_type) ]
 
+let test_multiple_operations_one_span () =
+  let module Key = Otel_genai.Attr_key in
+  let span = ref [] and events = ref [] in
+  let sink = Bridge.make_sink () in
+  let report ?response_model model_id stream =
+    Llm_provider.Metrics.report_token_usage ?response_model ~request_stream:stream sink
+      ~provider:"provider" ~model_id ~input_tokens:(Some 0) ~output_tokens:None
+  in
+  Otel_spans.with_test_event_emitter ~enabled:true
+    ~emit_attrs:(fun ~attrs -> span := attrs @ !span)
+    ~emit_event:(fun ~name ~attrs ->
+      if String.equal name Otel_genai.Event_name.client_inference_operation_details
+      then events := attrs :: !events)
+    (fun () ->
+       report "first" true ~response_model:"first-release";
+       report "second" false);
+  (match !events with
+   | [second; first] ->
+     Alcotest.(check string) "reported only for first" "first-release"
+       (assoc_string Key.gen_ai_response_model first);
+     Alcotest.(check string) "second request" "second" (assoc_string Key.gen_ai_request_model second);
+     Alcotest.(check bool) "no inherited model" false (List.mem_assoc Key.gen_ai_response_model second);
+     Alcotest.(check bool) "second mode" false (assoc_bool Key.gen_ai_request_stream second)
+   | _ -> Alcotest.fail "expected two provider observations");
+  Alcotest.(check bool) "no response model left on the shared span" false
+    (List.mem_assoc Key.gen_ai_response_model !span)
+;;
+
 let test_completion_usage_provenance () =
   let open Llm_provider in
   let module Key = Otel_genai.Attr_key in
@@ -404,7 +432,7 @@ let test_completion_usage_provenance () =
           else Complete.complete ~sw ~net:env#net ~transport ~config ~messages ~metrics ())
     in
     Alcotest.(check bool) "completed" true (Result.is_ok result.Completion_outcome.result);
-    let check_attrs attrs =
+    let check_attrs expected attrs =
       Alcotest.(check string) "request remains the alias" requested (assoc_string Key.gen_ai_request_model attrs);
       Alcotest.(check (option string)) "provider-reported model" expected
         (if List.mem_assoc Key.gen_ai_response_model attrs then
@@ -413,9 +441,9 @@ let test_completion_usage_provenance () =
       Alcotest.(check bool) "request mode" stream (assoc_bool Key.gen_ai_request_stream attrs);
       Alcotest.(check int) "measured zero" 0 (assoc_int Key.gen_ai_usage_input_tokens attrs)
     in
-    check_attrs !span;
+    check_attrs None !span;
     match !events with
-    | [attrs] -> check_attrs attrs
+    | [attrs] -> check_attrs expected attrs
     | _ -> Alcotest.fail "expected one usage event per request"
   in
   check ~stream:false (Types.Provider_reported_model "actual-release") (Some "actual-release");
@@ -947,6 +975,7 @@ let () =
           Alcotest.test_case
             "request latency no model_id increments typed clamp reason" `Quick
             test_request_latency_no_model_id_clamped_counter;
+          Alcotest.test_case "multiple operations in one span" `Quick test_multiple_operations_one_span;
           Alcotest.test_case "request mode and reported response at the exporter" `Quick
             test_completion_usage_provenance;
           Alcotest.test_case "usage evidence" `Quick test_usage_evidence;

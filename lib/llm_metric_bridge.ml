@@ -112,10 +112,14 @@ let emit_usage_details
     detail_attrs
     @ non_empty_string_attr Otel_genai.Attr_key.masc_gen_ai_response_finish_reason finish_reason
     @ bool_attr Otel_genai.Attr_key.gen_ai_request_stream request_stream
-    @ non_empty_string_attr Otel_genai.Attr_key.gen_ai_response_model response_model
   in
-  match attrs with
-  | [] -> ()
+  (* A run can include several provider calls. An optional response name
+     on the ambient span would survive a later call without one. *)
+  let response_attrs =
+    non_empty_string_attr Otel_genai.Attr_key.gen_ai_response_model response_model
+  in
+  match attrs, response_attrs with
+  | [], [] -> ()
   | _ ->
     let attrs =
       (Otel_genai.Attr_key.gen_ai_provider_name, `String provider)
@@ -127,7 +131,7 @@ let emit_usage_details
       ~name:Otel_genai.Event_name.client_inference_operation_details
       ~attrs:
         ((Otel_genai.Attr_key.gen_ai_operation_name, `String genai_operation_name)
-         :: attrs)
+         :: List.rev_append response_attrs attrs)
       ()
 ;;
 

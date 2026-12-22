@@ -233,18 +233,20 @@ let test_listing_document_revisions_media_refs_and_host_detail_withholding () =
         publishedArtifacts {
           __typename
           ... on PublishedArtifactsListing {
-            artifacts {
+            publishedArtifacts {
               artifactId
               url
-              revision
-              title
-              summary
-              format
-              author
-              createdAt
-              body { sha256 bytes mime preview }
-              taskId
-              goalId
+              latestRevision {
+                revision
+                title
+                summary
+                format
+                author
+                createdAt
+                body { sha256 bytes mime preview }
+                taskId
+                goalId
+              }
             }
             diagnostics { file error }
           }
@@ -258,7 +260,7 @@ let test_listing_document_revisions_media_refs_and_host_detail_withholding () =
   let listing = admin_list |> member "data" |> member "publishedArtifacts" in
   Alcotest.(check string) "listing typename" "PublishedArtifactsListing"
     (listing |> member "__typename" |> to_string);
-  let artifacts = listing |> member "artifacts" |> to_list in
+  let artifacts = listing |> member "publishedArtifacts" |> to_list in
   Alcotest.(check int) "two valid artifacts listed" 2 (List.length artifacts);
   let find_art target_id =
     match
@@ -269,16 +271,16 @@ let test_listing_document_revisions_media_refs_and_host_detail_withholding () =
     | Some a -> a
     | None -> Alcotest.failf "missing artifact %s in listing" target_id
   in
-  let md_row = find_art md_id in
+  let md_row = find_art md_id |> member "latestRevision" in
   Alcotest.(check int) "md latest revision is 2" 2
     (md_row |> member "revision" |> to_int);
   Alcotest.(check string) "md format is MARKDOWN" "MARKDOWN"
     (md_row |> member "format" |> to_string);
-  Alcotest.(check string) "listing clears body.preview" ""
-    (md_row |> member "body" |> member "preview" |> to_string);
+  Alcotest.(check bool) "listing gives the stored body.preview" true
+    (md_row |> member "body" |> member "preview" |> to_string <> "");
   Alcotest.(check (option string)) "md taskId preserved" (Some "task-42")
     (md_row |> member "taskId" |> to_string_option);
-  let html_row = find_art html_id in
+  let html_row = find_art html_id |> member "latestRevision" in
   Alcotest.(check string) "html format is HTML" "HTML"
     (html_row |> member "format" |> to_string);
   Alcotest.(check bool) "html taskId is null" true
@@ -308,7 +310,7 @@ let test_listing_document_revisions_media_refs_and_host_detail_withholding () =
         (error_messages resp);
       let l = resp |> member "data" |> member "publishedArtifacts" in
       Alcotest.(check int) (label ^ " sees both artifacts") 2
-        (List.length (l |> member "artifacts" |> to_list));
+        (List.length (l |> member "publishedArtifacts" |> to_list));
       match l |> member "diagnostics" |> to_list with
       | [ d ] ->
           Alcotest.(check string) (label ^ " diagnostic file withheld")
@@ -327,7 +329,8 @@ let test_listing_document_revisions_media_refs_and_host_detail_withholding () =
         publishedArtifact(artifactId: $id, revision: $rev, expectedBasePath: $bp, expectedMascRoot: $mr) {
           __typename
           ... on PublishedArtifactDocument {
-            artifact { artifactId url revision title summary format author body { sha256 bytes mime } taskId goalId }
+            publishedArtifact { artifactId url }
+            selectedRevision { revision title summary format author body { sha256 bytes mime } taskId goalId }
             content
             mediaRefs
             revisions { revision title format author body { sha256 bytes mime } }
@@ -352,7 +355,7 @@ let test_listing_document_revisions_media_refs_and_host_detail_withholding () =
   Alcotest.(check string) "doc typename" "PublishedArtifactDocument"
     (doc |> member "__typename" |> to_string);
   Alcotest.(check int) "doc latest revision" 2
-    (doc |> member "artifact" |> member "revision" |> to_int);
+    (doc |> member "selectedRevision" |> member "revision" |> to_int);
   Alcotest.(check (list string)) "doc mediaRefs extracted" [ media_sha ]
     (doc |> member "mediaRefs" |> to_list |> List.map to_string);
   Alcotest.(check (list int)) "doc revisions newest first" [ 2; 1 ]
@@ -370,9 +373,41 @@ let test_listing_document_revisions_media_refs_and_host_detail_withholding () =
     |> member "data" |> member "publishedArtifact"
   in
   Alcotest.(check int) "explicit revision=1 returned" 1
-    (rev1 |> member "artifact" |> member "revision" |> to_int);
+    (rev1 |> member "selectedRevision" |> member "revision" |> to_int);
   Alcotest.(check string) "revision=1 title" "Release Notes"
-    (rev1 |> member "artifact" |> member "title" |> to_string)
+    (rev1 |> member "selectedRevision" |> member "title" |> to_string);
+  (* The old fields stay until step 3 of RFC every-entity-is-a-node §3.6
+     removes them: tabs and TUIs started before step 2 still read them. *)
+  let old_list =
+    exec_ok ~config ~caller:worker
+      {|{ publishedArtifacts { ... on PublishedArtifactsListing { artifacts { artifactId revision body { preview } } } } }|}
+  in
+  Alcotest.(check (list string)) "old listing no errors" []
+    (error_messages old_list);
+  let old_md_row =
+    match
+      List.find_opt
+        (fun a -> String.equal (a |> member "artifactId" |> to_string) md_id)
+        (old_list |> member "data" |> member "publishedArtifacts"
+         |> member "artifacts" |> to_list)
+    with
+    | Some a -> a
+    | None -> Alcotest.failf "old listing misses %s" md_id
+  in
+  Alcotest.(check int) "old listing gives the latest revision" 2
+    (old_md_row |> member "revision" |> to_int);
+  Alcotest.(check string) "old listing clears body.preview" ""
+    (old_md_row |> member "body" |> member "preview" |> to_string);
+  let old_doc =
+    exec_ok ~config ~caller:worker
+      ~variables_json:(`Assoc [ ("id", `String md_id) ])
+      {|query ($id: String!) { publishedArtifact(artifactId: $id, revision: 1) { ... on PublishedArtifactDocument { artifact { revision } } } }|}
+  in
+  Alcotest.(check (list string)) "old document no errors" []
+    (error_messages old_doc);
+  Alcotest.(check int) "old document artifact is the selected revision" 1
+    (old_doc |> member "data" |> member "publishedArtifact"
+     |> member "artifact" |> member "revision" |> to_int)
 
 let test_workspace_preconditions_error_unions_and_unavailable_withholding () =
   with_workspace @@ fun ~base_path ~config ->
@@ -388,7 +423,8 @@ let test_workspace_preconditions_error_unions_and_unavailable_withholding () =
         publishedArtifact(artifactId: $id, revision: $rev, expectedBasePath: $bp, expectedMascRoot: $mr) {
           __typename
           ... on PublishedArtifactDocument {
-            artifact { artifactId revision }
+            publishedArtifact { artifactId }
+            selectedRevision { revision }
             workspaceMatched
           }
           ... on PublishedArtifactNotFound { artifactId }

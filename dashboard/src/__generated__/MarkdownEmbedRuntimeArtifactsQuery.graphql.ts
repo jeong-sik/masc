@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<d7c96e76a25a8ab30f7d17e3f2f27d94>>
+ * @generated SignedSource<<233cdc934b57bf45be33a5ffa66863ef>>
  * @lightSyntaxTransform
  */
 
@@ -13,12 +13,14 @@ export type MarkdownEmbedRuntimeArtifactsQuery$variables = Record<PropertyKey, n
 export type MarkdownEmbedRuntimeArtifactsQuery$data = {
   readonly publishedArtifacts: {
     readonly __typename: "PublishedArtifactsListing";
-    readonly artifacts: ReadonlyArray<{
+    readonly publishedArtifacts: ReadonlyArray<{
       readonly artifactId: string;
-      readonly format: PublishedArtifactFormat;
-      readonly revision: number;
-      readonly summary: string;
-      readonly title: string;
+      readonly latestRevision: {
+        readonly format: PublishedArtifactFormat;
+        readonly revision: number;
+        readonly summary: string;
+        readonly title: string;
+      };
     }>;
   } | {
     readonly __typename: "PublishedArtifactsUnavailable";
@@ -57,9 +59,9 @@ var v0 = [
           {
             "alias": null,
             "args": null,
-            "concreteType": "PublishedArtifactSummary",
+            "concreteType": "PublishedArtifact",
             "kind": "LinkedField",
-            "name": "artifacts",
+            "name": "publishedArtifacts",
             "plural": true,
             "selections": [
               {
@@ -72,29 +74,40 @@ var v0 = [
               {
                 "alias": null,
                 "args": null,
-                "kind": "ScalarField",
-                "name": "title",
-                "storageKey": null
-              },
-              {
-                "alias": null,
-                "args": null,
-                "kind": "ScalarField",
-                "name": "summary",
-                "storageKey": null
-              },
-              {
-                "alias": null,
-                "args": null,
-                "kind": "ScalarField",
-                "name": "format",
-                "storageKey": null
-              },
-              {
-                "alias": null,
-                "args": null,
-                "kind": "ScalarField",
-                "name": "revision",
+                "concreteType": "PublishedArtifactRevision",
+                "kind": "LinkedField",
+                "name": "latestRevision",
+                "plural": false,
+                "selections": [
+                  {
+                    "alias": null,
+                    "args": null,
+                    "kind": "ScalarField",
+                    "name": "title",
+                    "storageKey": null
+                  },
+                  {
+                    "alias": null,
+                    "args": null,
+                    "kind": "ScalarField",
+                    "name": "summary",
+                    "storageKey": null
+                  },
+                  {
+                    "alias": null,
+                    "args": null,
+                    "kind": "ScalarField",
+                    "name": "format",
+                    "storageKey": null
+                  },
+                  {
+                    "alias": null,
+                    "args": null,
+                    "kind": "ScalarField",
+                    "name": "revision",
+                    "storageKey": null
+                  }
+                ],
                 "storageKey": null
               }
             ],
@@ -140,16 +153,16 @@ return {
     "selections": (v0/*:: as any*/)
   },
   "params": {
-    "cacheID": "6a765219f0e268e5d3dace2c839047da",
+    "cacheID": "cd45977aedb96e9092b74540383c40b0",
     "id": null,
     "metadata": {},
     "name": "MarkdownEmbedRuntimeArtifactsQuery",
     "operationKind": "query",
-    "text": "query MarkdownEmbedRuntimeArtifactsQuery {\n  publishedArtifacts {\n    __typename\n    ... on PublishedArtifactsListing {\n      artifacts {\n        artifactId\n        title\n        summary\n        format\n        revision\n      }\n    }\n    ... on PublishedArtifactsUnavailable {\n      message\n    }\n  }\n}\n"
+    "text": "query MarkdownEmbedRuntimeArtifactsQuery {\n  publishedArtifacts {\n    __typename\n    ... on PublishedArtifactsListing {\n      publishedArtifacts {\n        artifactId\n        latestRevision {\n          title\n          summary\n          format\n          revision\n        }\n      }\n    }\n    ... on PublishedArtifactsUnavailable {\n      message\n    }\n  }\n}\n"
   }
 };
 })();
 
-(node as any).hash = "86bbe27dfa934248fc4e79d26b65a788";
+(node as any).hash = "23bd42eb61c99831b0f40153fc8f5812";
 
 export default node;

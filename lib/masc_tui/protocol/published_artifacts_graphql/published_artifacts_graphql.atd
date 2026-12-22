@@ -16,8 +16,7 @@ type published_artifact_blob = {
   mime : string;
 }
 
-type published_artifact_summary = {
-  artifact_id <json name="artifactId"> : string;
+type published_artifact_revision = {
   revision : int;
   title : string;
   summary : string;
@@ -26,8 +25,13 @@ type published_artifact_summary = {
   body : published_artifact_blob;
 }
 
+type published_artifact = {
+  artifact_id <json name="artifactId"> : string;
+  latest_revision <json name="latestRevision"> : published_artifact_revision;
+}
+
 type published_artifacts_listing = {
-  artifacts : published_artifact_summary list;
+  artifacts <json name="publishedArtifacts"> : published_artifact list;
 }
 
 type published_artifacts_unavailable = {

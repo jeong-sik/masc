@@ -51,24 +51,6 @@ function toGqlBlob(raw: unknown): Record<string, unknown> {
   }
 }
 
-export function toGqlPublishedArtifactSummary(raw: unknown): Record<string, unknown> {
-  const r = asRecord(raw)
-  const artifactId = String(r.artifactId ?? r.id ?? '')
-  return {
-    artifactId,
-    url: String(r.url ?? `/dashboard/#/knowledge/artifacts/${artifactId}`),
-    revision: typeof r.revision === 'number' ? r.revision : 1,
-    title: String(r.title ?? ''),
-    summary: String(r.summary ?? ''),
-    format: toFormatEnum(r.format),
-    author: String(r.author ?? 'unknown'),
-    createdAt: String(r.createdAt ?? r.created_at ?? ''),
-    body: toGqlBlob(r),
-    taskId: (r.taskId ?? r.task_id ?? null) as string | null,
-    goalId: (r.goalId ?? r.goal_id ?? null) as string | null,
-  }
-}
-
 export function toGqlPublishedArtifactRevision(raw: unknown): Record<string, unknown> {
   const r = asRecord(raw)
   return {
@@ -84,6 +66,18 @@ export function toGqlPublishedArtifactRevision(raw: unknown): Record<string, unk
   }
 }
 
+/** A `PublishedArtifact` from a REST artifact row. Its latest revision is
+ * `latest`, the row itself unless a document passes its newest revision. */
+export function toGqlPublishedArtifact(raw: unknown, latest: unknown = raw): Record<string, unknown> {
+  const r = asRecord(raw)
+  const artifactId = String(r.artifactId ?? r.id ?? '')
+  return {
+    artifactId,
+    url: String(r.url ?? `/dashboard/#/knowledge/artifacts/${artifactId}`),
+    latestRevision: toGqlPublishedArtifactRevision(latest),
+  }
+}
+
 export function makePublishedArtifactsListingGqlEnvelope(restPayload: {
   readonly artifacts: readonly unknown[]
   readonly diagnostics?: readonly unknown[]
@@ -92,7 +86,7 @@ export function makePublishedArtifactsListingGqlEnvelope(restPayload: {
     data: {
       publishedArtifacts: {
         __typename: 'PublishedArtifactsListing',
-        artifacts: restPayload.artifacts.map(toGqlPublishedArtifactSummary),
+        publishedArtifacts: restPayload.artifacts.map((artifact) => toGqlPublishedArtifact(artifact)),
         diagnostics: (restPayload.diagnostics ?? []).map((d) => {
           const rec = asRecord(d)
           return {
@@ -118,7 +112,8 @@ export function makePublishedArtifactDocumentGqlEnvelope(restPayload: {
     data: {
       publishedArtifact: {
         __typename: 'PublishedArtifactDocument',
-        artifact: toGqlPublishedArtifactSummary(restPayload.artifact),
+        publishedArtifact: toGqlPublishedArtifact(restPayload.artifact, restPayload.revisions?.[0] ?? restPayload.artifact),
+        selectedRevision: toGqlPublishedArtifactRevision(restPayload.artifact),
         content: restPayload.content,
         mediaRefs: restPayload.media_refs ? [...restPayload.media_refs] : [],
         revisions: (restPayload.revisions ?? []).map(toGqlPublishedArtifactRevision),

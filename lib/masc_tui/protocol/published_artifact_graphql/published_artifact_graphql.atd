@@ -18,10 +18,10 @@ type published_artifact_format = [
   | Format_html <json name="HTML">
 ] <ocaml repr="classic">
 
-type published_artifact_summary_blob = {
-  sum_sha256 <json name="sha256"> : string;
-  sum_bytes <json name="bytes"> : int;
-  sum_mime <json name="mime"> : string;
+type published_artifact_selected_blob = {
+  sel_sha256 <json name="sha256"> : string;
+  sel_bytes <json name="bytes"> : int;
+  sel_mime <json name="mime"> : string;
 }
 
 type published_artifact_blob = {
@@ -31,14 +31,17 @@ type published_artifact_blob = {
   preview : string;
 }
 
-type published_artifact_summary = {
+type published_artifact_ref = {
   artifact_id <json name="artifactId"> : string;
-  sum_revision <json name="revision"> : int;
-  sum_title <json name="title"> : string;
-  sum_summary <json name="summary"> : string;
-  sum_author <json name="author"> : string;
-  sum_created_at <json name="createdAt"> : string;
-  sum_body <json name="body"> : published_artifact_summary_blob;
+}
+
+type published_artifact_selected_revision = {
+  sel_revision <json name="revision"> : int;
+  sel_title <json name="title"> : string;
+  sel_summary <json name="summary"> : string;
+  sel_author <json name="author"> : string;
+  sel_created_at <json name="createdAt"> : string;
+  sel_body <json name="body"> : published_artifact_selected_blob;
 }
 
 type published_artifact_revision = {
@@ -54,7 +57,8 @@ type published_artifact_revision = {
 }
 
 type published_artifact_document = {
-  artifact : published_artifact_summary;
+  artifact <json name="publishedArtifact"> : published_artifact_ref;
+  selected <json name="selectedRevision"> : published_artifact_selected_revision;
   content : string;
   revisions : published_artifact_revision list;
   shared : bool;

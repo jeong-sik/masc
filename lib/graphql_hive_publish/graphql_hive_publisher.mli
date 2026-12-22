@@ -54,7 +54,7 @@ type status =
       }
   | Stopped of
       { at : float
-      ; reason : Graphql_hive_schema_publish.stop_reason
+      ; reason : Graphql_hive_schema_publish.result Graphql_hive_schema_publish.stop_reason
       }
 
 val status_to_string : status -> string
@@ -87,6 +87,14 @@ val tick : 'stamp t -> tick
 
 val status : 'stamp t -> status option
 (** [None] before the first {!tick}. *)
+
+val drive :
+  sleep:(float -> unit) ->
+  on_status:('status -> unit) ->
+  status:(unit -> 'status option) ->
+  tick:(unit -> tick) ->
+  unit
+(** The loop of {!run}, which the app deployment runs in too. *)
 
 val run : sleep:(float -> unit) -> on_status:(status -> unit) -> 'stamp t -> unit
 (** {!tick} until [Finished], sleeping between. [on_status] sees each new

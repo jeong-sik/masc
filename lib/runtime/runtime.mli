@@ -347,13 +347,15 @@ val startup_degradation_to_string : startup_degradation -> string
 val startup_degradation_to_yojson :
   exact_slots:exact_slot_degradation ->
   exact_registry_stale:exact_output_registry_stale option ->
+  passed_over:Runtime_config_error.order_refusal list ->
   startup_degradation option ->
   Yojson.Safe.t
 (** The one startup report health, the runtime inventory and the dashboard
-    read. Catalog-missing bindings and exact slots without a body deadline
-    both make it [degraded]; the gaps and the lanes they empty are listed in
-    every shape, and [status_reasons]/[operator_action_reasons] name every
-    cause present. *)
+    read. Catalog-missing bindings, exact slots without a body deadline, the
+    steps the server goes past and the service tables nobody reads each make it
+    [degraded]; the gaps, the lanes they empty, the steps and the tables are
+    listed in every shape, and [status_reasons]/[operator_action_reasons] name
+    every cause present. *)
 
 val load_list :
   config_path:string
@@ -632,8 +634,12 @@ val exact_slot_body_deadline_gaps : unit -> exact_slot_body_deadline_gap list
     refuse the file for them; the exact-output registry leaves them out. *)
 
 val steps_passed_over : unit -> Runtime_config_error.order_refusal list
-(** The steps the loaded file asks for and this server goes past, because its
-    catalog says they cannot run. *)
+(** What the loaded file asks for and the turns and jobs of this server go past:
+    the steps its catalog says cannot run, and the tables of services nobody
+    knows. The steps of a job that is off are not here. *)
+
+val startup_report_to_yojson : unit -> Yojson.Safe.t
+(** {!startup_degradation_to_yojson} of the file this server runs on. *)
 
 val jobs : unit -> Runtime_schema.exact_output_lane_decl list
 (** The internal jobs of the loaded file. A job does not call the runtimes of a
@@ -678,8 +684,9 @@ type dashboard_runtime_resolved_snapshot =
   ; rs_source : (config_source_revision * Runtime_schema.config) option
       (** The configuration as the file writes it, with the revision of the
           text it was read from. [None] before one is loaded. *)
-  ; rs_steps_passed_over : Runtime_config_error.order_refusal list
-      (** {!steps_passed_over}. *)
+  ; rs_order_refusals : Runtime_config_error.order_refusal list
+      (** {!steps_passed_over}, and what would keep a job that is off from
+          running. *)
   ; rs_resolve_assignment : string ->
       [ `Lane of Runtime_lane.t | `Unavailable of missing_catalog_model | `Missing ]
   }

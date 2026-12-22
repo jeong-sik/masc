@@ -57,14 +57,19 @@ result gives the reason. An assignment to an order the file no longer has is
 refused, and so is a job none of whose steps an account answers. No other model
 is put in its place.
 
-A Keeper the preset does not assign loses its assignment. A job the preset does
-not hold keeps what the file says of it.
+A Keeper the preset does not assign loses its assignment. A job of MASC the
+preset does not hold loses its table and is as MASC has it by default: on, and
+following the default order. `librarian_memory` does not run without a table.
+The dashboard's confirmation and the TUI's view of the preset name these jobs. A
+job of an add-on that the preset does not hold stays as it is.
 
 Prompt overrides and Keeper instructions have their own application results;
 inspect all of them. Overrides apply immediately, Keeper instructions take
 effect at the next up/turn, and the Runtime commit receipt separately describes
 file durability and running lane publication. Restoring `_autosave` applies the
-settings it captured, subject to the same per-surface report.
+settings it captured, subject to the same per-surface report. What the latest
+restore said of a job of MASC goes with it. Instructions that restore gave a
+Keeper without any stay.
 
 ## Presets of an earlier version
 

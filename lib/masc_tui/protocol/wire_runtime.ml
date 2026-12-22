@@ -6242,6 +6242,7 @@ type preset_detail = {
   keeper_files : string list;
   assignments : (string * string) list;
   lane_ids : string list;
+  jobs_back_to_default : string list option;
 }
 
 type preset_runtime_outcome =
@@ -6414,6 +6415,7 @@ let decode_preset_detail_read json =
              keeper_files;
              assignments;
              lane_ids;
+             jobs_back_to_default = found.jobs_back_to_default;
            })
 
 let decode_preset_detail json =

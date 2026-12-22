@@ -246,6 +246,23 @@ let entry ~base_path ~actor (row : Services.t) way_in key =
     Error (Unfit (row.label ^ " does not take that way in."))
 ;;
 
+(* Asked again where the account is saved: a login is taken away under the same
+   lock, which can happen while this connection waits for it. *)
+let login_is_there : New_account.entry -> (unit, string) result = function
+  | Unstated | Key_variable _ | Key_file _ -> Ok ()
+  | Login_home home ->
+    let there =
+      Eio_guard.run_in_systhread ~label:"connected-login" (fun () ->
+        match Runtime_account_home_folder.directory ~private_:true home with
+        | Ok () -> true
+        | Error (_ : string) -> false
+        | exception Unix.Unix_error _ -> false)
+    in
+    if there
+    then Ok ()
+    else Error "This login is no longer on this computer. Sign in again to connect it."
+;;
+
 (* People copy the address of a server with or without the version its API
    sits under, and the catalog has some without it. *)
 let api_version = "/v1"
@@ -341,7 +358,9 @@ let account_maker ~base_path ~actor target key =
   match target with
   | Service { row; way_in; label } ->
     let+ entry = entry ~base_path ~actor row way_in key in
-    fun config -> New_account.of_service config row ~label entry
+    fun config ->
+      let* () = login_is_there entry in
+      New_account.of_service config row ~label entry
   | Own_server { address; key = _; label } ->
     let file = Option.map Keys.reference_path key in
     let credential = Option.map (fun path -> Runtime_schema.File path) file in

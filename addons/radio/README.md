@@ -2827,11 +2827,15 @@ find the current version. Each rewrite requires `radio_script_revise`, fresh
 consent and a new review. Only the approved answer goes to synthesis.
 Sharing with a later question editor still requires `share_for_review`.
 
-At airtime an incomplete pair is skipped. If no other item is due, the
-station tries an eligible announced original, then an approved short
-notice while the receiver indicates preparation. Daily rotation still
-applies. Ad-lib invitations keep their live reply path. Questions routed
-to review by the repeat policy follow the reviewed path.
+At airtime an incomplete pair is skipped. Whatever is due fills the gap as
+usual: a timed clip, then weather or traffic, then the music reserve. If
+there is none, the station tries an eligible announced original, then an
+approved short notice while the receiver indicates preparation. During
+`panel_pickup_hold_seconds` after the guest's last reply, weather, traffic
+and the music reserve keep waiting. Only an advert or campaign that is due
+goes ahead of that original. The window's own notice waits for the next gap.
+Daily rotation still applies. Ad-lib invitations keep their live reply path.
+Questions routed to review by the repeat policy follow the reviewed path.
 
 Set `explicit_panel_turns = true` in `[station]` to require this choice.
 A new `radio_speak` with `thread_id` must include either `ask_guest` or

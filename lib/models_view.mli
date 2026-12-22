@@ -24,8 +24,9 @@ type step =
   ; window : int option  (** [None] when no account that is on runs it. *)
   ; calls : call list  (** In the order they are called. *)
   ; refusal : string option
-    (** Why the server goes past the step it loaded: its catalog says the step
-        cannot run. *)
+    (** What is wrong with the step it loaded, so that the server goes past it.
+        One of a job that is off has it too: a job that no step of its own can
+        answer is not turned on. *)
   }
 
 type order =

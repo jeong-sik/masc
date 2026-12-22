@@ -983,6 +983,42 @@ class TimedNotices(test_radio_reserve.ReserveStation):
         self.use(timed_minutes=[], timed_rest_seconds=0)
         self.assertTrue(has_campaign())
 
+    async def test_a_booked_clip_goes_first_when_a_follow_up_lost_its_answer(self):
+        await self._check_missed_followup_during_pickup(booked=True, expected="campaign.mp3")
+
+    async def test_music_goes_before_an_ordinary_notice_during_missed_followup_pickup(self):
+        await self._check_missed_followup_during_pickup(booked=False, expected="main-theme.mp3")
+
+    async def _check_missed_followup_during_pickup(self, *, booked: bool, expected: str):
+        # The guest's last reply still waits for the presenter.
+        self.use(timed_minutes=[30], panel_buffer_seconds=0, panel_followup_seconds=360, panel_ask_timeout_seconds=900,
+                 panel_pickup_hold_seconds=30, review_prepared_replies="true", panel_review_seconds=900)
+        self.reel()
+        self.add_clip(StationClip("theme", "T", "main-theme.mp3", 200, 2, Rotation("original", channels=("main",)), "a" * 64))
+        if booked:
+            self.campaign()
+        self.air.prepare_panel = True
+        self.now = _kst_ts(16, 29) + 50
+        first = await self.air.speak(actor="host-a", channel="main", text="파도가 왜 그렇게 들릴까요?", ask_guest="guest-c", consent=True)
+        reply = await self.air.panel_reply(actor="guest-c", ask_id=first["panel_ask"]["ask_id"], decision="accept",
+                                           text="귀가 먼저 열려요.", consent=True)
+        await self.air.tick()
+        while self.store.current_segment()["id"] != reply["segment"]["id"]:
+            await self.boundary()
+        draft = await self.air.speak(actor="host-a", channel="main", text="그러면 눈을 감아 볼까요?", consent=True,
+                                     delivery="scripted", thread_id=first["panel_ask"]["thread_id"], ask_guest="guest-c")
+        event, = self.store.db.execute("SELECT review_event_id FROM radio_script_versions WHERE script_id=?",
+                                       (draft["script_id"],)).fetchone()
+        await self.air.scripts.review("editor", draft["script_id"], 1, Verdict.APPROVE, "감각을 묻습니다.", None, event, None)
+        line, = self.store.db.execute("SELECT voice_segment_id FROM radio_scripts WHERE script_id=?",
+                                      (draft["script_id"],)).fetchone()
+        ask = self.store.question_for_segment(line)["id"]
+        await self.air.panel_reply(actor="guest-c", ask_id=ask, decision="decline", consent=False)
+        self.now = max(self.store.current_segment()["ends_at"], _kst_ts(16, 30) + 1)
+        await self.air.tick()
+        self.assertTrue(self.air.pickup_holds_floor("main", self.air._programme_key(self.member, self.now), self.now))
+        self.assertEqual(self.store.current_segment()["audio_file"], expected)
+
     async def test_individual_booking_uses_the_clip_minute_and_recorded_start(self):
         self.configure(before_panel=True)
         await self.waiting_panel(timed=False)

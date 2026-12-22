@@ -256,6 +256,14 @@ let expected_lane_ids =
   List.sort_uniq String.compare
     (lane_id :: Standalone_lane.required_ids)
 
+(* The jobs of [runtime_toml] that are on: those it has a table for, and the
+   others, which follow the default order. *)
+let lane_ids_that_are_on =
+  Standalone_lane.all
+  |> List.filter (fun lane -> not (Standalone_lane.states_output_limit lane))
+  |> List.map Standalone_lane.to_id
+  |> List.sort String.compare
+
 let lane_unavailable registry lane =
   match Registry.resolve_lane registry ~lane_id:lane with
   | Error (Registry.No_admitted_lane_slots _) -> true
@@ -314,7 +322,7 @@ let test_connect_only_declaration_is_left_out_at_boot () =
        check string "the record names the slot" (slot Luna) gap.slot_id;
        check string "the record names the provider" "openai-responses" gap.provider_id)
     degradation.gaps;
-  check (list string) "every lane is emptied" expected_lane_ids
+  check (list string) "every lane is emptied" lane_ids_that_are_on
     (List.sort String.compare degradation.emptied_lane_ids);
   Server_runtime_bootstrap.publish_exact_output_registry ();
   let registry = Registry.current () |> require_ok "the registry still publishes" in
@@ -766,12 +774,7 @@ let test_save_over_a_file_that_already_breaks_the_registry_keeps_it () =
   (* Health says the kept registry no longer matches the file, and that the
      next boot will publish none, until a commit replaces it. *)
   let open Yojson.Safe.Util in
-  let health () =
-    Runtime.startup_degradation_to_yojson
-      ~exact_slots:(Runtime.exact_slot_degradation ())
-      ~exact_registry_stale:(Runtime.exact_output_registry_stale ())
-      (Runtime.startup_degradation ())
-  in
+  let health = Runtime.startup_report_to_yojson in
   let kept = health () in
   check string "a kept registry makes health degraded" "degraded"
     (kept |> member "status" |> to_string);
@@ -796,10 +799,7 @@ let test_save_over_a_file_that_already_breaks_the_registry_keeps_it () =
     (fixed |> member "exact_output_registry_stale" = `Null)
 
 let degradation_status () =
-  Runtime.startup_degradation_to_yojson
-    ~exact_slots:(Runtime.exact_slot_degradation ())
-    ~exact_registry_stale:(Runtime.exact_output_registry_stale ())
-    (Runtime.startup_degradation ())
+  Runtime.startup_report_to_yojson ()
   |> Yojson.Safe.Util.member "status"
   |> Yojson.Safe.Util.to_string
 

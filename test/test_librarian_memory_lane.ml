@@ -23,21 +23,20 @@ let default_lane =
 (* HITL and board attention are declared because bootstrap refuses a
    runtime.toml without both mandatory lanes. The official client never runs:
    the walk uses an injected runner. [cli_order] is the only order that calls
-   the official client, so a test can leave that runtime out. [cap] is the most
-   any order takes up. *)
+   the official client, so a test can leave that runtime out. *)
 let runtime_toml
       ?(lane = default_lane)
       ?(wide_context = 400000)
       ?(command = "/usr/bin/true")
       ?(display = "A")
-      ?(cap = "")
       ?(cli_order =
         "[runtime.orders.cli]\nsteps = [{ service = \"claude-code\", model = \"claude-sonnet-5\" }]")
+      ?(short_order = "")
       ()
   =
   Printf.sprintf {|[runtime]
 default = "main"
-%s%s[runtime.exact_output_lanes.board_attention_exact]
+%s[runtime.exact_output_lanes.board_attention_exact]
 slots = ["openrouter.z-ai-glm-5.3-flash"]
 [runtime.exact_output_lanes.hitl_auto_judge]
 slots = ["openrouter.z-ai-glm-5.3-flash"]
@@ -60,6 +59,7 @@ steps = [
   { service = "openrouter", model = "deepseek/deepseek-v4-flash" },
 ]
 %s
+%s
 [runtime.services.openrouter.models."z-ai/glm-5.3-flash"]
 tools-support = true
 max-context = 128000
@@ -68,7 +68,7 @@ tools-support = true
 max-context = %d
 [runtime.services.claude-code.models.claude-sonnet-5]
 max-context = 200000
-|} cap lane command display cli_order wide_context
+|} lane command display cli_order short_order wide_context
 
 let init_runtime path =
   match Runtime.init_default ~config_path:path with
@@ -217,13 +217,22 @@ let test_a_changed_window_gives_another_value () =
   check (list (pair string int)) "only that slot's key changed"
     [ fast, 128000; wide, 350000 ] (windows after.slots)
 
-(* The window all orders are held to comes before the model's own. The order of
-   the official client is left out: it takes no window this small. *)
-let test_the_cap_of_the_orders_comes_first () =
-  let resolved =
-    value (runtime_toml ~cap:"max-context = 64000\n" ~cli_order:"" ()) |> require_ok "resolved"
+(* The window an order states for itself comes before the model's, and only for
+   what that order calls. *)
+let test_the_window_of_an_order_comes_first () =
+  let short = fast ^ "-max-context-64000" in
+  let lane =
+    Printf.sprintf
+      "[runtime.exact_output_lanes.librarian_memory]\nslots = [%S, %S]\nmax_output_tokens = 8192\n"
+      short wide
   in
-  check (list (pair string int)) "the cap" [ fast, 64000; wide, 64000 ] (windows resolved.slots)
+  let short_order =
+    "[runtime.orders.short]\nmax-context = 64000\n\
+     steps = [{ service = \"openrouter\", model = \"z-ai/glm-5.3-flash\" }]"
+  in
+  let resolved = value (runtime_toml ~lane ~short_order ()) |> require_ok "resolved" in
+  check (list (pair string int)) "the order's window" [ short, 64000; wide, 400000 ]
+    (windows resolved.slots)
 
 (* A later runtime table does not move an HTTP slot's window: the target and
    its window were frozen together when the registry was published. *)
@@ -365,7 +374,7 @@ let () =
     [ ( "value"
       , [ test_case "equal declarations give equal values" `Quick test_equal_declarations_give_equal_values
         ; test_case "a changed window gives another value" `Quick test_a_changed_window_gives_another_value
-        ; test_case "the cap of the orders comes first" `Quick test_the_cap_of_the_orders_comes_first
+        ; test_case "the window of an order comes first" `Quick test_the_window_of_an_order_comes_first
         ; test_case "an HTTP window is the one frozen with its target" `Quick
             test_an_http_window_is_the_one_frozen_with_its_target
         ; test_case "the first slot without a window names the lane unknown" `Quick

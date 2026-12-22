@@ -140,6 +140,7 @@ type plan =
   ; config : Schema.config
   ; undo : change list option
   ; comments_lost : bool
+  ; order_names : (string * string) list
   }
 
 (* A media seat the file fills. [None] for one that names a runtime id, which
@@ -166,7 +167,8 @@ let that_say_something = List.filter (fun job -> not (says_nothing job))
    services and the routes as they stand, and the lanes the file writes by
    hand; the steps are kept apart, as the file states them. [known] are the
    steps the file already had, with the place each stood in: they may wait for
-   an account, and one the request writes may not. *)
+   an account, and one the request writes may not. [names] are the orders the
+   file already had and that are still there, each with its name then and now. *)
 type state =
   { text : string
   ; config : Schema.config
@@ -174,6 +176,7 @@ type state =
   ; jobs : job list
   ; seats : seat list
   ; known : (Schema.step_place * Schema.order_step) list
+  ; names : (string * string) list
   }
 
 let invalid path message = [ Invalid { path; message } ]
@@ -403,7 +406,17 @@ let rename_order ~order ~name state =
            if String.equal known.id order then { renamed with id = name } else known)
         state.orders
     in
-    let+ state = set_routes references (Some name) { state with text; orders } in
+    let names =
+      List.map (fun (was, now) -> was, if String.equal now order then name else now) state.names
+    in
+    let known =
+      List.map
+        (fun (place, step) ->
+           ( (if Schema.equal_step_place place (Order order) then Schema.Order name else place)
+           , step ))
+        state.known
+    in
+    let+ state = set_routes references (Some name) { state with text; orders; names; known } in
     state, Some [ Rename_order { order = name; name = order } ]
 ;;
 
@@ -417,7 +430,8 @@ let remove_order order state =
     let orders =
       List.filter (fun (known : order) -> not (String.equal known.id order)) state.orders
     in
-    { state with text; orders }, Some [ Set_order removed ]
+    let names = List.filter (fun (_, now) -> not (String.equal now order)) state.names in
+    { state with text; orders; names }, Some [ Set_order removed ]
 ;;
 
 (* --- Internal jobs and media seats --- *)
@@ -1238,6 +1252,7 @@ let state_of ~text (config : Schema.config) =
     ; jobs = stated_jobs config
     ; seats = List.filter_map (stated_seat config.media) Schema.all_of_media_seat
     ; known = []
+    ; names = List.map (fun (order : Schema.order) -> order.id, order.id) config.orders.declared
     }
   in
   let known =
@@ -1289,6 +1304,7 @@ let planned ~before (state, undo) =
     ; config
     ; undo
     ; comments_lost = Editor.comment_count state.text < Editor.comment_count before.text
+    ; order_names = state.names
     }
   | _ :: _ as refusals -> Error refusals
 ;;
@@ -1305,7 +1321,9 @@ let trial ~content config (step : Schema.order_step) =
   in
   let id = unused "trial" in
   let* made = make_all before [ Set_order { id; steps = [ step ]; max_context = None } ] in
-  let* { config; text = _; undo = _; comments_lost = _ } = planned ~before made in
+  let* { config; text = _; undo = _; comments_lost = _; order_names = _ } =
+    planned ~before made
+  in
   let of_call (order : Schema.order) answered (call : Schema.step_call) =
     match
       ( Schema.provider_of_id config call.account

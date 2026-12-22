@@ -2430,6 +2430,48 @@ type GoalsSnapshot {
   rollup: GoalRollup!
 }
 
+union GraphqlHiveDeployment = GraphqlHiveDeploymentDeployed | GraphqlHiveDeploymentNoDocuments | GraphqlHiveDeploymentRetired | GraphqlHiveDeploymentRetrying | GraphqlHiveDeploymentSkipped | GraphqlHiveDeploymentStopped | GraphqlHiveDeploymentWaiting
+
+type GraphqlHiveDeploymentDeployed {
+  at: Float!
+  appVersion: String!
+  documents: Int!
+  pairWriteError: String
+}
+
+type GraphqlHiveDeploymentNoDocuments {
+  detail: String!
+}
+
+type GraphqlHiveDeploymentRetired {
+  at: Float!
+  appVersion: String!
+}
+
+type GraphqlHiveDeploymentRetrying {
+  at: Float!
+  retryReason: GraphqlHiveRetryReason!
+  httpStatus: Int
+  nextInSeconds: Float!
+  detail: String!
+}
+
+type GraphqlHiveDeploymentSkipped {
+  appVersion: String!
+}
+
+type GraphqlHiveDeploymentStopped {
+  at: Float!
+  stopReason: GraphqlHiveStopReason!
+  httpStatus: Int
+  detail: String!
+}
+
+type GraphqlHiveDeploymentWaiting {
+  at: Float!
+  detail: String!
+}
+
 union GraphqlHivePublish = GraphqlHivePublishEnded | GraphqlHivePublishOff | GraphqlHivePublishPublished | GraphqlHivePublishRetrying | GraphqlHivePublishSkipped | GraphqlHivePublishStopped | GraphqlHivePublishWaiting
 
 type GraphqlHivePublishEnded {
@@ -2498,6 +2540,7 @@ type GraphqlHiveStatus {
   target: String
   settingsProblems: [String!]!
   publish: GraphqlHivePublish!
+  deployment: GraphqlHiveDeployment
   usage: GraphqlHiveUsage!
 }
 
@@ -6335,6 +6378,7 @@ type PresetDetailFound {
   preset: PresetSnapshot!
   directory: String!
   savedSettings: PresetSavedSettings!
+  jobsBackToDefault: [String!]
   promptFiles: [PresetPromptFile!]!
   defaultPrompts: PresetDefaultPrompts!
 }

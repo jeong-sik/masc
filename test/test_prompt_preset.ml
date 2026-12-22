@@ -887,6 +887,39 @@ max_output_tokens = 2048
     same_jobs "every job is as the preset has it" jobs restored)
 ;;
 
+(* The job of the add-on is one the undo has no word on either. It stays: a
+   preset is not what puts an add-on there. *)
+let test_the_autosave_takes_back_the_jobs_a_restore_wrote () =
+  with_base (fun ~base_path ~keepers:_ ~config ->
+    let path = Filename.concat config "runtime.toml" in
+    or_fail (Preset.save ~base_path (or_fail (Preset.capture ~base_path ~name:"jobs" ~description:"")));
+    write_file path
+      (runtime_toml
+         ~jobs:"[runtime.exact_output_lanes.librarian_exact]\nenabled = false\n"
+         "assignments = { routingtest = \"light\", budgettest = \"light\" }\n");
+    let (_ : Preset.restore_report) = or_fail (Preset.restore ~base_path "jobs") in
+    let autosave = or_fail (Preset.load ~base_path Preset.autosave_name) in
+    Alcotest.(check (list string)) "the jobs named before the undo"
+      [ "hitl_auto_judge"; "verifier_exact" ]
+      (List.sort String.compare (or_fail (Preset.jobs_back_to_default ~base_path autosave)));
+    let undo = or_fail (Preset.restore ~base_path Preset.autosave_name) in
+    (match undo.runtime_result with
+     | Preset.Runtime_committed _ -> ()
+     | Preset.Runtime_failed reason -> Alcotest.fail reason
+     | Preset.Runtime_unchanged -> Alcotest.fail "the undo has jobs to take out");
+    let (_ : (string * string) list), left =
+      or_fail (Preset.runtime_of_text (Fs_compat.load_file path))
+    in
+    let of_an_addon (job : Runtime_models_edit.job) =
+      match job.owner with
+      | Addon _ -> true
+      | Builtin _ -> false
+    in
+    same_jobs "what the file said before, and the job of the add-on"
+      (job (Builtin Librarian) ~enabled:false :: List.filter of_an_addon jobs)
+      left)
+;;
+
 let test_a_refused_restore_leaves_the_file_as_it_was () =
   List.iter (fun (label, refused, refusal) ->
     with_base (fun ~base_path ~keepers:_ ~config ->
@@ -1353,6 +1386,8 @@ let () =
             test_restore_edits_assignments_in_their_original_toml_layout
         ; Alcotest.test_case "restore brings back what the file said of its jobs" `Quick
             test_restore_brings_back_what_the_file_said_of_its_jobs
+        ; Alcotest.test_case "the autosave takes back the jobs a restore wrote" `Quick
+            test_the_autosave_takes_back_the_jobs_a_restore_wrote
         ; Alcotest.test_case "a refused restore leaves the file as it was" `Quick
             test_a_refused_restore_leaves_the_file_as_it_was
         ; Alcotest.test_case "restore preserves manifest while journal retained" `Quick

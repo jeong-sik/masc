@@ -1718,6 +1718,9 @@ type preset_detail = {
   keeper_files : string list;
   assignments : (string * string) list;
   lane_ids : string list;
+  jobs_back_to_default : string list option;
+    (** The jobs whose settings a restore takes away. [None] when the server
+        could not read runtime.toml. *)
 }
 
 type preset_runtime_outcome =

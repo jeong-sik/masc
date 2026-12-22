@@ -204,31 +204,44 @@ let unmatched ~here ~alike known items =
   snd (pair_in_turn [ in_place; alike ] known items)
 ;;
 
+let under_names names judgement =
+  let named judged =
+    match judged.place with
+    | Order id ->
+      Option.map (fun name -> { judged with place = Order name }) (List.assoc_opt id names)
+    | Job _ | Seat _ -> Some judged
+  in
+  { judgement with steps = List.filter_map named judgement.steps }
+;;
+
 (* The steps of [now] that are at fault and did not wait in [before]: one that
    was not there, and one that answered. The accounts a step states say who
-   answers it, not what it asks. An order may have another name by now, so a step
-   of one may have waited in another. *)
+   answers it, not what it asks. *)
 let newly_at_fault ~before now =
   let here now was = equal_step_place now.place was.place in
-  let same_question now was = same_question now.step was.step in
-  let waited_elsewhere now was =
-    match now.place, was.place with
-    | Order _, Order _ -> is_at_fault now && not (answers was)
-    | (Order _ | Job _ | Seat _), (Order _ | Job _ | Seat _) -> false
-  in
   let pairs, _ =
     pair_in_turn
       [ (fun now was -> here now was && equal_order_step now.step was.step)
-      ; (fun now was -> here now was && same_question now was)
-      ; (fun now was -> waited_elsewhere now was && same_question now was)
+      ; (fun now was -> here now was && same_question now.step was.step)
       ]
       before
       now
   in
-  let waited =
-    List.filter_map (fun (now, was) -> if answers was then None else Some now) pairs
+  let is_answered steps { place; step; _ } =
+    List.exists
+      (fun other -> answers other && is_at place other && same_question step other.step)
+      steps
   in
-  List.filter (fun judged -> is_at_fault judged && not (List.memq judged waited)) now
+  (* Nobody can answer a silent step, or a step before it calls its accounts
+     already. The second one waits for nothing while that other one answers. *)
+  let waited (step, was) =
+    match was.verdict with
+    | Answers -> false
+    | Refused _ | Unfit _ -> true
+    | Silent -> is_answered now step || not (is_answered before was)
+  in
+  let excused = List.map fst (List.filter waited pairs) in
+  List.filter (fun judged -> is_at_fault judged && not (List.memq judged excused)) now
 ;;
 
 let added ~before now =
@@ -237,9 +250,13 @@ let added ~before now =
   let same_job (left : exact_output_lane_decl) (right : exact_output_lane_decl) =
     equal_exact_lane_owner left.owner right.owner
   in
-  let waits_for { step; verdict; _ } =
+  (* A silent step beside one at fault that asks the same waits for no account:
+     the other one has called it. *)
+  let waits_for own { step; verdict; _ } =
     match verdict with
-    | Silent -> Some step.service
+    | Silent ->
+      let is_said other = is_at_fault other && same_question step other.step in
+      if List.exists is_said own then None else Some step.service
     | Answers | Refused _ | Unfit _ -> None
   in
   (* A step this change breaks says itself why nobody does its job. *)
@@ -249,7 +266,7 @@ let added ~before now =
     else (
       let own = List.filter (is_of job) now.steps in
       let refused = List.concat_map refusals_of own in
-      match List.filter_map waits_for own with
+      match List.filter_map (waits_for own) own with
       | [] -> refused
       | _ :: _ as waiting -> Refusal.Job_unanswered { owner = job.owner; waiting } :: refused)
   in

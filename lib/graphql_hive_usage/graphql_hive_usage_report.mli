@@ -74,8 +74,14 @@ val record :
   duration_ns:int ->
   errors_total:int ->
   client:client option ->
+  document_id:string option ->
   record
-(** The operation is [ok] when [errors_total] is [0]. Hive takes
+(** [document_id] is the persisted document id the request named, sent as
+    [persistedDocumentHash]. The operation then carries no [client], as in
+    the reference ([usage.js:260-267]): Hive reads the client's name and
+    version from the id's first two parts.
+
+    The operation is [ok] when [errors_total] is [0]. Hive takes
     [errorsTotal] up to {!max_errors_total}; a larger count is sent as that
     bound. *)
 

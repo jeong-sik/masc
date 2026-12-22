@@ -413,8 +413,8 @@ let test_store_local_record () =
      check string "one final newline is not the value" "registry-token-0123" value
    | Store.Value { source = Store.One_password _; value = _ } | Store.Not_configured _
    | Store.Read_failed _ -> fail "expected the file's value");
-  write_record ~perm:0o644 ~base_path Store.Hive_cdn "cdn-key-0123456789";
-  match failed_reason (Store.read ~base_path Store.Hive_cdn) with
+  write_record ~perm:0o644 ~base_path Store.Hive_usage "usage-token-0123456789";
+  match failed_reason (Store.read ~base_path Store.Hive_usage) with
   | Some reason -> check bool "says chmod" true (contains ~sub:"chmod 600" reason)
   | None -> fail "a record others can read must be refused"
 ;;
@@ -446,21 +446,21 @@ let test_store_refuses_linked_records () =
   Unix.symlink target (Store.record_path ~base_path Store.Hive_registry);
   check bool "a symlink is refused" true
     (Option.is_some (failed_reason (Store.read ~base_path Store.Hive_registry)));
-  write_record ~base_path Store.Hive_cdn "cdn-key-0123";
-  Unix.link (Store.record_path ~base_path Store.Hive_cdn) (Filename.concat (Store.place ~base_path) "cdn-copy");
+  write_record ~base_path Store.Hive_usage "usage-token-0123";
+  Unix.link (Store.record_path ~base_path Store.Hive_usage) (Filename.concat (Store.place ~base_path) "usage-copy");
   check bool "a file with a second link is refused" true
-    (Option.is_some (failed_reason (Store.read ~base_path Store.Hive_cdn)))
+    (Option.is_some (failed_reason (Store.read ~base_path Store.Hive_usage)))
 ;;
 
 let test_store_refuses_a_file_and_a_reference () =
   let base_path = temp_dir "install-store-" in
   write_record ~base_path Store.Hive_usage "usage-token-0123";
   store_refs ~base_path
-    "[records]\nhive_usage = \"op://masc/hive/usage\"\nhive_cdn = \"op://masc/hive/cdn\"\n";
+    "[records]\nhive_usage = \"op://masc/hive/usage\"\nhive_registry = \"op://masc/hive/registry\"\n";
   (match failed_reason (Store.read ~base_path Store.Hive_usage) with
    | Some reason -> check bool "says both" true (contains ~sub:"both" reason)
    | None -> fail "a record held twice must be refused");
-  (match failed_reason (Store.read ~base_path Store.Hive_cdn) with
+  (match failed_reason (Store.read ~base_path Store.Hive_registry) with
    | Some reason -> check bool "not read" true (contains ~sub:"has not been read" reason)
    | None -> fail "a reference this process never read must be refused");
   store_refs ~base_path "[records]\nhive_other = \"op://masc/hive/other\"\n";
@@ -473,25 +473,25 @@ let test_store_refuses_a_file_and_a_reference () =
 let test_store_reference_is_read_once_and_masked () =
   with_eio @@ fun () ->
   let base_path, _scope, op, calls, token_file = setup () in
-  store_refs ~base_path "[records]\nhive_cdn = \"op://masc/hive/cdn-key\"\n";
+  store_refs ~base_path "[records]\nhive_registry = \"op://masc/hive/registry-key\"\n";
   write_record ~base_path Store.Hive_usage "usage-file-token-0123\n";
   with_settings ~op ~token_file @@ fun () ->
   (match Store.read_refs_at_start ~base_path ~on_read:ignore with
    | Ok summary -> check int "read" 1 summary.Ref.read
    | Error reason -> fail reason);
   for _ = 1 to 3 do
-    match Store.read ~base_path Store.Hive_cdn with
+    match Store.read ~base_path Store.Hive_registry with
     | Store.Value { value; source = Store.One_password _ } ->
-      check string "the value op read" "value-for-cdn-key" value
+      check string "the value op read" "value-for-registry-key" value
     | Store.Value { source = Store.Local _; value = _ } | Store.Not_configured _
     | Store.Read_failed _ -> fail "expected the reference's value"
   done;
   check int "op ran once" 1 (List.length (lines calls));
   let redaction = Keeper_secret_redaction.snapshot ~base_path ~keeper_name:keeper in
   let shown =
-    Keeper_secret_redaction.redact_text redaction "cdn=value-for-cdn-key usage=usage-file-token-0123"
+    Keeper_secret_redaction.redact_text redaction "registry=value-for-registry-key usage=usage-file-token-0123"
   in
-  check bool "the reference's value is masked" false (contains ~sub:"value-for-cdn-key" shown);
+  check bool "the reference's value is masked" false (contains ~sub:"value-for-registry-key" shown);
   check bool "the file's value is masked" false (contains ~sub:"usage-file-token-0123" shown)
 ;;
 
@@ -512,24 +512,29 @@ let test_store_bad_refs_file_reads_nothing_at_start () =
    record is refused. A record that also has a file: op is not run for it. *)
 let test_store_reference_edge_values () =
   with_eio @@ fun () ->
+  (let base_path, _scope, op, _calls, token_file = setup () in
+   store_refs ~base_path "[records]\nhive_registry = \"op://masc/hive/spaced\"\n";
+   with_settings ~op ~token_file @@ fun () ->
+   (match Store.read_refs_at_start ~base_path ~on_read:ignore with
+    | Ok summary -> check int "the spaced value was read" 1 summary.Ref.read
+    | Error reason -> fail reason);
+   match failed_reason (Store.read ~base_path Store.Hive_registry) with
+   | Some reason -> check bool "the value is not repeated" false (contains ~sub:"pasted" reason)
+   | None -> fail "a value with a space must be refused");
   let base_path, _scope, op, calls, token_file = setup () in
   store_refs ~base_path
     "[records]\n\
      hive_registry = \"op://masc/hive/empty\"\n\
-     hive_cdn = \"op://masc/hive/spaced\"\n\
      hive_usage = \"op://masc/hive/usage\"\n";
   write_record ~base_path Store.Hive_usage "usage-file-token-0123\n";
   with_settings ~op ~token_file @@ fun () ->
   (match Store.read_refs_at_start ~base_path ~on_read:ignore with
-   | Ok summary -> check int "read" 2 summary.Ref.read
+   | Ok summary -> check int "read" 1 summary.Ref.read
    | Error reason -> fail reason);
   check bool "op never ran for the record with a file" false
     (List.exists (contains ~sub:"op://masc/hive/usage") (lines calls));
   check (option string) "an empty value names the place" (Some (Store.place ~base_path))
     (not_configured_place (Store.read ~base_path Store.Hive_registry));
-  (match failed_reason (Store.read ~base_path Store.Hive_cdn) with
-   | Some reason -> check bool "the value is not repeated" false (contains ~sub:"pasted" reason)
-   | None -> fail "a value with a space must be refused");
   match failed_reason (Store.read ~base_path Store.Hive_usage) with
   | Some reason -> check bool "says both" true (contains ~sub:"both" reason)
   | None -> fail "a record held twice must be refused"

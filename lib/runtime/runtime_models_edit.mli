@@ -181,6 +181,9 @@ type plan =
   ; comments_lost : bool
     (** A comment stood inside a value or a table these replace. [undo] does
         not bring it back. *)
+  ; order_names : (string * string) list
+    (** Each order the content had and that is still there: its name before and
+        its name now. *)
   }
 
 val plan : content:string -> Runtime_schema.config -> change list -> (plan, refusal list) result

@@ -86,7 +86,9 @@ type retry_reason =
   | Rate_limited  (** 429 *)
   | Publish_busy of string  (** {!Retry} *)
 
-type stop_reason =
+(** ['rejected] is what the mutation itself answers instead of a success:
+    {!result} here, a {!Graphql_hive_app_deployment.rejection} there. *)
+type 'rejected stop_reason =
   | Refused_status of
       { status : int
       ; messages : string list
@@ -94,7 +96,8 @@ type stop_reason =
       }
       (** 401, 403, 400, 404 and every status that is not 200, 429 or 5xx *)
   | Errors_in_body of string list
-  | Rejected of result  (** a member of the union other than [Success], [Retry] *)
+  | Rejected of 'rejected
+      (** here, a member of the union other than [Success], [Retry] *)
   | Unknown_typename of string
   | Unreadable_body
   | Answer_too_large of
@@ -116,7 +119,26 @@ type step =
       { seconds : float
       ; reason : retry_reason
       }
-  | Stop of stop_reason
+  | Stop of result stop_reason
+
+(** An answer that carries no 200 body. *)
+type 'rejected unanswered =
+  | Retry_later of
+      { seconds : float
+      ; reason : retry_reason
+      }
+  | Stopped_by of 'rejected stop_reason
+
+val answered :
+  retry_seconds:float ->
+  (Masc_http_client.response, Masc_http_client.failure) Stdlib.result ->
+  (string, 'rejected unanswered) Stdlib.result
+(** The body of a 200, or what the transport or the status says instead.
+    {!step} and the app deployment mutations read their answers through it,
+    so both follow one retry rule. *)
+
+val graphql_error_messages : Yojson.Safe.t -> string list
+(** The messages of a body's [errors]; empty when it has none. *)
 
 val step :
   retry_seconds:float ->
@@ -127,7 +149,7 @@ val step :
     [retry_seconds], as every other retry does. *)
 
 val retry_reason_to_string : retry_reason -> string
-val stop_reason_to_string : stop_reason -> string
+val stop_reason_to_string : result stop_reason -> string
 (** For the log: at most {!max_logged_messages} GraphQL messages, each cut to
     {!max_logged_message_bytes}, then how many were left out. Every other
     text Hive wrote (a result's message, a [__typename], a busy reason) is
@@ -136,3 +158,9 @@ val stop_reason_to_string : stop_reason -> string
 
 val max_logged_messages : int
 val max_logged_message_bytes : int
+
+val describe_stop : ('rejected -> string) -> 'rejected stop_reason -> string
+(** {!stop_reason_to_string} for another mutation's rejection. *)
+
+val cut : string -> string
+(** One text Hive wrote, cut to {!max_logged_message_bytes}. *)

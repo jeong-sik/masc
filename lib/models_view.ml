@@ -683,7 +683,7 @@ let load ~now ~(config : Workspace.config) =
       ~some:(fun (provider : Runtime_schema.provider) -> provider.enabled)
   in
   let step_of ~place index step =
-    step_view ~is_on ~refusals:snapshot.rs_steps_passed_over readings ~place index step
+    step_view ~is_on ~refusals:snapshot.rs_order_refusals readings ~place index step
   in
   let drawn =
     List.map (order_view ~now ~step_of ~fusion_seats_of readings) settings.orders.declared

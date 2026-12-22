@@ -17,6 +17,11 @@ type judgement
 val nothing : judgement
 (** Where there is no file to judge. *)
 
+val under_names : (string * string) list -> judgement -> judgement
+(** The same steps by the names a change gives the orders they stand in: each
+    order it keeps, with its name before and after. An order that is not listed
+    is gone, and its steps with it. *)
+
 val judge : Runtime_schema.config -> Runtime_instance.t list -> judgement
 
 val check :
@@ -87,9 +92,11 @@ val check_change :
   (passed, stop) result
 (** The same faults, for a save. It is refused for each step it writes that
     cannot run, for each one that answered in the file on disk and that it
-    breaks, and for each job that is on and that it leaves with nobody to call.
-    What did not answer on disk either is gone past like {!pass_over} does, even
-    when the save brings out something else that is wrong with it: a window
-    somebody states now, or an account that is turned on, may be all that kept
-    the rest from being seen. A step of an order may stand in another order,
-    since the order can have a new name. A copy is a step more. *)
+    breaks, and for each job that is on, has steps of its own, and has nobody
+    left to call. What did not answer on disk either is gone past like
+    {!pass_over} does, even when the save brings out something else that is wrong
+    with it: a window somebody states now, or an account that is turned on, may
+    be all that kept the rest from being seen. A step that was silent because the
+    one before it asks the same did not wait: it is broken when that question has
+    no answer left there. [on_disk] calls the orders by the names they have in
+    the new file ({!under_names}). A copy is a step more. *)

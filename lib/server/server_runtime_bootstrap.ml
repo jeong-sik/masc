@@ -378,9 +378,38 @@ let log_hive_publish_status status =
   | Graphql_hive_publisher.Retrying _ -> Log.Server.info "%s" line
 ;;
 
+let log_hive_deployment_status status =
+  let line = "graphql_hive: app deployment " ^ Graphql_hive_app_deployer.status_to_string status in
+  match status with
+  | Graphql_hive_app_deployer.No_documents _
+  | Graphql_hive_app_deployer.Waiting_for_token _
+  | Graphql_hive_app_deployer.Retired _
+  | Graphql_hive_app_deployer.Stopped _ -> Log.Server.warn "%s" line
+  | Graphql_hive_app_deployer.Skipped _
+  | Graphql_hive_app_deployer.Deployed _
+  | Graphql_hive_app_deployer.Retrying _ -> Log.Server.info "%s" line
+;;
+
+(* The Dashboard bundle's documents as layer 4 uploads them (§3.5 「올리기」):
+   the version is the bundle hash the Dashboard puts in its document ids. *)
+let hive_app_bundle () =
+  match Dashboard_graphql_documents.current () with
+  | Error unavailable -> Error (Dashboard_graphql_documents.unavailable_to_string unavailable)
+  | Ok documents ->
+    Ok
+      { Graphql_hive_app_deployer.app_version =
+          Graphql_persisted_documents.bundle_hash documents
+      ; documents =
+          List.map
+            (fun (hash, body) -> { Graphql_hive_app_deployment.hash; body })
+            (Graphql_persisted_documents.entries documents)
+      }
+;;
+
 (* RFC the-registry-knows-who-reads-each-field §3.2: once the engine is
    ready, one daemon fiber publishes this process's SDL to the Hive target
-   and ends; a stopped publish keeps reading the record. The commit Hive
+   and then uploads the Dashboard's documents (§3.5); a stopped step keeps
+   reading the record. The commit Hive
    records is the one stamped into the binary. An unstamped binary does not
    publish: its schema would carry no source identity. *)
 let start_graphql_hive_publish ~sw ~clock ~base_path =
@@ -411,25 +440,27 @@ let start_graphql_hive_publish ~sw ~clock ~base_path =
            ~body
            ()
        in
-       let pair_path =
+       let hive_file name =
          Filename.concat
            (Filename.concat
               (Common.masc_dir_from_base_path ~base_path)
               Graphql_hive_publisher.dirname)
-           Graphql_hive_publisher.pair_file_name
+           name
        in
+       let read_token = read_hive_token ~base_path Install_secret_store.Hive_registry in
+       let now () = Eio.Time.now clock in
        let publisher =
          Graphql_hive_publisher.create
-           ~pair_path
+           ~pair_path:(hive_file Graphql_hive_publisher.pair_file_name)
            ~target
            ~retry_seconds
            ~sdl:(Graphql_api.sdl ())
            ~commit
            ~author:("masc " ^ Build_version.current)
-           ~read_token:(read_hive_token ~base_path Install_secret_store.Hive_registry)
+           ~read_token
            ~same_stamp:same_install_record
            ~post
-           ~now:(fun () -> Eio.Time.now clock)
+           ~now
        in
        Graphql_hive_publisher.install_running
          (Graphql_hive_publisher.Started (fun () -> Graphql_hive_publisher.status publisher));
@@ -444,7 +475,25 @@ let start_graphql_hive_publish ~sw ~clock ~base_path =
              Graphql_hive_publisher.run
                ~sleep:(Eio.Time.sleep clock)
                ~on_status:log_hive_publish_status
-               publisher);
+               publisher;
+             let deployer =
+               Graphql_hive_app_deployer.create
+                 ~pair_path:(hive_file Graphql_hive_app_deployer.pair_file_name)
+                 ~target
+                 ~app_name:Graphql_persisted_documents.app_name
+                 ~retry_seconds
+                 ~bundle:(hive_app_bundle ())
+                 ~read_token
+                 ~same_stamp:same_install_record
+                 ~post
+                 ~now
+             in
+             Graphql_hive_app_deployer.install (fun () ->
+               Graphql_hive_app_deployer.status deployer);
+             Graphql_hive_app_deployer.run
+               ~sleep:(Eio.Time.sleep clock)
+               ~on_status:log_hive_deployment_status
+               deployer);
          `Stop_daemon))
 ;;
 

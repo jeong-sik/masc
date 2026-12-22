@@ -127,11 +127,11 @@ val restore : base_path:string -> string -> (restore_report, string) result
     processes from target loading through the last surface. The autosave of a
     later restore therefore cannot capture another restore's intermediate state.
     Restoring {!autosave_name} undoes the latest restore for the prompt
-    overrides and the runtime assignments, which a restore sets exactly.
-    Keeper instructions and internal jobs are written only for the keepers
-    and jobs a preset holds, so a keeper that had no instructions keeps what
-    the latest restore gave it, and a job the file said nothing of keeps what
-    that restore said. The autosave then holds the state the undo replaced.
+    overrides, the runtime assignments and the jobs of MASC, which a restore
+    sets exactly ({!jobs_back_to_default}). Keeper instructions and the jobs of
+    add-ons are written only for those a preset holds, so a keeper that had no
+    instructions keeps what the latest restore gave it. The autosave then holds
+    the state the undo replaced.
     An entry for a Keeper {!capture} leaves out is skipped with the reason. So
     is one whose definition does not load, or whose instructions changed after
     the autosave was taken: a restore writes over no instructions the autosave
@@ -201,6 +201,10 @@ val matches_saved_settings : base_path:string -> snapshot -> (bool, string) resu
 (** Compare fresh durable override, Keeper TOML and runtime files, over the
     Keepers {!capture} takes. An unreadable
     input makes the comparison unavailable. Does not change the live registry. *)
+
+val jobs_back_to_default : base_path:string -> snapshot -> (string list, string) result
+(** The jobs of MASC that runtime.toml says something of and the snapshot does
+    not hold, by name. Restoring it takes their tables out of the file. *)
 
 val presets_dirname : string
 (** The preset directory below [<base>/.masc]. *)

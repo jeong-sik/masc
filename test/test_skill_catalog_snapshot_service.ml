@@ -375,6 +375,62 @@ let test_publication_observer_sees_each_publication () =
          fail "a failing observer changed the publication")
 ;;
 
+let with_one_worker f =
+  Eio_main.run @@ fun env ->
+  Eio.Switch.run @@ fun sw ->
+  Domain_pool_ref.set (Domain_pool.create ~sw ~domain_count:1 (Eio.Stdenv.domain_mgr env));
+  Fun.protect ~finally:Domain_pool_ref.clear_for_tests (fun () -> f (Eio.Stdenv.clock env))
+;;
+
+let test_a_refresh_runs_on_the_pool () =
+  with_workspace @@ fun base_path ->
+  write_skill base_path ~source:"skills" ~package:"one" ~description:"One" "body";
+  with_one_worker @@ fun _clock ->
+  let refreshed_on = ref (Domain.self ()) in
+  let snapshot =
+    Service.refresh
+      ~workspace:(workspace base_path)
+      ~user_home:None
+      ~read_config:(fun () ->
+        refreshed_on := Domain.self ();
+        { Service.path = "/fixture/runtime.toml"; source_text = config (source_row "skills" "skills") })
+    |> snapshot
+  in
+  check bool "not on the caller's domain" false
+    (Int.equal (Domain.self () :> int) (!refreshed_on :> int));
+  check int "the Skill is published" 1 (List.length (Snapshot.entries snapshot))
+;;
+
+(* A job that has the pool's one worker refreshes while another refresh waits
+   for that worker. The one that waits must not hold the lock the job needs. *)
+let test_a_refresh_waiting_for_a_worker_holds_no_lock () =
+  with_workspace @@ fun base_path ->
+  let valid = config (source_row "skills" "skills") in
+  with_one_worker @@ fun clock ->
+  let other_waits, other_asked = Eio.Promise.create () in
+  Eio.Time.with_timeout_exn clock 30.0 (fun () ->
+    Eio.Fiber.all
+      [ (fun () ->
+          Domain_pool_ref.submit_cpu_or_inline ~name:"a job that refreshes" (fun () ->
+            Eio.Promise.await other_waits;
+            ignore (snapshot (refresh base_path valid))))
+      ; (fun () -> ignore (snapshot (refresh base_path valid)))
+      ; (fun () -> Eio.Promise.resolve other_asked ())
+      ])
+;;
+
+let test_a_failed_reading_publishes_nothing () =
+  with_workspace @@ fun base_path ->
+  let workspace = workspace base_path in
+  (match
+     Service.refresh_reading ~workspace ~user_home:None ~read_config:(fun () ->
+       Error "unreadable")
+   with
+   | Ok _ -> fail "a failed reading was published"
+   | Error reason -> check string "the reading's own error" "unreadable" reason);
+  check bool "nothing is published" true (Option.is_none (Service.current ~workspace))
+;;
+
 let () =
   run
     "skill_catalog_snapshot_service"
@@ -401,6 +457,12 @@ let () =
             test_current_and_retire_do_not_wait_for_refresh_io
         ; test_case "publication observer sees each publication" `Quick
             test_publication_observer_sees_each_publication
+        ; test_case "a refresh runs on the pool" `Quick
+            test_a_refresh_runs_on_the_pool
+        ; test_case "a refresh waiting for a worker holds no lock" `Quick
+            test_a_refresh_waiting_for_a_worker_holds_no_lock
+        ; test_case "a failed reading publishes nothing" `Quick
+            test_a_failed_reading_publishes_nothing
         ] )
     ]
 ;;

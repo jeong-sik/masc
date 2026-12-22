@@ -287,6 +287,37 @@ let with_server f =
                   Server_auth.For_testing.restore_server_state (Some state);
                   f ~assets ~fx))))
 
+(* Hive ties a request to the app deployment by [persistedDocumentHash]
+   (§3.4): both routes hand the id to the usage record, a text has none. *)
+let test_both_routes_pass_the_id_to_the_usage_record () =
+  with_server @@ fun ~assets ~fx ->
+  install_file ~assets good_file;
+  let observations = ref [] in
+  Graphql_api.install_usage_sink ~client_max_bytes:64 (fun observation ->
+      observations := observation :: !observations);
+  let entries = Graphql_api.usage_entries () in
+  let id_of response =
+    Alcotest.check answered "ran" ran (answer response);
+    let taken = !observations in
+    observations := [];
+    match List.map (Graphql_api.usage_record entries) taken with
+    | [ Some record ] -> (
+        let open Yojson.Safe.Util in
+        match
+          member "operations" (Yojson.Safe.from_string (Graphql_hive_usage_report.body [ record ]))
+        with
+        | `List [ operation ] -> to_string_option (member "persistedDocumentHash" operation)
+        | _ -> Alcotest.fail "one operation")
+    | _ -> Alcotest.fail "one record"
+  in
+  let known = id probe in
+  let read_headers = Masc_test_rbac_fixture.admin_headers fx in
+  let write_headers = Masc_test_rbac_fixture.admin_headers ~origin:"http://localhost:8935" ~unsafe:true fx in
+  let sent = Alcotest.(option string) in
+  Alcotest.check sent "GET" (Some known) (id_of (get ~headers:read_headers [ ("documentId", known) ]));
+  Alcotest.check sent "POST" (Some known) (id_of (post ~headers:write_headers [ ("documentId", known) ]));
+  Alcotest.check sent "a text" None (id_of (get ~headers:read_headers [ ("query", probe) ]))
+
 let test_both_routes_run_a_found_text_and_nothing_else () =
   with_server @@ fun ~assets ~fx ->
   install_file ~assets good_file;
@@ -346,5 +377,7 @@ let () =
             test_the_server_follows_the_file_of_its_bundle
         ; Alcotest.test_case "both routes run a found text and nothing else" `Quick
             test_both_routes_run_a_found_text_and_nothing_else
+        ; Alcotest.test_case "both routes pass the id to the usage record" `Quick
+            test_both_routes_pass_the_id_to_the_usage_record
         ] )
     ]

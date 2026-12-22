@@ -51,9 +51,6 @@ type key =
   | Usage_buffer_bytes
   | Usage_client_max_bytes
   | Usage_timeout_seconds
-  | Cdn_timeout_seconds
-  | Cdn_found_entries
-  | Cdn_missing_entries
 [@@deriving enumerate]
 
 let key_name = function
@@ -66,9 +63,6 @@ let key_name = function
   | Usage_buffer_bytes -> "usage_buffer_bytes"
   | Usage_client_max_bytes -> "usage_client_max_bytes"
   | Usage_timeout_seconds -> "usage_timeout_seconds"
-  | Cdn_timeout_seconds -> "cdn_timeout_seconds"
-  | Cdn_found_entries -> "cdn_found_entries"
-  | Cdn_missing_entries -> "cdn_missing_entries"
 ;;
 
 type problem =
@@ -100,17 +94,10 @@ type usage =
   ; send_timeout_seconds : int
   }
 
-type cdn_lookup =
-  { fetch_timeout_seconds : int
-  ; found_entries : int
-  ; missing_entries : int
-  }
-
 type configured =
   { target : Target.t
   ; publish : publish feature
   ; usage : usage feature
-  ; cdn_lookup : cdn_lookup feature
   ; ignored_keys : string list
   }
 
@@ -191,14 +178,6 @@ let usage entries =
      })
 ;;
 
-let cdn_lookup entries =
-  feature
-    (let+ fetch_timeout_seconds = positive entries Cdn_timeout_seconds
-     and+ found_entries = positive entries Cdn_found_entries
-     and+ missing_entries = positive entries Cdn_missing_entries in
-     { fetch_timeout_seconds; found_entries; missing_entries })
-;;
-
 let known_keys = target_key :: List.map key_name all_of_key
 
 let of_entries entries =
@@ -220,7 +199,6 @@ let of_entries entries =
       { target
       ; publish = publish entries
       ; usage = usage entries
-      ; cdn_lookup = cdn_lookup entries
       ; ignored_keys =
           List.filter_map
             (fun (key, _) -> if List.mem key known_keys then None else Some key)
@@ -275,10 +253,9 @@ let feature_lines ~feature = function
 let problems = function
   | Absent -> []
   | Refused refusal -> [ refusal_line refusal ]
-  | Configured { target = _; publish; usage; cdn_lookup; ignored_keys } ->
+  | Configured { target = _; publish; usage; ignored_keys } ->
     feature_lines ~feature:"schema publish" publish
     @ feature_lines ~feature:"usage reporting" usage
-    @ feature_lines ~feature:"CDN lookup" cdn_lookup
     @ List.map
         (fun key -> Printf.sprintf "%s is not a Hive setting; it changes nothing" (dotted key))
         ignored_keys

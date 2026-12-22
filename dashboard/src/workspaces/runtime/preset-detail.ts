@@ -10,13 +10,14 @@
  *   the preset would write them.
  * - Restore and delete ask once more inline before sending. Restore names the
  *   `_autosave` preset it overwrites, and says what restoring `_autosave`
- *   does not undo (`Prompt_preset.restore`): keeper instructions and jobs
- *   are written only for what that preset holds. It also names the Prompts
- *   view's unsaved drafts, which outlast the restore and would overwrite what
- *   it set if saved. Delete says it cannot be undone.
- * - A restore sets the runtime assignments to the preset's list exactly, so
- *   the assignments section says a keeper missing from it loses its
- *   assignment.
+ *   does not undo (`Prompt_preset.restore`): keeper instructions are written
+ *   only for the keepers that preset holds. It names the jobs whose settings
+ *   it takes away, and the Prompts view's unsaved drafts, which outlast the
+ *   restore and would overwrite what it set if saved. Delete says it cannot be
+ *   undone.
+ * - A restore sets the runtime assignments and the jobs of MASC to what the
+ *   preset holds exactly, so their sections say what happens to a keeper or a
+ *   job missing from it.
  */
 
 import { html } from '../../lib/html'
@@ -89,6 +90,7 @@ export const presetDetailQuery = graphql`
           status
           reason
         }
+        jobsBackToDefault
         defaultPrompts {
           status
           changes {
@@ -193,6 +195,7 @@ export function mapPresetDetailResult(
         ok: true,
         directory: result.directory,
         saved_settings: savedSettings,
+        jobs_back_to_default: result.jobsBackToDefault ?? null,
         default_prompts: defaultPrompts,
         preset: {
           name: result.preset.name,
@@ -350,7 +353,7 @@ function Body({ show, catalog }: { show: PresetShow; catalog: PromptCatalog | nu
       </div>
     </${Section}>
     <${Section} title="내부 작업" count=${preset.lanes.length}>
-      <div style=${noteStyle}>여기 없는 작업은 복원해도 지금 설정 그대로입니다.</div>
+      <div style=${noteStyle}>여기 없는 작업은 복원하면 설정을 지워 기본으로 돌아갑니다. Add-on 의 작업은 그대로 둡니다.</div>
       ${preset.lanes.map(l => html`
         <div key=${l.job} data-testid="preset-job" style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-0)', fontSize: 'var(--fs-12)' }}>
           <div style=${{ display: 'flex', gap: 'var(--sp-1)', alignItems: 'center', flexWrap: 'wrap' }}>
@@ -368,6 +371,15 @@ function Body({ show, catalog }: { show: PresetShow; catalog: PromptCatalog | nu
         </div>
       `)}
     </${Section}>
+  `
+}
+
+function JobsBackToDefault({ jobs }: { jobs: PresetShow['jobs_back_to_default'] }) {
+  if (jobs?.length === 0) return null
+  return html`
+    <br /><span data-testid="preset-jobs-back-to-default">${jobs === null
+      ? '지금 runtime.toml 을 읽지 못해서, 어떤 내부 작업이 기본으로 돌아가는지 알 수 없습니다.'
+      : html`내부 작업 ${jobs.length}개는 설정을 지워 기본으로 돌아갑니다: <span className="mono">${jobs.join(', ')}</span>`}</span>
   `
 }
 
@@ -430,8 +442,9 @@ export function PresetDetail({ name, catalog, promptDrafts, canEdit, busy, onRes
           <div className="ap-inline-panel" data-testid="preset-restore-confirm" role="alert">
             <span style=${noteStyle}>
               지금 상태를 <span className="mono">${AUTOSAVE_PRESET}</span>에 저장하고(이전 <span className="mono">${AUTOSAVE_PRESET}</span>는 덮어씁니다) <span className="mono">${name}</span>을 적용합니다.
-              프롬프트 override 와 Runtime 배정은 이 프리셋대로 맞추고, Keeper instructions 는 각 Keeper 를 다시 올릴 때 적용됩니다.
-              ${isAutosave && html`<br />Keeper instructions 와 내부 작업은 이 프리셋에 있는 것만 다시 씁니다. 마지막 복원이 새로 준 instructions 와 작업 설정은 남습니다.`}
+              프롬프트 override, Runtime 배정, 내부 작업은 이 프리셋대로 맞추고, Keeper instructions 는 각 Keeper 를 다시 올릴 때 적용됩니다.
+              ${show !== null && html`<${JobsBackToDefault} jobs=${show.jobs_back_to_default} />`}
+              ${isAutosave && html`<br />Keeper instructions 는 이 프리셋에 있는 것만 다시 씁니다. 마지막 복원이 새로 준 instructions 는 남습니다.`}
               ${promptDrafts.length > 0 && html`
                 <br /><span data-testid="preset-restore-drafts">「프롬프트」 화면에서 저장하지 않은 초안 ${promptDrafts.length}개는 그대로 남습니다(<span className="mono">${promptDrafts.join(', ')}</span>). 복원한 뒤 그 초안을 저장하면 복원한 override 를 덮어씁니다.</span>
               `}

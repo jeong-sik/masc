@@ -7042,6 +7042,23 @@ let runtime_pp_detail_lines ~width (m : Model.t) : styled_line list =
                 (wrap_lines ~width:w
                    (if d.lane_ids = [] then "  none"
                     else "  " ^ String.concat ", " d.lane_ids));
+              (match d.jobs_back_to_default with
+              | Some [] -> ()
+              | Some (_ :: _ as jobs) ->
+                  let jobs = String.concat ", " jobs in
+                  push_all
+                    (wrap_lines ~width:w
+                       (Say.resolve lang
+                          (Say.make
+                             ~ko:("  복원하면 설정을 지우고 기본으로 돌아갑니다: " ^ jobs)
+                             ~en:("  back to the default on a restore: " ^ jobs))))
+              | None ->
+                  push_all
+                    (wrap_lines ~width:w
+                       (Say.resolve lang
+                          (Say.make
+                             ~ko:"  runtime.toml 을 읽지 못해, 복원하면 기본으로 돌아갈 작업을 알 수 없습니다"
+                             ~en:"  runtime.toml could not be read, so the jobs a restore sends back to the default are not known"))));
               List.iter
                 (fun (k, r) ->
                   push_kv ~prefix:"  assign " (Printf.sprintf "@%s -> %s" k r))

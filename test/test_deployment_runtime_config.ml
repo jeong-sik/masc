@@ -144,6 +144,41 @@ let test_dev_origin_settings exe () = with_workspace (fun root ->
     ignore (passes "a valid development Origin list is accepted" (run_helper exe root [])))
     [" , http://localhost:4173, https://[::1]:5173, "; ""])
 
+(* Boot keeps running a file whose runtime the model catalog does not carry,
+   with that runtime off and the Keeper assigned to it unable to run. *)
+let degraded_runtime_toml =
+  {|[runtime]
+default = "openai-responses.good"
+[runtime.assignments]
+affected = "fixture.missing"
+healthy = "openai-responses.good"
+[providers.openai-responses]
+protocol = "openai-compatible-http"
+endpoint = "https://api.openai.com"
+[providers.openai-responses.credentials]
+type = "env"
+key = "OPENAI_API_KEY"
+[models.good]
+api-name = "gpt-5.6-luna"
+[openai-responses.good]
+[providers.fixture]
+protocol = "openai-compatible-http"
+endpoint = "http://127.0.0.1:9"
+[models.missing]
+api-name = "missing"
+max-context = 8192
+streaming = false
+[fixture.missing]
+|}
+
+let test_degraded_boot_refused exe () = with_workspace (fun root ->
+  write_runtime_config root degraded_runtime_toml;
+  let output =
+    with_env [ "OPENAI_API_KEY", Some "synthetic-no-network" ] (fun () ->
+      refuses "a Keeper left without its runtime is refused" (run_helper exe root []))
+  in
+  reports output "Keeper affected assigned to fixture.missing")
+
 (* Boot keeps running a file with a step whose model neither the catalog nor
    the file describes: a walk goes past that step to the next one. *)
 let passed_over_runtime_toml =
@@ -391,6 +426,7 @@ let () =
         (test_unknown_keeper_setting_refused exe);
       test_case "development Origins are checked before deployment" `Quick
         (test_dev_origin_settings exe);
+      test_case "a degraded boot is refused" `Quick (test_degraded_boot_refused exe);
       test_case "a step boot goes past is refused" `Quick (test_passed_over_step_refused exe);
       test_case "boot seeds a missing runtime.toml" `Quick
         (test_absent_is_seeded_by_boot exe);

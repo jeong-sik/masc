@@ -478,7 +478,25 @@ let test_a_window_the_client_does_not_take () =
     (list string)
     "an order's cap below the client's least window"
     [ "runtime.orders.main.steps.1" ]
-    (refused (config ~head:"max-context = 50000\n" [ roomy ]))
+    (refused (config ~head:"max-context = 50000\n" [ roomy ]));
+  let of_its_own =
+    config [ roomy ]
+    ^ {|
+[providers.small]
+display-name = "Small"
+protocol = "claude-code"
+command = "claude"
+max-context = 50000
+|}
+  in
+  match Runtime_toml.parse_string of_its_own with
+  | Ok _ -> fail "an account came with a window its client does not take"
+  | Error errors ->
+    check
+      (list string)
+      "and one an account states, before any step asks it"
+      [ "providers.small.max-context" ]
+      (List.map (fun (error : Runtime_toml.parse_error) -> error.path) errors)
 ;;
 
 let test_a_service_table_nobody_reads () =
@@ -513,6 +531,34 @@ let passed_over () =
   |> List.sort String.compare
 ;;
 
+(* The health of the server is degraded for this alone, and names these. *)
+let check_health cause paths =
+  let open Yojson.Safe.Util in
+  let report = Runtime.startup_report_to_yojson () in
+  check
+    (list string)
+    "why the server says it is degraded"
+    [ cause ]
+    (report |> member "status_reasons" |> to_list |> List.map to_string);
+  check
+    (list string)
+    "what it names"
+    paths
+    (report |> member cause |> to_list
+     |> List.map (fun named -> named |> member "path" |> to_string)
+     |> List.sort String.compare)
+;;
+
+let test_the_health_of_a_table_nobody_reads () =
+  with_file (fun ~path ~write ->
+    write ("[runtime.services.claude_code]\nstart = \"by_keeper\"\n" ^ config [ roomy ]);
+    match Runtime.init_default_degraded_report ~config_path:path with
+    | Error error ->
+      failf "the server did not come up: %s" (Runtime.strict_init_error_to_string error)
+    | Ok (Runtime.Initialized | Initialized_degraded _) ->
+      check_health "service_tables_unread" [ "runtime.services.claude_code" ])
+;;
+
 (* The server walks past the step as long as the order has another. *)
 let test_a_server_comes_up_past_a_refused_step () =
   with_file (fun ~path ~write ->
@@ -536,7 +582,8 @@ let test_a_server_comes_up_past_a_refused_step () =
          (list string)
          "and the server can say which step it goes past"
          [ step_path 1 ".model" ]
-         (passed_over ()));
+         (passed_over ());
+       check_health "steps_passed_over" (passed_over ()));
     match come_up [ gone ] with
     | Ok (Runtime.Initialized | Initialized_degraded _) ->
       fail "an order with nobody to answer came up"
@@ -569,11 +616,16 @@ steps = [{ %s }]
 
 [runtime.exact_output_lanes.board_attention_exact]
 steps = [{ %s }, { %s }]
+
+[runtime.exact_output_lanes.workspace_memory_curator]
+enabled = false
+steps = [{ %s }]
 |}
         gone
         absent
         gone
         short
+        gone
     in
     (match come_up jobs with
      | Error error ->
@@ -586,11 +638,16 @@ steps = [{ %s }, { %s }]
          (List.sort String.compare (Runtime.exact_slot_degradation ()).emptied_lane_ids);
        check
          (list string)
-         "the steps it goes past are the ones the catalog refuses"
+         "the steps it goes past are the ones the catalog refuses to a job that is on"
          [ "runtime.exact_output_lanes.board_attention_exact.steps.1.model"
          ; "runtime.exact_output_lanes.librarian_exact.steps.1.model"
          ]
-         (passed_over ()));
+         (passed_over ());
+       check
+         int
+         "the Models screen has what keeps the job that is off from running"
+         3
+         (List.length (Runtime.dashboard_runtime_resolved_snapshot ()).rs_order_refusals));
     (* A review by Codex and a reader of [wire] are faults of the place: the
        same models go on answering the order. *)
     let alone =
@@ -747,14 +804,7 @@ tools-support = true
       (config [ short ] ^ job "board_attention_exact" gone);
     saved "the accounts of the step"
       ~from:(config [ gone ^ {|, accounts = ["subscription"]|}; short ])
-      (config [ gone; short ]);
-    saved "another name for its order"
-      ~from:(config [ gone; short ])
-      (accounts
-       ^ Printf.sprintf
-           "[runtime]\ndefault = \"other\"\n[runtime.orders.other]\nsteps = [{ %s }, { %s }]\n"
-           gone
-           short))
+      (config [ gone; short ]))
 ;;
 
 (* What answered goes on answering, or the save says so. A step beside it that
@@ -777,6 +827,10 @@ let test_a_save_stops_nobody_who_answered () =
       ~from:(config one_account_then_the_rest)
       ~names:[ step_path 1 "" ]
       (config ~head:"max-context = 65536\n" one_account_then_the_rest);
+    refused "the same window, with the step that did not have to answer"
+      ~from:(config one_account_then_the_rest)
+      ~names:[ step_path 1 "" ]
+      (config ~head:"max-context = 65536\n" [ roomy; local ]);
     let unknown = {|service = "claude-code", model = "unheard-of"|} in
     refused "a step mended in one order and broken in another"
       ~from:(config [ unknown; local ])
@@ -814,7 +868,16 @@ max-context = 1000000
     refused "a review turned on with nobody who judges"
       ~from:(config [ wired ] ^ review ~state:"enabled = false\n" [ short ])
       ~names:[ "runtime.exact_output_lanes.verifier_exact.steps.1.model" ]
-      (config [ wired ] ^ review [ short ]))
+      (config [ wired ] ^ review [ short ]);
+    let twice = [ short ^ {|, accounts = ["codex-one"]|}; short ] in
+    write (config [ wired ] ^ review ~state:"enabled = false\n" twice);
+    match
+      Runtime.validate_config_text ~runtime_config_path:path (config [ wired ] ^ review twice)
+    with
+    | Ok () -> fail "a review was turned on with a model that cannot judge in both its steps"
+    | Error detail ->
+      check bool ("no account that is on is asked for: " ^ detail) false
+        (String_util.contains_substring detail "turn on one of"))
 ;;
 
 (* The shipped catalog, not the one above: what a client offers in the model
@@ -867,6 +930,7 @@ let () =
         ; case "a binding keeps to the client's window" test_a_binding_keeps_to_the_client's_window
         ; case "a window the client does not take" test_a_window_the_client_does_not_take
         ; case "a service table nobody reads" test_a_service_table_nobody_reads
+        ; case "the health of a table nobody reads" test_the_health_of_a_table_nobody_reads
         ; case "a server comes up past a refused step" test_a_server_comes_up_past_a_refused_step
         ; case "a server comes up without a job" test_a_server_comes_up_without_a_job
         ; case "a save answers for the faults it adds" test_a_save_answers_for_the_faults_it_adds

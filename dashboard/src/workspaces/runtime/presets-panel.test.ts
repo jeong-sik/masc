@@ -110,6 +110,7 @@ function gqlPresetDetail(raw: ReturnType<typeof show>) {
     savedSettings: rest.saved_settings.status === 'unavailable'
       ? { status: 'UNAVAILABLE', reason: rest.saved_settings.reason }
       : { status: rest.saved_settings.status.toUpperCase(), reason: null },
+    jobsBackToDefault: rest.jobs_back_to_default,
     defaultPrompts: rest.default_prompts.status === 'differs'
       ? {
           status: 'DIFFERS',
@@ -506,6 +507,7 @@ describe('Runtime → Prompts → 프리셋', () => {
     click('[data-testid="preset-restore"]')
     await flushUi()
     expect(container.querySelector('[data-testid="preset-restore-confirm"]')?.textContent).toContain('_autosave')
+    expect(container.querySelector('[data-testid="preset-jobs-back-to-default"]')?.textContent).toContain('hitl_auto_judge')
     expect(server.posts).toEqual([])
     const catalogReads = server.reads('/api/v1/prompts')
     const showReads = server.reads(SHOW_DEFAULT)

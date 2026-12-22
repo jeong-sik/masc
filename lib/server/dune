@@ -164,6 +164,7 @@
   masc.graphql_hive_settings
   masc.graphql_hive_publish
   masc.graphql_hive_report
+  masc.graphql_persisted_documents
   masc.model_inference_metrics
   masc.auth
   masc.json_field

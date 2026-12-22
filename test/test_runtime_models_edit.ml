@@ -1300,6 +1300,44 @@ let test_an_account_leaves_the_jobs_and_the_seats () =
     (Schema.models_of_seat left.media Reads_images = No_model)
 ;;
 
+(* One request can give an order another name and write a new order where it
+   stood. The faults the file had go with the name. *)
+let test_a_new_name_takes_the_faults_along () =
+  Eio_main.run
+  @@ fun _ ->
+  let small = step "own" "small" in
+  let main ?accounts max_context =
+    Edit.Set_order
+      { id = "main"
+      ; steps = [ step "claude-code" "claude-opus-5-6" ?accounts; small ]
+      ; max_context
+      }
+  in
+  let below_the_client = Some 50000 in
+  let night = Edit.Rename_order { order = "main"; name = "night" } in
+  let at_fault = (planned [ main below_the_client ]).text in
+  with_file at_fault (fun ~path ~write:_ ~read ->
+    let made =
+      saved ~path ~read "a name for an order at fault, and a new order" [ night; main None ]
+    in
+    let (_ : Runtime.models_edit) =
+      saved ~path ~read "the two, taken back" (Option.get made.undo)
+    in
+    check bool "the order at fault is back" true (settings (read ()) = settings at_fault));
+  let waiting = (planned [ main ~accounts:[ "second" ] None ]).text in
+  let waiting = (planned ~text:waiting [ turned "second" false ]).text in
+  with_file waiting (fun ~path ~write:_ ~read ->
+    (match save ~path ~on:(read ()) [ night; main below_the_client ] with
+     | Error (Models_refused [ Step_at_fault (Step_refused { place = Order "main"; index = 0; _ }) ]) ->
+       ()
+     | Error error -> failf "the new order was refused otherwise: %s" (failure error)
+     | Ok _ -> fail "a new step at fault passed for the one that waited under the old name");
+    match save ~path ~on:(read ()) [ night; main ~accounts:[ "second" ] None ] with
+    | Error (Models_refused [ Nobody_answers { place = Order "main"; step = Some 0 } ]) -> ()
+    | Error error -> failf "the copy was refused otherwise: %s" (failure error)
+    | Ok _ -> fail "a copy of a step that waits was saved")
+;;
+
 (* A build can come with a catalog that refuses a step the file has. *)
 let test_a_step_the_catalog_refuses () =
   Eio_main.run
@@ -1681,6 +1719,8 @@ let () =
             "a save is on the revision it was made on"
             `Quick
             test_a_save_is_on_the_revision_it_was_made_on
+        ; test_case "a new name takes the faults along" `Quick
+            test_a_new_name_takes_the_faults_along
         ; test_case "a step the catalog refuses" `Quick test_a_step_the_catalog_refuses
         ; test_case
             "an undo no save takes is not offered"

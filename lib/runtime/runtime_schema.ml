@@ -1094,6 +1094,15 @@ let steps_by_place (cfg : config) =
   @ List.map (fun (seat, step) -> Seat seat, [ step ]) cfg.media.steps
 ;;
 
+let is_job_turned_off jobs = function
+  | Job owner ->
+    List.exists
+      (fun (job : exact_output_lane_decl) ->
+         (not job.enabled) && equal_exact_lane_owner job.owner owner)
+      jobs
+  | Order _ | Seat _ -> false
+;;
+
 let provider_of_id (cfg : config) (id : string) : provider option =
   List.find_opt (fun (p : provider) -> String.equal p.id id) cfg.providers
 ;;

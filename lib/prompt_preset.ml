@@ -1029,9 +1029,26 @@ let restore_instructions ~base_path ~saved instructions =
   |> finish
 ;;
 
+(* The jobs a restore takes out of runtime.toml. The file said nothing of them
+   when the preset was saved, which leaves a job as MASC has it by default. A job
+   of an add-on is there by its table alone, so it stays. *)
+let back_to_default ~held current =
+  let is_held owner =
+    List.exists
+      (fun (job : Models.job) -> Runtime_schema.equal_exact_lane_owner job.owner owner)
+      held
+  in
+  List.filter_map
+    (fun (job : Models.job) ->
+       match job.owner with
+       | Builtin _ when not (is_held job.owner) -> Some job.owner
+       | Builtin _ | Addon _ -> None)
+    current
+;;
+
 (* The changes that make runtime.toml say what the preset holds, and none for
    what it says already. A Keeper the preset does not assign loses its
-   assignment. A job the preset does not hold keeps what the file says of it. *)
+   assignment. *)
 let runtime_changes ~current_assignments ~current_lanes ~assignments ~lanes =
   let unassigned =
     List.filter_map
@@ -1046,7 +1063,10 @@ let runtime_changes ~current_assignments ~current_lanes ~assignments ~lanes =
       assignments
   in
   let stands job = List.exists (Models.equal_job job) current_lanes in
-  let jobs = List.filter (fun job -> not (stands job)) lanes |> List.map Models.stating in
+  let jobs =
+    List.map (fun owner -> Models.Forget_job owner) (back_to_default ~held:lanes current_lanes)
+    @ List.map Models.stating (List.filter (fun job -> not (stands job)) lanes)
+  in
   List.fold_right
     (fun (keeper, order) changes ->
        let* changes = changes in
@@ -1238,6 +1258,12 @@ let same_settings (left : snapshot) (right : snapshot) =
 ;;
 
 let source_directory ~base_path snapshot = preset_dir ~base_path snapshot.name
+
+let jobs_back_to_default ~base_path (snapshot : snapshot) =
+  guard (fun () ->
+    let+ (_ : (string * string) list), current = capture_runtime ~base_path in
+    back_to_default ~held:snapshot.lanes current |> List.map Runtime_schema.exact_lane_key)
+;;
 
 let matches_saved_settings ~base_path snapshot =
   guard (fun () ->

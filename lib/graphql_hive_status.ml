@@ -3,6 +3,7 @@ module P = Graphql_hive_publisher
 module S = Graphql_hive_settings
 module W = Graphql_hive_schema_publish
 module R = Graphql_hive_usage_reporter
+module A = Graphql_hive_app_deployer
 
 type off_reason =
   | Settings_off
@@ -29,6 +30,7 @@ type usage =
 type snapshot =
   { settings : S.t option
   ; publish : publish
+  ; deployment : A.status option
   ; usage : usage
   }
 
@@ -49,6 +51,12 @@ let publish_of settings running =
      | P.Ended ended -> Ended ended)
 ;;
 
+let deployment_of publish read =
+  match publish with
+  | Status (P.Skipped _ | P.Published _) -> read ()
+  | Status (P.Waiting_for_token _ | P.Retrying _ | P.Stopped _) | Off _ | Ended _ -> None
+;;
+
 let usage_of settings running =
   match R.enabled settings with
   | None -> Usage_off Usage_settings_off
@@ -62,8 +70,10 @@ let usage_of settings running =
 
 let snapshot () =
   let settings = S.current () in
+  let publish = publish_of settings (P.running ()) in
   { settings
-  ; publish = publish_of settings (P.running ())
+  ; publish
+  ; deployment = deployment_of publish A.current
   ; usage = usage_of settings (R.running ())
   }
 ;;
@@ -108,7 +118,7 @@ type stop_kind =
   | Not_sent
 [@@deriving enumerate]
 
-let stop_kind : W.stop_reason -> stop_kind * int option = function
+let stop_kind : _ W.stop_reason -> stop_kind * int option = function
   | W.Refused_status { status; _ } -> Refused_status, Some status
   | W.Errors_in_body _ -> Errors_in_body, None
   | W.Rejected _ -> Rejected, None
@@ -296,6 +306,71 @@ let usage_type () =
     | Usage_ended ended -> as_ended ended )
 ;;
 
+(* Layer 4's upload (RFC §3.5 「올리기」). The retry and stop enums are layer
+   1's: both read Hive's answers by one rule. *)
+let deployment_type ~retry_type ~stop_type =
+  let deployment_type = Schema.union "GraphqlHiveDeployment" in
+  let member name fields = Schema.add_type deployment_type (Schema.obj name ~fields) in
+  let as_no_documents =
+    member "GraphqlHiveDeploymentNoDocuments" [ field "detail" (req Schema.string) Fun.id ]
+  in
+  let as_waiting =
+    member
+      "GraphqlHiveDeploymentWaiting"
+      [ field "at" (req Schema.float) fst; field "detail" (req Schema.string) snd ]
+  in
+  let as_skipped =
+    member
+      "GraphqlHiveDeploymentSkipped"
+      [ field "appVersion" (req Schema.string) (fun (p : A.pair) -> p.app_version) ]
+  in
+  let as_deployed =
+    member
+      "GraphqlHiveDeploymentDeployed"
+      [ field "at" (req Schema.float) (fun (at, _, _, _) -> at)
+      ; field "appVersion" (req Schema.string) (fun (_, version, _, _) -> version)
+      ; field "documents" (req Schema.int) (fun (_, _, documents, _) -> documents)
+      ; field "pairWriteError" Schema.string (fun (_, _, _, error) -> error)
+      ]
+  in
+  let as_retired =
+    member
+      "GraphqlHiveDeploymentRetired"
+      [ field "at" (req Schema.float) fst; field "appVersion" (req Schema.string) snd ]
+  in
+  let as_retrying =
+    member
+      "GraphqlHiveDeploymentRetrying"
+      [ field "at" (req Schema.float) (fun (at, _, _) -> at)
+      ; field "retryReason" (req retry_type) (fun (_, reason, _) -> fst (retry_kind reason))
+      ; field "httpStatus" Schema.int (fun (_, reason, _) -> snd (retry_kind reason))
+      ; field "nextInSeconds" (req Schema.float) (fun (_, _, next) -> next)
+      ; field "detail" (req Schema.string) (fun (_, reason, _) ->
+          W.retry_reason_to_string reason)
+      ]
+  in
+  let as_stopped =
+    member
+      "GraphqlHiveDeploymentStopped"
+      [ field "at" (req Schema.float) fst
+      ; field "stopReason" (req stop_type) (fun (_, reason) -> fst (stop_kind reason))
+      ; field "httpStatus" Schema.int (fun (_, reason) -> snd (stop_kind reason))
+      ; field "detail" (req Schema.string) (fun (_, reason) ->
+          Graphql_hive_app_deployment.stop_reason_to_string reason)
+      ]
+  in
+  ( deployment_type
+  , function
+    | A.No_documents reason -> as_no_documents reason
+    | A.Waiting_for_token { at; reason } -> as_waiting (at, reason)
+    | A.Skipped pair -> as_skipped pair
+    | A.Deployed { at; app_version; documents; pair_write_error } ->
+      as_deployed (at, app_version, documents, pair_write_error)
+    | A.Retired { at; app_version } -> as_retired (at, app_version)
+    | A.Retrying { at; reason; next_in_seconds } -> as_retrying (at, reason, next_in_seconds)
+    | A.Stopped { at; reason } -> as_stopped (at, reason) )
+;;
+
 let status_type () =
   let off_reason_type = enum "GraphqlHivePublishOffReason" off_reason_name all_of_off_reason in
   let retry_type = enum "GraphqlHiveRetryReason" retry_kind_name all_of_retry_kind in
@@ -351,6 +426,7 @@ let status_type () =
                W.stop_reason_to_string reason) ])
   in
   let as_ended = Schema.add_type publish_type (ended_type "GraphqlHivePublishEnded") in
+  let deployment_union, wrap_deployment = deployment_type ~retry_type ~stop_type in
   let usage_union, wrap_usage = usage_type () in
   let wrap = function
     | Off reason -> as_off reason
@@ -374,5 +450,6 @@ let status_type () =
           | None -> []
           | Some settings -> S.problems settings)
       ; field "publish" (req publish_type) (fun s -> wrap s.publish)
+      ; field "deployment" deployment_union (fun s -> Option.map wrap_deployment s.deployment)
       ; field "usage" (req usage_union) (fun s -> wrap_usage s.usage) ]
 ;;

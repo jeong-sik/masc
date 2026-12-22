@@ -94,8 +94,8 @@ export function RestoreReportView({ report, onDismiss }: { report: RestoreReport
         <button type="button" className="btn-ghost btn-compact" onClick=${onDismiss}>닫기</button>
       </div>
       <div style=${noteStyle}>
-        복원 전 상태는 <span className="mono">${report.autosave}</span> 프리셋에 있습니다. 그 프리셋을 복원하면 프롬프트 override 와 Runtime 배정은 되돌아갑니다.
-        Keeper instructions 와 내부 작업은 그 프리셋에 있는 것만 다시 씁니다.
+        복원 전 상태는 <span className="mono">${report.autosave}</span> 프리셋에 있습니다. 그 프리셋을 복원하면 프롬프트 override, Runtime 배정, 내부 작업은 되돌아갑니다.
+        Keeper instructions 는 그 프리셋에 있는 것만 다시 씁니다.
       </div>
       <${Part} title="프롬프트 override" when="바로 적용됩니다." part=${report.prompt_overrides} />
       <${Part} title="Keeper instructions" when="각 Keeper 를 다시 올릴 때 적용됩니다." part=${report.instructions} />

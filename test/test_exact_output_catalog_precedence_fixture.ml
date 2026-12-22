@@ -154,7 +154,9 @@ let replacement_catalog =
     ()
 ;;
 
+(* A job without a table follows the default when that names an order. *)
 let runtime_toml
+      ?(default = "primary")
       ?hitl_slots
       ?auxiliary_slots
       ?(include_verifiers_order = false)
@@ -204,7 +206,7 @@ endpoint = "http://127.0.0.1:9/v1"
 exact-body-timeout-s = 120.0
 
 [runtime]
-default = "primary"
+default = %S
 
 [runtime.orders.primary]
 steps = [{ service = "openai-responses", model = "gpt-5.6-luna" }]
@@ -226,6 +228,7 @@ supports-response-format-json = true
 slots = [%s]
 max_output_tokens = 4096
 |}
+       default
        (auxiliary_slots |> List.map (Printf.sprintf "%S") |> String.concat ", "))
     ^ board_attention_lane
     ^ verifiers_order

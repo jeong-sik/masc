@@ -974,6 +974,10 @@ val steps_by_place : config -> (step_place * answered_step list) list
 (** Every step of the file, by the place that lists it. A job that lists
     [slots] or follows the default order has none of its own. *)
 
+val is_job_turned_off : exact_output_lane_decl list -> step_place -> bool
+(** Whether the place is a job that is off. It calls nobody, so a step of it that
+    cannot run is in nobody's way. *)
+
 val provider_of_id : config -> string -> provider option
 val model_of_id : config -> string -> model_spec option
 

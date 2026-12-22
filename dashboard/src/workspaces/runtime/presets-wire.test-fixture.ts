@@ -60,6 +60,7 @@ export const show = (name: string, extra: Record<string, unknown> = {}) => ({
   preset: snapshot(name),
   directory: `/workspace/.masc/presets/${name}`,
   saved_settings: { status: 'differs' },
+  jobs_back_to_default: ['hitl_auto_judge'],
   prompt_files: [],
   default_prompts: { status: 'unknown', changes: [] },
   ...extra,

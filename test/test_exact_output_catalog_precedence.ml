@@ -91,10 +91,10 @@ let test_mandatory_lanes_and_publication_fences ~clock ~mono_clock ~net ~proc_mg
   in
   require_missing_mandatory_lane_rejected
     ~lane_id:"hitl_auto_judge"
-    (runtime_toml ~include_hitl_auto_judge:false binding_slot);
+    (runtime_toml ~default:binding_slot ~include_hitl_auto_judge:false binding_slot);
   require_missing_mandatory_lane_rejected
     ~lane_id:"board_attention_exact"
-    (runtime_toml ~include_board_attention:false binding_slot);
+    (runtime_toml ~default:binding_slot ~include_board_attention:false binding_slot);
 
   write_file runtime_path (runtime_toml binding_slot);
   create_server_state ();
@@ -855,7 +855,7 @@ let test_hitl_auto_judge_lane_bootstrap ~clock ~mono_clock ~net ~proc_mgr ~fs ()
   in
   write_file
     runtime_path
-    (runtime_toml ~include_hitl_auto_judge:false binding_slot);
+    (runtime_toml ~default:binding_slot ~include_hitl_auto_judge:false binding_slot);
   let explicit_lanes =
     match Runtime_toml.parse_file runtime_path with
     | Error errors ->

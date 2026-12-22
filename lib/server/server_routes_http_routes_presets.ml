@@ -135,6 +135,9 @@ let add_routes router =
                       | Ok true -> `Assoc ["status", `String "matches"]
                       | Ok false -> `Assoc ["status", `String "differs"]
                       | Error message -> `Assoc ["status", `String "unavailable"; "reason", `String message] in
+                    let back_to_default = match Prompt_preset.jobs_back_to_default ~base_path snapshot with
+                      | Ok jobs -> `List (List.map (fun job -> `String job) jobs)
+                      | Error (_ : string) -> `Null in
                     let files = List.map (fun (entry : Prompt_override_persistence.entry) ->
                         let resolved = Prompt_registry.resolve_prompt entry.key in
                         `Assoc ["key", `String entry.key;
@@ -143,7 +146,8 @@ let add_routes router =
                       snapshot.prompt_overrides in
                     ok_json [ "preset", Prompt_preset.snapshot_to_json snapshot;
                               "directory", `String (Prompt_preset.source_directory ~base_path snapshot);
-                              "saved_settings", matching; "prompt_files", `List files;
+                              "saved_settings", matching; "jobs_back_to_default", back_to_default;
+                              "prompt_files", `List files;
                               "default_prompts", Prompt_preset.default_comparison_to_json
                                 (Prompt_preset.compare_defaults snapshot) ])
                | Error message ->

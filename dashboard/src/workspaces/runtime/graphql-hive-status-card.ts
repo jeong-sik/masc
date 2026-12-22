@@ -1,13 +1,14 @@
 /**
  * Quotas · 한도: the GraphQL Hive card under the operator accounts. Hive is one
  * more outgoing connection the operator checks there: whether the server reads
- * its settings, whether this start sent its schema, and how the usage report
- * stands (graphql-hive-status-read.ts, graphql-hive-usage-lines.ts). It only
+ * its settings, whether this start sent its schema and the Dashboard's documents, and how the usage
+ * report stands (graphql-hive-status-read.ts, graphql-hive-usage-lines.ts). It only
  * shows; nothing here changes the publish or the report.
  */
 
 import { html } from '../../lib/html'
 import type { Observed } from '../../core/resource-cache'
+import type { GraphqlHiveDeployment } from './graphql-hive-deployment-read'
 import type {
   GraphqlHiveOffReason,
   GraphqlHivePublish,
@@ -50,9 +51,9 @@ export const GRAPHQL_HIVE_STOP_REASON_LABEL: Record<GraphqlHiveStopReason, strin
   not_sent: '요청을 보내지 못함',
 }
 
-/** What the card says about the publish: one headline, its facts, and the
+/** What the card says about the publish or the upload: one headline, its facts, and the
  *  server's text, which the server already cut to length. */
-export interface GraphqlHivePublishLines {
+export interface GraphqlHiveStepLines {
   readonly headline: string
   readonly failed: boolean
   readonly facts: readonly HiveFact[]
@@ -63,7 +64,7 @@ function httpFact(status: number | null): readonly HiveFact[] {
   return status === null ? [] : [{ label: 'HTTP', value: String(status) }]
 }
 
-export function graphqlHivePublishLines(publish: GraphqlHivePublish): GraphqlHivePublishLines {
+export function graphqlHivePublishLines(publish: GraphqlHivePublish): GraphqlHiveStepLines {
   switch (publish.kind) {
     case 'off':
       return { headline: `꺼짐 · ${GRAPHQL_HIVE_OFF_REASON_LABEL[publish.reason]}`, failed: false, facts: [], detail: null }
@@ -122,6 +123,81 @@ export function graphqlHivePublishLines(publish: GraphqlHivePublish): GraphqlHiv
   }
 }
 
+export function graphqlHiveDeploymentLines(
+  deployment: GraphqlHiveDeployment | null,
+  publish: GraphqlHivePublish['kind'],
+): GraphqlHiveStepLines {
+  if (deployment === null) {
+    if (publish === 'off') {
+      return { headline: '꺼짐', failed: false, facts: [], detail: null }
+    }
+    if (publish === 'ended') {
+      return { headline: '멈춤 · 서버를 재시작해야 올릴 수 있음', failed: true, facts: [], detail: null }
+    }
+    const schemaIsUp = publish === 'published' || publish === 'skipped'
+    return { headline: schemaIsUp ? '올리는 중' : '스키마 등록을 기다리는 중', failed: false, facts: [], detail: null }
+  }
+  switch (deployment.kind) {
+    case 'no_documents':
+      return { headline: '올릴 문서 파일이 없음', failed: true, facts: [], detail: deployment.detail }
+    case 'waiting':
+      return {
+        headline: '토큰을 기다리는 중',
+        failed: false,
+        facts: [{ label: '시각', value: formatUnixTime(deployment.at) }],
+        detail: deployment.detail,
+      }
+    case 'skipped':
+      return {
+        headline: '이미 올린 문서라 건너뜀',
+        failed: false,
+        facts: [{ label: '묶음 해시', value: deployment.appVersion }],
+        detail: null,
+      }
+    case 'deployed':
+      return {
+        headline: '올림',
+        failed: false,
+        facts: [
+          { label: '시각', value: formatUnixTime(deployment.at) },
+          { label: '문서', value: `${deployment.documents}개` },
+          { label: '묶음 해시', value: deployment.appVersion },
+        ],
+        detail: deployment.pairWriteError !== null
+          ? `올린 기록을 저장하지 못해 다음 시작 때 다시 확인합니다: ${deployment.pairWriteError}`
+          : null,
+      }
+    case 'retired':
+      return {
+        headline: 'Hive 에서 은퇴시킨 버전이라 올리지 않음',
+        failed: true,
+        facts: [
+          { label: '시각', value: formatUnixTime(deployment.at) },
+          { label: '묶음 해시', value: deployment.appVersion },
+        ],
+        detail: null,
+      }
+    case 'retrying':
+      return {
+        headline: `다시 시도 대기 · ${GRAPHQL_HIVE_RETRY_REASON_LABEL[deployment.reason]}`,
+        failed: false,
+        facts: [
+          ...httpFact(deployment.httpStatus),
+          { label: '시각', value: formatUnixTime(deployment.at) },
+          { label: '다음 시도', value: `${Math.round(deployment.nextInSeconds)}초 뒤` },
+        ],
+        detail: deployment.detail,
+      }
+    case 'stopped':
+      return {
+        headline: `멈춤 · ${GRAPHQL_HIVE_STOP_REASON_LABEL[deployment.reason]}`,
+        failed: true,
+        facts: [...httpFact(deployment.httpStatus), { label: '시각', value: formatUnixTime(deployment.at) }],
+        detail: deployment.detail,
+      }
+  }
+}
+
 function Facts({ facts }: { readonly facts: readonly HiveFact[] }) {
   return html`
     <dl className="qo-kv-row mono tnum">
@@ -153,6 +229,18 @@ function Usage({ status }: { readonly status: GraphqlHiveStatus }) {
   `
 }
 
+function Deployment({ status }: { readonly status: GraphqlHiveStatus }) {
+  const lines = graphqlHiveDeploymentLines(status.deployment, status.publish.kind)
+  return html`
+    <span className="qo-card-kicker">Dashboard 문서</span>
+    <p className=${lines.failed ? 'qo-card-sub qo-note-failed' : 'qo-card-sub'} data-testid="graphql-hive-deployment">
+      ${lines.headline}
+    </p>
+    ${lines.facts.length > 0 && html`<${Facts} facts=${lines.facts} />`}
+    ${lines.detail !== null && html`<p className="qo-note mono" data-testid="graphql-hive-deployment-detail">${lines.detail}</p>`}
+  `
+}
+
 function Body({ status }: { readonly status: GraphqlHiveStatus }) {
   const lines = graphqlHivePublishLines(status.publish)
   const settingsFacts: readonly HiveFact[] = [
@@ -170,6 +258,7 @@ function Body({ status }: { readonly status: GraphqlHiveStatus }) {
     </p>
     ${lines.facts.length > 0 && html`<${Facts} facts=${lines.facts} />`}
     ${lines.detail !== null && html`<p className="qo-note mono" data-testid="graphql-hive-detail">${lines.detail}</p>`}
+    <${Deployment} status=${status} />
     <${Usage} status=${status} />
   `
 }

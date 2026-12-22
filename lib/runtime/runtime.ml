@@ -365,8 +365,8 @@ type materialized_config =
           the binding or its provider), and the ones of the steps this server
           came up past. An exact-lane slot naming one is dropped, not refused
           (RFC exact-lane-walks-one-slot-list §3.2 Q5). *)
-  ; steps_passed_over : order_refusal list
-      (** What the steps of the file ask for that this server goes past. *)
+  ; order_refusals : order_refusal list
+      (** What the file says of models that this server cannot do. *)
   }
 
 let degrade_loaded_for_missing_catalog
@@ -500,6 +500,16 @@ type purpose =
   | Save of { on_disk : unit -> Runtime_order_admission.judgement }
   | Boot
 
+(* What its turns and its jobs go past: a job that is off calls nobody. *)
+let gone_past ~jobs refusals =
+  List.filter
+    (fun (refusal : order_refusal) ->
+       match refusal with
+       | Step_refused { place; _ } -> not (Runtime_schema.is_job_turned_off jobs place)
+       | Job_unanswered _ | Service_table_unknown _ -> true)
+    refusals
+;;
+
 let warn_steps_passed_over refusals =
   List.iter
     (fun refusal ->
@@ -523,11 +533,11 @@ let runtimes_that_answer ~purpose cfg runtimes =
        Runtime_order_admission.check_change ~on_disk cfg runtimes
        |> Result.map_error Runtime_order_admission.stop_refusals
      | Boot ->
-       let+ passed =
+       let+ (passed : Runtime_order_admission.passed) =
          Runtime_order_admission.pass_over cfg runtimes
          |> Result.map_error (List.concat_map snd)
        in
-       warn_steps_passed_over passed.Runtime_order_admission.refusals;
+       warn_steps_passed_over (gone_past ~jobs:passed.jobs passed.refusals);
        passed)
     |> Result.map_error (fun refusals -> Orders_refused refusals)
   in
@@ -546,7 +556,7 @@ let materialize_config
      binding makes a runtime the operator declared not exist, and the messages
      below can only describe an id something else referenced. *)
   let* () = validate_no_dangling_bindings ~dropped_bindings in
-  let* runtimes, { Runtime_order_admission.refusals = steps_passed_over; runtime_ids; jobs } =
+  let* runtimes, { Runtime_order_admission.refusals = order_refusals; runtime_ids; jobs } =
     runtimes_that_answer ~purpose cfg runtimes
   in
   let dropped_bindings =
@@ -737,7 +747,7 @@ let materialize_config
           (fun (id, (_ : drop_reason)) ->
              if walked_past ~dropped_bindings id then Some id else None)
           dropped_bindings
-    ; steps_passed_over
+    ; order_refusals
     }
   in
   Ok (loaded, jobs)
@@ -864,8 +874,8 @@ type loaded_state =
            leaves them out and the startup report names them. *)
   ; turned_off_ids : string list
         (* [materialized_config.turned_off_ids] of the loaded text. *)
-  ; steps_passed_over : order_refusal list
-        (* [materialized_config.steps_passed_over] of the loaded text. *)
+  ; order_refusals : order_refusal list
+        (* [materialized_config.order_refusals] of the loaded text. *)
   ; jobs : Runtime_schema.exact_output_lane_decl list
   }
 
@@ -890,7 +900,7 @@ let empty_loaded_state : loaded_state =
   ; startup_degradation = None
   ; exact_slots = { gaps = []; emptied_lane_ids = [] }
   ; turned_off_ids = []
-  ; steps_passed_over = []
+  ; order_refusals = []
   ; jobs = []
   }
 
@@ -1178,7 +1188,7 @@ let set_loaded
           runtimes
           exact_output_lane_decls
     ; turned_off_ids = loaded.turned_off_ids
-    ; steps_passed_over = loaded.steps_passed_over
+    ; order_refusals = loaded.order_refusals
     ; jobs = exact_output_lane_decls
     };
   Runtime_typesafeai_policy.publish loaded.typesafeai;
@@ -1532,7 +1542,21 @@ let startup_degradation () = (runtime_state ()).startup_degradation
 let startup_degraded () = Option.is_some (startup_degradation ())
 let exact_slot_degradation () = (runtime_state ()).exact_slots
 let exact_slot_body_deadline_gaps () = (exact_slot_degradation ()).gaps
-let steps_passed_over () = (runtime_state ()).steps_passed_over
+
+let steps_passed_over () =
+  let state = runtime_state () in
+  gone_past ~jobs:state.jobs state.order_refusals
+;;
+
+let startup_report_to_yojson () =
+  let state = runtime_state () in
+  startup_degradation_to_yojson
+    ~exact_slots:state.exact_slots
+    ~exact_registry_stale:(exact_output_registry_stale ())
+    ~passed_over:(gone_past ~jobs:state.jobs state.order_refusals)
+    state.startup_degradation
+;;
+
 let jobs () = (runtime_state ()).jobs
 
 let default_runtime_id_or_fail () =
@@ -2012,7 +2036,7 @@ type dashboard_runtime_resolved_snapshot =
   ; rs_media : Runtime_schema.media_overrides
   ; rs_config_path : string option
   ; rs_source : (config_source_revision * Runtime_schema.config) option
-  ; rs_steps_passed_over : order_refusal list
+  ; rs_order_refusals : order_refusal list
   ; rs_resolve_assignment : string ->
       [ `Lane of Runtime_lane.t | `Unavailable of missing_catalog_model | `Missing ]
   }
@@ -2028,7 +2052,7 @@ let dashboard_runtime_resolved_snapshot () =
   ; rs_media = state.media
   ; rs_config_path = state.config_path
   ; rs_source = state.source
-  ; rs_steps_passed_over = state.steps_passed_over
+  ; rs_order_refusals = state.order_refusals
   ; rs_resolve_assignment = resolve_assignment_in state
   }
 ;;
@@ -2369,17 +2393,22 @@ let undeclared_seats ~runtimes jobs =
 ;;
 
 (* A file on disk that cannot be read or parsed offers nothing to compare
-   against, so every fault of the new text counts as added. *)
-let judged_orders_on_disk ~config_path () =
+   against, so every fault of the new text counts as added. A text says nothing
+   of the names its orders had; who changed them does ([order_names]). *)
+let judged_orders_on_disk ?order_names ~config_path () =
   match load_file_result config_path with
   | Error _ -> Runtime_order_admission.nothing
   | Ok text ->
     (match Runtime_toml.parse_string text with
      | Error _ -> Runtime_order_admission.nothing
-     | Ok config -> judged_orders config)
+     | Ok config ->
+       let judged = judged_orders config in
+       (match order_names with
+        | None -> judged
+        | Some names -> Runtime_order_admission.under_names names judged))
 ;;
 
-let materialize_runtime_config_text ~config_path ?(called = config_path) content =
+let materialize_runtime_config_text ~config_path ?(called = config_path) ?order_names content =
   let* cfg =
     Runtime_toml.parse_string content
     |> Result.map_error (fun errs ->
@@ -2388,7 +2417,9 @@ let materialize_runtime_config_text ~config_path ?(called = config_path) content
         called
         (runtime_parse_errors_to_string errs))
   in
-  materialize_config ~purpose:(Save { on_disk = judged_orders_on_disk ~config_path }) cfg
+  materialize_config
+    ~purpose:(Save { on_disk = judged_orders_on_disk ?order_names ~config_path })
+    cfg
   |> Result.map_error (to_diagnostic_text ~config_path:called)
 ;;
 
@@ -2523,14 +2554,14 @@ let runtime_config_write_outcome
 (* The runtime half of the save precondition: TOML parse, config
    materialization, and dispatch-cap validation, with no write and no
    [set_loaded]. [validate_save_text] adds the [fusion] half. *)
-let parse_and_validate_config_text ~config_path ?(called = config_path) content =
+let parse_and_validate_config_text ~config_path ?(called = config_path) ?order_names content =
   let* () =
     match Skill_source_config.validate_text content with
     | Ok () -> Ok ()
     | Error diagnostics ->
       Error (Skill_source_config.rejection_message ~config_path:called diagnostics)
   in
-  let* parsed = materialize_runtime_config_text ~config_path ~called content in
+  let* parsed = materialize_runtime_config_text ~config_path ~called ?order_names content in
   prepare_degraded_loaded ~config_path ~called parsed
 ;;
 
@@ -2775,9 +2806,9 @@ let validate_table_redefinition_change ~config_path ~called content =
             (String.concat "; " (List.map Toml_table_redefinition.to_string added))))
 ;;
 
-let validate_save_text ~config_path ?(called = config_path) content =
+let validate_save_text ~config_path ?(called = config_path) ?order_names content =
   let* () = Keeper_runtime_config.validate_turn_timeouts content in
-  let* validated = parse_and_validate_config_text ~config_path ~called content in
+  let* validated = parse_and_validate_config_text ~config_path ~called ?order_names content in
   let* () = validate_table_redefinition_change ~config_path ~called content in
   let* () =
     validate_exact_slot_body_deadline_change ~config_path ~validated
@@ -3386,6 +3417,7 @@ let commit_config_text_locked_attempt
     ?catalog
     ?(replace_file = Fs_compat.save_file_atomic_strict_staged)
     ?called
+    ?order_names
     ~runtime_config_path:path
     content
   =
@@ -3398,7 +3430,7 @@ let commit_config_text_locked_attempt
   let* () = check_catalog () in
   let observation = config_observation ~path content in
   let* (loaded : materialized_config), exact_output_lanes, startup_degradation =
-    validate_save_text ~config_path:path ?called content
+    validate_save_text ~config_path:path ?called ?order_names content
     |> Result.map_error (fun detail -> Config_commit_refused detail)
   in
   let previous_view = exact_output_report_view () in
@@ -3498,13 +3530,26 @@ let commit_config_text_locked_attempt
 
 (* A failed commit can still have replaced the file (an atomic rename that
    lands before a later stage fails), so every attempt is reported. *)
-let commit_checked_text_locked ?catalog ?replace_file ?called ~runtime_config_path content =
+let commit_checked_text_locked
+    ?catalog
+    ?replace_file
+    ?called
+    ?order_names
+    ~runtime_config_path
+    content
+  =
   Fun.protect
     ~finally:(fun () ->
       forget_config_observation_cache runtime_config_path;
       notify_config_commit_observers ~runtime_config_path)
     (fun () ->
-      commit_config_text_locked_attempt ?catalog ?replace_file ?called ~runtime_config_path content)
+      commit_config_text_locked_attempt
+        ?catalog
+        ?replace_file
+        ?called
+        ?order_names
+        ~runtime_config_path
+        content)
 ;;
 
 let commit_config_text_locked ?replace_file ~runtime_config_path content =
@@ -3620,10 +3665,10 @@ let edit_config_text_if_changed ?runtime_config_path edit =
   | `Committed receipt -> Ok (Config_text_committed (attach_lock_warnings locked.warnings receipt))
 ;;
 
-let prepare_config_text ?runtime_config_path content =
+let prepare_config_text ?runtime_config_path ?order_names content =
   let* path = runtime_config_path_result ?runtime_config_path () in
   let* (loaded : materialized_config), exact_output_lanes, _ =
-    validate_save_text ~config_path:path content
+    validate_save_text ~config_path:path ?order_names content
   in
   let* plan =
     plan_exact_output_commit
@@ -4456,10 +4501,13 @@ let refused_once_an_account ~account ~refusal lacking =
 (* What the catalog and the runtimes say of the new settings, where a screen can
    point at it: a step with its fault, an order with nobody left, or an account
    that does not say what a job needs of it. The commit judges the rest. *)
-let admit_change ~on_disk (config : Runtime_schema.config) =
+let admit_change ~on_disk ~order_names (config : Runtime_schema.config) =
   let runtimes, _ = partition_bindings config config.bindings in
   let* (passed : Runtime_order_admission.passed) =
-    Runtime_order_admission.check_change ~on_disk:(fun () -> judged_orders on_disk) config runtimes
+    Runtime_order_admission.check_change
+      ~on_disk:(fun () -> Runtime_order_admission.under_names order_names (judged_orders on_disk))
+      config
+      runtimes
     |> Result.map_error (fun (stop : Runtime_order_admission.stop) ->
       Models_refused
         (match stop with
@@ -4554,10 +4602,10 @@ let undo_that_saves ~path ~text config undo =
   | None | Some [] -> undo
   | Some (_ :: _ as changes) ->
     let tried =
-      let* { Runtime_models_edit.text = back; _ } =
+      let* { Runtime_models_edit.text = back; order_names; _ } =
         Runtime_models_edit.plan ~content:text config changes |> Result.map_error ignore
       in
-      validate_config_text ~runtime_config_path:path back |> Result.map_error ignore
+      prepare_config_text ~runtime_config_path:path ~order_names back |> Result.map_error ignore
     in
     if Result.is_ok tried then undo else None
 ;;
@@ -4585,12 +4633,16 @@ let commit_models_plan ?runtime_config_path ~expected_source_revision plan =
         Runtime_toml.parse_string content
         |> Result.map_error (fun errors -> failed (runtime_parse_errors_to_string errors))
       in
-      let* { Runtime_models_edit.text; config = after; undo; comments_lost }, made =
+      let* { Runtime_models_edit.text; config = after; undo; comments_lost; order_names }, made =
         plan ~content config |> Result.map_error (fun refusals -> Models_refused refusals)
       in
-      let* () = admit_change ~on_disk:config after in
+      let* () = admit_change ~on_disk:config ~order_names after in
       let+ receipt =
-        commit_checked_text_locked ~called:(Filename.basename path) ~runtime_config_path:path text
+        commit_checked_text_locked
+          ~called:(Filename.basename path)
+          ~order_names
+          ~runtime_config_path:path
+          text
         |> Result.map_error (function
           | Config_commit_refused message ->
             Models_refused [ Runtime_models_edit.Invalid { path = ""; message } ]

@@ -38,17 +38,20 @@ val config_load_failure_diagnostic : detail:string -> string
     Extracts Eio resources from the standard environment.
     Returns (clock, mono_clock, net, domain_mgr, proc_mgr, fs). The proc_mgr is
     always [Posix_spawn_process_mgr.mgr] — children start via posix_spawn so a
-    large live heap does not tax every spawn. *)
+    large live heap does not tax every spawn. The net is the environment's with
+    {!Tcp_keepalive_net.wrap} around it, on the time of
+    [turn.stream_idle_timeout_sec]: a quiet TCP connection opened through it
+    ends when its peer can no longer be reached. *)
 
 val init_runtime_context :
   < clock : ([> float Eio.Time.clock_ty] as 'a) Eio.Resource.t;
     mono_clock : ([> Eio.Time.Mono.ty] as 'b) Eio.Resource.t;
-    net : ([> [> `Generic] Eio.Net.ty] as 'c) Eio.Resource.t;
+    net : Eio_context.eio_net;
     domain_mgr : ([> Eio.Domain_manager.ty] as 'd) Eio.Resource.t;
     process_mgr : [> [> `Generic] Eio.Process.mgr_ty] Eio.Resource.t;
     fs : ([> Eio.Fs.dir_ty] as 'f) Eio.Path.t;
     .. > ->
-  'a Eio.Resource.t * 'b Eio.Resource.t * 'c Eio.Resource.t *
+  'a Eio.Resource.t * 'b Eio.Resource.t * Eio_context.eio_net *
   'd Eio.Resource.t * Eio_unix.Process.mgr_ty Eio.Resource.t * 'f Eio.Path.t
 
 (** {1 Server State Lifecycle} *)
@@ -288,6 +291,7 @@ val runs_memory_lanes : Runtime_account_access.published -> bool
 val start_post_ready_owner_lanes :
   sw:Eio.Switch.t ->
   clock:float Eio.Time.clock_ty Eio.Time.clock ->
+  net:Eio_context.eio_net ->
   env:Eio_unix.Stdenv.base ->
   access:Runtime_account_access.published ->
   Mcp_server.server_state ->

@@ -1,0 +1,7 @@
+(include_subdirs no)
+
+(library
+ (name tcp_keepalive_net)
+ (public_name masc.tcp_keepalive_net)
+ (libraries eio eio.unix unix masc.masc_log)
+ (foreign_stubs (language c) (names tcp_keepalive_net_stubs)))

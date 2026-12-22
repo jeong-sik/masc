@@ -1793,6 +1793,15 @@ let undeclared_reasoning_member_reason ~declared ~member =
   Printf.sprintf "undeclared_reasoning_member:%s:declared:%s" member declared
 ;;
 
+let sse_event_starts_answer = function
+  | Connected | Ping | MessageStart _ | PromptProgress _ | Timeout _ -> false
+  | ContentBlockStart _ | ContentBlockDelta _ | ContentBlockStop _
+  | MessageDelta _ | InlineContentReplay _ | ResponsesOutputItems _ | MessageStop
+  | SSEError _ | NDJSONError _ | SSEParseFailed _ | SSEUndeclaredReasoningMember _ | NDJSONParseFailed _
+  | SSEUnknownEventType _ | SSEUnsupportedPart _ | SSEUnsupportedResponse _
+  | StreamIncomplete _ -> true
+;;
+
 (** Terminal error captured while accumulating a streaming response.
 
     The accumulator stores this typed value (not a flattened string). Provider

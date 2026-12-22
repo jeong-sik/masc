@@ -5269,13 +5269,12 @@ let connection_recovery_sequence ~same_run_retry_authorized ~on_reconnect
   | (Error error, _, _) as failed ->
     let kind =
       match Keeper_turn_driver_try_runtime.core_error_to_http_error error with
-      | Some (Llm_provider.Http_client.NetworkError
-          { kind = (Connection_reset | End_of_file) as kind; _ }) -> Some kind
-      | Some (Llm_provider.Http_client.NetworkError
-          { kind = (Connection_refused | Dns_failure | Unreachable | Tls_error | Timeout
-                   | Local_resource_exhaustion | Unknown); _ })
-      (* A connection that never opened was not reused, so fresh connections
-         are not its remedy; the walk moves to the next candidate instead. *)
+      | Some (Llm_provider.Http_client.NetworkError { kind; _ })
+        when Llm_provider.Http_client.network_error_kind_loses_connection kind ->
+        Some kind
+      | Some (Llm_provider.Http_client.NetworkError _)
+      (* Nothing was lost with a connection that never opened: the walk moves
+         to the next candidate instead. *)
       | Some (Connect_failed _)
       | Some (HttpError _ | TimeoutError _ | AcceptRejected _ | ProviderTerminal _
              | ProviderFailure _)
@@ -5297,9 +5296,9 @@ let run_try_provider_with_truncation_recovery
   =
   (* One state for the run, the continuation below included ([attempt_state]). *)
   let state = new_attempt_state ctx in
-  let stream_started = ref false in
+  let answer_started = ref false in
   let attempt_ctx = {ctx with on_event = Option.map (fun observe event ->
-    stream_started := true;
+    if Agent_core.Types.sse_event_starts_answer event then answer_started := true;
     observe event) ctx.on_event} in
   let attempt () =
     run_try_provider_with_history_recovery ~state ?on_memory_capacity_refusal
@@ -5310,7 +5309,7 @@ let run_try_provider_with_truncation_recovery
     | Some { Runtime_instance.execution = Agent_core _; _ } ->
       connection_recovery_sequence
         ~same_run_retry_authorized:(fun () ->
-          not !stream_started
+          not !answer_started
           && Keeper_checkpoint_progress.same_run_retry_allowed ctx.checkpoint_progress && native_retry_allowed ctx)
         ~on_reconnect:(fun kind ->
           emit_runtime_manifest ctx ~status:"provider_connection_reconnect"
@@ -5324,7 +5323,7 @@ let run_try_provider_with_truncation_recovery
             | None -> Ok ()
             | Some recheck -> recheck () in
           match admitted with
-          | Ok () -> Provider_connection_cache_ref.with_fresh_connections attempt
+          | Ok () -> Llm_provider.Http_client.with_new_connections attempt
           | Error error -> Error error,None,None)
         ~attempt ()
     | Some { Runtime_instance.execution =

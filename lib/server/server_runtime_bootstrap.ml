@@ -318,7 +318,14 @@ let () =
 let init_runtime_context env =
   let clock = Eio.Stdenv.clock env in
   let mono_clock = Eio.Stdenv.mono_clock env in
-  let net = Eio.Stdenv.net env in
+  (* A provider that is thinking and one behind a path that is gone both send
+     nothing. The time a stream may stay silent is how long the second one is
+     worth waiting for, before its first token too. *)
+  let net =
+    Tcp_keepalive_net.wrap
+      ~unreachable_within_s:Keeper_runtime_resolved.stream_idle_timeout_sec
+      (Eio.Stdenv.net env)
+  in
   let domain_mgr = Eio.Stdenv.domain_mgr env in
   (* Children start with posix_spawn(2), not eio_posix's fork(): on macOS the
      parent side of a fork locks every malloc zone and held the main domain
@@ -1715,6 +1722,7 @@ let resume_model_configuration () =
 let start_post_ready_owner_lanes
       ~sw
       ~clock
+      ~net
       ~env
       ~access
       (state : Mcp_server.server_state)
@@ -1805,7 +1813,7 @@ let start_post_ready_owner_lanes
   Server_runtime_startup_maintenance.report_unknown_typesafeai_exclusions
     ~base_path:(Mcp_server.workspace_config state).base_path;
   Server_runtime_startup_maintenance.report_unarmed_typesafeai_destinations ();
-  Server_bootstrap_loops.start_background_maintenance ~sw ~clock ~env state
+  Server_bootstrap_loops.start_background_maintenance ~sw ~clock ~net ~env state
 
 let install_keeper_gate_persistence state =
   let base_path = (Mcp_server.workspace_config state).base_path in
@@ -2134,7 +2142,7 @@ let run_auxiliary_startup ~sw ~clock ~mono_clock ~net ~env ~access ~boot_stage
             ])
       ; owner_lanes = (fun () ->
           boot_stage "post_ready_lanes.begin";
-          ignore (start_post_ready_owner_lanes ~sw ~clock ~env ~access state : string * string);
+          ignore (start_post_ready_owner_lanes ~sw ~clock ~net ~env ~access state : string * string);
           boot_stage "post_ready_lanes.end")
       ; discord_gateway = (fun () ->
           boot_stage "discord_gateway.begin";

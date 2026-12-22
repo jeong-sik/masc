@@ -3,7 +3,7 @@ rfc: "0492"
 title: "provider 연결은 프로세스 캐시 하나에서 다시 쓰고, 다시 쓸지는 닫힌 판정 하나로 정한다"
 status: Active
 created: 2026-11-05
-updated: 2026-11-12
+updated: 2026-12-22
 author: claude
 supersedes: []
 superseded_by: null
@@ -99,11 +99,11 @@ Keeper 의 provider 요청은 매번 새 TCP·TLS 연결을 열고, 응답을 �
 
 - 실패한 Keeper 사이클 380건 중 49건이 `Broken pipe, "writev"` 로 끝났다. `glm-coding` 47건, `ollama_cloud` 2건이다.
 - 49건 모두 그 턴에서 도구 결과를 주입한 뒤의 요청이었다. 같은 Keeper 들의 턴 중 도구 결과 주입이 있던 비율은 성공한 턴 45%(190/426), 실패한 턴 전체 42%(88/210)다. 기준선은 턴 단위이고 실패는 요청 단위다. 도구를 쓴 턴의 요청은 대부분 주입 뒤라서 이 값이 말하는 것은 적다. 49건 중 3건은 사이클 줄의 runtime 이 아니라 같은 턴의 다음 attempt 의 `runtime_failed` 에 짝지어졌다. `glm-coding`·`ollama_cloud` 의 쓰기 실패로 확실한 것은 46건이다.
-- 재연결 이벤트(`provider_connection_reconnect`, #50357)가 같은 turn id 에 있던 것은 49건 중 2건이다. 둘 다 재연결한 run 이 취소로 끝나고(05:58Z) 새 run 이 06:02Z 에 시작됐으며, 실패는 그 새 run 에서 07:18:33Z 와 07:18:34Z 에 났다. 재연결로 캐시를 끄는 binding 은 fiber 안에 있어서(`Provider_connection_cache_ref.with_fresh_connections`) 새 run 에 닿지 않는다. 그래서 49건 모두 실패한 run 에는 재연결이 없었고, 연결의 출처는 49건 모두 모른다. run 경계를 `turn_started` 로 본 것은 이 두 턴의 이벤트 순서로만 확인했다.
+- 재연결 이벤트(`provider_connection_reconnect`, #50357)가 같은 turn id 에 있던 것은 49건 중 2건이다. 둘 다 재연결한 run 이 취소로 끝나고(05:58Z) 새 run 이 06:02Z 에 시작됐으며, 실패는 그 새 run 에서 07:18:33Z 와 07:18:34Z 에 났다. 재연결이 놀고 있는 연결을 건너뛰게 하는 binding 은 fiber 안에 있어서(`Http_client.with_new_connections`) 새 run 에 닿지 않는다. 그래서 49건 모두 실패한 run 에는 재연결이 없었고, 연결의 출처는 49건 모두 모른다. run 경계를 `turn_started` 로 본 것은 이 두 턴의 이벤트 순서로만 확인했다.
 - 마지막 도구 결과 주입부터 `runtime_failed` 까지 중앙값이 112초이고 49건 중 36건이 60초 이상이다. `runtime_failed` 는 attempt 가 끝날 때 찍힌다. 이 간격은 요청을 쓴 시각까지의 간격이 아니라서, 놀다 닫힌 연결이 쓰자마자 실패하는 모양인지 아닌지를 가르지 못한다. permit 대기와 다른 요청이 간격에 섞였는지도 가르지 못했다. 다른 Keeper 의 쓰기 실패가 120초 안에 있던 쓰기 실패는 32건이다. 실패가 구간에 고르게 퍼졌다면 28%(14건쯤)다. 몰림은 공통 원인의 단서일 뿐 원인은 아니다.
 - 캐시는 부팅(약 10:46Z)부터 3시간 7분 동안 608번 다시 쓰고 43번 새로 열었다. 실패로 닫은 연결(`request_failed`) 3개가 모두 다시 쓴 연결이다. 쓰기 실패 49건 중 48건이 이 부팅 전이라서 이 통계는 그 48건에 대해 말하지 않는다. `request_failed` 는 쓰기 실패 말고 읽기 실패와 타임아웃도 센다. Implementation summary 의 11-06 값(565번 중 6개, 새 연결 61번 중 0개)과 합치면 다시 쓴 연결은 1,173번 중 9개, 새 연결은 104번 중 0개다. 두 값은 부팅과 빌드가 다르고, 같은 코드와 같은 workload 라는 전제는 확인하지 않았다. 새 연결이 104번뿐이라 같은 실패율이어도 0개가 나올 수 있어서, 이 수치로 새 연결의 실패를 배제하지 못한다.
 - 49건의 원인이 놀다 닫힌 재사용 연결인지는 이 측정으로 맞는지 틀린지 가르지 못한다. 연결의 출처가 49건 모두 로그에 없다. 확인된 것은 다른 Keeper 의 쓰기 실패와 가까이 몰리는 경향 하나다. 그래서 재전송은 이 측정이 아니라 §3.3 의 안전한 구조와 §6 의 사전 측정으로 정한다.
-- Keeper 의 run 단위 재연결(`connection_recovery_sequence`)은 `not !stream_started`, `same_run_retry_allowed`, `native_retry_allowed` 가 모두 참이고 `Agent_core` 로 도는 run 일 때만 돈다. `same_run_retry_allowed` 는 run 이 체크포인트 단계에 닿으면 거짓이다(`keeper_turn_driver_try_provider.ml`). 다시 도는 `attempt ()` 는 요청 하나가 아니라 run 전체다. 도구를 실행한 run 의 뒤쪽 요청이 끊기면 그 요청 하나만 새 연결로 다시 보낼 길이 없다. 49건에서 재연결을 막은 조건이 이것인지는 건별로 확인하지 않았다.
+- Keeper 의 run 단위 재연결(`connection_recovery_sequence`)은 답이 시작되지 않았고(`Types.sse_event_starts_answer`) `same_run_retry_allowed`, `native_retry_allowed` 가 모두 참이고 `Agent_core` 로 도는 run 일 때만 돈다. `same_run_retry_allowed` 는 run 이 체크포인트 단계에 닿으면 거짓이다(`keeper_turn_driver_try_provider.ml`). 다시 도는 `attempt ()` 는 요청 하나가 아니라 run 전체다. 도구를 실행한 run 의 뒤쪽 요청이 끊기면 모델 라운드 재전송(`pipeline.ml` 의 `retryable_stream_failure`)이 그 요청 하나를 다시 보낸다. 49건이 난 때에는 이 재전송이 없었다. 49건에서 재연결을 막은 조건이 이것인지는 건별로 확인하지 않았다.
 - `Candidate_fault` 의 주석이 같은 빈칸을 적는다. `Retry.NetworkError` 에는 "보냈다가 잃은 것"과 "모든 후보가 공유하는 배선 문제"를 가를 dispatch 사실이 없다(`candidate_fault.ml`).
 
 ## 2. 지금 코드
@@ -185,11 +185,12 @@ type delivery =
   - 8층은 `Http_client.http_error`, `Retry.api_error`, `Error.t` 의 `NetworkError` 가 `delivery` 를 들게 한다. 만드는 곳은 값을 반드시 정한다. 정하지 못하면 `Possibly_delivered` 다. 6층은 이 필드를 만들지 않는다. 6층의 `delivery` 는 `Request_wire` 안에서 닫는 이유(`Request_not_delivered`)를 정하는 데만 쓴다. 필드를 읽는 쪽은 다시 보내는 8층이 처음이다.
 - 다시 보내는 규칙은 하나다. `with_client`, 동기 완성, 스트림 완성이 빌린 연결(`Leased`)의 출처가 `Reused` 이고 실패가 `Not_delivered` 이면, 그 연결을 `Close Request_not_delivered` 로 닫고 새로 연 연결(`Created`)로 같은 요청을 한 번 다시 보낸다.
   - 횟수를 세지 않는다. 새로 연 연결의 실패는 출처가 `Created` 라서 다시 보내지 않는다. 방금 연 연결은 서버가 놀다가 닫은 연결일 수 없다. §9.2.2 의 "A client SHOULD NOT automatically retry a failed automatic retry." 와 http_client 안에서는 같다.
-  - 새 연결을 받으려면 `Http_client_cache.checkout` 에 놀고 있는 연결을 건너뛰고 `create` 를 부르는 경로가 필요하다. 받은 연결은 다른 연결처럼 판정(§3.2)으로 돌려놓는다.
+  - 새 연결은 `Http_client_cache.checkout_new` 로 받는다. 놀고 있는 연결을 건너뛰고 `create` 를 부른다. 받은 연결은 다른 연결처럼 판정(§3.2)으로 돌려놓는다.
   - 요청 본문은 문자열(`Cohttp_eio.Body.of_string body`)이라 다시 쓸 수 있다.
   - 이 규칙이 고치는 것은 여러 번의 쓰기로 나가는 큰 요청이다. 닫힌 소켓의 첫 쓰기는 커널이 받고 상대의 reset 은 다음 쓰기나 읽기에서 보인다고 예상한다. 그러면 한 번의 쓰기로 끝나는 작은 요청은 읽기에서 실패해 `Possibly_delivered` 가 된다. 이 예상과 큰 요청의 기준(소켓 송신 버퍼 크기)은 이 서버에서 재지 않았다. 시험 1 이 정한다(§6).
 - `Possibly_delivered` 는 지금처럼 `NetworkError` 로 올린다. http_client 는 다시 보내지 않는다. 다시 보낼지는 provider 재시도·cascade 정책이 정한다. Keeper 의 run 단위 재연결(#50357)과 `Candidate_fault` 의 판정은 이 RFC 가 바꾸지 않는다. `delivery` 로 `Retry.NetworkError` 의 판정(`Unknown_after_dispatch`)을 가를지는 따로 정한다.
-- 재전송이 `End_of_file` 이나 `Connection_reset` 으로 실패하면 run 단위 재연결(#50357)이 조건이 맞을 때 run 을 다시 돈다. `connection_recovery_sequence` 는 오류의 kind 만 보고 `delivery` 를 보지 않는다. run 의 첫 요청이면 같은 요청을 세 번까지 보낸다(재사용 연결, 재전송, 재연결 뒤 첫 요청). 서버가 두 번 적용하지 않았다고 말할 수 있는 것은 첫 전송뿐이다. 재전송이 요청을 다 쓴 뒤 `Connection_reset` 으로 끝나면 `Possibly_delivered` 인데도 재연결이 돈다. 이 재연결은 지금도 그렇게 돈다. http_client 안에서는 §9.2.2 의 "failed automatic retry" 규칙을 지키고, run 과 겹친 부분이 그 규칙과 어긋난다. 도구를 실행한 run 의 뒤쪽 요청은 `same_run_retry_allowed` 가 거짓이라 겹치지 않고 재전송만 돈다. 재전송이 타임아웃이나 HTTP 오류로 끝나면 그 오류가 그대로 올라오고 재연결 조건에 들지 않는다. 재전송까지 실패한 오류를 run 단위 재연결이 받을지는 열린 결정이다(§5).
+- 재전송도 연결을 잃으면(`Http_client.network_error_kind_loses_connection`) run 단위 재연결(#50357)이 조건이 맞을 때 run 을 다시 돈다. `connection_recovery_sequence` 는 오류의 kind 만 보고 `delivery` 를 보지 않는다. run 의 첫 요청이면 같은 요청을 세 번까지 보낸다(재사용 연결, 재전송, 재연결 뒤 첫 요청). 서버가 두 번 적용하지 않았다고 말할 수 있는 것은 첫 전송뿐이다. 재전송이 요청을 다 쓴 뒤 `Connection_reset` 으로 끝나면 `Possibly_delivered` 인데도 재연결이 돈다. 이 재연결은 지금도 그렇게 돈다. http_client 안에서는 §9.2.2 의 "failed automatic retry" 규칙을 지키고, run 과 겹친 부분이 그 규칙과 어긋난다. 도구를 실행한 run 의 뒤쪽 요청은 `same_run_retry_allowed` 가 거짓이라 이 재연결과 겹치지 않는다. 그 요청은 모델 라운드 재전송이 다시 보낸다. 재전송이 masc 가 정한 기한(`TimeoutError`)이나 HTTP 오류로 끝나면 그 오류가 그대로 올라오고 재연결 조건에 들지 않는다. 재전송까지 실패한 오류를 run 단위 재연결이 받을지는 열린 결정이다(§5).
+- run 단위 재연결과 모델 라운드 재전송은 요청을 `Http_client.with_new_connections` 안에서 다시 보낸다. 그 안의 요청은 놀고 있는 연결을 받지 않는다. 컴퓨터의 주소가 바뀌면 놀던 연결도 같이 죽는데, 써 보기 전에는 알 수 없다. 한 번뿐인 재전송을 거기에 쓰지 않는다.
 - 서버가 요청을 다 받기 전에 거절 응답을 보내고 닫을 수 있다. `cohttp-eio`(v6.2.1)의 `call_on_socket` 은 `Eio.Buf_write.with_flow` 안에서 요청을 버퍼에 직렬화하는 fiber 를 `~sw` 에 fork 하고, 같은 `with_flow` 안에서 응답을 읽는다. 소켓에 쓰는 fiber 는 `with_flow` 가 자기 switch 에 띄운 `copy` 다(eio `buf_write.ml`). 그 fiber 의 `EPIPE` 가 switch 를 실패시키면 읽고 있던 응답이 취소될 수 있다. 응답을 한 바이트라도 읽었으면 `Possibly_delivered` 이고 다시 보내지 않는다. 읽기 전에 취소됐다면 `Not_delivered` 라서 같은 요청이 새 연결에서 한 번 더 거절된다. 응답을 읽은 뒤에 쓰기 fiber 가 실패해도 `with_flow` 가 그 예외를 올릴 수 있다. 어느 쪽이 이기는지는 시험으로 정한다(§6).
 - TTL(20초)은 api.z.ai 가 닫는 시간(25초)보다 짧다(§3.1). 서버는 응답을 읽은 25초 뒤에 닫고 캐시는 넣은 때부터 20초를 센다. 응답을 읽은 때부터 캐시에 넣기까지의 지연과 다음 요청이 서버에 닿기까지의 시간을 더해 5초를 넘으면 닫힌 연결을 만난다. 서버가 25초보다 일찍 닫아도 만난다(`server_runtime_bootstrap.ml` 의 `provider_connection_idle_ttl_s` 주석). §1.2 는 11-05 로컬 장비에서 GET 하나로 네 번 잰 값이라, 서버의 유휴 종료 시간이 지금도 같은지 가르지 못한다. 이 RFC 는 TTL 을 바꾸지 않는다.
 
@@ -245,4 +246,4 @@ type delivery =
 5. 단조 시계로 재는 TTL, 연결마다 owner switch, 전송층 EOF 뒤 취소를 취소로 올리기(agent_core·masc, #48990).
 6. `Request_wire` 와 그 안의 `delivery` 합타입, `track_connection` 이 쓰기 호출의 예외와 요청마다 읽은 응답 바이트 수를 `Request_wire` 에 세우기, `close_reason` 의 `Request_not_delivered` 와 `close_counts` 의 `request_not_delivered`(agent_core, #51528). 시험 1(가), 2, 4 가 이 층에 든다. 이 층은 다시 보내지 않고 `Not_delivered` 로 닫은 연결을 센다. `NetworkError` 의 `delivery` 필드는 만들지 않는다.
 7. health 응답의 `closed_after_reuse` 와 `closed_total` 에 `request_not_delivered` 추가(masc, #51529). 6층과 같이 배포한다.
-8. 6·7층을 배포해 `request_not_delivered` 의 상한을 잰 뒤, 상한이 0 이 아니고 시험 5 가 통과하면: `NetworkError` 의 `delivery` 필드와 연결을 여는 데 실패한 경우의 `Not_delivered`, `Http_client_cache.checkout` 의 새 연결 경로와 세 함수의 한 번 다시 보내기, §6 의 시험 1(나)와 3, 지난 §3.3 을 가리키는 주석 고치기(`http_client.ml` 의 `eof_error` 근처 주석, `test_http_client_cache.ml` 의 `RFC-0492 §3.3` 주석 둘)(agent_core).
+8. 6·7층을 배포해 `request_not_delivered` 의 상한을 잰 뒤, 상한이 0 이 아니고 시험 5 가 통과하면: `NetworkError` 의 `delivery` 필드와 연결을 여는 데 실패한 경우의 `Not_delivered`, 세 함수가 새 연결(`checkout_new`)로 한 번 다시 보내기, §6 의 시험 1(나)와 3, 지난 §3.3 을 가리키는 주석 고치기(`http_client.ml` 의 `eof_error` 근처 주석, `test_http_client_cache.ml` 의 `RFC-0492 §3.3` 주석 둘)(agent_core).

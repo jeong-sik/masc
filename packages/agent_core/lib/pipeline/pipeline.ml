@@ -43,24 +43,15 @@ let stage_parse = Pipeline_stage_prepare.stage_parse
 
 (* ── Stage 3: Route ──────────────────────────────────────── *)
 
-let blocks_model_retry : Types.sse_event -> bool = function
-  | Connected | Ping | MessageStart _ | PromptProgress _ | Timeout _ -> false
-  | ContentBlockStart _ | ContentBlockDelta _ | ContentBlockStop _
-  | MessageDelta _ | InlineContentReplay _ | ResponsesOutputItems _ | MessageStop
-  | SSEError _ | NDJSONError _ | SSEParseFailed _ | SSEUndeclaredReasoningMember _ | NDJSONParseFailed _
-  | SSEUnknownEventType _ | SSEUnsupportedPart _ | SSEUnsupportedResponse _
-  | StreamIncomplete _ -> true
-;;
-
 let retryable_stream_failure = function
   | Error.Api (Llm_provider.Retry.Connect_failed
       { kind = Connection_refused | Dns_failure | Unreachable | Timeout; _ })
-  | Error.Api (Llm_provider.Retry.NetworkError
-      { kind = Connection_reset | End_of_file; _ })
   | Error.Api (Llm_provider.Retry.Timeout
       { phase = Some (First_token | Stream_body | Stream_idle _); _ })
   | Error.Provider (Llm_provider.Error.Timeout
       { timeout_phase = Some (First_token | Stream_body | Stream_idle _); _ }) -> true
+  | Error.Api (Llm_provider.Retry.NetworkError { kind; _ }) ->
+    Llm_provider.Http_client.network_error_kind_loses_connection kind
   | _ -> false
 [@@warning "-4"] (* New failure variants must not opt in to replay. *)
 ;;
@@ -153,7 +144,7 @@ let stage_route
                 .supports_native_streaming ->
       let blocked = ref false in
       let on_event event =
-        if blocks_model_retry event then blocked := true;
+        if Types.sse_event_starts_answer event then blocked := true;
         on_event event
       in
       let strategy = Stream { on_event; on_telemetry } in
@@ -167,6 +158,10 @@ let stage_route
       in
       let first = dispatch provider_config initial strategy in
       let fixed = { prep with Agent_turn.narrower = [] } in
+      let resend ?on_retry_attempt provider =
+        Llm_provider.Http_client.with_new_connections (fun () ->
+          dispatch ?on_retry_attempt provider fixed strategy)
+      in
       let failover second =
         match model_retry_failover, second.Llm_provider.Completion_outcome.result with
         | Some policy, Error error when not !blocked && retryable_stream_failure error ->
@@ -181,7 +176,7 @@ let stage_route
               | Ok true ->
                 Eio.Switch.check sw;
                 let candidate = Llm_provider.Provider_config.freeze_for_request candidate in
-                let third = dispatch ?on_retry_attempt:on_model_retry_attempt candidate fixed strategy in
+                let third = resend ?on_retry_attempt:on_model_retry_attempt candidate in
                 (match third.result with
                  | Ok _ -> policy.select_provider candidate
                  | Error _ -> ());
@@ -197,7 +192,7 @@ let stage_route
          (match retry_failed_attempt first.request_provenance with
           | Ok true ->
             Eio.Switch.check sw;
-            dispatch provider_config fixed strategy |> failover
+            resend provider_config |> failover
           | Ok false -> first
           | Error error -> Llm_provider.Completion_outcome.before_serialization (Error error))
        | Ok _ | Error _ -> first)

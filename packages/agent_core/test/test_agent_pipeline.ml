@@ -79,6 +79,7 @@ let make_agent
       ?(native_streaming = false)
       ?first_event_timeout_s
       ?stream_idle_timeout_s
+      ?transport
       ?(model_id = "mock-model")
       base_url
   =
@@ -108,6 +109,7 @@ let make_agent
       provider_config = Some provider_config
     ; first_event_timeout_s
     ; stream_idle_timeout_s
+    ; transport
     ; hooks =
         (match hooks with
          | Some h -> h
@@ -337,8 +339,71 @@ let test_agent_run_stream () =
   | Exit -> ()
 ;;
 
+(* [net], except that every connection open when [moved] resolves is lost with
+   it: its reads and writes end with [error], as when the machine's address
+   changes. A connection opened later works. *)
+let losing_open_connections (net : Eio_unix.Net.t) ~moved ~error : Eio_unix.Net.t =
+  let lost call =
+    raise (Eio.Exn.create (Eio.Exn.X (Eio_unix.Unix_error (error, call, ""))))
+  in
+  let module Open_before = struct
+    type tag = [ `Generic | `Unix ]
+    type t = tag Eio.Net.stream_socket_ty Eio.Resource.t
+
+    let read_methods = []
+
+    let single_read t buffer =
+      Eio.Fiber.first
+        (fun () ->
+           Eio.Promise.await moved;
+           lost "readv")
+        (fun () -> Eio.Flow.single_read t buffer)
+
+    let single_write t buffers =
+      if Eio.Promise.is_resolved moved then lost "writev" else Eio.Flow.single_write t buffers
+
+    let copy t ~src = Eio.Flow.Pi.simple_copy ~single_write t ~src
+    let shutdown t = Eio.Flow.shutdown t
+    let close t = Eio.Resource.close t
+  end in
+  let module Network = struct
+    type tag = [ `Generic | `Unix ]
+    type t = Eio_unix.Net.t
+
+    let connect t ~sw address =
+      let socket = Eio.Net.connect ~sw t address in
+      if Eio.Promise.is_resolved moved
+      then socket
+      else Eio.Resource.T (socket, Eio.Net.Pi.stream_socket (module Open_before))
+
+    let listen t ~reuse_addr ~reuse_port ~backlog ~sw address =
+      Eio.Net.listen t ~reuse_addr ~reuse_port ~backlog ~sw address
+
+    let datagram_socket t ~reuse_addr ~reuse_port ~sw address =
+      Eio.Net.datagram_socket t ~reuse_addr ~reuse_port ~sw address
+
+    let getaddrinfo t ~service host = Eio.Net.getaddrinfo t ~service host
+    let getnameinfo t address = Eio.Net.getnameinfo t address
+  end in
+  Eio.Resource.T (net, Eio.Net.Pi.network (module Network))
+;;
+
+(* A cache with [count] idle connections to [base_url], which only requests in
+   flight together leave behind. *)
+let cache_with_idle_connections ~sw ~net ~mono_clock ~base_url count =
+  let open Llm_provider in
+  let cache = Http_client.create_cache ~sw ~mono_clock () in
+  Eio.Fiber.all
+    (List.init count (fun _ () ->
+       match Http_client.get_sync ~cache ~sw ~net ~url:(base_url ^ "/idle") ~headers:[] () with
+       | Ok _ -> ()
+       | Error _ -> fail "the request that leaves an idle connection failed"));
+  check int "idle connections before the run" count (Http_client.cache_stats cache).total_idle;
+  cache
+;;
+
 let test_model_round_retry ?(partial = false) ?(failover = false)
-      ?(decline_alternate = false) ~allowed () =
+      ?(decline_alternate = false) ?lost_to ?idle_connections ~allowed () =
   Eio_main.run @@ fun env ->
   try
     Eio.Switch.run @@ fun sw ->
@@ -355,11 +420,16 @@ let test_model_round_retry ?(partial = false) ?(failover = false)
     let execution_store = Agent.execution_store ~runtime ~dir () in
     let bodies = ref [] in
     let paths = ref [] in
+    let delivered, set_delivered = Eio.Promise.create () in
     let headers = Cohttp.Header.of_list [ "content-type", "text/event-stream" ] in
     let handler _conn req body =
+      if String.equal (Cohttp.Request.resource req) "/idle"
+      then Cohttp_eio.Server.respond_string ~status:`OK ~body:"idle" ()
+      else
       let body = Eio.Buf_read.(of_flow ~max_size:max_int body |> take_all) in
       bodies := body :: !bodies;
       paths := Cohttp.Request.resource req :: !paths;
+      if List.length !bodies = 2 then Eio.Promise.resolve set_delivered ();
       if partial && List.length !bodies = 2 then
         let prefix = Eio.Flow.string_source
           "data: {\"id\":\"partial\",\"model\":\"mock\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"published\"},\"finish_reason\":null}]}\n\n"
@@ -411,8 +481,26 @@ data: [DONE]
         let input = Agent.one_request wire in
         { input with narrower = [fun _ -> fail "transient retry used an overflow projection"] })
     in
-    let agent = make_agent ~net:env#net ~tools:[tool] ~native_streaming:true ~project_input
-        ~first_event_timeout_s:0.25 ~stream_idle_timeout_s:0.25 (Printf.sprintf "http://127.0.0.1:%d" port) in
+    (* A lost connection has to end the round by itself, long before the timer. *)
+    let net, first_event_timeout_s =
+      match lost_to with
+      | Some error -> losing_open_connections env#net ~moved:delivered ~error, 60.
+      | None -> env#net, 0.25
+    in
+    let base_url = Printf.sprintf "http://127.0.0.1:%d" port in
+    let cache =
+      Option.map
+        (cache_with_idle_connections ~sw ~net ~mono_clock:env#mono_clock ~base_url)
+        idle_connections
+    in
+    let transport =
+      Option.map
+        (fun connection_cache ->
+           Llm_provider.Complete.make_http_transport ~clock:env#clock ~connection_cache ~sw ~net ())
+        cache
+    in
+    let agent = make_agent ~net ~tools:[tool] ~native_streaming:true ~project_input
+        ~first_event_timeout_s ~stream_idle_timeout_s:0.25 ?transport base_url in
     let selected = ref None in
     let retry_attempts = ref 0 in
     let model_retry_failover : Agent.Advanced.model_retry_failover option =
@@ -463,6 +551,14 @@ data: [DONE]
        check string "tool result request replayed byte for byte" failed replay
      | [_; _] when partial || not allowed -> ()
      | requests -> failf "unexpected HTTP request count: %d" (List.length requests));
+    (match idle_connections, cache with
+     | Some idle, Some cache ->
+       (* Each resend opened its own; the requests that failed closed theirs. *)
+       let stats = Llm_provider.Http_client.cache_stats cache in
+       let resends = if switched then 2 else 1 in
+       check int "connections opened" (idle + resends) stats.create_count_total;
+       check int "idle connections after the run" idle stats.total_idle
+     | None, _ | _, None -> ());
     Eio.Switch.fail sw Exit
   with Exit -> ()
 ;;
@@ -1213,12 +1309,20 @@ let () =
       , [ test_case "run_stream" `Quick test_agent_run_stream
         ; test_case "model round retry reuses tool results" `Quick
             (test_model_round_retry ~allowed:true)
+        ; test_case "model round retry follows a lost connection" `Quick (fun () ->
+            List.iter
+              (fun lost_to -> test_model_round_retry ~lost_to ~allowed:true ())
+              [ Unix.ETIMEDOUT; Unix.EHOSTUNREACH; Unix.EADDRNOTAVAIL ])
+        ; test_case "model round retry passes over a connection idle in the cache" `Quick
+            (test_model_round_retry ~lost_to:Unix.EADDRNOTAVAIL ~idle_connections:2 ~allowed:true)
         ; test_case "model round retry stops when checkpoint is refused" `Quick
             (test_model_round_retry ~allowed:false)
         ; test_case "model round retry stops after published text" `Quick
             (test_model_round_retry ~partial:true ~allowed:true)
         ; test_case "model round retry sends frozen input to next host candidate" `Quick
             (test_model_round_retry ~failover:true ~allowed:true)
+        ; test_case "the next host candidate passes over an idle connection too" `Quick
+            (test_model_round_retry ~failover:true ~idle_connections:2 ~allowed:true)
         ; test_case "declining an offered alternate opens no attempt" `Quick
             (test_model_round_retry ~failover:true ~allowed:true ~decline_alternate:true)
         ; test_case

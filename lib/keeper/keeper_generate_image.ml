@@ -370,18 +370,9 @@ let terminal_error ~failure_class detail =
 let classify_http_error (err : Llm_provider.Http_client.http_error) : target_failure_kind =
   match err with
   | Llm_provider.Http_client.Connect_failed _ -> Pre_dispatch_failover
-  | Llm_provider.Http_client.NetworkError { kind; _ } ->
-    (match kind with
-     | Llm_provider.Http_client.Connection_refused
-     | Llm_provider.Http_client.Dns_failure
-     | Llm_provider.Http_client.Unreachable
-     | Llm_provider.Http_client.Tls_error
-     | Llm_provider.Http_client.Local_resource_exhaustion -> Pre_dispatch_failover
-     | Llm_provider.Http_client.Timeout
-     | Llm_provider.Http_client.Connection_reset
-     | Llm_provider.Http_client.End_of_file
-     | Llm_provider.Http_client.Unknown ->
-       Terminal_no_failover Tool_result.Dependency_unavailable)
+  (* By the time an open connection fails, the request may have gone out. *)
+  | Llm_provider.Http_client.NetworkError _ ->
+    Terminal_no_failover Tool_result.Dependency_unavailable
   | Llm_provider.Http_client.HttpError { code; _ } ->
     (match code with
      | 401 | 403 | 429 | 503 -> Pre_dispatch_failover

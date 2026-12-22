@@ -113,7 +113,7 @@ class Campaigns:
         self._tables[campaign] = (lines, table)
         return table
 
-    def numbers(self) -> list[int]:
+    def campaign_count(self) -> int:
         """The campaign folders, 1 to the highest. A folder named otherwise,
         or a number missing between, is an error the worker shows. A plain
         file is no campaign and is passed over: a file browser leaves one
@@ -124,7 +124,7 @@ class Campaigns:
             entries = sorted(self.root.iterdir()) if self.root.is_dir() else []
         except OSError as error:
             raise LogError(f"{self.root} cannot be listed: {error}") from error
-        found: list[int] = []
+        found: set[str] = set()
         for entry in entries:
             if not entry.is_dir():
                 # A file named by a number stands where that campaign's folder would go.
@@ -133,20 +133,21 @@ class Campaigns:
                 continue
             if NUMBER.fullmatch(entry.name) is None:
                 raise LogError(f"{entry} is not a campaign folder: each is named by its number from 1")
-            found.append(int(entry.name))
-        found.sort()
-        if found != list(range(1, len(found) + 1)):
-            missing = sorted(set(range(1, max(found) + 1)) - set(found))
-            raise LogError(f"campaign folders skip {', '.join(map(str, missing))} under {self.root}")
-        return found
+            found.add(entry.name)
+        # Each decimal name has one spelling. With n distinct names the
+        # only contiguous set is 1..n. Locate the first hole without ever
+        # allocating or iterating up to a number supplied by a folder.
+        for expected in range(1, len(found) + 1):
+            if str(expected) not in found:
+                raise LogError(f"campaign folders skip {expected} under {self.root}")
+        return len(found)
 
     def _latest(self) -> Current:
         """Read each candidate once. An incomplete highest folder still
         belongs to the next open. It may follow only an ended campaign."""
-        numbers = self.numbers()
-        if not numbers:
+        highest = last = self.campaign_count()
+        if not highest:
             return Current(Empty(), None, None)
-        highest = last = numbers[-1]
         table = self.table(last)
         if table is None:
             if last == 1:

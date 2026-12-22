@@ -152,6 +152,17 @@ class Campaigns_(unittest.TestCase):
                     with self.assertRaisesRegex(LogError, message):
                         Campaigns(self.state).current()
 
+    def test_a_sparse_folder_reports_the_first_missing_campaign_and_can_be_repaired(self):
+        self.open()
+        self.end()
+        sparse = self.root / "8192"
+        sparse.mkdir()
+        campaigns = Campaigns(self.state)
+        with self.assertRaisesRegex(LogError, "campaign folders skip 2 under "):
+            campaigns.current()
+        sparse.rename(self.root / "2")
+        self.assertEqual(campaigns.current().opens, 2)
+
     def test_a_plain_file_among_the_folders_is_passed_over(self):
         self.open()
         self.end()

@@ -101,13 +101,16 @@ let make_keeper_with_optional_runtime zone ~user_id ~keeper_name ~policy ~engine
 ;;
 
 (* "operator" is a reserved top-level runtime.toml name since #57928, so the
-   operator's CLI runtime is declared under [providers.operator_cli]. *)
-let write_runtime_toml path ~operator_home ~max_context =
+   operator's CLI runtime is declared under [providers.operator_cli]. The
+   operator asks for the person's model too, on the account the person's runs
+   as, at an effort of their own. *)
+let write_runtime_toml path ~operator_home ~operator_effort ~max_context =
   let text =
     Printf.sprintf
       {|
 [runtime]
 default = "main"
+max-context = %d
 
 [runtime.assignments]
 kp-alice = "main"
@@ -130,17 +133,17 @@ account-home = %S
 steps = [{ service = "claude-code", model = "first", accounts = ["operator_cli"] }]
 
 [runtime.orders.claude-sonnet-5]
-steps = [{ service = "claude-code", model = "claude-sonnet-5", accounts = ["claude_code"] }]
+steps = [
+  { service = "claude-code", model = "claude-sonnet-5", effort = %S, accounts = ["claude_code"] },
+]
 
 [runtime.services.claude-code.models.first]
 max-context = 200000
-
-[runtime.services.claude-code.models.claude-sonnet-5]
-max-context = %d
 |}
-      operator_home
-      operator_home
       max_context
+      operator_home
+      operator_home
+      operator_effort
   in
   Out_channel.with_open_bin path (fun ch -> Out_channel.output_string ch text)
 ;;
@@ -187,14 +190,19 @@ let test_person_side_table () =
          with
          | Ok () -> ()
          | Error error -> Alcotest.fail (Authz_provider_account.error_to_string error));
+        (* The id does not say the effort: a Runtime keeps the one it was made
+           with, however ids are spelled now. *)
         let runtime_id_str = "account-alice.claude-sonnet-5" in
         let runtime_id = get (Runtime_id.of_string runtime_id_str) in
+        let effort = Llm_provider.Reasoning_effort.Medium in
         (match
            Authz_runtime.make
              zone
              ~user_id
              ~provider_account_id:account
              ~runtime_id
+             ~asked:
+               { Authz_runtime_event.model = "claude-sonnet-5"; effort = Some effort; thinking = None }
              ~self_effects:Effect.(Set.of_list [ Read_state; Invoke_model; Use_tool ])
              ~draw:(fun () -> "grant-alice")
          with
@@ -225,7 +233,7 @@ let test_person_side_table () =
         let operator_home = Filename.concat root "operator-claude" in
         Unix.mkdir operator_home 0o700;
         let toml_path = Filename.concat root "runtime.toml" in
-        write_runtime_toml toml_path ~operator_home ~max_context:1000000;
+        write_runtime_toml toml_path ~operator_home ~operator_effort:"low" ~max_context:1000000;
         let runtime_snapshot = Runtime.For_testing.snapshot () in
         Fun.protect
           ~finally:(fun () -> Runtime.For_testing.restore runtime_snapshot)
@@ -338,21 +346,28 @@ let test_person_side_table () =
               (Runtime.same_keeper_dispatch
                  snap_unassigned
                  (Runtime.keeper_dispatch_snapshot ~keeper_name:"kp-ghost"));
-            write_runtime_toml toml_path ~operator_home ~max_context:1000000;
+            write_runtime_toml toml_path ~operator_home ~operator_effort:"high" ~max_context:1000000;
             (match Runtime.init_default_strict ~config_path:toml_path with
              | Ok () -> ()
-             | Error msg -> Alcotest.failf "unchanged reload failed: %s" msg);
+             | Error msg -> Alcotest.failf "reload with another operator step failed: %s" msg);
             let rt2 =
               match Runtime.get_runtime_by_id runtime_id_str with
               | Some rt -> rt
-              | None -> Alcotest.fail "person runtime missing after unchanged reload"
+              | None -> Alcotest.fail "person runtime missing after the operator changed a step"
             in
+            List.iter
+              (fun (rt : Runtime_instance.t) ->
+                Alcotest.(check (option string))
+                  "the person's Runtime asks for the effort its record says"
+                  (Some (Llm_provider.Reasoning_effort.to_string effort))
+                  (Option.map Llm_provider.Reasoning_effort.to_string rt.binding.effort))
+              [ rt1; rt2 ];
             Alcotest.(check bool)
-              "candidate_backpressure physical cell preserved across unchanged reload"
+              "candidate_backpressure physical cell preserved when the operator changes a step"
               true
               (rt1.candidate_backpressure == rt2.candidate_backpressure);
             Alcotest.(check bool)
-              "candidate_backpressure state preserved across unchanged reload"
+              "candidate_backpressure state preserved when the operator changes a step"
               true
               (Option.is_some
                  (Runtime_candidate_backpressure.candidate_backpressure
@@ -360,12 +375,13 @@ let test_person_side_table () =
                     ~candidate:rt2.candidate_backpressure));
             let snap2 = Runtime.keeper_dispatch_snapshot ~keeper_name:"kp-alice" in
             Alcotest.(check bool)
-              "keeper_dispatch_snapshot preserves candidate across unchanged reload"
+              "keeper_dispatch_snapshot preserves candidate when the operator changes a step"
               true
               (Runtime.same_keeper_dispatch snap1 snap2);
             let old_lookup = Runtime.Routing.get_runtime_by_id (Runtime.Routing.capture ()) in
-            (* Rebinding model max-context issues a fresh candidate_backpressure cell. *)
-            write_runtime_toml toml_path ~operator_home ~max_context:500000;
+            (* The workspace's cap holds for a person too, and another window
+               issues a fresh candidate_backpressure cell. *)
+            write_runtime_toml toml_path ~operator_home ~operator_effort:"high" ~max_context:500000;
             (match Runtime.init_default_strict ~config_path:toml_path with
              | Ok () -> ()
              | Error msg -> Alcotest.failf "modified reload failed: %s" msg);
@@ -374,6 +390,10 @@ let test_person_side_table () =
               | Some rt -> rt
               | None -> Alcotest.fail "person runtime missing after modified reload"
             in
+            Alcotest.(check int)
+              "the person's window stays within the workspace's cap"
+              500000
+              (Runtime_instance.max_context_of_runtime rt3);
             Alcotest.(check bool)
               "changed binding resets candidate_backpressure cell"
               false

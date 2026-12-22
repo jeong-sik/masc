@@ -32,15 +32,13 @@ type account =
   ; blocked : blocked option
   }
 
-(** Why the model of a Runtime is not known. *)
+(** Why the account of a Runtime cannot be asked for its model now. *)
 type unread =
-  | Unread_configuration_unavailable
+  | Unread_configuration_unavailable  (** The runtime.toml could not be read. *)
   | Unread_template_not_declared
-  | Unread_model_not_bound
-  | Unread_runtime_not_bound
+      (** It no longer declares the integration of the account. *)
   | Unread_not_materialized
-  | Unread_key_missing
-  | Unread_key_unreadable
+      (** {!Runtime_person_template.question} refuses what the record says. *)
 
 type model =
   | Model of string
@@ -105,9 +103,10 @@ val changes_the_list : Authz_zone.publication -> bool
 
 (** [subscribe_changed changed] calls [changed] after each zone publication
     for which {!changes_the_list} holds, and after each change of a key file
-    ({!Runtime_key_account_files.subscribe_written}). The model a Runtime
-    shows comes from the runtime.toml, whose change the server announces
-    already. It returns the removal of both subscriptions.
+    ({!Runtime_key_account_files.subscribe_written}). Whether an account can
+    still be asked for the model of its Runtime is up to the runtime.toml, whose
+    change the server announces already. It returns the removal of both
+    subscriptions.
 
     [changed] runs on the writer, inside the zone or on the fiber of the
     key file, so it must not block or suspend. *)

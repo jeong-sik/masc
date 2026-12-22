@@ -92,17 +92,12 @@ export interface PersonalProviderAccount {
   readonly replacement: string | null
 }
 
-/** The codes lib/auth_preview.ml `model_unread_code` writes when it names no
-    model for a runtime: it could not read the runtime settings, or the
-    account's binding gives no model (lib/runtime/runtime_account_runtime.ml
-    `error_code`). */
+/** Why the server names no model for a runtime (lib/provider_accounts_view.mli
+    `unread`): it could not read the runtime settings, or what is recorded of
+    the runtime makes none with them any more. */
 const MODEL_UNREAD_CODES = [
   'configuration_unavailable',
   'template_not_declared',
-  'model_not_bound',
-  'runtime_not_bound',
-  'key_missing',
-  'key_unreadable',
   'not_materialized',
 ] as const
 
@@ -531,16 +526,8 @@ function mapRelayRuntimeUnread(reason: RelayProviderRuntimeUnread): ModelUnread 
       return 'configuration_unavailable'
     case 'TEMPLATE_NOT_DECLARED':
       return 'template_not_declared'
-    case 'MODEL_NOT_BOUND':
-      return 'model_not_bound'
-    case 'RUNTIME_NOT_BOUND':
-      return 'runtime_not_bound'
     case 'NOT_MATERIALIZED':
       return 'not_materialized'
-    case 'KEY_MISSING':
-      return 'key_missing'
-    case 'KEY_UNREADABLE':
-      return 'key_unreadable'
     default: {
       const _: '%future added value' = reason
       void _

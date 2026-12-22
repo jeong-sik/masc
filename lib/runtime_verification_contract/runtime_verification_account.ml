@@ -1,6 +1,13 @@
 module Contract = Runtime_verification_contract
 module Wire = Runtime_verification_wire
 
+type request =
+  { provider_account_id : string
+  ; model : string
+  ; effort : string option
+  ; thinking : bool option
+  }
+
 type recorded = Made | Existing [@@deriving enumerate]
 
 type outcome =
@@ -40,17 +47,36 @@ let status_name receipt =
 let code_name = Contract.code_name
 let ( let* ) = Result.bind
 
-let of_json ~provider_account_id ~model json =
+let request_json { provider_account_id; model; effort; thinking } =
+  let or_null json = Option.fold ~none:`Null ~some:json in
+  `Assoc
+    [ "provider_account_id", `String provider_account_id
+    ; "model", `String model
+    ; "effort", or_null (fun effort -> `String effort) effort
+    ; "thinking", or_null (fun switch -> `Bool switch) thinking
+    ]
+;;
+
+let request_of_json json =
+  let open Json_decode_fields in
+  let* () =
+    require_exact_object_fields
+      "account check"
+      [ "provider_account_id"; "model"; "effort"; "thinking" ]
+      json
+  in
+  let* provider_account_id = required_string_field json "provider_account_id" in
+  let* model = required_string_field json "model" in
+  let* effort = required_nullable_string_field json "effort" in
+  let* thinking = required_nullable_bool_field json "thinking" in
+  Ok { provider_account_id; model; effort; thinking }
+;;
+
+let of_json json =
   let open Json_decode_fields in
   let* () = require_exact_object_fields "account check" ["verification"; "runtime"] json in
   let* verification = required_member json "verification" in
   let* report = Wire.member_of_json verification in
-  let expected = Runtime_binding_key.make
-      ~provider_id:provider_account_id ~model_id:model in
-  let* () =
-    if String.equal report.runtime_id expected then Ok ()
-    else Error "the verification belongs to another account or model"
-  in
   let* runtime = required_member json "runtime" in
   let* outcome =
     match report.failure, runtime with

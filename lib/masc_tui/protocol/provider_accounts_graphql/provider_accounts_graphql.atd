@@ -29,11 +29,7 @@ type blocked = [
 type unread_reason = [
   | Unread_configuration_unavailable <json name="CONFIGURATION_UNAVAILABLE">
   | Unread_template_not_declared <json name="TEMPLATE_NOT_DECLARED">
-  | Unread_model_not_bound <json name="MODEL_NOT_BOUND">
-  | Unread_runtime_not_bound <json name="RUNTIME_NOT_BOUND">
   | Unread_not_materialized <json name="NOT_MATERIALIZED">
-  | Unread_key_missing <json name="KEY_MISSING">
-  | Unread_key_unreadable <json name="KEY_UNREADABLE">
 ] <ocaml repr="classic">
 
 type account = {

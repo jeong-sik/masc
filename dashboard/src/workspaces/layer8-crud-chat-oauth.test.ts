@@ -1259,7 +1259,7 @@ candidates = ["safe.model"]
     expect(reAuthBtn).toBeDefined()
     reAuthBtn.click()
     await flushUi(60)
-    expect(verifyBodies).toEqual([{ provider_account_id: 'acct-ref-77', model: 'gpt-5-codex' }])
+    expect(verifyBodies).toEqual([{ provider_account_id: 'acct-ref-77', model: 'gpt-5-codex', effort: null, thinking: null }])
 
     // 3) Premature EOF on setup login SSE invokes onError instead of silently stopping,
     //    and typed `auth_url`/`device_code` hints opt in via `?auth_hints=1`.

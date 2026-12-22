@@ -12,12 +12,14 @@
     service, the local operator, and the system authors make none.
 
     {b One id.} A Runtime id names one Runtime for good, and a grant id one
-    grant: once made, a Runtime keeps its owner, its account, and its Self
-    grant, and no record makes it again or names its grant again. *)
+    grant: once made, a Runtime keeps its owner, its account, what it is asked
+    for, and its Self grant, and no record makes it again or names its grant
+    again. *)
 
 type runtime =
   { owner : Authz_types.User_id.t
   ; provider_account_id : Authz_types.Provider_account_id.t
+  ; asked : Authz_runtime_event.asked
   ; self_grant : Authz_types.Grant_id.t
   ; self_effects : Authz_types.Effect.Set.t  (** What the Self grant allows. *)
   }

@@ -551,12 +551,6 @@ let authorize_api ~account_request sealed =
   Runtime_account_access.authorize_api_for account_request sealed |> Result.map_error not_authorized
 ;;
 
-(* The verification asks the model to call a tool, so a model that declares
-   no tool calling ends it before any client starts. *)
-let model_refusal (model : Runtime_schema.model_spec) =
-  if model.tools_support then None else Some Tools_not_declared
-;;
-
 (* An Agent Core Runtime's tool calling is its capability record's, the
    catalog row's when the catalog knows the model, so the row's own
    [tools-support] does not refuse a model the turn would give tools. *)

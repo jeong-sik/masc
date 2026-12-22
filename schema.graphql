@@ -6292,7 +6292,6 @@ type PersonIntegration {
   displayName: String!
   connect: [PersonConnectMethod!]!
   models: [String!]!
-  withheld: [PersonWithheldModel!]!
   calls: PersonIntegrationCalls!
 }
 
@@ -6311,24 +6310,6 @@ enum PersonIntegrationRefusal {
   NATIVE_TOOLS_REACH_OTHER_HOMES
   NATIVE_TOOLS_REACH_PERSON_HOMES
   PERSON_HOMES_UNREAD
-}
-
-type PersonWithheldModel {
-  model: String!
-  reason: PersonWithheldReason!
-}
-
-enum PersonWithheldReason {
-  MODEL_UNDECLARED
-  RUNTIME_DECLARATION_INVALID
-  MISSING_CREDENTIAL
-  INVALID_CREDENTIAL
-  UNSUPPORTED_RUNTIME
-  TOOLS_NOT_DECLARED
-  INVALID_CONFIGURATION
-  CLIENT_NOT_AUTHENTICATED
-  CLIENT_NOT_STARTED
-  ACCOUNT_NOT_AUTHORIZED
 }
 
 type PersonalKeeper {
@@ -6622,11 +6603,7 @@ type ProviderRuntimeModelUnread {
 enum ProviderRuntimeUnread {
   CONFIGURATION_UNAVAILABLE
   TEMPLATE_NOT_DECLARED
-  MODEL_NOT_BOUND
-  RUNTIME_NOT_BOUND
   NOT_MATERIALIZED
-  KEY_MISSING
-  KEY_UNREADABLE
 }
 
 type ProviderUsageHistoryPoint {

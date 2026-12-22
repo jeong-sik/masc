@@ -29,7 +29,7 @@ describe('personal runtime choices', () => {
       runtimes: [
         { runtimeId: 'pa-login.sonnet', providerAccountId: 'pa-login', model: { __typename: 'ProviderRuntimeModelKnown', model: 'sonnet' } },
         { runtimeId: 'pa-key.sonnet', providerAccountId: 'pa-key', model: { __typename: 'ProviderRuntimeModelKnown', model: 'sonnet' } },
-        { runtimeId: 'pa-login.gone', providerAccountId: 'pa-login', model: { __typename: 'ProviderRuntimeModelUnread', reason: 'MODEL_NOT_BOUND' } },
+        { runtimeId: 'pa-login.gone', providerAccountId: 'pa-login', model: { __typename: 'ProviderRuntimeModelUnread', reason: 'NOT_MATERIALIZED' } },
         { runtimeId: 'pa-nokey.sonnet', providerAccountId: 'pa-nokey', model: { __typename: 'ProviderRuntimeModelKnown', model: 'sonnet' } },
         { runtimeId: 'pa-codex.gpt', providerAccountId: 'pa-codex', model: { __typename: 'ProviderRuntimeModelKnown', model: 'gpt' } },
       ],
@@ -98,7 +98,7 @@ describe('personal runtime choices', () => {
 
   it('says the runtime settings are unreadable, not that every runtime is broken, when the server cannot read them', () => {
     const accounts = [{ providerAccountId: 'pa-login', kind: 'LOGIN' as const, integrationId: 'claude_code', blocked: null }]
-    const unread = (reason: 'CONFIGURATION_UNAVAILABLE' | 'MODEL_NOT_BOUND') => runtimeList(decodePersonalProviderAccounts({
+    const unread = (reason: 'CONFIGURATION_UNAVAILABLE' | 'NOT_MATERIALIZED') => runtimeList(decodePersonalProviderAccounts({
       accounts,
       runtimes: [{ runtimeId: 'pa-login.sonnet', providerAccountId: 'pa-login', model: { __typename: 'ProviderRuntimeModelUnread', reason } }],
     }), null)
@@ -108,10 +108,10 @@ describe('personal runtime choices', () => {
     expect(menuWords(settings.menu).connect).toBe(false)
     expect(heldRuntime('pa-login.sonnet', settings)).toMatchObject({ kind: 'not_offered', why: 'settings_unread' })
 
-    const unbound = unread('MODEL_NOT_BOUND')
-    expect(unbound.menu).toEqual({ kind: 'empty', why: 'nothing_ready' })
-    expect(menuWords(unbound.menu).connect).toBe(true)
+    const unmade = unread('NOT_MATERIALIZED')
+    expect(unmade.menu).toEqual({ kind: 'empty', why: 'nothing_ready' })
+    expect(menuWords(unmade.menu).connect).toBe(true)
     expect(heldWords(heldRuntime('pa-login.sonnet', settings)).reason)
-      .not.toBe(heldWords(heldRuntime('pa-login.sonnet', unbound)).reason)
+      .not.toBe(heldWords(heldRuntime('pa-login.sonnet', unmade)).reason)
   })
 })

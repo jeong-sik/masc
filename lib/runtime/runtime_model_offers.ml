@@ -139,8 +139,13 @@ let describe
        | Some format, _ -> is_http && switch_of ~format efforts
        | None, Some offer -> offer.thinking_switch
        | None, None -> false)
-    (* An official client hands its tools to the model itself. *)
-  ; takes_tools = (not is_http) || spec.tools_support
+    (* An official client hands its tools to the model itself, and an HTTP turn
+       reads the catalog's row of a model that has one. *)
+  ; takes_tools =
+      (match service.name, listed with
+       | (Claude_code | Codex | Acp _), (Some _ | None) -> true
+       | Http _, Some offer -> offer.takes_tools
+       | Http _, None -> spec.tools_support)
   ; takes_images =
       or_listed (stated (fun capabilities -> capabilities.supports_image_input)) (fun offer ->
         offer.takes_images)

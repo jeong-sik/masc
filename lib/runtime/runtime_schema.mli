@@ -994,6 +994,7 @@ val exec_ssh_endpoint_note : config -> string -> string option
 (** Runtime id derived from a binding: ["provider.model"]. *)
 val binding_key : binding -> string
 
-val alone : config -> provider -> binding -> config
-(** The settings with one account and its one runtime, which is the default,
-    and without the orders, the lanes and every other route. *)
+val alone : config -> provider -> binding -> order -> config
+(** The settings with one account and its one runtime, which is the default, and
+    with the one order that calls it. Of the service tables they keep those its
+    steps ask. The other orders, the lanes and every other route are left out. *)

@@ -1389,45 +1389,6 @@ let provider_config_from_declared_provider ?person_account ?binding_max_context 
       provider.id provider.protocol)
 ;;
 
-let http_model_declares_tools
-      (provider : Runtime_schema.provider)
-      (spec : Runtime_schema.model_spec)
-  : (bool, string) result
-  =
-  let open Result.Syntax in
-  let declarations = Declarations.current () in
-  let* declaration =
-    Result.map_error (catalog_row_refusal_text provider) (catalog_declaration declarations provider)
-  in
-  let* kind = provider_kind_for_http_provider ?declaration provider in
-  let request_policy =
-    Llm_provider.Capabilities.resolve_snapshot_request_policy
-      ~snapshot:declarations
-      ~wire:kind
-      ~provider_id:(Runtime_schema.catalog_provider_id provider)
-      ~model_id:spec.api_name
-  in
-  let model_capabilities_override =
-    model_capabilities_override_of_model_spec ~wire:kind ~request_policy spec
-  in
-  let cfg =
-    Llm_provider.Provider_config.make
-      ~kind
-      ~provider_id:(Runtime_schema.catalog_provider_id provider)
-      ~model_id:spec.api_name
-      ~base_url:""
-      ~api_key:""
-      ~request_path:""
-      ?model_capabilities_override
-      ()
-    |> Llm_provider.Provider_config.with_request_policy request_policy
-  in
-  let caps, (_ : Llm_provider.Provider_config.capability_source) =
-    Llm_provider.Provider_config.resolve_request_capabilities cfg
-  in
-  Ok caps.Llm_provider.Capabilities.supports_tools
-;;
-
 (* Materialize the exact HTTP binding and its credential authority together. *)
 let materialize_provider_binding_with ~person_account ~construction (cfg : Runtime_schema.config) (binding : Runtime_schema.binding)
     : (provider_materialization, string) result =
@@ -1763,24 +1724,6 @@ let validate_official_binding
         ~provider_ignore:binding.provider_ignore
   in
   refuse_anthropic_thinking_control_on_official_client provider spec
-;;
-
-let validate_official_subscription_declaration
-      (provider : Runtime_schema.provider)
-      (spec : Runtime_schema.model_spec)
-      (binding : Runtime_schema.binding)
-  =
-  let open Result.Syntax in
-  let* () = validate_official_binding provider spec binding in
-  (* Subscription verification substitutes the person's credentials for the
-     template's. Here only the declaration is known, before account lookup. *)
-  let provider = { provider with credentials = None } in
-  match provider.api_format with
-  | Codex_app_server_runtime -> Result.map (fun (_ : string) -> ()) (validate_codex_provider provider)
-  | Claude_code_runtime ->
-    Result.map (fun (_ : string * claude_credential) -> ()) (validate_claude_provider provider)
-  | Acp_runtime | Messages_api | Chat_completions_api
-  | Ollama_api | Gemini_api | Vertex_gemini_api -> Error "not a person subscription runtime"
 ;;
 
 let official_execution_materialization result =

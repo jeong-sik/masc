@@ -12,6 +12,8 @@ let fence json = "```chart\n" ^ json ^ "\n```"
 let bar =
   {|{"type":"bar","title":"Sales","labels":["Q1","Q2"],"series":[{"label":"A","values":[1,2]},{"label":"B","values":[3,4]}],"xLabel":"quarter"}|}
 
+let bar_description = "Sales\nquarter · Q1, Q2\nA = 1, 2\nB = 3, 4"
+
 let split_keep text = Chart.split ~open_fence:Keep text
 let json_list blocks = List.map (fun block -> Yojson.Safe.to_string block) blocks
 
@@ -34,6 +36,8 @@ let test_a_bar_chart_becomes_a_slack_chart () =
    draws a stored chart. *)
 let test_no_type_is_a_line_with_numbered_points () =
   let split = split_keep (fence {|{"title":"T","series":[{"label":"a","values":[1,2]}]}|}) in
+  check string "missing labels in the description follow the chart" "T\n#1, #2\na = 1, 2"
+    split.visual_fallback;
   check (list string) "a line over #1 and #2"
     [ {|{"type":"data_visualization","title":"T","chart":{"type":"line","series":[{"name":"a","data":[{"label":"#1","value":1.0},{"label":"#2","value":2.0}]}],"axis_config":{"categories":["#1","#2"]}}}|}
     ]
@@ -44,6 +48,7 @@ let test_a_pie_reads_both_dashboard_shapes () =
     split_keep
       (fence {|{"type":"pie","title":"Share","labels":["x","y","z"],"series":[{"label":"s","values":[5,0,3]}]}|})
   in
+  check string "only the positive slices" "Share\nx = 5\nz = 3" one_series.visual_fallback;
   check (list string) "one series: a slice per value above zero"
     [ {|{"type":"data_visualization","title":"Share","chart":{"type":"pie","segments":[{"label":"x","value":5.0},{"label":"z","value":3.0}]}}|}
     ]
@@ -52,6 +57,7 @@ let test_a_pie_reads_both_dashboard_shapes () =
     split_keep
       (fence {|{"type":"pie","title":"Share","series":[{"label":"a","values":[1,2]},{"label":"b","values":[-1]}]}|})
   in
+  check string "the same summed slices as the chart" "Share\na = 3" per_series.visual_fallback;
   check (list string) "several series: a slice per series, summed"
     [ {|{"type":"data_visualization","title":"Share","chart":{"type":"pie","segments":[{"label":"a","value":3.0}]}}|}
     ]
@@ -152,8 +158,8 @@ let test_tables_follow_slack_limits_and_keep_notification_data () =
     {|{"type":"raw_text","text":"001"}|}
     (field "rows" data |> Yojson.Safe.Util.index 1 |> Yojson.Safe.Util.index 1 |> Yojson.Safe.to_string);
   check string "the prose exactly once" "📊\n\n" split.text;
-  check string "visuals posted alone keep the table and chart titles"
-    ("Sales\n\n" ^ table ^ "\n\nSales") split.visual_fallback;
+  check string "visuals posted alone keep the table and both chart descriptions"
+    (String.concat "\n\n" [ bar_description; table; bar_description ]) split.visual_fallback;
   check string "all values exposed to notification readers" table (Chart.fallback_text table);
   check string "a full message keeps the table" table
     (Chart.split ~block_budget:0 ~open_fence:Keep table).text;
@@ -198,16 +204,53 @@ let test_a_table_keeps_its_place_while_text_follows () =
   same "an oversized middle table stays in place for pagination" ("설명\n\n" ^ long ^ "\n\n다음");
   let full = List.hd (split_keep long).visuals in
   check int "a long table shows a full page" 100 Yojson.Safe.Util.(member "page_size" full |> to_int);
+  let first = "📈\n\n" ^ month 1 ^ "\n\n" and second = "\n\n" ^ month 2 in
+  let room = Slack_limits.markdown_text_chars - Slack_limits.utf_16_units (first ^ second) in
+  let source n = first ^ String.make n 'a' ^ second ^ "\n\n끝" in
+  same "both tables are in place up to the Markdown limit" (source room);
+  same "both tables keep their positions when the prose grows" (source (room + 1));
   same "a header that calls a group shows the name" "| <!subteam^S1> |\n| --- |\n| first |";
   same "a channel reference keeps its name" "| 채널 |\n| --- |\n| <#C123> |";
   same "a cell that calls a person shows the name" "| 담당 |\n| --- |\n| <@U123> |"
 
 (* The notification text never carries a chart's JSON. *)
 let test_the_fallback_text_has_no_chart_json () =
-  check string "an answer that is only a chart: its title" "Sales"
+  check string "a chart alone has all labels and values" bar_description
     (Chart.fallback_text (fence bar));
-  check string "an answer with text: the text" "Up.\n\nDone."
+  let area =
+    fence {|{"type":"area","title":"변화","yLabel":"원","labels":["봄","여름","가을"],"series":[{"label":"차이","values":[-1.25,0,1.0000000000000002]}]}|}
+  in
+  let pair = fence bar ^ "\n\n" ^ area in
+  check string "units, signs and precision survive a second chart"
+    (bar_description ^ "\n\n변화 (원)\n봄, 여름, 가을\n차이 = -1.25, 0, 1.0000000000000002")
+    (Chart.fallback_text pair);
+  check string "the preview counts the complete fallback"
+    (Chart.fallback_text pair) (Chart.split ~open_fence:Hold (pair ^ "\n")).visual_fallback;
+  check string "the chart remains between the paragraphs that refer to it"
+    ("Up.\n\n" ^ bar_description ^ "\n\nDone.")
     (Chart.fallback_text ("Up.\n\n" ^ fence bar ^ "\n\nDone."))
+
+let test_chart_descriptions_fit_after_slack_escaping () =
+  let name i = `String (String.make 18 '&' ^ Printf.sprintf "%02d" i) in
+  let values = `List (List.init 20 (fun _ -> `Float (-. Float.max_float))) in
+  let series i = `Assoc [ "label", name i; "values", values ] in
+  let text = `String (String.make 50 '&') in
+  let chart =
+    `Assoc [ "title", text; "xLabel", text; "yLabel", text
+           ; "labels", `List (List.init 20 name); "series", `List (List.init 12 series) ]
+    |> Yojson.Safe.to_string |> fence
+  in
+  let split = split_keep (chart ^ "\n\n" ^ chart) in
+  check int "both maximum-size charts drawn" 2 (List.length split.visuals);
+  check bool "last series retained" true (contains split.visual_fallback "11 = -1.7976931348623157e+308");
+  check bool "escaped descriptions fit one chat.postMessage" true
+    (String.length (Slack_wire_text.escape split.visual_fallback) <= 40_000);
+  let mention =
+    fence {|{"title":"T","labels":["<@U123>"],"series":[{"label":"<!subteam^S1>","values":[1]}]}|}
+    |> Chart.fallback_text
+  in
+  check string "labels stay literal until the message writer escapes them"
+    "T\n<@U123>\n<!subteam^S1> = 1" mention
 
 (* A stream holds "```" at its very end: the next characters may be " x",
    which does not close the fence. *)
@@ -242,7 +285,9 @@ let test_every_streamed_prefix_is_a_prefix_of_the_answer () =
       | space, newline ->
         let cut = Int.max (Option.value space ~default:(-1)) (Option.value newline ~default:(-1)) in
         Some (String.trim (String.sub prefix 0 cut)))
+    |> List.sort_uniq String.compare
   in
+  let long_row = "\n| " ^ String.make 4_000 'x' ^ " | y |" in
   List.iter
     (fun answer ->
        let final = (split_keep answer).text in
@@ -255,6 +300,10 @@ let test_every_streamed_prefix_is_a_prefix_of_the_answer () =
     [ after ^ " 계속."
     ; table ^ "\n\n" ^ fence bar ^ "\n\n" ^ table ^ "\n\n다음 문단 계속."
     ; "설명\n\n  " ^ table ^ "\n\n다음 문단 계속."
+    ; "첫째\n\n" ^ table ^ "\n\n둘째\n\n" ^ table ^ "\n\n" ^ table
+    ; "설명\n\n" ^ table ^ long_row ^ long_row ^ long_row ^ "\n\n다음 문단\n\n" ^ table ^ "\n\n끝 말."
+    ; "설명\n\n| 담당 |\n| --- |\n| <@U123> |\n\n" ^ table ^ "\n\n다음 문단 계속."
+    ; table ^ "\n\n" ^ fence {|{"title":"","series":[{"label":"a","values":[1]}]}|} ^ "\n\n다음 문단 계속."
     ; "설명\n\n" ^ table ^ "\n| 세 번째 | 셋 | 여분 |\n\n다음 문단 계속."
     ; "Here is the chart:\n\n" ^ fence bar ^ "\n\nAnd the text after it."
     ; String.concat "\n\n" [ fence bar; fence bar; fence bar; "end" ]
@@ -286,6 +335,8 @@ let () =
         ; test_case "a blank axis title is left out" `Quick test_a_blank_axis_title_is_left_out
         ; test_case "the fallback text has no chart JSON" `Quick
             test_the_fallback_text_has_no_chart_json
+        ; test_case "chart descriptions fit after Slack escaping" `Quick
+            test_chart_descriptions_fit_after_slack_escaping
         ] )
     ; ( "stream"
       , [ test_case "an open fence is held or kept" `Quick test_an_open_fence_is_held_or_kept

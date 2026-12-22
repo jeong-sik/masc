@@ -185,6 +185,23 @@ let test_content_blocks_draw_a_chart_after_the_text () =
        blocks);
   check bool "no JSON in the text" false (contains (json_string (List.hd blocks)) "```chart")
 
+let test_chart_descriptions_do_not_mention_people () =
+  let open Yojson.Safe.Util in
+  let mentionable = ["U123"] in
+  let chart = {|```chart
+{"type":"bar","title":"Revenue","labels":["<@U123>"],"series":[{"label":"<!subteam^S456>","values":[9]}]}
+```|} in
+  let source = "For <@U123>\n\n" ^ chart in
+  let blocks = S.content_blocks_of_text ~mentionable source in
+  let content = Masc.Keeper_chat_slack_chart.fallback_text source in
+  let wire = S.build_message_body ~allow_subteam:true ~mentionable
+      ~channel:"C1" ~content ~blocks () |> Yojson.Safe.from_string in
+  let text = wire |> member "text" |> to_string in
+  check string "the description is readable and addresses nobody"
+    "For &lt;@U123&gt;\n\nRevenue\n&lt;@U123&gt;\n&lt;!subteam^S456&gt; = 9" text;
+  check bool "the intended reader remains in the prose block" true
+    (contains (wire |> member "blocks" |> index 0 |> member "text" |> to_string) "<@U123>")
+
 let test_content_blocks_mixed_content () =
   let blocks =
     S.content_blocks_of_text
@@ -269,7 +286,7 @@ let reply_details ?(turn_outcome = Masc.Keeper_turn_outcome.Visible_reply) ?term
   Masc.Keeper_chat_events.Reply_details
     { reply; turn_outcome; turn_ref = answer_turn; terminal_stream_scope }
 
-let run_adapter ?on_visible_reply ?stream_transport ?set_activity_status
+let run_adapter ?release_reply ?on_visible_reply ?stream_transport ?set_activity_status
     ?session_closed ?now ?mentionable ?extra_mentionable events ~send_plain ~send_blocks =
   Eio_main.run @@ fun _env ->
   let stream = Masc.Keeper_chat_events.create () in
@@ -279,7 +296,7 @@ let run_adapter ?on_visible_reply ?stream_transport ?set_activity_status
   let outcomes = ref [] in
   S.adapter_loop ~keeper_name:feedback_keeper ?mentionable ?extra_mentionable ~events:stream ~send_plain ~send_blocks
     ?stream_transport ?set_activity_status ?session_closed ?now
-    ?on_visible_reply
+    ?release_reply ?on_visible_reply
     ~on_send_result:(fun result -> outcomes := result :: !outcomes)
     ();
   List.rev !outcomes
@@ -949,12 +966,82 @@ let test_a_chart_streams_as_a_chart_at_the_end () =
     (List.exists (fun block -> contains (json_string block) "data_visualization") !stopped)
 
 (* An answer that is only a chart has no text to stream: it is posted
-   once, and its notification text is the chart's title, not its JSON. *)
+   once, with the chart values as accessible text. *)
 let test_an_answer_that_is_only_a_chart_is_posted_once () =
   check (list string) "no stream, one post"
-    [ "send blocks: Sales" ]
+    [ "send blocks: Sales\nQ1, Q2\nA = 1, 2" ]
     (stream_calls_of_run
        [ said 0 sales_chart_fence; reply_details sales_chart_fence; run_finished ])
+
+let posted_answer answer =
+  let open Yojson.Safe.Util in
+  let bodies = ref [] in
+  let outcomes =
+    run_adapter [reply_details answer; run_finished]
+      ~send_plain:(fun ~content:_ -> fail "expected a block post")
+      ~send_blocks:(fun ~content ~blocks ->
+        let wire = S.build_message_body ~channel:"C1" ~content ~blocks () in
+        bodies := Yojson.Safe.from_string wire :: !bodies;
+        Ok ())
+  in
+  check bool "all pages settled" true (outcomes = [Ok ()]);
+  let bodies = List.rev !bodies in
+  let text body = body |> member "text" |> to_string in
+  let markdown body =
+    body |> member "blocks" |> to_list
+    |> List.filter_map (fun block ->
+      if block |> member "type" |> to_string = "markdown" then Some (text block) else None)
+  in
+  String.concat "" (List.concat_map markdown bodies), String.concat "" (List.map text bodies)
+
+let test_chart_note_never_displaces_an_answer () =
+  let chart =
+    Printf.sprintf {|```chart
+{"title":"%s","series":[{"label":"a","values":[1]}]}
+```
+
+|} (String.make 51 't')
+  in
+  let marker = "The last sentence." in
+  let room = Slack_limits.markdown_text_chars - String.length chart - String.length marker in
+  let answer = chart ^ String.make room 'x' ^ marker in
+  let receipts = ref [] in
+  let calls = stream_calls_of_run [reply_details answer; run_finished]
+      ~on_visible_reply:(fun ~answer result -> receipts := (answer, result) :: !receipts) in
+  check bool "one complete receipt" true (!receipts = [Some answer_turn, Ok ()]);
+  check bool "the stream carried the entire answer before confirmation" true
+    (calls = ["start: text " ^ answer; "stop s1 active:  +1 blocks"]);
+  let markdown, fallback = posted_answer answer in
+  check bool "a block post preserves all prose" true (markdown = answer);
+  check bool "the accessible answer also ends with the last sentence" true
+    (String.ends_with ~suffix:marker fallback);
+  let near_limit = chart ^ String.make 7_970 '&' ^ marker in
+  let markdown, fallback = posted_answer near_limit in
+  check bool "the note still fits the Markdown block" true (contains markdown "Slack did not draw");
+  check bool "only the optional note is omitted from the full notification" true
+    (fallback = S.escape_mrkdwn_text near_limit)
+
+let test_post_escapes_do_not_displace_an_answer () =
+  let answer = String.make 8_001 '&' ^ "The last sentence." in
+  let markdown, fallback = posted_answer answer in
+  check bool "all pages preserve the original Markdown" true (markdown = answer);
+  check bool "all pages preserve the complete accessible answer" true
+    (fallback = S.escape_mrkdwn_text answer)
+
+let test_generated_point_labels_do_not_displace_an_answer () =
+  let chart =
+    Printf.sprintf {|```chart
+{"title":"T","series":[{"label":"a","values":[%s]}]}
+```|} (String.concat "," (List.init 20 (fun _ -> "1")))
+  in
+  (* The code fits beside the paragraph. The generated #1 through #20
+     labels in a notification make the same post too long. *)
+  let paragraph = String.make 7_974 '&' ^ "The last sentence." in
+  let markdown, fallback = posted_answer (chart ^ "\n\n" ^ paragraph) in
+  check bool "all chart labels survive" true (contains fallback "#19, #20");
+  check bool "the prose follows the drawing" true (String.ends_with ~suffix:paragraph markdown);
+  check bool "its entire accessible paragraph follows the labels" true
+    (String.ends_with ~suffix:(S.escape_mrkdwn_text paragraph) fallback)
 
 let table_of_values values =
   String.concat "\n" ("| 코드 |" :: "| --- |" :: List.map (fun s -> "| " ^ s ^ " |") values)
@@ -4240,6 +4327,142 @@ let test_tool_approval_stale_buttons_cleared_on_error_close_restart_and_interrup
 (* ---- a reply that has to be released (RFC
    connector-requests-and-human-approval §3.5) ---- *)
 
+let run_guest_text ?(before = []) ~review ~send_plain ~send_blocks text =
+  let released = ref false in
+  let release_reply (draft : Masc.Keeper_chat_slack.outgoing_reply) =
+    check bool "a single review for all pages" false !released;
+    let result = review draft in
+    released := Result.is_ok result;
+    result
+  in
+  run_adapter ~release_reply ~mentionable:[ "U123" ]
+    (before @ [ reply_details text; run_finished ])
+    ~send_plain:(fun ~content ->
+      check bool "plain text follows review" true !released;
+      send_plain ~content)
+    ~send_blocks:(fun ~content ~blocks ->
+      check bool "rich message follows review" true !released;
+      send_blocks ~content ~blocks)
+
+let guest_document text =
+  let documents = ref [] in
+  let outcomes =
+    run_guest_text text
+      ~review:(fun draft ->
+        check string "full source reviewed" text draft.text;
+        check bool "no implicit attachments" true (draft.blocks = [] && draft.files = []);
+        Ok ())
+      ~send_plain:(fun ~content:_ -> fail "rich document used a fallback")
+      ~send_blocks:(fun ~content ~blocks ->
+        let body = S.build_message_body ~channel:"C1" ~thread_ts:"11.22" ~content ~blocks () in
+        documents := Yojson.Safe.from_string body :: !documents;
+        Ok ())
+  in
+  check bool "received" true (outcomes = [ Ok () ]);
+  match !documents with [ body ] -> body | _ -> fail "one document expected"
+
+let test_guest_chart_labels_are_escaped_once () =
+  let open Yojson.Safe.Util in
+  let document =
+    {|```chart
+{"title":"Fees","labels":["<@U123>"],"series":[{"label":"<!subteam^S1>","values":[1]}]}
+```|}
+  in
+  check string "a label remains readable without notifying anyone"
+    "Fees\n&lt;@U123&gt;\n&lt;!subteam^S1&gt; = 1"
+    (guest_document document |> member "text" |> to_string)
+
+let test_guest_figures_stay_in_the_original_exchange () =
+  let open Yojson.Safe.Util in
+  let table = "| Name | Code |\n| --- | --- |\n| Q1 | 007 |" in
+  let text =
+    "<@U123> <!channel> <!subteam^S1> ![photo](https://example.org/img.png)\n\n"
+    ^ table ^ "\n\n" ^ sales_chart_fence
+  in
+  let body = guest_document text in
+  check string "original channel" "C1" (body |> member "channel" |> to_string);
+  check string "original thread" "11.22" (body |> member "thread_ts" |> to_string);
+  check bool "no link unfurl" false (body |> member "unfurl_links" |> to_bool);
+  check bool "no media unfurl" false (body |> member "unfurl_media" |> to_bool);
+  check bool "no simultaneous markdown_text" false (List.mem_assoc "markdown_text" (to_assoc body));
+  let blocks = body |> member "blocks" |> to_list in
+  check (list string) "no image, action or mention block"
+    [ "markdown"; "data_table"; "data_visualization" ]
+    (List.map (fun block -> block |> member "type" |> to_string) blocks);
+  let prose = List.hd blocks |> member "text" |> to_string in
+  let fallback = body |> member "text" |> to_string in
+  List.iter (fun raw ->
+    check bool "guest mentions nobody" false (contains prose raw || contains fallback raw))
+    [ "<@"; "<!" ];
+  check bool "accessible table data" true (contains fallback "007");
+  check bool "accessible chart with values" true (contains fallback "Sales\nQ1, Q2\nA = 1, 2");
+  check bool "no chart JSON in notifications" false (contains fallback "```chart");
+  let rows = List.nth blocks 1 |> member "rows" |> to_list in
+  let code = List.nth rows 1 |> to_list |> fun row -> List.nth row 1 in
+  check string "raw data, never an action" "raw_text" (code |> member "type" |> to_string);
+  check string "leading zeros" "007" (code |> member "text" |> to_string)
+
+let test_guest_fallback_requires_a_block_refusal () =
+  let module R = Slack_rest_client in
+  let attempt ?(before = []) ?(fallback = Error R.Delivery_withdrawn) error =
+    let writes = ref [] in
+    let result =
+      run_guest_text ~before sales_chart_fence ~review:(fun _ -> Ok ())
+        ~send_blocks:(fun ~content:_ ~blocks ->
+          check bool "attempt rich chart first" true
+            (contains (json_string (`List blocks)) "data_visualization");
+          writes := "rich" :: !writes;
+          Error error)
+        ~send_plain:(fun ~content ->
+          check string "accessible values" "Sales\nQ1, Q2\nA = 1, 2" content;
+          writes := "plain" :: !writes;
+          fallback)
+    in
+    result, List.rev !writes
+  in
+  List.iter (fun code ->
+    match attempt (R.refusal_of_code code) with
+    | [ Error R.Delivery_withdrawn ], [ "rich"; "plain" ] -> ()
+    | _ -> fail "only one fallback, subject to its own delivery check")
+    [ "invalid_blocks"; "invalid_blocks_format"; "msg_blocks_too_long" ];
+  check bool "one confirmed fallback delivers the answer" true
+    (attempt ~fallback:(Ok ()) (R.refusal_of_code "invalid_blocks")
+     = ([ Ok () ], [ "rich"; "plain" ]));
+  let no_retry ?before error =
+    match attempt ?before error with
+    | [ Error _ ], [ "rich" ] -> ()
+    | _ -> fail "repeated an uncertain, revoked or unrepresentable write"
+  in
+  no_retry ~before:[ link_block ] (R.refusal_of_code "invalid_blocks");
+  List.iter no_retry
+    [ R.Other "no message receipt"; R.Delivery_withdrawn; R.refusal_of_code "internal_error"
+    ; R.refusal_of_code "cannot_reply_to_message"; R.Http_status { code = 503; body = "" } ]
+
+let test_guest_long_answer_is_reviewed_before_any_page () =
+  let long = String.concat "" (List.init (Slack_limits.markdown_text_chars + 1) (fun _ -> "주")) in
+  let source = long ^ long ^ long ^ long in
+  let run verdict =
+    let pages = ref [] and reviews = ref 0 in
+    let outcomes =
+      run_guest_text source
+        ~review:(fun draft ->
+          incr reviews;
+          check string "reviewed together" source draft.text;
+          verdict)
+        ~send_plain:(fun ~content:_ -> fail "unexpected fallback")
+        ~send_blocks:(fun ~content ~blocks:_ -> pages := content :: !pages; Ok ())
+    in
+    check int "one review" 1 !reviews;
+    List.rev !pages, outcomes
+  in
+  let denied, outcomes = run (Error "held") in
+  check (list string) "no prefix of a held answer" [] denied;
+  check bool "held" true (outcomes = [ Error (Masc.Keeper_chat_slack.Other "held") ]);
+  let delivered, outcomes = run (Ok ()) in
+  check bool "uses several messages" true (List.length delivered > 1);
+  check string "the complete answer" source (String.concat "" delivered);
+  check bool "one settlement for all pages" true (outcomes = [ Ok () ])
+
 (* A Keeper's files with one picture its model made, and the event a turn that
    made it leaves. *)
 let with_made_picture f =
@@ -4720,6 +4943,8 @@ let () =
         ; test_case "detects link" `Quick test_content_blocks_detects_link
         ; test_case "draw a chart after the text" `Quick
             test_content_blocks_draw_a_chart_after_the_text
+        ; test_case "chart labels cannot mention a reader" `Quick
+            test_chart_descriptions_do_not_mention_people
         ; test_case "mixed content" `Quick test_content_blocks_mixed_content
         ; test_case "redacts text-derived image secrets" `Quick
             test_content_blocks_redacts_text_derived_image_secrets
@@ -4767,6 +4992,12 @@ let () =
             test_a_chart_streams_as_a_chart_at_the_end
         ; test_case "an answer that is only a chart is posted once" `Quick
             test_an_answer_that_is_only_a_chart_is_posted_once
+        ; test_case "a chart note never displaces an answer" `Quick
+            test_chart_note_never_displaces_an_answer
+        ; test_case "escaped fallback text reaches all pages" `Quick
+            test_post_escapes_do_not_displace_an_answer
+        ; test_case "generated point labels leave room for the answer" `Quick
+            test_generated_point_labels_do_not_displace_an_answer
         ; test_case "long tables reach the post body with all rows" `Quick
             test_long_tables_reach_the_post_body_intact
         ; test_case "a table streams in its place" `Quick test_a_table_streams_in_its_place
@@ -4927,7 +5158,15 @@ let () =
             test_tool_made_files_go_with_the_reply
         ] )
     ; ( "release"
-      , [ test_case "a reply to release leaves whole" `Quick
+      , [ test_case "tables and charts reach the same thread after review" `Quick
+            test_guest_figures_stay_in_the_original_exchange
+        ; test_case "guest chart labels are escaped exactly once" `Quick
+            test_guest_chart_labels_are_escaped_once
+        ; test_case "a fallback requires a block refusal" `Quick
+            test_guest_fallback_requires_a_block_refusal
+        ; test_case "a long answer is reviewed before any page" `Quick
+            test_guest_long_answer_is_reviewed_before_any_page
+        ; test_case "a reply to release leaves whole" `Quick
             test_a_reply_to_release_leaves_whole
         ; test_case "review typed descriptions and keep transport details for Slack" `Quick
             test_review_keeps_the_words_and_slack_keeps_the_destinations

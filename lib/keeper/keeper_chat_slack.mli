@@ -91,7 +91,10 @@ val send_message_with_blocks :
     to 40,000 characters, including the mentions. A [<@ID>] written in [content]
     stays a mention in the fallback when [ID] is in [mentionable] (nobody by
     default). Strict [<!subteam^S...>] tokens stay intact in [content] only
-    when [allow_subteam] is [true] ([false] by default). Logs errors via
+    when [allow_subteam] is [true] ([false] by default). If the message
+    includes a chart, its accessible description can contain literal ids.
+    In that case the fallback escapes all inline mentions. Explicit recipients
+    and mentions in authored Markdown blocks are unaffected. Logs errors via
     [Log.Keeper.warn]. [Some ts] identifies the posted message. [None]
     means Slack accepted the message without returning its timestamp. *)
 
@@ -269,8 +272,9 @@ val adapter_loop :
     a generic failure description. Cancellation interrupts the review with
     the adapter and propagates to its caller.
     [authorize] remains mandatory for every send and retry after release.
-    Reviewed prose never adds remote image blocks or mentions. An uncertain
-    post is never repeated.
+    Reviewed prose never adds remote image blocks or mentions. A page drawn
+    entirely from the approved text can fall back to its accessible text
+    only on an explicit block refusal. An uncertain post is never repeated.
 
     [on_upload] receives one result per file group before [on_visible_reply],
     after any rate-limit wait. The callback only collects observations and
@@ -364,6 +368,8 @@ module For_testing : sig
       {!adapter_loop}. *)
 
   val build_message_body :
+    ?allow_subteam:bool ->
+    ?mentionable:string list ->
     channel:string ->
     content:string ->
     blocks:Yojson.Safe.t list ->

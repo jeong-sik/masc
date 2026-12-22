@@ -1,0 +1,400 @@
+# The model services an account can be connected to, in the order a screen
+# lists them. masc reads this file from its own binary; a copy in a config
+# folder is not read.
+#
+# [services.<name>], under the name the steps of an order write:
+#
+#   label         What the service is called. An official client names itself.
+#   billing       "subscription" or "per-use", for a service paid by API key.
+#   key-variable  The environment variable the vendor's own tools read its key
+#                 from.
+#   key-page      Where a person makes a key.
+#   first-step    What to ask for when no order calls the service yet.
+#   models        The models an ACP client takes: the model catalog does not
+#                 list them. `max-context` and `efforts` stand where no catalog
+#                 row says them.
+#   account       The [providers.<account>] table a new account is written as.
+#                 Its login or key is added to it.
+#
+# [own-server.account] is that table for a server connected by its address.
+
+# --- Official clients: they answer on the login they keep -------------------
+
+[services.claude-code]
+first-step = { model = "claude-opus-5-6", effort = "high" }
+
+[services.claude-code.account]
+protocol = "claude-code"
+command = "claude"
+
+[services.codex]
+first-step = { model = "gpt-6.2-sol", effort = "medium" }
+
+[services.codex.account]
+protocol = "codex-app-server"
+command = "codex"
+
+[services.kimi_code]
+first-step = { model = "kimi-code/k3.1-pro" }
+models = [
+  { id = "kimi-code/k3.1-pro" },
+  { id = "kimi-code/k3.1-pro-highspeed" },
+  { id = "kimi-code/k3" },
+  { id = "kimi-code/k3-256k" },
+  { id = "kimi-code/kimi-for-coding" },
+  { id = "kimi-code/kimi-for-coding-highspeed" },
+]
+
+[services.kimi_code.account]
+protocol = "acp"
+driver = "kimi_code"
+command = "kimi"
+
+# The windows and levels are those of Meta's model page
+# (dev.meta.ai/docs/choose-a-model, read 2026-12-22).
+[services.muse_code]
+first-step = { model = "muse-spark-1.3", effort = "high" }
+models = [
+  { id = "muse-spark-1.3", max-context = 1048576, efforts = ["minimal", "low", "medium", "high", "xhigh", "max"] },
+  { id = "muse-ember-1.1", max-context = 1048576, efforts = ["minimal", "low", "medium", "high", "xhigh", "max"] },
+  { id = "muse-wonder-1.0", max-context = 1048576, efforts = ["minimal", "low", "medium", "high", "xhigh", "max"] },
+]
+
+[services.muse_code.account]
+protocol = "acp"
+driver = "muse_code"
+command = "muse"
+
+# Antigravity has one model id for each level, so its steps state no effort.
+[services.antigravity]
+first-step = { model = "gemini-4-neon-medium" }
+models = [
+  { id = "gemini-4-neon-medium" },
+  { id = "gemini-4-neon-high" },
+  { id = "gemini-4-carbon-high" },
+  { id = "gemini-4-argon-high" },
+  { id = "gemini-4-hydrogen-high" },
+  { id = "gemini-4-hydrogen-xhigh" },
+  { id = "gemini-3.8-flash-high" },
+  { id = "claude-opus-5-5-high" },
+  { id = "claude-sonnet-5-5-high" },
+]
+
+[services.antigravity.account]
+protocol = "acp"
+driver = "antigravity"
+command = "agy"
+
+[services.antigravity.account.credentials]
+type = "file"
+path = "~/.gemini/antigravity-cli/antigravity-oauth-token"
+
+# The window is that of xAI's model page (docs.grok.com/docs/models, read
+# 2026-12-22): the catalog has no row for grok-4.6 there.
+[services.grok_build]
+first-step = { model = "grok-4.7" }
+models = [
+  { id = "grok-4.7" },
+  { id = "grok-4.6", max-context = 500000 },
+]
+
+[services.grok_build.account]
+protocol = "acp"
+driver = "grok_build"
+command = "grok"
+
+[services.mistral_vibe]
+first-step = { model = "mistral-medium-3.5" }
+models = [{ id = "mistral-medium-3.5" }]
+
+# With MISTRAL_API_KEY in its environment the client spends the key and not
+# the subscription it is signed in with.
+[services.mistral_vibe.account]
+protocol = "acp"
+driver = "mistral_vibe"
+command = "vibe-acp"
+strip-env = ["MISTRAL_API_KEY"]
+
+# --- Subscriptions called over HTTP with a key ------------------------------
+#
+# `exact-body-timeout-s` bounds a whole request of an internal job, headers and
+# body. Without it a job leaves the account out: `connect-timeout-s` ends at
+# the response headers, and a provider that then held the body open once kept a
+# job for 13.3 hours (#36979).
+
+[services.glm-coding]
+label = "GLM Coding Plan"
+billing = "subscription"
+key-variable = "ZAI_API_KEY"
+key-page = "https://z.ai/manage-apikey/apikey-list"
+first-step = { model = "glm-5.4" }
+
+# 973 s was the slowest healthy job measured here (2026-09-13 to 16). Judgment
+# requests take a freed place ahead of Keeper turns, at most three in a row.
+[services.glm-coding.account]
+protocol = "openai-compatible-http"
+endpoint = "https://api.z.ai/api/coding/paas/v4"
+connect-timeout-s = 1200.0
+exact-body-timeout-s = 1200.0
+max-concurrent = 4
+admission-priority-run-limit = 3
+
+[services.glm-coding.account.healthcheck]
+path = "/models"
+
+# Undocumented; Z.AI's own coding plugin calls it.
+[services.glm-coding.account.usage-read]
+shape = "zai-quota-limit"
+url = "https://api.z.ai/api/monitor/usage/quota/limit"
+refresh-s = 600.0
+
+[services.kimi_coding]
+label = "Kimi For Coding"
+billing = "subscription"
+key-variable = "KIMI_API_KEY"
+key-page = "https://www.kimi.com/code/console"
+first-step = { model = "kimi-for-coding", effort = "high" }
+
+[services.kimi_coding.account]
+protocol = "openai-compatible-http"
+endpoint = "https://api.kimi.com/coding/v1"
+exact-body-timeout-s = 1200.0
+
+# Undocumented; Kimi's own CLI calls it.
+[services.kimi_coding.account.usage-read]
+shape = "kimi-coding-usages"
+url = "https://api.kimi.com/coding/v1/usages"
+refresh-s = 600.0
+
+[services.ollama_cloud]
+label = "Ollama Cloud"
+billing = "subscription"
+key-variable = "OLLAMA_API_KEY"
+key-page = "https://ollama.com/settings/keys"
+first-step = { model = "glm-5.3-flash" }
+
+# The first response header waits out a cold start, the queue and a long
+# prefill: a 60 s budget once cut two of three models there.
+[services.ollama_cloud.account]
+protocol = "openai-compatible-http"
+endpoint = "https://ollama.com/v1"
+connect-timeout-s = 600.0
+exact-body-timeout-s = 1200.0
+
+[services.ollama_cloud.account.healthcheck]
+path = "/models"
+
+# docs.ollama.com/api/balance
+[services.ollama_cloud.account.usage-read]
+shape = "ollama-balance"
+url = "https://ollama.com/api/balance"
+refresh-s = 600.0
+
+[services.opencode_go]
+label = "OpenCode Go"
+billing = "subscription"
+key-variable = "OPENCODE_API_KEY"
+key-page = "https://opencode.ai/auth"
+first-step = { model = "deepseek-v4.1-flash", effort = "high" }
+
+[services.opencode_go.account]
+protocol = "openai-compatible-http"
+endpoint = "https://opencode.ai/zen/go/v1"
+exact-body-timeout-s = 1200.0
+
+[services.opencode_go.account.healthcheck]
+path = "/models"
+
+# Without it the API answers 400 MissingSessionID.
+[services.opencode_go.account.headers]
+x-opencode-session = "masc-keeper-fleet"
+
+# opencode.ai/docs/go
+[services.opencode_go.account.usage-read]
+shape = "opencode-go-usage"
+url = "https://opencode.ai/inference/go/v1/usage"
+refresh-s = 600.0
+
+# --- API keys paid by use ---------------------------------------------------
+
+[services.claude]
+label = "Claude API"
+billing = "per-use"
+key-variable = "ANTHROPIC_API_KEY"
+key-page = "https://platform.claude.com/settings/keys"
+first-step = { model = "claude-sonnet-5-6", effort = "high" }
+
+[services.claude.account]
+protocol = "messages-http"
+endpoint = "https://api.anthropic.com"
+exact-body-timeout-s = 1200.0
+
+[services.openai-responses]
+label = "OpenAI API"
+billing = "per-use"
+key-variable = "OPENAI_API_KEY"
+key-page = "https://platform.openai.com/api-keys"
+first-step = { model = "gpt-6.2-sol", effort = "medium" }
+
+[services.openai-responses.account]
+protocol = "openai-compatible-http"
+endpoint = "https://api.openai.com"
+exact-body-timeout-s = 1200.0
+
+[services.gemini]
+label = "Gemini API"
+billing = "per-use"
+key-variable = "GEMINI_API_KEY"
+key-page = "https://aistudio.google.com/apikey"
+first-step = { model = "gemini-4-neon", effort = "medium" }
+
+[services.gemini.account]
+protocol = "gemini-http"
+endpoint = "https://generativelanguage.googleapis.com/v1beta"
+exact-body-timeout-s = 1200.0
+
+[services.openrouter]
+label = "OpenRouter"
+billing = "per-use"
+key-variable = "OPENROUTER_API_KEY"
+key-page = "https://openrouter.ai/settings/keys"
+first-step = { model = "deepseek/deepseek-v4-flash", effort = "high" }
+
+[services.openrouter.account]
+protocol = "openai-compatible-http"
+endpoint = "https://openrouter.ai/api/v1"
+exact-body-timeout-s = 1200.0
+
+[services.openrouter.account.healthcheck]
+path = "/models"
+
+# OpenRouter names the calling app by these.
+[services.openrouter.account.headers]
+HTTP-Referer = "https://github.com/jeong-sik/masc"
+X-Title = "MASC"
+
+# openrouter.ai/docs/api-reference/limits and get-credits
+[services.openrouter.account.usage-read]
+shape = "openrouter-key"
+url = "https://openrouter.ai/api/v1/key"
+refresh-s = 600.0
+credit = { url = "https://openrouter.ai/api/v1/credits" }
+
+[services.xai]
+label = "xAI API"
+billing = "per-use"
+key-variable = "XAI_API_KEY"
+key-page = "https://console.x.ai"
+first-step = { model = "grok-4.7", effort = "medium" }
+
+[services.xai.account]
+protocol = "openai-compatible-http"
+endpoint = "https://api.x.ai/v1"
+exact-body-timeout-s = 1200.0
+
+[services.deepseek]
+label = "DeepSeek API"
+billing = "per-use"
+key-variable = "DEEPSEEK_API_KEY"
+key-page = "https://platform.deepseek.com/api_keys"
+first-step = { model = "deepseek-flash", effort = "high" }
+
+[services.deepseek.account]
+protocol = "openai-compatible-http"
+endpoint = "https://api.deepseek.com"
+exact-body-timeout-s = 1200.0
+
+[services.deepseek.account.healthcheck]
+path = "/models"
+
+# api-docs.deepseek.com/api/get-user-balance
+[services.deepseek.account.usage-read]
+shape = "deepseek-balance"
+url = "https://api.deepseek.com/user/balance"
+refresh-s = 600.0
+
+[services.mistral]
+label = "Mistral API"
+billing = "per-use"
+key-variable = "MISTRAL_API_KEY"
+key-page = "https://console.mistral.ai/api-keys"
+first-step = { model = "mistral-large-4", effort = "medium" }
+
+[services.mistral.account]
+protocol = "openai-compatible-http"
+endpoint = "https://api.mistral.ai/v1"
+exact-body-timeout-s = 1200.0
+
+[services.minimax]
+label = "MiniMax API"
+billing = "per-use"
+key-variable = "MINIMAX_API_KEY"
+key-page = "https://platform.minimax.io/user-center/basic-information/interface-key"
+first-step = { model = "minimax-m3.1-flash", effort = "high" }
+
+[services.minimax.account]
+protocol = "openai-compatible-http"
+endpoint = "https://api.minimax.io"
+exact-body-timeout-s = 1200.0
+
+[services.glm]
+label = "Z.AI API"
+billing = "per-use"
+key-variable = "ZAI_API_KEY"
+key-page = "https://z.ai/manage-apikey/apikey-list"
+first-step = { model = "glm-5.4" }
+
+[services.glm.account]
+protocol = "openai-compatible-http"
+endpoint = "https://api.z.ai/api/paas/v4"
+exact-body-timeout-s = 1200.0
+
+[services.cohere]
+label = "Cohere API"
+billing = "per-use"
+key-variable = "CO_API_KEY"
+key-page = "https://dashboard.cohere.com/api-keys"
+first-step = { model = "command-r-plus" }
+
+[services.cohere.account]
+protocol = "openai-compatible-http"
+endpoint = "https://api.cohere.com/compatibility/v1"
+exact-body-timeout-s = 1200.0
+
+# docs/guides/tinker-integration.md
+[services.tinker]
+label = "Tinker"
+billing = "per-use"
+key-variable = "TINKER_API_KEY"
+key-page = "https://tinker-console.thinkingmachines.ai"
+first-step = { model = "thinkingmachines/Inkling-2-Small", effort = "high" }
+
+[services.tinker.account]
+protocol = "openai-compatible-http"
+endpoint = "https://tinker.thinkingmachines.dev/services/tinker-prod/oai/api/v1"
+connect-timeout-s = 1200.0
+exact-body-timeout-s = 1200.0
+max-concurrent = 4
+
+[services.tinker.account.healthcheck]
+path = "/models"
+
+# --- Servers that ask no key ------------------------------------------------
+
+# Which models it has is the server's to say, so no first step is stated.
+[services.ollama]
+label = "Ollama"
+
+[services.ollama.account]
+protocol = "ollama-http"
+endpoint = "http://127.0.0.1:11434"
+exact-body-timeout-s = 1200.0
+max-concurrent = 1
+
+[services.ollama.account.healthcheck]
+path = "/api/tags"
+
+[own-server.account]
+protocol = "openai-compatible-http"
+exact-body-timeout-s = 1200.0
+max-concurrent = 1

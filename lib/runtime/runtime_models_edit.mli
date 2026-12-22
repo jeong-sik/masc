@@ -65,6 +65,14 @@ type change =
       ; label : string option
       ; max_concurrent : int option option
       }  (** Only the fields stated. *)
+  | Disconnect_account of
+      { account : string
+      ; with_steps : bool
+        (** Take the steps nobody else answers out of their orders too. Without
+            it each of them is a refusal. *)
+      }
+    (** Out of the file, the account lists and the steps. No change writes an
+        account back: its login or key is not something a request holds. *)
   | Set_context_cap of int option
 
 type refusal =
@@ -109,8 +117,14 @@ type plan =
         not bring it back. *)
   }
 
-val plan : content:string -> Runtime_schema.config -> change list -> (plan, refusal list) result
-(** [config] is [content] as the loader reads it. The new text parses and says
-    what the changes come to. What the catalog says of its steps is not looked
-    at here. A route may name what the loader takes there: an order, a lane, or
-    one runtime by its id. *)
+val plan :
+  content:string ->
+  ?connecting:Runtime_new_account.t ->
+  Runtime_schema.config ->
+  change list ->
+  (plan, refusal list) result
+(** [config] is [content] as the loader reads it. An account being connected is
+    put in before the changes, the last of its service, and [undo] disconnects
+    it. The new text parses and says what the changes come to. What the catalog
+    says of its steps is not looked at here. A route may name what the loader
+    takes there: an order, a lane, or one runtime by its id. *)

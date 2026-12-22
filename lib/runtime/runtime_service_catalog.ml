@@ -132,6 +132,13 @@ let knows snapshot : Runtime_service.t -> bool = function
       (Snapshot.find snapshot name)
 ;;
 
+let client_models service =
+  Option.fold
+    ~none:[]
+    ~some:(fun (row : Runtime_model_services.t) -> row.models)
+    (Runtime_model_services.find service)
+;;
+
 (* An official client can take less than the API behind it: Codex does. Only
    the rows that name the client speak for it. *)
 let max_context snapshot (service : Runtime_service.t) ~model =
@@ -141,10 +148,19 @@ let max_context snapshot (service : Runtime_service.t) ~model =
   | Codex -> Client.context_in_snapshot ~client:Codex snapshot model
   | Http name -> of_provider name model
   | Acp _ ->
-    let names = normalized_official_model_candidates model in
-    List.find_map
-      (fun ((_ : Llm_provider.Provider_kind.t), provider) -> List.find_map (of_provider provider) names)
-      (client_providers service)
+    let listed =
+      List.find_opt
+        (fun (row : Runtime_model_services.client_model) -> String.equal row.id model)
+        (client_models service)
+    in
+    (match Option.bind listed (fun row -> row.max_context) with
+     | Some _ as window -> window
+     | None ->
+       let names = normalized_official_model_candidates model in
+       List.find_map
+         (fun ((_ : Llm_provider.Provider_kind.t), provider) ->
+            List.find_map (of_provider provider) names)
+         (client_providers service))
 ;;
 
 let efforts snapshot (service : Runtime_service.t) ~model ~stated =

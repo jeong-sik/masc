@@ -102,25 +102,12 @@ let standing ~keeper_name ~chat_writer route : Patchbay_runtime.connector_standi
 
 (* The outbound text and a description of each block and file. *)
 let draft_of_reply ({ text; blocks; files } : Keeper_chat_slack.outgoing_reply) =
-  let file
-      ({ filename; title; content_type; size_bytes; stand_in } :
-        Keeper_chat_slack.outgoing_file) =
-    let given name = Option.map (fun value -> name, value) in
-    `Assoc
-      ([ "file", `String filename
-       ; "content_type", `String content_type
-       ; "bytes", `Int size_bytes
-       ]
-       @ List.filter_map Fun.id
-           [ given "title" (Option.map (fun title -> `String title) title)
-           ; given "shown_if_not_uploaded" stand_in
-           ])
+  let file ({ filename; title; content_type; size_bytes; stand_in } : Keeper_chat_slack.outgoing_file) =
+    Keeper_chat_review.File
+      { name = Some filename; title; media_type = content_type; bytes = size_bytes; stand_in }
   in
-  let carried = List.map Yojson.Safe.to_string (List.map file files @ blocks) in
-  match text, carried with
-  | text, [] -> text
-  | "", _ :: _ -> String.concat "\n" carried
-  | text, _ :: _ -> text ^ "\n\n" ^ String.concat "\n" carried
+  let parts = List.map file files @ List.map (fun block -> Keeper_chat_review.Block block) blocks in
+  Keeper_chat_review.draft ~private_refs:[] ~text ~parts
 ;;
 
 let held_detail = function
@@ -166,7 +153,7 @@ let release_draft ~ground ~config ~keeper_name ~chat_writer ~operation_id
         (fun ~draft ->
            match
              Patchbay_runtime.follow_connector_answer ~ground ~config ~keeper_name
-               ~writer ~operation_id ~event:message ~draft ~standing
+               ~writer ~operation_id ~event:(Keeper_chat_review.text message) ~draft ~standing
            with
            | Ok () -> Ok ()
            | Error held -> refuse held)

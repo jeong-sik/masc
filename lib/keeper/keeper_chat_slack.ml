@@ -964,13 +964,20 @@ let card_id (task : Slack_chat_stream.task) = task.id
 
 let closed_cards tasks = List.filter (fun task -> not (card_is_open task)) tasks
 
+(* Keep the wire form and the human meaning together. An image address
+   or audio token is needed only to deliver the Slack block. *)
+type described_block =
+  { wire : Yojson.Safe.t
+  ; shown : Keeper_chat_review.block
+  }
+
 type pending_media_upload =
   { dedup_key : string
   ; filename : string
   ; title : string option
   ; content_type : string
   ; bytes : string
-  ; fallback_block : Yojson.Safe.t option
+  ; fallback_block : described_block option
   }
 
 type outgoing_file =
@@ -978,22 +985,24 @@ type outgoing_file =
   ; title : string option
   ; content_type : string
   ; size_bytes : int
-  ; stand_in : Yojson.Safe.t option
+  ; stand_in : Keeper_chat_review.block option
   }
 
 type outgoing_reply =
   { text : string
-  ; blocks : Yojson.Safe.t list
+  ; blocks : Keeper_chat_review.block list
   ; files : outgoing_file list
   }
 
-let outgoing_file ({ filename; title; content_type; bytes; fallback_block; dedup_key = _ }
+let shown hide block = Keeper_chat_review.map_block hide block.shown
+
+let outgoing_file hide ({ filename; title; content_type; bytes; fallback_block; dedup_key = _ }
                    : pending_media_upload) =
-  { filename
-  ; title
+  { filename = hide filename
+  ; title = Option.map hide title
   ; content_type
   ; size_bytes = String.length bytes
-  ; stand_in = fallback_block
+  ; stand_in = Option.map (shown hide) fallback_block
   }
 
 let local_media_url_prefix = "/api/v1/media/"
@@ -1099,7 +1108,9 @@ let fallback_audio_block_opt ~base_url ~token ~message_text =
     match resolved_base_url_opt ?base_url () with
     | Some resolved ->
       Some
-        (audio_block_json ~base_url:(Some resolved) ~token:trimmed ~message_text)
+        { wire = audio_block_json ~base_url:(Some resolved) ~token:trimmed ~message_text
+        ; shown = Audio { message_text }
+        }
     | None -> None
 
 let effective_port uri =
@@ -1153,7 +1164,7 @@ let resolve_https_image_url ~base_url raw_url =
 
 let fallback_image_block_opt ~base_url ~url ~caption =
   Option.map
-    (fun url -> image_block_json ~url ~caption)
+    (fun url -> { wire = image_block_json ~url ~caption; shown = Image { destination = Keeper_chat_review.destination url; caption } })
     (resolve_https_image_url ~base_url url)
 
 let extract_local_media_token_from_url ?base_url raw_url =
@@ -1316,6 +1327,14 @@ let approval_settlement_label = function
   | Keeper_chat_events.Cancelled -> "취소됨"
   | Keeper_chat_events.Failed -> "실패로 중단됨"
 
+(* Catch only the review callback. The ordinary refusal path settles the
+   delivery once, even when the review fails after yielding. *)
+let request_release release (reply : outgoing_reply) =
+  match release reply with
+  | result -> result
+  | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
+  | exception _ -> Error "Slack reply review failed"
+
 let adapter_loop_with_transport
     ~keeper_name
     ~mentionable
@@ -1373,6 +1392,10 @@ let adapter_loop_with_transport
   (* The turn Reply_details names: the feedback buttons rate it. *)
   let answer_turn = ref None in
   let acc_blocks = ref [] in
+  let private_refs = ref [] in
+  let protect token =
+    if Option.is_some release_reply then private_refs := token :: !private_refs
+  in
   let acc_media : pending_media_upload list ref = ref [] in
   (* Files no reply will carry are named in the log, never dropped unseen. *)
   let drop_pending_media ~because =
@@ -1435,6 +1458,7 @@ let adapter_loop_with_transport
         (fun block -> acc_blocks := add_block !acc_blocks block)
         fallback_block
     | Some token ->
+      protect token;
       (match base_path with
        | Some bp ->
          (match reply_attachment ~base_path:bp ~keeper_name ~title token with
@@ -1472,7 +1496,7 @@ let adapter_loop_with_transport
                  item.filename (Format.asprintf "%a" pp_error err);
                let fallbacks =
                  match item.fallback_block with
-                 | Some block -> add_block fallbacks block
+                 | Some block -> add_block fallbacks block.wire
                  | None -> fallbacks
                in
                let first_error =
@@ -1517,9 +1541,15 @@ let adapter_loop_with_transport
             | Keeper_chat_blocks.Connector_no_visible_reply )
         | None -> ""
       in
-      (match text, List.rev !acc_blocks, List.rev_map outgoing_file !acc_media with
+      (match text, !acc_blocks, !acc_media with
        | "", [], [] -> Ok ()
-       | text, blocks, files -> release { text; blocks; files })
+       | text, blocks, files ->
+         let hide = Keeper_chat_review.hide_refs !private_refs in
+         request_release release
+           { text = hide text
+           ; blocks = List.rev_map (shown hide) blocks
+           ; files = List.rev_map (outgoing_file hide) files
+           })
   in
   let awaiting_approval = ref false in
   let open_approvals = ref [] in
@@ -2606,7 +2636,7 @@ let adapter_loop_with_transport
             ([], false, None)
           | Ok () -> flush_pending_media ()
         in
-        let event_blocks = List.rev !acc_blocks @ media_fallbacks in
+        let event_blocks = List.rev_map (fun block -> block.wire) !acc_blocks @ media_fallbacks in
         let result, visible =
           match release, final with
           | Error detail, _ -> Error (Other detail), false
@@ -2699,6 +2729,7 @@ let adapter_loop_with_transport
         draft := Keeper_chat_reply_draft.empty;
         answer_turn := None;
         acc_blocks := [];
+        private_refs := [];
         drop_pending_media ~because:"a new run started before this one finished";
         ownership := Keeper_chat_response_ownership.create ();
         loop ()
@@ -2714,6 +2745,7 @@ let adapter_loop_with_transport
         ownership := Keeper_chat_response_ownership.retire_attempt !ownership;
         draft := Keeper_chat_reply_draft.attempt_restarted !draft;
         acc_blocks := [];
+        private_refs := [];
         drop_pending_media ~because:"the runtime attempt restarted";
         loop ()
     | Tool_call_start _ | Native_tool_start _ ->
@@ -2878,9 +2910,14 @@ let adapter_loop_with_transport
     | Tool_transcript_committed _ ->
         loop ()
     | Link_block { url; title; description; image = _ } ->
-        acc_blocks := add_block !acc_blocks (link_block_json ~url ~title ~description);
+        acc_blocks :=
+          add_block !acc_blocks
+            { wire = link_block_json ~url ~title ~description
+            ; shown = Link { destination = Keeper_chat_review.destination url; title; description }
+            };
         loop ()
     | Attachment_emitted { attachment_id; role; tool_call_id = _; caption } ->
+        protect attachment_id;
         (* A tool's files come from the call's own record of what it stored,
            so the reply carries the images, voice and music this turn made.
            The asker's upload is never sent back. *)
@@ -2910,6 +2947,7 @@ let adapter_loop_with_transport
            {!Keeper_chat_blocks.connector_projection}. *)
         loop ()
     | Audio_block { token; mime = _; message_text; duration_sec = _ } ->
+        protect token;
         let fallback_block =
           fallback_audio_block_opt ~base_url ~token ~message_text
         in

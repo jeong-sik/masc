@@ -1,5 +1,6 @@
-(** A review sees the visible answer and descriptions, never a Discord
-    destination, upload body, filename, stored file identifier or playback URL. *)
+(** Reviewers see the answer, public links and media descriptions. The
+    Discord channel, upload body, filename, stored file identifier and
+    playback URL stay with the adapter. *)
 type part
 
 val embed : Discord_rest_client.embed -> part

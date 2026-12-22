@@ -1388,9 +1388,9 @@ let test_one_review_before_the_whole_reply () =
   match reviews with
   | [draft, []] ->
     List.iter (fun word -> check bool word true (contains draft word))
-      [ answer; "Chart"; "Quarterly totals" ];
+      [ answer; "Chart"; "Quarterly totals"; "https://example.org/hidden?sig=[REDACTED]" ];
     List.iter (fun word -> check bool word false (contains draft word))
-      [ "old link"; "early draft"; "private-work"; "private-link"; "example.org" ]
+      [ "old link"; "early draft"; "private-work"; "private-link" ]
   | _ -> fail "expected one review before any Discord request"
 ;;
 
@@ -1487,11 +1487,50 @@ let test_review_cancellation_propagates () =
   | _ -> fail "adapter swallowed cancellation of the review"
 ;;
 
+let test_review_link_and_image () =
+  let module E = Masc.Keeper_chat_events in
+  let link = E.Link_block
+    { url = "https://docs.example.org/work?d=project"
+    ; title = "Project"; description = None
+    ; image = Some "https://img.example.org/map.png?token=private-map" }
+  in
+  let private_image = E.Image_block
+    { url = "https://files.example.org/api/v1/media/private-id"; caption = Some "Overview" }
+  in
+  let media_ref = "https://private.example.org/upload.png?signature=private-source" in
+  let generated = E.Agent_core_media_delta
+    { index = 0; media_type = "image/png"; media_ref
+    ; source_type = Agent_core.Types.Base64_kind
+    ; response = { response_generation = 0; response_scope = 0 } }
+  in
+  let _, reviews, _, _ =
+    run_reviewed (fun ~draft:_ -> Error "held")
+      [ reply_started; link; private_image; generated; reply_details ("Map " ^ media_ref); run_finished ]
+  in
+  match reviews with
+  | [draft, []] ->
+    List.iter (fun value -> check bool value true (contains draft value))
+      [ "https://docs.example.org/work?d=project"; "https://img.example.org/map.png?token=[REDACTED]" ];
+    List.iter (fun value -> check bool value false (contains draft value))
+      [ "private-map"; "files.example.org"; "private-id"; "private.example.org"; "private-source" ]
+  | _ -> fail "expected the link and image to be reviewed in one draft"
+;;
+
 let test_review_masks_confidential_text () =
   let module E = Masc.Keeper_chat_events in
   let id = Attachment_store.id_prefix ^ String.make 64 'd' in
   let other = Attachment_store.id_prefix ^ String.make 64 'e' in
-  let msg = "Result " ^ id ^ " " ^ other ^ " https://example.org/a?signature=secret-query\nAuthorization: Bearer secret-header" in
+  let alias = String.make 64 'f' in
+  let msg =
+    "Result " ^ id ^ " " ^ other ^ " ![[media:" ^ alias ^ "|chart]] "
+    ^ "https://example.org/a?signature=secret-query&d=visible "
+    ^ "<https://person:secret-pass@news.example.org/report?%73ig=signed-value|the report> "
+    ^ "https://single-user@outside.example.org/x?client_secret=private-client&topic=public "
+    ^ "file:///private-file attachment://private-upload.png "
+    ^ "https://masc.example.org/api/v1/attachments/private-download "
+    ^ "https://masc.example.org/api%2Fv1%2Fvoice/audio/private-clip "
+    ^ "/api/v1/media/private-media\nAuthorization: Bearer secret-header"
+  in
   let _, reviews, sent, _ =
     run_reviewed (fun ~draft:_ -> Error "held")
       [reply_started; E.Attachment_emitted { attachment_id = id; role = Attachment_user
@@ -1501,8 +1540,15 @@ let test_review_masks_confidential_text () =
   match reviews with
   | [draft, []] ->
     check bool "review has the answer" true (contains draft "Result");
+    check bool "the media label remains" true (contains draft "chart");
     List.iter (fun secret -> check bool "no private values" false (contains draft secret))
-      [id; other; "secret-query"; "secret-header"]
+      [ id; other; alias; "secret-query"; "secret-header"; "person"; "secret-pass"
+      ; "single-user"; "signed-value"; "private-client"; "private-file"; "private-upload"
+      ; "masc.example.org"; "private-download"; "private-clip"; "private-media" ];
+    List.iter (fun visible -> check bool visible true (contains draft visible))
+      [ "https://example.org/a?signature=[REDACTED]&d=visible"
+      ; "<https://news.example.org/report?sig=[REDACTED]|the report>"
+      ; "https://outside.example.org/x?client_secret=[REDACTED]&topic=public" ]
   | _ -> fail "expected the selected answer once"
 ;;
 
@@ -1516,6 +1562,7 @@ let () =
         ; test_case "no second notice after an unconfirmed write" `Quick test_review_notice_unconfirmed
         ; test_case "review standalone media" `Quick test_review_sees_safe_media_without_text
         ; test_case "review cancellation propagates" `Quick test_review_cancellation_propagates
+        ; test_case "show public destinations" `Quick test_review_link_and_image
         ; test_case "omit private values" `Quick test_review_masks_confidential_text
         ] )
     ; ( "streaming-redaction"

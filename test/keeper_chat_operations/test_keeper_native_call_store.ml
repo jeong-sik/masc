@@ -52,6 +52,27 @@ let disposition recovery = {Agent.outcome=Agent.Terminal_failed; recovery}
 let terminal store operation recovery =
   commit store operation (Native.Terminal {call_id; disposition=disposition recovery})
 
+(* [get] projects the leader onto its members. Read each failed row itself. *)
+let check_failures store ~kind ~issue ids =
+  let stored (operation : Operation.t) =
+    match operation.state with
+    | Operation.Failed {failure; _} ->
+      check string "failure kind" (Operation.failure_kind_to_string kind)
+        (Operation.failure_kind_to_string failure.kind);
+      check (option string) "stored issue" (Option.map Connector_notice.to_wire issue)
+        (Option.map Connector_notice.to_wire failure.issue);
+      Operation.Operation_id.to_string operation.operation_id
+    | _ -> fail "expected a failed operation"
+  in
+  check (list string) "failed operations" (List.map Operation.Operation_id.to_string ids)
+    (List.map stored (Store.list_failed store |> ok))
+
+let check_restart_receipts test =
+  List.iter (fun (recovery, issue) -> with_store (test recovery issue))
+    [ Agent.Retire, None
+    ; Agent.Operator_repair_required Agent.Effect_outcome_unknown, Some Connector_laws.Check_effect
+    ]
+
 let test_startup_defers_active_until_journal_observed () = with_store @@ fun _path store operation ->
   let call = make_call operation in
   bind store operation call;
@@ -112,22 +133,21 @@ let test_restart_observation_rejects_duplicate_identity () = with_store @@ fun _
   check bool "duplicate identity cannot change the original request" true
     (original = (Store.get store operation_id |> ok))
 
-let test_journal_terminal_gates_active_restart () = with_store @@ fun path store operation ->
+let test_journal_terminal_gates_active_restart () =
+  check_restart_receipts @@ fun recovery issue path store operation ->
   bind store operation (make_call operation);
   with_reopened path store @@ fun reopened ->
   let gated = Store.settle_running_without_executor_with_journal_terminal
-    ~observations:(List.map (fun observed -> observed, Ok (Some (disposition Agent.Retire)))
+    ~observations:(List.map (fun observed -> observed, Ok (Some (disposition recovery)))
       (Store.running_native_calls reopened |> ok))
     ~cause:Store.After_process_restart reopened ~now:4. |> ok in
   check int "a journal terminal is interrupted at boot" 1 (List.length gated);
   check bool "the journal disposition is recorded on the receipt" true
     (match read reopened with
-     | Native.Terminal_unacknowledged (_, {Agent.outcome=Agent.Terminal_failed; recovery=Agent.Retire; _}) -> true
-     | Native.No_native_call | Native.Active _ | Native.Terminal_unacknowledged _ -> false);
+     | Native.Terminal_unacknowledged (_, actual) -> actual = disposition recovery
+     | Native.No_native_call | Native.Active _ -> false);
   check bool "a gated call is never dispatched" true (Option.is_none (Store.claim_next reopened ~now:5. |> ok));
-  (match Store.get reopened operation_id |> ok with
-   | Some {Operation.state=Operation.Failed {failure={kind=Operation.Interrupted_by_restart; _}; _}; _} -> ()
-   | _ -> fail "a gated journal terminal settled differently")
+  check_failures reopened ~kind:Operation.Interrupted_by_restart ~issue [operation_id]
 
 let test_journal_gate_keeps_a_resumable_active_restart () = with_store @@ fun path store operation ->
   bind store operation (make_call operation);
@@ -155,9 +175,8 @@ let test_journal_gate_read_failure_ends_the_operation () = with_store @@ fun pat
      | Native.Terminal_unacknowledged (_, disposition) -> disposition = Native.unknown_effect_disposition
      | Native.No_native_call | Native.Active _ -> false);
   check bool "the unread call is never dispatched" true (Option.is_none (Store.claim_next reopened ~now:5. |> ok));
-  (match Store.get reopened operation_id |> ok with
-   | Some {Operation.state=Operation.Failed {failure={kind=Operation.Interrupted_by_restart; _}; _}; _} -> ()
-   | _ -> fail "an unreadable journal settled differently");
+  check_failures reopened ~kind:Operation.Interrupted_by_restart
+    ~issue:(Some Connector_laws.Check_effect) [operation_id];
   check int "no Active call is left for the next start" 0
     (List.length (Store.active_native_calls reopened |> ok))
 
@@ -196,21 +215,24 @@ let test_active_restart_preserves_seed_and_exact_identity () = with_store @@ fun
   check bool "latest checkpoint retained" true (Keeper_checkpoint_ref.equal call.checkpoint (checkpoint 2));
   commit reopened resumed (Native.Bind {observed=before; call})
 
-let test_terminal_restart_never_dispatches () = with_store @@ fun path store operation ->
+let test_terminal_restart_never_dispatches () =
+  check_restart_receipts @@ fun recovery issue path store operation ->
   bind store operation (make_call operation);
-  terminal store operation Agent.Retire;
+  terminal store operation recovery;
   let before = read store in
   with_reopened path store @@ fun reopened ->
   check int "terminal call lacks an Owner receipt" 1 (List.length (Store.settle_running_without_executor ~cause:Store.After_process_restart reopened ~now:4. |> ok));
   check bool "terminal journal never dispatched" true (Option.is_none (Store.claim_next reopened ~now:5. |> ok));
   check bool "terminal evidence survives" true (Native.equal_state before (read reopened));
-  (match Store.get reopened operation_id |> ok with
-   | Some {Operation.state=Operation.Failed {failure={kind=Operation.Interrupted_by_restart; _}; _}; _} -> ()
-   | _ -> fail "terminal call inferred completion instead of interruption");
+  check_failures reopened ~kind:Operation.Interrupted_by_restart ~issue [operation_id];
   match Store.inspect_outstanding ~path |> ok with
   | Store.Stored_operations {semantic_executions=[]; _} -> ()
   | Store.Stored_operations _ | Store.Missing_store ->
     fail "the settled execution was still outstanding"
+
+let test_restart_without_native_call () = with_store @@ fun _path store _operation ->
+  ignore (Store.settle_running_without_executor ~cause:Store.After_process_restart store ~now:4. |> ok);
+  check_failures store ~kind:Operation.Interrupted_by_restart ~issue:None [operation_id]
 
 let test_unknown_effect_survives_failure_and_rejects_retry () = with_store @@ fun path store operation ->
   bind store operation (make_call operation);
@@ -218,12 +240,25 @@ let test_unknown_effect_survives_failure_and_rejects_retry () = with_store @@ fu
   let observed = read store in
   rejected "unknown effect replaced" (mutate store operation (Native.Bind {observed; call=make_call ~id:next_call_id operation}));
   rejected "unknown effect completed" (Store.succeed_running store ~now:4. ~operation_id ~outcome_ref:"not-evidence");
+  Store.For_testing.fail_next_commit Store.For_testing.Fail_after_commit;
   ignore (Store.fail_running store ~now:4. ~operation_id ~kind:Operation.Turn_exception
-    ~detail:"effect outcome unknown" ~outcome_ref:None |> ok);
+    ~detail:"interrupted" ~outcome_ref:None |> ok);
   check bool "failure retains unknown disposition" true (Native.equal_state observed (read store));
   with_reopened path store @@ fun reopened ->
   check bool "unknown persists across reopen" true (Native.equal_state observed (read reopened));
+  check_failures reopened ~kind:Operation.Turn_exception ~issue:(Some Connector_laws.Check_effect) [operation_id];
   check bool "failed operation is not replayed" true (Option.is_none (Store.claim_next reopened ~now:5. |> ok))
+
+let test_native_failure_preserves_stronger_evidence () =
+  List.iter (fun (issue, expected) -> with_store @@ fun _path store operation ->
+    bind store operation (make_call operation);
+    terminal store operation (Agent.Operator_repair_required Agent.Effect_outcome_unknown);
+    ignore (Store.fail_running ~issue store ~now:4. ~operation_id ~kind:Operation.Turn_exception
+      ~detail:"interrupted" ~outcome_ref:None |> ok);
+    check_failures store ~kind:Operation.Turn_exception ~issue:(Some expected) [operation_id])
+    [ Connector_laws.Explain Connector_laws.Timeout, Connector_laws.Check_effect
+    ; Connector_laws.Already_done, Connector_laws.Already_done
+    ]
 
 let test_retired_replacement_is_atomic_and_normal_receipt_acknowledges () = with_store @@ fun _path store operation ->
   bind store operation (make_call operation);
@@ -278,8 +313,8 @@ let test_completed_history_keeps_every_call_after_reopen () = with_store @@ fun 
       (List.length (Keeper_semantic_execution.checkpoint_references execution))
   | Ok None | Error _ -> fail "completed execution is unavailable"
 
-let test_batch_history_uses_the_stored_execution_leader () =
-  let directory = Filename.temp_dir "native-batch-history" "" in
+let with_native_batch f =
+  let directory = Filename.temp_dir "native-batch" "" in
   let path = Filename.concat directory Store.database_file in
   let store = Store.open_or_create ~path |> ok in
   Fun.protect ~finally:(fun () -> ignore (Store.close store : (unit, Store.error) result)) (fun () ->
@@ -291,15 +326,19 @@ let test_batch_history_uses_the_stored_execution_leader () =
       | Some operation -> operation | None -> fail "batch was not claimed" in
     let call = make_call operation in
     bind store operation call;
-    terminal store operation Agent.Retire;
-    ignore (Store.succeed_running store ~now:4. ~operation_id ~outcome_ref:"batch-accepted" |> ok);
-    match Store.inspect_native_history ~path ~operation_id:member |> ok with
-    | Some history ->
-      check bool "member resolves to the original execution" true
-        (Operation.Operation_id.equal operation_id history.execution_operation_id);
-      check bool "member gets the leader's call, not an empty sibling history" true
-        (List.equal Native.equal_history_ref [Native.history_ref call] history.calls)
-    | None -> fail "batch store disappeared")
+    f path store operation member call)
+
+let test_batch_history_uses_the_stored_execution_leader () =
+  with_native_batch @@ fun path store operation member call ->
+  terminal store operation Agent.Retire;
+  ignore (Store.succeed_running store ~now:4. ~operation_id ~outcome_ref:"batch-accepted" |> ok);
+  match Store.inspect_native_history ~path ~operation_id:member |> ok with
+  | Some history ->
+    check bool "member resolves to the original execution" true
+      (Operation.Operation_id.equal operation_id history.execution_operation_id);
+    check bool "member gets the leader's call, not an empty sibling history" true
+      (List.equal Native.equal_history_ref [Native.history_ref call] history.calls)
+  | None -> fail "batch store disappeared"
 
 let test_history_uses_the_native_bind_transaction () = with_store @@ fun _path store operation ->
   let call = make_call operation in
@@ -371,6 +410,31 @@ let fixture_statement db query f =
   let stmt = Sqlite3.prepare db query in
   Fun.protect ~finally:(fun () -> check bool "fixture statement finalized" true
       (Sqlite3.finalize stmt = Sqlite3.Rc.OK)) (fun () -> f stmt)
+
+let test_store_recovery_closes_and_classifies_the_batch_atomically () =
+  with_native_batch @@ fun path store _operation member call ->
+  Store.close store |> ok;
+  sqlite_fixture path (fun db ->
+    Sqlite3.Rc.check (Sqlite3.exec db "ALTER TABLE operations DROP COLUMN failure_issue"));
+  let recovered = Store.open_existing ~path |> ok in
+  Fun.protect ~finally:(fun () -> Store.close recovered |> ok) @@ fun () ->
+  let settle () = Store.settle_running_without_executor recovered ~cause:Store.After_store_recovery ~now:4. in
+  Store.For_testing.fail_next_commit Store.For_testing.Fail_before_commit;
+  (match settle () with
+   | Error (Store.Store_unavailable _) -> ()
+   | Error error -> fail (Store.error_to_string error)
+   | Ok _ -> fail "rolled-back outage settlement was acknowledged");
+  check bool "rollback keeps the active call" true (Native.equal_state (Native.Active call) (read recovered));
+  check int "rollback fails no member" 0 (List.length (Store.list_failed recovered |> ok));
+  check int "rollback releases nothing" 0 (List.length (Store.take_released_checkpoints recovered));
+  (match settle () |> ok with
+   | [{Operation.state=Operation.Running _; operation_id=id; _}] when Operation.Operation_id.equal id operation_id -> ()
+   | _ -> fail "outage settlement lost the original running leader");
+  with_reopened path recovered @@ fun reopened ->
+  check bool "the closed call and failures survive reopen" true
+    (Native.equal_state (Native.Terminal_unacknowledged (call, Native.unknown_effect_disposition)) (read reopened));
+  check_failures reopened ~kind:Operation.Store_unavailable
+    ~issue:(Some Connector_laws.Check_effect) [operation_id; member]
 
 let scope_key id = Yojson.Safe.to_string (Scope.to_json id)
 
@@ -503,8 +567,8 @@ let test_settling_an_active_call_is_a_precondition_not_corruption () = with_stor
   check bool "refusals keep the active call" true (Native.equal_state before (read store));
   terminal store operation Agent.Retire;
   (match settle_failed store ~now:5. with
-   | Ok {Operation.state=Operation.Failed _; _} -> ()
-   | Ok _ | Error _ -> fail "the recorded disposition did not release settlement")
+   | Ok {Operation.state=Operation.Failed {failure={issue=None; _}; _}; _} -> ()
+   | Ok _ | Error _ -> fail "retirement did not allow an unclassified failure")
 
 let test_unknown_effect_receipt_lets_the_operation_fail_but_not_complete () = with_store @@ fun _path store operation ->
   bind store operation (make_call operation);
@@ -518,8 +582,8 @@ let test_unknown_effect_receipt_lets_the_operation_fail_but_not_complete () = wi
    | Error Store.Native_call_unsettled -> ()
    | Ok _ | Error _ -> fail "an unknown effect resumed through another continuation");
   (match settle_failed store ~now:5. with
-   | Ok {Operation.state=Operation.Failed _; _} -> ()
-   | Ok _ | Error _ -> fail "an unknown effect could not fail the operation");
+   | Ok {Operation.state=Operation.Failed {failure={issue=Some Connector_laws.Check_effect; _}; _}; _} -> ()
+   | Ok _ | Error _ -> fail "the failure did not report the unknown effect");
   (match read store with
    | Native.Terminal_unacknowledged (_, {Agent.recovery=Agent.Operator_repair_required Agent.Effect_outcome_unknown; _}) -> ()
    | Native.No_native_call | Native.Active _ | Native.Terminal_unacknowledged _ ->
@@ -1049,6 +1113,9 @@ let () = run "native-call-owner-store" ["input ownership", [
   test_case "active calls cover Running and requeued operations" `Quick
     test_active_calls_cover_running_and_requeued_operations;
   test_case "terminal restart keeps its receipt without dispatch" `Quick test_terminal_restart_never_dispatches;
+  test_case "restart without a native call leaves the failure unclassified" `Quick test_restart_without_native_call;
+  test_case "store recovery closes the call and classifies the batch atomically" `Quick
+    test_store_recovery_closes_and_classifies_the_batch_atomically;
   test_case "a journal terminal is interrupted at boot instead of requeued" `Quick test_journal_terminal_gates_active_restart;
   test_case "startup preserves Active Running until the journal is observed" `Quick test_startup_defers_active_until_journal_observed;
   test_case "restart observation refuses a changed call and revision" `Quick test_restart_observation_rejects_changed_call;
@@ -1058,6 +1125,7 @@ let () = run "native-call-owner-store" ["input ownership", [
   test_case "an unreadable journal ends the operation as an unknown effect" `Quick
     test_journal_gate_read_failure_ends_the_operation;
   test_case "unknown effect survives settlement and rejects retry" `Quick test_unknown_effect_survives_failure_and_rejects_retry;
+  test_case "native failure preserves stronger evidence" `Quick test_native_failure_preserves_stronger_evidence;
   test_case "settling an active call is a precondition, not corruption" `Quick test_settling_an_active_call_is_a_precondition_not_corruption;
   test_case "unknown-effect receipt lets the operation fail but not complete" `Quick test_unknown_effect_receipt_lets_the_operation_fail_but_not_complete;
   test_case "cancelling a requeued operation closes its Active call" `Quick

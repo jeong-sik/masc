@@ -401,8 +401,10 @@ val fail_running
   -> detail:string
   -> outcome_ref:string option
   -> (Operation.t, error) result
-(** Commit [issue], when supplied, with the failure of this operation and all
-    members of the same batch. Omission stores an unclassified failure.
+(** Commit the failure and its issue for this operation and every batch
+    member. The transaction reads the native receipt. An unknown effect
+    requires [Check_effect] unless [issue] already proves [Already_done].
+    Otherwise the supplied issue is preserved, including [None].
     In a v3 store without the issue column, the first classified failure adds
     that column in the same transaction. Older binaries validate the original
     table definition exactly and will refuse the extended store. *)
@@ -624,8 +626,10 @@ val settle_running_without_executor_with_journal_terminal :
     {!Keeper_native_call.unknown_effect_disposition} and fails the operation
     as Interrupted_by_restart: nothing read whether the call ended or what it
     did, so it is not run again. After_store_recovery retains its
-    unknown-effect policy. The ungated wrapper above keeps its original
-    immediate requeue contract. *)
+    unknown-effect policy. A new or previously recorded unknown-effect
+    receipt commits [Check_effect] with the failure of the whole batch.
+    A retired or absent call leaves the interruption unclassified.
+    The ungated wrapper above keeps its original immediate requeue contract. *)
 val error_to_string : error -> string
 
 module For_testing : sig

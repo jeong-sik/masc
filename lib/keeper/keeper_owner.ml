@@ -2227,8 +2227,7 @@ let start_impl
           | Some { state = Running _ | Succeeded _ | Failed _ | Cancelled _; _ }
           | None -> false)
     in
-    let fail_running_operation ~operation_id ~kind ~detail ~outcome_ref ~issue ~unresolved =
-      let issue = Connector_laws.settlement_issue issue unresolved in
+    let fail_running_operation ~operation_id ~kind ~detail ~outcome_ref ~issue =
       run_operation_command t ~label:"fail running Keeper chat operation" (fun () ->
         Chat_operation_store.fail_running
           ?issue t.operation_store
@@ -2370,7 +2369,7 @@ let start_impl
                recorded. *)
             fail_running_operation ~operation_id ~kind:Chat_operation.Turn_invariant
               ~detail:native_call_unknown_effect_success_detail
-              ~issue:None ~unresolved:true ~outcome_ref:(Some outcome_ref))
+              ~issue:None ~outcome_ref:(Some outcome_ref))
       | Some operation_id, Operation_failed { kind; detail; outcome_ref; issue } ->
         let preparation = match preparation_wait with
           | None -> Ok None
@@ -2407,11 +2406,10 @@ let start_impl
               "keeper_owner: operation %s left Running with an active native call after a reported failure; restart will resume it"
               (Chat_operation.Operation_id.to_string operation_id);
             Ok ()
-          | Native_call_settleable ->
-            fail_running_operation ~operation_id ~kind ~detail ~outcome_ref ~issue ~unresolved:false
+          | Native_call_settleable
           | Native_call_effect_unknown
           | Native_call_closed_without_disposition ->
-            fail_running_operation ~operation_id ~kind ~detail ~outcome_ref ~issue ~unresolved:true))
+            fail_running_operation ~operation_id ~kind ~detail ~outcome_ref ~issue))
     in
     (* Owner-fiber-local, like every value below that only the command loop
        reads and writes. [parked_autonomous] is the autonomous turn the Owner

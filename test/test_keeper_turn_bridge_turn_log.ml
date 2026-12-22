@@ -148,22 +148,22 @@ let history base_path =
     ~base_dir:(Keeper_fs.session_store_path_for_base_path base_path)
 ;;
 
-let ask history n =
+let ask ?text history n =
   Keeper_context_runtime.persist_message
     ~keeper_name
     ~turn_ref:(turn n)
     ~source:Keeper_types_support.Direct_user
     history
-    (Agent_core.Types.user_msg (Printf.sprintf "ask %d" n))
+    (Agent_core.Types.user_msg (Option.value text ~default:(Printf.sprintf "ask %d" n)))
 ;;
 
-let reply history n =
+let reply ?text history n =
   Keeper_context_runtime.persist_message
     ~keeper_name
     ~turn_ref:(turn n)
     ~source:Keeper_types_support.Direct_assistant
     history
-    (Agent_core.Types.assistant_msg (Printf.sprintf "reply %d" n))
+    (Agent_core.Types.assistant_msg (Option.value text ~default:(Printf.sprintf "reply %d" n)))
 ;;
 
 let answered ?session base_path n =
@@ -332,8 +332,8 @@ let test_counted_reset =
 ;;
 
 (* A turn that used tools is handed over as it was said: what was asked, then
-   the reply with the tools under it. The tools of a turn that never replied
-   come after what was asked. *)
+   the replies, with the tools under the last one. The tools of a turn that
+   never replied come after all that was asked. *)
 let test_a_turn_with_tools_keeps_its_order =
   with_workspace
   @@ fun base_path ->
@@ -370,6 +370,17 @@ let test_a_turn_with_tools_keeps_its_order =
   use_a_tool 3;
   answered base_path 3;
   close_turn base_path 3 Turn_log.Errored;
+  ask history 4;
+  reply history 4;
+  use_a_tool 4;
+  reply ~text:"last reply 4" history 4;
+  answered base_path 4;
+  close_turn base_path 4 Turn_log.Completed;
+  ask history 5;
+  ask ~text:"ask 5 again" history 5;
+  use_a_tool 5;
+  answered base_path 5;
+  close_turn base_path 5 Turn_log.Errored;
   match bridged base_path ~existing_messages:[] with
   | Error error -> fail (Bridge.bridge_load_error_to_string error)
   | Ok messages ->
@@ -382,6 +393,12 @@ let test_a_turn_with_tools_keeps_its_order =
       ; "assistant", [ note 2 ]
       ; "user", [ "[Official-client turn]" ]
       ; "assistant", [ note 3 ]
+      ; "user", [ "ask 4" ]
+      ; "assistant", [ "reply 4" ]
+      ; "assistant", [ "last reply 4"; note 4 ]
+      ; "user", [ "ask 5" ]
+      ; "user", [ "ask 5 again" ]
+      ; "assistant", [ note 5 ]
       ]
       (List.map said messages)
 ;;

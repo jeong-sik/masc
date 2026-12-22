@@ -11,9 +11,26 @@ type authorized =
   ; caller : Auth_gate.authenticated
   }
 
-val make_fields :
+type artifact_view
+(** One [PublishedArtifact], the same on every path to it. *)
+
+val require_human_member : authorized -> (unit, Gql_field_error.t) result
+(** The check both root fields make after their permission row. *)
+
+val load_published_artifact :
+  authorized -> string -> artifact_view Graphql_node_ref.loaded
+(** One artifact by its id. [Hidden] when there is none, [Failed] when its
+    record cannot be read. The caller must have passed the row of
+    [Query.publishedArtifact] and {!require_human_member}. *)
+
+type 'ctx bundle =
+  { query_fields : ('ctx, unit) Gql_field_error.Schema.field list
+  ; artifact_typ : ('ctx, artifact_view option) Gql_field_error.Schema.typ
+  }
+
+val make_bundle :
   authorize:('ctx -> parent:string -> field:string -> (authorized, Gql_field_error.t) result) ->
-  ('ctx, unit) Gql_field_error.Schema.field list
+  'ctx bundle
 (** Builds [Query.publishedArtifacts] and [Query.publishedArtifact] once with
     the schema.
     - Enforces [CanReadState] via [authorize] and restricts both reads to active

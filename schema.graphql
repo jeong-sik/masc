@@ -6319,7 +6319,8 @@ enum ProviderUsageUtilizationUnit {
   CREDIT_OVERAGE
 }
 
-type PublishedArtifact {
+type PublishedArtifact implements Node {
+  id: ID!
   artifactId: String!
   url: String!
   latestRevision: PublishedArtifactRevision!

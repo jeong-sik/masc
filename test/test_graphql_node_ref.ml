@@ -30,7 +30,8 @@ let describe (node_ref : Graphql_node_ref.node_ref) =
     | Keeper_tool_approval id
     | Wiki_page id
     | Attachment id
-    | Repository id -> id
+    | Repository id
+    | Published_artifact id -> id
     | Keeper_group group -> Keeper_group_ref.to_field group
     | Board (Post id) -> Board_types.Post_id.to_string id
     | Board (Comment id) -> Board_types.Comment_id.to_string id
@@ -46,6 +47,7 @@ let node_ref =
     (fun ppf node_ref -> Format.pp_print_string ppf (describe node_ref))
     ( = )
 
+let an_artifact_id = "artifact-" ^ String.make 32 'a'
 let an_attachment_id = "att_" ^ String.make 64 'a'
 
 (* One object of every Node type, with the text its global id decodes to. *)
@@ -67,6 +69,7 @@ let written_ids : (Graphql_node_ref.node_ref * string) list =
     ; (Board (Sub_board (sub_board_id "sb-1")), "BoardSubBoard:sb-1")
     ; (Attachment an_attachment_id, "Attachment:" ^ an_attachment_id)
     ; (Repository "masc", "Repository:masc")
+    ; (Published_artifact an_artifact_id, "PublishedArtifact:" ^ an_artifact_id)
     ; ( Keeper_ask { keeper_name = "alpha"; ask_id = "ask_01" }
       , "KeeperAsk:alpha/ask_01" )
     ; ( Lane_addon (Ask { declaration_id = "radio"; ask_id = "req-1" })

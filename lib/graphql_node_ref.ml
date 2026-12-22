@@ -14,6 +14,7 @@ type node_type =
   | Lane_addon_ask_node
   | Attachment_node
   | Repository_node
+  | Published_artifact_node
 [@@deriving enumerate]
 
 let type_name = function
@@ -32,6 +33,7 @@ let type_name = function
   | Lane_addon_ask_node -> "LaneAddonAsk"
   | Attachment_node -> "Attachment"
   | Repository_node -> "Repository"
+  | Published_artifact_node -> "PublishedArtifact"
 
 module Keeper_group_ref = struct
   type t =
@@ -82,6 +84,7 @@ type node_ref =
   | Lane_addon of lane_addon
   | Attachment of string
   | Repository of string
+  | Published_artifact of string
 
 let type_of_ref = function
   | Goal _ -> Goal_node
@@ -99,6 +102,7 @@ let type_of_ref = function
   | Lane_addon (Ask _) -> Lane_addon_ask_node
   | Attachment _ -> Attachment_node
   | Repository _ -> Repository_node
+  | Published_artifact _ -> Published_artifact_node
 
 (* A field of two columns. Each column is written as one RFC 3986 path segment,
    which holds no ['/'], so the ['/'] between them is the only one. *)
@@ -123,7 +127,8 @@ let field_of_ref = function
   | Keeper_tool_approval id
   | Wiki_page id
   | Attachment id
-  | Repository id -> id
+  | Repository id
+  | Published_artifact id -> id
   | Keeper_group group -> Keeper_group_ref.to_field group
   | Board (Post id) -> Board_types.Post_id.to_string id
   | Board (Comment id) -> Board_types.Comment_id.to_string id
@@ -175,6 +180,9 @@ let ref_of_field node_type field =
       Option.map (fun (_sha256 : string) -> Attachment field)
         (Result.to_option (Attachment_store.parse_id field))
   | Repository_node -> Some (Repository field)
+  | Published_artifact_node ->
+      if Published_artifact.valid_id field then Some (Published_artifact field)
+      else None
 
 let node_type_of_name name =
   List.find_opt

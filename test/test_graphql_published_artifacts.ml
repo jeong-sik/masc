@@ -105,7 +105,22 @@ let publish_fixture ~base_path ?id ?expected_revision ?(format = "markdown")
   in
   store_ok ("publish " ^ title) (S.publish ~base_path ~author:"keeper-doc" req)
 
+let service_caller () : Auth_gate.authenticated =
+  { Auth_gate.principal =
+      Authz_types.Principal.Service
+        (id_or_fail "svc_id"
+           (Authz_types.Service_id.of_string "svc-artifact-reader"))
+  ; binding =
+      Auth_gate.Service_credential
+        (id_or_fail "svc_cred"
+           (Authz_types.Service_credential_id.of_string "svc-cred-1"))
+  ; pat_binding = Authz_types.Pat_binding.Not_pat
+  ; role = Masc_domain.Worker
+  ; narrowing = Auth.Unnarrowed
+  }
+
 let test_field_permissions_narrowing_player_and_service_denial () =
+  let service = service_caller () in
   with_workspace @@ fun ~base_path:_ ~config ->
   List.iter
     (fun field_name ->
@@ -138,20 +153,6 @@ let test_field_permissions_narrowing_player_and_service_denial () =
   let player =
     { (Masc_test_deps.operator_caller ()) with
       Auth_gate.role = Masc_domain.Player
-    ; narrowing = Auth.Unnarrowed
-    }
-  in
-  let service : Auth_gate.authenticated =
-    { Auth_gate.principal =
-        Authz_types.Principal.Service
-          (id_or_fail "svc_id"
-             (Authz_types.Service_id.of_string "svc-artifact-reader"))
-    ; binding =
-        Auth_gate.Service_credential
-          (id_or_fail "svc_cred"
-             (Authz_types.Service_credential_id.of_string "svc-cred-1"))
-    ; pat_binding = Authz_types.Pat_binding.Not_pat
-    ; role = Masc_domain.Worker
     ; narrowing = Auth.Unnarrowed
     }
   in
@@ -509,8 +510,22 @@ let test_workspace_preconditions_error_unions_and_unavailable_withholding () =
     "artifact store unavailable"
     (worker_unavail |> member "message" |> to_string)
 
-(* Reads one artifact through the listing and through publishedArtifact with
-   each revision argument in [reads], and checks it is the same
+let read_node ~config ?caller ~fields artifact_id =
+  exec_ok ~config ?caller
+    ~variables_json:
+      (`Assoc
+         [ ( "id"
+           , `String Graphql_node_ref.(encode (Published_artifact artifact_id)) )
+         ])
+    (Printf.sprintf
+       {|query Q($id: ID!) { node(id: $id) { ... on PublishedArtifact { %s } } }|}
+       fields)
+
+let node_of json =
+  Yojson.Safe.Util.(json |> member "data" |> member "node")
+
+(* Reads one artifact through the listing, through [node(id:)] and through
+   publishedArtifact with each revision argument in [reads], and checks it is the same
    PublishedArtifact on every path (RFC every-entity-is-a-node §3.2 row 2).
    Its latestRevision and selectedRevision equal the document's revisions
    entry for the same revision, body preview included. *)
@@ -520,7 +535,7 @@ let check_published_artifact_paths ~config ~artifact_id ~latest reads =
     {|revision title summary format author createdAt body { sha256 bytes mime preview } taskId goalId|}
   in
   let artifact_fields =
-    Printf.sprintf {|artifactId url latestRevision { %s }|} revision_fields
+    Printf.sprintf {|id artifactId url latestRevision { %s }|} revision_fields
   in
   let revision_numbered n document =
     match
@@ -549,6 +564,11 @@ let check_published_artifact_paths ~config ~artifact_id ~latest reads =
     | Some a -> a
     | None -> Alcotest.failf "artifact %s is not listed" artifact_id
   in
+  let node = read_node ~config ~fields:artifact_fields artifact_id in
+  Alcotest.(check (list string)) "node: no error" [] (error_messages node);
+  Alcotest.(check string) "node: the listing's PublishedArtifact"
+    (Yojson.Safe.to_string listed)
+    (Yojson.Safe.to_string (node_of node));
   let listed_latest = listed |> member "latestRevision" in
   Alcotest.(check int) "the listed latest revision" latest
     (listed_latest |> member "revision" |> to_int);
@@ -622,6 +642,32 @@ let test_published_artifact_without_its_latest_body () =
   check_published_artifact_paths ~config ~artifact_id ~latest:2
     [ ("revision 1", ", revision: 1", 1) ]
 
+(* [node(id:)] refuses whom publishedArtifact refuses, and fails on a record it
+   cannot read with the words a member may see. *)
+let test_artifact_node_refusal_and_failure () =
+  with_workspace @@ fun ~base_path ~config ->
+  let artifact_id, _ = publish_two_revisions ~base_path in
+  let read caller = read_node ~config ~caller ~fields:"artifactId" artifact_id in
+  let check label messages json =
+    Alcotest.(check (list string)) label messages (error_messages json);
+    Alcotest.(check bool) (label ^ ": null") true (node_of json = `Null)
+  in
+  check "a service credential is refused"
+    [ "service and player credentials do not read member artifacts" ]
+    (read (service_caller ()));
+  write_file
+    (Filename.concat
+       (Filename.concat (Workspace.masc_dir config) S.dirname)
+       (artifact_id ^ ".json"))
+    "{corrupt";
+  let worker =
+    { (Masc_test_deps.operator_caller ()) with
+      Auth_gate.role = Masc_domain.Worker
+    }
+  in
+  check "a damaged record is an error" [ "artifact store unavailable" ]
+    (read worker)
+
 let () =
   Alcotest.run "GraphQL published artifacts (B2f)"
     [ ( "published_artifacts"
@@ -642,5 +688,7 @@ let () =
         ; Alcotest.test_case
             "PublishedArtifact without its latest body"
             `Quick test_published_artifact_without_its_latest_body
+        ; Alcotest.test_case "a PublishedArtifact Node refuses and fails as its root"
+            `Quick test_artifact_node_refusal_and_failure
         ] )
     ]

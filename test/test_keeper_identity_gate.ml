@@ -203,6 +203,26 @@ let execute ?post ?(invocation = invocation ()) ?(accepts_image_input = false) ?
   in
   Agent_core.Base.Tool.execute ~invocation tool arguments
 
+let test_the_providers_read_only_word_only_orders_calls () =
+  let config = Masc.Workspace.default_config (temp_base ()) in
+  let schedule read_only =
+    let tool =
+      Gate.agent_tool ~config ~meta:(meta ())
+        ~inline_ceiling_bytes:(fun () -> Common.max_tool_result_wire_bytes)
+        { (offered "getJiraIssue") with read_only }
+    in
+    let input = `Assoc [] in
+    Agent_core.Tool.execution_mode tool ~input, Agent_core.Tool.call_effect tool input
+  in
+  let open Agent_core in
+  check Alcotest.bool "marked reads overlap, and may still have an effect" true
+    (schedule (Some true) = (Tool_contract.Concurrent, Tool.Effect_possible));
+  List.iter
+    (fun read_only ->
+      check Alcotest.bool "any other call runs alone" true
+        (schedule read_only = (Tool_contract.Serial, Tool.Effect_possible)))
+    [ Some false; None ]
+
 (* An explicitly allowed external call still needs a bounded transport. *)
 let test_without_a_clock_the_call_is_refused_not_unbounded () =
   let base_path = temp_base () in
@@ -1644,6 +1664,8 @@ let () =
             test_a_declared_write_defers_durably;
           Alcotest.test_case "a provider read-only hint cannot bypass the Gate" `Quick
             test_the_providers_read_only_word_does_not_bypass_gate;
+          Alcotest.test_case "a provider read-only hint only orders calls" `Quick
+            test_the_providers_read_only_word_only_orders_calls;
           Alcotest.test_case "changed modern catalog stops the call" `Quick
             test_changed_modern_catalog_does_not_send_the_tool_call;
           Alcotest.test_case "approved legacy replay sends exact call once" `Quick

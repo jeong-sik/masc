@@ -356,6 +356,17 @@ let account_of_call (offered : Keeper_identity_tools.offered_tool) arguments =
          parameter names)
 ;;
 
+(* Reads of one message go to the service together. The hint decides only the
+   order: a service that marks a write as a read gets its calls overlapped, and
+   nothing else follows from its word. Each call still asks the Gate, and the
+   effect stays undeclared, so a failed call is not taken for one that changed
+   nothing. *)
+let schedule_of_offered (offered : Keeper_identity_tools.offered_tool) =
+  match offered.read_only with
+  | Some true -> Some (Agent_core.Tool.ordinary_descriptor Agent_core.Tool_contract.Concurrent)
+  | Some false | None -> None
+;;
+
 let agent_tool
       ?transports
       ?(accepts_image_input = false)
@@ -500,6 +511,7 @@ let agent_tool
           | Error _ as failed -> failed))
   in
   Agent_core.Base.Tool.of_schema
+    ?descriptor:(schedule_of_offered offered)
     offered.Keeper_identity_tools.schema
     (fun env arguments ->
       match Agent_core.Tool.Execution_env.invocation env with

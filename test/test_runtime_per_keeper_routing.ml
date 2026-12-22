@@ -863,7 +863,11 @@ let test_step_whose_thinking_request_admission_refuses_is_refused_at_load () =
   | Error
       (Runtime_config_error.Orders_refused
          [ Runtime_config_error.Step_refused
-             { order; index; step = _; fault = Runtime_config_error.Request_refused _ }
+             { place = Runtime_schema.Order order
+             ; index
+             ; step = _
+             ; fault = Runtime_config_error.Request_refused _
+             }
          ]) ->
     Alcotest.(check (pair string int)) "the refused step" ("effortless", 0) (order, index)
   | Error failure ->

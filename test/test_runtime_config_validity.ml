@@ -4408,7 +4408,11 @@ let test_operator_own_anthropic_without_policy_still_refuses_explicit_thinking (
       | Error
           (Runtime_config_error.Orders_refused
              [ Runtime_config_error.Step_refused
-                 { order; index; fault = Runtime_config_error.Request_refused _; _ }
+                 { place = Runtime_schema.Order order
+                 ; index
+                 ; step = _
+                 ; fault = Runtime_config_error.Request_refused _
+                 }
              ]) ->
         check (pair string int) "a step that asks for thinking is refused at load"
           ("main", 0) (order, index)

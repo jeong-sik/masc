@@ -1,12 +1,18 @@
 module Schema = Gql_field_error.Schema
 module View = Models_view
 module Accounts = Models_account_view
+module Connect = Models_connect_view
 module Effort = Llm_provider.Reasoning_effort
 module Usage = Runtime_provider_usage_window
 
 type settings =
   { generated_at : string
   ; view : Models_view.t
+  }
+
+type 'ctx types =
+  { settings : ('ctx, settings option) Schema.typ
+  ; connections : ('ctx, Connect.t option) Schema.typ
   }
 
 type service_kind =
@@ -77,11 +83,56 @@ let job_lack_name : View.job_lack -> string = function
   | Able_account -> "ABLE_ACCOUNT"
 ;;
 
+type found_source =
+  | Own_login
+  | Kept_login
+  | Environment
+  | Local_server
+[@@deriving enumerate]
+
+let found_source : Connect.source -> found_source = function
+  | Own_login -> Own_login
+  | Kept_login _ -> Kept_login
+  | Environment _ -> Environment
+  | Local_server -> Local_server
+;;
+
+let found_source_name = function
+  | Own_login -> "OWN_LOGIN"
+  | Kept_login -> "KEPT_LOGIN"
+  | Environment -> "ENVIRONMENT"
+  | Local_server -> "LOCAL_SERVER"
+;;
+
+type connect_by =
+  | Login
+  | Terminal
+  | Key
+  | Address
+  | Open
+[@@deriving enumerate]
+
+let connect_by : Connect.by -> connect_by = function
+  | Login -> Login
+  | Terminal _ -> Terminal
+  | Key -> Key
+  | Address -> Address
+  | Nothing -> Open
+;;
+
+let connect_by_name = function
+  | Login -> "LOGIN"
+  | Terminal -> "TERMINAL"
+  | Key -> "KEY"
+  | Address -> "ADDRESS"
+  | Open -> "OPEN"
+;;
+
 let enum name name_of all =
   Schema.enum name ~values:(List.map (fun v -> Schema.enum_value (name_of v) ~value:v) all)
 ;;
 
-let settings_type ~standing ~failed_attempt =
+let types ~standing ~failed_attempt =
   let req typ = Schema.non_null typ in
   let all typ = req (Schema.list (req typ)) in
   let field name typ resolve = Schema.field name ~typ ~args:[] ~resolve:(fun _ v -> resolve v) in
@@ -199,6 +250,7 @@ let settings_type ~standing ~failed_attempt =
         ; field "observedAt" (req float) (fun (usage : Accounts.usage) -> usage.observed_at)
         ]
   in
+  let billing_type = enum "ModelBilling" billing_name Accounts.all_of_billing in
   let account_type =
     Schema.obj "ModelAccount"
       ~fields:
@@ -206,10 +258,7 @@ let settings_type ~standing ~failed_attempt =
         ; field "label" (req string) (fun (account : Accounts.account) -> account.label)
         ; field "place" int (fun (account : Accounts.account) -> account.place)
         ; field "enabled" (req bool) (fun (account : Accounts.account) -> account.enabled)
-        ; field
-            "billing"
-            (req (enum "ModelBilling" billing_name Accounts.all_of_billing))
-            (fun (account : Accounts.account) -> account.billing)
+        ; field "billing" (req billing_type) (fun (account : Accounts.account) -> account.billing)
         ; field "login" string (fun (account : Accounts.account) -> account.login)
         ; field "sameLoginAs" (all string) (fun (account : Accounts.account) ->
             account.same_login_as)
@@ -301,19 +350,83 @@ let settings_type ~standing ~failed_attempt =
         ]
   in
   let revision = Runtime.config_source_revision_to_string in
-  Schema.obj "ModelSettings"
-    ~fields:
-      [ field "generatedAt" (req string) (fun settings -> settings.generated_at)
-      ; field "revision" (req string) (fun settings -> revision settings.view.revision)
-      ; field "changedRevision" string (fun settings ->
-          Option.map revision settings.view.changed_revision)
-      ; field "contextCap" int (fun settings -> settings.view.context_cap)
-      ; field "defaultOrder" string (fun settings -> settings.view.default_order)
-      ; field "spareOrder" string (fun settings -> settings.view.spare_order)
-      ; field "orders" (all order_type) (fun settings -> settings.view.orders)
-      ; field "services" (all service_type) (fun settings -> settings.view.services)
-      ; field "keepers" (all keeper_type) (fun settings -> settings.view.keepers)
-      ; field "jobs" (all job_type) (fun settings -> settings.view.jobs)
-      ; field "media" (all media_seat_type) (fun settings -> settings.view.media)
-      ]
+  let settings =
+    Schema.obj "ModelSettings"
+      ~fields:
+        [ field "generatedAt" (req string) (fun settings -> settings.generated_at)
+        ; field "revision" (req string) (fun settings -> revision settings.view.revision)
+        ; field "changedRevision" string (fun settings ->
+            Option.map revision settings.view.changed_revision)
+        ; field "contextCap" int (fun settings -> settings.view.context_cap)
+        ; field "defaultOrder" string (fun settings -> settings.view.default_order)
+        ; field "spareOrder" string (fun settings -> settings.view.spare_order)
+        ; field "orders" (all order_type) (fun settings -> settings.view.orders)
+        ; field "services" (all service_type) (fun settings -> settings.view.services)
+        ; field "keepers" (all keeper_type) (fun settings -> settings.view.keepers)
+        ; field "jobs" (all job_type) (fun settings -> settings.view.jobs)
+        ; field "media" (all media_seat_type) (fun settings -> settings.view.media)
+        ]
+  in
+  let found_type =
+    Schema.obj "ModelFoundAccount"
+      ~fields:
+        [ field "service" (req string) (fun (found : Connect.found) ->
+            Runtime_service.name found.service.service)
+        ; field "label" (req string) (fun (found : Connect.found) -> found.service.label)
+        ; field
+            "source"
+            (req (enum "ModelFoundSource" found_source_name all_of_found_source))
+            (fun (found : Connect.found) -> found_source found.source)
+        ; field "keptLogin" string (fun (found : Connect.found) ->
+            match found.source with
+            | Kept_login account -> Some account
+            | Own_login | Environment _ | Local_server -> None)
+        ; field "variable" string (fun (found : Connect.found) ->
+            match found.source with
+            | Environment variable -> Some variable
+            | Own_login | Kept_login _ | Local_server -> None)
+        ; field "login" string (fun (found : Connect.found) ->
+            Option.map Runtime_account_email.to_string found.login)
+        ; field "sameLoginAs" (all string) (fun (found : Connect.found) -> found.same_login_as)
+        ]
+  in
+  let suggestion_type =
+    Schema.obj "ModelSuggestion"
+      ~fields:
+        [ field "model" (req string) (fun (step : Runtime_model_services.first_step) -> step.model)
+        ; field "effort" string (fun (step : Runtime_model_services.first_step) ->
+            Option.map Effort.to_string step.effort)
+        ]
+  in
+  let connectable_type =
+    Schema.obj "ModelConnectableService"
+      ~fields:
+        [ field "service" string (fun (row : Connect.connectable) ->
+            Option.map Runtime_service.name row.service)
+        ; field "label" (req string) (fun (row : Connect.connectable) -> row.label)
+        ; field "billing" (req billing_type) (fun (row : Connect.connectable) -> row.billing)
+        ; field
+            "by"
+            (req (enum "ModelConnectBy" connect_by_name all_of_connect_by))
+            (fun (row : Connect.connectable) -> connect_by row.by)
+        ; field "command" string (fun (row : Connect.connectable) ->
+            match row.by with
+            | Terminal command -> Some command
+            | Login | Key | Address | Nothing -> None)
+        ; field "installed" bool (fun (row : Connect.connectable) -> row.installed)
+        ; field "page" string (fun (row : Connect.connectable) -> row.page)
+        ; field "connected" (req int) (fun (row : Connect.connectable) -> row.connected)
+        ; field "takesAnother" (req bool) (fun (row : Connect.connectable) -> row.takes_another)
+        ; field "suggested" suggestion_type (fun (row : Connect.connectable) -> row.suggested)
+        ; field "offers" (all offer_type) (fun (row : Connect.connectable) -> row.offers)
+        ]
+  in
+  let connections =
+    Schema.obj "ModelConnections"
+      ~fields:
+        [ field "found" (all found_type) (fun (view : Connect.t) -> view.found)
+        ; field "services" (all connectable_type) (fun (view : Connect.t) -> view.services)
+        ]
+  in
+  { settings; connections }
 ;;

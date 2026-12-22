@@ -68,6 +68,12 @@ let of_service : Runtime_service.t -> client option = function
   | Acp Antigravity -> Some Antigravity_acp
   | Acp (Muse_code | Grok_build) | Http _ -> None
 
+let official_client : Runtime_service.t -> Runtime_official_cli_install.client option = function
+  | Codex -> Some Codex
+  | Claude_code -> Some Claude
+  | Acp driver -> Some (Runtime_acp_client.install_client_of_driver driver)
+  | Http _ -> None
+
 type operator_refusal = Inherited_home | Unsupported_connection
 
 let operator_account ~declared client =

@@ -1,0 +1,233 @@
+module Accounts = Models_account_view
+module Client = Runtime_setup_login_client
+module Discovery = Runtime_model_discovery
+module Email = Runtime_account_email
+module Homes = Runtime_unused_account_homes
+module Install = Runtime_official_cli_install
+module New_account = Runtime_new_account
+module Services = Runtime_model_services
+
+type source =
+  | Own_login
+  | Kept_login of string
+  | Environment of string
+  | Local_server
+
+type found =
+  { service : Services.t
+  ; source : source
+  ; login : Email.t option
+  ; same_login_as : string list
+  }
+
+type by =
+  | Login
+  | Terminal of string
+  | Key
+  | Address
+  | Nothing
+
+type connectable =
+  { service : Runtime_service.t option
+  ; label : string
+  ; billing : Accounts.billing
+  ; by : by
+  ; installed : bool option
+  ; page : string option
+  ; connected : int
+  ; takes_another : bool
+  ; suggested : Services.first_step option
+  ; offers : Runtime_model_offers.t list
+  }
+
+type t =
+  { found : found list
+  ; services : connectable list
+  }
+
+let is_installed client = Option.is_some (Install.executable client)
+
+(* --- What is here already --- *)
+
+(* The account a way in would make, unless the file has it. *)
+let account_of config (service : Services.t) entry =
+  match New_account.of_service config service ~label:None entry with
+  | Error detail ->
+    Log.Runtime.warn "no account of %s to offer: %s" service.label detail;
+    None
+  | Ok account ->
+    if Option.is_some (New_account.connected_already config account)
+    then None
+    else Some (New_account.provider account)
+;;
+
+let signed_in logins service source ({ email; login; plan = _ } : Email.account) =
+  { service
+  ; source
+  ; login = Some email
+  ; same_login_as = Option.fold login ~none:[] ~some:(Accounts.signed_in_as logins)
+  }
+;;
+
+(* A client that keeps its login where masc cannot read it is only known to be
+   installed. *)
+let own_login config logins (service : Services.t) =
+  match Client.official_client service.service with
+  | Some client when is_installed client ->
+    Option.bind (account_of config service Unstated) (fun account ->
+      match Accounts.logins [ account ] with
+      | [ (_, Ok login) ] -> Some (signed_in logins service Own_login login)
+      | [] | (_, (Ok _ | Error _)) :: _ -> None)
+  | Some _ | None -> None
+;;
+
+let service_of_home : Runtime_account_home_layout.client -> Runtime_service.t = function
+  | Codex_home -> Codex
+  | Claude_home -> Claude_code
+;;
+
+let kept_logins ~base_path config logins =
+  match
+    Homes.list
+      ~runtime_root:(Common.masc_dir_from_base_path ~base_path)
+      ~declared:(Homes.declared config)
+  with
+  | Error detail ->
+    Log.Runtime.warn "the logins kept on this computer could not be read: %s" detail;
+    []
+  | Ok homes ->
+    List.filter_map
+      (fun ({ client; account_id; home; modified = _ } : Homes.entry) ->
+         let name = service_of_home client in
+         match
+           Services.find name, Client.official_client name, Email.read_home client ~account_home:home
+         with
+         | Some service, Some installer, Ok login when is_installed installer ->
+           Some (signed_in logins service (Kept_login account_id) login)
+         | (Some _ | None), (Some _ | None), (Ok _ | Error _) -> None)
+      homes
+;;
+
+(* A variable two services read says nothing of which one its key is for: the
+   first of the list has it. *)
+let keys config services =
+  let first_of_its_variable variable (service : Services.t) =
+    List.find_map
+      (fun (other : Services.t) ->
+         match other.way with
+         | Key { variable = read; _ } when String.equal read variable -> Some other.service
+         | Key _ | Login | Open -> None)
+      services
+    |> Option.fold ~none:false ~some:(Runtime_service.equal service.service)
+  in
+  List.filter_map
+    (fun (service : Services.t) ->
+       match service.way with
+       | Key { variable; _ } when first_of_its_variable variable service ->
+         (match Runtime_credential_selection.resolve_explicit (Env variable) with
+          | Error (_ : string) -> None
+          | Ok (_ : Llm_provider.Secret.t) ->
+            account_of config service (Key_variable variable)
+            |> Option.map (fun (_ : Runtime_schema.provider) ->
+              { service; source = Environment variable; login = None; same_login_as = [] }))
+       | Key _ | Login | Open -> None)
+    services
+;;
+
+let answers account =
+  match Eio_context.get_net_opt (), Discovery.connection_of_provider account with
+  | Some net, Ok connection ->
+    Eio.Switch.run (fun sw -> Result.is_ok (Discovery.list_models ~sw ~net connection))
+  | Some _, Error _ | None, (Ok _ | Error _) -> false
+;;
+
+let local_server config (service : Services.t) =
+  match service.way with
+  | Login | Key _ -> None
+  | Open ->
+    Option.bind (account_of config service Unstated) (fun account ->
+      if answers account
+      then Some { service; source = Local_server; login = None; same_login_as = [] }
+      else None)
+;;
+
+(* --- What can be connected --- *)
+
+let accounts_of (config : Runtime_schema.config) answers_for =
+  List.length
+    (List.filter
+       (fun account -> answers_for (Runtime_schema.service_of_provider account))
+       config.providers)
+;;
+
+let connectable (config : Runtime_schema.config) snapshot (row : Services.t) =
+  let client = Client.official_client row.service in
+  let stated =
+    List.find_opt
+      (fun (service : Runtime_schema.service) -> Runtime_service.equal service.name row.service)
+      config.orders.services
+    |> Option.value
+         ~default:
+           { Runtime_schema.name = row.service; accounts = Nobody; start = Fixed; models = [] }
+  in
+  { service = Some row.service
+  ; label = row.label
+  ; billing =
+      (match row.way with
+       | Login | Key { billing = Subscription; _ } -> Subscription
+       | Key { billing = Per_use; _ } -> Api_key
+       | Open -> Local)
+  ; by =
+      (match row.way, client with
+       | Login, Some client when Option.is_none (Client.of_service row.service) ->
+         Terminal (String.concat " " (Install.name client :: Client.login_arguments client))
+       | Login, (Some _ | None) -> Login
+       | Key _, (Some _ | None) -> Key
+       | Open, (Some _ | None) -> Nothing)
+  ; installed = Option.map is_installed client
+  ; page =
+      (match row.way with
+       | Login -> Option.map Install.source_url client
+       | Key { page; _ } -> Some page
+       | Open -> None)
+  ; connected = accounts_of config (Runtime_service.equal row.service)
+  ; takes_another =
+      (match row.way, row.service with
+       (* What connects without a question connects once: the one login of an ACP
+          client, the server at its usual address. *)
+       | Open, _ | Login, Acp _ -> Option.is_some (account_of config row Unstated)
+       | Login, (Claude_code | Codex | Http _) | Key _, _ -> true)
+  ; suggested = row.first_step
+  ; offers = Runtime_model_offers.of_service snapshot stated
+  }
+;;
+
+let own_server config =
+  { service = None
+  ; label = "A server of your own"
+  ; billing = Local
+  ; by = Address
+  ; installed = None
+  ; page = None
+  ; connected = accounts_of config (fun service -> not (Accounts.in_catalog service))
+  ; takes_another = true
+  ; suggested = None
+  ; offers = []
+  }
+;;
+
+let load ~base_path (config : Runtime_schema.config) =
+  let { Services.services; own_server = _ } = Services.shipped () in
+  let snapshot = Llm_provider.Catalog_snapshot.current () in
+  let here, listed =
+    Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+      let logins = Accounts.logins config.providers in
+      ( List.filter_map (own_login config logins) services
+        @ kept_logins ~base_path config logins
+        @ keys config services
+      , List.map (connectable config snapshot) services ))
+  in
+  { found = here @ List.filter_map (local_server config) services
+  ; services = listed @ [ own_server config ]
+  }
+;;

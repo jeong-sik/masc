@@ -698,12 +698,14 @@ let append_private_jsonl_durable_locked_with_expected_end_offset_with_io
                   in
                   let validation =
                     Result.bind (validate_binding ()) (fun () ->
-                      Unix.fchmod fd 0o600;
+                      io.before_sync_parent dir;
                       fsync_parent_directory dir;
                       (* See Unix.lseek: only the file-position side effect is required. *)
                       ignore (Unix.lseek fd 0 Unix.SEEK_SET : int);
                       lock_whole_file fd;
                       Result.bind (validate_binding ()) (fun () ->
+                        (* A waiting append must not change the lock holder's ctime. *)
+                        Unix.fchmod fd 0o600;
                         let original_length = Unix.lseek fd 0 Unix.SEEK_END in
                         match validate_first_row with
                         | None -> Ok original_length

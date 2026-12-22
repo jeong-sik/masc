@@ -2064,6 +2064,24 @@ let test_busy_private_file_keeps_its_metadata () =
   | _ -> fail "confirmation failed after release"
 ;;
 
+let test_append_rechecks_binding_before_chmod () =
+  let original = "one\n" in
+  with_temp_jsonl original @@ fun path ->
+  let alias = path ^ ".alias" in
+  Fun.protect ~finally:(fun () -> remove_if_present alias) @@ fun () ->
+  Unix.chmod path 0o700;
+  (* Change the binding between open and lock, without depending on timing. *)
+  let io : Fs_compat.private_jsonl_transaction_io_for_testing =
+    { before_sync_parent = (fun _ -> Unix.link path alias); close_fd = Unix.close }
+  in
+  (match Fs_compat.append_private_jsonl_durable_locked_at_end_offset_with_io_for_testing
+           ~io path ~expected_end_offset:(String.length original) "two\n" with
+   | Fs_compat.Private_file_failed (Fs_compat.Existing_jsonl_refused _) -> ()
+   | _ -> fail "append accepted a new alias while waiting for its lock");
+  check int "unowned permissions unchanged" 0o700 ((Unix.stat alias).st_perm land 0o777);
+  check string "unowned rows unchanged" original (Fs_compat.load_file alias)
+;;
+
 let test_private_jsonl_observed_append_matches_locked_bytes () =
   List.iter (fun original ->
     with_temp_jsonl original @@ fun path ->
@@ -2504,6 +2522,10 @@ let () =
             "a busy private file keeps the lock holder's metadata"
             `Quick
             test_busy_private_file_keeps_its_metadata
+        ; test_case
+            "private JSONL append rechecks the locked file before chmod"
+            `Quick
+            test_append_rechecks_binding_before_chmod
         ; test_case
             "private JSONL append respects execution context"
             `Quick

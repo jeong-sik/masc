@@ -341,19 +341,32 @@ let competing_rename_keeps_the_newer_primary () =
     check bool "late settlement keeps the already decoded newer primary" true
       (Option.fold ~none:false ~some:(( == ) latest) !newer))
 
+let initialization_observes_external_removal () =
+  with_workspace (fun _env config ->
+    let path = Workspace_utils.state_path config in
+    check bool "initialized before rename" true (Workspace_utils.is_initialized config);
+    Sys.rename path (path ^ ".saved");
+    check bool "immediately absent" false (Workspace_utils.is_initialized config))
+
+let initialization_observes_external_publication () =
+  with_workspace (fun _env config ->
+    let path = Workspace_utils.state_path config in
+    Sys.rename path (path ^ ".saved");
+    check bool "absent before publish" false (Workspace_utils.is_initialized config);
+    Sys.rename (path ^ ".saved") path;
+    check bool "immediately present" true (Workspace_utils.is_initialized config))
+
 let initialization_gate_uses_the_selected_backend () =
   with_workspace (fun _env filesystem ->
     let empty_memory, _ = memory_config filesystem in
     let initialized_memory, backend = memory_config filesystem in
     put_memory initialized_memory backend (Workspace_utils.state_path filesystem) "{}";
-    Workspace_utils.invalidate_initialized_cache ();
     check bool "filesystem is initialized" true (Workspace_utils.is_initialized filesystem);
     check bool "empty memory is not initialized after filesystem" false
       (Workspace_utils.is_initialized empty_memory);
     (match Workspace_utils.ensure_initialized empty_memory with
      | () -> fail "empty memory passed the initialization gate"
      | exception Workspace_utils.Not_initialized -> ());
-    Workspace_utils.invalidate_initialized_cache ();
     check bool "empty memory remains uninitialized" false (Workspace_utils.is_initialized empty_memory);
     check bool "filesystem is initialized after memory" true (Workspace_utils.is_initialized filesystem);
     check bool "second memory instance is initialized" true (Workspace_utils.is_initialized initialized_memory);
@@ -378,5 +391,8 @@ let () =
           prepared_reads_follow_the_cached_filesystem_snapshot
       ]
     ; "initialization",
-      [ test_case "gate follows the selected backend" `Quick initialization_gate_uses_the_selected_backend ]
+      [ test_case "gate follows the selected backend" `Quick initialization_gate_uses_the_selected_backend
+      ; test_case "external removal" `Quick initialization_observes_external_removal
+      ; test_case "external publication" `Quick initialization_observes_external_publication
+      ]
     ]

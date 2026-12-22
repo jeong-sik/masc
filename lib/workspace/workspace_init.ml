@@ -195,7 +195,6 @@ let seed_state_if_missing config =
   with_file_lock config path (fun () ->
     match
       commit_under_held_lease config path (fun () ->
-        invalidate_initialized_cache ();
         if is_initialized config then `Existing
         else if require_known_presence path (document_presence config path) then
           raise
@@ -221,7 +220,6 @@ let traces_dirname = "traces"
     initialized, the server's boot path, it raises a message counter that
     fell behind the filed messages. *)
 let init config ~agent_name =
-  invalidate_initialized_cache ();
   refuse_cold_memory_over_local_documents config;
   List.iter
     mkdir_p
@@ -247,7 +245,6 @@ let init config ~agent_name =
     Workspace_bootstrap.reconcile_message_seq config (state_path config);
     "MASC already initialized."
   | `Seeded mirror_error ->
-    invalidate_initialized_cache ();
     let result =
       match mirror_error with
       | None -> "MASC workspace created!"
@@ -267,6 +264,5 @@ let reset config =
   then "MASC not initialized. Nothing to reset."
   else (
     Fs_compat.remove_tree (masc_dir config);
-    invalidate_initialized_cache ();
     Printf.sprintf "MASC workspace reset! (.masc/ deleted at %s)" config.base_path)
 ;;

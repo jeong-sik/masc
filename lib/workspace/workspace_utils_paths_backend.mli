@@ -144,14 +144,9 @@ val list_dir : config -> string -> string list
 
 (** {1 Initialization check} *)
 
-(** [true] iff the selected backend has an initialized workspace
-    (state.json present). Filesystem checks use a 1-second TTL cache;
-    Memory checks read their own backend without that cache. *)
+(** Presence of [state.json] on the selected backend at this check.
+    A separate read determines whether the document is usable. *)
 val is_initialized : config -> bool
-
-(** Invalidate the is_initialized cache. Call when workspace state
-    changes (init, reset, cleanup). *)
-val invalidate_initialized_cache : unit -> unit
 
 (** Monotonic counter bumped on every in-process write to [state.json]
     (bootstrap reconcile, init seed, and [Workspace_state.write_state])

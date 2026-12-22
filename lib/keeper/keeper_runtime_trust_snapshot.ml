@@ -526,7 +526,8 @@ let latest_causal_event_summary ~observed_at_unix ~meta ~turn
       [ Option.bind latest_tool_call tool_call_timeline_event
       ; Option.bind latest_approval_audit approval_event_timeline_event
       ]
-  |> sort_timeline_events ~completed_turn:(turn_events turn) ?latest_tool_call
+  |> sort_timeline_events ~completed_turn:(turn_events turn)
+       ~tool_calls:(Option.to_list latest_tool_call)
   |> fun events -> latest_causal_event_of ~blocker_event (`List events)
 
 let approval_audit_rows_or_fail = function
@@ -730,7 +731,7 @@ let timeline_limit = 12
 
 let causal_timeline_json ~observed_at_unix ~recent_tool_call_rows
     ~recent_approval_audit_rows ~recent_transition_rows ~meta
-    ~turn ~latest_tool_call ~runtime_blocker ~next_human_action
+    ~turn ~runtime_blocker ~next_human_action
     ~pending_approval_projection =
   let tool_events =
     List.filter_map tool_call_timeline_event (List.rev recent_tool_call_rows)
@@ -767,7 +768,7 @@ let causal_timeline_json ~observed_at_unix ~recent_tool_call_rows
      fields, so the presentation is never an event identifier. *)
   tool_events @ approval_events @ transition_events
   @ blocker_events @ live_pending_events @ approval_queue_state_events
-  |> sort_timeline_events ~completed_turn:(turn_events turn) ?latest_tool_call
+  |> sort_timeline_events ~completed_turn:(turn_events turn) ~tool_calls:recent_tool_call_rows
   |> take timeline_limit
   |> fun items -> `List items
 
@@ -833,7 +834,7 @@ let snapshot_json_of_raw ~(meta : keeper_meta) (raw : raw_snapshot) =
       ~recent_tool_call_rows
       ~recent_approval_audit_rows:raw.recent_approval_audit_rows
       ~recent_transition_rows:raw.recent_transition_rows ~meta
-      ~turn:observations.turn ~latest_tool_call:observations.latest_tool_call
+      ~turn:observations.turn
       ~runtime_blocker:observations.runtime_blocker
       ~next_human_action:trust_model.next_human_action
       ~pending_approval_projection:observations.pending_approval_projection

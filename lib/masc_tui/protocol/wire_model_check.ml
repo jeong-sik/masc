@@ -29,19 +29,32 @@ let ( let* ) = Result.bind
 let path = "/api/v1/runtime/models/check"
 let body steps : Yojson.Safe.t = `Assoc [ ("steps", Wire_models_write.steps_json steps) ]
 
-(* The server has more of these, and says each of them in its message. *)
-let silence = function
-  | "client_not_started" -> Client_missing
-  | "client_not_authenticated" -> Signed_out
-  | "provider_auth_refused" -> Not_allowed
-  | "missing_credential" | "invalid_credential" | "key_refused" -> Key_refused
-  | "quota_exhausted" | "rate_limited" -> Used_up
-  | "model_not_found" -> No_such_model
-  | "provider_unreachable" -> Unreachable
-  | "timed_out" -> Timed_out
-  | "tool_not_called" | "tool_result_not_consumed" -> Tools_unused
-  | "check_not_started" -> Not_started
-  | _ -> Unnamed
+(* The server's word when it could not begin to ask, so nothing was verified and
+   {!Runtime_verification_contract} has no code for it. *)
+let not_started = "check_not_started"
+
+let silence said =
+  match Runtime_verification_contract.find_code said with
+  | Some Client_not_started -> Client_missing
+  | Some Client_not_authenticated -> Signed_out
+  | Some Provider_auth_refused -> Not_allowed
+  | Some (Missing_credential | Invalid_credential | Key_refused) -> Key_refused
+  | Some (Quota_exhausted | Rate_limited) -> Used_up
+  | Some Model_not_found -> No_such_model
+  | Some Provider_unreachable -> Unreachable
+  | Some Timed_out -> Timed_out
+  | Some (Tool_not_called | Tool_result_not_consumed) -> Tools_unused
+  | Some
+      ( Unsupported_runtime
+      | Tools_not_declared
+      | Invalid_configuration
+      | Account_not_authorized
+      | Provider_overloaded
+      | Provider_rejected
+      | Empty_response
+      | Model_unreported ) ->
+      Unnamed
+  | None -> if String.equal said not_started then Not_started else Unnamed
 
 let outcome json =
   let* answered = required_bool_field json "answered" in

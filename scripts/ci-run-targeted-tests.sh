@@ -62,6 +62,10 @@ IFS=',' read -r -a requested <<< "${TARGET_SUITES}"
 requested_count=0
 for suite in ${requested[@]+"${requested[@]}"}; do
   suite="${suite// /}"
+  # One spelling per path, so add_alias sees ./test/x and test//x as test/x.
+  while [[ "${suite}" == ./* ]]; do suite="${suite#./}"; done
+  while [[ "${suite}" == */./* ]]; do suite="${suite/\/.\///}"; done
+  while [[ "${suite}" == *//* ]]; do suite="${suite/\/\///}"; done
   [ -n "${suite}" ] || continue
   requested_count=$((requested_count + 1))
   # A suite that is a script under a dune alias rather than an
@@ -288,6 +292,17 @@ run_batch() {
     esac
   done
 }
+# remove_shard_executables clears _build/default/test. A selected suite outside
+# it (packages/, tools/) has its executable elsewhere: drop this batch's own.
+remove_outside_test_dir() {
+  local i exe
+  [ "${keep_list_listed}" = yes ] || return 0
+  for (( i = $1; i < $2; i++ )); do
+    exe="${alias_exes[$i]}"
+    case "${exe}" in ''|test/*) continue ;; esac
+    grep -qxF "${exe##*/}" "${kept_executables_file}" || rm -f -- "_build/default/${exe}"
+  done
+}
 if [ -z "${batch_size}" ]; then
   run_batch 0 "${#aliases[@]}"
 else
@@ -311,7 +326,10 @@ else
     run_batch "${first}" "${past}"
     # Nothing builds after the last batch, so its executables can stay.
     if [ "$(( batch + 1 ))" -lt "${batches}" ]; then
-      remove_shard_executables 2>&1 | tee -a "${CI_TEST_LOG_FILE}"
+      # A failed removal costs disk, not verdicts: the next batch still runs.
+      { remove_shard_executables && remove_outside_test_dir "${first}" "${past}"; } 2>&1 \
+        | tee -a "${CI_TEST_LOG_FILE}" \
+        || log "[targeted] WARN - ${shard_tag}: removing executables failed"
     fi
   done
   rm -f "${kept_executables_file}"

@@ -1021,14 +1021,15 @@ let test_combined_figure_lengths () =
 let test_table_upload_is_part_of_answer () =
   let module Rest = Discord_rest_client in
   let body = "| A | B |\n| --- | --- |\n| " ^ String.make Rest.message_content_limit 'x' ^ " | 1 |" in
-  let run ~upload ~expected_answer =
-    let receipts = ref [] in
+  let run ?release_reply ~upload ~expected_answer notices =
+    let receipts = ref [] and posts = ref [] and uploads = ref 0 in
     let result =
-      run_adapter ~post_message:(fun ~nonce:_ ~content:_ -> fail "no draft")
+      run_adapter ?release_reply ~post_message:(fun ~nonce:_ ~content:_ -> fail "no draft")
         ~edit_message:(fun ~message_id:_ ~content:_ -> fail "no edit")
-        ~send_message:(fun ~content:_ -> Ok ())
+        ~send_message:(fun ~content -> posts := content :: !posts; Ok ())
         ~send_embed:(fun ~reply_to_message_id:_ _ -> Error (Rest.Network "optional embed"))
         ~send_files:(fun ~reply_to_message_id:_ ~files:(file, rest) ->
+          incr uploads;
           check (list string) "the body goes in this upload" [ "text/plain" ]
             (List.map Rest.upload_media_type (file :: rest));
           upload)
@@ -1038,14 +1039,24 @@ let test_table_upload_is_part_of_answer () =
         ; reply_finished ]
     in
     check_single_network_error "first rich failure is reported" "optional embed" result;
+    check int "the table is uploaded once" 1 !uploads;
+    (match List.rev !posts with
+     | summary :: rest ->
+       check bool "the post is a summary" true (contains summary "A · B (1)");
+       check (list string) "only a permitted notice follows the summary" notices rest
+     | [] -> fail "missing summary");
     match !receipts with
     | [ (has_answer, outcome) ] ->
       check bool "only the full answer names the turn" expected_answer has_answer;
       check bool "the visible receipt follows the table upload" true (outcome = upload)
     | _ -> fail "expected one visible reply receipt"
   in
-  run ~upload:(Error (Rest.Network "table upload failed")) ~expected_answer:false;
-  run ~upload:(Ok ()) ~expected_answer:true
+  let lost = Error (Rest.Network "private upload detail") in
+  let refused = Error (Rest.Http_status { request_id = "files"; code = 403; body_bytes = 0 }) in
+  run ~upload:lost ~expected_answer:false ["전송 여부를 확인하지 못한 첨부 파일이 있습니다."];
+  run ~upload:refused ~expected_answer:false ["전송되지 않은 첨부 파일이 있습니다."];
+  run ~release_reply:(fun ~draft:_ -> Ok ()) ~upload:lost ~expected_answer:false [];
+  run ~upload:(Ok ()) ~expected_answer:true []
 ;;
 
 let test_chart_delivery_uses_the_settled_answer () =

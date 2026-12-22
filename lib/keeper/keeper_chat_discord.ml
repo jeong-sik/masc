@@ -315,7 +315,7 @@ let adapter_loop_with_transport ?reply_to_message_id ~events ~post_message
     payload := fresh_payload ();
     media_disposition := Reply_media.Omit_media
   in
-  let flush_payload ~writes ~body =
+  let flush_payload ~writes =
     let write = function
       | Rich.Embed embed -> finally_write (fun () -> send_embed ~reply_to_message_id embed)
       | Refused error -> Error error
@@ -332,17 +332,19 @@ let adapter_loop_with_transport ?reply_to_message_id ~events ~post_message
       | Error error as outcome ->
         match item with
         | Rich.Embed _ -> combine_delivery_results result outcome, missing, tables
-        | Upload (Table_in_upload, _, _) ->
-          combine_delivery_results result outcome, missing, combine_delivery_results tables outcome
         | Refused _ -> result, Reply_media.missing missing Not_sent error, tables
-        | Upload (Complete_text, _, _) ->
+        | Upload (coverage, _, _) ->
           let evidence =
             if Option.is_none send_files || Discord_rest_client.rejected_before_effect error
             then Reply_media.Not_sent else Unconfirmed in
-          result, Reply_media.missing missing evidence error, tables)
+          let missing = Reply_media.missing missing evidence error in
+          match coverage with
+          | Complete_text -> result, missing, tables
+          | Table_in_upload ->
+            combine_delivery_results result outcome, missing, combine_delivery_results tables outcome)
       (Ok (), None, Ok ()) writes
     in
-    writes <> [], Reply_media.settle_files ~body ~tell:send_reply missing result, tables
+    writes <> [], result, missing, tables
   in
   let tool_trail = ref (Keeper_chat_tool_trail.for_channel ()) in
   let activity_error_logged = ref false in
@@ -602,24 +604,27 @@ let adapter_loop_with_transport ?reply_to_message_id ~events ~post_message
         in
         let send_released () =
           let text_result = terminal_step () in
-          let sent_rich, rich_delivery, table_delivery =
+          let sent_rich, rich_delivery, missing, table_delivery =
             match !media_disposition with
-            | Reply_media.Omit_media -> false, Ok (), Ok ()
-            | Include_media when visible && Result.is_error text_result -> false, Ok (), Ok ()
+            | Reply_media.Omit_media -> false, Ok (), None, Ok ()
+            | Include_media when visible && Result.is_error text_result -> false, Ok (), None, Ok ()
             | Include_media ->
               if not reviewing then add_embeds ();
-              flush_payload ~writes:(Lazy.force writes) ~body:visible
+              flush_payload ~writes:(Lazy.force writes)
           in
-          let final_result = combine_delivery_results text_result rich_delivery in
-          on_send_result final_result;
           let answer_result = combine_delivery_results text_result table_delivery in
           let answer =
             match answer_result with
             | Ok () -> Keeper_chat_reply_draft.answer_turn draft
             | Error _ -> None
           in
-          if visible then on_visible_reply ~answer answer_result
-          else if sent_rich then on_visible_reply ~answer:None rich_delivery
+          (* Posting an explanation can be cancelled after a table failed. *)
+          if visible then on_visible_reply ~answer answer_result;
+          let rich_delivery =
+            Reply_media.settle_files ~body:(visible && not reviewing) ~tell:send_reply missing rich_delivery
+          in
+          if not visible && sent_rich then on_visible_reply ~answer:None rich_delivery;
+          on_send_result (combine_delivery_results text_result rich_delivery)
         in
         (match released with
          | Ok () -> send_released ()

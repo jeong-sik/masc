@@ -1,0 +1,56 @@
+
+type binding =
+| Vacant
+| Same_account
+| Different_account
+
+type registration =
+| Bind
+| Refuse
+
+val register : bool -> binding -> registration
+
+type login_source =
+| Shared_login
+| Installed_login
+
+type 'c login_target =
+| Personal_link
+| Owner_registration of 'c option
+
+val select_login :
+  'a1 option -> 'a1 login_target -> (login_source * 'a1) option
+
+val may_exchange :
+  login_source -> login_source -> bool -> bool -> bool -> bool
+
+val invitation_scope : 'a1 -> 'a1 option -> bool -> bool -> 'a1
+
+val same_installation : bool -> bool -> bool
+
+type invitation =
+| No_code
+| Another_owner_link
+| Held
+| Current
+
+val guest_permitted : bool -> invitation -> bool
+
+type role =
+| Owner
+| Code_guest
+| Outside
+
+type surface =
+| Conversation
+| Observation
+| Management
+
+type route =
+| Owner_turn
+| Isolated_reply
+| Decline
+
+val route_for : role -> surface -> route
+
+val resume_guest : role -> bool -> bool

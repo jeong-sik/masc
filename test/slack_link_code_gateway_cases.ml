@@ -1,10 +1,8 @@
 (* A link code sent to a Keeper's own app by direct message (RFC
    a-keeper-app-links-its-owners-slack-account, D2 and D6), against a real
    zone ({!Slack_sender_gate_rig}): a writer whose account no live link names
-   links it to the person who took the code, and runs no turn. A spent code,
-   a code in a channel, a code from a linked writer and a code without the
-   writer's workspace are judged as any other message, and leave a live
-   code live. *)
+   links it to the person who took the code, and runs no turn. A misplaced, spent or inapplicable
+   code is still control traffic and never becomes a conversation. *)
 
 open Alcotest
 open Masc
@@ -55,9 +53,9 @@ let direct ?(sender_team_id = Some Rig.team) ~user_id ~text ~ts () =
 ;;
 
 let linked_notice person =
-  "연결했어요. 이제 이 Slack 계정으로 Keeper에게 한 말은 masc 사용자 "
+  "이 Slack 계정을 MASC 사용자 "
   ^ Authz_types.User_id.to_string person
-  ^ "의 말이 돼요. 직접 받은 코드가 아니면 바로 운영자에게 알려 주세요."
+  ^ "에 연결했어요. Keeper와 대화하려면 해당 Keeper의 주인 인증 또는 손님 초대가 필요해요."
 ;;
 
 let an_unlinked_writer_links_by_sending_a_code () =
@@ -75,33 +73,35 @@ let an_unlinked_writer_links_by_sending_a_code () =
   check bool "the code is spent" false (still_live code)
 ;;
 
-let a_spent_code_is_judged_as_any_message () =
+let a_spent_code_is_still_control () =
   Rig.with_rig @@ fun rig ->
   let code = take_code rig.fixture.player_user_id in
   check bool "spent before it is sent" true (still_live code);
-  check string "turned away" "sender_not_linked"
+  check string "reserved code" "link_code_sent"
     (Rig.receipt_label (rig.own_app (direct ~user_id:stranger ~text:code ~ts:"1710000000.000302" ())));
   rig.drain ();
-  check (list string) "told to ask for a guest code"
-    [ Rig.told ~by_direct_message:true Slack_sender_access.Not_linked ]
-    !(rig.ephemerals);
+  check int "no turn" 0 !(rig.turns);
+  check (pair int int) "no content kept" (0, 0) (rig.kept ());
   check (option string) "no link" None (owner rig stranger)
 ;;
 
 let a_code_in_a_channel_is_not_read () =
   Rig.with_rig @@ fun rig ->
   let code = take_code rig.fixture.player_user_id in
-  check string "turned away" "sender_not_linked"
+  check string "reserved code" "link_code_sent"
     (Rig.receipt_label (rig.submit (Rig.message ~user_id:stranger ~text:code ~ts:"1710000000.000303" ())));
   check (option string) "no link" None (owner rig stranger);
   check bool "the code is live" true (still_live code)
 ;;
 
-let a_linked_writer_s_code_is_a_turn () =
+let a_linked_writer_s_code_is_private () =
   Rig.with_rig @@ fun rig ->
   let code = take_code rig.fixture.player_user_id in
-  check string "admitted" "durable"
+  check string "no admission" "link_code_sent"
     (Rig.receipt_label (rig.own_app (direct ~user_id:"U0ADMIN1" ~text:code ~ts:"1710000000.000304" ())));
+  rig.drain ();
+  check int "no turn" 0 !(rig.turns);
+  check (pair int int) "nothing of the message is kept" (0, 0) (rig.kept ());
   check (option string) "the link stays the Admin's"
     (Some (Authz_types.User_id.to_string rig.fixture.admin_user_id))
     (owner rig "U0ADMIN1");
@@ -127,17 +127,40 @@ let a_guest_links_by_sending_a_code () =
 let a_code_without_the_writer_s_workspace_is_not_read () =
   Rig.with_rig @@ fun rig ->
   let code = take_code rig.fixture.player_user_id in
-  check string "turned away" "sender_not_linked"
+  check string "reserved code" "link_code_sent"
     (Rig.receipt_label
        (rig.own_app (direct ~sender_team_id:None ~user_id:stranger ~text:code ~ts:"1710000000.000306" ())));
   check bool "the code is live" true (still_live code)
 ;;
 
+let mixed_text_keeps_the_link_code_live () =
+  Rig.with_rig @@ fun rig ->
+  let code = take_code rig.fixture.player_user_id in
+  let send ts text =
+    rig.ephemerals := [];
+    check string "reserved" "link_code_sent"
+      (Rig.receipt_label (rig.own_app (direct ~user_id:stranger ~text ~ts ())));
+    rig.drain ();
+    !(rig.ephemerals)
+  in
+  let alone = [ "설명이나 서식을 빼고 코드만 이 앱의 DM으로 보내 주세요." ] in
+  check (list string) "bold" alone (send "1710000000.000310" ("*" ^ code ^ "*"));
+  check (list string) "prose" alone (send "1710000000.000311" ("여기 " ^ code));
+  check (option string) "neither changed the account" None (owner rig stranger);
+  check (list string) "same code works" [ linked_notice rig.fixture.player_user_id ]
+    (send "1710000000.000312" code);
+  check (list string) "a repeat does not contradict the link"
+    [ "이 Slack 계정은 이미 MASC에 연결돼 있어요." ] (send "1710000000.000313" code);
+  check int "no model turn" 0 !(rig.turns);
+  check (pair int int) "no control text in history" (0, 0) (rig.kept ())
+;;
+
 let cases =
-  [ test_case "an unlinked writer links by sending a code" `Quick an_unlinked_writer_links_by_sending_a_code
-  ; test_case "a spent code is judged as any message" `Quick a_spent_code_is_judged_as_any_message
+  [ test_case "pasted and repeated link codes" `Quick mixed_text_keeps_the_link_code_live
+  ; test_case "an unlinked writer links by sending a code" `Quick an_unlinked_writer_links_by_sending_a_code
+  ; test_case "a spent code is still control traffic" `Quick a_spent_code_is_still_control
   ; test_case "a code in a channel is not read" `Quick a_code_in_a_channel_is_not_read
-  ; test_case "a linked writer's code is a turn" `Quick a_linked_writer_s_code_is_a_turn
+  ; test_case "a linked writer's code is private" `Quick a_linked_writer_s_code_is_private
   ; test_case "a guest links by sending a code" `Quick a_guest_links_by_sending_a_code
   ; test_case
       "a code without the writer's workspace is not read"

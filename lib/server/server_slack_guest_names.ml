@@ -3,16 +3,7 @@
 module Names = Keeper_connector_names
 module Guests = Slack_guest_routes
 
-type users_info =
-  token:string
-  -> user_id:string
-  -> (Slack_rest_client.user_info_ok, Slack_rest_client.error) result
-
 let connector = Channel_gate_slack_state.channel
-
-let ask_slack ~token ~user_id =
-  Slack_rest_client.users_info ?clock:(Eio_context.get_clock_opt ()) ~token ~user_id ()
-;;
 
 (* A new invitation, another installation and an account of a different
    workspace must not inherit a name seen on a previous grant. *)
@@ -47,12 +38,12 @@ let error_kind (error : Slack_rest_client.error) =
   | Other _ -> "other"
 ;;
 
-let best_effort (guest : Guests.guest) f =
+let best_effort (guest : Guests.guest) ~fallback f =
   try f () with
   | (Eio.Cancel.Cancelled _ | Out_of_memory | Stack_overflow | Sys.Break) as exn -> raise exn
   | _ ->
     warn guest "exception";
-    None
+    fallback
 ;;
 
 let seen ~base_path ~id =
@@ -62,7 +53,7 @@ let seen ~base_path ~id =
 ;;
 
 let recall ~base_path (guest : Guests.guest) =
-  best_effort guest @@ fun () ->
+  best_effort guest ~fallback:None @@ fun () ->
   let installation () = Slack_apps.open_keeper_bot ~keeper_name:guest.keeper_name in
   Option.bind (installation ()) (fun (bot, _) ->
     let id = key guest bot in
@@ -83,45 +74,21 @@ let checked_name (guest : Guests.guest) = function
     None
 ;;
 
-let observe ~base_path ~authorize ~resolve (guest : Guests.guest) =
-  best_effort guest @@ fun () ->
-  let installation () = Slack_apps.open_keeper_bot ~keeper_name:guest.keeper_name in
-  Option.bind (installation ()) (fun (bot, token) ->
-    let id = key guest bot in
-    let current () =
-      authorize ~team_id:bot.team_id ~token
-      && match installation () with
-         | Some (live, actual) -> String.equal token actual && String.equal id (key guest live)
-         | None -> false
-    in
-    if not (current ()) then None
-    else
-      let name = Option.bind (resolve ~token) Names.sanitize_display_name in
-      if not (current ()) then None
-      else
-        match name with
-        | Some label ->
-          Names.remember ~base_dir:base_path ~connector ~scope:Names.Slack_guest ~id ~name:label ();
-          name
-        | None -> seen ~base_path ~id)
-;;
-
-let learn ~base_path ~(users_info : users_info) (guest : Guests.guest) =
-  let resolve ~token = checked_name guest (users_info ~token ~user_id:guest.user_id) in
-  ignore (observe ~base_path ~authorize:(fun ~team_id:_ ~token:_ -> true) ~resolve guest)
-;;
-
-let from_socket ~base_path ~team_id ~bot_token ~authorize ~directory ~name (guest : Guests.guest) =
-  let authorize ~team_id:workspace ~token =
-    String.equal workspace team_id && String.equal token bot_token && authorize ()
+let learn ~base_path ~team_id ~bot_token ~authorize ~directory (guest : Guests.guest) =
+  best_effort guest ~fallback:() @@ fun () ->
+  let installation () =
+    match Slack_apps.open_keeper_bot ~keeper_name:guest.keeper_name with
+    | Some (bot, token) when String.equal team_id bot.team_id && String.equal token bot_token ->
+      Some (key guest bot)
+    | Some _ | None -> None
   in
-  let resolve ~token:_ =
-    match name, directory with
-    | Some _, _ | None, None -> name
-    | None, Some directory ->
-      Option.bind
-        (Slack_user_directory.user_info_for_display directory ~user_id:guest.user_id)
-        (checked_name guest)
-  in
-  observe ~base_path ~authorize ~resolve guest
+  match directory, installation () with
+  | Some directory, Some id when authorize () ->
+    let answer = Slack_user_directory.user_info_for_display directory ~user_id:guest.user_id in
+    let label = Option.bind answer (checked_name guest) in
+    (match Option.bind label Names.sanitize_display_name with
+     | Some name when authorize () && Option.exists (String.equal id) (installation ()) ->
+       Names.remember ~base_dir:base_path ~connector ~scope:Names.Slack_guest ~id ~name ()
+     | Some _ | None -> ())
+  | (Some _ | None), _ -> ()
 ;;

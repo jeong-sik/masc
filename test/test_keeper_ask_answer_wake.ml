@@ -502,37 +502,6 @@ let channel_after_answer ~base_path ~keeper_name ~ask_id =
   | _ -> fail "the recorded answer has no single pointer"
 ;;
 
-let test_an_answer_returns_to_the_slack_conversation_that_asked () =
-  with_persistence @@ fun config ensure_keeper ->
-  ensure_keeper "alpha";
-  ignore (Masc_test_deps.init_unified_tool_registry ());
-  let base_path = config.Workspace.base_path in
-  let thread = Keeper_continuation_channel.slack_direct_message ~sender_team_id:(Some "T1")
-      ~direct_messages_team_id:"T1" ~team_id:(Some "T1") ~channel_id:"D1"
-      ~thread_ts:(Some "1765960000.000100") ~user_id:"U1" |> Result.get_ok in
-  let ask_id = ask_in_turn ~config ~keeper_name:"alpha" ~continuation_channel:thread () in
-  let status = Mcp_tool_runtime_ask.handle_ask_status ~tool_name:"masc_ask_status"
-      ~start_time:(Tool_timing.start ())
-      { Mcp_tool_runtime_ask.config; agent_name = "alpha"; arguments = `Assoc [ "ask_id", `String ask_id ] }
-    |> Option.get |> Tool_result.message |> Yojson.Safe.from_string in
-  check bool "the status names the Slack thread" true
-    (match Yojson.Safe.Util.(status |> member "asks" |> to_list) with
-     | [ row ] -> Yojson.Safe.equal (Yojson.Safe.Util.member "continuation" row)
-                    (Keeper_continuation_channel.to_yojson thread)
-     | _ -> false);
-  match channel_after_answer ~base_path ~keeper_name:"alpha" ~ask_id with
-  | None -> fail "the woken turn has no channel"
-  | Some channel ->
-    check bool "the woken turn is in the Slack thread that asked" true
-      (Keeper_continuation_channel.same_route channel thread);
-    check bool "and hears how to post there" true
-      (String_util.contains_substring
-         (Keeper_wake_reply_delivery.render
-            ~origin_channel:
-              (Some (Keeper_wake_reply_delivery.origin ~keeper_name:"alpha" channel)))
-         "keeper_surface_post with surface slack")
-;;
-
 (* Only a Slack or Discord answer gets a turn of its conversation alone, so
    only those conversations are recorded; these answers come back as the
    Keeper's own work, the delegated turn's to the Keeper that asked and not
@@ -586,9 +555,13 @@ let holding_every_post config f =
 ;;
 
 let with_slack_app ~keeper_name f =
+  let previous = Env_config_slack.connector_state () in
+  Env_config_slack.configure_connector Enabled;
   Slack_apps.set_keeper_apps ~folder_problems:[]
     [ keeper_name, Slack_apps.Starting { bot_token = "test-bot-token" } ];
-  Fun.protect ~finally:(fun () -> Slack_apps.set_keeper_apps ~folder_problems:[] []) (fun () ->
+  Fun.protect ~finally:(fun () ->
+    Slack_apps.set_keeper_apps ~folder_problems:[] [];
+    Env_config_slack.configure_connector previous) (fun () ->
     let bot : Slack_app.bot_identity =
       { bot_user_id = "UALPHABOT"; team_id = "T1"; bot_app_id = "AALPHA1"; bot_name = None
       ; team_name = None } in
@@ -596,6 +569,35 @@ let with_slack_app ~keeper_name f =
      | Ok () -> ()
      | Error _ -> fail "the fixture's Slack app did not open");
     f ())
+;;
+
+let test_an_answer_returns_to_the_slack_conversation_that_asked () =
+  with_persistence @@ fun config ensure_keeper ->
+  let keeper_name = "alpha" in
+  let base_path = config.Workspace.base_path in
+  Masc_test_rbac_fixture.with_fixture ~base_path ~operator_keepers:[ keeper_name ] @@ fun fixture ->
+  ignore (Masc_test_rbac_fixture.register_slack_owner ~app_id:"AALPHA1" fixture
+    ~keeper:keeper_name ~owner:fixture.admin_user_id ~team:"T1" ~user:"U1");
+  ensure_keeper keeper_name;
+  ignore (Masc_test_deps.init_unified_tool_registry ());
+  holding_every_post config @@ fun () ->
+  with_slack_app ~keeper_name @@ fun () ->
+  let thread = slack_thread () in
+  let ask_id = ask_in_turn ~config ~keeper_name ~continuation_channel:thread () in
+  let row = ask_status_row ~config ~keeper_name ~ask_id in
+  check bool "status identifies the conversation without disclosing the registration" true
+    (Yojson.Safe.equal (Yojson.Safe.Util.member "continuation" row)
+       (Keeper_continuation_channel.to_yojson (slack_thread ())));
+  match channel_after_answer ~base_path ~keeper_name ~ask_id with
+  | None -> fail "the woken turn has no channel"
+  | Some channel ->
+    check bool "the answer keeps the original private route" true
+      (Keeper_continuation_channel.same_route channel thread);
+    let module Delivery = Keeper_wake_reply_delivery in
+    let origin = Delivery.origin ~keeper_name channel in
+    check bool "the owner hears how to post to the same thread" true
+      (String_util.contains_substring (Delivery.render ~origin_channel:(Some origin))
+         "keeper_surface_post with surface slack")
 ;;
 
 let test_a_question_asked_in_slack_goes_to_that_thread_through_the_gate () =

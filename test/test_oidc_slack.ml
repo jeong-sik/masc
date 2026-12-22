@@ -254,6 +254,9 @@ let session =
 let return_label = function
   | T.Slack_link.Page -> "page"
   | T.Slack_link.Dashboard -> "dashboard"
+  | T.Slack_link.Keeper (engine, app) ->
+    String.concat "/" [ "keeper"; Authz_types.Engine_name.to_string engine;
+                        app.app_id; Authz_types.Slack_team_id.to_string app.team_id ]
 ;;
 
 let open_label = function
@@ -264,14 +267,26 @@ let open_label = function
   | Error T.State_differs -> "state differs"
 ;;
 
+let link_client : T.Slack_link.client =
+  { source = Connector_laws.Shared_login
+  ; client_id = "login-client"
+  ; redirect_uri = "https://masc.example/auth/slack/link/callback"
+  }
+;;
+
 let started ?(return_to = T.Slack_link.Page) key ~now_ms =
-  match T.Slack_link.start key ~now_ms ~person ~session ~return_to with
+  match T.Slack_link.start key ~now_ms ~person ~session ~return_to ~client:link_client with
   | Ok started -> started
   | Error T.Too_long -> Alcotest.fail "the sealed link is too long"
 ;;
 
 let a_link_opens_for_the_person_and_session_that_started_it () =
   let key = T.create () in
+  let keeper name app_id team =
+    T.Slack_link.Keeper
+      (Result.get_ok (Authz_types.Engine_name.of_string name),
+       { app_id; team_id = Result.get_ok (Authz_types.Slack_team_id.of_string team) })
+  in
   List.iter
     (fun return_to ->
       let started = started ~return_to key ~now_ms:0 in
@@ -279,10 +294,14 @@ let a_link_opens_for_the_person_and_session_that_started_it () =
       | Error error -> Alcotest.fail (T.open_error_to_string error)
       | Ok taken ->
         Alcotest.(check string) "nonce" started.nonce taken.nonce;
+        Alcotest.(check bool) "public client parameters" true (taken.client = link_client);
         Alcotest.(check string) "person" "person-a" (Authz_types.User_id.to_string taken.person);
         Alcotest.(check string) "session" "session-a" (Authz_types.Session_id.to_string taken.session);
         Alcotest.(check string) "return" (return_label return_to) (return_label taken.return_to))
-    [ T.Slack_link.Page; T.Slack_link.Dashboard ]
+    [ T.Slack_link.Page; T.Slack_link.Dashboard
+    ; keeper "alpha" "A1" "T1"
+    ; keeper "beta" "A2" "T2"
+    ]
 ;;
 
 let a_link_and_a_login_do_not_open_each_other () =

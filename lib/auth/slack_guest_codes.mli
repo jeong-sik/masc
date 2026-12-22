@@ -14,7 +14,7 @@
     nothing.
 
     The server keeps codes in memory only: a restart forgets every code. A
-    code is 32 lowercase hex characters ({!Random_id.hex} of 16 bytes). It
+    code carries a reserved prefix and 32 lowercase hex characters ({!Random_id.hex} of 16 bytes). It
     lives for {!lifetime} from its issue and is used once. A taker holds as
     many live codes as they took, one for each Slack person they let in. *)
 
@@ -34,9 +34,15 @@ val lifetime : Ptime.Span.t
 val issue
   :  store
   -> now:Ptime.t
+  -> owner_link:Authz_record.Hash.t
   -> author:Authz_types.User_id.t
   -> engine_name:Authz_types.Engine_name.t
   -> string
+
+(** Detect a full invitation anywhere in a message, including expired,
+    already spent and wrong-Keeper codes. A prefix alone is ordinary text.
+    Only a whole-message match may redeem an invitation. *)
+val is_invitation : string -> bool
 
 (** [redeem store ~now ~engine_name text] ends the live code [text] of the
     Keeper [engine_name] and gives the person who took it. [None] when no
@@ -52,4 +58,4 @@ val redeem
   -> now:Ptime.t
   -> engine_name:Authz_types.Engine_name.t
   -> string
-  -> Authz_types.User_id.t option
+  -> (Authz_types.User_id.t * Authz_record.Hash.t) option

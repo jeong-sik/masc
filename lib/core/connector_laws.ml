@@ -1,0 +1,119 @@
+
+type binding =
+| Vacant
+| Same_account
+| Different_account
+
+type registration =
+| Bind
+| Refuse
+
+(** val register : bool -> binding -> registration **)
+
+let register manager previous =
+  if manager
+  then (match previous with
+        | Vacant -> Bind
+        | Same_account -> Bind
+        | Different_account -> Refuse)
+  else Refuse
+
+type login_source =
+| Shared_login
+| Installed_login
+
+type 'c login_target =
+| Personal_link
+| Owner_registration of 'c option
+
+(** val select_login :
+    'a1 option -> 'a1 login_target -> (login_source * 'a1) option **)
+
+let select_login shared = function
+| Personal_link ->
+  (match shared with
+   | Some client -> Some (Shared_login, client)
+   | None -> None)
+| Owner_registration local ->
+  (match local with
+   | Some client -> Some (Installed_login, client)
+   | None -> None)
+
+(** val may_exchange :
+    login_source -> login_source -> bool -> bool -> bool -> bool **)
+
+let may_exchange original selected same_id same_redirect same_installation0 =
+  match original with
+  | Shared_login ->
+    (match selected with
+     | Shared_login -> (&&) same_id ((&&) same_redirect same_installation0)
+     | Installed_login -> false)
+  | Installed_login ->
+    (match selected with
+     | Shared_login -> false
+     | Installed_login -> (&&) same_id ((&&) same_redirect same_installation0))
+
+(** val invitation_scope : 'a1 -> 'a1 option -> bool -> bool -> 'a1 **)
+
+let invitation_scope current previous same_link same_app =
+  match previous with
+  | Some prior ->
+    if same_link then if same_app then prior else current else current
+  | None -> current
+
+(** val same_installation : bool -> bool -> bool **)
+
+let same_installation =
+  (&&)
+
+type invitation =
+| No_code
+| Another_owner_link
+| Held
+| Current
+
+(** val guest_permitted : bool -> invitation -> bool **)
+
+let guest_permitted owner_active grant =
+  if owner_active
+  then (match grant with
+        | No_code -> false
+        | Another_owner_link -> false
+        | Held -> false
+        | Current -> true)
+  else false
+
+type role =
+| Owner
+| Code_guest
+| Outside
+
+type surface =
+| Conversation
+| Observation
+| Management
+
+type route =
+| Owner_turn
+| Isolated_reply
+| Decline
+
+(** val route_for : role -> surface -> route **)
+
+let route_for who where_ =
+  match who with
+  | Owner -> Owner_turn
+  | Code_guest ->
+    (match where_ with
+     | Conversation -> Isolated_reply
+     | Observation -> Decline
+     | Management -> Decline)
+  | Outside -> Decline
+
+(** val resume_guest : role -> bool -> bool **)
+
+let resume_guest who same_grant =
+  match route_for who Conversation with
+  | Owner_turn -> false
+  | Isolated_reply -> same_grant
+  | Decline -> false

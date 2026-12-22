@@ -1068,11 +1068,19 @@ let step_wire ~policy json =
     effects_of t (S.Envelope_received env)
 
 let test_direct_message_starts_a_turn_without_a_mention () =
-  let effects =
-    step_wire ~policy:S.Mention_or_thread
-      (wire_message ~channel_type:"im" ~user:"U9" ~text:"오늘 일정 알려줘" ())
-  in
-  check (list string) "a DM to the app is a turn" [ "emit_event" ] effects
+  List.iter
+    (fun channel_type ->
+       let message ?thread_ts ?bot_id () =
+         step_wire ~policy:S.Mention_or_thread
+           (wire_message ~channel_type ?thread_ts ?bot_id ~user:"U9" ~text:"오늘 일정 알려줘" ())
+       in
+       check (list string) (channel_type ^ " reaches the sender gate") [ "emit_event" ]
+         (message ());
+       check (list string) (channel_type ^ " replies do not require a joined channel thread")
+         [ "emit_event" ] (message ~thread_ts:"1700000000.000100" ());
+       check (list string) (channel_type ^ " bot replies are ignored") [ "send_ack" ]
+         (message ~bot_id:"B1" ()))
+    [ "im"; "app_home" ]
 
 let test_user_only_still_narrows_a_direct_message () =
   let effects =
@@ -1468,12 +1476,12 @@ let test_decode_app_context_changed_user_id () =
        (envelope ~user:"U123"
           ~authorizations:[ `Assoc [ "user_id", `String "U999"; "is_bot", `Bool false ] ]
           ()));
-  check (option string) "non-bot authorizations[0].user_id fallback" (Some "U777")
+  check (option string) "an installing human does not identify the viewer" None
     (parsed_user ~bot_user_id:(Some "UBOT")
        (envelope
           ~authorizations:[ `Assoc [ "user_id", `String "U777"; "is_bot", `Bool false ] ]
           ()));
-  check (option string) "bot authorization is ignored so team fallback applies" None
+  check (option string) "a bot installation does not identify the viewer" None
     (parsed_user ~bot_user_id:(Some "UBOT")
        (envelope
           ~authorizations:[ `Assoc [ "user_id", `String "UBOT"; "is_bot", `Bool true ] ]
@@ -1486,35 +1494,31 @@ let test_decode_app_context_changed_user_id () =
   check (option string) "omitted user and authorizations stays None" None
     (parsed_user ~bot_user_id:None (envelope ()))
 
-let test_context_cache_user_and_fallback_keys () =
+let test_context_cache_exact_account () =
   let cache = Slack_context_cache.create ~max_entries:16 () in
   let ch id = S.Channel_context { channel_id = id; team_id = Some "T1" } in
   let fmt entities = List.map S.format_app_context_entity entities in
   check (list string) "empty cache returns []" []
     (fmt (Slack_context_cache.lookup cache ~keeper_name:"sol" ~team_id:(Some "T1") ~user_id:"U1"));
-  Slack_context_cache.update cache ~keeper_name:"sol" ~team_id:(Some "T1") [ ch "C_TEAM" ];
-  check (list string) "team fallback serves U1" [ "channel:C_TEAM(team:T1)" ]
-    (fmt (Slack_context_cache.lookup cache ~keeper_name:"sol" ~team_id:(Some "T1") ~user_id:"U1"));
-  check (list string) "team fallback serves U2" [ "channel:C_TEAM(team:T1)" ]
-    (fmt (Slack_context_cache.lookup cache ~keeper_name:"sol" ~team_id:(Some "T1") ~user_id:"U2"));
+  Slack_context_cache.update cache ~keeper_name:"sol" ~team_id:(Some "T1") ~user_id:" " [ ch "C0" ];
+  Slack_context_cache.update cache ~keeper_name:"sol" ~team_id:None ~user_id:"U1" [ ch "C0" ];
+  check int "unidentified viewers get no entry" 0 (Slack_context_cache.length cache);
   Slack_context_cache.update cache ~keeper_name:"sol" ~team_id:(Some "T1") ~user_id:"U1" [ ch "C_U1" ];
-  check (list string) "exact user key overrides team fallback" [ "channel:C_U1(team:T1)" ]
+  check (list string) "exact account" [ "channel:C_U1(team:T1)" ]
     (fmt (Slack_context_cache.lookup cache ~keeper_name:"sol" ~team_id:(Some "T1") ~user_id:"U1"));
-  check (list string) "other user still uses team fallback" [ "channel:C_TEAM(team:T1)" ]
+  check (list string) "another user has no context" []
     (fmt (Slack_context_cache.lookup cache ~keeper_name:"sol" ~team_id:(Some "T1") ~user_id:"U2"));
   check (list string) "another Keeper's app does not share entries" []
     (fmt (Slack_context_cache.lookup cache ~keeper_name:"terra" ~team_id:(Some "T1") ~user_id:"U1"));
   check (list string) "other team does not share entries" []
     (fmt (Slack_context_cache.lookup cache ~keeper_name:"sol" ~team_id:(Some "T2") ~user_id:"U1"));
-  check int "two slots stored" 2 (Slack_context_cache.length cache);
+  Slack_context_cache.update cache ~keeper_name:"sol" ~team_id:(Some "T1") ~user_id:"U2" [ ch "C_U2" ];
   Slack_context_cache.update cache ~keeper_name:"sol" ~team_id:(Some "T1") ~user_id:"U1" [];
   check int "clearing user slot removes it" 1 (Slack_context_cache.length cache);
-  check (list string) "cleared user falls back to team slot" [ "channel:C_TEAM(team:T1)" ]
+  check (list string) "cleared user has no context" []
     (fmt (Slack_context_cache.lookup cache ~keeper_name:"sol" ~team_id:(Some "T1") ~user_id:"U1"));
-  Slack_context_cache.update cache ~keeper_name:"sol" ~team_id:(Some "T1") ~user_id:"   " [];
-  check int "blank user clears team fallback slot" 0 (Slack_context_cache.length cache);
-  check (list string) "cleared fallback returns []" []
-    (fmt (Slack_context_cache.lookup cache ~keeper_name:"sol" ~team_id:(Some "T1") ~user_id:"U1"))
+  check (list string) "another account keeps its own context" [ "channel:C_U2(team:T1)" ]
+    (fmt (Slack_context_cache.lookup cache ~keeper_name:"sol" ~team_id:(Some "T1") ~user_id:"U2"))
 
 let test_context_cache_lru_eviction_and_bounds () =
   let check_invalid max_entries =
@@ -1721,52 +1725,23 @@ let test_slack_tool_approval_codec_and_blocks () =
            check bool "5+ backticks never leave triple-backtick inside fence"
              false has_triple))
    | Some [] -> fail "expected non-empty prompt blocks");
-  (* Authorization guard matrix (fail-closed: requires BOTH User_only operator
-     AND Operator Keeper authority). *)
-  (match
-     A.authorize_actor ~presser:A.Links_not_in_force ~only_user_id:None ~operator_keeper_authorized:true
-       ~clicking_user_id:"U_REQ"
-   with
-   | A.Unauthorized _ -> ()
-   | A.Authorized ->
-     fail "external Slack user must never self-approve without User_only");
-  (match
-     A.authorize_actor ~presser:A.Links_not_in_force ~only_user_id:(Some "U_OP")
-       ~operator_keeper_authorized:false ~clicking_user_id:"U_OP"
-   with
-   | A.Unauthorized _ -> ()
-   | A.Authorized ->
-     fail "global User_only operator must not approve a Person Keeper");
-  (match
-     A.authorize_actor ~presser:A.Links_not_in_force ~only_user_id:(Some "   ")
-       ~operator_keeper_authorized:true ~clicking_user_id:"U_OP"
-   with
-   | A.Unauthorized _ -> ()
-   | A.Authorized -> fail "blank user_only id must fail closed");
-  check bool "user_only operator authorized for Operator Keeper" true
-    (A.authorize_actor ~presser:A.Links_not_in_force ~only_user_id:(Some "U_OP")
-       ~operator_keeper_authorized:true ~clicking_user_id:"U_OP"
-     = A.Authorized);
-  (match
-     A.authorize_actor ~presser:A.Links_not_in_force ~only_user_id:(Some "U_OP")
-       ~operator_keeper_authorized:true ~clicking_user_id:"U_OTHER"
-   with
-   | A.Unauthorized _ -> ()
-   | A.Authorized -> fail "non-operator must be unauthorized under User_only");
-  (* Where Slack links are in force, the link decides and user_only does not
-     (user decision 2026-12-14); a Person Keeper stays refused. *)
+  (* Only a registered owner can approve, and only on an Operator Keeper. *)
+  (match A.authorize_actor ~presser:A.Linked_and_allowed
+      ~operator_keeper_authorized:true ~clicking_user_id:" " with
+   | A.Unauthorized A.No_clicking_user -> ()
+   | A.Unauthorized _ | A.Authorized -> fail "missing user id");
   check bool "a linked presser who may change the Keeper" true
-    (A.authorize_actor ~presser:A.Linked_and_allowed ~only_user_id:None
+    (A.authorize_actor ~presser:A.Linked_and_allowed
        ~operator_keeper_authorized:true ~clicking_user_id:"U_ADMIN"
      = A.Authorized);
   (match
-     A.authorize_actor ~presser:(A.Not_allowed "not linked") ~only_user_id:(Some "U_OP")
+     A.authorize_actor ~presser:(A.Not_allowed "not linked")
        ~operator_keeper_authorized:true ~clicking_user_id:"U_OP"
    with
    | A.Unauthorized _ -> ()
    | A.Authorized -> fail "user_only must not admit a presser the link refuses");
   (match
-     A.authorize_actor ~presser:A.Linked_and_allowed ~only_user_id:None
+     A.authorize_actor ~presser:A.Linked_and_allowed
        ~operator_keeper_authorized:false ~clicking_user_id:"U_ADMIN"
    with
    | A.Unauthorized A.Not_an_operator_keeper -> ()
@@ -2020,7 +1995,7 @@ let () =
             test_decode_event_unknown_is_ignored_event
         ; test_case "decode agent_view events and context entities" `Quick
             test_decode_agent_view_events_and_context_entities
-        ; test_case "decode app_context_changed user_id and authorization fallback" `Quick
+        ; test_case "decode app_context_changed viewer from the event" `Quick
             test_decode_app_context_changed_user_id
         ; test_case "Slack_tool_approval codec, redaction, blocks, and auth" `Quick
             test_slack_tool_approval_codec_and_blocks
@@ -2028,8 +2003,8 @@ let () =
             test_tool_approval_interactive_decode_and_routing
         ]
     ; ( "context cache"
-      , [ test_case "per-app/team/user keys, fallback, clear and isolation" `Quick
-            test_context_cache_user_and_fallback_keys
+      , [ test_case "per-app/team/user keys, clear and isolation" `Quick
+            test_context_cache_exact_account
         ; test_case "LRU eviction and max_entries bounds" `Quick
             test_context_cache_lru_eviction_and_bounds
         ] )

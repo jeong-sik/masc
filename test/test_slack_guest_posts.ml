@@ -15,6 +15,7 @@ module Tool = Keeper_tool_in_process_runtime
 
 let keeper_name = "luna"
 let team = "T0TEAM1"
+let app_id = "A0LUNA1"
 let guest = "U0GUEST1"
 let admin = "U0ADMIN1"
 let room = "C0ROOM1"
@@ -66,8 +67,9 @@ let link (fx : F.t) ~person ~account =
 
 let grant (fx : F.t) =
   let subject =
-    Authz_slack_guest_event.Person
-      { team_id = get (Authz_types.Slack_team_id.of_string team)
+    Authz_slack_guest_event.By_code
+      { owner_link = F.slack_owner_link fx ~keeper:keeper_name
+      ; team_id = get (Authz_types.Slack_team_id.of_string team)
       ; slack_user_id = get (Authz_types.Slack_user_id.of_string guest)
       }
   in
@@ -89,12 +91,14 @@ type keeper =
 (* The Keeper's Slack app is open without Slack, and the Gate holds every
    outward call. *)
 let with_calls_held config f =
+  let previous = Env_config_slack.connector_state () in
   let clear () =
     Slack_apps.set_keeper_apps ~folder_problems:[] [];
     Keeper_approval_queue.For_testing.reset_runtime_state ()
   in
   clear ();
-  Fun.protect ~finally:clear (fun () ->
+  Fun.protect ~finally:(fun () -> clear (); Env_config_slack.configure_connector previous) (fun () ->
+    Env_config_slack.configure_connector Env_config_slack.Enabled;
     (match Keeper_approval_queue.install_persistence ~base_path:config.Workspace.base_path with
      | Ok _ -> ()
      | Error _ -> fail "the approval queue did not open");
@@ -104,7 +108,7 @@ let with_calls_held config f =
     Slack_apps.set_keeper_apps ~folder_problems:[]
       [ keeper_name, Slack_apps.Starting { bot_token = "test-bot-token" } ];
     let bot : Slack_app.bot_identity =
-      { bot_user_id = "U0LUNABOT"; team_id = team; bot_app_id = "A0LUNA1"; bot_name = None
+      { bot_user_id = "U0LUNABOT"; team_id = team; bot_app_id = app_id; bot_name = None
       ; team_name = None }
     in
     match Slack_apps.claim_keeper_hello ~keeper_name ~bot ~app_id:(Some bot.bot_app_id) with
@@ -125,8 +129,8 @@ let with_keeper f =
       F.with_fixture ~base_path ~operator_keepers:[ keeper_name ]
       @@ fun fx ->
       let (_ : Authz_types.Slack_link_id.t) =
-        link fx ~person:fx.admin_user_id ~account:admin
-        |> require Authz_slack_link.error_to_string
+        F.register_slack_owner fx ~keeper:keeper_name ~owner:fx.admin_user_id
+          ~team ~user:admin ~app_id
       in
       let let_in = grant fx in
       let config = Workspace.default_config base_path in
@@ -430,8 +434,8 @@ let a_turn_woken_by_a_guest_s_work_and_another_s_posts_nothing_there () =
     case "none of them the guest's" [ answered (in_the_room admin); heard ] held)
 ;;
 
-(* All a guest gets is the final text of the turn, so the turn goes on to write
-   it. The person the Keeper answers may be answered by the post itself. *)
+(* A post elsewhere cannot replace the guest's reply on the answer cable.
+   A direct post may itself complete an owner's request. *)
 let a_post_to_somewhere_else_does_not_end_a_guest_s_turn () =
   with_keeper (fun keeper ->
     let case who conversation ends =

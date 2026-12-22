@@ -490,8 +490,9 @@ let session_caller state { Authz_browser_session.user_id; session_id; expires_at
     }
 ;;
 
-let slack_guest_routes ~base_path (login : R.t) =
+let slack_guest_routes ~base_path (login : R.t) ~installation =
   { Slack_guest_routes.login
+  ; installation
   ; may_change =
       (fun state signed_in engine_name ->
         Keeper_access.check
@@ -500,22 +501,14 @@ let slack_guest_routes ~base_path (login : R.t) =
           ~scope:Keeper_access_scope.Private_mutate
           ~keeper:(Authz_types.Engine_name.to_string engine_name))
   ; codes = Server_slack_guest_codes.store
-  ; reach = Server_slack_guest_reach.of_keeper
   ; open_path = Server_slack_guest_patch.open_path ~base_path ~zone:login.zone
   ; guest_name = Server_slack_guest_names.recall ~base_path
-  ; learn_guest_name =
-      Server_slack_guest_names.learn ~base_path ~users_info:Server_slack_guest_names.ask_slack
   }
 ;;
 
 let list_slack_guests t request reqd =
   with_browser request reqd (fun browser ->
     respond reqd (Slack_guest_routes.list t browser ~query:(query_of request)))
-;;
-
-let grant_slack_guest t request reqd =
-  with_browser request reqd (fun browser ->
-    with_body reqd (fun body -> respond reqd (Slack_guest_routes.grant t browser ~body)))
 ;;
 
 let revoke_slack_guest t request reqd =
@@ -533,7 +526,6 @@ let slack_guest_code t request reqd =
 let add_slack_guest_routes t router =
   router
   |> Server_route.get access Slack_guest_routes.path (list_slack_guests t)
-  |> Server_route.post access Slack_guest_routes.path (grant_slack_guest t)
   |> Server_route.prefix_delete access Slack_guest_routes.entry_prefix (revoke_slack_guest t)
   |> Server_route.post access Slack_guest_routes.code_path (slack_guest_code t)
 ;;

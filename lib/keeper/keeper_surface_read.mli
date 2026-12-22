@@ -63,7 +63,7 @@ val row_writer :
     a-turn-that-read-others-text-asks-before-acting-outward §3.9); [None] for
     the Keeper's own lines, tool lines and host lines.
     - A Slack connector line is the Slack account of the workspace the row
-      kept ([sender_workspace_id]), asked in the line's own channel. A row
+      kept ([sender_workspace_id]), judged for this Keeper. A row
       without that workspace reads as [unknown].
     - A Discord connector line is its Discord account.
     - A dashboard line is the masc person its route verified, which the row

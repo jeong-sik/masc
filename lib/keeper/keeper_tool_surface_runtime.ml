@@ -1577,15 +1577,10 @@ module Make (Gate : GATE) = struct
     discord_bound_channel_of ?conversation ~meta requested
   ;;
 
-  (* Whether what the Keeper writes itself may go to a Slack channel. In the
-     channel of the conversation the turn goes on with it passes no patch, so a
-     guest is not reached that way: the final text of the turn that answers
-     them is, through the answer cable (RFC
-     connector-requests-and-human-approval §3.5). The channel counts
-     whole, not the one thread: the guest reads the rest of it too, and Slack
-     does not say where a post goes whose [thread_ts] names a reply. The writer
-     is read when the tool is called, so a guest let out while the turn runs is
-     not written to either. *)
+  (* A direct post would skip the answer cable and its review of the
+     complete reply, including files (RFC connector-requests-and-human-approval
+     §3.5). Check the whole source channel at tool time. A different thread
+     is still in that channel, and Slack can resolve a reply to its root. *)
   let channel_takes_text ~(meta : keeper_meta) ~continuation_channel channel_id =
     let refuse ~class_ message =
       Error
@@ -1613,8 +1608,8 @@ module Make (Gate : GATE) = struct
       | Ok () -> Ok ()
       | Error Keeper_chat_writer.To_a_guest ->
         refuse ~class_:Tool_result.Policy_rejection
-          "A guest is talking with you in this channel. A guest gets only the final text of the \
-           turn that answers their message. Nothing was sent."
+          "Answer this guest in the final reply, including any tables and files. \
+           A separate post to this channel was not sent."
       | Error Keeper_chat_writer.To_someone_refused ->
         refuse ~class_:Tool_result.Policy_rejection
           "This Keeper does not answer the person it is talking with in this channel. Nothing \
@@ -1829,17 +1824,10 @@ module Make (Gate : GATE) = struct
               channel_id
               scope
               (List.length page.Slack_rest_client.messages);
-            (* The zone is read once for the page. A channel grant names the
-               channel in the workspace of the app the Keeper reads through. *)
             let facts =
               Outside_text_writer.read_facts
                 (Runtime_account_access.keeper_access_environment ())
                 ~keeper:meta.name
-                ~place:
-                  (Slack_sender_access.Channel
-                     { team_id = Slack_apps.workspace_id_for ~keeper_name:meta.name
-                     ; channel_id
-                     })
             in
             let writer message =
               Outside_text_writer.writer_label
@@ -2077,13 +2065,10 @@ module Make (Gate : GATE) = struct
                      discord = bound_discord_channels;
                      discord_servers = bound_discord_servers }
              in
-             (* The zone is read once for the page. Each Slack line is then
-                asked in its own channel ([Keeper_surface_read.row_writer]);
-                the place given here is one no channel grant names. *)
              let facts =
                Outside_text_writer.read_facts
                  (Runtime_account_access.keeper_access_environment ())
-                 ~keeper:meta.name ~place:Slack_sender_access.Direct_message
+                 ~keeper:meta.name
              in
              (match
                 Keeper_surface_read.respond ?bindings

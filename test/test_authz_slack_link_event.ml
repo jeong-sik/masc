@@ -127,6 +127,8 @@ let error_name : E.error -> string = function
   | E.Invalid_link_id error -> "invalid link id: " ^ id_error_name error
   | E.Invalid_user_id error -> "invalid user id: " ^ id_error_name error
   | E.Invalid_team_id error -> "invalid team id: " ^ id_error_name error
+  | E.Invalid_app_id error -> "invalid app: " ^ id_error_name error
+  | E.Invalid_keeper error -> "invalid keeper: " ^ id_error_name error
   | E.Invalid_slack_user_id error -> "invalid slack user id: " ^ id_error_name error
 ;;
 
@@ -152,6 +154,11 @@ let refusals =
   ; "a string", `String "linked", "not an object"
   ; "a list", `List [ `String "linked" ], "not an object"
   ; "an empty object", `Assoc [], "wrong members"
+  ; ( "an owner record cannot adopt the currently installed app"
+    , `Assoc [ "event", `String "keeper_owner"; "link_id", `String "link-1"
+             ; "user_id", `String "alice"; "team_id", `String "T0TEAM1"
+             ; "slack_user_id", `String "U0ALICE1"; "keeper", `String "luna" ]
+    , "wrong members" )
   ; ( "event is not first"
     , `Assoc [ "link_id", `String "link-1"; "event", `String "unlinked" ]
     , "wrong members" )

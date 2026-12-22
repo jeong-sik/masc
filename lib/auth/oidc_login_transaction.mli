@@ -214,6 +214,10 @@ module Slack_link : sig
     ; nonce : string  (** Sent to Slack in the authorization request. *)
     }
 
+  (** Public identity of the Keeper's one verified Slack app. Its
+      access tokens never enter the sign-in transaction. *)
+  type installation = { app_id : string; team_id : Authz_types.Slack_team_id.t }
+
   (** The screen the link started from, where the browser goes back after
       the callback. A closed choice and not a path: nothing of a request is
       sealed as a place to go, and {!Slack_link_routes} names the path of
@@ -221,12 +225,22 @@ module Slack_link : sig
   type return_to =
     | Page  (** The server page of Slack links. *)
     | Dashboard  (** The Slack tab of the dashboard's Account workspace. *)
+    | Keeper of Authz_types.Engine_name.t * installation  (** Register this Keeper's owner. *)
+
+  (** Public parameters of the client used to start this particular
+      authorization. App-specific selection uses only the verified app ID. *)
+  type client =
+    { source : Connector_laws.login_source
+    ; client_id : string
+    ; redirect_uri : string
+    }
 
   type taken =
     { nonce : string  (** The nonce the ID token must carry. *)
     ; person : Authz_types.User_id.t  (** The person whose session started the link. *)
     ; session : Authz_types.Session_id.t  (** The session that started the link. *)
     ; return_to : return_to
+    ; client : client
     }
 
   val start
@@ -235,6 +249,7 @@ module Slack_link : sig
     -> person:Authz_types.User_id.t
     -> session:Authz_types.Session_id.t
     -> return_to:return_to
+    -> client:client
     -> (started, start_error) result
 
   (** Opens a sealed transaction of a Slack link, with the checks of the

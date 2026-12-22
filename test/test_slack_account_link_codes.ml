@@ -124,10 +124,34 @@ let an_unknown_text_is_no_code () =
   check (option string) "the code still" (Some "alice T0WORK1/U0OWNER") (redeemed store ~now:(at 2.) code)
 ;;
 
-let a_code_is_32_lowercase_hex () =
-  let code = issue (Codes.create ()) alice in
-  check int "length" 32 (String.length code);
-  check bool "alphabet" true (String.for_all (function '0' .. '9' | 'a' .. 'f' -> true | _ -> false) code)
+let control_codes_are_distinct () =
+  let links = Codes.create () and guests = Slack_guest_codes.create () in
+  let owner_link = Authz_record.Hash.genesis in
+  let engine_name = id Authz_types.Engine_name.of_string "keeper" "luna" in
+  let link = issue links alice in
+  let guest = Slack_guest_codes.issue guests ~now:(at 0.) ~author:alice ~owner_link ~engine_name in
+  let embedded code = "<@UBOT> " ^ code ^ " 확인해 주세요" in
+  List.iter
+    (fun (prefix, code, contains, other) ->
+       check bool "pasted code" true (contains (" " ^ code ^ "\n"));
+       check bool "after an app mention" true (contains (embedded code));
+       check bool "after an incomplete code" true (contains (prefix ^ "flow " ^ code));
+       check bool "the other kind stays distinct" false (other code);
+       List.iter
+         (fun text -> check bool "ordinary text" false (contains text))
+         [ prefix ^ "flow"; prefix ^ String.make 31 'a'; prefix ^ String.make 32 'A'
+         ; prefix ^ String.make 31 'a' ^ "g"; String.make 32 'a' ])
+    [ "masc-link-", link, Codes.is_link_code, Slack_guest_codes.is_invitation
+    ; "masc-guest-", guest, Slack_guest_codes.is_invitation, Codes.is_link_code ];
+  check (option string) "embedded link is not redeemed" None
+    (redeemed links ~now:(at 1.) (embedded link));
+  check (option string) "link stays live" (Some "alice T0WORK1/U0OWNER")
+    (redeemed links ~now:(at 1.) link);
+  let redeem text = Slack_guest_codes.redeem guests ~now:(at 1.) ~engine_name text in
+  check bool "embedded guest code is not redeemed" true (Option.is_none (redeem (embedded guest)));
+  check bool "guest code stays live" true (Option.is_some (redeem guest));
+  check bool "spent link remains private" true (Codes.is_link_code (embedded link));
+  check bool "spent invitation remains private" true (Slack_guest_codes.is_invitation (embedded guest))
 ;;
 
 let two_redeems_at_once_use_it_once () =
@@ -152,7 +176,7 @@ let () =
         ; test_case "one per person" `Quick a_new_code_ends_the_one_before
         ; test_case "other people" `Quick other_people_keep_their_codes
         ; test_case "unknown text" `Quick an_unknown_text_is_no_code
-        ; test_case "the shape" `Quick a_code_is_32_lowercase_hex
+        ; test_case "the shape" `Quick control_codes_are_distinct
         ; test_case "two redeems at once" `Quick two_redeems_at_once_use_it_once
         ] )
     ]

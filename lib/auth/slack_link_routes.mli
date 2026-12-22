@@ -26,18 +26,22 @@
     Like {!Login_routes}, this module holds no HTTP type. No answer carries
     a token, a secret, a code or a Slack error. *)
 
-(** The Slack client of the installation, made once at boot. *)
+(** Immutable client choices made at boot, with a shared cache of
+    Slack's public issuer keys. *)
 type slack =
-  { client : Login_client.t
+  { clients : Slack_link_flow.clients
   ; cache : Oidc_slack_exchange.cache
   }
 
 (** What the routes share. [slack] is [None] when [config.json] names no
     Slack client: the page and the list still answer, so a person can see
-    and remove their links, and the start and the callback answer 404. *)
+    and remove their links. Personal sign-in and callback are unavailable. *)
 type t =
   { login : Login_routes.t
   ; slack : slack option
+  ; installation : Authz_types.Engine_name.t -> Oidc_login_transaction.Slack_link.installation option
+        (** A nonblocking read of the Keeper's verified app and workspace.
+            Also called under the writer locks. [None] if unavailable. *)
   ; codes : Slack_account.Link_codes.store
         (** The one-time link codes, the same store in the whole server
             process: this module issues them, and the Slack gateway redeems
@@ -75,15 +79,21 @@ val page : nonce:Csp_nonce.t -> Login_routes.answer
     ({!Login_routes.acting_reading}). *)
 val list : t -> Authz_browser_request.request -> Login_routes.answer
 
-(** [body] is an object with an optional ["return": "dashboard"]. The return names the screen the browser
+(** A manager starts registration with [{"keeper":"<engine>"}]. This
+    seals the Keeper name, app ID and workspace from the verified
+    installation and returns to its connection settings. It answers
+    503 with code [slack_keeper_app_unavailable] without a verified app
+    or [slack_keeper_login_unavailable] without a usable login client.
+    Owner registration never uses the personal login configuration.
+    A personal link takes an object with an optional ["return": "dashboard"]. The return names the screen the browser
     goes back to after the callback: the Slack tab of the dashboard
     ([/dashboard#/account/slack]) for ["dashboard"], and {!page_path} when it
     is absent. It is sealed as a closed choice
     ({!Oidc_login_transaction.Slack_link.return_to}) that {!Slack_link_page}
     maps to its constant paths, so no request names a place to go. The answer is a 200 [{"authorization_url": ...}] with the
     transaction cookie, which the caller then opens. A body that does not
-    parse, another member, or another return is a 400, a server without a
-    Slack client a 404. *)
+    parse, another member, or another return is a 400. Personal sign-in
+    without a shared Slack client is a 404. *)
 val start : t -> Authz_browser_request.request -> body:string -> Login_routes.answer
 
 (** The transaction cookie and the query are what it reads: [state] once,
@@ -94,7 +104,9 @@ val start : t -> Authz_browser_request.request -> body:string -> Login_routes.an
     the browser to the screen the transaction returns to, so the next request
     is a same-site one that carries the session cookie. A refusal is a page
     with one sentence for its reason ({!Slack_link_failure}): a 409 for a
-    Slack account that has a live link already, the person's own included.
+    duplicate personal link. A Keeper registration may reuse its
+    manager's own link. A changed app returns 503 and a mismatched
+    workspace returns 403, both without writing a link.
     It links back to the screen of the transaction once the transaction
     opened, and to {!page_path} before. Every answer clears the transaction
     cookie. *)

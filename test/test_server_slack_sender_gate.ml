@@ -13,6 +13,8 @@ module Gate = Server_slack_sender_gate
 module Access = Slack_sender_access
 module A = Slack_tool_approval
 module Gw = Slack_gateway_state
+module Guest_code = Slack_guest_code_gateway_cases
+module Link_code = Slack_link_code_gateway_cases
 
 let told = Rig.told
 
@@ -31,11 +33,12 @@ let named (rig : Rig.t) account =
 let an_unlinked_writer_is_told_to_ask_for_a_guest_code_and_no_turn_runs () =
   Rig.with_rig @@ fun rig ->
   check string "turned away" "sender_not_linked"
-    (Rig.receipt_label (rig.submit (Rig.message ~user_id:"U0STRANGER" ~ts:"1710000000.000002" ())));
+    (Rig.receipt_label (rig.own_app
+       (Rig.message ~team_id:(Some Rig.team) ~user_id:"U0STRANGER" ~ts:"1710000000.000002" ())));
   rig.drain ();
   check int "no turn" 0 !(rig.turns);
   check (pair int int) "nothing of the message is kept" (0, 0) (rig.kept ());
-  check (list string) "told to ask the Admin to be let in" [ told ~by_direct_message:false Access.Not_linked ]
+  check (list string) "told to ask the Admin for a DM code" [ told ~by_direct_message:true Access.Not_linked ]
     !(rig.ephemerals);
   nothing_kept_of rig "U0STRANGER"
 ;;
@@ -78,11 +81,12 @@ let a_turn_is_asked_for_under_the_name_admission_keeps () =
 let a_linked_writer_who_may_not_talk_is_told_so () =
   Rig.with_rig @@ fun rig ->
   check string "turned away" "sender_not_allowed"
-    (Rig.receipt_label (rig.submit (Rig.message ~user_id:"U0MEMBER1" ~ts:"1710000000.000004" ())));
+    (Rig.receipt_label (rig.own_app
+       (Rig.message ~team_id:(Some Rig.team) ~user_id:"U0MEMBER1" ~ts:"1710000000.000004" ())));
   rig.drain ();
   check int "no turn" 0 !(rig.turns);
-  check (list string) "told to ask the Admin to be let in"
-    [ told ~by_direct_message:false (Access.Guest_refused { linked = true; refusal = Authz_slack_guest.Not_a_guest }) ]
+  check (list string) "told to ask the Admin for a DM code"
+    [ told ~by_direct_message:true (Access.Guest_refused { linked = true; refusal = Authz_slack_guest.Not_a_guest }) ]
     !(rig.ephemerals);
   nothing_kept_of rig "U0MEMBER1"
 ;;
@@ -177,6 +181,45 @@ let ambient_writers_are_kept_only_when_admitted () =
   named rig "U0ADMIN1"
 ;;
 
+let codes_are_private_in_ambient_messages_and_guest_replies () =
+  Rig.with_rig @@ fun rig ->
+  let guest = Slack_guest_gateway_cases.guest in
+  ignore (Rig.grant_guest rig Slack_guest_gateway_cases.guest_subject);
+  let root = "1710000000.000601" in
+  check string "a guest starts a thread" "durable"
+    (Rig.receipt_label (rig.submit (Rig.message ~thread_ts:None ~user_id:guest ~ts:root ())));
+  let send text reason ~ambient_ts ~reply_ts ~mention_ts =
+    let text = "코드 " ^ text ^ "\n" in
+    let mention =
+      Gw.App_mention
+        { channel_id = Rig.channel; thread_ts = None; user_id = "U0ADMIN1"; user_name = None
+        ; text = "<@UBOT> " ^ text; ts = mention_ts; bot_id = None; files = []
+        ; team_id = Some Rig.host_team; sender_team_id = Some Rig.team }
+    in
+    check string "app mention containing a code" reason (Rig.receipt_label (rig.submit mention));
+    check string "ambient owner message" reason
+      (Rig.receipt_label
+         (rig.ambient (Rig.message ~thread_ts:None ~user_id:"U0ADMIN1" ~mentions_bot:false
+                         ~ts:ambient_ts ~text ())));
+    check string "guest thread reply" reason
+      (Slack_guest_gateway_cases.reply rig ~root ~user_id:guest ~ts:reply_ts ~text ())
+  in
+  let invitation = Guest_code.take_code rig rig.fixture.admin_user_id in
+  let link = Link_code.take_code rig.fixture.player_user_id in
+  send invitation "guest_code_sent" ~ambient_ts:"1710000000.000602" ~reply_ts:"1710000000.000603"
+    ~mention_ts:"1710000000.000606";
+  send link "link_code_sent" ~ambient_ts:"1710000000.000604" ~reply_ts:"1710000000.000605"
+    ~mention_ts:"1710000000.000607";
+  rig.drain ();
+  check bool "invitation unspent" true (Guest_code.still_live invitation);
+  check bool "link unspent" true (Link_code.still_live link);
+  check int "only the initial guest turn" 1 !(rig.turns);
+  check (pair int int) "no ambient rows or stimuli" (1, 0) (rig.kept ());
+  check (list string) "only the original guest call reached the queue" [ "wake the keeper" ]
+    (List.map (fun (asked : Rig.asked) -> asked.content) !(rig.asked));
+  nothing_kept_of rig "U0ADMIN1"
+;;
+
 (* ---- the Messages tab ---- *)
 
 (* The prompts name the Keeper's work, and the viewing context is the
@@ -199,6 +242,33 @@ let only_an_admitted_opener_gets_the_keepers_prompts () =
   check int "and their viewing context is kept" 1 (Slack_context_cache.length rig.context_cache)
 ;;
 
+let only_the_registered_viewer_updates_context () =
+  Rig.with_rig @@ fun rig ->
+  ignore (Rig.grant_guest rig Slack_guest_gateway_cases.guest_subject);
+  let owner = "U0ADMIN1" in
+  let channel = Gw.Channel_context { channel_id = Rig.channel; team_id = Some Rig.team } in
+  let changed ?(team_id = Some Rig.team) user_id context_entities =
+    check string "context change acknowledged" "observational"
+      (Rig.receipt_label (rig.own_app (Gw.App_context_changed { user_id; team_id; context_entities })))
+  in
+  List.iter (fun user -> changed user [ channel ])
+    [ None; Some "U0STRANGER"; Some "U0MEMBER1"; Some Slack_guest_gateway_cases.guest ];
+  changed ~team_id:None (Some owner) [ channel ];
+  changed ~team_id:(Some Rig.host_team) (Some owner) [ channel ];
+  check int "no context from unauthorised or unidentified viewers" 0
+    (Slack_context_cache.length rig.context_cache);
+  changed (Some owner) [ channel ];
+  changed None [];
+  changed (Some Slack_guest_gateway_cases.guest) [];
+  let context () =
+    Slack_context_cache.lookup rig.context_cache ~keeper_name:Rig.keeper
+      ~team_id:(Some Rig.team) ~user_id:owner
+  in
+  check bool "only the owner can replace or clear their context" true (context () = [ channel ]);
+  changed (Some owner) [];
+  check bool "the owner can clear it" true (context () = [])
+;;
+
 (* ---- a tool approval button ---- *)
 
 (* No prompt is registered, so an authorized presser is told the request is
@@ -214,8 +284,7 @@ let approval_click ?(channel_id = Rig.channel) ?(keeper_name = Rig.keeper) ~user
 let refusal_notices =
   List.map Gate.approval_refusal_notice
     [ A.Not_an_operator_keeper; A.No_clicking_user; A.Presser_not_allowed "any"
-    ; A.No_user_only_operator; A.Blank_user_only_operator
-    ; A.Not_the_user_only_operator { clicking = "U0A"; operator_id = "U0B" } ]
+    ]
 ;;
 
 let a_presser_is_judged_by_their_link () =
@@ -246,7 +315,16 @@ let a_presser_is_judged_by_their_link () =
    asks Slack to send the event again, and nothing is told or kept. *)
 let an_uncertain_zone_turns_every_entry_into_a_retry () =
   Rig.with_rig @@ fun rig ->
+  let invitation = Guest_code.take_code rig rig.fixture.admin_user_id in
+  let link = Link_code.take_code rig.fixture.player_user_id in
   Rig.stop_the_log rig;
+  let send text ts =
+    Rig.receipt_label (rig.own_app (Guest_code.direct ~user_id:"U0STRANGER" ~text ~ts))
+  in
+  check string "invitation retried" "retryable" (send invitation "1710000000.000011");
+  check string "link retried" "retryable" (send link "1710000000.000012");
+  check bool "invitation not spent" true (Guest_code.still_live invitation);
+  check bool "link not spent" true (Link_code.still_live link);
   check string "a turn" "retryable"
     (Rig.receipt_label (rig.submit (Rig.message ~user_id:"U0ADMIN1" ~ts:"1710000000.000009" ())));
   check string "a message sat in on" "retryable"
@@ -280,10 +358,15 @@ let () =
     ; "guest code", Slack_guest_code_gateway_cases.cases
     ; "writer's workspace", Slack_sender_team_lookup_cases.cases
     ; ( "ambient"
-      , [ test_case "kept only when admitted" `Quick ambient_writers_are_kept_only_when_admitted ] )
+      , [ test_case "kept only when admitted" `Quick ambient_writers_are_kept_only_when_admitted
+        ; test_case "control messages in channels and guest threads" `Quick
+            codes_are_private_in_ambient_messages_and_guest_replies
+        ] )
     ; ( "messages tab"
       , [ test_case "prompts only for an admitted opener" `Quick
             only_an_admitted_opener_gets_the_keepers_prompts
+        ; test_case "context only for the registered viewer" `Quick
+            only_the_registered_viewer_updates_context
         ] )
     ; ( "tool approval"
       , [ test_case "the presser's link" `Quick a_presser_is_judged_by_their_link ] )

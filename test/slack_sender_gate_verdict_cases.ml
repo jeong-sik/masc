@@ -34,7 +34,6 @@ let asked ?(by_direct_message = true) givers () = { Gate.givers; by_direct_messa
 let guest_refusals =
   [ Authz_slack_guest.Not_a_guest
   ; Authz_slack_guest.Person_grant_revocation_pending guest_grant
-  ; Authz_slack_guest.Channel_grant_revocation_pending guest_grant
   ; Authz_slack_guest.Owner_inactive alice
   ; Authz_slack_guest.Owner_revocation_pending alice
   ]
@@ -44,11 +43,12 @@ let decisions =
   [ Access.Linked_and_allowed alice
   ; Access.Guest { grant = guest_grant; linked = false }
   ; Access.Guest { grant = guest_grant; linked = true }
-  ; Access.Links_not_in_force
+  ; Access.Test_operator
   ; Access.Not_linked
   ; Access.Linked_not_allowed (Access.Keeper_refuses alice)
   ; Access.Zone_uncertain Authz_zone.Store_answers_nothing
   ; Access.No_access_environment
+  ; Access.Wrong_installation
   ]
   @ List.concat_map
       (fun refusal ->
@@ -74,8 +74,9 @@ let shape : type paths. paths Gate.verdict -> string = function
    and when refused, a guest is turned away as the link left them. *)
 let each_decision_gives_its_verdict_on_each_path () =
   let expected = function
-    | Access.Linked_and_allowed (_ : Authz_types.User_id.t) | Access.Links_not_in_force ->
+    | Access.Linked_and_allowed (_ : Authz_types.User_id.t) ->
       "admitted", "admitted"
+    | Access.Test_operator -> "admitted", "admitted"
     | Access.Guest { grant = _; linked = false } -> "guest grant-1", "sender_not_linked silent"
     | Access.Guest { grant = _; linked = true } -> "guest grant-1", "sender_not_allowed silent"
     | Access.Not_linked | Access.Guest_refused { linked = false; refusal = _ } ->
@@ -83,6 +84,7 @@ let each_decision_gives_its_verdict_on_each_path () =
     | Access.Linked_not_allowed (_ : Access.refusal) | Access.Guest_refused { linked = true; refusal = _ }
       -> "sender_not_allowed told", "sender_not_allowed silent"
     | Access.Zone_uncertain (_ : Authz_zone.uncertain) -> "retryable silent", "retryable silent"
+    | Access.Wrong_installation -> "sender_not_allowed silent", "sender_not_allowed silent"
     | Access.No_access_environment -> "sender_unjudged silent", "sender_unjudged silent"
   in
   List.iter
@@ -149,8 +151,7 @@ let a_writer_a_guest_code_would_let_in_is_told_whom_to_ask () =
   check string "not linked" ask (told Access.Not_linked);
   check bool "refused outright" false (String.equal ask not_allowed);
   let code_helps = function
-    | Authz_slack_guest.Not_a_guest
-    | Authz_slack_guest.Channel_grant_revocation_pending (_ : Authz_types.Slack_guest_grant_id.t) -> true
+    | Authz_slack_guest.Not_a_guest -> true
     | Authz_slack_guest.Person_grant_revocation_pending (_ : Authz_types.Slack_guest_grant_id.t)
     | Authz_slack_guest.Owner_inactive (_ : Authz_types.User_id.t)
     | Authz_slack_guest.Owner_revocation_pending (_ : Authz_types.User_id.t) -> false
@@ -191,7 +192,6 @@ let whom_to_ask_is_looked_up_only_for_a_notice () =
 ;;
 
 let presser_label = function
-  | A.Links_not_in_force -> "links_not_in_force"
   | A.Linked_and_allowed -> "linked_and_allowed"
   | A.Not_allowed code -> "not_allowed " ^ code
 ;;
@@ -199,13 +199,13 @@ let presser_label = function
 let each_decision_makes_its_presser () =
   let expected = function
     | Access.Linked_and_allowed (_ : Authz_types.User_id.t) -> "linked_and_allowed"
-    | Access.Links_not_in_force -> "links_not_in_force"
+    | Access.Test_operator -> "linked_and_allowed"
     | ( Access.Guest { grant = _; linked = _ }
       | Access.Not_linked
       | Access.Linked_not_allowed (_ : Access.refusal)
       | Access.Guest_refused { linked = _; refusal = _ }
       | Access.Zone_uncertain (_ : Authz_zone.uncertain)
-      | Access.No_access_environment ) as refused -> "not_allowed " ^ Access.decision_code refused
+      | Access.No_access_environment | Access.Wrong_installation ) as refused -> "not_allowed " ^ Access.decision_code refused
   in
   List.iter
     (fun decision ->

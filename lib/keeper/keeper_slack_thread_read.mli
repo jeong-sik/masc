@@ -7,7 +7,11 @@
     [Slack_rest_client.channel_messages] for a channel. This module holds
     what needs no I/O: the JSON a page becomes. The thread root's [ts] is a
     {!Slack_ts.t}: its error names the rejected value and shows an example,
-    so a Keeper that guessed a [ts] can correct it. *)
+    so a Keeper that guessed a [ts] can correct it.
+
+    Every page operation omits messages containing a Slack link code or
+    guest invitation before resolving accounts, collecting writers or
+    mentions, or rendering data. Pagination follows the Slack response. *)
 
 val error_code_of_rest_error : Slack_rest_client.error -> Tool_args.error_code
 (** The tool error code of a failed Slack read. Only the kind

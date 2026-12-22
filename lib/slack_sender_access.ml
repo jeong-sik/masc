@@ -22,16 +22,22 @@ type decision =
       { linked : bool
       ; refusal : Authz_slack_guest.refusal
       }
-  | Links_not_in_force
+  | Test_operator
   | Zone_uncertain of Authz_zone.uncertain
   | No_access_environment
+  | Wrong_installation
+
+let role = function
+  | Linked_and_allowed _ | Test_operator -> Connector_laws.Owner
+  | Guest _ -> Connector_laws.Code_guest
+  | Not_linked | Linked_not_allowed _ | Guest_refused _
+  | Zone_uncertain _ | No_access_environment | Wrong_installation -> Connector_laws.Outside
+;;
 
 let guest_refusal_code = function
   | Authz_slack_guest.Not_a_guest -> "not_a_guest"
   | Authz_slack_guest.Person_grant_revocation_pending (_ : Authz_types.Slack_guest_grant_id.t) ->
     "person_grant_revocation_pending"
-  | Authz_slack_guest.Channel_grant_revocation_pending (_ : Authz_types.Slack_guest_grant_id.t) ->
-    "channel_grant_revocation_pending"
   | Authz_slack_guest.Owner_inactive (_ : Authz_types.User_id.t) -> "owner_inactive"
   | Authz_slack_guest.Owner_revocation_pending (_ : Authz_types.User_id.t) ->
     "owner_revocation_pending"
@@ -50,9 +56,10 @@ let decision_code = function
     "principal_revocation_pending"
   | Linked_not_allowed (Lacks_turn_permission { person = _; reason = _ }) -> "lacks_turn_permission"
   | Linked_not_allowed (Keeper_refuses (_ : Authz_types.User_id.t)) -> "keeper_refuses"
-  | Links_not_in_force -> "links_not_in_force"
+  | Test_operator -> "test_operator"
   | Zone_uncertain (_ : Authz_zone.uncertain) -> "zone_uncertain"
   | No_access_environment -> "no_access_environment"
+  | Wrong_installation -> "wrong_installation"
 ;;
 
 (* The account a link would hold. An event that names no workspace, or ids
@@ -87,7 +94,7 @@ let judge_link (trusted : Authz_zone.trusted) ~keeper ~sender_team_id ~sender_us
   let state = (trusted :> Authz_zone.snapshot).Authz_zone.state in
   match state.Authz_state.mode with
   | Authz_mode_state.Not_bootstrapped | Authz_mode_state.Off (_ : Authz_types.Workspace_id.t) ->
-    Links_not_in_force
+    No_access_environment
   | Authz_mode_state.Multi_account (_ : Authz_types.Workspace_id.t) ->
     (match account ~sender_team_id ~sender_user_id with
      | None -> Not_linked
@@ -105,7 +112,16 @@ let judge_link (trusted : Authz_zone.trusted) ~keeper ~sender_team_id ~sender_us
            | Error reason -> Linked_not_allowed (Lacks_turn_permission { person; reason })
            | Ok () ->
              if
-               Keeper_access.check
+               (match Authz_types.Engine_name.of_string keeper with
+                | Error _ -> false
+                | Ok engine ->
+                  match Authz_state.slack_owner state engine with
+                  | None -> false
+                  | Some (_, owner) ->
+                    Authz_types.User_id.equal person owner.owner
+                    && Authz_types.Slack_team_id.equal team_id owner.team_id
+                    && Authz_types.Slack_user_id.equal slack_user_id owner.slack_user_id)
+               && Keeper_access.check
                  ~state
                  ~caller:(Keeper_access.Slack_linked_person person)
                  ~scope:Keeper_access_scope.Private_mutate
@@ -121,24 +137,24 @@ type place =
       ; channel_id : string
       }
 
-(* The channel a grant of a channel would name. A direct message, a
-   workspace that is [None] and ids outside Slack's alphabet name none. *)
-let granted_channel = function
-  | Direct_message -> None
-  | Channel { team_id = None; channel_id = _ } -> None
-  | Channel { team_id = Some team; channel_id } ->
-    (match
-       Authz_types.Slack_team_id.of_string team, Authz_types.Slack_channel_id.of_string channel_id
-     with
-     | Ok channel_team_id, Ok channel_id -> Some { Authz_slack_guest.channel_team_id; channel_id }
-     | Ok (_ : Authz_types.Slack_team_id.t), Error (_ : Authz_id.error)
-     | Error (_ : Authz_id.error), (Ok (_ : Authz_types.Slack_channel_id.t) | Error (_ : Authz_id.error))
-       -> None)
+(* A token rotation leaves the App ID and workspace unchanged. Do not
+   substitute a fresh installation for the one the owner authorized. Keep
+   checking the reservation during an unlink, before inspecting any code. *)
+let installed_workspace (trusted : Authz_zone.trusted) ~keeper =
+  let ( let* ) = Option.bind in
+  let* engine = Result.to_option (Authz_types.Engine_name.of_string keeper) in
+  let* bot, _ = Slack_apps.open_keeper_bot ~keeper_name:keeper in
+  let state = (trusted :> Authz_zone.snapshot).state in
+  match Authz_slack_link_state.registration state.slack_links engine with
+  | None -> Some bot.team_id
+  | Some registered ->
+    if Authz_slack_link_state.matches_installation registered
+         ~app_id:bot.bot_app_id ~team_id:bot.team_id
+    then Some bot.team_id else None
 ;;
 
-(* The guest grants, read on the snapshot the link was judged on. A Keeper
-   name or an account a grant cannot hold is no guest. *)
-let judge_guest trusted ~linked ~keeper ~sender_team_id ~sender_user_id ~place =
+(* Guest admission always uses the same trusted snapshot as owner admission. *)
+let judge_guest trusted ~linked ~keeper ~sender_team_id ~sender_user_id =
   match Authz_types.Engine_name.of_string keeper, account ~sender_team_id ~sender_user_id with
   | Error (_ : Authz_id.error), (Some (_ : Authz_types.Slack_team_id.t * Authz_types.Slack_user_id.t) | None)
   | Ok (_ : Authz_types.Engine_name.t), None ->
@@ -146,7 +162,6 @@ let judge_guest trusted ~linked ~keeper ~sender_team_id ~sender_user_id ~place =
   | Ok engine_name, Some (team_id, slack_user_id) ->
     (match
        Authz_slack_guest.admits trusted ~engine_name ~team_id ~slack_user_id
-         ~channel:(granted_channel place)
      with
      | Ok grant -> Guest { grant; linked }
      | Error refusal -> Guest_refused { linked; refusal })
@@ -155,9 +170,9 @@ let judge_guest trusted ~linked ~keeper ~sender_team_id ~sender_user_id ~place =
 (* Only an account no link names and a linked person the Keeper refuses
    fall through to the guest grants. A held unlink, a person who is
    disabled or whose revocation is held, and a person without the turn
-   permission stay refused, so a grant of a channel does not undo them. *)
-let judge trusted ~keeper ~sender_team_id ~sender_user_id ~place =
-  let guest ~linked = judge_guest trusted ~linked ~keeper ~sender_team_id ~sender_user_id ~place in
+   permission stay refused. *)
+let judge trusted ~keeper ~sender_team_id ~sender_user_id ~place:_ =
+  let guest ~linked = judge_guest trusted ~linked ~keeper ~sender_team_id ~sender_user_id in
   match judge_link trusted ~keeper ~sender_team_id ~sender_user_id with
   | Not_linked -> guest ~linked:false
   | Linked_not_allowed (Keeper_refuses (_ : Authz_types.User_id.t)) -> guest ~linked:true
@@ -169,18 +184,19 @@ let judge trusted ~keeper ~sender_team_id ~sender_user_id ~place =
         | Principal_revocation_pending (_ : Authz_types.User_id.t)
         | Lacks_turn_permission { person = _; reason = _ } )
     | Guest_refused { linked = _; refusal = _ }
-    | Links_not_in_force
+    | Test_operator
     | Zone_uncertain (_ : Authz_zone.uncertain)
-    | No_access_environment ) as decided -> decided
+    | No_access_environment | Wrong_installation ) as decided -> decided
 ;;
 
 let decide environment ~keeper ~sender_team_id ~sender_user_id ~place =
   match environment with
   | Runtime_account_access.No_keeper_access -> No_access_environment
-  | Runtime_account_access.Test_operator_access -> Links_not_in_force
+  | Runtime_account_access.Test_operator_access -> Test_operator
   | Runtime_account_access.Multi_account_zone zone ->
     (match Authz_zone.read zone with
      | Error uncertain -> Zone_uncertain uncertain
+     | Ok trusted when Option.is_none (installed_workspace trusted ~keeper) -> Wrong_installation
      | Ok trusted -> judge trusted ~keeper ~sender_team_id ~sender_user_id ~place)
 ;;
 
@@ -202,56 +218,34 @@ let same_invitation ~keeper registration decision =
     String.equal expected (invitation_receipt ~keeper grant)
   | Some _,
     (Linked_and_allowed _ | Linked_not_allowed _ | Guest_refused _
-    | Not_linked | Links_not_in_force | No_access_environment | Zone_uncertain _) -> false
+    | Not_linked | Test_operator | No_access_environment | Zone_uncertain _ | Wrong_installation) -> false
 ;;
 
 type givers =
   | No_one_grants
   | Granters of Authz_types.Slack_user_id.t list
 
-(* Each person who may grant the Keeper's guests, by each Slack account a
-   live link that is not held lets act as them in [team]: the accounts a
-   mention there names. *)
+(* Mention only the account that actually registered this Keeper. *)
 let guest_code_givers environment ~keeper ~team_id =
   let ( let* ) = Option.bind in
-  let read =
+  let owner =
     let* zone =
       match environment with
       | Runtime_account_access.Multi_account_zone zone -> Some zone
       | Runtime_account_access.Test_operator_access | Runtime_account_access.No_keeper_access -> None
     in
     let* trusted = Result.to_option (Authz_zone.read zone) in
-    Some
-      (match Authz_types.Engine_name.of_string keeper with
-       | Ok engine_name -> (trusted, Authz_slack_guest.granters trusted ~engine_name)
-       | Error (_ : Authz_id.error) -> (trusted, []))
+    let* engine = Result.to_option (Authz_types.Engine_name.of_string keeper) in
+    let* _ = installed_workspace trusted ~keeper in
+    Authz_state.slack_owner (trusted :> Authz_zone.snapshot).state engine
   in
-  match read with
-  | None -> Granters []
-  | Some ((_ : Authz_zone.trusted), []) -> No_one_grants
-  | Some (trusted, people) ->
-    let state = (trusted :> Authz_zone.snapshot).Authz_zone.state in
-    let accounts team person =
-      List.filter_map
-        (fun ((_ : Authz_types.Slack_link_id.t), (link : Authz_slack_link_state.link)) ->
-          let acts_as_person =
-            match
-              Authz_slack_link.owner
-                trusted
-                ~team_id:link.Authz_slack_link_state.team_id
-                ~slack_user_id:link.Authz_slack_link_state.slack_user_id
-            with
-            | Ok owner -> Authz_types.User_id.equal owner person
-            | Error (_ : Authz_slack_link.owner_refusal) -> false
-          in
-          if Authz_types.Slack_team_id.equal link.Authz_slack_link_state.team_id team && acts_as_person
-          then Some link.Authz_slack_link_state.slack_user_id
-          else None)
-        (Authz_state.slack_links_of state person)
-    in
-    (match Option.map Authz_types.Slack_team_id.of_string team_id with
-     | Some (Ok team) -> Granters (List.concat_map (accounts team) people)
-     | Some (Error (_ : Authz_id.error)) | None -> Granters [])
+  match owner with
+  | None -> No_one_grants
+  | Some (_, link) ->
+    (match team_id with
+     | Some team when String.equal team (Authz_types.Slack_team_id.to_string link.team_id) ->
+       Granters [ link.slack_user_id ]
+     | Some _ | None -> Granters [])
 ;;
 
 type presser =
@@ -267,10 +261,12 @@ let decide_presser environment ~keeper ~sender_team_id ~sender_user_id =
   | Runtime_account_access.No_keeper_access ->
     { decision = No_access_environment; operator_keeper = false }
   | Runtime_account_access.Test_operator_access ->
-    { decision = Links_not_in_force; operator_keeper = true }
+    { decision = No_access_environment; operator_keeper = false }
   | Runtime_account_access.Multi_account_zone zone ->
     (match Authz_zone.read zone with
      | Error uncertain -> { decision = Zone_uncertain uncertain; operator_keeper = false }
+     | Ok trusted when Option.is_none (installed_workspace trusted ~keeper) ->
+       { decision = Wrong_installation; operator_keeper = false }
      | Ok trusted ->
        { decision = judge_link trusted ~keeper ~sender_team_id ~sender_user_id
        ; operator_keeper =

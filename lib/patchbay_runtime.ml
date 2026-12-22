@@ -2247,8 +2247,9 @@ let changes_connector_paths = function
   | Authz_zone.Recorded kind -> (
       let module K = Authz_record.Kind in
       match kind with
-      (* The guests themselves. *)
-      | K.Slack_guest -> true
+      (* A code grant belongs to its owner's registration. Unlinking or
+         replacing it can hide every guest without writing a guest record. *)
+      | K.Slack_guest | K.Slack_link -> true
       (* Whether the owner of a patch acts. A cancel lifts a hold, and so does
          the end of an Admin assignment that is written again after its first
          try was given up. A deletion ends the guests of the person's Keepers
@@ -2262,9 +2263,9 @@ let changes_connector_paths = function
       | K.Invite | K.Registration | K.Session | K.Pat | K.Permission_set
       | K.Permission_set_attachment ->
           false
-      (* Accounts and Runtimes, and the Slack accounts of people. *)
+      (* Provider accounts and Runtimes. *)
       | K.Provider_account | K.Purge | K.Runtime | K.Runtime_grant
-      | K.Permission_revocation | K.Slack_link
+      | K.Permission_revocation
       | K.Internal_service_credential | K.Player_credential ->
           false
       (* No zone of a serving server publishes these

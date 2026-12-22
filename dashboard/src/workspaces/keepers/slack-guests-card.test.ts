@@ -93,16 +93,25 @@ describe('Keeper Config → Slack 손님 (SlackGuestsCard)', () => {
     }))
   })
 
-  it('shows the app setup remedy and keeps registration available after the app recovers', async () => {
-    const error = '이 Keeper의 Slack 앱 연결을 확인해 주세요.'
-    guestServer({ owner: { state: 'unregistered' }, register: () => jsonResp({
-      code: 'slack_keeper_app_unavailable', error,
-    }, 503) })
+  it.each([
+    { code: 'slack_keeper_app_unavailable', error: '이 Keeper의 Slack 앱 연결을 확인해 주세요.' },
+    { code: 'slack_keeper_login_unavailable', error: '서버 관리자에게 이 Keeper의 Slack 앱 로그인 설정을 요청해 주세요.' },
+  ])('shows the remedy for $code and keeps owner authentication available', async ({ code, error }) => {
+    guestServer({ owner: { state: 'unregistered' }, register: () => jsonResp({ code, error }, 503) })
     const view = render(html`<${SlackGuestsCard} keeperName="sangsu" />`)
     await waitFor(() => expect(button(view.container, 'register-owner')).toBeTruthy())
     fireEvent.click(button(view.container, 'register-owner')!)
     expect(await view.findByText(error)).toBeTruthy()
     expect(button(view.container, 'register-owner')?.disabled).toBe(false)
+    expect(button(view.container, 'take-code')).toBeNull()
+  })
+
+  it('keeps unrelated service failures separate from Slack app setup', async () => {
+    guestServer({ owner: { state: 'suspended' }, register: () => jsonResp({ error: 'unavailable' }, 503) })
+    const view = render(html`<${SlackGuestsCard} keeperName="sangsu" />`)
+    await waitFor(() => expect(button(view.container, 'register-owner')).toBeTruthy())
+    fireEvent.click(button(view.container, 'register-owner')!)
+    expect(await view.findByText(/잠시 뒤에 다시 해 보세요/)).toBeTruthy()
     expect(button(view.container, 'take-code')).toBeNull()
   })
 

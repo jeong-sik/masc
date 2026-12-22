@@ -56,13 +56,12 @@ const SIGNED_OUT = '로그인이 끝났습니다. 다시 로그인한 뒤에 해
 const FORBIDDEN = '현재 이 Keeper에 등록된 Slack 주인만 손님을 관리할 수 있습니다.'
 const NOT_FOUND_WORDS: Readonly<Record<SlackGuestAct, string>> = Object.freeze({
   read: '이 Keeper를 찾지 못했습니다.',
-  register: '서버의 Slack 로그인 설정을 확인해 주세요.',
+  register: '이 Keeper의 Slack 주인 인증 설정을 확인해 주세요.',
   revoke: '이 허락은 이미 없습니다. 목록을 다시 읽습니다.',
   withdraw: '이미 사용했거나 만료·폐기된 코드입니다. 손님 목록을 다시 읽습니다.',
   code: '이 Keeper를 찾지 못했습니다.',
 })
-// A 503 names no cause the card can read: accounts off, a zone that cannot be trusted and a stopped store
-// answer alike.
+// A 503 without a recognized setup code gives no actionable cause.
 const UNAVAILABLE = '지금은 서버가 요청을 받을 수 없습니다. 잠시 뒤에 다시 해 보세요.'
 const UNREACHABLE = '서버에 닿지 못했습니다. 잠시 뒤에 다시 해 보세요.'
 
@@ -79,8 +78,9 @@ export function slackGuestFailureWords(act: SlackGuestAct, error: ApiError): str
     case 'conflict_cas':
       return `${lead}: ${error.message}`
     case 'server':
-      if (error.code === SERVER_BOOTING_CODE
-        || (act === 'register' && error.code === 'slack_keeper_app_unavailable')) return error.message
+      if (error.code === SERVER_BOOTING_CODE) return error.message
+      if (act === 'register' && (error.code === 'slack_keeper_app_unavailable'
+        || error.code === 'slack_keeper_login_unavailable')) return error.message
       if (error.status === 503) return UNAVAILABLE
       return `${lead}: ${error.message}`
     case 'network':

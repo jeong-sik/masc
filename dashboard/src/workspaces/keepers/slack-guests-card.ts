@@ -3,6 +3,7 @@ import { registerSlackOwner } from '../account/slack-links-wire'
 import { html } from '../../lib/html'
 import { type ReactElement, useCallback, useEffect, useRef, useState } from 'react'
 import { currentSessionEpoch, isEpochCurrent, sessionEpoch } from '../../core/auth'
+import { followReads } from '../../core/observer-notice'
 import type { ApiError } from '../../core/transport'
 import { pushShellToast } from '../../shell/shell-state'
 import {
@@ -43,6 +44,15 @@ const invitationReference = (id: string) => html`
   <div className="kp-wrap-text">${words.invitationId} <span className="mono">${id}</span></div>
 `
 
+// A list never contains the secret. Only a still-pending reference from the
+// issuing response may keep it visible through an unrelated connector notice.
+function stillPending(guests: SlackGuests, code: SlackGuestCode | null): boolean {
+  const ref = code?.invitation
+  return guests.owner.state === 'active' && !!ref && ref.expiresAtMs > Date.now()
+    && guests.invitations.some(invitation => invitation.invitationId === ref.invitationId
+      && invitation.issuedAtMs === ref.issuedAtMs && invitation.expiresAtMs === ref.expiresAtMs)
+}
+
 export function SlackGuestsCard({ keeperName }: SlackGuestsCardProps): ReactElement {
   return html`<${OwnerPanel} key=${JSON.stringify([sessionEpoch.value, keeperName])} keeperName=${keeperName} />`
 }
@@ -55,60 +65,126 @@ function OwnerPanel({ keeperName }: SlackGuestsCardProps): ReactElement {
   const [banner, setBanner] = useState<string | null>(null)
   const mountedRef = useRef(true)
   const loadAbortRef = useRef<AbortController | null>(null)
+  const write = useRef<'idle' | 'writing' | 'refresh-after-write'>('idle')
+  const guests = read.kind === 'loaded' ? read.guests : null
 
-  const reload = useCallback(async () => {
+  const reload = useCallback(async (mode: 'replace' | 'refresh' = 'replace') => {
+    if (write.current !== 'idle') {
+      write.current = 'refresh-after-write'
+      return
+    }
     loadAbortRef.current?.abort()
     const ctrl = new AbortController()
     loadAbortRef.current = ctrl
     const startEpoch = currentSessionEpoch()
-    setRead({ kind: 'loading' })
-    setCode(null)
-    setConfirming(null)
+    if (mode === 'replace') {
+      setRead({ kind: 'loading' })
+      setCode(null)
+      setConfirming(null)
+    }
     const res = await listSlackGuests(keeperName, ctrl.signal)
     if (!mountedRef.current || ctrl.signal.aborted || !isEpochCurrent(startEpoch)) return
-    if (res.ok) setRead({ kind: 'loaded', guests: res.value })
-    else if (!isMoot(res.error)) setRead({ kind: 'failed', words: slackGuestFailureWords('read', res.error) })
+    loadAbortRef.current = null
+    if (res.ok) {
+      setRead({ kind: 'loaded', guests: res.value })
+      setCode(current => stillPending(res.value, current) ? current : null)
+      setConfirming(current => {
+        if (!current) return null
+        const present = current.kind === 'withdraw'
+          ? res.value.invitations.some(i => i.invitationId === current.id)
+          : res.value.grants.some(g => g.grantId === current.id)
+        return present ? current : null
+      })
+    } else if (!isMoot(res.error)) {
+      setCode(null)
+      setConfirming(null)
+      setRead({ kind: 'failed', words: slackGuestFailureWords('read', res.error) })
+    }
   }, [keeperName])
 
   useEffect(() => {
     mountedRef.current = true
+    let queued = false
+    const stop = followReads(['gate_connectors'], () => {
+      if (queued) return
+      queued = true
+      queueMicrotask(() => {
+        if (!queued) return
+        queued = false
+        void reload('refresh')
+      })
+    })
     void reload()
     return () => {
+      stop()
+      queued = false
       mountedRef.current = false
       loadAbortRef.current?.abort()
     }
   }, [reload])
 
-  // Only the issuing response contains the secret. The server controls redemption
-  // and returns live references on reload, even if this browser has a skewed clock.
+  // A hidden code still has a pending invitation. Retire both at the first
+  // deadline, including all deadlines crossed while this tab was suspended.
   useEffect(() => {
-    if (!code) return
-    const timer = setTimeout(() => setCode(null), Math.max(0, code.expiresAtMs - Date.now()))
+    if (!guests) return
+    const next = guests.invitations.reduce((at, item) => Math.min(at, item.expiresAtMs), code?.expiresAtMs ?? Infinity)
+    if (!Number.isFinite(next)) return
+    const timer = setTimeout(() => {
+      const now = Math.max(next, Date.now())
+      setCode(current => current && current.expiresAtMs > now ? current : null)
+      setConfirming(current => current?.kind === 'withdraw'
+        && guests.invitations.some(i => i.invitationId === current.id && i.expiresAtMs <= now) ? null : current)
+      setRead(current => {
+        if (current.kind !== 'loaded') return current
+        const invitations = current.guests.invitations.filter(i => i.expiresAtMs > now)
+        return { kind: 'loaded', guests: { ...current.guests, invitations } }
+      })
+    }, Math.max(0, next - Date.now()))
     return () => clearTimeout(timer)
-  }, [code])
+  }, [code, guests])
+
+  // A notification can precede the HTTP response to our own write. Discard
+  // reads begun before it and reconcile once after the write has settled.
+  const beginWrite = (operation: Busy) => {
+    if (write.current !== 'idle') return false
+    write.current = loadAbortRef.current ? 'refresh-after-write' : 'writing'
+    loadAbortRef.current?.abort()
+    loadAbortRef.current = null
+    setBusy(operation)
+    setBanner(null)
+    return true
+  }
+  const finishWrite = (after: 'reload' | 'if-changed' | 'stop') => {
+    const refresh = write.current === 'refresh-after-write'
+    write.current = 'idle'
+    setBusy(null)
+    if (after === 'reload') void reload()
+    else if (refresh && after === 'if-changed') void reload('refresh')
+  }
 
   const mutationFailed = (action: Exclude<SlackGuestAct, 'read'>, error: ApiError) => {
-    if (isMoot(error)) return
+    if (isMoot(error)) return finishWrite('stop')
     const message = slackGuestFailureWords(action, error)
     if (error.kind === 'unauthorized') {
+      finishWrite('stop')
       setCode(null)
       setConfirming(null)
       setRead({ kind: 'failed', words: message })
       return
     }
     setBanner(message)
+    const stale = error.kind === 'forbidden' || error.kind === 'not_found'
+      || (error.kind === 'server' && error.code === 'slack_owner_installation_changed')
+    finishWrite(stale ? 'reload' : 'if-changed')
   }
 
   const takeCode = async () => {
-    if (busy !== null) return
+    if (!beginWrite({ kind: 'taking-code' })) return
     const startEpoch = currentSessionEpoch()
     setCode(null)
     setConfirming(null)
-    setBusy({ kind: 'taking-code' })
-    setBanner(null)
     const res = await takeSlackGuestCode(keeperName)
     if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
-    setBusy(null)
     if (res.ok) {
       setCode(res.value)
       const invitation = res.value.invitation
@@ -119,11 +195,8 @@ function OwnerPanel({ keeperName }: SlackGuestsCardProps): ReactElement {
           return { kind: 'loaded', guests: { ...current.guests, invitations: [invitation, ...older] } }
         })
       }
-    } else {
-      mutationFailed('code', res.error)
-      if (res.error.kind === 'forbidden'
-        || (res.error.kind === 'server' && res.error.code === 'slack_owner_installation_changed')) void reload()
-    }
+      finishWrite('if-changed')
+    } else mutationFailed('code', res.error)
   }
 
   const copyCode = async () => {
@@ -137,41 +210,35 @@ function OwnerPanel({ keeperName }: SlackGuestsCardProps): ReactElement {
     pushShellToast(copied ? words.copied : words.copyFailed, copied ? 'success' : 'warning')
   }
 
-  const guests = read.kind === 'loaded' ? read.guests : null
   const owner = guests?.owner
   const grants = guests && 'teamId' in guests.owner ? guests.grants : null
 
   const register = async () => {
-    if (busy !== null) return
+    if (!beginWrite({ kind: 'registering' })) return
     const epoch = currentSessionEpoch()
-    setBusy({ kind: 'registering' })
-    setBanner(null)
     const res = await registerSlackOwner(keeperName)
     if (!mountedRef.current || !isEpochCurrent(epoch)) return
-    setBusy(null)
-    if (res.ok) window.location.assign(res.value)
-    else mutationFailed('register', res.error)
+    if (res.ok) {
+      finishWrite('stop')
+      window.location.assign(res.value)
+    } else mutationFailed('register', res.error)
   }
 
   const remove = async (target: Removal) => {
-    if (busy !== null) return
+    if (!beginWrite(target)) return
     const startEpoch = currentSessionEpoch()
-    setBusy(target)
-    setBanner(null)
     const withdrawing = target.kind === 'withdraw'
     const res = withdrawing
       ? await withdrawSlackInvitation(keeperName, target.id)
       : await revokeSlackGuest(keeperName, target.id)
     if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
-    setBusy(null)
     setConfirming(null)
     if (res.ok) {
       pushShellToast(withdrawing ? words.withdrawn : words.revoked, 'success')
-      void reload()
+      finishWrite('reload')
       return
     }
     mutationFailed(target.kind, res.error)
-    if (res.error.kind === 'not_found' || res.error.kind === 'forbidden') void reload()
   }
 
   const removal = ({ kind, id }: Removal) => {

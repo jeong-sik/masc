@@ -428,6 +428,21 @@ let add_routes t router =
 
 (* ---- the Slack links of a person (user decision 2026-12-14) ---- *)
 
+(* The browser observes the connector and re-reads under its own session.
+   Neither the Keeper nor the account or invitation is in the notice. *)
+let respond_slack_change ?(published_on_failure = fun () -> false) reqd (answer : R.answer) =
+  let changed =
+    match answer.status with
+    | R.Ok_200 | No_content_204 -> true
+    | Service_unavailable_503 -> published_on_failure ()
+    | See_other_303 | Bad_request_400 | Unauthorized_401 | Forbidden_403 | Not_found_404
+    | Conflict_409 | Too_many_requests_429 | Internal_error_500 | Bad_gateway_502
+    | Gateway_timeout_504 -> false
+  in
+  if changed then Gate_connector_announce.changed ~connector_id:Gate_connector_announce.slack;
+  respond reqd answer
+;;
+
 let slack_link_page (_ : Httpun.Request.t) reqd =
   respond reqd (Slack_link_routes.page ~nonce:(Csp_nonce.draw ()))
 ;;
@@ -445,7 +460,7 @@ let start_slack_link t request reqd =
    query, so it needs no authority. The session cookie is read only to
    refuse a browser of another person. *)
 let slack_link_callback t request reqd =
-  respond
+  respond_slack_change
     reqd
     (Slack_link_routes.callback
        t
@@ -456,7 +471,7 @@ let slack_link_callback t request reqd =
 
 let unlink_slack_link t request reqd =
   with_browser request reqd (fun browser ->
-    with_body reqd (fun body -> respond reqd (Slack_link_routes.unlink t browser ~body)))
+    with_body reqd (fun body -> respond_slack_change reqd (Slack_link_routes.unlink t browser ~body)))
 ;;
 
 let slack_link_code t request reqd =
@@ -511,23 +526,38 @@ let list_slack_guests t request reqd =
     respond reqd (Slack_guest_routes.list t browser ~query:(query_of request)))
 ;;
 
-let revoke_slack_guest t request reqd =
+let revoke_slack_guest (t : Slack_guest_routes.t) request reqd =
   with_entry ~prefix:Slack_guest_routes.entry_prefix request reqd (fun grant_id ->
     with_browser request reqd (fun browser ->
       with_body reqd (fun (_ : string) ->
-        respond reqd (Slack_guest_routes.revoke t browser ~grant_id ~query:(query_of request)))))
+        (* A failed write can already have published a hold, or even the
+           revocation. These snapshots decide only whether to notify. *)
+        let zone = t.login.zone in
+        let before = Authz_zone.snapshot zone in
+        let published_on_failure () =
+          match Authz_types.Slack_guest_grant_id.of_string grant_id with
+          | Error _ -> false
+          | Ok id ->
+            let observed (snapshot : Authz_zone.snapshot) =
+              ( Option.is_some (Authz_slack_guest_state.find snapshot.state.slack_guests id)
+              , Authz_state.revocation snapshot.state (Authz_records.Subject.Slack_guest_grant id) )
+            in
+            observed before <> observed (Authz_zone.snapshot zone)
+        in
+        respond_slack_change ~published_on_failure reqd
+          (Slack_guest_routes.revoke t browser ~grant_id ~query:(query_of request)))))
 ;;
 
 let slack_guest_code t request reqd =
   with_browser request reqd (fun browser ->
-    with_body reqd (fun body -> respond reqd (Slack_guest_routes.code t browser ~body)))
+    with_body reqd (fun body -> respond_slack_change reqd (Slack_guest_routes.code t browser ~body)))
 ;;
 
 let withdraw_slack_invitation t request reqd =
   with_entry ~prefix:Slack_guest_routes.code_entry_prefix request reqd (fun invitation_id ->
     with_browser request reqd (fun browser ->
       with_body reqd (fun (_ : string) ->
-        respond reqd (Slack_guest_routes.withdraw t browser ~invitation_id ~query:(query_of request)))))
+        respond_slack_change reqd (Slack_guest_routes.withdraw t browser ~invitation_id ~query:(query_of request)))))
 ;;
 
 let add_slack_guest_routes t router =

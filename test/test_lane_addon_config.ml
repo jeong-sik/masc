@@ -1938,19 +1938,36 @@ let output_file path tag =
 
 let shared_package_refusal change () =
   with_directory (fun workspace packages directory ->
-    let manifest = Filename.concat packages "lane.toml" in
-    let schema = Filename.concat packages "plan.json" in
-    let other = Filename.concat packages "next" in
-    write manifest (package () ^ "\n[world]\nexact_protocol=1\n[world.exact_outputs.plan]\nschema=\"plan.json\"\n");
-    output_file schema "result";
-    List.iter (fun id -> write (Filename.concat directory (id ^ ".toml"))
-      (declaration ~id ~extra:{|exact_outputs = ["plan"]|} msx_binding)) ["left"; "right"];
+    let other = Filename.concat workspace "next" in
+    let absent name = Unix.mkdir other 0o700; name, other in
+    let replacing path contents = write other contents; path, other in
+    let declare bytes = List.iter (fun id ->
+      write (Filename.concat directory (id ^ ".toml")) (bytes id)) ["left"; "right"] in
     let original, replacement = match change with
-      | `Selection -> manifest, package ()
-      | `Manifest -> manifest, "unclosed = ["
-      | `Schema -> schema, "{" in
-    write other replacement;
-    check_exchange ~before:"accepted" ~after:"rejected" original other (fun () ->
+      | (`Worker | `Installation) as carried ->
+          let id = Lane_addon_carried.Webhook in
+          let folder = place_carried packages id in
+          declare (fun id -> Printf.sprintf
+            "id=%S\nrun_id=\"run\"\npackage=\"webhook\"\n[binding]\nsources=[]\n" id);
+          (match carried with
+           | `Installation -> absent packages
+           | `Worker -> replacing (Filename.concat folder (Lane_addon_carried.manifest_name id)) "wrong")
+      | (`Selection | `Manifest | `Schema | `No_schema | `No_manifest) as external_package ->
+          let manifest = Filename.concat packages "lane.toml" in
+          let nested = Filename.concat packages "schemas/current" in
+          Fs_compat.mkdir_p nested;
+          let schema = Filename.concat nested "plan.json" in
+          write manifest (package () ^
+            "\n[world]\nexact_protocol=1\n[world.exact_outputs.plan]\nschema=\"schemas/current/plan.json\"\n");
+          output_file schema "result";
+          declare (fun id -> declaration ~id ~extra:{|exact_outputs = ["plan"]|} msx_binding);
+          (match external_package with
+           | `Selection -> replacing manifest (package ())
+           | `Manifest -> replacing manifest "unclosed = ["
+           | `Schema -> replacing schema "{"
+           | `No_schema -> absent nested
+           | `No_manifest -> absent packages) in
+    check_exchange ~before:"accepted" ~after:"rejected" original replacement (fun () ->
       let s = Config.load ~packages ~workspace ~directory in
       if not s.complete then Error "changed inputs" else
       match s.declarations, s.issues with
@@ -2301,6 +2318,10 @@ let search_only_parent () = with_directory (fun root packages _ ->
 let () = run "Lane Add-on declarative composition"
   ["configuration",
     [test_case "a replacement cannot lose a shared installation" `Quick replaced_configuration_directory;
+     test_case "shared installation appears" `Quick (shared_package_refusal `Installation);
+     test_case "shared worker is repaired" `Quick (shared_package_refusal `Worker);
+     test_case "shared nested schema appears" `Quick (shared_package_refusal `No_schema);
+     test_case "shared manifest appears" `Quick (shared_package_refusal `No_manifest);
      test_case "shared selection changes" `Quick (shared_package_refusal `Selection);
      test_case "shared manifest becomes invalid" `Quick (shared_package_refusal `Manifest);
      test_case "shared schema becomes invalid" `Quick (shared_package_refusal `Schema);

@@ -5,9 +5,10 @@ val directory : string -> t
 (** Record the containing directory before reading a set of related files.
     A whole-directory replacement need not alter any member file. *)
 
-val lstat_opt : string -> Unix.stats option
-(** Only a path missing below an available parent is absent. A broken
-    ancestor link raises [Unix.Unix_error] even if the leaf is missing. *)
+val resolve : string -> string option * t
+(** Observe a path's target without reading the target file. Failed
+    resolution due to a missing or non-directory component is an input
+    too. Other filesystem errors propagate. *)
 
 val list_directory : string -> ((t * string list) option, string) result
 (** List names through the observed directory handle. [Ok None] means
@@ -23,12 +24,12 @@ val alias : path:string -> resolved:string -> t
 (** Bind a workspace-checked path spelling to its approved physical file.
     Do not reopen the original name for contents. *)
 
-type tree_error = Differs of string | Unreadable of string
+type tree_error = Missing | Differs of string | Unreadable of string
 
-val verify_tree : path:string -> (string * string) list -> (t list, tree_error) result
-(** Compare an installed tree with the expected relative paths and contents
-    under one open directory. No child may be a link or a special file.
-    Returns the evidence for the caller to revalidate with {!current}. *)
+val verify_tree :
+  path:string -> (string * string) list -> (t list, tree_error * t list) result
+(** Read a carried tree through one open directory. A rejected tree also
+    carries the observations establishing what was missing or different. *)
 
 val current : t list -> bool
 (** Confirm all names and versions, including the parent identities and

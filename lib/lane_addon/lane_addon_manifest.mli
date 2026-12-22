@@ -29,6 +29,11 @@ val load : path:string -> (Lane_addon_types.package, error) result
 (** A package is runtime data. Its canonical manifest directory owns relative
     package files; no embedded configuration or domain dispatch is required. *)
 
+val observe_in_workspace :
+  workspace:string -> string -> string option * Lane_addon_package_files.t list
+(** Resolve with the same confinement as {!resolve_in_workspace} and retain
+    just the resolution facts needed to confirm the decision. *)
+
 val resolve_in_workspace : workspace:string -> string -> string option
 (** [Some resolved] when [path] names an existing entry inside [workspace]. A
     relative name is read against [workspace]. The whole path resolves the way

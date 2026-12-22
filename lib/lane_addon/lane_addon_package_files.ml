@@ -3,18 +3,32 @@ module Chain = Fs_compat_internal.Directory_descriptor
 
 type parent = Directory of Unix.stats | Link of string | Spelling of string
 
-type t = {
+type physical = {
   path : string;
   resolved : string option;
   version : Version.version;
   parents : (string * parent) list;
 }
 
+type t =
+  | Observed of physical
+  | Resolution of string * string option
+  | Absent of string
+
+let resolve_target path =
+  match Unix.realpath path with
+  | target -> Some target
+  | exception Unix.Unix_error ((Unix.ENOENT | Unix.ENOTDIR), _, _) -> None
+
+let resolve path =
+  let target = resolve_target path in
+  target, Resolution (path, target)
+
 let identity (stat : Unix.stats) = stat.st_dev, stat.st_ino
 
 let directory path =
   let stat = Unix.stat path in
-  { path; resolved = None; version = Version.version_of_stats stat;
+  Observed {path; resolved = None; version = Version.version_of_stats stat;
     parents = [path, Directory stat] }
 
 let physical_parents parents =
@@ -76,29 +90,35 @@ let aliases path resolved =
 let names fd =
   Chain.names fd |> List.filter (fun name -> name <> "." && name <> "..")
 
-let lstat_opt path =
-  let rec available parent =
+(* [ENOENT] can come from a dangling link several components above the
+   requested name. Confirm the first missing child through the actual
+   parent, then check that the parent is still the one the name reaches. *)
+let missing path =
+  let rec confirm child =
+    let parent = Filename.dirname child in
+    if String.equal parent child then raise End_of_file;
     match Unix.lstat parent with
-    | stat when stat.st_kind = Unix.S_DIR -> ()
+    | exception Unix.Unix_error (Unix.ENOENT, _, _) -> confirm parent
     | _ ->
-        if (Unix.stat parent).st_kind <> Unix.S_DIR then
-          raise (Unix.Unix_error (Unix.ENOTDIR, "stat", parent))
-    | exception (Unix.Unix_error (Unix.ENOENT, _, _) as missing) ->
-        let next = Filename.dirname parent in
-        if String.equal parent next then raise missing;
-        available next in
-  match Unix.lstat path with
-  | stat -> Some stat
-  | exception Unix.Unix_error (Unix.ENOENT, _, _) ->
-      available (Filename.dirname path);
-      None
+        let dir = Unix.realpath parent in
+        let leaf = Filename.concat dir (Filename.basename child) in
+        match Chain.absent leaf with
+        | Some held when String.equal dir (Unix.realpath parent)
+                         && identity held = identity (Unix.stat parent) ->
+            [Absent leaf; Resolution (parent, Some dir);
+             Observed {path = dir; resolved = None; version = Version.version_of_stats held;
+                       parents = [dir, Directory held]}]
+        | Some _ | None -> raise End_of_file
+  in
+  confirm path
 
 let list_directory path =
-  match lstat_opt path with
-  | None -> Ok None
-  | exception (Unix.Unix_error _ as exn) -> Error (Printexc.to_string exn)
-  | Some _ ->
-      try
+  try
+    match Unix.lstat path with
+    | exception Unix.Unix_error (Unix.ENOENT, _, _) ->
+        ignore (missing path);
+        Ok None
+    | _ ->
         let resolved = Unix.realpath path in
         let parents = aliases path resolved in
         let fd = Chain.open_root resolved in
@@ -106,14 +126,16 @@ let list_directory path =
           let stat = Unix.fstat fd in
           let input = {path; resolved = Some resolved; version = Version.version_of_stats stat;
                        parents = (resolved, Directory stat) :: parents} in
-          Ok (Some (input, names fd)))
-      with
-      | End_of_file -> Error "directory changed while reading"
-      | (Unix.Unix_error _ | Sys_error _) as exn -> Error (Printexc.to_string exn)
+          Ok (Some (Observed input, names fd)))
+  with
+  | End_of_file -> Error "directory changed while reading"
+  | (Unix.Unix_error _ | Sys_error _) as exn -> Error (Printexc.to_string exn)
 
-let alias ~path ~resolved =
+let physical_alias ~path ~resolved =
   {path; resolved = Some resolved; parents = aliases path resolved;
    version = Version.version_of_stats (Unix.stat resolved)}
+
+let alias ~path ~resolved = Observed (physical_alias ~path ~resolved)
 
 let read ?resolved path =
   let source = match resolved with Some name -> name | None -> Unix.realpath path in
@@ -123,7 +145,7 @@ let read ?resolved path =
     match Fd_read_exact.read fd ~length:before.st_size with
     | Some bytes when Version.same_version version (Version.version_of_stats (Unix.fstat fd)) ->
         let parents = List.rev_append aliases (physical_parents parents) in
-        { path; resolved = Some source; version; parents }, bytes
+        Observed {path; resolved = Some source; version; parents}, bytes
     | None | Some _ -> raise End_of_file)
 
 (* Reuse one stat per physical path for the duration of the check. A
@@ -175,17 +197,29 @@ let parent_checks ~use ~(stat : string -> Unix.stats) ~resolves =
   matches, (fun parents -> not (Lazy.is_val memberships) || List.for_all agrees parents)
 
 let validate use files =
-  let stat = memo Unix.lstat and resolve = memo Unix.realpath in
+  let stat = memo (fun path ->
+      match Unix.lstat path with
+      | value -> Some value
+      | exception Unix.Unix_error (Unix.ENOENT, _, _) -> None)
+  and resolve = memo resolve_target in
+  let at path = match stat path with Some value -> value | None -> raise End_of_file in
   let matches, agrees =
-    parent_checks ~use ~stat ~resolves:(fun path target -> String.equal target (resolve path)) in
-  let check {path; resolved; version; parents} =
-    let source = Option.value resolved ~default:path in
-    Option.fold ~none:true ~some:(fun name -> String.equal name (resolve path)) resolved
-    && Version.same_version version (Version.version_of_stats (stat source))
-    && List.for_all matches parents
+    parent_checks ~use ~stat:at ~resolves:(fun path target -> Option.exists (String.equal target) (resolve path)) in
+  let check = function
+    | Absent path -> Option.is_none (stat path)
+    | Resolution (path, target) -> Option.equal String.equal target (resolve path)
+    | Observed {path; resolved; version; parents} ->
+        let source = Option.value resolved ~default:path in
+        (Option.is_none resolved || Option.equal String.equal resolved (resolve path))
+        && Version.same_version version (Version.version_of_stats (at source))
+        && List.for_all matches parents
   in
-  try List.for_all check files && List.for_all (fun file -> agrees file.parents) files
-  with Unix.Unix_error _ -> false
+  let check_membership = function
+    | Observed {parents; _} -> agrees parents
+    | Absent _ | Resolution _ -> true
+  in
+  try List.for_all check files && List.for_all check_membership files
+  with Unix.Unix_error _ | End_of_file -> false
 
 let current = validate Complete
 let composable = validate Combining_inputs
@@ -211,7 +245,7 @@ let tree files =
   List.fold_left (fun entries (name, bytes) ->
     add entries (String.split_on_char '/' name, bytes)) Names.empty files
 
-type tree_error = Differs of string | Unreadable of string
+type tree_error = Missing | Differs of string | Unreadable of string
 exception Mismatch of string
 
 let verify_tree ~path files =
@@ -219,10 +253,11 @@ let verify_tree ~path files =
   let version = Version.version_of_stats in
   let at name prefix = if prefix = "" then name else Filename.concat prefix name in
   let reject relative detail = raise (Mismatch (relative ^ " " ^ detail)) in
-  let rec walk root dir relative expected tracked =
+  let inputs = ref [] in
+  let rec walk root dir relative expected =
     let remaining = ref expected in
     let entries = List.sort String.compare (names dir) in
-    let tracked = List.fold_left (fun acc name ->
+    List.iter (fun name ->
       let child = at name relative in
       let entry = match Names.find_opt name !remaining with
         | None -> raise (Mismatch ("unexpected " ^ child))
@@ -236,38 +271,49 @@ let verify_tree ~path files =
         let stat = Unix.fstat fd in
         let input = {path = Filename.concat root child; resolved = None;
                      version = version stat; parents = []} in
-        let acc = input :: acc in
+        inputs := Observed input :: !inputs;
         match entry with
         | Folder children ->
             if stat.st_kind <> Unix.S_DIR then reject child "is not a directory";
-            walk root fd child children acc
+            walk root fd child children
         | Contents expected ->
             if stat.st_kind <> Unix.S_REG then reject child "is not a regular file";
             if stat.st_size <> String.length expected then reject child "has other bytes";
             match Fd_read_exact.read fd ~length:stat.st_size with
             | Some bytes when Version.same_version input.version (version (Unix.fstat fd)) ->
-                if not (String.equal bytes expected) then reject child "has other bytes";
-                acc
+                if not (String.equal bytes expected) then reject child "has other bytes"
             | Some _ | None -> raise End_of_file))
-      tracked entries in
+      entries;
     match Names.min_binding_opt !remaining with
-    | None -> tracked
+    | None -> ()
     | Some (name, _) -> raise (Mismatch ("missing " ^ at name relative))
   in
-  try
+  let inspect () =
     let resolved = Unix.realpath path in
-    let root = alias ~path ~resolved in
+    let root = physical_alias ~path ~resolved in
     let expected = tree files in
     use (Chain.open_root path) (fun fd ->
       let stat = Unix.fstat fd in
       if not (Version.same_version root.version (version stat)) then raise End_of_file;
       let held = {path; resolved = None; version = version stat;
                   parents = [resolved, Directory stat]} in
-      let tracked = walk resolved fd "" expected [root; held] in
-      Ok tracked)
+      inputs := [Observed root; Observed held];
+      walk resolved fd "" expected;
+      Ok !inputs)
+  in
+  let reject why = Error (why, !inputs) in
+  try
+    match Unix.lstat path with
+    | exception Unix.Unix_error (Unix.ENOENT, _, _) ->
+        inputs := missing path;
+        reject Missing
+    | stat when stat.st_kind <> Unix.S_DIR ->
+        inputs := [Observed {path; resolved = None; version = version stat; parents = []}];
+        reject (Differs (path ^ " is not a directory"))
+    | _ -> inspect ()
   with
-  | Mismatch detail -> Error (Differs detail)
-  | End_of_file -> Error (Unreadable "package changed while reading")
-  | Sys_error detail | Invalid_argument detail -> Error (Unreadable detail)
+  | Mismatch detail -> reject (Differs detail)
+  | End_of_file -> reject (Unreadable "package changed while reading")
+  | Sys_error detail | Invalid_argument detail -> reject (Unreadable detail)
   | Unix.Unix_error (error, call, arg) ->
-      Error (Unreadable (call ^ " " ^ arg ^ ": " ^ Unix.error_message error))
+      reject (Unreadable (call ^ " " ^ arg ^ ": " ^ Unix.error_message error))

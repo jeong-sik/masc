@@ -94,10 +94,9 @@ let exact_outputs ~tracked_files ~directory world =
     let raw_path = Skill_resource_path.append_to ~root:directory relative in
     (* A path that does not exist is the package's mistake and names this field;
        any other failure to resolve it stays an I/O failure of the load. *)
-    let* resolved = match Unix.realpath raw_path with
-      | resolved -> Ok resolved
-      | exception Unix.Unix_error ((Unix.ENOENT | Unix.ENOTDIR) as error, _, _) ->
-          Error (label ^ ": " ^ Unix.error_message error) in
+    let target, input = Files.resolve raw_path in
+    tracked_files := input :: !tracked_files;
+    let* resolved = target |> Option.to_result ~none:(label ^ ": schema does not exist") in
     let* () = if String.starts_with ~prefix:(directory ^ Filename.dir_sep) resolved then Ok ()
       else Error (label ^ " resolves outside the package directory") in
     let* bytes =
@@ -186,8 +185,11 @@ let inspect ~path =
   | Some _ | None ->
     let tracked_files = ref [] in
     let parse () =
-      let resolved = Unix.realpath path in
+      let target, input = Files.resolve path in
+      tracked_files := [input];
+      let* resolved = target |> Option.to_result ~none:"manifest does not exist" in
       let directory = Files.directory (Filename.dirname resolved) in
+      tracked_files := directory :: !tracked_files;
       let manifest, bytes = Files.read ~resolved path in
       tracked_files := [manifest; directory];
       let path = resolved in
@@ -562,13 +564,19 @@ let observe ~path = observe_with ~inputs:[] ~path |> Result.map_error (fun failu
 
 let load ~path = Result.map (fun entry -> entry.package) (observe ~path)
 
-let resolve_in_workspace ~workspace path =
+let observe_in_workspace ~workspace path =
   let absolute =
-    if Filename.is_relative path then Filename.concat workspace path else path
-  in
-  match Unix.realpath workspace, Unix.realpath absolute with
-  | root, resolved when Exec_policy_paths.is_within_dir ~dir:root resolved -> Some resolved
-  | _ -> None
-  | exception Unix.Unix_error _ -> None
+    if Filename.is_relative path then Filename.concat workspace path else path in
+  let root, base = Files.resolve workspace in
+  let target, input = Files.resolve absolute in
+  let approved =
+    match root, target with
+    | Some root, Some target when Exec_policy_paths.is_within_dir ~dir:root target -> Some target
+    | Some _, _ | None, _ -> None in
+  approved, [base; input]
+
+let resolve_in_workspace ~workspace path =
+  try fst (observe_in_workspace ~workspace path)
+  with Unix.Unix_error _ -> None
 
 let outside_workspace = "manifest_path must name a file inside the workspace"

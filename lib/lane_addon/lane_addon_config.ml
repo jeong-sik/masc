@@ -178,11 +178,16 @@ let resolve_manifest ~packages = function
   | Installed carried -> Lane_addon_carried.observe_manifest ~packages carried
   | Operator_path path -> Lane_addon_manifest.observe_with ~inputs:[] ~path
   | Confined {workspace; path} ->
-      let* approved = within ~workspace path
-        |> Result.map_error (fun detail ->
-          {Lane_addon_manifest.error = Invalid_manifest detail; inputs = []}) in
-      let inputs = if String.equal path approved then []
-        else [Files.alias ~path ~resolved:approved] in
+      let* approved, inputs =
+        match Lane_addon_manifest.observe_in_workspace ~workspace path with
+        | Some approved, inputs -> Ok (approved, inputs)
+        | None, inputs -> Error {Lane_addon_manifest.error = Invalid_manifest
+              Lane_addon_manifest.outside_workspace; inputs}
+        | exception Unix.Unix_error _ ->
+            Error {Lane_addon_manifest.error = Io_failure Lane_addon_manifest.outside_workspace;
+                   inputs = []} in
+      let inputs = if String.equal path approved then inputs
+        else Files.alias ~path ~resolved:approved :: inputs in
       let* observed = Lane_addon_manifest.observe_with ~inputs ~path:approved in
       if String.equal observed.manifest_path approved then Ok observed
       else Error {Lane_addon_manifest.error = Io_failure "manifest path changed while reading";

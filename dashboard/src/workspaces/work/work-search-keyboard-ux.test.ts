@@ -23,7 +23,7 @@ import {
 import { isKeeperToolApprovalsRead, keeperToolApprovalsData } from '../../test-support/keeper-tool-approvals'
 import { renderInShell as render } from '../../test-support/relay-shell'
 import { routed } from '../../test-support/routed-screen'
-import { GoalsTab } from './index'
+import { GoalsTab } from '../../test-support/ready-goals-tab'
 import { InboxTab } from './inbox-tab'
 import { scheduleDate } from './schedule-observation'
 import { SchedulesTab } from './schedules-tab'

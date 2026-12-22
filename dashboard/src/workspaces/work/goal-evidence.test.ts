@@ -5,6 +5,7 @@ import { authSession, resetAuthStateForTests } from '../../core/auth'
 import { resetRelayEnvironmentForTest } from '../../core/relay-environment'
 import { resourceCache } from '../../core/resource-cache'
 import { makeSignedInSession } from '../../test-support/auth-session'
+import { GoalsTab } from '../../test-support/ready-goals-tab'
 import { routed } from '../../test-support/routed-screen'
 
 type Fixture = Record<string, unknown>
@@ -100,7 +101,6 @@ async function openGoal(goals: readonly Fixture[], goalId: string) {
     return Response.json({})
   }))
   const onNavigate = vi.fn()
-  const { GoalsTab } = await import('./index')
   const view = render(routed(GoalsTab, { subroute: 'goals', entityId: goalId, onNavigate, onInspect: vi.fn() }))
   const measurement = await view.findByTestId('goal-latest-measurement')
   return { view, measurement, onNavigate }

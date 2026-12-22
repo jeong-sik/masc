@@ -14,6 +14,7 @@ import os
 import re
 import shutil
 import time
+import tomllib
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -115,6 +116,8 @@ class World:
     home: Path
     claude_rests_until: int
     provider: Provider
+    # What the screens call each account, by its name in the settings.
+    labels: Mapping[str, str]
     glm_retry_after_s: int = GLM_RETRY_AFTER_S
     env: Mapping[str, str] = field(default_factory=dict)
 
@@ -238,8 +241,8 @@ path = "{keys / "studio-box"}"
 
 
 def before_the_models(seed: str) -> str:
-    """The seeded settings without their models: all that stands before `[runtime]`."""
-    head = re.search(r"(?m)^\[runtime\]\s*$", seed)
+    """The seeded settings without their models: all that stands before the first account or order."""
+    head = re.search(r"(?m)^\[(runtime|providers\.[^\]]+)\]\s*$", seed)
     if head is None:
         raise RuntimeError("the seeded settings have no [runtime] table")
     return seed[:head.start()].rstrip() + "\n"
@@ -248,9 +251,11 @@ def before_the_models(seed: str) -> str:
 def install_programs(bin_dir: Path, state: Path) -> None:
     source = (HERE / "stand_in_cli.py").read_text().replace("@STATE_DIR@", str(state))
     bin_dir.mkdir(parents=True, exist_ok=True)
-    for name in ("claude", "codex"):
+    # A page a person would see is written down instead: there is no browser beside a terminal here.
+    opener = f'#!/bin/sh\nprintf "%s\\n" "$1" >> "{state / "opened.txt"}"\n'
+    for name, words in {"claude": source, "codex": source, "open": opener, "xdg-open": opener}.items():
         program = bin_dir / name
-        program.write_text(source)
+        program.write_text(words)
         program.chmod(0o755)
 
 
@@ -289,6 +294,8 @@ def make(root: Path, repo: Path, provider: Provider) -> World:
     settings = config / "runtime.toml"
     settings.write_text(before_the_models(settings.read_text()) + ORDERS
                         + accounts(root, provider.port))
+    labels = {name: str(account.get("display-name", name))
+              for name, account in tomllib.loads(settings.read_text())["providers"].items()}
     (config / "sandbox-image-builds.toml").write_text(
         f'[images.base.docker]\nreference = "{SANDBOX_IMAGE}"\n')
     shutil.rmtree(config / "keepers", ignore_errors=True)
@@ -302,7 +309,7 @@ def make(root: Path, repo: Path, provider: Provider) -> World:
         meta.parent.mkdir(parents=True, exist_ok=True)
         meta.write_text(keeper_meta(repo, name))
     return World(root=root, base=base, state=state, bin=root / "bin", home=home,
-                 claude_rests_until=rests_until, provider=provider)
+                 claude_rests_until=rests_until, provider=provider, labels=labels)
 
 
 def server_environment(world: World, assets: Path) -> dict[str, str]:
@@ -318,3 +325,9 @@ def server_environment(world: World, assets: Path) -> dict[str, str]:
             # Off, no Keeper is brought up at the start, and a message to one waits for ever. These Keepers are
             # on_demand: they take no turn of their own.
             "MASC_KEEPER_AUTONOMOUS_ENABLED": "1", "MASC_OTEL_ENABLED": "0"}
+
+
+def tui_environment(world: World) -> dict[str, str]:
+    """A terminal of 256 colours. masc_tui signs in by itself, with the key file of the workspace."""
+    return {"PATH": f"{world.bin}:/usr/bin:/bin", "HOME": str(world.home), "XDG_CONFIG_HOME": str(world.root / "xdg"),
+            "TMPDIR": str(world.root / "tmp"), "TERM": "xterm-256color", "LANG": "C.UTF-8", "TZ": TIMEZONE}

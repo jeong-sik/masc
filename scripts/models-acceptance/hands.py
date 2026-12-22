@@ -56,6 +56,8 @@ class Hand:
     saves: tuple[Save, ...] = ()
     error: str | None = None
     problems: tuple[str, ...] = ()
+    # Each key of a terminal, and the line that was chosen after it.
+    trace: tuple[str, ...] = ()
     seen: str = ""
 
     @property

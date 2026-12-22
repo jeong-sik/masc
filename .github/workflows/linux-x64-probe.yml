@@ -152,3 +152,16 @@ jobs:
             --server "$PWD/build/bin/main_eio.exe" --dashboard "$PWD/build/assets/dashboard" \
             "${tui[@]}" --out "$RUNNER_TEMP/measure" --parts "$PARTS" \
             --certificate "$RUNNER_TEMP/certificates/services.crt"
+
+      # A run that is cut off or fails still leaves what it had measured by then.
+      - name: Keep the numbers and the screens
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: models-acceptance-screens
+          path: |
+            ${{ runner.temp }}/measure/*.json
+            ${{ runner.temp }}/measure/*/screen.png
+            ${{ runner.temp }}/measure/*/screen.txt
+          if-no-files-found: ignore
+          retention-days: 7

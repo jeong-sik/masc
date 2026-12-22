@@ -207,6 +207,7 @@ def main() -> int:
             say(traceback.format_exc())
             say(f"----- {name}: FAILED after {time.monotonic() - began:.1f} s")
     heading("summary")
+    measure.print_beside(args.out)
     say(f"parts: {', '.join(names)}; failed: {', '.join(failed) or 'none'}")
     return 1 if failed else 0
 

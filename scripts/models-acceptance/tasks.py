@@ -21,6 +21,7 @@ from world import KEEPERS, clock
 
 type Want = Mapping[str, Any]
 TURN_TIMEOUT_S = 120
+BOTH = ("dashboard", "tui")
 CHECK_TIMEOUT_S = 240
 
 
@@ -41,6 +42,7 @@ class Task:
     # Two Keepers get a message before the task, so that the server knows who rests and who is refused.
     asked_first: bool = False
     writes: bool = True
+    screens: tuple[str, ...] = BOTH
 
 
 # --- What is on the disk ------------------------------------------------------------------------------------------
@@ -151,6 +153,20 @@ def both(first: Verdict, second: Verdict) -> Verdict:
 
 
 # --- The judges ---------------------------------------------------------------------------------------------------
+
+
+def connected(running: Running, want: Want, hand: Hand) -> Verdict:
+    """The account is in the file, and the next turn of a Keeper goes out on it."""
+    stored = file(running)
+    new = [name for name in stored["providers"] if name not in running.world.labels]
+    service = next((service for service in settings(running.server)["services"]
+                    if any(account["name"] in new for account in service["accounts"])), None)
+    in_file = Verdict(len(new) == 1 and service is not None and service["name"] == want["name"],
+                      f"new accounts: {', '.join(new) or 'none'}, of {service and service['name']}")
+    calls = ask_a_keeper(running, "planner")
+    went = Verdict(any(call.account == want["answers"] for call in calls),
+                   "a message to planner: " + ("; ".join(map(str, calls)) or "no call went out"))
+    return both(both(in_file, went), Verdict(True, f"the screen said: {hand.said.get('answer')}"))
 
 
 def everybody(running: Running, want: Want, hand: Hand) -> Verdict:
@@ -292,6 +308,12 @@ def window(running: Running, want: Want, hand: Hand) -> Verdict:
 # --- The tasks ----------------------------------------------------------------------------------------------------
 
 TASKS: tuple[Task, ...] = (
+    # Every account the default order has before the last step rests, so a new one is called first.
+    Task("connect-login", 1, "두 번째 Claude Code 구독을 연결해 Keeper 가 쓰게",
+         {"service": "Claude Code", "name": "claude-code", "answers": "claude-new@example.com"}, connected, screens=("tui",)),
+    Task("connect-key", 2, "GLM 키를 넣고 그 모델을 쓰게",
+         {"service": "GLM Coding Plan", "name": "glm-coding", "key": "stand-in-key-glm-new", "answers": "glm-new"},
+         connected, screens=("tui",)),
     Task("sized-order", 3, "창 크기와 추론 강도를 정해 모델 하나 더하기 (목록에 있는 모델)",
          {"model": "gpt-6.2-sol", "effort": "xhigh", "window": "180k", "tokens": 180_000}, sized),
     Task("described-model", 3, "창 크기와 추론 강도를 정해 모델 하나 더하기 (목록에 없는 모델, Codex)",
@@ -299,13 +321,15 @@ TASKS: tuple[Task, ...] = (
           "tokens": 300_000, "effort": "high", "sends_window": True}, described),
     Task("described-model", 3, "창 크기와 추론 강도를 정해 모델 하나 더하기 (목록에 없는 모델, 내 서버)",
          {"order": "review", "service": "Studio box", "name": "studio-box", "model": "Inkling-3-Preview",
-          "window": "300k", "tokens": 300_000, "effort": "high", "sends_window": False}, described),
+          # Nobody said which efforts this model takes, and the server then sends none to an API.
+          "window": "300k", "tokens": 300_000, "effort": None, "sends_window": False}, described),
     Task("everybody", 4, "A, B, C 를 모두의 기본으로",
          {"models": ["gpt-6.2-sol", "claude-opus-5-5", "glm-5.4"]}, everybody),
     Task("move-keeper", 5, "Keeper 하나를 다른 순서로 (누르기)",
          {"keeper": "writer", "from": "main", "to": "review"}, moved),
+    # A terminal has no pointer that drags.
     Task("drag-keeper", 5, "Keeper 하나를 다른 순서로 (끌기)",
-         {"keeper": "writer", "from": "main", "to": "review"}, moved),
+         {"keeper": "writer", "from": "main", "to": "review"}, moved, screens=("dashboard",)),
     Task("why", 6, "왜 지금 그 모델로 답하는지", {"keeper": "planner"}, why, asked_first=True, writes=False),
     Task("resting", 7, "쉬거나 막힌 계정과 돌아오는 때",
          {"accounts": ["claude-a", "glm-a", "router-a", "codex-b"]}, resting, asked_first=True, writes=False),
@@ -318,7 +342,8 @@ TASKS: tuple[Task, ...] = (
     Task("account-order", None, "계정 순서 바꾸기 (메뉴)",
          {"service": "codex", "account": "codex-b", "after": ["codex-b", "codex-a"]}, account_order),
     Task("drag-account", None, "계정 순서 바꾸기 (끌기)",
-         {"service": "codex", "account": "codex-b", "before": "codex-a", "after": ["codex-b", "codex-a"]}, account_order),
+         {"service": "codex", "account": "codex-b", "before": "codex-a", "after": ["codex-b", "codex-a"]}, account_order,
+         screens=("dashboard",)),
     Task("job", None, "내부 작업 하나의 모델 따로 정하기",
          {"id": "board_attention_exact", "job": "게시판 글 전하기", "model": "glm-5.3-flash"}, job),
     Task("window", None, "상한이 모델보다 넓은 순서의 실제 창 크기와 그것을 정한 모델",

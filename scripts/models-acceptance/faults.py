@@ -1,8 +1,8 @@
 """The four planted faults of the design: each must be caught when it is saved, and point at the step to correct.
 
-What the screen lets a person do is done on the screen. Where the screen
-stops the person before the save, that is written down, and the same mistake
-is sent as a save of its own.
+What a screen lets a person do is done on it, and what it says is judged. The
+same mistake is then sent as a save of its own, past the screen: a screen may
+stop a person before the save, and the server has to refuse it anyway.
 """
 
 from __future__ import annotations
@@ -11,7 +11,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
-import browser
+import screens
 from hands import Hand
 from rig import Running, Tools, fresh, refusals_of, say, settings, step_of
 from tasks import Verdict
@@ -26,8 +26,8 @@ class Fault:
     want: Mapping[str, object]
     # What the screen has to show or do.
     shown: Callable[[Hand], Verdict]
-    # The step that is sent past the screen, and the refusal it must get. `None` when the screen sent it.
-    step: Mapping[str, object] | None
+    # The step that is sent past the screen, and the refusal it must get.
+    step: Mapping[str, object]
     refusal: Mapping[str, object]
 
 
@@ -53,8 +53,10 @@ def no_window(hand: Hand) -> Verdict:
 
 
 def no_such_effort(hand: Hand) -> Verdict:
+    """Only the step of `review` asks for `max`."""
     marked = said(hand, "marked")
-    return Verdict(hand.said.get("disabled") is True and bool(marked), f"cannot be saved: {hand.said.get('disabled')}; marks {marked}")
+    return Verdict(hand.said.get("disabled") is True and any("max" in line for line in marked),
+                   f"cannot be saved: {hand.said.get('disabled')}; marks {marked}")
 
 
 FAULTS: tuple[Fault, ...] = (
@@ -62,7 +64,8 @@ FAULTS: tuple[Fault, ...] = (
           {"service": "no-such-service", "model": "gpt-9"},
           {"code": "unknown_service", "order": ORDER, "step": 2, "service": "no-such-service"}),
     Fault("켜진 계정이 없는 새 칸", "fault-account", {"order": ORDER, "account": "router-a", "model": "moonshotai/kimi-k3"},
-          no_account, None, {"code": "nobody_answers", "order": ORDER, "step": 2}),
+          no_account, {"service": "openrouter", "model": "moonshotai/kimi-k3"},
+          {"code": "nobody_answers", "order": ORDER, "step": 2}),
     Fault("창 크기를 아무도 모르는 모델", "fault-window", {"order": ORDER, "model": "nova-9-preview", "service": "OpenRouter"},
           no_window, {"service": "openrouter", "model": "nova-9-preview"},
           {"code": "unknown_window", "order": ORDER, "step": 2, "service": "openrouter", "model": "nova-9-preview"}),
@@ -81,28 +84,28 @@ def refusal_of(running: Running, step: Mapping[str, object]) -> list[dict[str, A
         {"change": "set_order", "order": ORDER, "max_context": order["contextLimit"], "steps": [*steps, dict(step)]}])
 
 
-def caught(tools: Tools, at: int, fault: Fault) -> bool:
-    with fresh(tools, f"fault-{at}") as running:
-        kept = running.world.settings.read_bytes()
-        hand = browser.perform(running.server, fault.task, fault.want, running.world.root / "screen.png")
+def caught(tools: Tools, screen: str, perform: screens.Do, at: int, fault: Fault) -> bool:
+    with fresh(tools, f"fault-{screen}-{at}") as running:
+        hand = perform(running, fault.task, fault.want)
         shown = Verdict(False, hand.error) if hand.error else fault.shown(hand)
-        say(f"  {'ok  ' if shown.ok else 'FAIL'} {fault.title}, on the screen: {shown.because}")
-        if fault.step is None:
-            refusals = [dict(refusal) for save in hand.saves if save.status == 400 for refusal in save.refusals]
-        else:
-            refusals = refusal_of(running, fault.step)
-            if running.world.settings.read_bytes() != kept:
-                say("       FAIL the settings file changed")
-                return False
+        say(f"  {'ok  ' if shown.ok else 'FAIL'} {fault.title}, on the {screen}: {shown.because}")
+        kept = running.world.settings.read_bytes()
+        refusals = refusal_of(running, fault.step)
         points = any(all(refusal.get(key) == value for key, value in fault.refusal.items()) for refusal in refusals)
         say(f"  {'ok  ' if points else 'FAIL'} {fault.title}, as a save: {refusals or 'no refusal'}")
+        untouched = running.world.settings.read_bytes() == kept
+        if not untouched:
+            say("       FAIL the settings file changed")
+        for line in hand.seen.splitlines()[:60]:
+            say(f"         | {line}")
         if not shown.ok:
-            for line in hand.seen.splitlines()[:60]:
-                say(f"         | {line}")
-        return shown.ok and points
+            for key in hand.trace:
+                say(f"         key {key}")
+        return shown.ok and points and untouched
 
 
 def planted(tools: Tools) -> None:
-    missed = [fault.title for at, fault in enumerate(FAULTS) if not caught(tools, at, fault)]
+    missed = [f"{fault.title} ({screen})" for screen, perform in screens.built(tools).items() for at, fault in enumerate(FAULTS)
+              if not caught(tools, screen, perform, at, fault)]
     if missed:
         raise RuntimeError(f"not caught, or not pointed at: {missed}")

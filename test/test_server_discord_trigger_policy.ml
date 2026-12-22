@@ -1390,6 +1390,40 @@ let test_uncertain_attention_cannot_dispatch () =
       (List.length (Keeper_chat_store.load_all ~base_dir ~keeper_name:"luna"))
 ;;
 
+(* The log cannot say whether the message is new, so no turn starts. Its
+   writer would otherwise see nothing at all. *)
+let test_unconfirmed_question_notice () =
+  with_env "DISCORD_BOT_TOKEN" "" @@ fun () ->
+  with_bound_luna ~rows:wake_rows @@ fun ~base_dir ingress ->
+  let _, _, _, menu = model_control_fixture () in
+  let replies = ref [] in
+  let post ~authorize ~channel_id ~reply_to_message_id ~content =
+    check bool "the original channel is still bound" true (authorize ());
+    check string "same channel" "8123" channel_id;
+    check bool "the notice omits the private diagnostic" true
+      (String.trim content <> "" && not (String_util.contains_substring content base_dir));
+    replies := reply_to_message_id :: !replies;
+    Ok ("8" ^ reply_to_message_id)
+  in
+  let select ~model_choice:_ ~delivery:_ = fail "an ordinary question selected a model" in
+  let models : G.model_routing = { menu; select; post } in
+  let submit = G.For_testing.submit_triggered_event ~models ~current_installation:(fun () -> true)
+      ingress ~base_dir
+      ~dispatch_for_delivery:no_turn in
+  let path = Keeper_external_attention.attention_path ~base_path:base_dir ~keeper_name:"luna" in
+  Fs_compat.mkdir_p (Filename.dirname path);
+  write_file path "{invalid-record}\n";
+  submit (plain_message ~channel_id:"8123" ~message_id:"9300" ~content:"@luna" ());
+  (match plain_message ~channel_id:"8123" ~message_id:"9301" ~content:"@luna" () with
+   | Discord_gateway_client.Message_create created ->
+     submit (Discord_gateway_client.Message_create { created with author_is_user_message = false })
+   | _ -> fail "expected a Discord message");
+  drain_luna ingress;
+  fun () ->
+    check (list string) "a person learns it, another bot is not answered" ["9300"] !replies;
+    check int "no durable stimulus" 0 (queued_for_luna ~base_dir)
+;;
+
 let test_rich_mentions_stay_display_only () =
   let message = Yojson.Safe.from_string {|{
     "id":"9301","type":0,"channel_id":"C123","guild_id":"G123",
@@ -1404,7 +1438,10 @@ let test_rich_mentions_stay_display_only () =
     | Ok event -> event
     | Error detail -> fail detail
   in
-  let display = "hello @teammate\n\n@luna\n\n@caption\n[file] graph.png · 7 bytes" in
+  let display =
+    "hello @teammate\n\n@luna\n\n@caption\n\n[스포일러로 가린 파일 1개는 읽지 않았습니다]\n\
+     [file] graph.png · 7 bytes"
+  in
   let check_stored stance expected_mentions =
     with_bound_luna ~rows:[row ~unmentioned:stance (Channel "C123")] @@ fun ~base_dir ingress ->
     G.For_testing.submit_ambient_event ingress ~base_dir ~dispatch_for_delivery:no_turn event;
@@ -2023,7 +2060,8 @@ let test_gateway_admits_component_uploads () =
     check (option string) "message ID" (Some "30021") delivery.external_message_id;
     check bool "only the displayed upload enters the operation" true
       (delivery.attachments = Keeper_chat_operation_payload.discord_files ["30023"]);
-    check string "queued caption with unknown size" "매출\n[file] chart.png · image/png" content;
+    check string "queued caption with unknown size"
+      "매출\n\n[스포일러로 가린 파일 1개는 읽지 않았습니다]\n[file] chart.png · image/png" content;
     observed := true;
     Gate_protocol.Reply { content = ""; structured = None; stats = None; message_request = None }
   in
@@ -2031,7 +2069,8 @@ let test_gateway_admits_component_uploads () =
     ~dispatch_for_delivery ~base_dir event;
   (match Keeper_external_attention.load_events ~base_path:base_dir ~keeper_name:"luna" with
    | [Keeper_external_attention.Recorded item] ->
-     check string "timeline only has the visible caption" "매출" (Keeper_external_attention.activity_text item);
+     check string "timeline names only the visible upload"
+       "매출\n\n[스포일러로 가린 파일 1개는 읽지 않았습니다]" (Keeper_external_attention.activity_text item);
      let files = Option.value item.attachments ~default:[] in
      check (list (pair (option string) (option int))) "metadata never infers a size"
        [Some "chart.png", None]
@@ -2304,6 +2343,8 @@ let () =
         ; test_case "an unstored passive receipt requires its original sender and parent" `Quick
             test_unstored_passive_requires_original_sender_and_parent
         ; test_case "unknown attention cannot dispatch" `Quick test_uncertain_attention_cannot_dispatch
+        ; test_case "an unconfirmed question gives only the person a notice" `Quick
+            test_unconfirmed_question_notice
         ; test_case "the row's stance decides an unmentioned message" `Quick
             test_row_stance_decides_an_unmentioned_message
         ; test_case "Discord menu controls never wake a Keeper" `Quick

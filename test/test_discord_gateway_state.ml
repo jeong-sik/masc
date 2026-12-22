@@ -2770,7 +2770,7 @@ let test_message_document () =
     check (list string) "only the displayed upload is eligible for download"
       [ "1" ] (List.map (fun file -> file.S.ia_id) attachments);
     check string "only visible components"
-      "본문 <@333>\n\n지도\n\n#### 자료\n\n수치\n\n분기별 실적\n\n한 장"
+      "본문 <@333>\n\n지도\n\n#### 자료\n\n수치\n\n분기별 실적\n\n한 장\n\n[스포일러로 가린 파일 1개는 읽지 않았습니다]"
       (Discord_message_body.append ~content:raw_content rich_content)
   | Ok _ | Error _ -> fail "component message was not decoded"
 ;;
@@ -2793,7 +2793,12 @@ let test_attachment_visibility () =
     | Ok _ | Error _ -> fail "expected a message with attachments"
   in
   check (pair string (list string)) "a spoiler or a grid thumbnail is not a message attachment"
-    ("caption 1", ["1"]) (read [] [file "1" 32; file "2" 40; file "3" 2]);
+    ("caption 1\n\n[스포일러로 가린 파일 1개는 읽지 않았습니다]", ["1"])
+    (read [] [file "1" 32; file "2" 40; file "3" 2; file "4" 10]);
+  check (pair string (list string)) "a message of covered files alone is not an empty one"
+    ("[스포일러로 가린 파일 2개는 읽지 않았습니다]", []) (read [] [file "1" 8; file "2" 8]);
+  check (pair string (list string)) "duplicate entries cannot uncover a file"
+    ("[스포일러로 가린 파일 1개는 읽지 않았습니다]", []) (read [] [file "1" 0; file "1" 8]);
   let components = Yojson.Safe.from_string {|[
     {"type":9,"components":[{"type":10,"content":"Map"}],
      "accessory":{"type":11,"media":{"attachment_id":"1"},"description":"city"}},
@@ -2805,9 +2810,26 @@ let test_attachment_visibility () =
      "accessory":{"type":11,"spoiler":true,"media":{"attachment_id":"6"},"description":"hidden thumbnail"}}
   ]|} in
   check (pair string (list string)) "V2 respects ancestry, file, thumbnail and attachment spoilers"
-    ("Map\n\ncity\n\n#### Plans\n\nEnd\n\ncaption 1\n\ncaption 2", ["1"; "2"])
+    ("Map\n\ncity\n\n#### Plans\n\nEnd\n\ncaption 1\n\ncaption 2\n\n[스포일러로 가린 파일 4개는 읽지 않았습니다]", ["1"; "2"])
     (read [ "flags", `Int Discord_message_body.components_v2; "components", components ]
-       [file "1" 0; file "2" 0; file "3" 0; file "4" 0; file "5" 8; file "6" 0])
+       [file "1" 0; file "2" 0; file "3" 0; file "4" 0; file "5" 8; file "6" 0; file "7" 8]);
+  let components = Yojson.Safe.from_string {|[
+    {"type":17,"spoiler":true,"components":[
+      {"type":10,"content":"hidden"},
+      {"type":13,"spoiler":false,"file":{"attachment_id":"1"}},
+      {"type":12,"items":[{"description":"hidden","media":{"attachment_id":"1"}}]}
+    ]},
+    {"type":13,"spoiler":"false","file":{"attachment_id":"2"}}
+  ]|} in
+  let v2 parts =
+    read [ "flags", `Int Discord_message_body.components_v2; "components", parts ]
+  in
+  check (pair string (list string)) "a V2-only spoiler counts once and exposes no metadata"
+    ("[스포일러로 가린 파일 1개는 읽지 않았습니다]", []) (v2 components [file "2" 0]);
+  let visible = Yojson.Safe.from_string {|{"type":13,"file":{"attachment_id":"1"}}|} in
+  check (pair string (list string)) "a file shown elsewhere is not unread"
+    ("caption 1", ["1"])
+    (v2 (`List (visible :: Yojson.Safe.Util.to_list components)) [file "1" 0])
 ;;
 
 let test_component_uploads_without_top_level_files () =
@@ -2830,7 +2852,8 @@ let test_component_uploads_without_top_level_files () =
   match S.decode_dispatch ~bot_user_id:None ~event_name:"MESSAGE_CREATE" ~payload with
   | Ok (S.Message_create { attachments; rich_content; _ }) ->
     let body = Discord_message_body.append ~content:"" rich_content in
-    check string "visible alt text only" "실적\n\n서울\n\n대전\n\n#### 대화" body;
+    check string "visible alt text only"
+      "실적\n\n서울\n\n대전\n\n#### 대화\n\n[스포일러로 가린 파일 1개는 읽지 않았습니다]" body;
     check (list (pair string (option int))) "only authenticated upload metadata, in display order"
       [ "17", None; "19", Some 345 ]
       (List.map (fun a -> a.S.ia_id, a.S.ia_size) attachments);

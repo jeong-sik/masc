@@ -24,8 +24,16 @@ let flags node =
   if absent "flags" node then Some 0 else int "flags" node
 ;;
 
-let visible node =
-  absent "spoiler" node || Wire.field "spoiler" node = Some (`Bool false)
+type visibility = Exposed | Covered
+
+(* Only a file ID can pass a spoiler. A child cannot uncover a parent.
+   Missing [spoiler] means visible, malformed visibility means skip. *)
+let with_visibility parent node render =
+  match Wire.field "spoiler" node with
+  | Some (`Bool true) -> render Covered
+  | Some (`Bool false) -> render parent
+  | None when absent "spoiler" node -> render parent
+  | Some _ | None -> []
 ;;
 
 let append ~content = function
@@ -40,6 +48,7 @@ let append ~content = function
    component's alt text until the attachment flags are known. *)
 type part =
   | Paragraph of string
+  | Covered_file of string
   | Upload of
       { id : string
       ; description : string option
@@ -48,14 +57,14 @@ type part =
 
 let paragraphs lines = List.map (fun line -> Paragraph line) lines
 
-let alt node =
-  if not (visible node) then []
-  else sub "media" (fun media ->
-    match Wire.optional "attachment_id" media with
-    | Some (Some id) ->
+let alt visibility node =
+  sub "media" (fun media ->
+    match visibility, Wire.optional "attachment_id" media with
+    | Covered, Some (Some id) -> [ Covered_file id ]
+    | Exposed, Some (Some id) ->
       [ Upload { id; description = Wire.string "description" node; media; file = None } ]
-    | Some None -> paragraphs (text "description" node)
-    | None -> []) node
+    | Exposed, Some None -> paragraphs (text "description" node)
+    | Covered, Some None | (Covered | Exposed), None -> []) node
 ;;
 
 let heading key node =
@@ -64,28 +73,36 @@ let heading key node =
 
 (* Limit traversal to the same layout paths the sender can construct.
    Neither a choice label nor a link is text authored as a message. *)
-let rec component slot node =
+let rec component parent slot node =
   let open Connector_laws in
   let kind = Discord_components.kind node in
-  let children slot parent =
-    List.concat_map (component slot) (items "components" parent)
-  in
-  if not (can_place slot kind && visible node) then []
-  else
+  if not (can_place slot kind) then []
+  else with_visibility parent node @@ fun visibility ->
+    let children slot parent =
+      List.concat_map (component visibility slot) (items "components" parent)
+    in
     match kind with
-    | Text_display -> paragraphs (text "content" node)
+    | Text_display ->
+      (match visibility with Exposed -> paragraphs (text "content" node) | Covered -> [])
     | Section_layout ->
-      children In_section node @ sub "accessory" (component As_accessory) node
-    | Thumbnail -> alt node
-    | Media_gallery -> List.concat_map alt (items "items" node)
+      children In_section node @ sub "accessory" (component visibility As_accessory) node
+    | Thumbnail -> alt visibility node
+    | Media_gallery ->
+      List.concat_map (fun item ->
+        with_visibility visibility item (fun scope -> alt scope item)) (items "items" node)
     | File_display ->
       sub "file" (fun media ->
-        List.map (fun id -> Upload { id; description = None; file = Some node; media })
+        List.map (fun id -> match visibility with
+          | Covered -> Covered_file id
+          | Exposed -> Upload { id; description = None; file = Some node; media })
           (text "attachment_id" media)) node
     | Collapsible ->
       List.concat_map (fun item ->
-        paragraphs (heading "label" item @ text "description" item)
-        @ children In_fold item) (items "items" node)
+        let label = match visibility with
+          | Covered -> []
+          | Exposed -> paragraphs (heading "label" item @ text "description" item)
+        in
+        label @ children In_fold item) (items "items" node)
     | Container -> children In_container node
     | Action_row | Separator | Link_button | Link_item | Overflow
     | Callback | Unsupported -> []
@@ -155,6 +172,9 @@ let poll node =
 
 module Attachment = Discord_attachment
 module By_id = Map.Make (String)
+module Ids = Set.Make (String)
+
+let covered_ids listed = Ids.of_list (List.filter_map Attachment.covered_id listed)
 
 (* Discord can omit the rows for files referenced by components. Never
    replace a listed but hidden or invalid attachment with a component.
@@ -168,9 +188,10 @@ let component_files ~channel_id ~listed parts =
       let file = if By_id.mem id files then None else Attachment.listed node in
       By_id.add id file files
   in
+  let covered = covered_ids listed in
   let listed = List.fold_left index By_id.empty listed in
   let add (order, sources) = function
-    | Paragraph _ -> order, sources
+    | Paragraph _ | Covered_file _ -> order, sources
     | Upload { id; description = _; media; file } ->
       let source =
         match By_id.find_opt id listed with
@@ -188,23 +209,44 @@ let component_files ~channel_id ~listed parts =
   let find id = Option.join (By_id.find_opt id sources) in
   let line = function
     | Paragraph s -> Some s
+    | Covered_file _ -> None
     | Upload { id; description; _ } ->
       if Option.is_some (find id) || not (By_id.mem id listed) then description else None
   in
-  List.filter_map line parts, List.filter_map find (List.rev order)
+  let unread ids = function
+    | Covered_file id when Option.is_none (find id) -> Ids.add id ids
+    | Upload { id; _ } when Ids.mem id covered -> Ids.add id ids
+    | Paragraph _ | Covered_file _ | Upload _ -> ids
+  in
+  List.filter_map line parts, List.filter_map find (List.rev order),
+  List.fold_left unread Ids.empty parts
+;;
+
+(* A covered file is never read. Its reader learns that one is there, so a
+   message that is only such a file is not an empty one. *)
+let covered ids =
+  match Ids.cardinal ids with
+  | 0 -> []
+  | n -> [ Printf.sprintf "[스포일러로 가린 파일 %d개는 읽지 않았습니다]" n ]
 ;;
 
 let read message =
   let listed = items "attachments" message in
-  let body, attachments =
+  let body, attachments, unread =
     match flags message with
     | Some n when n land components_v2 <> 0 ->
-      let parts = List.concat_map (component At_root) (items "components" message) in
+      let parts = List.concat_map (component Exposed At_root) (items "components" message) in
       component_files ~channel_id:(Wire.string "channel_id" message) ~listed parts
     | Some _ ->
+      let unread = covered_ids listed in
+      let visible_file node =
+        let ( let* ) = Option.bind in
+        let* file = Attachment.listed node in
+        if Ids.mem (Attachment.metadata file).ia_id unread then None else Some file
+      in
       List.concat_map embed (items "embeds" message) @ sub "poll" poll message,
-      List.filter_map Attachment.listed listed
-    | None -> [], []
+      List.filter_map visible_file listed, unread
+    | None -> [], [], Ids.empty
   in
-  body @ List.filter_map Attachment.description attachments, attachments
+  body @ List.filter_map Attachment.description attachments @ covered unread, attachments
 ;;

@@ -94,3 +94,6 @@ val over : t -> (Wire_models.t * Models_panel.t) option
 
 val types_text : t -> bool
 (** Whether a letter is text now, not a key. *)
+
+val awaits_login : t -> bool
+(** A login is open and nothing is written for its client. *)

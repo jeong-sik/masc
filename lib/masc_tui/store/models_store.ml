@@ -115,8 +115,11 @@ let over t =
       Some (settings, panel)
   | (Some _ | None), (Some _ | None) -> None
 
-let types_text t =
-  Option.fold ~none:false ~some:(fun (_, panel) -> Models_panel.takes_text panel) (over t)
+let panel_is holds t =
+  Option.fold ~none:false ~some:(fun (_, panel) -> holds panel) (over t)
+
+let types_text = panel_is Models_panel.takes_text
+let awaits_login = panel_is Models_panel.awaits_login
 
 (* {1 Saving} *)
 

@@ -2801,7 +2801,9 @@ let is_text_capture_active m =
 
 (* A text field takes typed keys now. A form that was submitted and waits for
    its reply is open and takes none, and neither does an [Inline_action]
-   overlay whose modal is gone. Closing those loses no text. *)
+   overlay whose modal is gone. Closing those loses no text. The field of a
+   login on the Models screen is open for what its client may ask: while nothing
+   is written there, its end is what the person waits for. *)
 let is_typing_text m =
   is_text_capture_active m
   &&
@@ -2821,9 +2823,9 @@ let is_typing_text m =
       | Nav.Incidents
       | Nav.Queue_context _
       | Nav.Help
-      | Nav.System_gate _ )
-  | None ->
+      | Nav.System_gate _ ) ->
       true
+  | None -> not (models_takes_keys m && Models_store.awaits_login m.runtime.models)
 
 let is_keeper_lifecycle_surface m =
   (not (is_personal_keepers_mode m))

@@ -66,6 +66,9 @@ val orders : Wire_models.t -> orders_for finder -> order list
 val takes_text : t -> bool
 (** Whether a letter is text there, not a key. *)
 
+val awaits_login : t -> bool
+(** A login that nothing is written for. *)
+
 val follow : before:Wire_models.t -> after:Wire_models.t -> t -> t
 (** Stays on the same name when the settings are read again. *)
 

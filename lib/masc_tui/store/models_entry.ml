@@ -57,6 +57,11 @@ let takes_text t =
   | Login { failed; id; _ } -> Option.is_none failed && Option.is_some id
   | Command _ -> false
 
+let awaits_login t =
+  match t.way with
+  | Login { text; _ } -> takes_text t && String.equal text ""
+  | Key _ | Command _ -> false
+
 let write change t =
   if not (takes_text t) then t
   else

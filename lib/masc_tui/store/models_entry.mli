@@ -47,6 +47,11 @@ val joining : fresh -> Wire_models_write.way_in -> Models_save.joining
 (** {1 Writing} *)
 
 val takes_text : t -> bool
+
+val awaits_login : t -> bool
+(** A login takes text, for whatever its client may ask, and nothing is written
+    there. *)
+
 val type_text : string -> t -> t
 val backspace : t -> t
 val without_text : t -> t

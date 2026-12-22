@@ -34,6 +34,12 @@ let takes_text = function
   | Get_in { entry; _ } -> Models_entry.takes_text entry
   | Menu _ | Check _ | Disconnect _ | Remove_login _ -> false
 
+let awaits_login = function
+  | Get_in { entry; _ } -> Models_entry.awaits_login entry
+  | Model _ | Keepers _ | Orders _ | Value _ | Connect _ | Menu _ | Check _ | Disconnect _
+  | Remove_login _ ->
+      false
+
 (* {1 Lists} *)
 
 let left ~query ~name ~words items =

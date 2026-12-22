@@ -188,6 +188,26 @@ let test_text_and_keys () =
   Alcotest.(check bool) "on the list a digit is the app's again" true
     (Nav.equal_workspace elsewhere.nav.workspace Nav.Pulse)
 
+let login_told told (m : Model.t) =
+  step (Msg.Models_told { epoch = m.epoch; attempt = 1; news = Login_told told }) m
+
+(* The field of a login is open whether or not its client asks for something. *)
+let test_a_login_ends () =
+  let m, _ = press Keymap.Input.Tab (opened ()) in
+  let m, _ = press Keymap.Input.Down m in
+  let m, _ = letter "l" m in
+  let m, _ = reply (Msg.Reply_model_connections (Ok Fixture.connections)) m in
+  let m, _ = login_told (Begun { login = "l1" }) m in
+  let holds_a_letter m =
+    let m, _ = login_told (Signed_in { login = "l1" }) m in
+    Update.holds_input ~now m
+      (Msg.Key_event { key = Char "t"; mods = Keymap.Input.no_mods })
+  in
+  Alcotest.(check bool) "the next letter is a key again" false (holds_a_letter m);
+  let writing, _ = letter "a" m in
+  Alcotest.(check bool) "but not when a code was being written" true
+    (holds_a_letter writing)
+
 let () =
   let case name test = Alcotest.test_case name `Quick test in
   Alcotest.run "update models"
@@ -205,5 +225,9 @@ let () =
           case "after somebody else" test_somebody_saved_first;
           case "over a connection that is gone" test_a_new_connection;
         ] );
-      ("keys", [ case "text, and the app's own" test_text_and_keys ]);
+      ( "keys",
+        [
+          case "text, and the app's own" test_text_and_keys;
+          case "when a login ends" test_a_login_ends;
+        ] );
     ]

@@ -1,0 +1,102 @@
+// A song that two editors change at once. Each state of it holds the tracks of its
+// file and the added parts. Tracks, parts and notes keep their IDs through a save,
+// so what one editor changed can be put on what the other one saved.
+import { validatePartRoutes } from '../studio-performance.mjs'
+import { editOverlaps } from './note-edits.mjs'
+
+const noteFields = ['tick', 'duration', 'pitch', 'velocity']
+const soundFields = ['program', 'level', 'pan']
+
+const byId = items => new Map(items.map(item => [item.id, item]))
+const isSame = (a, b) => a === b || JSON.stringify(a) === JSON.stringify(b)
+const without = (item, names) => Object.fromEntries(Object.entries(item).filter(([name]) => !names.includes(name)))
+
+// The fields of `saved`, with those that differ between `was` and `now` as they are now.
+function mergedFields(was, now, saved, names) {
+  const changed = names.filter(name => now[name] !== was[name] && now[name] !== saved[name])
+  if (!changed.length) return saved
+  return { ...without(saved, changed), ...Object.fromEntries(changed.filter(name => now[name] !== undefined).map(name => [name, now[name]])) }
+}
+
+// A note that either editor took away is gone, and one that either put in is there.
+function mergedNotes(was, now, saved) {
+  if (now === was) return saved
+  const before = byId(was), here = byId(now), there = byId(saved)
+  return [...saved.flatMap(note => {
+    // One put in here is there too after a save whose answer was lost.
+    if (!before.has(note.id)) return [here.get(note.id) ?? note]
+    return here.has(note.id) ? [mergedFields(before.get(note.id), here.get(note.id), note, noteFields)] : []
+  }), ...now.filter(note => !before.has(note.id) && !there.has(note.id))]
+}
+
+const mergedPart = (was, now, saved) => ({ ...mergedFields(was, now, saved, ['name', ...soundFields]),
+  notes: mergedNotes(was.notes, now.notes, saved.notes) })
+function mergedTrack(was, now, saved) {
+  const sound = mergedFields(was.sound ?? {}, now.sound ?? {}, saved.sound ?? {}, soundFields)
+  return { ...without(saved, ['sound']), ...(Object.keys(sound).length ? { sound } : {}),
+    notes: mergedNotes(was.notes, now.notes, saved.notes) }
+}
+
+// Undefined where one editor took a track or part away and the other went on with it.
+function mergedItems(base, mine, theirs, merged) {
+  const before = byId(base), here = byId(mine), there = byId(theirs), result = []
+  for (const saved of theirs) {
+    const was = before.get(saved.id), now = here.get(saved.id)
+    if (!was) result.push(now ?? saved)
+    else if (now) result.push(now === was ? saved : merged(was, now, saved))
+    else if (!isSame(was, saved)) return undefined
+  }
+  for (const now of mine) {
+    if (there.has(now.id)) continue
+    if (!before.has(now.id)) result.push(now)
+    else if (now !== before.get(now.id)) return undefined
+  }
+  return result
+}
+
+// Whether notes that were changed here fall on others of their key.
+function clashes(tracks, parts, saved) {
+  const there = byId(saved)
+  return tracks.some((track, index) => {
+    const before = there.get(track.id)
+    if (!before || before.notes === track.notes) return false
+    const was = byId(before.notes), here = byId(track.notes)
+    const changes = [...track.notes.filter(note => note !== was.get(note.id)).map(note => [was.get(note.id), note]),
+      ...before.notes.filter(note => !here.has(note.id)).map(note => [note, undefined])]
+    return editOverlaps({ tracks: tracks.with(index, before), parts }, before, changes)
+  })
+}
+
+// What another editor saved, with what was changed here since `base` on top, or
+// `theirs` itself where it has all of that. Undefined where the two do not go together.
+export function mergedSong(base, mine, theirs) {
+  const tracks = mergedItems(base.tracks, mine.tracks, theirs.tracks, mergedTrack)
+  const parts = mergedItems(base.parts, mine.parts, theirs.parts, mergedPart)
+  if (!tracks || !parts || clashes(tracks, parts, theirs.tracks)) return undefined
+  try { validatePartRoutes(parts, tracks) } catch { return undefined }
+  return isSame([tracks, parts], [theirs.tracks, theirs.parts]) ? theirs : { tracks, parts }
+}
+
+// Earlier states of the song, to go back to after a save turned `base` into
+// `saved`. A note that the file no longer holds is one to put in, with a new ID.
+export function restorable(states, base, saved) {
+  const there = byId(saved.tracks), renamed = new Map()
+  for (const { id, notes } of base.tracks) {
+    const kept = byId(there.get(id)?.notes ?? [])
+    for (const note of notes) if (!kept.has(note.id)) renamed.set(note.id, 'new:' + crypto.randomUUID())
+  }
+  // Most states share most of their tracks.
+  const done = new Map()
+  const restored = track => {
+    if (!done.has(track)) done.set(track, !track.notes.some(note => renamed.has(note.id)) ? track
+      : { ...track, notes: track.notes.map(note => renamed.has(note.id) ? { ...note, id: renamed.get(note.id) } : note) })
+    return done.get(track)
+  }
+  return states.map(({ tracks, parts }) => ({ tracks: tracks.map(restored), parts }))
+}
+
+// The tracks and parts that two states of a song do not have alike.
+export function changedTracks(base, theirs) {
+  const before = byId([...base.tracks, ...base.parts]), after = [...theirs.tracks, ...theirs.parts], there = byId(after)
+  return [...after.filter(track => !isSame(track, before.get(track.id))), ...[...before.values()].filter(({ id }) => !there.has(id))]
+}

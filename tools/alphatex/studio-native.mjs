@@ -69,6 +69,7 @@ export async function nativeCommand(root, request, { readOwned, fork, markSaveEf
   let bytes = await readOwned(path)
   const digest = value => createHash('sha256').update(value).digest('hex')
   let revision = digest(bytes)
+  if (request.op === 'revision') return { revision }
   if (request.op === 'save-as' && request.revision !== undefined && request.revision !== revision) {
     // Native saveProject retains the precise previous inode. A save-as starts
     // from the revision the editor opened, including its sound binding.

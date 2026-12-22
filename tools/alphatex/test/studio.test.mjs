@@ -304,6 +304,20 @@ test('one concurrent editor wins and added notes cannot invalidate MIDI channel/
   assert.equal(saves.find(result => result.status === 'rejected').reason.studioCode, 'conflict')
 })
 
+test('an editor that has a song open can ask which save is the latest', async t => {
+  const { root, run } = await setup(t)
+  await writeFile(join(root, 'phrase.json'), JSON.stringify(newProject()))
+  const { projects: [native] } = await run({ op: 'list' })
+  const work = await run({ op: 'import', name: 'test.mid', data: source().toString('base64') })
+  for (const { id } of [work, native]) {
+    const { revision, parts } = await run({ op: 'open', id })
+    assert.deepEqual(await run({ op: 'revision', id }), { revision })
+    const saved = await run({ op: 'save', id, revision, parts: [...parts, { ...lead, notes: [] }] })
+    assert.notEqual(saved.revision, revision)
+    assert.deepEqual(await run({ op: 'revision', id }), { revision: saved.revision })
+  }
+})
+
 test('muting the longest added part preserves the full performance clock for an A/B loop', async t => {
   const { run } = await setup(t)
   const song = await run({ op: 'import', name: 'tempo.mid', data: source().toString('base64') })

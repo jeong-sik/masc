@@ -815,6 +815,9 @@ val activity_trace_to_string : activity_trace -> string
 
 type error =
   | Invalid_config of string
+  | Login_missing
+      (** The login file the account names is not on this host: nobody logged in
+          to the client, or somebody logged out. Nothing was started. *)
   | Spawn_refused of Process_eio.spawn_refusal
   | Protocol_error of
       { stage : string

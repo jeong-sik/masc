@@ -30,7 +30,7 @@ let test_fleet_turn = { Driver.keeper_name = "census-test" }
 
 (* Attempted candidate ids, in order, for a lane whose first candidate fails
    with [error]. *)
-let attempted_candidates error =
+let attempted_candidates ?(dispatch = Masc.Keeper_attempt_dispatch.Dispatched) error =
   let attempts = ref [] in
   let _result =
     Driver.For_testing.attempt_runtime_candidates ~walk_owner:(Driver.Fleet_keeper_turn test_fleet_turn)
@@ -44,7 +44,7 @@ let attempted_candidates error =
           ( Error error
           , None
           , Masc.Keeper_provider_attempt_effect.No_effect_observed
-          , Masc.Keeper_attempt_dispatch.Dispatched )
+          , dispatch )
         else if String.equal candidate second_candidate
         then
           ( Ok runtime_id
@@ -56,8 +56,8 @@ let attempted_candidates error =
   in
   !attempts
 
-let rotates error =
-  match attempted_candidates error with
+let rotates ?dispatch error =
+  match attempted_candidates ?dispatch error with
   | [ _first ] -> false
   | [ _first; _second ] -> true
   | other ->
@@ -272,6 +272,17 @@ let config_invalid =
     (Agent_core.Error.InvalidConfig
        { field = "model"; detail = "unknown model id" })
 
+(* What [Runtime_instance.validate_dispatch_credential] answers before a call:
+   the environment does not have the key the account declares, or the account
+   needs a key and declares none. *)
+let config_missing_key =
+  Agent_core.Error.Config (Agent_core.Error.MissingEnvVar { var_name = "PROVIDER_KEY" })
+
+let config_undeclared_key =
+  Agent_core.Error.Config
+    (Agent_core.Error.CredentialUnavailable
+       { provider_id = "keyed"; carrier = Agent_core.Error.UndeclaredCredential })
+
 (* What the Claude Code and Antigravity runtimes type when an exception
    reaches their boundary that nothing expected -- here the refused
    process-group signal of #39768. It used to be filed as a provider parse
@@ -317,6 +328,8 @@ let census_rows =
   ; "api:rate_limited", api_rate_limited, 0
   ; "api:server_error", api_server_error, 0
   ; "config:invalid", config_invalid, 0
+  ; "config:missing_key", config_missing_key, 0
+  ; "config:undeclared_key", config_undeclared_key, 0
   ; "projection:capacity_refusal", projection_capacity_refusal, 0
   ]
 
@@ -396,6 +409,8 @@ let expected_rotation =
   ; "api:rate_limited", true
   ; "api:server_error", true
   ; "config:invalid", false
+  ; "config:missing_key", true
+  ; "config:undeclared_key", false
   ; "projection:capacity_refusal", true
   ]
 
@@ -471,8 +486,10 @@ let route_claim = function
   | Keeper_runtime_failure_route.Wait_for_stated_release _ -> No_claim_this_walk_checks
   | Keeper_runtime_failure_route.Exhausted_visible_alive _ -> Walk_stops
 
+(* The first of the two candidates fails, so the walk has another one. *)
 let route_of error =
   Keeper_runtime_failure_route.route_of_error
+    ~has_backup_candidates:true
     ~boundary:Keeper_runtime_failure_route.Agent_core_execution
     error
 
@@ -572,6 +589,12 @@ let test_walk_rotates_where_the_route_says_it_does () =
              label))
     census_rows
 
+let test_a_missing_key_is_passed_over_before_the_call () =
+  Alcotest.(check bool)
+    "a key the environment does not have leaves the turn to the next candidate"
+    true
+    (rotates ~dispatch:Masc.Keeper_attempt_dispatch.Rejected_before_dispatch config_missing_key)
+
 let test_request_refusal_preserves_retry_authority () =
   let refusal = Agent_core.Error.Api
       (Agent_core.Retry.classify_error ~retry_after_header:None ~status:400
@@ -617,6 +640,8 @@ let () =
     [ ( "census"
       , [ Alcotest.test_case "request refusal respects effect and caller authority" `Quick
             test_request_refusal_preserves_retry_authority
+        ; Alcotest.test_case "a missing key is passed over before the call" `Quick
+            test_a_missing_key_is_passed_over_before_the_call
         ; Alcotest.test_case "report" `Quick test_census_report
         ; Alcotest.test_case
             "rows match baseline"

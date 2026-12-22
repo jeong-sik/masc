@@ -572,6 +572,7 @@ let activity_trace_to_string { last; age_s; masc_tools_in_flight } =
 
 type error =
   | Invalid_config of string
+  | Login_missing
   | Spawn_refused of Process_eio.spawn_refusal
   | Protocol_error of
       { stage : string
@@ -644,6 +645,8 @@ let process_exited_to_string ~detail ~stderr_tail ~last_activity =
 
 let error_to_string = function
   | Invalid_config detail -> "invalid ACP config: " ^ detail
+  | Login_missing ->
+    "the ACP client is not logged in: the login file its account names is not on this host"
   | Spawn_refused refusal ->
     "failed to start ACP client: " ^ Process_eio.spawn_refusal_to_string refusal
   | Protocol_error { stage; detail } ->
@@ -2378,35 +2381,33 @@ let write_private_file_0600 path content =
 ;;
 
 let read_private_oauth_file ~strict_mode source_path =
+  let unusable fmt = Printf.ksprintf (fun detail -> Error (Invalid_config detail)) fmt in
   if String.trim source_path = ""
      || Filename.is_relative source_path
      || String.contains source_path '\000'
-  then Error (Printf.sprintf "oauth_source %S must be a non-empty absolute path" source_path)
+  then unusable "oauth_source %S must be a non-empty absolute path" source_path
   else (
     try
       let euid = Unix.geteuid () in
       let lstat = Unix.lstat source_path in
       if lstat.Unix.st_kind <> Unix.S_REG
       then
-        Error
-          (Printf.sprintf
-             "oauth_source %S must be a regular file (not symlink or special file)"
-             source_path)
+        unusable
+          "oauth_source %S must be a regular file (not symlink or special file)"
+          source_path
       else if lstat.Unix.st_uid <> euid
       then
-        Error
-          (Printf.sprintf
-             "oauth_source %S is owned by uid %d, expected %d"
-             source_path
-             lstat.Unix.st_uid
-             euid)
+        unusable
+          "oauth_source %S is owned by uid %d, expected %d"
+          source_path
+          lstat.Unix.st_uid
+          euid
       else if strict_mode && (lstat.Unix.st_perm land 0o077) <> 0
       then
-        Error
-          (Printf.sprintf
-             "oauth_source %S has unsafe permissions %04o (expected 0600/0400)"
-             source_path
-             (lstat.Unix.st_perm land 0o7777))
+        unusable
+          "oauth_source %S has unsafe permissions %04o (expected 0600/0400)"
+          source_path
+          (lstat.Unix.st_perm land 0o7777)
       else (
         let fd =
           Unix.openfile source_path [ Unix.O_RDONLY; Unix.O_CLOEXEC; Unix.O_NONBLOCK ] 0
@@ -2420,11 +2421,7 @@ let read_private_oauth_file ~strict_mode source_path =
                 || fstat.Unix.st_ino <> lstat.Unix.st_ino
                 || fstat.Unix.st_uid <> euid
                 || (strict_mode && (fstat.Unix.st_perm land 0o077) <> 0)
-             then
-               Error
-                 (Printf.sprintf
-                    "oauth_source %S changed or became unsafe during open"
-                    source_path)
+             then unusable "oauth_source %S changed or became unsafe during open" source_path
              else (
                let buf = Buffer.create (min (max fstat.Unix.st_size 64) 65536) in
                let tmp = Bytes.create 4096 in
@@ -2437,21 +2434,21 @@ let read_private_oauth_file ~strict_mode source_path =
                  if n = 0
                  then Ok (Buffer.contents buf)
                  else if total + n > 1024 * 1024
-                 then Error (Printf.sprintf "oauth_source %S exceeds 1 MiB limit" source_path)
+                 then unusable "oauth_source %S exceeds 1 MiB limit" source_path
                  else (
                    Buffer.add_subbytes buf tmp 0 n;
                    loop (total + n))
                in
                loop 0)))
     with
+    | Unix.Unix_error (Unix.ENOENT, _, _) -> Error Login_missing
     | Unix.Unix_error (err, fn, arg) ->
-      Error
-        (Printf.sprintf
-           "oauth_source %S unreadable (%s: %s %s)"
-           source_path
-           (Unix.error_message err)
-           fn
-           arg))
+      unusable
+        "oauth_source %S unreadable (%s: %s %s)"
+        source_path
+        (Unix.error_message err)
+        fn
+        arg)
 ;;
 
 let sanitize_temp_prefix raw =
@@ -2663,9 +2660,9 @@ let prepare_antigravity_gemini_dir ~oauth_source ~mcp_server ~cwd ~native_postur
       | Some source_path ->
         (match read_private_oauth_file ~strict_mode:true source_path with
          | Ok bytes -> Ok (Some bytes)
-         | Error detail ->
+         | Error fault ->
            remove_dir_best_effort ();
-           Error (Invalid_config detail))
+           Error fault)
       | None ->
         (* Keep antigravity-cli/ isolated per child so Keeper runs never mutate
            the operator's writable ~/.gemini/antigravity-cli sessions/settings
@@ -2679,9 +2676,9 @@ let prepare_antigravity_gemini_dir ~oauth_source ~mcp_server ~cwd ~native_postur
             | _ ->
               (match read_private_oauth_file ~strict_mode:false token_file with
                | Ok bytes -> Ok (Some bytes)
-               | Error detail ->
+               | Error fault ->
                  remove_dir_best_effort ();
-                 Error (Invalid_config detail))
+                 Error fault)
             | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Ok None
             | exception Unix.Unix_error (err, fn, arg) ->
               remove_dir_best_effort ();
@@ -3430,7 +3427,7 @@ let rpc_call_with_wait
       (match err with
        | Process_exited { detail; stderr_tail; last_activity = _ } ->
          ended_without_answer ~detail ~stderr_tail
-       | Invalid_config _ | Spawn_refused _ | Protocol_error _
+       | Invalid_config _ | Login_missing | Spawn_refused _ | Protocol_error _
        | Rpc_error _ | Timeout _ | Host_turn_failed _ | Client_closed
        | Message_over_client_limit _ -> Error err)
     | Ok () ->

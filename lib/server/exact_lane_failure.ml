@@ -187,7 +187,8 @@ let cli_failure = function
      | Fusion_official_client.Codex_failure error -> codex_error error
      | Fusion_official_client.Claude_failure error
      | Fusion_official_client.Claude_admission_failure error -> claude_error error
-     | Fusion_official_client.Acp_failure (Runtime_acp_client.Invalid_config _) ->
+     | Fusion_official_client.Acp_failure
+         (Runtime_acp_client.Invalid_config _ | Runtime_acp_client.Login_missing) ->
        Configuration_refused
      | Fusion_official_client.Acp_failure (Runtime_acp_client.Spawn_refused refusal) ->
        spawn_refusal refusal

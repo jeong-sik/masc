@@ -282,6 +282,7 @@ let panel_failure ~runtime_id = function
   | Acp_failure (Runtime_acp_client.Timeout _) -> Fusion_types.Timeout
   | Acp_failure
       (( Runtime_acp_client.Invalid_config _
+       | Runtime_acp_client.Login_missing
        | Runtime_acp_client.Spawn_refused _
        | Runtime_acp_client.Protocol_error _
        | Runtime_acp_client.Rpc_error _
@@ -353,6 +354,8 @@ let acp_standing_of_error ~now :
   = function
   | Runtime_acp_client.Rpc_error { refusal; _ }
   | Runtime_acp_client.Host_turn_failed { refusal; _ } -> standing_of_signal_refusal ~now refusal
+  | Runtime_acp_client.Login_missing ->
+    Some (Runtime_candidate_standing.Credential_refused { noted_at = now })
   | Runtime_acp_client.Invalid_config _
   | Runtime_acp_client.Spawn_refused _
   | Runtime_acp_client.Protocol_error _

@@ -98,6 +98,18 @@ let parse_runtime_string_leaf ~path ~key ~names value =
     Error (error path (Printf.sprintf "%s must be a string %s" key names))
 ;;
 
+(* A seat written as a table is a step, and [Runtime_toml_orders.expand] reads
+   it. *)
+let media_seat_runtime ~path tbl key =
+  match Otoml.find_opt tbl Fun.id [ key ] with
+  | Some (Otoml.TomlTable _ | Otoml.TomlInlineTable _) -> Ok None
+  | Some
+      ( Otoml.TomlString _ | Otoml.TomlInteger _ | Otoml.TomlFloat _ | Otoml.TomlBoolean _
+      | Otoml.TomlOffsetDateTime _ | Otoml.TomlLocalDateTime _ | Otoml.TomlLocalDate _
+      | Otoml.TomlLocalTime _ | Otoml.TomlArray _ | Otoml.TomlTableArray _ )
+  | None -> exact_non_empty_string_opt_field ~path tbl key
+;;
+
 let parse_runtime_media_table ~path tbl
   : (Runtime_schema.media_overrides, parse_error list) result
   =
@@ -105,11 +117,11 @@ let parse_runtime_media_table ~path tbl
   match tbl with
   | Otoml.TomlTable entries | Otoml.TomlInlineTable entries ->
     let unknown = unknown_table_keys ~path ~expected:allowed_keys entries in
-    let vision_reader_res = exact_non_empty_string_opt_field ~path tbl "vision_reader" in
-    let image_generator_res = exact_non_empty_string_opt_field ~path tbl "image_generator" in
+    let vision_reader_res = media_seat_runtime ~path tbl "vision_reader" in
+    let image_generator_res = media_seat_runtime ~path tbl "image_generator" in
     (match unknown, vision_reader_res, image_generator_res with
      | [], Ok vision_reader, Ok image_generator ->
-       Ok { Runtime_schema.vision_reader; image_generator }
+       Ok { Runtime_schema.vision_reader; image_generator; steps = [] }
      | (_ :: _ as unknown_errs), Ok _, Ok _ -> Error unknown_errs
      | unknown_errs, Error e1, Ok _ -> Error (unknown_errs @ e1)
      | unknown_errs, Ok _, Error e2 -> Error (unknown_errs @ e2)
@@ -326,6 +338,7 @@ let parse_exact_output_lane ~(owner : Runtime_schema.exact_lane_owner) (tbl : Ot
         (fun (key, _) ->
            if
              String.equal key "enabled"
+             || String.equal key Runtime_toml_orders.steps_key
              || String.equal key Runtime_schema.exact_lane_slots_key
              || String.equal key "max_output_tokens"
              || String.equal key "thinking"
@@ -334,13 +347,25 @@ let parse_exact_output_lane ~(owner : Runtime_schema.exact_lane_owner) (tbl : Ot
              error
                (path ^ "." ^ key)
                (Printf.sprintf
-                  "unknown exact-output lane key %S; expected enabled, slots, \
+                  "unknown exact-output lane key %S; expected enabled, steps, slots, \
                    max_output_tokens or thinking"
                   key))
         entries
     | Otoml.TomlString _ | Otoml.TomlInteger _ | Otoml.TomlFloat _ | Otoml.TomlBoolean _
     | Otoml.TomlOffsetDateTime _ | Otoml.TomlLocalDateTime _ | Otoml.TomlLocalDate _
     | Otoml.TomlLocalTime _ | Otoml.TomlArray _ | Otoml.TomlTableArray _ -> []
+  in
+  (* A step names its model and says how it thinks, so a table that lists steps
+     says neither beside them. [Runtime_toml_orders.expand] reads the steps. *)
+  let has key = Option.is_some (Otoml.find_opt tbl Fun.id [ key ]) in
+  let lists_steps = has Runtime_toml_orders.steps_key in
+  let beside_steps key reason =
+    if lists_steps && has key then error (path ^ "." ^ key) reason else []
+  in
+  let key_errors =
+    unknown_key_errors
+    @ beside_steps Runtime_schema.exact_lane_slots_key "the table lists steps; remove slots"
+    @ beside_steps "thinking" "a step says itself how its model thinks; remove thinking"
   in
   let enabled_result = typed_find_or "a boolean" path tbl "enabled" Otoml.get_boolean ~default:true in
   let slots_result =
@@ -433,15 +458,16 @@ let parse_exact_output_lane ~(owner : Runtime_schema.exact_lane_owner) (tbl : Ot
               (Standalone_lane.to_id lane)))
     | (Runtime_schema.Builtin _ | Runtime_schema.Addon _), (Ok _ | Error _) -> Ok ()
   in
-  match unknown_key_errors, slots_result with
-  | _ :: _, Error slot_errors -> Error (slot_errors @ unknown_key_errors)
-  | _ :: _, Ok _ -> Error unknown_key_errors
+  match key_errors, slots_result with
+  | _ :: _, Error slot_errors -> Error (slot_errors @ key_errors)
+  | _ :: _, Ok _ -> Error key_errors
   | [], (Error _ as error) -> error
-  | [], Ok ([], _, _) when enabled ->
-    Error (error path "exact-output lane must have at least one slot")
+  | [], Ok ([], _, _) when enabled && not lists_steps ->
+    Error (error path "exact-output lane must list steps or at least one slot")
   | [], Ok (slot_ids, max_output_tokens, thinking) ->
     let rec validate position seen = function
-      | [] -> Ok { Runtime_schema.owner; enabled; slot_ids; max_output_tokens; thinking }
+      | [] ->
+        Ok { Runtime_schema.owner; enabled; steps = []; slot_ids; max_output_tokens; thinking }
       | slot_id :: rest ->
         if String.equal (String.trim slot_id) ""
         then
@@ -948,9 +974,9 @@ let provider_of_binding providers (binding : Runtime_schema.binding) =
 
 (* The table of an account limits all of its runtimes, so a binding of that
    account may repeat the number and not state another. A number only a binding
-   states holds for the runtimes that state it: on an HTTP account the steps of
-   an order would call past it. The seats of an official client are counted by
-   account, whichever of its tables states them. *)
+   states holds for the runtimes that state it: on an HTTP account the steps
+   would call past it. The seats of an official client are counted by account,
+   whichever of its tables states them. *)
 let account_limit_refusals providers ~made (declared : Runtime_schema.binding list) =
   let called (provider : Runtime_schema.provider) =
     List.exists
@@ -980,7 +1006,7 @@ let account_limit_refusals providers ~made (declared : Runtime_schema.binding li
        | None, Http _ when called provider ->
          refuse
            (Printf.sprintf
-              "limits this runtime only, and an order calls the account too; state %s = %d at [%s] \
+              "limits this runtime only, and a step calls the account too; state %s = %d at [%s] \
                instead"
               key
               stated
@@ -1103,7 +1129,14 @@ let parse_table ~home (toml : Otoml.t) : (Runtime_schema.config, parse_error lis
       extract_after_all_errors_guard ~label:(Ns.key Ns.Keeper_readers) operator_keeper_readers_result
     in
     let ( let* ) = Result.bind in
-    let* made = Runtime_toml_orders.expand ~providers ~declared_bindings:bindings toml in
+    let* made =
+      Runtime_toml_orders.expand
+        ~providers
+        ~declared_bindings:bindings
+        ~jobs:exact_output_lane_decls
+        ~media:runtime_section.media
+        toml
+    in
     let* lane_decls = with_order_lanes lane_decls made.orders in
     let* () = no_errors (account_limit_refusals providers ~made:made.bindings bindings) in
     let* bindings =
@@ -1118,11 +1151,11 @@ let parse_table ~home (toml : Otoml.t) : (Runtime_schema.config, parse_error lis
       ; default_runtime_id = runtime_section.default_runtime_id
       ; spare_lane_id = runtime_section.spare_lane_id
       ; keeper_assignments
-      ; media = runtime_section.media
+      ; media = made.media
       ; media_readers
       ; orders = made.orders
       ; lane_decls
-      ; exact_output_lane_decls
+      ; exact_output_lane_decls = made.jobs
       ; exec_ssh_endpoints
       ; exec_ssh_endpoint_notes
       ; egress_allowlists

@@ -1385,7 +1385,7 @@ supports-image-input = true
   let pinned =
     Runtime_agent.vision_reader_candidates_of
       ~runtimes
-      ~media:{ Runtime_schema.vision_reader = Some "real_zai.chat"; image_generator = None }
+      ~media:{ Runtime_schema.empty_media_overrides with vision_reader = Some "real_zai.chat" }
       ()
   in
   check (list string) "explicit vision_reader strictly pins to one runtime"

@@ -1,7 +1,7 @@
 (** What the models screens of the dashboard and the TUI show (RFC
     models-are-accounts-and-orders): the orders, who answers each of them now,
-    the accounts, and what every Keeper calls next. A screen shows these
-    answers and works none of them out again. *)
+    the accounts, what every Keeper calls next, and what MASC itself calls. A
+    screen shows these answers and works none of them out again. *)
 
 type position =
   { step : int  (** From 0. *)
@@ -46,6 +46,24 @@ type order =
   ; spare_unreached : int list
     (** The steps of the spare order, from 0, that a turn of this one does not
         go on into: a model there has a narrower window than those here. *)
+  }
+
+type job =
+  { name : string  (** As {!Runtime_schema.exact_lane_key}. *)
+  ; required : bool  (** MASC does not run without it. *)
+  ; enabled : bool
+  ; max_output_tokens : int option
+  ; steps : step list  (** Empty when nobody chose a model: the job does not run. *)
+  ; answers_now : position option
+    (** Where the job is answered when it runs now. It passes over the accounts
+        that cannot do the job. A failure does not put one last, unlike in an
+        {!order}. [None] for a job that is off. *)
+  ; resumes_at : float option  (** As {!order.resumes_at}. *)
+  }
+
+type seat =
+  { seat : Runtime_schema.media_seat
+  ; step : step option  (** [None] when the file leaves the choice to MASC. *)
   }
 
 type place =
@@ -101,6 +119,10 @@ type t =
   ; orders : order list
   ; services : Models_account_view.t list
   ; keepers : keeper list
+  ; jobs : job list
+    (** Every job of MASC and of its add-ons, but one that lists runtime ids. A
+        change writes steps alone, so it could not put the ids back. *)
+  ; media : seat list  (** Every seat, but one that names a runtime id. *)
   }
 
 val load : now:float -> config:Workspace.config -> (t, string) result

@@ -5193,6 +5193,16 @@ type ModelCall {
   failedAttempt: RuntimeFailedAttempt
 }
 
+type ModelJob {
+  name: String!
+  required: Boolean!
+  enabled: Boolean!
+  maxOutputTokens: Int
+  steps: [ModelStep!]!
+  answersNow: ModelPosition
+  resumesAt: Float
+}
+
 type ModelKeeper {
   name: String!
   order: String
@@ -5217,6 +5227,16 @@ type ModelLastAnswer {
   effort: String
   account: String
   at: Float!
+}
+
+type ModelMediaSeat {
+  seat: ModelMediaSeatKind!
+  step: ModelStep
+}
+
+enum ModelMediaSeatKind {
+  READS_IMAGES
+  MAKES_IMAGES
 }
 
 type ModelOffer {
@@ -5282,6 +5302,8 @@ type ModelSettings {
   orders: [ModelOrder!]!
   services: [ModelService!]!
   keepers: [ModelKeeper!]!
+  jobs: [ModelJob!]!
+  media: [ModelMediaSeat!]!
 }
 
 type ModelSkip {

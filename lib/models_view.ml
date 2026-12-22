@@ -35,6 +35,21 @@ type order =
   ; spare_unreached : int list
   }
 
+type job =
+  { name : string
+  ; required : bool
+  ; enabled : bool
+  ; max_output_tokens : int option
+  ; steps : step list
+  ; answers_now : position option
+  ; resumes_at : float option
+  }
+
+type seat =
+  { seat : Runtime_schema.media_seat
+  ; step : step option
+  }
+
 type place =
   { order : string
   ; position : position
@@ -81,6 +96,8 @@ type t =
   ; orders : order list
   ; services : Models_account_view.t list
   ; keepers : keeper list
+  ; jobs : job list
+  ; media : seat list
   }
 
 (* What a walk that comes to a path does. It waits only for a time the provider
@@ -166,6 +183,9 @@ let resumption readings ids =
   | first :: rest -> Some (List.fold_left Float.min first rest)
 ;;
 
+let quota_scope_of { runtime; _ } = Some (Runtime_instance.quota_scope_of_runtime runtime)
+let candidate_backpressure_of { runtime; _ } = Some runtime.candidate_backpressure
+
 let walk_from_the_first ~now readings ids =
   List.filter_map (Hashtbl.find_opt readings) ids
   |> Runtime_candidate_standing.order
@@ -173,32 +193,56 @@ let walk_from_the_first ~now readings ids =
        ~policy:
          (Keeper_walk
             { start = Every_mark_demotes; rest_sec = Keeper_turn_driver.rate_limit_rest_sec })
-       ~quota_scope_of:(fun { runtime; _ } -> Some (Runtime_instance.quota_scope_of_runtime runtime))
-       ~candidate_backpressure_of:(fun { runtime; _ } -> Some runtime.candidate_backpressure)
+       ~quota_scope_of
+       ~candidate_backpressure_of
   |> List.map (fun { runtime; _ } -> runtime.id)
 ;;
 
 (* The one of [ids] that answers a walk that takes them in this order. An
-   account that refuses the walk makes it put the rest in order again, and then
-   every mark sends its account back, the Keeper's own too. An account it waits
-   for is not called, so it changes nothing. *)
-let rec answering ~now readings ids =
+   account that refuses it makes it put the rest in order again with [walk]. An
+   account it waits for is not called, so it changes nothing. *)
+let rec answering readings ~walk ids =
   match paths readings ids with
   | [] -> None
   | (id, Callable) :: _ -> Some id
-  | (_, Held_until _) :: rest -> answering ~now readings (List.map fst rest)
-  | (_, Needs_a_person) :: rest ->
-    answering ~now readings (walk_from_the_first ~now readings (List.map fst rest))
+  | (_, Held_until _) :: rest -> answering readings ~walk (List.map fst rest)
+  | (_, Needs_a_person) :: rest -> answering readings ~walk (walk (List.map fst rest))
 ;;
 
-let refusal_in refusals ~order ~step =
+(* An internal job reads no failure, and does not call an account before the
+   time its provider stated. *)
+let walk_of_a_job ~now readings ids =
+  let { Runtime_candidate_standing.walk; held = _ } =
+    List.filter_map (Hashtbl.find_opt readings) ids
+    |> Runtime_candidate_standing.order_exact ~now ~quota_scope_of ~candidate_backpressure_of
+  in
+  List.map (fun { runtime; _ } -> runtime.id) walk
+;;
+
+(* Which of [positions] a walk that starts now is answered at, and when nobody
+   answers, the first time one of them is called again. *)
+let answer_of readings ~walk positions =
+  let ids = List.map (fun (position : position) -> position.runtime_id) positions in
+  let answers_now =
+    Option.bind
+      (answering readings ~walk (walk ids))
+      (fun id ->
+         List.find_opt (fun (position : position) -> String.equal position.runtime_id id) positions)
+  in
+  ( answers_now
+  , match answers_now with
+    | Some _ -> None
+    | None -> resumption readings ids )
+;;
+
+let refusal_in refusals ~place ~step =
   List.find_map
     (fun (refusal : Runtime_config_error.order_refusal) ->
        match refusal with
-       | Step_refused { order = refused; index; step = _; fault = _ }
-         when String.equal refused order && Int.equal index step ->
+       | Step_refused { place = refused; index; step = _; fault = _ }
+         when Runtime_schema.equal_step_place refused place && Int.equal index step ->
          Some (Runtime_config_error.error_of_order_refusal refusal).message
-       | Step_refused _ | Service_table_unknown _ -> None)
+       | Step_refused _ | Job_unanswered _ | Service_table_unknown _ -> None)
     refusals
 ;;
 
@@ -216,52 +260,58 @@ let unreached readings ~walked places =
   |> List.filter (fun step -> not (List.exists (is_walked step) loaded))
 ;;
 
-let order_view ~now ~is_on ~fusion_seats_of ~refusals readings (order : Runtime_schema.order) =
-  let step index ({ step = asks; calls; start = _ } : Runtime_schema.answered_step) =
-    let calls =
-      List.map
-        (fun ({ account; runtime_id } : Runtime_schema.step_call) ->
-           let reading = Hashtbl.find_opt readings runtime_id in
-           { account
-           ; runtime_id
-           ; enabled = is_on account
-           ; standing = Option.map (fun reading -> reading.now.Standing.standing) reading
-           ; last_answered_at =
-               Option.bind reading (fun reading ->
-                 Option.map
-                   (fun (answered : Runtime_candidate_backpressure.answered) -> answered.at)
-                   reading.now.last_answered)
-           ; failed_attempt = Option.bind reading (fun reading -> reading.now.failed_attempt)
-           })
-        calls
-    in
-    let window =
-      List.filter_map
-        (fun (call : call) ->
-           Option.bind (Hashtbl.find_opt readings call.runtime_id) (fun reading -> reading.window))
-        calls
-      |> function
-      | [] -> None
-      | first :: rest -> Some (List.fold_left Int.min first rest)
-    in
-    { asks; window; calls; refusal = refusal_in refusals ~order:order.id ~step:index }
+let step_view
+      ~is_on
+      ~refusals
+      readings
+      ~place
+      index
+      ({ step = asks; calls; start = _ } : Runtime_schema.answered_step)
+  =
+  let calls =
+    List.map
+      (fun ({ account; runtime_id } : Runtime_schema.step_call) ->
+         let reading = Hashtbl.find_opt readings runtime_id in
+         { account
+         ; runtime_id
+         ; enabled = is_on account
+         ; standing = Option.map (fun reading -> reading.now.Standing.standing) reading
+         ; last_answered_at =
+             Option.bind reading (fun reading ->
+               Option.map
+                 (fun (answered : Runtime_candidate_backpressure.answered) -> answered.at)
+                 reading.now.last_answered)
+         ; failed_attempt = Option.bind reading (fun reading -> reading.now.failed_attempt)
+         })
+      calls
   in
-  let steps = List.mapi step order.steps in
-  let positions =
-    List.concat
-      (List.mapi
-         (fun index ({ calls; _ } : step) ->
-            List.map
-              (fun ({ account; runtime_id; _ } : call) -> { step = index; account; runtime_id })
-              calls)
-         steps)
+  let window =
+    List.filter_map
+      (fun (call : call) ->
+         Option.bind (Hashtbl.find_opt readings call.runtime_id) (fun reading -> reading.window))
+      calls
+    |> function
+    | [] -> None
+    | first :: rest -> Some (List.fold_left Int.min first rest)
   in
-  let ids = List.map (fun (position : position) -> position.runtime_id) positions in
-  let answers_now =
-    Option.bind
-      (answering ~now readings (walk_from_the_first ~now readings ids))
-      (fun id ->
-         List.find_opt (fun (position : position) -> String.equal position.runtime_id id) positions)
+  { asks; window; calls; refusal = refusal_in refusals ~place ~step:index }
+;;
+
+let positions_of steps =
+  List.concat
+    (List.mapi
+       (fun index ({ calls; _ } : step) ->
+          List.map
+            (fun ({ account; runtime_id; _ } : call) -> { step = index; account; runtime_id })
+            calls)
+       steps)
+;;
+
+let order_view ~now ~step_of ~fusion_seats_of readings (order : Runtime_schema.order) =
+  let steps = List.mapi (step_of ~place:(Runtime_schema.Order order.id)) order.steps in
+  let positions = positions_of steps in
+  let answers_now, resumes_at =
+    answer_of readings ~walk:(walk_from_the_first ~now readings) positions
   in
   ( { name = order.id
     ; context_limit = order.max_context
@@ -271,14 +321,103 @@ let order_view ~now ~is_on ~fusion_seats_of ~refusals readings (order : Runtime_
          | first :: rest -> Some (List.fold_left Int.min first rest))
     ; steps
     ; answers_now
-    ; resumes_at =
-        (match answers_now with
-         | Some _ -> None
-         | None -> resumption readings ids)
+    ; resumes_at
     ; fusion_seats = fusion_seats_of order.id
     ; spare_unreached = []
     }
   , positions )
+;;
+
+let is_required : Runtime_schema.exact_lane_owner -> bool = function
+  | Builtin lane ->
+    (match Standalone_lane.obligation lane with
+     | Required -> true
+     | Optional -> false)
+  | Addon _ -> false
+;;
+
+(* A job or a seat that lists runtime ids is left out. A change writes steps
+   alone, so a screen that changed one could not put the ids back. *)
+let steps_shown (models : Runtime_schema.named_models) =
+  match models with
+  | Steps steps -> Some steps
+  | No_model -> Some []
+  | Runtime_ids _ -> None
+;;
+
+let job_view ~now ~step_of ~called readings (job : Runtime_schema.exact_output_lane_decl) steps =
+  let name = Runtime_schema.exact_lane_key job.owner in
+  let steps = List.mapi (step_of ~place:(Runtime_schema.Job job.owner)) steps in
+  let called = Option.value (List.assoc_opt name called) ~default:[] in
+  let answers_now, resumes_at =
+    positions_of steps
+    |> List.filter (fun (position : position) -> List.mem position.runtime_id called)
+    |> answer_of readings ~walk:(walk_of_a_job ~now readings)
+  in
+  { name
+  ; required = is_required job.owner
+  ; enabled = job.enabled
+  ; max_output_tokens = job.max_output_tokens
+  ; steps
+  ; answers_now
+  ; resumes_at
+  }
+;;
+
+(* The jobs of MASC, those the file says nothing of too, and then the ones of
+   the add-ons. *)
+let jobs_of (settings : Runtime_schema.config) =
+  let declared = settings.exact_output_lane_decls in
+  let builtin lane : Runtime_schema.exact_output_lane_decl =
+    let owner = Runtime_schema.Builtin lane in
+    match
+      List.find_opt
+        (fun (job : Runtime_schema.exact_output_lane_decl) ->
+           Runtime_schema.equal_exact_lane_owner job.owner owner)
+        declared
+    with
+    | Some job -> job
+    | None ->
+      { owner
+      ; enabled = true
+      ; steps = []
+      ; slot_ids = []
+      ; max_output_tokens = None
+      ; thinking = None
+      }
+  in
+  let is_of_an_addon (job : Runtime_schema.exact_output_lane_decl) =
+    match job.owner with
+    | Addon _ -> true
+    | Builtin _ -> false
+  in
+  List.map builtin Standalone_lane.all @ List.filter is_of_an_addon declared
+;;
+
+let job_views ~now ~step_of readings settings =
+  (* The server leaves out of a job what cannot do it, so what the file lists
+     can be more than what the job calls. While the registry cannot be read, no
+     job can start either. *)
+  let called =
+    match Standalone_lane_projection.lane_runtime_ids () with
+    | Ok called -> called
+    | Error (_ : string) -> []
+  in
+  List.filter_map
+    (fun job ->
+       steps_shown (Runtime_schema.models_of_job job)
+       |> Option.map (job_view ~now ~step_of ~called readings job))
+    (jobs_of settings)
+;;
+
+let seat_views ~step_of (media : Runtime_schema.media_overrides) =
+  List.filter_map
+    (fun seat ->
+       steps_shown (Runtime_schema.models_of_seat media seat)
+       |> Option.map (fun steps ->
+         let steps = List.mapi (step_of ~place:(Runtime_schema.Seat seat)) steps in
+         { seat; step = List.nth_opt steps 0 }))
+    Runtime_schema.all_of_media_seat
 ;;
 
 let last_answer ~readings ~base_path ~keeper_name =
@@ -327,7 +466,8 @@ let turn_start ~now ~snapshot ~spare ~readings ~positions ~keeper_name order =
          | `Lane lane -> Runtime_lane.walk_ids (Runtime.lane_walk ~keeper_name ~spill lane)
          | `Unavailable _ | `Missing -> walk.declared) )
   in
-  let next = answering ~now readings walked in
+  (* After a refusal every mark sends its account back, the Keeper's own too. *)
+  let next = answering readings ~walk:(walk_from_the_first ~now readings) walked in
   let rec before = function
     | [] -> []
     | id :: rest ->
@@ -443,10 +583,11 @@ let load ~now ~(config : Workspace.config) =
       ~none:false
       ~some:(fun (provider : Runtime_schema.provider) -> provider.enabled)
   in
+  let step_of ~place index step =
+    step_view ~is_on ~refusals:snapshot.rs_steps_passed_over readings ~place index step
+  in
   let drawn =
-    List.map
-      (order_view ~now ~is_on ~fusion_seats_of ~refusals:snapshot.rs_steps_passed_over readings)
-      settings.orders.declared
+    List.map (order_view ~now ~step_of ~fusion_seats_of readings) settings.orders.declared
   in
   let positions = List.map (fun ((order : order), positions) -> order.name, positions) drawn in
   let named id = if List.mem_assoc id positions then Some id else None in
@@ -477,5 +618,7 @@ let load ~now ~(config : Workspace.config) =
         |> List.filter (is_operators access)
         |> List.map
              (keeper_view ~now ~base_path:config.base_path ~snapshot ~spare ~readings ~positions)
+    ; jobs = job_views ~now ~step_of readings settings
+    ; media = seat_views ~step_of settings.media
     }
 ;;

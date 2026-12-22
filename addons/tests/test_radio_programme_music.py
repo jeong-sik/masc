@@ -168,18 +168,32 @@ bpm = 120
         self.assertEqual((await self.at(t + 9))["title"], "First")
         self.assertEqual(self.store.count_pending_requests("cinema"), 1)
 
-    async def test_gap_covers_an_approved_next_song_that_has_no_audio_yet(self):
+    async def gap_beside_an_unrecorded_song(self, seconds, *, requested):
+        """What airs once the presenter's song is approved and no engine can record its introduction."""
         t = await self.gap_reel()
-        self.limit_songs("one_song_ahead = true")
+        self.limit_songs("one_song_ahead = true", "request_hold_seconds = 30")
         self.air.wired_outputs |= {"script_review", "script-host-b"}
-        self.store.upsert_track(track_id="ABCDEFGHIJK", source=TrackSource.YOUTUBE, artist="하늘", title="먼 바다", seconds=221)
-        draft = await self.talk(track_id="ABCDEFGHIJK", listen_for="첫 소절을 들어 보세요.", delivery="scripted")
+        self.store.upsert_track(track_id="ABCDEFGHIJK", source=TrackSource.YOUTUBE, artist="하늘", title="먼 바다",
+                                seconds=seconds)
+        request = (self.store.add_listener_request(channel="cinema", listener_name="Listener", query_text="바다",
+                                                   track_id="ABCDEFGHIJK", now=t - 45)["id"] if requested else None)
+        draft = await self.talk(track_id="ABCDEFGHIJK", listen_for="첫 소절을 들어 보세요.", delivery="scripted",
+                                request_id=request)
         self.assertEqual((await self.at(t))["title"], "Usual")
         event, = self.store.db.execute("SELECT review_event_id FROM radio_script_versions WHERE script_id=?",
                                        (draft["script_id"],)).fetchone()
         self.air.voice.synthesize = AsyncMock(return_value=(None, 0.0))
         await self.air.scripts.review("editor", draft["script_id"], 1, Verdict.APPROVE, None, None, event, lambda: None)
-        self.assertEqual((await self.at(t + 9))["title"], "First")
+        return (await self.at(t + 9))["title"]
+
+    async def test_gap_covers_an_approved_next_song_that_has_no_audio_yet(self):
+        self.assertEqual(await self.gap_beside_an_unrecorded_song(221, requested=False), "First")
+
+    async def test_gap_leaves_room_for_the_whole_song_of_an_approved_request(self):
+        # When the gap opens at 16:12:27, the requested song leaves 30 seconds of the programme.
+        # The gap song would take 26 of them, and the introduction needs about ten.
+        left = _kst_ts(18, 0) - (_kst_ts(16, 12) + 27)
+        self.assertEqual(await self.gap_beside_an_unrecorded_song(int(left) - 30, requested=True), "Usual")
 
     async def test_elapsed_request_hold_does_not_spend_the_requested_master(self):
         t = await self.gap_reel()

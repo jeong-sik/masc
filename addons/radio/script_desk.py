@@ -9,6 +9,7 @@ from datetime import date, datetime
 from enum import StrEnum
 import json
 import logging
+import math
 import secrets
 import sqlite3
 import subprocess
@@ -38,6 +39,11 @@ if TYPE_CHECKING:
     from models import ChannelConfig, StationConfig
 
 LOG = logging.getLogger("radio.scripts")
+
+# An upper estimate for a copy that has no recording to measure. None of 2,201
+# host recordings over 14 days (2026-12-22) ran longer for its text.
+SLOWEST_SPEECH_CHARS_PER_SECOND = 5.5
+SPEECH_PADDING_SECONDS = 2.0
 
 # A rewrite has no segment yet. An approved song stays reserved until its
 # queue entry starts. Look up both from live work in a growing archive.
@@ -1443,7 +1449,8 @@ class ScriptDesk:
                            excluding: tuple[str, ...] = (), for_fill: bool = False) -> bool:
         """An edit can reverse a temporary mismatch. Only actual withdrawal frees the slot.
 
-        With `for_fill` an approved song without audio does not count: a station song can cover its wait.
+        With `for_fill` an approved song without audio does not count: a station song can cover its wait
+        if it is over by `fill_deadline`.
         """
         if self.store.mode() != PlaybackMode.LIVE:
             return False
@@ -1504,10 +1511,31 @@ class ScriptDesk:
     def has_reserved_request(self, channel: str, now: float, *, include_queued: bool = True,
                              submitted_since: float | None = None, for_fill: bool = False,
                              view: PanelQueue = LIVE_QUEUE) -> bool:
-        """With `for_fill` an approved answer without audio does not count: a station song can cover its wait."""
+        """With `for_fill` an approved answer without audio does not count, as in `next_song_reserved`."""
         ids = self.reserved_requests(channel, now, include_queued=include_queued,
                                      submitted_since=submitted_since, for_fill=for_fill, view=view)
         return any(self._request_pending(rid) for rid in ids)
+
+    def fill_deadline(self, channel: str, now: float) -> float:
+        """When a station song must be over to leave every approved copy without audio its airtime.
+
+        A copy that is too late even without that song sets no limit.
+        """
+        starts = (self._latest_start(row) for row in self._unrecorded(channel))
+        return min((start for start in starts if start >= now), default=math.inf)
+
+    @staticmethod
+    def _latest_start(row: Row) -> float:
+        """The last moment this copy can start. It has no recording to measure, so its length is an estimate."""
+        copy = json.loads(row["copy_json"])
+        offer = copy.get("music_offer")
+        end = offer["deadline"] if offer else json.loads(row["context_json"]).get("end")
+        if end is None:
+            return math.inf  # A continuous channel has no deadline.
+        seconds = len(copy["text"]) / SLOWEST_SPEECH_CHARS_PER_SECOND + SPEECH_PADDING_SECONDS + AIR_TICK_SECONDS
+        if copy["recording"] and (offer or copy["request_id"]):
+            seconds += copy["recording"]["seconds"]  # The whole song must fit, not only its introduction.
+        return end - seconds
 
     def check_request_available(self, channel: str, request_id: str, now: float):
         if self.reserved_requests(channel, now, only=request_id):
@@ -1934,12 +1962,18 @@ class ScriptDesk:
             mark_effect()
             return result
         if self._awaiting_recording(row):
-            return self._summary(row)
+            # Approving again asks for the next attempt now. The pause may have grown long.
+            again = Approval(script_id, revision, actor, grant, note or row["feedback"])
+            self._keep_approval(again).due = 0.0
+            mark_effect()
+            return self._summary(self._get(script_id))
         approval = Approval(script_id, revision, actor, grant, note)
         try:
             await self._record(row, approval, mark_effect)
         except SpeechUnavailable as exc:
-            self._keep_approval(approval, exc)
+            retake = self._keep_approval(approval)
+            retake.refusal = str(exc)
+            self._postpone(retake)
             mark_effect()
         return self._summary(self._get(script_id))
 
@@ -1990,15 +2024,14 @@ class ScriptDesk:
         if result.get("rehearsal"):
             raise ValueError("The station is rehearsing. No decision was committed.")
 
-    def _keep_approval(self, approval: Approval, refusal: SpeechUnavailable) -> None:
+    def _keep_approval(self, approval: Approval) -> _Retake:
         """The decision stands without audio. The station clock records the copy later."""
         now = float(self.air.clock())
         with self.store.transaction():
             row = self.check_approval(approval, now)
             self._save_approval(approval, row["copy_json"], now)
-        retake = _Retake(refusal=str(refusal))
-        self._retakes.setdefault(row["channel"], {})[approval.script_id, approval.revision] = retake
-        self._postpone(retake)
+        return self._retakes.setdefault(row["channel"], {}).setdefault(
+            (approval.script_id, approval.revision), _Retake())
 
     def _save_approval(self, approval: Approval, copy_json: str, now: float) -> None:
         # Recording an earlier decision keeps the time the editor made it.
@@ -2015,18 +2048,22 @@ class ScriptDesk:
         retake.failed += 1
         retake.due = float(self.air.clock()) + retake.failed * self.air.config.station.speech_retry_seconds
 
+    def _unrecorded(self, channel: str) -> list[Row]:
+        """Approved copies that have no audio yet, oldest first."""
+        return self.db.execute(
+            """SELECT s.*, v.copy_json, v.review_event_id, v.reviewer, v.feedback
+               FROM radio_scripts s JOIN radio_script_versions v USING(script_id, revision)
+               WHERE s.channel=? AND s.state=? AND v.decision=? ORDER BY s.rowid""",
+            (channel, State.REVIEW, Verdict.APPROVE),
+        ).fetchall()
+
     def record_approved(self, channel: str, now: float) -> None:
         """Record the approved copies that have no audio yet, each at its own pace.
 
         The approval lasts until its copy is queued, sent back or withdrawn. `reconcile` has
         just withdrawn whatever this moment no longer allows.
         """
-        rows = self.db.execute(
-            """SELECT s.*, v.copy_json, v.review_event_id, v.reviewer, v.feedback
-               FROM radio_scripts s JOIN radio_script_versions v USING(script_id, revision)
-               WHERE s.channel=? AND s.state=? AND v.decision=? ORDER BY s.rowid""",
-            (channel, State.REVIEW, Verdict.APPROVE),
-        ).fetchall()
+        rows = self._unrecorded(channel)
         known = self._retakes.pop(channel, {})
         if not rows:
             return
@@ -2046,14 +2083,14 @@ class ScriptDesk:
         except (ValueError, OSError, RuntimeError, sqlite3.Error, subprocess.SubprocessError) as exc:
             self._refuse_retake(row, retake, exc)
         finally:
+            del self.recordings[key]  # First. A failed read of the settings must not block the next attempt.
             self._postpone(retake)
-            del self.recordings[key]
 
     def _refuse_retake(self, row: dict, retake: _Retake, exc: Exception) -> None:
         current = self._get(row["script_id"])
         if current["revision"] != row["revision"] or not self._awaiting_recording(current):
             return  # Sent back, revised or withdrawn while the engine was at work.
-        if isinstance(exc, NoAirtime) and exc.recorded:
+        if isinstance(exc, NoAirtime) and exc.too_long:
             # The next recording would be as long. Do not pay for it.
             with self.store.transaction():
                 self._withdraw(row, exc.code)
@@ -2099,9 +2136,10 @@ class ScriptDesk:
             raise ValueError("This newsroom item is already closed")
         if "music_offer" in copy and not self._fits_offer(
                 copy, self._next_start(row["channel"], now), voice["duration"]):
-            raise NoAirtime("The introduction and offered recording cannot finish before handover")
+            raise NoAirtime("The introduction and offered recording cannot finish before handover",
+                            too_long=not self._fits_offer(copy, now, voice["duration"]))
         if (track or copy.get("ask_guest")) and not self._fits_intro(row, voice, now):
-            raise NoAirtime("There is no room for the introduction and handoff in this programme.")
+            raise NoAirtime("There is no room for the introduction and handoff in this programme.", too_long=True)
         if copy["request_id"]:
             self._check_request(copy["request_id"])
         self._save_approval(approval, row["copy_json"], now)

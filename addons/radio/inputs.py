@@ -19,13 +19,13 @@ class SpeechUnavailable(Refusal):
 class NoAirtime(Refusal):
     """The turn cannot finish in the time its programme has left.
 
-    `recorded` tells a finished recording that is too long from a queue that leaves no room yet.
-    A skipped song can still shorten the queue.
+    `too_long` says the finished recording does not fit even with nothing ahead of it.
+    Otherwise a skipped song can still make room.
     """
 
-    def __init__(self, message: str, *, recorded: bool = True):
+    def __init__(self, message: str, *, too_long: bool = False):
         super().__init__("no_airtime", message)
-        self.recorded = recorded
+        self.too_long = too_long
 
 
 def fields(value, required=(), optional=()):

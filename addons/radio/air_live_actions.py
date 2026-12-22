@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import os
 from collections.abc import Callable
 from contextlib import asynccontextmanager, nullcontext
@@ -160,7 +161,7 @@ class AirLiveActionsMixin:
             # song never starts, so the request stays pending.
             return
         if not fits(start):
-            raise NoAirtime("There is no room for this turn before handover.", recorded=recorded)
+            raise NoAirtime("There is no room for this turn before handover.", too_long=recorded and not fits(now))
 
     async def speak(
         self,
@@ -589,7 +590,7 @@ class AirLiveActionsMixin:
                     self.store.attach_intro(track_seg["id"], voice_seg["id"])
                 if (clean_guest and ch_post.shows and
                         post_ts + dur + self._air_tick_seconds() >= ch_post.current_show(post_ts, st_post.tz())[2]):
-                    raise NoAirtime("Not enough airtime to ask a question before handover")
+                    raise NoAirtime("Not enough airtime to ask a question before handover", too_long=True)
                 if approval is not None:
                     self.scripts.commit(approval, voice_seg, track_seg, post_ts)
                 review_reply = bool(approval and clean_guest and st_post.review_prepared_replies)
@@ -647,7 +648,7 @@ class AirLiveActionsMixin:
         host, _, start, end = self.effective_host(ch, now, self.config.station.tz())
         started, _ = self._next_air(ch, self._programme_key(ch, now), now, end, host, start)
         if not started:
-            raise NoAirtime("The new item cannot take over the live channel")
+            raise NoAirtime("The new item cannot take over the live channel", too_long=True)
         return started
 
     def _queued_start(self, started: dict, host: str | None, start: int, now: float):
@@ -1478,10 +1479,12 @@ class AirLiveActionsMixin:
                     reclaim = active["id"]
                     active = None
                 earliest = self.music.next_handoff(active, at)
-                finish = earliest + self.store.reserved_seconds(ch.id) + max(1.0, duration or 0)
-                if ((deadline is not None and finish > deadline)
-                        or (channel.shows and finish > channel.current_show(at, station.tz())[2])):
-                    raise NoAirtime("Bulletin cannot finish before its deadline", recorded=duration is not None)
+                length = max(1.0, duration or 0)
+                limit = min(math.inf if deadline is None else deadline,
+                            channel.current_show(at, station.tz())[2] if channel.shows else math.inf)
+                if earliest + self.store.reserved_seconds(ch.id) + length > limit:
+                    raise NoAirtime("Bulletin cannot finish before its deadline",
+                                    too_long=duration is not None and at + length > limit)
             return channel, credit, reclaim
 
         def eligible():

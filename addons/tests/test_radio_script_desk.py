@@ -4,6 +4,7 @@ import asyncio
 import hashlib
 from http.client import IncompleteRead
 import json
+import math
 import os
 from pathlib import Path
 import sqlite3
@@ -10447,11 +10448,12 @@ models = ["runtime", "eleven_flash_v2_5"]
     async def test_an_unrecorded_approval_ends_with_its_programme(self):
         ref = await self.draft()
         await self.approve_in_silence(ref)
+        self.voice.synthesize = self.engine
         self.now += 86400
         await self.next_recording()
         gone = await self.call("host-a", "radio_scripts", script_id=ref["script_id"])
         self.assertEqual((gone["state"], gone["cancellation_reason"]), ("cancelled", "programme_changed"))
-        self.voice.synthesize.assert_awaited_once()
+        self.assertFalse(self.voice.calls)
 
     async def test_an_unrecorded_approval_is_final_for_requests_but_not_for_its_editor(self):
         ref = await self.draft()
@@ -10467,6 +10469,50 @@ models = ["runtime", "eleven_flash_v2_5"]
         self.assertEqual(back["state"], "changes_requested")
         await self.next_recording()
         self.voice.synthesize.assert_awaited_once()
+
+    async def approve_again(self, ref, *, first, second, meanwhile=lambda: None):
+        """No engine answers the first approval or one more attempt. The same editor approves once more."""
+        grant, _ = self.retain_review(ref)
+        self.engine, self.voice.synthesize = self.voice.synthesize, AsyncMock(return_value=(None, 0.0))
+        decide = dict(who=EDITOR, tool="radio_script_review", grant=grant, **ref, decision="approve")
+        await self.call(**decide, **first)
+        meanwhile()
+        await self.next_recording()
+        self.voice.synthesize = self.engine
+        await self.air.tick()
+        self.assertFalse(self.air.scripts.recordings)  # The pause has grown to a minute.
+        self.assertTrue((await self.call(**decide, **second))["awaiting_recording"])
+        await self.air.tick()
+        await asyncio.gather(*self.air.scripts.recordings.values())
+        return await self.call("host-a", "radio_scripts", script_id=ref["script_id"])
+
+    async def test_approving_again_asks_for_the_next_recording_at_once(self):
+        done = await self.approve_again(await self.draft(), first={"feedback": "편지를 쓰던 순간이 잘 들려요."}, second={})
+        self.assertEqual((done["state"], done["history"][0]["feedback"]), ("queued", "편지를 쓰던 순간이 잘 들려요."))
+
+    async def test_approving_again_can_add_the_feedback_that_a_new_rule_asks_for(self):
+        self.air.prepare_panel = True
+        self.air.wired_outputs.add("mic-host-a")
+        await self.call("host-a", "radio_play", channel="main", track_id=self.track["id"])  # Time for the guest.
+        ref = await self.draft(track_id=None, text="같은 북소리가 왜 다르게 들릴까요?", ask_guest="guest-c")
+
+        def review_answers_too():
+            self.cfg.write_text(STATION.replace("[station]", "[station]\nreview_prepared_replies = true"))
+            self.cfg_live.reload_strict()
+
+        done = await self.approve_again(ref, first={}, second={"feedback": "듣는 법을 묻습니다."},
+                                        meanwhile=review_answers_too)
+        self.assertEqual((done["state"], done["history"][0]["feedback"]), ("queued", "듣는 법을 묻습니다."))
+
+    async def test_an_attempt_that_fails_to_set_its_next_time_does_not_block_that_attempt(self):
+        ref = await self.draft()
+        await self.approve_in_silence(ref)
+        with patch.object(self.air.scripts, "_postpone", side_effect=sqlite3.OperationalError("disk I/O error")):
+            await self.begin_recording()
+            await asyncio.gather(*self.air.scripts.recordings.values(), return_exceptions=True)
+        self.voice.synthesize = self.engine
+        await self.next_recording()
+        self.assertEqual((await self.call("host-a", "radio_scripts", script_id=ref["script_id"]))["state"], "queued")
 
     async def test_a_copy_cancelled_while_the_engines_are_silent_keeps_no_approval(self):
         ref = await self.draft()
@@ -10535,6 +10581,68 @@ models = ["runtime", "eleven_flash_v2_5"]
         await self.next_recording()
         await self.next_recording()
         self.assertEqual([words for _, words in self.voice.calls], ["공연 시간이 바뀌었습니다."])
+
+    async def test_a_recording_waits_for_room_when_the_queue_grew_during_its_attempt(self):
+        item_id = self.wire_story(ttl=300)
+        draft = await self.call("producer", "radio_newsroom", action="resolve", item_id=item_id,
+                                consent=True, air_now=True, verified_source=True, spoken_text="공연 시간이 바뀌었습니다.")
+        answer = await self.hang_recording({k: draft[k] for k in ("script_id", "revision")})
+        self.store.upsert_track(track_id="ZYXWVUTSRQP", source=TrackSource.YOUTUBE, artist="바람", title="긴 밤", seconds=181)
+        for name in (self.track["id"], "ZYXWVUTSRQP"):
+            await self.call("host-a", "radio_play", channel="main", track_id=name)
+        answer.set()
+        await asyncio.gather(*self.air.scripts.recordings.values())
+        held = await self.call("producer", "radio_scripts", script_id=draft["script_id"])
+        self.assertEqual((held["state"], held["last_refusal"]), ("in_review", "Bulletin cannot finish before its deadline"))
+        await self.call("host-a", "radio_control", command="skip", channel="main")
+        await self.next_recording()
+        await self.next_recording()
+        done = await self.call("producer", "radio_scripts", script_id=draft["script_id"])
+        self.assertEqual(done["state"], "queued")
+
+    async def record_an_offered_song(self, *, seconds_left, play=None):
+        """Record the introduction of a curator's offer that needs its whole song before the programme ends.
+
+        `play` starts another song while the engine is at work.
+        """
+        end = _kst_ts(23, 59) + 60
+        self.now = end - seconds_left
+        ref = await self.draft()
+        copy, = self.store.db.execute("SELECT copy_json FROM radio_script_versions").fetchone()
+        offer = {"proposals": [{"edition": "e" * 64, "curator": "curator-x"}], "deadline": end}
+        self.store.db.execute("UPDATE radio_script_versions SET copy_json=?",
+                              (json.dumps({**json.loads(copy), "music_offer": offer}, ensure_ascii=False),))
+        with patch.object(self.air.reserve, "_playable", side_effect=lambda _air, ids: set(ids)):
+            answer = await self.hang_recording(ref)
+            if play:
+                await self.call("host-a", "radio_play", channel="main", track_id=play)
+            answer.set()
+            await asyncio.gather(*self.air.scripts.recordings.values())
+            done = await self.call("host-a", "radio_scripts", script_id=ref["script_id"])
+        self.assertEqual(len(self.voice.calls), 1)
+        return done
+
+    async def test_an_offered_song_waits_while_only_the_song_on_air_is_in_its_way(self):
+        self.store.upsert_track(track_id="ZYXWVUTSRQP", source=TrackSource.YOUTUBE, artist="바람", title="긴 밤", seconds=320)
+        held = await self.record_an_offered_song(seconds_left=520, play="ZYXWVUTSRQP")
+        self.assertEqual((held["state"], held["awaiting_recording"]), ("in_review", True))
+        self.assertIn("cannot finish before handover", held["last_refusal"])
+
+    async def test_an_offered_song_too_long_for_its_programme_is_introduced_once(self):
+        gone = await self.record_an_offered_song(seconds_left=self.track["seconds"] + 35)
+        self.assertEqual((gone["state"], gone["cancellation_reason"]), ("cancelled", "no_airtime"))
+
+    async def test_a_station_song_must_be_over_in_time_for_an_approved_request(self):
+        end = _kst_ts(23, 59) + 60
+        ref = await self.draft(request_id=self.request())
+        limit = self.air.scripts.fill_deadline
+        self.assertEqual(limit("main", self.now), math.inf)  # Under review it holds the air by itself.
+        await self.approve_in_silence(ref)
+        room = end - self.track["seconds"] - limit("main", self.now)
+        self.assertTrue(6 < room < 20, room)  # The engine will take six seconds for these words.
+        self.assertEqual(limit("cinema", self.now), math.inf)
+        # A copy that is too late anyway must not cost the station its music as well.
+        self.assertEqual(limit("main", end - self.track["seconds"] - 5), math.inf)
 
     async def test_an_attempt_the_station_refuses_says_why_and_is_repeated(self):
         ref = await self.draft()

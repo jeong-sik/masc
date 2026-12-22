@@ -246,7 +246,7 @@ class MusicReserve:
                 or air.pickup_holds_floor(ch.id, key, now)):
             return None
         day, midnight = st.broadcast_day(now)
-        deadline = min(end if ch.shows else midnight, midnight)
+        deadline = min(end if ch.shows else midnight, midnight, air.scripts.fill_deadline(ch.id, now))
         if timed := air.breaks.next_timed_at(ch.id, now, tz, st.timed_window_seconds):
             deadline = min(deadline, timed)
         head = probe.question if probe else air.store.next_queued(ch.id)

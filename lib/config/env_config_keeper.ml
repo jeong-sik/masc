@@ -1115,6 +1115,50 @@ module KeeperProactive = struct
   ;;
 end
 
+module KeeperResultFilter = struct
+  let clamp_int ~min_value ~max_value value = max min_value (min max_value value)
+  let memory_bytes_env = "MASC_KEEPER_RESULT_FILTER_MEMORY_BYTES"
+  let memory_bytes_toml_key = "result_filter.memory_bytes"
+  let memory_bytes_floor = 16 * 1024 * 1024
+  let memory_bytes_ceiling = 2 * 1024 * 1024 * 1024
+
+  (** Memory one filter run may use. Range: [16 MiB, 2 GiB]. The default is in
+      the runtime.toml this build carries, under [[result_filter]].
+
+      @category Policies @ops_class operator *)
+  let memory_bytes () =
+    get_int_nonneg ~default:(Shipped_runtime_toml.int memory_bytes_toml_key) memory_bytes_env
+    |> clamp_int ~min_value:memory_bytes_floor ~max_value:memory_bytes_ceiling
+  ;;
+
+  let fuel_env = "MASC_KEEPER_RESULT_FILTER_FUEL"
+  let fuel_toml_key = "result_filter.fuel"
+  let fuel_floor = 1_000_000
+
+  (** WebAssembly instructions one filter run may execute, at least a million.
+      The default is in the runtime.toml this build carries, under
+      [[result_filter]].
+
+      @category Policies @ops_class operator *)
+  let fuel () =
+    get_int_nonneg ~default:(Shipped_runtime_toml.int fuel_toml_key) fuel_env |> max fuel_floor
+  ;;
+
+  let concurrent_env = "MASC_KEEPER_RESULT_FILTER_CONCURRENT"
+  let concurrent_toml_key = "result_filter.concurrent"
+  let concurrent_ceiling = 256
+
+  (** Filter runs side by side; a further call waits. Range: [1, 256]. Read at
+      the first filter call of a server. The default is in the runtime.toml
+      this build carries, under [[result_filter]].
+
+      @category Policies @ops_class operator *)
+  let concurrent () =
+    get_int_nonneg ~default:(Shipped_runtime_toml.int concurrent_toml_key) concurrent_env
+    |> clamp_int ~min_value:1 ~max_value:concurrent_ceiling
+  ;;
+end
+
 module KeeperPeerArtifact = struct
   let clamp_int ~min_value ~max_value value = max min_value (min max_value value)
   let max_bytes_env = "MASC_KEEPER_PEER_ARTIFACT_MAX_BYTES"

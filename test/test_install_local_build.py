@@ -137,7 +137,18 @@ def binaries(build):
 def unnamed_env(root):
     env = dict(os.environ)
     env["XDG_CONFIG_HOME"] = str(root / "xdg")
+    # A case that builds must not compile the real filter program.
+    cargo = root / "cargo-bin/cargo"
+    cargo.parent.mkdir(exist_ok=True)
+    executable(cargo, "cargo")
+    env["PATH"] = f"{cargo.parent}:{env['PATH']}"
     return env
+
+
+def built_result_filter(checkout):
+    release = checkout / "tools/result-filter/target/release"
+    release.mkdir(parents=True)
+    executable(release / "masc-result-filter", "filter")
 
 
 def workspace(root):
@@ -175,6 +186,26 @@ class LocalBuildInstall(unittest.TestCase):
                 self.assertTrue(os.access(installed, os.X_OK))
             self.assertEqual(addon_calls(prefix),
                              [["browser-lane-setup", "--mode", "addon", "--base-path", str(base)]])
+            self.assertFalse((prefix / "masc-result-filter").exists())
+            self.assertIn("masc_result_filter.exe", result.stderr)
+
+    def test_the_result_filter_is_installed_when_the_build_has_it(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            build = root / "build"
+            build.mkdir()
+            binaries(build)
+            executable(build / "masc_result_filter.exe", "filter")
+            fake_masc(build / "main_eio.exe")
+            preflight_helper(build)
+            prefix = root / "prefix"
+            result = subprocess.run(
+                ["bash", str(SCRIPT), "--skip-build", "--build-dir", str(build),
+                 "--prefix", str(prefix), "--base-path", str(workspace(root))],
+                env=unnamed_env(root), capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual((prefix / "masc-result-filter").read_bytes(),
+                             (build / "masc_result_filter.exe").read_bytes())
 
     def test_no_browser_addon_installs_and_declares_nothing(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -317,6 +348,7 @@ class LocalBuildInstall(unittest.TestCase):
                 build = root / "build"
                 build.mkdir()
                 binaries(build)
+                executable(build / "masc_result_filter.exe", "filter")
                 for program in MACHINE_WORKERS:
                     executable(build / f"{program}.exe", program)
                 fake_masc(build / "main_eio.exe")
@@ -539,6 +571,7 @@ class LocalBuildInstall(unittest.TestCase):
                 scripts = checkout / "scripts"
                 scripts.mkdir(parents=True)
                 shutil.copy2(SCRIPT, scripts / SCRIPT.name)
+                built_result_filter(checkout)
                 build_root = checkout / "_build"
                 build = build_root / "default/bin"
                 build.mkdir(parents=True)
@@ -589,6 +622,7 @@ class LocalBuildInstall(unittest.TestCase):
                     scripts = checkout / "scripts"
                     scripts.mkdir(parents=True)
                     shutil.copy2(SCRIPT, scripts / SCRIPT.name)
+                    built_result_filter(checkout)
                     (scripts / "lib").mkdir()
                     shutil.copy2(REPO / "scripts/lib/install-dashboard-beside-binary.sh", scripts / "lib")
                     build_root = checkout / "_build"
@@ -630,6 +664,7 @@ class LocalBuildInstall(unittest.TestCase):
                                             capture_output=True, text=True)
                     self.assertEqual(result.returncode, 0, result.stderr)
                     self.assertTrue((prefix / "masc").is_file())
+                    self.assertTrue((prefix / "masc-result-filter").is_file())
                     self.assertIn(f"checking runtime.toml of {selected}", result.stdout)
                     self.assertTrue(state.exists(), "successful installation removed workspace state")
                     self.assertEqual(state.read_text(), "operator state")
@@ -647,6 +682,7 @@ class LocalBuildInstall(unittest.TestCase):
                 scripts = checkout / "scripts"
                 scripts.mkdir(parents=True)
                 shutil.copy2(SCRIPT, scripts / SCRIPT.name)
+                built_result_filter(checkout)
                 (scripts / "lib").mkdir()
                 shutil.copy2(REPO / "scripts/lib/install-dashboard-beside-binary.sh", scripts / "lib")
                 build = checkout / "_build/default/bin"

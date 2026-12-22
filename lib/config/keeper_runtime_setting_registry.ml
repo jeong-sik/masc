@@ -1025,6 +1025,33 @@ let all =
       ~category:Media
       "Maximum bytes a Keeper may hand to a peer as one exported artifact"
   ; shipped_file_setting
+      ~range:(int_range ~min:16777216 ~max:2147483648 ())
+      ~effective:(Reader (fun () -> display_int (Env_config_keeper.KeeperResultFilter.memory_bytes ())))
+      ~env_name:Env_config_keeper.KeeperResultFilter.memory_bytes_env
+      ~toml_key:Env_config_keeper.KeeperResultFilter.memory_bytes_toml_key
+      ~value_kind:(Integer Number_unit.Bytes)
+      ~consumers:[ "keeper_artifact_read filter" ]
+      ~category:Media
+      "Memory one stored-result filter run may use"
+  ; shipped_file_setting
+      ~range:(int_range ~min:1000000 ())
+      ~effective:(Reader (fun () -> display_int (Env_config_keeper.KeeperResultFilter.fuel ())))
+      ~env_name:Env_config_keeper.KeeperResultFilter.fuel_env
+      ~toml_key:Env_config_keeper.KeeperResultFilter.fuel_toml_key
+      ~value_kind:(Integer Number_unit.Count)
+      ~consumers:[ "keeper_artifact_read filter" ]
+      ~category:Media
+      "WebAssembly instructions one stored-result filter run may execute"
+  ; shipped_file_setting
+      ~range:(int_range ~min:1 ~max:256 ())
+      ~effective:(Reader (fun () -> display_int (Env_config_keeper.KeeperResultFilter.concurrent ())))
+      ~env_name:Env_config_keeper.KeeperResultFilter.concurrent_env
+      ~toml_key:Env_config_keeper.KeeperResultFilter.concurrent_toml_key
+      ~value_kind:(Integer Number_unit.Count)
+      ~consumers:[ "keeper_artifact_read filter" ]
+      ~category:Media
+      "Stored-result filter runs side by side; a further call waits"
+  ; shipped_file_setting
       ~range:(int_range ~min:1 ())
       ~effective:(Reader (fun () -> display_int (Env_config_runtime.Attachments.max_bytes ())))
       ~env_name:Env_config_runtime.Attachments.max_bytes_env

@@ -122,6 +122,10 @@ let test_artifact_search_bounds_match_their_owner () =
     ; "max_matches maximum", Search.maximum_max_matches, "max_matches", "maximum"
     ; "max_matches default", Search.default_max_matches, "max_matches", "default"
     ; "contains maxLength", Search.maximum_needle_bytes, "contains", "maxLength"
+    ; ( "filter maxLength"
+      , Masc.Keeper_artifact_filter.maximum_filter_bytes
+      , "filter"
+      , "maxLength" )
     ]
 ;;
 

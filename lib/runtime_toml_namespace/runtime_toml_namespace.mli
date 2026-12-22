@@ -52,6 +52,7 @@ type t =
   | Vision  (** keeper vision tool settings *)
   | Generated_media  (** keeper generated-media size settings *)
   | Peer_artifact  (** keeper artifact handoff size settings *)
+  | Result_filter  (** limits of the stored-result filter *)
   | Attachments  (** durable attachment store size limits *)
   | Maintenance  (** JSONL retention and maintenance settings *)
   | Operator  (** operator snapshot cache settings *)

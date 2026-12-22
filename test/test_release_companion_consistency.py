@@ -327,7 +327,9 @@ class CompanionListConsistency(unittest.TestCase):
         return set(PACKAGER_NAMES) - {PRIMARY}
 
     def built(self):
-        return {name for source, name in PACKAGED if source.startswith('bin/')}
+        # Dune builds bin/, and cargo builds tools/result-filter.
+        return {name for source, name in PACKAGED
+                if source.startswith(('bin/', 'tools/result-filter/target/release/'))}
 
     def test_smoke_checks_every_packaged_binary(self):
         self.assertSameNames(PACKAGER_NAMES, SMOKE_EXECUTABLES,

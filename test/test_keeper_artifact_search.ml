@@ -7,6 +7,7 @@
 
 module S = Masc.Keeper_artifact_search
 module R = Masc.Keeper_artifact_read
+module F = Masc.Keeper_artifact_filter
 
 (* ---- an in-memory artifact ---------------------------------------------- *)
 
@@ -321,7 +322,7 @@ let test_requests_without_search_fields_are_page_reads () =
   match operation_exn (`Assoc [ "sha256", `String sha; "offset", `Int 5; "max_bytes", `Int 100 ]) with
   | R.Read_page { sha256; offset = 5; max_bytes = 100 } ->
     Alcotest.(check string) "sha256" sha sha256
-  | R.Read_page _ | R.Search_text _ -> Alcotest.fail "expected a page read"
+  | R.Read_page _ | R.Search_text _ | R.Filter_whole _ -> Alcotest.fail "expected a page read"
 ;;
 
 let test_contains_makes_a_search_with_defaults () =
@@ -329,7 +330,7 @@ let test_contains_makes_a_search_with_defaults () =
   | R.Search_text { sha256; offset = 0; needle = "error:"; ignore_case = false; max_matches } ->
     Alcotest.(check string) "sha256" sha sha256;
     Alcotest.(check int) "default match limit" S.default_max_matches max_matches
-  | R.Search_text _ | R.Read_page _ -> Alcotest.fail "expected a search with defaults"
+  | R.Search_text _ | R.Read_page _ | R.Filter_whole _ -> Alcotest.fail "expected a search with defaults"
 ;;
 
 let test_search_options_are_read () =
@@ -344,7 +345,7 @@ let test_search_options_are_read () =
         ])
   with
   | R.Search_text { offset = 123; needle = "x"; ignore_case = true; max_matches = 7; sha256 = _ } -> ()
-  | R.Search_text _ | R.Read_page _ -> Alcotest.fail "expected the options to be read"
+  | R.Search_text _ | R.Read_page _ | R.Filter_whole _ -> Alcotest.fail "expected the options to be read"
 ;;
 
 let refuses ~label field json = names ~label (rejection json) field
@@ -369,6 +370,58 @@ let test_search_requests_are_refused_by_field () =
     [ S.minimum_max_matches - 1; S.maximum_max_matches + 1 ];
   refuses ~label:"negative offset" "offset" (with_contains [ "offset", `Int (-1) ]);
   refuses ~label:"short sha256" "sha256" (`Assoc [ "sha256", `String "abc"; "contains", `String "x" ])
+;;
+
+let test_filter_requests () =
+  let request extra = `Assoc ([ "sha256", `String sha; "filter", `String "length" ] @ extra) in
+  (match operation_exn (request []) with
+   | R.Filter_whole { sha256; program } ->
+     Alcotest.(check (pair string string)) "the filter is read" (sha, "length") (sha256, program)
+   | R.Read_page _ | R.Search_text _ -> Alcotest.fail "expected a filter");
+  List.iter
+    (fun (field, value) ->
+       refuses ~label:"a page or search field with filter" field (request [ field, value ]))
+    [ "offset", `Int 0
+    ; "max_bytes", `Int 10
+    ; "contains", `String "x"
+    ; "ignore_case", `Bool true
+    ; "max_matches", `Int 3
+    ];
+  List.iter
+    (fun (label, value) ->
+       refuses ~label "filter" (`Assoc [ "sha256", `String sha; "filter", value ]))
+    [ "empty filter", `String ""
+    ; "filter of the wrong type", `Int 1
+    ; "too long filter", `String (String.make (F.maximum_filter_bytes + 1) 'x')
+    ]
+;;
+
+let test_filter_program_replies () =
+  let reply = function
+    | Ok (F.Answer { input; content }) -> F.input_to_string input ^ ":" ^ content
+    | Ok (F.Refused (F.Not_compiled reason)) -> "not compiled:" ^ reason
+    | Ok (F.Refused (F.Failed reason)) -> "failed:" ^ reason
+    | Ok (F.Refused F.Answer_too_long) -> "answer"
+    | Ok (F.Refused F.Memory_exceeded) -> "memory"
+    | Ok (F.Refused F.Fuel_exceeded) -> "fuel"
+    | Ok (F.Refused F.Stopped) -> "stopped"
+    | Error (F.Not_installed _ | F.Program_failed _) -> "program"
+  in
+  List.iter
+    (fun (output, expected) ->
+       Alcotest.(check string) output expected (reply (F.reply_of_output output)))
+    [ "answer json\n[1]\n[2]", "json:[1]\n[2]"
+    ; "answer json-lines\n", "json-lines:"
+    ; "answer text\na", "text:a"
+    ; "refused not-compiled\nmapp/1", "not compiled:mapp/1"
+    ; "refused failed\nwhy", "failed:why"
+    ; "refused answer-bytes\n", "answer"
+    ; "refused memory-bytes\n", "memory"
+    ; "refused fuel\n", "fuel"
+    ; "refused stopped\n", "stopped"
+    ; "answer yaml\n", "program"
+    ; "", "program"
+    ]
 ;;
 
 (* ---- the response -------------------------------------------------------- *)
@@ -464,6 +517,9 @@ let () =
         ; Alcotest.test_case "contains makes a search with defaults" `Quick
             test_contains_makes_a_search_with_defaults
         ; Alcotest.test_case "search options are read" `Quick test_search_options_are_read
+        ; Alcotest.test_case "a filter stands alone" `Quick test_filter_requests
+        ; Alcotest.test_case "each reply of the filter program is read" `Quick
+            test_filter_program_replies
         ; Alcotest.test_case "bad search requests are refused by field" `Quick
             test_search_requests_are_refused_by_field
         ] )

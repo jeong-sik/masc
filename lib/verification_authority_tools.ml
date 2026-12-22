@@ -721,8 +721,8 @@ let artifact_read_of_args = function
          Ok Submitted_artifact
        | Some (`String _) ->
          Error
-           "a submitted artifact continues with cursor. offset, max_bytes and \
-            contains read a stored text and need its sha256"
+           "a submitted artifact continues with cursor. offset, max_bytes, \
+            contains and filter read a stored result and need its sha256"
        | Some _ -> Error "reference is a string"
        | None -> Error neither_form)
   | (`Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _) ->

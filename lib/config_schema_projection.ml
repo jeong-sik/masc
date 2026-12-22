@@ -498,6 +498,7 @@ let category_of_runtime_namespace : Runtime_toml_namespace.t -> config_category 
   | Runtime_toml_namespace.Vision
   | Runtime_toml_namespace.Generated_media
   | Runtime_toml_namespace.Peer_artifact
+  | Runtime_toml_namespace.Result_filter
   | Runtime_toml_namespace.Attachments -> Cat_economy_connectors
   | Runtime_toml_namespace.Typesafeai
   | Runtime_toml_namespace.Skills

@@ -7409,6 +7409,13 @@ let test_valid_lifetimes_after_invalid_flat () =
     ~total:12 ~priced:true (5, 7)
 ;;
 
+let test_bad_flat_after_valid_lifetime () =
+  exercise_anthropic_lifetimes
+    ~start:{|"cache_creation":{"ephemeral_5m_input_tokens":5}|}
+    ~update:{|"cache_creation_input_tokens":-1|}
+    ~total:5 ~priced:true (5, 0)
+;;
+
 let test_chat_invalidates_prior_cache_write () =
   let body =
     {|data: {"id":"c","model":"m","choices":[{"index":0,"delta":{"content":"ok"},"finish_reason":"stop"}],"usage":{"prompt_tokens":10,"prompt_tokens_details":{"cache_write_tokens":5}}}
@@ -7990,6 +7997,7 @@ let () =
         ; test_case "invalid lifetime keeps the sibling update" `Quick test_malformed_lifetime_does_not_rollback_sibling
         ; test_case "lifetimes replace invalid flat count" `Quick test_valid_lifetimes_after_invalid_flat
         ; test_case "invalid Chat write removes prior count" `Quick test_chat_invalidates_prior_cache_write
+        ; test_case "invalid flat preserves derived writes" `Quick test_bad_flat_after_valid_lifetime
         ; test_case "sync cache observations" `Quick (test_chat_cache_observations false)
         ; test_case "stream cache observations" `Quick (test_chat_cache_observations true)
         ; test_case "split cache" `Quick test_split_chat_cache

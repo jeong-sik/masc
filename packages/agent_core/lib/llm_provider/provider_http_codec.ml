@@ -247,20 +247,29 @@ module Cache_usage = struct
      Retain which bucket arrived since that snapshot until the other arrives,
      possibly on another frame. A new flat count starts a fresh comparison. *)
   let merge_creation previous next : int field * Types.cache_write_lifetime option =
-    let creation = replace Anthropic_messages previous.creation next.creation in
-    match creation, next.creation with
-    | Absent, _ | (Invalid | Reported _), Reported _ -> creation, None
-    | (Invalid | Reported _), (Absent | Invalid) ->
-      let updated field lifetime =
-        match field with
-        | Reported _ -> true
-        | Absent | Invalid -> previous.newer_lifetime = Some lifetime
-      in
-      match updated next.short Types.Provider_default, updated next.long Types.One_hour with
-      | true, true -> Absent, None
-      | true, false -> creation, Some Types.Provider_default
-      | false, true -> creation, Some Types.One_hour
-      | false, false -> creation, None
+    match next.creation with
+    | Reported _ -> next.creation, None
+    | Invalid ->
+      (* A malformed flat count does not establish a fresh snapshot. If
+         there is no earlier valid total, keep the contradiction visible
+         even when both buckets are present in this same frame. *)
+      (match total_creation previous with
+       | Reported _ -> previous.creation, previous.newer_lifetime
+       | Invalid | Absent -> Invalid, None)
+    | Absent ->
+      match previous.creation with
+      | Absent -> Absent, None
+      | (Invalid | Reported _) as creation ->
+        let updated field lifetime =
+          match field with
+          | Reported _ -> true
+          | Absent | Invalid -> previous.newer_lifetime = Some lifetime
+        in
+        match updated next.short Types.Provider_default, updated next.long Types.One_hour with
+        | true, true -> Absent, None
+        | true, false -> creation, Some Types.Provider_default
+        | false, true -> creation, Some Types.One_hour
+        | false, false -> creation, None
   ;;
 
   let merge codec previous next =
@@ -532,6 +541,51 @@ module Token_usage = struct
     | Some _ | None -> None
   ;;
 end
+
+let%test_unit "Anthropic cumulative counters replay every pair of partial updates" =
+  let open Token_usage in
+  let readings = [None; Some 0; Some 5; Some (-1)] in
+  let add name value fields =
+    match value with None -> fields | Some n -> (name, `Int n) :: fields
+  in
+  let cases =
+    List.concat_map (fun read ->
+      List.concat_map (fun total ->
+        List.concat_map (fun short ->
+          List.map (fun long ->
+            let lifetimes =
+              [] |> add "ephemeral_1h_input_tokens" long |> add "ephemeral_5m_input_tokens" short
+            in
+            let usage = [ "input_tokens", `Int 3; "cache_creation", `Assoc lifetimes ]
+              |> add "cache_read_input_tokens" read |> add "cache_creation_input_tokens" total in
+            `Assoc [ "usage", `Assoc usage ])
+            readings) readings) readings) readings
+  in
+  let input_only =
+    observe Anthropic_messages empty (`Assoc [ "usage", `Assoc [ "input_tokens", `Int 3 ] ])
+  in
+  let counters observed =
+    inclusive_input observed, Cache_usage.resolve observed.cache
+  in
+  List.iter (fun packet ->
+    let first = observe Anthropic_messages empty packet in
+    let after_input, _ = anthropic_event input_only packet in
+    assert (counters first = counters after_input);
+    let input, cache = counters first in
+    List.iter (fun next ->
+      let updated, delta = anthropic_event first next in
+      let overlay original = function None -> original | Some _ as value -> value in
+      let replayed : Types.reported_cache_usage =
+        { cache_creation_input_tokens =
+            overlay cache.cache_creation_input_tokens delta.cache_creation_input_tokens
+        ; cache_read_input_tokens =
+            overlay cache.cache_read_input_tokens delta.cache_read_input_tokens
+        }
+      in
+      assert (counters updated = (overlay input delta.input_tokens, replayed)))
+      cases)
+    cases
+;;
 
 module Stream_model = struct
   type observation = Missing | Reported of string | Conflict

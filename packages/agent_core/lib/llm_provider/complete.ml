@@ -146,6 +146,7 @@ let request_metrics = function
 let start_completion
       ~(metrics : Metrics.t)
       ~model_identity
+      ~request_stream
       (request : Llm_transport.completion_request)
   =
   let { Llm_transport.config; messages; tools; _ } = request in
@@ -186,7 +187,7 @@ let start_completion
       in
       Metrics.deliver (fun () -> metrics.on_request_end ~provider ~model_id ~latency_ms);
       emit_tool_call_metrics metrics ~provider ~model_id response;
-      emit_token_usage_metrics metrics ~provider ~model_id response;
+      emit_token_usage_metrics metrics ~request_stream ~provider ~model_id response;
       Ok response
 ;;
 
@@ -319,7 +320,7 @@ let complete_prepared_sync
      | Some (result, request) ->
        Completion_outcome.cache_reused ~request (ensure_nonempty_completion result)
      | None ->
-       let finish = start_completion ~metrics:m ~model_identity request in
+       let finish = start_completion ~metrics:m ~model_identity ~request_stream:false request in
        let on_http_status, with_status_delivery = deferred_sync_status m in
        let dispatch () =
          match transport with
@@ -693,7 +694,9 @@ let complete_prepared_stream
           ~on_event
           ()
     in
-    let finish = start_completion ~metrics ~model_identity:Configured_model_fallback request in
+    let finish =
+      start_completion ~metrics ~model_identity:Configured_model_fallback ~request_stream:true request
+    in
     let transport_outcome =
       (* The permit spans the entire stream: the provider holds the
          connection open until the final SSE event, so concurrency

@@ -525,12 +525,12 @@ let test_pricing_metrics_and_agent_turn_clamp_negatives_and_overflow () =
    | Llm_provider.Pricing.Incomplete _ -> fail "expected Estimated 0.0");
   let agg = Llm_provider.Metrics.Aggregating.create () in
   let hooks = Llm_provider.Metrics.Aggregating.to_hooks agg in
-  hooks.on_token_usage
+  Llm_provider.Metrics.report_token_usage hooks
     ~provider:"p"
     ~model_id:"m"
     ~input_tokens:(Some (-50))
     ~output_tokens:(Some (Int.max_int - 1));
-  hooks.on_token_usage
+  Llm_provider.Metrics.report_token_usage hooks
     ~provider:"p"
     ~model_id:"m"
     ~input_tokens:(Some 10)

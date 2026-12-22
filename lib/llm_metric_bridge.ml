@@ -75,7 +75,7 @@ let measured_count_attrs attrs =
 ;;
 
 let non_empty_string_attr key = function
-  | Some value when not (String.equal value "") -> [ key, `String value ]
+  | Some value when not (String.equal (String.trim value) "") -> [ key, `String value ]
   | Some _ | None -> []
 ;;
 
@@ -91,6 +91,7 @@ let emit_usage_details
       ?cache_read_input_tokens
       ?reasoning_output_tokens
       ?request_stream
+      ?response_model
       ?finish_reason
       ~provider
       ~model_id
@@ -107,31 +108,30 @@ let emit_usage_details
         , reasoning_output_tokens )
       ]
   in
-  let finish_attrs =
-    non_empty_string_attr
-      Otel_genai.Attr_key.masc_gen_ai_response_finish_reason
-      finish_reason
+  let attrs =
+    detail_attrs
+    @ non_empty_string_attr Otel_genai.Attr_key.masc_gen_ai_response_finish_reason finish_reason
+    @ bool_attr Otel_genai.Attr_key.gen_ai_request_stream request_stream
   in
-  let request_stream_attrs =
-    bool_attr Otel_genai.Attr_key.gen_ai_request_stream request_stream
+  (* A run can include several provider calls. An optional response name
+     on the ambient span would survive a later call without one. *)
+  let response_attrs =
+    non_empty_string_attr Otel_genai.Attr_key.gen_ai_response_model response_model
   in
-  match detail_attrs, finish_attrs, request_stream_attrs with
-  | [], [], [] -> ()
+  match attrs, response_attrs with
+  | [], [] -> ()
   | _ ->
     let attrs =
-      [ Otel_genai.Attr_key.gen_ai_provider_name, `String provider
-      ; Otel_genai.Attr_key.gen_ai_request_model, `String model_id
-      ]
-      @ detail_attrs
-      @ finish_attrs
-      @ request_stream_attrs
+      (Otel_genai.Attr_key.gen_ai_provider_name, `String provider)
+      :: (Otel_genai.Attr_key.gen_ai_request_model, `String model_id)
+      :: attrs
     in
     add_genai_attrs attrs;
     Otel_spans.add_event
       ~name:Otel_genai.Event_name.client_inference_operation_details
       ~attrs:
         ((Otel_genai.Attr_key.gen_ai_operation_name, `String genai_operation_name)
-         :: attrs)
+         :: List.rev_append response_attrs attrs)
       ()
 ;;
 
@@ -234,16 +234,25 @@ let emit_retry ~provider ~model_id ~attempt =
       ]
 ;;
 
-let emit_reported_tokens ~provider ~model_id ~input_tokens ~output_tokens =
+let emit_reported_tokens
+      ({ provider; model_id; response_model; request_stream; input_tokens; output_tokens }
+        : Metrics.token_usage)
+  =
   let labels = provider_model_labels ~provider ~model_id in
   Option.iter (observe_tokens ~provider ~model_id ~labels Input) input_tokens;
   Option.iter (observe_tokens ~provider ~model_id ~labels Output) output_tokens;
-  emit_usage_details ~provider ~model_id ?input_tokens ?output_tokens ()
+  emit_usage_details ~provider ~model_id ?response_model ?request_stream ?input_tokens ?output_tokens ()
 ;;
 
 let emit_token_usage ~provider ~model_id ~input_tokens ~output_tokens =
-  emit_reported_tokens ~provider ~model_id
-    ~input_tokens:(Some input_tokens) ~output_tokens:(Some output_tokens)
+  emit_reported_tokens
+    { provider
+    ; model_id
+    ; response_model = None
+    ; request_stream = None
+    ; input_tokens = Some input_tokens
+    ; output_tokens = Some output_tokens
+    }
 ;;
 
 let emit_tool_calls ~provider ~model_id ~count =

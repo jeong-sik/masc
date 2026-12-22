@@ -151,7 +151,7 @@ let test_sink_records_agent_core_callbacks () =
     ~message:"ignored-freeform-error"
     ~reason:Llm_provider.Metrics.Unknown;
   sink.on_retry ~provider ~model_id ~attempt:2;
-  sink.on_token_usage
+  Llm_provider.Metrics.report_token_usage sink
     ~provider ~model_id ~input_tokens:(Some 17) ~output_tokens:(Some 23);
   sink.on_tool_calls ~provider ~model_id ~count:3;
   sink.on_streaming_first_chunk ~provider ~model_id ~ttfrc_ms:25.0;
@@ -359,6 +359,103 @@ let genai_base_labels ~provider ~model_id =
 let genai_token_labels ~provider ~model_id ~token_type =
   genai_base_labels ~provider ~model_id
   @ [ (Otel_genai.Attr_key.gen_ai_token_type, token_type) ]
+
+let test_multiple_operations_one_span () =
+  let module Key = Otel_genai.Attr_key in
+  let span = ref [] and events = ref [] in
+  let sink = Bridge.make_sink () in
+  let report ?response_model model_id stream =
+    Llm_provider.Metrics.report_token_usage ?response_model ~request_stream:stream sink
+      ~provider:"provider" ~model_id ~input_tokens:(Some 0) ~output_tokens:None
+  in
+  Otel_spans.with_test_event_emitter ~enabled:true
+    ~emit_attrs:(fun ~attrs -> span := attrs @ !span)
+    ~emit_event:(fun ~name ~attrs ->
+      if String.equal name Otel_genai.Event_name.client_inference_operation_details
+      then events := attrs :: !events)
+    (fun () ->
+       report "first" true ~response_model:"first-release";
+       report "second" false);
+  (match !events with
+   | [second; first] ->
+     Alcotest.(check string) "reported only for first" "first-release"
+       (assoc_string Key.gen_ai_response_model first);
+     Alcotest.(check string) "second request" "second" (assoc_string Key.gen_ai_request_model second);
+     Alcotest.(check bool) "no inherited model" false (List.mem_assoc Key.gen_ai_response_model second);
+     Alcotest.(check bool) "second mode" false (assoc_bool Key.gen_ai_request_stream second)
+   | _ -> Alcotest.fail "expected two provider observations");
+  Alcotest.(check bool) "no response model left on the shared span" false
+    (List.mem_assoc Key.gen_ai_response_model !span)
+;;
+
+let test_completion_usage_provenance () =
+  let open Llm_provider in
+  let module Key = Otel_genai.Attr_key in
+  let provider = Provider_config.OpenAI_compat in
+  let requested = "requested-alias" in
+  let config =
+    Provider_config.make ~kind:provider ~model_id:requested
+      ~base_url:"http://localhost" ~request_path:"/v1/chat/completions" ()
+  in
+  let inner = Bridge.make_sink () in
+  let aggregate = Metrics.Aggregating.create ~inner () in
+  let metrics = Metrics.Aggregating.to_hooks aggregate in
+  Eio_main.run @@ fun env ->
+  Eio.Switch.run @@ fun sw ->
+  let check ~stream reported expected =
+    let telemetry =
+      { Types.default_inference_telemetry with reported_model = Some reported }
+    in
+    let response : Types.api_response =
+      { id = "response"; model = "display-only"; stop_reason = Types.EndTurn
+      ; content = [Types.Text "ok"]; unreadable_tool_uses = []
+      ; usage = Some { input_tokens = 0; output_tokens = 4; cache_creation_input_tokens = 0
+                     ; cache_read_input_tokens = 0; cost_usd = None }
+      ; telemetry = Some telemetry }
+    in
+    let transport = Llm_transport.custom
+        { complete_sync = (fun _ -> { response = Ok response; latency_ms = Some 3 })
+        ; complete_stream = (fun ?on_telemetry:_ ~on_event:_ _ -> Ok response) }
+    in
+    let span = ref [] and events = ref [] in
+    let messages = [Types.user_msg "usage"] in
+    let result =
+      Otel_spans.with_test_event_emitter ~enabled:true
+        ~emit_attrs:(fun ~attrs -> span := attrs @ !span)
+        ~emit_event:(fun ~name ~attrs ->
+          if String.equal name Otel_genai.Event_name.client_inference_operation_details
+          then events := attrs :: !events)
+        (fun () ->
+          if stream then
+            Complete.complete_stream ~sw ~net:env#net ~transport ~config ~messages
+              ~on_event:ignore ~metrics ()
+          else Complete.complete ~sw ~net:env#net ~transport ~config ~messages ~metrics ())
+    in
+    Alcotest.(check bool) "completed" true (Result.is_ok result.Completion_outcome.result);
+    let check_attrs expected attrs =
+      Alcotest.(check string) "request remains the alias" requested (assoc_string Key.gen_ai_request_model attrs);
+      Alcotest.(check (option string)) "provider-reported model" expected
+        (if List.mem_assoc Key.gen_ai_response_model attrs then
+           Some (assoc_string Key.gen_ai_response_model attrs)
+         else None);
+      Alcotest.(check bool) "request mode" stream (assoc_bool Key.gen_ai_request_stream attrs);
+      Alcotest.(check int) "measured zero" 0 (assoc_int Key.gen_ai_usage_input_tokens attrs)
+    in
+    check_attrs None !span;
+    match !events with
+    | [attrs] -> check_attrs expected attrs
+    | _ -> Alcotest.fail "expected one usage event per request"
+  in
+  check ~stream:false (Types.Provider_reported_model "actual-release") (Some "actual-release");
+  check ~stream:true Types.Provider_model_not_reported None;
+  check ~stream:true (Types.Provider_reported_model "   ") None;
+  check ~stream:true (Types.Provider_reported_model "second-release") (Some "second-release");
+  match Metrics.Aggregating.snapshot aggregate with
+  | [reading] ->
+      Alcotest.(check string) "one request model" requested reading.model_id;
+      Alcotest.(check int) "aggregate counts each response" 16 reading.output_tokens_total
+  | _ -> Alcotest.fail "response models split the request aggregate"
+;;
 
 let test_usage_evidence () =
   let module Key = Otel_genai.Attr_key in
@@ -878,6 +975,9 @@ let () =
           Alcotest.test_case
             "request latency no model_id increments typed clamp reason" `Quick
             test_request_latency_no_model_id_clamped_counter;
+          Alcotest.test_case "multiple operations in one span" `Quick test_multiple_operations_one_span;
+          Alcotest.test_case "request mode and reported response at the exporter" `Quick
+            test_completion_usage_provenance;
           Alcotest.test_case "usage evidence" `Quick test_usage_evidence;
           Alcotest.test_case
             "token usage emits GenAI OTel surface" `Quick

@@ -64,6 +64,7 @@ val emit_tool_call_metrics
     contributes no sample. Sync, streaming and Exact share this projection. *)
 val emit_token_usage_metrics
   :  Metrics.t
+  -> request_stream:bool
   -> provider:string
   -> model_id:string
   -> Types.api_response

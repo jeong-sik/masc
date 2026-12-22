@@ -1495,8 +1495,8 @@ default = "p.%s"
   | Ok _ -> fail "an unknown level reached the host"
 ;;
 
-(* A Muse Code host runs every session at the effort it started with, though
-   it offers an effort option: what is set there stays with the session. *)
+(* A Muse Code host runs every session at the effort it started with, even one
+   that offers an effort option: what is set there stays with the session. *)
 let test_muse_session_effort_is_the_one_the_host_started_with () =
   let cwd = Filename.temp_dir "muse-effort-rpc-" "" in
   Fun.protect ~finally:(fun () -> Fs_compat.remove_tree cwd) (fun () ->

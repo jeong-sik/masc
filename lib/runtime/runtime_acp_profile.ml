@@ -234,7 +234,10 @@ let profile_of_driver driver =
     (* [-c reasoning_effort="<level>"]. By the protocol schema of muse 1.5.1 an
        effort set on a session (session/setReasoningEffort) is kept with the
        session and overrides the process setting, so MASC sets none there: a
-       resumed session runs at the effort of the host that loads it. *)
+       resumed session runs at the effort of the host that loads it.
+       session/new of muse 1.5.1 offered no effort option (2026-12-22), on the
+       echo provider without a sign-in, which offers no [model] option either;
+       a signed-in session was not tried. *)
     ; effort_channel = Effort_at_start
     (* Its soft fraction must stay below its hard fraction, 0.9 unless set, so
        MASC sets the hard one to the whole limit. On muse-spark-1.3 with a

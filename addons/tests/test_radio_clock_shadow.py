@@ -347,22 +347,26 @@ class ClockShadowTests(unittest.IsolatedAsyncioTestCase):
         station = self.air.config.station
         channel = next(ch for ch in station.channels if ch.id == "main")
         reading = world(self.air, channel, station, self.now, None, None)
-        with patch.object(shadow.decider, "ask", return_value=Action.REPORT):
-            for left in (199, 198, 200, 201):
-                state = replace(reading.world, left=left, song=200, report=30)
-                tick = replace(reading, world=state, bound=Deadline.TIMED_MINUTE, asked_ahead=False)
-                with patch("clock_shadow.world", return_value=tick):
-                    shadow.before(self.air, channel, station, self.now, None)
-                    current = {"id": "song", "kind": SegmentKind.TRACK, "title": "track", "is_panel": False,
-                               "channel": channel.id, "ends_at": self.now + 200}
-                    with patch.object(self.store, "current_segment", return_value=current):
-                        shadow.after(self.air, channel.id, self.now)
-                self.now += 1
-        observations = self.lines()
-        self.assertEqual([(row["world"]["left"], row["world"]["song"]) for row in observations],
-                         [(199, 200), (200, 200)])
-        self.assertTrue(all(row["bound"] == "timed_minute" and row["python"] == "song"
-                            and row["model"] == "report" for row in observations))
+        for choice, kind, play, model in (
+                (Action.SONG, SegmentKind.TRACK, None, Action.REPORT),
+                (Action.REPORT, SegmentKind.SPOT, ("traffic", None, PlayPurpose.TRANSITION), Action.SILENCE)):
+            before = len(self.lines())
+            with self.subTest(choice), patch.object(shadow.decider, "ask", return_value=model):
+                for left in (199, 198, 200, 201):
+                    state = replace(reading.world, left=left, **{choice.value: 200})
+                    tick = replace(reading, world=state, bound=Deadline.TIMED_MINUTE, asked_ahead=False)
+                    with patch("clock_shadow.world", return_value=tick):
+                        shadow.before(self.air, channel, station, self.now, None)
+                        current = {"id": choice.value, "kind": kind, "title": "title", "is_panel": False,
+                                   "channel": channel.id, "ends_at": self.now + 200}
+                        with patch.object(self.store, "current_segment", return_value=current), \
+                                patch.object(self.store, "station_play", return_value=play):
+                            shadow.after(self.air, channel.id, self.now)
+                    self.now += 1
+                observations = self.lines()[before:]
+                self.assertEqual([row["world"]["left"] for row in observations], [199, 200])
+                self.assertTrue(all(row["bound"] == "timed_minute" and row["python"] == choice.value
+                                    and row["model"] == model.value for row in observations))
 
     async def test_partial_write_then_disk_full_preserves_the_gap_on_its_own_line(self):
         shadow = self.air.shadow

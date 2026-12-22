@@ -177,6 +177,10 @@ let verify_shadow () =
   compare "one second over" (set [ ("report", `Int 40); ("song", `Int 301) ])
     A_report A_song minute (Explained (Free_timed_minute, []));
   compare "queue playback cannot claim song overrun" quiet A_song A_queue minute Unexplained;
+  let before_the_minute report = set [ ("left", `Int 12); ("song", `Null); ("report", `Int report) ] in
+  compare "a report beyond the minute" (before_the_minute 17) A_ambience A_report minute
+    (Explained (Free_timed_minute, []));
+  compare "a report beyond another deadline" (before_the_minute 17) A_ambience A_report plain Unexplained;
   compare "reading beyond the minute" (set [ ("part", `Int max_int); ("song", `Null) ])
     A_ambience A_read minute (Explained (Free_timed_minute, []));
   let tight = set [ ("left", `Int 10) ] in

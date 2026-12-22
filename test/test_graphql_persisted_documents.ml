@@ -35,11 +35,11 @@ let test_a_file_in_form_is_taken () =
 
 let test_one_entry_out_of_form_refuses_the_file () =
   let wrong = sha256_hex "something else" in
-  (match refusal_of (file_of [ (sha256_hex probe, probe); (wrong, other) ]) with
-   | Documents.Digest_mismatch { hash; digest } ->
-       Alcotest.(check string) "the key" wrong hash;
-       Alcotest.(check string) "the digest of the text" (sha256_hex other) digest
-   | refusal -> Alcotest.failf "refused for another reason: %s" (Documents.refusal_to_string refusal));
+  let refusal = Alcotest.testable
+      (fun fmt reason -> Format.pp_print_string fmt (Documents.refusal_to_string reason)) ( = ) in
+  Alcotest.check refusal "the recorded key and the digest of the text"
+    (Documents.Digest_mismatch { hash = wrong; digest = sha256_hex other })
+    (refusal_of (file_of [ (sha256_hex probe, probe); (wrong, other) ]));
   let refused label bytes =
     match Documents.of_file bytes with
     | Ok _ -> Alcotest.failf "%s: taken" label
@@ -73,23 +73,19 @@ let test_an_id_finds_its_text_whatever_the_version () =
     ; ("a dot in the hash", Documents.app_name ^ "~v~" ^ sha256_hex probe ^ ".")
     ]
 
-(* Relay's id of each operation is the SHA-256 of its text (persistConfig
-   SHA256 in dashboard/package.json), so the committed file is taken whole and
-   holds one text per operation artifact. *)
-let generated_dir = "../dashboard/src/__generated__"
-
+(* Relay checks the complete operation set. Exercise the server's actual
+   lookup with every document id the Dashboard bundle can send. *)
 let test_the_committed_file_is_taken () =
-  let read path = In_channel.with_open_bin path In_channel.input_all in
-  let documents = documents_of (read (Filename.concat generated_dir "persisted-documents.json")) in
-  let operations =
-    Sys.readdir generated_dir |> Array.to_list
-    |> List.filter (fun name ->
-           Filename.check_suffix name ".graphql.ts"
-           && List.exists
-                (fun line -> String.starts_with ~prefix:"\"operationKind\"" (String.trim line))
-                (String.split_on_char '\n' (read (Filename.concat generated_dir name))))
-  in
-  Alcotest.(check int) "one text per operation" (List.length operations) (Documents.count documents)
+  let bytes = In_channel.with_open_bin "../dashboard/src/__generated__/persisted-documents.json"
+      In_channel.input_all in
+  let documents = documents_of bytes in
+  let version = Documents.bundle_hash documents in
+  let entries = Yojson.Safe.from_string bytes |> Yojson.Safe.Util.to_assoc in
+  Alcotest.(check int) "all entries loaded" (List.length entries) (Documents.count documents);
+  List.iter (fun (hash, value) ->
+      let request = String.concat "~" [ Documents.app_name; version; hash ] in
+      Alcotest.check found request (Ok (Yojson.Safe.Util.to_string value))
+        (Documents.find documents request)) entries
 
 (* --- The server's file, read through Web_dashboard from an unbound tree --- *)
 

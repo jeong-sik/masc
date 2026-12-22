@@ -1,8 +1,12 @@
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import type { Plugin } from 'vite'
+import project from '../package.json' with { type: 'json' }
 
-/** The file Relay's persistConfig writes (package.json), and its name in the bundle. */
+const manifest = resolve(import.meta.dirname, '..', project.relay.persistConfig.file)
+// The deployed asset name is the server's Dashboard_graphql_documents.file_name.
+// A different compiler output directory or input name cannot change that contract.
 export const PERSISTED_DOCUMENTS_FILE = 'persisted-documents.json'
 
 /**
@@ -20,7 +24,7 @@ export function persistedDocumentsPlugin(): Plugin {
     name: 'masc-dashboard-persisted-documents',
     config(_config, { command }) {
       shipped = command === 'build'
-        ? readFileSync(new URL(`../src/__generated__/${PERSISTED_DOCUMENTS_FILE}`, import.meta.url))
+        ? readFileSync(manifest)
         : null
       const bundleHash = shipped === null ? null : createHash('sha256').update(shipped).digest('hex')
       return { define: { __MASC_DASHBOARD_BUNDLE_HASH__: JSON.stringify(bundleHash) } }

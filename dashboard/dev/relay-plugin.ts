@@ -1,6 +1,7 @@
 import { dirname, relative, resolve, sep } from 'node:path'
 import ts from 'typescript'
 import type { Plugin } from 'vite'
+import project from '../package.json' with { type: 'json' }
 
 const RELAY_PACKAGES = new Set(['react-relay', 'relay-runtime'])
 const DEFINITION_RE = /^\s*(?:query|mutation|subscription|fragment)\s+([A-Za-z_][A-Za-z0-9_]*)\b/
@@ -169,8 +170,8 @@ export function dashboardRelayPlugin(): Plugin {
     name: 'masc-dashboard-relay',
     enforce: 'pre',
     configResolved(config) {
-      srcDir = normalizePosix(resolve(config.root, 'src')) + '/'
-      artifactDir = resolve(config.root, 'src/__generated__')
+      srcDir = normalizePosix(resolve(config.root, project.relay.src)) + '/'
+      artifactDir = resolve(config.root, project.relay.artifactDirectory)
       artifactPrefix = normalizePosix(artifactDir) + '/'
     },
     transform(code, id) {

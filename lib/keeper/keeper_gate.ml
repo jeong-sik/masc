@@ -383,10 +383,13 @@ let allow_consumed request approval_id grant_audit_receipt =
   allow request source [ grant_audit_receipt; gate_audit_receipt ]
 ;;
 
+type human_authority = Eligible | Ineligible | Unverified
+
 type human_refusal =
   | Wrong_operation
   | Approval_not_applicable
   | Authority_changed
+  | Authority_unverified
 
 (* When a Keeper asks for itself, route the decision to that Keeper.
    An explicit unroutable origin must never acquire a new destination. *)
@@ -426,9 +429,10 @@ let defer_human ~authorize ~channel (request : request) =
           Ok (Deferred { operation = request.operation; approval_id = id
                        ; reason = Human_requested; audit_receipts = [] })
       in
-      if authorize ~reviewer:review.reviewer ~approved_input:review.reviewed_entry.input then
-        remaining ()
-      else
+      match authorize ~reviewer:review.reviewer ~approved_input:review.reviewed_entry.input with
+      | Eligible -> remaining ()
+      | Unverified -> Error Authority_unverified
+      | Ineligible ->
         (* Close the stale grant using the durable one-shot transition. No
            effect is released. Concurrent submissions share the replacement. *)
         match Grants.consume_human_review review with
@@ -464,8 +468,10 @@ let decide_human ?cycle_grant ~authorize (request : request) =
             let current () =
               authorize ~reviewer:review.reviewer ~approved_input:review.reviewed_entry.input
             in
-            if not (current ()) then Error Authority_changed
-            else
+            match current () with
+            | Unverified -> Error Authority_unverified
+            | Ineligible -> Error Authority_changed
+            | Eligible ->
               (* The queue serializes the durable consume across concurrent
                  retries and different wakes. Never hold a lock over [current]. *)
               match Grants.consume_human_review review with
@@ -475,7 +481,10 @@ let decide_human ?cycle_grant ~authorize (request : request) =
               | Ok (Consumption_committed receipt) ->
                 Atomic.set grant.state Cycle_grant_consumed;
                 let decision = allow_consumed request approval_id receipt in
-                if current () then Ok decision else Error Authority_changed
+                match current () with
+                | Eligible -> Ok decision
+                | Ineligible -> Error Authority_changed
+                | Unverified -> Error Authority_unverified
 ;;
 
 let decide_with_mode ?(intent = Keeper_tool_execute_typed_input.Auto) ~read_mode ?cycle_grant ?shell_ir ?observe ~keeper_always_allow request =

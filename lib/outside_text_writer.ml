@@ -110,7 +110,8 @@ let writer facts principal identity =
 
 let may_review facts ~keeper ~principal ~record reviewer =
   match facts with
-  | No_environment | Links_off | Uncertain _ -> false
+  | Uncertain reason -> Error reason
+  | No_environment | Links_off -> Ok false
   | Snapshot { trusted; _ } ->
     let state = state_of trusted in
     let fact team user = account_fact facts ~team ~user in
@@ -135,9 +136,9 @@ let may_review facts ~keeper ~principal ~record reviewer =
       | Laws.Bot_app _ | Laws.Web_domain _ | Laws.Addon_output _ | Laws.Workspace
       | Laws.Unknown_writer -> false
     in
-    manager
-    && Laws.answer_accepted Authz_types.User_id.equal String.equal manages fact linked_users
-         principal record reviewer
+    Ok (manager
+        && Laws.answer_accepted Authz_types.User_id.equal String.equal manages fact linked_users
+             principal record reviewer)
 ;;
 
 let writer_label = function

@@ -2,9 +2,40 @@ open Result.Syntax
 
 type header_kind = Header_string | Header_integer | Header_boolean
 
-type header_binding = { header_name : string; path : string list; kind : header_kind }
+type header_binding = { header_name : string; kind : header_kind }
 
-type t = { schema : Yojson.Safe.t; bindings : header_binding list }
+type location = Root | Property | Unreachable
+
+type selectors =
+  { header : header_binding option
+  ; children : (string * selectors) list
+  }
+
+let empty = { header = None; children = [] }
+
+type projection =
+  | Ignore
+  | Header of header_binding
+  | Child of string * projection
+  | Siblings of (string, int) Hashtbl.t * projection array
+
+(* Index the known paths once per catalog. All mutable argument state
+   belongs to an individual call. The common one-child case needs no table. *)
+let rec compile selectors =
+  match selectors.header, selectors.children with
+  | Some binding, _ -> Header binding
+  | None, [] -> Ignore
+  | None, [key, child] -> Child (key, compile child)
+  | None, children ->
+    let indices = Hashtbl.create ~random:true (List.length children) in
+    let children =
+      Array.of_list children |> Array.mapi (fun i (key, child) ->
+        Hashtbl.add indices key i;
+        compile child)
+    in
+    Siblings (indices, children)
+
+type t = { schema : Yojson.Safe.t; bindings : projection }
 
 let valid_header_name name =
   let token_char = function
@@ -29,13 +60,13 @@ let header_bindings schema =
   let schema_maps = [ "$defs"; "definitions"; "patternProperties"; "dependentSchemas"; "dependencies" ] in
   let module Names = Set.Make(String) in
   let seen = ref Names.empty in
-  let rec scan reachable path bindings json =
+  let rec scan location bindings json =
     match json with
     | `Assoc fields ->
       let* bindings =
         match List.assoc_opt "x-mcp-header" fields with
         | None -> Ok bindings
-        | Some (`String header_name) when reachable && path <> [] && valid_header_name header_name ->
+        | Some (`String header_name) when location = Property && valid_header_name header_name ->
           let* kind =
             match List.assoc_opt "type" fields with
             | Some (`String "string") -> Ok Header_string
@@ -47,7 +78,7 @@ let header_bindings schema =
           if Names.mem name !seen then Error "duplicate x-mcp-header name"
           else (
             seen := Names.add name !seen;
-            Ok ({ header_name; path = List.rev path; kind } :: bindings))
+            Ok { bindings with header = Some { header_name; kind } })
         | Some _ -> Error "invalid or unreachable x-mcp-header annotation"
       in
       List.fold_left
@@ -59,31 +90,37 @@ let header_bindings schema =
                List.fold_left
                  (fun acc (property, child) ->
                    let* bindings = acc in
-                   scan reachable (property :: path) bindings child)
+                   let next = match location with
+                     | Root | Property -> Property
+                     | Unreachable -> Unreachable
+                   in
+                   let* nested = scan next empty child in
+                   if nested = empty then Ok bindings
+                   else Ok { bindings with children = (property, nested) :: bindings.children })
                  (Ok bindings) properties
              | _ -> Ok bindings)
-          else if List.mem key schema_fields then scan false path bindings value
+          else if List.mem key schema_fields then scan Unreachable bindings value
           else if List.mem key schema_arrays then
             (match value with
              | `List children ->
-               List.fold_left (fun acc child -> let* bindings = acc in scan false path bindings child)
+               List.fold_left (fun acc child -> let* bindings = acc in scan Unreachable bindings child)
                  (Ok bindings) children
              | _ -> Ok bindings)
           else if List.mem key schema_maps then
             (match value with
              | `Assoc children ->
-               List.fold_left (fun acc (_, child) -> let* bindings = acc in scan false path bindings child)
+               List.fold_left (fun acc (_, child) -> let* bindings = acc in scan Unreachable bindings child)
                  (Ok bindings) children
              | _ -> Ok bindings)
           else Ok bindings)
         (Ok bindings) fields
     | `List children ->
       List.fold_left
-        (fun acc child -> let* bindings = acc in scan false path bindings child)
+        (fun acc child -> let* bindings = acc in scan Unreachable bindings child)
         (Ok bindings) children
     | _ -> Ok bindings
   in
-  scan true [] [] schema
+  scan Root empty schema
 
 let safe_integer (value : Yojson.Safe.t) =
   let number = match value with
@@ -93,37 +130,48 @@ let safe_integer (value : Yojson.Safe.t) =
   in
   Result.to_option (Shared_types.Json_safe_integer.of_json number)
 
-let headers {bindings; _} arguments =
-  let rec at_path value = function
-    | [] -> Ok (Some value)
-    | key :: rest ->
-      match value with
-      | `Assoc fields ->
-        (match String_assoc.find key fields with
-         | Missing -> Ok None
-         | Duplicate -> Error "ambiguous header parameter"
-         | One child -> at_path child rest)
-      | _ -> Ok None
+let add_header headers binding value =
+  let converted =
+    match binding.kind with
+    | Header_string -> (match value with `String s -> Some s | _ -> None)
+    | Header_boolean -> (match value with `Bool b -> Some (string_of_bool b) | _ -> None)
+    | Header_integer -> Option.map string_of_int (safe_integer value)
   in
-  List.fold_left
-    (fun acc binding ->
-      let* headers = acc in
-      let* field = at_path arguments binding.path in
-      match field with
-      | None | Some `Null -> Ok headers
-      | Some value ->
-        let converted =
-          match binding.kind with
-          | Header_string -> (match value with `String s -> Some s | _ -> None)
-          | Header_boolean -> (match value with `Bool b -> Some (string_of_bool b) | _ -> None)
-          | Header_integer -> Option.map string_of_int (safe_integer value)
-        in
-        (match converted with
-         | None -> Error ("invalid value for header parameter " ^ binding.header_name)
-         | Some value ->
-           Ok (("Mcp-Param-" ^ binding.header_name,
-                Mcp_transport_protocol.encode_header_value value) :: headers)))
-    (Ok []) bindings
+  match converted with
+  | None -> Error ("invalid value for header parameter " ^ binding.header_name)
+  | Some value ->
+    Ok (("Mcp-Param-" ^ binding.header_name,
+         Mcp_transport_protocol.encode_header_value value) :: headers)
+
+(* Children are stored in reverse declaration order. Prepending the
+   selected values restores wire order independently of argument order. *)
+let rec project headers node value =
+  match node, value with
+  | Ignore, _ | _, `Null -> Ok headers
+  | Header binding, _ -> add_header headers binding value
+  | Child (key, child), `Assoc fields ->
+    selected headers child (String_assoc.find key fields)
+  | Siblings (indices, children), `Assoc fields ->
+    let args = Array.make (Array.length children) String_assoc.Missing in
+    List.iter (fun (key, arg) ->
+      match Hashtbl.find_opt indices key with
+      | None -> ()
+      | Some i -> args.(i) <- String_assoc.observe args.(i) arg) fields;
+    let rec next headers i =
+      if i = Array.length args then Ok headers
+      else
+        let* headers = selected headers children.(i) args.(i) in
+        next headers (i + 1)
+    in
+    next headers 0
+  | (Child _ | Siblings _), _ -> Ok headers
+
+and selected headers child = function
+  | String_assoc.Missing -> Ok headers
+  | Duplicate -> Error "ambiguous header parameter"
+  | One value -> project headers child value
+
+let headers { bindings; _ } arguments = project [] bindings arguments
 
 (* Never collapse an ambiguous object into a table with one winning
    value. The temporary index is local to one object. *)
@@ -149,11 +197,11 @@ let rec unambiguous : Yojson.Safe.t -> bool = function
 let prepare ~modern schema =
   match schema with
   | `Assoc fields when unambiguous schema ->
-    let legacy () = Some { schema; bindings = [] } in
+    let legacy () = Some { schema; bindings = Ignore } in
     (match List.assoc_opt "type" fields with
      | Some (`String "object") ->
        if modern then
-         Option.map (fun bindings -> { schema; bindings }) (Result.to_option (header_bindings schema))
+         Option.map (fun selectors -> { schema; bindings = compile selectors }) (Result.to_option (header_bindings schema))
        else legacy ()
      | None when not modern -> legacy ()
      | Some (`List (_ :: _ as types)) when not modern

@@ -7,3 +7,7 @@ val find : string -> (string * 'a) list -> 'a occurrence
 
 val unique : string -> (string * 'a) list -> 'a option
 (** Use when both a missing field and a repeated field invalidate the value. *)
+
+val observe : 'a occurrence -> 'a -> 'a occurrence
+(** Add one occurrence of an already matched key. Suitable for collecting
+    several fields in one pass. Once a duplicate, always a duplicate. *)

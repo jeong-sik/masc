@@ -462,7 +462,7 @@ freeing the owner slot for another account.
 | Approve a held tool | Registered owner in the Dashboard or TUI, or through the approval buttons in the owner's Slack DM with an operator Keeper. |
 | Issue or withdraw a code, revoke access | Registered owner in an authorized dashboard session |
 | Ask as a guest | Redeem an unused invitation in the app's DM. The invitation and a matching Patchbay path must both be active. |
-| Stop a request | Registered owner, for their own request in the same conversation and thread |
+| Stop a request | Its own sender, in the same conversation and thread, under the same registration or invitation |
 
 The dashboard lists unexpired invitations by public ID. Withdraw an unused
 invitation or revoke the grant after redemption. Reinviting someone does

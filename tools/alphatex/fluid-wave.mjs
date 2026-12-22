@@ -150,11 +150,13 @@ export async function exportFluidWave(source, path, { soundfontPath, pattern, ma
     const peaks = Array.from(mixed(played), loudest), peak = loudest(peaks)
     // A song's own SysEx can make fluidsynth read bank numbers as GS, XG or GM
     // does, and then which instrument a note takes is not known here.
-    const unplayed = performance.events.some(event => event.kind === 'sysex') ? [] : unplayedNotes(performance.events, instruments)
+    const unread = performance.events.some(event => event.kind === 'sysex')
+    const unplayed = unread ? [] : unplayedNotes(performance.events, instruments)
     const silent = peak < silence
     if (silent && performance.notes.length > 0) {
       throw new Error([`${basename(soundfontPath)} made no sound for this score; `
-        + (unplayed.length ? `it has no sample for ${unplayed.join('; ')}` : 'its parts are muted or too quiet'),
+        + (unplayed.length ? `it has no sample for ${unplayed.join('; ')}`
+          : 'its parts are muted or too quiet' + (unread ? ', or it has no samples for them' : '')),
       ...messages.filter(Boolean)].join(': '))
     }
     const ringing = (peaks.findLastIndex(value => value > peak * tailLevel) + 1) * blockFrames

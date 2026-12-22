@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout } from 'node:timers/promises'
@@ -261,6 +261,7 @@ test('stopping the export stops the player and leaves nothing behind', async t =
   writeFileSync(join(directory, 'riff.atex'), riff)
   const run = spawn(process.execPath, [viewer, join(directory, 'riff.atex'), '--audio', join(directory, 'riff.wav'), '--soundfont', font],
     { env: { ...process.env, PATH: `${bin}:${process.env.PATH}` } })
+  t.after(() => run.kill('SIGKILL'))
   const ended = () => run.exitCode !== null || run.signalCode !== null
   const player = () => existsSync(pidFile) && Number(readFileSync(pidFile, 'utf8'))
   await until(() => player() || ended(), 'the export started no player')
@@ -330,6 +331,21 @@ test('the export names the notes its SoundFont has no sample for', t => {
   assert.deepEqual(exportMidi(t, [...hit(0, 38), ...hit(480, 90), ...hit(960, 90), ...hit(1440, 20)]).audio.unplayed,
     ['Standard: 3 notes at MIDI 20, 90'])
   assert.equal(exportMidi(t, note(9, 38)).audio.unplayed, undefined)
+  // After a file's own reset fluidsynth may choose instruments by other rules, so none are named.
+  const reset = { tick: 0, kind: 'sysex', status: 0xf0, data: [0x7e, 0x7f, 0x09, 0x01, 0xf7] }
+  assert.equal(exportMidi(t, [reset, ...hit(0, 38), ...hit(480, 90)]).audio.unplayed, undefined)
+})
+
+test('a folder and a SoundFont named like an option are played', t => {
+  const directory = mkdtempSync(join(tmpdir(), 'alphatex-names-'))
+  t.after(() => rmSync(directory, { recursive: true, force: true }))
+  mkdirSync(join(directory, '-out'))
+  symlinkSync(font, join(directory, '-font.sf2'))
+  writeFileSync(join(directory, 'riff.atex'), riff)
+  const run = spawnSync(process.execPath, [viewer, 'riff.atex', '--audio', './-out/riff.wav', '--soundfont=-font.sf2'],
+    { encoding: 'utf8', cwd: directory })
+  assert.equal(run.status, 0, run.stderr)
+  assert.deepEqual(readdirSync(join(directory, '-out')), ['riff.wav'])
 })
 
 // A SoundFont of nothing but its tables. A zone lists generators: 43 is its

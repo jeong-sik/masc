@@ -400,9 +400,9 @@ val autonomous_user_message_writers :
   Keeper_world_observation.world_observation -> Outside_text_writer.identity list
 (** Whose words the autonomous turn's User message carries (RFC
     a-turn-that-read-others-text-asks-before-acting-outward §3.5): the wake cue
-    and the reply-delivery note are the host's; an admitted scheduled request
-    and an answered Ask are rows that keep no record of who wrote them, so
-    either makes the message [Unknown_writer]'s. *)
+    and the reply-delivery note are the host's; an admitted scheduled request,
+    an answered Ask and a received webhook are rows that keep no record of who
+    wrote them, so any of them makes the message [Unknown_writer]'s. *)
 
 val format_workspace_memory_observation :
   ?access:Keeper_request_tool_access.t ->

@@ -1087,9 +1087,12 @@ let test_a_received_webhook_is_turn_input () =
           }
     }
   in
+  let observation = { base_observation with pending_board_events = [ event ] } in
   let { Masc.Keeper_unified_prompt.world_state; user_message; _ } =
-    build_prompt ~meta:minimal_meta { base_observation with pending_board_events = [ event ] }
+    build_prompt ~meta:minimal_meta observation
   in
+  check bool "the message is marked as holding another writer's words" false
+    (List.is_empty (Masc.Keeper_unified_prompt.autonomous_user_message_writers observation));
   check bool "the row stays in the world frame" true (contains_sub sentence world_state);
   check bool "the body does not" false (contains_sub "forged" world_state);
   check bool "the turn input holds the body, quoted" true

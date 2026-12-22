@@ -1305,9 +1305,16 @@ let received_webhook ~base_path ~keeper_name (event : Keeper_event_queue.patchba
         ~access:(Lane_addon_sources.Keeper keeper_name) ~event_id:event.pe_event_id
     with
     | Ok None -> None
-    | Ok (Some (_, evidence)) ->
-      let text = Yojson.Safe.to_string evidence in
-      if String.length text <= webhook_received_max_bytes then Some text else None
+    | Ok (Some (row, evidence)) ->
+      (match row.origin.protocol with
+       | Lane_webhook_config.Masc_v1 ->
+         let text = Yojson.Safe.to_string evidence in
+         if String.length text <= webhook_received_max_bytes then Some text else None
+       (* These carry what people outside wrote: a review, a chat line. The
+          turn input is what the Librarian and memory selection read whole,
+          and a tool result is not, so such a body stays behind the tool. *)
+       | Standard_v1 | Github_v1 | Stripe_v1 | Slack_v1 | Discord_v1 | Linear_v1
+       | Vercel_v1 | Cloudevents_v1 | Cloudevents_hmac_v1 | Hmac_sha256_v1 | Bearer_v1 -> None)
     | Error detail ->
       Log.Keeper.emit Log.Warn ~keeper_name
         (Printf.sprintf "webhook %s could not be read for its work row: %s" event.pe_event_id detail);

@@ -644,11 +644,13 @@ sources=[]
       match Keeper_world_observation.pending_board_event_of_stimulus ~base_path ~meta stimulus with
       | Ok (Some { event_kind = Work_event { sentence; received; _ }; _ }) -> sentence, received
       | Ok (Some _ | None) | Error _ -> fail "the delivery did not become a work row" in
-    (match read_tool target, row_of ~reader:target ~held_by:target event_id with
-     | Tool_result.Completed result, (_, Some received) ->
+    (match protocol, read_tool target, row_of ~reader:target ~held_by:target event_id with
+     | Config.Masc_v1, Tool_result.Completed result, (_, Some received) ->
          check bool "the row carries what the tool answers" true
            (Yojson.Safe.from_string received = result.data)
-     | _ -> fail "the row of the cable's Keeper lacks the webhook");
+     | Config.Masc_v1, _, _ -> fail "the row of the cable's Keeper lacks the webhook"
+     | _, _, (_, received) ->
+         check (option string) "an outside service's body stays behind the tool" None received);
     check (option string) "a Keeper the cable did not reach sees no body" None
       (snd (row_of ~reader:stranger ~held_by:target event_id));
     let rotated = "rotated-fixture-key-with-at-least-32-bytes" in replace_key rotated;

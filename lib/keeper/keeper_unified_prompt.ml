@@ -883,16 +883,19 @@ let autonomous_input_speaker observation =
        })
 ;;
 
-(* The User message below quotes the scheduled requests and the answered Asks
-   these two reads select ([prepare_prompt_internal]). An Ask answer's
+(* The User message below quotes the scheduled requests, the answered Asks and
+   the webhooks these reads select ([prepare_prompt_internal]). An Ask answer's
    [answered_by] is a kind of speaker ({!Keeper_input_speaker.person}), not an
    account anyone verified; a schedule row names no writer at all. *)
 let autonomous_user_message_writers observation =
-  let scheduled =
-    List.exists Keeper_world_observation.is_scheduled_automation_event
+  let quoted_event =
+    List.exists
+      (fun event ->
+         Keeper_world_observation.is_scheduled_automation_event event
+         || Option.is_some (Keeper_world_observation.webhook_received event))
       observation.Keeper_world_observation.pending_board_events
   in
-  match scheduled, answered_ask_rows observation with
+  match quoted_event, answered_ask_rows observation with
   | false, [] -> []
   | true, ([] | _ :: _) | false, _ :: _ ->
     Outside_text_laws.entry_writers (Outside_text_laws.Carried_row None)

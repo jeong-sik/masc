@@ -118,7 +118,8 @@ type pending_board_event_kind =
           [outcome] when the event is an end that came with words: what a
           deliberation concluded, or the reason a check ended with. [received]
           is what [masc_lane_evidence] answers for the webhook the sentence
-          names; it is absent when this Keeper may not read that webhook, when
+          names. Only a [masc_v1] webhook has it; it is absent when this Keeper
+          may not read that webhook, when
           the read failed, and when it is longer than
           {!webhook_received_max_bytes}. The row is
           rendered without the row's id, so the Keeper reads no patchbay

@@ -8,6 +8,40 @@ let interactive ~redaction (ask : Keeper_ask.ask) =
     |> Option.map (fun blocks -> body, blocks))
 ;;
 
+type edit =
+  channel_id:string -> ts:string -> text:string -> blocks:Yojson.Safe.t list ->
+  (unit, Slack_rest_client.error) result
+
+let retire_controls ?edit ?clock ~token ~authorize ~channel_id ~ts ~body ~notice ~on_failure () =
+  let section value =
+    `Assoc [ "type", `String "section"; "text",
+      `Assoc [ "type", `String "plain_text"; "text", `String value; "emoji", `Bool false ] ]
+  in
+  let update blocks =
+    try
+      match edit with
+      | None ->
+        Slack_rest_client.edit_message ~authorize ?clock ~token ~channel_id ~ts ~text:notice ~blocks ()
+      | Some send ->
+        if authorize () then send ~channel_id ~ts ~text:notice ~blocks
+        else Error Slack_rest_client.Delivery_withdrawn
+    with exn ->
+      Llm_provider.Reserved_exn.reraise_if_reserved exn;
+      Error (Slack_rest_client.Other "question edit unavailable")
+  in
+  match update [ section body; section notice ] with
+  | Ok () -> true
+  | Error error ->
+    on_failure ();
+    (* An update to the same timestamp is idempotent. Clear the controls
+       explicitly, without retrying a refused token or a rate limit. *)
+    match error with
+    | Delivery_withdrawn | Slack_api { outcome = Applied_nothing; _ } -> false
+    | Http_status { code; _ } when code = Slack_rest_client.http_too_many_requests -> false
+    | Network _ | Http_status _ | Slack_api { outcome = Refused_request | May_have_applied; _ }
+    | Other _ -> Result.is_ok (update [])
+;;
+
 let post_args (ask : Keeper_ask.ask) =
   match ask.continuation with
   | Keeper_continuation_channel.Slack { channel_id; thread_ts; _ } ->

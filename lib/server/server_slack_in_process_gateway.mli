@@ -118,6 +118,18 @@ module For_testing : sig
       bot, an answer without the workspace and an absent directory leave
       the event as it came. *)
 
+  val after_question_ack :
+    app:gateway_app -> bot_user_id:string option -> clock:_ Eio.Time.clock ->
+    ?post_ephemeral:
+      (authorize:(unit -> bool) -> channel_id:string -> user_id:string ->
+       ?thread_ts:string -> text:string -> unit -> (unit, string) result) ->
+    (Slack_gateway_state.slack_event ->
+     (Slack_gateway_state.ingress_receipt, Slack_gateway_state.ingress_refusal) result) ->
+    Slack_gateway_state.slack_event ->
+    (Slack_gateway_state.ingress_receipt, Slack_gateway_state.ingress_refusal) result
+  (** A Slack question already had its envelope acknowledged. A host failure
+      can only send a private, unconfirmed notice. Never repeat the admission. *)
+
   val submit_event :
     app:gateway_app ->
     ?deliver:(unit -> unit) ->

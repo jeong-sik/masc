@@ -81,6 +81,11 @@ type projection_error =
 
 val projection_error_to_string : projection_error -> string
 
+val approval_posture :
+  base_path:string -> keeper_name:string -> (Runtime_native_tools.posture, string) result
+(** Resolve only the profile and the current route. Agent Core has no
+    independent built-in tools. A missing route is distinct from that case. *)
+
 val resolve : config:Workspace.config -> keeper_name:string -> outcome
 val to_yojson : outcome -> Yojson.Safe.t
 

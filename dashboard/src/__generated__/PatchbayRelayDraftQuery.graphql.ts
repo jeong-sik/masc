@@ -1,6 +1,6 @@
 /**
- * @generated SignedSource<<73554ca0ee00dc42d92f16765c853738>>
- * @relayHash 94763afc555d496fa200d3057437dcc5
+ * @generated SignedSource<<2fb89fdc2e26b08854597f97823a98f0>>
+ * @relayHash 9680fb8f96a175d12461845ad9c30259
  * @lightSyntaxTransform
  */
 
@@ -8,7 +8,7 @@
 /* eslint-disable */
 // @ts-nocheck
 
-// @relayRequestID be2e3b9ff96d9606310de07a7801b9681572f74172a335dc22338419fd2c566a
+// @relayRequestID f98a42f69eb0b3c1c3479d334f906f0ef4394b880099d3aa05714406e45fcb95
 
 import { ConcreteRequest } from 'relay-runtime';
 import { FragmentRefs } from "relay-runtime";
@@ -121,17 +121,24 @@ v10 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
-  "name": "review",
+  "name": "keeper",
   "storageKey": null
 },
 v11 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
+  "name": "review",
+  "storageKey": null
+},
+v12 = {
+  "alias": null,
+  "args": null,
+  "kind": "ScalarField",
   "name": "reason",
   "storageKey": null
 },
-v12 = [
+v13 = [
   (v3/*:: as any*/),
   {
     "alias": null,
@@ -375,19 +382,39 @@ v12 = [
   {
     "alias": null,
     "args": null,
+    "concreteType": "PatchbayOutsideTextRule",
+    "kind": "LinkedField",
+    "name": "outsideText",
+    "plural": true,
+    "selections": [
+      (v10/*:: as any*/),
+      {
+        "alias": null,
+        "args": null,
+        "kind": "ScalarField",
+        "name": "writers",
+        "storageKey": null
+      },
+      {
+        "alias": null,
+        "args": null,
+        "kind": "ScalarField",
+        "name": "ask",
+        "storageKey": null
+      }
+    ],
+    "storageKey": null
+  },
+  {
+    "alias": null,
+    "args": null,
     "concreteType": "PatchbayWalk",
     "kind": "LinkedField",
     "name": "walks",
     "plural": true,
     "selections": [
       (v3/*:: as any*/),
-      {
-        "alias": null,
-        "args": null,
-        "kind": "ScalarField",
-        "name": "keeper",
-        "storageKey": null
-      },
+      (v10/*:: as any*/),
       {
         "alias": null,
         "args": null,
@@ -402,7 +429,7 @@ v12 = [
         "name": "memory",
         "storageKey": null
       },
-      (v10/*:: as any*/),
+      (v11/*:: as any*/),
       {
         "alias": null,
         "args": null,
@@ -459,7 +486,7 @@ v12 = [
         "storageKey": null
       },
       (v8/*:: as any*/),
-      (v10/*:: as any*/),
+      (v11/*:: as any*/),
       {
         "alias": null,
         "args": null,
@@ -490,7 +517,7 @@ v12 = [
             "name": "undelivered",
             "plural": true,
             "selections": [
-              (v11/*:: as any*/),
+              (v12/*:: as any*/),
               {
                 "alias": null,
                 "args": null,
@@ -559,10 +586,10 @@ v12 = [
     "storageKey": null
   }
 ],
-v13 = {
+v14 = {
   "kind": "InlineFragment",
   "selections": [
-    (v11/*:: as any*/)
+    (v12/*:: as any*/)
   ],
   "type": "PatchValidationFailure",
   "abstractKey": null
@@ -597,7 +624,7 @@ return {
                   {
                     "kind": "InlineDataFragmentSpread",
                     "name": "PatchbayRelayPatch_patch",
-                    "selections": (v12/*:: as any*/),
+                    "selections": (v13/*:: as any*/),
                     "args": null,
                     "argumentDefinitions": []
                   }
@@ -608,7 +635,7 @@ return {
             "type": "PatchbayDraftView",
             "abstractKey": null
           },
-          (v13/*:: as any*/)
+          (v14/*:: as any*/)
         ],
         "storageKey": null
       }
@@ -641,26 +668,26 @@ return {
                 "kind": "LinkedField",
                 "name": "patch",
                 "plural": false,
-                "selections": (v12/*:: as any*/),
+                "selections": (v13/*:: as any*/),
                 "storageKey": null
               }
             ],
             "type": "PatchbayDraftView",
             "abstractKey": null
           },
-          (v13/*:: as any*/)
+          (v14/*:: as any*/)
         ],
         "storageKey": null
       }
     ]
   },
   "params": {
-    "cacheID": "94763afc555d496fa200d3057437dcc5",
-    "id": "be2e3b9ff96d9606310de07a7801b9681572f74172a335dc22338419fd2c566a",
+    "cacheID": "9680fb8f96a175d12461845ad9c30259",
+    "id": "f98a42f69eb0b3c1c3479d334f906f0ef4394b880099d3aa05714406e45fcb95",
     "metadata": {},
     "name": "PatchbayRelayDraftQuery",
     "operationKind": "query",
-    "text": "query PatchbayRelayDraftQuery(\n  $patchId: String!\n  $toml: String!\n) {\n  patchbayDraft(patchId: $patchId, toml: $toml) {\n    __typename\n    ... on PatchbayDraftView {\n      patch {\n        ...PatchbayRelayPatch_patch\n      }\n    }\n    ... on PatchValidationFailure {\n      reason\n    }\n  }\n}\n\nfragment PatchbayRelayPatch_patch on PatchbayPatch {\n  id\n  name\n  description\n  enabled\n  authority {\n    __typename\n  }\n  archetype\n  cover\n  mounted\n  bays {\n    bayId\n    title\n    modules\n  }\n  layout {\n    bays {\n      index\n      bayId\n      title\n      pinned\n      modules {\n        address\n        kind\n        slotIndex\n      }\n    }\n    cables {\n      cableId\n      geometry\n      fromBay\n      fromSlot\n      toBay\n      toSlot\n    }\n  }\n  toml\n  utilities {\n    id\n    kind\n    fusionPreset\n    fusionMember\n    gate\n    branches {\n      branch\n      whenFilter\n    }\n  }\n  walks {\n    id\n    keeper\n    tools\n    memory\n    review\n    instructions\n  }\n  cables {\n    id\n    fromJack\n    fromJackProduced\n    toJack\n    wake\n    whenFilter\n    excludeActor\n    gate\n    review\n    lastSubjectKey\n    lastFiredAt\n    passage {\n      undelivered {\n        reason\n        lastAt\n      }\n      waiting {\n        rowCount\n        oldestAt\n      }\n    }\n  }\n  selfRunningLoop {\n    patchId\n    cableId\n    keeperName\n  }\n}\n"
+    "text": "query PatchbayRelayDraftQuery(\n  $patchId: String!\n  $toml: String!\n) {\n  patchbayDraft(patchId: $patchId, toml: $toml) {\n    __typename\n    ... on PatchbayDraftView {\n      patch {\n        ...PatchbayRelayPatch_patch\n      }\n    }\n    ... on PatchValidationFailure {\n      reason\n    }\n  }\n}\n\nfragment PatchbayRelayPatch_patch on PatchbayPatch {\n  id\n  name\n  description\n  enabled\n  authority {\n    __typename\n  }\n  archetype\n  cover\n  mounted\n  bays {\n    bayId\n    title\n    modules\n  }\n  layout {\n    bays {\n      index\n      bayId\n      title\n      pinned\n      modules {\n        address\n        kind\n        slotIndex\n      }\n    }\n    cables {\n      cableId\n      geometry\n      fromBay\n      fromSlot\n      toBay\n      toSlot\n    }\n  }\n  toml\n  utilities {\n    id\n    kind\n    fusionPreset\n    fusionMember\n    gate\n    branches {\n      branch\n      whenFilter\n    }\n  }\n  outsideText {\n    keeper\n    writers\n    ask\n  }\n  walks {\n    id\n    keeper\n    tools\n    memory\n    review\n    instructions\n  }\n  cables {\n    id\n    fromJack\n    fromJackProduced\n    toJack\n    wake\n    whenFilter\n    excludeActor\n    gate\n    review\n    lastSubjectKey\n    lastFiredAt\n    passage {\n      undelivered {\n        reason\n        lastAt\n      }\n      waiting {\n        rowCount\n        oldestAt\n      }\n    }\n  }\n  selfRunningLoop {\n    patchId\n    cableId\n    keeperName\n  }\n}\n"
   }
 };
 })();

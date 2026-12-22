@@ -1907,12 +1907,13 @@ let rejected_table content =
   in
   Option.value (read ()) ~default:Table_unreadable
 
-let outside_text_rules ~config_root =
+let read_with_rules ~config_root =
   let open Outside_text_laws in
   let rejected_rows = ref [] in
   let rejected content = rejected_rows := rejected_table content :: !rejected_rows in
+  let directory = read_patch_dir_with ~config_root ~rejected in
   let source =
-    match read_patch_dir_with ~config_root ~rejected with
+    match directory with
     | Error _ -> Folder_unreadable
     | Ok { invalid_files = _ :: _; _ } -> Folder_unreadable
     | Ok { invalid_files = []; parsed; unreadable_ids } ->
@@ -1930,10 +1931,11 @@ let outside_text_rules ~config_root =
           in
           Folder_files (List.rev_append !rejected_rows (List.map table parsed))
   in
-  read_rules source
+  directory, read_rules source
 
-let scan_dir ~config_root =
-  match read_patch_dir ~config_root with
+let outside_text_rules ~config_root = snd (read_with_rules ~config_root)
+
+let scan_read = function
   | Error dir_error -> { active_patches = []; refused_patches = [ dir_error ] }
   | Ok { parsed = sorted_docs; invalid_files; unreadable_ids } ->
       let enabled_edges =
@@ -2005,6 +2007,12 @@ let scan_dir ~config_root =
           sort_refused invalid_files
           @ sort_refused (cycle_refused @ walk_refused @ unreadable_ids);
       }
+
+let scan_dir ~config_root = scan_read (read_patch_dir ~config_root)
+
+let scan_with_rules ~config_root =
+  let directory, rules = read_with_rules ~config_root in
+  scan_read directory, rules
 
 type unproduced_cable = {
   cable_id : string;

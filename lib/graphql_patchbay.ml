@@ -480,6 +480,7 @@ type snapshot_view = {
   goal_throughput : goal_throughput_view;
   goal_producer : Patchbay_goal_producer.stopped option;
   configured_keeper_names : string list;
+  outside_text_readable : bool;
   walk_tool_names : string list;
   walk_memory_names : string list;
   walk_host_keeper_names : string list;
@@ -1614,7 +1615,9 @@ let load_snapshot ~(config : Workspace_utils.config)
         String.compare a.keeper_name b.keeper_name)
       unresolved_rev
   in
-  let patch_docs, refused_patches = scan_patches_dir ~config_root in
+  let scan, rules = Patchbay_toml.scan_with_rules ~config_root in
+  let patch_docs = scan.active_patches in
+  let refused_patches = List.map refused_file_of_patch scan.refused_patches in
   let patches =
     List.map
       (project_patch ~installed ~all_patches:patch_docs ~passages
@@ -1757,6 +1760,10 @@ let load_snapshot ~(config : Workspace_utils.config)
                Patchbay_goal_producer.Unreadable (sanitize detail))
          goal_producer);
     configured_keeper_names = configured_keepers;
+    outside_text_readable =
+      (match rules with
+       | Outside_text_laws.Rules_read _ -> true
+       | Outside_text_laws.Rules_unread -> false);
     walk_tool_names = Patchbay_walks.all_tool_names;
     walk_memory_names = Patchbay_walks.all_memory_names;
     walk_host_keeper_names =
@@ -3472,6 +3479,25 @@ let make_fields (type ctx)
                   None)
         ]
   in
+  let policy_typ =
+    Schema.obj "PatchbayOutsideTextRule"
+      ~fields:
+        [ Schema.field "keeper"
+            ~typ:(Schema.non_null Schema.string)
+            ~args:Arg.[]
+            ~resolve:(fun _ (r : string Outside_text_laws.rule) -> r.rule_keeper)
+        ; Schema.field "writers"
+            ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string)))
+            ~args:Arg.[]
+            ~resolve:(fun _ (r : string Outside_text_laws.rule) ->
+              List.map Outside_text_vocabulary.standing r.rule_writers)
+        ; Schema.field "ask"
+            ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string)))
+            ~args:Arg.[]
+            ~resolve:(fun _ (r : string Outside_text_laws.rule) ->
+              List.map Outside_text_vocabulary.effect_name r.rule_ask)
+        ]
+  in
   (* A walk the patch declares. What its runs did is not read here yet (RFC
      a-patch-cable-runs-a-named-keeper-walk §6 layer 4). *)
   let walk_typ =
@@ -3614,6 +3640,10 @@ let make_fields (type ctx)
             ~typ:(Schema.non_null (Schema.list (Schema.non_null walk_typ)))
             ~args:Arg.[]
             ~resolve:(fun _ (p : patch_view) -> p.walks)
+        ; Schema.field "outsideText"
+            ~typ:(Schema.non_null (Schema.list (Schema.non_null policy_typ)))
+            ~args:Arg.[]
+            ~resolve:(fun _ (p : patch_view) -> p.patch_doc.outside_text)
         ; Schema.field "cables"
             ~typ:(Schema.non_null (Schema.list (Schema.non_null cable_typ)))
             ~args:Arg.[]
@@ -3993,6 +4023,20 @@ let make_fields (type ctx)
             ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string)))
             ~args:Arg.[]
             ~resolve:(fun _ (s : snapshot_view) -> s.configured_keeper_names)
+        ; Schema.field "outsideTextWriters"
+            ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string)))
+            ~args:Arg.[]
+            ~resolve:(fun _ (_ : snapshot_view) ->
+              List.map Outside_text_vocabulary.standing Outside_text_vocabulary.standings)
+        ; Schema.field "outsideTextEffects"
+            ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string)))
+            ~args:Arg.[]
+            ~resolve:(fun _ (_ : snapshot_view) ->
+              List.map Outside_text_vocabulary.effect_name Outside_text_vocabulary.outward_effects)
+        ; Schema.field "outsideTextReadable"
+            ~typ:(Schema.non_null Schema.bool)
+            ~args:Arg.[]
+            ~resolve:(fun _ (s : snapshot_view) -> s.outside_text_readable)
         ; Schema.field "walkToolNames"
             ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string)))
             ~args:Arg.[]

@@ -17,6 +17,7 @@ import { ShellIcon } from '../../shell/icons'
 import { markViewSynced } from '../../core/observer'
 import { currentSessionEpoch, isEpochCurrent, sessionEpoch } from '../../core/auth'
 import { html } from '../../lib/html'
+import { ApprovalRules } from './patchbay-approval-rules'
 import { Webhook, Zap } from 'lucide-react'
 import {
   fetchLaneAddonWebhooks,
@@ -5682,6 +5683,19 @@ export function PatchbayRack(input: PatchbayRackProps) {
 
       ${shelfLoop !== null && draft !== null && html`
         <${LoopNotice} patch=${draft} steps=${shelfLoop} groupNameById=${groupNameById} />
+      `}
+
+      ${!inWalkthrough && draft && snapshot?.outsideTextPolicy && html`
+        <${ApprovalRules}
+          key=${draft.id}
+          rules=${draft.outsideText ?? []}
+          policy=${snapshot.outsideTextPolicy}
+          keepers=${snapshot.configuredKeeperNames ?? []}
+          enabled=${draft.enabled}
+          editable=${props.isAdmin && !shapeLocked && !draft.owned}
+          onChange=${(outsideText: PatchbayPatch['outsideText']) =>
+            mutateDraft((prev) => ({ ...prev, outsideText }))}
+        />
       `}
 
       ${showToml && draft !== null && html`

@@ -367,6 +367,21 @@ let resolve_runtime_and_posture ~keeper_name ~declared =
     select None (candidate_ids ~keeper_name route)
 ;;
 
+(* A save should depend on the runnable client, not the state of the skill
+   catalogue or whether a tool is currently attached to the rack. *)
+let approval_posture ~base_path ~keeper_name =
+  let ( let* ) = Result.bind in
+  let* profile =
+    Keeper_types_profile.load_keeper_profile_defaults_result_for_base_path ~base_path keeper_name
+    |> Result.map_error Keeper_types_profile.keeper_toml_load_error_to_string
+  in
+  let* _, _, posture =
+    resolve_runtime_and_posture ~keeper_name ~declared:profile.native_tool_posture
+    |> Result.map_error snd
+  in
+  Ok (Option.value posture ~default:Runtime_native_tools.Native_none)
+;;
+
 let runtime_tool_delivery (runtime : Runtime_instance.t) =
   match runtime.execution with
   | Runtime_execution.Codex_app_server _ -> Tools_delivered

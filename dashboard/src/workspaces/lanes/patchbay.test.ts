@@ -7800,6 +7800,7 @@ describe('defaultPatchbayTransport (Relay artifacts + schema.graphql contract)',
                       branches: [{ branch: 'ok', whenFilter: 'verdict:approved' }],
                     },
                   ],
+                  outsideText: [{ keeper: 'b-1', writers: ['guest', 'web'], ask: ['runs_code'] }],
                   walks: [
                     {
                       id: 'imp-guest',
@@ -7852,6 +7853,7 @@ describe('defaultPatchbayTransport (Relay artifacts + schema.graphql contract)',
                       branches: [],
                     },
                   ],
+                  outsideText: [],
                   walks: [],
                   cables: [
                     {
@@ -7886,6 +7888,7 @@ describe('defaultPatchbayTransport (Relay artifacts + schema.graphql contract)',
                     layout: null,
                     toml: '[patch]\nname = "만들고 검수하기"\n',
                     utilities: [],
+                    outsideText: [],
                     walks: [],
                     cables: [
                       {
@@ -7949,6 +7952,9 @@ describe('defaultPatchbayTransport (Relay artifacts + schema.graphql contract)',
               },
               passageRecord: { readError: null, unreadQueues: [], oldestAt: null, unreadableLineCount: 0 },
               configuredKeeperNames: ['b-1', 'b-2', 'stray'],
+              outsideTextWriters: ['guest', 'web'],
+              outsideTextEffects: ['runs_code'],
+              outsideTextReadable: true,
               walkToolNames: ['masc_web_search'],
               walkMemoryNames: ['none', 'digest'],
               walkHostKeeperNames: ['b-1'],
@@ -7971,6 +7977,13 @@ describe('defaultPatchbayTransport (Relay artifacts + schema.graphql contract)',
       [[], []],
     ])
     // The editor does not edit walks either; it reads them to write them back.
+    expect(res.value.outsideTextPolicy).toEqual({
+      writers: ['guest', 'web'], effects: ['runs_code'], readable: true,
+    })
+    const [protectedPatch] = res.value.patches
+    expect(protectedPatch!.outsideText).toEqual([{ keeper: 'b-1', writers: ['guest', 'web'], ask: ['runs_code'] }])
+    expect(renderPatchToml({ ...protectedPatch!, name: 'Renamed' }))
+      .toContain('[[outside_text]]\nkeeper = "b-1"\nwriters = ["guest", "web"]\nask = ["runs_code"]')
     expect(res.value.patches.map((p) => p.walks)).toEqual([
       [
         {
@@ -8289,6 +8302,7 @@ describe('defaultPatchbayTransport (Relay artifacts + schema.graphql contract)',
                   },
                   toml: '[patch]\nname = "Draft 1"\n',
                   utilities: [],
+                  outsideText: [],
                   walks: [],
                   cables: [],
                 },
@@ -8380,6 +8394,7 @@ describe('defaultPatchbayTransport (Relay artifacts + schema.graphql contract)',
           },
           toml: '[patch]\nname = "Draft 1"\n',
           utilities: [],
+          outsideText: [],
           walks: [],
           cables: [],
         },

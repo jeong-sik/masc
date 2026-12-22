@@ -179,6 +179,13 @@ val trial :
     and the settings of that call alone, with the step in an order of its own.
     A refusal names that order. *)
 
-val connect : content:string -> Runtime_schema.config -> connection -> (plan, refusal list) result
-(** The account as the last to answer for its service, so every order that
-    calls the service calls it too. [undo] disconnects it. *)
+val connect :
+  content:string ->
+  Runtime_schema.config ->
+  (Runtime_schema.config -> (connection, refusal list) result) list ->
+  change list ->
+  (plan * Runtime_schema.provider list, refusal list) result
+(** {!plan} with accounts to connect first, one after another. Each is made
+    from the settings as the one before it left them, and answers last for its
+    service, so every order that calls the service calls it too. [undo]
+    disconnects them. *)

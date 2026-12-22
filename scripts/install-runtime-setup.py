@@ -1,21 +1,19 @@
 #!/usr/bin/env python3
-"""Select runtime connections and validate them before publishing together.
+"""The screens of `masc setup`: a workspace, its models, a sandbox, the Patchbay.
 
-Python 3.8 stdlib only. --spec names a JSON file, never a credential value.
-The wizard requires real response/tool verification; --spec stays offline unless
---verify is supplied. Offline configuration validation is not inference proof.
+Python 3.8 stdlib only: a release carries this file inside the binary. It asks
+and shows; what it reads and changes goes through commands of that binary.
 """
 import argparse
+import contextlib
 from dataclasses import dataclass
+from functools import partial
 import getpass
 import json
-import math
 import os
 from pathlib import Path
-import re
 import select
 import shutil
-import stat
 import sys
 import subprocess
 import tempfile
@@ -23,33 +21,20 @@ import termios
 import time
 import tty
 from urllib.parse import urlsplit
-from urllib.error import URLError
-
-CHOICES = {
-    'ollama': ('ollama-http', None),
-    'llama_cpp': ('openai-compatible-http', None),
-    'vllm': ('openai-compatible-http', None),
-    'openai_compatible': ('openai-compatible-http', None),
-    'messages': ('messages-http', None),
-    'gemini': ('gemini-http', None),
-    'vertex_gemini': ('vertex-gemini', None),
-    'claude_code': ('claude-code', 'claude'),
-    'codex': ('codex-app-server', 'codex'),
-    'mistral_vibe': ('acp', 'vibe-acp'),
-    'kimi_acp': ('acp', 'kimi'),
-    'antigravity_acp': ('acp', 'agy'),
-}
 
 
 class SetupError(Exception):
     pass
 
 
-class VerificationError(SetupError):
-    def __init__(self, runtime_id, failure=None):
-        self.runtime_id = runtime_id
-        self.failure = failure if isinstance(failure, dict) else {}
-        super().__init__('The selected model did not pass response and tool verification. Configuration was preserved.')
+class Refused(SetupError):
+    """One choice could not be carried out, and the screen asks again.
+
+    `absent` names the variables and logins that were not where they were looked for.
+    """
+    def __init__(self, message, absent=()):
+        super().__init__(message)
+        self.absent = set(absent)
 
 
 def color_enabled():
@@ -70,402 +55,61 @@ def paint(value, style):
     return '\x1b[{}m{}\x1b[0m'.format(STYLES[style], value)
 
 
-# The binary's verification codes are a closed set (runtime_verification.ml);
-# this table only chooses how each is shown. Temporary causes are yellow and
-# say so, so a busy provider is never mistaken for a broken configuration.
-# A spent quota or a rate limit never fails a save: MASC publishes that
-# runtime unmeasured and the receipt names it (unmeasured_runtimes).
-FAILURE_CAUSES = {
-    'provider_overloaded': ('Provider busy (temporary)', 'warn',
-                            'The provider side failed. Retry shortly, or exclude this connection for now.'),
-    'timed_out': ('No answer in time (often temporary)', 'warn',
-                  'Retry once; if it keeps timing out, check the endpoint or pick a smaller model.'),
-    'provider_unreachable': ('Network: provider unreachable', 'warn',
-                             'Check the endpoint URL, proxy and network, then retry.'),
-    'model_not_found': ('Model not found', 'fail',
-                        'Check the model name against the endpoint\'s model list, then choose connections again.'),
-    'provider_auth_refused': ('Credential refused', 'fail',
-                              'Check the API key variable or sign in again, then retry.'),
-    'key_refused': ('API key refused', 'fail',
-                    'The provider answered 401 to the key of this account. '
-                    'Give it a key the provider takes, then retry.'),
-    'missing_credential': ('Credential missing', 'fail',
-                           'Export the named variable in the shell that runs MASC, then retry.'),
-    'invalid_credential': ('Credential unusable', 'fail',
-                           'Fix or replace the declared credential, then retry.'),
-    'client_not_authenticated': ('Not signed in', 'fail',
-                                 'Sign in with the official CLI (offered below), then retry.'),
-    'client_not_started': ('Client not installed or not starting', 'fail',
-                           'Install the official CLI or fix its path, then retry.'),
-}
+# How much of a program's output is read at once.
+PIPE_READ = 65536
 
 
-def failure_cause(failure):
-    return FAILURE_CAUSES.get(failure.get('code'),
-                              # An unlisted code (provider_rejected among them)
-                              # may still come from a limit this side cannot see.
-                              ('Model check failed', 'fail', None))
+def run_masc(argv, request='', waiting=None, on_line=None):
+    """Run a command of `masc`. Its exit code, its lines, and the last thing it said of an error.
 
-
-def print_verification_reason(failure):
-    # Native verification owns safe fixed diagnostics; never display provider
-    # stderr or HTTP bodies here. The detail line is the official client's own
-    # account of what it looked for (a missing sign-in, a binary that would not
-    # launch), written by the adapter, not by the provider.
-    code = failure.get('code')
-    message = failure.get('message')
-    if model_text(code) and model_text(message):
-        label, style, _ = failure_cause(failure)
-        print(paint('[' + label + '] ', style) + terminal_text(code) + ': ' + terminal_text(message),
-              file=sys.stderr)
-    detail = failure.get('detail')
-    if model_text(detail):
-        print(paint('  ' + terminal_text(detail), 'hint'), file=sys.stderr)
-
-
-def print_verification_next_step(failure):
-    _, style, step = failure_cause(failure)
-    if step:
-        print(paint('Next: ', style) + step, file=sys.stderr)
-
-
-def run_with_elapsed(argv, label):
-    """Run a child whose work can take a while, showing that it is alive.
-
-    Provider checks wait on remote models; without a visible clock a slow or
-    throttled provider looks exactly like a hung installer. Off a terminal the
-    child runs exactly as before."""
+    The request goes in on a private pipe, since it can hold a key. `on_line`
+    gets each line as soon as it is there. `waiting` says what is waited for,
+    and a terminal shows it with a clock: without one a slow provider looks
+    exactly like setup that hangs.
+    """
     # NO_COLOR removes color, not the clock: the line is shown on any terminal
     # that can redraw it, and paint() alone decides on color.
-    if not label or not sys.stderr.isatty() or os.environ.get('TERM') == 'dumb':
-        return subprocess.run(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-    started = time.monotonic()
-    with subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as process:
+    clock = waiting is not None and sys.stderr.isatty() and os.environ.get('TERM') != 'dumb'
+    started, lines, rest, chunk = time.monotonic(), [], b'', None
+
+    def erase():
+        if clock:
+            print('\r\x1b[2K', end='', file=sys.stderr, flush=True)
+
+    with tempfile.TemporaryFile() as errors, subprocess.Popen(
+            argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=errors) as process:
         try:
-            while True:
-                try:
-                    stdout, stderr = process.communicate(timeout=1)
-                    break
-                except subprocess.TimeoutExpired:
-                    elapsed = int(time.monotonic() - started)
-                    print('\r\x1b[2K' + paint('… ' + label, 'info') +
-                          paint(' {}s · Ctrl-C stops and keeps the previous configuration'.format(elapsed), 'hint'),
-                          end='', file=sys.stderr, flush=True)
+            # A command that stops before it reads says why on its own.
+            with contextlib.suppress(BrokenPipeError), process.stdin:
+                process.stdin.write(request.encode())
+            output = process.stdout.fileno()
+            while chunk != b'':
+                if not select.select([output], [], [], 1)[0]:
+                    if clock:
+                        print('\r\x1b[2K' + paint('… ' + terminal_text(waiting()), 'info')
+                              + paint('  {}s · Ctrl-C stops'.format(int(time.monotonic() - started)), 'hint'),
+                              end='', file=sys.stderr, flush=True)
+                    continue
+                chunk = os.read(output, PIPE_READ)
+                *whole, rest = (rest + (chunk or b'\n')).split(b'\n')
+                for line in filter(None, whole):
+                    erase()
+                    lines.append(line.decode())
+                    if on_line is not None:
+                        on_line(lines[-1])
         except BaseException:
             process.kill()
-            process.wait()
             raise
         finally:
-            print('\r\x1b[2K', end='', file=sys.stderr, flush=True)
-    return subprocess.CompletedProcess(argv, process.returncode, stdout, stderr)
-
-
-def native_setup_command(binary, command, payload=None, arguments=(), progress=None):
-    # The compiled renderer is the only identity authority. This helper handles
-    # terminal interaction and private IPC; it never renders or edits TOML.
-    if not binary:
-        raise SetupError('Runtime setup requires the installed MASC executable')
-    with tempfile.TemporaryDirectory(prefix='masc-setup-request-') as directory:
-        argv = [str(binary), command] + list(arguments)
-        if payload is not None:
-            path = Path(directory) / 'request.json'
-            atomic_write(path, json.dumps(payload, ensure_ascii=False, allow_nan=False).encode(), 0o600)
-            argv += ['--spec' if command == 'runtime-setup-render' else '--request', str(path)]
-        result = run_with_elapsed(argv, progress)
-    try:
-        receipt = json.loads(result.stdout)
-    except (TypeError, ValueError):
-        raise SetupError('MASC did not return a setup result. Inspect the workspace before retrying.')
-    if not isinstance(receipt, dict):
-        raise SetupError('MASC returned an invalid setup result')
-    if result.returncode:
-        if receipt.get('schema') == 'masc.runtime_setup_error.v1':
-            if receipt.get('kind') == 'verification_failed' and model_text(receipt.get('runtime_id')):
-                raise VerificationError(receipt['runtime_id'], receipt.get('failure'))
-            if model_text(receipt.get('error')):
-                raise SetupError(receipt['error'])
-            # The kind is one of the binary's fixed names, so it is safe to show
-            # even when the sentence beside it is not; without it the operator
-            # could not tell a killed verification from a locked workspace.
-            if model_text(receipt.get('kind')):
-                raise SetupError('Runtime setup did not finish ({}). Inspect the workspace before retrying.'
-                                 .format(terminal_text(receipt['kind'])))
-        raise SetupError('Runtime setup did not finish (exit {}). Inspect the workspace before retrying.'
-                         .format(result.returncode))
-    return receipt
-
-
-def render(spec, binary=None, base_path=None):
-    if not isinstance(spec, dict):
-        raise SetupError('spec must be a JSON object')
-    # The installer offers named connections through an API key. The
-    # native parser also serves non-interactive, keyless provider setups.
-    if 'provider_id' in spec and not (spec.get('api_key_env') or spec.get('credential_file')):
-        raise SetupError('a named catalog provider needs api_key_env or an absolute credential_file')
-    rendered = native_setup_command(binary, 'runtime-setup-render', spec,
-        arguments=['--base-path', str(base_path)] if base_path is not None else ())
-    if (not model_text(rendered.get('runtime_id'))
-            or not isinstance(rendered.get('runtime_toml'), str)):
-        raise SetupError('MASC returned an invalid runtime specification')
-    return rendered['runtime_id'], rendered['runtime_toml'].encode()
-
-
-def atomic_write(path, content, mode):
-    fd, temporary = tempfile.mkstemp(prefix='.' + path.name + '-', dir=str(path.parent))
-    try:
-        with os.fdopen(fd, 'wb') as stream:
-            os.fchmod(stream.fileno(), mode)
-            stream.write(content)
-            stream.flush()
-            os.fsync(stream.fileno())
-        os.replace(temporary, str(path))
-    finally:
-        if os.path.exists(temporary):
-            os.unlink(temporary)
-
-
-def configured_inventory(binary, base_path):
-    inventory = native_setup_command(binary, 'runtime-setup-inventory',
-                                     arguments=['--base-path', str(base_path)])
-    if not isinstance(inventory.get('runtimes'), list) or not setup_revision(inventory.get('setup_revision')):
-        raise SetupError('invalid workspace runtime inventory')
-    ids = [row.get('id') for row in inventory['runtimes'] if isinstance(row, dict)]
-    if len(ids) != len(inventory['runtimes']) or not all(model_text(value) for value in ids) or len(set(ids)) != len(ids):
-        raise SetupError('invalid or duplicate workspace runtime identities')
-    return inventory
-
-
-def setup_revision(value):
-    return isinstance(value, str) and re.fullmatch(r'[0-9a-f]{64}', value) is not None
-
-
-def configure(binary, base_path, spec):
-    return configure_many(binary, base_path, [spec])
-
-
-def configure_many(binary, base_path, specs, selected_ids=None, verify=False, default_id=None,
-                   expected_revision=None):
-    if not isinstance(specs, list):
-        raise SetupError('connections must be a list')
-    if selected_ids is not None and (not isinstance(selected_ids, list) or not all(model_text(value) for value in selected_ids)):
-        raise SetupError('runtime_ids must be a list of runtime identifiers')
-    if default_id is not None and not model_text(default_id):
-        raise SetupError('default_runtime_id must be a runtime identifier')
-    if expected_revision is None:
-        expected_revision = configured_inventory(binary, base_path)['setup_revision']
-    if not setup_revision(expected_revision):
-        raise SetupError('Refresh the connection list before saving')
-    rendered = [render(spec, binary, base_path=base_path) for spec in specs]
-    selected = list(dict.fromkeys(selected_ids if selected_ids is not None else [row[0] for row in rendered]))
-    if not selected:
-        raise SetupError('select at least one runtime')
-    default_id = selected[0] if default_id is None else default_id
-    if default_id not in selected:
-        raise SetupError('the default must be one of the selected runtimes')
-    selected = [default_id] + [value for value in selected if value != default_id]
-    result = native_setup_command(binary, 'runtime-setup-batch', dict(
-        connections=specs, runtime_ids=selected, default_runtime_id=default_id,
-        expected_revision=expected_revision, verify=verify), arguments=['--base-path', str(base_path)],
-        progress='Checking each model with a real reply and a harmless tool call' if verify else None)
-    unmeasured = unmeasured_runtimes(result, selected) if verify else None
-    kept = kept_runtimes(result, selected) if verify else None
-    if (result.get('runtime_id') != default_id or result.get('runtime_ids') != selected
-            or result.get('configured') is not True or result.get('validation') != 'passed'
-            or (result.get('readiness') != ('verified' if verify else 'not_probed')
-                and unmeasured is None and kept is None)
-            or (('unverified' in result or 'not_rechecked' in result) and unmeasured is None and kept is None)):
-        raise SetupError('MASC did not confirm the selected configuration. Inspect the workspace before retrying.')
-    commit = result.get('commit')
-    if not isinstance(commit, dict) or commit.get('durability') not in ('durable', 'unconfirmed'):
-        raise SetupError('MASC did not report configuration durability. Inspect the workspace before retrying.')
-    if commit['durability'] == 'unconfirmed':
-        print(paint('! Configuration is visible, but disk durability is unconfirmed. ', 'warn')
-              + 'Do not repeat setup; inspect the workspace storage before restarting.', file=sys.stderr)
-    warnings = commit.get('warnings')
-    if not isinstance(warnings, list) or any(not isinstance(row, dict) or row.get('code') != 'runtime_config_lock_release_unconfirmed' for row in warnings):
-        raise SetupError('MASC did not report readable configuration lock warnings. Inspect the workspace before retrying.')
-    if warnings:
-        print(paint('! Configuration is saved, but configuration lock release is unconfirmed. ', 'warn')
-              + 'Do not repeat setup; inspect the server lock state.', file=sys.stderr)
-    if kept is not None:
-        print(paint('! Saved without checking these again: ', 'warn') + ', '.join(terminal_text(name) for name in kept[0])
-              + '. They stay as they were.', file=sys.stderr)
-    for row in unmeasured or (kept[1] if kept is not None else []):
-        print(paint('! Saved without the response and tool check: ', 'warn') + terminal_text(row['runtime_id'])
-              + ' (' + terminal_text(row['code']) + '). The provider declined the check for the account\'s usage.',
-              file=sys.stderr)
-    return result
-
-
-def kept_runtimes(result, selected):
-    # The selected runtimes the save left uncalled (already bound, not first in
-    # the chain) with any that were called and declined for the account's
-    # usage. None unless the receipt says so in a form this script can read.
-    # Nothing here says the kept runtimes ever passed a check.
-    kept, rows = result.get('not_rechecked'), result.get('unverified')
-    if (result.get('readiness') != 'partly_checked' or not isinstance(kept, list) or not kept
-            or not all(isinstance(name, str) and name in selected for name in kept)
-            or not isinstance(rows, list)
-            or not all(isinstance(row, dict) and row.get('runtime_id') in selected and model_text(row.get('code'))
-                       for row in rows)):
-        return None
-    return kept, rows
-
-
-def unmeasured_runtimes(result, selected):
-    # The runtimes MASC published even though their provider declined the check
-    # for the account's usage (a spent quota or a rate limit). None when the
-    # receipt does not say so in a form this script can read.
-    rows = result.get('unverified')
-    if (result.get('readiness') != 'usage_limited' or not isinstance(rows, list) or not rows
-            or not all(isinstance(row, dict) and row.get('runtime_id') in selected and model_text(row.get('code'))
-                       for row in rows)):
-        return None
-    return rows
-
-
-def catalog_models(binary, choice):
-    client = OFFICIAL_CLIENTS.get(choice)
-    if not binary or client is None:
-        return []
-    result = subprocess.run([binary, 'runtime-model-list', client], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-    if result.returncode:
-        return []
-    try:
-        rows = json.loads(result.stdout)['models']
-        if not isinstance(rows, list):
-            return []
-        suggestions = []
-        for row in rows:
-            if (not isinstance(row, dict) or not model_text(row.get('id'))
-                    or not positive_integer(row.get('max_context'))):
-                continue
-            model = dict(id=row['id'], context=row['max_context'],
-                         label=row['label'] if model_text(row.get('label')) else row['id'],
-                         api_name=row.get('api_name') or row['id'],
-                         reasoning_effort=row.get('reasoning_effort'),
-                         supports_image_input=row.get('supports_image_input'),
-                         release=row.get('release'))
-            if is_acp(choice):
-                # The binding ID is a menu selection, never a wire model.
-                if (not model_text(row.get('api_name')) or type(row.get('supports_tools')) is not bool
-                        or type(row.get('supports_streaming')) is not bool):
-                    continue
-                model.update(supports_tools=row['supports_tools'], supports_streaming=row['supports_streaming'],
-                             wizard_default=row.get('wizard_default') is True)
-            suggestions.append(model)
-        return suggestions
-    except (ValueError, KeyError, TypeError):
-        return []
-
-
-def client_catalog_models(binary, choice):
-    rows = catalog_models(binary, choice)
-    label = 'Installed MASC runtime bindings' if is_acp(choice) else 'MASC model catalog'
-    origin = (label + ' (suggestions; model response is not yet verified)' if rows
-              else 'Model list unavailable. Refresh or select a configured model.')
-    return rows, origin
-
-
-def provider_catalog_models(binary, provider_id):
-    """Curated rows for a named catalog provider, from the installed binary."""
-    result = subprocess.run([binary, 'runtime-model-list', '--provider', provider_id],
-                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-    if result.returncode:
-        # A failed catalog read must not masquerade as "no curated models":
-        # every later pick would be refused with a message about the catalog
-        # instead of the actual failure.
-        raise SetupError('runtime-model-list --provider ' + provider_id + ' failed: '
-                         + (result.stderr.strip() or 'no diagnostics'))
-    try:
-        rows = json.loads(result.stdout)['models']
-    except (ValueError, KeyError, TypeError):
-        raise SetupError('runtime-model-list --provider ' + provider_id + ' returned an unreadable catalog')
-    if not isinstance(rows, list):
-        raise SetupError('runtime-model-list --provider ' + provider_id + ' returned an unreadable catalog')
-    return [row for row in rows if isinstance(row, dict) and model_text(row.get('id'))]
+            erase()
+        process.wait()
+        errors.seek(0)
+        said = errors.read().decode('utf-8', 'replace').split('\n')
+    return process.returncode, lines, next((line for line in reversed(said) if line.strip()), '')
 
 
 def positive_integer(value):
     return type(value) is int and value > 0
-
-
-def model_text(value):
-    return isinstance(value, str) and bool(value) and value == value.strip() and all(ord(c) >= 32 and ord(c) != 127 for c in value)
-
-
-def select_model(binary, choice, endpoint='', api_key_env='', timeout=10):
-    def ask(label):
-        print('? ' + label + ': ', end='', file=sys.stderr, flush=True)
-        answer = sys.stdin.readline()
-        if not answer or answer.strip().lower() == 'q':
-            raise SetupError('model setup cancelled; run the installer again when you have the model settings')
-        return answer.strip()
-    # CLI clients answer only through the binary's client catalog; an empty
-    # catalog offers nothing to guess from. HTTP connections use the native
-    # discovery command, which owns the wire formats.
-    if choice in OFFICIAL_CLIENTS:
-        models, origin = client_catalog_models(binary, choice)
-    else:
-        source = dict(choice=choice)
-        if endpoint:
-            source['endpoint'] = endpoint
-        if api_key_env:
-            source['api_key_env'] = api_key_env
-        models, origin = native_discover_models(binary, source, timeout)
-    print('\n' + origin, file=sys.stderr)
-    for index, item in enumerate(models, 1):
-        print('  {}) {} — ID: {}'.format(index, item['label'] if model_text(item['label']) else item['id'], item['id']), file=sys.stderr)
-    print('Choose a listed number or paste an exact model ID.' +
-          ' Enter q to cancel; do not guess a model name.', file=sys.stderr)
-    selected = None
-    while True:
-        answer = ask('Model number or exact ID' if models else 'Exact model ID from your runtime')
-        if answer.isascii() and answer.isdigit() and models:
-            index = int(answer)
-            if 1 <= index <= len(models):
-                selected = models[index - 1]
-                model = selected['id']
-                break
-            print('Choose one of the displayed numbers, or paste a model ID.', file=sys.stderr)
-        elif model_text(answer):
-            model = answer
-            selected = next((item for item in models if item['id'] == model), None)
-            break
-        else:
-            print('Enter a model ID or a listed number; blank input cannot choose a model.', file=sys.stderr)
-    context = selected['context'] if selected else None
-    context_source = origin if context else None
-    if context is None and choice == 'claude_code':
-        result = subprocess.run([binary, 'runtime-model-info', model, '--client', OFFICIAL_CLIENTS[choice]], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-        if result.returncode == 0:
-            try:
-                info = json.loads(result.stdout)
-                if info.get('model') == model and positive_integer(info.get('max_context')):
-                    context, context_source = info['max_context'], 'MASC model catalog'
-            except (ValueError, AttributeError):
-                pass
-    if context is not None:
-        print('Context window: {:,} tokens — from {}. No number to enter.'.format(context, context_source), file=sys.stderr)
-    else:
-        print('Context window means the amount of text the model can keep in one request, measured in tokens.', file=sys.stderr)
-        print('Use the configured server limit (llama.cpp --ctx-size, vLLM --max-model-len), or the model limit documented by your CLI/provider.', file=sys.stderr)
-        print('Do not guess. For input format only: a documented 8,192-token limit is entered as 8192. Enter q if you do not know the limit.', file=sys.stderr)
-        while context is None:
-            answer = ask('Documented/configured context limit in tokens (digits only; q to cancel)')
-            if answer.isascii() and answer.isdigit() and int(answer) > 0:
-                context = int(answer)
-            else:
-                print('Enter the documented token count using digits greater than zero, without commas or units; or q to cancel.', file=sys.stderr)
-    api_model = (selected.get('api_name') or model) if selected else model
-    result = dict(model=api_model, max_context=context)
-    if selected and is_acp(choice):
-        result.update(acp_capabilities(selected))
-    if selected and isinstance(selected.get('reasoning_effort'), str):
-        result['reasoning_effort'] = selected['reasoning_effort']
-    if selected and type(selected.get('supports_image_input')) is bool:
-        result['supports_image_input'] = selected['supports_image_input']
-    return result
 
 
 def terminal_text(value):
@@ -481,27 +125,31 @@ def ask_text(label):
     return answer.strip()
 
 
-def pick(title, labels, multiple=False):
+def pick(title, labels, multiple=False, marked=(), actions=()):
     """TTY arrows/Space picker with type-to-filter; numbered input for accessible/scripted terminals.
 
-    A multiple pick returns the row under the cursor when nothing is marked,
-    because a caller that cannot act on "nothing" would otherwise get no
-    answer.
+    A multiple pick starts with the `marked` rows marked, and returns the marked
+    rows. With none marked it returns the row under the cursor, because a caller
+    that cannot act on "nothing" would otherwise get no answer. The rows of
+    `actions` take no mark: choosing one returns it beside the marked rows.
     """
     if not labels:
         raise SetupError('there are no options to select')
-    selected = set()
+    selected = set(marked)
     current = 0
     interactive = sys.stdin.isatty() and sys.stderr.isatty() and os.environ.get('TERM') != 'dumb'
     if not interactive:
         print('\n' + paint(terminal_text(title), 'title'), file=sys.stderr)
-        for index, label in enumerate(labels, 1):
-            print('  {}) {}'.format(index, terminal_text(label)), file=sys.stderr)
+        for index, label in enumerate(labels):
+            mark = '' if not multiple else '    ' if index in actions else '[x] ' if index in selected else '[ ] '
+            print('  {}) {}{}'.format(index + 1, mark, terminal_text(label)), file=sys.stderr)
         while True:
-            prompt = 'Numbers separated by commas; Enter selects option 1; q cancels' if multiple else 'Number; Enter selects {}'.format(current + 1)
+            prompt = ('Number; Enter selects {}'.format(current + 1) if not multiple
+                      else 'Numbers separated by commas; Enter takes ' + ('what is marked' if selected else 'option 1')
+                      + '; q cancels')
             answer = ask_text(prompt)
             if not answer:
-                return [current]
+                return sorted(selected) or [current]
             parts = answer.split(',')
             if all(part.strip().isascii() and part.strip().isdigit() for part in parts):
                 indexes = list(dict.fromkeys(int(part.strip()) - 1 for part in parts))
@@ -530,7 +178,7 @@ def pick(title, labels, multiple=False):
             start = min(max(0, position - count + 1), max(0, len(visible) - count))
             if drawn:
                 print('\x1b[{}A'.format(drawn), end='', file=sys.stderr)
-            hint = ('↑/↓ move · Space mark several · Enter choose · type to filter · Esc clears · Ctrl-C cancels' if multiple
+            hint = ('↑/↓ move · Space marks · Enter goes on · type to filter · Esc clears · Ctrl-C cancels' if multiple
                     else '↑/↓ move · Enter select · type to filter · Esc clears · Ctrl-C cancels')
             # Styles wrap whole rows, after truncation, so an escape sequence
             # is never cut and the row text stays one searchable run.
@@ -538,14 +186,14 @@ def pick(title, labels, multiple=False):
                      ('Filter: ' + text_query, None if text_query else 'hint')]
             for slot in range(start, min(len(visible), start + count)):
                 index = visible[slot]
-                marker = '[x]' if index in selected else '[ ]'
+                marker = '   ' if index in actions else '[x]' if index in selected else '[ ]'
                 style = 'current' if index == current else 'ok' if index in selected else None
                 lines.append((('› ' if index == current else '  ') + (marker + ' ' if multiple else '') +
                               terminal_text(labels[index]), style))
             if not visible:
                 footer = ('no matches', 'warn')
             elif multiple:
-                footer = ('{} selected · {}/{} shown'.format(len(selected), len(visible), len(labels)), 'hint')
+                footer = ('{} marked · {}/{} shown'.format(len(selected), len(visible), len(labels)), 'hint')
             else:
                 footer = ('{}/{} shown'.format(len(visible), len(labels)), 'hint')
             lines.append(footer)
@@ -595,7 +243,7 @@ def pick(title, labels, multiple=False):
                 if len(visible) > 1:
                     current = visible[(position + move) % len(visible)]
             elif multiple and key == b' ':
-                if current in visible:
+                if current in visible and current not in actions:
                     selected.symmetric_difference_update([current])
             elif key in (b'\r', b'\n'):
                 # An empty filter must not hand back a row the operator cannot
@@ -604,9 +252,9 @@ def pick(title, labels, multiple=False):
                     continue
                 if not multiple:
                     return [current]
-                if selected:
-                    return sorted(selected)
-                return [current]
+                if current in actions:
+                    return sorted(selected) + [current]
+                return sorted(selected) or [current]
             elif key == b'\x7f':
                 if query:
                     query.pop()
@@ -622,222 +270,6 @@ def pick(title, labels, multiple=False):
         raise SetupError('setup cancelled; existing connections were preserved')
     finally:
         termios.tcsetattr(fd, termios.TCSADRAIN, original)
-
-
-PROTOCOL_CHOICES = {
-    'ollama-http': 'ollama',
-    'openai-compatible-http': 'openai_compatible',
-    'messages-http': 'messages',
-    'gemini-http': 'gemini',
-    'vertex-gemini': 'vertex_gemini',
-    'claude-code': 'claude_code',
-    'codex-app-server': 'codex',
-}
-
-# Official CLI clients, by the name `masc prerequisite-actions` and
-# `masc runtime-client-path` take.
-OFFICIAL_CLIENTS = {
-    'claude_code': 'claude-code',
-    'codex': 'codex',
-    'mistral_vibe': 'mistral-vibe',
-    'kimi_acp': 'kimi-code',
-    'antigravity_acp': 'antigravity',
-}
-
-
-def is_acp(choice):
-    return choice in CHOICES and CHOICES[choice][0] == 'acp'
-
-
-def acp_capabilities(model):
-    if model.get('supports_tools') is not True or type(model.get('supports_streaming')) is not bool:
-        raise SetupError('Select an ACP model that declares tool support and streaming capability')
-    return dict(tools=True, streaming=model['supports_streaming'])
-
-
-def inventory_choice(row):
-    """Use the native choice. A protocol alone cannot identify an ACP driver."""
-    if 'setup_choice' in row:
-        choice = row['setup_choice']
-        if isinstance(choice, str) and choice in CHOICES and CHOICES[choice][0] == row.get('protocol'):
-            return choice
-        return None
-    return PROTOCOL_CHOICES.get(row.get('protocol'))
-
-
-def official_client_info(binary, choice, command):
-    """Where the client for `choice` runs from, or None when it is nowhere.
-
-    Asked of `masc runtime-client-path`, which answers with the path the
-    runtime will spawn: on PATH as the shell finds it, else in the vendor
-    installer's directory for the client's own name. The wizard does not look
-    for a client itself, so what it lists, what it lets the operator select
-    and what the runtime then starts cannot disagree (#37747).
-    """
-    client = OFFICIAL_CLIENTS.get(choice)
-    if client is None or not command:
-        return None
-    result = subprocess.run([str(binary), 'runtime-client-path', '--client', client, '--command', command],
-                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-    try:
-        receipt = json.loads(result.stdout)
-    except (TypeError, ValueError):
-        receipt = None
-    if (result.returncode or not isinstance(receipt, dict)
-            or receipt.get('schema') != 'masc.runtime_client_path.v1'
-            or receipt.get('client') != client or receipt.get('command') != command
-            or 'path' not in receipt):
-        raise SetupError('MASC could not look for the ' + client + ' client. Inspect the installed executable before retrying.')
-    path = receipt['path']
-    if path is None:
-        return None
-    if not isinstance(path, str) or not os.path.isabs(path) or '\0' in path:
-        raise SetupError('MASC returned an invalid official client path')
-    return receipt
-
-
-def official_client_path(binary, choice, command):
-    result = official_client_info(binary, choice, command)
-    return result['path'] if result else None
-
-
-def connection_sources(binary, inventory):
-    sources = []
-    by_provider = {}
-    for row in inventory['runtimes']:
-        source = by_provider.get(row['provider_id'])
-        if source is None:
-            source = dict(provider_id=row['provider_id'], label=row['display_name'],
-                          choice=inventory_choice(row),
-                          endpoint=row.get('endpoint') or '',
-                          command=row.get('command') or '', api_key_env=row.get('api_key_env') or '',
-                          credential_kind=row.get('credential_kind', 'unknown'),
-                          credential_file=row.get('credential_file'),
-                          account_home=row.get('account_home'), provider_kind=row.get('provider_kind'),
-                          request_path=row.get('request_path'),
-                          rows=[])
-            sources.append(source)
-            by_provider[row['provider_id']] = source
-        source['rows'].append(row)
-    for integration in inventory.get('integrations', []):
-        existing = by_provider.get(integration['id'])
-        if existing:
-            existing['origin'] = integration['origin']
-            continue
-        source = dict(provider_id=integration['id'], label=integration['display_name'],
-                      choice=inventory_choice(integration),
-                      endpoint=integration.get('endpoint') or '', command=integration.get('command') or '',
-                      api_key_env=integration.get('api_key_env') or '',
-                      requires_api_key=bool(integration.get('requires_api_key')),
-                      credential_kind=integration.get('credential_kind', 'env' if integration.get('api_key_env') else 'none'),
-                      credential_file=integration.get('credential_file'),
-                      account_home=integration.get('account_home'),
-                      provider_kind=integration.get('provider_kind'), request_path=integration.get('request_path'),
-                      origin=integration['origin'], setup_support=integration['setup_support'], rows=[])
-        # A catalog-advertised new connection carries the provider's own name,
-        # so the wizard renders a named provider instead of an anonymous one.
-        # verification_support absent means an older binary that predates the
-        # field; those rows were always response-tool verified. Catalog rows
-        # state whether a key is needed (requires_api_key) rather than naming
-        # an environment variable, and classify the same either way.
-        if (integration.get('setup_support') == 'new_connection'
-                and integration.get('protocol') in PROTOCOL_CHOICES
-                and (integration.get('api_key_env') or integration.get('requires_api_key'))
-                and integration.get('endpoint')
-                and integration.get('verification_support', 'response_tool') == 'response_tool'):
-            source['catalog_provider'] = dict(declared=integration.get('origin') == 'runtime_config')
-        sources.append(source)
-        by_provider[integration['id']] = source
-    # These are local server connection suggestions, never guessed model IDs.
-    for choice, label, endpoint in [('ollama', 'Ollama on this computer', 'http://localhost:11434'),
-                                     ('llama_cpp', 'llama.cpp on this computer', 'http://localhost:8080/v1')]:
-        if not any(item['endpoint'].rstrip('/') == endpoint for item in sources):
-            sources.append(dict(provider_id=None, label=label, choice=choice, endpoint=endpoint,
-                                command='', api_key_env='', rows=[]))
-    # One observation per executable for this inventory only. Selection
-    # and sign-in look again so an installation or PATH change takes effect.
-    paths = {}
-
-    def locate(choice, command):
-        key = (choice, command)
-        if key not in paths:
-            paths[key] = official_client_path(binary, choice, command)
-        return paths[key]
-
-    for choice, label in [('codex', 'Codex'), ('claude_code', 'Claude Code')]:
-        command = CHOICES[choice][1]
-        if not any(item['choice'] == choice for item in sources) and locate(choice, command):
-            sources.append(dict(provider_id=None, label=label, choice=choice, endpoint='',
-                                command=command, api_key_env='', rows=[]))
-    for source in sources:
-        source['model_release_catalog'] = inventory.get('model_release_catalog')
-        # Where the client runs from, for the list and the fast-setup filter.
-        # A source with no command (an HTTP connection) has no path to find.
-        source['command_path'] = locate(source['choice'], source['command']) if source.get('command') else None
-    return sources
-
-
-def source_label(source):
-    command, endpoint, key = source['command'], source['endpoint'], source['api_key_env']
-    if source.get('setup_support') == 'unsupported':
-        status = 'connection support not available yet'
-    elif source.get('credential_file'):
-        status = 'saved private API key; access will be checked'
-    elif command:
-        status = 'CLI found; sign-in checked after selection' if source.get('command_path') else 'CLI needs installation'
-    elif key:
-        status = 'API key found; account access will be checked' if os.environ.get(key) else 'API key needed; enter it privately after selection'
-    elif source.get('requires_api_key'):
-        status = 'API key needed; enter it privately after selection'
-    else:
-        status = endpoint or 'configured connection'
-    return source['label'] + ' — ' + status
-
-
-class PendingCredentials:
-    """Own new private references until their selected configuration may be committed."""
-    def __init__(self, binary, base_path=None):
-        self.binary = binary
-        self.base_path = base_path
-        self.pending = {}
-
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *exception):
-        for path, identity in self.pending.items():
-            try:
-                info = os.lstat(path)
-                if (info.st_dev, info.st_ino) == identity and stat.S_ISREG(info.st_mode):
-                    os.unlink(path)
-            except FileNotFoundError:
-                pass
-
-    def retain(self, specs):
-        for spec in specs:
-            self.pending.pop(spec.get('credential_file'), None)
-
-    def save(self):
-        if not sys.stdin.isatty():
-            raise SetupError('API keys require the hidden input in an interactive terminal')
-        secret = getpass.getpass('API key (hidden; saved privately): ', stream=sys.stderr)
-        result = subprocess.run([str(self.binary), 'runtime-store-credential'], input=secret,
-                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-        del secret
-        if result.returncode != 0:
-            raise SetupError('The API key could not be stored. Enter one raw key and check your user configuration permissions.')
-        try:
-            receipt = json.loads(result.stdout)
-            path = receipt['credential_file']
-            if receipt.get('schema') != 'masc.private_credential_reference.v1' or not os.path.isabs(path):
-                raise ValueError('invalid reference')
-            info = os.lstat(path)
-            if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o077:
-                raise ValueError('invalid private file')
-        except (KeyError, TypeError, ValueError, OSError):
-            raise SetupError('MASC did not return a valid private credential reference')
-        self.pending[path] = (info.st_dev, info.st_ino)
-        return path
 
 
 class SetupSessionFinished(Exception):
@@ -1094,747 +526,551 @@ def execute_prerequisite(binary, dependency, action_id, workspace_args=(), base_
     return state
 
 
-def select_native_account(source):
-    source = dict(source)
-    configured_home = source.get('account_home')
-    choice = source['choice']
-    home = os.environ.get('HOME', '')
-    # Without HOME there is no server CLI account to offer: Path('') joins to
-    # a relative leaf that would otherwise resolve under the process working
-    # directory and persist as the selected identity.
-    default = configured_home or ({'claude_code': os.environ.get('CLAUDE_CONFIG_DIR') or (str(Path(home) / '.claude') if home else None),
-                'codex': os.environ.get('CODEX_HOME') or (str(Path(home) / '.codex') if home else None)}).get(choice)
-    if default and not Path(default).is_absolute():
-        default = str(Path.cwd() / default)
-    if default is None:
-        account_home = ask_text('Absolute account directory (Claude CLAUDE_CONFIG_DIR, Codex CODEX_HOME)')
-    else:
-        selected = pick(source['label'] + ': select the CLI account',
-                        [('Use the configured CLI account: ' if configured_home else 'Use this server CLI account: ') +
-                         (default or '(unavailable)'),
-                         'Select another account directory'])[0]
-        account_home = default if selected == 0 else ask_text('Absolute account directory (Claude CLAUDE_CONFIG_DIR, Codex CODEX_HOME)')
-    if (not isinstance(account_home, str) or not account_home or '\0' in account_home
-            or account_home.strip() != account_home or not Path(account_home).is_absolute()):
-        raise SetupError('Select an absolute account directory for the official CLI')
-    path = Path(account_home)
+# Step 2. `masc models` finds the accounts of this computer, saves the ones that
+# are chosen and asks them; the screens here only choose.
+MODEL_STEP = '2 · Connect your models'
+
+# The order that Keepers of a new workspace call.
+FIRST_ORDER = 'main'
+
+SOMETHING_ELSE, LATER = 'Connect something else…', 'Later'
+
+BILLING = {'SUBSCRIPTION': 'subscription', 'API_KEY': 'pay per use', 'LOCAL': 'your own hardware'}
+WAY_IN = {'LOGIN': 'sign in here', 'TERMINAL': 'sign in here', 'KEY': 'paste an API key',
+          'ADDRESS': 'type its address', 'OPEN': 'start it first'}
+# What MASC does itself with the models that Keepers call.
+JOBS = {
+    'librarian_exact': 'note what a Keeper is doing',
+    'librarian_memory': 'pick what a Keeper remembers',
+    'workspace_memory_curator': 'tidy the memory every Keeper reads',
+    'verifier_exact': 'check that finished work is done',
+    'hitl_auto_judge': 'decide whether a tool may be used',
+    'board_attention_exact': 'pick which Keeper should see a new post',
+    'candle_appraiser': 'set the reward for finished work',
+}
+
+# What mends an account that gave no answer, and which of them each way in takes.
+SIGN_IN, NEW_KEY, INSTALL = 'sign in', 'new key', 'install'
+MENDS = {'LOGIN': (INSTALL, SIGN_IN), 'TERMINAL': (INSTALL, SIGN_IN), 'KEY': (NEW_KEY,), 'ADDRESS': (), 'OPEN': ()}
+
+NO_TOOLS = 'it answered without using the tool it was given, and a Keeper works with tools'
+# The codes of `masc models check` that a person can do something about, or that
+# read better here than in the words of the binary. Any other keeps those words.
+NO_ANSWER = {
+    'client_not_started': ('not installed, or it does not start', INSTALL),
+    'client_not_authenticated': ('not signed in', SIGN_IN),
+    'missing_credential': ('its key is not on this computer', NEW_KEY),
+    'invalid_credential': ('its key cannot be read', NEW_KEY),
+    'key_refused': ('the key was refused', NEW_KEY),
+    'provider_unreachable': ('it could not be reached', None),
+    'timed_out': ('no answer in time', None),
+    'tool_not_called': (NO_TOOLS, None),
+    'tool_result_not_consumed': (NO_TOOLS, None),
+}
+# The account works, and has used up what it may use for now.
+SPENT = ('quota_exhausted', 'rate_limited')
+
+# The names `masc runtime-account-login` takes the two clients by that keep
+# several logins on one computer.
+ACCOUNT_LOGIN_CLIENTS = {'claude-code': 'claude', 'codex': 'codex'}
+
+
+@dataclass(frozen=True)
+class Choice:
+    """An account for Keepers to call, and the model it is called for."""
+    service: str
+    model: str
+    effort: object = None
+    # How `masc models connect` gets in. None when the workspace has the account.
+    way: object = None
+    account: object = None
+    # The change that describes a model the catalog does not know.
+    described: object = None
+
+    def step(self):
+        step = {'service': self.service, 'model': self.model}
+        return dict(step, effort=self.effort) if self.effort else step
+
+    def is_called_by(self, step):
+        # A step that names its accounts calls no other. A service that Keepers
+        # call already is not called for a second model, unless the person
+        # picked that model by its name.
+        return (step['service'] == self.service
+                and ('accounts' not in step or self.account in step['accounts'])
+                and (self.described is None or step['model'] == self.model))
+
+
+@dataclass(frozen=True)
+class Row:
+    """What is on this computer, as one line of the screen. `take` gives its Choice."""
+    cells: tuple
+    marked: bool
+    take: object
+
+
+def columns(rows):
+    """The rows as lines whose cells line up."""
+    rows = [[terminal_text(cell) for cell in row] for row in rows]
+    widths = [max(map(len, column)) for column in zip(*rows)]
+    return ['   '.join(cell.ljust(width) for cell, width in zip(row, widths)).rstrip() for row in rows]
+
+
+def with_tools(models):
+    """The models a Keeper can work with. One that does not say is asked once it is loaded."""
+    return [model for model in models if model['takes_tools'] is not False]
+
+
+def model_name(step):
+    return ' '.join(filter(None, (step['model'], step.get('effort'))))
+
+
+def ask_key(label):
+    """A key, typed or pasted where it is not shown. It leaves here on a pipe to `masc models connect`."""
+    if not sys.stdin.isatty():
+        raise SetupError('A key is typed at a terminal, where it is not shown. Run masc setup in one.')
     try:
-        # First login creates native state in this selected directory. Create
-        # every missing component privately before handing it to the vendor.
-        for directory in [*reversed(path.parents), path]:
-            try:
-                directory.mkdir(mode=0o700)
-            except FileExistsError:
-                pass
-        if not path.is_dir() or path.stat().st_uid != os.geteuid():
-            raise SetupError('The selected account directory must belong to the current user')
-    except OSError as error:
-        raise SetupError('Could not prepare the selected account directory for first login') from error
-    source['account_home'] = account_home
-    # An omitted account-home already uses this effective native default.
-    # Re-selecting it must retain the existing model bindings and settings.
-    if account_home != default:
-        # A new subscription home cannot inherit the original provider's
-        # API key file, environment variable or sign-in decision.
-        source.update(credential_replaced=True, credential_kind='none',
-                      credential_file=None, api_key_env='')
-        source.pop('official_login', None)
-    return source
+        return getpass.getpass('? ' + label + ': ', stream=sys.stderr).strip()
+    except EOFError:
+        raise SetupError('terminal closed; existing connections were preserved')
 
 
-def prepare_connection(binary, source, credentials):
-    source = dict(source)
-    if source.get('setup_support') == 'unsupported' or source['choice'] is None:
-        raise SetupError(source['label'] + ' is listed for visibility but its setup integration is not available yet')
-    if CHOICES[source['choice']][1] is not None:
-        command = source.get('command') or CHOICES[source['choice']][1]
-        # Looked for again after each installer run, and stored as found: the
-        # runtime spawns this path, and a link stays a link so a client update
-        # that replaces the link's target does not orphan the configuration.
-        path = official_client_path(binary, source['choice'], command)
-        while path is None:
-            client = OFFICIAL_CLIENTS.get(source['choice'])
-            if credentials is None or client is None or not prerequisite_menu(credentials.binary, client):
-                raise SetupError('Install the selected client, then return to connection setup')
-            path = official_client_path(binary, source['choice'], command)
-        # Keep a configured command's spelling; runtime owns executable resolution.
-        source['command'] = command if source.get('origin') == 'runtime_config' else path
-        if is_acp(source['choice']):
-            source.pop('account_home', None)
-            return source
-        return select_native_account(source)
-    if not source['endpoint']:
-        urls = ['http://127.0.0.1:8000/v1', 'http://127.0.0.1:8080/v1']
-        selected = pick('Choose the running local server address', urls + ['Another API URL'])[0]
-        source['endpoint'] = urls[selected] if selected < len(urls) else ask_text('API base URL')
-    has_credential = bool(source.get('credential_file') or (source['api_key_env'] and os.environ.get(source['api_key_env'])))
-    if (source['api_key_env'] or source.get('requires_api_key')) and not has_credential and credentials is not None:
-        action = pick(source['label'] + ': account access', [
-            'Enter an API key now (hidden, saved for future terminals)',
-            'Return to connection selection'])[0]
-        if action:
-            raise SetupError('returned to connection selection')
-        source.update(credential_file=credentials.save(), credential_kind='file', api_key_env='', credential_replaced=True)
-    return source
-
-
-def native_connection_command(binary, command, source, timeout, arguments=()):
-    spec = {key: source[key] for key in ('choice', 'provider_kind', 'endpoint', 'provider_id', 'api_key_env', 'credential_file')
-            if source.get(key)}
-    with tempfile.TemporaryDirectory(prefix='masc-model-discovery-') as directory:
-        path = Path(directory) / 'connection.json'
-        atomic_write(path, json.dumps(spec).encode(), 0o600)
-        return subprocess.run([str(binary), command, '--spec', str(path)] + list(arguments),
-                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=timeout)
-
-
-def native_discover_models(binary, source, timeout):
+def client_program(binary, client):
+    """Where the runtime finds an official client, and the arguments it signs in with."""
+    code, lines, said = run_masc([str(binary), 'runtime-client-path', '--client', client])
     try:
-        result = native_connection_command(binary, 'runtime-discover-models', source, timeout)
-    except subprocess.TimeoutExpired:
-        return [], 'Model list did not answer in time; check the connection and refresh.'
-    if result.returncode:
-        # Native errors are fixed diagnostics; never forward provider bodies.
-        return [], 'Model list unavailable. Check account access, API credit or the running server, then refresh.'
-    try:
-        result = json.loads(result.stdout)
-        if result.get('source') != 'account_or_server_model_list' or result.get('account_availability_verified') is not False:
-            raise ValueError('unsupported observation')
-        models = result['models']
-        if not isinstance(models, list) or not all(isinstance(row, dict) and model_text(row.get('id')) for row in models):
-            raise ValueError('invalid models')
+        receipt = json.loads(''.join(lines))
+        if code or receipt['schema'] != 'masc.runtime_client_path.v1':
+            raise ValueError('invalid receipt')
+        return receipt['path'], receipt['login_args']
     except (KeyError, TypeError, ValueError):
-        raise SetupError('MASC returned an invalid model-list observation')
-    return models, 'Current account/server model list; invocation is checked after selection'
+        raise SetupError('MASC could not look for ' + client + ': ' + said)
 
 
-def native_serving_context(binary, source, model, timeout, load=False):
-    arguments = ['--model', model] + (['--load'] if load else [])
-    if load:
-        print('Loading the selected model and reading its running context… Ctrl-C cancels setup.', file=sys.stderr)
+def serving_context(binary, kind, address, model, key=None):
+    """How much text a model on a server of the person's own takes in one
+    request, and whether it takes tools. None is what the server does not say."""
+    with tempfile.TemporaryDirectory(prefix='masc-setup-') as private:
+        spec = dict(choice=kind, endpoint=address)
+        if key:
+            spec['credential_file'] = str(Path(private) / 'key')
+            Path(spec['credential_file']).touch(mode=0o600)
+            Path(spec['credential_file']).write_text(key)
+        request = Path(private) / 'request.json'
+        request.write_text(json.dumps(spec))
+        code, lines, said = run_masc([str(binary), 'runtime-serving-context', '--spec', str(request),
+                                      '--model', model, '--load'], waiting=lambda: 'Loading ' + model)
+    if code:
+        raise Refused(model + ' could not be loaded. ' + said)
     try:
-        # A cold model load may legitimately outlast an inventory request.
-        # The operator can cancel it; the discovery timeout must not keep
-        # aborting and restarting a large model before it becomes available.
-        result = native_connection_command(binary, 'runtime-serving-context', source, None if load else timeout, arguments)
-    except subprocess.TimeoutExpired:
-        raise SetupError('The selected model is not ready yet. Wait for its server to load it, then refresh.')
-    if result.returncode:
-        raise SetupError('The selected server did not return its serving context. Check its account or server configuration.')
-    try:
-        observation = json.loads(result.stdout)
-        if (not isinstance(observation, dict) or observation.get('model') != model
-                or observation.get('context_source') not in ('running_model', 'configured_model', 'serving_endpoint', 'not_reported')
-                or (observation.get('context') is not None and not positive_integer(observation['context']))
-                or (observation.get('tools') is not None and type(observation['tools']) is not bool)
-                or (observation.get('supports_image_input') is not None
-                    and type(observation['supports_image_input']) is not bool)):
-            raise ValueError('invalid observation')
-    except (TypeError, ValueError):
-        raise SetupError('The native serving-context observation was invalid')
-    return observation
+        observed = json.loads(''.join(lines))
+        return observed['context'], observed['tools']
+    except (KeyError, TypeError, ValueError):
+        raise SetupError('MASC could not read what ' + model + ' takes: ' + said)
 
 
-def refresh_codex_models(binary, source, base_path=None):
-    # The workspace decides whether the operator may start Codex on the
-    # account (masc runtime-codex-models publishes its access for it).
-    arguments = [str(binary), 'runtime-codex-models', '--cli-path', source.get('command') or 'codex']
-    if base_path is not None:
-        arguments += ['--base-path', str(base_path)]
-    if source.get('account_home'):
-        arguments += ['--account-home', source['account_home']]
-    result = subprocess.run(arguments,
-                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-    if result.returncode:
-        raise SetupError('Codex online model refresh unavailable; using cached or bundled metadata.')
-    try:
-        receipt = json.loads(result.stdout)
-        if (not isinstance(receipt, dict) or receipt.get('schema') != 'masc.codex_model_refresh.v1'
-                or receipt.get('source') not in ('isolated_cli_cache', 'cli_list_without_context_cache')
-                or not isinstance(receipt.get('models'), list)):
-            raise ValueError('invalid refresh')
-        rows = receipt['models']
-        for row in rows:
-            # The context member must be present: the wizard projection reads
-            # row['context'] directly, so a missing member would escape this
-            # recovery block as a KeyError instead of a retryable SetupError.
-            if (not isinstance(row, dict) or not model_text(row.get('id')) or not model_text(row.get('label'))
-                    or 'context' not in row
-                    or (row['context'] is not None and not positive_integer(row['context']))):
-                raise ValueError('invalid model')
-        source_text = ('Codex refreshed model list and isolated CLI context cache' if receipt['source'] == 'isolated_cli_cache'
-                       else 'Codex model list without refreshed context; offline or bundled metadata may be in use')
-        return rows, source_text
-    except (ValueError, TypeError, KeyError):
-        raise SetupError('Codex refresh returned invalid metadata; using cached or bundled metadata.')
+class ModelStep:
+    """The models of a workspace while step 2 connects them: what `masc models
+    found` said last, and what each account has answered since."""
 
+    def __init__(self, binary, base_path, port):
+        self.binary = binary
+        self.arguments = ['--base-path', str(base_path), '--port', str(port)]
+        self.answers = {}
+        # The variables and logins a save did not find where it looked.
+        self.absent = set()
+        # The services picked from the list, whose programs may need a sign-in.
+        self.by_hand = set()
+        self.look()
 
-def releases_by_id(source):
-    # Transport compatibility does not establish model publisher identity.
-    publisher = None
-    if source.get('provider_kind') == 'glm':
-        publisher = 'zai'
-    elif not source.get('endpoint') and not source.get('provider_kind'):
-        publisher = {'codex': 'openai', 'claude_code': 'anthropic'}.get(source.get('choice'))
-    catalog = source.get('model_release_catalog')
-    if (not publisher or not isinstance(catalog, dict) or catalog.get('schema') != 'masc.model_release_catalog.v1'
-            or not isinstance(catalog.get('models'), list)):
-        return {}
-    releases = {}
-    for row in catalog['models']:
-        if not isinstance(row, dict) or row.get('publisher') != publisher:
-            continue
-        model_id = row.get('model_id')
-        if isinstance(model_id, str):
-            # Two claims for the same ID are ambiguous even if they agree.
-            releases[model_id] = None if model_id in releases else row.get('release')
-    return releases
+    def models(self, command, request=None, waiting=None, on_answer=None):
+        answers = []
 
+        def read(line):
+            answers.append(json.loads(line))
+            if on_answer is not None:
+                on_answer(answers[-1])
 
-def recently_released(model):
-    evidence = model.get('release')
-    return (isinstance(evidence, dict) and evidence.get('status') == 'official_release'
-            and evidence.get('recency') == 'within_three_calendar_months'
-            and evidence.get('kind') == 'general_availability')
-
-
-def model_choice_label(model):
-    evidence = model.get('release')
-    label = model['label']
-    if model.get('catalog'):
-        if positive_integer(model.get('context')):
-            label += ' · {:,} tokens'.format(model['context'])
-        effort = model['catalog'].get('default_reasoning_effort')
-        if model_text(effort):
-            label += ' · effort ' + effort
-        if model.get('tools') is False or model['catalog'].get('supports_tools') is False:
-            label += ' · no tool support'
-    if model.get('existing'):
-        label += ' — existing connection'
-    if not isinstance(evidence, dict) or evidence.get('status') != 'official_release':
-        return label + ' — release date unknown'
-    released = evidence.get('released_on')
-    kind = {'general_availability': 'released', 'limited_release': 'limited release', 'preview': 'preview'}.get(evidence.get('kind'))
-    if not model_text(released) or not kind:
-        return label + ' — release date unknown'
-    suffix = ' · recent release' if recently_released(model) else ''
-    return label + ' — ' + kind + ' ' + released + suffix
-
-
-def source_models(binary, source, timeout, refresh=False, base_path=None):
-    """One source's model list: discovery belongs to the native runtime;
-    curated catalog rows lead, workspace bindings are matched onto the rest."""
-    choice = source.get('choice')
-    provider_rows = None
-    if refresh and choice == 'codex':
         try:
-            observed, origin = refresh_codex_models(binary, source, base_path)
-        except SetupError as error:
-            observed, fallback = client_catalog_models(binary, choice)
-            origin = str(error) + ' ' + fallback
-    elif choice in OFFICIAL_CLIENTS:
-        observed, origin = client_catalog_models(binary, choice)
-    elif choice in ('gemini', 'vertex_gemini'):
-        gemini_rows = []
-        if binary:
-            if source.get('provider_id'):
-                provider_rows = provider_catalog_models(binary, source['provider_id'])
-                gemini_rows = provider_rows
-            if not gemini_rows and source.get('provider_id') != 'gemini':
-                gemini_rows = provider_catalog_models(binary, 'gemini')
-        observed = [dict(id=row['id'], label=row.get('label') or row['id'],
-                         context=row.get('max_context'),
-                         supports_image_input=row.get('supports_image_input'),
-                         release=row.get('release'))
-                    for row in gemini_rows if isinstance(row, dict) and model_text(row.get('id'))]
-        origin = ('MASC model catalog (suggestions; model response is not yet verified)' if observed
-                  else 'Configured models')
-    else:
-        can_discover = choice and (source.get('credential_kind', 'none') in ('none', 'env') or source.get('credential_file'))
-        observed, origin = native_discover_models(binary, source, timeout) if can_discover else ([], 'Configured models')
+            code, _, said = run_masc([str(self.binary), 'models', command] + self.arguments,
+                                     request=json.dumps(request) if request is not None else '',
+                                     waiting=waiting, on_line=read)
+        except ValueError:
+            raise SetupError('masc models ' + command + ' did not answer with JSON')
+        if code:
+            answer = answers[-1] if answers else {}
+            raise Refused(answer.get('error') or said or 'masc models ' + command + ' stopped',
+                          absent=[row['missing'] for row in answer.get('refusals', ()) if 'missing' in row])
+        return answers
 
-    curated = []
-    if source.get('catalog_provider') and source.get('provider_id'):
-        curated = (provider_rows if provider_rows is not None
-                   else provider_catalog_models(binary, source['provider_id']))
-    return merge_model_suggestions(source, observed, curated), origin
+    # --- What is here
 
+    def look(self):
+        [self.found] = self.models('found', waiting=lambda: 'Looking for logins, keys and model servers')
+        self.services = {row['service']: row for row in self.found['services']}
+        self.accounts = {row['name']: row for row in self.found['accounts']}
 
-def catalog_context(catalog, observations):
-    limits = [n for n in (catalog.get('max_context'), *observations) if positive_integer(n)]
-    return min(limits, default=None)
+    def undecided(self):
+        """Whether Keepers still call what a new workspace came with. Choosing here replaces that."""
+        default = self.found['default']
+        return default is None or (not self.answers and bool(default['firstAccounts']))
 
+    def first_calls(self):
+        """The first step that calls each account, by account, in the order Keepers call them."""
+        calls = {}
+        for step in self.found['default']['calls'] if self.found['default'] else ():
+            calls.setdefault(step['accounts'][0], step)
+        return calls
 
-def curated_suggestion(row, observations):
-    # A paginated listing can describe the same model more than once.
-    # Retain every known restriction, regardless of page order.
-    context = catalog_context(row, (item.get('context') for item in observations))
-    model = dict(id=row['id'], label=row.get('label') or row['id'],
-                 context=context, existing=None, catalog=row)
-    for key in ('supports_image_input', 'tools', 'supported_reasoning_efforts', 'default_reasoning_effort'):
-        values = [item[key] for item in observations if key in item]
-        if not values:
-            continue
-        if key in ('supports_image_input', 'tools'):
-            if any(value is not None and type(value) is not bool for value in values):
-                raise SetupError('The endpoint returned an invalid capability for ' + row['id'])
-            declared = [v for v in values if v is not None]
-            model[key] = all(declared) if declared else None
-        elif all(value == values[0] for value in values):
-            model[key] = values[0]
-    return model
+    def names(self, accounts):
+        return [self.accounts[account]['label'] for account in accounts]
 
+    def account_of(self, service):
+        """An account the workspace has of a service, or None."""
+        return next((row['name'] for row in self.found['accounts'] if row['service'] == service), None)
 
-def merge_model_suggestions(source, observed, curated):
-    """Keep catalog and declaration order within each display group."""
-    rows = []
-    curated_ids = {row['id'] for row in curated}
-    if curated:
-        observations = {}
-        for item in observed:
-            if item['id'] in curated_ids:
-                observations.setdefault(item['id'], []).append(item)
-        rows.extend(curated_suggestion(row, observations.get(row['id'], ())) for row in curated)
+    def rows(self):
+        """What this computer has that Keepers do not call yet."""
+        rows, undecided = [], self.undecided()
+        called = set() if undecided else {(step['service'], step['model']) for step in self.found['default']['steps']}
+        for row in self.found['found']:
+            if row['source'] == 'LOCAL_SERVER':
+                rows += [Row((row['label'], model['model'], 'on this computer'), False,
+                             partial(self.local_model, row, model['model']))
+                         for model in with_tools(row['models'])
+                         if (row['service'], model['model']) not in called]
+            elif row['account'] is None or undecided:
+                rows.append(self.account_row(row))
+        return rows
 
-    # An account switch invalidates both membership and effective CLI context.
-    choice = source.get('choice')
-    replaced = source.get('credential_replaced')
-    declared = [] if replaced and choice in OFFICIAL_CLIENTS else source['rows']
-    acp = is_acp(choice)
-
-    def identity(row, configured):
-        name = row['model'] if configured else row['id']
-        if acp:
-            return ((row.get('wire_model', name), row['max_context']) if configured
-                    else (row['api_name'], row['context']))
-        if choice in ('codex', 'claude_code'):
-            return (name if configured else row.get('api_name') or name,
-                    row.get('reasoning_effort'))
-        return name
-
-    matches = {}
-    counts = {}
-    for row in declared:
-        name = row['model']
-        key = identity(row, configured=True)
-        matches.setdefault(key, []).append(row)
-        counts[name] = counts.get(name, 0) + 1
-
-    reused = set()
-    for model in observed:
-        if model['id'] in curated_ids:
-            continue
-        key = identity(model, configured=False)
-        bindings = matches.get(key)
-        if not bindings:
-            rows.append(dict(model, existing=None))
-            continue
-        for binding in bindings:
-            label = model['label'] + (' — ' + binding['id'] if len(bindings) > 1 else '')
-            rows.append(dict(model, label=label, context=model.get('context') or binding['max_context'],
-                             existing=None if replaced else binding))
-            reused.add(binding['id'])
-
-    offered = {row['id'] for row in rows} if replaced else set()
-    for row in declared:
-        name = row['model']
-        if row['id'] in reused or name in offered:
-            continue
-        effort = row.get('reasoning_effort')
-        label = name + (' (' + effort + ')' if effort else '')
-        if counts[name] > 1:
-            label += ' — ' + row['id']
-        rows.append(dict(id=name, label=label, context=row['max_context'], existing=None if replaced else row))
-        if replaced:
-            offered.add(name)
-
-    releases = releases_by_id(source)
-    for row in rows:
-        # Release evidence belongs to this connection's publisher only.
-        name = row.get('api_name') or row['id']
-        row['release'] = releases.get(name) if isinstance(name, str) else None
-    rows.sort(key=lambda row: (not bool(row.get('existing')), not row.get('wizard_default'), not recently_released(row)))
-    return rows
-
-
-def named_model_spec(source, model):
-    """Describe a tool-capable catalog selection for the native renderer."""
-    catalog = model.get('catalog')
-    if not catalog:
-        raise SetupError(model['id'] + ' is not in the selected catalog for this provider; '
-                         'choose a curated model or use "Add another server URL" for arbitrary endpoints')
-    if not positive_integer(catalog.get('max_context')):
-        raise SetupError(model['id'] + ' declares no context in the selected catalog')
-    if catalog.get('supports_tools') is not True or model.get('tools') is False:
-        # Refuse early with the real reason: a toolless row would pass
-        # configuration and only fail live verification later.
-        raise SetupError(model['id'] + ' declares no tool support at the endpoint or in the selected catalog; '
-                         'select a tool-capable model')
-    if not model_text(catalog.get('model_key')) or catalog.get('id') != model['id']:
-        raise SetupError('The selected model has no matching key in the selected catalog')
-    spec = dict(choice=source['choice'], model=model['id'],
-                max_context=catalog_context(catalog, [model.get('context')]),
-                tools=True,
-                streaming=catalog.get('supports_streaming') is True,
-                endpoint=source['endpoint'],
-                provider_id=source['provider_id'], provider_display_name=source['label'],
-                model_key=catalog['model_key'],
-                provider_declared=source['catalog_provider'].get('declared') is True)
-    spec.update({key: source[key] for key in ('provider_kind', 'request_path') if source.get(key)})
-    if source['api_key_env'] != '':
-        spec['api_key_env'] = source['api_key_env']
-    if source.get('credential_file') is not None:
-        spec['credential_file'] = source['credential_file']
-    image_input = model.get('supports_image_input')
-    if image_input is None:
-        image_input = catalog.get('supports_image_input')
-    if type(image_input) is bool:
-        spec['supports_image_input'] = image_input
-    if catalog.get('default_reasoning_effort'):
-        spec['reasoning_effort'] = catalog['default_reasoning_effort']
-    return spec
-
-
-def resolve_model_spec(source, model, timeout, binary=None, base_path=None):
-    image_input = model.get('supports_image_input')
-    if image_input is not None and type(image_input) is not bool:
-        raise SetupError('The selected model returned invalid image capability metadata')
-    existing = model.get('existing')
-    choice = source['choice']
-    # Preserve every setting on an operator's existing connection. Its actual
-    # model/tool capability is verified before it can become the workspace default.
-    if existing and existing.get('tools') is True and choice != 'ollama':
-        return existing['id'], None
-    if existing and existing.get('tools') is False and choice in OFFICIAL_CLIENTS:
-        raise SetupError('This binding has tool support disabled. Choose a tool-enabled model.')
-    if source.get('credential_kind', 'none') not in ('none', 'env') and not source.get('credential_file'):
-        raise SetupError('this connection uses a protected credential reference; select an existing tool-enabled model or add an environment-authenticated connection')
-    if choice is None:
-        raise SetupError('this connection needs runtime-specific configuration; choose an existing tool-enabled runtime')
-    if source.get('catalog_provider'):
-        spec = named_model_spec(source, model)
-        return render(spec, binary, base_path=base_path)[0], spec
-    context = model.get('context')
-    if not positive_integer(context) and binary and source.get('provider_id') and choice != 'ollama' and not is_acp(choice):
-        result = subprocess.run([str(binary), 'runtime-model-info', model['id'], '--provider', source['provider_id']],
-                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-        if result.returncode == 0:
-            try:
-                catalog_model = json.loads(result.stdout)
-                if catalog_model.get('model') == model['id'] and positive_integer(catalog_model.get('max_context')):
-                    context = catalog_model['max_context']
-            except ValueError:
-                pass
-    if choice == 'ollama':
-        details = native_serving_context(binary, source, model['id'], timeout, load=True)
-        if details['tools'] is False:
-            raise SetupError('this Ollama model reports no tool support; select a tool-capable model')
-        context = details['context']
-        if image_input is None:
-            image_input = details.get('supports_image_input')
-    elif choice in ('llama_cpp', 'openai_compatible') and context is None:
-        try:
-            context = native_serving_context(binary, source, model['id'], timeout)['context']
-        except SetupError:
-            context = None
-    if not positive_integer(context):
-        action = pick('The server did not report its configured context window.',
-                      ['Return to model selection', 'Advanced: enter the documented server limit'])[0]
-        if action == 0:
-            raise SetupError('select another model or refresh after configuring its server context window')
-        while not positive_integer(context):
-            answer = ask_text('Configured context tokens (for example, 8192 only if your server declares that limit)')
-            context = int(answer) if answer.isascii() and answer.isdigit() else None
-    api_model = model.get('api_name') or model['id']
-    spec = dict(choice=choice, model=api_model, max_context=context, tools=True,
-                streaming=choice in OFFICIAL_CLIENTS)
-    if is_acp(choice) and 'supports_tools' in model:
-        spec.update(acp_capabilities(model))
-    if isinstance(model.get('reasoning_effort'), str):
-        spec['reasoning_effort'] = model['reasoning_effort']
-    if type(image_input) is bool:
-        spec['supports_image_input'] = image_input
-    if choice in ('claude_code', 'codex') and binary and image_input is None:
-        # Refresh may provide context without media metadata. Join only the
-        # selected native client's exact model, leaving unknowns undeclared.
-        declarations = [row.get('supports_image_input') for row in catalog_models(binary, choice)
-                        if (row.get('api_name') or row['id']) == api_model]
-        if (declarations and type(declarations[0]) is bool
-                and all(value is declarations[0] for value in declarations)):
-            spec['supports_image_input'] = declarations[0]
-    if CHOICES[choice][1] is None:
-        spec.update(endpoint=source['endpoint'])
-        spec.update({key: source[key] for key in ('api_key_env', 'credential_file', 'provider_kind', 'request_path') if source.get(key)})
-    else:
-        if source['command']:
-            spec['command'] = source['command']
-        if source.get('credential_file'):
-            if choice != 'antigravity_acp':
-                raise SetupError('This client requires its declared file account. Select an existing tool-enabled model.')
-            spec['credential_file'] = source['credential_file']
-    if source.get('account_home') and choice in ('claude_code', 'codex'):
-        spec['account_home'] = source['account_home']
-    if source.get('origin') == 'runtime_config' and not source.get('credential_replaced'):
-        spec['existing_provider_id'] = source['provider_id']
-    return render(spec, binary, base_path=base_path)[0], spec
-
-
-def pick_connection_sources(sources):
-    def detected(source):
-        return (source.get('setup_support') != 'unsupported' and source.get('choice') is not None
-                and (bool(source.get('command_path'))
-                     or bool(source.get('credential_file'))
-                     or bool(source.get('api_key_env') and os.environ.get(source['api_key_env']))))
-    found = [source for source in sources if detected(source)]
-    show_all = not found
-    while True:
-        shown = sources if show_all else found
-        labels = [source_label(source) for source in shown] + ['Add another server URL', 'Configure later']
-        if not show_all:
-            labels.append('Browse all providers and advanced connections')
-        title = 'Choose connections' if show_all else 'Fast setup · clients and account keys found on this computer'
-        chosen = pick(title + ' (Space marks several; Enter chooses)', labels, multiple=True)
-        if not show_all and len(shown) + 2 in chosen:
-            if len(chosen) != 1:
-                print('Choose Browse all on its own, or select the connections to use.', file=sys.stderr)
-                continue
-            show_all = True
-            continue
-        return shown, chosen
-
-
-def select_connections(binary, inventory, timeout, credentials=None, base_path=None):
-    sources, chosen = pick_connection_sources(connection_sources(binary, inventory))
-    if len(sources) + 1 in chosen:
-        if len(chosen) != 1:
-            raise SetupError('choose Configure later alone, or select connections')
-        return [], [], {}
-    selections, names = {}, {}
-    for index in chosen:
-        if index == len(sources):
-            kind = pick('Server type', ['OpenAI-compatible / vLLM', 'llama.cpp', 'Ollama'])[0]
-            choice = ['openai_compatible', 'llama_cpp', 'ollama'][kind]
-            endpoint = ask_text('API base URL' + (' (including /v1)' if choice != 'ollama' else ''))
-            # Validate before issuing any request; values never go into menus.
-            parsed = urlsplit(endpoint)
-            if parsed.scheme not in ('http', 'https') or not parsed.hostname or parsed.username or parsed.password or parsed.query or parsed.fragment:
-                raise SetupError('use an HTTP(S) API URL without embedded credentials')
-            keys = sorted({source['api_key_env'] for source in sources if source['api_key_env']}
-                          | {key for key in os.environ if key.endswith('_API_KEY')})
-            key_index = pick('Server authentication', ['No API key', 'Enter an API key now (hidden)'] + keys + ['Advanced: environment variable name'])[0]
-            key = keys[key_index - 2] if 2 <= key_index < len(keys) + 2 else ask_text('API key environment variable name (not its value)') if key_index == len(keys) + 2 else ''
-            source = dict(choice=choice, endpoint=endpoint, api_key_env=key, command='', rows=[], label=endpoint)
-            if key_index == 1:
-                if credentials is None:
-                    raise SetupError('Open masc setup to save an API key privately')
-                source.update(credential_file=credentials.save(), credential_kind='file')
+    def account_row(self, row):
+        service, account = self.services[row['service']], row['account']
+        if row['variable']:
+            way, known_by = {'variable': row['variable']}, row['variable']
         else:
-            source = sources[index]
-        source = prepare_connection(binary, source, credentials)
-        refresh_models = False
+            way = {'kept_login': row['keptLogin']} if row['keptLogin'] else {'own_login': True}
+            known_by = 'signed in' + (' as ' + row['login'] if row['login'] else '')
+        if row['sameLoginAs']:
+            known_by += ', like ' + ', '.join(self.names(row['sameLoginAs']))
+        # Two accounts of one login share its limit, so a second one is not marked.
+        marked = not row['sameLoginAs'] and not self.absent & {row['variable'], row['keptLogin']}
+        choice = self.suggested(service, None if account else way, account)
+        return Row((row['label'], known_by, BILLING[service['billing']]), marked, lambda: choice)
+
+    def suggested(self, service, way, account=None):
+        return Choice(service['service'], service['suggested']['model'], service['suggested']['effort'],
+                      way=way, account=account)
+
+    # --- What a choice needs before it is saved
+
+    def local_model(self, row, model):
+        context, tools = serving_context(self.binary, row['service'], row['address'], model)
+        return self.described(row['service'], model, context, tools,
+                              way=None if row['account'] else {}, account=row['account'])
+
+    def described(self, service, model, context, tools, way, account):
+        if tools is False:
+            raise Refused(model + ' cannot use tools, and a Keeper works with tools.')
+        if context is None:
+            raise Refused('The server does not say how much text ' + model + ' takes in one request. '
+                          'Describe it on the Models screen.')
+        return Choice(service, model, way=way, account=account, described={
+            'change': 'describe_model', 'service': service, 'model': model,
+            'max_context': context, 'tools_support': True})
+
+    def own_server(self):
+        address = ask_text('Address of the server, such as http://192.168.0.10:8000/v1')
+        key = ask_key('Its key (not shown; Enter when it needs none)') or None
+        made = self.connect([{'label': urlsplit(address).netloc or address,
+                              'with': {'address': address, 'key': key}}], [])['accounts'][0]
+        account = self.accounts[made['account']]
+        models = with_tools(made['models'])
+        if not models:
+            raise Refused(account['label'] + ' lists no model that uses tools.')
+        row = models[0] if len(models) == 1 else models[pick(
+            'Which model of ' + account['label'] + ' do Keepers call?', [row['model'] for row in models])[0]]
+        context, tools = row['window'], row['takes_tools']
+        if context is None:
+            context, tools = serving_context(self.binary, 'openai_compatible', account['address'], row['model'], key)
+        return self.described(account['service'], row['model'], context, tools, way=None, account=account['name'])
+
+    def pasted_key(self, service):
+        print('Its keys are made at ' + terminal_text(service['page']), file=sys.stderr)
+        key = ask_key('API key of ' + service['label'] + ' (not shown)')
+        if not key:
+            raise Refused('No key was given for ' + service['label'] + '.')
+        return {'key': key}
+
+    def install(self, service):
+        action = next(row for row in prerequisite_catalog(self.binary, service['client'])['actions']
+                      if row['effect']['kind'] == 'official_cli_install')
+        print(terminal_text(action['detail']), file=sys.stderr)
+        if execute_prerequisite(self.binary, service['client'], action['id']) == 'failed':
+            raise Refused(service['label'] + ' was not installed. Its own instructions are at ' + service['page'])
+
+    def sign_in(self, account):
+        """Run the sign-in of the account's own program in this terminal. Whether it finished."""
+        label, home = self.accounts[account]['label'], self.accounts[account]['home']
+        client = self.services[self.accounts[account]['service']]['client']
+        path, arguments = client_program(self.binary, client)
+        if path is None:
+            raise Refused(label + ' is not installed.')
+        command = [path] + arguments
+        if home:
+            # A login kept in its own folder: masc starts the program with the
+            # environment that folder needs.
+            command = [str(self.binary), 'runtime-account-login', '--client', ACCOUNT_LOGIN_CLIENTS[client],
+                       '--cli-path', path, '--account-home', home]
+        print('\nSigning in to ' + terminal_text(label) + '. Its own program asks; MASC does not see your password.',
+              file=sys.stderr)
+        finished = subprocess.run(command, stdout=sys.stderr).returncode == 0
+        if not finished:
+            print(paint('! ', 'warn') + 'The sign-in to ' + terminal_text(label) + ' did not finish.', file=sys.stderr)
+        return finished
+
+    # --- The screens
+
+    def choose(self):
+        """Let the reader choose, and save what they chose. False when they leave it for later."""
+        self.by_hand.clear()
+        mends, rows = self.mends(), self.rows()
+        if not mends and not rows:
+            choice = self.pick_service('Nothing here is signed in or has a key yet. What should Keepers call?', LATER)
+            if choice is not None:
+                self.save([choice])
+            return choice is not None
+        first, last = len(mends), len(mends) + len(rows)
+        labels = [label for label, _ in mends] + columns([row.cells for row in rows]) + [SOMETHING_ELSE, LATER]
+        marked = [first + index for index, row in enumerate(rows) if row.marked and self.undecided()]
+        title, from_list = self.title(marked), []
         while True:
-            models, origin = source_models(binary, source, timeout, refresh=refresh_models, base_path=base_path)
-            refresh_models = False
-            print(terminal_text(origin) + '\nListed models are checked with a real response and tool call before saving.', file=sys.stderr)
-            options = [model_choice_label(item) for item in models]
-            actions = ['Refresh model list', 'Back to connection selection', 'Advanced: enter an exact model ID']
-            can_replace_key = credentials is not None and CHOICES[source['choice']][1] is None
-            if can_replace_key:
-                actions.append('Save or replace API key (hidden)')
-            indexes = pick(source['label'] + ': select models', options + actions, multiple=True)
-            commands = [value for value in indexes if value >= len(models)]
-            if commands:
-                if len(indexes) != 1:
-                    print('Select a menu action on its own, or select several models.', file=sys.stderr)
-                    continue
-                action = commands[0] - len(models)
-                if action == 0:
-                    refresh_models = True
-                    continue
-                if action == 1:
-                    raise SetupError('returned to connection selection')
-                if action == 3 and can_replace_key:
-                    source.update(credential_file=credentials.save(), credential_kind='file', api_key_env='', credential_replaced=True)
-                    continue
-                model_id = ask_text('Exact model ID from your runtime')
-                if not model_text(model_id):
-                    raise SetupError('model ID must be a nonempty single line')
-                models.append(dict(id=model_id, label=model_id, context=None, existing=None))
-                indexes = [len(models) - 1]
-            for model_index in indexes:
-                model = models[model_index]
-                runtime_id, spec = resolve_model_spec(source, model, timeout, binary=binary, base_path=base_path)
-                if runtime_id in selections and selections[runtime_id] != spec:
-                    raise SetupError('Different selections resolve to the same runtime ' + runtime_id)
-                selections[runtime_id] = spec
-                display = model['label'] if source['choice'] in OFFICIAL_CLIENTS else model['id']
-                names.setdefault(runtime_id, source['label'] + ' / ' + display)
-            break
-    return list(selections), [spec for spec in selections.values() if spec is not None], names
+            picked = pick(title, labels, multiple=True, marked=marked, actions=[*range(first), last, last + 1])
+            if last + 1 in picked:
+                return False
+            marked = [index for index in picked if first <= index < last]
+            if last not in picked:
+                break
+            choice = self.pick_service('What should Keepers call?', 'Back')
+            if choice is not None:
+                from_list.append(choice)
+                break
+        for _, mend in (mends[index] for index in picked if index < first):
+            mend()
+        self.save([rows[index - first].take() for index in marked] + from_list)
+        return True
 
+    def title(self, marked):
+        if self.answers:
+            return 'No model has answered yet.'
+        if self.undecided():
+            return 'Found on this computer. ' + ('Enter connects what is marked.' if marked
+                                                 else 'What should Keepers call?')
+        return 'Keepers call ' + (', then '.join(self.names(self.first_calls())) or 'nobody') + '.'
 
-ACCOUNT_LOGIN_CLIENTS = {'codex': 'codex', 'claude_code': 'claude'}
+    def mends(self):
+        """The rows that come before anything new: what would make a connected account answer."""
+        if self.undecided():
+            return []
+        if not self.answers:
+            return [('Go on with these', lambda: None)] if self.first_calls() else []
+        wording = {SIGN_IN: ('Sign in to {}', self.sign_in), INSTALL: ('Install {}', self.install_for),
+                   NEW_KEY: ('Paste another key for {}', self.replace_key)}
+        rows = []
+        for account in filter(self.answers.__contains__, self.first_calls()):
+            _, mend = self.no_answer(account)
+            if mend is not None:
+                label, act = wording[mend]
+                rows.append((label.format(self.accounts[account]['label']), partial(act, account)))
+        return rows + [('Ask again', lambda: None)]
 
+    def install_for(self, account):
+        self.install(self.services[self.accounts[account]['service']])
 
-def account_login_command(binary, client, command, account_home):
-    # masc starts the official sign-in for a declared account home itself: the
-    # child gets the environment /login gives that client
-    # (Runtime_setup_login_client).
-    return [str(binary), 'runtime-account-login', '--client', client, '--cli-path', command,
-            '--account-home', account_home]
+    def replace_key(self, account):
+        row = self.accounts[account]
+        way = self.pasted_key(self.services[row['service']])
+        self.connect([{'service': row['service'], 'label': row['label'], 'with': way}],
+                     [{'change': 'disconnect_account', 'account': account, 'with_steps': False}])
 
-
-def selected_login_available(row, inventory):
-    # A new binding on a file-backed provider must still identify exactly the
-    # location for which the installed client declared sign-in support.
-    if row.get('credential_file') and 'choice' in row:
-        provider_id = row.get('existing_provider_id')
-        selected = [item for item in inventory.get('integrations', [])
-                    if provider_id and item['id'] == provider_id
-                    and inventory_choice(item) == row['choice']
-                    and item.get('command') == row.get('command')
-                    and item.get('credential_file') == row['credential_file']]
-        if len(selected) != 1:
-            return False
-        row = selected[0]
-    if row.get('account_configured') and not row.get('account_home'):
-        return False
-    if row.get('credential_kind', 'none') != 'none' or row.get('credential_file'):
-        return bool(row.get('credential_file')) and row.get('official_login') is True
-    return row.get('official_login', True) is True
-
-
-def login_command(binary, runtime_id, specs, inventory, base_path=None):
-    spec = next((spec for spec in specs if render(spec, binary, base_path=base_path)[0] == runtime_id), None)
-    if spec:
-        row = spec
-        choice, command = spec['choice'], spec.get('command') or CHOICES[spec['choice']][1]
-    else:
-        row = next((row for row in inventory['runtimes'] if row['id'] == runtime_id), None)
-        if row is None:
+    def pick_service(self, title, last):
+        """What one service of the list needs, given. None for the `last` row."""
+        answering = {row['service'] for row in self.found['found'] if row['source'] == 'LOCAL_SERVER'}
+        services = [row for row in self.found['services'] if row['service'] not in answering]
+        labels = columns([(row['label'], BILLING[row['billing']],
+                           ('install it and ' if row['installed'] is False else '') + WAY_IN[row['by']])
+                          for row in services])
+        index = pick(title, labels + [last])[0]
+        if index == len(services):
             return None
-        choice, command = inventory_choice(row), row.get('command')
-    if not selected_login_available(row, inventory):
-        return None
-    if choice not in OFFICIAL_CLIENTS or not command:
-        return None
-    if row.get('account_home'):
-        client = ACCOUNT_LOGIN_CLIENTS.get(choice)
-        return account_login_command(binary, client, command, row['account_home']) if client else None
-    # A host sign-in uses the same resolved path and arguments as the
-    # native login adapter. A client may legitimately take zero arguments.
-    info = official_client_info(binary, choice, command)
-    args = info.get('login_args') if info else None
-    if not isinstance(args, list) or not all(isinstance(arg, str) and '\0' not in arg for arg in args):
-        return None
-    return [info['path'], *args]
+        service = services[index]
+        if service['by'] == 'ADDRESS':
+            return self.own_server()
+        if service['by'] == 'KEY':
+            return self.suggested(service, self.pasted_key(service))
+        if service['by'] == 'OPEN':
+            raise Refused(service['label'] + ' does not answer on this computer. Start it, then come back here.')
+        if not service['installed']:
+            self.install(service)
+        self.by_hand.add(service['service'])
+        account = self.account_of(service['service'])
+        return self.suggested(service, None if account else {'own_login': True}, account)
+
+    def at_hand(self, name):
+        """A service by its name, with what this computer already has of it. It asks nothing."""
+        service = self.services.get(name)
+        if service is None:
+            raise Refused('MASC has no service called ' + name + '. It has '
+                          + ', '.join(filter(None, self.services)) + '.')
+        if service['by'] == 'OPEN':
+            models = [(row, model['model']) for row in self.found['found'] if row['service'] == name
+                      for model in with_tools(row['models'])]
+            if not models:
+                raise Refused(service['label'] + ' does not answer on this computer, or has no model that uses tools.')
+            if len(models) > 1:
+                raise Refused(service['label'] + ' has several models. Choose one with masc setup in a terminal.')
+            return self.local_model(*models[0])
+        account = self.account_of(name)
+        way = {'variable': service['variable']} if service['by'] == 'KEY' else {'own_login': True}
+        return self.suggested(service, None if account else way, account)
+
+    # --- Saving and asking
+
+    def save(self, choices):
+        """Put the choices behind what Keepers call, in one save."""
+        default, undecided = self.found['default'], self.undecided()
+        name = default['order'] if default else FIRST_ORDER
+        before = default['steps'] if default else []
+        steps = [] if undecided else list(before)
+        for choice in choices:
+            if not any(map(choice.is_called_by, steps)):
+                steps.append(choice.step())
+        changes = [choice.described for choice in choices if choice.described]
+        if steps != before:
+            changes.append({'change': 'set_order', 'order': name, 'steps': steps,
+                            'max_context': default['contextLimit'] if default else None})
+        if default is None:
+            changes.append({'change': 'set_default', 'order': name})
+        elif undecided:
+            kept = {choice.account for choice in choices}
+            changes += [{'change': 'disconnect_account', 'account': account, 'with_steps': True}
+                        for account in default['firstAccounts'] if account not in kept]
+        accounts = [{'service': choice.service, 'with': choice.way} for choice in choices if choice.way is not None]
+        if accounts or changes:
+            self.connect(accounts, changes)
+
+    def connect(self, accounts, changes):
+        [answer] = self.models('connect', waiting=lambda: 'Connecting', request={
+            'expected_revision': self.found['revision'], 'accounts': accounts, 'changes': changes})
+        for warning in answer['warnings']:
+            print(paint('! ', 'warn') + terminal_text(warning), file=sys.stderr)
+        self.look()
+        return answer
+
+    def ask(self):
+        """Ask every account that Keepers call one short question."""
+        self.answers = {}
+        self.question(list(self.first_calls()))
+        # Picking a program from the list promised its sign-in.
+        self.question([account for account in self.answers
+                       if self.accounts[account]['service'] in self.by_hand
+                       and self.no_answer(account)[1] == SIGN_IN and self.sign_in(account)])
+
+    def answered(self):
+        """Ask, and say whom Keepers call now. Whether one of them can work."""
+        self.ask()
+        working = [account for account in self.first_calls() if self.works(account)]
+        if working:
+            print('Keepers call: ' + terminal_text(', then '.join(self.names(working))), file=sys.stderr)
+            undone = [JOBS.get(job['name'], 'do ' + job['name']) for job in self.found['jobs']
+                      if job['followsDefault'] and job['lacks'] == 'ABLE_ACCOUNT']
+            if undone:
+                print(terminal_text(' and '.join(self.names(self.first_calls())) + ' cannot ' + ', or '.join(undone)
+                                    + '. Claude Code or an API model can.'), file=sys.stderr)
+            print('Change this any time on the Models screen.', file=sys.stderr)
+        return bool(working)
+
+    def question(self, accounts):
+        if not accounts:
+            return
+        calls = self.first_calls()
+        waiting = list(accounts)
+        named = {account: self.accounts[account]['label'] for account in accounts}
+        called = {account: model_name(calls[account]) for account in accounts}
+        wide, wide_model = max(map(len, named.values())), max(map(len, called.values()))
+
+        def heard(answer):
+            account = accounts[answer['step']]
+            waiting.remove(account)
+            self.answers[account] = answer
+            self.say(named[account].ljust(wide), account, called[account].ljust(wide_model))
+
+        print('\nAsking each one a short question…', file=sys.stderr)
+        self.models('check', request={'steps': [calls[account] for account in accounts]}, on_answer=heard,
+                    waiting=lambda: 'Waiting for ' + ', '.join(self.names(waiting)))
+
+    def say(self, name, account, model):
+        answer = self.answers[account]
+        if answer['answered']:
+            mark, style, said = '✓', 'ok', '{}   {:.1f}s'.format(model, answer['seconds'])
+        elif self.works(account):
+            mark, style, said = '!', 'warn', 'connected. Its limit is used up for now'
+        else:
+            mark, style, said = '✗', 'fail', self.no_answer(account)[0]
+        print(' ' + paint(mark, style) + ' ' + terminal_text(name + '   ' + said), file=sys.stderr)
+
+    def works(self, account):
+        answer = self.answers[account]
+        return answer['answered'] or answer.get('code') in SPENT
+
+    def no_answer(self, account):
+        """Why an account gave no answer, and what mends it."""
+        answer, service = self.answers[account], self.services.get(self.accounts[account]['service'])
+        if answer['answered']:
+            return '', None
+        if 'refusals' in answer:
+            return 'it could not be asked (' + ', '.join(row['code'] for row in answer['refusals']) + ')', None
+        # A server of the person's own is not in the list; it was let in with its address.
+        ways, model = MENDS[service['by'] if service else 'ADDRESS'], self.first_calls()[account]['model']
+        if answer['code'] == 'provider_auth_refused':
+            return NO_ANSWER['client_not_authenticated'] if SIGN_IN in ways else (
+                'this account may not call ' + model, None)
+        if answer['code'] == 'model_not_found':
+            return 'this account has no ' + model, None
+        why, mend = NO_ANSWER.get(answer['code'], (answer['message'], None))
+        return why, mend if mend in ways else None
 
 
-def wizard(binary, base_path, timeout, quick_model=None):
-    with PendingCredentials(binary, base_path) as credentials:
-        return wizard_with_credentials(binary, base_path, timeout, credentials, quick_model=quick_model)
+def connect_models(binary, base_path, port, ask_first=False):
+    """Step 2, on one screen: connect what is chosen and ask each account.
 
-
-def quick_connection(binary, inventory, timeout, credentials, model_id, base_path=None):
-    """Claude Code with `model_id`, built the way the model screen builds it.
-
-    None hands the step back to the screens: this computer has no Claude Code,
-    or the selected catalog does not list the model. The reason is printed so
-    the screen that follows does not look like quick setup forgot itself.
+    True once one of them answered, False when the reader leaves it for later.
+    `ask_first` asks the accounts of a workspace whose model did not answer
+    before anything is chosen, so that the screen opens with what mends them.
     """
-    source = next((item for item in connection_sources(binary, inventory) if item.get('choice') == 'claude_code'), None)
-    if source is None:
-        print('Claude Code was not found. Choose a model connection.', file=sys.stderr)
-        return None
-    source = prepare_connection(binary, source, credentials)
-    models, _ = source_models(binary, source, timeout)
-    matches = [item for item in models if item['id'] == model_id]
-    if len(matches) > 1:
-        print('Multiple bindings have that model ID. Choose the intended binding.', file=sys.stderr)
-        return None
-    if not matches:
-        print('The selected model catalog does not list ' + model_id + '. Choose a model.', file=sys.stderr)
-        return None
-    model, = matches
-    runtime_id, spec = resolve_model_spec(source, model, timeout, binary=binary, base_path=base_path)
-    return [runtime_id], ([spec] if spec else []), {runtime_id: source['label'] + ' / ' + model['id']}
-
-
-def wizard_with_credentials(binary, base_path, timeout, credentials, quick_model=None):
+    print('\n' + MODEL_STEP, file=sys.stderr)
+    step = ModelStep(binary, base_path, port)
+    chosen = ask_first and not step.undecided()
     while True:
         try:
-            inventory = configured_inventory(binary, base_path)
-            quick = quick_connection(binary, inventory, timeout, credentials, quick_model, base_path=base_path) if quick_model else None
-            # Asked once. Choosing connections again after a failed check is the
-            # ordinary screen, not another silent pick of the same model.
-            quick_model = None
-            if quick is not None:
-                selected, specs, names = quick
-                ordered = list(selected)
-            else:
-                selected, specs, names = select_connections(binary, inventory, timeout, credentials, base_path=base_path)
-                if not selected:
-                    return dict(configured=False, readiness='deferred', base_path=str(base_path))
-                primary = pick('Which connection should this workspace use first?', [names[value] for value in selected])[0]
-                ordered = [selected.pop(primary)]
-                if len(selected) > 1:
-                    print('Fallback order:\n' + '\n'.join('  {}. {}'.format(index, terminal_text(names[value]))
-                                                           for index, value in enumerate(selected, 1)), file=sys.stderr)
-                    customize = pick('Fallback order', ['Keep this order', 'Choose a different order'])[0]
-                    if customize:
-                        while len(selected) > 1:
-                            index = pick('Choose the next fallback connection', [names[value] for value in selected])[0]
-                            ordered.append(selected.pop(index))
-                ordered += selected
-            print(paint('Checking a real response and a harmless tool call for each selected connection…', 'info'),
-                  file=sys.stderr)
-            while ordered:
-                try:
-                    # Excluding a failed connection must also exclude its new
-                    # declaration from the transaction, not just from the lane.
-                    active_specs = [spec for spec in specs if render(spec, binary, base_path=base_path)[0] in ordered]
-                    # Once the effectful native child starts, loss of its receipt
-                    # cannot prove that it did not commit. Keep selected private
-                    # credentials before crossing that process boundary.
-                    credentials.retain(active_specs)
-                    result = configure_many(binary, base_path, active_specs, ordered, verify=True,
-                                            expected_revision=inventory['setup_revision'])
-                    result['base_path'] = str(base_path)
-                    return result
-                except VerificationError as error:
-                    print(paint('✗ Verification failed: ' + terminal_text(names[error.runtime_id]), 'fail'),
-                          file=sys.stderr)
-                    print_verification_reason(error.failure)
-                    print_verification_next_step(error.failure)
-                    try:
-                        login = login_command(binary, error.runtime_id, specs, inventory, base_path=base_path)
-                    except (SetupError, OSError):
-                        login = None
-                        print('Could not find the sign-in client. Your model choices are still selected.', file=sys.stderr)
-                    actions = ['Retry the selected connections', 'Exclude this connection', 'Choose connections again', 'Configure later']
-                    if login:
-                        actions.append('Sign in with the official CLI, then retry these choices')
-                    action = pick('Keep your choices and decide how to continue', actions)[0]
-                    if action == 1:
-                        ordered.remove(error.runtime_id)
-                    elif action == 2:
-                        break
-                    elif action == 3:
-                        return dict(configured=False, readiness='deferred', base_path=str(base_path))
-                    elif action == 4 and login:
-                        print('The official client will handle sign-in. MASC does not ask for your password.', file=sys.stderr)
-                        if subprocess.run(login, stdout=sys.stderr).returncode != 0:
-                            print('Sign-in did not finish. Your model choices are still selected.', file=sys.stderr)
-        except (SetupError, OSError, ValueError, URLError) as error:
-            if not isinstance(error, SetupError):
-                error = SetupError('the selected server did not return usable model details; check its connection and try again')
-            print(paint('✗ ' + terminal_text(error), 'fail'), file=sys.stderr)
-            action = pick('Connection setup', ['Choose connections again', 'Configure later'])[0]
-            if action == 1:
-                # Leaving after a failed save is not the operator deferring the
-                # step: nothing was written, so the caller must not report a
-                # saved workspace or a successful exit.
-                return dict(configured=False, readiness='failed', base_path=str(base_path))
+            if not chosen and not step.choose():
+                return False
+            chosen = False
+            if step.answered():
+                return True
+        except Refused as refused:
+            chosen = False
+            step.absent |= refused.absent
+            print(paint('✗ ' + terminal_text(refused), 'fail'), file=sys.stderr)
+            step.look()
+
+
+def connect_service(binary, base_path, port, name):
+    """Connect one service without a screen, and ask it. The exit status of `masc setup --connect`."""
+    step = ModelStep(binary, base_path, port)
+    step.save([step.at_hand(name)])
+    # Set for an installation that reaches no model.
+    if os.environ.get('MASC_INSTALL_NO_PING') == '1' or step.answered():
+        return 0
+    return SETUP_MODEL_FAILED
 
 
 def workspace_check(binary, base_path):
@@ -2214,11 +1450,6 @@ def select_sandbox(binary, base_path, port=8945):
         return list(row['setup_args'])
 
 
-# Quick setup's model when Claude Code is on this computer. Chosen 2026-09-16:
-# its reply and tool check answer quickly, and a subscription spends less of
-# its allowance than on the larger models.
-QUICK_MODEL = 'claude-sonnet-5-5'
-
 # The order quick setup takes Apple Container's own actions in. Each runs at
 # most once, so a service that never becomes ready ends in the step 3 screen
 # instead of a loop. An installed client is started before it is reinstalled.
@@ -2231,16 +1462,12 @@ QUICK_APPLE_MISSING_ORDER = ('apple_container_build_without_rosetta', 'apple_con
 
 
 def quick_plan(binary):
-    """What quick setup would do here, or None when there is no plan to offer.
+    """The sandbox quick setup would prepare here, or None when there is none to go straight to.
 
-    A plan needs a model to go straight to (Claude Code where the runtime
-    will find it) and a sandbox observation to choose from. Without either,
-    the journey opens at step 1 as it always did. This only reads:
-    `runtime-client-path` and `sandbox-catalog` change nothing.
+    Without one the journey opens at step 1. This only reads: `sandbox-catalog`
+    changes nothing.
     """
     try:
-        if not official_client_path(binary, 'claude_code', 'claude'):
-            return None
         for backend in ('apple_container', 'docker'):
             catalog = sandbox_catalog(binary, backend=backend)
             row = next((row for row in catalog.get('candidates', [])
@@ -2250,23 +1477,20 @@ def quick_plan(binary):
             state = row.get('state')
             ready = state == 'service_ready'
             if ready or (backend == 'apple_container' and state != 'unsupported_host'):
-                return dict(model=QUICK_MODEL, sandbox=backend, sandbox_ready=ready)
+                return dict(sandbox=backend, sandbox_ready=ready)
     except (SetupError, OSError):
-        return None
-    return dict(model=QUICK_MODEL, sandbox=None, sandbox_ready=False)
+        pass
+    return None
 
 
 def quick_plan_text(plan, base_path):
-    if plan['sandbox'] is None:
-        sandbox = 'chosen in step 3 (no ready sandbox was found)'
-    elif plan['sandbox_ready']:
+    if plan['sandbox_ready']:
         sandbox = SANDBOX_NAMES[plan['sandbox']]
     else:
         sandbox = ('Apple Container: installs Apple’s signed package and starts it as needed, and builds\n'
                    '              without Rosetta if this Mac has none. The installer may ask for your password.')
     return ('\nQuick setup\n'
             '  Workspace   ' + terminal_text(base_path) + '\n'
-            '  Model       Claude Code / ' + plan['model'] + ' (checked with a real reply before saving)\n'
             '  Sandbox     ' + sandbox)
 
 
@@ -2300,6 +1524,7 @@ def quick_sandbox(binary, backend):
 
 # The exit status of `masc setup` when the workspace's model did not pass its
 # check. The reason is already on screen. Any other failure exits 1.
+# scripts/install.sh knows it as MASC_SETUP_NO_ANSWER.
 SETUP_MODEL_FAILED = 3
 
 
@@ -2327,17 +1552,15 @@ def retry_setup():
                 ['Retry setup', 'Finish later'])[0] == 0
 
 
-def journey(binary, base_path, port, timeout, resume=False):
+def journey(binary, base_path, port, resume=False):
     state = onboarding_status(binary, base_path)
     ended = journey_ends_at(binary, state, port)
     if ended is not None:
         return ended
-    # `invalid` is not one condition. Saving a selection repairs some of them —
-    # configure_locked stages the edit, lets runtime-default-set rewrite it,
-    # and publishes that rewrite — while a declaration the parser cannot
-    # resolve is refused ahead of it. Both serialize to the same string here,
-    # so this cannot decide which one it is holding. Name what is broken and
-    # leave every exit the journey already has, including another workspace.
+    # `invalid` is not one condition. Step 2 repairs some of them by saving what
+    # Keepers call, and stops at settings that cannot be read. Both read the
+    # same here, so this names what is broken and leaves every way out the
+    # journey has, including another workspace.
     for check in state['checks']:
         if check['condition'] == 'invalid':
             print('\n' + check['id'] + ': ' + terminal_text(check['message']), file=sys.stderr)
@@ -2362,7 +1585,7 @@ def journey(binary, base_path, port, timeout, resume=False):
                 return 1
             if opening == 'open_existing_history':
                 return open_workspace(binary, base, selected_port)
-            return verify_then_patchbay(binary, base, selected_port, timeout)
+            return verify_then_patchbay(binary, base, selected_port)
     described = state.get('base_path')
     proposed = described or str(Path.home() / 'MASC')
     if described is None:
@@ -2372,9 +1595,9 @@ def journey(binary, base_path, port, timeout, resume=False):
         ended = workspace_refused_at(binary, proposed, port)
         if ended is not None:
             return ended
-    print('\nWelcome. Setup makes a workspace, connects a model and prepares a sandbox.\n'
+    print('\nWelcome. Setup makes a workspace, connects your models and prepares a sandbox.\n'
           'Then the Patchbay opens, where you create your first Keeper.\n'
-          'Choose with arrows and Enter; Space selects several connections.', file=sys.stderr)
+          'Choose with arrows and Enter; Space marks a row.', file=sys.stderr)
     plan = quick_plan(binary)
     quick = False
     if plan is not None:
@@ -2410,35 +1633,18 @@ def journey(binary, base_path, port, timeout, resume=False):
                       stdout=sys.stderr).returncode != 0:
         raise SetupError('Workspace initialization stopped. Existing files were preserved; run masc setup to resume.')
     workspace_port(binary, base, port, save=True)
-    return connect_model(binary, base, port, timeout, quick_model=plan['model'] if quick else None,
-                         quick_backend=plan['sandbox'] if quick else None)
+    return model_step(binary, base, port, quick_backend=plan['sandbox'] if quick else None)
 
 
-def connect_model(binary, base, port, timeout, quick_model=None, quick_backend=None):
+def model_step(binary, base, port, quick_backend=None, ask_first=False):
     """Step 2 and the steps after it, in a workspace that is initialized and has its port."""
-    print('\n2 · Connect a model\nA subscription or API credit may be required by your provider.', file=sys.stderr)
-    configured = wizard(binary, base, timeout, quick_model=quick_model)
-    if configured.get('readiness') == 'failed':
-        # The reason is already on screen, printed where it was raised. Naming
-        # a cause here would be a guess: this path is reached by an unreadable
-        # workspace, an unreachable server and a refused credential alike.
-        print('The model connection was not saved. Run masc again once the '
-              'problem above is resolved.', file=sys.stderr)
-        return 1
-    if configured.get('readiness') not in ('verified', 'usage_limited', 'partly_checked'):
+    if not connect_models(binary, base, port, ask_first=ask_first):
         print('Your workspace is saved. Run masc to continue from here.', file=sys.stderr)
         return 0
-    return sandbox_journey(binary, base, port, timeout=timeout, quick_backend=quick_backend)
+    return sandbox_journey(binary, base, port, quick_backend=quick_backend)
 
 
-def back_to_the_model_step(binary, base, port, timeout):
-    """Step 2 again in the same workspace, once setup exited SETUP_MODEL_FAILED."""
-    print('The saved model did not pass the check. Choose a model connection for this workspace.',
-          file=sys.stderr)
-    return connect_model(binary, base, port, timeout)
-
-
-def verify_then_patchbay(binary, base, port, timeout):
+def verify_then_patchbay(binary, base, port):
     """Check the saved model of a workspace with no Keeper history, then open the Patchbay.
 
     Nothing is asked first. The check runs on every open, because a model
@@ -2452,20 +1658,20 @@ def verify_then_patchbay(binary, base, port, timeout):
         if code == 0:
             return open_patchbay(binary, base, port)
         if code == SETUP_MODEL_FAILED:
-            return back_to_the_model_step(binary, base, port, timeout)
+            return model_step(binary, base, port, ask_first=True)
         if not retry_setup():
             return code
 
 
-def sandbox_step(binary, base, port, timeout):
+def sandbox_step(binary, base, port):
     """The sandbox step of a journey that began in an earlier session."""
     ended = workspace_refused_at(binary, base, port)
     if ended is not None:
         return ended
-    return sandbox_journey(binary, base, port, timeout=timeout, refresh_owner=True)
+    return sandbox_journey(binary, base, port, refresh_owner=True)
 
 
-def sandbox_journey(binary, base, port, *, timeout, refresh_owner=False, quick_backend=None):
+def sandbox_journey(binary, base, port, *, refresh_owner=False, quick_backend=None):
     if port is None:
         port = workspace_port(binary, base)
     if refresh_owner:
@@ -2493,7 +1699,7 @@ def sandbox_journey(binary, base, port, *, timeout, refresh_owner=False, quick_b
         if code == SETUP_MODEL_FAILED:
             # A session that began earlier (--sandbox-step) never checked the
             # model itself; a sign-in may have expired since.
-            return back_to_the_model_step(binary, base, port, timeout)
+            return model_step(binary, base, port, ask_first=True)
         if not retry_setup():
             return code
 
@@ -2504,42 +1710,23 @@ def main():
     parser.add_argument('--base-path')
     parser.add_argument('--journey', action='store_true')
     parser.add_argument('--sandbox-step', action='store_true', help='continue saved model setup at the sandbox step')
+    parser.add_argument('--connect', metavar='SERVICE', help='connect one service without a screen')
     parser.add_argument('--resume', action='store_true')
     parser.add_argument('--port', type=int)
-    parser.add_argument('--spec')
-    parser.add_argument('--wizard', action='store_true')
     parser.add_argument('--workspace-check', action='store_true')
-    parser.add_argument('--batch-spec', help='JSON with connections, runtime_ids and optional default_runtime_id')
-    parser.add_argument('--verify', action='store_true', help='require real response and tool verification before saving')
-    parser.add_argument('--select-model', choices=CHOICES)
-    parser.add_argument('--endpoint', default='')
-    parser.add_argument('--credential-env', dest='api_key_env', default='')
-    parser.add_argument('--discovery-timeout', type=float, default=10)
     args = parser.parse_args()
     try:
-        if sum(map(bool, (args.spec, args.select_model, args.wizard, args.batch_spec, args.workspace_check, args.journey, args.sandbox_step))) != 1:
+        if sum((args.workspace_check, args.journey, args.sandbox_step, args.connect is not None)) != 1:
             raise SetupError('choose exactly one setup operation')
         if not args.journey and not args.base_path:
             raise SetupError('--base-path is required for this setup operation')
-        if not math.isfinite(args.discovery_timeout) or args.discovery_timeout <= 0:
-            raise SetupError('discovery timeout must be positive')
         if args.sandbox_step:
-            raise SystemExit(sandbox_step(args.binary, args.base_path, args.port, args.discovery_timeout))
+            raise SystemExit(sandbox_step(args.binary, args.base_path, args.port))
+        if args.connect is not None:
+            raise SystemExit(connect_service(args.binary, args.base_path, args.port, args.connect))
         if args.journey:
-            raise SystemExit(journey(args.binary, args.base_path, args.port, args.discovery_timeout, args.resume))
-        if args.workspace_check:
-            result = workspace_check(args.binary, args.base_path)
-        elif args.wizard:
-            result = wizard(args.binary, args.base_path, args.discovery_timeout)
-        elif args.batch_spec:
-            spec = json.loads(Path(args.batch_spec).read_text())
-            result = configure_many(args.binary, args.base_path, spec['connections'], spec.get('runtime_ids'),
-                                    args.verify, spec.get('default_runtime_id'))
-        elif args.select_model:
-            result = select_model(args.binary, args.select_model, args.endpoint, args.api_key_env, args.discovery_timeout)
-        else:
-            result = configure_many(args.binary, args.base_path, [json.loads(Path(args.spec).read_text())], verify=args.verify)
-        print(json.dumps(result, ensure_ascii=False))
+            raise SystemExit(journey(args.binary, args.base_path, args.port, args.resume))
+        print(json.dumps(workspace_check(args.binary, args.base_path), ensure_ascii=False))
     except SetupSessionFinished:
         raise SystemExit(0)
     except KeyboardInterrupt:

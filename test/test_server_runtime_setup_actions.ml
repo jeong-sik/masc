@@ -327,7 +327,7 @@ base = "openai_chat"
    | Ok current -> Snapshot.publish current
    | Error e -> Alcotest.fail (Snapshot.error_to_string e));
   let module Inventory = Runtime_wizard_inventory in
-  let rows = Inventory.integrations ~include_credential_references:false config in
+  let rows = Inventory.integrations config in
   let ids = List.map (fun (r : Inventory.integration) -> r.id) rows in
   Alcotest.(check bool) "external catalog occupies both alternatives" true
     (List.mem "client.kimi_acp" ids && List.mem "client.kimi_acp.2" ids);

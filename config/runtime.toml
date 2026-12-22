@@ -3,11 +3,6 @@
 # This file is copied into <base-path>/.masc/config/runtime.toml for new
 # workspaces. Existing live config roots are preserved and must be edited
 # explicitly through the dashboard/runtime config path.
-#
-# Local Gemma 4 QAT is a canary runtime, not the fleet default. Keep the
-# default on the cloud runtime and pin only one keeper to local Ollama until
-# sustained turns prove the local box can absorb more load. AGENT_CORE handles Gemma 4
-# thinking through the chat-template control token path, not Ollama think:true.
 
 [wiki_contents]
 # Each Keeper turn carries the wiki table of contents: one line per wiki page
@@ -96,8 +91,8 @@ stall_retry_interval_sec = 10.0
 stall_retry_max = 10
 # Largest batch one Keeper cycle processes, from 10 to 2000.
 batch_limit = 200
-# Sampling temperature a Keeper turn sends when its runtime entry sets none,
-# from 0.0 to 2.0.
+# Sampling temperature a Keeper turn sends when neither its step nor the
+# catalog row of its model states one, from 0.0 to 2.0.
 temperature = 0.4
 # Durable queue selections admitted into one Keeper turn, from 1 to 256. The
 # rest stay pending for a later turn instead of being dropped (#29365).
@@ -722,1149 +717,55 @@ anchor = "user-home"
 path = ".agents/skills"
 access = "read-write"
 
-[runtime]
-# Fleet default keeper runtime. Moved deepseek-v4-flash -> glm-5.3-flash on the
-# same ollama_cloud wire (no new credential): GLM-5.3-Flash is the newest flash
-# coding model (Z.AI 2026-08-14, /api/show 2026-08-29), 1M context, tools+vision.
-default = "ollama_cloud.ollama-cloud-glm-5-3-flash"
-# Vision reading and image generation capabilities are derived automatically from
-# each configured runtime's provider/model contract (plus live ACP initialize
-# probes). Optional overrides live in [runtime.media] (vision_reader,
-# image_generator) when an operator wants to pin a specific fallback reader or
-# generator.
-# Anti-rationalization/completion-authority work uses a typed verdict tool call.
-# Keep normal keeper turns on the fleet default flash runtime; reserve Pro for
-# this explicit smart lane. The judgement call resolves the verifier_exact
-# exact-output lane below — [runtime] carries no scalar
-# binding for it.
-
-# Optional exact-output lane knobs: max_output_tokens (positive int), thinking (bool).
-[runtime.exact_output_lanes.librarian_exact]
-slots = ["glm-coding.glm-5-4", "ollama_cloud.ollama-cloud-deepseek-v4-1-flash"]
-max_output_tokens = 8192
-
-[runtime.exact_output_lanes.librarian_memory]
-slots = ["glm-coding.glm-5-4", "ollama_cloud.ollama-cloud-deepseek-v4-1-flash"]
-max_output_tokens = 8192
-
-[runtime.exact_output_lanes.hitl_auto_judge]
-slots = ["glm-coding.glm-5-4", "ollama_cloud.ollama-cloud-deepseek-v4-1-flash"]
-max_output_tokens = 8192
-
-[runtime.exact_output_lanes.board_attention_exact]
-slots = ["glm-coding.glm-5-4", "ollama_cloud.ollama-cloud-deepseek-v4-1-flash"]
-max_output_tokens = 8192
-
-[runtime.exact_output_lanes.verifier_exact]
-slots = ["glm-coding.glm-5-4", "ollama_cloud.ollama-cloud-deepseek-v4-1-flash"]
-max_output_tokens = 8192
-
-# SSH remote execution endpoint registry: configure under [exec.ssh.endpoints.<name>]
-# (see docs/operations/ssh-endpoints-runbook.md).
-
-# Ollama Cloud rows carry `reasoning-uncontrolled = true` (or explicit `reasoning-effort`).
-[providers.ollama_cloud]
-display-name = "Ollama Cloud"
-protocol = "openai-compatible-http"
-endpoint = "https://ollama.com/v1"
-# Budget for the connection, the request and the first response headers, on
-# every call to this provider, streaming or not. Ollama Cloud serving
-# reasoning models such as minimax-m3 holds the first response
-# header through cold start, admission queueing and long reasoning prefill;
-# a 60 s budget once cut two of the Fusion panel's three models there (only
-# deepseek-v4-pro answered within it). A streaming call runs this phase under
-# the shorter of this budget and the first-event budget, a non-streaming
-# call under the shorter of this budget and its body deadline. There is no
-# default: omit it and no connect budget applies. Key spelling is mirrored by
-# `Runtime_schema.connect_timeout_s_key`.
-connect-timeout-s = 600.0
-# `exact-body-timeout-s` is a positive finite float in seconds: the total
-# HTTP request deadline for Exact-output lanes -- connection, response
-# headers and the full response body. It does not change connect-timeout-s
-# or ordinary Keeper per-call deadlines, and no value is inferred from the
-# connect deadline. Every HTTP provider an Exact-output lane names must
-# declare it: connect-timeout-s ends at the response headers and does not
-# bound the body. Without this key such a slot is left out of its lane at
-# boot and named in the startup report, and a save that adds one is refused,
-# naming lane, slot and provider (#38779).
-# Boot and every save through the server apply it to the AGENT_CORE targets
-# derived from these bindings. The deployment operator owns the value in the
-# resolved runtime.toml's [providers.<id>] table. A save rebuilds the Exact
-# registry with the write, and its response says what happened under
-# application.exact_output_registry: "applied" (rebuilt now), "unpublished"
-# (no registry is running; the next boot publishes one), or "kept" (neither the
-# saved text nor the file it replaced rebuilds one; the old registry keeps
-# serving, and the next boot will not publish one until the file is fixed).
-# Each visited Exact candidate retains its own deadline. Their HTTP wait can
-# accumulate across sequential candidates; this is not a deadline for the
-# whole Librarian pass, its CLI tail, or Memory processing.
-# This key does not set an official-client CLI timeout.
-# 1200 s is the operator's chosen value; it matches the glm-coding
-# connect-timeout-s below, which was sized from measured exact-output calls.
-exact-body-timeout-s = 1200.0
-[providers.ollama_cloud.healthcheck]
-path = "/models"
-
-[providers.ollama_cloud.credentials]
-type = "env"
-key = "OLLAMA_CLOUD_API_KEY"
-
-# Usage windows for the operator view, read at server start with no model
-# call, then again refresh-s seconds after each read. GET /api/balance
-# (docs.ollama.com/api/balance) states legacy session/weekly windows or a
-# credit plan's included allowance, plus the purchased Credit balance.
-[providers.ollama_cloud.usage-read]
-shape = "ollama-balance"
-url = "https://ollama.com/api/balance"
-refresh-s = 600.0
-
-[providers.deepseek]
-display-name = "DeepSeek API"
-protocol = "openai-compatible-http"
-endpoint = "https://api.deepseek.com"
-# Setup can point the exact-output lanes at this provider. Without this key
-# such a slot is left out at boot and reported, and a save adding one is
-# refused (#38779).
-# 1200 s is the value ollama_cloud and glm-coding use for their exact slots;
-# see the ollama_cloud comment for what it bounds.
-exact-body-timeout-s = 1200.0
-
-[providers.deepseek.healthcheck]
-path = "/models"
-
-[providers.deepseek.credentials]
-type = "env"
-key = "DEEPSEEK_API_KEY"
-
-# Account balance for the operator view, read at server start with no model
-# call, then again refresh-s seconds after each read. GET /user/balance
-# (api-docs.deepseek.com/api/get-user-balance) states total, granted and
-# topped-up balances per currency.
-[providers.deepseek.usage-read]
-shape = "deepseek-balance"
-url = "https://api.deepseek.com/user/balance"
-refresh-s = 600.0
-
-[providers.glm-coding]
-display-name = "GLM Coding Plan"
-protocol = "openai-compatible-http"
-endpoint = "https://api.z.ai/api/coding/paas/v4"
-# Exact-output lanes lead with this provider. connect-timeout-s bounds only
-# the phase before the response headers; a provider that sends headers and
-# then holds the body open is bounded by exact-body-timeout-s below, not by
-# this key -- measured at up to 13.3h on wkbl's curator lane without it
-# (#36979). The value keeps headroom over the slowest healthy exact-output
-# call observed on this endpoint (973s, wkbl 2026-09-13~16); narrow it per
-# deployment.
-connect-timeout-s = 1200.0
-# 1200 s is the operator's chosen value for the whole Exact-output request;
-# it matches the measured connect-timeout-s above. See the ollama_cloud
-# comment for what the key bounds.
-exact-body-timeout-s = 1200.0
-# Judgment requests (verifier, board attention, hitl auto judge) take a freed
-# admission permit ahead of Keeper turns, at most 3 in a row while a Keeper
-# waits. Librarian memory work uses Background: at most 3 combined judgment
-# and Keeper grants pass its oldest waiter. The limit orders the bindings
-# below that declare max-concurrent.
-admission-priority-run-limit = 3
-
-[providers.glm-coding.healthcheck]
-path = "/models"
-
-[providers.glm-coding.credentials]
-type = "env"
-key = "ZAI_API_KEY"
-
-# Usage windows for the operator view, read at server start with no model
-# call, then again refresh-s seconds after each read. Undocumented
-# endpoint; Z.AI's own coding plugin calls it.
-[providers.glm-coding.usage-read]
-shape = "zai-quota-limit"
-url = "https://api.z.ai/api/monitor/usage/quota/limit"
-refresh-s = 600.0
-
-[providers.kimi_coding]
-display-name = "Kimi For Coding Subscription"
-protocol = "openai-compatible-http"
-endpoint = "https://api.kimi.com/coding/v1"
-# Setup can point the exact-output lanes at this provider. Without this key
-# such a slot is left out at boot and reported, and a save adding one is
-# refused (#38779).
-# 1200 s is the value ollama_cloud and glm-coding use for their exact slots;
-# see the ollama_cloud comment for what it bounds.
-exact-body-timeout-s = 1200.0
-
-[providers.kimi_coding.credentials]
-type = "env"
-key = "KIMI_API_KEY"
-
-# Usage windows for the operator view, read at server start with no model
-# call, then again refresh-s seconds after each read. Undocumented
-# endpoint; Kimi's own CLI calls it.
-[providers.kimi_coding.usage-read]
-shape = "kimi-coding-usages"
-url = "https://api.kimi.com/coding/v1/usages"
-refresh-s = 600.0
-
-[providers.kimi_coding_anthropic]
-display-name = "Kimi For Coding (Anthropic Messages)"
-protocol = "messages-http"
-endpoint = "https://api.kimi.com/coding"
-exact-body-timeout-s = 1200.0
-
-[providers.kimi_coding_anthropic.credentials]
-type = "env"
-key = "KIMI_API_KEY"
-
-[providers.kimi_coding_anthropic.usage-read]
-shape = "kimi-coding-usages"
-url = "https://api.kimi.com/coding/v1/usages"
-refresh-s = 600.0
-
-[providers.ollama]
-display-name = "Local Ollama"
-protocol = "ollama-http"
-endpoint = "http://127.0.0.1:11434"
-# Setup can point the exact-output lanes at this provider. Without this key
-# such a slot is left out at boot and reported, and a save adding one is
-# refused (#38779).
-# 1200 s is the value ollama_cloud and glm-coding use for their exact slots;
-# see the ollama_cloud comment for what it bounds.
-exact-body-timeout-s = 1200.0
-
-[providers.ollama.healthcheck]
-path = "/api/tags"
-
-# ── Self-hosted OpenAI-compatible server templates (commented; gated by test_runtime_config_validity) ──
-# [providers.llama_server]
-# display-name = "llama.cpp llama-server"
-# protocol = "openai-compatible-http"
-# endpoint = "http://127.0.0.1:8080/v1"
-# [providers.llama_server.healthcheck]
-# path = "/models"
-#
-# [providers.vllm]
-# display-name = "vLLM OpenAI Server"
-# protocol = "openai-compatible-http"
-# endpoint = "http://127.0.0.1:8000/v1"
-# [providers.vllm.healthcheck]
-# path = "/models"
-#
-# [providers.mlx_server]
-# display-name = "MLX mlx_lm.server"
-# protocol = "openai-compatible-http"
-# endpoint = "http://127.0.0.1:8081/v1"
-# [providers.mlx_server.healthcheck]
-# path = "/models"
-#
-# [models.llama-server-local]
-# api-name = "qwen3.6-35b-a3b"
-# max-context = 262144
-# tools-support = true
-# thinking-support = true
-# streaming = true
-# [models.llama-server-local.capabilities]
-# supports-tool-choice = true
-# supports-named-tool-choice = true
-# supports-required-tool-choice = false
-# supports-parallel-tool-calls = true
-# thinking-control-format = "chat-template-kwargs"
-# reasoning-streaming-format = "delta:reasoning_content"
-# supports-response-format-json = true
-# supports-structured-output = true
-# supports-image-input = false
-# supports-multimodal-inputs = false
-# supports-document-input = false
-# supports-system-prompt = true
-# supports-seed = true
-# supports-top-k = true
-# supports-min-p = true
-# [llama_server.llama-server-local]
-# max-concurrent = 1
-#
-# [models.vllm-served-model]
-# api-name = "Qwen/Qwen3.6-35B-A3B"
-# max-context = 262144
-# tools-support = true
-# thinking-support = true
-# streaming = true
-# [models.vllm-served-model.capabilities]
-# supports-tool-choice = true
-# supports-named-tool-choice = true
-# supports-required-tool-choice = true
-# supports-parallel-tool-calls = false
-# thinking-control-format = "chat-template-kwargs"
-# reasoning-streaming-format = "delta:reasoning"
-# supports-response-format-json = true
-# supports-structured-output = true
-# supports-image-input = false
-# supports-multimodal-inputs = false
-# supports-document-input = false
-# supports-system-prompt = true
-# supports-seed = true
-# supports-top-k = true
-# supports-min-p = true
-# [vllm.vllm-served-model]
-# max-concurrent = 1
-#
-# [models.mlx-served-model]
-# api-name = "mlx-community/Qwen3.8-27B-4bit"
-# max-context = 262144
-# tools-support = true
-# thinking-support = false
-# streaming = true
-# [models.mlx-served-model.capabilities]
-# supports-tool-choice = false
-# supports-named-tool-choice = false
-# supports-required-tool-choice = false
-# supports-parallel-tool-calls = false
-# thinking-control-format = "none"
-# supports-response-format-json = false
-# supports-structured-output = false
-# supports-image-input = false
-# supports-multimodal-inputs = false
-# supports-document-input = false
-# supports-system-prompt = true
-# supports-seed = true
-# supports-top-k = true
-# supports-min-p = true
-# [mlx_server.mlx-served-model]
-# max-concurrent = 1
-#
-# [providers.tinker]
-# display-name = "Thinking Machines Tinker"
-# protocol = "openai-compatible-http"
-# endpoint = "https://tinker.thinkingmachines.dev/services/tinker-prod/oai/api/v1"
-# connect-timeout-s = 1200.0
-# exact-body-timeout-s = 1200.0
-# [providers.tinker.credentials]
-# type = "env"
-# key = "TINKER_API_KEY"
-# [providers.tinker.healthcheck]
-# path = "/models"
-# [models.tinker-inkling-2-small]
-# api-name = "thinkingmachines/Inkling-2-Small"
-# tools-support = true
-# thinking-support = true
-# streaming = true
-# reasoning-effort = "high"
-# [tinker.tinker-inkling-2-small]
-# max-concurrent = 4
-
-# ── Official client runtimes ──────────────────────────────────────────────────
-# Parameterized via `efforts = [...]` (and `include-base = true` when a default
-# unparameterized profile is also exposed) instead of duplicating model triples.
-[providers.claude_code]
+# ── Models ───────────────────────────────────────────────────────────────────
+# A Keeper calls an order: its steps from the top, the next one when the one
+# before it cannot answer. A step names a service and a model, and an account of
+# that service answers it. The Models screen and `masc setup` connect accounts
+# and write this part.
+[providers.claude-code]
 display-name = "Claude Code"
 protocol = "claude-code"
 command = "claude"
+# How many internal jobs and forks run on the account at once. A Keeper's own
+# turn is not counted.
+max-concurrent = 2
 
-[models.claude-code-sonnet]
-api-name = "claude-sonnet-5-5"
-max-context = 1000000
-tools-support = true
-streaming = true
-include-base = true
-efforts = ["low", "medium", "high", "xhigh", "max"]
-
-[models.claude-code-sonnet.capabilities]
-supports-image-input = true
-
-[claude_code.claude-code-sonnet]
-wizard-default = true
-include-base = true
-efforts = ["low", "medium", "high", "xhigh", "max"]
-
-[models.claude-code-opus-5-5]
-api-name = "claude-opus-5-5"
-max-context = 1000000
-tools-support = true
-streaming = true
-efforts = ["low", "medium", "high", "xhigh", "max"]
-
-[models.claude-code-opus-5-5.capabilities]
-supports-image-input = true
-
-[claude_code.claude-code-opus-5-5]
-efforts = ["low", "medium", "high", "xhigh", "max"]
-
-[models.claude-code-fable]
-api-name = "claude-fable-5-2"
-max-context = 1000000
-tools-support = true
-streaming = true
-efforts = ["low", "medium", "high", "xhigh", "max"]
-
-[models.claude-code-fable.capabilities]
-supports-image-input = true
-
-[claude_code.claude-code-fable]
-efforts = ["low", "medium", "high", "xhigh", "max"]
-
-[models.claude-code-haiku-5-5]
-api-name = "claude-haiku-5-5"
-max-context = 1000000
-tools-support = true
-streaming = true
-efforts = ["low", "medium", "high", "xhigh", "max"]
-
-[models.claude-code-haiku-5-5.capabilities]
-supports-image-input = true
-
-[claude_code.claude-code-haiku-5-5]
-efforts = ["low", "medium", "high", "xhigh", "max"]
-
-[providers.codex_subscription]
-model-set = "codex"
-display-name = "Codex ChatGPT Subscription"
+[providers.codex]
+display-name = "Codex"
 protocol = "codex-app-server"
 command = "codex"
-
-[models.codex-gpt-6-2-sol]
-api-name = "gpt-6.2-sol"
-max-context = 500000
-tools-support = true
-streaming = true
-
-[models.codex-gpt-6-2-sol.capabilities]
-supports-image-input = true
-
-[codex_subscription.codex-gpt-6-2-sol]
-wizard-default = true
-
-[models.codex-gpt-6-3-astra]
-api-name = "gpt-6.3-astra"
-max-context = 272000
-tools-support = true
-streaming = true
-efforts = ["low", "medium", "high"]
-
-[models.codex-gpt-6-3-astra.capabilities]
-supports-image-input = true
-supports-audio-input = true
-
-[models.deepseek-v4-pro]
-api-name = "deepseek-v4-pro"
-max-context = 1000000
-tools-support = true
-thinking-support = true
-streaming = true
-
-[models.deepseek-v4-pro.capabilities]
-max-output-tokens = 384000
-# DeepSeek Chat Completions toggles thinking.type; reasoning_effort is a
-# separate effort control (https://api-docs.deepseek.com/guides/thinking_mode/).
-thinking-control-format = "thinking-object"
-
-# DeepSeek V4.1 Flash 1214 (official direct API model name "deepseek-flash",
-# https://api-docs.deepseek.com/quick_start/pricing checked 2026-12-15:
-# 1M context from AGENT_CORE catalog, 384K output, vision, thinking_object).
-[models.deepseek-flash]
-api-name = "deepseek-flash"
-tools-support = true
-thinking-support = true
-streaming = true
-
-[models.deepseek-flash.capabilities]
-max-output-tokens = 384000
-# DeepSeek Chat Completions toggles thinking.type; reasoning_effort is a
-# separate effort control (https://api-docs.deepseek.com/guides/thinking_mode/).
-thinking-control-format = "thinking-object"
-supports-image-input = true
-supports-multimodal-inputs = true
-
-[models.deepseek-v4-flash]
-reasoning-uncontrolled = true
-# Context comes from each provider's AGENT_CORE catalog binding.
-api-name = "deepseek-v4-flash"
-tools-support = true
-thinking-support = true
-streaming = true
-
-[models.deepseek-v4-flash.capabilities]
-max-output-tokens = 384000
-thinking-control-format = "none"
-# ollama.com /v1 streams the reasoning delta under "reasoning" (probe, #26788).
-# thinking-control-format above is the request axis only; without this line the
-# response axis resolves to reading no field and the reasoning is discarded.
-reasoning-streaming-format = "delta:reasoning"
-supports-image-input = false
-supports-multimodal-inputs = false
-
-[models.gemma4-26b-a4b-qat]
-api-name = "hf.co/unsloth/gemma-4-26B-A4B-it-qat-GGUF:UD-Q4_K_XL"
-max-context = 262144
-tools-support = true
-# AGENT_CORE maps this to Gemma 4's <|think|> chat-template token and omits the
-# generic Ollama top-level think field for this model family.
-thinking-support = true
-preserve-thinking = false
-streaming = true
-
-[models.gemma4-26b-a4b-qat.capabilities]
-# This runtime rides AGENT_CORE native Ollama /api/chat, which does not serialize
-# tool_choice (agent_core backend_ollama.ml:24). The catalog row for this model
-# names no supports_tool_choice, so the ollama preset's false is what reaches the
-# wire. A supports-tool-choice line in this block would not change that: for a
-# model the catalog names, runtime_adapter reads reasoning/output controls and
-# document admission from here; supports-tool-choice remains a catalog decision. Re-enabling needs a
-# serializer path + model-side proof, written on the catalog row.
-thinking-control-format = "chat_template_token"
-thinking-control-token = "<|think|>"
-supports-image-input = true
-supports-multimodal-inputs = true
-
-[models.gemma4-e2b-it-qat]
-api-name = "hf.co/unsloth/gemma-4-E2B-it-qat-GGUF:UD-Q4_K_XL"
-max-context = 131072
-tools-support = true
-# AGENT_CORE maps this to Gemma 4's <|think|> chat-template token and omits the
-# generic Ollama top-level think field for this model family.
-thinking-support = true
-preserve-thinking = false
-streaming = true
-
-[models.gemma4-e2b-it-qat.capabilities]
-# This exact local model reports 131072 context and tools/vision/audio via
-# `ollama show hf.co/unsloth/gemma-4-E2B-it-qat-GGUF:UD-Q4_K_XL`.
-thinking-control-format = "chat_template_token"
-thinking-control-token = "<|think|>"
-supports-image-input = true
-supports-audio-input = true
-supports-multimodal-inputs = true
-
-[deepseek.deepseek-v4-pro]
-
-[deepseek.deepseek-flash]
-wizard-default = true
-
-[deepseek.deepseek-v4-flash]
-
-# GLM-5.4 — primary slot of the exact-output judgement lanes. The api-name is
-# the exact z.ai coding-plan id: GET /coding/paas/v4/models listed glm-5.4 on
-# 2026-11-23, and a tool-call completion answered as model="glm-5.4" that day.
-# The window is the AGENT_CORE catalog's.
-[models.glm-5-4]
-api-name = "glm-5.4"
-tools-support = true
-thinking-support = true
-# Preserved Thinking: earlier turns' reasoning is sent back
-# unmodified, so the next request reads that history from the provider cache.
-# It is the Coding Plan endpoint's default; declaring it keeps the row the same
-# on the standard endpoint, whose default clears it.
-# Ref: https://docs.z.ai/guides/capabilities/thinking-mode (2026-11-05).
-preserve-thinking = true
-streaming = true
-
-# glm-5.4 read a PNG on the coding-plan wire on 2026-11-23.
-[models.glm-5-4.capabilities]
-supports-image-input = true
-
-[glm-coding.glm-5-4]
-max-concurrent = 4
-# One of several glm-coding bindings now, so the wizard's pick is named.
-wizard-default = true
-
-# GLM-5.3-Flash reads images on the coding-plan endpoint. The catalog declares
-# vision, and a direct PNG reading on this wire returned its text (2026-11-01).
-[models.glm-5-3-flash]
-api-name = "glm-5.3-flash"
-tools-support = true
-thinking-support = true
-preserve-thinking = true
-streaming = true
-
-[models.glm-5-3-flash.capabilities]
-supports-image-input = true
-
-[glm-coding.glm-5-3-flash]
-max-concurrent = 4
-
-# The rest of the coding plan's text models (GET /coding/paas/v4/models,
-# 2026-09-22). All answered a plain and a tool-call completion that day;
-# windows come from their glm-coding catalog rows. glm-5.3-flashx is listed
-# but refused on this plan (code 1311), so it is not bound.
-[models.glm-5-2]
-api-name = "glm-5.2"
-tools-support = true
-thinking-support = true
-preserve-thinking = true
-streaming = true
-
-[glm-coding.glm-5-2]
-max-concurrent = 4
-
-[models.glm-5-1]
-api-name = "glm-5.1"
-tools-support = true
-thinking-support = true
-preserve-thinking = true
-streaming = true
-
-[glm-coding.glm-5-1]
-max-concurrent = 4
-
-[models.glm-5-turbo]
-api-name = "glm-5-turbo"
-tools-support = true
-thinking-support = true
-preserve-thinking = true
-streaming = true
-
-[glm-coding.glm-5-turbo]
-max-concurrent = 4
-
-[models.glm-5]
-api-name = "glm-5"
-tools-support = true
-thinking-support = true
-preserve-thinking = true
-streaming = true
-
-[glm-coding.glm-5]
-max-concurrent = 4
-
-# Kimi For Coding — second slot of the exact-output judgement lanes since the
-# 2026-08-28 swap (json_schema+strict probed live; quota independent of
-# ollama.com). Context window (1048576) and output ceiling (131072) come from
-# packages/agent_core/models.toml.
-[models.kimi-for-coding]
-api-name = "kimi-for-coding"
-tools-support = true
-streaming = true
-
-[models.kimi-for-coding.capabilities]
-supports-image-input = true
-supports-multimodal-inputs = true
-
-# One of several kimi_coding bindings now, so the wizard's pick is named.
-[kimi_coding.kimi-for-coding]
-wizard-default = true
-cache-retention = "1h"
-
-# K2.7 Code Highspeed has no 1M context; the official table gives 262144
-# (https://www.kimi.com/code/docs/en/kimi-code/models.html, checked 2026-11-28).
-[models.kimi-for-coding-highspeed]
-api-name = "kimi-for-coding-highspeed"
-max-context = 262144
-tools-support = true
-streaming = true
-
-[models.kimi-for-coding-highspeed.capabilities]
-supports-image-input = true
-supports-multimodal-inputs = true
-
-[kimi_coding.kimi-for-coding-highspeed]
-cache-retention = "1h"
-
-[models.kimi-k3-1-pro]
-api-name = "k3.1-pro"
-max-context = 1048576
-tools-support = true
-streaming = true
-
-[models.kimi-k3-1-pro.capabilities]
-supports-image-input = true
-supports-multimodal-inputs = true
-
-[kimi_coding.kimi-k3-1-pro]
-cache-retention = "1h"
-
-[models.kimi-k3-1-pro-highspeed]
-api-name = "k3.1-pro-highspeed"
-max-context = 1048576
-tools-support = true
-streaming = true
-
-[models.kimi-k3-1-pro-highspeed.capabilities]
-supports-image-input = true
-supports-multimodal-inputs = true
-
-[kimi_coding.kimi-k3-1-pro-highspeed]
-cache-retention = "1h"
-
-[models.kimi-k3-2-flash]
-api-name = "k3.2-flash"
-max-context = 1048576
-tools-support = true
-streaming = true
-
-[models.kimi-k3-2-flash.capabilities]
-supports-image-input = true
-supports-multimodal-inputs = true
-
-[kimi_coding.kimi-k3-2-flash]
-cache-retention = "1h"
-
-# Kimi Anthropic-compatible Messages wire (/coding/v1/messages) bindings.
-[kimi_coding_anthropic.kimi-for-coding]
-wizard-default = true
-cache-retention = "1h"
-
-[kimi_coding_anthropic.kimi-for-coding-highspeed]
-cache-retention = "1h"
-
-[kimi_coding_anthropic.kimi-k3-1-pro]
-cache-retention = "1h"
-
-[kimi_coding_anthropic.kimi-k3-1-pro-highspeed]
-cache-retention = "1h"
-
-[kimi_coding_anthropic.kimi-k3-2-flash]
-cache-retention = "1h"
-
-# K3 on the same plan, at both windows GET /coding/v1/models lists
-# (1048576 and the 262144 k3-256k, 2026-09-22). Not called that day: the
-# plan's weekly quota was spent.
-[models.kimi-k3]
-api-name = "k3"
-tools-support = true
-streaming = true
-
-[models.kimi-k3.capabilities]
-supports-image-input = true
-supports-multimodal-inputs = true
-
-[kimi_coding.kimi-k3]
-cache-retention = "1h"
-
-[models.kimi-k3-256k]
-api-name = "k3-256k"
-tools-support = true
-streaming = true
-
-[models.kimi-k3-256k.capabilities]
-supports-image-input = true
-supports-multimodal-inputs = true
-
-[kimi_coding.kimi-k3-256k]
-cache-retention = "1h"
-
-# MiniMax M3 (Ollama Cloud) — chat/runtime binding. No wire schema guarantee:
-# the 2026-08-29 probe found ollama.com cloud ignores json_schema on /v1 and
-# `format` on /api/chat alike, so structured output is a prompt+parser
-# contract here, never a runtime capability claim.
-# api-name originally verified 2026-06-18 against
-# https://ollama.com/v1/chat/completions.
-[models.minimax-m3]
-reasoning-uncontrolled = true
-api-name = "minimax-m3"
-# The MiniMax-M3 model card recommends temperature 1.0. This host honours
-# temperature, so without this line the keeper default 0.4 is sent.
-temperature = 1.0
-tools-support = true
-thinking-support = true
-streaming = true
-
-[models.minimax-m3.capabilities]
-max-output-tokens = 131072
-thinking-control-format = "none"
-# SSOT = agent-core models.toml. This binding reaches MiniMax over Ollama
-# Cloud's OpenAI-compatible wire ([providers.ollama_cloud] points at
-# https://ollama.com/v1), not MiniMax's own Chat API, and that wire documents
-# response_format as supported and tool_choice as not
-# (docs.ollama.com/api/openai-compatibility, checked 2026-09-21). A capability
-# this binding has therefore comes from the wire as much as from the model, and
-# models.toml carries a row per wire: a bare minimax-m3 row for MiniMax's own
-# API and an ollama_cloud row for this one. That row declares structured output
-# off as well — /v1 accepts json_schema but does not guarantee schema-shaped
-# output, and strict schemas belong on the native /api/chat lane.
-supports-image-input = true
-supports-multimodal-inputs = true
-
-[ollama_cloud.minimax-m3]
-
-# Ollama Cloud canonical model seeds
-# Source: https://ollama.com/api/tags + /api/show, checked 2026-06-20 KST.
-# Runtime model keys are TOML-safe slugs; api-name preserves the official Cloud model id.
-
-# DeepSeek V4.1 Flash 1214. /api/show 2026-12-15: caps=[completion,thinking,
-# tools,vision], context_length=1048576. Unlike the other Cloud rows this one
-# states an effort instead of reasoning-uncontrolled, because ollama.com /v1
-# turns reasoning on whenever the request carries no control value.
-[models.ollama-cloud-deepseek-v4-1-flash]
-api-name = "deepseek-v4.1-flash:1214"
-# The DeepSeek V4 model cards (Flash and Pro) recommend temperature 1.0. This host
-# honours temperature, so without this line the keeper default 0.4 is sent.
-temperature = 1.0
-tools-support = true
-thinking-support = true
-streaming = true
-reasoning-effort = "low"
-
-[models.ollama-cloud-deepseek-v4-1-flash.capabilities]
-thinking-control-format = "reasoning-effort"
-# ollama.com /v1 streams the reasoning delta under "reasoning" (probe, #26788).
-# thinking-control-format above is the request axis only; without this line the
-# response axis resolves to reading no field and the reasoning is discarded.
-reasoning-streaming-format = "delta:reasoning"
-supports-image-input = true
-supports-multimodal-inputs = true
-
-# No wizard-default: this binding is selectable without changing the fleet default.
-[ollama_cloud.ollama-cloud-deepseek-v4-1-flash]
-
-# DeepSeek V4.1 Flash 1214 without thinking. Same weights and wire as the row
-# above, but thinking-support = false, which this wire sends as
-# reasoning-effort "none": the endpoint answers with no reasoning block
-# (probed 2026-09-28: reasoning 0 chars and prompt tokens 43 -> 17 on the same
-# prompt that thought at low/minimal). thinking-support = true with effort
-# "none" asks for thinking and for none at once, and request admission
-# refuses that pair. A separate binding, not a
-# change to the low-effort one, so a lane can trial the no-thinking variant
-# while the fleet default stays put. The repeat-cut lane rule keys on
-# api-name, so this binding shares the skip with its thinking sibling on
-# turns the sibling collapsed (keeper_turn_driver.ml).
-[models.ollama-cloud-deepseek-v4-1-flash-none]
-api-name = "deepseek-v4.1-flash:1214"
-# The DeepSeek V4 model cards (Flash and Pro) recommend temperature 1.0. This host
-# honours temperature, so without this line the keeper default 0.4 is sent.
-temperature = 1.0
-max-context = 1048576
-tools-support = true
-thinking-support = false
-streaming = true
-reasoning-effort = "none"
-
-[models.ollama-cloud-deepseek-v4-1-flash-none.capabilities]
-thinking-control-format = "reasoning-effort"
-reasoning-streaming-format = "delta:reasoning"
-supports-image-input = true
-supports-multimodal-inputs = true
-
-# No wizard-default: opt-in binding for lanes and trials.
-[ollama_cloud.ollama-cloud-deepseek-v4-1-flash-none]
-[models.ollama-cloud-deepseek-v4-pro]
-reasoning-uncontrolled = true
-api-name = "deepseek-v4-pro"
-# The DeepSeek V4 model cards (Flash and Pro) recommend temperature 1.0. This host
-# honours temperature, so without this line the keeper default 0.4 is sent.
-temperature = 1.0
-tools-support = true
-thinking-support = true
-streaming = true
-
-[models.ollama-cloud-deepseek-v4-pro.capabilities]
-thinking-control-format = "none"
-supports-image-input = false
-supports-multimodal-inputs = false
-
-[ollama_cloud.ollama-cloud-deepseek-v4-pro]
-
-[models.ollama-cloud-gemma4-31b]
-reasoning-uncontrolled = true
-api-name = "gemma4:31b"
-# The Gemma 4 31B model card recommends temperature 1.0. This host honours
-# temperature, so without this line the keeper default 0.4 is sent.
-temperature = 1.0
-max-context = 262144
-tools-support = true
-thinking-support = true
-streaming = true
-
-[models.ollama-cloud-gemma4-31b.capabilities]
-thinking-control-format = "none"
-supports-image-input = true
-supports-multimodal-inputs = true
-
-[ollama_cloud.ollama-cloud-gemma4-31b]
-
-[models.ollama-cloud-glm-5-2]
-reasoning-uncontrolled = true
-api-name = "glm-5.2"
-tools-support = true
-thinking-support = true
-streaming = true
-
-[models.ollama-cloud-glm-5-2.capabilities]
-thinking-control-format = "none"
-supports-image-input = false
-supports-multimodal-inputs = false
-
-[ollama_cloud.ollama-cloud-glm-5-2]
-
-# Zhipu GLM-5.3 through Ollama Cloud. /api/show 2026-08-29:
-# caps=[completion,thinking,tools], context_length=1048576, arch=glm_dsa_moe.
-# The same model also answers on the Z.AI coding plan; this row is the
-# ollama_cloud wire and carries that wire's control truth (see the "none"
-# note the sibling rows share).
-[models.ollama-cloud-glm-5-3]
-reasoning-uncontrolled = true
-api-name = "glm-5.3"
-# The GLM-5.3 model card recommends temperature 1.0. This host honours
-# temperature, so without this line the keeper default 0.4 is sent.
-temperature = 1.0
-max-context = 1048576
-tools-support = true
-thinking-support = true
-streaming = true
-
-[models.ollama-cloud-glm-5-3.capabilities]
-thinking-control-format = "none"
-supports-image-input = false
-supports-multimodal-inputs = false
-
-[ollama_cloud.ollama-cloud-glm-5-3]
-
-# Zhipu GLM-5.3 Flash. /api/show 2026-08-29:
-# caps=[completion,thinking,tools,vision], context_length=1048576,
-# arch=glm5_next. The vision capability is not registry-only: a 64x64 probe PNG
-# (white 44x20 rectangle on black) came back as "Rectangle ... roughly twice as
-# wide as it is tall" on this wire on 2026-08-29.
-# supports-multimodal-inputs follows every other vision row on this provider,
-# which pairs it with image input. /api/show evidences vision only, so the flag
-# is convention rather than measurement here. It does not grant document input;
-# that requires supports-document-input and a wire with a native document part.
-[models.ollama-cloud-glm-5-3-flash]
-reasoning-uncontrolled = true
-api-name = "glm-5.3-flash"
-# The GLM-5.3 model card recommends temperature 1.0. This host honours
-# temperature, so without this line the keeper default 0.4 is sent.
-temperature = 1.0
-max-context = 1048576
-tools-support = true
-thinking-support = true
-streaming = true
-
-[models.ollama-cloud-glm-5-3-flash.capabilities]
-thinking-control-format = "none"
-# ollama.com /v1 streams the reasoning delta under "reasoning" (probe,
-# 2026-08-29; same contract as the deepseek rows above). thinking-control-format
-# above is the request axis only; without this line the response axis resolves
-# to reading no field and the reasoning is discarded.
-reasoning-streaming-format = "delta:reasoning"
-supports-image-input = true
-supports-multimodal-inputs = true
-
-[ollama_cloud.ollama-cloud-glm-5-3-flash]
-# The wizard preselects this provider, so pressing Enter has to land on the
-# same model [runtime].default already names. It sat on deepseek-v4-flash,
-# and accepting the preselection quietly changed the default.
-wizard-default = true
-
-[models.ollama-cloud-gpt-oss-20b]
-reasoning-uncontrolled = true
-api-name = "gpt-oss:20b"
-# The gpt-oss model card recommends temperature 1.0. This host honours
-# temperature, so without this line the keeper default 0.4 is sent.
-temperature = 1.0
-max-context = 131072
-tools-support = true
-thinking-support = true
-streaming = true
-
-[models.ollama-cloud-gpt-oss-20b.capabilities]
-thinking-control-format = "none"
-supports-image-input = false
-supports-multimodal-inputs = false
-
-[ollama_cloud.ollama-cloud-gpt-oss-20b]
-
-[models.ollama-cloud-gpt-oss-120b]
-reasoning-uncontrolled = true
-api-name = "gpt-oss:120b"
-# The gpt-oss model card recommends temperature 1.0. This host honours
-# temperature, so without this line the keeper default 0.4 is sent.
-temperature = 1.0
-max-context = 131072
-tools-support = true
-thinking-support = true
-streaming = true
-
-[models.ollama-cloud-gpt-oss-120b.capabilities]
-thinking-control-format = "none"
-supports-image-input = false
-supports-multimodal-inputs = false
-
-[ollama_cloud.ollama-cloud-gpt-oss-120b]
-
-# Moonshot Kimi K3 through Ollama Cloud. /api/show 2026-08-29:
-# caps=[vision,thinking,completion,tools], context_length=1048576.
-# The name is provider-qualified because kimi_coding also serves a model called
-# kimi-k3 under a separate subscription, and an unqualified row would make the
-# catalog join ambiguous.
-[models.ollama-cloud-kimi-k3]
-reasoning-uncontrolled = true
-api-name = "kimi-k3"
-# The Kimi-K3 model card recommends temperature 1.0. This host honours
-# temperature, so without this line the keeper default 0.4 is sent.
-temperature = 1.0
-max-context = 1048576
-tools-support = true
-thinking-support = true
-streaming = true
-
-[models.ollama-cloud-kimi-k3.capabilities]
-thinking-control-format = "none"
-supports-image-input = true
-supports-multimodal-inputs = true
-
-[ollama_cloud.ollama-cloud-kimi-k3]
-
-[models.ollama-cloud-minimax-m2-7]
-reasoning-uncontrolled = true
-api-name = "minimax-m2.7"
-max-context = 196608
-tools-support = true
-thinking-support = true
-streaming = true
-
-[models.ollama-cloud-minimax-m2-7.capabilities]
-thinking-control-format = "none"
-supports-image-input = false
-supports-multimodal-inputs = false
-
-[ollama_cloud.ollama-cloud-minimax-m2-7]
-
-[models.ollama-cloud-mistral-large-3-675b]
-api-name = "mistral-large-3:675b"
-max-context = 262144
-tools-support = true
-thinking-support = false
-streaming = true
-
-[models.ollama-cloud-mistral-large-3-675b.capabilities]
-thinking-control-format = "none"
-supports-image-input = true
-supports-multimodal-inputs = true
-
-[ollama_cloud.ollama-cloud-mistral-large-3-675b]
-
-[models.ollama-cloud-nemotron-3-nano-30b]
-reasoning-uncontrolled = true
-api-name = "nemotron-3-nano:30b"
-max-context = 262144
-tools-support = true
-thinking-support = true
-streaming = true
-
-[models.ollama-cloud-nemotron-3-nano-30b.capabilities]
-thinking-control-format = "none"
-supports-image-input = false
-supports-multimodal-inputs = false
-
-[ollama_cloud.ollama-cloud-nemotron-3-nano-30b]
-
-[models.ollama-cloud-nemotron-3-super]
-reasoning-uncontrolled = true
-api-name = "nemotron-3-super"
-max-context = 262144
-tools-support = true
-thinking-support = true
-streaming = true
-
-[models.ollama-cloud-nemotron-3-super.capabilities]
-thinking-control-format = "none"
-supports-image-input = false
-supports-multimodal-inputs = false
-
-[ollama_cloud.ollama-cloud-nemotron-3-super]
-
-[models.ollama-cloud-nemotron-3-ultra]
-reasoning-uncontrolled = true
-api-name = "nemotron-3-ultra"
-# The Nemotron 3 Ultra model card recommends temperature 1.0. This host honours
-# temperature, so without this line the keeper default 0.4 is sent.
-temperature = 1.0
-max-context = 262144
-tools-support = true
-thinking-support = true
-streaming = true
-
-[models.ollama-cloud-nemotron-3-ultra.capabilities]
-thinking-control-format = "none"
-supports-image-input = false
-supports-multimodal-inputs = false
-
-[ollama_cloud.ollama-cloud-nemotron-3-ultra]
-
-# Keep local Ollama models resident for 30m so multi-turn KV caches are not
-# evicted after Ollama's 5m server default. Operators can also set `num-ctx`
-# per binding to allocate a larger context window matching local VRAM.
-# https://docs.ollama.com/api/chat
-[ollama.gemma4-26b-a4b-qat]
-wizard-default = true
-max-concurrent = 1
-keep-alive = "30m"
-
-[ollama.gemma4-e2b-it-qat]
-max-concurrent = 1
-keep-alive = "30m"
-
-
-# ── Runtime candidate orders ─────────────────────────────────
-# A lane is an ordered list of runtime candidates under a name you pick. When a
-# keeper is assigned to a lane, the turn attempts candidates in order until one
-# succeeds or the lane is exhausted. Lanes are resolved at config load; unknown
-# candidate ids abort startup. Ordering is the only semantics; a lane table
-# carries only [candidates].
-#
-# The name is yours: it does not have to be a runtime id, and two lanes may
-# start at the same runtime under different names. A lane that no assignment
-# names is never walked.
-[runtime.lanes.coding]
-candidates = [
-  "ollama_cloud.ollama-cloud-deepseek-v4-1-flash",
-  "deepseek.deepseek-v4-pro",
+max-concurrent = 2
+
+[runtime]
+# The order of every Keeper that [runtime.assignments] gives no other.
+default = "main"
+# The most text a request carries, in tokens, where the model takes more. An
+# order can state its own.
+max-context = 400000
+
+[runtime.orders.main]
+steps = [
+  { service = "claude-code", model = "claude-opus-5-6", effort = "high" },
+  { service = "codex", model = "gpt-6.2-sol", effort = "medium" },
 ]
 
-# Opt-in reviewer route: separate providers let a review continue when one
-# subscription account is quota-blocked. Select this lane explicitly in the
-# live runtime assignments; the public seed never assigns deployment-local
-# keeper names and is not copied over an existing workspace's configuration.
-# A failed attempt with an unknown outward effect remains fenced by the
-# runtime; declaring another candidate does not authorize duplicate execution.
-[runtime.lanes.reviewer-failover]
-candidates = [
-  "codex_subscription.codex-gpt-6-3-astra-high",
-  "glm-coding.glm-5-4",
-  "antigravity_acp.acp-agy-gemini-3-8-flash-high",
-]
+# What MASC does outside a Keeper's turn. A job without a table goes by the
+# default order, on the accounts that can do it.
+[runtime.exact_output_lanes.librarian_memory]
+# This one runs only with a limit on its answers.
+max_output_tokens = 8192
 
-# Subscription-first worker route: OpenCode Go head, then Ollama Cloud and
-# Z.AI fallbacks on independent quotas. Select explicitly in live assignments;
-# the public seed never assigns deployment-local keeper names.
-[runtime.lanes.go-deepseek-then-glm]
-candidates = [
-  "opencode_go.opencode-go-deepseek-flash",
-  "ollama_cloud.ollama-cloud-deepseek-v4-1-flash",
-  "glm-coding.glm-5-3-flash",
-]
+[runtime.exact_output_lanes.candle_appraiser]
+enabled = false
 
-# The judge seat of the shipped Fusion presets. A seat names a route and walks
-# its candidates in order, so a judge whose first
-# runtime is rate-limited, timing out or refusing the request still answers from
-# the next one instead of failing the whole deliberation. The candidates sit on
-# three different providers on purpose: one provider's outage takes one
-# candidate, not the seat.
-[runtime.lanes.fusion-judge]
-candidates = [
-  "ollama_cloud.minimax-m3",
-  "ollama_cloud.ollama-cloud-deepseek-v4-pro",
-  "deepseek.deepseek-v4-pro",
-]
+[runtime.exact_output_lanes.workspace_memory_curator]
+enabled = false
 
-# ── Keeper assignments ──────────────────────────────────────────────
-# Keepers are assigned to a model by provider.model key. Unassigned
-# keepers fall back to [runtime].default. Per-keeper overrides in the
-# live config (<base>/.masc/config/runtime.toml) take precedence.
-#
-# The public seed ships no keeper assignments: keeper names are
-# deployment-local identities, so per-keeper routing belongs in the live
-# config, not here (enforced by test_runtime_config_validity "public seed
-# has no keeper assignments").
-# Do not assign general keeper lanes to Pro here. Pro is reserved for explicit
-# judge/evaluator lanes ([runtime.exact_output_lanes.verifier_exact] and
-# [fusion].judge).
-#
-# An assignment names a [runtime.lanes] lane or a runtime id
-# (<provider>.<model>). A lane of that name is taken first, so a lane named
-# after a runtime still wins. A name that is neither is rejected at load — which
-# is why a lane with a name of its own is worth more than one that copies a
-# runtime id: delete it and the load fails instead of quietly walking that
-# runtime alone.
 [runtime.assignments]
-# Per-keeper routing belongs in <base>/.masc/config/runtime.toml.
+# <keeper> = "<order>". This file is public and names no Keeper.
+
+# SSH remote execution endpoint registry: configure under [exec.ssh.endpoints.<name>]
+# (see docs/operations/ssh-endpoints-runbook.md).
 
 # Connectors: trigger_policy in {"mention_or_thread", "mention_only", "all", "user_only:<id>"}.
 # enabled = false keeps a connector from starting. A workspace file that leaves
@@ -2014,8 +915,8 @@ operator_keepers = "admins"
 # [fusion] 섹션이 없거나 enabled=false면 masc_fusion 호출은 게이트에서
 # Deny로 즉시 반환되고 모델을 호출하지 않는다.
 #
-# 패널/심판 모델 문자열은 위의 <provider>.<model> 런타임 id를 그대로 쓴다.
-# 패널은 하나 이상의 런타임으로 구성하고, 심판은 패널 답변을 종합한다.
+# 패널과 심판 자리에는 순서 이름을 적는다. 심판은 패널 답변을 종합한다.
+# 자리마다 다른 모델을 쓰려면 [runtime.orders] 에 순서를 더 만들어 그 이름을 적는다.
 [fusion]
 enabled = true
 default_preset = "trio"
@@ -2030,20 +931,16 @@ staged_judge_group_size = 3
 # 프롬프트는 행동을 정의하므로 코드 default가 아니라 여기서 받는다 (누락 시 로드
 # 단계에서 fail-fast). 튜닝은 재컴파일 없이 이 값만 바꾸면 된다.
 [fusion.presets.trio]
-panel = [
-  "ollama_cloud.minimax-m3",
-  "ollama_cloud.ollama-cloud-deepseek-v4-pro",
-]
+panel = ["main"]
 # The judge output contract is carried by the prompt and the strict parser, not
 # by the wire: fusion_judge.ml strips the response format before dispatch because
 # ollama.com cloud accepts a json_schema and then ignores it. Re-probed
 # 2026-08-29 on /api/chat — deepseek-v4-pro, kimi-k3 and minimax-m3 all returned
 # keys the schema never named, while local Ollama honoured the same request. So
-# a judge runtime does not need supports-structured-output; pick it for answer
-# quality, and keep the judges on different models so the lenses stay independent.
-# The seat names the fusion-judge lane, so one unavailable runtime does not end
-# the run.
-judge = "fusion-judge"
+# a judge does not need supports-structured-output; pick it for answer quality.
+# Judges on different models keep their lenses more independent.
+# The seat names an order, so one account that cannot answer does not end the run.
+judge = "main"
 panel_system_prompt = """
 You are an expert panelist. Answer the user's question directly and concisely \
 with your best independent analysis. Do not defer to other models; give your \
@@ -2069,22 +966,19 @@ web_tools = false
 # response format before dispatch), and the output contract lives in the
 # fusion.judge.output prompt asset plus the strict parser (2026-08-29
 # re-probe: ollama.com cloud ignores json_schema on both /v1 and /api/chat).
-# Distinct labels preserve lens identity; keep judges on different models so
-# the lenses stay independent.
+# Distinct labels preserve lens identity; judges on different models keep their
+# lenses more independent.
 # staged_judge_of_judges는 [fusion].staged_judge_group_size(=3)의 정확한 배수
 # 그룹을 요구하므로 quorum(2 judges)은 비대상 — 별도 preset 필요.
 [fusion.presets.quorum]
-panel = [
-  "ollama_cloud.minimax-m3",
-  "ollama_cloud.ollama-cloud-deepseek-v4-pro",
-]
+panel = ["main"]
 panel_system_prompt = """
 You are an expert panelist. Answer the user's question directly and concisely \
 with your best independent analysis. Do not defer to other models; give your \
 own view.
 """
 # meta judge: 1차 심판들의 종합을 재조정하는 최종 reducer.
-judge = "ollama_cloud.ollama-cloud-deepseek-v4-pro"
+judge = "main"
 judge_system_prompt = """
 You are the meta-judge. You are given several independent judge syntheses of the \
 same panel of model answers, each produced through a different evaluative lens. \
@@ -2097,11 +991,10 @@ web_tools = false
 # 1차 심판 — 서로 다른 렌즈로 패널을 독립 종합한다 (JoJ requires >= 2).
 # label이 정체성을 주므로 distinct lens는 distinct identity가 된다 (Duplicate_judge 회피).
 # Panel and judge runtimes need no structured-output declaration — see the
-# preset comment above. Some model families overlap across panel and judge
-# lanes; distinct labels still preserve lens identity for judge-of-judges
-# routing.
+# preset comment above. The panel and the judges call one order here; distinct
+# labels still preserve lens identity for judge-of-judges routing.
 [[fusion.presets.quorum.judges]]
-model = "ollama_cloud.minimax-m3"
+model = "main"
 label = "evidence"
 system_prompt = """
 You are an impartial first-pass judge. Synthesize the panel of model answers \
@@ -2111,7 +1004,7 @@ Respond with ONLY the requested JSON object, no prose and no code fences.
 """
 
 [[fusion.presets.quorum.judges]]
-model = "ollama_cloud.ollama-cloud-deepseek-v4-pro"
+model = "main"
 label = "coverage"
 system_prompt = """
 You are an impartial first-pass judge. Synthesize the panel of model answers \
@@ -2132,22 +1025,19 @@ Respond with ONLY the requested JSON object, no prose and no code fences.
 # 동일 계약). 심판 런타임은 supports-structured-output 선언이 필요 없다 — wire 는
 # schema 를 싣지 않고 계약은 프롬프트 asset(fusion.judge.output)과 strict parser 가
 # 진다(2026-08-29 재실측).
-# 비용/지연: LLM 호출 11회(panel 2 + 1차 심판 6 + stage meta 2 + 최종 meta 1).
+# 비용/지연: LLM 호출 10회(panel 1 + 1차 심판 6 + stage meta 2 + 최종 meta 1).
 # 실행은 4단 순차 파이프라인(panel → 1차 심판 병렬 → stage meta 병렬 → 최종
 # meta, fusion_orchestrator run_staged_judge_of_judges)이며 각 단의 경과 시간은 관측된다.
 # 키퍼 사용: masc_fusion preset="council" topology="staged_judge_of_judges"
 # (judge_of_judges topology도 동일 preset으로 사용 가능 — 6 lens 병렬 후 meta).
 [fusion.presets.council]
-panel = [
-  "ollama_cloud.minimax-m3",
-  "ollama_cloud.ollama-cloud-deepseek-v4-pro",
-]
+panel = ["main"]
 panel_system_prompt = """
 You are an expert panelist. Answer the user's question directly and concisely \
 with your best independent analysis. Do not defer to other models; give your \
 own view.
 """
-judge = "ollama_cloud.ollama-cloud-deepseek-v4-pro"
+judge = "main"
 judge_system_prompt = """
 You are the meta-judge. You are given stage syntheses, each produced by a group \
 of judges evaluating the same panel of model answers through different lenses. \
@@ -2159,7 +1049,7 @@ prose and no code fences.
 web_tools = false
 
 [[fusion.presets.council.judges]]
-model = "ollama_cloud.minimax-m3"
+model = "main"
 label = "evidence"
 system_prompt = """
 You are an impartial first-pass judge. Synthesize the panel of model answers \
@@ -2169,7 +1059,7 @@ Respond with ONLY the requested JSON object, no prose and no code fences.
 """
 
 [[fusion.presets.council.judges]]
-model = "ollama_cloud.ollama-cloud-deepseek-v4-pro"
+model = "main"
 label = "coverage"
 system_prompt = """
 You are an impartial first-pass judge. Synthesize the panel of model answers \
@@ -2179,7 +1069,7 @@ Respond with ONLY the requested JSON object, no prose and no code fences.
 """
 
 [[fusion.presets.council.judges]]
-model = "ollama_cloud.ollama-cloud-deepseek-v4-pro"
+model = "main"
 label = "risk"
 system_prompt = """
 You are an impartial first-pass judge. Synthesize the panel of model answers \
@@ -2189,7 +1079,7 @@ gracefully. Respond with ONLY the requested JSON object, no prose and no code fe
 """
 
 [[fusion.presets.council.judges]]
-model = "ollama_cloud.minimax-m3"
+model = "main"
 label = "feasibility"
 system_prompt = """
 You are an impartial first-pass judge. Synthesize the panel of model answers \
@@ -2199,7 +1089,7 @@ Respond with ONLY the requested JSON object, no prose and no code fences.
 """
 
 [[fusion.presets.council.judges]]
-model = "ollama_cloud.ollama-cloud-deepseek-v4-pro"
+model = "main"
 label = "simplicity"
 system_prompt = """
 You are an impartial first-pass judge. Synthesize the panel of model answers \
@@ -2209,7 +1099,7 @@ Respond with ONLY the requested JSON object, no prose and no code fences.
 """
 
 [[fusion.presets.council.judges]]
-model = "ollama_cloud.ollama-cloud-deepseek-v4-pro"
+model = "main"
 label = "adversarial"
 system_prompt = """
 You are an impartial first-pass judge. Synthesize the panel of model answers \
@@ -2217,692 +1107,3 @@ through an ADVERSARIAL lens: actively try to refute each answer's key claims, \
 keep only what survives refutation, and prefer the most defensible resolution. \
 Respond with ONLY the requested JSON object, no prose and no code fences.
 """
-
-# ── OpenRouter ───────────────────────────────────────────────────────────────
-# One OpenAI-compatible endpoint in front of many vendors. Per-model
-# capabilities and prices live in the AGENT_CORE catalog as provider-scoped rows
-# (packages/agent_core/models.toml, "OpenRouter Models"), so the model entries
-# below carry only what the runtime layer owns and do not restate them.
-[providers.openrouter]
-display-name = "OpenRouter"
-protocol = "openai-compatible-http"
-endpoint = "https://openrouter.ai/api/v1"
-# Setup can point the exact-output lanes at this provider. Without this key
-# such a slot is left out at boot and reported, and a save adding one is
-# refused (#38779).
-# 1200 s is the value ollama_cloud and glm-coding use for their exact slots;
-# see the ollama_cloud comment for what it bounds.
-exact-body-timeout-s = 1200.0
-
-[providers.openrouter.healthcheck]
-path = "/models"
-
-[providers.openrouter.credentials]
-type = "env"
-key = "OPENROUTER_API_KEY"
-
-# Usage windows for the operator view, read at server start with no model
-# call, then again refresh-s seconds after each read. Documented at
-# openrouter.ai/docs/api-reference/limits and /docs/api-reference/get-credits.
-[providers.openrouter.usage-read]
-shape = "openrouter-key"
-url = "https://openrouter.ai/api/v1/key"
-refresh-s = 600.0
-[providers.openrouter.usage-read.credit]
-url = "https://openrouter.ai/api/v1/credits"
-
-# OpenRouter identifies the calling app by these two headers and attributes
-# usage to it. Both were accepted (HTTP 200) on all twelve probed models.
-[providers.openrouter.headers]
-HTTP-Referer = "https://github.com/jeong-sik/masc"
-X-Title = "MASC"
-
-# ── OpenCode Go (subscription gateway) ─────────────────────────────────────
-# Go/Go Plus subscription, metered at official rates against a monthly dollar
-# allowance per model (DeepSeek V4.1 Flash: $100 Go / $200 Go Plus as of
-# 2026-11-02, 20% per 5h, 50% per week). Key from the OpenCode Console.
-# DeepSeek models need Regions = Global in workspace Privacy settings.
-# Endpoint verified 2026-11-04: /models 200, chat completions 200 with
-# x-opencode-session; billing_source go-plus observed. Docs:
-# https://opencode.ai/v2/docs/console/go/
-[providers.opencode_go]
-display-name = "OpenCode Go"
-protocol = "openai-compatible-http"
-endpoint = "https://opencode.ai/zen/go/v1"
-
-[providers.opencode_go.healthcheck]
-path = "/models"
-
-[providers.opencode_go.credentials]
-type = "env"
-key = "OPENCODE_API_KEY"
-
-[providers.opencode_go.headers]
-# Required: the API answers 400 MissingSessionID without it. Static for all
-# keepers; per-conversation ids would improve routing/cache affinity.
-x-opencode-session = "masc-keeper-fleet"
-
-# The 5-hour, weekly and monthly limits for the operator view, read at server
-# start with no model call, then again refresh-s seconds after each read.
-# Documented at https://opencode.ai/docs/go/ and answered for the same key the
-# models use.
-[providers.opencode_go.usage-read]
-shape = "opencode-go-usage"
-url = "https://opencode.ai/inference/go/v1/usage"
-refresh-s = 600.0
-
-
-# ── OpenRouter models ────────────────────────────────────────────────────────
-# Twelve ids probed live on 2026-09-10; every one answered HTTP 200 on a plain
-# completion and eleven of twelve on tool_choice=required (the exception,
-# qwen3.8-max, is declared in the catalog row, not here).
-#
-# Each entry declares reasoning-effort because these rows resolve to the
-# reasoning_effort thinking dialect, whose only wire control *is* the effort
-# value. With the key absent an enable_thinking turn has nothing to encode and
-# is refused as Enable_not_encodable — the same trap the ollama.com rows above
-# avoid by declaring no dialect at all. "high" is the value probed live
-# (probe4-*-effort-only.json: gpt-5.5 returned reasoning.summary +
-# reasoning.encrypted, deepseek-v4-flash returned reasoning.text).
-#
-# The fleet default above is unchanged: these are dispatchable runtimes, not a
-# new house model. One binding does claim wizard-default, because the install
-# wizard refuses a provider with several enabled bindings and no default
-# ("provider openrouter has 12 enabled bindings and no install wizard
-# default") and then reports the provider as unknown - the provider would be
-# uninstallable. A wizard choice also owes a seed overlay [[targets]] row, and
-# an exact-output target wants thinking off so the answer lands in content
-# rather than the reasoning field. That rules out the cheaper glm-5.3-flash:
-# its endpoint refuses reasoning_effort "none" outright (HTTP 400, probe7), so
-# a disable is not encodable there. deepseek-v4-flash takes the disable, and
-# among the ids that do it is the cheapest on both axes ($0.0886/$0.177 per
-# 1M).
-#
-# No entry pins max-context either: the catalog row already carries the
-# window and resolve_max_context_of_runtime reads it when runtime.toml
-# states none, so restating it here would only be a second copy to drift.
-
-[models.openrouter-claude-opus-5]
-api-name = "anthropic/claude-opus-5"
-tools-support = true
-thinking-support = true
-streaming = true
-reasoning-effort = "high"
-
-[models.openrouter-claude-opus-5.capabilities]
-supports-image-input = true
-
-[openrouter.openrouter-claude-opus-5]
-cache-retention = "1h"
-
-[models.openrouter-gpt-5-5]
-api-name = "openai/gpt-5.5"
-tools-support = true
-thinking-support = true
-streaming = true
-reasoning-effort = "high"
-
-[models.openrouter-gpt-5-5.capabilities]
-supports-image-input = true
-
-[openrouter.openrouter-gpt-5-5]
-
-[models.openrouter-gpt-5-6-sol]
-api-name = "openai/gpt-5.6-sol"
-tools-support = true
-thinking-support = true
-streaming = true
-reasoning-effort = "high"
-
-[models.openrouter-gpt-5-6-sol.capabilities]
-supports-image-input = true
-
-[openrouter.openrouter-gpt-5-6-sol]
-
-[models.openrouter-gemini-3-8-flash]
-api-name = "google/gemini-3.8-flash"
-tools-support = true
-thinking-support = true
-streaming = true
-reasoning-effort = "high"
-
-[models.openrouter-gemini-3-8-flash.capabilities]
-supports-image-input = true
-
-[openrouter.openrouter-gemini-3-8-flash]
-
-[models.openrouter-grok-4-6]
-api-name = "x-ai/grok-4.6"
-tools-support = true
-thinking-support = true
-streaming = true
-reasoning-effort = "high"
-
-[models.openrouter-grok-4-6.capabilities]
-supports-image-input = true
-
-[openrouter.openrouter-grok-4-6]
-
-[models.openrouter-kimi-k3]
-api-name = "moonshotai/kimi-k3"
-tools-support = true
-thinking-support = true
-streaming = true
-reasoning-effort = "high"
-
-[models.openrouter-kimi-k3.capabilities]
-supports-image-input = true
-
-[openrouter.openrouter-kimi-k3]
-
-[models.openrouter-glm-5-3-flash]
-api-name = "z-ai/glm-5.3-flash"
-tools-support = true
-thinking-support = true
-streaming = true
-reasoning-effort = "high"
-
-[models.openrouter-glm-5-3-flash.capabilities]
-# OpenRouter /api/v1/models reports image input (2026-11-01).
-supports-image-input = true
-
-[openrouter.openrouter-glm-5-3-flash]
-
-[models.openrouter-glm-5-3]
-api-name = "z-ai/glm-5.3"
-tools-support = true
-thinking-support = true
-streaming = true
-reasoning-effort = "high"
-
-[openrouter.openrouter-glm-5-3]
-
-[models.openrouter-deepseek-v4-flash]
-api-name = "deepseek/deepseek-v4-flash"
-# The DeepSeek V4 model cards (Flash and Pro) recommend temperature 1.0. This host
-# honours temperature, so without this line the keeper default 0.4 is sent.
-temperature = 1.0
-tools-support = true
-thinking-support = true
-streaming = true
-reasoning-effort = "high"
-
-[openrouter.openrouter-deepseek-v4-flash]
-wizard-default = true
-
-# OpenCode Go serves DeepSeek-V4.1-Flash-1214 under "deepseek-v4.1-flash"
-# (GET https://opencode.ai/zen/go/v1/models checked 2026-12-15: canonical_id
-# "deepseek/deepseek-v4.1-flash-1214", 1M context, 384K output, vision inputs,
-# reasoning.effort = ["low", "high", "max"]).
-[models.opencode-go-deepseek-flash]
-api-name = "deepseek-v4.1-flash"
-# The DeepSeek V4 model cards (Flash and Pro) recommend temperature 1.0. This host
-# honours temperature, so without this line the keeper default 0.4 is sent.
-temperature = 1.0
-max-context = 1000000
-tools-support = true
-thinking-support = true
-streaming = true
-reasoning-effort = "high"
-
-[models.opencode-go-deepseek-flash.capabilities]
-max-output-tokens = 384000
-thinking-control-format = "reasoning-effort"
-# The gateway documents delta.reasoning_content (compatibility.reasoning_field,
-# probed 2026-11-04), so it is read first. The gateway also routes the same
-# model to an upstream that streams delta.reasoning (chunk ids
-# "chatcmpl-<uuid>"; 2026-12-16..18 Keeper turns failed on it), so the row
-# reads either member.
-reasoning-streaming-format = "delta:reasoning_content|reasoning"
-accepted-reasoning-efforts = ["low", "high", "max"]
-supports-image-input = true
-supports-multimodal-inputs = true
-
-[opencode_go.opencode-go-deepseek-flash]
-
-[models.openrouter-deepseek-v4-1-flash]
-api-name = "deepseek/deepseek-v4.1-flash-1214"
-# The DeepSeek V4 model cards (Flash and Pro) recommend temperature 1.0. This host
-# honours temperature, so without this line the keeper default 0.4 is sent.
-temperature = 1.0
-tools-support = true
-thinking-support = true
-streaming = true
-reasoning-effort = "high"
-
-[models.openrouter-deepseek-v4-1-flash.capabilities]
-supports-image-input = true
-
-[openrouter.openrouter-deepseek-v4-1-flash]
-
-[models.openrouter-deepseek-v4-pro]
-api-name = "deepseek/deepseek-v4-pro"
-# The DeepSeek V4 model cards (Flash and Pro) recommend temperature 1.0. This host
-# honours temperature, so without this line the keeper default 0.4 is sent.
-temperature = 1.0
-tools-support = true
-thinking-support = true
-streaming = true
-reasoning-effort = "high"
-
-[openrouter.openrouter-deepseek-v4-pro]
-
-[models.openrouter-qwen3-8-max]
-api-name = "qwen/qwen3.8-max-0902"
-tools-support = true
-thinking-support = true
-streaming = true
-reasoning-effort = "high"
-
-[models.openrouter-qwen3-8-max.capabilities]
-supports-image-input = true
-
-[openrouter.openrouter-qwen3-8-max]
-
-# More ids probed live on 2026-09-22 in the same shape as the twelve
-# above (evidence/task-openrouter-new-models/SUMMARY.md). Every one answered a
-# plain completion and took reasoning_effort "high"; the catalog rows carry
-# the rest, including which refuse "none" or tool_choice required.
-
-[models.openrouter-claude-fable-5-1]
-api-name = "anthropic/claude-fable-5.1"
-tools-support = true
-thinking-support = true
-streaming = true
-reasoning-effort = "high"
-
-[models.openrouter-claude-fable-5-1.capabilities]
-supports-image-input = true
-
-[openrouter.openrouter-claude-fable-5-1]
-cache-retention = "1h"
-
-[models.openrouter-gpt-6-astra]
-api-name = "openai/gpt-6-astra"
-tools-support = true
-thinking-support = true
-streaming = true
-reasoning-effort = "high"
-
-[models.openrouter-gpt-6-astra.capabilities]
-supports-image-input = true
-
-[openrouter.openrouter-gpt-6-astra]
-
-[models.openrouter-gpt-5-6-terra]
-api-name = "openai/gpt-5.6-terra"
-tools-support = true
-thinking-support = true
-streaming = true
-reasoning-effort = "high"
-
-[models.openrouter-gpt-5-6-terra.capabilities]
-supports-image-input = true
-
-[openrouter.openrouter-gpt-5-6-terra]
-
-[models.openrouter-gpt-5-6-luna]
-api-name = "openai/gpt-5.6-luna"
-tools-support = true
-thinking-support = true
-streaming = true
-reasoning-effort = "high"
-
-[models.openrouter-gpt-5-6-luna.capabilities]
-supports-image-input = true
-
-[openrouter.openrouter-gpt-5-6-luna]
-
-[models.openrouter-gemini-3-1-pro]
-api-name = "google/gemini-3.1-pro-preview"
-tools-support = true
-thinking-support = true
-streaming = true
-reasoning-effort = "high"
-
-[models.openrouter-gemini-3-1-pro.capabilities]
-supports-image-input = true
-
-[openrouter.openrouter-gemini-3-1-pro]
-
-[models.openrouter-grok-4-7]
-api-name = "x-ai/grok-4.7"
-tools-support = true
-thinking-support = true
-streaming = true
-reasoning-effort = "high"
-
-[models.openrouter-grok-4-7.capabilities]
-supports-image-input = true
-
-[openrouter.openrouter-grok-4-7]
-
-[models.openrouter-qwen3-8-flash]
-api-name = "qwen/qwen3.8-flash"
-tools-support = true
-thinking-support = true
-streaming = true
-reasoning-effort = "high"
-
-[models.openrouter-qwen3-8-flash.capabilities]
-supports-image-input = true
-
-[openrouter.openrouter-qwen3-8-flash]
-
-[models.openrouter-glm-5-3-flashx]
-api-name = "z-ai/glm-5.3-flashx"
-tools-support = true
-thinking-support = true
-streaming = true
-reasoning-effort = "high"
-
-[models.openrouter-glm-5-3-flashx.capabilities]
-supports-image-input = true
-
-[openrouter.openrouter-glm-5-3-flashx]
-
-# ── OpenRouter free models ───────────────────────────────────────────────────
-# Two selected ids passed basic and tool-call probes.
-# These are available bindings; lane placement remains operator configuration.
-
-[models.openrouter-free-north-mini-code]
-api-name = "cohere/north-mini-code:free"
-tools-support = true
-thinking-support = true
-streaming = true
-reasoning-effort = "high"
-
-[openrouter.openrouter-free-north-mini-code]
-
-[models.openrouter-free-lfm-2-5-2-6b]
-api-name = "liquid/lfm-2.5-2.6b:free"
-tools-support = true
-thinking-support = true
-streaming = true
-reasoning-effort = "high"
-
-[openrouter.openrouter-free-lfm-2-5-2-6b]
-
-[models.openrouter-free-nemotron-3-5-super-vl]
-api-name = "nvidia/nemotron-3.5-super-vl:free"
-tools-support = true
-thinking-support = true
-streaming = true
-# The catalog encodes thinking through reasoning.enabled, without a depth.
-
-[models.openrouter-free-nemotron-3-5-super-vl.capabilities]
-supports-image-input = true
-
-[openrouter.openrouter-free-nemotron-3-5-super-vl]
-
-[model_sets.codex]
-models = [
-  "codex-gpt-6-2-sol",
-  { model = "codex-gpt-6-3-astra", efforts = ["low", "medium", "high"] },
-]
-
-# ── ACP v1 runtimes ──────────────────────────────────────────────────────────
-# ACP v1 uses JSON-RPC 2.0 over stdio with clients such as Antigravity
-# (`agy acp`), Kimi Code (`kimi acp`), and Mistral Vibe (`vibe-acp`).
-# The client calls MASC tools over its Keeper's loopback HTTP MCP bridge.
-# MASC hosts the bridge and executes the calls, including `keeper_skill`.
-
-[providers.antigravity_acp]
-display-name = "Antigravity ACP"
-protocol = "acp"
-driver = "antigravity"
-command = "agy"
-args = ["acp"]
-
-[providers.antigravity_acp.credentials]
-type = "file"
-path = "~/.gemini/antigravity-cli/antigravity-oauth-token"
-
-# Antigravity reports usage by group, without listing the models in it.
-# Declare each API name once on its binding. Aliases share that pool, even
-# when the context size differs. A workspace declaration takes precedence
-# over the bundled group for that ID. Leave unverified models unassigned.
-[models.acp-agy-gemini-4-neon-medium]
-api-name = "gemini-4-neon-medium"
-max-context = 1048576
-tools-support = true
-thinking-support = true
-streaming = true
-
-[models.acp-agy-gemini-4-neon-medium.capabilities]
-supports-image-input = true
-
-[antigravity_acp.acp-agy-gemini-4-neon-medium]
-antigravity-quota-pool = "gemini"
-wizard-default = true
-
-# Bounded-context Reviewer/long-session binding: caps proactive 80% ACP session
-# rollover at 320K tokens (80% of 400K) rather than waiting for 80% of 1M.
-[models.acp-agy-gemini-4-neon-medium-400k]
-api-name = "gemini-4-neon-medium"
-max-context = 400000
-tools-support = true
-thinking-support = true
-streaming = true
-
-[models.acp-agy-gemini-4-neon-medium-400k.capabilities]
-supports-image-input = true
-
-[antigravity_acp.acp-agy-gemini-4-neon-medium-400k]
-
-[models.acp-agy-gemini-4-neon-high]
-api-name = "gemini-4-neon-high"
-max-context = 1048576
-tools-support = true
-thinking-support = true
-streaming = true
-
-[models.acp-agy-gemini-4-neon-high.capabilities]
-supports-image-input = true
-
-[antigravity_acp.acp-agy-gemini-4-neon-high]
-antigravity-quota-pool = "gemini"
-
-[models.acp-agy-gemini-4-carbon-high]
-api-name = "gemini-4-carbon-high"
-max-context = 1048576
-tools-support = true
-thinking-support = true
-streaming = true
-
-[models.acp-agy-gemini-4-carbon-high.capabilities]
-supports-image-input = true
-
-[antigravity_acp.acp-agy-gemini-4-carbon-high]
-antigravity-quota-pool = "gemini"
-
-[models.acp-agy-gemini-4-argon-high]
-api-name = "gemini-4-argon-high"
-max-context = 1048576
-tools-support = true
-thinking-support = true
-streaming = true
-
-[models.acp-agy-gemini-4-argon-high.capabilities]
-supports-image-input = true
-
-[antigravity_acp.acp-agy-gemini-4-argon-high]
-antigravity-quota-pool = "gemini"
-
-[models.acp-agy-gemini-4-hydrogen-high]
-api-name = "gemini-4-hydrogen-high"
-max-context = 1048576
-tools-support = true
-thinking-support = true
-streaming = true
-
-[models.acp-agy-gemini-4-hydrogen-high.capabilities]
-supports-image-input = true
-
-[antigravity_acp.acp-agy-gemini-4-hydrogen-high]
-antigravity-quota-pool = "gemini"
-
-[models.acp-agy-gemini-4-hydrogen-xhigh]
-api-name = "gemini-4-hydrogen-xhigh"
-max-context = 1048576
-tools-support = true
-thinking-support = true
-streaming = true
-
-[models.acp-agy-gemini-4-hydrogen-xhigh.capabilities]
-supports-image-input = true
-
-[antigravity_acp.acp-agy-gemini-4-hydrogen-xhigh]
-antigravity-quota-pool = "gemini"
-
-[models.acp-agy-claude-opus-5-5-thinking]
-api-name = "claude-opus-5-5-high"
-max-context = 1000000
-tools-support = true
-thinking-support = true
-streaming = true
-
-[models.acp-agy-claude-opus-5-5-thinking.capabilities]
-supports-image-input = true
-
-[antigravity_acp.acp-agy-claude-opus-5-5-thinking]
-antigravity-quota-pool = "3p"
-
-[models.acp-agy-claude-sonnet-5-5-thinking]
-api-name = "claude-sonnet-5-5-high"
-max-context = 1000000
-tools-support = true
-thinking-support = true
-streaming = true
-
-[models.acp-agy-claude-sonnet-5-5-thinking.capabilities]
-supports-image-input = true
-
-[antigravity_acp.acp-agy-claude-sonnet-5-5-thinking]
-antigravity-quota-pool = "3p"
-
-[models.acp-agy-gemini-3-8-flash-high]
-api-name = "gemini-3.8-flash-high"
-max-context = 1048576
-tools-support = true
-thinking-support = true
-streaming = true
-
-[models.acp-agy-gemini-3-8-flash-high.capabilities]
-supports-image-input = true
-
-[antigravity_acp.acp-agy-gemini-3-8-flash-high]
-antigravity-quota-pool = "gemini"
-
-[providers.kimi_acp]
-display-name = "Kimi Code ACP"
-protocol = "acp"
-driver = "kimi_code"
-command = "kimi"
-args = ["acp"]
-
-[models.acp-kimi-k3-1-pro]
-api-name = "kimi-code/k3.1-pro"
-max-context = 1048576
-tools-support = true
-thinking-support = true
-streaming = true
-
-[models.acp-kimi-k3-1-pro.capabilities]
-supports-image-input = true
-
-[kimi_acp.acp-kimi-k3-1-pro]
-
-[models.acp-kimi-k3-1-pro-highspeed]
-api-name = "kimi-code/k3.1-pro-highspeed"
-max-context = 1048576
-tools-support = true
-thinking-support = true
-streaming = true
-
-[models.acp-kimi-k3-1-pro-highspeed.capabilities]
-supports-image-input = true
-
-[kimi_acp.acp-kimi-k3-1-pro-highspeed]
-
-[models.acp-kimi-k3-2-flash]
-api-name = "kimi-code/k3.2-flash"
-max-context = 1048576
-tools-support = true
-thinking-support = true
-streaming = true
-
-[models.acp-kimi-k3-2-flash.capabilities]
-supports-image-input = true
-
-[kimi_acp.acp-kimi-k3-2-flash]
-wizard-default = true
-
-[models.acp-kimi-k3]
-api-name = "kimi-code/k3"
-max-context = 1048576
-tools-support = true
-thinking-support = true
-streaming = true
-
-[models.acp-kimi-k3.capabilities]
-supports-image-input = true
-
-[kimi_acp.acp-kimi-k3]
-
-[models.acp-kimi-k3-256k]
-api-name = "kimi-code/k3-256k"
-max-context = 262144
-tools-support = true
-thinking-support = true
-streaming = true
-
-[models.acp-kimi-k3-256k.capabilities]
-supports-image-input = true
-
-[kimi_acp.acp-kimi-k3-256k]
-
-[models.acp-kimi-for-coding]
-api-name = "kimi-code/kimi-for-coding"
-max-context = 1048576
-tools-support = true
-thinking-support = true
-streaming = true
-
-[models.acp-kimi-for-coding.capabilities]
-supports-image-input = true
-
-[kimi_acp.acp-kimi-for-coding]
-
-[models.acp-kimi-for-coding-highspeed]
-api-name = "kimi-code/kimi-for-coding-highspeed"
-max-context = 262144
-tools-support = true
-thinking-support = true
-streaming = true
-
-[models.acp-kimi-for-coding-highspeed.capabilities]
-supports-image-input = true
-
-[kimi_acp.acp-kimi-for-coding-highspeed]
-
-[providers.vibe_acp]
-display-name = "Mistral Vibe ACP"
-protocol = "acp"
-driver = "mistral_vibe"
-command = "vibe-acp"
-# Strip MISTRAL_API_KEY so vibe-acp uses the active os_keyring Pro subscription.
-strip-env = ["MISTRAL_API_KEY"]
-
-[models.acp-vibe-mistral-medium-3-5]
-api-name = "mistral-medium-3.5"
-max-context = 262144
-tools-support = true
-thinking-support = true
-streaming = true
-
-[models.acp-vibe-mistral-medium-3-5.capabilities]
-supports-image-input = true
-
-[vibe_acp.acp-vibe-mistral-medium-3-5]
-wizard-default = true

@@ -5,8 +5,7 @@ let host_env_var = Llm_provider.Discovery.ollama_host_env_var
 (* How Ollama reads its own variable: a value without a scheme and port is
    port 11434, where Ollama listens unless told otherwise
    (https://docs.ollama.com/faq). This parses OLLAMA_HOST; it does not say
-   where this workspace's Ollama runs. That is [providers.ollama] in
-   runtime.toml. *)
+   where this workspace's Ollama runs. That is for its account to say. *)
 let port_when_unwritten = 11434
 
 let has_scheme_separator s =
@@ -101,33 +100,22 @@ let resolve_server_url ?(getenv = Sys.getenv_opt) () =
 
 let default_model = Env_config_core.get_string ~default:"" "OLLAMA_DEFAULT_MODEL"
 
-let local_provider_id = "ollama"
-let cloud_provider_id = "ollama_cloud"
+let local_service = Runtime_service.Http "ollama"
+let cloud_service = Runtime_service.Http "ollama_cloud"
 
-let declared_endpoint config provider_id =
+let address config service =
   match config with
   | None -> Error "no runtime configuration is loaded, so no Ollama address is known"
   | Some config ->
-    (match Runtime_schema.provider_of_id config provider_id with
-     | None ->
-       Error
-         (Printf.sprintf
-            "runtime.toml declares no [providers.%s]; declare its endpoint"
-            provider_id)
-     | Some { Runtime_schema.transport = Runtime_schema.Http endpoint; _ } ->
-       Ok (Host_address.trim_trailing_slashes endpoint)
-     | Some { Runtime_schema.transport = Runtime_schema.Cli _; _ } ->
-       Error
-         (Printf.sprintf
-            "[providers.%s] in runtime.toml names a command, not an HTTP endpoint"
-            provider_id))
+    Runtime_new_account.address_of_service config service
+    |> Result.map Host_address.trim_trailing_slashes
 ;;
 
 let local ?getenv config =
   match resolve_server_url ?getenv () with
   | Error _ as error -> error
   | Ok (Some url) -> Ok url
-  | Ok None -> declared_endpoint config local_provider_id
+  | Ok None -> address config local_service
 ;;
 
-let cloud config = declared_endpoint config cloud_provider_id
+let cloud config = address config cloud_service

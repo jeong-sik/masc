@@ -50,6 +50,12 @@ val post_json :
     for work the server is still finishing. A server that is alive but never
     answers keeps the command waiting until it is interrupted. *)
 
+val post_json_events :
+  clock:[> float Eio.Time.clock_ty ] Eio.Resource.t -> server ->
+  path:string -> Yojson.Safe.t -> emit:(Yojson.Safe.t -> unit) -> (unit, string) result
+(** {!post_json} to a route that answers with events, giving [emit] the JSON of
+    each as it comes. It is sent once. *)
+
 val refusal : action:string -> status:int -> string -> string
 (** The sentence for a non-success answer: [action] names what was refused
     ("the save"), and the server's own sentence follows when the body
@@ -117,10 +123,6 @@ val fetch_voice_ground :
 val apply_voice_setup :
   clock:[> float Eio.Time.clock_ty ] Eio.Resource.t -> server -> revision:string ->
   Voice_setup.change list -> (unit, string) result
-
-val publish_setup_text :
-  clock:[> float Eio.Time.clock_ty ] Eio.Resource.t -> server -> source -> text:string ->
-  (Runtime.Config_commit_wire.t, Runtime_setup_batch.error) result
 
 val table_store :
   clock:[> float Eio.Time.clock_ty ] Eio.Resource.t -> server ->

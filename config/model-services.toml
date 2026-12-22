@@ -12,7 +12,8 @@
 #   first-step    What to ask for when no order calls the service yet.
 #   models        The models an ACP client takes: the model catalog does not
 #                 list them. `max-context` and `efforts` stand where no catalog
-#                 row says them.
+#                 row says them. `quota-pool` is Antigravity's: its usage report
+#                 counts Gemini models ("gemini") apart from the others ("3p").
 #   account       The [providers.<account>] table a new account is written as.
 #                 Its login or key is added to it.
 #
@@ -40,8 +41,9 @@ command = "codex"
 max-concurrent = 2
 
 [services.kimi_code]
-first-step = { model = "kimi-code/k3.1-pro" }
+first-step = { model = "kimi-code/k3.2-flash" }
 models = [
+  { id = "kimi-code/k3.2-flash" },
   { id = "kimi-code/k3.1-pro" },
   { id = "kimi-code/k3.1-pro-highspeed" },
   { id = "kimi-code/k3" },
@@ -76,15 +78,15 @@ max-concurrent = 2
 [services.antigravity]
 first-step = { model = "gemini-4-neon-medium" }
 models = [
-  { id = "gemini-4-neon-medium" },
-  { id = "gemini-4-neon-high" },
-  { id = "gemini-4-carbon-high" },
-  { id = "gemini-4-argon-high" },
-  { id = "gemini-4-hydrogen-high" },
-  { id = "gemini-4-hydrogen-xhigh" },
-  { id = "gemini-3.8-flash-high" },
-  { id = "claude-opus-5-5-high" },
-  { id = "claude-sonnet-5-5-high" },
+  { id = "gemini-4-neon-medium", quota-pool = "gemini" },
+  { id = "gemini-4-neon-high", quota-pool = "gemini" },
+  { id = "gemini-4-carbon-high", quota-pool = "gemini" },
+  { id = "gemini-4-argon-high", quota-pool = "gemini" },
+  { id = "gemini-4-hydrogen-high", quota-pool = "gemini" },
+  { id = "gemini-4-hydrogen-xhigh", quota-pool = "gemini" },
+  { id = "gemini-3.8-flash-high", quota-pool = "gemini" },
+  { id = "claude-opus-5-5-high", quota-pool = "3p" },
+  { id = "claude-sonnet-5-5-high", quota-pool = "3p" },
 ]
 
 [services.antigravity.account]

@@ -35,49 +35,6 @@ let acp_wire_model (model : Runtime_schema.model_spec) =
   | Explicit_model name -> Some name
 ;;
 
-let suggestions ~client config =
-  filter_map config (fun binding provider model ~context ~choice ->
-      if provider.api_format <> Runtime_schema.Acp_runtime
-         || Option.bind choice Runtime_setup_spec.official_client <> Some client
-      then None
-      else match acp_wire_model model, context with
-      | None, _ | Some _, None -> None
-      | Some api_name, Some (tokens, source) ->
-        let image =
-          Option.bind model.capabilities (fun c -> c.Runtime_schema.supports_image_input)
-        in
-        Some (`Assoc
-          [ "id", `String (Runtime_schema.binding_key binding)
-          ; "api_name", `String api_name
-          ; "label", `String (Printf.sprintf "%s (%d tokens)" api_name tokens)
-          ; "max_context", `Int tokens
-          ; "max_context_source", `String (Runtime_context_window.source_name source)
-          ; "wizard_default", `Bool binding.wizard_default
-          ; "supports_tools", `Bool model.tools_support
-          ; "supports_streaming", `Bool model.streaming
-          ; "supports_image_input", (match image with None -> `Null | Some b -> `Bool b)
-          ]))
-;;
-
-let acp_model_rows ~client config = `List (suggestions ~client config)
-
-let installed () =
-  let open Result.Syntax in
-  let* document = Shipped_runtime_toml.document () in
-  Runtime_toml.parse_toml document
-  |> Result.map_error (fun errors ->
-    String.concat "\n" (List.map (fun (e : Runtime_toml.parse_error) ->
-      Printf.sprintf "Installed runtime.toml (%s): %s" e.path e.message) errors))
-;;
-
-let installed_acp_model_rows ~client =
-  let open Result.Syntax in
-  let* config = installed () in
-  match suggestions ~client config with
-  | [] -> Error "No ACP setup models are declared for this client."
-  | _ :: _ as rows -> Ok (`List rows)
-;;
-
 let model_slug model_id =
   let buf = Buffer.create (String.length model_id) in
   let pending_dash = ref false in

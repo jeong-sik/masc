@@ -163,6 +163,13 @@ let max_context snapshot (service : Runtime_service.t) ~model =
          (client_providers service))
 ;;
 
+(* An official client samples as it sees fit. *)
+let recommended_temperature snapshot (service : Runtime_service.t) ~model =
+  match service with
+  | Http provider -> Client.recommended_temperature_in_snapshot ~provider snapshot model
+  | Claude_code | Codex | Acp _ -> None
+;;
+
 let efforts snapshot (service : Runtime_service.t) ~model ~stated =
   let said in_catalog =
     match stated with

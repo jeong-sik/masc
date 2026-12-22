@@ -11,6 +11,9 @@ val change_to_yojson : Runtime_models_edit.change -> Yojson.Safe.t
 val steps_field : Yojson.Safe.t -> string -> (Runtime_schema.order_step list, string) result
 (** The steps an object lists under a key, each as a change writes it. *)
 
+val step_to_yojson : Runtime_schema.order_step -> Yojson.Safe.t
+(** One of the {!steps_field}. *)
+
 val request_value_to_yojson : Runtime_schema.request_value -> Yojson.Safe.t
 (** A value of a step's [request], as {!changes_of_yojson} takes it. *)
 

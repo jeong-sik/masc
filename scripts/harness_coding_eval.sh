@@ -40,7 +40,7 @@ PENDING_KEEPER_SHUTDOWN=()
 usage() {
   cat >&2 <<'EOF'
 Usage:
-  scripts/harness_coding_eval.sh --models provider:model[,provider:model]
+  scripts/harness_coding_eval.sh --models service:model[,service:model]
                                  [--benchmark corpus|swebench-verified]
                                  [--cases DIR] [--case-ids CSV] [--repeats N]
                                  [--out DIR] [--k N] [--port N]
@@ -187,12 +187,9 @@ context_recovery_cases_selected() {
   return 1
 }
 
-# A binding the copied config already declares is used as configured. Any
-# other request is bound by its complete original identity: replacing
-# punctuation would merge distinct provider/model names into one runtime.
-model_alias_of() {
-  python3 "${ROOT_DIR}/scripts/harness/lib/coding_eval_inputs.py" model-alias \
-    --runtime-config "${CONFIG_DIR}/runtime.toml" --provider "$1" --model "$2"
+order_name_of() {
+  python3 "${ROOT_DIR}/scripts/harness/lib/coding_eval_inputs.py" order-name \
+    --provider "$1" --model "$2"
 }
 
 run_id_of() {
@@ -201,21 +198,12 @@ run_id_of() {
     --experiment-digest "${EXPERIMENT_DIGEST}" --memory-mode "${MEMORY_MODE}"
 }
 
-# The server dispatches only runtimes declared in runtime.toml, so a model
-# asked for on the command line must exist there as a binding. The
-# declaration goes into this invocation's isolated config copy only; the repo
-# config is not touched.
-declare_requested_runtimes() {
-  local entry provider model alias
-  local -a entries
-  IFS=',' read -r -a entries <<< "${MODELS}"
-  for entry in "${entries[@]}"; do
-    provider="${entry%%:*}"
-    model="${entry#*:}"
-    alias="$(python3 "${ROOT_DIR}/scripts/harness/lib/coding_eval_inputs.py" declare-runtime \
-      --runtime-config "${CONFIG_DIR}/runtime.toml" --provider "${provider}" --model "${model}")"
-    echo "[coding-eval] runtime ${provider}.${alias} serves ${provider}:${model} in the isolated config copy" >&2
-  done
+# A Keeper calls an order of runtime.toml, so each model asked for on the
+# command line gets one. It goes into this invocation's config copy only; the
+# repo config is not touched.
+connect_requested_models() {
+  python3 "${ROOT_DIR}/scripts/harness/lib/coding_eval_inputs.py" connect-models \
+    --binary "${SERVER_EXE}" --base-path "${TARGET_DIR}" --models "${MODELS}"
 }
 
 freeze_executables() {
@@ -272,7 +260,7 @@ prepare_live_environment() {
   fi
   printf '[images.base.docker]\nreference = "%s"\n' \
     "${GRADER_IMAGE_ID}" > "${CONFIG_DIR}/sandbox-image-builds.toml"
-  declare_requested_runtimes
+  connect_requested_models
   declare_context_recovery_memory
   if [[ -z "${PORT}" ]]; then
     PORT="$(harness_pick_free_port)"
@@ -736,9 +724,8 @@ TOML
     coding_keeper_instructions
     printf '"""\n'
   } > "${profile_dir}/${keeper_name}.toml"
-  local runtime_alias runtime_id
-  runtime_alias="$(model_alias_of "${provider}" "${model}")" || return 1
-  runtime_id="${provider}.${runtime_alias}"
+  local runtime_id
+  runtime_id="$(order_name_of "${provider}" "${model}")" || return 1
   local start_ns end_ns started_at recorded_at duration_ms clock_reading
   clock_reading="$(coding_eval_clock)" || return 1
   read -r start_ns started_at <<< "${clock_reading}"

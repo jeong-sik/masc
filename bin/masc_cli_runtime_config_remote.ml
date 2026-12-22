@@ -371,43 +371,6 @@ let apply_voice_setup ~clock server ~revision changes =
   | Ok (200, _) -> Ok ()
   | Ok (status, body) -> Error (error_of_body ~status body)
 
-(* The server validates the whole file, commits it and writes its audit before
-   it answers, so the batch waits longer than a plain read. A save that lands
-   after this is reported as unobserved, never as refused. *)
-let setup_publication_timeout_sec = 60.0
-
-(* The commit of a setup batch decided against the running server's text:
-   the validated text saved over [source], the text the batch started from.
-   It is saved even when it equals [source], as the local commit would be, so
-   the receipt is the server's. *)
-let publish_setup_text ~clock server (source : source) ~text =
-  (* Nothing was sent when the kernel names another process: a refusal. *)
-  checked server ~refused:(fun message -> Error (Runtime_setup_batch.Commit_refused message)) @@ fun () ->
-  let request =
-    Yojson.Safe.to_string
-      (`Assoc
-         [ "source_text", `String text
-         ; "expected_source_revision", `String source.revision
-         ; "expected_source_path", `String source.path
-         ])
-  in
-  match
-    Masc_http_client.post_sync ~clock ~timeout_sec:setup_publication_timeout_sec
-      ~url:(server.origin ^ raw_path) ~headers:server.headers ~body:request ()
-  with
-  | Error detail -> Error (Runtime_setup_batch.Commit_unobserved detail)
-  | Ok (409, _) -> Error Runtime_setup_batch.Changed_configuration
-  | Ok (200, body) ->
-    Result.map_error
-      (fun reason ->
-        Runtime_setup_batch.Commit_unobserved ("the server answered 200 and " ^ reason))
-      (Runtime_setup_batch.commit_of_answer body)
-  (* The server answers its save after committing, so a server error may
-     follow a save that landed. *)
-  | Ok (status, body) when status >= 500 ->
-    Error (Runtime_setup_batch.Commit_unobserved (error_of_body ~status body))
-  | Ok (status, body) -> Error (Runtime_setup_batch.Commit_refused (error_of_body ~status body))
-
 (* The running server as a table edit's store (browser-lane-setup): it reads
    the text the server holds and commits through the text route. The path is
    the one the server read when the store was made; it names the file in
@@ -483,9 +446,10 @@ let receipt_body ~clock server id =
 let sample_receipt ~clock server id =
   Result.bind (receipt_body ~clock server id) (Sample_client.parse_receipt id)
 
-let sample ~clock server ~request_id ~request ~emit =
+(* A request whose answer streams is sent once: the cached cookie is refreshed
+   on a read before it. *)
+let with_confirmed_session ~clock server send =
   let open Result.Syntax in
-  (* Refresh the cached cookie on a read before sending the paid request. *)
   let* status, _ =
     get_with_session_refresh ~clock ~url:(server.origin ^ "/auth/session") server
   in
@@ -493,11 +457,32 @@ let sample ~clock server ~request_id ~request ~emit =
     if status = 200 then Ok ()
     else Error (Printf.sprintf "The workspace server did not confirm the local operator session (HTTP %d)." status)
   in
-  checked server ~refused:Result.error (fun () ->
+  checked server ~refused:Result.error send
+
+let post_events ~clock server ~path ~body ~on_chunk =
+  Masc_http_client.request_stream ~clock ~idle_timeout_sec:Float.infinity
+    ~retention:Masc_http_client.Pool.Discard_body ~method_:`POST
+    ~url:(server.origin ^ path)
+    ~headers:(("accept", "text/event-stream") :: server.headers)
+    ~body ~on_chunk ()
+
+let sample ~clock server ~request_id ~request ~emit =
+  with_confirmed_session ~clock server (fun () ->
     Sample_client.submit ~request_id ~request ~emit ~lookup:(receipt_body ~clock server)
-      ~post:(fun ~body ~on_chunk ->
-        Masc_http_client.request_stream ~clock ~idle_timeout_sec:Float.infinity
-          ~retention:Masc_http_client.Pool.Discard_body ~method_:`POST
-          ~url:(server.origin ^ Sample.path)
-          ~headers:(("accept", "text/event-stream") :: server.headers)
-          ~body ~on_chunk ()))
+      ~post:(post_events ~clock server ~path:Sample.path))
+
+let post_json_events ~clock server ~path body ~emit =
+  with_confirmed_session ~clock server (fun () ->
+    let decoder = Sse_wire.create_decoder () in
+    let on_chunk chunk =
+      List.iter
+        (fun ({ data; id = _ } : Sse_wire.frame) -> emit (Yojson.Safe.from_string data))
+        (Sse_wire.feed decoder chunk)
+    in
+    match post_events ~clock server ~path ~body:(Yojson.Safe.to_string body) ~on_chunk with
+    | Ok (Masc_http_client.Pool.Streamed _) -> Ok ()
+    | Ok (Masc_http_client.Pool.Buffered { status; body; _ }) ->
+      Error (refusal ~action:"the request" ~status body)
+    | Error failure -> Error (Masc_http_client.failure_to_string failure)
+    | exception Yojson.Json_error detail ->
+      Error ("The workspace server sent an event that is not JSON: " ^ detail))

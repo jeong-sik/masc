@@ -140,6 +140,13 @@ let failure_detail = function
   | Model_unreported -> None
 ;;
 
+let usage_limit = function
+  | Rate_limited _ | Quota_exhausted _ -> true
+  | Unavailable _ | Provider_overloaded _ | Provider_auth_refused _ | Key_refused _
+  | Provider_unreachable _ | Model_not_found _ | Provider_rejected _ | Timed_out
+  | Tool_not_called | Tool_result_not_consumed | Empty_response | Model_unreported -> false
+;;
+
 (* Why the run stopped short of completing. A verification run declares one
    tool and asks one question, so every yield here is a refusal to answer it,
    and the operator needs to know which. *)
@@ -370,13 +377,14 @@ let selected_model ~(provider : Runtime_schema.provider) ~(model : Runtime_schem
   | Codex_app_server_runtime | Claude_code_runtime -> model.api_name
 ;;
 
-let initial_runtime_id ~default_runtime_id ~lanes =
+let default_runtime_ids ~default_runtime_id ~lanes =
   match List.find_opt (fun (lane : Runtime_lane.t) -> lane.id = default_runtime_id) lanes with
-  | None -> Some default_runtime_id
-  | Some lane ->
-    (match Runtime_lane.ordered_candidates lane with
-     | [] -> None
-     | candidate :: _ -> Some candidate)
+  | None -> [ default_runtime_id ]
+  | Some lane -> Runtime_lane.ordered_candidates lane
+;;
+
+let initial_runtime_id ~default_runtime_id ~lanes =
+  List.nth_opt (default_runtime_ids ~default_runtime_id ~lanes) 0
 ;;
 
 (* A refused verification names its cause: a 429 the operator only waits out,

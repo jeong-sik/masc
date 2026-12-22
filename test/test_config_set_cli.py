@@ -404,33 +404,6 @@ class ConfigSetCommand(unittest.TestCase):
         self.assertEqual(server.saves, [])
         self.assertEqual(runtime_toml(base).read_text(), RUNTIME_TOML)
 
-    # runtime-setup-batch decides its save against the text the server holds
-    # and publishes it through the server. The server here withdraws its
-    # announcement after it answered that text: the publication is not sent.
-    def test_setup_batch_publishes_nothing_to_a_server_that_withdrew_its_announcement(self):
-        root = self.scratch()
-        base = workspace(root)
-        sign_in(base)
-        server = self.stand_in(root, base)
-        port = ("--base-path", str(base), "--port", str(server.port))
-        inventory = masc_command(root, "runtime-setup-inventory", *port)
-        self.assertEqual(inventory.returncode, 0, inventory.stderr)
-        request = root / "request.json"
-        request.write_text(json.dumps({
-            "connections": [], "runtime_ids": ["deepseek.chat"], "default_runtime_id": "deepseek.chat",
-            "expected_revision": json.loads(inventory.stdout)["setup_revision"], "verify": False}))
-        os.chmod(request, 0o600)
-        del server.requests[:]
-        server.before_source = server.holder.withdraw
-        result = masc_command(root, "runtime-setup-batch", *port, "--request", str(request))
-        self.assertEqual(result.returncode, 1, result.stdout)
-        receipt = json.loads(result.stdout)
-        self.assertEqual(receipt["kind"], "commit_refused", receipt)
-        self.assertIn("(pid %d) withdrew its announcement" % server.holder.pid, receipt["detail"])
-        self.assertEqual(server.requests, [("GET", "/health/ready"), ("GET", "/api/v1/runtime/config/raw")])
-        self.assertEqual(server.saves, [])
-        self.assertEqual(runtime_toml(base).read_text(), RUNTIME_TOML)
-
     # Whether a server holds the workspace is not known then, so the command
     # neither writes the file itself nor asks the port anything.
     def test_an_owner_that_cannot_be_read_stops_the_command(self):

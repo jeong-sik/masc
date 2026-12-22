@@ -37,7 +37,8 @@ $E score     --contract $C --pairs $D/pairs.jsonl --calibration $D/calibration.j
 ```
 
 - `units` and `received` read a live workspace and call no model. Copy both
-  before the prompt captures reach their retention age.
+  before the prompt captures reach their retention age and before the commit
+  log is compacted: the working state a turn carried is kept nowhere else.
 - `calibrate` and `judge` call the judge model through the Codex CLI on the
   operator's login, once per statement: 30 for the pairs, one per probe, two
   per correction.

@@ -159,10 +159,23 @@ type received =
       ; read_to : int option
         (** Where in the turn log the Librarian had read to then. [None] when
             the commit log no longer says. *)
-      ; blocks : block list
+      ; blocks : block list (** With the working state, when there was one. *)
       }
   | Not_captured
   | Failed of string
+
+(* What the Librarian had written of the conversation the turn's request
+   left out, which the request carried in its place. It is memory the turn
+   received, so the judge reads it as one more block (RFC §5.1). [`Null] when
+   nothing was written yet. *)
+let working_state_of_json row =
+  let* working_state = field "working_state" row in
+  match working_state with
+  | `Null -> Ok []
+  | (_ : Yojson.Safe.t) ->
+    let* text = string_field "working_state" row in
+    Ok [ { block_id = "working_state"; text } ]
+;;
 
 let read_to_of_json row =
   let* read_to = field "librarian_read_to" row in
@@ -184,8 +197,9 @@ let read_received path =
             | Ok (_ : Yojson.Safe.t), Error (_ : string) ->
               let* opened_at = float_field "opened_at" row in
               let* read_to = read_to_of_json row in
+              let* working_state = working_state_of_json row in
               let* blocks = blocks_of_json row in
-              Ok (turn_ref, Captured { opened_at; read_to; blocks })
+              Ok (turn_ref, Captured { opened_at; read_to; blocks = blocks @ working_state })
             | Error (_ : string), Ok (_ : Yojson.Safe.t) ->
               let* detail = string_field "error" row in
               Ok (turn_ref, Failed detail)

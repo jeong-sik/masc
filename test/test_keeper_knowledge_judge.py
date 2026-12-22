@@ -25,7 +25,7 @@ def option(name):
 
 BINARY = option('--binary')
 CONTRACT = option('--contract')
-SCHEMA = 'keeper_knowledge_eval.%s.v1'
+SCHEMA = 'keeper_knowledge_eval.%s.v%d'
 LACKS = dict(holds=False, quote='')
 BLOCK = 'Deploys never happen on Fridays.'
 
@@ -67,7 +67,7 @@ def holds(quote):
 
 
 def write(path, schema, rows, **made_from):
-    header = dict(made_from, schema=SCHEMA % schema)
+    header = dict(made_from, schema=SCHEMA % (schema, 2 if schema == 'received' else 1))
     path.write_text(''.join(json.dumps(row) + '\n' for row in [header, *rows]))
 
 
@@ -121,7 +121,7 @@ class Judge(unittest.TestCase):
     def received(self, *, read_to, block=BLOCK):
         write(self.dir / 'received.jsonl', 'received', [
             dict(turn_ref='t20', opened_at=1767225601.0, librarian_read_to=dict(by_open=dict(offset=read_to)),
-                 blocks=[dict(id='memory_os_recall', text=block)])])
+                 working_state=None, blocks=[dict(id='memory_os_recall', text=block)])])
 
     def run_command(self, command, *inputs, out, previous=None):
         """The finished process and the stand-in's record of the calls it made to the model.

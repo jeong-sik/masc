@@ -241,8 +241,8 @@ let read_to_field read_to =
   "librarian_read_to", `Assoc [ "by_open", Option.fold read_to ~none:`Null ~some:(fun line -> `Assoc [ "offset", `Int line ]) ]
 ;;
 
-let captured ?(read_to = Some (line_of 19 + 1)) opened_at =
-  received_row [ "opened_at", `Float opened_at; read_to_field read_to; block_field ]
+let captured ?(read_to = Some (line_of 19 + 1)) ?(working_state = `Null) opened_at =
+  received_row [ "opened_at", `Float opened_at; read_to_field read_to; "working_state", working_state; block_field ]
 ;;
 
 let fridays = yes "Deploys never happen on Fridays."
@@ -485,6 +485,9 @@ let turn_refusals () =
     (with_received [ received_row [ block_field ] ]);
   refused ~because:"missing field librarian_read_to" "blocks without where the Librarian had read to"
     (with_received [ received_row [ "opened_at", `Float turn_opened_at; block_field ] ]);
+  refused ~because:"missing field working_state" "blocks without the working state the turn carried"
+    (with_received
+       [ received_row [ "opened_at", `Float turn_opened_at; read_to_field (Some (line_of 19 + 1)); block_field ] ]);
   (* The Task's end is a whole second: a turn that opened within that second
      may have opened first. *)
   List.iter
@@ -492,6 +495,22 @@ let turn_refusals () =
        refused ~because:"p4: task task-1 had not ended when its turn opened" "a Task that ended as the turn opened"
          (with_received [ captured opened_at ]))
     [ task_ended_at; task_ended_at +. 0.5 ]
+;;
+
+(* The turn's request carries the working state in place of the conversation
+   it leaves out. A passage found only there is one the turn received. *)
+let the_working_state_is_received () =
+  let state = "The preview waits for the second review." in
+  let with_state working_state =
+    score
+      (setup
+         ~probes:[ probes_header; probe "p1" "continuity" [] ]
+         ~received:[ captured ~working_state turn_opened_at ]
+         ~verdict_rows:[ answered "p1/knowledge" (yes state) ]
+         ())
+  in
+  let (_ : string) = ok (with_state (`String state)) in
+  refused ~because:"quote not in the blocks" "a quote of a working state the turn did not carry" (with_state `Null)
 ;;
 
 (* Every probe rests on unit 5. *)
@@ -718,6 +737,7 @@ let () =
         ; Alcotest.test_case "the score counts the asking" `Quick the_score_counts_the_asking
         ; Alcotest.test_case "verdict refusals" `Quick verdict_refusals
         ; Alcotest.test_case "turn refusals" `Quick turn_refusals
+        ; Alcotest.test_case "the working state is received" `Quick the_working_state_is_received
         ; Alcotest.test_case "evidence the Librarian had read" `Quick evidence_the_librarian_had_read
         ; Alcotest.test_case "writes are private and whole" `Quick writes_are_private_and_whole
         ] )

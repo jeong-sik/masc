@@ -2190,8 +2190,16 @@ let adapter_loop_with_transport
         slack_max_blocks - List.length media - List.length event_blocks - List.length head_feedback - 1
       in
       let drawn = Keeper_chat_slack_chart.split ~block_budget ~open_fence:Keep head in
+      (* Moving a trailing table into a separate block leaves its paragraph
+         separator behind. Match the preview so the separator cannot turn
+         a refused block into a retry of already delivered answer text. *)
+      let prose =
+        match drawn.visuals with
+        | [] -> drawn.text
+        | _ :: _ -> without_trailing_space drawn.text
+      in
       let target_wire =
-        markdown_wire ~allow_subteam:true ~mentionable:turn_mentionable drawn.text
+        markdown_wire ~allow_subteam:true ~mentionable:turn_mentionable prose
       in
       upload (preview_during_upload !stream ~selected ~target_wire);
       let blocks = media @ drawn.visuals @ event_blocks in

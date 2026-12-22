@@ -7042,6 +7042,63 @@ let runtime_pp_detail_lines ~width (m : Model.t) : styled_line list =
                 (wrap_lines ~width:w
                    (if d.lane_ids = [] then "  none"
                     else "  " ^ String.concat ", " d.lane_ids));
+              (match d.jobs_back_to_default with
+              | Some [] -> ()
+              | Some (_ :: _ as jobs) ->
+                  push_all
+                    (wrap_lines ~width:w
+                       (Say.resolve lang
+                          (Say.make
+                             ~ko:"  복원하면 이 프리셋에 없는 작업의 설정을 지웁니다:"
+                             ~en:"  a restore takes out the settings of the jobs the preset does not hold:")));
+                  List.iter
+                    (fun ({ job; on_now; lacks } :
+                           Wire_runtime.preset_job_back_to_default) ->
+                      let tone, words =
+                        match (lacks, on_now) with
+                        | None, true ->
+                            ( Line_plain
+                            , Say.make ~ko:"기본 순서를 따릅니다"
+                                ~en:"follows the default order" )
+                        | None, false ->
+                            ( Line_warn
+                            , Say.make
+                                ~ko:"지금 꺼져 있고, 복원하면 다시 켜집니다"
+                                ~en:"is off now and runs again" )
+                        | Some Wire_runtime.Lacks_output_limit, (true | false) ->
+                            ( Line_warn
+                            , Say.make
+                                ~ko:"답 길이 한도가 없어 돌지 않습니다"
+                                ~en:"has no output limit then, so it does not run" )
+                        | Some Wire_runtime.Lacks_model, (true | false) ->
+                            ( Line_warn
+                            , Say.make
+                                ~ko:"따를 기본 순서가 없어 돌지 않습니다"
+                                ~en:
+                                  "has no default order to follow, so it does \
+                                   not run" )
+                        | Some Wire_runtime.Lacks_able_account, (true | false) ->
+                            ( Line_warn
+                            , Say.make
+                                ~ko:
+                                  "기본 순서에 이 일을 할 수 있는 계정이 없어 돌지 \
+                                   않습니다"
+                                ~en:
+                                  "does not run, since no account of the \
+                                   default order can do it" )
+                      in
+                      push_all ~tone
+                        (wrap_lines ~width:w
+                           (Printf.sprintf "    %s: %s" job
+                              (Say.resolve lang words))))
+                    jobs
+              | None ->
+                  push_all
+                    (wrap_lines ~width:w
+                       (Say.resolve lang
+                          (Say.make
+                             ~ko:"  runtime.toml 을 읽지 못해, 복원하면 기본으로 돌아갈 작업을 알 수 없습니다"
+                             ~en:"  runtime.toml could not be read, so the jobs a restore sends back to the default are not known"))));
               List.iter
                 (fun (k, r) ->
                   push_kv ~prefix:"  assign " (Printf.sprintf "@%s -> %s" k r))

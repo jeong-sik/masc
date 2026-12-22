@@ -2418,7 +2418,7 @@ let test_message_and_mention_keep_the_first_admission () =
       ~clock:(Eio.Stdenv.clock env) ~base_dir:base event |> expect_ingress
   in
   let mention ts = Gw.App_mention
-      { channel_id = "C123"; thread_ts = None; user_id = "U123"; text = "<@UBOT> help"
+      { channel_id = "C123"; thread_ts = None; user_id = "U123"; user_name = None; text = "<@UBOT> help"
       ; figures = []; ts; bot_id = None; files = []; team_id = Some "T123"; sender_team_id = None } in
   let message ts = slack_message ~ts ~conversation:(Some Gw.Public_channel) () in
   let check_pair ts first second expected =

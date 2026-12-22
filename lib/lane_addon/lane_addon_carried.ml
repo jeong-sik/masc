@@ -3,20 +3,9 @@ open Result.Syntax
 type id =
   | Candle_appraiser | Dos_machine_host | Msx_machine_host | Webhook | Camera | Operator_quiz
   | Signal_triggers
+[@@deriving enumerate]
 
-let all =
-  [Candle_appraiser; Dos_machine_host; Msx_machine_host; Webhook; Camera; Operator_quiz; Signal_triggers]
-
-let name = function
-  | Candle_appraiser -> "candle-appraiser"
-  | Dos_machine_host -> "dos-machine-host"
-  | Msx_machine_host -> "msx-machine-host"
-  | Webhook -> "webhook"
-  | Camera -> "camera"
-  | Operator_quiz -> "operator-quiz"
-  | Signal_triggers -> "signal-triggers"
-
-let of_name value = List.find_opt (fun id -> String.equal (name id) value) all
+let all = all_of_id
 
 type file = { path : string; contents : string }
 
@@ -27,65 +16,41 @@ let files_of file_list read =
   List.filter_map (fun path -> Option.map (fun contents -> { path; contents }) (read path)) file_list
   |> List.sort by_path
 
-let package_files = function
-  | Candle_appraiser -> files_of Embedded_candle_appraiser.file_list Embedded_candle_appraiser.read
-  | Dos_machine_host -> files_of Embedded_dos_machine_host.file_list Embedded_dos_machine_host.read
-  | Msx_machine_host -> files_of Embedded_msx_machine_host.file_list Embedded_msx_machine_host.read
-  | Webhook -> files_of Embedded_webhook.file_list Embedded_webhook.read
-  | Camera -> files_of Embedded_camera.file_list Embedded_camera.read
-  | Operator_quiz -> files_of Embedded_operator_quiz.file_list Embedded_operator_quiz.read
-  | Signal_triggers -> files_of Embedded_signal_triggers.file_list Embedded_signal_triggers.read
+(* The wire name and the selected embedded files belong together. The
+   separately delivered host workers use the host manifest in their source
+   tree. All other packages ship with the regular installation. *)
+type delivery = Standard | Host_package
+
+let embedded id =
+  let bundle name kind entries read = name, kind, files_of entries read in
+  match id with
+  | Candle_appraiser -> Embedded_candle_appraiser.(bundle "candle-appraiser" Standard file_list read)
+  | Dos_machine_host -> Embedded_dos_machine_host.(bundle "dos-machine-host" Host_package file_list read)
+  | Msx_machine_host -> Embedded_msx_machine_host.(bundle "msx-machine-host" Host_package file_list read)
+  | Webhook -> Embedded_webhook.(bundle "webhook" Standard file_list read)
+  | Camera -> Embedded_camera.(bundle "camera" Standard file_list read)
+  | Operator_quiz -> Embedded_operator_quiz.(bundle "operator-quiz" Standard file_list read)
+  | Signal_triggers -> Embedded_signal_triggers.(bundle "signal-triggers" Standard file_list read)
 
 let shared_files = files_of Embedded_exact_worker_shared.file_list Embedded_exact_worker_shared.read
 
 (* Length-prefixed, so no two different file lists encode alike. *)
 let digest files =
-  let buffer = Buffer.create 65536 in
-  List.iter (fun file ->
-      Buffer.add_string buffer file.path;
-      Buffer.add_char buffer '\000';
-      Buffer.add_string buffer (string_of_int (String.length file.contents));
-      Buffer.add_char buffer '\000';
-      Buffer.add_string buffer file.contents)
-    files;
-  Agent_core_sha256.(to_hex (digest_string (Buffer.contents buffer)))
-
-let candle_appraiser_package_digest = digest (package_files Candle_appraiser)
-let dos_machine_host_package_digest = digest (package_files Dos_machine_host)
-let msx_machine_host_package_digest = digest (package_files Msx_machine_host)
-let webhook_package_digest = digest (package_files Webhook)
-let camera_package_digest = digest (package_files Camera)
-let operator_quiz_package_digest = digest (package_files Operator_quiz)
-let signal_triggers_package_digest = digest (package_files Signal_triggers)
-
-let package_digest = function
-  | Candle_appraiser -> candle_appraiser_package_digest
-  | Dos_machine_host -> dos_machine_host_package_digest
-  | Msx_machine_host -> msx_machine_host_package_digest
-  | Webhook -> webhook_package_digest
-  | Camera -> camera_package_digest
-  | Operator_quiz -> operator_quiz_package_digest
-  | Signal_triggers -> signal_triggers_package_digest
+  let parts = List.concat_map (fun file ->
+    [file.path; "\000"; string_of_int (String.length file.contents); "\000"; file.contents]) files in
+  Agent_core_sha256.(to_hex (digest_string (String.concat "" parts)))
 
 (* How many hex digits of {!package_digest} a folder name keeps. *)
 let folder_digest_length = 12
 
-(* The DOS and MSX source folders also hold a container manifest, lane.toml,
-   that this server does not carry. *)
-let manifest_name = function
-  | Candle_appraiser | Webhook | Camera | Operator_quiz | Signal_triggers -> "lane.toml"
-  | Dos_machine_host | Msx_machine_host -> "lane.host.toml"
+let one_segment = Fs_compat_internal.Capability_leaf.is_valid
 
-let one_segment value =
-  value <> "" && value <> Filename.current_dir_name && value <> Filename.parent_dir_name
-  && not (String.contains value '/') && not (String.contains value '\000')
-
-let manifest id =
-  let manifest_name = manifest_name id in
-  match List.find_opt (fun file -> String.equal file.path manifest_name) (package_files id) with
-  | None -> Error (name id ^ " carries no " ^ manifest_name)
+let read_manifest ~name ~manifest_name files =
+  match List.find_opt (fun file -> String.equal file.path manifest_name) files with
+  | None -> Error (name ^ " carries no " ^ manifest_name)
   | Some manifest ->
     match Otoml.Parser.from_string_result manifest.contents with
+    | exception Otoml.Duplicate_key message -> Error message
     | Error message -> Error message
     | Ok (Otoml.TomlTable fields as document) -> Ok (document, fields)
     | Ok ( Otoml.TomlString _ | Otoml.TomlInteger _ | Otoml.TomlFloat _ | Otoml.TomlBoolean _
@@ -93,8 +58,8 @@ let manifest id =
          | Otoml.TomlLocalTime _ | Otoml.TomlArray _ | Otoml.TomlInlineTable _
          | Otoml.TomlTableArray _ ) -> Error (manifest_name ^ " requires a TOML table")
 
-let revision id =
-  let* _, fields = manifest id in
+let read_revision parsed =
+  let* _, fields = parsed in
   match List.assoc_opt "revision" fields with
   | Some (Otoml.TomlString revision) when one_segment revision -> Ok revision
   | Some (Otoml.TomlString revision) -> Error (Printf.sprintf "revision %S is not one path segment" revision)
@@ -104,25 +69,67 @@ let revision id =
                 | Otoml.TomlTable _ | Otoml.TomlInlineTable _ | Otoml.TomlTableArray _ ) ->
     Error "revision requires a string"
 
-let runs_on_host id =
-  let* document, _ = manifest id in
+let read_host_runtime parsed =
+  let* document, _ = parsed in
   let+ kind = Lane_addon_manifest.execution_kind document in
   match kind with
   | Lane_addon_manifest.Host_runtime -> true
   | Lane_addon_manifest.Container_runtime _ -> false
 
-(* Every install puts masc-addon-worker beside masc, from the same build
-   (add-on OCaml RFC #60623 §3), so a package it runs never meets an older
-   worker. The DOS and MSX workers are installed only on request. Candle
-   Appraiser runs in a container. *)
-let needs_host_packages = function
-  | Dos_machine_host | Msx_machine_host -> true
-  | Candle_appraiser | Webhook | Camera | Operator_quiz | Signal_triggers -> false
+let image_label = "masc.lane.carried.digest"
+
+let dockerfile_name = "Dockerfile"
+
+type image = { inputs : file list; image_digest : string }
+
+let image_of files =
+  match List.filter (fun file -> String.equal file.path dockerfile_name) files with
+  | [] -> None
+  | dockerfile ->
+    let inputs = List.sort by_path (dockerfile @ shared_files) in
+    Some { inputs; image_digest = digest inputs }
+
+type descriptor = {
+  name : string;
+  delivery : delivery;
+  files : file list;
+  digest : string;
+  manifest : string;
+  revision : (string, string) result;
+  host : (bool, string) result;
+  folder_name : (string, string) result;
+  image : image option;
+}
+
+(* These files are part of the executable. Keep parse errors local to the
+   package that owns them. Installed files are checked separately on use. *)
+let describe id =
+  let name, delivery, files = embedded id in
+  let manifest = match delivery with Standard -> "lane.toml" | Host_package -> "lane.host.toml" in
+  let parsed = read_manifest ~name ~manifest_name:manifest files in
+  let revision = read_revision parsed in
+  let digest = digest files in
+  let folder_name =
+    let+ revision = revision in
+    String.concat "-" [name; revision; String.sub digest 0 folder_digest_length] in
+  {name; delivery; files; digest; manifest; revision; folder_name;
+   host = read_host_runtime parsed; image = image_of files}
+
+let catalog = List.map (fun id -> id, describe id) all
+let descriptor id = List.assoc id catalog
+let name id = (descriptor id).name
+let of_name value = List.find_opt (fun id -> String.equal (name id) value) all
+let package_files id = (descriptor id).files
+let package_digest id = (descriptor id).digest
+let manifest_name id = (descriptor id).manifest
+let image id = (descriptor id).image
+let revision id = (descriptor id).revision
+let runs_on_host id = (descriptor id).host
+let needs_host_packages id = (descriptor id).delivery = Host_package
 
 let folder ~packages id =
-  let+ revision = revision id in
-  Filename.concat packages
-    (String.concat "-" [name id; revision; String.sub (package_digest id) 0 folder_digest_length])
+  let+ leaf = (descriptor id).folder_name in
+  Filename.concat packages leaf
 
 type installation_error =
   | Not_installed of { folder : string }
@@ -315,33 +322,3 @@ let install_error_to_string id = function
     Printf.sprintf "the %s package was not written to %s: %s" (name id) folder reason
   | No_usable_revision detail ->
     Printf.sprintf "the %s package this server carries has no usable revision: %s" (name id) detail
-
-let image_label = "masc.lane.carried.digest"
-
-let dockerfile_name = "Dockerfile"
-
-type image = { inputs : file list; image_digest : string }
-
-let image_of id =
-  match List.filter (fun file -> String.equal file.path dockerfile_name) (package_files id) with
-  | [] -> None
-  | dockerfile ->
-    let inputs = List.sort by_path (dockerfile @ shared_files) in
-    Some { inputs; image_digest = digest inputs }
-
-let candle_appraiser_image = image_of Candle_appraiser
-let dos_machine_host_image = image_of Dos_machine_host
-let msx_machine_host_image = image_of Msx_machine_host
-let webhook_image = image_of Webhook
-let camera_image = image_of Camera
-let operator_quiz_image = image_of Operator_quiz
-let signal_triggers_image = image_of Signal_triggers
-
-let image = function
-  | Candle_appraiser -> candle_appraiser_image
-  | Dos_machine_host -> dos_machine_host_image
-  | Msx_machine_host -> msx_machine_host_image
-  | Webhook -> webhook_image
-  | Camera -> camera_image
-  | Operator_quiz -> operator_quiz_image
-  | Signal_triggers -> signal_triggers_image

@@ -705,6 +705,21 @@ let carried_packages_are_complete_manifests () = with_directory (fun _root packa
 
 (* RFC server-carries-its-machine-addon-packages 3.2: a build whose package
    bytes differ names another folder even when its revision is the same. *)
+let carried_digest_format () =
+  let module C = Lane_addon_carried in
+  let check_files label files expected =
+    let raw = Buffer.create 0 in
+    List.iter (fun (f : C.file) ->
+      Printf.bprintf raw "%s\000%d\000%s" f.path (String.length f.contents) f.contents)
+      files;
+    let actual = Agent_core_sha256.(to_hex (digest_string (Buffer.contents raw))) in
+    check string label actual expected in
+  List.iter (fun id ->
+    check_files (C.name id) (C.package_files id) (C.package_digest id);
+    Option.iter (fun (image : C.image) ->
+      check_files (C.name id ^ " image") image.inputs image.image_digest)
+      (C.image id)) C.all
+
 let a_changed_byte_names_another_folder () =
   List.iter (fun id ->
       let name = Lane_addon_carried.name id in
@@ -2248,6 +2263,7 @@ let () = run "Lane Add-on declarative composition"
      test_case "host request pages are a package declaration" `Quick host_request_pages_are_a_package_declaration;
      test_case "exact protocol is the one this server speaks" `Quick exact_protocol_is_the_one_this_server_speaks;
      test_case "carried packages are complete manifests" `Quick carried_packages_are_complete_manifests;
+     test_case "package and image identities retain their recorded encoding" `Quick carried_digest_format;
      test_case "a changed byte names another carried folder" `Quick a_changed_byte_names_another_folder;
      test_case "a declaration names a carried package" `Quick a_declaration_names_a_carried_package;
      test_case "a declaration names a carried host package" `Quick a_declaration_names_a_carried_host_package;

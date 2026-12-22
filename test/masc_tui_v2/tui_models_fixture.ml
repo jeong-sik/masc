@@ -407,3 +407,88 @@ let blank : Wire_models.t =
     jobs = [];
     media = [ { seat = Reads_images; step = None }; { seat = Makes_images; step = None } ];
   }
+
+(* {1 Connecting an account} *)
+
+module Connections = Wire_model_connections
+
+let found ?login ?(same_login_as = []) service label source : Connections.found =
+  { service; label; source; login; same_login_as }
+
+let connectable ?installed ?page ?suggested ?effort ?(offers = []) ~billing name label way :
+    Connections.connectable =
+  let accounts (s : service) = if String.equal s.name name then s.accounts else [] in
+  Service
+    {
+      name;
+      label;
+      billing;
+      way;
+      installed;
+      page;
+      connected = List.length (List.concat_map accounts services);
+      takes_another = true;
+      suggested =
+        Option.map (fun model : Connections.suggestion -> { model; effort }) suggested;
+      offers;
+    }
+
+let keys = "https://example.test/settings/api-keys"
+
+let connections : Connections.t =
+  {
+    found =
+      [
+        found "codex" "Codex" (Kept_login "codex-2") ~login:"second@example.test";
+        found "claude-code" "Claude Code" Own_login ~login:"me@example.test"
+          ~same_login_as:[ "claude-home" ];
+        found "deepseek" "DeepSeek" (Environment "DEEPSEEK_API_KEY");
+        found "ollama" "Ollama" Local_server;
+      ];
+    connectable =
+      [
+        connectable "claude-code" "Claude Code" Login ~billing:Subscription ~installed:true
+          ~suggested:"claude-opus-5-6" ~effort:Effort_high ~offers:claude_code.offers;
+        connectable "codex" "Codex" Login ~billing:Subscription ~installed:true
+          ~suggested:"gpt-6.2-sol" ~effort:Effort_medium ~offers:codex.offers;
+        connectable "kimi_code" "Kimi Code" Login ~billing:Subscription ~installed:true
+          ~suggested:"kimi-for-coding" ~offers:kimi_code.offers;
+        connectable "muse_code" "Muse Code" (Terminal "muse login") ~billing:Subscription
+          ~installed:true ~suggested:"muse-ember-1.1" ~effort:Effort_high
+          ~offers:muse_code.offers;
+        connectable "grok_build" "Grok Build" (Terminal "grok login") ~billing:Subscription
+          ~installed:false ~page:"https://example.test/install" ~suggested:"grok-4.7";
+        connectable "glm-coding" "GLM Coding Plan" Key ~billing:Subscription ~page:keys
+          ~suggested:"glm-5.4" ~offers:glm.offers;
+        connectable "openrouter" "OpenRouter" Key ~billing:Api_key ~page:keys
+          ~suggested:"x-ai/grok-4.7" ~offers:openrouter.offers;
+        connectable "deepseek" "DeepSeek" Key ~billing:Api_key ~page:keys
+          ~suggested:"deepseek-v4.1" ~effort:Effort_high ~offers:deepseek.offers;
+        connectable "ollama" "Ollama" Open ~billing:Local;
+        Own_server { connected = 1 };
+      ];
+  }
+
+let with_account ~service name (settings : Wire_models.t) =
+  let call =
+    { account = name; runtime_id = name ^ ".model"; enabled = true; standing = Some ready }
+  in
+  let calls_it (step : step) =
+    if String.equal step.spec.service service && Option.is_none step.spec.accounts then
+      { step with calls = step.calls @ [ call ] }
+    else step
+  in
+  let order (order : order) = { order with steps = List.map calls_it order.steps } in
+  let has_it (s : service) =
+    if String.equal s.name service then
+      { s with
+        accounts = s.accounts @ [ account name name ready ~place:(List.length s.accounts) ]
+      }
+    else s
+  in
+  {
+    settings with
+    revision = "r2";
+    orders = List.map order settings.orders;
+    services = List.map has_it settings.services;
+  }

@@ -134,14 +134,18 @@ let refused settings refusals t =
   | None, Some (Asking panel) ->
       { t with panel = Some panel; save = Models_save.let_go t.save }
 
-let with_save settings (save, requests) t =
+let with_save settings ((save : Models_save.t), requests) t =
   let t = { t with save } in
   let t =
-    match save.Models_save.progress with
-    | Stopped { why = Refused refusals; _ } -> refused settings refusals t
-    | Stopped
-        { why = Overtaken | File_changed | Obstacle _ | Not_saved _ | Unknown _; _ }
-    | Quiet | Sending _ | Rereading _ | Settling _ ->
+    match save.progress, save.waiting with
+    | Stopped { why = Refused refusals; _ }, _ -> refused settings refusals t
+    (* Nothing on its way can be refused, and the window can hold a key. *)
+    | (Quiet | Settling _), [] -> { t with sent_from = None }
+    | ( Stopped
+          { why = Overtaken | File_changed | Obstacle _ | Not_saved _ | Unknown _; _ }
+      , _ )
+    | (Sending _ | Rereading _), _
+    | (Quiet | Settling _), _ :: _ ->
         t
   in
   (t, List.map (fun request -> Models_request.Settings request) requests)
@@ -220,10 +224,8 @@ let landed (before : Models_save.t) (after : Models_save.t) =
     , (Quiet | Sending _ | Rereading _ | Settling _ | Stopped _) ) ->
       None
 
-(* The window it was connected in is not needed again, and it can hold a key. *)
 let joined settings ({ suggested; _ } : Models_save.joining)
     ({ account; places } : Wire_models_answer.connected) t =
-  let t = { t with sent_from = None } in
   let t =
     match Models_words.account_named settings account with
     | None -> t

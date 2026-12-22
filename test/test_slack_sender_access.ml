@@ -556,6 +556,30 @@ let a_wake_with_a_slack_route_opens_the_operator_keeper_s_turn () =
 
 (* ---- who wrote: Outside_text_writer on the same zone ---- *)
 
+let reconnecting_the_owner_leaves_old_invitations_closed () =
+  with_installation (fun t ->
+    let guest fixture = code (decide fixture ~keeper:operator_keeper "U0STRANGER") in
+    grant t ~author:t.admin_user_id ~keeper:operator_keeper (person_subject "U0STRANGER");
+    check string "redeemed before unlink" "guest" (guest t);
+    unlink_admin t;
+    let owner =
+      get (Authz_slack_link.register_owner t.zone ~person:t.admin_user_id
+        ~engine_name:(get (Authz_types.Engine_name.of_string operator_keeper))
+        ~installation_matches:(Fun.const true)
+        ~draw:(fun () -> "reconnected-owner") (proof "U0ADMIN1"))
+    in
+    check bool "the same owner can reauthenticate" true (Option.is_some owner);
+    let zone =
+      get (Authz_zone.open_at_start ~changes:None ~now_ms:t.now_ms
+        ~log_path:t.log_path ~store_path:t.store_path)
+    in
+    let replayed = { t with zone } in
+    check string "owner after replay" "linked_and_allowed"
+      (code (decide replayed ~keeper:operator_keeper "U0ADMIN1"));
+    check string "a new owner link requires a new invitation" "guest_refused_not_a_guest"
+      (guest replayed))
+;;
+
 module W = Outside_text_writer
 module L = Outside_text_laws
 
@@ -1136,6 +1160,8 @@ let () =
       , [ test_case "the owner's DM" `Quick the_owner_s_slack_message_starts_their_keeper_s_turn
         ; test_case "anyone else" `Quick an_account_that_is_not_the_owner_starts_no_turn
         ; test_case "unlinked while queued" `Quick an_unlink_while_the_message_waits_stops_the_turn
+        ; test_case "reconnect without reviving guests" `Quick
+            reconnecting_the_owner_leaves_old_invitations_closed
         ; test_case "a guest" `Quick a_guest_s_message_starts_no_turn
         ; test_case "private approval prompt" `Quick approvals_are_private_to_the_live_owner
         ; test_case "an Operator Keeper" `Quick operator_slack_turn_rechecks_owner

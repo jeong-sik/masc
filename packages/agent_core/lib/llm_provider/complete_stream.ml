@@ -599,6 +599,7 @@ let complete_stream_http
       let on_usage_json json =
         observed_usage := Usage.observe http_codec !observed_usage json
       in
+      let on_payload json = on_model_json json; on_usage_json json in
       let parse_gemini = Gemini_wire.stream_parser ~on_usage_json in
       let ollama_reading = ref (None, None) in
       let on_ollama_usage json ~usage ~cache_read =
@@ -1133,7 +1134,7 @@ let complete_stream_http
                                events
                              | Provider_http_codec.Openai_chat | Provider_http_codec.Glm_chat ->
                                let parsed =
-                                 Openai_wire.parse_openai_sse_chunk ~on_model_json ~on_usage_json
+                                 Openai_wire.parse_openai_sse_chunk ~on_payload
                                    ~streaming_reasoning
                                    data
                                in
@@ -1439,29 +1440,7 @@ let complete_stream_http
                    | None -> base.upstream_provider)
               }
             in
-            (* llama-server frequently emits [timings.cache_n] on the
-               [finish_reason] chunk separately from the final [usage] chunk.
-               Backfill [cache_read_input_tokens] strictly when usage exists,
-               no explicit cache-read count was reported, and [cache_n] is
-               bounded within [0 .. input_tokens]; never fabricate [api_usage]
-               when [resp.usage = None]. *)
-            let usage, telemetry =
-              match
-                resp.usage, Types.reported_cache_read_input_tokens resp, merged_timings
-              with
-              | Some u, None, Some { Types.cache_n = Some n; _ }
-                when u.cache_read_input_tokens = 0 && n >= 0 && n <= u.input_tokens ->
-                ( Some { u with cache_read_input_tokens = n }
-                , Some
-                    (Types.with_reported_cache_usage
-                       ~cache_creation_input_tokens:
-                         (Types.reported_cache_creation_input_tokens resp)
-                       ~cache_read_input_tokens:(Some n)
-                       (Some base_with_meta)) )
-              | (Some _ | None), (Some _ | None), (Some _ | None) ->
-                resp.usage, Some base_with_meta
-            in
-            { resp with usage; telemetry }
+            { resp with telemetry = Some base_with_meta }
         in
         (* A disagreement between the provider's own total and the sum the
            backend assumes is a telemetry observation, not a failure: the
@@ -1488,18 +1467,15 @@ let complete_stream_http
                   }
             }
         in
+        let resp = Stream_model.attach http_codec !observed_model resp in
+        let resp = Usage.attach http_codec !observed_usage resp in
         (match !stream_timings with
          | Some
              { Types.prompt_n = Some prompt_eval_tokens
              ; prompt_ms = Some prompt_eval_ms
-             ; cache_n
              ; _
              } ->
-           let cache_hit =
-             match cache_n with
-             | Some n when n > 0 -> true
-             | Some _ | None -> false
-           in
+           let cache_hit = Usage.prefill_cache_hit !observed_usage resp in
            emit_telemetry
              (Telemetry_event.Prefill_complete
                 { provider; model; prompt_eval_tokens; prompt_eval_ms; cache_hit })
@@ -1513,8 +1489,6 @@ let complete_stream_http
             ~response_content:resp.Types.content
             ()
         in
-        let resp = Stream_model.attach http_codec !observed_model resp in
-        let resp = Usage.attach http_codec !observed_usage resp in
         Ok
           (patch_telemetry
              resp

@@ -1106,6 +1106,16 @@ val reported_tokens : api_response -> reported_token_usage
     capture takes precedence even when it recorded neither direction. For
     transports without a capture, a typed [api_usage] supplies both counts. *)
 
+(** Accept a cache timing only within a measured, inclusive prompt. *)
+val cache_read_from_timing : input_tokens:int option -> cache_n:int option -> int option
+
+(** A captured cache count is authoritative, including a measured zero
+    without a compatibility usage record. Older typed responses can instead
+    supply a bounded cache timing. With neither observation, a positive
+    compatibility count within the measured input establishes a hit.
+    A compatibility zero can be a default and stays unknown. *)
+val cache_hit : api_response -> bool option
+
 val reported_cache_creation_input_tokens : api_response -> int option
 (** Return the wire-reported [cache_creation_input_tokens] when usage was
     reported: [None] if usage is absent or the wire parser recorded no

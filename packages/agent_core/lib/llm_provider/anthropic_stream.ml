@@ -51,11 +51,7 @@ let parse_frame ?on_start ?on_usage_json event_type data_str =
                |> Json_util.clamp_non_negative
              in
              let cache_read_input_tokens =
-               u
-               |> member "cache_read_input_tokens"
-               |> to_int_option
-               |> Option.value ~default:0
-               |> Json_util.clamp_non_negative
+               Option.value (Provider_http_codec.Cache_usage.anthropic_read u) ~default:0
              in
              let output_tokens =
                Cli_common_json.member_int "output_tokens" u
@@ -64,11 +60,8 @@ let parse_frame ?on_start ?on_usage_json event_type data_str =
              (* The start snapshot seeds every counter; a later cumulative
                 message_delta replaces the ones it reports (#28903). *)
              let inclusive_input_tokens =
-               Json_util.saturating_add_non_negative
-                 input_tokens
-                 (Json_util.saturating_add_non_negative
-                    cache_creation_input_tokens
-                    cache_read_input_tokens)
+               Provider_http_codec.Cache_usage.anthropic_input ~exclusive:input_tokens
+                 ~creation:cache_creation_input_tokens ~read:cache_read_input_tokens
              in
              let usage =
                { Types.input_tokens = inclusive_input_tokens
@@ -152,12 +145,9 @@ let parse_frame ?on_start ?on_usage_json event_type data_str =
              (* message_delta usage is wire-cumulative (official streaming
                 contract): every reported field is the message's running
                 total, so each is carried as present-or-absent for the
-                accumulator to replace, never add (#28903). The wire's
-                input_tokens is exclusive; when the delta reports it, the
-                same report carries the cache components it accounts
-                against, so the inclusive normalization uses those
-                (an unreported cache field in that report reads as 0, the
-                api_usage convention). *)
+                accumulator to replace, never add (#28903). A single event
+                can describe only its own counters. The HTTP observer joins
+                sparse frames before normalizing the final response. *)
              let output_tokens =
                u |> member "output_tokens" |> to_int |> Json_util.clamp_non_negative
              in
@@ -165,25 +155,16 @@ let parse_frame ?on_start ?on_usage_json event_type data_str =
              let cache_creation_input_tokens =
                Option.map Json_util.clamp_non_negative cache_breakdown.total_input_tokens
              in
-             let cache_read_input_tokens =
-               u
-               |> member "cache_read_input_tokens"
-               |> to_int_option
-               |> Option.map Json_util.clamp_non_negative
-             in
+             let cache_read_input_tokens = Provider_http_codec.Cache_usage.anthropic_read u in
              let input_tokens =
                u
                |> member "input_tokens"
                |> to_int_option
                |> Option.map (fun exclusive_input ->
                  let exclusive_input = Json_util.clamp_non_negative exclusive_input in
-                 (* DET-OK: absent wire field is 0 by api_usage convention *)
-                 Json_util.saturating_add_non_negative
-                   exclusive_input
-                   (Json_util.saturating_add_non_negative
-                      (Option.value cache_creation_input_tokens ~default:0)
-                      (* DET-OK: absent wire field is 0 by api_usage convention *)
-                      (Option.value cache_read_input_tokens ~default:0)))
+                 Provider_http_codec.Cache_usage.anthropic_input ~exclusive:exclusive_input
+                   ~creation:(Option.value cache_creation_input_tokens ~default:0)
+                   ~read:(Option.value cache_read_input_tokens ~default:0))
              in
              Some
                { Types.input_tokens

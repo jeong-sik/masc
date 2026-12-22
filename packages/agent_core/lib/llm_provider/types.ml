@@ -1562,6 +1562,34 @@ let reported_tokens (resp : api_response) =
   | _, None -> counts None None
 ;;
 
+let cache_read_from_timing ~input_tokens ~cache_n =
+  match input_tokens, cache_n with
+  | Some input, Some n when n >= 0 && n <= input -> Some n
+  | _ -> None
+;;
+
+let cache_hit (response : api_response) =
+  let count =
+    match response.telemetry with
+    | Some { reported_cache_usage = Some reported; _ } -> reported.cache_read_input_tokens
+    | Some _ | None ->
+      let cache_n =
+        match response.telemetry with
+        | Some { timings = Some { cache_n = Some _ as count; _ }; _ } -> count
+        | Some _ | None ->
+          (* Older typed transports provide only the inclusive usage.
+             Their zero-filled field cannot distinguish a missing count. *)
+          match response.usage with
+          | Some usage when usage.cache_read_input_tokens > 0 -> Some usage.cache_read_input_tokens
+          | Some _ | None -> None
+      in
+      cache_read_from_timing ~input_tokens:(reported_tokens response).reported_input_tokens ~cache_n
+  in
+  match count with
+  | Some n when n >= 0 -> Some (n > 0)
+  | Some _ | None -> None
+;;
+
 let reported_cache_creation_input_tokens (resp : api_response) =
   match resp.usage, resp.telemetry with
   | Some _, Some { reported_cache_usage = Some reported; _ } ->

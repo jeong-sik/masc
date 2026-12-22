@@ -369,7 +369,7 @@ let reported_gateway_spend_of_usage usage : Types.reported_gateway_spend option 
 ;;
 
 (* Streaming usage objects are partial updates: an absent counter is not zero. *)
-let delta_usage_of_openai_json json : Types.delta_usage option =
+let delta_usage ~cache_n json : Types.delta_usage option =
   let open Yojson.Safe.Util in
   let usage = json |> member "usage" in
   if usage = `Null then None
@@ -383,33 +383,9 @@ let delta_usage_of_openai_json json : Types.delta_usage option =
     let input_tokens =
       member_int_fallback usage [ "prompt_tokens"; "input_tokens" ] |> clamp_opt
     in
-    let cached_tokens =
-      match member_int_fallback usage [ "prompt_cache_hit_tokens" ] with
-      | Some _ as count -> clamp_opt count
-      | None ->
-        (match
-           Option.bind prompt_details (fun details ->
-             member_int_fallback details [ "cached_tokens" ])
-         with
-         | Some _ as count -> clamp_opt count
-         | None ->
-           (* llama-server reports KV-cache reuse in top-level [timings.cache_n]
-              without populating [prompt_tokens_details.cached_tokens]; its
-              [usage.prompt_tokens] includes [cache_n], so only admit values in
-              [0 .. prompt_tokens]. *)
-           let raw_cache_n =
-             match json |> member "timings" with
-             | `Assoc _ as timings -> member_int_fallback timings [ "cache_n" ]
-             | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> None
-           in
-           (match raw_cache_n, input_tokens with
-            | Some n, Some pt when n >= 0 && n <= pt -> Some n
-            | Some _, (Some _ | None) | None, (Some _ | None) -> None))
-    in
-    let cache_creation_input_tokens =
-      Option.bind prompt_details (fun details ->
-        member_int_fallback details [ "cache_write_tokens" ])
-      |> clamp_opt
+    let { Types.cache_read_input_tokens = cached_tokens; cache_creation_input_tokens }
+          : Types.reported_cache_usage =
+      Provider_http_codec.Cache_usage.chat ?cache_n usage
     in
     let cache_write_breakdown =
       match prompt_details with
@@ -475,6 +451,13 @@ let delta_usage_of_openai_json json : Types.delta_usage option =
       ; cache_write_breakdown
       ; gateway_spend = reported_gateway_spend_of_usage usage
       }
+;;
+
+let delta_usage_of_openai_stream_json json = delta_usage ~cache_n:None json
+
+let delta_usage_of_openai_json json =
+  let cache_n = Provider_http_codec.Cache_usage.timing_count json in
+  delta_usage ~cache_n json
 ;;
 
 let usage_of_openai_json json : Types.api_usage option =
@@ -547,7 +530,7 @@ let telemetry_of_openai_json json =
               (if t = `Null then None else member_float_fallback t [ "predicted_ms" ])
               (derive_ms predicted_n predicted_per_second)
         ; predicted_per_second
-        ; cache_n = (if t = `Null then None else member_int_fallback t [ "cache_n" ])
+        ; cache_n = Provider_http_codec.Cache_usage.timing_count json
         }
   in
   let reasoning_tokens =

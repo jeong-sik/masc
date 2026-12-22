@@ -423,7 +423,7 @@ let test_complete_stream_openai_captures_llama_server_timings () =
        (match !prefill with
         | Some (prompt_eval_tokens, cache_hit) ->
           check int "prefill tokens" 26 prompt_eval_tokens;
-          check bool "cache_hit" true cache_hit
+          check (option bool) "cache_hit" (Some true) cache_hit
         | None -> Alcotest.fail "expected Prefill_complete telemetry");
        check
          bool
@@ -6957,26 +6957,38 @@ let test_gemini_explicit_cache_timeout_budget_deduction () =
   Gemini_context_cache.clear_for_tests ()
 ;;
 
-let exercise_token_usage ?models ?reasoning ?compatibility ?cache ?reported_cache stream label config_of body expected =
+let exercise_token_usage ?prefill_hit ?cache_evidence ?models ?reasoning ?compatibility ?cache ?reported_cache stream label config_of body expected =
     Eio_main.run (fun env ->
       try Eio.Switch.run (fun sw ->
         let url = start_mock_server ~sw ~net:env#net body in
         let config = config_of url in
-        let reports = ref [] in
+        let reports = ref [] and prefill = ref None in
         let metrics =
           { Metrics.noop with on_token_usage = (fun reading -> reports := reading :: !reports) }
         in
         let outcome =
           if stream then
             Complete.complete_stream ~sw ~net:env#net ~config ~messages ~metrics
+              ~on_telemetry:(function
+                | Telemetry_event.Prefill_complete { cache_hit; _ } -> prefill := Some cache_hit
+                | _ -> ())
               ~on_event:ignore ()
           else Complete.complete ~sw ~net:env#net ~config ~messages ~metrics ()
         in
         (match outcome.Completion_outcome.result with
          | Error _ -> failf "%s failed to complete" label
          | Ok response ->
+           Option.iter (fun hit -> check (option (option bool)) (label ^ " prefill") (Some hit) !prefill)
+             prefill_hit;
            check (list (pair (option int) (option int))) label expected
              (List.map (fun (r : Metrics.token_usage) -> r.input_tokens, r.output_tokens) !reports);
+           Option.iter (fun expected ->
+             check (option (pair (option int) (option int))) (label ^ " cache evidence")
+               (Some expected)
+               (Option.bind response.telemetry (fun t ->
+                  Option.map (fun (r : Types.reported_cache_usage) ->
+                    r.cache_creation_input_tokens, r.cache_read_input_tokens)
+                    t.reported_cache_usage))) cache_evidence;
            Option.iter (fun (observed, attributed) ->
              match !reports with
              | [r] ->
@@ -7115,6 +7127,145 @@ data: {"type":"response.%s","response":{"id":"%s","model":"%s","status":"%s","us
   exercise "unrelated progress" (progress "in_progress" "other-id" "other") (Some "terminal")
 ;;
 
+let test_chat_cache_observations stream () =
+  let exercise label details expected =
+    let body =
+      let usage = {|{"prompt_tokens":10,"completion_tokens":2|} ^ details ^ "}" in
+      if stream then
+        {|data: {"id":"c","model":"m","choices":[{"index":0,"delta":{"content":"ok"},"finish_reason":"stop"}]}
+
+data: {"id":"c","model":"m","choices":[],"timings":{"cache_n":6},"usage":|} ^ usage ^
+        "}\n\ndata: [DONE]\n\n"
+      else
+        {|{"id":"c","model":"m","choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}],"timings":{"cache_n":6},"usage":|} ^ usage ^ "}"
+    in
+    exercise_token_usage ~cache_evidence:expected stream label make_openai_config body
+      [ Some 10, Some 2 ]
+  in
+  exercise "timing only" "" (None, Some 6);
+  exercise "explicit zeros" {|,"prompt_tokens_details":{"cached_tokens":0,"cache_write_tokens":0}|}
+    (Some 0, Some 0);
+  exercise "negative explicit counters"
+    {|,"prompt_tokens_details":{"cached_tokens":-1,"cache_write_tokens":-2}|} (None, None);
+  exercise "duplicate cached count"
+    {|,"prompt_tokens_details":{"cached_tokens":0,"cached_tokens":6}|} (None, None);
+  exercise "invalid explicit alias"
+    {|,"prompt_cache_hit_tokens":"no","prompt_tokens_details":{"cached_tokens":6}|} (None, None)
+;;
+
+let test_split_chat_cache () =
+  let run label first last tokens expected =
+    let body =
+      {|data: {"id":"c","model":"m","choices":[{"index":0,"delta":{"content":"ok"},"finish_reason":"stop"}]|}
+      ^ first ^ "}\n\ndata: {\"id\":\"c\",\"model\":\"m\",\"choices\":[]," ^ last ^
+      "}\n\ndata: [DONE]\n\n"
+    in
+    exercise_token_usage ~cache_evidence:(None, expected)
+      ~cache:(Option.value expected ~default:0) true label make_openai_config body [ tokens, Some 2 ]
+  in
+  run "explicit miss before timing"
+    {|,"usage":{"prompt_tokens":10,"prompt_tokens_details":{"cached_tokens":0}}|}
+    {|"timings":{"cache_n":6},"usage":{"prompt_tokens":10,"completion_tokens":2}|} (Some 10) (Some 0);
+  run "timing lacks denominator" {|,"timings":{"cache_n":0}|}
+    {|"usage":{"completion_tokens":2}|} None None;
+  run "timing over prompt" {|,"timings":{"cache_n":11}|}
+    {|"usage":{"prompt_tokens":10,"completion_tokens":2}|} (Some 10) None;
+  run "split timing" {|,"timings":{"cache_n":6}|}
+    {|"usage":{"prompt_tokens":10,"completion_tokens":2}|} (Some 10) (Some 6)
+;;
+
+let test_sparse_timing_observations () =
+  let run timing expected =
+    let body =
+      {|data: {"id":"c","model":"m","choices":[{"index":0,"delta":{"content":"ok"},"finish_reason":"stop"}],"usage":{"prompt_tokens":10},|} ^
+      timing ^ "}\n\n" ^
+      {|data: {"id":"c","model":"m","choices":[],"timings":{"predicted_n":2},"usage":{"completion_tokens":2}}
+
+data: [DONE]
+
+|} in
+    exercise_token_usage ~cache_evidence:(None, expected) true "cache timing"
+      make_openai_config body [ Some 10, Some 2 ]
+  in
+  run {|"timings":{"cache_n":6}|} (Some 6);
+  run {|"timings":{"cache_n":6,"cache_n":0}|} None;
+  run {|"timings":{"cache_n":6},"timings":{"cache_n":0}|} None
+;;
+
+let test_prefill_explicit_miss () =
+  let body =
+    {|data: {"id":"c","model":"m","choices":[{"index":0,"delta":{"content":"ok"},"finish_reason":"stop"}],"usage":{"prompt_tokens":10,"completion_tokens":2,"prompt_tokens_details":{"cached_tokens":0}},"timings":{"cache_n":6,"prompt_n":4,"prompt_ms":1}}
+
+data: [DONE]
+
+|} in
+  exercise_token_usage ~prefill_hit:(Some false) ~cache_evidence:(None, Some 0) true "explicit miss"
+    make_openai_config body [ Some 10, Some 2 ];
+  let unmeasured =
+    {|data: {"id":"c","model":"m","choices":[{"index":0,"delta":{"content":"ok"},"finish_reason":"stop"}],"usage":{"prompt_tokens":10,"completion_tokens":2},"timings":{"prompt_n":4,"prompt_ms":1}}
+
+data: [DONE]
+
+|} in
+  exercise_token_usage ~prefill_hit:None ~cache_evidence:(None, None) true "cache unreported"
+    make_openai_config unmeasured [ Some 10, Some 2 ]
+;;
+
+let test_cumulative_anthropic_cache () =
+  let run delta expected tokens =
+    let body =
+      {|event: message_start
+data: {"type":"message_start","message":{"id":"id","model":"m","usage":{"input_tokens":3,"cache_read_input_tokens":5}}}
+
+event: content_block_start
+data: {"type":"content_block_start","index":0,"content_block":{"type":"text","text":"ok"}}
+
+event: content_block_stop
+data: {"type":"content_block_stop","index":0}
+
+event: message_delta
+data: {"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":|} ^ delta ^ "}" ^
+      {|
+
+event: message_stop
+data: {"type":"message_stop"}
+
+|}
+    in
+    exercise_token_usage ~cache_evidence:(None, expected) ~cache:(Option.value ~default:0 expected)
+      ~compatibility:(Some (tokens, 2)) true "cumulative Anthropic"
+      (fun url -> make_config url) body [ Some tokens, Some 2 ]
+  in
+  run {|{"input_tokens":4,"output_tokens":2}|} (Some 5) 9;
+  run {|{"output_tokens":2,"cache_read_input_tokens":0}|} (Some 0) 3;
+  run {|{"output_tokens":2,"cache_read_input_tokens":-1}|} None 3
+;;
+
+let test_anthropic_cache_observations () =
+  let body =
+    {|event: message_start
+data: {"type":"message_start","message":{"id":"id","model":"m","usage":{"input_tokens":3}}}
+
+event: content_block_start
+data: {"type":"content_block_start","index":0,"content_block":{"type":"text","text":"ok"}}
+
+event: content_block_stop
+data: {"type":"content_block_stop","index":0}
+
+event: message_delta
+data: {"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":2}}
+
+event: message_stop
+data: {"type":"message_stop"}
+
+|}
+  in
+  exercise_token_usage ~cache_evidence:(None, None) true "Anthropic cache omitted"
+    (fun url -> make_config url) body [ Some 3, Some 2 ];
+  exercise_token_usage ~cache_evidence:(Some 0, Some 0) true "Anthropic cache miss"
+    (fun url -> make_config url) (anthropic_sse_response "ok") [ Some 10, Some 5 ]
+;;
+
 let test_split_gemini_usage () =
   let body =
     {|data: {"candidates":[{"content":{"role":"model","parts":[{"text":"ok"}]}}],"usageMetadata":{"promptTokenCount":5,"cachedContentTokenCount":2,"toolUsePromptTokenCount":2,"thoughtsTokenCount":3}}
@@ -7161,7 +7312,7 @@ data: {"type":"response.completed","response":{"id":"resp-prelude-1","model":"gp
 
 |}
   in
-  exercise_token_usage ~compatibility:(Some (7, 3)) true "Responses sparse terminal"
+  exercise_token_usage ~cache_evidence:(None, None) ~compatibility:(Some (7, 3)) true "Responses sparse terminal"
     (make_config ~kind:Provider_config.OpenAI_compat ~request_path:"/v1/responses")
     body [ Some 7, Some 3 ]
 ;;
@@ -7292,8 +7443,8 @@ let test_ollama_kv_cache_telemetry_sync_and_stream () =
            if stream then (
              check (option (pair (option int) (option int))) (label ^ " usage delta")
                (Some (Some total, cached)) !delta;
-             check (option (pair int bool)) (label ^ " prefill event")
-               (Some (evaluated, Option.value ~default:0 cached > 0)) !prefill));
+             check (option (pair int (option bool))) (label ^ " prefill event")
+               (Some (evaluated, Option.map (fun n -> n > 0) cached)) !prefill));
         Eio.Switch.fail sw Exit)
       with Exit -> ()) in
   List.iter (fun case -> exercise false case; exercise true case) cases
@@ -7646,6 +7797,13 @@ let () =
         ; test_case "empty choice model" `Quick test_empty_choice_model
         ; test_case "ambiguous Ollama model" `Quick test_ambiguous_ollama_model
         ; test_case "Responses terminal model" `Quick test_terminal_response_model
+        ; test_case "sparse cache timing" `Quick test_sparse_timing_observations
+        ; test_case "prefill explicit miss" `Quick test_prefill_explicit_miss
+        ; test_case "cumulative cache" `Quick test_cumulative_anthropic_cache
+        ; test_case "sync cache observations" `Quick (test_chat_cache_observations false)
+        ; test_case "stream cache observations" `Quick (test_chat_cache_observations true)
+        ; test_case "split cache" `Quick test_split_chat_cache
+        ; test_case "Anthropic cache observations" `Quick test_anthropic_cache_observations
         ; test_case "split Gemini token counters" `Quick test_split_gemini_usage
         ; test_case "Ollama terminal zero" `Quick test_replaced_ollama_usage
         ; test_case "Responses created usage" `Quick test_split_responses_usage

@@ -602,19 +602,13 @@ let test_a_job_names_its_models_one_way () =
   refuse "thinking" "thinking = false"
 ;;
 
-let test_a_job_that_is_on_needs_an_account () =
+(* A save refuses a job that is on and that nobody answers, and a start goes on
+   without it, so reading keeps the job either way. *)
+let test_a_job_may_wait_for_an_account () =
   let codex = {|service = "codex", model = "gpt-6.2-sol"|} in
   let off = own_account ~extra:"enabled = false\n" () ^ own_model () in
-  refused_at
-    "a job of a service nobody has"
-    ~path:librarian
-    ~saying:"codex"
-    (own_server ^ listing librarian [ codex ]);
-  refused_at
-    "a job whose account is off, named or not"
-    ~path:librarian
-    ~saying:"own"
-    (off ^ listing librarian [ own; own ^ {|, accounts = ["own"]|} ]);
+  let waiting = loaded (off ^ listing librarian [ own; codex ]) in
+  check int "a job that is on keeps its steps" 2 (List.length (job waiting "librarian_exact").steps);
   refused_at
     "a media seat whose account is off"
     ~path:"runtime.media.vision_reader"
@@ -671,9 +665,9 @@ let () =
         ; test_case "a media seat calls one account" `Quick test_a_media_seat_calls_one_account
         ; test_case "a job names its models one way" `Quick test_a_job_names_its_models_one_way
         ; test_case
-            "a job that is on needs an account"
+            "a job may wait for an account"
             `Quick
-            test_a_job_that_is_on_needs_an_account
+            test_a_job_may_wait_for_an_account
         ; test_case
             "refusals name the job or the seat"
             `Quick

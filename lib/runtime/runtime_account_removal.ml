@@ -51,7 +51,7 @@ let error_message = function
       lane
   | Exact_lane_emptied lane ->
     Printf.sprintf
-      "exact-output lane %s has no other slot; give it one or remove the lane first"
+      "exact-output lane %s has no other model to call; give it one or remove the lane first"
       lane
   | Listed_in lists ->
     Printf.sprintf "take the account out of %s first" (String.concat " and " lists)
@@ -231,7 +231,7 @@ let remove text ~id =
     | Some _ | None -> Ok ()
   in
   (* Steps hold no runtime ids to take out: a step whose only account goes
-     keeps its place, and the loader refuses an order, a job or a media seat
+     keeps its place, and reading what is left refuses an order or a media seat
      nobody answers. *)
   let of_an_order (lane : S.lane_decl) =
     List.exists (fun (order : S.order) -> String.equal order.id lane.id) config.orders.declared
@@ -411,6 +411,11 @@ let remove text ~id =
     @ List.map (fun (keeper, runtime) -> Assignment { keeper; runtime }) assignments
   in
   let* after = Result.map_error (fun errors -> Rejected errors) (Runtime_toml.parse_string edited) in
+  let* () =
+    match Runtime_toml_orders.unanswered_jobs after with
+    | [] -> Ok ()
+    | job :: _ -> Error (Exact_lane_emptied (S.exact_lane_key job.owner))
+  in
   (* The saved configuration must match the original with exactly the
      changes described by the plan. *)
   let expected_lane (lane : S.lane_decl) =

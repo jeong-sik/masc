@@ -55,7 +55,15 @@ val expand :
   (expansion, parse_error list) result
 (** Read the steps of the document. [jobs] and [media] come back with the steps
     of each job and seat that lists them, and the rest as given. A step whose
-    service has no account yet keeps its place with no runtime. An order, a
-    media seat or a job that is on is refused when no account that is on
-    answers any of its steps. An error names the step by its number from 1, as
-    in [runtime.orders.main.steps.2.effort]. *)
+    service has no account yet keeps its place with no runtime. An order or a
+    media seat is refused when no account that is on answers any of its steps;
+    a job is not ({!unanswered_jobs}). An error names the step by its number
+    from 1, as in [runtime.orders.main.steps.2.effort]. *)
+
+val unanswered_jobs : Runtime_schema.config -> Runtime_schema.exact_output_lane_decl list
+(** The jobs that are on and list steps no account that is on answers. A save
+    refuses them, and a server that comes up goes on without them. *)
+
+val nobody_answers : Runtime_schema.answered_step list -> string
+(** Why a place with these steps is refused when no account that is on answers
+    any of them. *)

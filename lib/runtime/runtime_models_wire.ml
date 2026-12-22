@@ -388,6 +388,8 @@ let refusal_fields : refusal -> string * json_fields = function
   | Nobody_answers { place; step } -> "nobody_answers", place_fields place ~step
   | Step_at_fault (Service_table_unknown service) ->
     "unknown_service", [ "service", service_json service ]
+  | Step_at_fault (Job_unanswered job) ->
+    "nobody_answers", place_fields (Schema.Job job.owner) ~step:None
   | Step_at_fault (Step_refused { place; index; step; fault }) ->
     let code, fields = fault_fields fault in
     ( code

@@ -237,10 +237,10 @@ let test_thinking_the_request_cannot_carry () =
     high;
   refuse
     "a model that always thinks"
-    ~key:".effort"
+    ~key:".thinking"
     ~saying:"cannot disable always-on adaptive thinking; leave it out of the step"
-    ~facts:"\n[providers.claude]\nprotocol = \"anthropic-compatible-http\"\nendpoint = \"https://claude.invalid\"\n"
-    {|service = "claude", model = "roomy", effort = "none"|};
+    ~facts:"\n[providers.claude]\nprotocol = \"messages-http\"\nendpoint = \"https://claude.invalid\"\n"
+    {|service = "claude", model = "roomy", thinking = false|};
   check
     (list (pair string int))
     "a model with one"
@@ -346,6 +346,18 @@ vision_reader = { %s, effort = "medium" }
     (refused
        (accounts
         ^ Printf.sprintf "[runtime]\nmax-context = 50000\n[%s]\nsteps = [{ %s }]\n" librarian roomy))
+;;
+
+(* The catalog knows the service, and the file has no account of it. *)
+let absent = {|service = "claude", model = "roomy"|}
+
+let test_a_job_that_is_on_needs_an_account () =
+  let librarian = "runtime.exact_output_lanes.librarian_exact" in
+  let text head =
+    config [ roomy ] ^ Printf.sprintf "\n[%s]\n%ssteps = [{ %s }]\n" librarian head absent
+  in
+  check (list string) "one that is on" [ librarian ] (refused (text ""));
+  check int "one that is off may wait" 1 (List.length (windows (text "enabled = false\n")))
 ;;
 
 (* Each call of a job starts a client process, and the account says how many
@@ -475,10 +487,14 @@ let test_a_server_comes_up_without_a_job () =
 [runtime.exact_output_lanes.librarian_exact]
 steps = [{ %s }]
 
+[runtime.exact_output_lanes.verifier_exact]
+steps = [{ %s }]
+
 [runtime.exact_output_lanes.board_attention_exact]
 steps = [{ %s }, { %s }]
 |}
         gone
+        absent
         gone
         short
     in
@@ -488,9 +504,9 @@ steps = [{ %s }, { %s }]
      | false, Ok (Runtime.Initialized | Initialized_degraded _) ->
        check
          (list string)
-         "the job with no other step"
-         [ "librarian_exact" ]
-         (Runtime.exact_slot_degradation ()).emptied_lane_ids);
+         "the job with no other step, and the one no account answers"
+         [ "librarian_exact"; "verifier_exact" ]
+         (List.sort String.compare (Runtime.exact_slot_degradation ()).emptied_lane_ids));
     match come_up (config [ roomy ] ^ Printf.sprintf "\n[runtime.media]\nvision_reader = { %s }\n" gone) with
     | true, _ -> fail "a save took the seat"
     | false, Ok (Runtime.Initialized | Initialized_degraded _) ->
@@ -543,6 +559,7 @@ let () =
       , [ case "each service has its own window" test_each_service_has_its_own_window
         ; case "a fault names its step" test_a_fault_names_its_step
         ; case "a fault names its job or seat" test_a_fault_names_its_job_or_seat
+        ; case "a job that is on needs an account" test_a_job_that_is_on_needs_an_account
         ; case "a job starts a client within its seats" test_a_job_starts_a_client_within_its_seats
         ; case "a step is judged before its account comes" test_a_step_is_judged_before_its_account_comes
         ; case "thinking the request cannot carry" test_thinking_the_request_cannot_carry

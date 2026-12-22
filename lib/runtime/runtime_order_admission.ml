@@ -80,8 +80,8 @@ type refused_step =
   ; asked_for : string list  (** The runtimes the step makes. *)
   }
 
-(* The service tables nobody reads, and each list of steps with the ones that
-   cannot run. *)
+(* The service tables nobody reads and the jobs nobody answers, and each list of
+   steps with the ones that cannot run. *)
 let judge (config : config) (runtimes : Runtime_instance.t list) =
   let snapshot = Llm_provider.Catalog_snapshot.current () in
   let knows service =
@@ -111,6 +111,9 @@ let judge (config : config) (runtimes : Runtime_instance.t list) =
       (fun (service : service) ->
          if knows service.name then None else Some (Refusal.Service_table_unknown service.name))
       services
+    @ List.map
+        (fun job -> Refusal.Job_unanswered job)
+        (Runtime_toml_orders.unanswered_jobs config)
   , List.map
       (fun (place, steps) -> place, steps, List.concat (List.mapi (of_step place) steps))
       (steps_by_place config) )

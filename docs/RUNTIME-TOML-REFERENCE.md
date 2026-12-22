@@ -750,10 +750,10 @@ max_output_tokens = 8000
 ```
 
 `[runtime].max-context` caps the window of these runtimes as it does for an
-order. An enabled lane is refused when no account that is on answers any of its
-steps; the steps of a disabled lane may wait for one. A server that goes past a
-refused step (§5) walks the lane's other steps. A lane left with none is
-unavailable, and the other lanes and the orders work.
+order. A save refuses an enabled lane when no account that is on answers any of
+its steps; the steps of a disabled lane may wait for one. A server that comes up
+goes past a refused step (§5) and walks the lane's others. A lane left with
+nobody to call is unavailable, and the other lanes and the orders work.
 
 A table may list runtime ids instead:
 
@@ -882,7 +882,8 @@ An uncatalogued Anthropic-dialect endpoint instead states `kind =
 | `[runtime].spare` that is not a string, a `[runtime.spare]` table included | the key holds one lane id |
 | official client an enabled exact-output lane walks whose account declares no `max-concurrent` | `Exact_lane_cli_slot_seats_undeclared`: the lane cannot bound the client processes it starts (§7); not checked for a disabled lane |
 | `slots` or `thinking` beside `steps` in an exact-output lane table | a step names its model and says how it thinks (§7) |
-| `steps` of an enabled exact-output lane, or the step of a media seat, that no account that is on answers | nobody to call |
+| the step of a media seat that no account that is on answers | nobody to call |
+| `steps` of an enabled exact-output lane that no account that is on answers | nobody to call. A save refuses it, and a server that comes up goes on without the lane (§7) |
 | `catalog-provider` naming no catalog row, beside the provider's own catalog row id, spelling a row alias, or beside `kind` | `Catalog_provider_refused` (`Names_no_row`, `Beside_own_row`, `Names_alias`, `Beside_kind`): the row must be named unambiguously (§2); checked only for an enabled provider named by an enabled binding |
 
 Discovery (not load-time): an uncatalogued provider with no credentials

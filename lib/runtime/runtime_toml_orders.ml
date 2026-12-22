@@ -490,42 +490,50 @@ let expand_steps ~expand_step ~context_cap ~window made steps =
 ;;
 
 (* The first call to an account that is on. A list may name one that is off. *)
-let first_call ~providers place steps =
+let first_call ~providers steps =
   let is_on (call : Schema.step_call) =
     List.exists
       (fun (provider : Schema.provider) -> provider.enabled && String.equal provider.id call.account)
       providers
   in
   List.find_map (fun (answered : Schema.answered_step) -> List.find_opt is_on answered.calls) steps
-  |> Option.to_result
-       ~none:
-         (error
-            (place_path place)
-            (Printf.sprintf
-               "no account that is on answers any step; connect or turn on one of %s"
-               (List.map
-                  (fun (answered : Schema.answered_step) -> Runtime_service.name answered.step.service)
-                  steps
-                |> List.sort_uniq String.compare
-                |> String.concat ", ")))
+;;
+
+let nobody_answers steps =
+  Printf.sprintf
+    "no account that is on answers any step; connect or turn on one of %s"
+    (List.map
+       (fun (answered : Schema.answered_step) -> Runtime_service.name answered.step.service)
+       steps
+     |> List.sort_uniq String.compare
+     |> String.concat ", ")
+;;
+
+let call_or_refuse ~providers place steps =
+  first_call ~providers steps
+  |> Option.to_result ~none:(error (place_path place) (nobody_answers steps))
+;;
+
+let unanswered_jobs (config : Schema.config) =
+  List.filter
+    (fun (job : Schema.exact_output_lane_decl) ->
+       job.enabled
+       && (not (List.is_empty job.steps))
+       && Option.is_none (first_call ~providers:config.providers job.steps))
+    config.exact_output_lane_decls
 ;;
 
 let expand_order ~providers ~expand_steps made { id; steps; max_context } =
   let* made, steps = expand_steps ~window:max_context made steps in
-  let* (_ : Schema.step_call) = first_call ~providers (Order id) steps in
+  let* (_ : Schema.step_call) = call_or_refuse ~providers (Order id) steps in
   Ok (made, { Schema.id; steps; max_context })
 ;;
 
-let expand_job ~providers ~expand_steps made ((job : Schema.exact_output_lane_decl), steps) =
+let expand_job ~expand_steps made ((job : Schema.exact_output_lane_decl), steps) =
   match steps with
   | [] -> Ok (made, job)
   | _ :: _ ->
     let* made, steps = expand_steps ~window:None made steps in
-    let* () =
-      if job.enabled
-      then Result.map ignore (first_call ~providers (Job job.owner) steps)
-      else Ok ()
-    in
     let slot_ids =
       List.concat_map
         (fun (answered : Schema.answered_step) ->
@@ -537,7 +545,7 @@ let expand_job ~providers ~expand_steps made ((job : Schema.exact_output_lane_de
 
 let expand_seat ~providers ~expand_steps made (seat, step) =
   let* made, steps = expand_steps ~window:None made [ step ] in
-  let* call = first_call ~providers (Seat seat) steps in
+  let* call = call_or_refuse ~providers (Seat seat) steps in
   Ok (made, (seat, steps, call))
 ;;
 
@@ -607,7 +615,7 @@ let expand ~providers ~declared_bindings ~jobs ~media toml =
       []
       orders
   in
-  let* made, jobs = in_turn (expand_job ~providers ~expand_steps) made [] jobs in
+  let* made, jobs = in_turn (expand_job ~expand_steps) made [] jobs in
   let* made, seats = in_turn (expand_seat ~providers ~expand_steps) made [] seats in
   Ok
     { orders = { declared; services; context_cap }

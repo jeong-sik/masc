@@ -393,13 +393,12 @@ let test_a_job_and_a_seat_keep_the_accounts_they_list () =
   Alcotest.(check (list (list string))) "the job goes on with its next step"
     [ [ "codex.gpt-6.2-sol" ] ]
     (List.map (fun (lane : S.exact_output_lane_decl) -> lane.slot_ids) config.exact_output_lane_decls);
-  List.iter
-    (fun (place, text) ->
-      match refused ~text:(two_clients ^ text) "claude" with
-      | R.Rejected [ { path; _ } ] ->
-        Alcotest.(check string) "nobody would be left to answer" place path
-      | other -> Alcotest.failf "not refused at %s: %s" place (R.error_message other))
-    [ librarian, listing librarian [ opus ]; "runtime.media.vision_reader", reads_images opus ]
+  (match refused ~text:(two_clients ^ listing librarian [ opus ]) "claude" with
+   | R.Exact_lane_emptied "librarian_exact" -> ()
+   | other -> Alcotest.failf "not refused at the job: %s" (R.error_message other));
+  match refused ~text:(two_clients ^ reads_images opus) "claude" with
+  | R.Rejected [ { path = "runtime.media.vision_reader"; _ } ] -> ()
+  | other -> Alcotest.failf "not refused at the seat: %s" (R.error_message other)
 
 (* A default or an assignment names a lane before a runtime, so a lane
    spelled like one of the account's runtimes is not the account's. *)

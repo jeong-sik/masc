@@ -223,7 +223,8 @@ let same_exact_slot_body_deadline_gap
 ;;
 
 (* A lane left empty: it is on, declares slots, and every one of them is a
-   gap or names a binding the file turns off. A CLI slot is never a gap, so a
+   gap or names a binding the file turns off. One that lists steps no account
+   answers has no slot and is empty as well. A CLI slot is never a gap, so a
    lane holding one that is on keeps it to walk. The registry would have
    nothing to admit for the lane, so boot publishes without requiring it and
    the startup report names it, while every other lane keeps working.
@@ -243,13 +244,17 @@ let exact_lanes_left_empty
             && String.equal gap.slot_id slot_id)
          gaps
   in
-  List.filter_map
+  let names_nothing (lane : Runtime_schema.exact_output_lane_decl) =
+    List.is_empty lane.slot_ids && List.is_empty lane.steps
+  in
+  List.filter
     (fun (lane : Runtime_schema.exact_output_lane_decl) ->
-       match lane.slot_ids with
-       | _ :: _ when lane.enabled && List.for_all (left_out lane) lane.slot_ids ->
-         Some (Runtime_schema.exact_lane_key lane.owner)
-       | _ :: _ | [] -> None)
+       lane.enabled
+       && (not (names_nothing lane))
+       && List.for_all (left_out lane) lane.slot_ids)
     decls
+  |> List.map (fun (lane : Runtime_schema.exact_output_lane_decl) ->
+    Runtime_schema.exact_lane_key lane.owner)
 ;;
 
 (* What rule 3 leaves out of [runtimes] and [decls]: the gaps, and the lanes
@@ -526,8 +531,8 @@ let degrade_loaded_for_missing_catalog
 (* Who asks for the file. [Strict] judges every declaration here. [Save] and
    [Boot] leave a runtime's own declarations to [prepare_degraded_loaded], which
    first takes out what the catalog has no row for. They part on a step that
-   cannot run: a save refuses the file, and a server that comes up goes past the
-   step. *)
+   cannot run and on a job nobody answers: a save refuses the file, and a server
+   that comes up goes past them. *)
 type purpose =
   | Strict
   | Save
@@ -2833,7 +2838,7 @@ let warn_exact_slot_degradation (degradation : exact_slot_degradation) =
   List.iter
     (fun lane_id ->
        Log.Server.warn
-         "exact_output: lane %S is unavailable: every slot is left out, because its provider declares no %s, its binding is turned off or its step cannot run"
+         "exact_output: lane %S is unavailable, with nobody to call: the providers of its slots declare no %s, its bindings are turned off, or its steps cannot run"
          lane_id
          Runtime_schema.exact_body_timeout_s_key)
     degradation.emptied_lane_ids

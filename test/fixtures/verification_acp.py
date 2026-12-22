@@ -91,6 +91,10 @@ for line in sys.stdin:
             assert message['params']['value'] == 'high'
             current = 'chosen' if scenario == 'effort-kept' else 'served'
             result = dict(configOptions=options(current, 'high'))
+    elif method == 'session/prompt' and scenario == 'spent':
+        spent = dict(error=dict(code='insufficient_quota', message='the plan is used up'))
+        send(id=message['id'], error=dict(code=429, message='no more', data=spent))
+        continue
     elif method == 'session/prompt':
         text = challenge(server)
         if scenario == 'alias':

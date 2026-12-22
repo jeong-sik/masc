@@ -457,7 +457,7 @@ let claude_status_refusal ~account ~status detail =
   else claude_auth_refusal ~account ~named:(http_status_name status) detail
 ;;
 
-let failure_of_agent_core_error ?(is_person_key = false) error =
+let failure_of_agent_core_error ?(on_a_key = false) error =
   let module Route = Keeper_runtime_failure_route in
   let detail = Agent_core.Error.to_string error in
   match Route.route_of_error ~boundary:Route.Agent_core_execution error with
@@ -476,7 +476,7 @@ let failure_of_agent_core_error ?(is_person_key = false) error =
   | Route.Retry_after_observed { retry_class = Route.Empty_completion _; _ } ->
     Provider_rejected detail
   | Route.Rotate_now { rotate = Route.Auth_failed } ->
-    if is_person_key then Key_refused detail else Provider_auth_refused detail
+    if on_a_key then Key_refused detail else Provider_auth_refused detail
   | Route.Rotate_now { rotate = Route.Authorization_refused } ->
     Provider_auth_refused detail
   | Route.Rotate_now { rotate = Route.Model_unavailable } -> Model_not_found detail
@@ -514,6 +514,18 @@ let failure_of_codex_turn detail (info : Runtime_codex_app_server.Codex_error_in
       | Thread_rollback_failed | Sandbox_error | Other | Response_too_many_failed_attempts _
       | Active_turn_not_steerable _ | Unrecognized _ )
   | None -> Provider_rejected detail
+;;
+
+(* What an ACP server refused with, where it says so in a form to read. *)
+let failure_of_acp_refusal detail : Llm_provider.Retry.signal_refusal option -> failure = function
+  | Some (Signal_hard_quota { retry_after; message = _ }) ->
+    Quota_exhausted (with_retry_after retry_after detail)
+  | Some (Signal_rate_limited { retry_after; message = _ }) ->
+    Rate_limited (with_retry_after retry_after detail)
+  | Some (Signal_auth_error _ | Signal_authorization_error _) -> Provider_auth_refused detail
+  | Some (Signal_provider_unavailable _) -> Provider_overloaded detail
+  | Some (Signal_context_overflow _ | Signal_request_body_too_large _) | None ->
+    Provider_rejected detail
 ;;
 
 let not_authorized refusal =
@@ -577,9 +589,10 @@ let verify ~secure_random ~sw ~net ~mgr ~clock ?fs ~cwd ~cwd_path ~timeout_s ~ac
                  Error
                    (Unavailable (Client_not_authenticated (Runtime_acp_client.error_to_string err)))
                | Runtime_acp_client.Timeout _ -> Error Timed_out
+               | ( Runtime_acp_client.Rpc_error { refusal; _ }
+                 | Runtime_acp_client.Host_turn_failed { refusal; _ } ) as err ->
+                 Error (failure_of_acp_refusal (Runtime_acp_client.error_to_string err) refusal)
                | ( Runtime_acp_client.Protocol_error _
-                 | Runtime_acp_client.Rpc_error _
-                 | Runtime_acp_client.Host_turn_failed _
                  | Runtime_acp_client.Process_exited _
                  | Runtime_acp_client.Client_closed
                  | Runtime_acp_client.Message_over_client_limit _ ) as err ->
@@ -854,7 +867,11 @@ let verify ~secure_random ~sw ~net ~mgr ~clock ?fs ~cwd ~cwd_path ~timeout_s ~ac
                     | Agent_core.Error.Internal_carried _ ) as error) ->
                  Error
                    (failure_of_agent_core_error
-                      ~is_person_key:(Runtime_account_access.is_person_api sealed)
+                      ~on_a_key:
+                        (match Runtime_account_access.api_credential_kind sealed with
+                         | Static_present | Static_absent | Person_scoped -> true
+                         (* A login that renews itself has no key to change. *)
+                         | External_refreshable -> false)
                       error)
                | Ok result ->
                  (match result.stop_reason with

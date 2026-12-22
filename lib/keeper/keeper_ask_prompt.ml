@@ -3,7 +3,14 @@ let choice_line (choice : Keeper_ask.choice) =
   | None -> "- " ^ choice.label
   | Some description -> Printf.sprintf "- %s — %s" choice.label description
 
-let question_paragraphs (question : Keeper_ask.question) =
+type format = Markdown | Plain
+
+let title format header =
+  match format with
+  | Markdown -> Printf.sprintf "**%s**" header
+  | Plain -> header
+
+let question_paragraphs format (question : Keeper_ask.question) =
   let choices =
     match question.choices with
     | [] -> []
@@ -16,11 +23,11 @@ let question_paragraphs (question : Keeper_ask.question) =
         in
         [ String.concat "\n" lines ]
   in
-  (Printf.sprintf "**%s**" question.header :: question.prompt :: choices)
+  (title format question.header :: question.prompt :: choices)
 
 let fallback (ask : Keeper_ask.ask) =
   ("질문이 있어요. 대시보드에서 답해 주세요." :: Option.to_list ask.context)
-  @ List.concat_map question_paragraphs ask.questions
+  @ List.concat_map (question_paragraphs Markdown) ask.questions
   |> String.concat "\n\n"
 
 type question = {
@@ -30,7 +37,7 @@ type question = {
   content : string;
 }
 
-let single ~redaction (ask : Keeper_ask.ask) =
+let single ~redaction ~format (ask : Keeper_ask.ask) =
   match ask.questions with
   | [ q ] ->
     let labels = List.map (fun (c : Keeper_ask.choice) -> c.label) q.choices in
@@ -38,7 +45,7 @@ let single ~redaction (ask : Keeper_ask.ask) =
     if List.exists (fun s -> not (String.equal (redact s) s)) labels then None
     else
       let content =
-        Option.to_list ask.context @ question_paragraphs q |> String.concat "\n\n" |> redact
+        Option.to_list ask.context @ question_paragraphs format q |> String.concat "\n\n" |> redact
       in
       let free_text = match q.free_text with Free_text_allowed _ -> true | Choices_only -> false in
       Some { labels; multiple = q.mode = Multi; free_text; content }

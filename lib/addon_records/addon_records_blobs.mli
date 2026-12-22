@@ -16,7 +16,7 @@ val path : t -> string -> (string, [> Addon_records_errors.log_error ]) result
 (** The file of a digest. A digest that is empty or holds anything but
     lowercase hex is refused as ["'<digest>' is not a digest"]. *)
 
-val write : t -> string -> Yojson.Safe.t -> (unit, [> error ]) result
+val write : ?writes:Addon_records_writes.t -> t -> string -> Yojson.Safe.t -> (unit, [> error ]) result
 (** Keeps the body under the digest unless a file of that digest exists
     already. It is written to [<digest>.tmp], synced, renamed into place,
     and the folder synced. A value the JSON writer refuses is a

@@ -6,6 +6,7 @@ type t = {
   flow : Flow.t;
   max_reply_bytes : int;
   now : unit -> float;
+  fsync : Unix.file_descr -> unit;
   mutable binding : ((string * Yojson.Safe.t) list * Iana_zone.t) option;
   mutable context : (string * Yojson.Safe.t) list option;
 }
@@ -18,10 +19,10 @@ let fits max_reply_bytes requests =
 
 let max_reply_bytes worker = worker.max_reply_bytes
 
-let create ~state (manifest : Operator_quiz_worker_manifest.t) ~now =
+let create ?(fsync = Unix.fsync) ~state (manifest : Operator_quiz_worker_manifest.t) ~now =
   let max_reply_bytes = manifest.max_reply_bytes in
   { flow = Flow.create ~state ~prompts:manifest.prompts ~fits:(fun request -> fits max_reply_bytes [ request ]);
-    max_reply_bytes; now; binding = None; context = None }
+    max_reply_bytes; now; fsync; binding = None; context = None }
 
 (* An object as a Python dict holds it: one value per key, the last one
    given, at the place the key first appeared. *)
@@ -97,18 +98,14 @@ let observe worker args =
 
 let empty_output = `Assoc [ "rows", `List []; "coverage", `List [] ]
 
-let refuse worker request_id reason =
-  let output = match observation worker with Ok output -> output | Error _ -> empty_output in
-  `Assoc [ "status", `String "failed_before_effect";
-           "result", `Assoc [ "reason", `String reason;
-                              "request_id", (match request_id with Some id -> `String id | None -> `Null) ];
-           "output", output ]
+let rows_after_action worker =
+  Result.value (observation worker) ~default:empty_output
 
-(* The action is written now; an observation that cannot be read does not
-   undo it, so the receipt still says confirmed. *)
-let confirmed worker result =
-  let output = match observation worker with Ok output -> output | Error _ -> empty_output in
-  `Assoc [ "status", `String "confirmed"; "result", `Assoc result; "output", output ]
+let refuse worker request_id reason =
+  let id = match request_id with Some id -> `String id | None -> `Null in
+  Error (`Assoc [ "reason", `String reason; "request_id", id ]), rows_after_action worker
+
+let answered worker fields = Ok (`Assoc fields), rows_after_action worker
 
 let read_log path =
   if Sys.file_exists path then
@@ -121,7 +118,7 @@ let compose worker request_id ~binding action =
   match List.sort String.compare (List.map fst action), field action "questions" with
   | [ "kind"; "questions" ], `Int questions when questions >= 1 ->
     (match Flow.compose worker.flow ~action_request_id:request_id ~questions ~binding ~opened_at:(worker.now ()) with
-     | Ok session_id -> confirmed worker [ "session_id", `String session_id ]
+     | Ok session_id -> answered worker [ "session_id", `String session_id ]
      | Error error -> refuse worker (Some request_id) (reason error))
   | _, (`Int _ | `Assoc _ | `Bool _ | `Float _ | `Intlit _ | `List _ | `Null | `String _) ->
     refuse worker (Some request_id) "compose names how many questions to write"
@@ -131,7 +128,7 @@ let dispute worker request_id action =
         field action "ask_id", field action "question_id", field action "note" with
   | [ "ask_id"; "kind"; "note"; "question_id" ], `String ask_id, `String question_id, `String note ->
     (match Flow.dispute worker.flow ~action_request_id:request_id ~ask_id ~question_id ~note with
-     | Ok grade_request_id -> confirmed worker [ "grade_request_id", `String grade_request_id ]
+     | Ok grade_request_id -> answered worker [ "grade_request_id", `String grade_request_id ]
      | Error (`Dispute_refused refusal) -> refuse worker (Some request_id) refusal
      | Error (#Addon_records.Errors.t as error) -> refuse worker (Some request_id) (reason error))
   | _, _, _, _ -> refuse worker (Some request_id) "dispute names exactly ask_id, question_id and note"
@@ -150,13 +147,11 @@ let export worker request_id action =
        match observation ~export worker with
        | Error refusal -> refuse worker (Some request_id) refusal
        | Ok output ->
-         `Assoc [ "status", `String "confirmed";
-                  "result", `Assoc [ "sha256", `String Digestif.SHA256.(to_hex (digest_string data));
-                                     "bytes", `Int (String.length data) ];
-                  "output", output ])
+         Ok (`Assoc [ "sha256", `String Digestif.SHA256.(to_hex (digest_string data));
+                      "bytes", `Int (String.length data) ]), output)
   | _ -> refuse worker (Some request_id) "export takes no other field"
 
-let act worker args =
+let dispatch writes worker args =
   let checked =
     let* args = exact (as_loaded args) [ "context"; "request_id"; "action" ] "action arguments" in
     let* () = bind worker (field args "context") in
@@ -172,12 +167,18 @@ let act worker args =
     match worker.binding with
     | None -> refuse worker (Some request_id) unbound
     | Some (binding, _) ->
+      let worker = { worker with flow = Flow.with_writes writes worker.flow } in
       match field action "kind" with
       | `String "compose" -> compose worker request_id ~binding action
       | `String "dispute" -> dispute worker request_id action
       | `String "export" -> export worker request_id action
       | (`String _ | `Assoc _ | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null) as other ->
         refuse worker (Some request_id) (Json.repr other ^ " is not an action of this package")
+
+let act worker args =
+  let transfer, (result, output) =
+    Addon_records.Writes.observe ~fsync:worker.fsync (fun writes -> dispatch writes worker args) in
+  Lane_action_wire.worker_answer transfer ~result ~output
 
 let host_requests worker args =
   let* _ = exact (as_loaded args) [] "lane_host_requests arguments" in

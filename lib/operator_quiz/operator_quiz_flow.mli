@@ -29,6 +29,10 @@ val create : state:string -> prompts:prompts -> fits:(Yojson.Safe.t -> bool) -> 
     package's reply frame; a request that does not fit could never be
     listed. Nothing is read until used. *)
 
+val with_writes : Addon_records.Writes.t -> t -> t
+(** Record every log and body write of this action, sharing the same
+    log reader and session cache. *)
+
 val log_path : t -> string
 
 val sessions : t -> (Operator_quiz_session.t list, [> error ]) result

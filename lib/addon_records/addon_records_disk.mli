@@ -18,10 +18,10 @@ val using :
     function becomes an [`Io_error]; any other exception is raised again
     after the close. *)
 
-val fsync_directory : string -> (unit, [> Addon_records_errors.io_error ]) result
+val fsync_directory : fsync:(Unix.file_descr -> unit) -> string -> (unit, [> Addon_records_errors.io_error ]) result
 (** Syncs a folder, so an entry created or renamed in it survives a crash. *)
 
-val make_directory : string -> (unit, [> Addon_records_errors.io_error ]) result
+val make_directory : fsync:(Unix.file_descr -> unit) -> string -> (unit, [> Addon_records_errors.io_error ]) result
 (** Creates the folder and any missing parents, syncing each parent that
     gained an entry, so a new folder survives a crash with its contents. A
     folder that exists is left as it is. *)

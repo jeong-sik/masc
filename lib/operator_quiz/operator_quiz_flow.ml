@@ -18,6 +18,7 @@ type error = Addon_records.Errors.t
 
 let ( let* ) = Result.bind
 let create = Store.create
+let with_writes = Store.with_writes
 let log_path = Store.log_path
 let sessions = Store.sessions
 let listing = Listing.listing

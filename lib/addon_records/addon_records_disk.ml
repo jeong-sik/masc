@@ -12,22 +12,22 @@ let using path flags permissions ~missing use =
       | result -> result
       | exception Unix.Unix_error (error, call, _) -> Error (io call path error))
 
-let fsync_directory path =
+let fsync_directory ~fsync path =
   using path [ Unix.O_RDONLY ] 0 ~missing:(fun () -> Error (io "open" path Unix.ENOENT)) (fun descriptor ->
-    Ok (Unix.fsync descriptor))
+    Ok (fsync descriptor))
 
 let is_directory path =
   match Unix.stat path with
   | stats -> stats.Unix.st_kind = Unix.S_DIR
   | exception Unix.Unix_error _ -> false
 
-let rec make_directory path =
+let rec make_directory ~fsync path =
   if is_directory path then Ok ()
   else begin
     let parent = Filename.dirname path in
-    let* () = make_directory parent in
+    let* () = make_directory ~fsync parent in
     match Unix.mkdir path 0o700 with
-    | () -> fsync_directory parent
+    | () -> fsync_directory ~fsync parent
     | exception Unix.Unix_error (error, _, _) -> Error (io "mkdir" path error)
   end
 

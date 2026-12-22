@@ -20,7 +20,8 @@ type t = {
   prompts : Bodies.prompts;
   fits : Yojson.Safe.t -> bool;
   reads : Pages.t;
-  mutable folded : int * Session.t list;  (* the fold of a log of that many events *)
+  writes : Addon_records.Writes.t option;
+  folded : (int * Session.t list) ref;  (* the fold of a log of that many events *)
 }
 
 type error = Addon_records.Errors.t
@@ -30,21 +31,22 @@ let ( let* ) = Result.bind
 let create ~state ~prompts ~fits =
   let pages = Operator_quiz_log.blobs state Operator_quiz_log.Pages in
   { log = Operator_quiz_log.create state; pages; requests = Operator_quiz_log.blobs state Operator_quiz_log.Requests;
-    prompts; fits; reads = Pages.create pages; folded = (-1, []) }
+    prompts; fits; reads = Pages.create pages; writes = None; folded = ref (-1, []) }
 
+let with_writes writes store = { store with writes = Some writes }
 let log_path store = Operator_quiz_log.path store.log
 let fits store = store.fits
 let events store = Operator_quiz_log.read store.log
-let append store events = Operator_quiz_log.append store.log events
+let append store events = Operator_quiz_log.append ?writes:store.writes store.log events
 
 let sessions store =
   let* events = events store in
   let count = List.length events in
-  let folded, sessions = store.folded in
+  let folded, sessions = !(store.folded) in
   if folded = count then Ok sessions
   else
     let* sessions = Session.fold events in
-    store.folded <- (count, sessions);
+    store.folded := (count, sessions);
     Ok sessions
 
 let digest value =
@@ -52,12 +54,12 @@ let digest value =
   | Ok digest -> Ok digest
   | Error problem -> Error (`Log_error ("a body that cannot be kept: " ^ Json.describe problem))
 
-let keep body blobs =
+let keep store body blobs =
   let* key = digest body in
-  let* () = Blobs.write blobs key body in
+  let* () = Blobs.write ?writes:store.writes blobs key body in
   Ok key
 
-let keep_page store entry = keep entry store.pages
+let keep_page store entry = keep store entry store.pages
 let request_body store key = Blobs.read store.requests key
 
 let digests (session : Session.t) = List.map (fun (read : Event.Material_read.t) -> read.digest) session.material
@@ -120,7 +122,7 @@ let request_author store (session : Session.t) ~history ~scope records =
   let rec go records =
     let* body = author_body store session ~history ~scope records in
     if store.fits body then
-      let* key = keep body store.requests in
+      let* key = keep store body store.requests in
       Ok [ Event.Exact_requested { session_id = session.session_id; request_id; output = Exact_output.Author;
                                    digest = key };
            Event.Author_context_recorded { session_id = session.session_id; request_id; history_scope = scope } ]
@@ -136,7 +138,7 @@ let request_author store (session : Session.t) ~history ~scope records =
 
 let request_grade store session (posed : Event.Posed.t) response ~dispute =
   let* body = Bodies.grade_body ~prompt:store.prompts.grade session posed response ~dispute in
-  let* key = keep body store.requests in
+  let* key = keep store body store.requests in
   let request_id = Bodies.grade_request_id session posed in
   let requested = { Event.Grade_requested.ask_id = posed.ask_id; question_id = posed.question_id; request_id;
                     digest = key } in

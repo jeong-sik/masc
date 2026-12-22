@@ -99,16 +99,16 @@ module Make (Event : EVENT) = struct
 
   let read log = Result.map fst (scan log)
 
-  let write_all log complete payload =
+  let write_all ~fsync log complete payload =
     Disk.using log.path [ Unix.O_WRONLY; Unix.O_CREAT ] 0o600
       ~missing:(fun () -> Error (Disk.io "open" log.path Unix.ENOENT))
       (fun descriptor ->
         Unix.ftruncate descriptor complete;  (* cut off an unfinished write *)
         ignore (Unix.lseek descriptor complete Unix.SEEK_SET : int);
         Disk.write_all descriptor payload;
-        Ok (Unix.fsync descriptor))
+        Ok (fsync descriptor))
 
-  let append log events =
+  let append ?writes log events =
     match events with
     | [] -> Ok ()
     | _ :: _ ->
@@ -123,7 +123,9 @@ module Make (Event : EVENT) = struct
           | Ok text -> Ok (text :: rest)
           | Error problem -> Error (`Log_error (Json.describe problem))) events (Ok []) in
       let created = not (Sys.file_exists log.path) in
-      let* () = Disk.make_directory log.directory in
-      let* () = write_all log complete (String.concat "" lines) in
-      if created then Disk.fsync_directory log.directory else Ok ()
+      let payload = String.concat "" lines in
+      Addon_records_writes.perform writes (fun ~fsync ->
+        let* () = Disk.make_directory ~fsync log.directory in
+        let* () = write_all ~fsync log complete payload in
+        if created then Disk.fsync_directory ~fsync log.directory else Ok ())
 end

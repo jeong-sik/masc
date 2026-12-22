@@ -12,6 +12,10 @@ type t
 type error = Addon_records.Errors.t
 
 val create : state:string -> prompts:Operator_quiz_bodies.prompts -> fits:(Yojson.Safe.t -> bool) -> t
+val with_writes : Addon_records.Writes.t -> t -> t
+(** Record every log and body write of this action, sharing the same
+    log reader and session cache. *)
+
 val log_path : t -> string
 val fits : t -> Yojson.Safe.t -> bool
 

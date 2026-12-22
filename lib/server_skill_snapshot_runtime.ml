@@ -64,6 +64,9 @@ let apply_commit ~base_path (receipt : Runtime.config_commit_receipt) =
   Result.map
     (fun workspace ->
        let slot = application_slot workspace in
+       (* The refresh is a pool job, so this lock is taken on the worker too:
+          nothing holds it while waiting for one. *)
+       Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ @@ fun () ->
        Cross_context_mutex.with_lock slot.lock (fun () ->
          match slot.applied_order with
          | Some applied_order

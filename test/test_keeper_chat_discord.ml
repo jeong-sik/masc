@@ -1582,11 +1582,44 @@ let test_draft_and_rich_messages_share_backoff () =
       [ reply_started; reply_text "a "; image; reply_text "b "; link
       ; reply_text "c "; reply_details "answer"; reply_finished ]
   in
-  check (list (pair string (float 0.0001))) "each POST honors the previous deadline"
-    [ "preview", 0.; "final", 2.; "image", 2.; "link", 5. ] (List.rev !writes);
+  check (list (pair string (float 0.0001))) "each POST waits out the pause before it, and is sent once more"
+    [ "preview", 0.; "final", 2.; "image", 2.; "image", 5.; "link", 8.; "link", 12. ] (List.rev !writes);
   match outcomes with
   | [ Error (Discord_rest_client.Rate_limited { retry_after_sec = 3.; _ }) ] -> ()
   | _ -> fail "referenced reply must retain the first rich delivery failure"
+
+(* Discord paused the preview for longer than one request may take. The
+   answer is what the reader waits for, so it waits all of that pause; only
+   the preview's removal does not. *)
+let test_the_answer_waits_out_a_long_pause () =
+  let time = ref 0. and writes = ref [] in
+  let note what = writes := (what, !time) :: !writes in
+  let now () = !time and sleep seconds = time := !time +. seconds in
+  let outcomes =
+    run_adapter ~now ~sleep
+      ~post_message:(fun ~nonce:_ ~content:_ -> note "preview"; limited_for 30.)
+      ~edit_message:(fun ~message_id:_ ~content:_ -> fail "no draft was created")
+      ~send_message:(fun ~content -> check string "the answer" "answer" content; note "answer"; Ok ())
+      [ reply_started; reply_text "a "; reply_details "answer"; reply_finished ]
+  in
+  check_single_ok "the answer lands" outcomes;
+  check (list (pair string (float 0.0001))) "after the whole pause"
+    [ "preview", 0.; "answer", 30. ] (List.rev !writes);
+  (* The answer is the first write that Discord pauses. *)
+  time := 0.;
+  writes := [];
+  let outcomes =
+    run_adapter ~now ~sleep
+      ~post_message:(fun ~nonce:_ ~content:_ -> Ok "draft")
+      ~edit_message:(fun ~message_id:_ ~content ->
+        note content;
+        match !writes with [_] -> limited_for 30. | _ -> Ok ())
+      ~send_message:(fun ~content:_ -> fail "the draft becomes the answer")
+      [ reply_started; reply_text "a "; reply_details "answer"; reply_finished ]
+  in
+  check_single_ok "the answer replaces the draft" outcomes;
+  check (list (pair string (float 0.0001))) "sent once more after the pause"
+    [ "answer", 0.; "answer", 30. ] (List.rev !writes)
 
 let test_zero_delay_post_still_batches_preview () =
   let posts = ref [] in
@@ -2590,6 +2623,8 @@ let () =
             test_rebinding_after_first_part_preserves_the_receipt
         ; test_case "draft and rich message POSTs share backoff" `Quick
             test_draft_and_rich_messages_share_backoff
+        ; test_case "the answer waits out a long pause" `Quick
+            test_the_answer_waits_out_a_long_pause
         ; test_case "zero delay POST still batches previews" `Quick
             test_zero_delay_post_still_batches_preview
         ; test_case "narration never shown needs no edit" `Quick

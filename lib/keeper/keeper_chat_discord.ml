@@ -246,12 +246,14 @@ let adapter_loop_with_transport ?(authorize = fun () -> true) ?reply_to_message_
       Pacing.defer pacing ~seconds:retry_after_sec
     | Request_refused _ | Delivery_withdrawn | Network _ | Http_status _ | Discord_api _ | Other _ -> ()
   in
-  (* A required write must either wait for the provider or return the
-     refusal. It cannot bypass a long Retry-After or block without bound. *)
-  let after_pause seconds request =
+  (* Discord says how long to pause, and a write before that is refused. What
+     the reply still owes its reader ([owed]) waits all of it: given up, the
+     half-written preview would stay as the answer. Tidying a preview away
+     gives up on a long pause and leaves it to the answer that follows. *)
+  let after_pause ~owed seconds request =
     match !limited, wait with
     | Some error, None -> Error error
-    | Some error, Some _ when seconds > Masc_http_client.default_request_timeout_sec ->
+    | Some error, Some _ when (not owed) && seconds > Masc_http_client.default_request_timeout_sec ->
       Error error
     | (Some _ | None), Some sleep ->
       sleep seconds;
@@ -261,18 +263,25 @@ let adapter_loop_with_transport ?(authorize = fun () -> true) ?reply_to_message_
   in
   (* Drafts, embeds and audio use the same create-message route. Only a
      request that reached the transport can establish a new deadline. *)
-  let after_backoff request =
+  let after_backoff ~owed request =
     let write () =
       let result = request () in
       Result.iter_error remember_limit result;
       result
     in
     match Pacing.plan pacing Settle with
-    | Wait seconds -> after_pause seconds write
+    | Wait seconds -> after_pause ~owed seconds write
     | Send | Merge -> limited := None; write ()
   in
-  let finally_write request =
-    after_backoff (fun () -> Discord_rest_client.with_rate_limit_wait ?clock request)
+  (* A refusal for the rate limit wrote nothing, so one more try after the
+     pause it names cannot write twice. *)
+  let finally_write ?(owed = true) request =
+    match after_backoff ~owed request with
+    | Error (Rest.Rate_limited _) -> after_backoff ~owed request
+    | Ok _
+    | Error
+        ( Request_refused _ | Delivery_withdrawn | Network _ | Http_status _ | Discord_api _
+        | Other _ ) as result -> result
   in
   let post_reply = post_message ~reply_to_message_id in
   let send_reply ~content =
@@ -522,7 +531,7 @@ let adapter_loop_with_transport ?(authorize = fun () -> true) ?reply_to_message_
               result
             in
             let result =
-              if seconds > 0. then after_pause seconds edit
+              if seconds > 0. then after_pause ~owed:false seconds edit
               else edit ()
             in
             match result with
@@ -549,7 +558,7 @@ let adapter_loop_with_transport ?(authorize = fun () -> true) ?reply_to_message_
            logged. *)
         (match message with
          | Created { id = mid; _ } ->
-             (match finally_write (fun () -> delete_message ~message_id:mid) with
+             (match finally_write ~owed:false (fun () -> delete_message ~message_id:mid) with
               | Ok () -> ()
               | Error err ->
                   Log.Keeper.warn
@@ -606,7 +615,8 @@ let adapter_loop_with_transport ?(authorize = fun () -> true) ?reply_to_message_
             (* Cleanup is operator evidence only. Never reissue a lost
                preview just to delete it after the nonce may have expired. *)
             let cleanup () = match message with
-              | Created { id; _ } -> finally_write (fun () -> delete_message ~message_id:id)
+              | Created { id; _ } ->
+                finally_write ~owed:false (fun () -> delete_message ~message_id:id)
               | Not_requested | Preview_refused | Unanswered _ -> Ok ()
             in
             cleanup, None, true

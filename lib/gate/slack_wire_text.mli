@@ -66,6 +66,7 @@ val user_ids : string -> string list
 val render :
   user:(user_id:string -> label:string option -> string option) ->
   channel:(channel_id:string -> string option) ->
+  usergroup:(usergroup_id:string -> string option) ->
   string ->
   string
 (** The text as a person reads it in Slack, for a Keeper's prompt and
@@ -74,7 +75,8 @@ val render :
     - a channel mention is ["#" ^ label] when Slack wrote a label, else
       ["#" ^ name] when [channel] names the id, else its wire form, so the id
       stays readable;
-    - a user group is its label when Slack wrote one, else its wire form;
+    - a user group is its label when Slack wrote one, else ["@" ^ handle]
+      when [usergroup] names the id, else its wire form;
     - [<!here>], [<!channel>], [<!everyone>] are [@here], [@channel],
       [@everyone];
     - a date is Slack's fallback text;

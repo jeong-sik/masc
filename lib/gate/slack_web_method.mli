@@ -28,6 +28,7 @@ type t =
   | Files_info
   | Reactions_add
   | Reactions_remove
+  | Usergroups_list
   | Users_conversations
   | Users_info
 

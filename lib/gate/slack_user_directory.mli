@@ -76,6 +76,8 @@ val render_text :
   t ->
   self:self ->
   ?known_keeper_of_bot:(string -> string option) ->
+  ?remembered:(user_id:string -> string option -> string option) ->
+  ?usergroup:(usergroup_id:string -> string option) ->
   channel:(channel_id:string -> string option) ->
   string ->
   string
@@ -85,8 +87,11 @@ val render_text :
     [bot_user_id] renders as [@keeper_name], then [known_keeper_of_bot] maps
     other open Keeper apps' bots to their Keeper names (RFC
     a-keeper-has-its-own-slack-app §3.4), before falling back to Slack's
-    supplied label or [users.info]. A mention whose id cannot be resolved
-    keeps its wire form. *)
+    supplied label or [users.info]. [remembered] is given what [users.info]
+    answered for a mention, [None] when it named nobody, and returns the name
+    to write: the host keeps the names it saw there and reads one back when
+    the lookup fails. [usergroup] names a group mention Slack left
+    unlabelled. A mention whose id cannot be resolved keeps its wire form. *)
 
 val label_of_user_info : Slack_rest_client.user_info_ok -> string option
 (** Display precedence over one [users.info] record, exposed for unit

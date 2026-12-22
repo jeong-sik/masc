@@ -199,16 +199,18 @@ type self = Connector_self_mention.t =
    prompts and durable transcripts ({!Slack_wire_text.render}). This module
    adds only the user names. An unresolvable mention keeps its exact wire
    form: lossless, never a guessed name. *)
-let render_text t ~self ?(known_keeper_of_bot = fun _ -> None) ~channel text =
+let render_text t ~self ?(known_keeper_of_bot = fun _ -> None)
+    ?(remembered = fun ~user_id:_ looked_up -> looked_up)
+    ?(usergroup = fun ~usergroup_id:_ -> None) ~channel text =
   let keeper_label ~user_id =
     match Connector_self_mention.label self ~user_id with
     | Some _ as keeper_name -> keeper_name
     | None -> known_keeper_of_bot user_id
   in
-  Slack_wire_text.render text ~channel ~user:(fun ~user_id ~label ->
+  Slack_wire_text.render text ~channel ~usergroup ~user:(fun ~user_id ~label ->
     match keeper_label ~user_id, label with
     | (Some _ as keeper_name), (Some _ | None) -> keeper_name
     | None, (Some _ as written) ->
       (* <@U…|label>: Slack already supplied the label; no fetch needed. *)
       written
-    | None, None -> display_label t ~user_id)
+    | None, None -> remembered ~user_id (display_label t ~user_id))

@@ -22,6 +22,7 @@ type t =
   | Files_info
   | Reactions_add
   | Reactions_remove
+  | Usergroups_list
   | Users_conversations
   | Users_info
 
@@ -49,6 +50,7 @@ let name = function
   | Files_info -> "files.info"
   | Reactions_add -> "reactions.add"
   | Reactions_remove -> "reactions.remove"
+  | Usergroups_list -> "usergroups.list"
   | Users_conversations -> "users.conversations"
   | Users_info -> "users.info"
 ;;

@@ -34,6 +34,7 @@ masc 계정이 없는 사람은 Keeper 의 주인이 손님으로 허락했을 �
 | `reactions:read`, `reactions:write` | 반응 이벤트를 받고, 반응을 단다 |
 | `emoji:read` | 워크스페이스가 만든 이모지 이름을 찾는다. 없으면 이 목록만 못 읽는다 |
 | `users:read` | 글쓴이 이름을 찾고, 반응을 단 사람이 누구인지 확인한다 |
+| `usergroups:read` | 앱을 열 때 그룹 멘션의 이름(`@handle`)을 읽는다. 없으면 그룹 멘션이 ID 로 남는다 |
 | `files:read`, `files:write` | 받은 파일을 읽고 파일을 올린다 |
 
 받는 이벤트도 매니페스트에 들어 있다.

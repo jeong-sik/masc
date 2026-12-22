@@ -57,6 +57,7 @@ val result_fields :
   thread_ts:Slack_ts.t ->
   writer:(Slack_rest_client.history_message -> string) ->
   ?user_name:(user_id:string -> string option) ->
+  ?usergroup:(usergroup_id:string -> string option) ->
   channel:(channel_id:string -> string option) ->
   Slack_rest_client.conversations_replies_ok ->
   (string * Yojson.Safe.t) list
@@ -71,13 +72,15 @@ val result_fields :
     [subteam_ids]. A message
     with files lists each one's [id], [name], [mimetype] and [size], and a
     message with reactions each one's [name], [count] and [users]. A channel
-    mention Slack left without a label reads by the name [channel] gives, and
-    an unlabelled user mention falls back to [user_name]. *)
+    mention Slack left without a label reads by the name [channel] gives, an
+    unlabelled user mention falls back to [user_name], and an unlabelled group
+    mention reads by the handle [usergroup] gives. *)
 
 val channel_result_fields :
   channel_id:string ->
   writer:(Slack_rest_client.history_message -> string) ->
   ?user_name:(user_id:string -> string option) ->
+  ?usergroup:(usergroup_id:string -> string option) ->
   channel:(channel_id:string -> string option) ->
   Slack_rest_client.channel_messages_ok ->
   (string * Yojson.Safe.t) list

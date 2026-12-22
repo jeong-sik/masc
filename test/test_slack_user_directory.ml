@@ -161,6 +161,26 @@ let test_mention_rewrite_other_keeper_app_bot () =
        "<@UOTHERBOT|LunaSlackBot> 안녕");
   check int "known keeper bots never call users.info" 0 !calls
 
+(* The host is told what users.info answered for a mention and returns the
+   name to write. *)
+let test_mention_reads_by_what_the_host_remembers () =
+  let now_ref = ref 0.0 in
+  let t, _calls = directory ~now_ref [ ("U1", Ok (info ~display_name:"Vincent" "U1")) ] in
+  let told = ref [] in
+  let remembered ~user_id looked_up =
+    told := (user_id, looked_up) :: !told;
+    match looked_up with
+    | Some _ -> looked_up
+    | None -> if String.equal user_id "U2" then Some "Ada" else None
+  in
+  check string "looked up, stored, or left as written"
+    "@Vincent @Ada <@U3>"
+    (D.render_text t ~channel:no_channels ~self:D.Bot_user_id_unknown ~remembered
+       "<@U1> <@U2> <@U3>");
+  check (list (pair string (option string))) "each lookup is told, a failure as none"
+    [ ("U1", Some "Vincent"); ("U2", None); ("U3", None) ]
+    (List.rev !told)
+
 let () =
   run "slack_user_directory"
     [
@@ -176,6 +196,8 @@ let () =
       ( "mentions",
         [
           test_case "rewrite" `Quick test_mention_rewrite;
+          test_case "host remembers names" `Quick
+            test_mention_reads_by_what_the_host_remembers;
           test_case "rewrite other keeper app bot" `Quick
             test_mention_rewrite_other_keeper_app_bot;
           test_case "malformed tokens pass through" `Quick

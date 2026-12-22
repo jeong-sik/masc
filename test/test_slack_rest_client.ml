@@ -308,6 +308,30 @@ let test_parse_users_info_failures_are_typed () =
   | Error (R.Other _) -> ()
   | Ok _ | Error _ -> fail "missing user.id must be Other"
 
+(* The fields are those of docs.slack.dev/reference/methods/usergroups.list. *)
+let test_usergroups_list_request_and_answers () =
+  let url, headers, _ = R.build_usergroups_list_request ~token:"xoxb-secret" in
+  check string "url" "https://slack.com/api/usergroups.list" url;
+  check string "auth" "Bearer xoxb-secret" (header_value headers "Authorization");
+  let read body = R.parse_usergroups_list_response ~status:200 ~body in
+  (match
+     read
+       {|{"ok":true,"usergroups":[{"id":"S0614TZR7","handle":"admins","name":"Team Admins"},{"id":"S06158AV7","handle":"","name":"Team Owners"},{"handle":"no-id"}]}|}
+   with
+   | Ok groups ->
+     check (list (triple string (option string) (option string)))
+       "id, handle and name; a group without an id is left out"
+       [ "S0614TZR7", Some "admins", Some "Team Admins"
+       ; "S06158AV7", None, Some "Team Owners"
+       ]
+       (List.map
+          (fun (group : R.usergroup) -> group.usergroup_id, group.handle, group.group_name)
+          groups)
+   | Error e -> failf "unexpected error: %a" R.pp_error e);
+  match read {|{"ok":false,"error":"missing_scope"}|} with
+  | Error (R.Slack_api _) -> ()
+  | Ok _ | Error _ -> fail "a refusal is Slack_api"
+
 (* The answer is the example of docs.slack.dev/reference/methods/emoji.list. *)
 let test_emoji_list_request_and_answers () =
   let url, headers, _ = R.build_emoji_list_request ~token:"xoxb-secret" in
@@ -1143,6 +1167,10 @@ let () =
             test_opening_call_errors_decide_a_retry;
           test_case "apps.connections.open answer" `Quick
             test_apps_connections_open_answer;
+        ] );
+      ( "usergroups_list",
+        [
+          test_case "request and answers" `Quick test_usergroups_list_request_and_answers;
         ] );
       ( "emoji_list",
         [

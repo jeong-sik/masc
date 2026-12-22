@@ -1095,6 +1095,54 @@ let users_conversations ?clock ?(timeout_sec = default_http_timeout_sec) ~token
   build_users_conversations_request ~token ~types ~cursor
   |> call ?clock ~timeout_sec ~parse:parse_users_conversations_response
 
+(* ---- usergroups.list ----
+   https://docs.slack.dev/reference/methods/usergroups.list — every user group
+   of the token's workspace, in one answer. Needs [usergroups:read]. *)
+type usergroup =
+  { usergroup_id : string
+  ; handle : string option
+  ; group_name : string option
+  }
+
+let build_usergroups_list_request ~token =
+  let headers =
+    ("Content-Type", "application/x-www-form-urlencoded; charset=utf-8")
+    :: auth_headers ~token
+  in
+  (Slack_web_method.(url Usergroups_list), headers, form_encode [])
+
+let parse_usergroups_list_response ~status ~body =
+  if status < 200 || status >= 300 then Error (Http_status { code = status; body })
+  else
+    match parse_json_safe body with
+    | Error msg -> Error (Other (Printf.sprintf "response rejected (%s)" msg))
+    | Ok json ->
+      if Gate_rest_json.bool_field "ok" json <> Some true then Error (refusal_of_answer json)
+      else
+        (match Gate_rest_json.to_yojson json with
+         | `Assoc fields ->
+           (match List.assoc_opt "usergroups" fields with
+            | Some (`List items) ->
+              (* A group without an id cannot be looked up, so it is left out;
+                 its mention keeps standing as written. *)
+              Ok
+                (List.filter_map
+                   (fun item ->
+                      Option.map
+                        (fun usergroup_id ->
+                           { usergroup_id
+                           ; handle = yojson_string_field "handle" item
+                           ; group_name = yojson_string_field "name" item
+                           })
+                        (yojson_string_field "id" item))
+                   items)
+            | Some _ | None -> Error (Other "usergroups must be an array"))
+         | _ -> Error (Other "ok=true but response is not an object"))
+
+let usergroups_list ?clock ?(timeout_sec = default_http_timeout_sec) ~token () =
+  build_usergroups_list_request ~token
+  |> call ?clock ~timeout_sec ~parse:parse_usergroups_list_response
+
 (* ---- conversations.members ----
    https://docs.slack.dev/reference/methods/conversations.members — the user
    ids of one conversation's members, a page at a time. The bot token needs

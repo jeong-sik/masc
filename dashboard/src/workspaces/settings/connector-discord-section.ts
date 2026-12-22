@@ -1,3 +1,4 @@
+import { isDiscordSnowflake } from '../../lib/discord-wire'
 import {
   botTokenPresent, configInvalidReason as discordConfigInvalidReason, isConnectorDisabled as isDiscordDisabled,
 } from './connector-status'
@@ -87,7 +88,7 @@ export const DISCORD_AGENT_PERMISSIONS_INT = '274878024768'
 
 export function buildDiscordInviteUrl(rawClientId: string): string | null {
   const trimmed = rawClientId.trim()
-  if (!/^\d{17,22}$/.test(trimmed)) return null
+  if (!isDiscordSnowflake(trimmed)) return null
   return `https://discord.com/oauth2/authorize?client_id=${trimmed}&scope=bot&permissions=${DISCORD_AGENT_PERMISSIONS_INT}`
 }
 
@@ -1146,7 +1147,7 @@ export function DiscordConnectorSection({
                 style=${{ maxWidth: '240px' }}
                 aria-label="Discord Application Client ID"
                 data-testid="discord-invite-client-id"
-                placeholder="Application ID (17~22자리 숫자)"
+                placeholder="Application ID"
                 value=${inviteClientId}
                 onChange=${(ev: SyntheticEvent) =>
                   setInviteClientId((ev.currentTarget as HTMLInputElement).value)

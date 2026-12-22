@@ -107,18 +107,38 @@ let test_operator_chart_follows_its_receipt () =
     | _ -> fail "expected just one image post")
 ;;
 
-let test_unknown_does_not_resend () =
+let replay_after result =
   with_root (fun root ->
     let calls = ref 0 in
     let send ~channel_id:_ ~message_id:_ ~content:_ ~attachments:_ =
       incr calls;
-      Error (Discord_rest_client.Network "response lost")
+      result
     in
     check_status 404 (Reply.status ~root ~actor:"operator" status_json);
     Eio.Switch.run (fun sw -> check_status 202 (submit ~sw ~root ~send "one message"));
+    let receipt = Reply.status ~root ~actor:"operator" status_json in
     Eio.Switch.run (fun sw ->
-      check string "unknown replay" "outcome_unknown" (submit ~sw ~root ~send "one message" |> state 200));
-    check int "no second send" 1 !calls)
+      check bool "the same operation reuses the settled receipt" true
+        (submit ~sw ~root ~send "one message" = receipt));
+    check int "no second send" 1 !calls;
+    receipt)
+
+let test_unknown_does_not_resend () =
+  List.iter (fun result ->
+    check string "unknown replay" "outcome_unknown" (state 200 (replay_after result)))
+    [ Error (Discord_rest_client.Network "response lost"); Ok "0"; Ok "0123"; Ok "18446744073709551616" ]
+
+let test_refusal_origin () =
+  let check_refusal reason error =
+    let receipt = replay_after (Error error) in
+    check string "terminal refusal" "refused" (state 200 receipt);
+    check string "who refused the request" reason
+      Yojson.Safe.Util.(snd receipt |> member "reason" |> to_string)
+  in
+  check_refusal "local_request_refused" (Discord_rest_client.Request_refused "invalid upload");
+  check_refusal "local_request_refused" Discord_rest_client.Delivery_unverified;
+  check_refusal "discord_rejected"
+    (Discord_rest_client.Http_status { request_id = "reply"; code = 403; body_bytes = 0 })
 
 let test_rebinding_before_dispatch () =
   with_root (fun root ->
@@ -337,9 +357,9 @@ let test_stored_origin () =
       Surface_ref.Discord { guild_id = Some "42"; channel_id = "110"; channel_name = None;
                             parent_channel_id = Some "100"; thread_id = Some "110" }
     in
-    let persist channel_id parent_channel_id thread_id speaker_authority =
+    let persist ?(guild_id = "42") channel_id parent_channel_id thread_id speaker_authority =
       let surface =
-        Surface_ref.Discord { guild_id = Some "42"; channel_id; channel_name = None;
+        Surface_ref.Discord { guild_id = Some guild_id; channel_id; channel_name = None;
                               parent_channel_id; thread_id }
       in
       let speaker = Keeper_chat_store.{ speaker_authority; speaker_id = Some "43"; speaker_name = Some "same" } in
@@ -349,6 +369,8 @@ let test_stored_origin () =
     persist "110" (Some "100") (Some "110") External;
     persist "111" (Some "100") (Some "999") External;
     persist "112" None None Owner;
+    persist ~guild_id:"18446744073709551616" "113" None None External;
+    persist "00" None None External;
     let rows =
       match Keeper_chat_store.load_captured_result ~base_dir ~keeper_name:keeper ~select:(fun _ -> true) with
       | Ok rows -> List.map Keeper_chat_store.captured_row_message rows
@@ -503,6 +525,7 @@ let () =
     [ "delivery",
       [ test_case "equivalent in-flight and terminal retries" `Quick test_duplicate_during_send
       ; test_case "ambiguous response stays unknown" `Quick test_unknown_does_not_resend
+      ; test_case "local refusal and Discord rejection stay distinct" `Quick test_refusal_origin
       ; test_case "binding changes before dispatch" `Quick test_rebinding_before_dispatch
       ; test_case "invalid text and forged route" `Quick test_invalid_payload
       ; test_case "a file reply is one send" `Quick test_files_reply

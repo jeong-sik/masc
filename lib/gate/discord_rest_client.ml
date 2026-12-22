@@ -72,14 +72,15 @@ let next_request_id operation =
   let sequence = Atomic.fetch_and_add request_sequence 1 in
   Printf.sprintf "discord-%s-%d" operation sequence
 
-type snowflake = Snowflake of string
+type snowflake = Discord_wire.Snowflake.t
 
 let snowflake_of_string value =
-  if value = "" || not (String.for_all (fun c -> c >= '0' && c <= '9') value)
-  then Error "Discord snowflake must be a non-empty decimal string"
-  else Ok (Snowflake value)
+  match Discord_wire.Snowflake.of_string value with
+  | Some id -> Ok id
+  | None -> Error "Discord snowflake must be a positive unsigned 64-bit ID in canonical decimal form"
 
-let snowflake_to_string (Snowflake value) = value
+let snowflake_to_string = Discord_wire.Snowflake.to_string
+let is_canonical_snowflake = Discord_wire.Snowflake.is_valid
 
 type reaction_emoji = Reaction_emoji of string
 
@@ -119,8 +120,7 @@ let reaction_emoji_of_string source =
   in
   match String.split_on_char ':' value with
   | [ name; id ] ->
-    if is_custom_emoji_name name && id <> ""
-       && String.for_all (fun c -> c >= '0' && c <= '9') id
+    if is_custom_emoji_name name && is_canonical_snowflake id
     then Ok (Reaction_emoji value)
     else unusable
   | [ _ ] ->
@@ -207,7 +207,7 @@ let fresh_nonce () = Nonce (Random_id.hex ~bytes:nonce_random_bytes)
 (* Discord text-message content limit, in Unicode scalar units.
    Messages longer than this must be split into multiple payloads. *)
 let message_content_limit = 2000
-let max_files_per_message = 10
+let max_files_per_message = Discord_wire.max_files_per_message
 let max_message_request_bytes = 25 * 1024 * 1024
 
 (* Discord takes the API version in the request path. Built from the
@@ -441,7 +441,7 @@ let parse_response ?request_id ~status ~body () =
              })
     | Ok json ->
         (match Gate_rest_json.string_field "id" json with
-         | Some id when Result.is_ok (snowflake_of_string id) -> Ok id
+         | Some id when is_canonical_snowflake id -> Ok id
          | Some _ | None ->
            Error
              (Other
@@ -523,7 +523,7 @@ let post_question ~authorize ?clock ~token ~channel_id ?reply_to_message_id ques
     | Some s -> Result.map Option.some (snowflake_of_string s)
   in
   match snowflake_of_string channel_id, reply with
-  | Error detail, _ | _, Error detail -> Error (Network detail)
+  | Error detail, _ | _, Error detail -> Error (Request_refused detail)
   | Ok channel, Ok reply_to_message_id ->
     let url = Printf.sprintf "%s/channels/%s/messages" api_base (snowflake_to_string channel) in
     let headers = ("Content-Type", "application/json") :: auth_headers ~token in
@@ -538,7 +538,7 @@ let post_question ~authorize ?clock ~token ~channel_id ?reply_to_message_id ques
 
 let settle_question ~authorize ~clock ~token ~channel_id ~message_id ~body ~notice =
   match snowflake_of_string channel_id, snowflake_of_string message_id with
-  | Error detail, _ | _, Error detail -> Error (Network detail)
+  | Error detail, _ | _, Error detail -> Error (Request_refused detail)
   | Ok channel, Ok message ->
     let url = Printf.sprintf "%s/channels/%s/messages/%s" api_base
         (snowflake_to_string channel) (snowflake_to_string message) in
@@ -554,14 +554,14 @@ let send_message ?clock ?(timeout_sec = Masc_http_client.default_request_timeout
     ~token ~channel_id ~content ?reply_to_message_id
     ?(allowed_user_mentions = []) ?nonce () =
   match snowflake_of_string channel_id with
-  | Error message -> Error (Network message)
+  | Error message -> Error (Request_refused message)
   | Ok channel_id ->
     let rec decode_mentions acc = function
       | [] -> Ok (List.rev acc)
       | value :: rest ->
         (match snowflake_of_string value with
          | Ok id -> decode_mentions (id :: acc) rest
-         | Error message -> Error (Network message))
+         | Error message -> Error (Request_refused message))
     in
     (match decode_mentions [] allowed_user_mentions with
      | Error _ as error -> error
@@ -572,7 +572,7 @@ let send_message ?clock ?(timeout_sec = Masc_http_client.default_request_timeout
          | Some value -> Result.map Option.some (snowflake_of_string value)
        in
        match reply with
-       | Error detail -> Error (Network detail)
+       | Error detail -> Error (Request_refused detail)
        | Ok reply_to_message_id ->
          let url, headers, body =
            build_request ~token ~channel_id ~content ?reply_to_message_id
@@ -641,7 +641,7 @@ let build_edit_request ~token ~channel_id ~message_id ~content () =
 let edit_message ?clock ?(timeout_sec = Masc_http_client.default_request_timeout_sec)
     ~token ~channel_id ~message_id ~content () =
   match snowflake_of_string channel_id, snowflake_of_string message_id with
-  | Error message, _ | _, Error message -> Error (Network message)
+  | Error message, _ | _, Error message -> Error (Request_refused message)
   | Ok channel_id, Ok message_id ->
     let (url, headers, body) =
       build_edit_request ~token ~channel_id ~message_id ~content ()
@@ -660,7 +660,7 @@ let build_delete_request ~token ~channel_id ~message_id () =
 let delete_message ?clock ?(timeout_sec = Masc_http_client.default_request_timeout_sec)
     ~token ~channel_id ~message_id () =
   match snowflake_of_string channel_id, snowflake_of_string message_id with
-  | Error message, _ | _, Error message -> Error (Network message)
+  | Error message, _ | _, Error message -> Error (Request_refused message)
   | Ok channel_id, Ok message_id ->
     let (url, headers) = build_delete_request ~token ~channel_id ~message_id () in
     request ?clock ~timeout_sec ~url ~headers ~method_:`DELETE
@@ -669,7 +669,7 @@ let delete_message ?clock ?(timeout_sec = Masc_http_client.default_request_timeo
 let trigger_typing ?clock ?(timeout_sec = Masc_http_client.default_request_timeout_sec)
     ~token ~channel_id () =
   match snowflake_of_string channel_id with
-  | Error message -> Error (Network message)
+  | Error message -> Error (Request_refused message)
   | Ok channel_id ->
     let url, headers, body = build_typing_request ~token ~channel_id () in
     request ?clock ~timeout_sec ~url ~headers ~body ~method_:`POST
@@ -953,7 +953,9 @@ let send_embed_message ?clock
     ?(timeout_sec = Masc_http_client.default_request_timeout_sec)
     ~token ~channel_id ~content ?reply_to_message_id ?embeds () =
   let open Result.Syntax in
-  let parse_id id = snowflake_of_string id |> Result.map_error (fun message -> Network message) in
+  let parse_id id =
+    snowflake_of_string id |> Result.map_error (fun detail -> Request_refused detail)
+  in
   let* channel_id = parse_id channel_id in
   let* reply_to_message_id =
     match reply_to_message_id with
@@ -962,7 +964,7 @@ let send_embed_message ?clock
   in
   let* () =
     validate_embeds (Option.value embeds ~default:[])
-    |> Result.map_error (fun reason -> Other { request_id = "discord.embed"; reason; body_bytes = 0 })
+    |> Result.map_error (fun detail -> Request_refused detail)
   in
   let url, headers, body =
     build_embed_request ~token ~channel_id ~content ?reply_to_message_id ?embeds ()

@@ -518,8 +518,7 @@ let source_to_json ~submitted_by ~thread_id ~continuation_channel ~surface
     ~user_row_origin
 ;;
 
-let canonical_discord_id id =
-  id <> "" && id.[0] <> '0' && String.for_all Char.Ascii.is_digit id
+let canonical_discord_id = Discord_wire.Snowflake.is_valid
 
 let discord_files ids =
   let rec loop seen acc = function

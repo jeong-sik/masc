@@ -3933,16 +3933,29 @@ let on_operation_execution_settled ~base_path ~keeper_name ~claimed_operation_id
   match claimed_operation_id with
   | None -> ()
   | Some _ ->
-    let redaction = Keeper_secret_redaction.snapshot ~base_path ~keeper_name in
+    (* Logging is secondary to projecting the already committed outcome.
+       The same failure explains every operation in this batch. *)
+    let failure_detail =
+      match execution with
+      | Keeper_owner.Operation_succeeded _ | Keeper_owner.Operation_deferred -> None
+      | Keeper_owner.Operation_failed { detail; _ } ->
+        let masked () =
+          let redaction = Keeper_secret_redaction.snapshot ~base_path ~keeper_name in
+          Keeper_secret_redaction.redact_text redaction detail
+        in
+        match masked () with
+        | safe -> Some safe
+        | exception exn ->
+          Llm_provider.Reserved_exn.reraise_if_reserved exn;
+          Some "detail withheld because masking failed"
+    in
     List.iter (fun (operation : Keeper_chat_operation.t) ->
       let operation_id =
         Keeper_chat_operation.Operation_id.to_string operation.operation_id
       in
-      (match execution with
-       | Keeper_owner.Operation_failed { detail; _ } ->
-         Log.Keeper.warn ~keeper_name "keeper_chat_error incident_id=%s detail=%s"
-           operation_id (Keeper_secret_redaction.redact_text redaction detail)
-       | Keeper_owner.Operation_succeeded _ | Keeper_owner.Operation_deferred -> ());
+      Option.iter (fun detail ->
+        Log.Keeper.warn ~keeper_name "keeper_chat_error incident_id=%s detail=%s"
+          operation_id detail) failure_detail;
       let log_pending error =
         Log.Keeper.error ~keeper_name
           "chat operation projection pending operation=%s: %s"

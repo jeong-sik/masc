@@ -68,23 +68,40 @@ let ordered batch =
 
 let refusals batch = snd (ordered batch)
 
-let items ~base_path ~keeper_name batch =
+type masking_failure = { count : int; detail : string }
+type preparation = (item list, masking_failure) result
+
+let prepare_with_snapshot ~snapshot batch =
   match fst (ordered batch) with
-  | [] -> []
-  | (_ :: _ as files) ->
-    Systhread_host.run ~label:__FUNCTION__ (fun () ->
-      let redact =
-        Keeper_secret_redaction.snapshot ~base_path ~keeper_name
-        |> Keeper_secret_redaction.redact_text
-      in
+  | [] -> Ok []
+  | files ->
+    let prepare () =
+      let redact = Keeper_secret_redaction.redact_text (snapshot ()) in
       List.mapi (fun i (file : pending) ->
         let filename =
           Keeper_upload_name.resolve ~redact ~index:(i + 1)
             ~mime_type:file.content_type file.filename
         in
         ({ filename; title = Option.map redact file.title
-         ; content_type = file.content_type; bytes = file.bytes } : item)) files)
+         ; content_type = file.content_type; bytes = file.bytes } : item)) files
+    in
+    match Systhread_host.run ~label:__FUNCTION__ prepare with
+    | items -> Ok items
+    | exception exn ->
+      Llm_provider.Reserved_exn.reraise_if_reserved exn;
+      (* A partial map cannot cross the review or upload boundary. Never
+         include a label, source path or exception text in the refusal. *)
+      Error { count = List.length files; detail = "reply file labels unavailable" }
 ;;
+
+let prepare ~base_path ~keeper_name batch =
+  prepare_with_snapshot batch
+    ~snapshot:(fun () -> Keeper_secret_redaction.snapshot ~base_path ~keeper_name)
+;;
+
+module For_testing = struct
+  let prepare_with_snapshot = prepare_with_snapshot
+end
 
 let record batch key entry =
   let order_rev =

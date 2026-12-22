@@ -1371,7 +1371,7 @@ let adapter_loop_with_transport
       Option.iter (fun block -> acc_blocks := add_block !acc_blocks block)
         (external_block ())
   in
-  let flush_pending_media ~items ~required ~preview ~before_send =
+  let flush_pending_media ~(prepared : Reply_media.preparation Lazy.t) ~required ~preview ~before_send =
     let module Upload = Connector_upload in
     let record report =
       arm_reply preview;
@@ -1383,8 +1383,15 @@ let adapter_loop_with_transport
       left_out := Left_out.unread !left_out;
       record (Upload.refused Slack ~required)) (Reply_media.refusals !acc_media);
     let items =
-      match Lazy.force items with
-      | ready -> ready
+      match Lazy.force prepared with
+      | Ok ready -> ready
+      | Error failure ->
+        remember_file_error ~required (Other failure.detail);
+        Upload.unprepared_slack ~required ~count:failure.count
+        |> List.iter (fun (report : Upload.t) ->
+          record report;
+          left_out := Left_out.files !left_out report.status ~count:report.count);
+        []
       | exception exn ->
         let backtrace = Printexc.get_raw_backtrace () in
         Eio.Cancel.protect (fun () ->
@@ -2625,11 +2632,11 @@ let adapter_loop_with_transport
         in
         (* Resolve and mask the file set once. The release callback can
            suspend, so the upload must reuse the exact reviewed snapshot. *)
-        let items = lazy (
+        let prepared = lazy (
           match base_path, final.media with
           | Some base_path, Connector_laws.Include_media ->
-            Reply_media.items ~base_path ~keeper_name !acc_media
-          | None, _ | Some _, Omit_media -> [])
+            Reply_media.prepare ~base_path ~keeper_name !acc_media
+          | None, _ | Some _, Omit_media -> Ok [])
         in
         let release =
           match release_reply with
@@ -2639,7 +2646,7 @@ let adapter_loop_with_transport
               | Some (Keeper_chat_blocks.Connector_text text) -> text
               | None | Some (Connector_status _ | Connector_no_visible_reply) -> ""
             in
-            let items = Lazy.force items in
+            let items = Result.value ~default:[] (Lazy.force prepared) in
             match text, selected_blocks, items with
             | "", [], [] -> Ok ()
             | _ ->
@@ -2664,7 +2671,7 @@ let adapter_loop_with_transport
             let required = match projection with
               | None | Some Keeper_chat_blocks.Connector_no_visible_reply -> true
               | Some (Connector_text _ | Connector_status _) -> false in
-            flush_pending_media ~items ~required ~preview ~before_send
+            flush_pending_media ~prepared ~required ~preview ~before_send
         in
         let result, receipt =
           match release, projection with

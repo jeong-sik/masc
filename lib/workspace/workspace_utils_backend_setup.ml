@@ -300,11 +300,11 @@ let sanitize_namespace_segment name =
     let digest = String.sub Agent_core_sha256.(digest_string name |> to_hex) 0 16 in
     if head = "" then "x-" ^ digest else head ^ "-" ^ digest)
 
+let backend_config_of_directory directory =
+  { Backend_types.base_path = directory; node_id = Backend_types.generate_node_id () }
+
 let backend_config_for base_path =
-  {
-    Backend_types.base_path = Common.masc_dir_from_base_path ~base_path;
-    Backend_types.node_id = Backend_types.generate_node_id ();
-  }
+  backend_config_of_directory (Common.masc_dir_from_base_path ~base_path)
 
 let memory_backend_fallback (cfg : Backend_types.config) =
   Memory (Backend.Memory.get_or_create ~base_path:cfg.Backend_types.base_path)
@@ -340,38 +340,7 @@ let backend_name_of_storage = function
   | Memory _ -> "Memory"
   | FileSystem _ -> "FileSystem"
 
-(* Keep the configured backend for each request only while the effective
-   workspace and the filesystem capability still agree. A previous selection
-   must not override the current adopted root, recorded default or checkout. *)
-type cached_config =
-  { fs : Eio.Fs.dir_ty Eio.Path.t
-  ; config : config
-  }
-
-let default_config_cache : (string, cached_config) Hashtbl.t = Hashtbl.create 4
-
-(* A cache miss builds the config with this lock held, and the build suspends
-   the calling fiber: [create_backend] stats the filesystem through Eio, which
-   runs the stat on a worker thread. The fibers of one domain share one thread,
-   so a [Stdlib.Mutex] held across that suspension makes the next
-   [default_config] caller of the domain raise
-   [Sys_error "Mutex.lock: Resource deadlock avoided"] instead of waiting. The
-   cross-context lock makes a fiber wait cooperatively, and system threads and
-   other domains still wait on the underlying mutex. *)
-let default_config_cache_lock = Cross_context_mutex.create ()
-
-let with_default_config_cache_lock f =
-  Cross_context_mutex.with_lock default_config_cache_lock f
-
-(** Drop the cached configs.  Intended for tests that need to force a
-    re-init (e.g. after relocating the on-disk state).  Production
-    code should never call this. *)
-let reset_default_config_cache () =
-  with_default_config_cache_lock (fun () ->
-    Hashtbl.clear default_config_cache)
-
-let config_for ~workspace_path ~base_path ~make_backend =
-  let backend_config = backend_config_for base_path in
+let config_for ~workspace_path ~base_path ~backend_config ~make_backend =
   let backend = make_backend backend_config in
   { base_path; workspace_path; lock_expiry_minutes = 2; backend_config; backend }
 
@@ -445,9 +414,11 @@ let with_scratch_config ?temp_dir ~fs f =
       Eio.Path.mkdir ~perm:0o700 Eio.Path.(fs / cfg.base_path);
       FileSystem (Backend.FileSystem.create ~fs cfg)
     in
-    f (config_for ~workspace_path:base_path ~base_path ~make_backend))
+    let backend_config = backend_config_for base_path in
+    f (config_for ~workspace_path:base_path ~base_path ~backend_config ~make_backend))
 
-let build_default_config ?(on_backend_ready = fun _ -> ()) ~base_path ~filesystem workspace_path =
+let build_default_config ?(on_backend_ready = fun _ -> ())
+    ~base_path ~backend_config ~filesystem workspace_path =
   let make_backend cfg =
     match create_backend_on filesystem cfg with
     | Ok backend ->
@@ -459,24 +430,97 @@ let build_default_config ?(on_backend_ready = fun _ -> ()) ~base_path ~filesyste
           (Backend_types.show_error e);
         memory_backend_fallback cfg
   in
-  config_for ~workspace_path ~base_path ~make_backend
+  config_for ~workspace_path ~base_path ~backend_config ~make_backend
+
+module Config_cache = struct
+  module Fs = struct
+    type t = Eio.Fs.dir_ty Eio.Path.t
+    let equal = ( == )
+    (* The directory implementation can contain mutable state. *)
+    let hash (_, path) = String.hash path
+  end
+  module Stores = Ephemeron.K2.Make (Fs) (String)
+  module Views = Ephemeron.K2.Make (String) (String)
+
+  type slot =
+    { fs : Fs.t
+    ; directory : string
+    ; gate : Cross_context_mutex.t
+    ; mutable ready : config option
+    ; views : config Views.t
+    }
+
+  let stores = Stores.create 0
+  let mutex = Stdlib.Mutex.create ()
+
+  let reset () = Stdlib.Mutex.protect mutex (fun () -> Stores.clear stores)
+
+  (* No filesystem or callback under this mutex. A slot owns both keys
+     during setup. Afterwards the backend holds the exact directory string
+     and the installed capability stays live in Fs_compat. *)
+  let slot fs directory =
+    let key = fs, directory in
+    Stdlib.Mutex.protect mutex (fun () ->
+      match Stores.find_opt stores key with
+      | Some owner -> owner
+      | None ->
+          let owner =
+            { fs; directory; gate = Cross_context_mutex.create ()
+            ; ready = None; views = Views.create 0 }
+          in
+          Stores.add stores key owner;
+          owner)
+
+  let view owner (store : config) ~base_path ~workspace_path =
+    if String.equal workspace_path store.workspace_path
+       && String.equal base_path store.base_path
+    then store
+    else
+      let key = base_path, workspace_path in
+      match Views.find_opt owner.views key with
+      | Some config -> config
+      | None ->
+          let config = { store with base_path; workspace_path } in
+          Views.add owner.views key config;
+          config
+
+  let get fs ~base_path ~workspace_path =
+    let owner = slot fs (Common.masc_dir_from_base_path ~base_path) in
+    (* Only callers of this store wait through its Eio setup. Reset removes
+       the slot itself, so an older build cannot publish to a newer one. *)
+    Cross_context_mutex.with_lock owner.gate (fun () ->
+      match owner.ready with
+      | Some store -> view owner store ~base_path ~workspace_path
+      | None ->
+          let backend_config = backend_config_of_directory owner.directory in
+          let store =
+            build_default_config ~base_path ~backend_config ~filesystem:(Some owner.fs) base_path
+          in
+          match store.backend with
+          | Memory _ -> { store with workspace_path }
+          | FileSystem _ ->
+              owner.ready <- Some store;
+              view owner store ~base_path ~workspace_path)
+end
+
+let reset_default_config_cache = Config_cache.reset
 
 let default_config workspace_path =
-  with_default_config_cache_lock (fun () ->
-    let base_path = ambient_base_path workspace_path in
-    adopt_for_test_executable base_path;
-    let filesystem = Fs_compat.get_fs_opt () in
-    match Hashtbl.find_opt default_config_cache workspace_path, filesystem with
-    | Some cached, Some fs
-      when cached.fs == fs && String.equal cached.config.base_path base_path ->
-        cached.config
-    | (None | Some _), (None | Some _) ->
-        let config = build_default_config ~base_path ~filesystem workspace_path in
-        (match config.backend, filesystem with
-         | FileSystem _, Some fs ->
-             Hashtbl.replace default_config_cache workspace_path { fs; config }
-         | FileSystem _, None | Memory _, _ -> ());
-        config)
+  let base_path = ambient_base_path workspace_path in
+  let config =
+    match Fs_compat.get_fs_opt () with
+    | Some fs when Fs_compat.execution_context () = Fs_compat.Eio_fiber ->
+        Config_cache.get fs ~base_path ~workspace_path
+    | filesystem ->
+        (* A global capability may still be installed on a system thread.
+           Probe that caller's capabilities without waiting on a fiber
+           whose setup may itself need this worker. *)
+        let backend_config = backend_config_for base_path in
+        build_default_config ~base_path ~backend_config ~filesystem workspace_path
+  in
+  (* A cold build can yield while a different test selects its own root. *)
+  adopt_for_test_executable config.base_path;
+  config
 
 (** Create config bypassing the {!default_config} cache; a test executable
     adopts the resolved path.
@@ -486,7 +530,8 @@ let default_config_uncached ?on_backend_ready workspace_path =
   let base_path = runtime_base_path (Ambient workspace_path) in
   adopt_for_test_executable base_path;
   let filesystem = Fs_compat.get_fs_opt () in
-  build_default_config ?on_backend_ready ~base_path ~filesystem workspace_path
+  let backend_config = backend_config_for base_path in
+  build_default_config ?on_backend_ready ~base_path ~backend_config ~filesystem workspace_path
 
 (* ============================================ *)
 (* Path utilities                               *)

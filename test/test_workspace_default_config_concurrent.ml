@@ -1,11 +1,5 @@
-(* [Workspace.default_config] builds a config on a cache miss while it holds the
-   cache lock. The build stats the filesystem through Eio, which suspends the
-   calling fiber, and every fiber of a domain shares one thread. A lock that
-   raises when the thread that holds it locks it again therefore fails the next
-   caller instead of making it wait. At server boot the maintenance pass asked
-   for the config of one base path once per Keeper while the first build was
-   still stat-ing, and each of the 41 calls raised
-   Sys_error "Mutex.lock: Resource deadlock avoided". *)
+(* Cold builds can suspend inside Eio. Waiters on that store must share
+   setup without blocking the domain or a different store's callers. *)
 open Alcotest
 open Masc
 
@@ -49,7 +43,7 @@ let test_waiters_share_the_first_build () =
         (fun other -> check bool "one cached config" true (other == config))
         others)
 
-let test_other_base_path_waits_instead_of_raising () =
+let test_concurrent_base_paths () =
   with_cold_cache (fun ~first ~second ->
     let configs = Eio.Fiber.List.map Workspace.default_config [ first; second ] in
     List.iter2
@@ -84,6 +78,126 @@ let test_request_follows_checkout () =
     check string "backend follows revived checkout"
       (Filename.concat first Common.masc_dirname) current.backend_config.base_path)
 
+let require_store = function
+  | Ok value -> value
+  | Error error -> fail (Backend_types.show_error error)
+
+let test_nested_requests_share_writes () =
+  with_cold_cache (fun ~first ~second:_ ->
+    Adopted_workspace.with_adopted (Some first) @@ fun () ->
+    let git = Filename.concat first ".git" in
+    Unix.mkdir git 0o700;
+    Out_channel.with_open_bin (Filename.concat git "HEAD") (fun _ -> ());
+    let nested = Filename.concat first "worktree" in
+    Unix.mkdir nested 0o700;
+    let backend request =
+      let config = Workspace.default_config request in
+      check string "caller retains requested path" request config.workspace_path;
+      check string "one checkout" first config.base_path;
+      match config.backend with
+      | Workspace.FileSystem backend -> backend
+      | Workspace.Memory _ -> fail "filesystem unavailable"
+    in
+    let root, child = Eio.Fiber.pair (fun () -> backend first) (fun () -> backend nested) in
+    let module B = Backend.FileSystem in
+    let list_keys db = B.list_keys db ~prefix:"" |> require_store in
+    B.set root "first" "1" |> require_store;
+    check (list string) "initial entries" [ "first" ] (list_keys root);
+    B.set child "second" "2" |> require_store;
+    check (list string) "root sees child write" [ "first"; "second" ] (list_keys root);
+    B.delete root "second" |> require_store;
+    check (list string) "child sees root removal" [ "first" ] (list_keys child);
+    check bool "one backend owns both write locks" true (root == child);
+    (* No wrapper config has been retained. The live backend alone must
+       keep its write locks discoverable by both paths. *)
+    Gc.full_major ();
+    check bool "backend survives collection of its views" true (backend nested == root))
+
+(* The first filesystem query on the cold request stops in a known place.
+   [fork_promise] starts its child synchronously up to its first suspension,
+   so no clock or scheduler timing threshold enters these checks. *)
+let with_observed_fs f =
+  with_cold_cache (fun ~first ~second ->
+    Eio.Switch.run @@ fun sw ->
+    let fs = Option.get (Fs_compat.get_fs_opt ()) in
+    let (Eio.Resource.T (dir, ops), prefix) = fs in
+    let module Dir = (val Eio.Resource.get ops Eio.Fs.Pi.Dir) in
+    let intercept = ref None in
+    let module Paused = struct
+      include Dir
+      let stat dir ~follow path =
+        (match !intercept with
+         | None -> ()
+         | Some pause -> intercept := None; pause ());
+        Dir.stat dir ~follow path
+    end in
+    let observed : Eio.Fs.dir_ty Eio.Path.t =
+      Eio.Resource.T (dir, Eio.Resource.handler
+        [Eio.Resource.H (Eio.Fs.Pi.Dir, (module Paused))]), prefix
+    in
+    let before = Workspace.default_config second in
+    Fs_compat.set_fs observed;
+    let ready = Workspace.default_config second in
+    check bool "a distinct capability needs a distinct store" false (before.backend == ready.backend);
+    f ~sw ~first ~second ~ready ~intercept)
+
+let with_suspended_build f =
+  with_observed_fs (fun ~sw ~first ~second ~ready ~intercept ->
+    let resume, release = Eio.Promise.create () in
+    intercept := Some (fun () -> Eio.Promise.await resume);
+    let building = Eio.Fiber.fork_promise ~sw (fun () -> Workspace.default_config first) in
+    check bool "build reached the filesystem" true (Option.is_none !intercept);
+    let observation = Fun.protect
+        ~finally:(fun () -> Eio.Promise.resolve release ())
+        (fun () -> f ~sw ~first ~second ~ready)
+    in
+    observation (Eio.Promise.await_exn building))
+
+let test_cancelled_setup_does_not_strand_waiters () =
+  with_observed_fs (fun ~sw ~first ~second:_ ~ready ~intercept ->
+    let started, publish = Eio.Promise.create () in
+    intercept := Some (fun () -> Eio.Fiber.await_cancel ());
+    let building =
+      Eio.Fiber.fork_promise ~sw (fun () ->
+        Eio.Cancel.sub @@ fun context ->
+        Eio.Promise.resolve publish context;
+        Workspace.default_config first)
+    in
+    let context = Eio.Promise.await started in
+    let next = Eio.Fiber.fork_promise ~sw (fun () -> Workspace.default_config first) in
+    let waiting = not (Eio.Promise.is_resolved next) in
+    let during_setup = Adopted_workspace.root () in
+    Eio.Cancel.cancel context Exit;
+    check bool "second call waits for this store" true waiting;
+    check (option string) "unfinished setup keeps the previous selection"
+      (Some ready.base_path) during_setup;
+    (match Eio.Promise.await building with
+     | Error (Eio.Cancel.Cancelled _) -> ()
+     | Error exn -> raise exn
+     | Ok _ -> fail "cancelled setup returned a config");
+    let ready = Eio.Promise.await_exn next in
+    check bool "waiter published its own setup" true (Workspace.default_config first == ready))
+
+let test_hot_store_during_cold_build () =
+  with_suspended_build (fun ~sw ~first:_ ~second ~ready ->
+    let read = Eio.Fiber.fork_promise ~sw (fun () -> Workspace.default_config second) in
+    let served = Eio.Promise.is_resolved read in
+    fun (finished : Workspace_utils_backend_setup.config) ->
+      check (option string) "implicit scope follows the returning caller"
+        (Some finished.base_path) (Adopted_workspace.root ());
+      check bool "same ready store" true (Eio.Promise.await_exn read == ready);
+      check bool "no wait on unrelated store" true served)
+
+let test_reset_during_cold_build () =
+  with_suspended_build (fun ~sw ~first ~second:_ ~ready:_ ->
+    let reset = Eio.Fiber.fork_promise ~sw Workspace.reset_default_config_cache in
+    let cleared = Eio.Promise.is_resolved reset in
+    fun previous ->
+      Eio.Promise.await_exn reset;
+      check bool "reset independent of ongoing setup" true cleared;
+      let current = Workspace.default_config first in
+      check bool "detached setup cannot repopulate the cache" false (previous == current))
+
 let test_temporary_request_follows_link_changes () =
   with_cold_cache (fun ~first ~second ->
     (* Classification only. No workspace is opened on either target. *)
@@ -106,6 +220,27 @@ let test_temporary_request_follows_link_changes () =
         (Fs_compat.realpath_lenient "absent/../new");
       check bool "missing relative child below the temporary working directory"
         true (Workspace.resolved_base_escapes_temp_request "new" outside)))
+
+let test_worker_sees_usable_store () =
+  with_cold_cache (fun ~first ~second:_ ->
+    let git = Filename.concat first ".git" in
+    Unix.mkdir git 0o700;
+    Out_channel.with_open_bin (Filename.concat git "HEAD") (fun _ -> ());
+    let nested = Filename.concat first "child" in
+    Unix.mkdir nested 0o700;
+    let hot = Workspace.default_config first in
+    let kind (config : Workspace_utils_backend_setup.config) =
+      match config.backend with Memory _ -> "memory" | FileSystem _ -> "file"
+    in
+    let same, cached, fresh = Eio_unix.run_in_systhread (fun () ->
+      let same = Workspace.default_config first in
+      let cached = Workspace.default_config nested in
+      let fresh = Workspace_utils_backend_setup.default_config_uncached nested in
+      kind same, kind cached, kind fresh)
+    in
+    check string "worker with a warm request" fresh same;
+    check string "worker with a new request for that store" fresh cached;
+    check bool "worker lookup preserves fiber store" true (Workspace.default_config first == hot))
 
 let test_cache_lifetime_follows_filesystem () =
   with_cold_cache (fun ~first ~second:_ ->
@@ -245,14 +380,22 @@ let () =
     [ ( "cold cache"
       , [ test_case "waiters share the first build" `Quick
             test_waiters_share_the_first_build
-        ; test_case "another base path waits instead of raising" `Quick
-            test_other_base_path_waits_instead_of_raising
+        ; test_case "another base path builds concurrently" `Quick
+            test_concurrent_base_paths
         ; test_case "cached store restores its test workspace" `Quick
             test_restored_request_restores_test_scope
         ; test_case "cached request follows the current Git root" `Quick
             test_request_follows_checkout
+        ; test_case "nested requests share the checkout and write locks" `Quick
+            test_nested_requests_share_writes
+        ; test_case "ready store independent of unrelated setup" `Quick
+            test_hot_store_during_cold_build
+        ; test_case "waiter retries after setup cancellation" `Quick
+            test_cancelled_setup_does_not_strand_waiters
+        ; test_case "reset detaches an incomplete setup" `Quick test_reset_during_cold_build
         ; test_case "classify a replaced link before reuse" `Quick
             test_temporary_request_follows_link_changes
+        ; test_case "worker lookup checks ambient capabilities" `Quick test_worker_sees_usable_store
         ; test_case "do not retain an uninstalled filesystem" `Quick
             test_cache_lifetime_follows_filesystem
         ] )

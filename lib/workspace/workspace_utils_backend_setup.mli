@@ -70,9 +70,15 @@ val with_scratch_config :
     Code that takes an implicit workspace still uses the process selection. *)
 
 val reset_default_config_cache : unit -> unit
+(** Detach cached stores, including any builds in progress. Their existing
+    callers may still finish. Intended for tests that relocate state. *)
+
 val default_config : string -> config
-(** Resolve an ambient request. The process workspace can replace the supplied
-    path. Use {!with_scratch_config} for temporary writers and benchmarks. *)
+(** Resolve the current ambient workspace. Fibers using the same filesystem
+    capability and store directory spelling share the backend and its write
+    locks. Outside Eio the filesystem is probed as for an uncached request.
+    The caller's [workspace_path] survives a change of the adopted root.
+    Use {!with_scratch_config} for temporary writers and benchmarks. *)
 
 val default_config_uncached :
   ?on_backend_ready:(storage_backend -> unit) -> string -> config

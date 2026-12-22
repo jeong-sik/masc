@@ -4052,6 +4052,21 @@ let slice m ~access args =
   let* since = request_result (optional_time "since") in let* until = request_result (optional_time "until") in
   let* () = match since, until with Some a, Some b when a > b -> Error (Request_rejected "since exceeds until") | _ -> Ok () in
   let* reading = runtime_result (read_retained_bindings m) in
+  (* A row's lane is named by its instance and the package's own name for it
+     ([e.instance_id ^ "/" ^ row.lane_id]), so one lane is in one record. The
+     package's name alone matched no row, and finding that out read every
+     record: 16 such calls took 3,105 seconds in the week to 2026-12-22. *)
+  let* selected = match lane_id with
+    | None -> Ok reading.readable
+    | Some lane ->
+        let instance = match String.index_opt lane '/' with
+          | Some slash -> String.sub lane 0 slash | None -> lane in
+        (match List.filter (fun (binding : retained_binding) ->
+           can_read access binding.read_visibility
+           && List.assoc_opt "instance_id" binding.binding_fields = Some (`String instance)) reading.readable with
+         | [] -> Error (Request_rejected
+             "lane_id is \"<instance_id>/<lane>\", as a row carries it, and names no instance this caller can read. masc_lane_inspect lists the running instances.")
+         | _ :: _ as named -> Ok named) in
   let rec read acc statuses = function
     | [] -> Ok (List.rev acc, List.rev statuses)
     | (binding : retained_binding) :: rest ->
@@ -4077,7 +4092,7 @@ let slice m ~access args =
                   detail = Some (if detached then "detached; retained range only"
                     else "previous process; current observation and cleanup state are unknown") } in
           read (output :: acc) (status :: statuses) rest in
-  let* outputs, statuses = runtime_result (read [] [] reading.readable) in
+  let* outputs, statuses = runtime_result (read [] [] selected) in
   (* Each instance response is bounded by its own declared resource envelope.
      File parsing and filtering happened outside the owner domain. *)
   let rows = List.concat_map (fun output -> output.rows) outputs in

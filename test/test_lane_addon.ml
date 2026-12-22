@@ -1322,6 +1322,16 @@ let test_private_fusion_reads_survive_retirement () = with_fixture (fun env _sw 
   await clock (fun () -> int "observation_seq" (instance config id) = 1);
   let view = unwrap (call owner Runtime.Inspect ["instance_id",`String id]) in
   let row_id = member "rows" view |> Yojson.Safe.Util.to_list |> List.hd |> text "id" in
+  let lane_id = member "rows" view |> Yojson.Safe.Util.to_list |> List.hd |> text "lane_id" in
+  let package_lane = String.sub lane_id (String.length id + 1) (String.length lane_id - String.length id - 1) in
+  let slice_of caller lane = call caller Runtime.Slice ["lane_id",`String lane] in
+  check (Alcotest.list string) "a lane named as its row carries it answers that row" [row_id]
+    (unwrap (slice_of owner lane_id) |> member "rows" |> Yojson.Safe.Util.to_list |> List.map (text "id"));
+  check bool "the package's own lane name is refused" true (Result.is_error (slice_of owner package_lane));
+  check bool "another Keeper's lane is refused in the same words" true
+    (match slice_of foreign lane_id, slice_of owner package_lane with
+     | Error hidden, Error absent -> hidden = absent
+     | (Ok _ | Error _), (Ok _ | Error _) -> false);
   let unverified = Lane_addon_runtime.dispatch ~caller:owner ~config ~operation:Runtime.Inspect (`Assoc [])
     |> Result.map_error Lane_addon_runtime.error_to_string |> unwrap in
   check Alcotest.int "bare caller attribution never grants private access" 0

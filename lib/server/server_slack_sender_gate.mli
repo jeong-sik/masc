@@ -106,6 +106,7 @@ val notice_text : notice -> string
     for each send attempt. The gateway also checks the app installation. *)
 val notice_current
   :  keeper_name:string
+  -> app_workspace:string
   -> sender_team_id:string option
   -> user_id:string
   -> notice
@@ -120,7 +121,8 @@ val notice_current
 
     [text] is the raw message on the turn and ambient paths, and [None]
     for events without message text. An uncertain zone requests a retry
-    before any code handling. On the turn path, a direct message from a writer whose account
+    before any code handling. A workspace mismatch is acknowledged silently
+    without consuming a code. On the turn path, a direct message from a writer whose account
     no live link names, a guest's included, is first read as a link code
     (RFC a-keeper-app-links-its-owners-slack-account, D6): when its trimmed
     text is a live code of {!Server_slack_link_codes.store}, the code is

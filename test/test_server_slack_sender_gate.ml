@@ -33,12 +33,11 @@ let named (rig : Rig.t) account =
 let an_unlinked_writer_is_told_to_ask_for_a_guest_code_and_no_turn_runs () =
   Rig.with_rig @@ fun rig ->
   check string "turned away" "sender_not_linked"
-    (Rig.receipt_label (rig.own_app
-       (Rig.message ~team_id:(Some Rig.team) ~user_id:"U0STRANGER" ~ts:"1710000000.000002" ())));
+    (Rig.receipt_label (rig.submit (Rig.message ~user_id:"U0STRANGER" ~ts:"1710000000.000002" ())));
   rig.drain ();
   check int "no turn" 0 !(rig.turns);
   check (pair int int) "nothing of the message is kept" (0, 0) (rig.kept ());
-  check (list string) "told to ask the Admin for a DM code" [ told ~by_direct_message:true Access.Not_linked ]
+  check (list string) "told to ask the Admin to be let in" [ told ~by_direct_message:true Access.Not_linked ]
     !(rig.ephemerals);
   nothing_kept_of rig "U0STRANGER"
 ;;
@@ -81,11 +80,10 @@ let a_turn_is_asked_for_under_the_name_admission_keeps () =
 let a_linked_writer_who_may_not_talk_is_told_so () =
   Rig.with_rig @@ fun rig ->
   check string "turned away" "sender_not_allowed"
-    (Rig.receipt_label (rig.own_app
-       (Rig.message ~team_id:(Some Rig.team) ~user_id:"U0MEMBER1" ~ts:"1710000000.000004" ())));
+    (Rig.receipt_label (rig.submit (Rig.message ~user_id:"U0MEMBER1" ~ts:"1710000000.000004" ())));
   rig.drain ();
   check int "no turn" 0 !(rig.turns);
-  check (list string) "told to ask the Admin for a DM code"
+  check (list string) "told to ask the Admin to be let in"
     [ told ~by_direct_message:true (Access.Guest_refused { linked = true; refusal = Authz_slack_guest.Not_a_guest }) ]
     !(rig.ephemerals);
   nothing_kept_of rig "U0MEMBER1"
@@ -104,7 +102,7 @@ let a_mention_a_bot_wrote_starts_no_turn () =
          @ extra)
     in
     match
-      Gw.decode_event ~bot_user_id:(Some "UBOT") ~team_id:(Some Rig.host_team)
+      Gw.decode_event ~bot_user_id:(Some "UBOT") ~team_id:(Some Rig.team)
         ~event_type:"app_mention" ~payload
     with
     | Ok event -> Rig.receipt_label (rig.submit event)
@@ -119,25 +117,24 @@ let a_mention_a_bot_wrote_starts_no_turn () =
   check int "one turn" 1 !(rig.turns)
 ;;
 
-(* In a Slack Connect channel [team] and the wrapper name the host; the
-   writer's own workspace is [user_team], and the link holds that one. A
-   gateway that judged by the wrapper's team would find no link here. *)
+(* The same Slack user id in the visitor's workspace is not the owner.
+   Judging by the wrapper's team would wrongly open an owner turn. *)
 let a_mention_is_judged_by_the_writers_own_workspace () =
   Rig.with_rig @@ fun rig ->
   let payload =
     `Assoc
       [ "type", `String "app_mention"; "channel", `String Rig.channel; "user", `String "U0ADMIN1"
       ; "text", `String "<@UBOT> hi"; "ts", `String "1710000000.000005"
-      ; "user_team", `String Rig.team; "team", `String Rig.host_team ]
+      ; "user_team", `String Rig.host_team; "team", `String Rig.team ]
   in
   match
-    Gw.decode_event ~bot_user_id:(Some "UBOT") ~team_id:(Some Rig.host_team)
+    Gw.decode_event ~bot_user_id:(Some "UBOT") ~team_id:(Some Rig.team)
       ~event_type:"app_mention" ~payload
   with
   | Error detail -> fail detail
   | Ok ev ->
-    check string "admitted" "durable" (Rig.receipt_label (rig.submit ev));
-    check int "one turn" 1 !(rig.turns)
+    check string "not the registered account" "sender_not_linked" (Rig.receipt_label (rig.submit ev));
+    check int "no turn" 0 !(rig.turns)
 ;;
 
 (* ---- the ambient path ---- *)
@@ -159,8 +156,8 @@ let kept_writer_workspaces account =
       page.Keeper_chat_store.history_messages
 ;;
 
-(* The Admin's row also keeps the writer's workspace, which is not the
-   workspace the delivery named, so a later read finds the Admin's link. *)
+(* The Admin's row also keeps the writer's workspace so a later read can
+   resolve the Admin's link. *)
 let ambient_writers_are_kept_only_when_admitted () =
   Rig.with_rig @@ fun rig ->
   let sat_in ~user_id ~ts = rig.ambient (Rig.message ~mentions_bot:false ~user_id ~ts ()) in
@@ -194,7 +191,7 @@ let codes_are_private_in_ambient_messages_and_guest_replies () =
       Gw.App_mention
         { channel_id = Rig.channel; thread_ts = None; user_id = "U0ADMIN1"
         ; text = "<@UBOT> " ^ text; figures = []; ts = mention_ts; bot_id = None; files = []
-        ; team_id = Some Rig.host_team; sender_team_id = Some Rig.team }
+        ; team_id = Some Rig.team; sender_team_id = Some Rig.team }
     in
     check string "app mention containing a code" reason (Rig.receipt_label (rig.submit mention));
     check string "ambient owner message" reason
@@ -290,7 +287,7 @@ let refusal_notices =
 ;;
 
 let a_presser_is_judged_by_their_link () =
-  Rig.with_open_app @@ fun rig ->
+  Rig.with_rig @@ fun rig ->
   let notice ?(send = rig.own_app) click =
     rig.ephemerals := [];
     check string "acknowledged" "observational" (Rig.receipt_label (send click));
@@ -318,7 +315,7 @@ let a_presser_is_judged_by_their_link () =
 (* Nobody is judged against a state the zone does not trust: each entry
    asks Slack to send the event again, and nothing is told or kept. *)
 let an_uncertain_zone_turns_every_entry_into_a_retry () =
-  Rig.with_open_app @@ fun rig ->
+  Rig.with_rig @@ fun rig ->
   let invitation = Guest_code.take_code rig rig.fixture.admin_user_id in
   let link = Link_code.take_code rig.fixture.player_user_id in
   Rig.stop_the_log rig;

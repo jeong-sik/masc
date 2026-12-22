@@ -14,7 +14,7 @@ let recheck (received : Line.received) : Message.recheck =
   let sender_team_id = Some (Authz_types.Slack_team_id.to_string sender_team) in
   let place =
     match thread with
-    | Conversation.Direct_message -> Access.Direct_message
+    | Conversation.Direct_message -> Access.Direct_message (Some team_id)
     | Conversation.Thread (_ : string) -> Access.Channel { team_id = Some team_id; channel_id }
   in
   let environment = Runtime_account_access.keeper_access_environment () in
@@ -28,11 +28,11 @@ let recheck (received : Line.received) : Message.recheck =
   in
   match decision with
   | Access.Zone_uncertain uncertain -> Message.Undecided (Authz_zone.uncertain_to_string uncertain)
+  | Access.No_access_environment -> Message.Undecided "the process published no access to judge with"
   | Access.Wrong_installation ->
     (match Slack_apps.open_keeper_bot ~keeper_name:engine_name with
      | None -> Message.Undecided "the Keeper app is unavailable"
      | Some _ -> Message.Refused { notice = None; detail = Access.decision_code decision })
-  | Access.No_access_environment -> Message.Undecided "the process published no access to judge with"
   | Access.Linked_and_allowed (_ : Authz_types.User_id.t)
   | Access.Test_operator
   | Access.Guest { grant = _; linked = _ }

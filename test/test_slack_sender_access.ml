@@ -386,10 +386,13 @@ let a_channel_does_not_admit_its_writers () =
     grant t ~author:t.admin_user_id ~keeper:operator_keeper general_subject;
     let stranger ?team_id ?place () = code (decide t ?team_id ?place ~keeper:operator_keeper "U0STRANGER") in
     check string "in the channel" "guest_refused_not_a_guest" (stranger ());
-    check string "a direct message" "guest_refused_not_a_guest" (stranger ~place:A.Direct_message ());
-    check string "the channel's workspace unknown" "guest_refused_not_a_guest"
+    check string "a direct message" "guest_refused_not_a_guest"
+      (stranger ~place:(A.Direct_message (Some team)) ());
+    check string "a direct message of an unknown app" "wrong_installation"
+      (stranger ~place:(A.Direct_message None) ());
+    check string "the channel's workspace unknown" "wrong_installation"
       (stranger ~place:(A.Channel { team_id = None; channel_id = general }) ());
-    check string "a channel of that id in another workspace" "guest_refused_not_a_guest"
+    check string "a channel of that id in another workspace" "wrong_installation"
       (stranger ~place:(A.Channel { team_id = Some "T0OTHER"; channel_id = general }) ());
     check string "the writer's workspace unknown" "guest_refused_not_a_guest"
       (stranger ~team_id:None ());
@@ -540,7 +543,7 @@ let a_guest_s_message_starts_no_turn () =
   with_installation (fun t ->
     grant t ~author:t.worker_user_id ~keeper:person_keeper (person_subject "U0STRANGER");
     check string "the gate sees a guest" "guest"
-      (code (decide t ~place:A.Direct_message ~keeper:person_keeper "U0STRANGER"));
+      (code (decide t ~place:(A.Direct_message (Some team)) ~keeper:person_keeper "U0STRANGER"));
     check string "the turn" "refused" (turn_owner ~route:(dm_route "U0STRANGER") person_keeper))
 ;;
 
@@ -778,7 +781,7 @@ let guest_rules_read_the_recorded_writers_standing () =
         (match decide t ~keeper:operator_keeper user with
          | A.Linked_and_allowed _ | Guest _ | Test_operator -> true
          | Not_linked | Linked_not_allowed _ | Guest_refused _
-         | No_access_environment | Wrong_installation | Zone_uncertain _ -> false))
+         | No_access_environment | Zone_uncertain _ | Wrong_installation -> false))
   in
   exercise "U0STRANGER" ~linked:false ~after_revocation:L.Stranger;
   exercise "U0MEMBER1" ~linked:true ~after_revocation:L.Linked_person
@@ -1105,6 +1108,27 @@ let a_slack_turn_works_for_the_linked_person () =
       (slack_turn "U0MEMBER1" person_keeper))
 ;;
 
+let a_queued_slack_turn_requires_the_registered_installation () =
+  with_installation (fun t ->
+    let check_route keeper account owner ~channel_owner =
+      let route = dm_route account in
+      let direct () = turn_principal ~route ~input_speaker:(slack_speaker account) keeper in
+      let channel () = turn_owner ~route:(room_route ~sender_team_id:team account) keeper in
+      check string "the owner can speak" (person owner) (direct ());
+      check string "the original channel is accepted" channel_owner (channel ());
+      open_app keeper ~workspace:"T0REPLACEMENT";
+      check string "a queued DM on a replaced installation" "refused" (direct ());
+      check string "a queued channel turn on a replaced installation" "refused" (channel ());
+      Slack_apps.remove_keeper_app ~keeper_name:keeper;
+      check string "a queued DM without an open app" "refused" (direct ());
+      open_app keeper ~workspace:team;
+      check string "restoring the original installation" (person owner) (direct ());
+      check string "the original channel is accepted again" channel_owner (channel ())
+    in
+    check_route operator_keeper "U0ADMIN1" t.admin_user_id ~channel_owner:"fleet";
+    check_route person_keeper "U0MEMBER1" t.worker_user_id ~channel_owner:(person t.worker_user_id))
+;;
+
 (* The console works for the operator only while the installation runs
    without accounts. A person's channel message without a Slack route has no
    judgment to name them. *)
@@ -1229,6 +1253,8 @@ let () =
       , [ test_case "the owner's DM" `Quick the_owner_s_slack_message_starts_their_keeper_s_turn
         ; test_case "anyone else" `Quick an_account_that_is_not_the_owner_starts_no_turn
         ; test_case "unlinked while queued" `Quick an_unlink_while_the_message_waits_stops_the_turn
+        ; test_case "installation changed while queued" `Quick
+            a_queued_slack_turn_requires_the_registered_installation
         ; test_case "reconnect without reviving guests" `Quick
             reconnecting_the_owner_leaves_old_invitations_closed
         ; test_case "a guest" `Quick a_guest_s_message_starts_no_turn

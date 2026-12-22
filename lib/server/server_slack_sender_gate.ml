@@ -51,7 +51,7 @@ let ask_notice { givers; by_direct_message } =
    own app takes every direct message to it while that app is open. *)
 let direct_messages_reach ~keeper_name ~place =
   match (place : Access.place) with
-  | Access.Direct_message -> true
+  | Access.Direct_message _ -> true
   | Access.Channel { team_id = _; channel_id = _ } ->
     (match Channel_gate_slack_state.of_keeper ~keeper_name with
      | Channel_gate_slack_state.Through_own_app { team_id = _ } -> true
@@ -78,7 +78,7 @@ let notice_text = function
   | Guest_by_code _ -> "이 Keeper의 손님이 됐어요. 이제 하고 싶은 말을 보내 주세요."
 ;;
 
-let notice_current ~keeper_name ~sender_team_id ~user_id = function
+let notice_current ~keeper_name ~app_workspace ~sender_team_id ~user_id = function
   | Information _ -> true
   | Linked_by_code { person; link_id } ->
     let environment = Runtime_account_access.keeper_access_environment () in
@@ -96,13 +96,14 @@ let notice_current ~keeper_name ~sender_team_id ~user_id = function
   | Guest_by_code grant_id ->
     let decision =
       Access.decide (Runtime_account_access.keeper_access_environment ())
-        ~keeper:keeper_name ~sender_team_id ~sender_user_id:user_id ~place:Access.Direct_message
+        ~keeper:keeper_name ~sender_team_id ~sender_user_id:user_id
+        ~place:(Access.Direct_message (Some app_workspace))
     in
     (match decision with
      | Access.Guest { grant; linked = _ } -> Authz_types.Slack_guest_grant_id.equal grant grant_id
      | Access.Linked_and_allowed _ | Access.Test_operator | Access.Not_linked
      | Access.Linked_not_allowed _ | Access.Guest_refused _ | Access.Zone_uncertain _
-     | Access.No_access_environment -> false)
+     | Access.No_access_environment | Access.Wrong_installation -> false)
 ;;
 
 let code_link_failed_notice = "연결하지 못했어요. masc 대시보드에서 새 코드를 받아 다시 보내 주세요."
@@ -179,10 +180,10 @@ let verdict
       { notice = None
       ; receipt = Error (Gw.Retryable_refusal (Authz_zone.uncertain_to_string uncertain))
       }
-  | (Owner_turn | Isolated_reply | Decline), Access.Wrong_installation ->
-    Turned_away { notice = None; receipt = Ok (Gw.Intentionally_ignored Gw.Sender_not_allowed) }
   | (Owner_turn | Isolated_reply | Decline), Access.No_access_environment ->
     Turned_away { notice = None; receipt = Ok (Gw.Intentionally_ignored Gw.Sender_unjudged) }
+  | (Owner_turn | Isolated_reply | Decline), Access.Wrong_installation ->
+    Turned_away { notice = None; receipt = Ok (Gw.Intentionally_ignored Gw.Sender_not_allowed) }
 ;;
 
 let path_label : type paths. paths path -> string = function
@@ -239,9 +240,9 @@ let link_by_code
   let ( let* ) = Option.bind in
   let* () =
     match path, place with
-    | Turn, Access.Direct_message -> if has_no_live_link decision then Some () else None
+    | Turn, Access.Direct_message _ -> if has_no_live_link decision then Some () else None
     | Turn, Access.Channel { team_id = _; channel_id = _ }
-    | (Ambient | Home), (Access.Direct_message | Access.Channel { team_id = _; channel_id = _ }) -> None
+    | (Ambient | Home), (Access.Direct_message _ | Access.Channel { team_id = _; channel_id = _ }) -> None
   in
   let* text = text in
   let* team = sender_team_id in
@@ -285,9 +286,9 @@ let guest_by_code
   let ( let* ) = Option.bind in
   let* () =
     match path, place with
-    | Turn, Access.Direct_message -> if takes_guest_code decision then Some () else None
+    | Turn, Access.Direct_message _ -> if takes_guest_code decision then Some () else None
     | Turn, Access.Channel { team_id = _; channel_id = _ }
-    | (Ambient | Home), (Access.Direct_message | Access.Channel { team_id = _; channel_id = _ }) -> None
+    | (Ambient | Home), (Access.Direct_message _ | Access.Channel { team_id = _; channel_id = _ }) -> None
   in
   let* text = text in
   let* zone =
@@ -492,7 +493,8 @@ let judge_presser ~keeper_name ~user_team_id ~user_id =
   | Access.Linked_not_allowed (_ : Access.refusal)
   | Access.Guest_refused { linked = _; refusal = _ }
   | Access.Test_operator
-  | Access.No_access_environment | Access.Wrong_installation -> Ok { presser = presser_of_decision decision; operator_keeper }
+  | Access.No_access_environment | Access.Wrong_installation ->
+    Ok { presser = presser_of_decision decision; operator_keeper }
 ;;
 
 let approval_refusal_notice = function

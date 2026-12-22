@@ -471,11 +471,12 @@ let person_of_slack_route ~keeper_name
   | Some (Slack_sender_access.Linked_and_allowed person) -> Ok person
   | Some
       ( Slack_sender_access.Zone_uncertain (_ : Authz_zone.uncertain)
-      | Slack_sender_access.No_access_environment | Slack_sender_access.Wrong_installation ) ->
+      | Slack_sender_access.No_access_environment ) ->
     refused_turn Authz_decision.Authorization_uncertain
   | Some
       ( Slack_sender_access.Guest { grant = _; linked = _ }
       | Slack_sender_access.Not_linked
+      | Slack_sender_access.Wrong_installation
       | Slack_sender_access.Linked_not_allowed (_ : Slack_sender_access.refusal)
       | Slack_sender_access.Guest_refused { linked = _; refusal = _ }
       | Slack_sender_access.Test_operator )

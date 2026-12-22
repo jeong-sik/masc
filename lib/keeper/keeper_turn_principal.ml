@@ -7,15 +7,19 @@ let slack_route_decision ~keeper_name (route : Keeper_continuation_channel.t opt
   | Some
       (Keeper_continuation_channel.Slack
          { sender_team_id; user_id; team_id; channel_id; direct_messages_team_id; _ }) ->
-    let place =
-      match direct_messages_team_id with
-      | Some (_ : string) -> Slack_sender_access.Direct_message
-      | None -> Slack_sender_access.Channel { team_id; channel_id }
-    in
-    Some
-      (Slack_sender_access.decide
-         (Runtime_account_access.keeper_access_environment ())
-         ~keeper:keeper_name ~sender_team_id ~sender_user_id:user_id ~place)
+    (match Slack_apps.open_keeper_bot ~keeper_name with
+     | Some (bot, _) when Slack_sender_access.route_matches ~workspace:bot.team_id
+                             ~direct_messages_team_id ~team_id ->
+       let place =
+         match direct_messages_team_id with
+         | Some _ -> Slack_sender_access.Direct_message (Some bot.team_id)
+         | None -> Slack_sender_access.Channel { team_id; channel_id }
+       in
+       Some
+         (Slack_sender_access.decide
+            (Runtime_account_access.keeper_access_environment ())
+            ~keeper:keeper_name ~sender_team_id ~sender_user_id:user_id ~place)
+     | None | Some _ -> Some Slack_sender_access.Wrong_installation)
   | Some
       ( Keeper_continuation_channel.Dashboard _ | Keeper_continuation_channel.Discord _
       | Keeper_continuation_channel.Telegram _ | Keeper_continuation_channel.Imessage _
@@ -108,7 +112,8 @@ let of_turn ~keeper_name ~walk_owner ~turn_speaker ~dashboard_sender ~continuati
         | Slack_sender_access.Guest_refused { linked = _; refusal = _ }
         | Slack_sender_access.Test_operator
         | Slack_sender_access.Zone_uncertain (_ : Authz_zone.uncertain)
-        | Slack_sender_access.No_access_environment | Slack_sender_access.Wrong_installation )
+        | Slack_sender_access.No_access_environment
+        | Slack_sender_access.Wrong_installation )
     | None -> None
   in
   let dashboard_sender = dashboard_sender_now dashboard_sender in

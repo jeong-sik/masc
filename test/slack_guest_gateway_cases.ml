@@ -194,12 +194,12 @@ let a_guest_s_message_is_written_once () =
        (rig.submit
           (Gw.App_mention
              { channel_id = Rig.channel; thread_ts = None; user_id = guest
-             ; text = "wake the keeper"; figures = []; ts; bot_id = None; files = []; team_id = Some Rig.host_team
+             ; text = "wake the keeper"; figures = []; ts; bot_id = None; files = []; team_id = Some Rig.team
              ; sender_team_id = Some Rig.team })));
   rig.drain ();
   check (list string) "one row"
     [ String.concat " | "
-        [ Rig.keeper; Rig.host_team; Rig.channel; "thread " ^ ts; Rig.team; guest
+        [ Rig.keeper; Rig.team; Rig.channel; "thread " ^ ts; Rig.team; guest
         ; grant; "wake the keeper"; ts ] ]
     (rows rig);
   check (list string) "each ACK wakes the runner" [ Rig.keeper; Rig.keeper; Rig.keeper ]
@@ -207,15 +207,13 @@ let a_guest_s_message_is_written_once () =
   check int "no turn" 0 !(rig.turns)
 ;;
 
-(* Both events of one mention name the workspace of their wrapper, which
-   is not the gateway's own here: whichever is written first, the
-   conversation is the same. *)
+(* A conflicting wrapper cannot redirect the installation. Both matching
+   events of a mention still name one conversation. *)
 let both_events_of_a_mention_name_one_conversation () =
   Rig.with_rig @@ fun rig ->
   let (_ : string) = Rig.grant_guest rig guest_subject in
-  let wrapper = "T0WRAPPER" in
   let ts = "1710000000.000901" in
-  let decoded event_type extra =
+  let decoded ?(wrapper = Rig.team) event_type extra =
     match
       Gw.decode_event ~bot_user_id:(Some "UBOT") ~team_id:(Some wrapper) ~event_type
         ~payload:
@@ -228,11 +226,14 @@ let both_events_of_a_mention_name_one_conversation () =
     | Ok event -> event
     | Error detail -> fail detail
   in
+  check string "a different workspace" "sender_not_allowed"
+    (Rig.receipt_label (rig.submit (decoded ~wrapper:Rig.host_team "app_mention" [])));
+  check int "no guest row" 0 (List.length (rig.guest_rows ()));
   check string "the app_mention first" "durable"
     (Rig.receipt_label (rig.submit (decoded "app_mention" [])));
   check string "then its message" "durable"
     (Rig.receipt_label (rig.submit (decoded "message" [ "channel_type", `String "channel" ])));
-  check (list string) "one row, in the wrapper's workspace" [ wrapper ]
+  check (list string) "one row, in the registered workspace" [ Rig.team ]
     (List.map
        (fun (row : Keeper_slack_guest_inbox_line.received) -> row.conversation.team_id)
        (rig.guest_rows ()))
@@ -245,7 +246,7 @@ let channel_membership_never_admits () =
   Rig.with_rig @@ fun rig ->
   let (_ : string) =
     Rig.grant_guest ~draw:"grant-channel" rig
-      (channel_subject ~team:Rig.host_team ~channel_id:Rig.channel)
+      (channel_subject ~team:Rig.team ~channel_id:Rig.channel)
   in
   let (_ : string) =
     Rig.grant_guest ~draw:"grant-dm" rig (channel_subject ~team:Rig.team ~channel_id:"D0GUEST")

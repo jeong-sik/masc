@@ -13,9 +13,9 @@ val slack_route_decision :
   keeper_name:string ->
   Keeper_continuation_channel.t option ->
   Slack_sender_access.decision option
-(** The sender judgment of a Slack route, read from the zone now:
-    {!Slack_sender_access.decide} for the route's sender and place. [None]
-    for a route that is not Slack's. *)
+(** Recheck the queued route against the currently open bot and then judge
+    its sender on the current authorization snapshot. [None] means this is
+    not a Slack route. *)
 
 val speaker :
   walk_owner:Keeper_turn_driver.walk_owner ->

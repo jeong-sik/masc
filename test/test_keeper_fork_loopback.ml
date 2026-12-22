@@ -27,7 +27,7 @@ let worker ~trial ~config_dir =
       ~recheck r.input in
   let correct (r:S.row) (answer:F.draft) =
     match r.input.source with
-    | Thought t -> answer.runtime=route && String.equal answer.text (code ~trial t.call)
+    | Thought t -> answer.runtime=Keeper_fork_lab.runtime_id && String.equal answer.text (code ~trial t.call)
     | Dialogue _ | Panel _ | Panel_delivery _ -> false in
   {source=`Loopback;question;compute;correct}
 ;;

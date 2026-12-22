@@ -4455,7 +4455,8 @@ enum LaneAddonApplicationKind {
   UNKNOWN
 }
 
-type LaneAddonAsk {
+type LaneAddonAsk implements Node {
+  id: ID!
   declarationId: String!
   title: String!
   askId: String!

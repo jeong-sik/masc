@@ -182,7 +182,7 @@ val decode : string -> node_ref option
 | PublishedArtifact | `artifactId` (작업공간) | `read` (`published_artifact_store.ml:82`) | `publishedArtifact` | ② 뒤 |
 | Repository | `id` (작업공간) | `find` (`repo_store.ml:356`) | `repositories` | §3.6 |
 | KeeperAsk | `askId` (Keeper 마다) | `rows_result` 가 읽은 Keeper 로그에서 고른다 (`keeper_ask_store.ml:193`) | `keeperAsks` 와 `reads_keeper` | 칸: Keeper 이름, ask id |
-| LaneAddonAsk | 요청 id (declaration 마다) | `find` (`lane_addon_asks.ml:227`) | `laneAddonAsks` | 칸: declaration id, ask id. KeeperAsk 와 저장소가 다른 별개 실체 |
+| LaneAddonAsk | 요청 id (declaration 마다) | `installation_questions` 가 읽은 declaration 전부의 로그에서 고른다 (`lane_addon_runtime.ml:6875`). 하나라도 깨지면 루트처럼 오류다 | `laneAddonAsks` | 칸: declaration id, ask id. KeeperAsk 와 저장소가 다른 별개 실체 |
 | AsyncRequest | `requestId` (작업공간) | `load_record` (`keeper_msg_async_store.ml:356`) | 루트는 `CanAdmin`, 저장소 독자는 제출자만 허용한다. 하나를 고른다(§6 의 6번) | |
 
 **Patchbay·Lane·예약·저장소**

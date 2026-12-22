@@ -34,6 +34,8 @@ let describe (node_ref : Graphql_node_ref.node_ref) =
     | Board (Comment id) -> Board_types.Comment_id.to_string id
     | Board (Sub_board id) -> Board_types.Sub_board_id.to_string id
     | Keeper_ask { keeper_name; ask_id } -> keeper_name ^ " | " ^ ask_id
+    | Lane_addon (Ask { declaration_id; ask_id }) ->
+        declaration_id ^ " | " ^ ask_id
   in
   Printf.sprintf "%s %S" (type_name (type_of_ref node_ref)) field
 
@@ -61,6 +63,8 @@ let written_ids : (Graphql_node_ref.node_ref * string) list =
     ; (Board (Sub_board (sub_board_id "sb-1")), "BoardSubBoard:sb-1")
     ; ( Keeper_ask { keeper_name = "alpha"; ask_id = "ask_01" }
       , "KeeperAsk:alpha/ask_01" )
+    ; ( Lane_addon (Ask { declaration_id = "radio"; ask_id = "req-1" })
+      , "LaneAddonAsk:radio/req-1" )
     ]
 
 let test_samples_cover_every_node_type () =
@@ -127,9 +131,12 @@ let test_decode_reads_back_every_constructor () =
         [ "plain"; "a-b_C"; String.make 64 'a' ]
     @ List.concat_map
         (fun left ->
-          List.map
+          List.concat_map
             (fun right ->
-              Graphql_node_ref.Keeper_ask { keeper_name = left; ask_id = right })
+              Graphql_node_ref.
+                [ Keeper_ask { keeper_name = left; ask_id = right }
+                ; Lane_addon (Ask { declaration_id = left; ask_id = right })
+                ])
             columns)
         columns
   in
@@ -217,6 +224,7 @@ let test_decode_refuses_other_text () =
       , Base64.encode_string "KeeperAsk:a/50%" )
     ; ( "KeeperAsk with a space that is not escaped"
       , Base64.encode_string "KeeperAsk:a/b c" )
+    ; ("LaneAddonAsk with one column", Base64.encode_string "LaneAddonAsk:radio")
     ]
 
 let test_keeper_group_field_is_the_group_id () =

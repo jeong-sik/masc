@@ -8074,7 +8074,7 @@ let test_p1_3_official_client_size_refusal_records_refused_model_input () =
 ;;
 
 (* P0-7: A non-cancellation exception raised after Session_store.claim must
-   still run settle_failed_claim under Eio.Cancel.protect so session.json moves
+   still give the claim up under Eio.Cancel.protect so session.json moves
    to Recovery_required instead of sticking in Start/Active and permanently
    bricking the keeper on Claim_held_by_current_epoch. *)
 let test_p0_7_claude_post_claim_exception_settles_session () =

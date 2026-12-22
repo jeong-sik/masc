@@ -4,6 +4,7 @@
 open Result.Syntax
 module Host = Keeper_official_client_host
 module Session_store = Keeper_official_client_session_store
+module Claim = Keeper_official_client_claim
 module Acp = Runtime_acp_client
 module Session = Keeper_acp_session
 module Muse_log = Runtime_muse_session_log
@@ -2415,47 +2416,6 @@ let rec drop_prefix n xs =
     | _ :: rest -> drop_prefix (n - 1) rest)
 ;;
 
-let resolve_input_rejected_for_shrink_retry ~base_path ~keeper_name ~runtime_id () =
-  match
-    Session_store.load_reconciled_for_runtime
-      ~base_path
-      ~keeper_name
-      ~client_kind:Acp
-      ~runtime_id
-      ~current_owner_epoch:(Session_store.process_epoch ())
-      ~required_at:(Time_compat.now ())
-  with
-  | Ok (Some ({ phase = Session_store.Recovery_required { recovery_id; failure; _ }; _ } as expected)) ->
-    (match failure with
-     | Session_store.Input_rejected Session_store.Bootstrap_floor_exceeded ->
-       ignore
-         (Session_store.resolve_recovery
-            ~base_path
-            ~keeper_name
-            ~expected
-            ~recovery_id
-            ~resolution:Session_store.Restart_fresh
-            ~resolved_by:"acp_shrink_retry"
-            ~resolved_at:(Time_compat.now ()))
-     | Session_store.Input_rejected Session_store.Effect_fenced
-     | Pre_dispatch_failed | Spawn_resources_busy | Spawn_refused_same_input
-     | Spawn_failed_cause_unknown | Owner_stopped_turn | Retryable_turn_failed
-     | Transport_interrupted | Protocol_failed | Provider_rejected | Host_hook_failed
-     | State_persistence_failed | Process_restarted | Vendor_session_full _ -> ())
-  | Ok
-      (Some
-         { phase =
-             ( Session_store.Ready
-             | Session_store.Start _
-             | Session_store.Active _
-             | Session_store.Turn_inflight _
-             | Session_store.Settled _ )
-         ; _
-         })
-  | Ok None
-  | Error _ -> ()
-;;
-
 (* ── Main Keeper ACP turn execution ───────────────────────────────────────── *)
 
 (* A profile masc writes for the host is part of the session's tool surface:
@@ -2768,19 +2728,8 @@ let run_without_lifecycle
   in
   let clock = Eio.Stdenv.clock env in
   let proc_mgr = Posix_spawn_process_mgr.foreground_mgr ~clock ~grace_seconds:5.0 in
-  let owner_epoch = Session_store.process_epoch () in
-  let* stored_session =
-    Session_store.load_reconciled_for_runtime
-      ~base_path
-      ~keeper_name
-      ~client_kind:Acp
-      ~runtime_id
-      ~current_owner_epoch:owner_epoch
-      ~required_at:(Time_compat.now ())
-  in
-  let* claim_plan =
-    Session_store.plan_claim ~expected:stored_session ~client_kind:Acp ~runtime_id
-    |> Result.map_error Session_store.core_error_of_claim_error
+  let* ({ Claim.stored = stored_session; plan = claim_plan; _ } as found) =
+    Claim.find ~base_path ~keeper_name ~client_kind:Acp ~runtime_id
   in
   let* { Keeper_native_posture.posture = native_posture; sandbox_profile; _ } =
     Keeper_native_posture.resolve ~base_path ~keeper_name
@@ -3174,61 +3123,8 @@ let run_without_lifecycle
     ; held_context
     }
   in
-  let* claimed_session =
-    match
-      Session_store.claim_with_context_frontier
-        ~context_frontier:(Some context_frontier)
-        ~base_path
-        ~keeper_name
-        ~expected:stored_session
-        ~client_kind:Acp
-        ~owner_epoch
-        ~runtime_id
-        ~tool_surface_sha256
-        ~updated_at:(Time_compat.now ())
-    with
-    | Ok session -> Ok session
-    | Error detail ->
-      let err = internal_error ("ACP session claim failed: " ^ detail) in
-      Host.finish_raw_error ~keeper_name raw_trace_run err;
-      Error err
-  in
-  let session_state = ref claimed_session in
-  let recovery_failure = ref Session_store.Transport_interrupted in
-  let update_session label transition =
-    match transition !session_state with
-    | Ok next ->
-      session_state := next;
-      Ok ()
-    | Error detail ->
-      recovery_failure := Session_store.State_persistence_failed;
-      Error (Printf.sprintf "ACP session %s failed: %s" label detail)
-  in
-  let settle_failed_claim detail =
-    match Session_store.failure_disposition !recovery_failure with
-    | Transient ->
-      (match !session_state with
-       | { phase = (Ready | Settled _ | Recovery_required _); _ } -> Ok ()
-       | { phase = (Start _ | Active _ | Turn_inflight _); _ } as expected ->
-         Session_store.release_transient
-           ~base_path
-           ~keeper_name
-           ~expected
-           ~failure:!recovery_failure
-           ~released_at:(Time_compat.now ())
-         |> Result.map (fun released -> session_state := released))
-    | Ambiguous | Fatal ->
-      (match !session_state with
-       | { phase = (Ready | Settled _ | Recovery_required _); _ } -> Ok ()
-       | { phase = (Start _ | Active _ | Turn_inflight _); _ } as expected ->
-         Session_store.require_recovery
-           ~base_path
-           ~keeper_name
-           ~expected
-           ~failure:!recovery_failure
-           ~detail
-           ~required_at:(Time_compat.now ())
-         |> Result.map (fun recovery -> session_state := recovery))
+  let* claim =
+    Claim.take found ~session:Claim.Saved ~tool_surface_sha256 ~context_frontier ~raw_trace_run
   in
   let started_at = Time_compat.now () in
   (* The point at which the host compacts during a turn, against the same limit
@@ -3288,7 +3184,7 @@ let run_without_lifecycle
     | Error (Keeper_acp_start_fit.Failed error) -> Error error
     | Error (Keeper_acp_start_fit.Over over) ->
       let err = Acp.Message_over_client_limit over in
-      recovery_failure := recovery_failure_of_acp_error err;
+      Claim.fails_as claim (recovery_failure_of_acp_error err);
       Error (acp_error_to_core_error err)
   in
   let build_fallback_start_prompt ~prefer_handoff ~use_meta_append () =
@@ -3307,7 +3203,7 @@ let run_without_lifecycle
     let setup_failure err =
       Response.record response_clock (Time_compat.now ());
       if should_evict_on_session_setup_error err then evict_or_close ();
-      recovery_failure := recovery_failure_of_acp_error err;
+      Claim.fails_as claim (recovery_failure_of_acp_error err);
       acp_error_to_core_error err
     in
     let close_session_best_effort sid =
@@ -3332,7 +3228,7 @@ let run_without_lifecycle
       let* () =
         if goal_images <> [] && not (Acp.capabilities entry.client).image_prompt
         then (
-          recovery_failure := Session_store.Pre_dispatch_failed;
+          Claim.fails_as claim Session_store.Pre_dispatch_failed;
           Error
             (Agent_core.Error.Provider
                (Llm_provider.Error.ProviderReportedError
@@ -3500,7 +3396,7 @@ let run_without_lifecycle
              | `Unsupported ->
                if is_gate_continuation
                then (
-                 recovery_failure := Session_store.Pre_dispatch_failed;
+                 Claim.fails_as claim Session_store.Pre_dispatch_failed;
                  Error
                    (Keeper_official_client_session_refusal.core_error
                       Keeper_official_client_session_refusal.Gate_continuation_unresumable))
@@ -3519,7 +3415,7 @@ let run_without_lifecycle
                then (
                  (* Gate continuation MUST bind strictly to its settled session;
                     never fall back to a fresh session and run effects there. *)
-                 recovery_failure := Session_store.Pre_dispatch_failed;
+                 Claim.fails_as claim Session_store.Pre_dispatch_failed;
                  Error
                    (Keeper_official_client_session_refusal.core_error
                       Keeper_official_client_session_refusal.Gate_continuation_unresumable))
@@ -3528,7 +3424,7 @@ let run_without_lifecycle
                  (* A resume failure followed by a fresh start is no
                     longer the turn's result. Adopt only the returned one. *)
                  Response.record response_clock returned_at;
-                 recovery_failure := recovery_failure_of_acp_error err;
+                 Claim.fails_as claim (recovery_failure_of_acp_error err);
                  Error (acp_error_to_core_error err))
                else (
                  (* Child restarted or prior session gone: open a clean session with
@@ -3569,7 +3465,7 @@ let run_without_lifecycle
         |> Result.map_error (fun over ->
           ignore (reduce_previous () : bool);
           let err = Acp.Message_over_client_limit over in
-          recovery_failure := recovery_failure_of_acp_error err;
+          Claim.fails_as claim (recovery_failure_of_acp_error err);
           acp_error_to_core_error err)
       in
       let position =
@@ -3602,25 +3498,9 @@ let run_without_lifecycle
           ~on_usage_report
           ~on_event
       in
+      let* () = Claim.mark_active claim ~session_id |> Result.map_error internal_error in
       let* () =
-        update_session "active transition" (fun expected ->
-          Session_store.mark_active
-            ~base_path
-            ~keeper_name
-            ~expected
-            ~session_id
-            ~updated_at:(Time_compat.now ()))
-        |> Result.map_error internal_error
-      in
-      let* () =
-        update_session "turn-starting transition" (fun expected ->
-          Session_store.mark_turn_starting
-            ~base_path
-            ~keeper_name
-            ~expected
-            ~session_id
-            ~updated_at:(Time_compat.now ()))
-        |> Result.map_error internal_error
+        Claim.mark_turn_starting claim ~session_id |> Result.map_error internal_error
       in
       let transmitted =
         if resumed then Host.Held_by_client_session
@@ -3631,7 +3511,7 @@ let run_without_lifecycle
         | Ok () -> Ok ()
         | Error error ->
           if not !input_started then on_input_never_sent ();
-          recovery_failure := Session_store.Pre_dispatch_failed;
+          Claim.fails_as claim Session_store.Pre_dispatch_failed;
           Error error
       in
       let record_input () =
@@ -3892,7 +3772,7 @@ let run_without_lifecycle
         let failure, core_err =
           classify_prompt_error ~is_gate_continuation ~activity_observed err
         in
-        recovery_failure := failure;
+        Claim.fails_as claim failure;
         Error core_err))
   in
   let pinned_tool_specs = List.map tool_spec dynamic_tools in
@@ -3906,7 +3786,7 @@ let run_without_lifecycle
       (match Atomic.get initialization with
        | Some (observed, at) when observed == err -> Response.record response_clock at
        | Some _ | None -> ());
-      recovery_failure := recovery_failure_of_acp_error err;
+      Claim.fails_as claim (recovery_failure_of_acp_error err);
       acp_error_to_core_error err
     in
     match Eio_context.get_root_switch_opt () with
@@ -3938,7 +3818,7 @@ let run_without_lifecycle
              Acp.create_isolated_workspace ~sw ~prefix:("keeper-" ^ keeper_name) ()
            | Keeper_acp_pool.Keeper_folder dir -> Ok dir)
           |> Result.map_error (fun err ->
-            recovery_failure := recovery_failure_of_acp_error err;
+            Claim.fails_as claim (recovery_failure_of_acp_error err);
             acp_error_to_core_error err)
         in
         let turn_slot = ref None in
@@ -4038,11 +3918,10 @@ let run_without_lifecycle
           Host.start_held_context ~turn_observation:prepared.turn_observation
             ?composed_context messages)
     in
-    Session_store.settle_holding ~held_context ~base_path ~keeper_name
-      ~expected:!session_state ~session_id ~turn_id ~updated_at:(Time_compat.now ())
+    Claim.settle ~holding:held_context claim ~session_id ~turn_id
   in
   let turn_result =
-    try
+    Claim.run claim (fun () ->
       match run_client () with
       | Error err -> Error err
       | Ok
@@ -4051,15 +3930,7 @@ let run_without_lifecycle
         ->
         let turn_id = provider_turn_identity ~session_id ~turn_count in
         let* () =
-          update_session "host-stop turn identity" (fun expected ->
-            Session_store.mark_turn_started
-              ~base_path
-              ~keeper_name
-              ~expected
-              ~session_id
-              ~turn_id
-              ~turn_count
-              ~updated_at:(Time_compat.now ()))
+          Claim.mark_turn_started claim ~session_id ~turn_id
           |> Result.map_error internal_error
         in
         let latency_ms =
@@ -4090,21 +3961,15 @@ let run_without_lifecycle
               ~hooks
               result.response
         in
-        recovery_failure := Session_store.State_persistence_failed;
         (* The same rule as a completed turn: a compaction the stopped prompt
            saw, or one masc cannot rule out, clears held_context. *)
         let compacted =
           Session.settlement_clears_held ~keeper_name ~session_id stopped_compaction
         in
-        let* settled =
-          settle ~session_id ~turn_id ~transmitted ~clear:compacted
-          |> Result.map_error (fun detail ->
-            internal_error ("ACP host-stop settlement failed: " ^ detail))
-        in
+        let* settled = settle ~session_id ~turn_id ~transmitted ~clear:compacted in
         if planned_fresh_rollover || force_fresh_retry
         then clear_rollover_marker ~base_path ~keeper_id:keeper_name;
-        session_state := settled;
-        on_session_settled settled;
+        Option.iter on_session_settled settled;
         (* Keep the tools of host-stopped turns in replay once accepted.
            These turns have no visible assistant text. *)
         (match projected with
@@ -4129,18 +3994,10 @@ let run_without_lifecycle
         let session_id = prompt_res.session_id in
         let turn_id = provider_turn_identity ~session_id ~turn_count in
         let* () =
-          update_session "turn identity transition" (fun expected ->
-            Session_store.mark_turn_started
-              ~base_path
-              ~keeper_name
-              ~expected
-              ~session_id
-              ~turn_id
-              ~turn_count
-              ~updated_at:(Time_compat.now ()))
+          Claim.mark_turn_started claim ~session_id ~turn_id
           |> Result.map_error internal_error
         in
-        recovery_failure := Session_store.Host_hook_failed;
+        Claim.fails_as claim Session_store.Host_hook_failed;
         let* () =
           match !terminal_error with
           | None -> Ok ()
@@ -4223,14 +4080,10 @@ let run_without_lifecycle
             ~hooks
             response
         in
-        recovery_failure := Session_store.State_persistence_failed;
         let* settled =
           settle ~session_id ~turn_id ~transmitted ~clear:(compacted || Option.is_some rollover)
-          |> Result.map_error (fun detail ->
-            internal_error ("ACP session settlement failed: " ^ detail))
         in
-        session_state := settled;
-        on_session_settled settled;
+        Option.iter on_session_settled settled;
         (* The host can still refuse the response after the vendor settled.
            Its resolution owns publication of this row and its compaction. *)
         (let usage_json =
@@ -4305,34 +4158,7 @@ let run_without_lifecycle
           ; runtime_observation = Some runtime_observation
           ; cooperative_boundary = None
           ; stop_reason = Completed { provider_turn_ordinal = hook_turn_count }
-          }
-    with
-    | Eio.Cancel.Cancelled _ as exn ->
-      let bt = Printexc.get_raw_backtrace () in
-      recovery_failure :=
-        (if Keeper_owner_signals.is_owner_cancel_reason exn
-         then Session_store.Owner_stopped_turn
-         else Session_store.Transport_interrupted);
-      ignore (Eio.Cancel.protect (fun () -> settle_failed_claim "ACP turn cancelled"));
-      Eio.Cancel.protect (fun () ->
-        Host.finish_raw_error ~keeper_name raw_trace_run (internal_error "ACP turn cancelled"));
-      Printexc.raise_with_backtrace exn bt
-    | exn when Keeper_owner_signals.is_owner_cancel_reason exn ->
-      let bt = Printexc.get_raw_backtrace () in
-      recovery_failure := Session_store.Owner_stopped_turn;
-      ignore (Eio.Cancel.protect (fun () -> settle_failed_claim "ACP turn stopped by owner"));
-      Eio.Cancel.protect (fun () ->
-        Host.finish_raw_error ~keeper_name raw_trace_run (internal_error "ACP turn stopped by owner"));
-      Printexc.raise_with_backtrace exn bt
-    | exn ->
-      let bt = Printexc.get_raw_backtrace () in
-      Llm_provider.Reserved_exn.reraise_if_reserved exn;
-      let detail = "ACP turn raised unexpected exception: " ^ Printexc.to_string exn in
-      recovery_failure := Session_store.Transport_interrupted;
-      ignore (Eio.Cancel.protect (fun () -> settle_failed_claim detail));
-      Eio.Cancel.protect (fun () ->
-        Host.finish_raw_error ~keeper_name raw_trace_run (internal_error detail));
-      Printexc.raise_with_backtrace exn bt
+          })
   in
   let turn_result =
     let* result = turn_result in
@@ -4343,24 +4169,9 @@ let run_without_lifecycle
   in
   match turn_result with
   | Ok result -> Ok (Host.finish_raw_success ~keeper_name raw_trace_run result)
-  | Error original_error ->
-    let original_detail = Agent_core.Error.to_string original_error in
-    let final_error =
-      match Eio.Cancel.protect (fun () -> settle_failed_claim original_detail) with
-      | Ok () ->
-        if local_fit.reduced && !recovery_failure = Session_store.Pre_dispatch_failed
-        then local_fit.released <- true;
-        original_error
-      | Error recovery_detail ->
-        internal_error
-          (Printf.sprintf
-             "ACP turn failed and recovery persistence also failed: original=%s recovery=%s"
-             original_detail
-             recovery_detail)
-    in
-    Eio.Cancel.protect (fun () ->
-      Host.finish_raw_error ~keeper_name raw_trace_run final_error);
-    Error final_error
+  | Error _ as failed ->
+    if local_fit.reduced && Claim.released_unsent claim then local_fit.released <- true;
+    failed
 ;;
 
 (* Named by what the refused attempt sent. A resumed session sent no range,
@@ -4546,7 +4357,8 @@ let run
        Keeper_context_overflow.retry
          ?on_memory_capacity_refusal
          ~on_memory_retry:(fun () ->
-           resolve_input_rejected_for_shrink_retry ~base_path ~keeper_name ~runtime_id ())
+           Claim.restart_after_size_refusal ~base_path ~keeper_name ~client_kind:Acp
+             ~runtime_id)
          ~starting_capacity:unbounded_start_capacity_bytes
          ~shrink_capacity:(fun ~capacity ~default_capacity ->
            match !sent_start_bytes with
@@ -4558,7 +4370,8 @@ let run
          ~shrink_admits_history:(fun ~capacity -> capacity > min_reserve_bytes)
          ~on_shrink_retry:
            (fun ~shrink_attempt ~previous_capacity ~capacity ->
-              resolve_input_rejected_for_shrink_retry ~base_path ~keeper_name ~runtime_id ();
+              Claim.restart_after_size_refusal ~base_path ~keeper_name ~client_kind:Acp
+                ~runtime_id;
               evict_keeper_for_workspace ~base_path ~keeper_name;
               force_fresh_retry := true;
               compact_once_for_overflow_with

@@ -30,8 +30,8 @@ let with_session f =
        f session)
 ;;
 
-let read session file =
-  match Fragments.read ~session_dir:session.Keeper_types.session_dir file with
+let read ?(from = 0) session file =
+  match Fragments.read ~session_dir:session.Keeper_types.session_dir ~from file with
   | Ok lines -> lines
   | Error detail -> fail detail
 ;;
@@ -136,29 +136,44 @@ not json at all
     (List.map text_of (Fragments.fragments_of_turn grouped (turn 4)))
 ;;
 
-(* A line from before lines named their turn belongs to no turn; a refused
-   line among those predates turn-named history and stops nothing. A refused
-   line after the first named one stops. *)
-let test_untagged_lines_belong_to_no_turn_and_refusals_count_from_the_first_named () =
+(* A line from before lines named their turn belongs to no turn. Each line
+   comes with the offset it starts at, the first refused one is told by it,
+   and a read that starts past a line does not meet it. A read that starts
+   inside a line is refused. *)
+let test_a_read_starts_at_the_line_it_is_given () =
   with_session
   @@ fun session ->
-  append_raw session Fragments.Main
-    {|{"ts_unix":1.0,"role":"user","content_blocks":[{"type":"text","text":"old"}]}
-not json at all
-|};
+  let untagged = {|{"ts_unix":1.0,"role":"user","content_blocks":[{"type":"text","text":"old"}]}|} in
+  let garbage = "not json at all" in
+  append_raw session Fragments.Main (untagged ^ "\n" ^ garbage ^ "\n");
   History.persist_message ~keeper_name ~turn_ref:(turn 1) ~source:Masc.Keeper_types_support.Direct_user session (message ~role:Types.User "new");
-  let lines = read session Fragments.Main in
-  (match lines with
-   | [ (1, Ok Fragments.Untagged); (2, Error (Fragments.Not_json _)); (3, Ok (Fragments.Fragment _)) ] -> ()
-   | _ -> failf "unexpected shape of %d lines" (List.length lines));
-  check bool "a refusal before the first named line stops nothing" true
-    (Option.is_none (Fragments.first_refused lines));
-  append_raw session Fragments.Main "{\"turn_ref\":\"trace#9\",\"kind\":\"riddle\",\"ts_unix\":2.0}\n";
-  let lines = read session Fragments.Main in
-  (match Fragments.first_refused lines with
-   | Some (4, Fragments.Malformed _) -> ()
-   | Some (line, error) -> failf "refused at %d: %s" line (Fragments.read_error_to_string error)
-   | None -> fail "a refused line after the first named one did not stop")
+  let garbage_at = String.length untagged + 1 in
+  let named_at = garbage_at + String.length garbage + 1 in
+  let shape lines =
+    List.map
+      (fun (offset, read) ->
+         ( offset
+         , match read with
+           | Ok (Fragments.Fragment fragment) -> text_of fragment
+           | Ok Fragments.Untagged -> "untagged"
+           | Error (Fragments.Not_json _ | Fragments.Malformed _ | Fragments.Message_rejected _) ->
+             "refused" ))
+      lines
+  in
+  let refused_at lines = Option.map fst (Fragments.first_refused lines) in
+  let whole = read session Fragments.Main in
+  check (list (pair int string)) "every line where it starts"
+    [ 0, "untagged"; garbage_at, "refused"; named_at, "new" ] (shape whole);
+  check (option int) "the refused line" (Some garbage_at) (refused_at whole);
+  let later = read ~from:named_at session Fragments.Main in
+  check (list (pair int string)) "the lines before are not read" [ named_at, "new" ] (shape later);
+  check (option int) "nor refused" None (refused_at later);
+  List.iter
+    (fun from ->
+       match Fragments.read ~session_dir:session.Keeper_types.session_dir ~from Fragments.Main with
+       | Error (_ : string) -> ()
+       | Ok lines -> failf "a read from byte %d, where no line starts, gave %d lines" from (List.length lines))
+    [ named_at + 1; 1_000_000 ]
 ;;
 
 (* A tagged line the decoder cannot name is refused, never untagged: a wrong
@@ -186,8 +201,7 @@ let test_a_tagged_line_that_cannot_be_named_is_refused () =
          | Ok Fragments.Untagged -> "untagged"
          | Error (Fragments.Malformed _) -> "malformed"
          | Error (Fragments.Message_rejected _) -> "message_rejected"
-         | Error (Fragments.Not_json _) -> "not_json"
-         | Error Fragments.Incomplete_line -> "incomplete")
+         | Error (Fragments.Not_json _) -> "not_json")
       lines
   in
   check (list string) "each line is named for what is wrong with it"
@@ -204,7 +218,7 @@ let test_a_torn_tail_is_not_a_line () =
   append_raw session Fragments.Main {|{"ts_unix":2.0,"turn_ref":"trace#2","ki|};
   let lines = read session Fragments.Main in
   (match lines with
-   | [ (1, Ok (Fragments.Fragment _)); (2, Error Fragments.Incomplete_line) ] -> ()
+   | [ (0, Ok (Fragments.Fragment _)) ] -> ()
    | _ -> failf "unexpected shape of %d lines" (List.length lines));
   check bool "the torn tail stops nothing" true (Option.is_none (Fragments.first_refused lines))
 ;;
@@ -303,8 +317,8 @@ let () =
             test_a_turns_fragments_come_back_by_its_turn_ref
         ; test_case "grouping once hands each turn what a scan per turn does" `Quick
             test_grouping_once_hands_each_turn_what_a_scan_per_turn_does
-        ; test_case "untagged lines belong to no turn; refusals count from the first named" `Quick
-            test_untagged_lines_belong_to_no_turn_and_refusals_count_from_the_first_named
+        ; test_case "a read starts at the line it is given" `Quick
+            test_a_read_starts_at_the_line_it_is_given
         ; test_case "a tagged line that cannot be named is refused" `Quick
             test_a_tagged_line_that_cannot_be_named_is_refused
         ; test_case "a torn tail is not a line" `Quick test_a_torn_tail_is_not_a_line

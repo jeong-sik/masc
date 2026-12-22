@@ -11,9 +11,16 @@
     one line per turn, which an official-client turn appends when it ends. The
     last ledger line of a session is that session's cursor.
 
-    A turn log line that does not decode or breaks the order, a ledger line
-    that does not decode, and a history line that cannot be read are refused,
-    never passed over. *)
+    The turn log is read from its end back to the turn that settles the
+    answer: the last one with an Agent Core save of the head or a counted
+    reset, or the resumed session's cursor. The history files are read from
+    where they ended when the first turn to carry opened. The lines before
+    change nothing and are not read, so a turn's start costs what the turns
+    since then left, not the Keeper's whole record.
+
+    A turn log line that is read and does not decode or breaks the order, a
+    ledger line that does not decode, and a history line that cannot be read
+    are refused, never passed over. *)
 
 (** Metadata key stamped on bridged [Agent_core.Types.message] values so
     stage-saved checkpoints never duplicate an already bridged turn. *)
@@ -66,7 +73,7 @@ type bridge_load_error =
   | Fragment_line_unreadable of
       { trace_id : string
       ; file : Keeper_turn_fragments.file
-      ; line : int
+      ; offset : int (** Where the line starts. *)
       ; error : Keeper_turn_fragments.read_error
       }
 
@@ -75,8 +82,8 @@ val bridge_load_error_to_string : bridge_load_error -> string
 (** The history lines of the closed turns of [trace_id] an official client
     answered since the last Agent Core save of the head or the last counted
     reset, excluding turns already stamped on [existing_messages]. An Agent
-    Core save is a closed turn the ledger does not name that completed or
-    whose [own] names messages. Read-only. *)
+    Core save is a closed turn the ledger does not name that completed,
+    rolled over or whose [own] names messages. Read-only. *)
 val uncheckpointed_official_turns
   :  base_path:string
   -> keeper_name:string
@@ -152,10 +159,10 @@ val record_client_turn
 (** The turns of [trace_id] closed after the last turn the session
     [(client_kind, runtime_id, session_id)] settled, rendered for that
     session. A turn is carried when an official client answered it, when it
-    closed [Completed] or [Stale_save], or when its [own] names messages: an
-    Agent Core turn that ended before its closing save is not. A counted reset
-    drops what came before it. [Ok None] when the session settled no turn in
-    the ledger or nothing follows its turn. Read-only. *)
+    closed [Completed], [Stale_save] or [Rolled_over], or when its [own] names
+    messages: an Agent Core turn that ended before its closing save is not. A
+    counted reset drops what came before it. [Ok None] when the session
+    settled no turn in the ledger or nothing follows its turn. Read-only. *)
 val intervening_context_for_official_resume
   :  base_path:string
   -> keeper_name:string

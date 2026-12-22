@@ -497,9 +497,9 @@ let event_queue_store =
 
 (* Preflight uses the production decoders for the per-Keeper turn log,
    Memory commit log, official-client turn fragments, and the Memory OS
-   sidecars beside the snapshot. An [Incomplete_line] is an append a crash
-   cut short. The next durable append trims it, so preflight skips it when
-   counting rows and refusals. *)
+   sidecars beside the snapshot. What follows a file's last line break is an
+   append a crash cut short. The next durable append trims it, so it counts
+   as no row and no refusal. *)
 (* Journals and checkpoint locks live beside these directories. Their names
    do not make them stores; inspect the entry itself without following links. *)
 let store_directories ?(include_metadata_owners = false) root =
@@ -651,27 +651,22 @@ let turn_fragment_store =
                     List.fold_left
                       (fun report file ->
                          let path = Keeper_turn_fragments.path ~session_dir file in
-                         match Keeper_turn_fragments.read ~session_dir file with
+                         match Keeper_turn_fragments.read ~session_dir ~from:0 file with
                          | Error detail ->
                            count_row report (Error (path ^ ": " ^ detail))
                          | Ok lines ->
                            List.fold_left
-                             (fun report (line, decoded) ->
+                             (fun report (offset, decoded) ->
                                 match decoded with
-                                | Ok _ -> count_row report (Ok ())
-                                | Error Keeper_turn_fragments.Incomplete_line ->
-                                  report
-                                | Error
-                                    (( Keeper_turn_fragments.Not_json _
-                                     | Keeper_turn_fragments.Malformed _
-                                     | Keeper_turn_fragments.Message_rejected _ ) as error) ->
+                                | Ok (_ : Keeper_turn_fragments.line) -> count_row report (Ok ())
+                                | Error error ->
                                   count_row
                                     report
                                     (Error
                                        (Printf.sprintf
-                                          "%s line %d: %s"
+                                          "%s line at %d: %s"
                                           path
-                                          line
+                                          offset
                                           (Keeper_turn_fragments.read_error_to_string
                                              error))))
                              report

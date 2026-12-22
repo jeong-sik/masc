@@ -1,10 +1,11 @@
-(** Every complete row of a private JSONL store, from the first or from a
-    given row, decoded.
+(** Every complete row of a private JSONL store, from the first, from a given
+    row or from the last one back, decoded.
 
     The file is read a window of rows at a time, each under the store's
-    lock ({!Fs_compat.read_private_jsonl_window_locked_result}). Rows
-    appended while the scan runs are seen, and nothing is held between
-    windows. Bytes after the last line break are not a row.
+    lock ({!Fs_compat.read_private_jsonl_window_locked_result}), and nothing
+    is held between windows. A scan ends with the window that reaches the last
+    complete row: rows appended before that read are seen, later ones are not.
+    Bytes after the last line break are not a row.
 
     The reader hands a [decode] for one row, with the byte offset it starts
     at, and folds what it returns. The scan decodes the rows in chunks: a
@@ -44,7 +45,7 @@ val max_chunk_bytes : int
 
 (** [f] gets [decode ~at row] for each row, in order. [rows_per_read] is how
     many rows one locked read takes. No file is no row. A file that goes
-    away after the first read is [Moved], not a scan that ended. *)
+    away between two windows is [Moved], not a scan that ended. *)
 val fold_decoded
   :  string
   -> rows_per_read:int
@@ -59,7 +60,9 @@ type ('acc, 'stop) step =
   | Stop of 'stop
 
 type ('acc, 'stop) folded =
-  | Reached_end of 'acc (** [f] had every row from the first one read. *)
+  | Reached_end of 'acc
+      (** [f] had every row from the first one read on; for a scan that goes
+          back, every row back to the file's first. *)
   | Stopped of 'stop
 
 type from_error =
@@ -91,6 +94,22 @@ val fold_from_decoded
   -> init:'acc
   -> f:('acc -> 'row -> ('acc, 'stop) step)
   -> (('acc, 'stop) folded, from_error) result
+
+(** The rows before [row_end], the last one first, back to the file's first
+    row or until [f] stops. A reader whose answer lies near the end reads that
+    far and no more. [row_end] is where the complete rows ended at an earlier
+    read, so rows appended since are not seen. [prefix] is the start of the
+    file at that read: every read checks it, and a file cut below [row_end] or
+    put in this one's place is [Moved]. *)
+val fold_back_decoded
+  :  string
+  -> prefix:string
+  -> row_end:int
+  -> rows_per_read:int
+  -> decode:(at:int -> string -> 'row)
+  -> init:'acc
+  -> f:('acc -> 'row -> ('acc, 'stop) step)
+  -> (('acc, 'stop) folded, error) result
 
 (** Every row decoded, in order, in the same chunks, for a reader that has
     its rows already and reads them all. The [int] is the row's key: an

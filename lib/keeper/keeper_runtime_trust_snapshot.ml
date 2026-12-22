@@ -4,79 +4,42 @@ open Keeper_runtime_trust_timeline
 module Trust_core = Keeper_runtime_trust_snapshot_core
 module Turn = Keeper_runtime_trust_turn
 
-(** Short-lived cache for [snapshot_json]. The result is expensive to compute
-    (tail-reads decision log, tool-call log, receipts, approval audit, and
-    pending approvals) and is requested repeatedly by dashboard renders. The
-    cache key includes runtime generation and last-turn timestamp so normal
-    keeper progress invalidates it automatically. *)
+(* Quote the variable-length fields independently and keep all the
+   timestamp bits. A replacement Keeper can have the same name, pause
+   state and last turn time as its predecessor. *)
+let cache_identity ~(config : Workspace.config) ~(meta : keeper_meta) =
+  Printf.sprintf "%S:%S:%S:%b:%d:%Lx"
+    config.base_path meta.name (Keeper_id.Trace_id.to_string meta.runtime.trace_id)
+    meta.paused meta.runtime.last_turn_id
+    (Int64.bits_of_float meta.runtime.usage.last_turn_ts)
+;;
+
 module Snapshot_cache = struct
-  type key =
-    { base_path : string
-    ; keeper_name : string
-    ; last_turn_ts : float
-    ; approval_queue_revision : int
-    }
-
-  (* [Hashtbl.Make] rather than the polymorphic table: [last_turn_ts] is a
-     float, and the generic hash of a float is not the tool for a cache whose
-     whole job is to notice that a keeper moved. Naming each field here is
-     also what states that all five take part in the key -- with the generic
-     table the compiler could see no field being read at all. *)
-  module Key = struct
-    type t = key
-
-    let equal left right =
-      String.equal left.base_path right.base_path
-      && String.equal left.keeper_name right.keeper_name
-      && Float.equal left.last_turn_ts right.last_turn_ts
-      && Int.equal left.approval_queue_revision right.approval_queue_revision
-    ;;
-
-    (* [Float.equal] treats -0. and 0. as equal and NaN as equal to itself;
-       [Hashtbl.hash] normalises both the same way, so equal keys hash alike. *)
-    let hash key =
-      Hashtbl.hash
-        ( key.base_path
-        , key.keeper_name
-        , key.last_turn_ts
-        , key.approval_queue_revision )
-    ;;
-  end
-
-  module Table = Hashtbl.Make (Key)
+  type key = string * int
 
   type entry =
     { value : Yojson.Safe.t
     ; expires_at : float
     }
 
-  let tbl : entry Table.t = Table.create 64
+  let tbl : (key, entry) Hashtbl.t = Hashtbl.create 64
   let mu = Stdlib.Mutex.create ()
   let ttl_sec = 0.5
   let max_size = 256
 
-  let clear_expired ~now =
-    let expired =
-      Table.fold (fun k e acc -> if e.expires_at <= now then k :: acc else acc) tbl []
-    in
-    List.iter (Table.remove tbl) expired
-
   let get ~now key =
     Stdlib.Mutex.protect mu (fun () ->
-        match Table.find_opt tbl key with
+        match Hashtbl.find_opt tbl key with
         | Some entry when entry.expires_at > now -> Some entry.value
         | _ -> None)
 
   let set ~now key value =
     Stdlib.Mutex.protect mu (fun () ->
-        clear_expired ~now;
-        if Table.length tbl >= max_size
-        then (
-          (* Cap memory: drop expired entries, and if still full clear the
-             whole table rather than keeping stale entries. *)
-          clear_expired ~now;
-          if Table.length tbl >= max_size then Table.clear tbl);
-        Table.replace tbl key { value; expires_at = now +. ttl_sec })
+        if Hashtbl.length tbl >= max_size && not (Hashtbl.mem tbl key) then (
+          Hashtbl.filter_map_inplace
+            (fun _ entry -> if entry.expires_at <= now then None else Some entry) tbl;
+          if Hashtbl.length tbl >= max_size then Hashtbl.clear tbl);
+        Hashtbl.replace tbl key { value; expires_at = now +. ttl_sec })
 end
 
 module Completion_contract_result = Keeper_completion_contract_result_label
@@ -311,12 +274,17 @@ let latest_decision_json ~(config : Workspace.config) ~(keeper_name : string) :
     None
 
 
-let latest_turn_id ~(registry_entry : Keeper_registry.registry_entry option)
+let latest_turn_id ~trace_id ~(registry_entry : Keeper_registry.registry_entry option)
     ~(turn : Turn.t) ~latest_tool_call =
   match turn.decision, turn.receipt with
   | Some _, _ | None, Some _ -> turn.turn_id
   | None, None ->
-    (match Option.bind latest_tool_call (json_int_opt_member "keeper_turn_id") with
+    let from_tool json =
+      if Turn.belongs_to_trace ~trace_id json
+      then Keeper_row_facts.turn_number "keeper_turn_id" json
+      else None
+    in
+    (match Option.bind latest_tool_call from_tool with
      | Some _ as id -> id
      | None ->
        match registry_entry with
@@ -904,7 +872,8 @@ let snapshot_json_of_raw ~(meta : keeper_meta) (raw : raw_snapshot) =
     ([ ("trace_id", `String (Keeper_id.Trace_id.to_string meta.runtime.trace_id))
      ; ( "turn_id"
        , match
-           latest_turn_id ~registry_entry:observations.registry_entry
+           latest_turn_id ~trace_id:(Keeper_id.Trace_id.to_string meta.runtime.trace_id)
+             ~registry_entry:observations.registry_entry
              ~turn:observations.turn ~latest_tool_call:observations.latest_tool_call
          with
          | Some turn_id -> `Int turn_id
@@ -963,15 +932,10 @@ let snapshot_json_inner ~(config : Workspace.config) ~(meta : keeper_meta) =
     ~config ~meta
 
 let snapshot_json ~(config : Workspace.config) ~(meta : keeper_meta) =
-  let cache_key =
-    { Snapshot_cache.base_path = config.base_path
-    ; keeper_name = meta.name
-    ; last_turn_ts = meta.runtime.usage.last_turn_ts
-    ; approval_queue_revision =
-        Keeper_approval_queue.store_revision_for_workspace
-          ~base_path:config.base_path
-    }
+  let approval_revision =
+    Keeper_approval_queue.store_revision_for_workspace ~base_path:config.base_path
   in
+  let cache_key = cache_identity ~config ~meta, approval_revision in
   let now = Time_compat.now () in
   match Snapshot_cache.get ~now cache_key with
   | Some value -> value

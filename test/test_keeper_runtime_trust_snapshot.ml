@@ -468,6 +468,65 @@ let test_old_trace_is_history () =
     (full |> member "latest_receipt" |> member "trace_id" |> to_string)
 ;;
 
+let test_ambiguous_trace_does_not_replace_review () =
+  let name = "trace-ambiguity" in
+  with_turn_sources name @@ fun config trace append observe ->
+  let decision markers =
+    Masc.Keeper_types_support.append_decision_record config name
+      (`Assoc (markers @ [ "event", `String "turn"; "ts_unix", `Float 2_000_000_000.
+        ; "turn_id", `Int 9; "terminal_reason", Masc.Keeper_turn_terminal.(to_json (success ())) ]))
+  in
+  append (effect_receipt ~trace ~turn:8 ~ended_at:"2026-06-01T00:00:08Z"
+    ~reason:"terminal_effect_failed" ~code:"held");
+  List.iter (fun markers ->
+    decision markers;
+    check_effect_turn ~turn:8 ~code:"held" (observe ()))
+    [ [ "trace_id", `String "retired"; "trace_id", `String "retired" ]
+    ; [ "trace_id", `Null ]; [ "trace_id", `String "" ] ]
+;;
+
+let test_tool_trace_fallback () =
+  let name = "tool-trace-fallback" in
+  with_turn_sources name @@ fun config trace _ observe ->
+  let module Log = Masc.Keeper_tool_call_log in
+  Log.reset_for_testing ();
+  Log.init ~base_path:config.base_path ();
+  Fun.protect ~finally:Log.reset_for_testing @@ fun () ->
+  let store = Option.get (Log.store ()) in
+  let check_turn source turn expected =
+    Dated_jsonl.append store
+      (`Assoc [ "keeper", `String name; "ts", `Float (1_700_000_000. +. float_of_int turn)
+              ; "trace_id", `String source; "keeper_turn_id", `Int turn
+              ; "tool", `String "fixture"; "disposition", `String "completed" ]);
+    let _, full = observe () in
+    Alcotest.(check (option int)) "a tool can supply its own trace's turn"
+      expected Yojson.Safe.Util.(full |> member "turn_id" |> to_int_option)
+  in
+  check_turn "retired" 7 None;
+  check_turn trace 8 (Some 8)
+;;
+
+let test_trust_cache ~compact () =
+  let name = if compact then "compact-same-name" else "full-same-name" in
+  with_turn_sources name @@ fun config trace append _ ->
+  let first = make_meta name in
+  let trace_id = Result.get_ok (Keeper_id.Trace_id.of_string "new-trace") in
+  let next = { first with runtime = { first.runtime with trace_id } } in
+  append (effect_receipt ~trace ~turn:7 ~ended_at:"2026-06-01T00:00:07Z"
+    ~reason:"terminal_effect_failed" ~code:"prior");
+  let read meta =
+    if compact then
+      (Operator_control_snapshot_trust.keeper_runtime_trust_observation
+         ~read_policy:Reuse ~config ~meta).json
+    else K.snapshot_json ~config ~meta
+  in
+  let open Yojson.Safe.Util in
+  let shown meta = read meta |> member "operator_disposition" |> to_string_option in
+  Alcotest.(check (option string)) "the first trace has an alert"
+    (Some "effect_review_required") (shown first);
+  Alcotest.(check (option string)) "the new trace cannot reuse that alert" None (shown next)
+;;
+
 let test_active_blocker_overrides_success_until_cleared () =
   Eio_main.run @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
@@ -1805,6 +1864,10 @@ let () =
         ; Alcotest.test_case "clock precision on legacy rows" `Quick test_precision_of_legacy_clock
         ; Alcotest.test_case "no decision from duplicate identity" `Quick test_ambiguous_receipt_turn
         ; Alcotest.test_case "a previous trace is history" `Quick test_old_trace_is_history
+        ; Alcotest.test_case "ambiguous trace is not legacy" `Quick test_ambiguous_trace_does_not_replace_review
+        ; Alcotest.test_case "tool fallback respects trace" `Quick test_tool_trace_fallback
+        ; Alcotest.test_case "detail cache isolates traces" `Quick (test_trust_cache ~compact:false)
+        ; Alcotest.test_case "compact cache isolates traces" `Quick (test_trust_cache ~compact:true)
         ; Alcotest.test_case "historical candidate evidence survives trust and compact projections"
             `Quick test_historical_runtime_observation_projections
         ; Alcotest.test_case "trust follows structured blocker state" `Quick

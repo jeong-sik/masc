@@ -1994,9 +1994,9 @@ context_max_entries = 1024
 operator_keepers = "admins"
 
 # ── Fusion 패널+심판 심의 ────────────────────────────────────────────
-# masc_fusion 도구의 out-of-band 심의 루프 설정. 이 seed 는 기본으로 켠다.
-# [fusion] 섹션이 없거나 enabled=false면 masc_fusion 호출은 게이트에서
-# Deny로 즉시 반환되고 모델을 호출하지 않는다.
+# 패치베이의 Fusion 모듈(`fusion:<프리셋>`)이 쓰는 설정. 이 seed 는 기본으로 켠다.
+# [fusion] 섹션이 없거나 enabled=false면 케이블이 부른 심의는 모델을 호출하지
+# 않고 거절된다.
 #
 # 패널/심판 모델 문자열은 위의 <provider>.<model> 런타임 id를 그대로 쓴다.
 # 패널은 하나 이상의 런타임으로 구성하고, 심판은 패널 답변을 종합한다.
@@ -2043,11 +2043,11 @@ answer. Respond with ONLY the requested JSON object, no prose and no code fences
 web_tools = false
 
 # ── JoJ-capable preset (judge-of-judges) ────────────────────────────────────
-# masc_fusion topology="judge_of_judges"는 preset에 1차 심판 >= 2명을 요구한다
+# judge_of_judges topology는 preset에 1차 심판 >= 2명을 요구한다
 # (fusion_orchestrator.run_judge_of_judges). trio는 단일 judge라 JoJ 호출이 항상
 # "requires >= 2 judges"로 fail-closed된다 → 키퍼가 JoJ topology를 쓸 수 없었다.
 # quorum은 서로 다른 렌즈(evidence/coverage)의 1차 심판 2명을 두고, meta judge(judge=)가
-# 두 종합을 재조정한다. 키퍼 사용: masc_fusion preset="quorum" topology="judge_of_judges".
+# 두 종합을 재조정한다.
 # No panel or judge runtime below needs a supports-structured-output
 # declaration: the wire carries no schema at all (fusion_judge.ml strips the
 # response format before dispatch), and the output contract lives in the
@@ -2119,8 +2119,7 @@ Respond with ONLY the requested JSON object, no prose and no code fences.
 # 비용/지연: LLM 호출 11회(panel 2 + 1차 심판 6 + stage meta 2 + 최종 meta 1).
 # 실행은 4단 순차 파이프라인(panel → 1차 심판 병렬 → stage meta 병렬 → 최종
 # meta, fusion_orchestrator run_staged_judge_of_judges)이며 각 단의 경과 시간은 관측된다.
-# 키퍼 사용: masc_fusion preset="council" topology="staged_judge_of_judges"
-# (judge_of_judges topology도 동일 preset으로 사용 가능 — 6 lens 병렬 후 meta).
+# judge_of_judges topology도 이 preset으로 돈다 — 6 lens 병렬 후 meta.
 [fusion.presets.council]
 panel = [
   "ollama_cloud.minimax-m3",

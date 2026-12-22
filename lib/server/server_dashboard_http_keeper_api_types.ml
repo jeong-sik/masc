@@ -29,7 +29,6 @@ let keeper_suffix_prompt_diff = "/prompt-diff"
 let keeper_suffix_cache_outcome = "/cache-outcome"
 let keeper_suffix_working_context = "/working-context"
 let keeper_suffix_file_changes = "/file-changes"
-let keeper_suffix_fusion = "/fusion"
 let keeper_suffix_operator_note = "/operator-note"
 
 let cache_key_string_segment value =
@@ -107,7 +106,6 @@ type keeper_post_route_kind =
   | Keeper_post_checkpoints
   | Keeper_post_directive
   | Keeper_post_paused_work
-  | Keeper_post_fusion
   | Keeper_post_operator_note
   | Keeper_post_unknown
 
@@ -139,7 +137,6 @@ let classify_keeper_post_route req_path =
     else if ends_with keeper_suffix_directive then Keeper_post_directive
     else if ends_with keeper_suffix_operator_note then Keeper_post_operator_note
     else if ends_with keeper_suffix_paused_work then Keeper_post_paused_work
-    else if ends_with keeper_suffix_fusion then Keeper_post_fusion
     else Keeper_post_unknown
 
 let keeper_path_ends_with req_path suffix =

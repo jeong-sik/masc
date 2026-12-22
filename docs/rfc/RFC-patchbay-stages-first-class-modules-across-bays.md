@@ -443,7 +443,6 @@ modules = ["keeper:na"]
 - Fusion 생산자는 케이블이 부른 심의가 끝날 때 낸다(`Patchbay_fusion_host`, §2.4).
   - 심판이 답을 내면 `out.settled`, 답 없이 끝나면 `out.degraded` 를 울린다.
   - 출처는 `fusion:<slug>`, 주제는 심의를 부른 사건의 주제다. 포인터는 `Fusion_run_ref` 하나이고 낸 주체는 없다.
-  - Keeper 가 `masc_fusion` 으로 부른 심의는 사건을 내지 않는다. 그 결과는 Board 글과 깨움으로 간다.
 - 예약 생산자는 `masc.keeper_wake` 예약 가운데 `delivery = "patchbay"` 인 회차가 도래할 때 낸다(`Patchbay_runtime.schedule_tick`).
   - 출처는 `schedule:<id>`, 사실은 `Schedule_tick { keeper_name; message }` 다. `out.tick` 과 `out.all` 이 울린다.
   - 사건 id 는 `schedule-tick-<occurrence_id>`, 주제는 회차 id 다. 포인터는 `Schedule_occurrence_ref` 하나다.

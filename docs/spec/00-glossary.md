@@ -3010,10 +3010,8 @@ status: reference
      경로는 operation 기록이 보존되어 있을 때 유효하며, 보존 기간 만료 등으로 기록 부재 시 원문 복원은 불가).
   2. 비동기 컴포지션 완료(`Composition_completed`): 성공 시에는 중복 적재를 막기 위해 본문을 비우고,
      실패나 취소 상세가 480 바이트를 초과하면 `request_id`와 함께 침묵 절단을 방지한다.
-  3. Fusion 심판 완료(`Fusion_completed`): 결과 메시지를 480 바이트 상한으로 자르되, 싱크가 증거
-     게시글을 작성하여 `board_post_id`가 존재하는 경우에 한해 `masc_fusion_status` 조회 경로와
-     `run_id`를 덧붙인다. `board_post_id`가 빈 문자열(`""`)인 종단 실패나 취소의 경우, 영속 증거가
-     없으므로 헛된 조회를 막기 위해 조회 안내를 덧붙이지 않는다.
+  3. Fusion 심판 완료(`Fusion_completed`): 결과 메시지를 480 바이트 상한으로 자른다. 싱크가
+     증거 게시글을 작성했으면 그 게시글(`board_post_id`)이 행의 글 ID다.
   → [Keeper_world_observation](../../lib/keeper/keeper_world_observation.ml) ·
   [Prompt_names](../../lib/prompt_registry/prompt_names.mli) ·
   [Keeper prompt](../../config/prompts/keeper.md)

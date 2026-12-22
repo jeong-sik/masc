@@ -122,7 +122,7 @@ Keeper 가 `Execute` 를 `run_in_background` 로 불러 `gh run watch <id>` 나 
 | 대가 | 막는 곳이 둘이에요(아래). 일정 행에는 요청 레코드가 없는데 대기는 레코드가 있어야 해서, 요청 레코드를 대기를 시작할 때부터 누가 갖는지 정해야 해요. 서버가 재시작하면 끝나지 않은 요청에 영수증을 써 주는 길(`deliver_unfinished_runs`)과 레코드를 정리하는 길도 생산자마다 따로 있어요. |
 | 위험 | 영수증 형식과 `request_id` 의 의미가 바뀌면 실행 기록 `v3` 에 닿아요. 그러면 fresh state 가 또 필요할 수 있어요(구현 뒤: `v3` 는 바뀌지 않았어요. 아래 [사실]). |
 
-**[사실]** `Keeper_msg_async` 는 Execute 전용이 아니에요. 요청 레코드가 생산자의 맥락(`request_context`)을 들고(`lib/keeper/keeper_msg_async.mli:51-53`), `lib/fusion/fusion_tool.ml:226` 이 `submit_with_request_id` 로 Execute 이외의 생산자로 이미 쓰고 있어요. `poll` 과 `cancel` 은 무엇이 요청을 만들었는지 보지 않아요(`lib/keeper/keeper_execute_background.ml:76-78` 주석).
+**[사실]** `Keeper_msg_async` 는 Execute 에 묶여 있지 않아요. 요청 레코드가 생산자의 맥락(`request_context`)을 들고 있고, `poll` 과 `cancel` 은 무엇이 요청을 만들었는지 보지 않아요(`lib/keeper/keeper_msg_async.mli`).
 
 **[사실]** 막는 곳은 둘이에요.
 1. `lib/keeper/keeper_tool_receipt_wait.ml:45-49` 의 `waitable` 이 요청 레코드에서 `Keeper_execute_background.request_arguments` 를 읽어 `None` 이면 「This request is not a background Execute run.」으로 거절해요. 레코드가 아예 없으면(`Absent`) 「No background run of this Keeper has this request_id.」예요.

@@ -432,24 +432,6 @@ val handle_masc_schedule_with_outcome
   -> unit
   -> Keeper_tool_execution.t
 
-(** [handle_masc_fusion_with_outcome] is the in-process handler for the
-    [masc_fusion] out-of-band panel+judge deliberation tool.  It loads the
-    [fusion] policy from runtime.toml and delegates durable async submission to
-    {!Fusion_tool.handle}. The common async lifecycle mints the run id.
-
-    Resolves the server ROOT switch + net from {!Eio_context} (the
-    deliberation must outlive the keeper turn, so the turn-scoped switch is
-    NOT used).  When the root switch or net is unavailable it returns an
-    explicit typed failure (no silent no-op). *)
-val handle_masc_fusion_with_outcome
-  :  config:Workspace.config
-  -> meta:keeper_meta
-  -> ?gate_context:(unit -> Keeper_gate.causal_context)
-  -> ?continuation_channel:Keeper_continuation_channel.t
-  -> args:Yojson.Safe.t
-  -> unit
-  -> Keeper_tool_execution.t
-
 (** [handle_masc_file_with_outcome] is the in-process
     handler for the provider Files tool [masc_file_list]: it
     resolves the server root switch + net from {!Eio_context} and the API key
@@ -464,35 +446,6 @@ val handle_masc_file_with_outcome
   -> name:string
   -> unit
   -> Keeper_tool_execution.t
-
-(** [fusion_status_json] projects the calling keeper's
-    fusion runs to the masc_fusion_status tool's JSON string. With an empty
-    [run_id] it lists every tracked run owned by [keeper]
-    ([{ ok; count; runs }]); with a non-empty [run_id] it returns the owned
-    single run ([{ ok; found; run }]) or a not-found envelope
-    ([{ ok; found = false; run_id; status = "not_found" }]). A run owned by a
-    different keeper is reported as not found. Each run's status is rendered as
-    ["running"], ["completed"] (ok), or ["failed"] (denied / sink-failed /
-    aborted). Pure over [registry] so tests can pass an isolated
-    [Fusion_run_registry.create ()]. *)
-val fusion_status_json
-  :  registry:Fusion_run_registry.t
-  -> keeper:string
-  -> run_id:string
-  -> string
-
-(** in-process handler for the [masc_fusion_status]
-    read-only tool. Parses the optional [run_id] argument and projects the
-    process-wide [Fusion_run_registry.global], scoped
-    to [meta.name]. Explicit run lookup also returns original durable Board
-    evidence and separate Keeper decisions, even when the registry entry is
-    not retained. *)
-val handle_masc_fusion_status
-  :  config:Workspace.config
-  -> meta:Keeper_meta_contract.keeper_meta
-  -> args:Yojson.Safe.t
-  -> unit
-  -> string
 
 (** [handle_analyze_image_with_outcome].
     Accepts exactly one stored [artifact] or sandbox [path]. A path is read

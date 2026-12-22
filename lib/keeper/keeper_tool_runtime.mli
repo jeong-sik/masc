@@ -23,7 +23,7 @@ type context =
   ; mcp_session_id : string option
   ; continuation_channel : Keeper_continuation_channel.t option
     (** Originating connector conversation of the current turn;
-        lets async tools (masc_fusion) route completion wakes back. *)
+        lets async tools route completion wakes back. *)
   ; principal : Outside_text_writer.principal option
     (** Whom the turn works for, fixed when the turn opened
         ({!Keeper_turn_principal}) and given to the tool bundle the turn

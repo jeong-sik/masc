@@ -45,12 +45,10 @@ let classify ~command_writers (descriptor : D.t) input =
   | D.Tool_artifact_draft -> Fixed (V.artifact_draft input)
   | D.Tool_artifact_publish -> known L.Posts_elsewhere nothing
   | D.Tool_skill_publish | D.Tool_skill_update | D.Tool_memory_retract
-  | D.Tool_memory_write | D.Tool_constitution_write | D.Tool_constitution_remove
-  | D.Tool_masc_fusion_decision ->
+  | D.Tool_memory_write | D.Tool_constitution_write | D.Tool_constitution_remove ->
     known L.Persists nothing
   | D.Tool_workspace_memory_read | D.Tool_memory_search | D.Tool_memory_select
-  | D.Tool_constitution_read | D.Tool_wiki_search | D.Tool_wiki_read
-  | D.Tool_masc_fusion_status ->
+  | D.Tool_constitution_read | D.Tool_wiki_search | D.Tool_wiki_read ->
     known L.Within unknown
   (* Each message of a thread read carries its writer. *)
   | D.Tool_surface_read -> known L.Within At_handler
@@ -90,8 +88,6 @@ let classify ~command_writers (descriptor : D.t) input =
   (* The awaited call's writers. *)
   | D.Tool_receipt_wait -> known L.Within At_handler
   | D.Tool_masc_keeper_dispatch -> Fixed (V.keeper name)
-  (* The panel's answer comes back later as a Board post. *)
-  | D.Tool_masc_fusion_dispatch -> known L.Sends_to_network nothing
   | D.Tool_masc_file_dispatch -> Fixed (V.file name)
   | D.Tool_masc_wiki_dispatch -> Fixed (V.wiki name)
   | D.Tool_analyze_image | D.Tool_read_image -> Fixed (V.image_read input)

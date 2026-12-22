@@ -1783,10 +1783,6 @@ let test_handle_request_tools_list () =
     true
     (List.mem "masc_keeper_msg" names);
   Alcotest.(check bool)
-    "omits masc_fusion_status (keeper-internal, RFC-0266)"
-    false
-    (List.mem "masc_fusion_status" names);
-  Alcotest.(check bool)
     "removed experiment_start absent from list"
     false
     (List.mem "experiment_start" names);
@@ -3773,7 +3769,7 @@ let test_handle_request_routes_task_methods_to_the_store () =
   let owner = { Masc.Mcp_task_store.workspace = base_path; agent_name = "test-operator" } in
   let task =
     match
-      Masc.Mcp_task_store.create ~base_path ~owner ~tool_name:"masc_fusion"
+      Masc.Mcp_task_store.create ~base_path ~owner ~tool_name:"masc_keeper_msg"
         ~now:"2026-12-01T00:00:00Z"
     with
     | Ok task -> task

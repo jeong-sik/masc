@@ -4,8 +4,11 @@
  (name masc_dashboard)
  (public_name masc.dashboard)
  (wrapped false)
+ (private_modules dashboard_execute_captures)
  (flags :standard -open Masc -w +33)
  (libraries
+  masc.byte_ring
+  masc.string_util
   masc.sample_rank
   masc.sse_wire
   masc.shared_types

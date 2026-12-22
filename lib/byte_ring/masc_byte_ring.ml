@@ -30,6 +30,17 @@ let contents t =
 (* Cursor plus one retained span is always less than two capacities. *)
 let wrap n cap = if n < cap then n else n - cap
 
+let keep_suffix t ~max_bytes ~skip =
+  if max_bytes < 0 then invalid_arg "Masc_byte_ring.keep_suffix: negative limit";
+  let cap = Bytes.length t.data in
+  let rec first offset =
+    if offset < t.length && skip (Bytes.get t.data (wrap (t.start + offset) cap))
+    then first (offset + 1)
+    else offset in
+  let drop = first (max 0 (t.length - max_bytes)) in
+  t.length <- t.length - drop;
+  t.start <- if t.length = 0 then 0 else wrap (t.start + drop) cap
+
 let append t ~limit src ~pos ~len =
   if limit < 0 || limit > Sys.max_string_length then
     invalid_arg "Masc_byte_ring.append: invalid limit";

@@ -87,15 +87,9 @@ let requests =
   Alcotest.list
     (Alcotest.testable (fun ppf r -> Format.pp_print_string ppf (shown r)) ( = ))
 
-let connects ?call service way_in : Models_request.t list =
-  [
-    Settings
-      (Write
-         {
-           expected_revision = "r1";
-           changes = Connect { target = Of_service { service; way_in }; call };
-         });
-  ]
+let connects ?(on = "r1") ?call ?(along = []) service way_in : Models_request.t list =
+  let account = { target = Of_service { service; way_in }; call } in
+  [ Settings (Write { expected_revision = on; changes = Connect { account; along } }) ]
 
 let refused refusals = told (Models_store.answered (Ok (Refused refusals)))
 
@@ -120,11 +114,10 @@ let connected ?settings ~service name ~orders store =
   Alcotest.check requests "the settings are read" [ Settings Read ] sent;
   read settings store
 
-let steps_of name =
-  let is_it (o : order) = String.equal o.name name in
-  List.map
-    (fun (s : step) -> s.spec)
-    (List.find is_it Fixture.settings.orders).steps
+let order name =
+  List.find (fun (o : order) -> String.equal o.name name) Fixture.settings.orders
+
+let steps_of name = List.map (fun (s : step) -> s.spec) (order name).steps
 
 (* {1 Connecting} *)
 
@@ -190,6 +183,65 @@ let test_a_service_no_order_calls () =
         (Some deepseek_model)
         (Option.map Models_items.model_of (Models_choice.current settings choice))
   | _ -> Alcotest.fail "the list of models is open for the default order"
+
+(* Nothing is connected, and two Keepers wait for a model. *)
+let test_the_first_account () =
+  let waiting (k : keeper) = List.mem k.name [ "planner"; "novelist" ] in
+  let blank =
+    { Fixture.blank with keepers = List.filter waiting Fixture.settings.keepers }
+  in
+  let store, sent = press (letters "claude" @ [ enter ]) (looking blank) in
+  let first =
+    {
+      service = "claude-code";
+      model = "claude-opus-5-6";
+      effort = Some Effort_high;
+      thinking = None;
+      accounts = None;
+      request = [];
+    }
+  in
+  let along =
+    [
+      Set_order { order = "main"; steps = [ first ]; max_context = None };
+      Setting (Set_default { order = "main" });
+      Assign { keepers = [ "novelist" ]; order = None };
+    ]
+  in
+  Alcotest.check requests "the first order goes along, for every Keeper"
+    (connects "claude-code" Own_login ~along)
+    sent;
+  let had_one =
+    let store, sent = Models_store.answered (Ok Revision_conflict) store in
+    Alcotest.check requests "when the settings moved on they are read" [ Settings Read ] sent;
+    snd (read { blank with revision = "r3"; orders = Fixture.settings.orders } store)
+  in
+  Alcotest.check requests "and an order that is there by then stays as it is"
+    (connects "claude-code" Own_login ~on:"r3")
+    had_one;
+  let name = "claude-code" in
+  let settings =
+    let main = order "main" in
+    let step = { (List.hd main.steps) with spec = first; calls = [] } in
+    let without_accounts (s : service) =
+      if String.equal s.name name then Some { s with accounts = [] } else None
+    in
+    Fixture.with_account ~service:name name
+      {
+        blank with
+        default_order = Some "main";
+        orders = [ { main with steps = [ step ] } ];
+        services = List.filter_map without_accounts Fixture.settings.services;
+      }
+  in
+  let store, sent = connected ~settings ~service:name name ~orders:[ "main" ] store in
+  Alcotest.check requests "the model is asked, on the new account"
+    [ Ask { attempt = 1; steps = [ { first with accounts = Some [ name ] } ] } ]
+    sent;
+  Alcotest.(check bool) "and the window says that there is an order now" true
+    (match (checked store).since with
+     | Connected { began; _ } -> began
+     | Asked_for | Got_into -> false)
 
 let test_a_key () =
   let store, sent = pick "openrouter" in
@@ -610,7 +662,14 @@ let test_a_server_of_ones_own () =
   let store, sent = press (typed @ [ enter ]) window in
   let target = At_address { address; key = None; label } in
   Alcotest.check requests "an address and a name connect it"
-    [ Settings (Write { expected_revision = "r1"; changes = Connect { target; call = None } }) ]
+    [
+      Settings
+        (Write
+           {
+             expected_revision = "r1";
+             changes = Connect { account = { target; call = None }; along = [] };
+           });
+    ]
     sent;
   let settings = with_a_server label in
   let store, sent = connected ~settings ~service:label label ~orders:[] store in
@@ -653,6 +712,7 @@ let () =
         [
           case "a login that is here" test_a_login_that_is_here;
           case "a service no order calls" test_a_service_no_order_calls;
+          case "the first one there is" test_the_first_account;
           case "a key" test_a_key;
           case "a server of one's own" test_a_server_of_ones_own;
           case "a client with one login" test_a_client_with_one_login;

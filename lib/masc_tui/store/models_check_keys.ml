@@ -16,18 +16,17 @@ let and_stops (binding : Models_binding.t) =
 (* The list of models, on the one that suits the new account. *)
 let put_in settings (check : Models_check.t) (purpose : Models_choice.purpose) =
   let choice = Models_choice.start settings purpose in
-  let service =
-    match check.about with
-    | Account name -> Option.map fst (Models_words.account_named settings name)
-    | Order _ | Step _ -> None
-  in
   let choice =
-    match check.since, service with
-    | Connected { suggested = Some suggested; _ }, Some service ->
-        Models_choice.suggest settings ~service:service.name suggested choice
-    | Connected { suggested = None; _ }, Some service ->
-        Models_choice.look_at settings ~service:service.name choice
-    | (Connected { suggested = Some _ | None; _ } | Asked_for | Got_into), (Some _ | None) ->
+    match check.since, check.about with
+    | Connected { suggested = None; _ }, Account account ->
+        Models_choice.look_at settings ~account choice
+    | Connected { suggested = Some suggested; _ }, Account account ->
+        Option.fold ~none:choice
+          ~some:(fun ((service : service), _) ->
+            Models_choice.suggest settings ~service:service.name suggested choice)
+          (Models_words.account_named settings account)
+    | Connected { suggested = Some _ | None; _ }, (Order _ | Step _)
+    | (Asked_for | Got_into), (Order _ | Step _ | Account _) ->
         choice
   in
   show (Models_panel.Model choice)

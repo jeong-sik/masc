@@ -95,10 +95,11 @@ let test_what_is_missing_names_its_field () =
     (read ~found:[ found "ENVIRONMENT" ] ~services:[])
     "found[0].variable"
 
-let is_sent says ?call target expected =
+let is_sent says ?call ?(along = []) target expected =
+  let changes = Connect { account = { target; call }; along } in
   Alcotest.(check bool) says true
     (Yojson.Safe.equal
-       (Yojson.Safe.sort (body ~expected_revision:"r1" (Connect { target; call })))
+       (Yojson.Safe.sort (body ~expected_revision:"r1" changes))
        (Yojson.Safe.sort (json expected)))
 
 let test_an_account_is_sent () =
@@ -122,31 +123,54 @@ let test_an_account_is_sent () =
     ~call:{ order = "main"; model = "glm-5.4"; effort = Some Effort_high }
     (by (Variable "ZAI_API_KEY"))
     {|{"expected_revision":"r1","service":"glm-coding","with":{"variable":"ZAI_API_KEY"},
-       "call":{"order":"main","model":"glm-5.4","effort":"high"}}|}
+       "call":{"order":"main","model":"glm-5.4","effort":"high"}}|};
+  is_sent "or what is changed once it is there"
+    ~along:[ Setting (Set_default { order = "main" }) ]
+    (by (Variable "ZAI_API_KEY"))
+    {|{"expected_revision":"r1",
+       "accounts":[{"service":"glm-coding","with":{"variable":"ZAI_API_KEY"}}],
+       "changes":[{"change":"set_default","order":"main"}]}|}
 
 let test_an_account_was_connected () =
-  let connect =
-    Connect { target = Of_service { service = "glm-coding"; way_in = Own_login }; call = None }
+  let connect along =
+    let target = Of_service { service = "glm-coding"; way_in = Own_login } in
+    Connect { account = { target; call = None }; along }
   in
   let saved = {|{"ok":true,"revision":"r2","undo":[],"warnings":[]}|} in
-  let connected =
-    {|{"ok":true,"revision":"r2","undo":[],"warnings":[],"account":"glm-coding",
-       "orders":["main"],"jobs":["verifier_exact"],"seats":["reads_images"]}|}
+  let account =
+    {|"account":"glm-coding","orders":["main"],"jobs":["verifier_exact"],
+      "seats":["reads_images"]|}
+  in
+  let alone =
+    Printf.sprintf {|{"ok":true,"revision":"r2","undo":[],"warnings":[],%s}|} account
+  in
+  let with_changes accounts =
+    Printf.sprintf {|{"ok":true,"revision":"r2","undo":null,"warnings":[],"accounts":[%s]}|}
+      (String.concat "," accounts)
   in
   let read changes text = Wire_models_answer.decode_saved changes (json text) in
+  let says_who (answer : (Wire_models_answer.answer, string) result) =
+    match answer with
+    | Ok (Saved { connected = Some { account; places }; _ }) ->
+        account = "glm-coding"
+        && places
+           = {
+               orders = [ "main" ];
+               jobs = [ "verifier_exact" ];
+               seats = [ Reads_images ];
+             }
+    | Ok (Saved { connected = None; _ } | Refused _ | Revision_conflict) | Error _ -> false
+  in
+  let along = [ Setting (Set_default { order = "main" }) ] in
+  let entry = Printf.sprintf {|{%s,"models":null}|} account in
   Alcotest.(check bool) "it says what calls the account from now on" true
-    (match read connect connected with
-     | Ok (Saved { connected = Some { account; places }; _ }) ->
-         account = "glm-coding"
-         && places
-            = {
-                orders = [ "main" ];
-                jobs = [ "verifier_exact" ];
-                seats = [ Reads_images ];
-              }
-     | Ok (Saved { connected = None; _ } | Refused _ | Revision_conflict) | Error _ -> false);
+    (says_who (read (connect []) alone));
+  Alcotest.(check bool) "in a list when more was changed" true
+    (says_who (read (connect along) (with_changes [ entry ])));
+  Alcotest.(check bool) "which has the account that was asked for, and no other" true
+    (Result.is_error (read (connect along) (with_changes [ entry; entry ])));
   Alcotest.(check bool) "an answer that names no account is not one" true
-    (Result.is_error (read connect saved));
+    (Result.is_error (read (connect []) saved));
   Alcotest.(check bool) "and a change of the settings connects nothing" true
     (match read (Edit []) saved with
      | Ok (Saved { connected; _ }) -> connected = None

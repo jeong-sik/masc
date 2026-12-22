@@ -104,7 +104,9 @@ type connection = {
 type changes =
   | Edit of change list
   | Undo of undo
-  | Connect of connection
+  | Connect of { account : connection; along : change list }
+      (** [along] is made once the account is there, in the same save: the first
+          order, while there is none. *)
 
 val path : changes -> string
 val steps_json : spec list -> Yojson.Safe.t

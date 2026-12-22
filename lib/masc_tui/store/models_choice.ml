@@ -218,16 +218,7 @@ let suggest settings ~service ({ model; effort } : Wire_model_connections.sugges
   in
   on_model settings ~service ~model { t with manner }
 
-let look_at settings ~service t =
-  let is_its item =
-    let its =
-      match item with
-      | Line line -> service_of line
-      | More { service; _ } -> service
-    in
-    String.equal its.name service
-  in
-  on settings is_its t
+let look_at settings ~account = on settings (is_account account)
 
 let move settings by t =
   { t with cursor = clamp ~last:(List.length (items settings t) - 1) (t.cursor + by) }

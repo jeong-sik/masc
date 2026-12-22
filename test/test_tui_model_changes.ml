@@ -209,22 +209,24 @@ let test_the_server_reads_every_change () =
 
 (* {1 Accounts} *)
 
-let connections : (Sent.connection * Connection.request) list =
+let accounts : (Sent.connection * Connection.account) list =
   let row name =
     match Runtime_model_services.find (Runtime_service.of_name name) with
     | Some row -> row
     | None -> failf "the server does not connect %s" name
   in
-  let read ?call target : Connection.request = { expected_revision = "r1"; target; call } in
   let into service (way_in : Sent.way_in) (as_read : Connection.way_in) :
-      Sent.connection * Connection.request =
+      Sent.connection * Connection.account =
     ( { target = Of_service { service; way_in }; call = None }
-    , read (Service { row = row service; way_in = as_read; label = None }) )
+    , {
+        target = Service { row = row service; way_in = as_read; label = None };
+        call = None;
+      } )
   in
-  let at key : Sent.connection * Connection.request =
+  let at key : Sent.connection * Connection.account =
     let address = "http://127.0.0.1:8000" and label = "Lab" in
     ( { target = At_address { address; key; label }; call = None }
-    , read (Own_server { address; key; label }) )
+    , { target = Own_server { address; key; label }; call = None } )
   in
   [
     into "claude-code" Own_login Own_login;
@@ -237,23 +239,28 @@ let connections : (Sent.connection * Connection.request) list =
         target = Of_service { service = "codex"; way_in = Own_login };
         call = Some { order = "main"; model = "gpt-6.2-sol"; effort = Some Effort_high };
       }
-    , read
-        ~call:{ order = "main"; model = "gpt-6.2-sol"; effort = Some High }
-        (Service { row = row "codex"; way_in = Own_login; label = None }) );
+    , {
+        target = Service { row = row "codex"; way_in = Own_login; label = None };
+        call = Some { order = "main"; model = "gpt-6.2-sol"; effort = Some High };
+      } );
     at None;
     at (Some "not-a-real-key");
   ]
 
 let test_the_server_reads_every_connection () =
+  let reads (sent : Sent.changes) (wanted : Connection.wanted) =
+    let body = Yojson.Safe.to_string (Sent.body ~expected_revision:"r1" sent) in
+    let meant : Connection.request = { expected_revision = "r1"; wanted } in
+    match Connection.request_of_body body with
+    | Ok request -> check bool body true (request = meant)
+    | Error reason -> failf "the server cannot read %s: %s" body reason
+  in
+  let along, changes = List.split changes in
   List.iter
-    (fun (connection, meant) ->
-      let body =
-        Yojson.Safe.to_string (Sent.body ~expected_revision:"r1" (Connect connection))
-      in
-      match Connection.request_of_body body with
-      | Ok request -> check bool body true (request = meant)
-      | Error reason -> failf "the server cannot read %s: %s" body reason)
-    connections
+    (fun ((account : Sent.connection), (meant : Connection.account)) ->
+      reads (Connect { account; along = [] }) (One meant);
+      reads (Connect { account; along }) (Several { accounts = [ meant ]; changes }))
+    accounts
 
 let test_the_server_reads_which_login_goes () =
   let read ~service ~login =

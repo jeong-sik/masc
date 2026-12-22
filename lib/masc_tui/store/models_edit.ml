@@ -259,6 +259,14 @@ let new_order (settings : Wire_models.t) name spec =
       | [] -> for_everybody settings name
       | _ :: _ -> [])
 
+let plain ~service ({ model; effort } : Wire_model_connections.suggestion) : spec =
+  { service; model; effort; thinking = None; accounts = None; request = [] }
+
+let begun_with (settings : Wire_models.t) spec =
+  match settings.orders with
+  | [] -> new_order settings first_order spec
+  | _ :: _ -> []
+
 let put_keepers settings keepers order =
   let moves_default = moves_default settings keepers in
   let default = if moves_default then Some order else settings.default_order in

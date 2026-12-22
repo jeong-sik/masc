@@ -210,7 +210,7 @@ let first_return ~now settings =
 
 type landed =
   | Changed of Models_edit.t
-  | Joined of Models_save.joining * Wire_models_answer.connected
+  | Joined of Models_save.joining * Models_save.joined
 
 (* The save whose settings these are, when they are. *)
 let landed (before : Models_save.t) (after : Models_save.t) =
@@ -218,17 +218,17 @@ let landed (before : Models_save.t) (after : Models_save.t) =
   | Settling { on; _ }, Settling { on = still; _ } when String.equal on still -> None
   | Settling { action = Change edit; _ }, (Quiet | Sending _ | Rereading _ | Settling _ | Stopped _) ->
       Some (Changed edit)
-  | ( Settling { action = Connect joining; connected = Some connected; _ }
+  | ( Settling { action = Connect joining; joined = Some joined; _ }
     , (Quiet | Sending _ | Rereading _ | Settling _ | Stopped _) ) ->
-      Some (Joined (joining, connected))
-  | ( ( Settling { action = Connect _; connected = None; _ }
+      Some (Joined (joining, joined))
+  | ( ( Settling { action = Connect _; joined = None; _ }
       | Settling { action = Take_back | Read_file; _ }
       | Quiet | Sending _ | Rereading _ | Stopped _ )
     , (Quiet | Sending _ | Rereading _ | Settling _ | Stopped _) ) ->
       None
 
 let joined settings ({ suggested; _ } : Models_save.joining)
-    ({ account; places } : Wire_models_answer.connected) t =
+    ({ account; places; began } : Models_save.joined) t =
   let t =
     match Models_words.account_named settings account with
     | None -> t
@@ -236,7 +236,7 @@ let joined settings ({ suggested; _ } : Models_save.joining)
   in
   match t.panel with
   | Some _ -> (t, [])
-  | None -> try_out (Connected { suggested; places }) (Account account) t
+  | None -> try_out (Connected { suggested; places; began }) (Account account) t
 
 let arrived ~now ~observed_at settings t =
   let panel =
@@ -261,8 +261,8 @@ let arrived ~now ~observed_at settings t =
   | Some (Changed edit) ->
       let row = Models_rows.of_edit settings edit in
       (Option.fold ~none:t ~some:(fun row -> stand_on row t) row, requests)
-  | Some (Joined (joining, connected)) ->
-      let t, asks = joined settings joining connected t in
+  | Some (Joined (joining, account)) ->
+      let t, asks = joined settings joining account t in
       (t, requests @ asks)
 
 let failed failure t =

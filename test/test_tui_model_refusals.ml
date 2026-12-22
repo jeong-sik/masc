@@ -4,6 +4,7 @@
 open Alcotest
 module Answer = Masc_tui_protocol.Wire_models_answer
 module Check = Masc_tui_protocol.Wire_model_check
+module Connection = Server_model_connection
 module Edit = Runtime_models_edit
 module Effort = Llm_provider.Reasoning_effort
 module Schema = Runtime_schema
@@ -162,6 +163,37 @@ let test_every_refusal_of_a_save () =
     (declined "read it again" ~code:Server_refusal.Code.Revision_conflict ~fields:[]
      = Revision_conflict)
 
+(* {1 Connections} *)
+
+(* [None] is what the screen says in the server's own words. *)
+let why_not_connected : Connection.refusal -> Answer.refusal option = function
+  | Login_not_finished -> Some Login_not_finished
+  | Not_on_this_computer missing -> Some (Not_on_this_computer { missing })
+  | Not_a_key -> Some Not_a_key
+  | Key_refused -> Some Key_refused
+  | Not_a_model_server detail -> Some (Not_a_model_server { detail })
+  | Unfit _ | Unavailable _ -> None
+
+let test_every_refusal_of_a_connection () =
+  List.iter
+    (fun (refusal : Connection.refusal) ->
+      let ({ code; message; fields; _ } : Server_refusal.t) =
+        Server_model_answer.not_connected (Refused refusal)
+      in
+      let read = Answer.decode_declined (Server_refusal.json ?code ~fields message) in
+      match why_not_connected refusal with
+      | Some why -> check bool message true (read = Ok (Refused [ why ]))
+      | None -> check bool message true (Result.is_error read))
+    [
+      Login_not_finished;
+      Not_on_this_computer "A_KEY";
+      Not_a_key;
+      Key_refused;
+      Not_a_model_server "it answered with a web page";
+      Unfit "it takes no key";
+      Unavailable "the network is not up yet";
+    ]
+
 (* {1 Checks} *)
 
 let file =
@@ -243,5 +275,6 @@ let () =
   run "Tui_model_refusals"
     [
       ("a save", [ case "every refusal" test_every_refusal_of_a_save ]);
+      ("a connection", [ case "every refusal" test_every_refusal_of_a_connection ]);
       ("a check", [ case "the steps nobody is asked for" test_the_steps_nobody_is_asked_for ]);
     ]

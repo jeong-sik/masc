@@ -64,7 +64,11 @@ type target =
 
 type first_call = { order : string; model : string; effort : effort option }
 type connection = { target : target; call : first_call option }
-type changes = Edit of change list | Undo of undo | Connect of connection
+
+type changes =
+  | Edit of change list
+  | Undo of undo
+  | Connect of { account : connection; along : change list }
 
 let path = function
   | Edit _ | Undo _ -> "/api/v1/runtime/models"
@@ -238,11 +242,17 @@ let first_call_json ({ order; model; effort } : first_call) =
       given "effort" effort_json effort;
     ]
 
+let connection_fields { target; call } =
+  target_fields target @ [ given "call" first_call_json call ]
+
 let body ~expected_revision changes =
+  let changed changes = always "changes" (`List (List.map change_json changes)) in
   let what =
     match changes with
-    | Edit changes -> [ always "changes" (`List (List.map change_json changes)) ]
+    | Edit changes -> [ changed changes ]
     | Undo undo -> [ always "changes" (`List undo) ]
-    | Connect { target; call } -> target_fields target @ [ given "call" first_call_json call ]
+    | Connect { account; along = [] } -> connection_fields account
+    | Connect { account; along = _ :: _ as along } ->
+        [ always "accounts" (`List [ fields (connection_fields account) ]); changed along ]
   in
   fields (always "expected_revision" (text expected_revision) :: what)

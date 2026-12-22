@@ -19,9 +19,17 @@ type joining = {
   connection : Wire_models_write.connection;
   label : string;  (** Of what is connected, as the window called it. *)
   suggested : Wire_model_connections.suggestion option;
-      (** What to call on it while nothing does. *)
+      (** What to call on it while nothing does. The first order is made of it
+          in the same save, while there is none. *)
 }
 (** An account to connect. *)
+
+type joined = {
+  account : string;
+  places : places;
+  began : bool;  (** The first order was made with it. *)
+}
+(** An account that was connected, and what calls it. *)
 
 type action =
   | Change of Models_edit.t
@@ -54,7 +62,7 @@ type progress =
       action : action;
       on : string;
       saved_as : string;
-      connected : connected option;  (** The account a [Connect] made. *)
+      joined : joined option;  (** The account a [Connect] made. *)
     }  (** Saved. The settings that have it are being read. *)
   | Stopped of { action : action; why : why }
 

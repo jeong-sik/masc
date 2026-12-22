@@ -34,10 +34,16 @@ let title settings (check : Models_check.t) =
 let calm says : Models_sentence.t = { urgent = false; says }
 
 (* Whatever calls the new account now. *)
-let called_by ({ orders; jobs; seats } : Wire_models_answer.places) =
+let called_by ~began ({ orders; jobs; seats } : Wire_models_answer.places) =
   let orders =
     match orders with
     | [] -> []
+    | _ :: _ when began ->
+        [
+          Models_sentence.calm
+            ~ko:"첫 순서를 만들었습니다. 모든 Keeper가 이 순서를 씁니다."
+            ~en:"Made the first order with it. Every Keeper goes by that one.";
+        ]
     | _ :: _ ->
         let names = Models_words.joined orders in
         [
@@ -83,7 +89,8 @@ let not_called settings check =
 let about settings (check : Models_check.t) =
   let uses =
     match check.since with
-    | Connected { places; _ } -> called_by places @ not_called settings check
+    | Connected { places; began; _ } ->
+        called_by ~began places @ not_called settings check
     | Asked_for | Got_into -> []
   in
   let went =

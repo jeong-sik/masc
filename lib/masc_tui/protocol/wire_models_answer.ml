@@ -190,13 +190,22 @@ let refusal json =
       Ok (Invalid { message })
   | other -> Error (Printf.sprintf "refusals: unknown code %S" other)
 
+let account json =
+  let* account = required_string_field json "account" in
+  let* places = places json in
+  Ok { account; places }
+
 let connected changes json =
   match changes with
   | Edit _ | Undo _ -> Ok None
-  | Connect _ ->
-      let* account = required_string_field json "account" in
-      let* places = places json in
-      Ok (Some { account; places })
+  | Connect { along = []; _ } -> Result.map Option.some (account json)
+  | Connect { along = _ :: _; _ } -> (
+      let* items = required_list_field json "accounts" in
+      let* accounts = decode_list "accounts" account items in
+      match accounts with
+      | [ account ] -> Ok (Some account)
+      | [] | _ :: _ :: _ ->
+          Error (Printf.sprintf "accounts: %d instead of one" (List.length accounts)))
 
 let decode_saved changes json =
   let* revision = required_string_field json "revision" in

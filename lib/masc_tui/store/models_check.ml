@@ -9,6 +9,7 @@ type since =
   | Connected of {
       suggested : Wire_model_connections.suggestion option;
       places : Wire_models_answer.places;
+      began : bool;
     }
   | Got_into
 
@@ -47,6 +48,22 @@ let of_step settings (at : Models_edit.at) =
       | [] -> [ step.spec ]
       | _ :: _ as each -> each)
 
+(* A model of the service that a step could call. A server on a computer of one's
+   own has what was put there, which the catalog does not know. *)
+let first_usable (service : service) : Wire_model_connections.suggestion option =
+  let is_there (offer : offer) =
+    match service.billing with
+    | Local -> offer.described
+    | Subscription | Api_key -> true
+  in
+  let usable (offer : offer) =
+    offer.takes_tools && Option.is_some offer.window && is_there offer
+  in
+  Option.map
+    (fun (offer : offer) : Wire_model_connections.suggestion ->
+      { model = offer.model; effort = None })
+    (List.find_opt usable service.offers)
+
 (* The first step that calls the account. While none does, it is asked with a
    model a step could call. *)
 let of_account settings suggested name =
@@ -60,27 +77,12 @@ let of_account settings suggested name =
       match Models_words.account_named settings name with
       | None -> []
       | Some (service, _) ->
-          let usable (offer : offer) = offer.takes_tools && Option.is_some offer.window in
-          let model : Wire_model_connections.suggestion option =
-            match suggested with
-            | Some _ -> suggested
-            | None ->
-                Option.map
-                  (fun (offer : offer) : Wire_model_connections.suggestion ->
-                    { model = offer.model; effort = None })
-                  (List.find_opt usable service.offers)
+          let model =
+            match suggested with Some _ -> suggested | None -> first_usable service
           in
           Option.to_list
             (Option.map
-               (fun ({ model; effort } : Wire_model_connections.suggestion) : spec ->
-                 {
-                   service = service.name;
-                   model;
-                   effort;
-                   thinking = None;
-                   accounts = Some [ name ];
-                   request = [];
-                 })
+               (fun model -> alone name (Models_edit.plain ~service:service.name model))
                model))
 
 let specs settings since = function

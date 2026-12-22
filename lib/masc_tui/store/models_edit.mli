@@ -81,6 +81,13 @@ val first_order : string
 (** What the first order is called. The settings that come with MASC call theirs
     the same. *)
 
+val plain : service:string -> Wire_model_connections.suggestion -> spec
+(** A step that says no more than which model and how hard it reasons. *)
+
+val begun_with : Wire_models.t -> spec -> change list
+(** Makes the first order of this step, for every Keeper. Nothing where there is
+    an order. *)
+
 val changes : Wire_models.t -> t -> (change list, obstacle) result
 (** Every key of a step that the change does not name goes back as it was
     read. [Ok []] when there is nothing to save, such as moving the first step

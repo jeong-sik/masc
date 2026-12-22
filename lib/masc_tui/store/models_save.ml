@@ -8,6 +8,7 @@ type joining = {
   suggested : Wire_model_connections.suggestion option;
 }
 
+type joined = { account : string; places : places; began : bool }
 type action = Change of Models_edit.t | Connect of joining | Take_back | Read_file
 
 type why =
@@ -33,7 +34,7 @@ type progress =
       action : action;
       on : string;
       saved_as : string;
-      connected : connected option;
+      joined : joined option;
     }
   | Stopped of { action : action; why : why }
 
@@ -60,6 +61,22 @@ let send ~expected_revision sent t =
   ( { t with progress = Sending sent; said = None },
     [ Write { expected_revision; changes = sent.changes } ] )
 
+(* What is changed along with the account. The settings can have moved on since
+   the window was read, so they are looked at when it is sent. *)
+let along settings ({ connection; suggested; _ } : joining) =
+  match connection.target, suggested with
+  | Of_service { service; _ }, Some model ->
+      Models_edit.begun_with settings (Models_edit.plain ~service model)
+  | Of_service _, None | At_address _, (Some _ | None) -> []
+
+let joined (changes : Wire_models_write.changes) ({ account; places } : connected) =
+  let began =
+    match changes with
+    | Connect { along = _ :: _; _ } -> true
+    | Connect { along = []; _ } | Edit _ | Undo _ -> false
+  in
+  { account; places; began }
+
 let rec start (settings : Wire_models.t) action t =
   let on = settings.revision in
   match action, settings.changed_revision with
@@ -70,11 +87,12 @@ let rec start (settings : Wire_models.t) action t =
       in
       send ~expected_revision { action; changes = Edit []; on; says } t
   | (Change _ | Connect _ | Take_back), Some _ -> (stop action File_changed t, [])
-  | Connect { connection; label; _ }, None ->
+  | Connect ({ connection; label; _ } as joining), None ->
+      let changes : Wire_models_write.changes =
+        Connect { account = connection; along = along settings joining }
+      in
       let says = Models_says.connected label in
-      send ~expected_revision:on
-        { action; changes = Connect connection; on; says }
-        t
+      send ~expected_revision:on { action; changes; on; says } t
   | Take_back, None -> (
       match t.undo with
       | None -> next settings t
@@ -159,7 +177,7 @@ let passing_over settings refusals = function
 let answered settings answer t =
   match t.progress with
   | Quiet | Rereading _ | Settling _ | Stopped _ -> (t, [])
-  | Sending { action; on; says; _ } as sending -> (
+  | Sending { action; changes; on; says } as sending -> (
       match answer with
       | Ok (Saved { revision; undo; warnings; connected }) ->
           let took_back =
@@ -170,7 +188,14 @@ let answered settings answer t =
           let t =
             {
               t with
-              progress = Settling { action; on; saved_as = revision; connected };
+              progress =
+                Settling
+                  {
+                    action;
+                    on;
+                    saved_as = revision;
+                    joined = Option.map (joined changes) connected;
+                  };
               undo =
                 Option.map
                   (fun changes -> { changes; again = took_back; left = revision })

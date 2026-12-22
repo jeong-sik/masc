@@ -572,12 +572,13 @@ Six 1st-class sub-tabs (`[` / `]`, and Left Navigation Sidebar `b`):
    `a` lists what can be connected: first the logins, keys and model servers
    that are on this computer already, which `Enter` connects, and then every
    service. A client's login opens in the window, or the window names the
-   command that signs in. A key is pasted there. When no order calls the service
-   yet, the window asks where to put it. The new account is asked for one short
-   answer right away. The window says what came of it and what calls the account
-   now, and `u` takes the connection back. A login that was made here stays on
-   this computer when its account is taken out: `a` lists it again, and `Ctrl+D`
-   on it removes it.
+   command that signs in. A key is pasted there. The first account makes the
+   first order too, and every Keeper goes by it. Later, when no order calls the
+   service yet, the window asks where to put it. The new account is asked for one
+   short answer right away. The window says what came of it and what calls the
+   account now, and `u` takes the connection back. A login that was made here
+   stays on this computer when its account is taken out: `a` lists it again, and
+   `Ctrl+D` on it removes it.
 
    The screen reads `Query.modelSettings` and `Query.modelConnections`, and
    writes under `/api/v1/runtime/models`, for operators only.

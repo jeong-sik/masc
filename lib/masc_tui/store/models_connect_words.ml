@@ -61,18 +61,25 @@ let callers (settings : Wire_models.t) service =
     (fun (order : order) -> if List.exists calls order.steps then Some order.name else None)
     settings.orders
 
-let will_be_called (settings : Wire_models.t) service =
-  match callers settings service, settings.orders with
-  | (_ :: _ as orders), _ ->
+let will_be_called (settings : Wire_models.t) suggested service =
+  match callers settings service, settings.orders, suggested with
+  | (_ :: _ as orders), _, _ ->
       Say.make
         ~ko:(Models_words.joined orders ^ " 순서가 이 계정도 부르게 됩니다.")
         ~en:
           (Printf.sprintf "After this, %s will call it too."
              (String.concat ", " (List.map (Printf.sprintf "“%s”") orders)))
-  | [], [] ->
+  | [], [], Some model ->
+      let model = Models_words.model (Models_edit.plain ~service model) in
+      Say.make
+        ~ko:
+          (Printf.sprintf "첫 순서를 %s 모델로 만듭니다. 모든 Keeper가 이 순서를 씁니다." model.ko)
+        ~en:
+          (Printf.sprintf "%s starts the first order, and every Keeper goes by it." model.en)
+  | [], [], None ->
       Say.make ~ko:"연결한 뒤에 이 계정으로 첫 순서를 만듭니다."
         ~en:"After this you make the first order with it."
-  | [], _ :: _ ->
+  | [], _ :: _, _ ->
       Say.make ~ko:"이 서비스를 부르는 순서가 아직 없습니다. 연결한 뒤 순서에 넣으세요."
         ~en:"No order calls this service yet. Put it in one after this."
 
@@ -86,9 +93,16 @@ let service_of = function
   | Known (Listed { name; _ }) -> Some name
   | Own_server _ -> None
 
+let suggested_by : next -> Wire_model_connections.suggestion option = function
+  | Joins { suggested; _ } | Signs_in { suggested; _ }
+  | Enters { into = New { suggested; _ }; _ } ->
+      suggested
+  | Enters { into = Again _; _ } | Page _ | Not_here _ | Only_one _ | Already_here -> None
+
 let about settings item (next : next) =
   let called () =
-    Option.to_list (Option.map (will_be_called settings) (service_of item))
+    Option.to_list
+      (Option.map (will_be_called settings (suggested_by next)) (service_of item))
     @ same_login settings item
   in
   match next with

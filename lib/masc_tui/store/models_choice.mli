@@ -49,9 +49,8 @@ val suggest :
   Wire_models.t -> service:string -> Wire_model_connections.suggestion -> t -> t
 (** Puts the cursor on the model, with its effort. *)
 
-val look_at : Wire_models.t -> service:string -> t -> t
-(** Puts the cursor on the first line of the service: a model, or what finds
-    more of them. *)
+val look_at : Wire_models.t -> account:string -> t -> t
+(** Puts the cursor on what asks the server of the account for its models. *)
 
 val items : Wire_models.t -> t -> item list
 

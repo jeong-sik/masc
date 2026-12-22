@@ -168,7 +168,7 @@ let keepers_json
      Without this cap, 9+ keepers doing concurrent file I/O + JSON
      construction can cause memory spikes during dashboard refresh. *)
   let keeper_runtime_trust_observation, read_approval_queue =
-    Operator_control_snapshot_trust.fleet_readers ~profile_snapshot ~read_policy ~config
+    Operator_control_snapshot_trust.fleet_readers ~keeper_names:names ~profile_snapshot ~read_policy ~config
   in
   let n = List.length names in
   let results = Array.make n Keeper_gone in

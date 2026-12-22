@@ -100,6 +100,10 @@ val save :
     checks approval rules and Fusion wiring of an enabled patch and writes with
     {!Patchbay_toml.save_atomic}.
 
+    If the existing patch has approval rules, a replacement must mention
+    [outside_text]. An explicit empty array clears all rules. The same
+    check applies when repairing a patch whose wiring cannot be read.
+
     With [Nothing], any stored file under the id refuses the save, a file
     that does not parse included. With [Whatever_is_stored], only an
     [Operator] overwrites a stored file that does not parse. When [toml]

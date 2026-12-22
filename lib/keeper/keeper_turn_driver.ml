@@ -261,7 +261,7 @@ type person_turn =
   }
 
 (* A person's Keeper turn that a Slack guest of its owner opened (RFC
-   a-slack-guest-speaks-in-the-keepers-chat-queue §3.4). It is that Keeper's
+   connector-requests-and-human-approval §3.4). It is that Keeper's
    turn in every way but three: it asks for its accounts as the guest's turn,
    a reading it makes asks the same way, and its principal is nobody. *)
 type person_guest_turn =

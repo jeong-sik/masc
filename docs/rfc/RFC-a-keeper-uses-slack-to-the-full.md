@@ -135,7 +135,7 @@ Slack 문서에서 에이전트 앱이 받고, 보내고, 그리고, 올리고, 
 | Slack 쓰는 법을 담은 스킬 | `slack-keeper`(#60348). Slack 턴은 스킬 이름을 듣는다 | K1 |
 | Slack 도구의 늦은 실림 | `keeper_surface_react` 빼고 모두 도구 검색을 거친다 | K1 |
 | LLM 이 쓴 메시지의 링크 펼침 | 끄지 않는다 | S1(#60317) |
-| masc 손님(계정 없는 Slack 사람)의 도구 | 손님 턴은 Keeper 도구를 쓴다 | 범위 밖(RFC `a-slack-guest-speaks-in-the-keepers-chat-queue`) |
+| masc 손님(계정 없는 Slack 사람)의 도구 | 손님 턴은 Keeper 도구를 쓴다 | 범위 밖(RFC `connector-requests-and-human-approval`) |
 
 ## 3. 설계
 
@@ -247,7 +247,7 @@ masc 는 이모지 이름을 그대로 넘기고 「✅ 면 승인」 같은 분
 - 더하는 것: Slack Connect 가 가린 파일은 `files.info` 로 다시 읽는다.
 - 더하는 것: `keeper_surface_read mode=thread` 가 메시지마다 파일 id·이름·크기와 반응을 같이 준다. Keeper 는 그중 하나를 골라 읽을 수 있다. 내용은 이 턴의 주인이 올린 파일만 준다(§3.12 F2).
 - **손님 파일**(사용자, 12-17 「읽을 수 있으면 읽어야지」): 두 가지를 같이 한다.
-  - 손님 말은 Keeper 턴이 되고(RFC `a-slack-guest-speaks-in-the-keepers-chat-queue`), 손님이 올린 파일도 도구가 있는 그 턴에 들어간다. 그 RFC §3.8 이 받아들인 값이다.
+  - 손님 말은 Keeper 턴이 되고(RFC `connector-requests-and-human-approval`), 손님이 올린 파일도 도구가 있는 그 턴에 들어간다. 그 RFC §3.8 이 받아들인 값이다.
   - 도구가 있는 주인 턴에는 손님 파일 내용을 넣지 않는다. 이름·종류·크기 한 줄만 넘긴다. 주인 턴이 스레드를 읽을 때 손님 파일이 프롬프트 주입 통로가 되지 않는다.
   - 이것은 누가 올린 파일인지 알아야 한다. 지금 `Attachment_store.can_keeper_read`(`lib/attachment_store/attachment_store.mli:354`)는 Keeper 단위로만 가린다. 첨부 참조에 올린 사람이 손님인지를 담는다.
 

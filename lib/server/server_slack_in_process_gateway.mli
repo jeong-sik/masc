@@ -14,7 +14,7 @@
        Before it keeps anything, the writer passes the sender gate
        ({!Server_slack_sender_gate}). A guest of the Keeper is admitted as
        its owner is, to the same chat queue, and its turn joins the thread
-       as the owner's does (RFC a-slack-guest-speaks-in-the-keepers-chat-queue
+       as the owner's does (RFC connector-requests-and-human-approval
        §3.1). A fork never takes a guest's message: it waits for the
        Keeper's turn. A reply that mentions no bot, in a thread the Keeper
        has not joined, is ambient whoever writes it, and the ambient lane

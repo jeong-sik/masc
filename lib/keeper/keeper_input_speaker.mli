@@ -28,7 +28,7 @@ type external_speaker =
     verified. [Owner] is what a request without a connector speaker, a sender
     Keeper or an agent session is, not an authentication fact. [Guest] is a
     chat account the Keeper's owner granted guest access, judged so when the
-    turn opened (RFC a-slack-guest-speaks-in-the-keepers-chat-queue §3.2);
+    turn opened (RFC connector-requests-and-human-approval §3.2);
     every other chat speaker is [External]. *)
 type person =
   | Owner

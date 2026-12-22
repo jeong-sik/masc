@@ -311,8 +311,10 @@ let compare_continuation_channel
                           (Option.compare String.compare l.sender_team_id
                              r.sender_team_id)
                           (fun () ->
-                             Option.compare String.compare l.direct_messages_team_id
-                               r.direct_messages_team_id)))))
+                             compare_chain
+                               (Option.compare String.compare l.direct_messages_team_id
+                                  r.direct_messages_team_id)
+                               (fun () -> Option.compare String.compare l.registration r.registration))))))
   | ( Keeper_continuation_channel.Telegram l
     , Keeper_continuation_channel.Telegram r ) ->
     compare_chain

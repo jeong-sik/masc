@@ -300,14 +300,14 @@ let input_speaker_of_request ~chat_writer payload =
        ~channel_user_name:payload.channel_user_name)
 
 (* Who wrote an operation's chat message, read from the zone once for the
-   turn that runs it (RFC a-slack-guest-speaks-in-the-keepers-chat-queue
+   turn that runs it (RFC connector-requests-and-human-approval
    §3.2). A source that does not decode is the error its payload would
    give. *)
 let operation_chat_writer ~keeper_name (operation : Keeper_chat_operation.t) =
   Keeper_chat_operation_payload.source_of_json operation.source
   |> Result.map (fun (source : Keeper_chat_operation_payload.decoded_source) ->
     source.continuation_channel,
-    Keeper_chat_writer.of_route ~keeper_name (Some source.continuation_channel))
+    Keeper_chat_writer.for_queued_turn ~keeper_name source.continuation_channel)
 
 let combined_turn_instructions ~turn_instructions ~surface_context =
   let ctx_text =
@@ -4475,7 +4475,7 @@ module For_testing = struct
     let* chat_writer =
       Keeper_chat_operation_payload.source_of_json source
       |> Result.map (fun (decoded : Keeper_chat_operation_payload.decoded_source) ->
-        Keeper_chat_writer.of_route ~keeper_name (Some decoded.continuation_channel))
+        Keeper_chat_writer.for_queued_turn ~keeper_name decoded.continuation_channel)
     in
     operation_payload_of_json
       ~connector_source:(base_path, clock)

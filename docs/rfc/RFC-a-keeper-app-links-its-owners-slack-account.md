@@ -1,16 +1,18 @@
 ---
 rfc: "a-keeper-app-links-its-owners-slack-account"
 title: "로그인 앱이 없는 워크스페이스의 Slack 계정은 대시보드가 준 코드를 Keeper 앱 DM 으로 보내 연결한다"
-status: Draft
+status: Superseded
 created: 2026-12-17
-updated: 2026-12-18
+updated: 2026-12-22
 author: claude
 supersedes: []
-superseded_by: null
-related: ["a-keeper-has-its-own-slack-app", "a-slack-guest-speaks-in-the-keepers-chat-queue", "sign-in-after-rbac"]
+superseded_by: "connector-requests-and-human-approval"
+related: ["a-keeper-has-its-own-slack-app", "connector-requests-and-human-approval", "sign-in-after-rbac"]
 ---
 
 # 로그인 앱이 없는 워크스페이스의 Slack 계정은 대시보드가 준 코드를 Keeper 앱 DM 으로 보내 연결한다
+
+> 2026-12-22. 이 문서는 기존 Slack 계정 연결 절차의 기록이다. Keeper 앱 주인 등록은 [채널 요청과 사람 승인](RFC-connector-requests-and-human-approval.md) §2의 첫 OAuth 연결로 정한다. DM 코드로 주인을 정하지 않는다. 초대 코드는 주인이 발급한 대화 초대에만 쓴다.
 
 - 코드 기준: main `45c23eca394`. 이슈 #60427.
 - **정한 것**: 계정을 무엇으로 확인하나(D1), 코드가 어느 쪽으로 가나(D2), 코드의 수명과 묶임(D3), 속는 경우(D4), 연결 기록(D5), 하지 않는 것(§4).

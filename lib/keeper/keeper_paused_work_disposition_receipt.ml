@@ -214,6 +214,18 @@ let to_yojson receipt =
       [ "source_terminal", source_terminal_operation_to_yojson operation ]
 ;;
 
+let public_yojson receipt =
+  let json = to_yojson receipt in
+  match receipt.operation with
+  | Resume_owner -> json
+  | Transfer_owner _ ->
+    json
+    |> Keeper_event_queue_public.project_at [ "transfer"; "source" ]
+    |> Keeper_continuation_channel.public_yojson_at [ "transfer"; "continuation_binding"; "channel" ]
+  | Ack_source_terminal _ ->
+    Keeper_event_queue_public.project_at [ "source_terminal"; "source" ] json
+;;
+
 let sorted fields =
   List.sort (fun (left, _) (right, _) -> String.compare left right) fields
 ;;

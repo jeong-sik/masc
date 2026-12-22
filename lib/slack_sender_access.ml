@@ -184,6 +184,27 @@ let decide environment ~keeper ~sender_team_id ~sender_user_id ~place =
      | Ok trusted -> judge trusted ~keeper ~sender_team_id ~sender_user_id ~place)
 ;;
 
+(* The grant id is unique, including across revocation and re-invitation.
+   A receipt is a comparison value only. Admission is always read afresh. *)
+let invitation_receipt ~keeper grant =
+  let data =
+    Yojson.Safe.to_string
+      (`List [ `String "masc.slack.invitation.v1"; `String keeper
+             ; `String (Authz_types.Slack_guest_grant_id.to_string grant) ])
+  in
+  Agent_core_sha256.(digest_string data |> to_hex)
+;;
+
+let same_invitation ~keeper registration decision =
+  match registration, decision with
+  | None, _ -> true
+  | Some expected, Guest { grant; _ } ->
+    String.equal expected (invitation_receipt ~keeper grant)
+  | Some _,
+    (Linked_and_allowed _ | Linked_not_allowed _ | Guest_refused _
+    | Not_linked | Links_not_in_force | No_access_environment | Zone_uncertain _) -> false
+;;
+
 type givers =
   | No_one_grants
   | Granters of Authz_types.Slack_user_id.t list

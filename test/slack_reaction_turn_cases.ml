@@ -196,7 +196,7 @@ let only_a_person_the_keeper_answers_opens_a_turn () =
 ;;
 
 (* A guest calls the Keeper by writing to it; an emoji opens no guest turn
-   (RFC a-slack-guest-speaks-in-the-keepers-chat-queue §3.1). *)
+   (RFC connector-requests-and-human-approval §3.1). *)
 let a_guest_s_reaction_is_not_taken () =
   Rig.with_rig @@ fun rig ->
   let (_ : string) = Rig.grant_guest rig Slack_guest_gateway_cases.guest_subject in

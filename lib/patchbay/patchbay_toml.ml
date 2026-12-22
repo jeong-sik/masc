@@ -450,7 +450,8 @@ let expect_string_array ~ctx = function
            (Printf.sprintf "%s must be an array of strings, got %s" ctx
               (toml_value_kind other)))
 
-let expect_table_array ~ctx = function
+let expect_table_array ?(allow_empty_array = false) ~ctx = function
+  | Otoml.TomlArray [] when allow_empty_array -> Ok []
   | Otoml.TomlTableArray tables ->
       let rec loop idx acc = function
         | [] -> Ok (List.rev acc)
@@ -1157,14 +1158,16 @@ let parse_outside_text idx entries =
 let take_outside_text pairs =
   let ( let* ) = Result.bind in
   match List.partition (fun (k, _) -> String.equal k "outside_text") pairs with
-  | [], rest -> Ok ([], rest)
+  | [], rest -> Ok (None, rest)
   | [ (_, value) ], rest ->
-      let* tables = expect_table_array ~ctx:"[[outside_text]]" value in
+      let* tables = expect_table_array ~allow_empty_array:true ~ctx:"[[outside_text]]" value in
       let* rules = map_indexed_result parse_outside_text tables in
-      Ok (rules, rest)
+      Ok (Some rules, rest)
   | _ :: _, _ -> Error (Invalid_schema "duplicate [[outside_text]] section")
 
-let parse_toml ~id content =
+type rule_input = Rules_omitted | Rules_declared
+
+let parse_submission ~id content =
   match validate_patch_id id with
   | Error msg -> Error (Invalid_schema msg)
   | Ok valid_id -> (
@@ -1172,7 +1175,8 @@ let parse_toml ~id content =
       | Error msg -> Error (Invalid_toml msg)
       | Ok (Otoml.TomlTable pairs) ->
           let ( let* ) = Result.bind in
-          let* outside_text, pairs = take_outside_text pairs in
+          let* rules, pairs = take_outside_text pairs in
+          let outside_text = Option.value ~default:[] rules in
           let rec walk header utilities walks cables bays = function
             | [] -> (
                 match header with
@@ -1302,7 +1306,8 @@ let parse_toml ~id content =
                             "unexpected top-level key '%s' in patch TOML"
                             unknown)))
           in
-          walk None None None None None pairs
+          let* doc = walk None None None None None pairs in
+          Ok (doc, if Option.is_some rules then Rules_declared else Rules_omitted)
       | Ok
           (( Otoml.TomlString _
            | Otoml.TomlInteger _
@@ -1319,6 +1324,8 @@ let parse_toml ~id content =
             (Invalid_schema
                (Printf.sprintf "TOML root must be a table, got %s"
                   (toml_value_kind other))))
+
+let parse_toml ~id content = Result.map fst (parse_submission ~id content)
 
 let quote_toml_string s =
   let buf = Buffer.create (String.length s + 2) in
@@ -1961,7 +1968,7 @@ let rejected_table content =
     if not enabled then Some Table_disabled
     else
       let* rows, _ = Result.to_option (take_outside_text pairs) in
-      Some (table_of_rules ~enabled ~authority rows)
+      Some (table_of_rules ~enabled ~authority (Option.value ~default:[] rows))
   in
   Option.value (read ()) ~default:Table_unreadable
 

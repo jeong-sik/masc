@@ -5177,6 +5177,347 @@ describe('PatchbayRack DOM integration', () => {
     })
   }
 
+  describe('outside_text removal on the rack', () => {
+    const rule = { keeper: 'b-1', writers: ['guest'], ask: ['runs_code'] }
+    const withRules = (outsideText: PatchbayPatch['outsideText']): PatchbaySnapshot => {
+      const base = twoPatches()
+      return {
+        ...base, configuredKeeperNames: ['b-1'],
+        outsideTextPolicy: { readable: true, problems: [], writers: ['guest'], effects: ['runs_code'] },
+        patches: [{ ...base.patches[0]!, outsideText }, { ...base.patches[1]!, outsideText: [] }],
+      }
+    }
+    const click = async (el: Element) => { await act(async () => { fireEvent.click(el) }) }
+    const control = (name: string) => within(container.querySelector<HTMLElement>('.pb-approval')!).getByText(name)
+    const remove = async () => click(control('규칙 삭제'))
+    const add = async () => {
+      for (const name of ['승인 규칙 추가', '초대받은 손님', '코드 실행', '패치에 추가']) await click(control(name))
+    }
+    const save = async () => {
+      expect(saveButton().disabled).toBe(false)
+      await click(saveButton())
+    }
+    const wrote = (t: PatchbayTransport, index = 0) => vi.mocked(t.savePatch).mock.calls[index]![1]
+    const rootClear = /^outside_text\s*=\s*\[\]\s*\n\[patch\]/u
+    const noClear = (text: string) => expect(text).not.toMatch(/^outside_text\s*=/mu)
+    const start = async () => {
+      if (q('pb-mode-toggle')?.dataset.mode === 'view') await startEditing(container)
+      await click(container.querySelector('.pb-approval summary')!)
+    }
+
+    it.each(['before', 'after'] as const)('outside_text history consumes a save that finished %s the editor returned', async when => {
+      const initial = withRules([rule])
+      const transport = makeMockTransport([])
+      let release!: () => void
+      const held = new Promise<void>((resolve) => { release = resolve })
+      vi.mocked(transport.savePatch).mockImplementationOnce(async () => {
+        await held
+        return ok({ kind: 'saved', patch: { ...initial.patches[0]!, outsideText: [] } })
+      })
+      await mountRack(initial, { transport })
+      await start()
+      await remove()
+      await save()
+      expect(wrote(transport)).toMatch(rootClear)
+      await act(async () => { render(null, { container }) })
+      if (when === 'before') await act(async () => { release() })
+      const reloaded = await mountListening(withRules([]), { current: withRules([rule]) })
+      if (when === 'after') await act(async () => { release() })
+      await reloaded.send(patchbayChanged())
+      await waitFor(() => expect(reloaded.transport.loadSnapshot).toHaveBeenCalledTimes(2))
+      await click(powerButton())
+      await save()
+      noClear(wrote(reloaded.transport))
+    })
+
+    it('outside_text history preserves a failed removal after leaving the editor during the request', async () => {
+      const initial = withRules([rule])
+      const transport = makeMockTransport([])
+      let release!: () => void
+      const held = new Promise<void>((resolve) => { release = resolve })
+      vi.mocked(transport.savePatch).mockImplementationOnce(async () => {
+        await held
+        return ok({ kind: 'storage_failure', reason: 'disk_full' })
+      })
+      await mountRack(initial, { transport })
+      await start()
+      await remove()
+      await save()
+      await act(async () => { render(null, { container }) })
+      await act(async () => { release() })
+      await mountRack(initial, { transport })
+      await save()
+      expect(wrote(transport, 1)).toMatch(rootClear)
+    })
+
+    it('outside_text history preserves a later deletion while saving an addition off screen', async () => {
+      const initial = withRules([])
+      const transport = makeMockTransport([])
+      let release!: () => void
+      const held = new Promise<void>((resolve) => { release = resolve })
+      vi.mocked(transport.savePatch).mockImplementationOnce(async () => {
+        await held
+        return ok({ kind: 'saved', patch: { ...initial.patches[0]!, outsideText: [rule] } })
+      })
+      await mountRack(initial, { transport })
+      await start()
+      await add()
+      await save()
+      await remove()
+      await act(async () => { render(null, { container }) })
+      await act(async () => { release() })
+      await mountRack(withRules([rule]), { transport })
+      await save()
+      expect(wrote(transport, 1)).toMatch(rootClear)
+    })
+
+    it.each(['succeeded', 'failed'] as const)('outside_text history handles reversed responses when the later write %s', async later => {
+      const original = withRules([rule])
+      const first = makeMockTransport([])
+      const added = withRules([rule, rule])
+      let finishFirst!: () => void
+      const waitFirst = new Promise<void>((resolve) => { finishFirst = resolve })
+      vi.mocked(first.savePatch).mockImplementationOnce(async () => {
+        await waitFirst
+        return ok({ kind: 'saved', patch: added.patches[0]! })
+      })
+      await mountRack(original, { transport: first })
+      await start()
+      await click(control('승인 규칙 추가'))
+      const pending = within(control('패치에 추가').closest<HTMLElement>('.pb-approval-row')!)
+      for (const name of ['초대받은 손님', '코드 실행', '패치에 추가']) await click(pending.getByText(name))
+      await save()
+      await click(within(container.querySelector<HTMLElement>('.pb-approval')!).getAllByText('규칙 삭제')[1]!)
+      await remove()
+      await act(async () => { render(null, { container }) })
+      const { transport, send } = await mountListening(original, { current: added })
+      let finishNext!: () => void
+      const waitNext = new Promise<void>((resolve) => { finishNext = resolve })
+      vi.mocked(transport.savePatch).mockImplementationOnce(async () => {
+        await waitNext
+        return later === 'succeeded'
+          ? ok({ kind: 'saved', patch: withRules([]).patches[0]! })
+          : ok({ kind: 'storage_failure', reason: 'disk_full' })
+      })
+      await save()
+      expect(wrote(transport)).toMatch(rootClear)
+      await connectByDrag()
+      await act(async () => { finishNext() })
+      await act(async () => { finishFirst() })
+      await send(patchbayChanged())
+      await waitFor(() => expect(transport.loadSnapshot).toHaveBeenCalledTimes(2))
+      await save()
+      if (later === 'succeeded') noClear(wrote(transport, 1))
+      else expect(wrote(transport, 1)).toMatch(rootClear)
+    })
+
+    it('sends one root clear for the last removed row, retries a failed save, then forgets it', async () => {
+      const transport = makeMockTransport([])
+      const snapshot = withRules([rule])
+      vi.mocked(transport.savePatch)
+        .mockResolvedValueOnce(ok({ kind: 'storage_failure', reason: 'disk_full' }))
+        .mockResolvedValueOnce(ok({ kind: 'saved', patch: { ...snapshot.patches[0]!, outsideText: [] } }))
+      await mountRack(snapshot, { transport })
+      await start()
+      await remove()
+      await save()
+      expect(wrote(transport)).toMatch(rootClear)
+      await save()
+      expect(wrote(transport, 1)).toMatch(rootClear)
+      await click(powerButton())
+      await save()
+      noClear(wrote(transport, 2))
+    })
+
+    it.each(['absent', 'empty'] as const)('preserves an %s tab through an announced rule change', async state => {
+      const initial = withRules(state === 'absent' ? undefined : [])
+      const { send, transport } = await mountListening(initial, { current: withRules([rule]) })
+      await click(powerButton())
+      await send(patchbayChanged())
+      await waitFor(() => expect(transport.loadSnapshot).toHaveBeenCalledTimes(2))
+      await save()
+      noClear(wrote(transport))
+      expect(wrote(transport)).not.toContain('[[outside_text]]')
+    })
+
+    it('does not turn adding and undoing a local row into a deletion on a different revision', async () => {
+      const { send, transport } = await mountListening(withRules([]), { current: withRules([rule]) })
+      await start()
+      await add()
+      await send(patchbayChanged())
+      await waitFor(() => expect(transport.loadSnapshot).toHaveBeenCalledTimes(2))
+      await remove()
+      await save()
+      noClear(wrote(transport))
+    })
+
+    it('does not carry a discarded clear to another file', async () => {
+      const transport = makeMockTransport([])
+      await mountRack(withRules([rule]), { transport })
+      await start()
+      await remove()
+      await choosePatch('triage')
+      await click(q('patchbay-unsaved-discard')!)
+      await click(powerButton())
+      await save()
+      expect(vi.mocked(transport.savePatch).mock.calls[0]![0]).toBe('triage')
+      noClear(wrote(transport))
+    })
+
+    it.each(['before', 'after'] as const)('settles only the edit sent when deletion is %s the save request', async timing => {
+      const initial = withRules([rule])
+      const { transport, send } = await mountListening(initial, { current: withRules([rule]) })
+      let release!: () => void
+      const held = new Promise<void>((resolve) => { release = resolve })
+      vi.mocked(transport.savePatch).mockImplementationOnce(async () => {
+        await held
+        return ok({ kind: 'saved', patch: { ...initial.patches[0]!, outsideText: timing === 'before' ? [] : [rule] } })
+      })
+      await start()
+      await connectByDrag()
+      if (timing === 'before') await remove()
+      await save()
+      if (timing === 'before') await click(q('pb-wake-AT_TICK')!)
+      else await remove()
+      await act(async () => { release() })
+      await send(patchbayChanged())
+      await waitFor(() => expect(transport.loadSnapshot).toHaveBeenCalledTimes(2))
+      await save()
+      expect(wrote(transport, timing === 'before' ? 0 : 1)).toMatch(rootClear)
+      noClear(wrote(transport, timing === 'before' ? 1 : 0))
+      if (timing === 'before') expect(wrote(transport, 1)).toContain('wake = "at_tick"')
+    })
+
+    it('does not authorize deletion of replacement rules announced after a local removal', async () => {
+      const { send, transport } = await mountListening(withRules([rule]), {
+        current: withRules([{ ...rule, ask: ['hands_off'] }]),
+      })
+      await start()
+      await remove()
+      await send(patchbayChanged())
+      await waitFor(() => expect(transport.loadSnapshot).toHaveBeenCalledTimes(2))
+      await save()
+      noClear(wrote(transport))
+    })
+
+    it('can remove a newly added row while its first save is still pending', async () => {
+      const snapshot = withRules([])
+      const transport = makeMockTransport([])
+      let release!: () => void
+      const held = new Promise<void>((resolve) => { release = resolve })
+      vi.mocked(transport.savePatch).mockImplementationOnce(async () => {
+        await held
+        return ok({ kind: 'saved', patch: { ...snapshot.patches[0]!, outsideText: [rule] } })
+      })
+      await mountRack(snapshot, { transport })
+      await start()
+      await add()
+      await save()
+      await remove()
+      await act(async () => { release() })
+      await save()
+      expect(wrote(transport)).toContain('[[outside_text]]')
+      expect(wrote(transport, 1)).toMatch(rootClear)
+    })
+
+    it('never treats adding and removing a row on a new file as deleting saved rules', async () => {
+      const transport = makeMockTransport([])
+      await mountRack(withRules([rule]), { transport })
+      await click(q('patchbay-new-patch-btn')!)
+      const field = q('patchbay-new-patch-input')!
+      await act(async () => { fireEvent.input(field, { target: { value: 'fresh' } }) })
+      await act(async () => { fireEvent.submit(field.closest('form')!) })
+      await start()
+      await add()
+      await remove()
+      await save()
+      expect(vi.mocked(transport.savePatch).mock.calls[0]![2]).toBe(true)
+      noClear(wrote(transport))
+    })
+
+    it('does not clear a stored patch when opening a template with that id as a copy', async () => {
+      const transport = makeMockTransport([])
+      const base = withRules([rule])
+      const template = makeAndReview()
+      const patch = { ...template.patch, outsideText: [rule] }
+      await mountRack({ ...base, patches: [patch], templates: [{ ...template, patch }] }, { transport })
+      await openPresetMenu()
+      await click(templateItem(template.templateId)!)
+      await start()
+      await remove()
+      await save()
+      expect(vi.mocked(transport.savePatch).mock.calls[0]![0]).toBe(template.templateId + '-1')
+      expect(vi.mocked(transport.savePatch).mock.calls[0]![2]).toBe(true)
+      noClear(wrote(transport))
+    })
+
+    it.each(['copy', 'overwrite'])('never treats a preset %s as a deliberate rule removal', async mode => {
+      const transport = makeMockTransport([])
+      const base = withRules([rule])
+      const patch = { ...base.patches[0]!, id: 'preset-it-studio' }
+      await mountRack({ ...base, patches: [patch] }, { transport })
+      await openPresetMenu()
+      await click(q('pb-preset-preset-it-studio')!)
+      await click(q('pb-preset-apply')!)
+      if (mode === 'overwrite') await click(q('pb-preset-mode-overwrite')!)
+      await click(q('pb-preset-sheet-submit')!)
+      expect(vi.mocked(transport.savePatch).mock.calls[0]![2]).toBe(mode === 'copy')
+      noClear(wrote(transport))
+    })
+
+    it('keeps an unsaved deletion when the same stored document is reopened', async () => {
+      const transport = makeMockTransport([])
+      const snapshot = withRules([rule])
+      await mountRack(snapshot, { transport })
+      await start()
+      await remove()
+      await act(async () => { render(null, { container }) })
+      await mountRack(snapshot, { transport })
+      await save()
+      expect(wrote(transport)).toMatch(rootClear)
+    })
+
+    it.each(['removed', 'edited'])('keeps only an explicit removal across a stage drop when the rule was %s', async change => {
+      const base = withRules([rule])
+      const stages = (cabled: boolean) => ({
+        bays: [
+          { index: 0, bayId: 'stage-1', title: '1단', pinned: false, modules: [{ address: 'domain:tasks', kind: 'TASKS' as const, slotIndex: 0 }] },
+          { index: 1, bayId: 'stage-2', title: '2단', pinned: false, modules: [{ address: 'group:builders', kind: 'GROUP' as const, slotIndex: 0 }] },
+        ],
+        cables: cabled ? [{ cableId: 'c1', geometry: 'FORWARD' as const, fromBay: 0, fromSlot: 0, toBay: 1, toSlot: 0 }] : [],
+      })
+      const stored = { ...base.patches[0]!, mounted: ['domain:tasks', 'group:builders'], layout: stages(false) }
+      const afterDrop: PatchbayPatch = {
+        ...stored, outsideText: [],
+        cables: [{ id: 'c1', fromJack: OUT_JACK, toJack: IN_JACK, wake: 'NOW', whenFilter: 'any', excludeActor: true, gate: null }],
+        layout: stages(true),
+      }
+      const transport: PatchbayTransport = {
+        ...makeMockTransport([]),
+        viewDraft: vi.fn(async () => ok({ kind: 'viewed' as const, patch: stored })),
+        dockTargets: vi.fn(async () => ok({ kind: 'checked' as const, checks: [
+          { takes: false as const, code: 'OUTPUT_ONLY_TARGET' as const, detail: '내보내기만 합니다' }, { takes: true as const },
+        ] })),
+        dock: vi.fn(async () => ok({ kind: 'docked' as const, patch: afterDrop, focusModule: 'group:builders' })),
+      }
+      await mountRack({ ...base, patches: [stored],
+        outsideTextPolicy: { ...base.outsideTextPolicy!, effects: ['runs_code', 'persists'] },
+      }, { transport })
+      await start()
+      if (change === 'removed') await remove()
+      else await click(control('저장하거나 변경'))
+      await click(q('pb-view-stage')!)
+      await waitFor(() => expect(q('pb-stage-link-domain:tasks')).not.toBeNull())
+      await click(q('pb-stage-link-domain:tasks')!)
+      await waitFor(() => expect(q('pb-stage-drop-group:builders')).not.toBeNull())
+      await click(q('pb-stage-drop-group:builders')!)
+      await waitFor(() => expect(q('pb-stage-wire-c1')).not.toBeNull())
+      await save()
+      if (change === 'removed') expect(wrote(transport)).toMatch(rootClear)
+      else noClear(wrote(transport))
+    })
+  })
+
   it('moves to the first patch when the one on the rack was removed elsewhere', async () => {
     const base = blankRackSnapshot()
     const wired = { ...storedWithCable().patches[0]!, id: 'other', name: 'other' }

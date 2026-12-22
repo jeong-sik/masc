@@ -1255,7 +1255,7 @@ let test_a_host_prompt_does_not_become_the_intent () =
 ;;
 
 (* A guest's request is a person's request too (RFC
-   a-slack-guest-speaks-in-the-keepers-chat-queue §3.2): a guest asking in
+   connector-requests-and-human-approval §3.2): a guest asking in
    the middle of the owner's work becomes the intent, as a short word of the
    owner's would. *)
 let test_a_guest_request_becomes_the_intent () =

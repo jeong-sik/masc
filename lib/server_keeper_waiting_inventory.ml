@@ -282,17 +282,17 @@ let queue_payload_detail_fields : Keeper_event_queue.stimulus_payload -> (string
     ]
   | Tool_result_ready ready ->
     [ "tool_result_receipt_id", `String ready.tr_receipt_id
-    ; "channel", Keeper_continuation_channel.to_yojson ready.tr_channel ]
+    ; "channel", Keeper_continuation_channel.public_yojson ready.tr_channel ]
   | Fork_completed c ->
     [ "fork_id", `String c.fk_id; "receipt", `String c.fk_receipt
-    ; "channel", Keeper_continuation_channel.to_yojson c.fk_channel ]
+    ; "channel", Keeper_continuation_channel.public_yojson c.fk_channel ]
   | Owned_job_completed completion ->
     [ "job_id", `String (Keeper_owned_job_identity.Job_id.to_string completion.oj_job_id)
     ; "source", Keeper_owned_job_identity.source_to_json completion.oj_source
-    ; "channel", Keeper_continuation_channel.to_yojson completion.oj_channel ]
+    ; "channel", Keeper_continuation_channel.public_yojson completion.oj_channel ]
   | Check_run_finished finish ->
     [ "check_run_id", `String finish.cr_run_id
-    ; "channel", Keeper_continuation_channel.to_yojson finish.cr_channel ]
+    ; "channel", Keeper_continuation_channel.public_yojson finish.cr_channel ]
   | Composition_completed cc ->
     [ "composition_request_id", `String cc.cc_request_id
     ; "composition_tool", `String cc.cc_tool
@@ -679,7 +679,7 @@ let rows_for_queue_snapshot ~keeper_name ~source ~next_action selections =
                         ; ( "source_incarnation"
                           , `String (Int64.to_string member.admitted_revision) )
                         ; "tool_result_receipt_id", `String receipt_id
-                        ; "channel", Keeper_continuation_channel.to_yojson channel
+                        ; "channel", Keeper_continuation_channel.public_yojson channel
                         ])
                    members
                in

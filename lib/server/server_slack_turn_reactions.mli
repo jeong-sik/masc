@@ -49,8 +49,12 @@ val target_of_source : Yojson.Safe.t -> target option
 
 (** Where the host writes a text of its own: the conversation a message came
     from. *)
-type conversation =
+type audience = Direct_message | Ephemeral of string
+
+type conversation = private
   { channel_id : string
+  ; route : Keeper_continuation_channel.t
+  ; audience : audience
   ; thread_ts : string option  (** [None] for a message outside a thread. *)
   }
 
@@ -58,7 +62,8 @@ val conversation_of_source : Yojson.Safe.t -> conversation option
 (** [None] for a source that does not decode or that is not a Slack turn. *)
 
 type post = keeper_name:string -> conversation -> text:string -> (unit, string) result
-(** Posts one text as the Keeper's own app. *)
+(** Delivery is private to the requester. An ordinary post is used only
+    inside a direct message. The host checks the admission at delivery. *)
 
 type t
 

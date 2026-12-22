@@ -316,10 +316,13 @@ document, the same document the Patchbay screen edits.
 
   Only an operator's patch may name a port with `operator_only: true`, so a
   save of yours that does is refused. Your patch may name a port with
-  `own_keeper_only: true` only at a Keeper of yours. Those ports are the
-  path of a Keeper's Slack guests: a patch wires `out.guest_message` to
-  `in.guest_turn` and `out.guest_answer`, with `review = ""`, to
-  `in.guest_reply`, both at the same Keeper.
+  `own_keeper_only: true` only at a Keeper of yours. Wire
+  `out.connector_message` to `in.connector_turn` and
+  `out.connector_answer` to `in.connector_reply` at that same Keeper.
+  Set `review = ""` on the answer. A writer filter such as
+  `when = "writer:guest,stranger"` selects the authors that use the cable.
+  A `gate` can hold their turns. The connector still decides admission.
+  Only an operator can install a review walk or a tool approval rule.
 - **One module at a time.** Give `module`, such as `group:<id>` or
   `tool:<name>`, and `out_jacks`, `in_jacks` and `in_jack_forms` hold the
   jacks of that module alone, each written in full. Ask this way for the

@@ -20,24 +20,16 @@ let storage_error = Masc.Keeper_approval_queue_result.storage_error_to_string
 let install_error = Masc.Keeper_approval_queue_result.install_error_to_string
 
 let with_workspace f =
-  let base_path = Filename.temp_file "keeper-gate-judge-lanes-" "" in
-  Unix.unlink base_path;
-  Unix.mkdir base_path 0o700;
-  let rec remove path =
-    if Sys.is_directory path then (
-      Array.iter (fun name -> remove (Filename.concat path name)) (Sys.readdir path);
-      Unix.rmdir path)
-    else Unix.unlink path
-  in
+  Eio_main.run @@ fun env ->
+  Masc_test_deps.with_scratch_workspace ~fs:(Eio.Stdenv.fs env) @@ fun config ->
+  let base_path = config.Masc.Workspace.base_path in
   AQ.For_testing.reset_runtime_state ();
   Keeper_approval.Audit.For_testing.reset_store ();
   Fun.protect
     ~finally:(fun () ->
       AQ.For_testing.reset_runtime_state ();
-      Keeper_approval.Audit.For_testing.reset_store ();
-      remove base_path)
+      Keeper_approval.Audit.For_testing.reset_store ())
     (fun () ->
-      let config = Masc.Workspace.default_config base_path in
       let keeper_name = "judge-lanes-owner" in
       let meta =
         Masc_test_deps.meta_of_json_fixture
@@ -387,6 +379,67 @@ let test_human_replaces_an_obsolete_decision () =
     | Ok _ | Error _ -> Alcotest.fail "expected the replacement decision")
 ;;
 
+let test_human_slack_registration_survives_restart () =
+  with_workspace (fun config keeper_name ->
+    let module Channel = Keeper_continuation_channel in
+    let public =
+      Channel.slack_direct_message ~sender_team_id:(Some "T1") ~direct_messages_team_id:"T1"
+        ~team_id:(Some "T1") ~channel_id:"D1" ~thread_ts:None ~user_id:"U1"
+      |> get Fun.id
+    in
+    let registered name =
+      let reference = Agent_core_sha256.(digest_string name |> to_hex) in
+      Channel.with_slack_registration public reference |> get Fun.id
+    in
+    let original = registered "original" in
+    let call = { (human_request config keeper_name) with continuation_channel = Some original } in
+    let base_path = call.base_path in
+    let id = ask call in
+    reload base_path;
+    let entry = pending ~base_path id in
+    Alcotest.(check bool) "the queue remembers the invitation" true
+      (Channel.same_route original entry.continuation_channel);
+    let fields =
+      Masc.Keeper_approval_queue_projection.pending_entry_json_fields ~include_input:true entry
+    in
+    Alcotest.(check bool) "the pending event contains only Slack coordinates" true
+      (Yojson.Safe.equal (Channel.to_yojson public) (List.assoc "continuation_channel" fields));
+    resolve_human ~base_path id;
+    reload base_path;
+    let resolution =
+      Keeper_event_queue_persistence.pending_selections_result ~base_path ~keeper_name
+      |> get Fun.id
+      |> List.find_map (fun (s : Keeper_event_queue_state.pending_selection) ->
+           match s.source.payload with
+           | Hitl_resolved r when String.equal id r.approval_id -> Some r
+           | _ -> None)
+      |> function
+      | Some wake -> wake
+      | None -> Alcotest.fail "no wake for the approved Slack request"
+    in
+    let grant () = Gate.cycle_grant_of_resolution resolution |> Option.get in
+    let authorize ~reviewer ~approved_input =
+      eligibility (String.equal reviewer "reviewer" && Yojson.Safe.equal approved_input call.input)
+    in
+    let run route =
+      Gate.decide_human ~authorize ~cycle_grant:(grant ())
+        { call with continuation_channel = Some route }
+    in
+    let refused route =
+      match run route with
+      | Error Gate.Approval_not_applicable -> ()
+      | _ -> Alcotest.fail "a missing, replaced or spent invitation cannot use this review"
+    in
+    refused public;
+    refused (registered "replacement");
+    (match run original with
+     | Ok (Gate.Allow { source = One_shot_resolution used; _ }) ->
+       Alcotest.(check string) "the original decision authorizes the call" id used
+     | _ -> Alcotest.fail "the resumed call lost its approval");
+    reload base_path;
+    refused original)
+;;
+
 let test_human_wake_settlement () =
   let module Intake = Masc.Keeper_heartbeat_stimulus_intake in
   let module Result_row = Masc.Keeper_approval_queue_result in
@@ -472,7 +525,7 @@ let test_dashboard_review_checks_the_pending_keeper () =
   with_workspace (fun config keeper_name ->
     let base_path = config.Masc.Workspace.base_path in
     let now = ref F.default_now_ms in
-    F.with_fixture_eio ~base_path ~operator_keepers:[ keeper_name ] ~now_ms:(fun () -> !now)
+    F.with_fixture ~base_path ~operator_keepers:[ keeper_name ] ~now_ms:(fun () -> !now)
     @@ fun fx ->
     let other = "worker-keeper" in
     F.create_person_keeper fx ~owner:fx.worker_user_id ~keeper_id:"worker-id" ~engine_name:other;
@@ -611,6 +664,8 @@ let () =
     [ ( "scoped human review"
       , [ Alcotest.test_case "one decision across modes and recovery" `Quick
             test_human_scope_survives_modes_and_restart
+        ; Alcotest.test_case "a restored Slack approval is private, bound and single-use" `Quick
+            test_human_slack_registration_survives_restart
         ; Alcotest.test_case "a changed scope, spent review and skipped call release the queue"
             `Quick test_human_wake_settlement
         ; Alcotest.test_case "bind the route and recheck before release" `Quick

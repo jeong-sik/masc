@@ -133,6 +133,7 @@ val send :
     included, is [Ok], for the caller's parse to read. *)
 
 val send_message :
+  ?authorize:(unit -> bool) ->
   ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
   ?timeout_sec:float ->
   token:string ->
@@ -142,6 +143,7 @@ val send_message :
   unit ->
   (string, error) result
 (** [chat.postMessage] using Slack's native [markdown_text] request field.
+    Checks [authorize] before each physical attempt, including a rate-limit retry.
     Returns the created message [ts] on success.
     [thread_ts] posts the message as a threaded reply. Bot token is resolved
     by the caller (so a rotation does not require a server restart). With
@@ -228,6 +230,7 @@ val parse_edit_message_response :
     2xx Slack [ok=false] is [Slack_api]. *)
 
 val post_ephemeral :
+  ?authorize:(unit -> bool) ->
   ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
   ?timeout_sec:float ->
   token:string ->
@@ -238,7 +241,8 @@ val post_ephemeral :
   unit ->
   (unit, error) result
 (** [chat.postEphemeral] sending a message visible only to [user_id] inside
-    [channel_id] (and optionally [thread_ts]). Used for clear per-user feedback
+    [channel_id] (and optionally [thread_ts]). Checks [authorize] before each attempt.
+    Used for clear per-user feedback
     on unauthorized or already-settled interactive actions without modifying
     shared room messages. *)
 

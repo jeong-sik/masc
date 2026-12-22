@@ -57,10 +57,13 @@ let facts turn = read_facts ~keeper:turn.meta.name turn.continuation
 
 let read_sender ~keeper ~continuation facts =
   match (continuation : Keeper_continuation_channel.t option) with
-  | Some (Slack { sender_team_id; user_id; direct_messages_team_id; _ }) ->
+  | Some (Slack { sender_team_id; user_id; direct_messages_team_id; registration; _ }) ->
     let facts = Lazy.force facts in
     (match Writer.slack_admission facts ~keeper ~sender_team_id
              ~sender_user_id:user_id ~place:(place continuation) with
+     | Zone_uncertain _ -> Unverified Accounts_unreadable
+     | decision when not (Slack_sender_access.same_invitation ~keeper registration decision) ->
+       Unverified Sender_refused
      | Linked_and_allowed person -> Manager person
      | Guest { grant; linked = false } -> Guest (grant, None)
      | Guest { grant; linked = true } ->
@@ -72,7 +75,6 @@ let read_sender ~keeper ~continuation facts =
           | Not_read -> Unverified Accounts_unreadable
           | Linked (_, false) | No_grant | Admitted_guest -> Unverified Sender_refused)
      | Links_not_in_force | No_access_environment -> Without_accounts
-     | Zone_uncertain _ -> Unverified Accounts_unreadable
      (* A channel observation wakes the operator without a requesting
         account. The actual authors still count in the session record. *)
      | (Not_linked | Guest_refused _) when sender_team_id = None

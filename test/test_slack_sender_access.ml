@@ -448,9 +448,43 @@ let an_unlink_while_the_message_waits_stops_the_turn () =
     check string "unlinked before it started" "refused" (turn_owner ~route person_keeper))
 ;;
 
-(* A person Keeper's guest opens a turn of that Keeper, which asks for its
-   accounts as the owner's guest; a grant revoked while the message waits
-   opens none (RFC a-slack-guest-speaks-in-the-keepers-chat-queue §3.4). *)
+let linking_the_account_cannot_promote_a_waiting_guest_request () =
+  let open Keeper_continuation_channel in
+  let keeper = operator_keeper and guest = "U0STRANGER" in
+  F.with_fixture_eio ~operator_keepers:[ keeper ] @@ fun fx ->
+  grant fx ~author:fx.admin_user_id ~keeper (person_subject guest);
+  let invitation = get (Authz_types.Slack_guest_grant_id.of_string ("grant-" ^ keeper)) in
+  let ordinary = dm_route guest in
+  let receipt = A.invitation_receipt ~keeper invitation in
+  let route = get (with_slack_registration ordinary receipt) in
+  let queued = get (of_yojson (to_yojson route)) in
+  let display = public_yojson route in
+  let writer = Keeper_chat_writer.for_queued_turn ~keeper_name:keeper in
+  check bool "first invitation" true (writer queued = Slack_turn_admission_laws.Guest);
+  check bool "a projected route has only channel coordinates" true
+    (display = public_yojson ordinary);
+  let source = `Assoc [ "continuation_channel", to_yojson route ] in
+  check bool "the public operation omits the receipt" true
+    (public_yojson_at [ "continuation_channel" ] source = `Assoc [ "continuation_channel", display ]);
+  check bool "old work cannot borrow the current invitation" true
+    (writer ordinary = Slack_turn_admission_laws.Refused);
+  (match Authz_slack_guest.revoke fx.zone ~author:fx.admin_user_id invitation with
+   | Ok () -> ()
+   | Error error -> fail (Authz_slack_guest.error_to_string error));
+  link fx ~person:fx.admin_user_id ~account:guest;
+  List.iter
+    (fun route ->
+      check bool "old request cannot gain manager rights" true
+        (writer route = Slack_turn_admission_laws.Refused);
+      check bool "old route cannot post as manager" true
+        (Result.is_error (Keeper_chat_writer.takes_posts ~keeper_name:keeper (Some route))))
+    [ route; queued ];
+  check bool "ordinary manager operations remain available" true
+    (writer ordinary = Slack_turn_admission_laws.Allowed fx.admin_user_id)
+;;
+
+(* A person Keeper's guest opens a turn of that Keeper. A revoked grant
+   opens none (RFC connector-requests-and-human-approval §3.4). *)
 let a_guest_s_message_is_a_guest_turn_of_the_owner_s_keeper () =
   with_installation (fun t ->
     grant t ~author:t.worker_user_id ~keeper:person_keeper (person_subject "U0STRANGER");
@@ -469,7 +503,7 @@ let a_guest_s_message_is_a_guest_turn_of_the_owner_s_keeper () =
 ;;
 
 (* An Operator Keeper reads its writer too (RFC
-   a-slack-guest-speaks-in-the-keepers-chat-queue §3.4): a writer it allows
+   connector-requests-and-human-approval §3.4): a writer it allows
    and its guest run its turn, and a writer it refuses starts none. A turn
    with no chat route runs as before. *)
 let an_operator_keeper_s_turn_reads_its_writer () =
@@ -496,7 +530,7 @@ let an_operator_keeper_s_turn_reads_its_writer () =
    and route agree ({!Keeper_chat_operation_batch}). A guest's two replies
    in one thread are one turn, each judged a guest's at the turn start; the
    owner's reply between them and the guest's after it are turns of their
-   own (RFC a-slack-guest-speaks-in-the-keepers-chat-queue §3.4). A guest's
+   own (RFC connector-requests-and-human-approval §3.4). A guest's
    message shows its turn as the owner's does: ⏳ while it runs, then ✅,
    or ❌ when its answer could not be posted (§6 tests 1 and 8). *)
 let a_guest_s_messages_share_a_turn_and_the_owner_s_do_not () =
@@ -1196,7 +1230,7 @@ let the_dashboard_sender_travels_with_the_operation () =
 
 (* An official-client resume works for the principal of the turn it
    continues, judged again. A link removed in between refuses the turn on
-   an Operator Keeper (RFC a-slack-guest-speaks-in-the-keepers-chat-queue
+   an Operator Keeper (RFC connector-requests-and-human-approval
    §3.4); a writer who is now its guest resumes it for nobody. Without that
    turn's speaker it works for nobody. *)
 let a_resume_works_for_the_turn_it_continues () =
@@ -1243,6 +1277,8 @@ let () =
       , [ test_case "the owner's DM" `Quick the_owner_s_slack_message_starts_their_keeper_s_turn
         ; test_case "anyone else" `Quick an_account_that_is_not_the_owner_starts_no_turn
         ; test_case "unlinked while queued" `Quick an_unlink_while_the_message_waits_stops_the_turn
+        ; test_case "an old guest cannot become the manager" `Quick
+            linking_the_account_cannot_promote_a_waiting_guest_request
         ; test_case "a guest" `Quick a_guest_s_message_is_a_guest_turn_of_the_owner_s_keeper
         ; test_case "an Operator Keeper" `Quick an_operator_keeper_s_turn_reads_its_writer
         ; test_case "a batch of a guest's messages" `Quick

@@ -40,7 +40,7 @@ type reach =
           server logs it and the answer does not carry it. *)
 
 (** Why the Keeper's guest path could not be opened, so no guest is let in
-    (RFC a-slack-guest-turn-passes-through-patchbay-jacks §3.9). *)
+    (RFC connector-requests-and-human-approval §3.9). *)
 type path_refusal =
   | Not_the_granter  (** The person may not let guests in to the Keeper. *)
   | Patches_refused
@@ -71,7 +71,7 @@ type guest =
     [may_change] and before they write anything.
 
     The last two are the names of person guests (RFC
-    a-slack-guest-speaks-in-the-keepers-chat-queue §3.5). A name is no part
+    connector-requests-and-human-approval §3.5). A name is no part
     of a grant: the person changes it in Slack. [guest_name guest] is
     the name kept for that grant and installation, [None] when none was seen, and {!list} asks it
     for each person it lists. [learn_guest_name guest] asks

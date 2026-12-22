@@ -2191,6 +2191,21 @@ export function PatchbayRack(input: PatchbayRackProps) {
     pushShellToast(notice, 'error')
   }
 
+  // The draft outlives the screen. A late success can advance only its
+  // own edit history, never undo a later success or change another file.
+  const saveDraft = async (patch: PatchbayPatch, stored: PatchbayPatch | null | undefined, creating: boolean) => {
+    const source = patch.outsideTextEdit?.source
+    const startEpoch = currentSessionEpoch()
+    const request = source === undefined ? 0 : ++source.started
+    const res = await transport.savePatch(patch.id, renderPatchToml(patch, creating ? null : stored), creating)
+    if (source?.id === patch.id && isEpochCurrent(startEpoch) && request > source.accepted
+      && res.ok && res.value.kind === 'saved' && res.value.patch.id === patch.id) {
+      source.accepted = request
+      source.rules = res.value.patch.outsideText ?? []
+    }
+    return res
+  }
+
   /** A successful write permits leaving only if the same draft and the
    *  reader's original choice to move are both still current. */
   const handleSavePatch = async (move?: PendingMove): Promise<boolean> => {
@@ -2200,10 +2215,9 @@ export function PatchbayRack(input: PatchbayRackProps) {
     setSaving(true)
     setOpError(null)
     setWalkRefusals(null)
-    const toml = renderPatchToml(draft)
     let res
     try {
-      res = await transport.savePatch(draft.id, toml, isNewPatch)
+      res = await saveDraft(draft, savedShownPatch, isNewPatch)
     } finally {
       savingInFlightRef.current = false
     }
@@ -2733,8 +2747,8 @@ export function PatchbayRack(input: PatchbayRackProps) {
     setSaving(true)
     setOpError(null)
     try {
-      const toml = renderPatchToml(candidate)
-      const res = await transport.savePatch(candidate.id, toml, creatingNew)
+      const stored = creatingNew ? null : ctx.snapshot?.patches.find(p => p.id === candidate.id)
+      const res = await saveDraft(candidate, stored, creatingNew)
       if (!mountedRef.current || !isEpochCurrent(startEpoch)) {
         return { state: 'failed', message: '세션이 변경되어 케이블 저장 결과를 반영하지 않았습니다.' }
       }
@@ -2852,8 +2866,8 @@ export function PatchbayRack(input: PatchbayRackProps) {
     setSaving(true)
     setOpError(null)
     try {
-      const toml = renderPatchToml(candidate)
-      const res = await transport.savePatch(candidate.id, toml, creatingNew)
+      const stored = creatingNew ? null : ctx.snapshot?.patches.find(p => p.id === candidate.id)
+      const res = await saveDraft(candidate, stored, creatingNew)
       if (!mountedRef.current || !isEpochCurrent(startEpoch)) {
         return { ok: false, message: '세션이 변경되어 패치 저장 결과를 반영하지 않았습니다.' }
       }
@@ -5687,12 +5701,18 @@ export function PatchbayRack(input: PatchbayRackProps) {
           enabled=${draft.enabled}
           editable=${props.isAdmin && !shapeLocked && !draft.owned}
           onChange=${(outsideText: PatchbayPatch['outsideText']) =>
-            mutateDraft((prev) => ({ ...prev, outsideText }))}
+            mutateDraft((prev) => ({
+              ...prev, outsideText,
+              outsideTextEdit: {
+                source: prev.outsideTextEdit?.source ?? { id: prev.id, rules: prev.outsideText ?? [], started: 0, accepted: 0 },
+                cleared: outsideText?.length === 0 && (prev.outsideText?.length ?? 0) > 0,
+              },
+            }))}
         />
       `}
 
       ${showToml && draft !== null && html`
-        <pre className="pb-toml-drawer mono" data-testid="patchbay-toml-preview">${renderPatchToml(draft)}</pre>
+        <pre className="pb-toml-drawer mono" data-testid="patchbay-toml-preview">${renderPatchToml(draft, savedShownPatch)}</pre>
       `}
 
       ${showPresetSheet && html`
@@ -6024,7 +6044,9 @@ export function PatchbayRack(input: PatchbayRackProps) {
                 ? '따라해보기에서는 선반에서 잇습니다.'
                 : null)}
           onDocked=${(patch: PatchbayPatch, what: string) => {
-            const next = clonePatch(patch)
+            const next = clonePatch(draft?.id === patch.id
+              ? { ...patch, outsideTextEdit: draft.outsideTextEdit }
+              : patch)
             laidOutDraftRef.current = next
             setDraft(next)
             setDirty(true)

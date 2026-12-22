@@ -171,7 +171,7 @@ let test_resolve_event_identity_maps_author_names () =
      check (option string) "no directory keeps the raw absence" None user_name
    | _ -> fail "message event mapped to another variant");
   (* A channel's first mention names its writer too (RFC
-     a-slack-guest-speaks-in-the-keepers-chat-queue §3.2). *)
+     connector-requests-and-human-approval §3.2). *)
   let mention =
     Slack_gateway_state.App_mention
       { channel_id = "C1"

@@ -5,7 +5,7 @@ status: Draft
 created: 2026-12-15
 updated: 2026-12-18
 author: vincent
-related: ["a-slack-guest-speaks-in-the-keepers-chat-queue", "a-keeper-has-its-own-slack-app", "a-slack-app-is-one-keepers-agent"]
+related: ["connector-requests-and-human-approval", "a-keeper-has-its-own-slack-app", "a-slack-app-is-one-keepers-agent"]
 ---
 
 # RFC a-keeper-reads-a-slack-thread-from-slack: Keeper 가 Slack 스레드를 Slack 에서 읽어요
@@ -31,7 +31,7 @@ Keeper 를 스레드 중간에 부르면 앱이 들어오기 전의 글처럼 �
 | Slack 용 읽기 모드 | `local` 하나 | 같은 파일 578행 |
 | Discord 스레드 | 부모 채널이 연결돼 있고, 게이트웨이가 그 스레드를 등록했거나 대화 정보가 부모를 알려 주면 스레드 채널도 읽어요 | 같은 파일 `discord_bound_channel_of` 와 그 위 주석 |
 | 새 스레드 답글이 턴이 되는 조건 | `trigger_policy` 기본값 `mention_or_thread`: 멘션, Keeper 가 들어간 스레드의 답글 | `docs/guides/slack-keeper-app.ko.md` 「어떤 글이 턴이 되나」 |
-| 손님 말 | 주인 말과 같이 Keeper 턴이 돼요. 손님 턴도 Keeper 도구를 써요 | `RFC-a-slack-guest-speaks-in-the-keepers-chat-queue` §3.1, §3.8 |
+| 손님 말 | 주인 말과 같이 Keeper 턴이 돼요. 손님 턴도 Keeper 도구를 써요 | `RFC-connector-requests-and-human-approval` §3.1, §3.8 |
 
 Keeper 가 부르기 전의 스레드 글을 모르는 이유는 둘이에요.
 
@@ -73,7 +73,7 @@ Keeper 가 부르기 전의 스레드 글을 모르는 이유는 둘이에요.
 
 Slack 의 오류 코드를 보고 갈리는 분기는 없어요. 오류의 종류(네트워크, 429, Slack 의 거절, 모양이 틀린 응답)만 도구 오류 코드로 옮겨요.
 
-이 모드는 Keeper 턴이 부르는 도구에 열어요. 손님 말도 Keeper 턴이 되므로(`RFC-a-slack-guest-speaks-in-the-keepers-chat-queue`) 손님 턴도 이 도구를 써요. 스레드 글에는 주인과 다른 손님의 말이 섞여 있어요. 손님 턴에 줄 도구를 거르는 일은 그 RFC 다음 RFC 가 Patchbay 에 둬요.
+이 모드는 Keeper 턴이 부르는 도구에 열어요. 손님 말도 Keeper 턴이 되므로(`RFC-connector-requests-and-human-approval`) 손님 턴도 이 도구를 써요. 스레드 글에는 주인과 다른 손님의 말이 섞여 있어요. 세션에 남은 글의 출처와 작업별 승인 조건은 [채널 요청과 사람 승인](RFC-connector-requests-and-human-approval.md) §3.4에 있어요.
 
 ### 2.4 채널의 최근 글
 

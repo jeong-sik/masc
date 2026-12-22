@@ -16,7 +16,7 @@
     the app was installed in is not the sender's in a Slack Connect channel.
 
     A Slack person the Keeper does not answer as a masc person may still be
-    its guest (RFC a-slack-guest-speaks-in-the-keepers-chat-queue): the
+    its guest (RFC connector-requests-and-human-approval): the
     owner of the Keeper let the person, or the channel they write in, talk to
     it ({!Authz_slack_guest.admits}). Only an account no live link names, and a
     linked person the Keeper refuses, are asked that. Every other refusal
@@ -132,6 +132,14 @@ val decide
   -> sender_user_id:string
   -> place:place
   -> decision
+
+val invitation_receipt : keeper:string -> Authz_types.Slack_guest_grant_id.t -> string
+(** Private binding of the admitted grant to its Keeper. *)
+
+val same_invitation :
+  keeper:string -> string option -> decision -> bool
+(** A saved invitation requires the very same live guest grant. A route
+    that did not rely on an invitation retains its normal access checks. *)
 
 (** Whom a writer the Keeper does not answer is told to ask to be let in
     (user decision 2026-12-18). *)

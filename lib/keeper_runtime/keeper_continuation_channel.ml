@@ -15,6 +15,7 @@ type t =
       user_id : string;
       sender_team_id : string option;
       direct_messages_team_id : string option;
+      registration : string option;
     }
   | Telegram of {
       bot_user_id : int64;
@@ -112,7 +113,25 @@ let make_slack ~direct_messages_team_id ~team_id ~channel_id ~thread_ts ~user_id
   in
   Ok
     (Slack
-       { team_id; channel_id; thread_ts; user_id; sender_team_id; direct_messages_team_id })
+       { team_id; channel_id; thread_ts; user_id; sender_team_id; direct_messages_team_id
+       ; registration = None })
+;;
+
+let with_slack_registration channel registration =
+  match channel with
+  | Slack route ->
+    (* The admission reference is a canonical lowercase SHA-256 value.
+       This layer checks their representation only. *)
+    if String.length registration <> 2 * Agent_core_sha256.digest_size
+       || not (String.for_all (function '0' .. '9' | 'a' .. 'f' -> true | _ -> false) registration)
+    then Error "continuation_channel: invalid Slack registration"
+    else
+      (match route.registration with
+       | None -> Ok (Slack { route with registration = Some registration })
+       | Some previous when String.equal registration previous -> Ok channel
+       | Some _ -> Error "continuation_channel: Slack registration changed")
+  | Dashboard _ | Discord _ | Telegram _ | Imessage _ | Gate _ | Keeper _ | Unrouted _ ->
+    Error "continuation_channel: a Slack registration requires a Slack route"
 ;;
 
 let slack ~sender_team_id ~team_id ~channel_id ~thread_ts ~user_id =
@@ -238,7 +257,7 @@ let describe = function
       (opt "thread" thread_id)
       (opt "reply_to_message" reply_to_message_id)
       user_id
-  | Slack { team_id; channel_id; thread_ts; user_id; sender_team_id; direct_messages_team_id } ->
+  | Slack { team_id; channel_id; thread_ts; user_id; sender_team_id; direct_messages_team_id; _ } ->
     let opt label = function
       | None -> ""
       | Some value -> Printf.sprintf " %s=%s" label value
@@ -311,6 +330,7 @@ let same_route a b =
         ; user_id = left_user
         ; sender_team_id = left_sender_team
         ; direct_messages_team_id = left_dm_team
+        ; registration = left_registration
         }
     , Slack
         { team_id = right_team
@@ -319,6 +339,7 @@ let same_route a b =
         ; user_id = right_user
         ; sender_team_id = right_sender_team
         ; direct_messages_team_id = right_dm_team
+        ; registration = right_registration
         } ) ->
     same_string_option left_team right_team
     && String.equal left_channel right_channel
@@ -326,6 +347,7 @@ let same_route a b =
     && String.equal left_user right_user
     && same_string_option left_sender_team right_sender_team
     && same_string_option left_dm_team right_dm_team
+    && same_string_option left_registration right_registration
   | ( Imessage
         { chat_identifier = left_chat
         ; chat_guid = left_guid
@@ -372,6 +394,7 @@ let same_conversation a b =
     && String.equal a.channel_id b.channel_id
     && same_string_option a.thread_ts b.thread_ts
     && same_string_option a.direct_messages_team_id b.direct_messages_team_id
+    && same_string_option a.registration b.registration
   (* [chat_identifier] is the conversation and [chat_guid] is that same
      conversation's Messages.app handle, so comparing the identifier alone is
      exact rather than loose. [user_id] is the author, not the location. *)
@@ -429,7 +452,7 @@ let to_yojson = function
            ; ("thread_id", thread_id)
            ; ("reply_to_message_id", reply_to_message_id)
            ])
-  | Slack { team_id; channel_id; thread_ts; user_id; sender_team_id; direct_messages_team_id } ->
+  | Slack { team_id; channel_id; thread_ts; user_id; sender_team_id; direct_messages_team_id; registration } ->
     `Assoc
       ([ ("kind", `String "slack")
        ; ("channel_id", `String channel_id)
@@ -440,6 +463,7 @@ let to_yojson = function
            ; ("thread_ts", thread_ts)
            ; ("sender_team_id", sender_team_id)
            ; ("direct_messages_team_id", direct_messages_team_id)
+           ; ("registration", registration)
            ])
   | Telegram {bot_user_id;chat_id;message_thread_id;direct_messages_topic_id;reply_to_message_id;user_id} ->
     let int64 n = `Intlit (Int64.to_string n) in
@@ -470,6 +494,21 @@ let to_yojson = function
     `Assoc [ ("kind", `String "keeper"); ("keeper_name", `String keeper_name) ]
   | Unrouted { reason } ->
     `Assoc [ ("kind", `String "unrouted"); ("reason", `String reason) ]
+
+(* Some read surfaces carry a stored route inside an opaque JSON record.
+   Only visit the schema's channel field. An unrelated user payload can
+   legitimately have its own [registration] key. *)
+let rec public_yojson_at path (json : Yojson.Safe.t) =
+  match path, json with
+  | [], `Assoc fields ->
+    `Assoc (List.filter (fun (key, _) -> not (String.equal key "registration")) fields)
+  | key :: rest, `Assoc fields ->
+    `Assoc (List.map (fun ((name, value) as field) ->
+      if String.equal name key then name, public_yojson_at rest value else field) fields)
+  | _, _ -> json
+;;
+
+let public_yojson route = public_yojson_at [] (to_yojson route)
 
 let assoc_fields = function
   | `Assoc fields -> Ok fields
@@ -570,7 +609,7 @@ let of_yojson json =
       validate_allowed_fields
         ~kind
         [ "kind"; "team_id"; "channel_id"; "thread_ts"; "user_id"; "sender_team_id"
-        ; "direct_messages_team_id" ]
+        ; "direct_messages_team_id"; "registration" ]
         fields
     in
     let* channel_id = string_field "channel_id" fields in
@@ -581,8 +620,14 @@ let of_yojson json =
     let* direct_messages_team_id =
       optional_string_field "direct_messages_team_id" fields
     in
-    make_slack ~direct_messages_team_id ~team_id ~channel_id ~thread_ts ~user_id
-      ~sender_team_id
+    let* channel =
+      make_slack ~direct_messages_team_id ~team_id ~channel_id ~thread_ts ~user_id
+        ~sender_team_id
+    in
+    let* registration = optional_string_field "registration" fields in
+    (match registration with
+     | None -> Ok channel
+     | Some reference -> with_slack_registration channel reference)
   | "telegram" ->
     let* () = validate_allowed_fields ~kind
       ["kind";"bot_user_id";"chat_id";"message_thread_id";"direct_messages_topic_id";"reply_to_message_id";"user_id"] fields in

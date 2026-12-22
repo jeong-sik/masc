@@ -7,7 +7,7 @@ updated: 2026-12-18
 author: claude
 supersedes: []
 superseded_by: null
-related: ["a-slack-guest-speaks-in-the-keepers-chat-queue", "the-whole-connector-name-list-is-the-operators-and-a-shared-app-keeper-names-only-its-own-channels", "a-slack-app-shows-the-scopes-it-lacks-and-learns-its-channel-names"]
+related: ["connector-requests-and-human-approval", "the-whole-connector-name-list-is-the-operators-and-a-shared-app-keeper-names-only-its-own-channels", "a-slack-app-shows-the-scopes-it-lacks-and-learns-its-channel-names"]
 ---
 
 # Slack 손님 카드는 Keeper 앱이 들어간 채널을 이름으로 고르게 한다
@@ -60,7 +60,7 @@ masc 는 Keeper 앱의 봇이 들어간 채널 이름을 이미 안다.
 
 ## 3. 하지 않는 것
 
-- **사람을 이름으로 고르기**: 사람은 ID 나 손님 코드로 허락한다. 허락한 사람의 이름은 RFC `a-slack-guest-speaks-in-the-keepers-chat-queue` §3.5 가 ID 앞에 보인다.
+- **사람을 이름으로 고르기**: 사람은 ID 나 손님 코드로 허락한다. 허락한 사람의 이름은 RFC `connector-requests-and-human-approval` §3.5 가 ID 앞에 보인다.
   - 고를 사람의 목록은 서버 전체 이름 저장소에 있고, 그 저장소의 목록은 운영자의 것이다.
   - 사람은 손님 코드로 받으면 ID 를 몰라도 된다.
 - **앱이 열린 뒤 초대된 채널**: 그 채널에서 앱이 메시지를 받기 전까지 목록에 없다. `member_joined_channel` 을 받지 않기 때문이다. ID 칸으로 허락한다.

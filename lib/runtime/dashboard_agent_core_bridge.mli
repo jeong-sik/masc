@@ -52,8 +52,8 @@ type sample = {
       (** Request serialize + response parse overhead in milliseconds.
           Captures the adapter cost the docx flagged as currently invisible. *)
   usage_reported : bool;
-      (** [true] when AGENT_CORE supplied provider usage. Missing usage remains
-          distinct from real zero-token usage. *)
+      (** [true] when AGENT_CORE supplied usage or reported a token count.
+          A decoder can report zero without a compatibility usage record. *)
   input_tokens : int option;  (** Prompt tokens consumed, when reported. *)
   output_tokens : int option;
       (** Completion tokens produced, when reported. *)

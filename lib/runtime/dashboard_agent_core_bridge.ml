@@ -163,43 +163,40 @@ let ttfb_from_response (response : Agent_core.Types.api_response) =
   | Some telemetry -> Option.value ~default:default_ttfb_ms (ttfb_from_telemetry telemetry)
   | _ -> default_ttfb_ms
 
-let cache_hit_from_response ~(usage : Agent_core.Types.api_usage option)
-    (response : Agent_core.Types.api_response) =
-  let usage_cache_hit =
-    Option.map
-      (fun (usage : Agent_core.Types.api_usage) ->
-        usage.cache_read_input_tokens > 0)
-      usage
+let cache_hit_from_response (response : Agent_core.Types.api_response) =
+  let observed = function Some n when n >= 0 -> Some (n > 0) | Some _ | None -> None in
+  let wire = observed (Llm_provider.Types.reported_cache_read_input_tokens response) in
+  let timing = match response.telemetry with
+    | Some { timings = Some timings; _ } -> observed timings.cache_n
+    | None | Some _ -> None
   in
-  let telemetry_cache_hit =
-    match response.telemetry with
-    | Some { timings = Some { cache_n = Some n; _ }; _ } -> Some (n > 0)
-    | _ -> None
-  in
-  match usage_cache_hit, telemetry_cache_hit with
+  match wire, timing with
   | Some true, _ | _, Some true -> Some true
   | Some false, _ | _, Some false -> Some false
   | None, None -> None
 
-let throughput_from_response ~(usage : Agent_core.Types.api_usage option)
-    ~ttfb_ms
+let throughput_from_response ~output_tokens ~ttfb_ms
     ~total_duration_ms (response : Agent_core.Types.api_response) =
   match response.telemetry with
   | Some { timings = Some { predicted_per_second = Some v; _ }; _ }
-    when v > 0.0 -> Some v
+    when v > 0.0 && Float.is_finite v -> Some v
   | _ ->
       Option.map
-        (fun (usage : Agent_core.Types.api_usage) ->
-          if usage.output_tokens <= 0 then 0.0
+        (fun output ->
+          if output = 0 then 0.0
           else
             let decode_ms = Float.max 1.0 (total_duration_ms -. ttfb_ms) in
-            Float.of_int usage.output_tokens /. (decode_ms /. 1000.0))
-        usage
+            Float.of_int output /. (decode_ms /. 1000.0))
+        output_tokens
 
 let sample_of_response ~provider_id ~model_id ?total_duration_ms
     ?(serialization_ms = 0.0) ?(retry_count = 0) ~status
     (response : Agent_core.Types.api_response) =
   let usage = response.usage in
+  let { Llm_provider.Types.reported_input_tokens = input_tokens
+      ; reported_output_tokens = output_tokens } =
+    Llm_provider.Types.reported_tokens response
+  in
   let total_duration_ms =
     duration_from_response ?total_duration_ms response
   in
@@ -210,21 +207,15 @@ let sample_of_response ~provider_id ~model_id ?total_duration_ms
     ttfb_ms;
     total_duration_ms;
     serialization_ms;
-    usage_reported = Option.is_some usage;
-    input_tokens =
-      Option.map
-        (fun (usage : Agent_core.Types.api_usage) -> usage.input_tokens)
-        usage;
-    output_tokens =
-      Option.map
-        (fun (usage : Agent_core.Types.api_usage) -> usage.output_tokens)
-        usage;
+    usage_reported = Option.is_some usage || Option.is_some input_tokens || Option.is_some output_tokens;
+    input_tokens;
+    output_tokens;
     throughput_tokens_per_s =
-      throughput_from_response ~usage ~ttfb_ms ~total_duration_ms response;
+      throughput_from_response ~output_tokens ~ttfb_ms ~total_duration_ms response;
     cost_usd =
       Option.bind usage (fun (usage : Agent_core.Types.api_usage) ->
           usage.cost_usd);
-    cache_hit = cache_hit_from_response ~usage response;
+    cache_hit = cache_hit_from_response response;
     status;
     retry_count;
   }

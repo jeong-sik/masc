@@ -350,19 +350,8 @@ let emit_token_usage_metrics
       ~model_id
       (resp : Types.api_response)
   =
-  let input_tokens, output_tokens =
-    match resp.telemetry with
-    | Some { reported_token_usage = Some reported; _ } ->
-      reported.reported_input_tokens, reported.reported_output_tokens
-    | Some { reported_token_usage = None; _ } | None ->
-      (* An injected transport may supply a complete typed reading without
-         passing through the HTTP decoders. *)
-      (match resp.usage with
-       | Some usage -> Some usage.input_tokens, Some usage.output_tokens
-       | None -> None, None)
-  in
-  let valid = function Some n when n >= 0 -> Some n | Some _ | None -> None in
-  match valid input_tokens, valid output_tokens with
+  let reported = Types.reported_tokens resp in
+  match reported.reported_input_tokens, reported.reported_output_tokens with
   | None, None -> ()
   | input_tokens, output_tokens ->
     Metrics.report_token_usage

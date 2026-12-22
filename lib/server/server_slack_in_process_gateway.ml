@@ -672,9 +672,14 @@ let same_installation (app : gateway_app) check () =
 let installation_current app = same_installation app (fun () -> true)
 let refusal_notice = installation_current
 
+let socket_status (app : gateway_app) =
+  Slack_apps.socket_status ~keeper_name:app.keeper_name ~token:app.bot_token ~team_id:app.team_id
+
 let from_current_socket ~app submit =
-  if installation_current app () then submit ()
-  else Ok (Gw.Intentionally_ignored Gw.Sender_not_allowed)
+  match socket_status app with
+  | Current -> submit ()
+  | Rechecking -> ingress_refusal "Slack app verification pending"
+  | Displaced -> Ok (Gw.Intentionally_ignored Gw.Sender_not_allowed)
 
 (* Controls are not new messages. The caller is the event actor, never the
    app's bot. A missing team in a block action cannot be filled with the
@@ -692,12 +697,16 @@ let control_authority (app : gateway_app) ~event_team_id ~sender_team_id ~user_i
   | Zone_uncertain uncertain -> Error (Authz_zone.uncertain_to_string uncertain)
   | Linked_and_allowed _ | Linked_not_allowed _ | Guest _ | Guest_refused _
   | Not_linked | Test_operator | No_access_environment | Wrong_installation ->
-    let admitted =
-      Connector_laws.admit_control (Slack_sender_access.role decision)
-        (current_control_app app ~event_team_id)
-        (Option.equal String.equal sender_team_id (Some app.team_id))
-    in
-    Ok (admitted, registration, operator_keeper)
+    let same_team = Option.equal String.equal event_team_id (Some app.team_id) in
+    match socket_status app with
+    | Rechecking when same_team -> Error "Slack app verification pending"
+    | (Current | Rechecking | Displaced) as status ->
+      let admitted =
+        Connector_laws.admit_control (Slack_sender_access.role decision)
+          (same_team && status = Current)
+          (Option.equal String.equal sender_team_id (Some app.team_id))
+      in
+      Ok (admitted, registration, operator_keeper)
 
 let admit_control app ~event_team_id ~sender_team_id ~user_id () =
   control_authority app ~event_team_id ~sender_team_id ~user_id ()
@@ -973,19 +982,21 @@ let resolved_user_name ?user_directory ~user_id user_name =
   | Some _, (Some _ | None) | None, None -> user_name
   | None, Some directory -> Slack_user_directory.display_label directory ~user_id
 
-let resolve_event_identity ?user_directory (ev : Gw.slack_event) =
+let map_event_name resolve (ev : Gw.slack_event) =
   match ev with
   | Gw.Message_create ({ user_id; user_name; _ } as message) ->
     Gw.Message_create
-      { message with user_name = resolved_user_name ?user_directory ~user_id user_name }
+      { message with user_name = resolve ~user_id user_name }
   | Gw.App_mention ({ user_id; user_name; _ } as mention) ->
     Gw.App_mention
-      { mention with user_name = resolved_user_name ?user_directory ~user_id user_name }
+      { mention with user_name = resolve ~user_id user_name }
   | Gw.Reaction_added _ | Gw.Agent_session_stopped _
   | Gw.Feedback_given _ | Gw.Question_submitted _ | Gw.Tool_approval_action _ | Gw.App_home_opened _
   | Gw.App_context_changed _ | Gw.Agent_session_title_changed _
   | Gw.Ignored_event _ -> ev
 
+let resolve_event_identity ?user_directory ev =
+  map_event_name (resolved_user_name ?user_directory) ev
 
 (* What the directory found, written down, and what it did not find, read back.
 
@@ -1059,18 +1070,8 @@ let render_event_text ~app ~base_dir ?user_directory ?bot_user_id (ev : Gw.slack
   | Gw.Question_submitted _ | Gw.Tool_approval_action _ | Gw.App_home_opened _ | Gw.App_context_changed _
   | Gw.Agent_session_title_changed _ | Gw.Ignored_event _ -> ev
 
-let remember_resolved_names ~base_dir (ev : Gw.slack_event) =
-  match ev with
-  | Gw.Message_create ({ user_id; user_name; _ } as message) ->
-    Gw.Message_create
-      { message with user_name = remembered_user_name ~base_dir ~user_id user_name }
-  | Gw.App_mention ({ user_id; user_name; _ } as mention) ->
-    Gw.App_mention
-      { mention with user_name = remembered_user_name ~base_dir ~user_id user_name }
-  | Gw.Reaction_added _ | Gw.Agent_session_stopped _
-  | Gw.Feedback_given _ | Gw.Question_submitted _ | Gw.Tool_approval_action _ | Gw.App_home_opened _
-  | Gw.App_context_changed _ | Gw.Agent_session_title_changed _
-  | Gw.Ignored_event _ -> ev
+let remember_resolved_names ~base_dir ev =
+  map_event_name (remembered_user_name ~base_dir) ev
 
 let operation_receipt ~keeper_name ~operation_id
     (outcome : (Channel_gate.outbound_message, Channel_gate.gate_error) result) =
@@ -1105,11 +1106,11 @@ let operation_receipt ~keeper_name ~operation_id
    app received the press. The stop itself reaches only that Keeper's work
    whose source answers this thread. A store that cannot answer withholds
    the ACK so Slack sends the stop again. *)
-let stop_agent_session ~(app : gateway_app) ~base_dir ~user_id ~registration ~authorize
+let stop_agent_session ~(app : gateway_app) ~base_dir ~user_id ~sender_team_id ~registration ~authorize
     ~channel_id ~thread_ts ~pressed_at =
   let keeper_name = app.keeper_name in
   match
-    Server_slack_session_stop.stop ~base_path:base_dir ~keeper_name ~team_id:app.team_id
+    Server_slack_session_stop.stop ~base_path:base_dir ~keeper_name ~team_id:app.team_id ~sender_team_id
       ~user_id ~registration ~authorize ~channel_id ~thread_ts
       ~pressed_at
   with
@@ -1153,10 +1154,10 @@ let tool_approval_late_outcome_label = function
       Slack (blocks forged button payloads and arbitrary message overwrites).
    3. Only the registered owner of an Operator Keeper may settle the
       exact prompt. Message triggers never grant this authority. *)
-let handle_tool_approval_action ~(app : gateway_app) ~ingress ~clock ~base_dir
+let handle_tool_approval_action ~(app : gateway_app) ~ingress ~clock ~base_dir ~user_team_id
     ~approval_registry ~approval_late_store ~presser
     ~operator_keeper_authorized ~check_registration ~edit_message ~post_ephemeral ~channel_id
-    ~message_ts ~thread_ts ~user_team_id ~user_id ~keeper_name ~approval_id ~decision =
+    ~message_ts ~thread_ts ~user_id ~keeper_name ~approval_id ~decision =
   Slack_observability.record_gateway_event ~route:Slack_observability.Control
     Slack_observability.Tool_approval_answered;
   let handoff = function
@@ -1276,54 +1277,56 @@ let handle_tool_approval_action ~(app : gateway_app) ~ingress ~clock ~base_dir
              |> handoff
            in
            let reviewer = Outside_text_laws.Slack_account (user_team_id, user_id) in
-           let try_remember_late () =
-             match
-               Keeper_late_approval.remember_late
-                 approval_late_store
-                 ~now:(Eio.Time.now clock)
-                 ~base_path:base_dir
-                 ~keeper_name
-                 ~tool_call_id:prompt.tool_call_id
-                 ~approval_id
-                 ~reviewer ~actor:("slack:" ^ user_id)
-                 registry_decision
-                 ()
-             with
-             | Keeper_late_approval.Remembered _ -> true
-             | Keeper_late_approval.No_matching_ask -> false
+           let retry () = ingress_refusal "tool approval authority pending" in
+           let refuse () =
+             send_ephemeral ~reply_thread_ts ~text:"이 도구 요청에 응답할 권한이 없습니다.";
+             Ok (Gw.Intentionally_ignored Gw.Observational_event)
+           in
+           let already_decided () =
+             send_ephemeral ~reply_thread_ts ~text:expired_notice;
+             Ok (Gw.Intentionally_ignored Gw.Observational_event)
+           in
+           let expired () =
+             schedule_update ~opaque_suffix:":stale_update"
+               ~outcome_label:"이미 처리됨 / 만료됨" ~actor:None;
+             already_decided ()
+           in
+           let late ~on_missing =
+             (* A timeout can win during the original reviewer check.
+                Only the journal knows whether the click can still count. *)
+             let claim () =
+               Slack_tool_approval.claim_late_settlement ~now:(Eio.Time.now clock) ~prompt
+             in
+             let* allowed =
+               current () |> Result.map_error (fun detail -> Gw.Retryable_refusal detail)
+             in
+             if not allowed then Ok (Gw.Intentionally_ignored Gw.Sender_not_allowed)
+             else match Keeper_late_approval.remember_late approval_late_store
+                     ~now:(Eio.Time.now clock) ~base_path:base_dir ~keeper_name
+                     ~tool_call_id:prompt.tool_call_id ~approval_id ~reviewer ~claim
+                     ~actor:("slack:" ^ user_id) registry_decision () with
+             | Review_pending -> retry ()
+             | Reviewer_unauthorized -> refuse ()
+             | No_matching_ask -> on_missing claim
+             | Remembered _ ->
+               let outcome_label = tool_approval_late_outcome_label decision in
+               Log.Server.info
+                 "Slack late tool approval remembered keeper=%s tool=%s approval_id=%s decision=%s actor=%s"
+                 keeper_name prompt.tool_call_name approval_id
+                 (Slack_tool_approval.decision_to_string decision) user_id;
+               schedule_update ~opaque_suffix:":late_update" ~outcome_label ~actor:(Some user_id);
+               Ok Gw.Durable_accepted
            in
            (match prompt.settlement with
-            | Slack_tool_approval.Settled_via_slack _ ->
-              Log.Server.info
-                "Slack tool approval already settled via Slack keeper=%s approval_id=%s user=%s"
-                keeper_name approval_id user_id;
-              send_ephemeral ~reply_thread_ts ~text:expired_notice;
-              Ok (Gw.Intentionally_ignored Gw.Observational_event)
+            | Slack_tool_approval.Settled_via_slack _ -> already_decided ()
             | Slack_tool_approval.Timed_out_pending_late _ ->
-              if
-                Slack_tool_approval.claim_late_settlement ~now:(Eio.Time.now clock) ~prompt
-                && try_remember_late ()
-              then (
-                let outcome_label = tool_approval_late_outcome_label decision in
-                Log.Server.info
-                  "Slack late tool approval remembered keeper=%s tool=%s approval_id=%s decision=%s actor=%s"
-                  keeper_name prompt.tool_call_name approval_id
-                  (Slack_tool_approval.decision_to_string decision)
-                  user_id;
-                schedule_update ~opaque_suffix:":late_update" ~outcome_label
-                  ~actor:(Some user_id);
-                Ok Gw.Durable_accepted)
-              else (
-                Log.Server.info
-                  "Slack late tool approval expired or already consumed keeper=%s approval_id=%s user=%s"
-                  keeper_name approval_id user_id;
-                send_ephemeral ~reply_thread_ts ~text:expired_notice;
-                Ok (Gw.Intentionally_ignored Gw.Observational_event))
+              late ~on_missing:(fun _ -> already_decided ())
             | Slack_tool_approval.Open ->
               let outcome_label = tool_approval_outcome_label decision in
               (* A rejected reviewer must never take the shared prompt, even
                  briefly. Claim it after the check but before waking the adapter. *)
               let claim () =
+                installation_current app () &&
                 Slack_tool_approval.claim_slack_settlement ~prompt ~actor:user_id ~outcome_label
               in
               match
@@ -1331,13 +1334,9 @@ let handle_tool_approval_action ~(app : gateway_app) ~ingress ~clock ~base_dir
                   ~base_path:base_dir approval_registry ~keeper_name
                   ~tool_call_id:prompt.tool_call_id ~approval_id registry_decision
               with
-              | Reviewer_unauthorized ->
-                send_ephemeral ~reply_thread_ts
-                  ~text:"이 도구 요청에 응답할 권한이 없습니다.";
-                Ok (Gw.Intentionally_ignored Gw.Observational_event)
-              | Claim_lost ->
-                send_ephemeral ~reply_thread_ts ~text:expired_notice;
-                Ok (Gw.Intentionally_ignored Gw.Observational_event)
+              | Review_pending -> retry ()
+              | Reviewer_unauthorized -> refuse ()
+              | Claim_lost -> from_current_socket ~app already_decided
               | Settled ->
                 Log.Server.info
                   "Slack tool approval settled keeper=%s tool=%s approval_id=%s decision=%s actor=%s"
@@ -1347,27 +1346,9 @@ let handle_tool_approval_action ~(app : gateway_app) ~ingress ~clock ~base_dir
                 schedule_update ~opaque_suffix:":update" ~outcome_label
                   ~actor:(Some user_id);
                 Ok Gw.Durable_accepted
-              | No_waiter when authorize () && try_remember_late () ->
-                let late_label = tool_approval_late_outcome_label decision in
-                Slack_tool_approval.update_slack_settlement ~approval_id
-                  ~actor:user_id ~outcome_label:late_label;
-                Log.Server.info
-                  "Slack late tool approval remembered keeper=%s tool=%s approval_id=%s decision=%s actor=%s"
-                  keeper_name prompt.tool_call_name approval_id
-                  (Slack_tool_approval.decision_to_string decision)
-                  user_id;
-                schedule_update ~opaque_suffix:":late_update"
-                  ~outcome_label:late_label ~actor:(Some user_id);
-                Ok Gw.Durable_accepted
-              | No_waiter | Question_obsolete ->
-                Slack_tool_approval.remove_prompt ~approval_id;
-                Log.Server.info
-                  "Slack tool approval already settled or expired keeper=%s approval_id=%s user=%s"
-                  keeper_name approval_id user_id;
-                schedule_update ~opaque_suffix:":stale_update"
-                  ~outcome_label:"이미 처리됨 / 만료됨" ~actor:None;
-                send_ephemeral ~reply_thread_ts ~text:expired_notice;
-                Ok (Gw.Intentionally_ignored Gw.Observational_event)))
+              | No_waiter ->
+                late ~on_missing:(fun claim -> if claim () then expired () else already_decided ())
+              | Question_obsolete -> expired ()))
 
 (* The ephemeral a writer the sender gate turns away is told, posted on the
    Keeper's lane like every other notice of the gateway. *)
@@ -2064,17 +2045,29 @@ let submit_event ~(app : gateway_app) ?prior_join ?deliver ?team_id ?user_direct
   | Gw.Agent_session_stopped { user_id; channel_id; thread_ts; event_ts; team_id } ->
     Slack_observability.record_gateway_event ~route:Slack_observability.Control
       Slack_observability.Agent_session_stopped;
-    let current = control_authority app ~event_team_id:team_id ~sender_team_id:team_id ~user_id in
-    (match current () with
-     | Error detail -> ingress_refusal detail
-     | Ok (false, _, _) | Ok (true, None, _) -> Ok (Gw.Intentionally_ignored Gw.Sender_not_allowed)
-     | Ok (true, Some registration, _) ->
-       let authorize () =
-         Result.map (fun (admitted, live, _) ->
-           admitted && Slack_sender_access.same_registration (Some registration) live) (current ())
-       in
-       stop_agent_session ~app ~base_dir ~user_id ~registration ~authorize ~channel_id ~thread_ts
-         ~pressed_at:event_ts)
+    let refused = Ok (Gw.Intentionally_ignored Gw.Sender_not_allowed) in
+    if not (current_control_app app ~event_team_id:team_id) then refused
+    else
+      let* sender = lookup_sender_team ~clock ~user_directory ~channel_id ~user_id in
+      (match sender with
+       | None -> refused
+       | Some sender_team_id ->
+         let current () =
+           if not (current_control_app app ~event_team_id:team_id) then Ok None
+           else
+             Slack_sender_access.may_stop_own (Runtime_account_access.keeper_access_environment ())
+               ~keeper:keeper_name ~sender_team_id:sender ~sender_user_id:user_id
+               ~place:(Channel { team_id; channel_id })
+         in
+         match current () with
+         | Error detail -> ingress_refusal detail
+         | Ok None -> refused
+         | Ok (Some registration) ->
+           let authorize () =
+             Result.map (Slack_sender_access.same_registration (Some registration)) (current ())
+           in
+           stop_agent_session ~app ~base_dir ~user_id ~sender_team_id ~registration ~authorize
+             ~channel_id ~thread_ts ~pressed_at:event_ts)
   | Gw.Feedback_given
       { feedback; channel_id; message_ts; team_id; user_id; user_team_id } ->
     Slack_observability.record_gateway_event ~route:Slack_observability.Control
@@ -2205,10 +2198,10 @@ let submit_event ~(app : gateway_app) ?prior_join ?deliver ?team_id ?user_direct
       |> Result.map (fun (admitted, live, operator) ->
         admitted && operator && Slack_sender_access.same_registration original live)
     in
-    handle_tool_approval_action ~app ~ingress ~clock ~base_dir
+    handle_tool_approval_action ~app ~ingress ~clock ~base_dir ~user_team_id
       ~approval_registry ~approval_late_store ~presser
       ~operator_keeper_authorized ~check_registration ~edit_message:edit ~post_ephemeral ~channel_id
-      ~message_ts ~thread_ts ~user_team_id ~user_id ~keeper_name:payload_keeper ~approval_id ~decision
+      ~message_ts ~thread_ts ~user_id ~keeper_name:payload_keeper ~approval_id ~decision
   | Gw.App_home_opened { channel_id; user_id; tab; context_entities; team_id = event_team_id } ->
     Slack_observability.record_gateway_event ~route:Slack_observability.Control
       Slack_observability.App_home_opened;

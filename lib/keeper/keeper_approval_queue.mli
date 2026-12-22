@@ -55,6 +55,13 @@ val approved_resolution_request :
 val approved_resolution_state :
   base_path:string -> id:string -> (approved_resolution_state, grant_error) result
 
+(** Original route and, for a human decision, the authenticated reviewer.
+    Only for an exact consumed request with no recorded replay outcome.
+    This read confers no authority. Use within the Gate's one-shot callback. *)
+val consumed_resolution_origin :
+  base_path:string -> id:string -> keeper_name:string -> tool_name:string -> input:Yojson.Safe.t ->
+  (Keeper_continuation_channel.t * string option) option
+
 (** Read the approved request together with its consumption state and any
     durable host replay result. Unlike [approved_resolution_request], this
     remains available after one-shot consumption so a retried or restarted

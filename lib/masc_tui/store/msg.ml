@@ -154,6 +154,14 @@ let http_error_summary = function
   | Workspace_mismatch _ ->
       Say.make ~ko:"워크스페이스 불일치 · 재동기화"
         ~en:"Workspace mismatch · resyncing"
+  | Http_error { status = 403; api_error = Some err; _ }
+    when err.code = Wire_common.Other_code "tool_approval_reviewer_unauthorized" ->
+      Say.make ~ko:"이 도구 요청을 승인하거나 거절할 권한이 없습니다."
+        ~en:"You do not have permission to decide this tool request."
+  | Http_error { status = 503; api_error = Some err; _ }
+    when err.code = Wire_common.Other_code "tool_approval_review_pending" ->
+      Say.make ~ko:"권한을 확인할 수 없어 결정을 적용하지 않았습니다. 잠시 후 다시 시도해 주세요."
+        ~en:"Your authority could not be verified. The decision was not applied. Try again shortly."
   | Http_error { status; body; api_error } -> (
       match scoped_read_refusal ~status ~body api_error with
       | Some Observed.Workspace_precondition ->

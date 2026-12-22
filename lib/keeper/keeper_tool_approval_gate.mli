@@ -22,6 +22,8 @@ type t =
   { for_session :
       Keeper_outside_text.t -> identity_tool_index:Keeper_identity_tool_index.t ->
       Agent_core.Hooks.tool_approval_callback
+  ; before_review : tool_name:string -> (unit, string) result
+      (** Prepare the original route for a selected Patchbay effect. *)
   ; pre_tool_use : identity_tool_index:Keeper_identity_tool_index.t -> Agent_core.Hooks.hook
   ; tool_approval : Agent_core.Hooks.tool_approval_callback
   ; identity_tool_index : Keeper_identity_tool_index.t
@@ -36,8 +38,12 @@ type origin =
           check for that exact route. A missing binding permits no reuse. *)
 
 val origin_of_channel : keeper_name:string -> Keeper_continuation_channel.t -> origin
-(** Capture the source once. Resolve its permissions again when the gate
-    opens a wait, consumes a remembered answer or releases an approval.
+(** Capture the source once. Recheck that the original writer still has
+    permission when the gate opens a wait, consumes a remembered answer or
+    releases an approval. An admitted guest or a current owner observation
+    can request dashboard review.
+    Slack buttons and their recipients are governed separately by
+    {!Slack_sender_access.may_post_approval}.
     A verification in progress can suspend these checks, never a denial.
     The wait is cancellable and uses the Slack request timeout or a shorter
     configured approval timeout. A timeout here cannot create a late ask. *)
@@ -101,4 +107,6 @@ val create :
 
 val attach : t -> Keeper_outside_text.t -> identity_tool_index:Keeper_identity_tool_index.t -> t
 (** Attach the current turn and its own tool index before any pre-tool call.
-    Calls outside the patch still go through the supplied policy. *)
+    Calls outside the patch still go through the supplied policy. If it
+    asks, only the registered owner of the original Slack request can answer.
+    An ordinary question retains its reason and has its own replay scope. *)

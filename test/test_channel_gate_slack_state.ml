@@ -197,6 +197,42 @@ let test_a_startup_failure_refuses_keeper_app_tokens () =
     check bool "a startup failure suspends delivery" false (permit "xoxb-sol"))
 ;;
 
+let test_installation_changes () =
+  with_apps [] (fun () ->
+    Eio_main.run @@ fun _ ->
+    Eio.Switch.run @@ fun sw ->
+    let heard = ref 0 in
+    Eio.Fiber.fork_daemon ~sw (fun () ->
+      Slack_apps.watch_installations (fun () -> incr heard));
+    let change label ~expected write =
+      let before = !heard in
+      write ();
+      check int "a writer never calls the reader" before !heard;
+      Eio.Fiber.yield ();
+      check int label (if expected then before + 1 else before) !heard
+    in
+    let keeper_name = "sol" in
+    let install () =
+      Slack_apps.upsert_keeper_app ~keeper_name (Slack_apps.Starting { bot_token = "xoxb-sol" })
+    in
+    change "installed" ~expected:true install;
+    change "hello opens an app" ~expected:true open_sol;
+    change "same app reconnects" ~expected:false (fun () ->
+      Slack_apps.set_connection ~keeper_name Disconnected;
+      Slack_apps.set_connection ~keeper_name Connected);
+    change "scope observation" ~expected:false (fun () ->
+      Slack_apps.set_granted_scopes ~keeper_name (Some ["chat:write"]));
+    change "startup error hides the app" ~expected:true (fun () ->
+      Slack_apps.set_startup_error (Some "unavailable"));
+    change "startup recovers" ~expected:true (fun () -> Slack_apps.set_startup_error None);
+    let close () = Slack_apps.set_connection ~keeper_name (Failed Slack_app.Gateway_unavailable) in
+    change "failure closes the app" ~expected:true close;
+    change "reinstallation opens the app" ~expected:true (fun () -> install (); open_sol ());
+    change "a rapid close and reopen still refreshes readers" ~expected:true (fun () ->
+      close (); install (); open_sol ());
+    change "app removed" ~expected:true (fun () -> Slack_apps.remove_keeper_app ~keeper_name))
+;;
+
 (* A startup error decides availability, so a change of it tells readers and a
    repeat does not (RFC-0480 §3.4). *)
 let test_a_changed_startup_error_announces_once () =
@@ -765,6 +801,8 @@ let () =
     ; ( "announcements"
       , [ test_case "a changed startup error announces once" `Quick
             test_a_changed_startup_error_announces_once
+        ; test_case "installation readers see app changes, including a rapid reopen" `Quick
+            test_installation_changes
         ] )
     ; ( "reach"
       , [ test_case "of_keeper tracks own app lifecycle and not-started reason" `Quick

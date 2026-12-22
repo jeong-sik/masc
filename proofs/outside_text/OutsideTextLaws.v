@@ -1439,6 +1439,98 @@ Proof. intros [|]; discriminate. Qed.
 Theorem an_ask_without_chat_goes_to_the_gate : route_of false Ask = Gate_park.
 Proof. reflexivity. Qed.
 
+(** ** Answering a live question
+
+    A reviewer check can suspend or observe a change of authority. Only
+    the host can prove that the physical waiter following that check is
+    still the one it saw. A missing waiter can refer to the late-answer
+    journal. A refused or still unverified reviewer cannot claim either
+    the live prompt or an entry in that journal. *)
+
+Inductive verification : Type := Slack_verification | Authority_snapshot.
+Inductive reviewer_status : Type :=
+| Authorized
+| Unauthorized
+| Verification_pending (why : verification)
+| Obsolete.
+
+Inductive claim_purpose : Type :=
+| Answer_waiter
+| Retire_waiter.
+
+Inductive review_plan : Type :=
+| Decline_reviewer
+| Defer_review
+| Consult_timeout
+| Try_claim (purpose : claim_purpose).
+
+Definition plan_review (checked : option reviewer_status) : review_plan :=
+  match checked with
+  | Some Unauthorized => Decline_reviewer
+  | Some (Verification_pending _) => Defer_review
+  | Some Authorized => Try_claim Answer_waiter
+  | Some Obsolete => Try_claim Retire_waiter
+  | None => Consult_timeout
+  end.
+
+(** An approval id can be reused by the upstream provider. The host must
+    compare the captured waiter by physical identity under the lock. A
+    timeout lookup never takes a newly arrived waiter. *)
+Definition may_take_waiter (plan : review_plan) (same_waiter : bool) : bool :=
+  match plan with
+  | Try_claim _ => same_waiter
+  | Decline_reviewer | Defer_review | Consult_timeout => false
+  end.
+
+Theorem only_reviewed_live_waiters_can_claim : forall status same,
+  may_take_waiter (plan_review status) same = true <->
+  same = true /\ (status = Some Authorized \/ status = Some Obsolete).
+Proof. intros [[| |why|]|] []; simpl; intuition congruence. Qed.
+
+Theorem only_authorized_can_answer : forall status,
+  plan_review status = Try_claim Answer_waiter <-> status = Some Authorized.
+Proof. intros [[| |why|]|]; simpl; split; congruence. Qed.
+
+Theorem retire_only_obsolete : forall status,
+  plan_review status = Try_claim Retire_waiter <-> status = Some Obsolete.
+Proof. intros [[| |why|]|]; simpl; split; congruence. Qed.
+
+Theorem no_waiter_before_timeout_lookup : forall status,
+  plan_review status = Consult_timeout <-> status = None.
+Proof. intros [[| |why|]|]; simpl; split; congruence. Qed.
+
+Theorem a_replacement_waiter_is_never_taken : forall plan,
+  may_take_waiter plan false = false.
+Proof. intros []; reflexivity. Qed.
+
+Theorem a_late_answer_cannot_take_a_waiter : forall same_waiter,
+  may_take_waiter Consult_timeout same_waiter = false.
+Proof. reflexivity. Qed.
+
+(** The sequence ends when either the caller can try its first live claim or
+    there is no answer. A caller can retry after any number of transient
+    failures. The host rechecks authority each time. *)
+Fixpoint first_claim (checks : list (option reviewer_status)) : option claim_purpose :=
+  match checks with
+  | [] => None
+  | checked :: rest =>
+    match plan_review checked with
+    | Try_claim purpose => Some purpose
+    | Decline_reviewer | Defer_review | Consult_timeout => first_claim rest
+    end
+  end.
+
+Theorem verification_preserves_the_question :
+  forall (prefix : list (option reviewer_status)) next,
+    Forall (fun s => s = Some Unauthorized \/
+                     exists why, s = Some (Verification_pending why)) prefix ->
+    first_claim (prefix ++ next) = first_claim next.
+Proof.
+  intros prefix next H. induction H as [|s prefix case_ more IH].
+  - reflexivity.
+  - destruct case_ as [-> | [why ->]]; simpl; exact IH.
+Qed.
+
 (** * Bugs the laws refute
 
     Each theorem shows a plausible wrong implementation reaching the state a

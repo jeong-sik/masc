@@ -176,6 +176,21 @@ type outgoing_reply =
   ; files : outgoing_file list
   }
 
+val enqueue_approval_update :
+  ingress:Connector_ingress_lane.t ->
+  keeper_name:string ->
+  clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
+  token:string ->
+  opaque_id:string ->
+  authorize:(unit -> bool) ->
+  edit:(authorize:(unit -> bool) -> (unit, 'error) result) ->
+  (unit, Connector_ingress_lane.submit_error) result
+(** Queue only the visual edit of an already settled card on its Keeper's
+    lane. [Ok ()] acknowledges the handoff. The verification budget starts
+    at handoff. A ready app needs no wait, even after a long queue delay.
+    [authorize] must check the original registration,
+    actor and destination, including on every HTTP attempt by [edit]. *)
+
 val adapter_loop :
   authorize:(unit -> bool) ->
   clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
@@ -186,6 +201,7 @@ val adapter_loop :
   ?initial_session_title:string ->
   ?approval_registration:string ->
   ?interactive_tool_approval:(unit -> bool) ->
+  ?approval_ingress:Connector_ingress_lane.t ->
   keeper_name:string ->
   mentionable:string list ->
   ?extra_mentionable:(unit -> string list) ->
@@ -240,11 +256,15 @@ val adapter_loop :
     [keeper_name] and the turn Reply_details names. A status, a notice or a
     turn without an answer carries none.
 
-    When a mid-turn [Tool_approval_requested] arrives, the adapter moves the
-    session to [suspended]. An interactive prompt requires the original
-    [approval_registration] from the turn. [interactive_tool_approval] rechecks the
-    current owner, app and DM before preparing the private Block Kit
-    prompt. Otherwise approval stays on the Dashboard or TUI. When
+    A live [Tool_approval_requested] moves the session to [suspended].
+    A new prompt needs the original [approval_registration], the gateway's
+    [approval_ingress] and the exact wait in [base_path]. A closed or
+    remembered question cannot open buttons. Editing a settled card does
+    not require a live wait. [interactive_tool_approval] rechecks the owner,
+    app and DM before preparing the private Block Kit prompt. Verification
+    may wait up to the Slack request deadline before the first attempt.
+    Recheck the live question and permission again at the send boundary.
+    Otherwise approval stays on the Dashboard or TUI. When
     [Tool_approval_settled] arrives — or when the run ends, errors, restarts,
     closes, or is interrupted — the adapter removes buttons via [chat.update]
     unless the Slack gateway already claimed the single settlement update, and
@@ -326,6 +346,14 @@ val adapter_loop :
     The loop exits after one turn. *)
 
 module For_testing : sig
+  val approval_poster :
+    keeper_name:string ->
+    clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
+    token:string ->
+    pending:(unit -> bool) ->
+    permitted:(unit -> bool) ->
+    (unit -> bool) option
+
   val escape_mrkdwn_text : string -> string
 
   val truncate_to_limit : string -> int -> string
@@ -416,6 +444,7 @@ module For_testing : sig
        content:string -> blocks:Yojson.Safe.t list -> (string, error) result) ->
     ?update_approval:
       (ts:string -> content:string -> blocks:Yojson.Safe.t list -> (unit, error) result) ->
+    ?approval_registry:Keeper_tool_approval_registry.t ->
     ?approval_channel_id:string ->
     ?approval_registration:string ->
     ?set_activity_status:(status:session_status -> (unit, error) result) ->

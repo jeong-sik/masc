@@ -49,7 +49,7 @@ module type GATE = sig
     operation:string ->
     input:Yojson.Safe.t ->
     call_summary:string option ->
-    (unit -> Keeper_tool_execution.t) ->
+    (Keeper_gate.authorization_source -> Keeper_tool_execution.t) ->
     Keeper_tool_execution.t
 end
 
@@ -1194,6 +1194,63 @@ module Make (Gate : GATE) = struct
       Slack_apps.permits_delivery ~keeper_name:keeper ~token (fun ~app_workspace:_ -> true)
   ;;
 
+  (* The post and its mention lookup require the same authority.
+     Questions and reads always require a verified direct sender. *)
+  let slack_post_check = function
+    | None -> Slack_sender_access.authorize_action
+    | Some _ -> Slack_sender_access.authorize_reply
+  ;;
+
+  (* A one-shot decision is evidence only inside the callback that spent
+     it. Compare the actual post, including its target, thread, files and
+     blocks, with the stored request. Never trust the wake's route alone. *)
+  type slack_post_review =
+    | Ordinary_post
+    | Reviewed_elsewhere of { reviewer : string; origin : Keeper_continuation_channel.t }
+    | Review_mismatch
+
+  let slack_post_review ~base_path ~keeper_name ~continuation_channel ~channel_id ~ask_id
+      ~actual_input (authority : Keeper_gate.authorization_source) =
+    match authority with
+    | One_shot_resolution id ->
+      let stored =
+        Option.bind (Result.to_option (Keeper_gate_authorization.canonical_base_path base_path))
+          (fun base_path ->
+            Keeper_approval_queue.consumed_resolution_origin ~base_path ~id ~keeper_name
+              ~tool_name:connector_post_gate_operation ~input:(actual_input ()))
+      in
+      (match stored with
+       | None | Some (Slack { registration = None; _ }, _) -> Review_mismatch
+       | Some ((Slack { channel_id = source; registration = Some _; _ } as origin), reviewer) ->
+         if not (Option.fold ~none:false ~some:(Keeper_continuation_channel.same_route origin)
+                   continuation_channel)
+         then Review_mismatch
+         else
+           (match reviewer, ask_id with
+            | Some reviewer, None when not (String.equal source (String.trim channel_id)) ->
+              Reviewed_elsewhere { reviewer; origin }
+            | (Some _ | None), (Some _ | None) -> Ordinary_post)
+       | Some ((Dashboard _ | Discord _ | Telegram _ | Imessage _ | Gate _ | Keeper _ | Unrouted _), _) ->
+         Ordinary_post)
+    | Exact_always_rule _ | Keeper_always_allow | Workspace_always_allow | Readonly_sandbox
+    | Local_output | Observed_in_box _ -> Ordinary_post
+  ;;
+
+  let authorize_slack_post ~keeper ~continuation_channel ~ask_id review token =
+    let ordinary () =
+      authorize_slack_tool ~check:(slack_post_check ask_id) ~keeper ~token ~continuation_channel ()
+    in
+    match review with
+    | Review_mismatch -> false
+    | Ordinary_post -> ordinary ()
+    | Reviewed_elsewhere { reviewer; origin } ->
+      ordinary ()
+      || Slack_apps.permits_delivery ~keeper_name:keeper ~token (fun ~app_workspace ->
+           Slack_sender_access.current_guest_of_reviewer
+             (Runtime_account_access.keeper_access_environment ())
+             ~keeper ~app_workspace ~reviewer origin)
+  ;;
+
   type discord_delivery =
     | Ordinary of string * Channel_gate_discord_state.post_attachments option
     | Presentation of Discord_rest_client.document * (string * Discord_rest_client.upload) list
@@ -1332,7 +1389,7 @@ module Make (Gate : GATE) = struct
         ?gate_grant
         ~input
         ~call_summary:(connector_post_call_summary replay)
-      @@ fun () ->
+      @@ fun _ ->
       let planned = Keeper_post_uploads.discord_ids files in
       (* A voice post requires one upload even if transcoding fails. Its
          source ID counts here but cannot link the outgoing clip in chat. *)
@@ -1534,7 +1591,7 @@ module Make (Gate : GATE) = struct
       with_connector_post_gate_execution ~config ~meta ?continuation_channel
         ?gate_context ?gate_grant ~input
         ~call_summary:(connector_post_call_summary replay)
-      @@ fun () ->
+      @@ fun _ ->
       let observe =
         let observe = post (match Keeper_native_origin_reply.protocol route with
           | `Telegram -> Telegram | `Imessage -> Imessage) in
@@ -1603,7 +1660,15 @@ module Make (Gate : GATE) = struct
         ?gate_grant
         ~input
         ~call_summary:(connector_post_call_summary replay)
-      @@ fun () ->
+      @@ fun authority ->
+      let review =
+        slack_post_review ~base_path:config.Workspace.base_path ~keeper_name:meta.name
+          ~continuation_channel ~channel_id ~ask_id authority
+          ~actual_input:(fun () ->
+            connector_post_gate_input ~connector:Keeper_surface_post.slack_label ~channel_id
+              ~content ~mention_user_ids ?thread_ts ?ask_id ~blocks ~slack_files:files ~approved ())
+      in
+      let permitted = authorize_slack_post ~keeper:meta.name ~continuation_channel ~ask_id review in
       let planned = Keeper_post_uploads.slack_ids files in
       let uploads = ref (Connector_upload.before_post Slack ~files:planned) in
       let observe = post ~uploads:(fun () -> !uploads)
@@ -1614,21 +1679,37 @@ module Make (Gate : GATE) = struct
       let slack_reach = Channel_gate_slack_state.of_keeper ~keeper_name:meta.name in
       (match
          let open Result.Syntax in
+         let* () =
+           match review, continuation_channel with
+           | Review_mismatch, _ ->
+             Error (Tool_result.Policy_rejection, "The Slack post does not match the approved request.")
+           | (Reviewed_elsewhere _ | Ordinary_post),
+             Some (Keeper_continuation_channel.Slack { registration = Some _; _ }) ->
+             (match Slack_apps.bot_token_for ~keeper_name:meta.name with
+              | Ok token when permitted token -> Ok ()
+              | Ok _ -> Error (Tool_result.Policy_rejection, "This request may no longer post to Slack.")
+              | Error error -> Error (Tool_result.Dependency_unavailable, Slack_app.token_error_to_string error))
+           | (Reviewed_elsewhere _ | Ordinary_post),
+             (None | Some (Slack { registration = None; _ } | Dashboard _ | Discord _ | Telegram _
+                          | Imessage _ | Gate _ | Keeper _ | Unrouted _)) -> Ok ()
+         in
+         let workflow message = Tool_result.Workflow_rejection, message in
          let* _target = Keeper_surface_post.resolve_target
            ~surface:Keeper_surface_post.slack_label
            ~channel_id:(Some channel_id)
            ?continuation_channel
            ?requested_thread_ts:thread_ts
            ~slack_reach
-           ()
+           () |> Result.map_error workflow
          in
          slack_question_token ~base_path:config.Workspace.base_path
            ~keeper_name:meta.name ~ask_id ~channel_id ~thread_ts ~content ~blocks
+         |> Result.map_error workflow
        with
-       | Error message ->
+       | Error (class_, message) ->
          observe Not_sent;
          Keeper_tool_execution.failure
-           ~class_:Tool_result.Workflow_rejection
+           ~class_
            ~effect_disposition:Tool_result.Proven_pre_effect
            (Keeper_surface_post.error_json message)
        | Ok question_token ->
@@ -1655,12 +1736,9 @@ module Make (Gate : GATE) = struct
                      | Ok (Some live) -> String.equal live token
                      | Error _ | Ok None -> false
                  in
-                 let check =
-                   match ask_id with
-                   | None -> Slack_sender_access.authorize_action
-                   | Some _ -> Slack_sender_access.authorize_reply
-                 in
-                 question_open && authorize_slack_tool ~check ~keeper:meta.name ~token ~continuation_channel ()
+                 question_open
+                 && Channel_gate_slack_state.of_keeper ~keeper_name:meta.name = slack_reach
+                 && permitted token
                in
                let flight = ref false in
                let on_post = function
@@ -2416,7 +2494,7 @@ module Make (Gate : GATE) = struct
       ~operation:Keeper_gate.connector_reaction_gate_operation
       ~input:(Keeper_surface_reaction.gate_input reaction)
       ~call_summary:(Some (Keeper_surface_reaction.call_summary reaction))
-    @@ fun () ->
+    @@ fun _ ->
     (* The binding is read again after approval: a channel unbound while the
        approval waited gets no reaction. *)
     match reaction with
@@ -2586,7 +2664,7 @@ module Make (Gate : GATE) = struct
       ~operation:Keeper_gate.connector_thread_gate_operation
       ~input:(Keeper_surface_thread.gate_input thread)
       ~call_summary:(Some (Keeper_surface_thread.call_summary thread))
-    @@ fun () ->
+    @@ fun _ ->
     (* The binding is read again after approval: a channel unbound while the
        approval waited gets no thread. *)
     let channel_id = Discord_rest_client.snowflake_to_string thread.channel_id in
@@ -2745,7 +2823,7 @@ module Make (Gate : GATE) = struct
       ~operation:Keeper_gate.connector_slack_session_gate_operation
       ~input:(Keeper_surface_slack_session.gate_input control)
       ~call_summary:(Some (Keeper_surface_slack_session.call_summary control))
-    @@ fun () ->
+    @@ fun _ ->
     (* Re-check reachability after Gate approval so a Keeper whose own app
        closed while approval waited makes no Slack session change. *)
     match

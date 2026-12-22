@@ -18,7 +18,7 @@ const request = {
   continuation_channel: { kind: 'keeper', keeper_name: 'studio' },
 }
 
-function mountCards({ queue = [], identity = [], input = '{}', owners = readers, personal = false, role = 'admin', asks = [], approvals = [] }: {
+function mountCards({ queue = [], identity = [], input = '{}', owners = readers, personal = false, role = 'admin', asks = [], approvals = [], approvalError }: {
   queue?: unknown[]
   identity?: unknown[]
   input?: string
@@ -27,6 +27,7 @@ function mountCards({ queue = [], identity = [], input = '{}', owners = readers,
   role?: 'worker' | 'admin'
   asks?: unknown[]
   approvals?: unknown[]
+  approvalError?: { status: number; code: string }
 }) {
   const paths: string[] = []
   const gate = JSON.stringify({
@@ -56,9 +57,10 @@ function mountCards({ queue = [], identity = [], input = '{}', owners = readers,
       ok: true, id: request.id, decision: 'approve', rule_id: null, rule_expires_at: null,
       audit_receipts: [{ event: 'resolved', recorded: true }],
     })
-    if (url.pathname === '/api/v1/keepers/tool-approval') return Response.json({
-      decision: 'approve', settled: false, remembered: false,
-    })
+    if (url.pathname === '/api/v1/keepers/tool-approval') {
+      if (approvalError) return Response.json({ code: approvalError.code, error: 'refused' }, { status: approvalError.status })
+      return Response.json({ decision: 'approve', settled: false, remembered: false })
+    }
     if (url.searchParams.get('operationName') === 'ConnectorQuestionsQuery') return Response.json({
       data: { keeperAsks: { __typename: 'KeeperAsksList', returned: asks.length, asks } },
     })
@@ -227,6 +229,21 @@ describe('connector timeline Gate decisions', () => {
     const view = mountCards({ owners: new Set(), personal: true })
     await waitFor(() => expect(view.getByRole('button').hasAttribute('disabled')).toBe(false))
     expect(view.paths).toEqual([])
+  })
+
+  it.each([
+    { status: 403, code: 'tool_approval_reviewer_unauthorized', button: '거절', message: '권한이 없습니다' },
+    { status: 503, code: 'tool_approval_review_pending', button: '이번만 승인', message: '잠시 후 다시' },
+    { status: 503, code: 'tool_approval_reviewer_unauthorized', button: '거절', message: '접수 여부' },
+  ])('keeps the tool question actionable after $status $code', async ({ status, code, button, message }) => {
+    const view = mountCards({ approvalError: { status, code }, approvals: [{
+      id: 'tool:1', approvalId: 'a1', keeper: 'studio', tool: 'write', toolCallId: 't1',
+      args: '{}', question: 'Proceed?', because: '', askedAt: 700, timeoutSec: 60,
+    }] })
+    fireEvent.click(await view.findByRole('button', { name: button }))
+    expect((await view.findByRole('status')).textContent).toContain(message)
+    await waitFor(() => expect(view.getByRole('button', { name: button }).hasAttribute('disabled')).toBe(false))
+    expect(view.paths.filter(p => p === '/api/v1/keepers/tool-approval')).toHaveLength(1)
   })
 
   it('distinguishes a tool decision without a waiting call and discloses recorded history coverage', async () => {

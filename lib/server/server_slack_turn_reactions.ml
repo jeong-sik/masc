@@ -172,10 +172,10 @@ let post_to_slack ~clock ~keeper_name:_ ~token ~authorize
   |> Result.map_error (Format.asprintf "%a" Slack_rest_client.pp_error)
 ;;
 
-(* A notice can wait behind reactions or a rate limit. Check the current
-   app and writer on every attempt, including a retry. *)
-let post_notice ~(post : post) ~keeper_name (conversation : conversation) ~text =
-  match Server_slack_delivery_token.await ~keeper_name with
+(* A notice can wait behind reactions or another installation's verification.
+   Neither a new link nor a new invitation inherits an earlier notice. *)
+let post_notice ~clock ~(post : post) ~keeper_name (conversation : conversation) ~text =
+  match Server_slack_delivery_token.await ~clock ~keeper_name with
   | Error error -> Error (Slack_app.token_error_to_string error)
   | Ok token ->
     let authorize () =
@@ -202,7 +202,7 @@ type t = { jobs : job Eio.Stream.t }
 let apply ~clock ~(post : post) { keeper_name; work } =
   match work with
   | Show (target, mark) ->
-    (match Server_slack_delivery_token.await ~keeper_name with
+    (match Server_slack_delivery_token.await ~clock ~keeper_name with
      | Error error ->
        record_failure ~keeper_name ~target ~mark (Slack_app.token_error_to_string error)
      | Ok token ->
@@ -211,7 +211,7 @@ let apply ~clock ~(post : post) { keeper_name; work } =
        if Slack_sender_access.authorize_reply ~keeper:keeper_name ~token target.route () then
          replace ~clock ~token ~keeper_name target mark)
   | Tell (conversation, text) ->
-    (match post_notice ~post ~keeper_name conversation ~text with
+    (match post_notice ~clock ~post ~keeper_name conversation ~text with
      | Ok () -> ()
      | Error detail ->
        Log.Server.warn "slack host text not posted (keeper=%s channel=%s): %s" keeper_name

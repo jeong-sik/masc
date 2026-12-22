@@ -258,7 +258,7 @@ let load_files ~base_path ~clock ~keeper_name (source : Payload.decoded_source) 
     (match source.continuation_channel with
      | Keeper_continuation_channel.Slack { channel_id; user_id; _ } ->
        let token () =
-         Server_slack_delivery_token.await ~keeper_name
+         Server_slack_delivery_token.await ~clock ~keeper_name
          |> Result.map_error Slack_app.token_error_to_string
        in
        (* One deadline for every file of the message, as Discord's loader

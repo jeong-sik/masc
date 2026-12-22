@@ -3558,7 +3558,7 @@ let test_controls_stay_with_the_original_registration () =
 (* A person's Keeper shows no approval buttons in Slack. Its owner answers in
    the dashboard, so the question has to get that far. *)
 let test_a_persons_keeper_asks_about_a_held_call () =
-  with_control_fixture @@ fun env _sw base fixture ->
+  with_control_fixture @@ fun env sw base fixture ->
   let keeper_name = "worker-keeper" and owner_account = "U0MEMBER1" and team = "T123" in
   let bot : Slack_app.bot_identity =
     { bot_user_id = "BWORKER"; bot_app_id = "AWORKER"; team_id = team; bot_name = None
@@ -3568,29 +3568,47 @@ let test_a_persons_keeper_asks_about_a_held_call () =
     ~keeper_id:"keeper-w" ~engine_name:keeper_name;
   ignore (Masc_test_rbac_fixture.register_slack_owner fixture ~keeper:keeper_name
       ~app_id:bot.bot_app_id ~owner:fixture.worker_user_id ~team ~user:owner_account);
-  Slack_apps.upsert_keeper_app ~keeper_name
-    (Slack_apps.Starting { bot_token = "worker-credential" });
-  (match Slack_apps.claim_keeper_hello ~keeper_name ~bot ~app_id:(Some bot.bot_app_id) with
-   | Ok () -> ()
-   | Error _ -> fail "could not open the person's app");
+  let start () =
+    Slack_apps.upsert_keeper_app ~keeper_name
+      (Slack_apps.Starting { bot_token = "worker-credential" })
+  in
+  let verified () =
+    match Slack_apps.claim_keeper_hello ~keeper_name ~bot ~app_id:(Some bot.bot_app_id) with
+    | Ok () -> ()
+    | Error _ -> fail "could not open the person's app"
+  in
+  start ();
+  verified ();
   let registration =
     Authz_record.Hash.to_hex
       (Masc_test_rbac_fixture.slack_owner_link fixture ~keeper:keeper_name)
   in
   let registry = Keeper_tool_approval_registry.create () and asked = ref 0 in
-  let held_call ~from answer =
+  let settlements = ref [] in
+  let held_call ?timeout_sec ?(bound = true) ?(before_answer = Fun.id)
+      ?(on_answer = Fun.id) ?(on_settle = Fun.id) ~from answer =
     let route =
       Keeper_continuation_channel.slack_direct_message ~sender_team_id:(Some team)
         ~direct_messages_team_id:team ~team_id:(Some team) ~channel_id:"D0WORKER"
         ~thread_ts:None ~user_id:from
-      |> expect_value |> bind_control registration
+      |> expect_value
     in
+    let route = if bound then bind_control registration route else route in
     let publish = function
       | Keeper_chat_events.Tool_approval_requested { tool_call_id; approval_id; _ } ->
         incr asked;
-        check bool "the answer reaches the waiting call" true
-          (Keeper_tool_approval_registry.settle registry ~base_path:base ~keeper_name
-             ~tool_call_id ~approval_id answer)
+        before_answer ();
+        let answer_as person =
+          Keeper_tool_approval_registry.settle registry ~base_path:base ~keeper_name
+            ~reviewer:(Outside_text_laws.Masc_person person) ~tool_call_id ~approval_id answer
+        in
+        check bool "another person cannot decide" false (answer_as fixture.admin_user_id);
+        check bool "the owner reaches the waiting call" true (answer_as fixture.worker_user_id);
+        (* Start the reload after the decision, before the waiting call resumes. *)
+        on_answer ()
+      | Keeper_chat_events.Tool_approval_settled { outcome; _ } ->
+        settlements := outcome :: !settlements;
+        on_settle ()
       | _ -> ()
     in
     let gate =
@@ -3598,7 +3616,7 @@ let test_a_persons_keeper_asks_about_a_held_call () =
         ~origin:(Keeper_tool_approval_gate.origin_of_channel ~keeper_name route)
         ~registry ~late_approvals:(Keeper_late_approval.create ()) ~publish
         ~redact_text:Fun.id ~clock:(Eio.Stdenv.clock env) ~base_path:base ~keeper_name
-        ~timeout_sec:None
+        ~timeout_sec
     in
     match
       gate.Keeper_tool_approval_gate.tool_approval
@@ -3628,7 +3646,89 @@ let test_a_persons_keeper_asks_about_a_held_call () =
   check int "each call was asked about" 2 !asked;
   check string "a turn of another account" "denied"
     (held_call ~from:"UOTHER" Keeper_tool_approval_registry.Approve);
-  check int "that one is not asked about" 2 !asked
+  check string "an old unbound turn cannot borrow today's registration" "denied"
+    (held_call ~bound:false ~from:owner_account Keeper_tool_approval_registry.Approve);
+  check int "neither turn opened a question" 2 !asked;
+  let pending phase =
+    settlements := [];
+    let started, signal = Eio.Promise.create () in
+    let verifying () = start (); Eio.Promise.resolve signal () in
+    let call = Eio.Fiber.fork_promise ~sw (fun () ->
+      let approve = held_call ~from:owner_account in
+      match phase with
+      | `Before_question -> verifying (); approve Keeper_tool_approval_registry.Approve
+      | `During_review -> approve ~before_answer:verifying Keeper_tool_approval_registry.Approve
+      | `On_answer -> approve ~on_answer:verifying Keeper_tool_approval_registry.Approve
+      | `On_settle -> approve ~on_settle:verifying Keeper_tool_approval_registry.Approve)
+    in
+    Eio.Promise.await started;
+    Eio.Fiber.yield ();
+    check bool "no decision while verifying" false (Eio.Promise.is_resolved call);
+    check int "only the unanswered question remains pending"
+      (if phase = `During_review then 1 else 0)
+      (List.length (Keeper_tool_approval_registry.pending registry));
+    call
+  in
+  let resume call =
+    verified ();
+    check string "same registration" "approved" (Eio.Promise.await_exn call);
+    check bool "one approval settlement" true
+      (!settlements = [ Keeper_chat_events.Answered_approve ])
+  in
+  let before_question = pending `Before_question in
+  check int "no question before verification" 2 !asked;
+  resume before_question;
+  resume (pending `During_review);
+  resume (pending `On_answer);
+  resume (pending `On_settle);
+  let failed = pending `On_answer in
+  Slack_apps.set_startup_error (Some "verification failed");
+  check string "a failed startup cannot release the call" "denied" (Eio.Promise.await_exn failed);
+  check bool "a failed check closes the question" true
+    (!settlements = [ Keeper_chat_events.Cancelled ]);
+  Slack_apps.set_startup_error None;
+  verified ();
+  let removed = pending `On_answer in
+  Slack_apps.remove_keeper_app ~keeper_name;
+  check string "removal stops the approved call" "denied" (Eio.Promise.await_exn removed);
+  check bool "the disclosed question is closed once" true
+    (!settlements = [ Keeper_chat_events.Cancelled ]);
+  start ();
+  verified ();
+  settlements := [];
+  check string "a human denial needs no verification wait" "denied"
+    (held_call ~from:owner_account ~on_answer:start Keeper_tool_approval_registry.Deny);
+  check bool "the actual denial is retained" true
+    (!settlements = [ Keeper_chat_events.Answered_deny ]);
+  verified ();
+  settlements := [];
+  check string "an app verification deadline is not a human denial" "timed out"
+    (held_call ~from:owner_account ~timeout_sec:0.01 ~on_answer:start Keeper_tool_approval_registry.Approve);
+  check bool "no second chance to answer an already settled request" true
+    (!settlements = [ Keeper_chat_events.Cancelled ]);
+  verified ();
+  let finished = ref false and started, signal = Eio.Promise.create () in
+  let on_answer () = start (); Eio.Promise.resolve signal () in
+  settlements := [];
+  Eio.Fiber.first
+    (fun () ->
+      ignore (held_call ~from:owner_account ~on_answer Keeper_tool_approval_registry.Approve);
+      finished := true)
+    (fun () -> Eio.Promise.await started; Eio.Fiber.yield ());
+  check bool "the pending check propagates cancellation" false !finished;
+  check bool "cancellation closes the question once" true
+    (!settlements = [ Keeper_chat_events.Cancelled ]);
+  verified ();
+  let changed = pending `On_answer in
+  ignore (Masc_test_rbac_fixture.register_slack_owner fixture ~keeper:keeper_name
+      ~app_id:"ANEW" ~owner:fixture.worker_user_id ~team ~user:owner_account);
+  ignore (Masc_test_rbac_fixture.register_slack_owner fixture ~keeper:keeper_name
+      ~app_id:bot.bot_app_id ~owner:fixture.worker_user_id ~team ~user:owner_account);
+  verified ();
+  check string "a different registration cannot inherit the answer" "denied"
+    (Eio.Promise.await_exn changed);
+  check bool "the revoked call closes exactly once" true
+    (!settlements = [ Keeper_chat_events.Cancelled ])
 ;;
 
 let test_tool_approval_authorized_approve_and_deny () =

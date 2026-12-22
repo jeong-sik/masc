@@ -15450,10 +15450,7 @@ let patchbay_read_access_of_live (live : live_ctx) : Lane_addon_sources.access =
 let patchbay_caller_of_live (live : live_ctx) : Patchbay_toml.caller =
   Patchbay_caller.writer live.caller
 
-(* The Keepers with Slack guests that the caller may change: whoever lets
-   guests in to a Keeper is told when no patch opens it, since they can put it
-   right. That a Keeper takes guests is no secret: its path is a patch, and
-   everyone reads the patches. *)
+(* Only an active OAuth owner can repair the path for a current guest. *)
 let guest_keepers_of_live (live : live_ctx) =
   match Runtime_account_access.keeper_access_environment () with
   | Runtime_account_access.Test_operator_access
@@ -15463,7 +15460,13 @@ let guest_keepers_of_live (live : live_ctx) =
       | Error (_ : Authz_zone.uncertain) -> []
       | Ok trusted ->
           let state = (trusted :> Authz_zone.snapshot).Authz_zone.state in
-          Authz_state.keepers_with_slack_guests state
+          let installation engine =
+            let keeper_name = Authz_types.Engine_name.to_string engine in
+            match Slack_apps.open_keeper_bot ~keeper_name with
+            | Some (bot, _) -> Some (bot.bot_app_id, bot.team_id)
+            | None -> None
+          in
+          Authz_slack_guest.current_keepers trusted ~principal:live.caller.principal ~installation
           |> List.map Authz_types.Engine_name.to_string
           |> List.filter (fun keeper ->
                  Keeper_access.check ~state

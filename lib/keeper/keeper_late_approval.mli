@@ -171,6 +171,7 @@ val note_timed_out :
   ?scope:Yojson.Safe.t ->
   ?now:float ->
   ?slack_registration:string ->
+  ?slack_owner_registration:string ->
   base_path:string ->
   keeper_name:string ->
   tool_call_id:string ->
@@ -182,8 +183,10 @@ val note_timed_out :
 (** Record what a wait that ended unanswered was asking about, so a late
     answer can be attributed to its exact [approval_id]. Called by the gate when
     {!Keeper_tool_approval_registry.await} returns [Timed_out].
-    [slack_registration] binds an originating Slack ask to the same
-    continuous owner registration on retry. The description is taken
+    [slack_registration] binds a retry to the admitted sender. The second
+    binding, [slack_owner_registration], identifies the only reviewer
+    allowed to answer after timeout. A Slack ask needs both. Only the
+    fingerprints reach the journal. The description is taken
     from the ask itself, never from the answering
     client, so a late answer cannot attach itself to a call it was not
     shown.
@@ -201,6 +204,8 @@ val note_timed_out :
 
 (** What a late answer found. *)
 type remember_outcome =
+  | Reviewer_unauthorized  (** This actor cannot settle the pending question. *)
+  | Review_pending  (** Retry when the app and account log can be verified. *)
   | Remembered of { tool_name : string }
       (** The call id named a wait that timed out here; the answer now
           stands for the next identical call. *)
@@ -213,6 +218,7 @@ type remember_outcome =
 val remember_late :
   t ->
   ?reviewer:Outside_text_writer.identity ->
+  ?claim:(unit -> bool) ->
   ?now:float ->
   base_path:string ->
   keeper_name:string ->
@@ -222,7 +228,10 @@ val remember_late :
   Keeper_tool_approval_registry.decision ->
   unit ->
   remember_outcome
-(** Attribute an answer whose wait is gone. Only an ask that actually timed
+(** Attribute an answer whose wait is gone. For a Slack question the
+    registered owner must match the original approval before [claim] can
+    retire a button. A refused actor or unavailable authority leaves the
+    question available. Reads and claims happen outside the store mutex. Only an ask that actually timed
     out here (recorded by {!note_timed_out}) under the same [base_path], and
     is no older than {!ttl_sec}
     matches, so the remembered decision always descends from a question the
@@ -242,6 +251,7 @@ val take_reviewed :
   t ->
   ?scope:Yojson.Safe.t ->
   ?now:float ->
+  ?slack_registration:string ->
   base_path:string ->
   keeper_name:string ->
   tool_name:string ->

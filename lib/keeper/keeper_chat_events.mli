@@ -141,6 +141,7 @@ type approval_settlement =
   | Answered_deny
   | Remembered_approve
   | Remembered_deny
+  | Remembered_withheld
   | Timed_out
   | Displaced
   | Cancelled

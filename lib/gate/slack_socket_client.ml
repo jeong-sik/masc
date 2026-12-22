@@ -194,19 +194,26 @@ let deliver ~admit ~send_ack (delivery : Slack_gateway_state.delivery) =
     Ok receipt
 ;;
 
-(* Network lookups, question storage and stopping a Keeper can all suspend.
-   Leave those operations on this connection's switch. The host still owns
-   the receipt, so neither a failed stop nor an interrupted wait is ACKed. *)
-let hand_over ~sw ~admit ~send_ack ~refused (delivery : Slack_gateway_state.delivery) =
+(* Bound the mailbox and the concurrent callbacks of one socket separately
+   at the same capacity. Taking the slot before forking keeps a burst of
+   slow Slack reads from creating an unbounded queue of waiting fibers. *)
+let mailbox_capacity = 64
+
+let hand_over ~sw ~slots ~admit ~send_ack ~refused (delivery : Slack_gateway_state.delivery) =
   let take () =
     match deliver ~admit ~send_ack delivery with
     | Ok (Slack_gateway_state.Durable_accepted | Slack_gateway_state.Intentionally_ignored _) -> ()
     | Error (Slack_gateway_state.Retryable_refusal detail) -> refused detail
   in
   match delivery.event with
-  | Slack_gateway_state.Reaction_added _ | Slack_gateway_state.Question_submitted _
-  | Slack_gateway_state.Agent_session_stopped _ ->
+  | Slack_gateway_state.Reaction_added _ | Slack_gateway_state.Agent_session_stopped _
+  | Slack_gateway_state.Question_submitted _ ->
+    (* The first two read from Slack and still owe their ACK. A question
+       arrives acknowledged and may write the answer log. All three stay
+       on the app's switch so shutdown waits for the callbacks. *)
+    Eio.Semaphore.acquire slots;
     Eio.Fiber.fork ~sw (fun () ->
+      Fun.protect ~finally:(fun () -> Eio.Semaphore.release slots) @@ fun () ->
       (* [deliver] answers for the host's exceptions, so what is caught here
          is a failed ACK. Left to rise, it would fail the gateway's switch. *)
       try take () with
@@ -245,7 +252,8 @@ let run ?initial ~sw ~env ~identity ~app_token ~ping_every_s ~reconnect_waits ~t
     let state = ref (Slack_gateway_state.create ~config) in
     let conn_ref : Discord_wss_connection.conn option ref = ref None in
     let connect_gen = Atomic.make 0 in
-    let input_mailbox = Eio.Stream.create 64 in
+    let input_mailbox = Eio.Stream.create mailbox_capacity in
+    let slots = Eio.Semaphore.make mailbox_capacity in
     let clock = Eio.Stdenv.clock env in
 
     let connection_is_current conn =
@@ -306,7 +314,7 @@ let run ?initial ~sw ~env ~identity ~app_token ~ping_every_s ~reconnect_waits ~t
     in
 
     let deliver_to_host admit delivery =
-      (* Host acceptance can outlive the connection that received this event. *)
+      (* A callback may outlive the connection that received the event. *)
       let received_on = !conn_ref in
       let send_ack envelope_id =
         match received_on with
@@ -315,7 +323,7 @@ let run ?initial ~sw ~env ~identity ~app_token ~ping_every_s ~reconnect_waits ~t
         | Some _ | None ->
           log_effect `Warn "host accepted Slack event; connection absent before ACK"
       in
-      hand_over ~sw ~admit ~send_ack
+      hand_over ~sw ~slots ~admit ~send_ack
         ~refused:(fun detail -> log_effect `Warn ("Slack event left without its ACK: " ^ detail))
         delivery
     in

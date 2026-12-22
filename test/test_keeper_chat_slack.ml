@@ -4378,6 +4378,23 @@ let test_replaced_approval_prompt_cannot_be_claimed () =
     let current = register 'b' in
     check bool "a stale lookup cannot claim its replacement" false (claim old);
     check bool "the replacement remains available" true (claim current);
+    let racing = register 'a' in
+    ignore (A.mark_timed_out ~now:1. ~ttl_sec:10. ~approval_id);
+    check bool "the journal recognizes the same card after its timeout" true
+      (A.claim_late_settlement ~now:2. ~prompt:racing);
+    check bool "one claim across both phases" false
+      (A.claim_late_settlement ~now:2. ~prompt:racing);
+    let replaced = register 'a' in
+    let newer = timed_out 'a' in
+    check bool "a new card may have exactly the same coordinates" false
+      (A.claim_late_settlement ~now:2. ~prompt:replaced);
+    check bool "its own late claim is still available" true
+      (A.claim_late_settlement ~now:2. ~prompt:newer);
+    let open_card = register 'a' in
+    check bool "the journal can win before the adapter observes the timeout" true
+      (A.claim_late_settlement ~now:2. ~prompt:open_card);
+    check bool "the adapter has no second edit" true
+      (Option.is_none (A.mark_timed_out ~now:2. ~ttl_sec:10. ~approval_id));
     let old = timed_out 'a' in
     let current = timed_out 'b' in
     check bool "a stale late lookup cannot consume its replacement" false
@@ -4393,9 +4410,33 @@ let test_approval_buttons_only_for_a_live_question () =
   Eio_main.run @@ fun env ->
   let clock = Eio.Stdenv.clock env and events = E.create () in
   let registry = Registry.create () and late_approvals = Late.create () in
-  let keeper_name = feedback_keeper and registration = "original" in
-  let base_path = Filename.temp_dir "slack-approval-" "" and tool_call_id = "reused" in
-  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_path) @@ fun () ->
+  let module F = Masc_test_rbac_fixture in
+  let module Route = Keeper_continuation_channel in
+  let keeper_name = feedback_keeper and tool_call_id = "reused" in
+  let previous = Env_config_slack.connector_state () in
+  Fun.protect ~finally:(fun () ->
+    Slack_apps.set_keeper_apps ~folder_problems:[] [];
+    Env_config_slack.configure_connector previous) @@ fun () ->
+  Env_config_slack.configure_connector Env_config_slack.Enabled;
+  F.with_fixture ~operator_keepers:[keeper_name] @@ fun owner ->
+  let base_path = owner.base_path in
+  let team = "T0TEAM" and user = "U0OWNER" and app_id = "A0KEEPER" in
+  let bot : Slack_app.bot_identity =
+    { bot_user_id = "U0BOT"; team_id = team; bot_app_id = app_id
+    ; bot_name = None; team_name = None }
+  in
+  Slack_apps.set_keeper_apps ~folder_problems:[]
+    [keeper_name, Slack_apps.Starting { bot_token = session_token }];
+  Result.get_ok (Slack_apps.claim_keeper_hello ~keeper_name ~bot ~app_id:(Some app_id));
+  ignore (F.register_slack_owner owner ~keeper:keeper_name ~owner:owner.admin_user_id ~team ~user ~app_id);
+  let registration = Authz_record.Hash.to_hex (F.slack_owner_link owner ~keeper:keeper_name) in
+  let reviewer = Masc.Outside_text_writer.slack_writer
+      ~team_id:(Some team) ~user_id:(Some user) ~bot_id:None in
+  let route = Route.slack_direct_message ~sender_team_id:(Some team)
+      ~direct_messages_team_id:team ~team_id:(Some team) ~channel_id:session_channel
+      ~thread_ts:None ~user_id:user |> Result.get_ok in
+  let origin = Gate.origin_of_channel ~keeper_name
+      (Result.get_ok (Route.with_slack_registration route registration)) in
   let invocation =
     Agent_core.Tool_contract.Invocation.create ~tool_use_id:tool_call_id ~turn:1
       ~schedule:{ planned_index = 0; batch_index = 0; batch_size = 1
@@ -4412,8 +4453,7 @@ let test_approval_buttons_only_for_a_live_question () =
       | _ -> ()
     in
     let gate = Gate.create ~registry ~late_approvals ~clock ~keeper_name ~base_path
-        ~origin:(Gate.Slack { registration = Some registration; authorize = (fun () -> true) })
-        ~publish ~redact_text:Fun.id ~timeout_sec in
+        ~origin ~publish ~redact_text:Fun.id ~timeout_sec in
     gate.tool_approval { invocation; tool_name = "Edit"; input = `Assoc []
                        ; prompt = { question = "Allow?"; because = "operator" } }
   in
@@ -4428,9 +4468,10 @@ let test_approval_buttons_only_for_a_live_question () =
     (ask ~issued:(fun id -> expired := Some id) (Some 0.) = Agent_core.Hooks.Timed_out);
   let approval_id = Option.get !expired in
   (match Late.remember_late late_approvals ~base_path ~keeper_name ~tool_call_id ~approval_id
-           ~actor:"owner" Registry.Approve () with
+           ~reviewer ~actor:("slack:" ^ user) Registry.Approve () with
    | Late.Remembered _ -> ()
-   | No_matching_ask -> fail "the expired question should accept a late answer");
+   | Reviewer_unauthorized | Review_pending | No_matching_ask ->
+     fail "the registered owner should be able to answer the expired question");
   check bool "the retry uses the remembered decision" true (ask (Some 0.) = Agent_core.Hooks.Approved);
   Eio.Switch.run @@ fun sw ->
   let live, issued = Eio.Promise.create () in
@@ -4458,7 +4499,8 @@ let test_approval_buttons_only_for_a_live_question () =
       check bool "only the live question has buttons" true
         (Option.is_some (Slack_tool_approval.find_prompt ~now:(Eio.Time.now clock) ~approval_id:current));
       check bool "the live answer applies" true
-        (Registry.settle ~base_path registry ~keeper_name ~tool_call_id ~approval_id:current Registry.Deny);
+        (Registry.settle ~base_path ~reviewer registry ~keeper_name ~tool_call_id
+           ~approval_id:current Registry.Deny);
       Ok "1700000100.000057")
     ~update_approval:(fun ~ts ~content:_ ~blocks:_ ->
       check bool "editing does not require a live wait" false (pending ~approval_id:current);
@@ -4544,6 +4586,45 @@ let test_approval_card_waits_for_its_registration () =
   check (list string) "a different registration" [] (run ~hello:(Some token) ~same_registration:false);
   check (list string) "a replacement token" [] (run ~hello:(Some "replacement") ~same_registration:true);
   check (list string) "no hello" [] (run ~hello:None ~same_registration:true);
+  verifying token;
+  let started = Eio.Time.now clock in
+  check bool "a missing hello releases the queue with an explicit pending result" true
+    (Slack_apps.await_delivery_token ~clock ~keeper_name =
+     Error (Slack_app.App_unreachable Slack_app.App_verifying));
+  check (float 0.) "the same Slack deadline bounds queued work" limit
+    (Eio.Time.now clock -. started);
+  let offer ~live ~authorized ~reopen =
+    verifying token;
+    let pending = ref true and allowed = ref true in
+    let posted = Eio.Fiber.fork_promise ~sw (fun () ->
+      S.approval_poster ~keeper_name ~clock ~token
+        ~pending:(fun () -> !pending) ~permitted:(fun () -> !allowed)) in
+    Eio.Fiber.yield ();
+    check bool "an unsettled hello keeps the live offer pending" false (Eio.Promise.is_resolved posted);
+    pending := live;
+    allowed := authorized;
+    Option.iter (fun credential ->
+      verifying credential;
+      match Slack_apps.claim_keeper_hello ~keeper_name ~bot ~app_id:(Some bot.bot_app_id) with
+      | Ok () -> ()
+      | Error _ -> fail "could not restore the app") reopen;
+    let result = Eio.Promise.await_exn posted in
+    Option.iter (fun check_attempt ->
+      check bool "the original DM can send once" true (check_attempt ());
+      pending := false;
+      check bool "a decision before HTTP cancels the offer" false (check_attempt ())) result;
+    Option.is_some result
+  in
+  check bool "a live approval survives a settings refresh" true
+    (offer ~live:true ~authorized:true ~reopen:(Some token));
+  check bool "settled during refresh" false
+    (offer ~live:false ~authorized:true ~reopen:(Some token));
+  check bool "permission changed during refresh" false
+    (offer ~live:true ~authorized:false ~reopen:(Some token));
+  check bool "the replacement app cannot post the question" false
+    (offer ~live:true ~authorized:true ~reopen:(Some "replacement"));
+  check bool "no hello leaves the dashboard in charge" false
+    (offer ~live:true ~authorized:true ~reopen:None);
   check int "callbacks finished" 0 (List.length !failures);
   (* Server shutdown cancels the pending edit, without adopting a new
      switch or leaving a worker behind for the next installation. *)
@@ -4957,6 +5038,8 @@ let test_tool_approval_stale_buttons_cleared_on_error_close_restart_and_interrup
 (* ---- a reply that has to be released (RFC
    connector-requests-and-human-approval §3.5) ---- *)
 
+(* Exercise the same release and paging path that handles live guest
+   turns. No draft or fallback can start a write before it passes. *)
 let run_guest_text ?(before = []) ~review ~send_plain ~send_blocks text =
   let released = ref false in
   let release_reply (draft : Masc.Keeper_chat_slack.outgoing_reply) =

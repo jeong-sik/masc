@@ -35,6 +35,7 @@ type keeper =
   ; fx : F.t
   ; let_in : Authz_types.Slack_guest_grant_id.t  (* The grant of the guest. *)
   ; route : Keeper_continuation_channel.t
+  ; notice_authority : (unit -> bool) option ref
   ; told : string list ref  (* What the host posted, newest first. *)
   ; ready : bool ref  (* Whether the Owner may start a turn. *)
   ; real_clock : float Eio.Time.clock_ty Eio.Resource.t
@@ -129,8 +130,9 @@ let with_keeper f =
       Keeper_meta_store.replace_snapshot config meta |> require Fun.id;
       let clock = (Eio_mock.Clock.make () :> float Eio.Time.clock_ty Eio.Resource.t) in
       let told = ref [] and ready = ref false in
+      let notice_authority = ref None in
       let post ~keeper_name ~token:_ ~authorize { Reactions.channel_id; thread_ts; _ } ~text =
-        check bool "the notice is still authorized" true (authorize ());
+        notice_authority := Some authorize;
         told :=
           String.concat " | "
             [ keeper_name; channel_id; Option.value thread_ts ~default:"no thread"; text ]
@@ -152,6 +154,7 @@ let with_keeper f =
         ; fx
         ; let_in
         ; route
+        ; notice_authority
         ; told
         ; ready
         ; real_clock = (Eio.Stdenv.clock env :> float Eio.Time.clock_ty Eio.Resource.t)
@@ -946,24 +949,6 @@ let a_late_notice_belongs_to_the_original_invitation () =
       [ "first"; "current" ] (List.rev !posted))
 ;;
 
-let a_new_invitation_cannot_inherit_a_review_or_a_batch () =
-  with_keeper (fun keeper ->
-    save_patch keeper ~name:"guests" ~reviewed:true ();
-    let before = keeper.route in
-    check bool "same grant" true
-      (Keeper_continuation_channel.same_route before (conversation keeper.fx keeper.let_in));
-    let meanwhile () =
-      revoke keeper;
-      let after = conversation keeper.fx (grant_guest ~id:"replacement" keeper.fx) in
-      check bool "a fresh grant may start a turn" true
-        (Keeper_chat_writer.of_route ~keeper_name (Some after) = Slack_turn_admission_laws.Guest);
-      check bool "do not batch old and fresh grants" false
-        (Keeper_continuation_channel.same_route before after)
-    in
-    check outcome "no answer or notice from the previous request" ("held", [])
-      (asked ~ground:(judged_by ~meanwhile keeper passes) keeper))
-;;
-
 let a_guest_let_out_meanwhile_gets_nothing () =
   with_keeper (fun keeper ->
     save_patch keeper ~name:"guests" ~reviewed:true ();
@@ -973,6 +958,45 @@ let a_guest_let_out_meanwhile_gets_nothing () =
     check (list string) "the line says it did not go"
       [ "connector_answer answer-1 -> channel reply of luna refused" ]
       (answers_of keeper "guests"))
+;;
+
+let a_new_invitation_cannot_inherit_a_reply_or_notice () =
+  with_keeper (fun keeper ->
+    start_turns keeper;
+    let ts = "1710000000.000101" in
+    send keeper ts "before the path";
+    check string "no path" refused (ending keeper ts);
+    check (list string) "one authorized notice" [ the_notice ] (told keeper);
+    let retry =
+      match !(keeper.notice_authority) with
+      | Some authorize -> authorize
+      | None -> fail "notice has no per-attempt check"
+    in
+    check bool "the original invitation can receive its notice" true (retry ());
+    save_patch keeper ~name:"guests" ~reviewed:true ();
+    check bool "same grant" true
+      (Keeper_continuation_channel.same_route keeper.route (conversation keeper.fx keeper.let_in));
+    let replacement = ref None in
+    let invite_again () =
+      Authz_slack_guest.revoke keeper.fx.zone ~author:keeper.fx.admin_user_id keeper.let_in
+      |> require Authz_slack_guest.error_to_string;
+      let fresh = grant_guest ~id:"replacement-guest" keeper.fx in
+      replacement := Some (conversation keeper.fx fresh)
+    in
+    check outcome "a second grant cannot accept an earlier review" ("held", [])
+      (asked ~ground:(judged_by ~meanwhile:invite_again keeper passes) keeper);
+    check bool "no notice retry on the new grant" false (retry ());
+    let current = match !replacement with Some route -> route | None -> fail "review did not run" in
+    check bool "do not batch old and fresh grants" false
+      (Keeper_continuation_channel.same_route keeper.route current);
+    let live = Runtime_account_access.Multi_account_zone keeper.fx.zone in
+    let permit check route = check live ~keeper:keeper_name ~app_workspace:(Some team) route in
+    check bool "new grant may receive its own released answer" true
+      (permit Slack_sender_access.may_post_guest_reply current);
+    check bool "no pending answer crosses invitations" false
+      (permit Slack_sender_access.may_post_guest_reply keeper.route);
+    check bool "no owner response" false (permit Slack_sender_access.may_post_reply current);
+    check bool "no approval prompt" false (permit Slack_sender_access.may_post_approval current))
 ;;
 
 (* A record the read-only log does not take stops the log, and the zone answers
@@ -1320,10 +1344,10 @@ let () =
             the_reviewer_never_receives_channel_resources
         ; test_case "a late notice does not follow a new invitation" `Quick
             a_late_notice_belongs_to_the_original_invitation
-        ; test_case "a replacement grant cannot accept an earlier review" `Quick
-            a_new_invitation_cannot_inherit_a_review_or_a_batch
         ; test_case "a guest let out meanwhile gets nothing" `Quick
             a_guest_let_out_meanwhile_gets_nothing
+        ; test_case "re-invitation cannot release the previous reply or retry its notice"
+            `Quick a_new_invitation_cannot_inherit_a_reply_or_notice
         ; test_case "no answer or notice while the zone cannot be read"
             `Quick an_answer_is_held_while_the_zone_cannot_be_read
         ; test_case "a zone that cannot be read is not a guest let out" `Quick

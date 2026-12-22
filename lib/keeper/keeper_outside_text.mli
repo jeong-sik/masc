@@ -16,21 +16,31 @@ val create :
 type decision = Run | Reject of string | Ask of review
 
 val check :
+  ?before_review:(unit -> (unit, string) result) ->
+  ?approval_requested:bool ->
   t ->
   identity_tool_index:Keeper_identity_tool_index.t ->
   tool_name:string ->
   input:Yojson.Safe.t ->
   decision
-(** [Run] means the ordinary tool policy still decides the call. *)
+(** [Run] means the ordinary tool policy still decides the call.
+    [before_review] may wait once for a selected outgoing effect whose
+    original Slack app is being verified. If verification overlapped turn
+    setup, match the saved route to the writer admitted at turn start.
+    Capture that concrete sender before calculating the review scope.
+    [approval_requested] captures a Slack review when ordinary policy has
+    already asked for a decision even if no Patchbay rule selected it. *)
 
 val because : review -> string
+val approval_reason : review -> ordinary:string -> string
+val slack_owner_registration : review -> string option
+(** The private owner binding from the same snapshot as the original sender. *)
 val scope : review -> Yojson.Safe.t
 val check_reviewer :
   review -> Outside_text_writer.identity -> Keeper_tool_approval_registry.reviewer_status
 
 val accepts : review -> Outside_text_writer.identity -> bool
-(** Recheck authority and the writer record. If the account log or app
-    cannot be verified, leave the original question open. A changed target, an
+(** Read authority and the writer record again. A changed target, an
     unrecorded session or any newly arrived writer requires a new decision. *)
 
 val gate :

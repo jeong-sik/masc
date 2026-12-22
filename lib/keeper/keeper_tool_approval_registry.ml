@@ -9,7 +9,13 @@ let decision_to_string = function
 
 let decision_of_string s = List.find_opt (fun v -> String.equal (decision_to_string v) s) all_of_decision
 
-type reviewer_status = Authorized | Unauthorized | Obsolete
+type verification = Outside_text_laws.verification = Slack_verification | Authority_snapshot
+
+type reviewer_status = Outside_text_laws.reviewer_status =
+  | Authorized
+  | Unauthorized
+  | Verification_pending of verification
+  | Obsolete
 
 type outcome =
   | Answered of decision
@@ -221,6 +227,7 @@ let await ?base_path ?on_timed_out ?timeout_sec t ~clock ~on_registered
 type settlement =
   | Settled
   | Reviewer_unauthorized
+  | Review_pending
   | Claim_lost
   | Question_obsolete
   | No_waiter
@@ -247,20 +254,23 @@ let settle_reviewed ?base_path ?reviewer ~claim t ~keeper_name ~tool_call_id ~ap
     | Some { check_reviewer = Some check; _ } ->
       Some (Option.fold ~none:Unauthorized ~some:check reviewer)
   in
-  let checked waiter =
-    Option.fold ~none:false ~some:(fun current -> waiter == current) candidate
-  in
-  let action =
-    if status = Some Unauthorized then `Unauthorized
-    else if not (claim ()) then `Claim_lost
-    else Stdlib.Mutex.protect t.mutex (fun () ->
-      match take_locked t checked with
-      | Some waiter when status = Some Obsolete -> `Invalidated waiter
+  let take plan =
+    let checked waiter =
+      let same = Option.exists (fun current -> waiter == current) candidate in
+      Outside_text_laws.may_take_waiter plan same
+    in
+    (* The deadline and the prompt cannot each win the same wait. All
+       reviewer I/O is complete. Only the prompt's atomic transition is
+       allowed in [claim]. The late journal has its own reviewer check. *)
+    Stdlib.Mutex.protect t.mutex (fun () ->
+      match List.find_opt checked t.waiters with
+      | Some _ when not (claim ()) -> `Claim_lost
       | Some waiter ->
-        (* Counted atomically under [t.mutex] on the resolved answer: the wait
-           this removes is an answer reaching an operator's call either way. *)
-        t.answered_total <- t.answered_total + 1;
-        `Taken waiter
+        t.waiters <- List.filter (fun current -> current != waiter) t.waiters;
+        if plan = Outside_text_laws.Try_claim Retire_waiter then `Invalidated waiter
+        else (
+          t.answered_total <- t.answered_total + 1;
+          `Taken waiter)
       | None ->
         (match
            List.find_opt
@@ -272,8 +282,15 @@ let settle_reviewed ?base_path ?reviewer ~claim t ~keeper_name ~tool_call_id ~ap
          | Some item -> `Timing_out item.to_ready
          | None -> `Absent))
   in
+  let action =
+    match Outside_text_laws.plan_review status with
+    | Decline_reviewer -> `Unauthorized
+    | Defer_review -> `Pending
+    | (Consult_timeout | Try_claim _) as plan -> take plan
+  in
   match action with
   | `Unauthorized -> Reviewer_unauthorized
+  | `Pending -> Review_pending
   | `Claim_lost -> Claim_lost
   | `Absent -> No_waiter
   | `Timing_out ready ->
@@ -293,7 +310,7 @@ let settle ?base_path ?reviewer t ~keeper_name ~tool_call_id ~approval_id decisi
   match settle_reviewed ?base_path ?reviewer ~claim:(fun () -> true)
           t ~keeper_name ~tool_call_id ~approval_id decision with
   | Settled -> true
-  | Reviewer_unauthorized | Claim_lost | Question_obsolete | No_waiter -> false
+  | Reviewer_unauthorized | Review_pending | Claim_lost | Question_obsolete | No_waiter -> false
 
 let is_pending t ~base_path ~keeper_name ~tool_call_id ~approval_id =
   let key =

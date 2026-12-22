@@ -182,6 +182,19 @@ val open_keeper_bot : keeper_name:string -> (Slack_app.bot_identity * string) op
 (** Verified identity and bot token of exactly this [Open] Keeper app, read
     atomically. Never expose to status readers. *)
 
+val watch_installations : (unit -> unit) -> 'a
+(** Run until cancelled. Call the reader in this fiber when Keeper apps are
+    added or removed, their open app or workspace changes, or startup changes
+    availability. Changes can coalesce. A reconnect of the same open app or a
+    new list of scopes needs no refresh. No reader runs on a socket writer. *)
+
+type socket_status = Current | Rechecking | Displaced
+
+val socket_status : keeper_name:string -> token:string -> team_id:string -> socket_status
+(** Compare with the currently configured Keeper app in one snapshot.
+    [Rechecking] requires the same token and no known workspace change.
+    Only [Current] may submit work. Do not await a hello on this socket. *)
+
 val permits_delivery :
   keeper_name:string -> token:string -> (app_workspace:string -> bool) -> bool
 (** Check a pending delivery against the same Keeper's still-current
@@ -194,9 +207,12 @@ val bot_token_for : keeper_name:string -> (string, Slack_app.token_error) result
     view. *)
 
 val await_delivery_token :
-  keeper_name:string -> (string, Slack_app.token_error) result
+  keeper_name:string ->
+  clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
+  (string, Slack_app.token_error) result
 (** For an admitted Slack continuation only. {!bot_token_for}, but it
-    suspends while discovery or verification is pending. Returns immediately
+    waits for discovery or verification for at most the Slack request
+    deadline. An expired wait returns [App_verifying]. Returns immediately
     on startup failure, a missing or refused app file, or closure.
     Interactive calls keep using the nonblocking {!bot_token_for}. *)
 

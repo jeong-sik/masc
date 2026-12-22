@@ -552,6 +552,37 @@ let test_waits_are_scoped_to_their_workspace () =
       check outcome "workspace b receives deny without displacement"
         (Registry.Answered Registry.Deny) (Eio.Promise.await_exn wait_b)))
 
+let test_wait_ends_during_review () =
+  Eio_mock.Backend.run (fun () ->
+    let clock = Eio_mock.Clock.make () in
+    Eio_mock.Clock.set_time clock 0.;
+    Eio.Switch.run @@ fun sw ->
+    let registry = Registry.create () in
+    let approval_id = Random_id.uuid_v7 () and tool_call_id = "review-overtaken" in
+    let reviewer = Outside_text_laws.Slack_account (Some "team", "owner") in
+    let started, start = Eio.Promise.create () in
+    let ready, release = Eio.Promise.create () in
+    let waited = Eio.Fiber.fork_promise ~sw (fun () ->
+      Registry.await_reviewed ~check_reviewer:(fun _ ->
+        Eio.Promise.resolve start ();
+        Eio.Promise.await ready;
+        Registry.Authorized)
+        registry ~clock ~on_registered:Fun.id ~approval_id ~tool_name:"Execute"
+        ~args:"{}" ~question:"run?" ~because:"review" ~keeper_name:keeper
+        ~tool_call_id ~timeout_sec:1.) in
+    let claims = ref 0 in
+    let answer = Eio.Fiber.fork_promise ~sw (fun () ->
+      Registry.settle_reviewed ~reviewer ~claim:(fun () -> incr claims; true)
+        registry ~keeper_name:keeper ~tool_call_id ~approval_id Registry.Approve) in
+    Eio.Promise.await started;
+    Eio_mock.Clock.set_time clock 1.;
+    check outcome "the timer got the waiter" Registry.Timed_out
+      (fst (Eio.Promise.await_exn waited));
+    Eio.Promise.resolve release ();
+    check bool "the answer needs a late review" true
+      (Eio.Promise.await_exn answer = Registry.No_waiter);
+    check int "the stale review cannot close the card" 0 !claims)
+
 let test_on_timed_out_orders_racing_settle () =
   Eio_mock.Backend.run (fun () ->
     let clock = Eio_mock.Clock.make () in
@@ -574,16 +605,22 @@ let test_on_timed_out_orders_racing_settle () =
       Eio_mock.Clock.set_time clock 1.0;
       Eio.Promise.await started_p;
       let saw_noted_after_settle = ref false in
+      let claims = ref 0 in
+      let claim () = incr claims; true in
+      let settle () =
+        Registry.settle_reviewed ~base_path:"/ws/a" ~claim registry ~keeper_name:keeper
+          ~tool_call_id:"call-timeout-order" ~approval_id Registry.Approve
+      in
       let settler = Eio.Fiber.fork_promise ~sw (fun () ->
-        let res =
-          Registry.settle ~base_path:"/ws/a" registry ~keeper_name:keeper
-            ~tool_call_id:"call-timeout-order" ~approval_id Registry.Approve
-        in
+        let res = settle () in
         saw_noted_after_settle := !noted;
         res) in
       Eio.Promise.resolve finish_r ();
-      check bool "racing settle reports false after timeout claims wait" false
-        (Eio.Promise.await_exn settler);
+      check bool "only the journal may handle the racing answer" true
+        (Eio.Promise.await_exn settler = Registry.No_waiter);
+      check bool "a retry still requires the journal's reviewer check" true
+        (settle () = Registry.No_waiter);
+      check int "neither answer claimed the live card before journal review" 0 !claims;
       check bool "racing settle observes on_timed_out completion before returning" true
         !saw_noted_after_settle;
       check outcome "waiter resolves to Timed_out" Registry.Timed_out
@@ -616,6 +653,8 @@ let () =
             test_answering_a_wait_that_already_timed_out_reports_it
         ; test_case "answering an unknown call reports it" `Quick
             test_answering_an_unknown_call_reports_it
+        ; test_case "the wait ends during a reviewer check" `Quick
+            test_wait_ends_during_review
         ; test_case "on_timed_out orders racing settle" `Quick
             test_on_timed_out_orders_racing_settle
         ] )

@@ -110,7 +110,7 @@ let sender ~clock ~base_path ~keeper ~continuation_channel (address : D.address)
   let channel_id = address.channel in
   match address.route with
   | Slack { root; _ } ->
-    let* token = Server_slack_delivery_token.await ~keeper_name:keeper
+    let* token = Server_slack_delivery_token.await ~clock ~keeper_name:keeper
       |> Result.map_error Slack_app.token_error_to_string in
     Ok (fun ~check ->
       let authorize () =

@@ -54,7 +54,7 @@ module type GATE = sig
     operation:string ->
     input:Yojson.Safe.t ->
     call_summary:string option ->
-    (unit -> Keeper_tool_execution.t) ->
+    (Keeper_gate.authorization_source -> Keeper_tool_execution.t) ->
     Keeper_tool_execution.t
 end
 

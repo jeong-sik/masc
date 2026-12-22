@@ -115,6 +115,29 @@ let approved_resolution_state ~base_path ~id =
     | Ok (Approved_delivery_unconsumed _) -> Ok Resolution_unconsumed)
 ;;
 
+let matches_request (entry : pending_approval) ~keeper_name ~tool_name ~fingerprint =
+  String.equal entry.keeper_name keeper_name
+  && String.equal entry.tool_name tool_name
+  && String.equal entry.input_hash fingerprint
+;;
+
+(* The Gate has just consumed this request. Read its durable origin rather
+   than trusting the route on the wake. This lookup neither spends a grant
+   nor grants one. Keep the queue lock out of all caller authorization. *)
+let consumed_resolution_origin ~base_path ~id ~keeper_name ~tool_name ~input =
+  let fingerprint = Keeper_approval_request_fingerprint.request_fingerprint input in
+  with_pending_store_lock (fun () ->
+    match approved_delivery_unlocked ~base_path ~id with
+    | Ok (Approved_delivery_consumed { entry; source; created_by; replay_outcome = None; _ })
+      when matches_request entry ~keeper_name ~tool_name ~fingerprint ->
+      let human = match source with
+        | Human_operator -> created_by
+        | Always_allowed | Auto_judge -> None
+      in
+      Some (entry.continuation_channel, human)
+    | Ok (Approved_delivery_consumed _ | Approved_delivery_unconsumed _) | Error _ -> None)
+;;
+
 let approved_resolution_delivery ~base_path ~id =
   with_pending_store_lock (fun () ->
     match approved_delivery_unlocked ~base_path ~id with
@@ -257,6 +280,7 @@ let consume
       ~tool_name
       ~input
   =
+  let fingerprint = Keeper_approval_request_fingerprint.request_fingerprint input in
   let result =
     with_pending_store_lock (fun () ->
       match approved_delivery_unlocked ~base_path ~id with
@@ -264,15 +288,8 @@ let consume
       | Ok (Approved_delivery_consumed _) ->
         Ok (Consumption_without_audit Consumption_already_committed)
       | Ok (Approved_delivery_unconsumed delivery) ->
-        let entry = delivery.entry in
-        if
-          not
-            (matches_review review delivery
-             && String.equal entry.keeper_name keeper_name
-             && String.equal entry.tool_name tool_name
-             && String.equal
-                  entry.input_hash
-                  (Keeper_approval_request_fingerprint.request_fingerprint input))
+        if not (matches_review review delivery
+                && matches_request delivery.entry ~keeper_name ~tool_name ~fingerprint)
         then Ok (Consumption_without_audit Consumption_not_matching)
         else
           let consumed_delivery = { delivery with grant_consumed = true } in

@@ -925,6 +925,46 @@ let route_of chat_gate = function
 | Run -> Proceed
 | Ask -> if chat_gate then Chat_ask else Gate_park
 
+type verification =
+| Slack_verification
+| Authority_snapshot
+
+type reviewer_status =
+| Authorized
+| Unauthorized
+| Verification_pending of verification
+| Obsolete
+
+type claim_purpose =
+| Answer_waiter
+| Retire_waiter
+
+type review_plan =
+| Decline_reviewer
+| Defer_review
+| Consult_timeout
+| Try_claim of claim_purpose
+
+(** val plan_review : reviewer_status option -> review_plan **)
+
+let plan_review = function
+| Some r ->
+  (match r with
+   | Authorized -> Try_claim Answer_waiter
+   | Unauthorized -> Decline_reviewer
+   | Verification_pending _ -> Defer_review
+   | Obsolete -> Try_claim Retire_waiter)
+| None -> Consult_timeout
+
+(** val may_take_waiter : review_plan -> bool -> bool **)
+
+let may_take_waiter plan same_waiter =
+  match plan with
+  | Decline_reviewer -> false
+  | Defer_review -> false
+  | Consult_timeout -> false
+  | Try_claim _ -> same_waiter
+
 type connector_selection =
 | No_connector_cable
 | All_channel_writers

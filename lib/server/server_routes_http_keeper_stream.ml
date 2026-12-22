@@ -299,16 +299,6 @@ let input_speaker_of_request ~chat_writer payload =
        ~channel_user_id:payload.channel_user_id
        ~channel_user_name:payload.channel_user_name)
 
-(* Who wrote an operation's chat message, read from the zone once for the
-   turn that runs it (RFC connector-requests-and-human-approval
-   §3.2). A source that does not decode is the error its payload would
-   give. *)
-let operation_chat_writer ~keeper_name (operation : Keeper_chat_operation.t) =
-  Keeper_chat_operation_payload.source_of_json operation.source
-  |> Result.map (fun (source : Keeper_chat_operation_payload.decoded_source) ->
-    source.continuation_channel,
-    Keeper_chat_writer.of_route ~keeper_name (Some source.continuation_channel))
-
 let combined_turn_instructions ~turn_instructions ~surface_context =
   let ctx_text =
     match surface_context with
@@ -700,19 +690,35 @@ let operation_source_of_payload
     ~user_row_origin
 ;;
 
-(* Why a durable operation's input could not be rebuilt: the input itself, or
-   a media store that could not keep its valid attachments. *)
+(* Bad input and temporary failures reading a valid input have different
+   outcomes. A pending Slack registration is not an invalid writer. *)
 type operation_payload_error =
   | Operation_input_invalid of string
-  | Operation_media_store_unavailable of string
+  | Operation_source_unavailable of string
 
 let operation_payload_error_to_string = function
-  | Operation_input_invalid detail | Operation_media_store_unavailable detail -> detail
+  | Operation_input_invalid detail | Operation_source_unavailable detail -> detail
 ;;
 
 let operation_payload_failure = function
   | Operation_input_invalid detail -> Keeper_chat_operation.Invalid_input, detail
-  | Operation_media_store_unavailable detail -> Keeper_chat_operation.Store_unavailable, detail
+  | Operation_source_unavailable detail -> Keeper_chat_operation.Store_unavailable, detail
+;;
+
+(* Judge the queued writer exactly once, after any pending verification
+   and before either path persists user rows. *)
+let operation_chat_writer ~clock ~keeper_name source =
+  let open Result.Syntax in
+  let* decoded =
+    Keeper_chat_operation_payload.source_of_json source
+    |> Result.map_error (fun detail -> Operation_input_invalid detail)
+  in
+  let route = decoded.Keeper_chat_operation_payload.continuation_channel in
+  let+ writer =
+    Keeper_chat_writer.for_queued_turn ~clock ~keeper_name route
+    |> Result.map_error (fun error -> Operation_source_unavailable (Slack_app.token_error_to_string error))
+  in
+  route, writer
 ;;
 
 let connector_input ~base_path ~clock ~keeper_name ~operation_id
@@ -889,7 +895,7 @@ let operation_payload_of_json ?base_path ?connector_source ?batch
     match connector_source with
     | Some (base_path, clock) ->
       connector_input ~base_path ~clock ~keeper_name ~operation_id source input
-      |> Result.map_error (fun detail -> Operation_media_store_unavailable detail)
+      |> Result.map_error (fun detail -> Operation_source_unavailable detail)
     | None when source.connector_attachments = [] -> Ok (input, false)
     | None -> Error (Operation_input_invalid "Connector files require an individual operation")
   in
@@ -1055,7 +1061,7 @@ let operation_payload_of_json ?base_path ?connector_source ?batch
       ()
     |> Result.map_error (function
       | Keeper_invocation_contract.Media_store_unavailable _ as error ->
-        Operation_media_store_unavailable (Keeper_invocation_contract.request_error_to_string error)
+        Operation_source_unavailable (Keeper_invocation_contract.request_error_to_string error)
       | ( Keeper_invocation_contract.Invalid_target _ | Empty_prompt | Invalid_multimodal_input _
         | Invalid_wire_value _ ) as error ->
         Operation_input_invalid (Keeper_invocation_contract.request_error_to_string error))
@@ -2182,6 +2188,7 @@ let process_single_turn_with_outcome_ref ~on_turn_ref ~batch_binding ~user_row_o
   let approval_gate =
     approval_gate_for_speaker chat_speaker ~create:(fun () ->
       Keeper_tool_approval_gate.create
+        ~origin:(Keeper_tool_approval_gate.origin_of_channel ~keeper_name:payload.name continuation_channel)
         ~registry:(Keeper_tool_approval_registry.shared ())
         ~late_approvals:(Keeper_late_approval.shared ())
         ~publish:(fun event -> push_worker_event (Stream_chat_event event))
@@ -3340,8 +3347,10 @@ let operation_executor ~state ~clock ~turn_reactions : Keeper_owner.operation_ex
        | Ok input_marker ->
       (* Who wrote the message is read once for this turn, from the head:
          it opens the turn and builds every member's speaker. *)
-      (match operation_chat_writer ~keeper_name operation with
-       | Error detail -> failed Keeper_chat_operation.Invalid_input detail
+      (match operation_chat_writer ~clock ~keeper_name operation.source with
+       | Error error ->
+         let kind, detail = operation_payload_failure error in
+         failed kind detail
        | Ok (route, chat_writer) ->
       let pending_continuation () =
         Keeper_direct_gate_continuation.pending
@@ -3520,8 +3529,7 @@ let operation_executor ~state ~clock ~turn_reactions : Keeper_owner.operation_ex
                         ~route:operation_payload.source.continuation_channel
                         ~tell:ignore
                     in
-                    Keeper_chat_discord.adapter_loop ~base_path ~keeper_name ~parent_channel_id ~guild_id
-                      ?release_reply
+                    Keeper_chat_discord.adapter_loop ?release_reply ~base_path ~keeper_name ~parent_channel_id ~guild_id
                       ~on_upload ~on_visible_reply:(observe_connector_reply (Discord { guild_id }))
                       ~clock
                       ~token
@@ -3539,9 +3547,9 @@ let operation_executor ~state ~clock ~turn_reactions : Keeper_owner.operation_ex
                   settle_delivery (Error "DISCORD_BOT_TOKEN is not configured");
                   Keeper_chat_events.reader_gone events)
              | Keeper_continuation_channel.Slack
-                 { channel_id; thread_ts; team_id; user_id; direct_messages_team_id; _ } ->
+                 { channel_id; thread_ts; team_id; user_id; direct_messages_team_id; registration; _ } ->
                (match
-                  Server_slack_delivery_token.await ~keeper_name
+                  Server_slack_delivery_token.await ~clock ~keeper_name
                 with
                 | Ok token ->
                   let initial_session_title =
@@ -3552,7 +3560,7 @@ let operation_executor ~state ~clock ~turn_reactions : Keeper_owner.operation_ex
                       ~prompt:payload.message
                   in
                   (* An admitted operation may outlive its installation
-                     or the owner's access. Read both again inside each
+                     or its writer's grant. Read both again inside each
                      attempt, including a retry after a Slack pause. *)
                   let permitted check () =
                     Slack_apps.permits_delivery ~keeper_name ~token (fun ~app_workspace ->
@@ -3579,11 +3587,20 @@ let operation_executor ~state ~clock ~turn_reactions : Keeper_owner.operation_ex
                     | Not_slack | Zone_unreadable | Links_off | Refused | No_environment ->
                       (fun () -> false)
                   in
-                  let interactive_tool_approval = permitted Slack_sender_access.may_post_approval in
+                  (* Only a private, directly delivered owner reply can
+                     even need to wait for a Slack approval card. *)
+                  let approval_registration =
+                    match chat_writer, direct_messages_team_id, release_reply with
+                    | Slack_turn_admission_laws.Allowed _, Some _, None -> registration
+                    | Allowed _, _, _ | (Guest | Not_slack | Zone_unreadable | Links_off
+                                       | Refused | No_environment), _, _ -> None
+                  in
+                  let interactive_tool_approval () =
+                    Option.is_none release_reply && permitted Slack_sender_access.may_post_approval ()
+                  in
                   fork_adapter (fun () ->
                     Keeper_chat_slack.adapter_loop
-                      ~release_reply
-                      ~authorize
+                      ~authorize ~release_reply
                       ~on_upload ~on_visible_reply:(observe_connector_reply
                         (External_activity_capture.post_channel `Slack ~channel_id
                            (Some operation_payload.source.continuation_channel)))
@@ -3595,11 +3612,14 @@ let operation_executor ~state ~clock ~turn_reactions : Keeper_owner.operation_ex
                         (Keeper_chat_slack.stream_recipient ~direct_messages_team_id
                            ~team_id ~user_id)
                       ?initial_session_title
+                      ?approval_registration
                       ~interactive_tool_approval
                       ?approval_ingress:(Server_slack_in_process_gateway.approval_ingress ())
                       ~keeper_name
                       ~mentionable:
-                        (Keeper_surface_post.slack_mentionable
+                        (match release_reply with
+                         | Some _ -> []
+                         | None -> Keeper_surface_post.slack_mentionable
                            ~additional_user_ids:
                              (Keeper_external_attention.slack_attention_user_ids ~channel_id
                                 (Keeper_external_attention.load_recent_events ~base_path ~keeper_name)
@@ -4479,14 +4499,9 @@ module For_testing = struct
     let open Result.Syntax in
     let* input_marker =
       input_marker_of_operation ~base_path operation_id
-      |> Result.map_error (fun detail -> Operation_media_store_unavailable detail)
+      |> Result.map_error (fun detail -> Operation_source_unavailable detail)
     in
-    let* chat_writer =
-      Keeper_chat_operation_payload.source_of_json source
-      |> Result.map_error (fun detail -> Operation_input_invalid detail)
-      |> Result.map (fun (decoded : Keeper_chat_operation_payload.decoded_source) ->
-        Keeper_chat_writer.of_route ~keeper_name (Some decoded.continuation_channel))
-    in
+    let* _, chat_writer = operation_chat_writer ~clock ~keeper_name source in
     operation_payload_of_json
       ~connector_source:(base_path, clock)
       ~media_store:(Tool_blob_media_store.of_base_path ~base_path)

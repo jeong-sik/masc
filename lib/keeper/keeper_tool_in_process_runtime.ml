@@ -295,7 +295,7 @@ let with_gate_execution
       ()
   with
   | Ok authorization ->
-    continue () |> Keeper_tool_execution.with_gate_authorization authorization
+    continue authorization.source |> Keeper_tool_execution.with_gate_authorization authorization
   | Error (Gate_deferred deferred) ->
     Keeper_gate_deferred_payload.to_execution deferred
   | Error (Gate_unavailable blocked) ->
@@ -398,7 +398,7 @@ let handle_web_search_with_outcome
     ~operation:network_read_gate_operation
     ~input:(network_read_gate_input replay)
     ~call_summary:(network_read_call_summary replay)
-  @@ fun () ->
+  @@ fun _ ->
   let tool_name = "masc_web_search" in
   let start_time = Tool_timing.start () in
   Tool_misc_web_enrichment.handle
@@ -432,7 +432,7 @@ let handle_web_fetch_with_outcome
     ~operation:network_read_gate_operation
     ~input:(network_read_gate_input replay)
     ~call_summary:(network_read_call_summary replay)
-  @@ fun () ->
+  @@ fun _ ->
   Tool_misc_web_fetch.handle
     ~base_path:config.Workspace_utils.base_path
     ~tool_name:"masc_web_fetch"
@@ -653,7 +653,7 @@ let handle_voice_with_outcome
       ~operation
       ~input
       ~call_summary
-      continue
+      (fun _ -> continue ())
   in
   Keeper_tool_voice_runtime.handle_voice_tool_with_outcome
     ~config
@@ -934,7 +934,7 @@ let code_query_authorize
     ~operation:Keeper_gate.code_query_gate_operation
     ~input
     ~call_summary
-    continue
+    (fun _ -> continue ())
 ;;
 
 let handle_keeper_code_query_with_outcome

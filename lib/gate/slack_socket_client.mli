@@ -80,11 +80,10 @@ val run :
     the original event ID and reaches the host again. Control envelopes retain
     their ordinary transport ACK. The network ACK is not a domain completion.
 
-    Events are taken one at a time, in the order they came, except a
-    [Reaction_added]: the host asks Slack about it first, so it is taken in
-    its own fiber on [sw] and the events behind it do not wait. Its ACK goes
-    only to the connection it came on; if that one is gone, Slack sends the
-    event again.
+    Reactions and session stops ask Slack about the actor. These reads
+    and already acknowledged questions run on [sw] with bounded
+    concurrency. A reaction or stop is acknowledged only on its original
+    connection, after admission. Other events run in arrival order.
 
     Internally:
     1. Create {!Slack_gateway_state.t} with [trigger_policy]. [trigger_policy] is read
@@ -130,14 +129,15 @@ module For_testing : sig
 
   val hand_over :
     sw:Eio.Switch.t ->
+    slots:Eio.Semaphore.t ->
     admit:(slack_event -> (Slack_gateway_state.ingress_receipt, Slack_gateway_state.ingress_refusal) result) ->
     send_ack:(string -> unit) ->
     refused:(string -> unit) ->
     Slack_gateway_state.delivery ->
     unit
-  (** Reactions, questions and stop requests run in their own fibers on
-      [sw]. The ACK of a deferred delivery still follows host acceptance.
-      [refused] reports host refusal and a failed asynchronous ACK. *)
+  (** [deliver] as the loop calls it. Reactions, session stops and questions
+      take a shared slot before forking on [sw]. Other callbacks run before
+      return. [refused] hears host refusals and failed asynchronous ACKs. *)
 
   val input_to_step :
     closed_by_other:(unit -> Slack_app.identity_rejection option) ->

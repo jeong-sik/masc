@@ -22,19 +22,20 @@ type origin =
 let origin_of_channel ~keeper_name (channel : Keeper_continuation_channel.t) =
   match channel with
   | Slack { registration; _ } ->
-    (* The turn's own answer passes this same check. Who may settle a held
-       call is judged where it is settled: a Slack button needs an Operator
-       Keeper, the dashboard and the TUI their own session. With the button
-       rule here, a person's Keeper could never ask: its held calls would be
-       denied before anyone saw the question. *)
     let authorize () =
-      let app_workspace =
-        match Slack_apps.open_keeper_bot ~keeper_name with
-        | None -> None
-        | Some (bot, _) -> Some bot.team_id
-      in
-      Slack_sender_access.may_post_reply (Runtime_account_access.keeper_access_environment ())
-        ~keeper:keeper_name ~app_workspace channel
+      (* A guest's tool request goes to the dashboard for review. Whether
+         Slack receives buttons or accepts a press is a separate decision
+         (RFC connector-requests-and-human-approval §3.4). Recheck the original grant on every use. *)
+      (* A pending hello is not a mismatched installation. *)
+      Option.is_some (Slack_apps.open_keeper_bot ~keeper_name)
+      && match Keeper_chat_writer.of_route ~keeper_name (Some channel) with
+         | Slack_turn_admission_laws.Allowed _ | Guest -> true
+         | Refused ->
+           (* A stored observation has no sender team. Only the original
+              owner's live channel observation can open a question. *)
+           Slack_sender_access.may_post_observation
+             (Runtime_account_access.keeper_access_environment ()) ~keeper:keeper_name channel
+         | Zone_unreadable | No_environment | Links_off | Not_slack -> false
     in
     Slack { registration; authorize }
   | Dashboard _ | Discord _ | Telegram _ | Imessage _ | Gate _ | Keeper _ | Unrouted _ ->

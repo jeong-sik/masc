@@ -1068,6 +1068,7 @@ let approval_settlement_label = function
   | Keeper_chat_events.Answered_deny -> "거절됨"
   | Keeper_chat_events.Remembered_approve -> "이전 승인으로 자동 승인됨"
   | Keeper_chat_events.Remembered_deny -> "이전 거절로 자동 거절됨"
+  | Keeper_chat_events.Remembered_withheld -> "권한 재확인 중 실행 중단 · 이전 결정은 재사용 불가"
   | Keeper_chat_events.Timed_out -> "시간 초과로 거절됨"
   | Keeper_chat_events.Displaced -> "대체되어 취소됨"
   | Keeper_chat_events.Cancelled -> "취소됨"
@@ -1099,6 +1100,12 @@ let request_release release (reply : outgoing_reply) =
   | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
   | exception _ -> Error "Slack reply review failed"
 
+let approval_pending registry ~base_path ~keeper_name ~tool_call_id ~approval_id =
+  Option.exists (fun base_path ->
+    Keeper_tool_approval_registry.is_pending registry ~base_path ~keeper_name
+      ~tool_call_id ~approval_id) base_path
+;;
+
 let adapter_loop_with_transport
     ~keeper_name
     ~mentionable
@@ -1106,7 +1113,7 @@ let adapter_loop_with_transport
     ~(events : Keeper_chat_events.t)
     ?stream_transport
     ~send_plain ~send_blocks
-    ~post_approval
+    ~approval_pending ~post_approval
     ?update_approval
     ?approval_context
     ?set_activity_status
@@ -1123,7 +1130,7 @@ let adapter_loop_with_transport
   let stream_transport, set_activity_status, session_turn,
       post_approval, update_approval, approval_context, mentionable, extra_mentionable =
     if reviewing then
-      None, None, None, (fun () -> None), None, None, [], (fun () -> [])
+      None, None, None, (fun ~pending:_ -> None), None, None, [], (fun () -> [])
     else
       stream_transport, set_activity_status, session_turn,
       post_approval, update_approval, approval_context, mentionable, extra_mentionable
@@ -2840,6 +2847,12 @@ let adapter_loop_with_transport
     | Native_tool_progress _ ->
         (* The task cards took these above. *)
         loop ()
+    (* The journal also records attempts answered from memory. The adapter
+       may read a request after cancellation, settlement or displacement. *)
+    | Tool_approval_requested { tool_call_id; approval_id; _ }
+      when not (approval_pending ~tool_call_id ~approval_id) -> loop ()
+    | Tool_approval_settled { approval_id; _ }
+      when not (List.mem approval_id !open_approvals) -> loop ()
     (* Move the agent session to [suspended] on [Tool_approval_requested].
        Recheck [post_approval] before handling any arguments or registering
        the prompt. Shared conversations use the dashboard or TUI.
@@ -2849,9 +2862,10 @@ let adapter_loop_with_transport
         { tool_call_id; approval_id; tool_call_name; args; question; because } ->
         if not (List.mem approval_id !open_approvals) then
           open_approvals := approval_id :: !open_approvals;
+        let pending () = approval_pending ~tool_call_id ~approval_id in
         emit_plan_update Plan_awaiting_approval;
         if not (String_map.mem approval_id !approval_messages) then begin
-          match post_approval () with
+          match post_approval ~pending with
           | None -> ()
           | Some post ->
             let redacted_args = redact args in
@@ -2904,7 +2918,7 @@ let adapter_loop_with_transport
                     "keeper_chat_slack: failed to post tool approval prompt approval_id=%s: %s"
                     approval_id (Format.asprintf "%a" pp_error error)))
         end;
-        update_activity Session_suspended;
+        if pending () then update_activity Session_suspended;
         loop ()
     | Tool_approval_settled { tool_call_id = _; approval_id; outcome } ->
         open_approvals :=
@@ -2924,6 +2938,7 @@ let adapter_loop_with_transport
              | Keeper_chat_events.Answered_deny
              | Keeper_chat_events.Remembered_approve
              | Keeper_chat_events.Remembered_deny
+             | Keeper_chat_events.Remembered_withheld
              | Keeper_chat_events.Displaced
              | Keeper_chat_events.Cancelled
              | Keeper_chat_events.Failed ->
@@ -3026,6 +3041,21 @@ let make_initial_title_status_sender ?initial_session_title ~send () =
     in
     send ?title ~status ()
 
+(* A prompt can arrive while the app is checking its credentials again.
+   Wait only before preparing a new card. Never wait in an HTTP retry or
+   redeliver a prompt when the result of posting it is unknown. *)
+let approval_poster ~keeper_name ~clock ~token ~pending ~permitted =
+  let authorize () =
+    Slack_apps.permits_delivery ~keeper_name ~token (fun ~app_workspace:_ ->
+      permitted () && pending ())
+  in
+  if not (pending ()) then None
+  else
+    match Slack_apps.await_verified_app ~keeper_name ~clock ~timeout_sec:None with
+    | App_ready when authorize () -> Some authorize
+    | App_ready | App_unavailable | Verification_timed_out -> None
+;;
+
 (* The gateway owns this FIFO beyond the turn's cancellation scope.
    A socket ACK and protected adapter cleanup only hand off the edit.
    No worker may claim, settle or re-register a prompt. *)
@@ -3062,7 +3092,7 @@ let adapter_loop ~authorize ~clock ~token ~channel ?thread_ts ?recipient
      start did: refused, the answer would stay half written. A call that may
      not wait is refused, and a later one carries what it held. *)
   let once_verified permitted () =
-    match Slack_apps.await_delivery_token ~keeper_name with
+    match Slack_apps.await_delivery_token ~clock ~keeper_name with
     | Ok live when String.equal live token -> permitted ()
     | Ok _ | Error _ -> false
   in
@@ -3136,12 +3166,13 @@ let adapter_loop ~authorize ~clock ~token ~channel ?thread_ts ?recipient
         "keeper_chat_slack: no stream without a thread_ts and a recipient";
       None
   in
-  let post_approval () =
-    if Option.is_some approval_registration && Option.is_some approval_ingress
-       && interactive_tool_approval () then
-      Some (fun ~wait ~content ~blocks ->
-        post_message_with_blocks_ts ~authorize:interactive_tool_approval ~wait ~clock ?thread_ts ~token ~channel ~content ~blocks ())
-    else None
+  let post_approval ~pending =
+    match approval_registration, approval_ingress with
+    | None, _ | Some _, None -> None
+    | Some _, Some _ ->
+      Option.map (fun authorize ~wait ~content ~blocks ->
+        post_message_with_blocks_ts ~authorize ~wait ~clock ?thread_ts ~token ~channel ~content ~blocks ())
+        (approval_poster ~keeper_name ~clock ~token ~pending ~permitted:interactive_tool_approval)
   in
   let update_approval ~ts ~content ~blocks =
     match approval_ingress with
@@ -3177,6 +3208,7 @@ let adapter_loop ~authorize ~clock ~token ~channel ?thread_ts ?recipient
         send_message_with_blocks ~on_post ~authorize:(once_verified authorize) ~clock ?thread_ts
           ~allow_subteam:prose ~mentionable ~token ~channel ~content
           ~blocks () |> Result.map ignore)
+      ~approval_pending:(approval_pending (Keeper_tool_approval_registry.shared ()) ~base_path ~keeper_name)
       ~post_approval ~update_approval
       ~approval_context:{ channel_id = channel; thread_ts; registration = approval_registration }
       ~keeper_name ~mentionable ~extra_mentionable ~events ?set_activity_status
@@ -3188,6 +3220,7 @@ let adapter_loop ~authorize ~clock ~token ~channel ?thread_ts ?recipient
   | None -> Slack_session_turn.with_turn ~keeper_name ~token ~channel_id:channel ~thread_ts run
 
 module For_testing = struct
+  let approval_poster = approval_poster
 
   type nonrec stream_transport = stream_transport =
     { start_stream :
@@ -3224,7 +3257,8 @@ module For_testing = struct
 
   let adapter_loop ~keeper_name ?(mentionable = []) ?extra_mentionable ~events
       ?stream_transport ?(begin_post = fun signal -> signal Slack_rest_client.In_flight) ~send_plain
-      ~send_blocks ?post_approval ?update_approval ?approval_channel_id ?approval_registration
+      ~send_blocks ?post_approval ?update_approval ?approval_registry
+      ?approval_channel_id ?approval_registration
       ?set_activity_status ?session_turn ?now ?base_path ?upload_files
       ?base_url ?release_reply ?on_upload ?on_visible_reply ?on_send_result () =
     let approval_context =
@@ -3243,9 +3277,15 @@ module For_testing = struct
         { transport with start_stream; stop_stream }) stream_transport in
     let send_plain ~on_post ~content = begin_post on_post; send_plain ~content in
     let send_blocks ~on_post ~content ~blocks = begin_post on_post; send_blocks ~content ~blocks in
+    let pending =
+      match approval_registry with
+      | None -> (fun ~tool_call_id:_ ~approval_id:_ -> true)
+      | Some registry -> approval_pending registry ~base_path ~keeper_name
+    in
     adapter_loop_with_transport ~keeper_name ~mentionable ?extra_mentionable
-      ~events ?stream_transport
-      ~send_plain ~send_blocks ~post_approval:(fun () -> post_approval) ?update_approval
-      ?approval_context ?set_activity_status ?session_turn ?now ?base_path
+      ~events ?stream_transport ~approval_pending:pending
+      ~send_plain ~send_blocks
+      ~post_approval:(fun ~pending -> if pending () then post_approval else None)
+      ?update_approval ?approval_context ?set_activity_status ?session_turn ?now ?base_path
       ?upload_files ?base_url ?release_reply ?on_upload ?on_visible_reply ?on_send_result ()
 end

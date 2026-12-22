@@ -6,12 +6,6 @@ type fields = (string * Yojson.Safe.t) list
 let ( let* ) = Result.bind
 let refuse text = Error (`Invalid_result text)
 
-let all parse items =
-  let rec go read = function
-    | [] -> Ok (List.rev read)
-    | item :: rest -> let* value = parse item in go (value :: read) rest in
-  go [] items
-
 let obj value label =
   match value with
   | `Assoc fields ->
@@ -59,7 +53,7 @@ let array fields key label =
 
 let strings fields key label =
   let* items = array fields key label in
-  all (function
+  Masc_result_list.map (function
     | `String text -> Ok text
     | `Assoc _ | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null ->
       refuse (label ^ " has a " ^ key ^ " entry that is not a string")) items

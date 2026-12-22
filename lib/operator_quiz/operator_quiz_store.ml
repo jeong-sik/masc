@@ -153,12 +153,6 @@ let request_grade store session (posed : Event.Posed.t) response ~dispute =
          Event.Grading (Event.Grade_failed { ask_id = posed.ask_id; question_id = posed.question_id; request_id;
                                              kind = Grade_failure.Request_exceeds_frame; detail = None }) ]
 
-let all read items =
-  let rec go done_ = function
-    | [] -> Ok (List.rev done_)
-    | item :: rest -> let* item = read item in go (item :: done_) rest in
-  go [] items
-
 let same_record (record : Material.t) (source : Source.t) =
   Pin.Kind.to_string (Material.kind record) = Pin.Kind.to_string (Source.kind source)
   && String.equal record.source_id source.source_id
@@ -171,9 +165,9 @@ let record_texts store sessions (sources : Source.t list) =
     | Some (Read_result.Refused _) | None -> None in
   (* Newest first, so the record read last answers, as Python's dict kept
      the last assignment. *)
-  let* found = all (fun (session : Session.t) ->
+  let* found = Masc_result_list.map (fun (session : Session.t) ->
       let* reads = reads store session in
-      let* pages = all (fun read ->
+      let* pages = Masc_result_list.map (fun read ->
           match read_digest read with
           | Some sha256 when cited sha256 -> Pages.material store.reads read session.grants
           | Some _ | None -> Ok []) reads in

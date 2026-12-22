@@ -6041,6 +6041,7 @@
 (include stanzas/test_camera_worker.inc)
 (include stanzas/test_signal_triggers_worker.inc)
 (include stanzas/test_iana_zone.inc)
+(include stanzas/test_masc_result_list.inc)
 (include stanzas/test_addon_records.inc)
 (include stanzas/test_operator_quiz_log.inc)
 (include stanzas/test_operator_quiz_projection.inc)

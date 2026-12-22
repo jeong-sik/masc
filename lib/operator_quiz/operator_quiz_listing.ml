@@ -11,12 +11,6 @@ type t =
 
 let ( let* ) = Result.bind
 
-let all read items =
-  let rec go done_ = function
-    | [] -> Ok (List.rev done_)
-    | item :: rest -> let* item = read item in go (item :: done_) rest in
-  go [] items
-
 let rec last = function [] -> None | [ only ] -> Some only | _ :: rest -> last rest
 
 let request_id = function
@@ -42,7 +36,7 @@ let writing store sessions (session : Session.t) =
 let grades store (session : Session.t) =
   match session.state with
   | Session.Answered _ ->
-    let* waiting = all (fun (posed : Event.Posed.t) ->
+    let* waiting = Masc_result_list.map (fun (posed : Event.Posed.t) ->
         match Session.outstanding_grade session posed.question_id with
         | Some requested ->
           let* body = Store.request_body store requested.digest in
@@ -58,8 +52,8 @@ let open_ask (session : Session.t) =
   | Session.Asked, None -> []
 
 let listed store sessions =
-  let* writing = all (writing store sessions) sessions in
-  let* grades = all (grades store) sessions in
+  let* writing = Masc_result_list.map (writing store sessions) sessions in
+  let* grades = Masc_result_list.map (grades store) sessions in
   Ok (List.concat writing @ List.concat grades @ List.concat_map open_ask sessions)
 
 let listing store =

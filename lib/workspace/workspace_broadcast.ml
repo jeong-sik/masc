@@ -92,7 +92,9 @@ type broadcast_delivery =
   ; audience : audience
   }
 
-type mention_outbox_quarantine_reason =
+module Store = Workspace_message_store
+
+type mention_outbox_quarantine_reason = Store.rejection =
   | Malformed_filename
   | Malformed_json
   | Invalid_current_schema
@@ -323,20 +325,15 @@ let message_file config (message : Masc_domain.message) =
        message.request_id
        committed_message_suffix)
 
-let mention_outbox_dirname = "message-mention-outbox"
-
-let mention_outbox_dir config =
-  Filename.concat (masc_dir config) mention_outbox_dirname
+let mention_outbox_dirname = Store.outbox_dirname
+let mention_outbox_dir = Store.outbox_dir
 
 let mention_outbox_quarantine_dirname = "message-mention-outbox-quarantine"
 
 let mention_outbox_quarantine_dir config =
   Filename.concat (masc_dir config) mention_outbox_quarantine_dirname
 
-let outbox_filename request_id = request_id ^ ".json"
-
-let mention_outbox_file config request_id =
-  Filename.concat (mention_outbox_dir config) (outbox_filename request_id)
+let mention_outbox_file = Store.file
 
 let delete_outbox_marker config request_id =
   let path = mention_outbox_file config request_id in
@@ -467,40 +464,6 @@ let reconcile_persisted_mention config message =
         message.request_id detail);
     None
 
-let outbox_filename_suffix = ".json"
-let current_request_id_of_filename name =
-  if not (Filename.check_suffix name outbox_filename_suffix) then None
-  else
-    Filename.chop_suffix name outbox_filename_suffix
-    |> Workspace_request_id.of_string
-    |> Result.to_option
-    |> Option.map Workspace_request_id.to_string
-
-let authoritative_outbox_names config =
-  list_dir_result config (mention_outbox_dir config)
-
-let read_source_raw config path =
-  match key_of_path config path with
-  | Some key ->
-    (match config.backend with
-     | FileSystem _ when Sys.file_exists path ->
-       (try Ok (Fs_compat.load_file path) with
-        | Eio.Cancel.Cancelled _ as exn -> raise exn
-        | exn -> Error (Printexc.to_string exn))
-     | Memory _ | FileSystem _ ->
-       (match backend_get config ~key with
-        | Error error -> Error (Backend_types.show_error error)
-        | Ok (Some raw) -> Ok raw
-        | Ok None -> Error "authoritative row is missing"))
-  | None ->
-    (try
-       if Sys.file_exists path
-       then Ok (Fs_compat.load_file path)
-       else Error "local row is missing"
-     with
-     | Eio.Cancel.Cancelled _ as exn -> raise exn
-     | exn -> Error (Printexc.to_string exn))
-
 let quarantine_outbox_source config ~name ~reason ~detail ~raw =
   let raw_sha256 = Agent_core_sha256.(digest_string raw |> to_hex) in
   let evidence_sha256 =
@@ -550,17 +513,17 @@ let validate_current_message_schema config =
       |> List.filter (fun name -> Filename.check_suffix name ".json")
       |> List.filter_map (fun name ->
         let path = Filename.concat (messages_dir config) name in
-        match read_source_raw config path with
-        | Error detail -> Some { source_name = name; kind = Message_row_unreadable; detail }
-        | Ok raw ->
-          (match Safe_ops.parse_json_safe ~context:"workspace message schema preflight" raw with
-           | Error detail ->
-             Some { source_name = name; kind = Message_row_malformed_json; detail }
-           | Ok json ->
-             (match message_of_yojson json with
-              | Ok _ -> None
-              | Error detail ->
-                Some { source_name = name; kind = Message_row_incompatible; detail })))
+        match Store.read config path with
+        | Error detail -> Some {source_name = name; kind = Message_row_unreadable; detail}
+        | Ok None ->
+            Some {source_name = name; kind = Message_row_unreadable; detail = "message disappeared"}
+        | Ok (Some raw) ->
+            match Store.decode ~context:path raw with
+            | Ok _ -> None
+            | Error (Malformed detail) ->
+                Some {source_name = name; kind = Message_row_malformed_json; detail}
+            | Error (Incompatible detail) ->
+                Some {source_name = name; kind = Message_row_incompatible; detail})
     in
     if rejections = [] then Ok () else Error rejections
 
@@ -592,7 +555,7 @@ let expire_if_settled config ~root ~name (message : Masc_domain.message) ~remove
     let local () =
       let directory = Filename.concat root mention_outbox_dirname in
       match Workspace_document_presence.local_presence
-              (Filename.concat directory (outbox_filename message.request_id)) with
+              (Filename.concat directory (Store.filename message.request_id)) with
       | Present -> `Delivery_pending
       | Unavailable _ -> `Unconfirmed
       | Absent -> expire ()
@@ -633,33 +596,13 @@ type committed_message_failure =
 (* [Ok None]: no committed row exists at [path]. *)
 let read_committed_message config path
   : (Masc_domain.message option, committed_message_failure) result =
-  match key_of_path config path with
-  | Some key ->
-    (match backend_get config ~key with
-     | Error error ->
-       Error (Committed_message_unavailable (Backend_types.show_error error))
-     | Ok None -> Ok None
-     | Ok (Some content) ->
-       (match Safe_ops.parse_json_safe ~context:"workspace mention committed row" content with
-        | Error detail -> Error (Committed_message_corrupt detail)
-        | Ok json ->
-          (match message_of_yojson json with
-           | Ok message -> Ok (Some message)
-           | Error detail -> Error (Committed_message_corrupt detail))))
-  | None ->
-    (try
-       if not (Sys.file_exists path)
-       then Ok None
-       else
-         match read_json_local_result path with
-         | Error detail -> Error (Committed_message_unavailable detail)
-         | Ok json ->
-           (match message_of_yojson json with
-            | Ok message -> Ok (Some message)
-            | Error detail -> Error (Committed_message_corrupt detail))
-     with
-     | Eio.Cancel.Cancelled _ as exn -> raise exn
-     | exn -> Error (Committed_message_unavailable (Printexc.to_string exn)))
+  match Store.read config path with
+  | Error detail -> Error (Committed_message_unavailable detail)
+  | Ok None -> Ok None
+  | Ok (Some raw) ->
+      match Store.decode ~context:path raw with
+      | Ok message -> Ok (Some message)
+      | Error (Malformed detail | Incompatible detail) -> Error (Committed_message_corrupt detail)
 
 let rematerialize_committed_message config message =
   match
@@ -695,50 +638,19 @@ let predecessor_blocks ~routing target blocked =
 
 let reconcile_pending_mentions_unlocked ?before_seq config =
   let open Result.Syntax in
-  let* names = authoritative_outbox_names config in
   let* current, quarantine_receipts =
-    names
-    |> List.filter (fun name -> Filename.check_suffix name outbox_filename_suffix)
-    |> List.fold_left
-         (fun result name ->
-            let* messages, receipts = result in
-            let path = Filename.concat (mention_outbox_dir config) name in
-            let* raw =
-              read_source_raw config path
-              |> Result.map_error (fun detail ->
-                Printf.sprintf "workspace mention outbox read failed file=%s: %s" name detail)
-            in
-            let quarantine reason detail =
-              Log.Misc.error
-                "workspace mention recovery quarantining file=%s reason=%s detail=%s"
-                name
-                (mention_outbox_quarantine_reason_to_string reason)
-                detail;
-              let* receipt =
-                quarantine_outbox_source config ~name ~reason ~detail ~raw
-              in
-              Ok (messages, receipt :: receipts)
-            in
-            match current_request_id_of_filename name with
-            | None -> quarantine Malformed_filename "filename is not a current request id"
-            | Some filename_request_id ->
-              (match Safe_ops.parse_json_safe ~context:"workspace mention outbox" raw with
-               | Error detail -> quarantine Malformed_json detail
-               | Ok json ->
-                 (match message_of_yojson json with
-                  | Error detail -> quarantine Invalid_current_schema detail
-                  | Ok (message : Masc_domain.message) when
-                      not (String.equal message.request_id filename_request_id) ->
-                    quarantine
-                      Request_identity_mismatch
-                      (Printf.sprintf
-                         "filename_request_id=%s payload_request_id=%s"
-                         filename_request_id message.request_id)
-                  | Ok (message : Masc_domain.message) ->
-                    (match before_seq with
-                     | Some seq when message.seq >= seq -> Ok (messages, receipts)
-                     | Some _ | None -> Ok ((message, name) :: messages, receipts)))))
-         (Ok ([], []))
+    Store.fold_outbox config ~init:([], [])
+      ~f:(fun (messages, receipts) ~name ~raw -> function
+        | Error (reason, detail) ->
+            Log.Misc.error
+              "workspace mention recovery quarantining file=%s reason=%s detail=%s"
+              name (mention_outbox_quarantine_reason_to_string reason) detail;
+            let* receipt = quarantine_outbox_source config ~name ~reason ~detail ~raw in
+            Ok (messages, receipt :: receipts)
+        | Ok message ->
+            match before_seq with
+            | Some seq when message.seq >= seq -> Ok (messages, receipts)
+            | Some _ | None -> Ok ((message, name) :: messages, receipts))
     |> Result.map (fun (messages, receipts) ->
       ( List.sort
           (fun ((left : Masc_domain.message), left_name)
@@ -1027,9 +939,9 @@ let find_broadcast_message ~recipient ~request_id config ~from_agent ~content =
   ensure_initialized config;
   let audience = Fleet_conversation in
   let open Result.Syntax in
-  let* () = match current_request_id_of_filename (request_id ^ ".json") with
-    | Some _ -> Ok ()
-    | None -> Error (Broadcast_policy_rejected "invalid Broadcast request identity") in
+  let* () = match Workspace_request_id.of_string request_id with
+    | Ok _ -> Ok ()
+    | Error _ -> Error (Broadcast_policy_rejected "invalid Broadcast request identity") in
   let lookup () =
     let* names = list_dir_result config (messages_dir config)
       |> Result.map_error (fun detail -> Broadcast_dependency_unavailable detail) in

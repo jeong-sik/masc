@@ -289,20 +289,7 @@ let message_for_retention config root copies ~name ~path =
 
 let observed_message ~path ~seq bytes =
   let ( let* ) = Option.bind in
-  (* The ordinary message decoder tolerates repeated fields. Expiry must
-     have one interpretation of the identity, time and task references.
-     Repaired text can also hide a reference in the original bytes. *)
-  let* json, repaired =
-    Safe_ops.parse_json_off_fiber_with_repair_count ~context:path bytes |> Result.to_option
-  in
-  let* () = match json with
-    | `Assoc fields when repaired = 0 ->
-        let keys = List.map fst fields in
-        if List.length keys = List.length (List.sort_uniq String.compare keys)
-        then Some () else None
-    | _ -> None
-  in
-  let* message = message_of_yojson json |> Result.to_option in
+  let* message = Workspace_message_store.decode ~context:path bytes |> Result.to_option in
   let* time = Masc_domain.parse_iso8601_opt message.timestamp in
   if message.seq = seq then Some (message, time) else None
 

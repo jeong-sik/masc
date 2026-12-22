@@ -29,7 +29,11 @@ let resume_message_seq config =
           | Some seq -> max highest seq
           | None -> highest) floor names
   in
-  let filed = highest 0 (list_dir_result config dir) in
+  let accepted =
+    match Workspace_message_store.reserved_sequence config with
+    | Ok seq -> seq
+    | Error detail -> raise (Sys_error ("mention outbox: " ^ detail)) in
+  let filed = highest accepted (list_dir_result config dir) in
   match config.backend with
   | FileSystem _ -> filed
   | Memory _ ->

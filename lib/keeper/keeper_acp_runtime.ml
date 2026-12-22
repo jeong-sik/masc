@@ -156,8 +156,13 @@ let start_list_messages = function
 let hydrate_start_list ?(appended_nudges = []) ~keepers_dir ~keeper_id ~prefer_handoff messages =
   if prefer_handoff
   then (
-    match Keeper_canonical_turn_store.load_handoff_context ~keepers_dir ~keeper_id with
-    | Ok handoff when handoff.messages <> [] ->
+    match
+      Keeper_canonical_turn_store.load_handoff_context ~keepers_dir ~keeper_id
+      |> Result.map (fun handoff ->
+        Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
+          Keeper_canonical_turn_store.handoff_messages handoff))
+    with
+    | Ok (_ :: _ as handoff_messages) ->
       let carried_system =
         List.filter
           (fun (m : Agent_core.Types.message) ->
@@ -165,10 +170,10 @@ let hydrate_start_list ?(appended_nudges = []) ~keepers_dir ~keeper_id ~prefer_h
           messages
       in
       let safe_nudges = List.filter is_non_carried_message appended_nudges in
-      Start_from_handoff (carried_system @ handoff.messages @ safe_nudges)
-    | Ok _ | Error _ ->
+      Start_from_handoff (carried_system @ handoff_messages @ safe_nudges)
+    | Ok [] | Error _ ->
       (match
-         Keeper_canonical_turn_store.hydrate_missing_turns
+         Keeper_canonical_hydrate.missing_turns
            ~keepers_dir
            ~keeper_id
            ~existing_messages:messages
@@ -178,7 +183,7 @@ let hydrate_start_list ?(appended_nudges = []) ~keepers_dir ~keeper_id ~prefer_h
        | Error _ -> Start_from_turn messages))
   else (
     match
-      Keeper_canonical_turn_store.hydrate_missing_turns
+      Keeper_canonical_hydrate.missing_turns
         ~keepers_dir
         ~keeper_id
         ~existing_messages:messages
@@ -2133,11 +2138,12 @@ type next_start =
 
 let next_start_list ~keepers_dir ~keeper_id ~history =
   match Keeper_canonical_turn_store.load_handoff_context ~keepers_dir ~keeper_id with
-  | Ok { Keeper_canonical_turn_store.anchor = Some _; messages; turns_after_anchor = _ } ->
-    Ok (Handoff_list messages)
-  | Ok { Keeper_canonical_turn_store.anchor = None; messages; turns_after_anchor = rows } ->
+  | Ok ({ Keeper_canonical_turn_store.anchor = Some _; turns_after_anchor = _ } as handoff) ->
+    Ok (Handoff_list (Keeper_canonical_turn_store.handoff_messages handoff))
+  | Ok ({ Keeper_canonical_turn_store.anchor = None; turns_after_anchor = rows } as handoff) ->
     (match first_atom_with_row ~rows history with
-     | _, Some 0, _ | _, None, 0 -> Ok (Handoff_list messages)
+     | _, Some 0, _ | _, None, 0 ->
+       Ok (Handoff_list (Keeper_canonical_turn_store.handoff_messages handoff))
      | history, Some before_rows, _ -> Ok (History_before_rows { history; before_rows })
      | history, None, atom_count -> Ok (History_without_rows { history; atom_count }))
   | Error (Keeper_canonical_turn_store.Compaction_store err) ->
@@ -2222,11 +2228,14 @@ let compact_rows_after_summary ?keep_ratio ~keepers_dir ~keeper_id ~trigger hand
     Rows_kept_whole
   in
   match handoff with
-  | Ok { Keeper_canonical_turn_store.anchor = Some _; messages; turns_after_anchor = _ } ->
-    (match compact_handoff_list ?keep_ratio ~keepers_dir ~keeper_id ~trigger messages with
+  | Ok ({ Keeper_canonical_turn_store.anchor = Some _; turns_after_anchor = _ } as handoff) ->
+    (match
+       Keeper_canonical_turn_store.handoff_messages handoff
+       |> compact_handoff_list ?keep_ratio ~keepers_dir ~keeper_id ~trigger
+     with
      | Ok (Some _ | None) -> Start_compacted
      | Error err -> rows_kept (Keeper_compaction.store_error_to_string err))
-  | Ok { Keeper_canonical_turn_store.anchor = None; messages = _; turns_after_anchor = _ } ->
+  | Ok { Keeper_canonical_turn_store.anchor = None; turns_after_anchor = _ } ->
     Log.Keeper.warn
       ~keeper_name:keeper_id
       "ACP compaction summarized the history before the rows, and the history was \

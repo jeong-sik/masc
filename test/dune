@@ -5874,6 +5874,8 @@
 
 (include stanzas/test_keeper_compaction_whole.inc)
 
+(include stanzas/test_keeper_canonical_hydrate.inc)
+
 (include stanzas/test_keeper_canonical_hydrate_tail.inc)
 
 (include stanzas/test_living_librarian.inc)

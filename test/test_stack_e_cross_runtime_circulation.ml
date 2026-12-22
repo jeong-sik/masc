@@ -161,7 +161,7 @@ let test_cross_runtime_continuity_compaction_and_blob_sweep () =
   let pre_handoff = Canonical.load_handoff_context ~keepers_dir ~keeper_id |> require_canonical in
   check bool "no compaction anchor yet" true (Option.is_none pre_handoff.anchor);
   check int "two turns before compaction" 2 (List.length pre_handoff.turns_after_anchor);
-  let pre_text = String.concat "\n" (List.map message_text pre_handoff.messages) in
+  let pre_text = String.concat "\n" (List.map message_text (Canonical.handoff_messages pre_handoff)) in
   check bool "handoff preserves HTTP turn 1 output" true
     (contains ~needle:"HTTP turn 1 confirmed SQLite WAL" pre_text);
   check bool "handoff preserves ACP turn 2 output" true
@@ -256,7 +256,7 @@ let test_cross_runtime_continuity_compaction_and_blob_sweep () =
     [ "trace-circ:3"; "trace-circ:4" ]
     (List.map (fun (t : Canonical.canonical_turn) -> Ids.Turn_id.to_string t.turn_id)
        post_handoff.turns_after_anchor);
-  let post_text = String.concat "\n" (List.map message_text post_handoff.messages) in
+  let post_text = String.concat "\n" (List.map message_text (Canonical.handoff_messages post_handoff)) in
   check bool "post-compaction handoff includes turn 3" true
     (contains ~needle:"HTTP turn 3 resumed seamlessly" post_text);
   check bool "post-compaction handoff includes turn 4" true
@@ -264,7 +264,7 @@ let test_cross_runtime_continuity_compaction_and_blob_sweep () =
   check int "post-compaction handoff message count is 1 anchor + turn 3 + turn 4"
     (1 + List.length (Canonical.messages_of_canonical_turn t3)
      + List.length (Canonical.messages_of_canonical_turn _t4))
-    (List.length post_handoff.messages);
+    (List.length (Canonical.handoff_messages post_handoff));
   check bool "post-compaction handoff omits raw pre-anchor turn 1 user prompt" false
     (contains ~needle:"Inspect lib/keeper/keeper_canonical_turn_store.ml" post_text);
   (* Verify Tool_blob_maintenance across .canonical-turns.db + .compaction.db + WAL/SHM sidecars:

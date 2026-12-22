@@ -2,6 +2,7 @@ open Alcotest
 open Masc
 
 module Store = Keeper_canonical_turn_store
+module Hydrate = Keeper_canonical_hydrate
 
 let with_keepers_dir f =
   let base_path =
@@ -85,13 +86,13 @@ let render (m : Agent_core.Types.message) =
 
 type outcome =
   | Same
-  | Whole of Store.whole_history_required
+  | Whole of Hydrate.whole_history_required
 
 let outcome =
   testable
     (fun ppf -> function
        | Same -> Format.pp_print_string ppf "same as the whole history"
-       | Whole reason -> Format.pp_print_string ppf (Store.whole_history_required_to_string reason))
+       | Whole reason -> Format.pp_print_string ppf (Hydrate.whole_history_required_to_string reason))
     ( = )
 ;;
 
@@ -101,7 +102,7 @@ let tail_outcomes ~keepers_dir ~keeper_id history =
   let whole =
     List.map
       render
-      (ok_store (Store.hydrate_missing_turns ~keepers_dir ~keeper_id ~existing_messages:history))
+      (ok_store (Hydrate.missing_turns ~keepers_dir ~keeper_id ~existing_messages:history))
   in
   List.init
     (List.length history + 1)
@@ -109,20 +110,20 @@ let tail_outcomes ~keepers_dir ~keeper_id history =
        let tail_messages = List.filteri (fun i _ -> i >= first_message) history in
        match
          ok_store
-           (Store.hydrate_missing_turns_after
+           (Hydrate.missing_turns_after
               ~keepers_dir
               ~keeper_id
               ~first_message
               ~tail_messages)
        with
-       | Store.Hydrated messages ->
+       | Hydrate.Hydrated messages ->
          check
            (list string)
            (Printf.sprintf "the tail from %d hydrates as the whole history" first_message)
            whole
            (List.map render messages);
          Same
-       | Store.Whole_history_required reason -> Whole reason)
+       | Hydrate.Whole_history_required reason -> Whole reason)
 ;;
 
 let turn = Ids.Turn_id.of_string
@@ -145,11 +146,11 @@ let test_a_tail_holding_the_newest_turn_hydrates_as_the_whole () =
     [ "user|t#3|p3"; "assistant|t#3|r3" ]
     (List.map
        render
-       (ok_store (Store.hydrate_missing_turns ~keepers_dir ~keeper_id ~existing_messages:history)));
+       (ok_store (Hydrate.missing_turns ~keepers_dir ~keeper_id ~existing_messages:history)));
   check
     (list outcome)
     "a tail that holds the second turn's input answers as the whole history"
-    [ Same; Same; Same; Same; Whole Store.No_stored_turn_in_tail; Whole Store.No_conversation_in_tail ]
+    [ Same; Same; Same; Same; Whole Hydrate.No_stored_turn_in_tail; Whole Hydrate.No_conversation_in_tail ]
     (tail_outcomes ~keepers_dir ~keeper_id history)
 ;;
 
@@ -167,10 +168,42 @@ let test_a_later_turn_matched_by_text_in_the_tail_counts () =
     "an unmarked later turn matches in the tail as in the whole history"
     [ Same
     ; Same
-    ; Whole Store.No_stored_turn_in_tail
-    ; Whole Store.No_stored_turn_in_tail
-    ; Whole Store.No_stored_turn_in_tail
-    ; Whole Store.No_conversation_in_tail
+    ; Whole Hydrate.No_stored_turn_in_tail
+    ; Whole Hydrate.No_stored_turn_in_tail
+    ; Whole Hydrate.No_stored_turn_in_tail
+    ; Whole Hydrate.No_conversation_in_tail
+    ]
+    (tail_outcomes ~keepers_dir ~keeper_id history)
+;;
+
+(* The first turn's input is in the tail, but the question of the second turn
+   ends any search for its reply. *)
+let test_an_earlier_input_before_the_newest_question_does_not_ask_for_the_whole () =
+  with_pool
+  @@ fun () ->
+  with_keepers_dir
+  @@ fun keepers_dir ->
+  let keeper_id = "keeper-input-before" in
+  commit ~keepers_dir ~keeper_id ~turn:"t#1" ~input:"wake" ~reply:"ok" 1.0;
+  commit ~keepers_dir ~keeper_id ~turn:"t#2" ~input:"p2" ~reply:"r2" 2.0;
+  commit ~keepers_dir ~keeper_id ~turn:"t#3" ~input:"p3" ~reply:"r3" 3.0;
+  let history =
+    [ system
+    ; user "wake"
+    ; assistant "cut short"
+    ; user ~turn:"t#2" "p2"
+    ; assistant ~turn:"t#2" "r2"
+    ]
+  in
+  check
+    (list outcome)
+    "only a tail without the second turn's question asks for the whole history"
+    [ Same
+    ; Same
+    ; Same
+    ; Same
+    ; Whole (Hydrate.No_user_message_up_to_newest { newest = turn "t#2" })
+    ; Whole Hydrate.No_conversation_in_tail
     ]
     (tail_outcomes ~keepers_dir ~keeper_id history)
 ;;
@@ -190,11 +223,11 @@ let test_an_earlier_turn_that_ends_past_the_newest_asks_for_the_whole () =
     (list outcome)
     "an earlier turn marked after the newest one"
     [ Same
-    ; Whole (Store.Earlier_turn_marked_after_newest { turn_id = turn "t#1"; newest = turn "t#2" })
+    ; Whole (Hydrate.Earlier_turn_marked_after_newest { turn_id = turn "t#1"; newest = turn "t#2" })
     ; Same
     ; Same
-    ; Whole Store.No_stored_turn_in_tail
-    ; Whole Store.No_conversation_in_tail
+    ; Whole Hydrate.No_stored_turn_in_tail
+    ; Whole Hydrate.No_conversation_in_tail
     ]
     (tail_outcomes ~keepers_dir ~keeper_id:marked history);
   let input = "keeper-input-after" in
@@ -205,11 +238,11 @@ let test_an_earlier_turn_that_ends_past_the_newest_asks_for_the_whole () =
     (list outcome)
     "an earlier turn's input unmarked after the newest one"
     [ Same
-    ; Whole (Store.Earlier_turn_text_after_newest { turn_id = turn "t#1"; newest = turn "t#2" })
-    ; Whole Store.No_stored_turn_in_tail
-    ; Whole Store.No_stored_turn_in_tail
-    ; Whole Store.No_stored_turn_in_tail
-    ; Whole Store.No_conversation_in_tail
+    ; Whole (Hydrate.Earlier_turn_text_after_newest { turn_id = turn "t#1"; newest = turn "t#2" })
+    ; Whole Hydrate.No_stored_turn_in_tail
+    ; Whole Hydrate.No_stored_turn_in_tail
+    ; Whole Hydrate.No_stored_turn_in_tail
+    ; Whole Hydrate.No_conversation_in_tail
     ]
     (tail_outcomes ~keepers_dir ~keeper_id:input history);
   let reply = "keeper-reply-after" in
@@ -220,10 +253,10 @@ let test_an_earlier_turn_that_ends_past_the_newest_asks_for_the_whole () =
     (list outcome)
     "an earlier turn with no input has its reply unmarked after the newest one"
     [ Same
-    ; Whole (Store.Earlier_turn_text_after_newest { turn_id = turn "t#1"; newest = turn "t#2" })
-    ; Whole Store.No_stored_turn_in_tail
-    ; Whole Store.No_stored_turn_in_tail
-    ; Whole Store.No_conversation_in_tail
+    ; Whole (Hydrate.Earlier_turn_text_after_newest { turn_id = turn "t#1"; newest = turn "t#2" })
+    ; Whole Hydrate.No_stored_turn_in_tail
+    ; Whole Hydrate.No_stored_turn_in_tail
+    ; Whole Hydrate.No_conversation_in_tail
     ]
     (tail_outcomes ~keepers_dir ~keeper_id:reply history)
 ;;
@@ -246,15 +279,15 @@ let test_a_newest_turn_with_no_user_message_before_its_mark_asks_for_the_whole (
     [ "assistant|t#2|r2" ]
     (List.map
        render
-       (ok_store (Store.hydrate_missing_turns ~keepers_dir ~keeper_id ~existing_messages:history)));
+       (ok_store (Hydrate.missing_turns ~keepers_dir ~keeper_id ~existing_messages:history)));
   check
     (list outcome)
     "a tail whose newest mark has no user message before it"
     [ Same
-    ; Whole (Store.Earlier_turn_text_after_newest { turn_id = turn "t#1"; newest = turn "t#2" })
-    ; Whole (Store.No_user_message_up_to_newest { newest = turn "t#2" })
-    ; Whole Store.No_stored_turn_in_tail
-    ; Whole Store.No_conversation_in_tail
+    ; Whole (Hydrate.Earlier_turn_text_after_newest { turn_id = turn "t#1"; newest = turn "t#2" })
+    ; Whole (Hydrate.No_user_message_up_to_newest { newest = turn "t#2" })
+    ; Whole Hydrate.No_stored_turn_in_tail
+    ; Whole Hydrate.No_conversation_in_tail
     ]
     (tail_outcomes ~keepers_dir ~keeper_id history)
 ;;
@@ -271,6 +304,10 @@ let () =
             "a later turn matched by text in the tail counts"
             `Quick
             test_a_later_turn_matched_by_text_in_the_tail_counts
+        ; test_case
+            "an earlier input before the newest question does not ask for the whole"
+            `Quick
+            test_an_earlier_input_before_the_newest_question_does_not_ask_for_the_whole
         ; test_case
             "an earlier turn that ends past the newest asks for the whole"
             `Quick

@@ -9691,6 +9691,7 @@ for line in sys.stdin:
   Out_channel.with_open_text mock_script (fun oc -> output_string oc script_body);
   Fun.protect ~finally:(fun () -> rm_rf tmp) (fun () ->
     with_xdg_data_home data_home (fun () ->
+      with_variable "XDG_CONFIG_HOME" tmp @@ fun () ->
       Eio_main.run (fun env ->
         let clock = Eio.Stdenv.clock env in
         let proc_mgr =

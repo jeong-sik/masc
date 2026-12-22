@@ -70,7 +70,7 @@ type t =
   | Official_clients  (** what MASC writes into an official client host's own home *)
   | Slack_guests  (** what a Slack guest walk carries and how many run at once *)
   | Slack_socket  (** how often a Slack Socket Mode connection pings to prove it is alive *)
-  | Discord_files  (** deadline for a Discord file or voice message upload *)
+  | Discord_files  (** Discord file download and upload deadlines *)
   | Slack_files  (** how long a Slack file may take to come in or go out *)
   | Slack_events  (** how long a read from Slack may take before an event is acknowledged *)
   | Slack_caches  (** how long Slack users.info answers stay and how many viewing contexts are kept *)

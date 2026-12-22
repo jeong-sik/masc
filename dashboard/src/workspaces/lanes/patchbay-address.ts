@@ -151,8 +151,8 @@ export type InPortName =
   | `act:${string}`
   | 'deliberate'
   | 'run'
-  | 'guest_turn'
-  | 'guest_reply'
+  | 'connector_turn'
+  | 'connector_reply'
 
 /** A jack a module sends from. An Add-on names its own outputs, so a port can be any name. */
 export function outJack(module: string, port: string): string {

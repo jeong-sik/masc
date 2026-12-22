@@ -1,5 +1,5 @@
 (* What a Keeper writes itself into a Slack conversation (RFC
-   a-slack-guest-turn-passes-through-patchbay-jacks §3.5), on a real zone where
+   connector-requests-and-human-approval §3.5), on a real zone where
    one writer is the Keeper's guest and another is a person it answers. The
    guest's conversation takes no post, no thread title and no question, a turn
    woken from it is not told to post there, and a post to somewhere else does

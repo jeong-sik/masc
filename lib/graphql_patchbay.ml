@@ -162,17 +162,19 @@ type unresolved_keeper_view = {
 }
 
 (* Why a guest's message opens no turn of the Keeper
-   ({!Patchbay_runtime.guest_path_shut}). *)
+   ({!Patchbay_runtime.connector_path_shut}). *)
 type shut_guest_path_reason =
   | Shut_not_wired
   | Shut_turned_off
   | Shut_not_vouched
+  | Shut_writer_filtered
 [@@deriving enumerate]
 
 let shut_guest_path_reason_name = function
   | Shut_not_wired -> "NOT_WIRED"
   | Shut_turned_off -> "TURNED_OFF"
   | Shut_not_vouched -> "NOT_VOUCHED"
+  | Shut_writer_filtered -> "WRITER_FILTERED"
 
 (* A Keeper that someone let Slack guests in to and that answers none of them
    now. *)
@@ -200,6 +202,7 @@ type undelivered_reason =
   | Reason_quorum_short
   | Reason_gate_unread
   | Reason_gate_shut
+  | Reason_writer_filtered
 [@@deriving enumerate]
 
 let undelivered_reason_of : Patchbay_passage.undelivered -> undelivered_reason =
@@ -233,6 +236,7 @@ let undelivered_reason_of : Patchbay_passage.undelivered -> undelivered_reason =
   | Patchbay_passage.Withheld Patchbay_passage.Gate_unread ->
       Reason_gate_unread
   | Patchbay_passage.Withheld Patchbay_passage.Gate_shut -> Reason_gate_shut
+  | Patchbay_passage.Withheld Patchbay_passage.Writer_filtered -> Reason_writer_filtered
 
 let undelivered_reason_name = function
   | Reason_receiver_refused -> "RECEIVER_REFUSED"
@@ -251,6 +255,7 @@ let undelivered_reason_name = function
   | Reason_quorum_short -> "QUORUM_SHORT"
   | Reason_gate_unread -> "GATE_UNREAD"
   | Reason_gate_shut -> "GATE_SHUT"
+  | Reason_writer_filtered -> "WRITER_FILTERED"
 
 (* What became of one passage line. Why an undelivered line delivered
    nothing is [undelivered_reason]. *)
@@ -275,8 +280,8 @@ let passage_line_outcome_name = function
 let passage_line_keeper (line : Patchbay_passage.t) =
   match line.receiver with
   | Patchbay_passage.Keeper { name; wake = _ }
-  | Patchbay_passage.Guest_turn { keeper = name }
-  | Patchbay_passage.Guest_reply { keeper = name } ->
+  | Patchbay_passage.Connector_turn { keeper = name }
+  | Patchbay_passage.Connector_reply { keeper = name } ->
       Some name
   | Patchbay_passage.Addon_refresh _
   | Patchbay_passage.Addon_act _
@@ -524,14 +529,14 @@ type walk_law =
   | Law_reviewer_sends_outside
   | Law_reviewer_wired
   | Law_unknown_walk
-  | Law_guest_message_elsewhere
-  | Law_guest_turn_other_input
-  | Law_guest_answer_elsewhere
-  | Law_guest_reply_other_input
-  | Law_guest_reviewer_elsewhere
-  | Law_guest_message_twice
-  | Law_guest_answer_twice
-  | Law_guest_path_unpaired
+  | Law_connector_message_elsewhere
+  | Law_connector_turn_other_input
+  | Law_connector_answer_elsewhere
+  | Law_connector_reply_other_input
+  | Law_connector_reviewer_elsewhere
+  | Law_connector_message_twice
+  | Law_connector_answer_twice
+  | Law_connector_path_unpaired
 [@@deriving enumerate]
 
 let walk_law_of_refusal : Patchbay_walks.refusal -> walk_law = function
@@ -544,14 +549,14 @@ let walk_law_of_refusal : Patchbay_walks.refusal -> walk_law = function
   | Patch_walk_laws.Reviewer_sends_outside _ -> Law_reviewer_sends_outside
   | Patch_walk_laws.Reviewer_wired _ -> Law_reviewer_wired
   | Patch_walk_laws.Unknown_walk _ -> Law_unknown_walk
-  | Patch_walk_laws.Guest_message_elsewhere _ -> Law_guest_message_elsewhere
-  | Patch_walk_laws.Guest_turn_other_input _ -> Law_guest_turn_other_input
-  | Patch_walk_laws.Guest_answer_elsewhere _ -> Law_guest_answer_elsewhere
-  | Patch_walk_laws.Guest_reply_other_input _ -> Law_guest_reply_other_input
-  | Patch_walk_laws.Guest_reviewer_elsewhere _ -> Law_guest_reviewer_elsewhere
-  | Patch_walk_laws.Guest_message_twice _ -> Law_guest_message_twice
-  | Patch_walk_laws.Guest_answer_twice _ -> Law_guest_answer_twice
-  | Patch_walk_laws.Guest_path_unpaired _ -> Law_guest_path_unpaired
+  | Patch_walk_laws.Connector_message_elsewhere _ -> Law_connector_message_elsewhere
+  | Patch_walk_laws.Connector_turn_other_input _ -> Law_connector_turn_other_input
+  | Patch_walk_laws.Connector_answer_elsewhere _ -> Law_connector_answer_elsewhere
+  | Patch_walk_laws.Connector_reply_other_input _ -> Law_connector_reply_other_input
+  | Patch_walk_laws.Connector_reviewer_elsewhere _ -> Law_connector_reviewer_elsewhere
+  | Patch_walk_laws.Connector_message_twice _ -> Law_connector_message_twice
+  | Patch_walk_laws.Connector_answer_twice _ -> Law_connector_answer_twice
+  | Patch_walk_laws.Connector_path_unpaired _ -> Law_connector_path_unpaired
 
 let walk_law_name = function
   | Law_duplicate_walk -> "DUPLICATE_WALK"
@@ -563,21 +568,21 @@ let walk_law_name = function
   | Law_reviewer_sends_outside -> "REVIEWER_SENDS_OUTSIDE"
   | Law_reviewer_wired -> "REVIEWER_WIRED"
   | Law_unknown_walk -> "UNKNOWN_WALK"
-  | Law_guest_message_elsewhere -> "GUEST_MESSAGE_ELSEWHERE"
-  | Law_guest_turn_other_input -> "GUEST_TURN_OTHER_INPUT"
-  | Law_guest_answer_elsewhere -> "GUEST_ANSWER_ELSEWHERE"
-  | Law_guest_reply_other_input -> "GUEST_REPLY_OTHER_INPUT"
-  | Law_guest_reviewer_elsewhere -> "GUEST_REVIEWER_ELSEWHERE"
-  | Law_guest_message_twice -> "GUEST_MESSAGE_TWICE"
-  | Law_guest_answer_twice -> "GUEST_ANSWER_TWICE"
-  | Law_guest_path_unpaired -> "GUEST_PATH_UNPAIRED"
+  | Law_connector_message_elsewhere -> "CONNECTOR_MESSAGE_ELSEWHERE"
+  | Law_connector_turn_other_input -> "CONNECTOR_TURN_OTHER_INPUT"
+  | Law_connector_answer_elsewhere -> "CONNECTOR_ANSWER_ELSEWHERE"
+  | Law_connector_reply_other_input -> "CONNECTOR_REPLY_OTHER_INPUT"
+  | Law_connector_reviewer_elsewhere -> "CONNECTOR_REVIEWER_ELSEWHERE"
+  | Law_connector_message_twice -> "CONNECTOR_MESSAGE_TWICE"
+  | Law_connector_answer_twice -> "CONNECTOR_ANSWER_TWICE"
+  | Law_connector_path_unpaired -> "CONNECTOR_PATH_UNPAIRED"
 
 (* One refusal as a client reads it: the law, and the walk or the Keeper it
    is about. A refusal names one of the two. *)
 type walk_refusal_view = {
   law : walk_law;
   refused_walk : string option;
-  refused_guest_keeper : string option;
+  refused_connector_keeper : string option;
 }
 
 let walk_refusal_view (refusal : Patchbay_walks.refusal) =
@@ -587,11 +592,11 @@ let walk_refusal_view (refusal : Patchbay_walks.refusal) =
       {
         law;
         refused_walk = Some (Patchbay_first_class.slug_to_string walk);
-        refused_guest_keeper = None;
+        refused_connector_keeper = None;
       }
-  | Patchbay_walks.Refused_guest_cable
-      { Patchbay_walks.guests_of; patch_id = (_ : string) } ->
-      { law; refused_walk = None; refused_guest_keeper = Some guests_of }
+  | Patchbay_walks.Refused_connector_cable
+      { Patchbay_walks.connector_keeper; patch_id = (_ : string) } ->
+      { law; refused_walk = None; refused_connector_keeper = Some connector_keeper }
 
 (* [*_storage_failure] is the server's disk: the patches directory, its lock
    or a patch file could not be read or written. [*_validation_failure] is the
@@ -997,8 +1002,8 @@ let line_in_queue (passages : passages) (line : Patchbay_passage.t) =
   | Patchbay_passage.Addon_act _
   | Patchbay_passage.Fusion _
   | Patchbay_passage.Walk _
-  | Patchbay_passage.Guest_turn _
-  | Patchbay_passage.Guest_reply _
+  | Patchbay_passage.Connector_turn _
+  | Patchbay_passage.Connector_reply _
   | Patchbay_passage.Cable_end _ ->
       None
   | Patchbay_passage.Keeper { name; wake = _ } -> (
@@ -1267,7 +1272,7 @@ let installed_addons_of_config ~access (config : Workspace_utils.config) =
 
 let collect_filter_goal_ids acc = function
   | Patchbay_signal.Filter_any
-  | Patchbay_signal.Filter_verdict _
+  | Patchbay_signal.Filter_writers _ | Patchbay_signal.Filter_verdict _
   | Patchbay_signal.Filter_tool_name _
   | Patchbay_signal.Filter_has_ref _ ->
       acc
@@ -1517,13 +1522,17 @@ let shut_guest_path_of ~patches keeper_name =
   let view shut_reason shut_patch_id =
     { shut_keeper_name = keeper_name; shut_reason; shut_patch_id }
   in
-  Patchbay_runtime.guest_path_shut ~keeper_name patches
+  Patchbay_runtime.connector_path_shut ~keeper_name patches
   |> Option.map (function
-       | Patchbay_runtime.Guest_path_not_wired -> view Shut_not_wired None
-       | Guest_path_off { patch_id } -> view Shut_turned_off (Some patch_id)
-       | Guest_path_not_vouched
-           { patch_id; reason = (_ : Patchbay_passage.not_delivered) } ->
-           view Shut_not_vouched (Some patch_id))
+       | Patchbay_runtime.Connector_path_not_wired -> view Shut_not_wired None
+       | Connector_path_unread -> view Shut_not_vouched None
+       | Connector_path_off { patch_id } -> view Shut_turned_off (Some patch_id)
+       | Connector_path_not_vouched { patch_id; reason } ->
+           let reason =
+             if reason = Patchbay_passage.Writer_filtered then Shut_writer_filtered
+             else Shut_not_vouched
+           in
+           view reason (Some patch_id))
 
 let load_snapshot ~(config : Workspace_utils.config)
     ~(access : Lane_addon_sources.access) ~reader ~guest_keepers : snapshot_view =
@@ -3329,7 +3338,7 @@ let make_fields (type ctx)
             ~args:Arg.[]
             ~resolve:(fun _ (c : cable_view) ->
               Option.map Patchbay_first_class.slug_to_string
-                (Patchbay_first_class.guest_review c.from_jack))
+                (Patchbay_first_class.connector_review c.from_jack))
         ; Schema.field "lastSubjectKey"
             ~typ:Schema.string
             ~args:Arg.[]
@@ -4134,7 +4143,7 @@ let make_fields (type ctx)
         ; Schema.field "keeper"
             ~typ:Schema.string
             ~args:Arg.[]
-            ~resolve:(fun _ (r : walk_refusal_view) -> r.refused_guest_keeper)
+            ~resolve:(fun _ (r : walk_refusal_view) -> r.refused_connector_keeper)
         ]
   in
   let patch_walk_law_failure_typ =

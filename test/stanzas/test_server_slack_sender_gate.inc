@@ -28,5 +28,5 @@
   slack_link_code_gateway_cases
   slack_guest_code_gateway_cases
   slack_sender_team_lookup_cases)
- (libraries alcotest masc masc.keeper_chat_operations masc_test_deps slack_id_token_fixture
+ (libraries alcotest masc masc.keeper_chat_operations masc.outside_text_laws masc_test_deps slack_id_token_fixture
   ptime ptime.clock yojson))

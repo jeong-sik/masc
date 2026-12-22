@@ -2787,19 +2787,19 @@ let a_person_reads_the_jacks_over_mcp () =
     Alcotest.(check (list string))
       "a Keeper's jacks, with whose patch may name each"
       [ {|{"jack":"keeper:alpha.out.turn_closed","produced":true,"operator_only":false,"own_keeper_only":false}|}
-      ; {|{"jack":"keeper:alpha.out.guest_message","produced":true,"operator_only":false,"own_keeper_only":true}|}
-      ; {|{"jack":"keeper:alpha.out.guest_answer","produced":true,"operator_only":false,"own_keeper_only":true}|}
+      ; {|{"jack":"keeper:alpha.out.connector_message","produced":true,"operator_only":false,"own_keeper_only":true}|}
+      ; {|{"jack":"keeper:alpha.out.connector_answer","produced":true,"operator_only":false,"own_keeper_only":true}|}
       ; {|{"jack":"keeper:alpha.in.inbox","operator_only":false,"own_keeper_only":false}|}
-      ; {|{"jack":"keeper:alpha.in.guest_turn","operator_only":false,"own_keeper_only":true}|}
-      ; {|{"jack":"keeper:alpha.in.guest_reply","operator_only":false,"own_keeper_only":true}|}
+      ; {|{"jack":"keeper:alpha.in.connector_turn","operator_only":false,"own_keeper_only":true}|}
+      ; {|{"jack":"keeper:alpha.in.connector_reply","operator_only":false,"own_keeper_only":true}|}
       ]
       (let alpha = jacks ~module_:"keeper:alpha" () in
        [ row "out_jacks" "keeper:alpha.out.turn_closed" alpha
-       ; row "out_jacks" "keeper:alpha.out.guest_message" alpha
-       ; row "out_jacks" "keeper:alpha.out.guest_answer" alpha
+       ; row "out_jacks" "keeper:alpha.out.connector_message" alpha
+       ; row "out_jacks" "keeper:alpha.out.connector_answer" alpha
        ; row "in_jacks" "keeper:alpha.in.inbox" alpha
-       ; row "in_jacks" "keeper:alpha.in.guest_turn" alpha
-       ; row "in_jacks" "keeper:alpha.in.guest_reply" alpha
+       ; row "in_jacks" "keeper:alpha.in.connector_turn" alpha
+       ; row "in_jacks" "keeper:alpha.in.connector_reply" alpha
        ]);
     let group = jacks ~module_:"group:review" () in
     Alcotest.(check (list string))

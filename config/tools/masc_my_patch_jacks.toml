@@ -34,9 +34,11 @@ an add-on's jacks are listed while it is turned off too.
 
 A save still checks the cable as a whole: route_owner needs a task the \
 event points at, and a schedule's output goes only to a Keeper's inbox. \
-A Keeper's Slack guests need two cables in one patch: out.guest_message \
-to its in.guest_turn, and out.guest_answer, with review = "", to its \
-in.guest_reply. \
+A connector path pairs out.connector_message with in.connector_turn and \
+out.connector_answer with in.connector_reply on the same Keeper. Set when \
+to "any" or "writer:guest,linked_person" and optionally add a gate to each \
+cable. The answer needs review = "" or the name of a review walk. A cable \
+does not grant access to the Keeper. \
 A module address that does not parse, or a module the server does not \
 offer you, is an error."""
 defer_loading = true

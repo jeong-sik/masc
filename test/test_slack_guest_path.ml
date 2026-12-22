@@ -1,5 +1,5 @@
 (* The way in for a Slack guest's message and the way out for the answer (RFC
-   a-slack-guest-turn-passes-through-patchbay-jacks §3.3, §3.5). The messages
+   connector-requests-and-human-approval §3.3, §3.5). The messages
    go through a Keeper's real chat queue and the server's own turn runner, on
    a real zone where the writer is the Keeper's guest: a turn opens only where
    an enabled patch carries the message. An answer is asked about as the Slack
@@ -11,7 +11,7 @@ open Alcotest
 open Masc
 module F = Masc_test_rbac_fixture
 module Op = Keeper_chat_operation
-module Path = Server_slack_guest_path
+module Path = Server_connector_path
 module Reactions = Server_slack_turn_reactions
 module Run = Keeper_patch_walk_run
 
@@ -56,7 +56,7 @@ let grant_guest (fx : F.t) =
 (* One Operator Keeper with one guest, whose Owner runs the server's runner.
    A turn that opens finds no runtime to run on and fails there. *)
 let with_keeper f =
-  let base_path = Filename.temp_dir "slack-guest-path" "" in
+  let base_path = Filename.temp_dir "connector-path" "" in
   Fun.protect
     ~finally:(fun () ->
       Fs_compat.clear_fs ();
@@ -187,7 +187,7 @@ let told keeper =
 ;;
 
 let the_notice =
-  String.concat " | " [ keeper_name; direct_message; thread; Path.no_guest_path_notice ]
+  String.concat " | " [ keeper_name; direct_message; thread; Path.no_connector_path_notice ]
 ;;
 
 (* What the guest wrote, as the Keeper's conversation holds it. *)
@@ -209,7 +209,9 @@ let patches_dir keeper =
 ;;
 
 let save_patch keeper ~name ?(enabled = true) ?(message = true) ?(of_keeper = keeper_name)
-    ?(by = Operator) ?(reviewed = false) () =
+    ?(by = Operator) ?(reviewed = false) ?(review_instruction = "Judge the answer.")
+    ?(message_when = "any") ?(answer_when = "any") ?message_gate ?answer_gate () =
+  let gate = Option.fold ~none:"" ~some:(Printf.sprintf "gate = %S") in
   let vouched =
     match by with
     | Operator -> "operator_authority = true"
@@ -219,10 +221,12 @@ let save_patch keeper ~name ?(enabled = true) ?(message = true) ?(of_keeper = ke
     Printf.sprintf
       {|[[cables]]
 id = "message-to-turn"
-from = "keeper:%s.out.guest_message"
-to = "keeper:%s.in.guest_turn"
+from = "keeper:%s.out.connector_message"
+to = "keeper:%s.in.connector_turn"
+when = %S
+%s
 |}
-      of_keeper of_keeper
+      of_keeper of_keeper message_when (gate message_gate)
   in
   let reviewer =
     Printf.sprintf
@@ -231,9 +235,9 @@ id = "check"
 keeper = "%s"
 tools = []
 memory = "none"
-instructions = "Judge the answer."
+instructions = %S
 |}
-      of_keeper
+      of_keeper review_instruction
   in
   let dir = patches_dir keeper in
   Fs_compat.mkdir_p dir;
@@ -248,15 +252,17 @@ enabled = %b
 %s
 [[cables]]
 id = "answer-to-reply"
-from = "keeper:%s.out.guest_answer"
-to = "keeper:%s.in.guest_reply"
+from = "keeper:%s.out.connector_answer"
+to = "keeper:%s.in.connector_reply"
 review = "%s"
+when = %S
+%s
 |}
       enabled vouched
       (if reviewed then reviewer else "")
       (if message then message_cable else "")
       of_keeper of_keeper
-      (if reviewed then "check" else "")
+      (if reviewed then "check" else "") answer_when (gate answer_gate)
   in
   match Fs_compat.save_file_atomic (Filename.concat dir (name ^ ".toml")) toml with
   | Ok () -> ()
@@ -276,8 +282,8 @@ let passages ?(cable_id = "message-to-turn") keeper patch_id =
     (fun (line : Patchbay_passage.t) ->
       let receiver =
         match line.receiver with
-        | Patchbay_passage.Guest_turn { keeper } -> "guest turn of " ^ keeper
-        | Patchbay_passage.Guest_reply { keeper } -> "guest reply of " ^ keeper
+        | Patchbay_passage.Connector_turn { keeper } -> "channel turn of " ^ keeper
+        | Patchbay_passage.Connector_reply { keeper } -> "channel reply of " ^ keeper
         | _ -> "another receiver"
       in
       let row =
@@ -332,23 +338,47 @@ let with_a_path_the_messages_reach_the_turn () =
     check (list string) "the conversation has both messages" [ "hello"; "are you there?" ]
       (written keeper);
     check (list string) "each message left one line on the cable"
-      [ "guest_message " ^ first ^ " -> guest turn of luna " ^ first
-      ; "guest_message " ^ second ^ " -> guest turn of luna " ^ second
+      [ "connector_message " ^ first ^ " -> channel turn of luna " ^ first
+      ; "connector_message " ^ second ^ " -> channel turn of luna " ^ second
       ]
       (passages keeper "guests"))
+;;
+
+let revoke keeper =
+  Authz_slack_guest.revoke keeper.fx.zone ~author:keeper.fx.admin_user_id keeper.let_in
+  |> require Authz_slack_guest.error_to_string
+;;
+
+let a_queued_batch_needs_current_admission_and_an_open_gate () =
+  let batch change notices =
+    with_keeper (fun keeper ->
+      save_patch keeper ~name:"guests" ~message_when:"writer:guest" ~message_gate:"true" ();
+      let first = "1710000000.000101" and second = "1710000000.000102" in
+      send keeper first "hello";
+      send keeper second "are you there?";
+      change keeper;
+      start_turns keeper;
+      List.iter (fun ts -> check string "held before the turn" refused (ending keeper ts))
+        [ first; second ];
+      check (list string) "no input recorded" [] (written keeper);
+      check (list string) "only a current guest can receive the notice" notices (told keeper))
+  in
+  batch revoke [];
+  batch (fun keeper -> save_patch keeper ~name:"guests" ~message_gate:"false" ()) [ the_notice ]
 ;;
 
 (* ---- the decision alone ---- *)
 
 let arrives ?(at = keeper_name) keeper =
   match
-    Patchbay_runtime.follow_guest_message ~config:keeper.config ~keeper_name:at
+    Patchbay_runtime.follow_connector_message ~writer:Guest ~config:keeper.config ~keeper_name:at
       ~arrived:[ "message-1" ]
   with
   | Ok () -> "into the turn"
-  | Error Patchbay_runtime.Guest_path_not_wired -> "no path"
-  | Error (Guest_path_off { patch_id }) -> patch_id ^ " is off"
-  | Error (Guest_path_not_vouched { patch_id; reason }) ->
+  | Error Patchbay_runtime.Connector_path_not_wired -> "no path"
+  | Error Connector_path_unread -> "unreadable"
+  | Error (Connector_path_off { patch_id }) -> patch_id ^ " is off"
+  | Error (Connector_path_not_vouched { patch_id; reason }) ->
     Printf.sprintf "%s is closed: %s" patch_id (Patchbay_passage.not_delivered_to_string reason)
 ;;
 
@@ -362,7 +392,7 @@ let only_an_enabled_patch_of_the_keeper_is_a_path () =
     save_patch keeper ~name:"guests" ();
     check string "its own, turned on" "into the turn" (arrives keeper);
     check (list string) "one line, on its own cable"
-      [ "guest_message message-1 -> guest turn of luna message-1" ]
+      [ "connector_message message-1 -> channel turn of luna message-1" ]
       (passages keeper "guests");
     check (list string) "none on the others" [] (passages keeper "another" @ passages keeper "off");
     save_patch keeper ~name:"guests" ~enabled:false ();
@@ -389,11 +419,11 @@ let a_patch_opens_only_the_keepers_it_vouches_for () =
     case "an operator's Keeper, by a person" ~at:keeper_name ~by:(Owner another)
       "path is closed: operator_patch_required";
     check (list string) "each one left its line, with why it was closed"
-      [ "guest_message message-1 -> guest turn of nova message-1"
-      ; "guest_message message-1 -> guest turn of nova owner_mismatch"
-      ; "guest_message message-1 -> guest turn of nova patch_owner_inactive"
-      ; "guest_message message-1 -> guest turn of nova message-1"
-      ; "guest_message message-1 -> guest turn of luna operator_patch_required"
+      [ "connector_message message-1 -> channel turn of nova message-1"
+      ; "connector_message message-1 -> channel turn of nova owner_mismatch"
+      ; "connector_message message-1 -> channel turn of nova patch_owner_inactive"
+      ; "connector_message message-1 -> channel turn of nova message-1"
+      ; "connector_message message-1 -> channel turn of luna operator_patch_required"
       ]
       (passages keeper "path"))
 ;;
@@ -402,14 +432,15 @@ let a_turn_that_goes_on_is_asked_again_and_leaves_no_line () =
   with_keeper (fun keeper ->
     let goes_on () =
       match
-        Path.open_turn ~config:keeper.config ~keeper_name
+        Path.open_turn ~config:keeper.config ~keeper_name ~route:(conversation ())
           ~chat_writer:Slack_turn_admission_laws.Guest
           ~pending_continuation:(fun () ->
             Ok (Some Keeper_direct_gate_continuation.Checkpoint_reconciliation))
           []
       with
       | Ok () -> "opens"
-      | Error (Path.No_guest_path (_ : string)) -> "no path"
+      | Error (Path.No_connector_path (_ : string)) -> "no path"
+      | Error (Path.Writer_refused _) -> "not admitted"
       | Error (Path.Continuation_unread detail) -> detail
     in
     save_patch keeper ~name:"guests" ();
@@ -425,18 +456,27 @@ let another_writer_s_turn_is_asked_nothing () =
       (fun (who, chat_writer) ->
         check bool who true
           (Result.is_ok
-             (Path.open_turn ~config:keeper.config ~keeper_name ~chat_writer
+             (Path.open_turn ~config:keeper.config ~keeper_name ~route:(conversation ()) ~chat_writer
                 ~pending_continuation:(fun () -> fail "the turn's wait was read")
                 [])))
       [ "a person the Keeper allows", Slack_turn_admission_laws.Allowed keeper.fx.admin_user_id
-      ; "one it refuses", Slack_turn_admission_laws.Refused
-      ; "one it cannot place", Slack_turn_admission_laws.Zone_unreadable
+
       ; "links off", Slack_turn_admission_laws.Links_off
       ; "no environment", Slack_turn_admission_laws.No_environment
       ; "a turn from elsewhere", Slack_turn_admission_laws.Not_slack
       ];
+    List.iter (fun (chat_writer, reason) ->
+        let result =
+          Path.open_turn ~config:keeper.config ~keeper_name ~route:(conversation ())
+            ~chat_writer ~pending_continuation:(fun () -> fail "refused writer") []
+        in
+        check bool "refusal before persisting the batch" true
+          (result = Error (Path.Writer_refused reason)))
+      [ Slack_turn_admission_laws.Refused, Slack_turn_admission_laws.Invocation_not_allowed
+      ; Slack_turn_admission_laws.Zone_unreadable, Slack_turn_admission_laws.Authorization_uncertain
+      ];
     let unread =
-      Path.open_turn ~config:keeper.config ~keeper_name
+      Path.open_turn ~config:keeper.config ~keeper_name ~route:(conversation ())
         ~chat_writer:Slack_turn_admission_laws.Guest
         ~pending_continuation:(fun () -> Error "the wait's record is unreadable")
         []
@@ -445,7 +485,56 @@ let another_writer_s_turn_is_asked_nothing () =
       (match unread with
        | Error (Path.Continuation_unread detail) ->
          String.equal detail "the wait's record is unreadable"
-       | Ok () | Error (Path.No_guest_path (_ : string)) -> false))
+       | Ok () | Error (Path.Writer_refused _ | No_connector_path _) -> false))
+;;
+
+let discord () =
+  Keeper_continuation_channel.discord ~guild_id:(Some "101") ~channel_id:"202"
+    ~parent_channel_id:None ~thread_id:None ~reply_to_message_id:"303" ~user_id:"404" ()
+  |> require Fun.id
+;;
+
+let only_selected_writers_meet_the_gate_when_a_turn_resumes () =
+  with_keeper (fun keeper ->
+    let resumes ?(meanwhile = fun () -> ()) route chat_writer =
+      let read = ref false in
+      let pending_continuation () =
+        read := true;
+        meanwhile ();
+        Ok (Some Keeper_direct_gate_continuation.Checkpoint_reconciliation)
+      in
+      let result =
+        Path.open_turn ~config:keeper.config ~keeper_name ~route ~chat_writer
+          ~pending_continuation []
+      in
+      !read, Result.is_ok result
+    in
+    let slack = conversation () and discord = discord () in
+    let owner = Slack_turn_admission_laws.Allowed keeper.fx.admin_user_id in
+    let decision = pair bool bool in
+    save_patch keeper ~name:"channel" ~message_when:"writer:guest,linked_person"
+      ~message_gate:"false" ();
+    check decision "the guest meets the gate" (true, false) (resumes slack Guest);
+    check decision "a linked person meets the same gate" (true, false) (resumes slack owner);
+    check decision "Discord continues normally" (false, true) (resumes discord Not_slack);
+    let wire gate =
+      save_patch keeper ~name:"channel" ~message_when:"writer:stranger" ~message_gate:gate ()
+    in
+    wire "true";
+    check decision "the guest needs an explicit match" (true, false) (resumes slack Guest);
+    check decision "the owner uses the ordinary path" (false, true) (resumes slack owner);
+    check decision "Discord is selected" (true, true) (resumes discord Not_slack);
+    check decision "a gate shut during the wait is checked again" (true, false)
+      (resumes ~meanwhile:(fun () -> wire "false") discord Not_slack);
+    wire "true";
+    check decision "a selected writer cannot fall through when the cable changes" (true, false)
+      (resumes ~meanwhile:(fun () ->
+         save_patch keeper ~name:"channel" ~message_when:"writer:guest" ()) discord Not_slack);
+    wire "true";
+    check decision "a disabled cable holds the selected turn" (true, false)
+      (resumes ~meanwhile:(fun () ->
+         save_patch keeper ~name:"channel" ~enabled:false ()) discord Not_slack);
+    check (list string) "resuming never records a second arrival" [] (passages keeper "channel"))
 ;;
 
 (* ---- the answer on its way out ---- *)
@@ -476,10 +565,10 @@ let judged_by ?(meanwhile = fun () -> ()) ?(read = ref []) keeper judgement () =
     ; run =
         (fun ~patch_id:_ _ ~memory:_ ~reviewer:_ ~event:_ ~record_tool_call:_ ->
           fail "an answer starts no walk")
-    ; review_guest_answer =
+    ; review_connector_answer =
         (fun ~patch_id ~reviewer ~event ~draft ~record_tool_call ->
           read := (event, draft) :: !read;
-          Run.For_testing.review_guest_answer ~review_drive ~reviewer
+          Run.For_testing.review_connector_answer ~review_drive ~reviewer
             ~reviewer_host:(fun () ->
               Run.For_testing.host ~name:keeper_name ~runtime_id:"fixture.runtime" ~persona:""
                 ~keeper_always_allow:false)
@@ -501,7 +590,7 @@ let asked ?(ground = nobody_judges) ?(chat_writer = Slack_turn_admission_laws.Gu
   let told = ref [] in
   let release =
     Path.release_answer ~ground ~config:keeper.config ~keeper_name ~chat_writer
-      ~operation_id:"answer-1" ~guest_message:"When do we meet?" ~route:(conversation ())
+      ~operation_id:"answer-1" ~message:"When do we meet?" ~route:(conversation ())
       ~tell:(fun text -> told := text :: !told)
   in
   let decided =
@@ -530,8 +619,7 @@ let a_guest_s_answer_goes_by_its_cable () =
       (fun (who, chat_writer) ->
         check outcome who ("not asked", []) (asked ~chat_writer keeper))
       [ "a person the Keeper allows", Slack_turn_admission_laws.Allowed keeper.fx.admin_user_id
-      ; "one it refuses", Slack_turn_admission_laws.Refused
-      ; "one it cannot place", Slack_turn_admission_laws.Zone_unreadable
+
       ; "links off", Slack_turn_admission_laws.Links_off
       ; "no environment", Slack_turn_admission_laws.No_environment
       ; "a turn from elsewhere", Slack_turn_admission_laws.Not_slack
@@ -540,8 +628,8 @@ let a_guest_s_answer_goes_by_its_cable () =
       ~by:(Owner (Authz_types.User_id.to_string keeper.fx.worker_user_id)) ();
     check outcome "a patch that may not open the Keeper" held_and_told (asked keeper);
     check (list string) "one line for each answer that had a cable"
-      [ "guest_answer answer-1 -> guest reply of luna answer-1"
-      ; "guest_answer answer-1 -> guest reply of luna operator_patch_required"
+      [ "connector_answer answer-1 -> channel reply of luna answer-1"
+      ; "connector_answer answer-1 -> channel reply of luna operator_patch_required"
       ]
       (answers_of keeper "guests"))
 ;;
@@ -556,12 +644,138 @@ let a_reviewed_answer_goes_only_when_it_passes () =
     check outcome "no server to review on" held_and_told
       (asked ~ground:(fun () -> Error "no server switch takes work") keeper);
     check (list string) "one line for each"
-      [ "guest_answer answer-1 -> guest reply of luna answer-1"
-      ; "guest_answer answer-1 -> guest reply of luna refused"
-      ; "guest_answer answer-1 -> guest reply of luna refused"
-      ; "guest_answer answer-1 -> guest reply of luna refused"
+      [ "connector_answer answer-1 -> channel reply of luna answer-1"
+      ; "connector_answer answer-1 -> channel reply of luna refused"
+      ; "connector_answer answer-1 -> channel reply of luna refused"
+      ; "connector_answer answer-1 -> channel reply of luna refused"
       ]
       (answers_of keeper "guests"))
+;;
+
+let accepting_a_message_and_sending_its_answer_are_independent () =
+  with_keeper (fun keeper ->
+    save_patch keeper ~name:"channel" ~message_when:"writer:guest" ~message_gate:"true"
+      ~answer_when:"writer:stranger" ~answer_gate:"false" ();
+    check string "the guest can submit a request" "into the turn" (arrives keeper);
+    check outcome "its answer has no matching cable" held_and_told (asked keeper);
+    check outcome "an unselected owner has no draft to hold" ("not asked", [])
+      (asked ~chat_writer:(Allowed keeper.fx.admin_user_id) keeper);
+    save_patch keeper ~name:"channel" ~answer_when:"writer:guest" ~answer_gate:"false"
+      ~reviewed:true ();
+    check outcome "a closed gate never calls the reviewer" held_and_told (asked keeper))
+;;
+
+let revocation_before_review_keeps_the_draft_private () =
+  with_keeper (fun keeper ->
+    save_patch keeper ~name:"channel" ~reviewed:true ();
+    let release =
+      Path.release_answer ~ground:nobody_judges ~config:keeper.config ~keeper_name
+        ~chat_writer:Guest ~operation_id:"answer-2" ~message:"When do we meet?"
+        ~route:(conversation ()) ~tell:(fun _ -> fail "the guest is no longer admitted")
+    in
+    revoke keeper;
+    match release with
+    | None -> fail "the channel answer was not held"
+    | Some release -> check bool "the reviewer is never asked" true (Result.is_error (release answer)))
+;;
+
+let unreadable_wiring_never_selects_the_ordinary_route () =
+  with_keeper (fun keeper ->
+    let config = keeper.config in
+    let folder = patches_dir keeper in
+    Fs_compat.mkdir_p folder;
+    let file = Filename.concat folder "channel.toml" in
+    Fs_compat.save_file_atomic file "[patch" |> require Fun.id;
+    let closed route chat_writer =
+      match Path.open_turn ~config ~keeper_name ~route ~chat_writer
+              ~pending_continuation:(fun () -> fail "a rejected scan needs no checkpoint") [] with
+      | Error (Path.No_connector_path _) -> ()
+      | Ok () | Error (Path.Writer_refused _ | Path.Continuation_unread _) ->
+        fail "an unreadable cable was treated as absent"
+    in
+    let linked = Slack_turn_admission_laws.Allowed keeper.fx.admin_user_id in
+    closed (conversation ()) linked;
+    closed (discord ()) Not_slack;
+    let draft route chat_writer =
+      Path.release_draft ~ground:nobody_judges ~config ~keeper_name ~route ~chat_writer
+        ~operation_id:"held" ~message:"question" ~tell:ignore
+    in
+    let drafts = [ draft (conversation ()) linked; draft (discord ()) Not_slack ] in
+    save_patch keeper ~name:"channel" ();
+    List.iter (function
+      | None -> fail "unreadable wiring allowed a preview"
+      | Some release -> check bool "no retroactive release after repair" true
+          (Result.is_error (release ~draft:answer.text))) drafts;
+    check bool "the next unguarded reply streams" true
+      (Option.is_none (draft (discord ()) Not_slack)))
+;;
+
+let discord_review_rechecks_the_selected_writer_gate_and_walk () =
+  with_keeper (fun keeper ->
+    let wire = save_patch keeper ~name:"channel" ~reviewed:true in
+    let request ~ground =
+      Path.release_draft ~ground ~config:keeper.config ~keeper_name ~chat_writer:Not_slack
+        ~operation_id:"discord-1" ~message:"When do we meet?" ~route:(discord ()) ~tell:ignore
+    in
+    wire ~answer_when:"writer:guest,linked_person" ();
+    check bool "an unselected Discord author streams normally" true
+      (Option.is_none (request ~ground:nobody_judges));
+    let change label meanwhile expected =
+      wire ~answer_when:"writer:stranger" ~answer_gate:"true" ();
+      let read = ref [] in
+      let ground = judged_by ~meanwhile ~read keeper passes in
+      match request ~ground with
+      | None -> fail "the selected draft was not held"
+      | Some release ->
+        check bool label expected (Result.is_ok (release ~draft:answer.text));
+        check (list (pair string string)) "one review of this message and answer"
+          [ "When do we meet?", answer.text ] !read
+    in
+    change "a closed gate" (wire ~answer_gate:"false") false;
+    change "an unreadable gate" (wire ~answer_gate:"not(") false;
+    change "a new writer selection" (wire ~answer_when:"writer:guest") false;
+    change "a different walk under the same ID"
+      (wire ~review_instruction:"Check the new policy.") false;
+    change "the reviewer was removed" (save_patch keeper ~name:"channel") false;
+    change "the patch was turned off" (wire ~enabled:false) false;
+    change "the same walk still guards this writer"
+      (wire ~answer_when:"writer:guest,stranger" ~answer_gate:"not(false)") true)
+;;
+
+(* A partial approval read can return no visible requests and one read
+   error. Neither approval_clear nor its negation is then known. *)
+let install_damaged_queue ~base_path =
+  let module Queue = Keeper_approval_queue in
+  let snapshot = Queue.For_testing.durable_snapshot_json ~base_path |> require Fun.id in
+  let fields = Yojson.Safe.Util.to_assoc snapshot |> List.remove_assoc "pending" in
+  let damaged = `Assoc (("pending", `List [ `String "unreadable request" ]) :: fields) in
+  let path = Queue.For_testing.pending_store_path ~base_path in
+  Fs_compat.mkdir_p (Filename.dirname path);
+  Fs_compat.save_file_atomic path (Yojson.Safe.to_string damaged) |> require Fun.id;
+  let _report =
+    Queue.install_persistence ~base_path
+    |> require Keeper_approval_queue_result.install_error_to_string
+  in
+  let entries, errors =
+    Queue.list_pending_entries_with_read_errors_for_workspace ~base_path
+    |> require Keeper_approval_queue_result.storage_error_to_string
+  in
+  check (pair int int) "one unreadable request" (0, 1) (List.length entries, List.length errors)
+;;
+
+let a_damaged_approval_queue_stops_reviewed_replies () =
+  with_keeper (fun keeper ->
+    let base_path = keeper.config.base_path in
+    let meanwhile () = install_damaged_queue ~base_path in
+    Fun.protect ~finally:Keeper_approval_queue.For_testing.reset_runtime_state (fun () ->
+      save_patch keeper ~name:"channel" ~message_gate:"not(approval_clear)"
+        ~answer_gate:"approval_clear" ~reviewed:true ();
+      check outcome "an unread gate holds an otherwise approved draft" held_and_told
+        (asked ~ground:(judged_by ~meanwhile keeper passes) keeper);
+      check string "negation preserves unread" "channel is closed: gate_unread" (arrives keeper);
+      check (list string) "the passage records a gate error"
+        [ "connector_answer answer-1 -> channel reply of luna gate_unread" ]
+        (answers_of keeper "channel")))
 ;;
 
 (* What the reviewer is not shown goes to the guest unread. *)
@@ -602,21 +816,18 @@ let the_reviewer_reads_all_the_guest_would_be_shown () =
 let a_guest_let_out_meanwhile_gets_nothing () =
   with_keeper (fun keeper ->
     save_patch keeper ~name:"guests" ~reviewed:true ();
-    let let_out () =
-      Authz_slack_guest.revoke keeper.fx.zone ~author:keeper.fx.admin_user_id keeper.let_in
-      |> require Authz_slack_guest.error_to_string
-    in
+    let let_out () = revoke keeper in
     check outcome "the answer passed, and nobody is there to get it" ("held", [])
       (asked ~ground:(judged_by ~meanwhile:let_out keeper passes) keeper);
     check (list string) "the line says it did not go"
-      [ "guest_answer answer-1 -> guest reply of luna refused" ]
+      [ "connector_answer answer-1 -> channel reply of luna refused" ]
       (answers_of keeper "guests"))
 ;;
 
 (* A record the read-only log does not take stops the log, and the zone answers
    for no one until the process starts again. The superuser writes whatever the
    mode is. Nobody let this guest out, so they are told that no answer came. *)
-let an_answer_is_held_and_told_while_the_zone_cannot_be_read () =
+let an_unreadable_zone_holds_the_answer_and_notice () =
   if Unix.geteuid () = 0 then skip ();
   with_keeper (fun keeper ->
     save_patch keeper ~name:"guests" ~reviewed:true ();
@@ -632,10 +843,10 @@ let an_answer_is_held_and_told_while_the_zone_cannot_be_read () =
           | Ok () -> fail "the read-only log took the revoke"
           | Error (_ : Authz_slack_guest.error) -> ())
     in
-    check outcome "the answer passed, and who would get it cannot be read" held_and_told
+    check outcome "the answer passed, and who would get it cannot be read" ("held", [])
       (asked ~ground:(judged_by ~meanwhile:stop_the_log keeper passes) keeper);
     check (list string) "the line says it did not go"
-      [ "guest_answer answer-1 -> guest reply of luna refused" ]
+      [ "connector_answer answer-1 -> channel reply of luna refused" ]
       (answers_of keeper "guests"))
 ;;
 
@@ -646,18 +857,18 @@ let a_zone_that_cannot_be_read_is_not_a_guest_let_out () =
     save_patch keeper ~name:"guests" ();
     let refused_for standing =
       match
-        Patchbay_runtime.follow_guest_answer ~ground:nobody_judges ~config:keeper.config
+        Patchbay_runtime.follow_connector_answer ~writer:Guest ~ground:nobody_judges ~config:keeper.config
           ~keeper_name ~operation_id:"answer-1" ~event:"When do we meet?"
           ~draft:"Tomorrow at three." ~standing:(fun () -> standing)
       with
-      | Error (Patchbay_runtime.Guest_answer_refused refusal) -> refusal
-      | Error (Patchbay_runtime.Guest_answer_path_shut _) | Ok () ->
+      | Error (Patchbay_runtime.Connector_answer_refused refusal) -> refusal
+      | Error (Patchbay_runtime.Connector_answer_path_shut _) | Ok () ->
         fail "the answer was not refused at the send"
     in
     check bool "let out" true
-      (refused_for Patchbay_runtime.Guest_let_out = Patchbay_runtime.Guest_not_receiving);
+      (refused_for Patchbay_runtime.Connector_let_out = Patchbay_runtime.Connector_not_receiving);
     check bool "not read" true
-      (refused_for Patchbay_runtime.Guest_unread = Patchbay_runtime.Guest_standing_unread))
+      (refused_for Patchbay_runtime.Connector_unread = Patchbay_runtime.Connector_standing_unread))
 ;;
 
 (* ---- the patch made when a guest is let in ---- *)
@@ -699,9 +910,25 @@ let a_keeper_without_a_path_gets_the_template_s () =
     check string "takes its guests' messages" "into the turn" (arrives keeper);
     check string "a person's Keeper" "open" (open_path ~at:"nova" keeper ~author:person);
     check string "takes them too" "into the turn" (arrives ~at:"nova" keeper);
+    let rules keeper_name =
+      match Patchbay_toml.outside_text_rules_for
+              ~config_root:(Filename.dirname (patches_dir keeper)) ~keeper_name with
+      | Rules_read rows -> rows
+      | Rules_unread -> Alcotest.fail "could not read the installed policy"
+    in
+    let module V = Outside_text_vocabulary in
+    (match rules keeper_name with
+     | [row] ->
+       let names project values = List.map project values |> List.sort String.compare in
+       check (list string) "all channel writers survive a change of standing"
+         (names V.standing V.channel_writers) (names V.standing row.rule_writers);
+       check (list string) "ask before acting outside the conversation"
+         (names V.effect_name V.outward_effects) (names V.effect_name row.rule_ask)
+     | [] | _ :: _ -> Alcotest.fail "expected one rule for the operator Keeper");
+    check int "a person cannot install an operator policy" 0 (List.length (rules "nova"));
     let owned = Authz_types.User_id.to_string person in
     let made =
-      [ "slack-guest-path-luna on, of the operator"; "slack-guest-path-nova on, of " ^ owned ]
+      [ "connector-path-luna on, of the operator"; "connector-path-nova on, of " ^ owned ]
     in
     check (list string) "one patch each, of who saved it" made (stored keeper);
     check (list string) "the next guest makes no other" [ "open"; "open" ]
@@ -731,7 +958,7 @@ let a_path_turned_off_stays_off () =
 (* Whoever saves patches can save one under the id the path would take. *)
 let an_id_another_patch_holds_keeps_nobody_out () =
   with_keeper (fun keeper ->
-    save_patch keeper ~name:"slack-guest-path-luna" ~of_keeper:"another" ();
+    save_patch keeper ~name:"connector-path-luna" ~of_keeper:"another" ();
     let held = stored keeper in
     check string "the path takes another id" "open"
       (open_path keeper ~author:keeper.fx.admin_user_id);
@@ -768,6 +995,8 @@ let () =
             messages_that_share_a_turn_share_the_notice
         ; test_case "with a path the messages reach the turn" `Quick
             with_a_path_the_messages_reach_the_turn
+        ; test_case "queued messages need current admission and an open gate" `Quick
+            a_queued_batch_needs_current_admission_and_an_open_gate
         ] )
     ; ( "path"
       , [ test_case "only an enabled patch of the Keeper is a path" `Quick
@@ -778,17 +1007,29 @@ let () =
             a_turn_that_goes_on_is_asked_again_and_leaves_no_line
         ; test_case "another writer's turn is asked nothing" `Quick
             another_writer_s_turn_is_asked_nothing
+        ; test_case "unreadable wiring never selects the ordinary route" `Quick
+            unreadable_wiring_never_selects_the_ordinary_route
+        ; test_case "only selected writers meet the gate on resume" `Quick
+            only_selected_writers_meet_the_gate_when_a_turn_resumes
         ] )
     ; ( "answer"
       , [ test_case "a guest's answer goes by its cable" `Quick a_guest_s_answer_goes_by_its_cable
         ; test_case "a reviewed answer goes only when it passes" `Quick
             a_reviewed_answer_goes_only_when_it_passes
+        ; test_case "message and answer selection are independent" `Quick
+            accepting_a_message_and_sending_its_answer_are_independent
+        ; test_case "a revoked guest's draft stops before review" `Quick
+            revocation_before_review_keeps_the_draft_private
+        ; test_case "Discord checks the writer, gate and walk again after review" `Quick
+            discord_review_rechecks_the_selected_writer_gate_and_walk
+        ; test_case "a partial approval read holds a reviewed reply" `Quick
+            a_damaged_approval_queue_stops_reviewed_replies
         ; test_case "the reviewer reads all the guest would be shown" `Quick
             the_reviewer_reads_all_the_guest_would_be_shown
         ; test_case "a guest let out meanwhile gets nothing" `Quick
             a_guest_let_out_meanwhile_gets_nothing
-        ; test_case "an answer is held, and the guest told, while the zone cannot be read"
-            `Quick an_answer_is_held_and_told_while_the_zone_cannot_be_read
+        ; test_case "an unreadable zone holds the answer and notice"
+            `Quick an_unreadable_zone_holds_the_answer_and_notice
         ; test_case "a zone that cannot be read is not a guest let out" `Quick
             a_zone_that_cannot_be_read_is_not_a_guest_let_out
         ] )

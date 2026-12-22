@@ -5,7 +5,7 @@ module Store = Patchbay_patch_store
 module T = Patchbay_toml
 
 let ( let* ) = Result.bind
-let template_id = "slack-guest-path"
+let template_id = "connector-path"
 
 (* The seat the template gives the Keeper that takes the guests. *)
 let host_seat = Patchbay_first_class.Mod_keeper "host"
@@ -45,8 +45,8 @@ let saver ~zone ~author engine_name =
 ;;
 
 let wires ~keeper_name (scan : T.scan_result) =
-  match Patchbay_guest_path.message_path ~keeper_name scan.T.active_patches with
-  | Patchbay_guest_path.Carried { patch = (_ : T.patch_doc); cable = (_ : Patchbay_signal.cable) }
+  match Patchbay_connector_path.message_path ~keeper_name scan.T.active_patches with
+  | Patchbay_connector_path.Carried { patch = (_ : T.patch_doc); cable = (_ : Patchbay_signal.cable) }
   | Turned_off (_ : T.patch_doc) -> true
   | Not_wired -> false
 ;;
@@ -87,11 +87,15 @@ let patch_of_template ~id ~keeper_name ~caller =
          { seated with
            T.id
          ; name = Printf.sprintf "%s · %s" seated.T.name keeper_name
+         ; enabled = true
          ; description =
              Printf.sprintf
-               "%s Keeper 가 Slack 손님의 말을 손님 턴으로 받고, 그 턴의 답을 손님에게 보내요. 손님을 허락할 때 masc 가 만들었어요. 끄면 이 Keeper 는 손님 말을 받지 않아요."
+               "%s에 초대받은 Slack 사용자의 요청과 답장을 연결합니다. 패치를 끄면 새 요청과 대기 중인 답장이 멈춥니다."
                keeper_name
-         ; enabled = true
+         ; outside_text =
+             (match caller with
+              | T.Operator _ -> seated.T.outside_text
+              | T.Person _ | T.Service -> [])
          ; authority =
              (match caller with
               | T.Operator (_ : T.Owner.t) -> T.Operator_authority

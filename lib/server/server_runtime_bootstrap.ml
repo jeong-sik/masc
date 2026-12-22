@@ -756,7 +756,7 @@ let create_server_state ~sw ~base_path ?input_base_path ~clock ~mono_clock ~net
   (* The rack lists the Keepers whose Slack guests no patch lets in. The zone
      calls this under its lock, so no external callback runs here. *)
   Eio.Switch.on_release sw
-    (Patchbay_runtime.subscribe_guest_paths_changed (fun () ->
+    (Patchbay_runtime.subscribe_connector_paths_changed (fun () ->
        Workspace_dataset_event.announce_to_observer_sessions Workspace_dataset_event.Patchbay));
   let path_diagnostics =
     Server_base_path_diagnostics.detect

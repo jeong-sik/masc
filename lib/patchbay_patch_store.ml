@@ -251,7 +251,21 @@ let check_enabled_fusion_wiring ~base_path (patch : Patchbay_toml.patch_doc) =
 let inspect_outside_text ~base_path rows =
   let notices = ref [] in
   let keeper keeper_name : Patchbay_toml.outside_text_keeper =
-    if not (Keeper_registry.is_registered ~base_path keeper_name) then Not_registered
+    (* The operator can install a policy before the first launch. The owner
+       registry is authoritative in account mode, even for a stopped Keeper. *)
+    let registered =
+      match Runtime_account_access.keeper_access_environment () with
+      | Multi_account_zone _ ->
+        (match Runtime_account_access.engine_keeper_admission keeper_name with
+         | Registered_operator_keeper | Active_person_keeper _ -> true
+         | Owner_disabled _ | Unregistered_keeper | Authz_uncertain -> false)
+      | Test_operator_access | No_keeper_access ->
+        Keeper_registry.is_registered ~base_path keeper_name
+    in
+    if not registered then Not_registered
+    else if Option.is_none (Keeper_meta_contract.runtime_route_of_keeper_name keeper_name) then
+      (* No client yet. Keeper_native_posture rechecks the patch at launch. *)
+      Registered Outside_text_laws.No_client
     else
       match Keeper_effective_tool_surface.approval_surface ~base_path ~keeper_name with
       | Error _ -> Posture_unavailable

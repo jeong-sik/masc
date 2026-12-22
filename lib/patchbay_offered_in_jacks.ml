@@ -23,8 +23,8 @@ type in_port_kind =
   | Kind_addon_act
   | Kind_utility_trigger
   | Kind_walk_run
-  | Kind_guest_turn
-  | Kind_guest_reply
+  | Kind_connector_turn
+  | Kind_connector_reply
 [@@deriving enumerate]
 
 let kind_of_in_port : F.in_port -> in_port_kind = function
@@ -38,8 +38,8 @@ let kind_of_in_port : F.in_port -> in_port_kind = function
   | F.In_addon_act (_ : string) -> Kind_addon_act
   | F.In_utility_trigger -> Kind_utility_trigger
   | F.In_walk_run -> Kind_walk_run
-  | F.In_guest_turn -> Kind_guest_turn
-  | F.In_guest_reply -> Kind_guest_reply
+  | F.In_connector_turn -> Kind_connector_turn
+  | F.In_connector_reply -> Kind_connector_reply
 
 (* What the offer outside a patch does with a kind of in port. *)
 type in_port_offer =
@@ -63,8 +63,8 @@ let offer_of_kind = function
   | Kind_addon_refresh | Kind_addon_act -> Listed_by_addon
   | Kind_utility_trigger -> Tried_at_each_module F.In_utility_trigger
   | Kind_walk_run -> Tried_at_each_module F.In_walk_run
-  | Kind_guest_turn -> Tried_at_each_module F.In_guest_turn
-  | Kind_guest_reply -> Tried_at_each_module F.In_guest_reply
+  | Kind_connector_turn -> Tried_at_each_module F.In_connector_turn
+  | Kind_connector_reply -> Tried_at_each_module F.In_connector_reply
 
 (* ppx_enumerate makes no promise about the order of [all_of_in_port_kind],
    so nothing an answer shows follows it: the ports tried at each module are

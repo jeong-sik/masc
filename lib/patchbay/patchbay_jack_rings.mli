@@ -41,10 +41,10 @@ type installed_addon = {
 (** Where the events of a jack would come from. *)
 type source =
   | Observer  (** A {!Patchbay_producer.t} constructor. *)
-  | Guest_path
-      (** [out.guest_message] or [out.guest_answer]: the host fills it for
-          each guest message or answer and follows its cable itself, routing
-          no event (RFC a-slack-guest-turn-passes-through-patchbay-jacks
+  | Connector_path
+      (** [out.connector_message] or [out.connector_answer]: the host fills it for
+          each connector message or answer and follows its cable itself, routing
+          no event (RFC connector-requests-and-human-approval
           §3.1). *)
   | Utility_output  (** What a utility passes on: [out.fire], a branch. *)
   | Addon_output of string  (** The add-on's observer, for this output. *)
@@ -78,7 +78,7 @@ val can_ring :
     is declared outside a patch.
     - {!Observer}: {!Patchbay_producer.produces}. Whether a cable starts the
       Fusion or the walk whose end the jack is, is not asked.
-    - {!Guest_path}: always. Whether the Keeper has a Slack app, a guest or
+    - {!Connector_path}: always. Whether the Keeper has a Slack app, a guest or
       a turn that answers one is not asked.
     - {!Utility_output}: a cable of the patch that rings brings the utility
       something on [in.trigger]. A Gate whose condition is shut by its

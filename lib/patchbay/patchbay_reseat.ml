@@ -127,7 +127,7 @@ let filter swap = function
   | Patchbay_signal.Filter_goal_id id ->
       let id, left = goal swap id in
       (Patchbay_signal.Filter_goal_id id, left)
-  | ( Patchbay_signal.Filter_any | Patchbay_signal.Filter_verdict _
+  | ( Patchbay_signal.Filter_any | Patchbay_signal.Filter_writers _ | Patchbay_signal.Filter_verdict _
     | Patchbay_signal.Filter_has_ref _ ) as kept ->
       (kept, false)
 

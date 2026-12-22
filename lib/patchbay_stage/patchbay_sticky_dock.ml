@@ -311,15 +311,15 @@ type cable_place =
       (** A cable is drawn between the card and this module, the one at the
           cable's other end. *)
 
-(* A Keeper's guest path: its guest messages to its own guest turn, and the
+(* A Keeper's connector path: its connector messages to its own connector turn, and the
    turn's answers to its own guests (RFC
-   a-slack-guest-turn-passes-through-patchbay-jacks §3.1, §3.2). So a guest
+   connector-requests-and-human-approval §3.1, §3.2). So a guest
    jack is offered only on a cable from a Keeper card back to the same card.
    Both inputs are operator ports here ([is_operator_port]), so a patch the
    caller cannot give operator authority is offered none of the four jacks.
-   A guest path opens no turn that a splice could pass on. Which of the four
+   A connector path opens no turn that a splice could pass on. Which of the four
    a cable pairs is judged when the patch is saved. *)
-let offers_guest_path ~(place : cable_place) (ctx : patch_context)
+let offers_connector_path ~(place : cable_place) (ctx : patch_context)
     (keeper_card : FC.module_addr) =
   match place with
   | In_a_splice -> false
@@ -337,7 +337,7 @@ let default_wake_of_in_port = function
   | FC.In_addon_act _
   | FC.In_utility_trigger
   | FC.In_walk_run
-  | FC.In_guest_turn | FC.In_guest_reply ->
+  | FC.In_connector_turn | FC.In_connector_reply ->
       FC.Wake_now
 
 let default_exclude_of_in_port ~is_feedback = function
@@ -351,7 +351,7 @@ let default_exclude_of_in_port ~is_feedback = function
   | FC.In_addon_act _
   | FC.In_utility_trigger
   | FC.In_walk_run
-  | FC.In_guest_turn | FC.In_guest_reply ->
+  | FC.In_connector_turn | FC.In_connector_reply ->
       is_feedback
 
 let is_undeclared_switch_branch = function
@@ -501,10 +501,10 @@ let candidate_out_options ~(place : cable_place) (ctx : patch_context)
         (* Last, so the output a Keeper card offers first stays the end of
            its turn. *)
         @
-        if offers_guest_path ~place ctx addr then
+        if offers_connector_path ~place ctx addr then
           [
-            opt FC.Out_guest_message "손님 메시지 (guest_message)";
-            opt (FC.Out_guest_answer { review = None }) "손님 답 (guest_answer)";
+            opt FC.Out_connector_message "손님 메시지 (connector_message)";
+            opt (FC.Out_connector_answer { review = None }) "손님 답 (connector_answer)";
           ]
         else [])
   | FC.Mod_group _ -> group_out_options
@@ -610,19 +610,19 @@ let candidate_in_options ~(place : cable_place) (ctx : patch_context)
   let in_opt p label = { key = FC.in_port_to_string p; label } in
   match addr with
   | FC.Mod_keeper (_ : string) ->
-      let guest_path =
-        if offers_guest_path ~place ctx addr then
+      let connector_path =
+        if offers_connector_path ~place ctx addr then
           [
-            in_opt FC.In_guest_turn "손님 턴 (guest_turn)";
-            in_opt FC.In_guest_reply "손님에게 답장 (guest_reply)";
+            in_opt FC.In_connector_turn "손님 턴 (connector_turn)";
+            in_opt FC.In_connector_reply "손님에게 답장 (connector_reply)";
           ]
         else []
       in
       In_available
         {
-          options = { key = "inbox"; label = "받은함 (inbox)" } :: guest_path;
+          options = { key = "inbox"; label = "받은함 (inbox)" } :: connector_path;
           default_key = Some "inbox";
-          has_operator_option = not (List.is_empty guest_path);
+          has_operator_option = not (List.is_empty connector_path);
           is_group = false;
         }
   | FC.Mod_group _ ->
@@ -743,16 +743,16 @@ let concrete_card_in_jacks ~(place : cable_place) (ctx : patch_context)
   match dst_addr with
   | FC.Mod_group _ -> Card_in_polyphonic_group
   | FC.Mod_keeper (_ : string) ->
-      let guest_path =
-        if offers_guest_path ~place ctx dst_addr then
+      let connector_path =
+        if offers_connector_path ~place ctx dst_addr then
           [
-            { FC.target = dst_addr; FC.port = FC.In_guest_turn };
-            { FC.target = dst_addr; FC.port = FC.In_guest_reply };
+            { FC.target = dst_addr; FC.port = FC.In_connector_turn };
+            { FC.target = dst_addr; FC.port = FC.In_connector_reply };
           ]
         else []
       in
       Card_in_finite
-        ({ FC.target = dst_addr; FC.port = FC.In_keeper_inbox } :: guest_path)
+        ({ FC.target = dst_addr; FC.port = FC.In_keeper_inbox } :: connector_path)
   | FC.Mod_fusion _ ->
       if can_use_operator_ports ctx then
         Card_in_finite

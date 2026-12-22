@@ -24,6 +24,12 @@ let effect_name = function
 let standings =
   [ Linked_person; Guest; Stranger; Bot; Web; Addon_outside; Workspace_file; Unknown ]
 
+let channel_writer = function
+  | Linked_person | Guest | Stranger | Bot | Unknown -> true
+  | Web | Addon_outside | Workspace_file -> false
+
+let channel_writers = List.filter channel_writer standings
+
 let effects =
   [ Within; Answers_here; Posts_elsewhere; Hands_off; Persists; Writes_outside;
     Sends_to_network; Runs_code ]
@@ -33,5 +39,6 @@ let outward_effects = List.filter outward effects
 let find label values name =
   List.find_opt (fun value -> String.equal (label value) name) values
 
+let channel_writer_named = find standing channel_writers
 let standing_named = find standing standings
 let effect_named = find effect_name effects

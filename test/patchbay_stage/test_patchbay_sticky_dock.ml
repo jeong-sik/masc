@@ -1339,7 +1339,7 @@ let test_a_walk_is_wired_on_the_stages () =
   | Error (SD.Refuse_no_compatible_ports _) -> ()
   | Error _ | Ok () -> Alcotest.fail "a walk the patch does not declare took a cable"
 
-(* The guest path of RFC a-slack-guest-turn-passes-through-patchbay-jacks
+(* The guest path of RFC connector-requests-and-human-approval
    §3.1, drawn on the stages one cable at a time: a Keeper's guest messages
    to its own guest turn, and the turn's answers to its own guests. *)
 let test_a_guest_path_is_wired_on_the_stages () =
@@ -1350,9 +1350,9 @@ let test_a_guest_path_is_wired_on_the_stages () =
           true
           (List.for_all
              (fun key -> List.mem key (option_keys questions "out_port"))
-             [ "guest_message"; "guest_answer" ]);
+             [ "connector_message"; "connector_answer" ]);
         Alcotest.(check (list string)) "the Keeper's inbox or its guest path"
-          [ "inbox"; "guest_turn"; "guest_reply" ]
+          [ "inbox"; "connector_turn"; "connector_reply" ]
           (option_keys questions "in_port");
         match
           SD.submit_intake ~ctx
@@ -1365,21 +1365,21 @@ let test_a_guest_path_is_wired_on_the_stages () =
     | Ok _ | Error _ -> Alcotest.fail "the Keeper card took no cable to itself"
   in
   let to_turn =
-    draw (empty_ctx ~operator_authority:true ()) ~out_port:"guest_message"
-      ~in_port:"guest_turn"
+    draw (empty_ctx ~operator_authority:true ()) ~out_port:"connector_message"
+      ~in_port:"connector_turn"
   in
   Alcotest.(check (list string)) "the guests' words open the guest turn"
-    [ "keeper:a.out.guest_message -> keeper:a.in.guest_turn" ]
+    [ "keeper:a.out.connector_message -> keeper:a.in.connector_turn" ]
     (cable_strings to_turn);
   let both =
     draw
       (empty_ctx ~operator_authority:true ~cables:to_turn.cables ())
-      ~out_port:"guest_answer" ~in_port:"guest_reply"
+      ~out_port:"connector_answer" ~in_port:"connector_reply"
   in
   Alcotest.(check (list string)) "the turn's answer goes to the guests"
     [
-      "keeper:a.out.guest_message -> keeper:a.in.guest_turn";
-      "keeper:a.out.guest_answer -> keeper:a.in.guest_reply";
+      "keeper:a.out.connector_message -> keeper:a.in.connector_turn";
+      "keeper:a.out.connector_answer -> keeper:a.in.connector_reply";
     ]
     (cable_strings both);
   Alcotest.(check bool) "the patch stays an operator patch" true
@@ -1389,7 +1389,7 @@ let test_a_guest_path_is_wired_on_the_stages () =
   let reviewed =
     List.map
       (fun (cable : BL.cable_edge) ->
-        match FC.with_guest_review cable.from_jack (slug_exn "check") with
+        match FC.with_connector_review cable.from_jack (slug_exn "check") with
         | Ok from_jack -> { cable with from_jack }
         | Error (_ : string) -> cable)
       both.cables
@@ -1397,8 +1397,8 @@ let test_a_guest_path_is_wired_on_the_stages () =
   (match
      SD.evaluate_target_compatibility
        ~ctx:(empty_ctx ~operator_authority:true ~cables:reviewed ())
-       ~subject:(SD.Drag_cable_from_jack (out_exn "keeper:a.out.guest_answer"))
-       (SD.Snap_in_jack (in_exn "keeper:a.in.guest_reply"))
+       ~subject:(SD.Drag_cable_from_jack (out_exn "keeper:a.out.connector_answer"))
+       (SD.Snap_in_jack (in_exn "keeper:a.in.connector_reply"))
    with
   | Error (SD.Refuse_duplicate_cable _) -> ()
   | Error reason -> Alcotest.fail (SD.refusal_reason_to_string reason)
@@ -1406,8 +1406,8 @@ let test_a_guest_path_is_wired_on_the_stages () =
   (* Jack to jack, as the TOML names them. *)
   let jack_to_jack ctx =
     SD.evaluate_target_compatibility ~ctx
-      ~subject:(SD.Drag_cable_from_jack (out_exn "keeper:a.out.guest_message"))
-      (SD.Snap_in_jack (in_exn "keeper:a.in.guest_turn"))
+      ~subject:(SD.Drag_cable_from_jack (out_exn "keeper:a.out.connector_message"))
+      (SD.Snap_in_jack (in_exn "keeper:a.in.connector_turn"))
   in
   (match jack_to_jack (empty_ctx ~operator_authority:true ()) with
   | Ok () -> ()
@@ -1428,7 +1428,7 @@ let test_guest_jacks_are_offered_on_the_keepers_own_cable () =
   in
   let guest_outputs qs =
     List.filter
-      (fun key -> List.mem key [ "guest_message"; "guest_answer" ])
+      (fun key -> List.mem key [ "connector_message"; "connector_answer" ])
       (option_keys qs "out_port")
   in
   let other = questions (empty_ctx ()) keeper_a (FC.Mod_keeper "b") in

@@ -408,8 +408,8 @@ let routes_by_owner (patches : Patchbay_toml.patch_doc list) =
           | Patchbay_first_class.In_addon_act _
           | Patchbay_first_class.In_utility_trigger
           | Patchbay_first_class.In_walk_run
-          | Patchbay_first_class.In_guest_turn
-          | Patchbay_first_class.In_guest_reply ->
+          | Patchbay_first_class.In_connector_turn
+          | Patchbay_first_class.In_connector_reply ->
               false)
         patch.cables)
     patches
@@ -623,10 +623,10 @@ let keeper_note ~event_id ~(fact : Patchbay_signal.trigger_fact) ~refs ~subject
            (Patchbay_first_class.slug_to_string check)
            (named_task ~refs ~subject) started
            (Keeper_check_ending.Event.text ending))
-  | Patchbay_signal.Guest_message ->
-      seen "A Slack guest's message opened a turn"
-  | Patchbay_signal.Guest_answer ->
-      seen "A turn's answer was about to go to a Slack guest"
+  | Patchbay_signal.Connector_message _ ->
+      seen "A connector user's message opened a turn"
+  | Patchbay_signal.Connector_answer _ ->
+      seen "A turn's answer was about to go to a connector user"
 
 (* What happened, in one sentence. *)
 let note_sentence = function
@@ -820,8 +820,8 @@ let operator_note_sentence_ko (envelope : Patchbay_signal.trigger_envelope) =
         (Patchbay_first_class.slug_to_string check)
         started
         (check_ending_event_ko ending)
-  | Patchbay_signal.Guest_message -> "Slack 손님 말로 턴 시작."
-  | Patchbay_signal.Guest_answer -> "Slack 손님에게 보낼 답이 나옴."
+  | Patchbay_signal.Connector_message _ -> "채널 요청으로 턴을 시작했어요."
+  | Patchbay_signal.Connector_answer _ -> "채널에 보낼 답변이 나왔어요."
 
 (* ------------------------------------------------------------------------- *)
 (* Keeper delivery (stages RFC §7.7)                                         *)
@@ -1020,8 +1020,8 @@ let undelivered_cables ~(config : Workspace.config) ~reading
           | Patchbay_first_class.In_addon_act _
           | Patchbay_first_class.In_utility_trigger
           | Patchbay_first_class.In_walk_run
-          | Patchbay_first_class.In_guest_turn
-          | Patchbay_first_class.In_guest_reply ),
+          | Patchbay_first_class.In_connector_turn
+          | Patchbay_first_class.In_connector_reply ),
           (_ : Patchbay_first_class.module_addr) ) ->
           None)
     patch.cables
@@ -1581,8 +1581,7 @@ let execute_effects ~config ~now ?happened_at ?outcome ~emit ~walk_exits
    condition asks about is read once, the first time one asks: most patches
    hold no condition. A record that does not read leaves the condition
    unread. It is not taken for shut, and not for open. *)
-let gate_reader ~(config : Workspace.config) ~rosters ~members_unread
-    ~group_scan ~unread_members =
+let gate_reader ~(config : Workspace.config) ~groups =
   let module Cable = Patchbay_loop_laws.Cable in
   let module Roles = Patchbay_loop_laws.Roles in
   let once read =
@@ -1603,11 +1602,12 @@ let gate_reader ~(config : Workspace.config) ~rosters ~members_unread
   let approvals_clear =
     once (fun () ->
         match
-          Keeper_approval_queue.list_pending_dashboard_json_for_workspace
+          Keeper_approval_queue.list_pending_entries_with_read_errors_for_workspace
             ~base_path:config.base_path
         with
-        | Ok [] -> Ok true
-        | Ok ((_ : Yojson.Safe.t) :: (_ : Yojson.Safe.t list)) -> Ok false
+        | Ok ([], []) -> Ok true
+        | Ok (_ :: _, []) -> Ok false
+        | Ok (_, _ :: _) -> Error "some pending approvals were not read"
         | Error (_ : Keeper_approval_queue_result.storage_error) ->
             Error "the approval queue was not read")
   in
@@ -1637,6 +1637,7 @@ let gate_reader ~(config : Workspace.config) ~rosters ~members_unread
                      (Patchbay_goal_source.signal_phase
                         (Goal_phase.kind goal.phase)))))
     | Patchbay_signal.Gate_group_has_idle group_id ->
+        let rosters, members_unread, group_scan, unread_members = Lazy.force groups in
         let idle = List.exists
           (fun (roster : Patchbay_engine.group_roster) ->
             Patchbay_first_class.equal_slug roster.group_id group_id
@@ -1989,7 +1990,8 @@ let rec plan ~(config : Workspace.config) ?now ?happened_at ?goal_links
       let effects =
         step ~patches:enabled_patches ~rosters
           ~owner_of_subject
-          ~eval_gate:(gate_reader ~config ~rosters ~members_unread ~group_scan ~unread_members)
+          ~eval_gate:(gate_reader ~config
+            ~groups:(Lazy.from_val (rosters, members_unread, group_scan, unread_members)))
           ~receiver:(fun keeper_name -> receiver_of (owner_of keeper_name))
           ~owner_standing:(owner_standing_in reading)
           ~unread_members
@@ -2153,22 +2155,23 @@ let on_keeper_idle ~(config : Workspace.config) ?now ~keeper_name () : unit =
           ())
 
 (* ------------------------------------------------------------------------- *)
-(* A Slack guest's message, and the answer to it                             *)
+(* A connector user's message, and the answer to it                             *)
 (* ------------------------------------------------------------------------- *)
 
-type guest_path_shut =
-  | Guest_path_not_wired
-  | Guest_path_off of { patch_id : string }
-  | Guest_path_not_vouched of {
+type connector_path_shut =
+  | Connector_path_not_wired
+  | Connector_path_unread
+  | Connector_path_off of { patch_id : string }
+  | Connector_path_not_vouched of {
       patch_id : string;
       reason : Patchbay_passage.not_delivered;
     }
 
-(* Why the patch does not open the Keeper to its guests now. A save asked the
+(* Why the patch does not authorize the Keeper's channel path now. A save asked the
    same, but whose Keeper it is and whether the patch's owner is active can
    change after it. An operator's patch opens every Keeper, and the accounts
    are not read for one. *)
-let withheld_from_guests (patch : Patchbay_toml.patch_doc) ~keeper_name =
+let withheld_from_connector (patch : Patchbay_toml.patch_doc) ~keeper_name =
   let reading = lazy (Runtime_account_access.read_once ()) in
   match
     Patchbay_toml.admission
@@ -2181,27 +2184,63 @@ let withheld_from_guests (patch : Patchbay_toml.patch_doc) ~keeper_name =
   | Withhold reason -> Some (fst (withheld_because reason))
   | Await -> Some Patchbay_passage.Keeper_owner_unread
 
-let guest_path ~keeper_name = function
-  | Patchbay_guest_path.Not_wired -> Error Guest_path_not_wired
-  | Turned_off patch -> Error (Guest_path_off { patch_id = patch.id })
-  | Carried { patch; cable } ->
-      Ok (patch, cable, withheld_from_guests patch ~keeper_name)
+(* The account decision precedes this selection. A cable cannot grant access.
+   Only a condition about a group pays for a directory and roster scan. *)
+let connector_gate ~(config : Workspace.config) condition =
+  let groups = lazy (
+    let owner_of =
+      Runtime_account_access.engine_keeper_admission_of
+        (Runtime_account_access.read_once ())
+    in
+    let members, unread =
+      read_group_members ~owner_of ~base_path:config.base_path
+        ~config_root:(config_root_of config)
+    in
+    (rosters_of ~base_path:config.base_path members, members_unread_of unread,
+     group_scan unread, List.map fst unread.declarations))
+  in
+  match gate_reader ~config ~groups ~assuming:None condition with
+  | Patchbay_engine.Gate_opens -> None
+  | Gate_shuts -> Some Patchbay_passage.Gate_shut
+  | Gate_unread -> Some Patchbay_passage.Gate_unread
+
+let connector_path ~keeper_name ~required ~writer ~gate path =
+  match Patchbay_connector_path.choose ~required ~writer path with
+  | Outside_text_laws.Ordinary_route -> Ok None
+  | (Path_required | Test_gate) as decision -> (
+      match path with
+      | Not_wired -> Error Connector_path_not_wired
+      | Turned_off patch -> Error (Connector_path_off { patch_id = patch.id })
+      | Carried { patch; cable } ->
+          let withheld =
+            match decision with
+            | Path_required -> Some Patchbay_passage.Writer_filtered
+            | Test_gate -> (
+                match withheld_from_connector patch ~keeper_name with
+                | Some reason -> Some reason
+                | None -> Option.bind cable.gate gate)
+            | Ordinary_route -> None
+          in
+          Ok (Some (patch, cable, withheld)))
 
 let not_vouched (patch : Patchbay_toml.patch_doc) reason =
-  Guest_path_not_vouched { patch_id = patch.id; reason }
+  Connector_path_not_vouched { patch_id = patch.id; reason }
 
-(* The two halves of a path are in one patch, so what shuts one shuts the
-   other. *)
-let guest_path_shut ~keeper_name patches =
-  match
-    guest_path ~keeper_name
-      (Patchbay_guest_path.message_path ~keeper_name patches)
-  with
-  | Error shut -> Some shut
-  | Ok (patch, (_ : Patchbay_signal.cable), withheld) ->
-      Option.map (not_vouched patch) withheld
+(* The guest list reflects the wiring, both writer selections and the
+   authority over this Keeper. A dynamic gate is sampled at passage time. *)
+let connector_path_shut ~keeper_name patches =
+  let closed path =
+    match connector_path ~keeper_name ~required:true ~writer:Guest
+            ~gate:(fun _ -> None) (path ~keeper_name patches) with
+    | Error shut -> Some shut
+    | Ok None -> None
+    | Ok (Some (patch, _, withheld)) -> Option.map (not_vouched patch) withheld
+  in
+  match closed Patchbay_connector_path.message_path with
+  | Some shut -> Some shut
+  | None -> closed Patchbay_connector_path.answer_path
 
-let changes_guest_paths = function
+let changes_connector_paths = function
   (* A held person acts for no patch, and the publication does not name who is
      held. *)
   | Authz_zone.Held -> true
@@ -2234,26 +2273,35 @@ let changes_guest_paths = function
       | K.Lease_terminal_evidence | K.Preauthorized_expiry | K.Local_recovery ->
           false)
 
-let subscribe_guest_paths_changed changed =
+let subscribe_connector_paths_changed changed =
   Authz_zone.subscribe (fun publication ->
-      if changes_guest_paths publication then changed ())
+      if changes_connector_paths publication then changed ())
 
-let active_patches config =
-  (Patchbay_toml.scan_dir ~config_root:(config_root_of config)).active_patches
+let read_connector_path ~config ~keeper_name ~writer side =
+  Patchbay_connector_path.read ~config_root:(config_root_of config) ~keeper_name ~writer side
+  |> Result.map_error (fun () -> Connector_path_unread)
 
-let follow_guest_message ~(config : Workspace.config) ~keeper_name ~arrived =
-  match
-    guest_path ~keeper_name
-      (Patchbay_guest_path.message_path ~keeper_name (active_patches config))
-  with
+let selected_connector_path ~config ~keeper_name ~writer side =
+  Result.bind (read_connector_path ~config ~keeper_name ~writer side)
+    (connector_path ~keeper_name ~required:true ~writer ~gate:(connector_gate ~config))
+
+let follows_connector_message ~config ~keeper_name ~writer =
+  read_connector_path ~config ~keeper_name ~writer `Message
+  |> Result.map (fun path ->
+         Patchbay_connector_path.choose ~required:false ~writer path = Outside_text_laws.Test_gate)
+
+let follow_connector_message ~writer ~(config : Workspace.config)
+    ~keeper_name ~arrived =
+  match selected_connector_path ~config ~keeper_name ~writer `Message with
   | Error shut -> Error shut
-  | Ok (patch, cable, withheld) ->
+  | Ok None -> Error Connector_path_not_wired
+  | Ok (Some (patch, cable, withheld)) ->
       let now = Time_compat.now () in
       let record operation_id =
         record_passage ~config ~now ~patch_id:patch.id ~cable_id:cable.id
           ~ends:(Patchbay_signal.ends_of_cable cable)
-          ~envelope:(Patchbay_guest_path.message_event ~keeper_name ~operation_id)
-          ~receiver:(Patchbay_passage.Guest_turn { keeper = keeper_name })
+          ~envelope:(Patchbay_connector_path.message_event ~writer ~keeper_name ~operation_id)
+          ~receiver:(Patchbay_passage.Connector_turn { keeper = keeper_name })
           (match withheld with
           | None -> Patchbay_passage.Delivered { row_id = Some operation_id }
           | Some reason -> Patchbay_passage.Not_delivered reason)
@@ -2267,73 +2315,109 @@ let follow_guest_message ~(config : Workspace.config) ~keeper_name ~arrived =
       | None -> Ok ()
       | Some reason -> Error (not_vouched patch reason))
 
-type guest_answer_refusal =
+type connector_answer_refusal =
   | Review_blocked of Patch_walk_laws.block_reason
   | Review_failed of Patch_walk_laws.failure
-  | Guest_not_receiving
-  | Guest_standing_unread
+  | Connector_review_changed
+  | Connector_not_receiving
+  | Connector_standing_unread
 
-type guest_answer_held =
-  | Guest_answer_path_shut of guest_path_shut
-  | Guest_answer_refused of guest_answer_refusal
+type connector_answer_held =
+  | Connector_answer_path_shut of connector_path_shut
+  | Connector_answer_refused of connector_answer_refusal
 
-type guest_standing = Guest_let_in | Guest_let_out | Guest_unread
+type connector_standing = Connector_let_in | Connector_let_out | Connector_unread
 
 (* What the cable's passage line says of a refused answer, in the words the
    log has for a walk's end. It holds nothing of the answer: the whole
    workspace reads the line. *)
-let guest_answer_refusal_ko = function
+let connector_answer_refusal_ko = function
   | Review_blocked reason -> "검토 차단: " ^ walk_block_reason_ko reason
   | Review_failed failure -> "검토 실패: " ^ walk_failure_ko failure
-  | Guest_not_receiving -> "손님 허락이 끊김"
-  | Guest_standing_unread -> "손님 허락을 읽지 못함"
+  | Connector_review_changed -> "검토 중 답장 경로가 바뀜"
+  | Connector_not_receiving -> "받는 사람의 권한이 바뀜"
+  | Connector_standing_unread -> "받는 사람의 권한을 읽지 못함"
 
-let follow_guest_answer ~ground ~(config : Workspace.config) ~keeper_name
+let guards_connector_answer ~config ~keeper_name ~writer =
+  read_connector_path ~config ~keeper_name ~writer `Answer
+  |> Result.map (fun path ->
+         match Patchbay_connector_path.choose ~required:false ~writer path, path with
+         | Test_gate, Carried { patch; cable } ->
+             Option.is_some cable.gate
+             || Option.is_some (Patchbay_first_class.connector_review cable.from_jack)
+             || Option.is_some (withheld_from_connector patch ~keeper_name)
+         | (Ordinary_route | Path_required), _
+         | Test_gate, (Not_wired | Turned_off _) -> false)
+
+let follow_connector_answer ~writer ~ground ~(config : Workspace.config) ~keeper_name
     ~operation_id ~event ~draft ~standing =
-  match
-    guest_path ~keeper_name
-      (Patchbay_guest_path.answer_path ~keeper_name (active_patches config))
-  with
-  | Error shut -> Error (Guest_answer_path_shut shut)
-  | Ok (patch, cable, withheld) ->
+  (* Once held, the draft needs a matching cable on release, including when
+     this writer would ordinarily have streamed without one. *)
+  let current () = selected_connector_path ~config ~keeper_name ~writer `Answer in
+  match current () with
+  | Error shut -> Error (Connector_answer_path_shut shut)
+  | Ok None -> Error (Connector_answer_path_shut Connector_path_not_wired)
+  | Ok (Some (patch, cable, withheld)) ->
       let settled outcome result =
         record_passage ~config ~now:(Time_compat.now ()) ~patch_id:patch.id
           ~cable_id:cable.id
           ~ends:(Patchbay_signal.ends_of_cable cable)
-          ~envelope:(Patchbay_guest_path.answer_event ~keeper_name ~operation_id)
-          ~receiver:(Patchbay_passage.Guest_reply { keeper = keeper_name })
+          ~envelope:(Patchbay_connector_path.answer_event ~writer ~keeper_name ~operation_id)
+          ~receiver:(Patchbay_passage.Connector_reply { keeper = keeper_name })
           outcome;
         Workspace_dataset_event.announce Workspace_dataset_event.Patchbay;
         result
       in
       let refused refusal =
         settled
-          (Patchbay_passage.Refused { detail = guest_answer_refusal_ko refusal })
-          (Error (Guest_answer_refused refusal))
+          (Patchbay_passage.Refused { detail = connector_answer_refusal_ko refusal })
+          (Error (Connector_answer_refused refusal))
       in
-      match (withheld, Patchbay_guest_path.answer_reviewer patch cable) with
-      | Some reason, (Ok _ | Error _) ->
-          settled
-            (Patchbay_passage.Not_delivered reason)
-            (Error (Guest_answer_path_shut (not_vouched patch reason)))
+      let denied reason =
+        settled
+          (Patchbay_passage.Not_delivered reason)
+          (Error (Connector_answer_path_shut (not_vouched patch reason)))
+      in
+      let admitted action =
+        match standing () with
+        | Connector_let_in -> action ()
+        | Connector_let_out -> refused Connector_not_receiving
+        | Connector_unread -> refused Connector_standing_unread
+      in
+      let release () =
+        admitted (fun () ->
+            settled
+              (Patchbay_passage.Delivered { row_id = Some operation_id })
+              (Ok ()))
+      in
+      let before_review reviewer action =
+        match reviewer with
+        | Patchbay_walks.Not_reviewed -> action ()
+        | Reviewed_by _ -> admitted action
+      in
+      match (withheld, Patchbay_connector_path.answer_reviewer patch cable) with
+      | Some reason, _ -> denied reason
       | None, Error (_ : Patchbay_first_class.slug) ->
           refused (Review_failed Patch_walk_laws.Review_error)
-      | None, Ok reviewer -> (
+      | None, Ok reviewer -> before_review reviewer (fun () ->
           match
-            Patchbay_walk_host.guest_answer ~ground ~config ~patch_id:patch.id
+            Patchbay_walk_host.connector_answer ~ground ~config ~patch_id:patch.id
               ~reviewer ~operation_id ~event ~draft
           with
           | Patch_walk_laws.Blocked reason -> refused (Review_blocked reason)
           | Patch_walk_laws.Failed failure -> refused (Review_failed failure)
-          | Patch_walk_laws.Answered (_ : string)
+          | Patch_walk_laws.Answered (_ : string) -> release ()
           | Patch_walk_laws.Answered_reviewed (_ : string) -> (
-              match standing () with
-              | Guest_let_in ->
-                  settled
-                    (Patchbay_passage.Delivered { row_id = Some operation_id })
-                    (Ok ())
-              | Guest_let_out -> refused Guest_not_receiving
-              | Guest_unread -> refused Guest_standing_unread))
+              (* A walk may suspend. Read the gate and reviewer again after
+                 it returns. No earlier approval applies to a different walk. *)
+              match current () with
+              | Error _ | Ok None -> refused Connector_review_changed
+              | Ok (Some (_, _, Some reason)) -> denied reason
+              | Ok (Some (now, link, None)) ->
+                  if String.equal patch.id now.id && String.equal cable.id link.id
+                     && Patchbay_connector_path.answer_reviewer now link = Ok reviewer
+                  then release ()
+                  else refused Connector_review_changed))
 
 (* ------------------------------------------------------------------------- *)
 (* Lifecycle hook wiring                                                     *)

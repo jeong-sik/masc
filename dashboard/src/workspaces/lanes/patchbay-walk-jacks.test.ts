@@ -4,8 +4,9 @@ import {
   buildFlowSummaryChips,
   cableDelivery,
   canConnectJacks,
-  carriesGuest,
+  carriesConnector,
   createEmptyPatch,
+  humanFilterLabel,
   parseInJack,
   parseOutJack,
   patchRequiresOperatorAuthority,
@@ -16,14 +17,13 @@ import {
 } from './patchbay-model'
 import { traceCablePulse } from './patchbay-signal-flow'
 
-// A Keeper's guest path: the guest's message opens the Keeper's guest turn, and the turn's answer goes back to
-// the guest. A walk runs on a Task the Keeper made.
+// A channel message opens the Keeper's turn, whose answer returns to that conversation.
 const walk = moduleAddrKey({ kind: 'walk', id: 'imp-guest' })
 const keeper = moduleAddrKey({ kind: 'keeper', name: 'imp' })
-const guestMessage = outJack(keeper, 'guest_message')
-const guestTurn = inJack(keeper, 'guest_turn')
-const guestAnswer = outJack(keeper, 'guest_answer')
-const guestReply = inJack(keeper, 'guest_reply')
+const connectorMessage = outJack(keeper, 'connector_message')
+const connectorTurn = inJack(keeper, 'connector_turn')
+const connectorAnswer = outJack(keeper, 'connector_answer')
+const connectorReply = inJack(keeper, 'connector_reply')
 const run = inJack(walk, 'run')
 const answered = outJack(walk, 'answered')
 
@@ -43,7 +43,7 @@ describe('a walk address', () => {
   })
 })
 
-describe('walk and guest jacks', () => {
+describe('walk and connector jacks', () => {
   it('reads the three ways a walk ends and the one port that runs it', () => {
     expect(parseOutJack(answered)?.port).toEqual({ kind: 'walk_answered' })
     expect(parseOutJack(outJack(walk, 'blocked'))?.port).toEqual({ kind: 'walk_blocked' })
@@ -55,29 +55,29 @@ describe('walk and guest jacks', () => {
     expect(parseOutJack(outJack(walk, 'all'))).toBeNull()
     expect(parseOutJack(outJack(walk, 'turn_closed'))).toBeNull()
     expect(parseInJack(inJack(walk, 'inbox'))).toBeNull()
-    expect(parseInJack(inJack(walk, 'guest_reply'))).toBeNull()
+    expect(parseInJack(inJack(walk, 'connector_reply'))).toBeNull()
   })
 
-  it('reads the guest ports on a Keeper and on no other module', () => {
-    expect(parseOutJack(guestMessage)?.port).toEqual({ kind: 'guest_message' })
-    expect(parseInJack(guestTurn)?.port).toEqual({ kind: 'guest_turn' })
-    expect(parseOutJack(guestAnswer)?.port).toEqual({ kind: 'guest_answer' })
-    expect(parseInJack(guestReply)?.port).toEqual({ kind: 'guest_reply' })
-    for (const port of ['guest_message', 'guest_answer']) {
+  it('reads the connector ports on a Keeper and on no other module', () => {
+    expect(parseOutJack(connectorMessage)?.port).toEqual({ kind: 'connector_message' })
+    expect(parseInJack(connectorTurn)?.port).toEqual({ kind: 'connector_turn' })
+    expect(parseOutJack(connectorAnswer)?.port).toEqual({ kind: 'connector_answer' })
+    expect(parseInJack(connectorReply)?.port).toEqual({ kind: 'connector_reply' })
+    for (const port of ['connector_message', 'connector_answer']) {
       expect(parseOutJack(outJack('group:builders', port))).toBeNull()
       expect(parseOutJack(outJack(walk, port))).toBeNull()
     }
-    expect(parseInJack(inJack('group:builders', 'guest_turn'))).toBeNull()
-    expect(parseInJack(inJack('group:builders', 'guest_reply'))).toBeNull()
-    expect(parseInJack(inJack(walk, 'guest_turn'))).toBeNull()
+    expect(parseInJack(inJack('group:builders', 'connector_turn'))).toBeNull()
+    expect(parseInJack(inJack('group:builders', 'connector_reply'))).toBeNull()
+    expect(parseInJack(inJack(walk, 'connector_turn'))).toBeNull()
     expect(parseInJack(inJack(keeper, 'run'))).toBeNull()
   })
 
   it('names them in words', () => {
-    expect(shortJackLabel(guestMessage)).toBe('imp · 손님 메시지')
-    expect(shortJackLabel(guestTurn)).toBe('imp · 손님 턴')
-    expect(shortJackLabel(guestAnswer)).toBe('imp · 손님 답')
-    expect(shortJackLabel(guestReply)).toBe('imp · 손님에게 답장')
+    expect(shortJackLabel(connectorMessage)).toBe('imp · 채널 메시지')
+    expect(shortJackLabel(connectorTurn)).toBe('imp · 채널 턴')
+    expect(shortJackLabel(connectorAnswer)).toBe('imp · 채널 답변')
+    expect(shortJackLabel(connectorReply)).toBe('imp · 채널로 답장')
     expect(shortJackLabel(run)).toBe('imp-guest · 실행')
     expect(shortJackLabel(answered)).toBe('imp-guest · 답함')
     expect(shortJackLabel(outJack(walk, 'blocked'))).toBe('imp-guest · 검토에서 막힘')
@@ -92,31 +92,53 @@ describe('walk and guest jacks', () => {
     expect(chips.map((chip) => chip.from)).toEqual(['목표 g-1 blocked'])
   })
 
-  // The host takes a guest's message to the guest turn and the answer to the guest: no inbox wake to time.
-  it('carries no wake timing: a walk and the guest path do not go through the inbox', () => {
+  it('carries no wake timing: a walk and the connector path do not go through the inbox', () => {
     expect(cableDelivery({ toJack: run })).toEqual({ kind: 'port', label: '실행' })
-    expect(cableDelivery({ toJack: guestTurn })).toEqual({ kind: 'port', label: '손님 턴' })
-    expect(cableDelivery({ toJack: guestReply })).toEqual({ kind: 'port', label: '손님에게 답장' })
+    expect(cableDelivery({ toJack: connectorTurn })).toEqual({ kind: 'port', label: '채널 턴' })
+    expect(cableDelivery({ toJack: connectorReply })).toEqual({ kind: 'port', label: '채널로 답장' })
   })
 })
 
 describe('buildFlowSummaryChips', () => {
-  it('names the guest path\'s ends, not the Keeper alone', () => {
-    const chips = buildFlowSummaryChips([cable('c-1', guestMessage, guestTurn), cable('c-2', guestAnswer, guestReply)], [], [])
-    expect(chips.map((chip) => chip.label)).toEqual(['imp 손님 메시지 → imp 손님 턴', 'imp 손님 답 → imp 손님에게 답장'])
+  it('names the connector path\'s ends, not the Keeper alone', () => {
+    const chips = buildFlowSummaryChips([cable('c-1', connectorMessage, connectorTurn), cable('c-2', connectorAnswer, connectorReply)], [], [])
+    expect(chips.map((chip) => chip.label)).toEqual(['imp 채널 메시지 → imp 채널 턴', 'imp 채널 답변 → imp 채널로 답장'])
   })
 })
 
-describe('canConnectJacks with a guest path', () => {
-  it('takes the two cables of a guest path', () => {
-    expect(canConnectJacks(guestMessage, guestTurn)).toEqual({ ok: true })
-    expect(canConnectJacks(guestAnswer, guestReply)).toEqual({ ok: true })
+describe('canConnectJacks with a connector path', () => {
+  it('takes the two cables of a connector path', () => {
+    expect(canConnectJacks(connectorMessage, connectorTurn)).toEqual({ ok: true })
+    expect(canConnectJacks(connectorAnswer, connectorReply)).toEqual({ ok: true })
+  })
+
+  it('refuses mismatched ports, other Keepers and ordinary cables into a channel', () => {
+    for (const [from, to] of [
+      [connectorMessage, connectorReply],
+      [connectorAnswer, connectorTurn],
+      [connectorMessage, inJack('keeper:other', 'connector_turn')],
+      [connectorAnswer, inJack('keeper:other', 'connector_reply')],
+      [connectorMessage, inJack(keeper, 'inbox')],
+      [connectorAnswer, run],
+      [answered, connectorReply],
+      [outJack(keeper, 'turn_closed'), connectorTurn],
+    ] as const) {
+      expect(canConnectJacks(from, to), `${from} → ${to}`).toEqual({ ok: false, reason: 'incompatible_module_port' })
+    }
+  })
+
+  it('permits a connector on an owned patch without granting walk authority', () => {
+    const own = { isAdmin: false, owned: true }
+    expect(canConnectJacks(connectorMessage, connectorTurn, [], [], own)).toEqual({ ok: true })
+    expect(canConnectJacks(connectorAnswer, connectorReply, [], [], own)).toEqual({ ok: true })
+    expect(canConnectJacks(outJack(keeper, 'task_created'), run, [], [], own))
+      .toEqual({ ok: false, reason: 'operator_authority_required' })
   })
 
   it('needs operator authority for either end of it', () => {
-    expect(canConnectJacks(guestMessage, guestTurn, [], [], { isAdmin: false }))
+    expect(canConnectJacks(connectorMessage, connectorTurn, [], [], { isAdmin: false }))
       .toEqual({ ok: false, reason: 'operator_authority_required' })
-    expect(canConnectJacks(guestAnswer, guestReply, [], [], { isAdmin: false }))
+    expect(canConnectJacks(connectorAnswer, connectorReply, [], [], { isAdmin: false }))
       .toEqual({ ok: false, reason: 'operator_authority_required' })
   })
 })
@@ -158,40 +180,49 @@ describe('canConnectJacks with a walk', () => {
 })
 
 describe('patchRequiresOperatorAuthority', () => {
-  it('is true of a patch that declares a walk, and of one whose cable runs a walk or ends on the guest path', () => {
+  it('is true of a patch that declares a walk, and of one whose cable runs a walk or ends on the connector path', () => {
     const plain = { operatorAuthority: false, cables: [cable('c-1', answered, inJack(keeper, 'inbox'))] }
     expect(patchRequiresOperatorAuthority(plain)).toBe(false)
     const declared = { id: 'imp-guest', keeper: 'imp', tools: [], memory: 'none', review: null, instructions: '' }
     expect(patchRequiresOperatorAuthority({ operatorAuthority: false, cables: [], walks: [declared] })).toBe(true)
     expect(patchRequiresOperatorAuthority({ operatorAuthority: false, cables: [cable('c-1', outJack(keeper, 'task_created'), run)] })).toBe(true)
-    expect(patchRequiresOperatorAuthority({ operatorAuthority: false, cables: [cable('c-1', guestMessage, guestTurn)] })).toBe(true)
-    expect(patchRequiresOperatorAuthority({ operatorAuthority: false, cables: [cable('c-1', guestAnswer, guestReply)] })).toBe(true)
+    expect(patchRequiresOperatorAuthority({ operatorAuthority: false, cables: [cable('c-1', connectorMessage, connectorTurn)] })).toBe(true)
+    expect(patchRequiresOperatorAuthority({ operatorAuthority: false, cables: [cable('c-1', connectorAnswer, connectorReply)] })).toBe(true)
   })
 
-  // A person who turns their own guest path off saves the patch: written as an operator's, the server refuses it.
-  it('leaves a guest path in a person\'s own patch theirs, and a walk an operator\'s', () => {
-    const path = [cable('c-1', guestMessage, guestTurn), cable('c-2', guestAnswer, guestReply)]
+  // A person who turns their own connector path off saves the patch: written as an operator's, the server refuses it.
+  it('leaves a connector path in a person\'s own patch theirs, and a walk an operator\'s', () => {
+    const path = [cable('c-1', connectorMessage, connectorTurn), cable('c-2', connectorAnswer, connectorReply)]
     expect(patchRequiresOperatorAuthority({ operatorAuthority: false, owned: true, cables: path })).toBe(false)
     expect(renderPatchToml({ ...createEmptyPatch('guests'), owned: true, cables: path })).toContain('operator_authority = false')
-    expect(patchRequiresOperatorAuthority({ operatorAuthority: false, owned: true, cables: [cable('c-1', guestMessage, run)] })).toBe(true)
+    expect(patchRequiresOperatorAuthority({ operatorAuthority: false, owned: true, cables: [cable('c-1', connectorMessage, run)] })).toBe(true)
   })
 })
 
-describe('a guest cable', () => {
-  it('is one that starts or ends on the guest path', () => {
-    expect(carriesGuest(cable('c-1', guestMessage, guestTurn))).toBe(true)
-    expect(carriesGuest(cable('c-2', guestAnswer, guestReply))).toBe(true)
-    expect(carriesGuest(cable('c-3', guestMessage, run))).toBe(true)
-    expect(carriesGuest(cable('c-4', answered, guestReply))).toBe(true)
-    expect(carriesGuest(cable('c-5', answered, inJack(keeper, 'inbox')))).toBe(false)
+describe('a connector cable', () => {
+  it('names alternative writers and keeps unrecognized values intact', () => {
+    expect(humanFilterLabel('writer:guest,linked_person')).toBe('초대받은 손님 또는 연결된 사람')
+    for (const raw of ['writer:', 'writer:guest,', 'writer:guest,guest', 'writer:web', 'writer:guest,file', 'writer:toString']) {
+      expect(humanFilterLabel(raw)).toBe(raw)
+    }
+    const c = { ...cable('c-1', connectorMessage, connectorTurn), whenFilter: '' }
+    expect(renderPatchToml({ ...createEmptyPatch('connector'), cables: [c] })).toContain('when = ""')
   })
 
-  // A guest turn is a turn of the Keeper, so the Keeper's other jacks ring after it. A turn rings no guest message,
-  // and only a guest turn answers a guest; the answer opens no turn.
-  it('follows the guest path in the pass preview as the host does', () => {
+
+  it('is one that starts or ends on the connector path', () => {
+    expect(carriesConnector(cable('c-1', connectorMessage, connectorTurn))).toBe(true)
+    expect(carriesConnector(cable('c-2', connectorAnswer, connectorReply))).toBe(true)
+    expect(carriesConnector(cable('c-3', connectorMessage, run))).toBe(true)
+    expect(carriesConnector(cable('c-4', answered, connectorReply))).toBe(true)
+    expect(carriesConnector(cable('c-5', answered, inJack(keeper, 'inbox')))).toBe(false)
+  })
+
+  // Only the channel starts this path. Its turn emits ordinary events and one answer, which starts no turn.
+  it('follows the connector path in the pass preview as the host does', () => {
     const cables = [
-      cable('guest-in', guestMessage, guestTurn),
-      cable('guest-out', guestAnswer, guestReply),
+      cable('guest-in', connectorMessage, connectorTurn),
+      cable('guest-out', connectorAnswer, connectorReply),
       cable('after-turn', outJack(keeper, 'turn_closed'), inJack('keeper:b-1', 'inbox')),
       cable('woken', outJack('keeper:b-1', 'turn_closed'), inJack(keeper, 'inbox')),
     ]

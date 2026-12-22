@@ -243,11 +243,11 @@ let reviewer_named walks = function
 
 let reviewer walks walk = reviewer_named walks walk.review
 
-type guest_keeper = { guests_of : string; patch_id : string }
+type connector_keeper = { connector_keeper : string; patch_id : string }
 
 type law_walk = string * FC.slug
 
-type refusal = (law_walk, guest_keeper) Laws.refusal
+type refusal = (law_walk, connector_keeper) Laws.refusal
 
 let equal_law_walk ((patch_a, walk_a) : law_walk) ((patch_b, walk_b) : law_walk) =
   String.equal patch_a patch_b && FC.equal_slug walk_a walk_b
@@ -256,18 +256,18 @@ let equal_law_walk ((patch_a, walk_a) : law_walk) ((patch_b, walk_b) : law_walk)
    every patch. [patch_id] only says whose cable a refusal is about, and the
    laws never read it, so their answer over these values is their answer over
    the bare names. *)
-let equal_guest_keeper (a : guest_keeper) (b : guest_keeper) =
-  String.equal a.guests_of b.guests_of
+let equal_connector_keeper (a : connector_keeper) (b : connector_keeper) =
+  String.equal a.connector_keeper b.connector_keeper
 
 (* A reviewer is a walk of the same patch, as every walk address resolves
    only in the patch that declares it. The walk's Keeper is named as the laws
-   name the Keeper of a guest path, so a reviewer of guest answers is checked
+   name the Keeper of a connector path, so a reviewer of connector answers is checked
    against the guests' Keeper. *)
 let law_decl ~is_operator_keeper ~patch_id walk :
-    (law_walk, guest_keeper) Laws.walk_decl =
+    (law_walk, connector_keeper) Laws.walk_decl =
   {
     Laws.wd_id = (patch_id, walk.id);
-    wd_keeper = { guests_of = walk.keeper; patch_id };
+    wd_keeper = { connector_keeper = walk.keeper; patch_id };
     wd_host_is_operator = is_operator_keeper walk.keeper;
     wd_tools = walk.tools;
     wd_memory = walk.memory;
@@ -319,25 +319,25 @@ let walk_end_of_port = function
   | FC.Out_tool_failed
   | FC.Out_utility_fire
   | FC.Out_switch_branch _
-  | FC.Out_guest_message
-  | FC.Out_guest_answer _ ->
+  | FC.Out_connector_message
+  | FC.Out_connector_answer _ ->
       None
 
 (* A walk port on another module, or another port on a walk, is refused by
    the jack grammar before the law reads the cable. *)
-let law_source ~patch_id (jack : FC.out_jack) : (law_walk, guest_keeper) Laws.cable_source =
+let law_source ~patch_id (jack : FC.out_jack) : (law_walk, connector_keeper) Laws.cable_source =
   match jack.owner with
   | FC.Mod_walk walk_id -> (
       match walk_end_of_port jack.port with
       | Some walk_end -> Laws.From_walk ((patch_id, walk_id), walk_end)
       | None -> Laws.From_other)
   | FC.Mod_keeper keeper -> (
-      let guests = { guests_of = keeper; patch_id } in
-      match FC.guest_source_of_port jack.port with
-      | Some FC.Guest_message_source -> Laws.From_guest_message guests
-      | Some (FC.Guest_answer_source review) ->
+      let guests = { connector_keeper = keeper; patch_id } in
+      match FC.connector_source_of_port jack.port with
+      | Some FC.Connector_message_source -> Laws.From_connector_message guests
+      | Some (FC.Connector_answer_source review) ->
           (* The reviewer is a walk of this patch, as every walk address is. *)
-          Laws.From_guest_answer
+          Laws.From_connector_answer
             (guests, Option.map (fun walk_id -> (patch_id, walk_id)) review)
       | None -> Laws.From_other)
   | FC.Mod_group _ | FC.Mod_goal _ | FC.Mod_tasks
@@ -354,16 +354,16 @@ let hosted_by ~walks ~keeper walk_id =
     walks
 
 let leaves_walk_hosted_by ~walks ~keeper
-    (source : (law_walk, guest_keeper) Laws.cable_source) =
+    (source : (law_walk, connector_keeper) Laws.cable_source) =
   match source with
   | Laws.From_walk ((_, walk_id), (_ : Laws.walk_out)) ->
       hosted_by ~walks ~keeper walk_id
-  | Laws.From_guest_message (_ : guest_keeper) -> false
-  | Laws.From_guest_answer ((_ : guest_keeper), (_ : law_walk option)) -> false
+  | Laws.From_connector_message (_ : connector_keeper) -> false
+  | Laws.From_connector_answer ((_ : connector_keeper), (_ : law_walk option)) -> false
   | Laws.From_other -> false
 
 let law_target ~patch_id ~walks ~source (jack : FC.in_jack) :
-    (law_walk, guest_keeper) Laws.cable_target =
+    (law_walk, connector_keeper) Laws.cable_target =
   match jack.target with
   | FC.Mod_walk walk_id -> (
       match jack.port with
@@ -371,15 +371,15 @@ let law_target ~patch_id ~walks ~source (jack : FC.in_jack) :
       | FC.In_keeper_inbox | FC.In_group_dispatch_one | FC.In_group_route_owner
       | FC.In_group_broadcast | FC.In_group_quorum _ | FC.In_fusion_deliberate
       | FC.In_addon_refresh | FC.In_addon_act _ | FC.In_utility_trigger
-      | FC.In_guest_turn | FC.In_guest_reply ->
+      | FC.In_connector_turn | FC.In_connector_reply ->
           Laws.To_other)
   | FC.Mod_keeper keeper -> (
       match jack.port with
       | FC.In_keeper_inbox ->
           if leaves_walk_hosted_by ~walks ~keeper source then Laws.To_host_inbox
           else Laws.To_other
-      | FC.In_guest_turn -> Laws.To_guest_turn { guests_of = keeper; patch_id }
-      | FC.In_guest_reply -> Laws.To_guest_reply { guests_of = keeper; patch_id }
+      | FC.In_connector_turn -> Laws.To_connector_turn { connector_keeper = keeper; patch_id }
+      | FC.In_connector_reply -> Laws.To_connector_reply { connector_keeper = keeper; patch_id }
       | FC.In_group_dispatch_one | FC.In_group_route_owner | FC.In_group_broadcast
       | FC.In_group_quorum _ | FC.In_fusion_deliberate | FC.In_addon_refresh
       | FC.In_addon_act _ | FC.In_utility_trigger | FC.In_walk_run ->
@@ -409,7 +409,7 @@ let check ~is_operator_keeper patches =
         List.map (law_cable ~patch_id ~walks) cables)
       patches
   in
-  Laws.check equal_law_walk equal_guest_keeper decls cables
+  Laws.check equal_law_walk equal_connector_keeper decls cables
 
 (* Whether a host is an operator Keeper is not written in a patch file. *)
 let check_written patches =
@@ -425,7 +425,7 @@ let check_written patches =
   List.concat broken @ check sound
 
 (* What a refusal is about. *)
-type refused = Refused_walk of law_walk | Refused_guest_cable of guest_keeper
+type refused = Refused_walk of law_walk | Refused_connector_cable of connector_keeper
 
 let refused : refusal -> refused = function
   | Laws.Duplicate_walk w
@@ -438,27 +438,27 @@ let refused : refusal -> refused = function
   | Laws.Reviewer_wired w
   | Laws.Unknown_walk w ->
       Refused_walk w
-  | Laws.Guest_message_elsewhere guest
-  | Laws.Guest_turn_other_input guest
-  | Laws.Guest_answer_elsewhere guest
-  | Laws.Guest_reply_other_input guest
-  | Laws.Guest_reviewer_elsewhere guest
-  | Laws.Guest_message_twice guest
-  | Laws.Guest_answer_twice guest
-  | Laws.Guest_path_unpaired guest ->
-      Refused_guest_cable guest
+  | Laws.Connector_message_elsewhere guest
+  | Laws.Connector_turn_other_input guest
+  | Laws.Connector_answer_elsewhere guest
+  | Laws.Connector_reply_other_input guest
+  | Laws.Connector_reviewer_elsewhere guest
+  | Laws.Connector_message_twice guest
+  | Laws.Connector_answer_twice guest
+  | Laws.Connector_path_unpaired guest ->
+      Refused_connector_cable guest
 
 let refused_patch refusal =
   match refused refusal with
   | Refused_walk (patch_id, (_ : FC.slug)) -> patch_id
-  | Refused_guest_cable { guests_of = (_ : string); patch_id } -> patch_id
+  | Refused_connector_cable { connector_keeper = (_ : string); patch_id } -> patch_id
 
 let refusal_to_string (refusal : refusal) =
   let walk =
     match refused refusal with
     | Refused_walk (patch_id, walk_id) ->
         Printf.sprintf "walk:%s of patch '%s'" (FC.slug_to_string walk_id) patch_id
-    | Refused_guest_cable { guests_of = keeper; patch_id } ->
+    | Refused_connector_cable { connector_keeper = keeper; patch_id } ->
         Printf.sprintf "keeper:%s in patch '%s'" keeper patch_id
   in
   match refusal with
@@ -487,36 +487,36 @@ let refusal_to_string (refusal : refusal) =
       Printf.sprintf "%s is named as a reviewer, and a cable plugs into its jacks" walk
   | Laws.Unknown_walk _ ->
       Printf.sprintf "a cable names %s, which the patch does not declare" walk
-  | Laws.Guest_message_elsewhere _ ->
+  | Laws.Connector_message_elsewhere _ ->
       Printf.sprintf
-        "%s: out.guest_message goes only to the same Keeper's in.guest_turn" walk
-  | Laws.Guest_turn_other_input _ ->
+        "%s: out.connector_message goes only to the same Keeper's in.connector_turn" walk
+  | Laws.Connector_turn_other_input _ ->
       Printf.sprintf
-        "%s: in.guest_turn takes only the same Keeper's out.guest_message" walk
-  | Laws.Guest_answer_elsewhere _ ->
+        "%s: in.connector_turn takes only the same Keeper's out.connector_message" walk
+  | Laws.Connector_answer_elsewhere _ ->
       Printf.sprintf
-        "%s: out.guest_answer goes only to the same Keeper's in.guest_reply" walk
-  | Laws.Guest_reply_other_input _ ->
+        "%s: out.connector_answer goes only to the same Keeper's in.connector_reply" walk
+  | Laws.Connector_reply_other_input _ ->
       Printf.sprintf
-        "%s: in.guest_reply takes only the same Keeper's out.guest_answer, \
+        "%s: in.connector_reply takes only the same Keeper's out.connector_answer, \
          never a walk's answer"
         walk
-  | Laws.Guest_reviewer_elsewhere _ ->
+  | Laws.Connector_reviewer_elsewhere _ ->
       Printf.sprintf
-        "%s: the walk that reviews guest answers must borrow the guests' Keeper"
+        "%s: the walk that reviews connector answers must use the same Keeper"
         walk
-  | Laws.Guest_message_twice _ ->
+  | Laws.Connector_message_twice _ ->
       Printf.sprintf
-        "%s: out.guest_message already starts a cable in an enabled patch, and \
-         one guest message opens one turn"
+        "%s: out.connector_message already starts a cable in an enabled patch, and \
+         one connector message opens one turn"
         walk
-  | Laws.Guest_answer_twice _ ->
+  | Laws.Connector_answer_twice _ ->
       Printf.sprintf
-        "%s: out.guest_answer already starts a cable in an enabled patch, and \
-         one answer reaches a guest once"
+        "%s: out.connector_answer already starts a cable in an enabled patch, and \
+         one answer reaches its conversation once"
         walk
-  | Laws.Guest_path_unpaired _ ->
+  | Laws.Connector_path_unpaired _ ->
       Printf.sprintf
-        "%s: a guest path needs both cables, out.guest_message to in.guest_turn \
-         and out.guest_answer to in.guest_reply"
+        "%s: a connector path needs both cables, out.connector_message to in.connector_turn \
+         and out.connector_answer to in.connector_reply"
         walk

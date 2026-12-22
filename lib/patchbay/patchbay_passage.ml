@@ -11,8 +11,8 @@ type receiver =
     }
   | Fusion of { preset : Patchbay_first_class.slug }
   | Walk of { walk_id : Patchbay_first_class.slug }
-  | Guest_turn of { keeper : string }
-  | Guest_reply of { keeper : string }
+  | Connector_turn of { keeper : string }
+  | Connector_reply of { keeper : string }
   | Cable_end of Patchbay_first_class.in_jack
 
 type not_delivered =
@@ -31,6 +31,7 @@ type not_delivered =
   | Quorum_short
   | Gate_unread
   | Gate_shut
+  | Writer_filtered
 [@@deriving enumerate]
 
 type outcome =
@@ -88,10 +89,10 @@ let receiver_to_yojson : receiver -> Yojson.Safe.t = function
           kind "walk";
           ("walk_id", `String (Patchbay_first_class.slug_to_string walk_id));
         ]
-  | Guest_turn { keeper } ->
-      `Assoc [ kind "guest_turn"; ("keeper", `String keeper) ]
-  | Guest_reply { keeper } ->
-      `Assoc [ kind "guest_reply"; ("keeper", `String keeper) ]
+  | Connector_turn { keeper } ->
+      `Assoc [ kind "connector_turn"; ("keeper", `String keeper) ]
+  | Connector_reply { keeper } ->
+      `Assoc [ kind "connector_reply"; ("keeper", `String keeper) ]
   | Cable_end jack ->
       `Assoc
         [
@@ -156,12 +157,12 @@ let receiver_of_yojson ~ctx j =
       match Patchbay_first_class.validate_slug raw with
       | Ok walk_id -> Ok (Walk { walk_id })
       | Error detail -> Error (Printf.sprintf "%s.walk_id: %s" ctx detail))
-  | "guest_turn" ->
+  | "connector_turn" ->
       let+ keeper = keeper_alone fields in
-      Guest_turn { keeper }
-  | "guest_reply" ->
+      Connector_turn { keeper }
+  | "connector_reply" ->
       let+ keeper = keeper_alone fields in
-      Guest_reply { keeper }
+      Connector_reply { keeper }
   | "cable_end" -> (
       let* () = check_allowed_fields ~ctx ~allowed:[ "kind"; "jack" ] fields in
       let* raw = require_string ~ctx fields "jack" in
@@ -186,6 +187,7 @@ let not_delivered_to_string = function
   | Quorum_short -> "quorum_short"
   | Gate_unread -> "gate_unread"
   | Gate_shut -> "gate_shut"
+  | Writer_filtered -> "writer_filtered"
 
 let not_delivered_of_string raw =
   List.find_opt
@@ -322,6 +324,7 @@ let undelivered_rank = function
   | Withheld Quorum_short -> 13
   | Withheld Gate_unread -> 14
   | Withheld Gate_shut -> 15
+  | Withheld Writer_filtered -> 16
 
 let equal_undelivered a b =
   Int.equal (undelivered_rank a) (undelivered_rank b)
@@ -422,8 +425,8 @@ let tally_of_line (line : t) =
         row_keepers =
           (match line.receiver with
           | Keeper { name; wake = _ } -> [ name ]
-          | Addon_refresh _ | Addon_act _ | Fusion _ | Walk _ | Guest_turn _
-          | Guest_reply _ | Cable_end _ ->
+          | Addon_refresh _ | Addon_act _ | Fusion _ | Walk _ | Connector_turn _
+          | Connector_reply _ | Cable_end _ ->
               []);
       }
   | Already_held _ -> { empty_tally with already_held = 1 }
@@ -539,8 +542,8 @@ let index_delivered_row rows (line : t) =
           | Some cables -> Some (cable :: cables))
         rows
   | Keeper _, (Already_held _ | Refused _ | Not_delivered _)
-  | ( ( Addon_refresh _ | Addon_act _ | Fusion _ | Walk _ | Guest_turn _
-      | Guest_reply _ | Cable_end _ ),
+  | ( ( Addon_refresh _ | Addon_act _ | Fusion _ | Walk _ | Connector_turn _
+      | Connector_reply _ | Cable_end _ ),
       (Delivered _ | Already_held _ | Refused _ | Not_delivered _) ) ->
       rows
 

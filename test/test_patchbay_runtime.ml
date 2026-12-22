@@ -762,7 +762,7 @@ let _every_fact_has_a_row : S.trigger_fact -> unit = function
   | S.Group_all_idle
   | S.Board_post_published | S.Board_comment_published | S.Board_upvoted
   | S.Fusion_settled | S.Fusion_degraded | S.Walk_ended _ | S.Check_ended _
-  | S.Guest_message | S.Guest_answer ->
+  | S.Connector_message _ | S.Connector_answer _ ->
       ()
 
 let slug raw =

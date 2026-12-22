@@ -62,7 +62,7 @@ type ground = {
     Keeper_patch_walk_run.finished;
       (** The walk, and its review when it names a reviewer and answered
           ({!Keeper_patch_walk_run.run}). *)
-  review_guest_answer :
+  review_connector_answer :
     patch_id:string ->
     reviewer:Keeper_patch_walk_run.reviewer ->
     event:string ->
@@ -70,7 +70,7 @@ type ground = {
     record_tool_call:(Keeper_patch_walk_tools.call -> unit) ->
     Keeper_patch_walk_run.finished;
       (** The review of an answer no walk wrote
-          ({!Keeper_patch_walk_run.review_guest_answer}). *)
+          ({!Keeper_patch_walk_run.review_connector_answer}). *)
 }
 
 val live_ground : config:Workspace.config -> (ground, string) result
@@ -112,7 +112,7 @@ val dispatch_run :
     - [Not_delivered No_pointer]: the event carries no pointer. [ground] is
       not asked. *)
 
-val guest_answer :
+val connector_answer :
   ground:(unit -> (ground, string) result) ->
   config:Workspace.config ->
   patch_id:string ->
@@ -122,13 +122,13 @@ val guest_answer :
   draft:string ->
   string Patch_walk_laws.outcome
 (** What becomes of [draft], the answer the Keeper's turn [operation_id] wrote
-    to a Slack guest, on its way out by a guest answer cable of the patch
-    [patch_id] (RFC a-slack-guest-turn-passes-through-patchbay-jacks §3.6).
+    to a connector user, on its way out by a connector answer cable of the patch
+    [patch_id] (RFC connector-requests-and-human-approval §3.6).
     [reviewer] is the walk that cable names, and
-    {!Patch_walk_laws.guest_answer_outcome} decides:
+    {!Patch_walk_laws.connector_answer_outcome} decides:
     - [Not_reviewed]: [Answered draft]. [ground] is not asked.
     - [Reviewed_by]: that walk reviews the draft in the caller's fiber, told
-      [event], what the guest wrote. Only [Answered_reviewed draft] lets it
+      [event], the request. Only [Answered_reviewed draft] lets it
       go. A review that could not run, because [ground] gave none or the
       memory of the reviewer's host did not read, or that raised, is
       [Failed Review_error].
@@ -138,7 +138,7 @@ val guest_answer :
 
     No receipt is written, and neither text is kept. A lookup of the reviewer
     is written to [calls.jsonl] as {!dispatch_run} writes one. The laws give a
-    guest answer's reviewer no tool that sends outside, and there is no
+    connector answer's reviewer no tool that sends outside, and there is no
     other yet. *)
 
 val publish_owed :

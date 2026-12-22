@@ -98,18 +98,17 @@ function downstreamCablesFromTarget(
   }
 
   if (!crossAsyncBoundaries) return []
-  // The answer goes to the guest and opens no turn of the Keeper, so nothing leaves the Keeper because of it.
-  if (parsed.port.kind === 'guest_reply') return []
-  // A guest's message rings its jack, not a turn, and only a guest turn answers a guest. A guest turn is still a
-  // turn of the Keeper, so the Keeper's other jacks ring after it (RFC a-slack-guest-speaks-in-the-keepers-chat-queue).
-  const guestTurn = parsed.port.kind === 'guest_turn'
+  // A reply leaves the channel turn without starting another one.
+  if (parsed.port.kind === 'connector_reply') return []
+  // A connector turn also emits ordinary turn events. Only messages from the channel can open one.
+  const connectorTurn = parsed.port.kind === 'connector_turn'
 
   const targetKey = moduleAddrKey(parsed.target)
   return cables.filter((c) => {
     const src = parseOutJack(c.fromJack)
     if (src === null || moduleAddrKey(src.owner) !== targetKey) return false
-    if (src.port.kind === 'guest_message') return false
-    if (src.port.kind === 'guest_answer') return guestTurn
+    if (src.port.kind === 'connector_message') return false
+    if (src.port.kind === 'connector_answer') return connectorTurn
     return true
   })
 }

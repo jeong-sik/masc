@@ -21,6 +21,7 @@
   masc.keeper_runtime
   masc.masc_types
   masc.patchbay
+  masc.outside_text_laws
   masc.server
   alcotest
   eio.mock

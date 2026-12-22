@@ -135,6 +135,9 @@ type covered_request_history =
   | Covered_behind
   | Covered_source_changed
 
+let next_batch_read_fault = Atomic.make false
+let next_inventory_read_fault = Atomic.make false
+let next_recovery_commit_fault = Atomic.make None
 let next_runtime_retry_read_fault = Atomic.make false
 let next_preparation_retry_read_fault = Atomic.make false
 
@@ -283,6 +286,11 @@ let operations_beginning_with store ~prefix ~counted =
 ;;
 let batch_operations store ~operation_id =
   let* () = ensure_open store in
+  let* () =
+    if Atomic.get next_batch_read_fault && Atomic.exchange next_batch_read_fault false
+    then Error (Store_unavailable "injected batch read failure")
+    else Ok ()
+  in
   let* execution_id = batch_execution_with_db store.db operation_id in
   match execution_id with
   | None -> let* operation = get store operation_id in
@@ -345,23 +353,35 @@ let queued_inventory db =
              Error (Integrity_error "queued operation count and oldest creation disagree"))
 ;;
 
-let inventory store =
-  let* () = ensure_open store in
-  let* queued, oldest_queued_created_at = queued_inventory store.db in
-  let* running_operation_id =
+let running_id db =
+  let* value =
     optional_text
-      store.db
+      db
       ~operation:"read running operation"
       "SELECT operation_id FROM operations WHERE state = 'running'"
   in
-  let* running_operation_id =
-    match running_operation_id with
-    | None -> Ok None
-    | Some value ->
-      Id.of_string value
-      |> Result.map Option.some
-      |> Result.map_error (fun detail -> Integrity_error detail)
+  match value with
+  | None -> Ok None
+  | Some value ->
+    Id.of_string value
+    |> Result.map Option.some
+    |> Result.map_error (fun detail -> Integrity_error detail)
+;;
+
+let running_operation_id store =
+  let* () = ensure_open store in
+  running_id store.db
+;;
+
+let inventory store =
+  let* () = ensure_open store in
+  let* () =
+    if Atomic.get next_inventory_read_fault && Atomic.exchange next_inventory_read_fault false
+    then Error (Store_unavailable "injected operation inventory failure")
+    else Ok ()
   in
+  let* queued, oldest_queued_created_at = queued_inventory store.db in
+  let* running_operation_id = running_id store.db in
   let* terminal =
     single_int64
       store.db
@@ -3509,6 +3529,10 @@ let settle_running_without_executor_with_journal_terminal
     (* The failed rows as they were read, still [Running]: the caller needs
        their identity and source to leave an operator-visible failure row,
        which the store cannot write itself. *)
+    (match cause with
+     | After_process_restart -> ()
+     | After_store_recovery ->
+       Option.iter Transaction.fail_next_commit (Atomic.exchange next_recovery_commit_fault None));
     Ok (List.map fst interrupted))
 ;;
 
@@ -3528,7 +3552,15 @@ module For_testing = struct
     | Fail_after_commit
 
   let fail_next_commit = Transaction.fail_next_commit
-  let clear_commit_fault = Transaction.clear_commit_fault
+  let fail_next_recovery_commit fault = Atomic.set next_recovery_commit_fault (Some fault)
+  let fail_next_batch_read () = Atomic.set next_batch_read_fault true
+  let fail_next_inventory_read () = Atomic.set next_inventory_read_fault true
+  let clear_commit_fault () =
+    Transaction.clear_commit_fault ();
+    Atomic.set next_recovery_commit_fault None;
+    Atomic.set next_batch_read_fault false;
+    Atomic.set next_inventory_read_fault false
+  ;;
   let fail_next_runtime_retry_read () = Atomic.set next_runtime_retry_read_fault true
   let clear_runtime_retry_read_fault () = Atomic.set next_runtime_retry_read_fault false
   let fail_next_preparation_retry_read () = Atomic.set next_preparation_retry_read_fault true

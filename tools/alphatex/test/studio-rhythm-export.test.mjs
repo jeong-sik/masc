@@ -104,6 +104,17 @@ test('a refused tie cannot swap a sibling track’s MIDI release or partially sa
   assert.deepEqual(await exported(run, song.id), raw)
 })
 
+test('a note put right before another of its key ends before that one is struck', async t => {
+  const run = await workspace(t)
+  const strikes = [message(960, 0x91, 40, 90), message(1920, 0x81, 40, 64), message(1920, 0x91, 43, 90), message(2880, 0x81, 43, 64), meta(2880, 0x2f)]
+  const song = await run({ op: 'import', name: 'bass.mid', data: bytesOf([strikes]).toString('base64') })
+  const edits = [{ kind: 'insert', id: 'new:before', track: 0, channel: 1, tick: 0, duration: 960, pitch: 40, velocity: 80 }]
+  await run({ op: 'save', id: song.id, revision: song.revision, parts: [], edits })
+  // Most synthesizers end every note of a key at its release.
+  const events = readPerformance(await exported(run, song.id)).events.filter(event => event.kind === 'channel' && event.bytes[1] === 40)
+  assert.deepEqual(events.map(({ tick, bytes }) => [tick, bytes[0] & 0xf0]), [[0, 0x90], [960, 0x80], [960, 0x90], [1920, 0x80]])
+})
+
 test('a named source insertion can join two imported notes in one save, while a duplicate ID cannot', async t => {
   const run = await workspace(t)
   const raw = bytesOf([[

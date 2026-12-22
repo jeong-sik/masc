@@ -196,6 +196,30 @@ function original(source) {
   }
   return parse(fromBase64(source.original))
 }
+const struckKey = ({ kind, bytes }) => kind === 'channel' && [0x80, 0x90].includes(bytes[0] & 0xf0)
+  ? (bytes[0] & 15) * 128 + bytes[1] : undefined
+const strikes = ([status, , velocity]) => (status & 0xf0) === 0x90 && velocity > 0
+
+// An edit can end a note on the tick its key is struck again. A release written
+// after that attack ends the new note too, in most synthesizers.
+function releaseFirst(track, edited) {
+  const sounding = new Map()
+  let port = 0
+  for (let index = 0; index < track.length; index++) {
+    const event = track[index], key = struckKey(event)
+    if (event.kind === 'meta' && event.type === 0x21) port = event.data[0]
+    if (key === undefined) continue
+    const lane = port * 2048 + key, held = sounding.get(lane) ?? 0
+    if (held && strikes(event.bytes)) {
+      for (let end = index + 1; track[end]?.tick === event.tick && !(track[end].kind === 'meta' && track[end].type === 0x21); end++) {
+        if (struckKey(track[end]) !== key || strikes(track[end].bytes) || !edited(event) && !edited(track[end])) continue
+        track.splice(index, 0, ...track.splice(end, 1))
+        break
+      }
+    }
+    sounding.set(lane, strikes(track[index].bytes) ? held + 1 : Math.max(0, held - 1))
+  }
+}
 function materialize(source) {
   const parsed = original(source)
   const orders = source.orders === undefined ? [] : source.orders
@@ -266,6 +290,7 @@ function materialize(source) {
       } else for (const event of group) ordered.push(event)
       start = finish
     }
+    if (changed.size || source.insertions.length) releaseFirst(ordered, event => changed.has(event.id) || !byID.has(event.id))
     tracks[trackIndex] = ordered
     let port = 0
     for (const event of ordered) {

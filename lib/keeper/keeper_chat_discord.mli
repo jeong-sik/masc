@@ -57,7 +57,10 @@ val adapter_loop :
     - [Event_error]: the draft becomes the error notice, or one is posted.
     - The bus closing before [Run_finished] or [Event_error]: the draft is
       deleted, and the settlement is an error naming the missing terminal.
-    - [Link_block], [Image_block], [Audio_block]: rich block embeds.
+    - [Link_block], [Image_block], [Audio_block]: once a draft may exist,
+      hold these posts in arrival order until [Run_finished] settles the
+      draft. A slow create-message route cannot strand the preview. A
+      provider pause already received still applies to every write.
 
     [base_url] is used to build public voice-audio URLs; when omitted the
     configured {!Env_config_core.masc_http_base_url} is used.

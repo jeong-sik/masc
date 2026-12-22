@@ -241,6 +241,10 @@ type reply_message =
   | Created of string
     (* Discord answered with this message id. *)
 
+type rich_post =
+  | Embed of Discord_rest_client.embed
+  | Audio of string
+
 let combine_delivery_results primary overflow =
   match primary with
   | Error _ -> primary
@@ -317,6 +321,13 @@ let adapter_loop_with_transport ?reply_to_message_id ~events ~post_message
     finally_write (fun () -> send_embed ~reply_to_message_id embed)
     |> note_rich_delivery
   in
+  (* A create-message refusal can be global. Settle any existing draft
+     before making optional POSTs so we never have to guess its scope. *)
+  let pending_posts = Queue.create () in
+  let send_post = function
+    | Embed embed -> send_rich_embed embed
+    | Audio content -> send_reply ~content |> note_rich_delivery
+  in
   let tool_trail = ref (Keeper_chat_tool_trail.for_channel ()) in
   let activity_error_logged = ref false in
   let refresh_activity () =
@@ -336,6 +347,11 @@ let adapter_loop_with_transport ?reply_to_message_id ~events ~post_message
      Only a confirmed write makes [last_edited_text] known again. *)
   let rec loop ~draft ~message ~nonce ~last_edited_text
       ~held_narration ~ownership =
+    let rich_post post =
+      match message with
+      | Not_requested -> send_post post
+      | Created _ | Unanswered _ -> Queue.add post pending_posts
+    in
     let continue ?(draft = draft) ?(message = message)
         ?(last_edited_text = last_edited_text)
         ?(held_narration = held_narration)
@@ -543,6 +559,7 @@ let adapter_loop_with_transport ?reply_to_message_id ~events ~post_message
               in
               cleanup, None, false
         in
+        Queue.iter send_post pending_posts;
         let final_result =
           if Option.is_some reply_to_message_id
           then combine_delivery_results text_result !rich_delivery
@@ -588,6 +605,7 @@ let adapter_loop_with_transport ?reply_to_message_id ~events ~post_message
         Keeper_chat_events.reader_gone events
     | Run_started { run_id = _; thread_id = _ } ->
         Pacing.restart pacing;
+        Queue.clear pending_posts;
         rich_delivery := Ok ();
         sent_rich := false;
         refresh_activity ();
@@ -636,7 +654,7 @@ let adapter_loop_with_transport ?reply_to_message_id ~events ~post_message
                | Some _ | None -> media_ref
              else media_ref
            in
-           send_rich_embed (Discord_rest_client.image_embed ~url ~caption:None)
+           rich_post (Embed (Discord_rest_client.image_embed ~url ~caption:None))
          | Some (Attachment_store.Audio | Attachment_store.Video | Attachment_store.Document)
          | None -> ());
         continue ()
@@ -675,12 +693,12 @@ let adapter_loop_with_transport ?reply_to_message_id ~events ~post_message
     | Tool_transcript_committed _
     | Tool_context_block _ -> continue ()
     | Link_block { url; title; description; image } ->
-        send_rich_embed (Discord_rest_client.link_embed ~url ~title ~description ~image);
+        rich_post (Embed (Discord_rest_client.link_embed ~url ~title ~description ~image));
         continue ()
     | Attachment_emitted _ ->
         continue ()
     | Image_block { url; caption } ->
-        send_rich_embed (Discord_rest_client.image_embed ~url ~caption);
+        rich_post (Embed (Discord_rest_client.image_embed ~url ~caption));
         continue ()
     | Status_block { kind = _ } ->
         (* The server sends a status block only after Reply_details with the
@@ -689,7 +707,7 @@ let adapter_loop_with_transport ?reply_to_message_id ~events ~post_message
         continue ()
     | Audio_block { token = audio_token; mime = _; message_text; duration_sec } ->
         let content = audio_block_content ~base_url ~audio_token ~message_text ~duration_sec in
-        send_reply ~content |> note_rich_delivery;
+        rich_post (Audio content);
         continue ()
   in
   let run () =

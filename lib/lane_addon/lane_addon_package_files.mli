@@ -42,6 +42,12 @@ val current : t list -> bool
     links shared by the opened files. Check both before returning the
     result of a complete read and before reusing it. *)
 
+val referenced_directories : manifests:string list -> bindings:string list -> Unix.stats -> bool
+(** Protect every directory traversed by a reference, including link targets
+    and their physical parents. The predicate rechecks its observations when
+    used. Any change then prevents removal. Initial lookup can raise
+    [Unix.Unix_error] or [End_of_file] if a reference cannot be established. *)
+
 (** Decoded values are retained while their owner (a source, workspace or
     package root) lives. A hit still requires the exact deployment scope and
     a fresh check of all the inputs, outside the table's mutex. *)

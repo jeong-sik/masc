@@ -359,6 +359,37 @@ let nested_dirs_and_files_keep_readable_permissions_under_restrictive_umask () =
          in
          check_tree folder))
 
+let referenced_link ~moved () =
+  with_workspace (fun ~base_path ~docker ~state:_ ->
+    let packages = Config_dir_resolver.packages_dir ~base_path in
+    let config_root = Config_dir_resolver.config_root_path_for_base_path ~base_path in
+    let declarations = Lane_addon_config.directory ~config_root in
+    let old = Filename.concat packages "camera-link-222222222222" in
+    let target = Filename.concat old "nested" in
+    let other = Filename.concat base_path "elsewhere" in
+    List.iter Fs_compat.mkdir_p [target; declarations; other];
+    List.iter (fun dir -> write (Filename.concat dir "lane.toml") "id = \"camera\"\n") [target; other];
+    let alias = Filename.concat base_path "alias" in
+    let bridge = Filename.concat declarations "bridge" in
+    Unix.symlink (if moved then other else target) alias;
+    Unix.symlink (alias ^ "/") bridge;
+    let manifest = Filename.concat bridge "lane.toml" in
+    write (Filename.concat declarations "camera.toml")
+      "manifest_path = \"bridge/lane.toml\"\n";
+    if moved then (
+      let protected = Lane_addon_package_files.referenced_directories ~manifests:[manifest] ~bindings:[] in
+      let candidate = Unix.stat old in
+      check bool "no reference yet" false (protected candidate);
+      Unix.unlink alias;
+      Unix.symlink target alias;
+      check bool "the same declaration now traverses this package" true (protected candidate))
+    else (
+      let result = Setup.run ~base_path ~docker ~scope:Setup.Declared
+          ~host_packages:Setup.Skip_host_packages |> Result.get_ok in
+      check (list string) "a nested target protects all package ancestors" [] result.pruned;
+      check bool "linked manifest still resolves" true (Sys.file_exists manifest)))
+;;
+
 let retains_unreplaced_families () =
   with_workspace (fun ~base_path ~docker:_ ~state:_ ->
     let packages = Config_dir_resolver.packages_dir ~base_path in
@@ -530,6 +561,8 @@ let () =
             nested_dirs_and_files_keep_readable_permissions_under_restrictive_umask;
           test_case "prunes superseded carried folders and fails closed" `Quick
             prunes_superseded_carried_folders_and_fails_closed;
+          test_case "protect a package through a trailing separator link" `Quick (referenced_link ~moved:false);
+          test_case "recheck a changed external link before removal" `Quick (referenced_link ~moved:true);
           test_case "retire only a replaced package family" `Quick retains_unreplaced_families;
           test_case "retain on a binding without an absolute package path" `Quick
             (retains_package_when_protection_is_uncertain `Relative);

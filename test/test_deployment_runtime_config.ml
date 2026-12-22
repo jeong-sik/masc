@@ -178,6 +178,49 @@ let test_passed_over_step_refused exe () = with_workspace (fun root ->
   in
   reports output "runtime.orders.missing_then_good.steps.1.model")
 
+let degraded_catalog =
+  {|[[models]]
+model_id = "good"
+provider_name = "fixture"
+base = "openai_chat"
+max_context_tokens = 8192
+max_output_tokens = 1024
+supports_tools = true
+supports_native_streaming = false
+|}
+
+let degraded_runtime_toml =
+  {|[runtime]
+default = "fixture.good"
+[runtime.assignments]
+affected = "fixture.missing"
+healthy = "fixture.good"
+[providers.fixture]
+protocol = "openai-compatible-http"
+endpoint = "http://127.0.0.1:9"
+[models.good]
+api-name = "good"
+max-context = 8192
+temperature = 0.25
+streaming = false
+[models.missing]
+api-name = "missing"
+max-context = 8192
+streaming = false
+[fixture.good]
+[fixture.missing]
+|}
+
+let test_legacy_degraded_boot_refused exe () = with_workspace (fun root ->
+  write_runtime_config root degraded_runtime_toml;
+  let catalog = Filename.concat root "catalog.toml" in
+  write catalog degraded_catalog;
+  let output =
+    with_env [ "AGENT_CORE_MODEL_CATALOG", Some catalog ] (fun () ->
+      refuses "a Keeper left without its runtime is refused" (run_helper exe root []))
+  in
+  reports output "Keeper affected assigned to fixture.missing")
+
 (* Boot writes this build's runtime.toml where it is missing unless seeding is
    off, so absence alone refuses nothing. *)
 let test_absent_is_seeded_by_boot exe () = with_workspace (fun root ->
@@ -392,6 +435,7 @@ let () =
       test_case "development Origins are checked before deployment" `Quick
         (test_dev_origin_settings exe);
       test_case "a step boot goes past is refused" `Quick (test_passed_over_step_refused exe);
+      test_case "legacy degraded boot is refused" `Quick (test_legacy_degraded_boot_refused exe);
       test_case "boot seeds a missing runtime.toml" `Quick
         (test_absent_is_seeded_by_boot exe);
       test_case "an unseeded absent runtime.toml needs an empty workspace" `Quick

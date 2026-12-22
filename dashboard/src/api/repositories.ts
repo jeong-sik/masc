@@ -6,7 +6,7 @@ import { del, post, type GetOptions } from './core'
 const repositoriesListQuery = graphql`
   query RepositoriesListQuery {
     repositories {
-      repoId: id
+      repositoryId
       name
       url
       codebase
@@ -246,7 +246,7 @@ function mapRelayRepoStatus(status: RelayRepository['status']): RepoStatus {
 
 function mapRelayRepository(row: RelayRepository): Repository | null {
   if (!row || typeof row !== 'object') return null
-  const id = typeof row.repoId === 'string' ? row.repoId : ''
+  const id = typeof row.repositoryId === 'string' ? row.repositoryId : ''
   const name = typeof row.name === 'string' ? row.name : ''
   if (!id || !name) return null
   return {

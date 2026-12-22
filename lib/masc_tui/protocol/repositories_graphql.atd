@@ -13,7 +13,7 @@ type repository_status = [
 ] <ocaml repr="classic">
 
 type repository = {
-  id : string;
+  repository_id <json name="repositoryId"> : string;
   name : string;
   url : string;
   codebase : string nullable;

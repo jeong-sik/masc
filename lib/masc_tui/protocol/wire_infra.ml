@@ -1077,7 +1077,7 @@ let decode_repository (row : Repositories_graphql_t.repository) =
         let trimmed = String.trim value in
         if String.equal trimmed "" then None else Some trimmed
   in
-  let* id = require "id" row.id in
+  let* id = require "repositoryId" row.repository_id in
   let* name = require "name" row.name in
   let* url = require "url" row.url in
   (* The server resolves the stored [local_path], which is often relative to its

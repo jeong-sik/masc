@@ -5,10 +5,10 @@
 let operation_name = "TuiRepositoriesQuery"
 
 let query =
-  "query TuiRepositoriesQuery {\n  repositories {\n    id\n    name\n    url\n    codebase\n    resolvedLocalPath\n    defaultBranch\n    status\n    errorMessage\n    keepers\n    autoSync\n  }\n}\n"
+  "query TuiRepositoriesQuery {\n  repositories {\n    repositoryId\n    name\n    url\n    codebase\n    resolvedLocalPath\n    defaultBranch\n    status\n    errorMessage\n    keepers\n    autoSync\n  }\n}\n"
 
 let compact_query =
-  "query TuiRepositoriesQuery{repositories{id name url codebase resolvedLocalPath defaultBranch status errorMessage keepers autoSync}}"
+  "query TuiRepositoriesQuery{repositories{repositoryId name url codebase resolvedLocalPath defaultBranch status errorMessage keepers autoSync}}"
 
 let get_path =
-  "/graphql?query=query%20TuiRepositoriesQuery%7Brepositories%7Bid%20name%20url%20codebase%20resolvedLocalPath%20defaultBranch%20status%20errorMessage%20keepers%20autoSync%7D%7D"
+  "/graphql?query=query%20TuiRepositoriesQuery%7Brepositories%7BrepositoryId%20name%20url%20codebase%20resolvedLocalPath%20defaultBranch%20status%20errorMessage%20keepers%20autoSync%7D%7D"

@@ -2412,7 +2412,7 @@ let test_repositories_roundtrip () =
                      (fun (r : Repo_manager_types.repository) ->
                        `Assoc
                          [
-                           ("id", `String r.id);
+                           ("repositoryId", `String r.id);
                            ("name", `String r.name);
                            ("url", `String r.url);
                            ("codebase", `Null);

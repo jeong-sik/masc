@@ -35,12 +35,12 @@ import draws  # noqa: E402
 from designs import Design, DesignLogError, Designs, ProposalId, proposal_id_of, step as design_step  # noqa: E402
 from endings import ESCAPES, Then, ending_to_json  # noqa: E402
 import events as e  # noqa: E402
-from flow import Flow, Prompts, Refused, Unfit, ending  # noqa: E402
+from flow import CampaignSnapshot, Flow, Prompts, Refused, Unfit, ending  # noqa: E402
 from frames import Frames  # noqa: E402
 from narrate import template_of  # noqa: E402
 from pictures import schema_file_problem  # noqa: E402
 from protocol import InvalidInput, decode_json, encode_output, reply_id, request_method, validate_json  # noqa: E402
-from projection import WIDEST_TIME, campaign_view, design_rows, rows  # noqa: E402
+from projection import TableView, WIDEST_TIME  # noqa: E402
 from records import AppendUnconfirmed, InvalidResult, LogError  # noqa: E402
 from replies import (COMPLETED, MIN_ERROR, MIN_UNCONFIRMED_FAILURE, NOT_ATTEMPTED, STARTED, WIDEST_ID,  # noqa: E402
                      Frame, Outcomes, act_result, delivery_result, failed, keeper_reply, listing_result,
@@ -48,7 +48,6 @@ from replies import (COMPLETED, MIN_ERROR, MIN_UNCONFIRMED_FAILURE, NOT_ATTEMPTE
 from schemas import (ACTIONS, CABLED, CONTEXT, EMPTY_BINDING, INPUTS, TOOLS, Action, Tool,  # noqa: E402
                      problem_of)
 from strict import integer, named  # noqa: E402
-from table import Table  # noqa: E402
 from rulesets import DEFAULT_NAME as DEFAULT_RULESET, Difficulty, difficulty_of  # noqa: E402
 from themes import DEFAULT_THEME  # noqa: E402
 import exports  # noqa: E402
@@ -182,27 +181,6 @@ class Worker:
         self.context: dict[str, object] | None = None
         self.screen = screen
 
-    def served(self, lines: tuple[e.Event, ...], designs: Designs | str,
-               screen: dict[str, object], *, latest_seconds: float | None = None,
-               ) -> tuple[Table | None, list[dict[str, object]], dict[str, object]]:
-        """Everything a reply serves once [lines] are written to the campaign
-        and the design log holds [designs]: the table, its rows with the
-        screen's row [screen], and what trpg_table adds to the table as a
-        Keeper sees it. No lines is the table as it stands."""
-        if lines:
-            after: Table | None = self.flow.table_after(lines)
-            tallies, opens = self.flow.tallies_after(lines), self.flow.opens_next_after(lines)
-            designing = self.flow.designs_next_after(lines)
-        else:
-            after, tallies = self.flow.table(), self.flow.tallies()
-            opens, designing = self.flow.opens_next(), self.flow.designs_next()
-        number = self.flow.next_after(lines)
-        campaigns = campaign_view(tallies, latest_seconds=latest_seconds)
-        added = {"campaigns": campaigns.summaries, "opens_next": opens,
-                 "design": exports.design_of(designs, number, designing)}
-        shown = [*rows(after), *campaigns.rows, *design_rows(designs, number), screen]
-        return after, shown, added
-
     def fits(self, request: dict[str, object]) -> bool:
         return self.listing_bytes([request]) <= self.max_reply_bytes
 
@@ -219,7 +197,8 @@ class Worker:
         """The table's rows. A log that cannot be read is an error, so the host
         shows it instead of an empty table."""
         try:
-            return {"rows": self.served((), self.flow.designs_now(), self.screen())[1], "coverage": []}
+            view = TableView(self.flow.snapshot(), self.flow.designs_now())
+            return {"rows": view.rows(self.screen()), "coverage": []}
         except LogError as error:
             raise InvalidInput(f"the table's log cannot be read: {error}") from error
 
@@ -301,8 +280,8 @@ class Worker:
                     assert_never(kind)
             if isinstance(outcome, Refused):
                 raise InvalidInput(outcome.reason)
-            rows = self.served(outcome, self.flow.designs_now(), self.screen())[1]
-            after = confirmed(outcome, rows)
+            view = TableView(self.flow.snapshot().after(outcome), self.flow.designs_now())
+            after = confirmed(outcome, view.rows(self.screen()))
             self.flow.write(outcome, check_reply=lambda: self.check_receipts(frame, after, no_observation(STARTED)))
             return after
         except AppendUnconfirmed as error:
@@ -312,21 +291,21 @@ class Worker:
         except (InvalidInput, LogError, OSError) as error:
             return self.unanswered(request_id, str(error), frame)
 
-    def overflow(self, lines: tuple[e.Event, ...], designs: Designs | str,
+    def overflow(self, snapshot: CampaignSnapshot, designs: Designs | str,
                  receipt: tuple[e.Event, ...], *, latest_seconds: float | None = None) -> str | None:
-        """Which reply outgrows max_reply_bytes once [lines] are written and
+        """Which reply outgrows max_reply_bytes when the table shows [snapshot] and
         the design log holds [designs], or None: the reply to the write of
         [receipt] with the table's rows and the screen's row at its widest,
         trpg_table as a Keeper then reads it, every seat at the table and one
         not seated under the longest name, or a request the host then lists."""
-        after, rows, added = self.served(lines, designs, dict(WIDEST_ROW), latest_seconds=latest_seconds)
+        view = TableView(snapshot, designs, latest_seconds=latest_seconds)
+        after = snapshot.table
         frame = Frame(WIDEST_ID, self.max_reply_bytes)
-        if not frame.fits(act_result(confirmed(receipt, rows))):
+        if not frame.fits(act_result(confirmed(receipt, view.rows(dict(WIDEST_ROW))))):
             return "the table's rows"
         seats = () if after is None else tuple(member.seat for member in after.characters)
         for caller in (WIDEST_UNSEATED, *seats):
-            read = {**exports.view(after, caller), **added}
-            if not frame.fits(keeper_reply(read)):
+            if not frame.fits(keeper_reply(view.keeper(caller))):
                 return "trpg_table"
         if any(not self.fits(request) for request in self.flow.listing_of(after)):
             return "a host request"
@@ -339,10 +318,11 @@ class Worker:
         follow it on its own (ESCAPES): the operator's, and each broken one,
         or the end once it is decided. So whichever of them comes next fits,
         and leaves a table the next write can be measured against."""
-        written = self.overflow(lines, designs, lines)
+        snapshot = self.flow.snapshot().after(lines)
+        written = self.overflow(snapshot, designs, lines)
         if written is not None:
             return f"{written} would exceed max_reply_bytes"
-        after = self.flow.table_after(lines) if lines else self.flow.table()
+        after = snapshot.table
         if after is None or after.ended is not None:
             return None
         for end in dict.fromkeys(ending(after, escape) for escape in ESCAPES):
@@ -351,7 +331,7 @@ class Worker:
             # Subtraction can shorten a wide timestamp. Neither synthetic
             # value enters the log or the table returned to the caller.
             ended = e.Ended(end, WIDEST_TIME)
-            then = self.overflow((*lines, ended), designs, (ended,), latest_seconds=WIDEST_TIME)
+            then = self.overflow(snapshot.after((ended,)), designs, (ended,), latest_seconds=WIDEST_TIME)
             if then is not None:
                 return f"{then} would exceed max_reply_bytes once the campaign ends"
         return None
@@ -441,8 +421,7 @@ class Worker:
                                                       (), now, theme_of(fields), pictures_of(fields))
             case exports.TABLE:
                 arguments_of(exports.TABLE, arguments)
-                table, _, added = self.served((), self.flow.designs_now(), self.screen())
-                return {**exports.view(table, seat), **added}
+                return TableView(self.flow.snapshot(), self.flow.designs_now()).keeper(seat)
             case exports.DESIGN:
                 fields = arguments_of(exports.DESIGN, arguments)
                 proposed = self.flow.propose(seat, now, string(fields["premise"], "premise"),

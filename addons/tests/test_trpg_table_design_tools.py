@@ -262,10 +262,11 @@ class Measured(unittest.TestCase):
     def test_a_proposal_is_measured_with_each_end_after_it(self):
         designs = self.proposed()
         # The least max_reply_bytes the replies hold the design log in as written leaves no room for the end.
+        snapshot = self.worker(MOST).flow.snapshot()
         low, high = 1, MOST
         while low < high:
             middle = (low + high) // 2
-            low, high = (low, middle) if self.worker(middle).overflow((), designs, ()) is None else (middle + 1, high)
+            low, high = (low, middle) if self.worker(middle).overflow(snapshot, designs, ()) is None else (middle + 1, high)
         self.assertRegex(self.worker(low).room((), designs) or "", "would exceed max_reply_bytes once the campaign ends$")
         self.assertIsNone(self.worker(MOST).room((), designs))
 
@@ -273,10 +274,11 @@ class Measured(unittest.TestCase):
         before = self.worker(MOST)
         table = before.flow.table()
         ended = (server.e.Ended(server.ending(table, server.ESCAPES[0]), table.at),)
-        measured = before.served(ended, before.flow.designs_now(), {})[2]["design"]
+        projected = server.TableView(before.flow.snapshot().after(ended), before.flow.designs_now())
+        measured = projected.keeper(GM)["design"]
         self.assertEqual(self.stdio.act("end-1", {"kind": "end"})["status"], "confirmed")
         after = self.worker(MOST)
-        served = after.served((), after.flow.designs_now(), {})[2]["design"]
+        served = server.TableView(after.flow.snapshot(), after.flow.designs_now()).keeper(GM)["design"]
         self.assertEqual((measured, served["designs_next"], served["waiting"]), (served, True, True))
 
 

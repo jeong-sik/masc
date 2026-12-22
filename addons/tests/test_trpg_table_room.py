@@ -382,12 +382,13 @@ class ToolReplyLimits(unittest.TestCase):
         # A large negative time makes both numbers occupy their full width.
         times = (0.0, -sys.float_info.min, -sys.float_info.max, sys.float_info.max)
         for lines in [(), *((e.Ended(end, at),) for end in ends for at in times)]:
-            after, rows, added = worker.served(lines, designs, dict(watch.WIDEST_ROW))
-            sizes.append(table.size(replies.act_result(server.confirmed(lines, rows))))
+            snapshot = worker.flow.snapshot().after(lines)
+            view = server.TableView(snapshot, designs)
+            answer = server.confirmed(lines, view.rows(dict(watch.WIDEST_ROW)))
+            sizes.append(table.size(replies.act_result(answer)))
             for caller in (STRANGER, KEEPER):
-                view = {**server.exports.view(after, caller), **added}
-                sizes.append(table.size(replies.keeper_reply(view)))
-            for request in worker.flow.listing_of(after):
+                sizes.append(table.size(replies.keeper_reply(view.keeper(caller))))
+            for request in worker.flow.listing_of(snapshot.table):
                 sizes.append(table.size(replies.listing_result([request])))
         limit = max(sizes)
         self.assertIsNone(Table(self.root, limit).worker.holds(()))

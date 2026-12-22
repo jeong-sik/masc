@@ -1696,7 +1696,11 @@ let submit_message ?deliver ?(react = react_with_receipt) ~current_installation
              match State.current_binding ~base_path:base_dir ~channel_id ~guild_id
                      ~parent_channel_id:resolution.parent_channel_id with
              | Ok (Some current) -> current = resolution
-             | Ok None | Error _ -> false
+             | Ok None -> false
+             | Error why ->
+               Log.Server.warn "Discord delivery check failed: %s"
+                 (State.binding_lookup_error_to_string why);
+               false
          in
          Keeper_discord_passive_inbox.active_message ~base_path:base_dir
            ~keeper_name:resolution.keeper_name ~capture_owner ~message_id

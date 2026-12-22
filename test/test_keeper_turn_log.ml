@@ -68,7 +68,6 @@ let every_stimulus : (Log.stimulus * string) list =
     )
   ; Bootstrap, {|{"kind":"bootstrap"}|}
   ; Tool_result { receipt = "receipt-1" }, {|{"kind":"tool_result","receipt":"receipt-1"}|}
-  ; Fusion { run = "run-1" }, {|{"kind":"fusion","run":"run-1"}|}
   ; ( Schedule { schedule = "schedule-1"; occurrence = "occurrence-1" }
     , {|{"kind":"schedule","schedule":"schedule-1","occurrence":"occurrence-1"}|} )
   ; Connector { attention = "attention-1" }, {|{"kind":"connector","attention":"attention-1"}|}
@@ -244,7 +243,7 @@ let test_every_stimulus () =
             | _ -> fail "a stimulus that is not an object")
          every_stimulus)
   in
-  check int "kinds on the wire" 20 (List.length kinds)
+  check int "kinds on the wire" 19 (List.length kinds)
 ;;
 
 let replace_once ~old ~by source =

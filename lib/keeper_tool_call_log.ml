@@ -775,9 +775,8 @@ let take_queued_append () =
    counts, and the flush daemon's [Cancelled -> ()] arm then swallowed it: one
    row lost per cancellation, with no counter and no log line (masc#30619).
 
-   Putting the entry back at the front preserves order. This is the shape
-   [Board_votes.flush_dirty] settled on in #26168 — re-mark on failure,
-   because the counter and the log line are not the whole response.
+   Putting the entry back at the front preserves order: the counter and the
+   log line are not the whole response to a failed write.
 
    The requeue does not take the capacity check [enqueue_append] takes, and
    that is deliberate: refusing here would drop the entry this function

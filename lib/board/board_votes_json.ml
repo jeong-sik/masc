@@ -29,6 +29,10 @@ let replace_loaded_posts store posts =
     Hashtbl.replace store.posts (Post_id.to_string post.id) post;
     index_post_origin store post) posts;
   store.post_count := Hashtbl.length store.posts;
+  (* More rows than posts: the process that changed one ended before the row it
+     replaced was gone. *)
+  if Hashtbl.length store.posts < List.length posts then
+    Board_core_persist.mark_rewrite store Rewrites.Posts;
   rebuild_hot_post_index store;
   store.karma_cache <- None
 

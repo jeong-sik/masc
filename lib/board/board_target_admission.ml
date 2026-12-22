@@ -9,52 +9,49 @@ type t = {
 
 let unavailable () = Error (Io_error "Board data is unavailable.")
 
-let comment_in_snapshot = Board_comments_source.find_in_snapshot
-
 let capture store ~reader ~(target : reaction_target) =
   let target_type = reaction_target_type_of_target target in
   let target_id = reaction_target_id_to_string target in
-  let* parent = match store.posts_source with
-    | Posts_readable { observation; _ } when
-        String.equal observation.source_path (Board_paths.persist_path store) -> Ok observation
+  let* parent, posts = match store.posts_source with
+    | Posts_readable { observation; rows; _ } when
+        String.equal observation.source_path (Board_paths.persist_path store) -> Ok (observation, rows)
     | Posts_readable _ | Posts_unobserved | Posts_refused _ | Posts_unsettled _ -> unavailable () in
   let* comment = match target_type with
     | Reaction_post -> Ok None
     | Reaction_comment ->
       (match store.comments_source with
-       | Comments_readable { observation; _ } when
-           String.equal observation.source_path (Board_paths.comments_path store) -> Ok (Some observation)
+       | Comments_readable { observation; rows; _ } when
+           String.equal observation.source_path (Board_paths.comments_path store) -> Ok (Some (observation, rows))
        | Comments_readable _ | Comments_unobserved | Comments_publishing _
        | Comments_refused _ | Comments_unsettled _ | Comments_recovered _ -> unavailable ()) in
   let* post_id = match target, comment with
     | Reaction_post_target pid, None -> Ok pid
-    | Reaction_comment_target cid, Some observation ->
-      let* canonical = comment_in_snapshot ~comment_id:target_id observation.snapshot in
-      (match Hashtbl.find_opt store.comments target_id with
-       | None -> Error (Comment_not_found target_id)
-       | Some cached when cached.post_id = canonical.post_id && cached.author = canonical.author
-           && cached.audience = canonical.audience -> Ok canonical.post_id
-       | Some _ -> unavailable ())
+    | Reaction_comment_target _, Some (_, comments) ->
+      (match Board_row_index.find target_id comments, Hashtbl.find_opt store.comments target_id with
+       | None, (None | Some _) | Some _, None -> Error (Comment_not_found target_id)
+       | Some canonical, Some cached when cached.post_id = canonical.post_id
+           && cached.author = canonical.author && cached.audience = canonical.audience ->
+         Ok canonical.post_id
+       | Some _, Some _ -> unavailable ())
     | Reaction_post_target _, Some _ | Reaction_comment_target _, None ->
         unavailable () in
   let key = Post_id.to_string post_id in
   let missing () = Error (match target_type with
     | Reaction_post -> Post_not_found target_id
     | Reaction_comment -> Comment_not_found target_id) in
-  let* post = match Board_posts_rows.latest ~post_id:key parent.snapshot with
-    | Error (Post_not_found _) -> missing ()
-    | Ok _ | Error (Invalid_id _ | Comment_not_found _ | Io_error _
-        | Validation_error _ | Already_voted _ | Already_exists _ | Unauthorized _
-        | Recipient_lookup_failed _) as result -> result in
+  let* post = match Board_row_index.find key posts with
+    | None -> missing ()
+    | Some post -> Ok post in
   if not (Board_access.can_read ~reader post) then missing ()
   else
-    (* Counters and updated_at can be legitimately dirty. Authority/routing
-       fields must agree before a fresh source authorizes a cached model. *)
+    (* The counts and updated_at in memory can be ahead of the row. Authority
+       and routing fields must agree before a fresh source authorizes a cached
+       model. *)
     match Hashtbl.find_opt store.posts key with
     | None -> missing ()
     | Some cached when cached.author = post.author && cached.visibility = post.visibility
         && cached.audience = post.audience && cached.closed = post.closed
-        && cached.hearth = post.hearth -> Ok { post_id; parent; comment }
+        && cached.hearth = post.hearth -> Ok { post_id; parent; comment = Option.map fst comment }
     | Some _ -> unavailable ()
 
 let revalidate store admission =

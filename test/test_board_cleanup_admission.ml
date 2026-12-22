@@ -24,7 +24,7 @@ let old_post store ?(visibility = Board.Public) ~age ~title () =
   Board.with_persist_lock store (fun () -> Board.with_lock store (fun () ->
     Board.put_post store post;
     Board.invalidate_post_caches store;
-    store.Board.dirty_posts <- true));
+    store.Board.rewrites_due <- Board.Rewrites.singleton Posts));
   Board.flush_dirty store;
   post
 

@@ -68,6 +68,10 @@ let with_eio f () =
     ~recipient_lookup:Recipient_lookup.none_declared ());
   f ()
 
+(* The next flush writes these files again from memory, as after a removal. *)
+let rewrite_at_next_flush files =
+  (Board_dispatch.backend ()).Board.rewrites_due <- Board.Rewrites.of_list files
+
 let read_ts_rows path =
   (* Read each jsonl row as (target, voter, ts). *)
   let ic = open_in path in
@@ -170,6 +174,7 @@ let test_flush_preserves_cast_ts () =
   Alcotest.(check bool)
     "wall clock advanced past cast" true
     (before_flush_now > cast_ts +. 0.01);
+  rewrite_at_next_flush [ Votes ];
   Board.flush_dirty (Board_dispatch.backend ());
   let rewrite_rows = read_ts_rows (Board_votes.vote_log_path (Board.global ())) in
   let rewritten_ts =
@@ -366,6 +371,7 @@ let test_namespaced_voter_survives_snapshot_and_restart () =
   (match Board_dispatch.vote ~reader:Masc_board_handlers.Board_access.Operator ~voter ~post_id ~direction:Board.Up with
    | Ok _ -> ()
    | Error error -> Alcotest.fail (Board.show_board_error error));
+  rewrite_at_next_flush [ Votes ];
   Board.flush_dirty (Board_dispatch.backend ());
   let rows = read_ts_rows (Board_votes.vote_log_path (Board.global ())) in
   Alcotest.(check bool)
@@ -470,6 +476,8 @@ let test_missing_ledger_resets_persisted_vote_counts () =
    with
    | Ok _ -> ()
    | Error error -> Alcotest.fail (Board.show_board_error error));
+  (* The post's own row now says one upvote. *)
+  rewrite_at_next_flush [ Posts ];
   Board.flush_dirty (Board_dispatch.backend ());
   Unix.unlink (Board_votes.vote_log_path (Board.global ()));
   Board.reset_global_for_test ();
@@ -612,24 +620,21 @@ let test_vote_comment_persistence_failure_leaves_nothing_committed () =
     1
     (List.length (List.filter (fun (t, v, _) -> t = target && v = voter) rows))
 
-(* Only the vote log write fails here: posts and comments land, so the two
-   writers that already re-mark on failure stay quiet and the assertion is
-   about the third. A directory sitting where the vote log file goes makes
-   [save_file_atomic] fail without disturbing anything else.
+(* A flipped vote leaves the row it replaces in the ledger: the next flush has
+   to write the ledger again. *)
+let cast_and_flip ~post_id ~voter =
+  List.iter
+    (fun direction ->
+       match Board_dispatch.vote ~reader:Masc_board_handlers.Board_access.Operator ~voter ~post_id ~direction with
+       | Ok _ -> ()
+       | Error e -> Alcotest.fail ("vote must succeed: " ^ Board.show_board_error e))
+    [ Board.Up; Board.Down ];
+  Alcotest.(check bool) "the flip leaves the vote ledger due" true
+    (Board.Rewrites.mem Votes (Board_dispatch.backend ()).Board.rewrites_due)
 
-   [flush_dirty] clears the dirty flags before writing. Dropping this failure
-   left the cast votes out of the log with nothing scheduled to write them
-   again -- the shape the posts and comments writers fixed in #26168. *)
-(* Why a cancelled shutdown flush does not lose its snapshot.
-
-   [flush_dirty] clears the dirty flags before it writes, so a write that never
-   happens would drop the snapshot with nothing scheduled to retry -- the
-   #26168 shape. The snapshot writers, including [save_reactions_jsonl_result],
-   catch [Sys_error] while cancellation propagates through the batch. The
-   caller in [main_stdio_eio] swallows [Eio.Cancel.Cancelled] without a counter
-   or a log line.
-
-   The write survives anyway, because [with_persist_lock] holds its mutex with
+(* A shutdown flush runs in a cancelled fiber, and the caller in
+   [main_stdio_eio] swallows [Eio.Cancel.Cancelled] without a counter or a log
+   line. The write survives because [with_persist_lock] holds its mutex with
    [~protect:true] and that covers the whole persist body. Nothing in
    [flush_dirty] itself says so, and the guarantee disappears the moment that
    flag does, which is what this test is for. See masc#30619. *)
@@ -640,79 +645,27 @@ let test_flush_under_cancellation_still_writes () =
   in
   let post_id = Board.Post_id.to_string post.id in
   let store = Board_dispatch.backend () in
-  (match Board_dispatch.vote ~reader:Masc_board_handlers.Board_access.Operator ~voter ~post_id ~direction:Board.Up with
-   | Ok _ -> ()
-   | Error e -> Alcotest.fail ("vote must succeed: " ^ Board.show_board_error e));
-  Alcotest.(check bool) "the vote marked the post dirty" true store.Board.dirty_posts;
+  cast_and_flip ~post_id ~voter;
   (try
      Eio.Cancel.sub (fun cc ->
        Eio.Cancel.cancel cc (Failure "flush_cancelled_for_test");
        Board.flush_dirty store)
    with
-   | Eio.Cancel.Cancelled _ ->
-     Alcotest.fail
-       "the flush was cut by cancellation; its snapshot is gone and the dirty \
-        flags were already cleared");
+   | Eio.Cancel.Cancelled _ -> Alcotest.fail "the flush was cut by cancellation");
   Alcotest.(check bool)
-    "the flush completed, so nothing stayed scheduled"
-    false
-    store.Board.dirty_posts;
-  let rows = read_ts_rows (Board_votes.vote_log_path (Board.global ())) in
-  Alcotest.(check bool)
-    "the vote reached the log despite the cancellation"
+    "the flush completed, so nothing stayed due"
     true
-    (find_row ~target:("post:" ^ post_id ^ ":" ^ voter) ~voter rows <> None)
+    (Board.Rewrites.is_empty store.Board.rewrites_due);
+  let rows = read_ts_rows (Board_votes.vote_log_path (Board.global ())) in
+  Alcotest.(check int)
+    "the ledger was written again despite the cancellation"
+    1
+    (List.length (List.filter (fun (target, _, _) ->
+       String.equal target ("post:" ^ post_id ^ ":" ^ voter)) rows))
 ;;
 
-let test_flush_writes_only_changed_primary_table () =
-  let post = create_post_exn ~author:"selective-author" ~content:"selective post" in
-  let post_id = Board.Post_id.to_string post.id in
-  let comment = add_comment_exn ~post_id ~author:"selective-commenter"
-      ~content:"selective comment" in
-  let comment_id = Board.Comment_id.to_string comment.id in
-  let store = Board_dispatch.backend () in
-  Board.flush_dirty store;
-  let inode path = (Unix.stat path).Unix.st_ino in
-  let comments_before = inode (Board.comments_path (Board.global ())) in
-  (match Board_dispatch.vote ~reader:Masc_board_handlers.Board_access.Operator ~voter:"selective-post-voter" ~post_id
-      ~direction:Board.Up with
-   | Ok _ -> () | Error e -> Alcotest.fail (Board.show_board_error e));
-  Board.flush_dirty store;
-  Alcotest.(check int) "post vote leaves comments file untouched"
-    comments_before (inode (Board.comments_path (Board.global ())));
-  let posts_before = inode (Board.persist_path (Board.global ())) in
-  (match Board_dispatch.vote_comment ~reader:Masc_board_handlers.Board_access.Operator ~voter:"selective-comment-voter" ~comment_id
-      ~direction:Board.Up with
-   | Ok _ -> () | Error e -> Alcotest.fail (Board.show_board_error e));
-  Board.flush_dirty store;
-  Alcotest.(check int) "comment vote leaves posts file untouched"
-    posts_before (inode (Board.persist_path (Board.global ())));
-  (* A new comment changes both tables; the narrower flush must keep the
-     parent's reply count as well as the child row across restart. *)
-  ignore (add_comment_exn ~post_id ~author:"second-commenter" ~content:"second comment");
-  Board.flush_dirty store;
-  let persisted_post = Fs_compat.load_file (Board.persist_path (Board.global ()))
-    |> String.trim |> Yojson.Safe.from_string in
-  Alcotest.(check int) "parent count is persisted before loader reconstruction" 2
-    Yojson.Safe.Util.(persisted_post |> member "reply_count" |> to_int);
-  Board.reset_global_for_test ();
-  Board_dispatch.reset_for_test ();
-  Result.get_ok (Board_dispatch.init_jsonl
-    ~base_path:(Env_config_core.base_path ())
-    ~recipient_lookup:Recipient_lookup.none_declared ());
-  (match Board_dispatch.get_post ~reader:Masc_board_handlers.Board_access.Operator ~post_id with
-   | Error e -> Alcotest.fail (Board.show_board_error e)
-   | Ok p ->
-       Alcotest.(check int) "post vote survives" 1 p.Board.votes_up;
-       Alcotest.(check int) "both comments survive" 2 p.Board.reply_count);
-  (match Board_dispatch.get_comments ~reader:Masc_board_handlers.Board_access.Operator ~post_id with
-   | Error e -> Alcotest.fail (Board.show_board_error e)
-   | Ok comments ->
-       match List.find_opt (fun (c : Board.comment) ->
-         String.equal (Board.Comment_id.to_string c.id) comment_id) comments with
-       | None -> Alcotest.fail "voted comment missing after reload"
-       | Some c -> Alcotest.(check int) "comment vote survives" 1 c.Board.votes_up)
-
+(* Only the vote ledger write fails here. A directory where the ledger goes
+   refuses the write without disturbing anything else. *)
 let test_flush_failure_keeps_the_vote_log_scheduled () =
   let voter = "vote-log-retry-voter" in
   let post =
@@ -720,10 +673,7 @@ let test_flush_failure_keeps_the_vote_log_scheduled () =
   in
   let post_id = Board.Post_id.to_string post.id in
   let store = Board_dispatch.backend () in
-  (match Board_dispatch.vote ~reader:Masc_board_handlers.Board_access.Operator ~voter ~post_id ~direction:Board.Up with
-   | Ok _ -> ()
-   | Error e -> Alcotest.fail ("vote must succeed: " ^ Board.show_board_error e));
-  Alcotest.(check bool) "the vote marked the post dirty" true store.Board.dirty_posts;
+  cast_and_flip ~post_id ~voter;
   let vote_log = Board_votes.vote_log_path (Board.global ()) in
   (try Sys.remove vote_log with Sys_error _ -> ());
   Fs_compat.mkdir_p vote_log;
@@ -734,9 +684,9 @@ let test_flush_failure_keeps_the_vote_log_scheduled () =
     true
     (Board.persist_error_count () > before);
   Alcotest.(check bool)
-    "the vote log write is still scheduled after it failed"
+    "the vote log write is still due after it failed"
     true
-    store.Board.dirty_posts
+    (Board.Rewrites.mem Votes store.Board.rewrites_due)
 ;;
 
 (* A well-formed vote whose post is not loaded survives the restart and the
@@ -764,16 +714,8 @@ let test_restart_keeps_a_vote_whose_post_is_absent () =
     ~recipient_lookup:Recipient_lookup.none_declared ());
   let store = Board_dispatch.backend () in
   Alcotest.(check int) "the vote is loaded" 1 (Hashtbl.length store.vote_log);
-  (* A vote on the loaded post marks it dirty, so the flush rewrites the
-     whole ledger from memory. *)
-  (match
-     Board_dispatch.vote ~reader:Masc_board_handlers.Board_access.Operator
-       ~voter:"present-voter"
-       ~post_id:(Board.Post_id.to_string present.id)
-       ~direction:Board.Up
-   with
-   | Ok _ -> ()
-   | Error error -> Alcotest.fail (Board.show_board_error error));
+  (* The flush after a flip rewrites the whole ledger from memory. *)
+  cast_and_flip ~post_id:(Board.Post_id.to_string present.id) ~voter:"present-voter";
   Board_votes.flush_dirty store;
   let rows = read_ts_rows (Board_votes.vote_log_path (Board.global ())) in
   Alcotest.(check bool)
@@ -787,8 +729,8 @@ let test_restart_keeps_a_vote_whose_post_is_absent () =
 
 (* Vote, reaction, and sub-board files are full snapshots. An unreadable row
    cannot be omitted from memory and then erased by the next rewrite. Keep the
-   load failures typed, reject mutations of those snapshots, and let unrelated
-   post/comment flushes proceed without touching the unreadable vote source. *)
+   load failures typed, reject mutations of those snapshots, and let a flush
+   write the readable posts without touching the unreadable files. *)
 let test_unreadable_snapshots_reject_mutation_and_survive_flush () =
   let post =
     create_post_exn
@@ -853,8 +795,12 @@ let test_unreadable_snapshots_reject_mutation_and_survive_flush () =
     (add_comment_exn
        ~post_id
        ~author:"independent-commenter"
-       ~content:"this flush must not rewrite votes");
+       ~content:"an unreadable vote file does not stop a comment");
+  rewrite_at_next_flush [ Posts; Votes; Reactions; Sub_boards ];
   Board.flush_dirty store;
+  Alcotest.(check bool) "only the unreadable files stay due" true
+    (Board.Rewrites.equal store.Board.rewrites_due
+       (Board.Rewrites.of_list [ Votes; Reactions; Sub_boards ]));
   List.iter
     (fun (label, path) ->
       Alcotest.(check string)
@@ -871,7 +817,7 @@ let test_snapshot_waiting_after_edit_keeps_edited_post
   let post_id = Board.Post_id.to_string post.id in
   let store = Board_dispatch.backend () in
   let write_snapshot = prepare_snapshot store ~post_id in
-  Board.with_lock store (fun () -> store.Board.dirty_posts <- true);
+  rewrite_at_next_flush [ Posts ];
   let completed = ref [] in
   Eio.Switch.run (fun sw ->
     Eio.Mutex.use_rw ~protect:true store.persist_mutex (fun () ->
@@ -1063,8 +1009,6 @@ let () =
     [
       ( "current contract",
         [
-          Alcotest.test_case "flush skips unchanged primary tables" `Quick
-            (with_eio test_flush_writes_only_changed_primary_table);
           Alcotest.test_case "flush preserves cast ts" `Quick
             (with_eio test_flush_preserves_cast_ts);
           Alcotest.test_case "flip inherits flip-time" `Quick
@@ -1116,7 +1060,7 @@ let () =
             `Quick
             (with_eio test_vote_comment_persistence_failure_leaves_nothing_committed);
           Alcotest.test_case
-            "flush: failed vote log write stays scheduled"
+            "flush: failed vote log write stays due"
             `Quick
             (with_eio test_flush_failure_keeps_the_vote_log_scheduled);
           Alcotest.test_case

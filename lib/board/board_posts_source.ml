@@ -84,7 +84,6 @@ let failure_to_board_error = function
   | Posts_source_binding_mismatch -> Io_error "posts source belongs to another captured workspace"
   | Posts_policy_source_is_posts_source ->
     Io_error "creation policy source is the posts source file itself"
-  | Posts_snapshot_stale -> Io_error "captured posts snapshot is stale"
   | Posts_workspace_binding_refused rejection ->
     Io_error (Board_workspace_binding.rejection_to_string rejection)
   | Posts_raised { exception_; _ } -> Io_error (Printexc.to_string exception_)
@@ -110,9 +109,9 @@ let retain_trace store diagnostics = match store.posts_source with
   | Posts_refused phase -> store.posts_source <- Posts_refused { phase with diagnostics }
 
 let expected store = match store.posts_source with
-  | Posts_readable { observation; _ } ->
+  | Posts_readable { observation; rows; _ } ->
     if String.equal observation.source_path (Board_paths.persist_path store)
-    then Ok observation else Error Posts_source_binding_mismatch
+    then Ok (observation, rows) else Error Posts_source_binding_mismatch
   | Posts_unobserved -> Error Posts_not_observed
   | Posts_refused { failure; _ } | Posts_unsettled { failure; _ } -> Error failure
 
@@ -237,9 +236,7 @@ let read_source store =
               else
                 let () = stage := Decode_posts in
                 let posts = ref [] and errors = ref [] in
-                let by_id = ref Set_util.StringMap.empty in
-                let slices = ref Set_util.StringMap.empty in
-                let covered_bytes = ref 0 in
+                let rows = ref Board_row_index.empty in
                 let raw_bytes = receipt.value.bytes in
                 Board_posts_rows.iter_lines_with_offsets raw_bytes
                   (fun ~line_number ~start ~stop ~has_newline ->
@@ -250,21 +247,9 @@ let read_source store =
                        | Accepted { post; diagnostics } ->
                          Board_content_diagnostics.emit diagnostics;
                          posts := post :: !posts;
-                         let id = Post_id.to_string post.id in
-                         by_id := Set_util.StringMap.add id post !by_id;
-                         let prev_len =
-                           match Set_util.StringMap.find_opt id !slices with
-                           | Some (s : Board_posts_rows.slice) -> s.length
-                           | None -> 0
-                         in
-                         if Board_posts_rows.is_canonical_slice raw_bytes ~start ~stop ~has_newline then begin
-                           let length = stop - start + 1 in
-                           slices := Set_util.StringMap.add id { Board_posts_rows.offset = start; length } !slices;
-                           covered_bytes := !covered_bytes - prev_len + length
-                         end else begin
-                           slices := Set_util.StringMap.remove id !slices;
-                           covered_bytes := !covered_bytes - prev_len
-                         end
+                         rows := Board_row_index.add (Post_id.to_string post.id) post
+                             ~span:(Board_posts_rows.line_span raw_bytes ~start ~stop ~has_newline)
+                             !rows
                        | Rejected { error; diagnostics } ->
                          Board_content_diagnostics.emit diagnostics;
                          errors := error :: !errors);
@@ -274,9 +259,7 @@ let read_source store =
                     workspace_observation } in
                 match errors with
                 | [] ->
-                  Board_posts_rows.register_snapshot ~content:observation.snapshot.content
-                    ~by_id:!by_id ~slices:!slices ~covered_bytes:!covered_bytes;
-                  Posts_complete { observation; posts; diagnostics = !diagnostics; entries }
+                  Posts_complete { observation; posts; rows = !rows; diagnostics = !diagnostics; entries }
                 | errors -> Posts_partial { observation; posts; errors; diagnostics = !diagnostics; entries }
     with exception_ ->
       let backtrace = Printexc.get_raw_backtrace () in
@@ -292,8 +275,8 @@ let publish_read store outcome = match store.posts_source with
   | Posts_unsettled _ -> ()
   | Posts_unobserved | Posts_readable _ | Posts_refused _ ->
     match outcome with
-    | Posts_complete { observation; diagnostics; _ } ->
-      store.posts_source <- Posts_readable { observation; diagnostics }
+    | Posts_complete { observation; rows; diagnostics; _ } ->
+      store.posts_source <- Posts_readable { observation; rows; diagnostics }
     | Posts_partial { observation; errors; diagnostics; entries; _ } ->
       store.posts_source <- Posts_refused { last_observed = Posts_observed observation;
         failure = Posts_rows_rejected errors; diagnostics; seen = Source_file.Read_at entries }
@@ -345,9 +328,13 @@ type file_result =
   (Fs_compat.private_jsonl_snapshot Fs_compat.private_jsonl_success_receipt,
    Fs_compat.private_jsonl_transaction_error) result
 
-(* [on_written] receives the snapshot the store now holds, before it is
-   published, so an append can carry the posts index over to it. *)
-let classify_write store ~pre_write ~kind ~workspace_observation ~content ~diagnostics ~on_written
+(* What a write leaves in the file when it succeeds. *)
+type intended = {
+  content : Fs_compat.Private_jsonl_content.t;
+  rows : post Board_row_index.t;
+}
+
+let classify_write store ~pre_write ~kind ~workspace_observation ~intended ~diagnostics
     (result : file_result) =
   match result with
   | Ok receipt ->
@@ -355,8 +342,7 @@ let classify_write store ~pre_write ~kind ~workspace_observation ~content ~diagn
       | Some error -> [File_diagnostic { file = Posts_file; error }]) @ diagnostics in
     let observation : posts_source_observation = { source_path = Board_paths.persist_path store;
       snapshot = receipt.value; workspace_observation } in
-    on_written receipt.value;
-    store.posts_source <- Posts_readable { observation; diagnostics };
+    store.posts_source <- Posts_readable { observation; rows = intended.rows; diagnostics };
     Posts_written { diagnostics }
   | Error error ->
     let diagnostics = File_diagnostic { file = Posts_file; error } :: diagnostics in
@@ -367,22 +353,22 @@ let classify_write store ~pre_write ~kind ~workspace_observation ~content ~diagn
       Posts_not_written { failure; diagnostics })
     else
       let pending : posts_unsettled_write =
-        { expected = pre_write; kind; intended_content = content } in
+        { expected = pre_write; kind; intended_content = intended.content } in
       (unsettled store ~pending failure diagnostics; Posts_write_unknown { failure; diagnostics })
 
-let write_raised store ~pre_write ~kind ~content ~diagnostics exception_ backtrace =
+let write_raised store ~pre_write ~kind ~intended ~diagnostics exception_ backtrace =
   let diagnostics = diagnostics @ [Raised_diagnostic { stage = Write_posts; exception_; backtrace }] in
   let failure = Posts_raised { exception_; backtrace } in
   let pending : posts_unsettled_write =
-    { expected = pre_write; kind; intended_content = content } in
+    { expected = pre_write; kind; intended_content = intended.content } in
   unsettled store ~pending failure diagnostics; Posts_write_unknown { failure; diagnostics }
 
-let write store ~pre_write ~kind ~workspace_observation ~content ~diagnostics ~on_written perform =
+let write store ~pre_write ~kind ~workspace_observation ~intended ~diagnostics perform =
   try
-    classify_write store ~pre_write ~kind ~workspace_observation ~content ~diagnostics ~on_written
+    classify_write store ~pre_write ~kind ~workspace_observation ~intended ~diagnostics
       (perform ())
   with exception_ ->
-    write_raised store ~pre_write ~kind ~content ~diagnostics
+    write_raised store ~pre_write ~kind ~intended ~diagnostics
       exception_ (Printexc.get_raw_backtrace ())
 
 (* #55449, #55465: what a refusal's cause says of the next read
@@ -403,8 +389,8 @@ let cause_of_failure = function
   | Posts_workspace_binding_refused rejection -> Board_source_file.workspace_cause rejection
   | Posts_raised { exception_; _ } -> Board_source_file.exception_cause exception_
   | Posts_not_observed | Posts_rows_rejected _ | Posts_missing
-  | Posts_source_binding_mismatch | Posts_policy_source_is_posts_source
-  | Posts_snapshot_stale -> Board_source_file.Lasts_while_unchanged
+  | Posts_source_binding_mismatch | Posts_policy_source_is_posts_source ->
+    Board_source_file.Lasts_while_unchanged
 
 type reobservation =
   | Reobservation_not_due
@@ -442,38 +428,39 @@ let workspace_not_written store rejection =
   let diagnostics = [Workspace_diagnostic rejection] in
   refused store ~seen:Source_file.Unread failure diagnostics; not_written failure diagnostics
 
+let row_line post =
+  Yojson.Safe.to_string (Board_content_json.persisted_post_to_yojson post) ^ "\n"
+
+let not_encoded store exception_ backtrace =
+  let diagnostics = [Raised_diagnostic { stage = Encode_posts; exception_; backtrace }] in
+  retain_trace store diagnostics;
+  not_written (Posts_raised { exception_; backtrace }) diagnostics
+
 let prepare_append store post = match expected store with
   | Error failure -> Error (not_written failure [])
-  | Ok observation ->
+  | Ok (observation, rows) ->
     match revalidate_observation store observation with
     | Error rejection -> Error (workspace_not_written store rejection)
     | Ok () ->
-      let encoded = try Ok (Yojson.Safe.to_string (Board_content_json.persisted_post_to_yojson post) ^ "\n")
-        with exception_ -> Error (exception_, Printexc.get_raw_backtrace ()) in
-      match encoded with
-      | Error (exception_, backtrace) ->
-        let diagnostics = [Raised_diagnostic { stage = Encode_posts; exception_; backtrace }] in
-        retain_trace store diagnostics;
-        Error (not_written (Posts_raised { exception_; backtrace }) diagnostics)
-      | Ok suffix -> Ok (observation, suffix)
-
-let register_append_of ~(before : posts_source_observation) ~line post
-    (after : Fs_compat.private_jsonl_snapshot) =
-  Board_posts_rows.register_append ~before:before.snapshot.content ~after:after.content ~line post
+      match row_line post with
+      | line ->
+        let content, rows = Board_row_index.append observation.snapshot.content
+            ~id:(Post_id.to_string post.id) ~line post rows in
+        Ok (observation, line, { content; rows })
+      | exception exception_ ->
+        Error (not_encoded store exception_ (Printexc.get_raw_backtrace ()))
 
 let append store post = match prepare_append store post with
   | Error outcome -> outcome
-  | Ok (observation, suffix) ->
-        write store ~pre_write:observation ~kind:Append_write
-          ~workspace_observation:observation.workspace_observation
-          ~content:(Fs_compat.Private_jsonl_content.append observation.snapshot.content suffix)
-          ~diagnostics:[] ~on_written:(register_append_of ~before:observation ~line:suffix post)
-          (fun () -> Fs_compat.private_jsonl_snapshot_success_receipt
-            (match store.posts_source_io.posts with
-            | None -> Fs_compat.append_private_jsonl_durable_locked_at_snapshot_result
-                observation.source_path ~expected:observation.snapshot suffix
-            | Some io -> Fs_compat.append_private_jsonl_durable_locked_at_snapshot_with_io_for_testing
-                ~io observation.source_path ~expected:observation.snapshot suffix))
+  | Ok (observation, line, intended) ->
+    write store ~pre_write:observation ~kind:Append_write
+      ~workspace_observation:observation.workspace_observation ~intended ~diagnostics:[]
+      (fun () -> Fs_compat.private_jsonl_snapshot_success_receipt
+        (match store.posts_source_io.posts with
+         | None -> Fs_compat.append_private_jsonl_durable_locked_at_snapshot_result
+             observation.source_path ~expected:observation.snapshot line
+         | Some io -> Fs_compat.append_private_jsonl_durable_locked_at_snapshot_with_io_for_testing
+             ~io observation.source_path ~expected:observation.snapshot line))
 
 type creation_append =
   | Creation_append_outcome of posts_write_outcome
@@ -488,7 +475,7 @@ let append_creation_with_policy store ~(policy : sub_boards_source_observation) 
     ordinary (not_written Posts_source_binding_mismatch [])
   else match prepare_append store post with
   | Error outcome -> ordinary outcome
-  | Ok (observation, suffix) ->
+  | Ok (observation, line, intended) ->
     let workspace = try Board_workspace_binding.revalidate store.workspace_binding
         policy.policy_workspace
       with exception_ -> Error (Board_workspace_binding.Raised {
@@ -496,7 +483,6 @@ let append_creation_with_policy store ~(policy : sub_boards_source_observation) 
     match workspace with
     | Error rejection -> ordinary (workspace_not_written store rejection)
     | Ok () ->
-      let content = Fs_compat.Private_jsonl_content.append observation.snapshot.content suffix in
       let posts_io = store.posts_source_io.posts in
       let policy_io = store.sub_boards_source_io in
       let diagnostics failures = List.map (fun failure -> Posts_guard_diagnostic failure) failures in
@@ -510,12 +496,12 @@ let append_creation_with_policy store ~(policy : sub_boards_source_observation) 
         let result = match posts_io, policy_io with
           | None, None -> Fs_compat.append_private_jsonl_durable_locked_at_snapshot_with_dependency_result
               observation.source_path ~expected:observation.snapshot
-              ~dependency_path:policy.policy_path ~dependency:policy.policy_snapshot suffix
+              ~dependency_path:policy.policy_path ~dependency:policy.policy_snapshot line
           | Some _, None | None, Some _ | Some _, Some _ ->
             Fs_compat.append_private_jsonl_durable_locked_at_snapshot_with_dependency_with_io_for_testing
               ?io:posts_io ?dependency_io:policy_io
               observation.source_path ~expected:observation.snapshot
-              ~dependency_path:policy.policy_path ~dependency:policy.policy_snapshot suffix in
+              ~dependency_path:policy.policy_path ~dependency:policy.policy_snapshot line in
         match result with
         | Fs_compat.Guard_refused failure -> ordinary (guard_refused ~target:true failure [])
         | Fs_compat.Guard_executed {
@@ -533,66 +519,35 @@ let append_creation_with_policy store ~(policy : sub_boards_source_observation) 
               value; cleanup_failures = policy_cleanup });
             cleanup_failures = posts_cleanup } ->
           ordinary (classify_write store ~pre_write:observation ~kind:Append_write
-            ~workspace_observation:observation.workspace_observation ~content
+            ~workspace_observation:observation.workspace_observation ~intended
             ~diagnostics:(diagnostics (policy_cleanup @ posts_cleanup))
-            ~on_written:(register_append_of ~before:observation ~line:suffix post)
             (Fs_compat.private_jsonl_snapshot_success_receipt value))
       with exception_ ->
-        ordinary (write_raised store ~pre_write:observation ~kind:Append_write ~content
+        ordinary (write_raised store ~pre_write:observation ~kind:Append_write ~intended
           ~diagnostics:[] exception_ (Printexc.get_raw_backtrace ()))
 
-type snapshot =
-  (posts_source_observation * Board_posts_rows.rendered, posts_source_failure) result
-
-let capture ?replacement store : snapshot =
-  expected store |> Result.map (fun (observation : posts_source_observation) ->
-    observation,
-    Board_posts_rows.render_snapshot ?replacement ~base:observation.snapshot.content store.posts)
-
-(* The table holds exactly the observed rows, so the file already has the
-   bytes a rewrite would publish. Keep the exact-snapshot fence a rewrite
-   checks, without copying the observed content into one string. *)
-let confirm_unchanged store (captured : posts_source_observation) =
-  let guarded = match store.posts_source_io.posts with
-    | None -> Fs_compat.with_private_jsonl_snapshot_guard_result
-        captured.source_path ~expected:captured.snapshot ~f:ignore
-    | Some io -> Fs_compat.with_private_jsonl_snapshot_guard_with_io_for_testing ~io
-        captured.source_path ~expected:captured.snapshot ~f:ignore in
-  match guarded with
-  | Fs_compat.Guard_executed { value = (); cleanup_failures } ->
-    let diagnostics = List.map (fun failure -> Posts_guard_diagnostic failure) cleanup_failures in
-    retain_trace store diagnostics;
-    Posts_written { diagnostics }
-  | Fs_compat.Guard_refused failure ->
-    let diagnostics = [Posts_guard_diagnostic failure] in
-    let cause = Posts_transaction_failed failure.guard_error in
-    if contradicts_observation failure.guard_error
-    then refused store ~seen:Source_file.Unread cause diagnostics
-    else retain_trace store diagnostics;
-    not_written cause diagnostics
-
-let rewrite store (snapshot : snapshot) = match snapshot, expected store with
-  | Error failure, _ | _, Error failure -> not_written failure []
-  | Ok (captured, rendered), Ok current ->
-    if not (String.equal captured.source_path current.source_path) then
-      not_written Posts_source_binding_mismatch []
-    else if not (Fs_compat.Private_jsonl_cursor.equal captured.snapshot.cursor current.snapshot.cursor
-      && Fs_compat.Private_jsonl_content.equal captured.snapshot.content current.snapshot.content) then
-      not_written Posts_snapshot_stale []
-    else
-      match revalidate_observation store captured with
+(* Encoding and copying every row is work for the pool, not for the domain that
+   answers requests. The rows are immutable, and persistence keeps the file and
+   the source state from moving meanwhile. *)
+let rewrite store posts = match expected store with
+  | Error failure -> not_written failure []
+  | Ok (observation, rows) ->
+    match Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
+      Board_row_index.rewrite observation.snapshot.content
+        ~id:(fun (post : post) -> Post_id.to_string post.id) ~encode:row_line posts rows) with
+    | exception exception_ -> not_encoded store exception_ (Printexc.get_raw_backtrace ())
+    | bytes, rows ->
+      match revalidate_observation store observation with
       | Error rejection -> workspace_not_written store rejection
       | Ok () ->
-        match rendered with
-        | Board_posts_rows.Unchanged -> confirm_unchanged store captured
-        | Board_posts_rows.Rendered { bytes; content } ->
-          write store ~pre_write:captured ~kind:Rewrite_write
-            ~workspace_observation:current.workspace_observation ~content ~diagnostics:[]
-            ~on_written:ignore
-            (fun () ->
-              Board_posts_rows.rewrite_snapshot_receipt ~content (match store.posts_source_io.posts with
-              | None -> Fs_compat.rewrite_private_jsonl_durable_locked_at_snapshot_result
-                  captured.source_path ~expected:captured.snapshot bytes
-              | Some io -> Fs_compat.rewrite_private_jsonl_durable_locked_at_snapshot_with_io_for_testing
-                  ~io ~before_sync_rewrite_parent:io.before_sync_parent
-                  captured.source_path ~expected:captured.snapshot bytes))
+        let content = Fs_compat.Private_jsonl_content.of_read bytes in
+        write store ~pre_write:observation ~kind:Rewrite_write
+          ~workspace_observation:observation.workspace_observation
+          ~intended:{ content; rows } ~diagnostics:[]
+          (fun () ->
+            Board_posts_rows.rewrite_snapshot_receipt ~content (match store.posts_source_io.posts with
+            | None -> Fs_compat.rewrite_private_jsonl_durable_locked_at_snapshot_result
+                observation.source_path ~expected:observation.snapshot bytes
+            | Some io -> Fs_compat.rewrite_private_jsonl_durable_locked_at_snapshot_with_io_for_testing
+                ~io ~before_sync_rewrite_parent:io.before_sync_parent
+                observation.source_path ~expected:observation.snapshot bytes))

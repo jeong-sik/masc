@@ -704,7 +704,6 @@ type posts_source_failure =
   | Posts_missing
   | Posts_source_binding_mismatch
   | Posts_policy_source_is_posts_source
-  | Posts_snapshot_stale
   | Posts_workspace_binding_refused of Board_workspace_binding.rejection
   | Posts_raised of { exception_ : exn; backtrace : Printexc.raw_backtrace }
 
@@ -731,6 +730,9 @@ type posts_source_state =
   | Posts_unobserved
   | Posts_readable of {
       observation : posts_source_observation;
+      rows : post Board_row_index.t;
+      (** What [observation]'s file says about each post. Only a file that
+          loaded completely has it. *)
       diagnostics : posts_source_diagnostic list;
     }
   | Posts_refused of {
@@ -761,6 +763,7 @@ type posts_source_read =
   | Posts_complete of {
       observation : posts_source_observation;
       posts : post list;
+      rows : post Board_row_index.t;
       diagnostics : posts_source_diagnostic list;
       entries : Source_file.entries;
     }
@@ -848,6 +851,8 @@ type comments_recovery_receipt = {
 
 type comments_publication = {
   observation : comments_source_observation;
+  rows : comment Board_row_index.t;
+  (** What [observation]'s file says about each comment. *)
   diagnostics : comments_source_diagnostic list;
 }
 (** The actual successful append receipt, retained before model publication.
@@ -1076,8 +1081,8 @@ type deletion_progress =
   | Sources_written
 (** Sources_uncertain retains an unknown source effect and requires fresh-store
     recovery. Same-store reload and ordinary flush do not replay that effect.
-    Sources_written means all sources selected by the recorded operation have
-    known durable receipts: four for a post, Posts and Policy for a sub-board. *)
+    Sources_written means no file still holds a row the recorded operation
+    removed: every file that did has a known durable rewrite. *)
 
 type deletion_work = {
   decision_receipt : deletion_receipt;
@@ -1188,9 +1193,25 @@ type votes_source_state =
     until model publication is acknowledged. Unknown writes and unfinished
     publication require a fresh store; an ordinary reload cannot clear them. *)
 
+module Rewrites : sig
+  type file = Posts | Comments | Votes | Reactions | Sub_boards
+  (** In the order a deletion rewrites them. *)
+
+  include Set.S with type elt = file
+end
+(** The files that hold a row that has to go: the row of something removed, or
+    one that a later row replaced. The next flush writes each of them again
+    from memory.
+
+    A new post, comment, vote or reaction is in its file before it is in
+    memory, so nothing waits here to be saved. What a vote or a comment changes
+    on its post (the counts, the time of the last activity) is not a reason to
+    write the post again: loading works it out from the votes and comments. *)
+
 type store = {
   (** Canonical posts observation/refusal/uncertainty, owned by persist_mutex.
-      Successful loads and writes advance it; dirty cards need not equal its bytes. *)
+      Successful loads and writes advance it. A post in memory can be ahead of
+      its row in the counts and the activity time, which loading works out. *)
   mutable posts_source : posts_source_state;
   posts_source_io : posts_source_io;
   (** Comments' source, uncertainty and unfinished model publication are owned
@@ -1215,8 +1236,8 @@ type store = {
   posts : (string, post) Hashtbl.t;
   comments : (string, comment) Hashtbl.t;
   vote_log : (string, vote_direction * float) Hashtbl.t;
-  (** #10086: value carries [(direction, cast_ts)] so the rewriter
-      preserves the original cast time on every flush. *)
+  (** #10086: value carries [(direction, cast_ts)] so a rewrite of the
+      ledger preserves the original cast time. *)
   post_count : int ref;
   mutable last_sweep : float;
   mutex : Eio.Mutex.t;
@@ -1234,11 +1255,8 @@ type store = {
   (** post_id -> comment_id list. *)
   reactions : (string, reaction) Hashtbl.t;
   (** Unique reactions keyed by target type, target id, user id, and emoji. *)
-  mutable dirty_posts : bool;
-  mutable dirty_comments : bool;
+  mutable rewrites_due : Rewrites.t;
   mutable deletion_state : deletion_state;
-  dirty_post_ids : (string, unit) Hashtbl.t;
-  dirty_comment_ids : (string, unit) Hashtbl.t;
   mutable last_flush : float;
   flusher_inbox : flusher_msg Eio.Stream.t;
   flusher_inbox_capacity : int;

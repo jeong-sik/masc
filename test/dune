@@ -2779,6 +2779,7 @@
 (include stanzas/test_fs_compat_snapshot_guard.inc)
 (include stanzas/test_board_sub_boards_source.inc)
 (include stanzas/test_board_votes_source.inc)
+(include stanzas/test_board_rewrites.inc)
 (include stanzas/test_board_reactions_source.inc)
 (include stanzas/test_board_posts_preflight.inc)
 

@@ -3,7 +3,6 @@ open Board_core_persist
 open Result.Syntax
 
 module Source = Board_deletion_source
-module Batch = Board_snapshot_batch
 module String_set = Set_util.StringSet
 module String_map = Set_util.StringMap
 
@@ -50,9 +49,10 @@ let require_sources store = function
     let* () = require_posts_source_readable store in
     Board_sub_boards_source.require_readable store
 
-let selection = function
-  | Delete_post _ -> Batch.for_delete
-  | Delete_sub_board _ -> Batch.for_sub_board_delete
+(* Every file an operation can take rows from. *)
+let files_of = function
+  | Delete_post _ -> Rewrites.(of_list [ Posts; Comments; Votes; Reactions ])
+  | Delete_sub_board _ -> Rewrites.(of_list [ Posts; Sub_boards ])
 
 let policy_observation store = match store.sub_boards_source with
   | Policy_readable observation -> Ok observation
@@ -80,53 +80,26 @@ let policy_jsonl store =
   filter_policy_snapshot observation.policy_snapshot ~keep:(fun id ->
     Hashtbl.mem store.sub_boards (Sub_board_id.to_string id))
 
-let reactions_jsonl store =
-  let buffer = Buffer.create 4096 in
-  Hashtbl.iter (fun _ (reaction : reaction) ->
-    Buffer.add_string buffer (Yojson.Safe.to_string (Board_core_json.reaction_to_yojson reaction));
-    Buffer.add_char buffer '\n') store.reactions;
-  Buffer.contents buffer
+let rewrite_policy store =
+  let* bytes = with_lock store (fun () -> policy_jsonl store) in
+  let outcome = Board_sub_boards_source.rewrite store bytes in
+  let result = match outcome with
+    | Board_sub_boards_source.Written { publication; _ } ->
+      Board_sub_boards_source.acknowledge_publication store publication
+    | Not_written _ | Unknown _ -> Error (Io_error "Board data is unavailable.") in
+  Board_sub_boards_source.finish_write outcome result
 
-let capture store selection =
-  let* batch = Batch.capture selection
-    ~posts:(fun () -> capture_posts_snapshot store)
-    ~comments:(fun () -> capture_comments_snapshot store)
-    ~votes:(fun () -> Board_voting.vote_log_jsonl store)
-    ~reactions:(fun () -> reactions_jsonl store)
-    ~policy:(fun () -> policy_jsonl store) in
-  if Batch.includes selection Batch.Posts then (
-    Hashtbl.clear store.dirty_post_ids;
-    store.dirty_posts <- false);
-  if Batch.includes selection Batch.Comments then (
-    Hashtbl.clear store.dirty_comment_ids;
-    store.dirty_comments <- false);
-  store.last_flush <- Time_compat.now ();
-  Ok batch
-
-let write_snapshot store = function
-  | Batch.Posts_payload snapshot -> finish_posts_write (save_posts_snapshot store snapshot)
-  | Batch.Comments_payload snapshot -> save_comments_snapshot store snapshot
-  | Batch.Votes_payload bytes ->
+let rewrite_file store (file : Rewrites.file) = settle_rewrite store file (fun () -> match file with
+  | Posts -> rewrite_posts store
+  | Comments -> rewrite_comments store
+  | Votes ->
     let* () = Board_votes_source.require_readable store in
-    Board_voting.save_vote_log_jsonl store bytes
-  | Batch.Reactions_payload bytes ->
+    Board_voting.save_vote_log_jsonl store
+      (with_lock store (fun () -> Board_voting.vote_log_jsonl store))
+  | Reactions ->
     let* () = Board_reactions_source.require_readable store in
-    save_reactions_jsonl_result store bytes
-  | Batch.Policy_payload bytes ->
-    let outcome = Board_sub_boards_source.rewrite store bytes in
-    let result = match outcome with
-      | Board_sub_boards_source.Written { publication; _ } ->
-        Board_sub_boards_source.acknowledge_publication store publication
-      | Not_written _ | Unknown _ -> Error (Io_error "Board data is unavailable.") in
-    Board_sub_boards_source.finish_write outcome result
-
-let remark store = function
-  | Batch.Retry_posts ->
-    store.dirty_posts <- true;
-    Hashtbl.iter (fun id _ -> Hashtbl.replace store.dirty_post_ids id ()) store.posts
-  | Batch.Retry_comments ->
-    store.dirty_comments <- true;
-    Hashtbl.iter (fun id _ -> Hashtbl.replace store.dirty_comment_ids id ()) store.comments
+    save_reactions_jsonl_result store (with_lock store (fun () -> reactions_jsonl_unlocked store))
+  | Sub_boards -> rewrite_policy store)
 
 let authorize ~authorization (post : post) = match authorization with
   | Operator_deletion -> Ok ()
@@ -137,10 +110,6 @@ let authorize ~authorization (post : post) = match authorization with
   | Cleanup_deletion { reader; conditions = _ } ->
     if Board_access.can_read ~reader post then Ok ()
     else Error (Post_not_found (Post_id.to_string post.id))
-
-let posts_in_snapshot = Board_posts_rows.all_in_snapshot
-
-let parent_in_snapshot = Board_posts_rows.latest
 
 let policy_in_snapshot (snapshot : Fs_compat.private_jsonl_snapshot) =
   let rec rows by_id by_slug = function
@@ -156,8 +125,6 @@ let policy_in_snapshot (snapshot : Fs_compat.private_jsonl_snapshot) =
              rows (String_map.add id board by_id) (String_map.add board.slug id by_slug) remaining)
         | exception Yojson.Json_error _ -> Error (Io_error "Board data is unavailable.") in
   rows String_map.empty String_map.empty (Board_posts_rows.content_lines snapshot.content)
-
-let children_in_snapshot = Board_comments_source.children_in_snapshot
 
 let has_post_votes ~post_id (snapshot : Fs_compat.private_jsonl_snapshot) =
   let rec rows found = function
@@ -200,30 +167,34 @@ let stage store ~authorization pid =
   | None -> Error (Post_not_found post_id)
   | Some post ->
     let* () = authorize ~authorization post in
-    let* observation = match store.posts_source with
-      | Posts_readable { observation; _ } -> Ok observation
+    let* observation, posts = match store.posts_source with
+      | Posts_readable { observation; rows; _ } -> Ok (observation, rows)
       | Posts_unobserved | Posts_refused _ | Posts_unsettled _ ->
         Error (Io_error "Board data is unavailable.") in
-    let* source_parent = parent_in_snapshot ~post_id observation.snapshot in
+    let* source_parent =
+      Option.to_result ~none:(Post_not_found post_id) (Board_row_index.find post_id posts) in
     let* () = authorize ~authorization source_parent in
-    let* comments = match store.comments_source with
-      | Comments_readable { observation; _ } -> Ok observation
+    let* comments, comment_rows = match store.comments_source with
+      | Comments_readable { observation; rows; _ } -> Ok (observation, rows)
       | Comments_unobserved | Comments_publishing _ | Comments_recovered _
       | Comments_refused _ | Comments_unsettled _ -> Error (Io_error "Board data is unavailable.") in
-    let* deleted_comments = children_in_snapshot ~post_id comments.snapshot in
+    let deleted_comments =
+      Board_row_index.fold (fun _ (comment : comment) children ->
+        if String.equal (Post_id.to_string comment.post_id) post_id then comment.id :: children
+        else children) comment_rows []
+      |> List.rev in
     let* votes = cleanup_admission store ~authorization ~post:source_parent ~children:deleted_comments in
     Ok ({ decision_id = Deletion_id.generate ();
       operation = Delete_post { deleted_post = pid; deleted_comments } }, observation, comments, votes)
 
 let stage_sub_board store ~authorization ~sub_board_id =
   let unavailable () = Error (Io_error "Board model and source must be reloaded before deleting a sub-board.") in
-  let* posts = match store.posts_source with
-    | Posts_readable { observation; _ } -> Ok observation
+  let* posts, source_posts = match store.posts_source with
+    | Posts_readable { observation; rows; _ } -> Ok (observation, rows)
     | Posts_unobserved | Posts_refused _ | Posts_unsettled _ -> unavailable () in
   let* policy = match store.sub_boards_source with
     | Policy_readable observation -> Ok observation
     | Policy_unobserved | Policy_publishing _ | Policy_refused _ | Policy_unsettled _ -> unavailable () in
-  let* source_posts = posts_in_snapshot posts.snapshot in
   let* boards, slugs = policy_in_snapshot policy.policy_snapshot in
   let* board = match String_map.find_opt sub_board_id boards with
     | Some board -> Ok board
@@ -236,10 +207,11 @@ let stage_sub_board store ~authorization ~sub_board_id =
     | Owner_sub_board_deletion owner ->
       if String.equal (Agent_id.to_string owner) (Agent_id.to_string board.owner) then Ok ()
       else Error (Unauthorized "Only the current owner can delete this sub-board.") in
-  (* Only vote/reply counters and their activity time are deferred projections.
-     A source-only settlement cannot lend a fresh cursor to an older model. *)
-  let coherent_posts = String_map.cardinal source_posts = Hashtbl.length store.posts
-    && String_map.for_all (fun id (canonical : post) ->
+  (* Only the vote and reply counts and the activity time they carry can be
+     ahead of a post's row. A source-only settlement cannot lend a fresh cursor
+     to an older model. *)
+  let coherent_posts = Board_row_index.cardinal source_posts = Hashtbl.length store.posts
+    && Board_row_index.for_all (fun id (canonical : post) ->
       match Hashtbl.find_opt store.posts id with
       | None -> false
       | Some cached ->
@@ -259,7 +231,7 @@ let stage_sub_board store ~authorization ~sub_board_id =
     let owns_slug = Option.equal String.equal (String_map.find_opt board.slug slugs)
       (Some (Sub_board_id.to_string board.id)) in
     let unlinked_posts = if owns_slug then
-      String_map.fold (fun _ (post : post) ids ->
+      Board_row_index.fold (fun _ (post : post) ids ->
         if Option.equal String.equal post.hearth (Some board.slug) then post.id :: ids else ids)
         source_posts [] |> List.rev
       else [] in
@@ -284,7 +256,10 @@ let apply_post store ~deleted_post ~deleted_comments =
        unindex_post_origin store post;
        unindex_hot_post store post;
        Hashtbl.remove store.posts post_id;
-       decr store.post_count);
+       decr store.post_count;
+       mark_rewrite store Rewrites.Posts);
+    if String_set.exists (Hashtbl.mem store.comments) comments then
+      mark_rewrite store Rewrites.Comments;
     String_set.iter (Hashtbl.remove store.comments) comments;
     (match Hashtbl.find_opt store.comments_by_post post_id with
      | None -> ()
@@ -293,8 +268,7 @@ let apply_post store ~deleted_post ~deleted_comments =
        match remaining with
        | [] -> Hashtbl.remove store.comments_by_post post_id
        | _ :: _ -> Hashtbl.replace store.comments_by_post post_id remaining);
-    ignore (Board_content_removal.remove_dependents store
-              { posts = String_set.singleton post_id; comments });
+    ignore (remove_dependents store { posts = String_set.singleton post_id; comments } : int * int);
     invalidate_post_caches store;
     invalidate_comment_caches store;
     Ok ())
@@ -310,6 +284,7 @@ let apply_sub_board store ~deleted_sub_board ~deleted_slug ~unlinked_posts =
     not (String.equal (Sub_board_id.to_string candidate) id)) in
   let* _, remaining_slugs = policy_in_snapshot
       { policy.policy_snapshot with content = Fs_compat.Private_jsonl_content.of_read remaining_bytes } in
+  if Hashtbl.mem store.sub_boards id then mark_rewrite store Rewrites.Sub_boards;
   Hashtbl.remove store.sub_boards id;
   Hashtbl.clear store.sub_boards_by_slug;
   String_map.iter (fun slug owner -> Hashtbl.replace store.sub_boards_by_slug slug owner) remaining_slugs;
@@ -317,7 +292,8 @@ let apply_sub_board store ~deleted_sub_board ~deleted_slug ~unlinked_posts =
     let key = Post_id.to_string pid in
     match Hashtbl.find_opt store.posts key with
     | Some post when Option.equal String.equal post.hearth (Some deleted_slug) ->
-      Hashtbl.replace store.posts key { post with hearth = None }
+      Hashtbl.replace store.posts key { post with hearth = None };
+      mark_rewrite store Rewrites.Posts
     | Some _ | None -> ()) unlinked_posts;
   invalidate_post_caches store;
   Ok ()
@@ -355,24 +331,38 @@ let retire store work =
       Ok (Deletion_persistence_pending pending_detail) in
   Source.finish outcome result
 
-let persist_applied store work batch =
-  let outcome = Batch.persist batch ~write:(write_snapshot store) in
-  let retries = Batch.retries outcome in
-  let uncertain = source_effect_uncertain store work.decision_receipt.decision.operation in
-  let next = { work with deletion_progress = Sources_written } in
-  with_lock store (fun () ->
-    List.iter (remark store) retries;
-    match retries with
-    | [] -> store.deletion_state <- Deletion_pending next
-    | _ :: _ ->
-      if uncertain then store.deletion_state <- Deletion_pending {
-        work with deletion_progress = Sources_uncertain } );
-  (* Preserve every selected known write before a reserved cleanup escapes.
-     Retirement IO must not occur in that interrupted settlement. *)
-  Batch.finish_settlement outcome;
-  match retries with
-  | [] -> retire store next
-  | _ :: _ -> Ok (Deletion_persistence_pending pending_detail)
+(* What the files still hold says how far the deletion got: every file it took
+   rows from is marked until it is rewritten. *)
+let settle_progress store work =
+  let operation = work.decision_receipt.decision.operation in
+  let deletion_progress =
+    if Rewrites.disjoint (files_of operation) store.rewrites_due then Sources_written
+    else if source_effect_uncertain store operation then Sources_uncertain
+    else Model_applied in
+  let next = { work with deletion_progress } in
+  with_lock store (fun () -> store.deletion_state <- Deletion_pending next);
+  next
+
+(* In order, and none after a failure. What is left stays marked for the next
+   flush. *)
+let persist_applied store work =
+  let due = Rewrites.inter (files_of work.decision_receipt.decision.operation) store.rewrites_due in
+  match
+    List.fold_left (fun written file -> Result.bind written (fun () -> rewrite_file store file))
+      (Ok ()) (Rewrites.elements due)
+  with
+  | exception (Board_posts_source.Reserved_settlement _ as carrier) ->
+    (* Record every known write before the reserved cause escapes. The decision
+       is not retired in that interrupted settlement. *)
+    let backtrace = Printexc.get_raw_backtrace () in
+    ignore (settle_progress store work : deletion_work);
+    Printexc.raise_with_backtrace carrier backtrace
+  | Ok () | Error _ ->
+    let work = settle_progress store work in
+    match work.deletion_progress with
+    | Sources_written -> retire store work
+    | Decision_recorded | Model_applied | Sources_uncertain ->
+      Ok (Deletion_persistence_pending pending_detail)
 
 let project store work action =
   try with_lock store action with exception_ ->
@@ -381,38 +371,30 @@ let project store work action =
       receipt = work.decision_receipt; exception_; backtrace };
     Printexc.raise_with_backtrace exception_ backtrace
 
-let resume store work = match work.deletion_progress with
+let resume store work =
+  let decision = work.decision_receipt.decision in
+  match work.deletion_progress with
   | Sources_written -> retire store work
   | Sources_uncertain -> Ok (Deletion_persistence_pending pending_detail)
-  | Decision_recorded | Model_applied ->
-    match require_sources store work.decision_receipt.decision.operation with
-    | Error _ ->
-      (match work.deletion_progress with
-       | Decision_recorded -> Ok (Deletion_decision_pending pending_detail)
-       | Model_applied | Sources_uncertain | Sources_written -> Ok (Deletion_persistence_pending pending_detail))
+  | Model_applied ->
+    (match require_sources store decision.operation with
+     | Error _ -> Ok (Deletion_persistence_pending pending_detail)
+     | Ok () -> persist_applied store work)
+  | Decision_recorded ->
+    match require_sources store decision.operation with
+    | Error _ -> Ok (Deletion_decision_pending pending_detail)
     | Ok () ->
-      let staged = project store work (fun () ->
-        let* () = match work.deletion_progress with
-          | Decision_recorded -> apply store work.decision_receipt.decision
-          | Model_applied | Sources_uncertain | Sources_written -> Ok () in
-        let applied = { work with deletion_progress = Model_applied } in
+      let applied = { work with deletion_progress = Model_applied } in
+      match project store work (fun () ->
+        let* () = apply store decision in
         store.deletion_state <- Deletion_pending applied;
-        let* batch = capture store (selection work.decision_receipt.decision.operation) in
-        Ok (applied, batch)) in
-      match staged with
+        Ok ()) with
+      | Ok () -> persist_applied store applied
       | Error error ->
-        (match store.deletion_state with
-         | Deletion_pending current ->
-           store.deletion_state <- Deletion_pending { current with
-             deletion_last_failure = Some (Deletion_projection_rejected error) };
-           (match current.deletion_progress with
-            | Decision_recorded -> Ok (Deletion_decision_pending pending_detail)
-            | Model_applied | Sources_uncertain | Sources_written ->
-              Ok (Deletion_persistence_pending pending_detail))
-         | Deletion_unobserved | Deletion_readable _ | Deletion_unsettled _
-         | Deletion_refused _ | Deletion_projection_failed _ ->
-           Ok (Deletion_decision_pending pending_detail))
-      | Ok (applied, batch) -> persist_applied store applied batch
+        with_lock store (fun () ->
+          store.deletion_state <- Deletion_pending { work with
+            deletion_last_failure = Some (Deletion_projection_rejected error) });
+        Ok (Deletion_decision_pending pending_detail)
 
 let delete_post store ~authorization ~post_id =
   let* pid = Post_id.of_string post_id in
@@ -471,37 +453,28 @@ let recover_on_initialize store =
       | Deletion_unobserved | Deletion_readable _ | Deletion_unsettled _
       | Deletion_refused _ | Deletion_projection_failed _ -> Error (Io_error pending_detail))
 
-let flush_independent store =
-  let* () = Source.require_empty store in
-  let* batch = with_lock store (fun () ->
-    capture store (Batch.for_flush ~dirty_posts:store.dirty_posts ~dirty_comments:store.dirty_comments
-      ~votes_readable:(Result.is_ok (Board_votes_source.require_readable store))
-      ~reactions_readable:(Result.is_ok (Board_reactions_source.require_readable store)))) in
-  let outcome = Batch.persist batch ~write:(fun content ->
-    let result = write_snapshot store content in
-    (match result with
-     | Ok () -> ()
-     | Error _ -> with_lock store (fun () -> remark store (Batch.retry_for_kind (Batch.kind_of_payload content))));
-    result) in
-  with_lock store (fun () -> List.iter (remark store) (Batch.retries outcome));
-  Batch.finish_settlement outcome;
-  match Batch.errors outcome with [] -> Ok () | error :: _ -> Error error
+(* Every file that is due, also after one fails. The first error is the answer. *)
+let rewrite_due store =
+  if Rewrites.is_empty store.rewrites_due then Ok ()
+  else
+    let* () = Source.require_empty store in
+    List.fold_left (fun result file ->
+      match result, rewrite_file store file with
+      | Ok (), next -> next
+      | (Error _ as first), (Ok () | Error _) -> first)
+      (Ok ()) (Rewrites.elements store.rewrites_due)
 
 let flush_dirty store =
   with_persist_lock store (fun () ->
-    let flush_current () =
-      let dirty = with_lock store (fun () -> store.dirty_posts || store.dirty_comments) in
-      if dirty then flush_independent store else Ok () in
     let result = match store.deletion_state with
       | Deletion_pending work ->
         let* outcome = resume store work in
         (match outcome with
-         | Durable_deletion -> flush_current ()
+         | Durable_deletion -> rewrite_due store
          | Deletion_decision_pending _ | Deletion_persistence_pending _ -> Error (Io_error pending_detail))
       | Deletion_unsettled _ | Deletion_refused _ | Deletion_projection_failed _
       | Deletion_readable { plan = Some _; _ } -> Error (Io_error pending_detail)
-      | Deletion_unobserved | Deletion_readable { plan = None; _ } ->
-        flush_current () in
+      | Deletion_unobserved | Deletion_readable { plan = None; _ } -> rewrite_due store in
     match result with
     | Ok () -> ()
     | Error error -> record_persist_error ~where:"flush-deletion" (show_board_error error))

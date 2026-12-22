@@ -66,8 +66,8 @@ let vote_log_jsonl store =
     store.vote_log;
   Buffer.contents buf
 
-(* The captured deletion/flush model is already installed under this same
-   persistence interval. Acknowledge only the exact successful file receipt. *)
+(* The rewrite copied the installed model in this persistence interval.
+   Acknowledge only the exact successful file receipt. *)
 let save_vote_log_jsonl store content : (unit, board_error) Result.t =
   publish_vote_write store (Board_votes_source.rewrite store content) (fun () -> Ok ())
 
@@ -86,7 +86,7 @@ type 'a content = {
   missing : string -> board_error;
   author : 'a -> Agent_id.t;
   publish : store -> string -> 'a -> Board_vote_transition.t -> ts:float -> int;
-  changed : store -> string -> unit;
+  changed : store -> unit;
 }
 
 let posts : post content =
@@ -109,7 +109,7 @@ let posts : post content =
       Hashtbl.replace store.posts id updated;
       reindex_hot_post store ~previous:post ~updated;
       votes_up - votes_down)
-  ; changed = (fun store id -> mark_dirty_post store id; invalidate_post_caches store)
+  ; changed = invalidate_post_caches
   }
 
 let comments : comment content =
@@ -127,7 +127,7 @@ let comments : comment content =
       in
       Hashtbl.replace store.comments id { comment with votes_up; votes_down };
       votes_up - votes_down)
-  ; changed = (fun store id -> mark_dirty_comment store id; invalidate_comment_caches store)
+  ; changed = invalidate_comment_caches
   }
 
 let[@inline] with_vote store content ~voter ~id f =
@@ -278,8 +278,10 @@ let cast store content ~reader ~voter ~id ~direction =
     | Ok (_, Board_vote_transition.Already_cast) -> Error (duplicate ())
     | Ok (row, Board_vote_transition.Cast transition) ->
       let score = content.publish store key row transition ~ts in
+      (* The ledger keeps one row for each vote: the one this replaces has to go. *)
+      if Hashtbl.mem store.vote_log vote_key then mark_rewrite store Rewrites.Votes;
       Hashtbl.replace store.vote_log vote_key (direction, ts);
-      content.changed store key;
+      content.changed store;
       let parent = Hashtbl.find_opt store.posts (Post_id.to_string admission.post_id) in
       Ok { score; vote; direction; target_author = content.author row; parent }
 

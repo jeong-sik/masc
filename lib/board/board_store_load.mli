@@ -7,8 +7,9 @@ val load_persisted_comments : Board_types.store -> (int, string * exn) result
 val load_persisted_votes : Board_types.store -> (int, string * exn) result
 (** Owns persistence and publishes the vote model under the state lock.
     A complete source replaces the ledger and recalculates counts; valid
-    orphan votes remain stored. Partial rows are display-only. Neither load
-    nor a normal write settles unknown effects or unfinished publication. *)
+    orphan votes remain stored. Partial rows are display-only; the counts then
+    follow the rows that could be read. Neither load nor a normal write settles
+    unknown effects or unfinished publication. *)
 val load_persisted_reactions : Board_types.store -> (int, string * exn) result
 
 (** Rebuild current reply counts and timestamp high-water marks after loading

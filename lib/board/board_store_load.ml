@@ -5,9 +5,8 @@ let load_persisted_comments = Board_votes_json.load_persisted_comments
 
 (** Recalculate reply_count for all posts based on actual comments, and
     restore each post's [updated_at] high-water mark from its comments'
-    [created_at]. This ensures data consistency after loading from disk:
-    the posts snapshot can predate comment WAL rows appended after the
-    last flush, so both the count and the timestamp are re-derived. *)
+    [created_at]. A post's row says what both were when that row was written,
+    and a new comment writes only its own row. *)
 let recalculate_reply_counts store =
   let stats = Hashtbl.create (max 16 (Hashtbl.length store.posts)) in
   Hashtbl.iter (fun _ (c : comment) ->
@@ -35,6 +34,7 @@ let recalculate_reply_counts store =
   if !changed then rebuild_hot_post_index store;
   Log.BoardLog.debug "recalculated reply_counts: %d total comments across posts" !total
 
+(** The same for the votes on posts and comments, from the vote ledger. *)
 let recalculate_vote_counts store =
   let post_votes = Hashtbl.create 256 in
   let comment_votes = Hashtbl.create 256 in
@@ -114,8 +114,15 @@ let load_votes_under_persistence store =
           | Source.Complete { rows; _ } ->
             Hashtbl.clear store.vote_log;
             install rows;
+            (* More rows than votes: a flip whose earlier row is not gone yet. *)
+            if Hashtbl.length store.vote_log < List.length rows then
+              Board_core_persist.mark_rewrite store Rewrites.Votes;
             recalculate_vote_counts store
-          | Source.Partial { rows; _ } -> install rows
+          | Source.Partial { rows; _ } ->
+            (* The posts' and comments' own rows do not follow their votes, so
+               the rows that could be read say more than they do. *)
+            install rows;
+            recalculate_vote_counts store
           | Source.Unavailable _ -> ());
         Source.publish_read store outcome;
         outcome

@@ -40,11 +40,9 @@ let summaries store (parent : Board.post) user =
   require (Board.list_reactions store ~target_type:Board.Reaction_post
     ~target_id:(Board.Post_id.to_string parent.id) ~user_id:user ())
 
-let dirty_through_vote store (parent : Board.post) =
-  ignore (require (Board.vote store ~reader:Masc_board_handlers.Board_access.Operator ~voter:"compaction-trigger"
-    ~post_id:(Board.Post_id.to_string parent.id) ~direction:Board.Up));
-  Alcotest.(check bool) "a real accepted vote schedules post compaction" true
-    store.Board.dirty_posts
+(* The next flush writes the reactions file again, as after a removal. *)
+let rewrite_at_next_flush store =
+  store.Board.rewrites_due <- Board.Rewrites.singleton Reactions
 
 let reaction_cursor store =
   match store.Board.reactions_source with
@@ -206,7 +204,7 @@ let test_stale_flush_preserves_accepted_reaction base_path =
   let stale = fresh_store base_path in
   let parent = post stale "a stale ordinary flush cannot compact away another reaction" in
   ignore (require (toggle stale parent "first-reactor" "👍"));
-  dirty_through_vote stale parent;
+  rewrite_at_next_flush stale;
   let other = fresh_store base_path in
   ignore (require (toggle other parent "foreign-reactor" "🔥"));
   let path = Board.reactions_path stale in
@@ -242,8 +240,7 @@ let test_valid_orphan_survives_compaction base_path =
   let loaded = fresh_store base_path in
   Alcotest.(check int) "a missing target does not invalidate a valid row" 1
     (require (Board.reload_reactions loaded));
-  let parent = post loaded "actual dirty work selects orphan-preserving compaction" in
-  dirty_through_vote loaded parent;
+  rewrite_at_next_flush loaded;
   let before = reaction_cursor loaded in
   Board.flush_dirty loaded;
   Alcotest.(check bool) "the real reaction rewrite published a fresh file receipt" false
@@ -333,6 +330,7 @@ let test_partial_source_is_not_empty_wire_state base_path =
    | Error error -> Alcotest.(check bool) "the shared HTTP result is a storage failure" true
        (Http.error_status error = `Internal_server_error));
   require_io_error (toggle partial parent "refused-reactor" "🔥");
+  rewrite_at_next_flush partial;
   Board.flush_dirty partial;
   Alcotest.(check string) "reload, toggle and flush retain the damaged source" damaged
     (Fs_compat.load_file path)
@@ -371,6 +369,7 @@ let test_unknown_rewrite_retains_exact_bytes_without_replay base_path =
     ~target_id:(Board.Post_id.to_string parent.id) ());
   require_io_error (Board.reload_reactions store);
   require_io_error (toggle store parent "not-replayed" "🔥");
+  rewrite_at_next_flush store;
   Board.flush_dirty store;
   Alcotest.(check int) "ordinary operations perform no reaction IO replay" before !calls;
   check_retained ();

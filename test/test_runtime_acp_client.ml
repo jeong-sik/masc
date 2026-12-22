@@ -9368,7 +9368,7 @@ let with_xdg_data_home dir f = with_variable "XDG_DATA_HOME" dir f
 (* One prompt to the mock host. Returns the prompt result and the sessions
    directory under the Keeper HOME the host was given. The server's own
    XDG_DATA_HOME names another folder, which the host must not use. *)
-let run_muse_prompt ?prior_context_used ~writes_journal ~sends_occupancy () =
+let run_muse_prompt ?prior_context_used ?(pooled = false) ~writes_journal ~sends_occupancy () =
   let tmp = Filename.temp_dir ~perms:0o700 "acp-muse-usage-" "" in
   let mock_script = Filename.concat tmp "mock_muse.py" in
   let data_home = Filename.concat tmp "server-data" in
@@ -9402,7 +9402,15 @@ let run_muse_prompt ?prior_context_used ~writes_journal ~sends_occupancy () =
             | Ok c -> c
             | Error err -> failf "start failed: %s" (Runtime_acp_client.error_to_string err)
           in
-          Fun.protect ~finally:(fun () -> Runtime_acp_client.close client) (fun () ->
+          if pooled
+          then
+            Domain_pool_ref.set
+              (Domain_pool.create ~sw ~domain_count:1 (Eio.Stdenv.domain_mgr env));
+          let finally () =
+            Domain_pool_ref.clear_for_tests ();
+            Runtime_acp_client.close client
+          in
+          Fun.protect ~finally (fun () ->
             let session =
               match Runtime_acp_client.new_session client ~cwd:tmp () with
               | Ok s -> s
@@ -9686,6 +9694,36 @@ let test_muse_prompt_reads_its_token_counts_from_the_host_journal () =
     normalized.Runtime_acp_client.input_tokens;
   check int "normalized cache read" 23156
     normalized.Runtime_acp_client.cache_read_input_tokens
+;;
+
+(* How many jobs of [name] the pool has run, as /health reports them under
+   [pool_wait]. *)
+let pool_jobs name =
+  let open Yojson.Safe.Util in
+  Pool_wait.to_json ()
+  |> member (Pool_lane.to_string Pool_lane.Background)
+  |> member "by_name"
+  |> to_list
+  |> List.fold_left
+       (fun total job ->
+          if String.ends_with ~suffix:name (job |> member "name" |> to_string)
+          then total + (job |> member "count" |> to_int)
+          else total)
+       0
+;;
+
+let test_muse_prompt_reads_its_journal_on_the_pool () =
+  let marks () = pool_jobs "Runtime_acp_client.mark_usage_journal" in
+  let reads () = pool_jobs "Runtime_acp_client.usage_of_answered_prompt" in
+  let marks_before = marks () in
+  let reads_before = reads () in
+  let result, _ =
+    run_muse_prompt ~pooled:true ~writes_journal:true ~sends_occupancy:true ()
+  in
+  check int "the journal was marked on the pool" 1 (marks () - marks_before);
+  check int "and read on the pool" 1 (reads () - reads_before);
+  check int "the counts are the journal's" (46670 + 12628)
+    result.Runtime_acp_client.usage.Runtime_acp_client.input_tokens
 ;;
 
 let test_muse_prompt_without_occupancy_counts_the_session_from_its_journal () =
@@ -10123,6 +10161,8 @@ let () =
     ; ( "muse_usage_journal"
       , [ test_case "prompt reads its token counts from the host journal" `Quick
             test_muse_prompt_reads_its_token_counts_from_the_host_journal
+        ; test_case "with a pool in the process the journal is read on it" `Quick
+            test_muse_prompt_reads_its_journal_on_the_pool
         ; test_case "prompt without occupancy counts the session from its journal" `Quick
             test_muse_prompt_without_occupancy_counts_the_session_from_its_journal
         ; test_case "prompt without a journal keeps the reply and says why" `Quick

@@ -175,7 +175,10 @@ val mark : root -> session_id:string -> (mark, error) result
 
     An observer's journal that cannot be read, that does not exist, or that
     links observers of its own gives an {!Observer_journal} error for the whole
-    turn: the prompt's own counts are not returned either. *)
+    turn: the prompt's own counts are not returned either.
+
+    It reads and decodes on the calling domain, so a server calls it from the
+    pool. *)
 val read_turn : mark -> (turn, error) result
 
 (** [last_request root ~session_id] searches the journal's complete records

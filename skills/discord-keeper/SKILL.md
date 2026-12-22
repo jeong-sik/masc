@@ -41,7 +41,14 @@ description: "Answer on Discord with Keeper choices, buttons, selection menus, f
 
 - 생성한 이미지와 음성은 일반 답에 첨부할 수 있다. 입력으로 받은 파일, 화면 캡처, 과거 자료는 공유 요청과 대상 대화를 확인한 뒤 읽을 수 있는 `attachment_ids`를 명시한다. 샌드박스 파일은 `keeper_artifact_transfer`에 `action = "attach"`를 주어 얻은 ID를 쓴다.
 - `keeper_surface_post`에 `surface = "discord"`를 주고 원래 대화에 답하면 채널 ID를 생략할 수 있다. 멘션은 대화에서 확인한 사용자 ID를 `mention_user_ids`에 넣는다. 게시에 성공하면 턴은 끝난다.
+- 음성 파일을 만들 때 `keeper_voice_clip`의 `message`에 짧은 문장을 넣는다. `synthesized` 결과의 `attachment_id`를 사용한다. `keeper_voice_speak`는 운영자가 호스트에서 들어야 할 때만 쓴다.
 - 파일과 차트를 더해 한 메시지에 10개까지다. 음성 메시지는 오디오 파일 하나에 `as_voice_message = true`를 사용한다. 음성을 다른 이미지와 함께 보내려면 일반 파일로 첨부한다.
 - 서명된 첨부 링크나 로컬 미디어 경로를 대화에 복사하지 않는다. 파일은 보관된 ID로 참조한다. 도구 인자, 장애 원문, 계정 정보는 운영 화면에 남긴다.
+
+## 전송 확인
+
+- 계정, 채널 연결 또는 스레드의 부모가 바뀌면 보류 중이던 전송이 중단될 수 있다. 채널 이름이 비슷해도 다른 곳으로 보내지 않는다.
+- `waiting_for_approval`일 때 추가로 전송하지 않는다. 본문만 올라갔거나 응답이 끊겼다면 원래 메시지와 영수증을 대조한다. 확인되지 않은 파일을 이미 보냈다고 말하지 않는다.
+- 실행 여부가 불분명하면 결과를 먼저 확인한다. 이미 수행한 동작을 반복하지 않는다. 새 대화로 넘어갈 때는 사용자가 알아야 하는 완료 내역과 다음 선택지만 정리한다.
 
 [컴포넌트](https://docs.discord.com/developers/components/reference) · [상호작용](https://docs.discord.com/developers/interactions/receiving-and-responding) · [메시지와 파일](https://docs.discord.com/developers/resources/message)

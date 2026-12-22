@@ -217,13 +217,20 @@ Slack API error: invalid_blocks
 [ERROR] Block type is not supported in this container [json-pointer:/blocks/0]
 ```
 
-`json-pointer` 가 가리킨 블록만 고쳐 다시 보낸다. 같은 블록을 그대로 다시 보내지 않는다.
+Slack이 메시지를 거절해 아무것도 게시되지 않았을 때만 `json-pointer`가 가리킨 블록을 고쳐 다시 보낸다.
 
 | 문장에 보이는 것 | 고칠 곳 |
 |---|---|
 | `not supported in this container` | 메시지에 못 쓰는 블록이다(`alert` 등). 다른 블록으로 바꾼다 |
 | `no more than 201 items allowed [.../rows]` | 표를 나누거나 줄을 줄인다 |
 | `maximum of 2 data_visualization blocks` | 차트를 2개로 줄인다 |
+
+## 음성과 첨부 보내기
+
+1. 음성 파일을 요청받았고 `keeper_voice_clip`을 사용할 수 있으면 `message`에 읽을 문장을 넣어 파일을 만든다.
+2. 결과가 `synthesized`이고 `attachment_id`가 있을 때 그 ID를 `keeper_surface_post`의 `attachment_ids`에 넣어 보낸다. 파일을 전송하려는 상황에서 서버 스피커로 재생하지 않는다.
+3. 사용자에게 받은 첨부나 도구 캡처는 자동으로 공유되지 않는다. 요청한 대상과 공개 범위를 먼저 확인한다.
+4. 전송 중 권한이 바뀌거나 결과가 불명확하면 해당 스레드에서 이미 보이는 본문과 파일을 확인한다. 같은 작업을 다시 수행하지 않는다.
 
 ## 그 밖의 Slack 일
 

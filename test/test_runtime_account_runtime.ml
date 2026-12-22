@@ -7,20 +7,18 @@ let config =
     Runtime_toml.parse_string
       {|
 [runtime]
-default = "claude_code.claude-sonnet-5"
+default = "main"
 
 [providers.claude_code]
 display-name = "Claude Code"
 protocol = "claude-code"
 command = "/usr/bin/true"
 
-[models."claude-sonnet-5"]
-api-name = "claude-sonnet-5"
-max-context = 1000000
-tools-support = true
-streaming = true
+[runtime.orders.main]
+steps = [{ service = "claude-code", model = "claude-sonnet-5" }]
 
-[claude_code."claude-sonnet-5"]
+[runtime.services.claude-code.models.claude-sonnet-5]
+max-context = 1000000
 |}
   with
   | Ok config -> config
@@ -166,24 +164,22 @@ let a_workspace_spare_stays_out_of_the_account () =
       Runtime_toml.parse_string
         {|
 [runtime]
-default = "claude_code.claude-sonnet-5"
+default = "main"
 spare = "reserve"
-
-[runtime.lanes.reserve]
-candidates = [ "claude_code.claude-sonnet-5" ]
 
 [providers.claude_code]
 display-name = "Claude Code"
 protocol = "claude-code"
 command = "/usr/bin/true"
 
-[models."claude-sonnet-5"]
-api-name = "claude-sonnet-5"
-max-context = 1000000
-tools-support = true
-streaming = true
+[runtime.orders.main]
+steps = [{ service = "claude-code", model = "claude-sonnet-5" }]
 
-[claude_code."claude-sonnet-5"]
+[runtime.orders.reserve]
+steps = [{ service = "claude-code", model = "claude-sonnet-5" }]
+
+[runtime.services.claude-code.models.claude-sonnet-5]
+max-context = 1000000
 |}
     with
     | Ok config -> config
@@ -212,7 +208,7 @@ let http_provider_template () =
       Runtime_toml.parse_string
         {|
 [runtime]
-default = "claude.claude-sonnet-5"
+default = "main"
 
 [providers.claude]
 display-name = "Anthropic API"
@@ -231,20 +227,21 @@ display-name = "Vertex Gemini"
 protocol = "vertex-gemini"
 endpoint = "https://us-central1-aiplatform.googleapis.com/v1/projects/p/locations/us-central1/publishers/google"
 
-[models."claude-sonnet-5"]
-api-name = "claude-sonnet-5"
+[runtime.orders.main]
+steps = [{ service = "claude", model = "claude-sonnet-5" }]
+
+[runtime.orders.gemini-2-5-pro]
+steps = [{ service = "vertex", model = "gemini-2.5-pro" }]
+
+[runtime.services.claude.models.claude-sonnet-5]
 max-context = 1000000
 tools-support = true
 streaming = true
 
-[models."gemini-2.5-pro"]
-api-name = "gemini-2.5-pro"
+[runtime.services.vertex.models."gemini-2.5-pro"]
 max-context = 1000000
 tools-support = true
 streaming = true
-
-[claude."claude-sonnet-5"]
-[vertex."gemini-2.5-pro"]
 |}
     with
     | Ok config -> config

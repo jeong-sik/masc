@@ -45,20 +45,18 @@ let write_raw path content =
 
 let runtime_toml =
   {|[runtime]
-default = "claude_code.claude-sonnet-5"
+default = "main"
 
 [providers.claude_code]
 display-name = "Claude Code"
 protocol = "claude-code"
 command = "claude"
 
-[models."claude-sonnet-5"]
-api-name = "claude-sonnet-5"
-max-context = 1000000
-tools-support = true
-streaming = true
+[runtime.orders.main]
+steps = [{ service = "claude-code", model = "claude-sonnet-5" }]
 
-[claude_code."claude-sonnet-5"]
+[runtime.services.claude-code.models.claude-sonnet-5]
+max-context = 1000000
 |}
 
 let calls_kind = function

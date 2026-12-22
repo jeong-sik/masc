@@ -85,7 +85,7 @@ command = "codex"
 let test_applied_key_is_retained () =
   with_home (fun home ->
     let path = Filename.concat home "runtime.toml" in
-    (* api-name points at a catalog model: the capability gate rejects
+    (* The step names a catalog model: the capability gate rejects
        configured runtimes whose model is absent from the AGENT_CORE
        catalog, so the fixture uses a provider-qualified embedded row (provider_name="deepseek",
        model_id="deepseek-v4-pro"): a named [providers] entry never falls
@@ -97,11 +97,10 @@ endpoint = "https://fixture.invalid/v1"
 [providers."deepseek".credentials]
 type = "inline"
 value = "previous-fixture-key"
-[models.chat]
-api-name = "deepseek-v4-pro"
-["deepseek".chat]
 [runtime]
-default = "deepseek.chat"
+default = "main"
+[runtime.orders.main]
+steps = [{ service = "deepseek", model = "deepseek-v4-pro" }]
 |} in
     Out_channel.with_open_bin path (fun out -> output_string out original);
     let expected = Runtime.config_source_revision_of_text original in
@@ -137,11 +136,10 @@ endpoint = "https://fixture.invalid/v1"
 [providers."deepseek".credentials]
 type = "inline"
 value = "current-fixture-key"
-[models.chat]
-api-name = "deepseek-v4-pro"
-["deepseek".chat]
 [runtime]
-default = "deepseek.chat"
+default = "main"
+[runtime.orders.main]
+steps = [{ service = "deepseek", model = "deepseek-v4-pro" }]
 |} in
     Out_channel.with_open_bin path (fun out -> output_string out current);
     let revision =

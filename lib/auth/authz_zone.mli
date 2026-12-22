@@ -354,7 +354,8 @@ val commit : t -> draft -> (committed, error) result
 (** Like {!commit}, with a final check of a condition outside the log.
     [guard] runs under both writer locks, after any previous settlement
     and just before this record's first write. It receives the state
-    preceding the record (including held revocations) and its commit time.
+    preceding the record (including held revocations) and the clock at
+    this final check, bounded below by the record timestamp.
     It may only read local state without blocking, yielding or taking locks.
     [Ok (Error reason)] preserves a refusal by the guard. Neither the intent
     nor the record was written. An outer [Error] is a zone error as in

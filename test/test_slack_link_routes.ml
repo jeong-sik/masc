@@ -423,7 +423,7 @@ let logout_before_link_write body () =
       (Authz_slack_link_state.links_of state.slack_links t.admin_id = []))
 ;;
 
-let expired_session_cannot_promote_an_existing_link () =
+let expired_session_cannot_promote_an_existing_link ~when_expired () =
   with_installation (fun t ->
     let keeper = get_ok (Engine_name.of_string "luna") in
     get_ok (Authz_keeper.register_operator t.zone ~author:Author.Local_operator keeper);
@@ -431,8 +431,16 @@ let expired_session_cannot_promote_an_existing_link () =
     let transaction = started ~body:{|{"keeper":"luna"}|} t t.admin in
     let trusted = get_ok (Z.read t.zone) in
     let session = get_ok (Bs.authenticate trusted ~now_ms:!(t.clock) t.admin) in
-    (* Advance only the writer clock, after all browser checks. *)
-    let now_ms () = session.expires_at_ms in
+    (* The record timestamp and the final guard can straddle expiry.
+       Only the writer clock advances. The browser checks have already run. *)
+    let record_time = ref true in
+    let now_ms () =
+      let drafting = !record_time in
+      record_time := false;
+      match when_expired with
+      | `Before_record -> session.expires_at_ms
+      | `Before_write -> if drafting then session.expires_at_ms - 1 else session.expires_at_ms
+    in
     let zone = get_ok (Z.open_at_start ~changes:None ~now_ms
         ~log_path:t.log_path ~store_path:t.store_path) in
     let draw () = Alcotest.fail "an existing link needs no new id" in
@@ -873,7 +881,9 @@ let () =
         ; Alcotest.test_case "logout before personal link record" `Quick
             (logout_before_link_write "{}")
         ; Alcotest.test_case "session expires before claiming a personal link" `Quick
-            expired_session_cannot_promote_an_existing_link
+            (expired_session_cannot_promote_an_existing_link ~when_expired:`Before_record)
+        ; Alcotest.test_case "session expires after preparing the owner record" `Quick
+            (expired_session_cannot_promote_an_existing_link ~when_expired:`Before_write)
         ; Alcotest.test_case "owner recovery after a workspace change" `Quick
             owner_recovery_preserves_the_original_workspace
         ; Alcotest.test_case "Keeper OAuth registration and replay" `Quick scoped_oauth_owns_only_the_requested_keeper

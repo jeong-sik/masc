@@ -38,7 +38,7 @@ from rig import (
     step_of,
 )
 from server import Refused
-from tasks import ask_a_keeper
+from tasks import TURN_TIMEOUT_S, ask_a_keeper, sent
 
 # --- The parts ---------------------------------------------------------------
 
@@ -80,16 +80,18 @@ def check(tools: Tools) -> None:
 
 
 def turn(tools: Tools) -> None:
-    """One message to a Keeper goes out as a real call."""
+    """A message to a Keeper goes out as real calls, past the accounts that rest or refuse."""
     with fresh(tools, "turn") as running:
-        body = {"name": "planner", "message": "Say hello.", "request_id": f"kmsg-{time.monotonic_ns()}"}
-        try:
-            for name, data in running.server.events("/api/v1/keepers/chat/stream", body, timeout=180):
+        for keeper in ("planner", "discord-host"):
+            say(f"  a message to {keeper}")
+            began = time.monotonic()
+            body = {"name": keeper, "message": "Say hello.", "request_id": f"kmsg-{time.monotonic_ns()}"}
+            for _, data in running.server.events("/api/v1/keepers/chat/stream", body, timeout=TURN_TIMEOUT_S):
                 kind = data.get("type") if isinstance(data, dict) else None
                 if kind not in ("TEXT_MESSAGE_CONTENT", None):
-                    say(f"  {name}: {json.dumps(data, ensure_ascii=False)[:420]}")
-        except Refused as refusal:
-            say(f"  the message was refused: {refusal}")
+                    say(f"  {time.monotonic() - began:6.1f} s {json.dumps(data, ensure_ascii=False)[:420]}")
+            for call in sent(running, "turn", 0):
+                say(f"    so far: {call}")
         print_calls(running)
         print_settings(settings(running.server))
         print_log_problems(running.server)

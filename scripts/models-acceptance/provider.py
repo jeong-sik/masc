@@ -27,6 +27,7 @@ MODELS = {
     "own": ("Inkling-2-Mini", "Inkling-2-Base"),
 }
 Says = Literal["answers", "busy", "refused"]
+Asked = Literal["models", "usage", "check", "job", "turn", "other"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -40,7 +41,7 @@ class Key:
 @dataclass(frozen=True, slots=True)
 class Call:
     at: float
-    asked: Literal["models", "usage", "check", "turn", "other"]
+    asked: Asked
     host: str
     path: str
     key: str
@@ -150,13 +151,14 @@ def tool_names(body: Mapping[str, object]) -> list[str]:
 
 
 def kind_of(path: str, body: Mapping[str, object] | None
-            ) -> Literal["models", "usage", "check", "turn", "other"]:
+            ) -> Asked:
     if path.endswith("/models"):
         return "models"
     if path.endswith(("/quota/limit", "/usages", "/v1/key", "/v1/credits")):
         return "usage"
     if body is not None and path.endswith("/chat/completions"):
-        return "check" if CHALLENGE_TOOL in tool_names(body) else "turn"
+        # A job wants its answer in a shape; the turn of a Keeper does not.
+        return "check" if CHALLENGE_TOOL in tool_names(body) else "job" if body.get("response_format") else "turn"
     return "other"
 
 

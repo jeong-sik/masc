@@ -17,6 +17,7 @@ import time
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 from provider import Key, Provider
 
@@ -58,6 +59,7 @@ steps = [
 max-context = 200000
 steps = [
   { service = "openrouter", model = "deepseek/deepseek-v4-flash" },
+  { service = "codex", model = "gpt-6.2-sol", effort = "low", accounts = ["codex-b"] },
   { service = "claude-code", model = "claude-opus-5-5", effort = "low" },
   { service = "studio-box", model = "Inkling-2-Mini" },
 ]
@@ -118,7 +120,7 @@ class World:
     def settings(self) -> Path:
         return self.base / ".masc/config/runtime.toml"
 
-    def cli_calls(self) -> tuple[dict[str, object], ...]:
+    def cli_calls(self) -> tuple[dict[str, Any], ...]:
         log = self.state / "cli.jsonl"
         if not log.exists():
             return ()
@@ -303,4 +305,6 @@ def server_environment(world: World, assets: Path) -> dict[str, str]:
             "HOME": str(world.home), "XDG_CONFIG_HOME": str(world.root / "xdg"),
             "TMPDIR": str(world.root / "tmp"), "TZ": "Asia/Seoul",
             "MASC_ASSETS_DIR": str(assets), "MASC_HOST": "127.0.0.1",
-            "MASC_KEEPER_AUTONOMOUS_ENABLED": "0", "MASC_OTEL_ENABLED": "0"}
+            # Off, no Keeper is brought up at the start, and a message to one waits for ever. These Keepers are
+            # on_demand: they take no turn of their own.
+            "MASC_KEEPER_AUTONOMOUS_ENABLED": "1", "MASC_OTEL_ENABLED": "0"}

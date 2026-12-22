@@ -13,7 +13,7 @@ import browser
 import tui_tasks
 from hands import Hand, seconds_of
 from rig import Running, Tools, fresh, print_calls, print_log_problems, say, settings
-from tasks import TASKS, Task, Verdict, Want, ask_everybody
+from tasks import TASKS, Task, Verdict, Want, meet_the_accounts
 
 type Perform = Callable[[Running, Task, Want], Hand]
 
@@ -84,7 +84,7 @@ def named_as_shown(running: Running, want: Want) -> Want:
 def do(tools: Tools, screen: str, at: int, task: Task, perform: Perform) -> Row:
     with fresh(tools, f"{screen}-{at:02d}-{task.id}") as running:
         if task.asked_first:
-            ask_everybody(running)
+            meet_the_accounts(running)
         hand = perform(running, task, named_as_shown(running, task.want))
         verdict = Verdict(False, hand.error) if hand.error else task.judge(running, task.want, hand)
         say(f"  {'ok  ' if verdict.ok else 'FAIL'} {task.title}: {hand.clicks} presses, {hand.fields} boxes "

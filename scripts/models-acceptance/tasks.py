@@ -8,6 +8,7 @@ is held against what the stand-ins did, not against the server's own answer.
 
 from __future__ import annotations
 
+import json
 import time
 import tomllib
 from collections.abc import Callable, Mapping, Sequence
@@ -15,11 +16,11 @@ from dataclasses import dataclass
 from typing import Any
 
 from hands import Hand
-from rig import Running, settings, step_of
+from rig import Running, say, settings, standing
 from world import KEEPERS
 
 type Want = Mapping[str, Any]
-TURN_TIMEOUT_S = 240
+TURN_TIMEOUT_S = 120
 CHECK_TIMEOUT_S = 240
 
 
@@ -37,7 +38,7 @@ class Task:
     title: str
     want: Want
     judge: Callable[[Running, Want, Hand], Verdict]
-    # Asks every account once before the task, so that the server knows who rests and who is refused.
+    # Two Keepers get a message before the task, so that the server knows who rests and who is refused.
     asked_first: bool = False
     writes: bool = True
 
@@ -83,6 +84,7 @@ def every_step(stored: Mapping[str, Any]) -> dict[str, dict[str, Any]]:
 class Sent:
     """One call that reached a stand-in, over HTTP or as a program that was started."""
 
+    at: float
     asked: str
     account: str
     model: str | None
@@ -93,16 +95,15 @@ class Sent:
         return f"{self.account} got {self.model} effort={self.effort} window={self.window}"
 
 
-def sent(running: Running) -> tuple[Sent, ...]:
-    from_programs = tuple(
-        Sent(asked=str(call["asked"]), account=str(call.get("email")), model=text(call.get("model")),
-             effort=text(call.get("effort")), window=text(call.get("window")))
-        for call in running.world.cli_calls() if call["asked"] in ("check", "turn"))
-    over_http = tuple(
-        Sent(asked=call.asked, account=call.key, model=call.model,
-             effort=text(call.sent.get("reasoning_effort")), window=None)
-        for call in running.world.provider.taken() if call.asked in ("check", "turn"))
-    return from_programs + over_http
+def sent(running: Running, asked: str, since: float) -> tuple[Sent, ...]:
+    """The calls of one kind since then, in the order they came."""
+    found = [Sent(at=call["at"], asked=str(call["asked"]), account=str(call.get("email")), model=text(call.get("model")),
+                  effort=text(call.get("effort")), window=text(call.get("window")))
+             for call in running.world.cli_calls()]
+    found += [Sent(at=call.at, asked=call.asked, account=call.key, model=call.model,
+                   effort=text(call.sent.get("reasoning_effort")), window=None)
+              for call in running.world.provider.taken()]
+    return tuple(sorted((call for call in found if call.asked == asked and call.at >= since), key=lambda call: call.at))
 
 
 def text(value: object) -> str | None:
@@ -111,34 +112,32 @@ def text(value: object) -> str | None:
 
 def ask_a_keeper(running: Running, keeper: str) -> tuple[Sent, ...]:
     """The calls that one message to a Keeper makes."""
-    before = sent(running)
+    began = time.time()
     body = {"name": keeper, "message": "Say hello.", "request_id": f"kmsg-{time.monotonic_ns()}"}
-    running.server.events("/api/v1/keepers/chat/stream", body, timeout=TURN_TIMEOUT_S)
-    return new_calls(before, sent(running), "turn")
-
-
-def new_calls(before: Sequence[Sent], after: Sequence[Sent], asked: str) -> tuple[Sent, ...]:
-    left = list(before)
-    fresh_ones: list[Sent] = []
-    for call in after:
-        if call in left:
-            left.remove(call)
-        elif call.asked == asked:
-            fresh_ones.append(call)
-    return tuple(fresh_ones)
+    try:
+        for _, data in running.server.events("/api/v1/keepers/chat/stream", body, timeout=TURN_TIMEOUT_S):
+            if isinstance(data, dict) and data.get("type") == "RUN_ERROR":
+                say(f"    the turn of {keeper} failed: {json.dumps(data, ensure_ascii=False)[:500]}")
+    except TimeoutError as late:
+        say(f"    a message to {keeper}: {late}")
+    return sent(running, "turn", began)
 
 
 def check(running: Running, asked: Sequence[Mapping[str, object]]) -> tuple[Sent, ...]:
-    before = sent(running)
-    running.server.events("/api/v1/runtime/models/check", {"steps": list(asked)}, timeout=CHECK_TIMEOUT_S)
-    return new_calls(before, sent(running), "check")
+    began = time.time()
+    for _, data in running.server.events("/api/v1/runtime/models/check", {"steps": list(asked)}, timeout=CHECK_TIMEOUT_S):
+        if isinstance(data, dict) and not data.get("answered"):
+            say(f"    no answer: {json.dumps(data, ensure_ascii=False)[:400]}")
+    return sent(running, "check", began)
 
 
-def ask_everybody(running: Running) -> None:
-    """Every step once, and the signed-out Codex account, which no step reaches while the other one answers."""
-    view = settings(running.server)
-    asked = [step_of(view, order["name"], at) for order in view["orders"] for at in range(len(order["steps"]))]
-    check(running, [*asked, {"service": "codex", "model": "gpt-6.2-sol", "effort": "medium", "accounts": ["codex-b"]}])
+def meet_the_accounts(running: Running) -> None:
+    """Two messages that go past every account that rests or refuses: a question on the side leaves no trace of those."""
+    for keeper in ("planner", "discord-host"):
+        say(f"    a message to {keeper}: " + ("; ".join(map(str, ask_a_keeper(running, keeper))) or "no call went out"))
+    for service in settings(running.server)["services"]:
+        for account in service["accounts"]:
+            say(f"    {account['label']}: {standing(account['standing'])}")
 
 
 def first_call(running: Running, keeper: str, model: str) -> Verdict:
@@ -327,5 +326,5 @@ TASKS: tuple[Task, ...] = (
     Task("job", None, "내부 작업 하나의 모델 따로 정하기",
          {"id": "board_attention_exact", "job": "게시판 글 전하기", "model": "glm-5.3-flash"}, job),
     Task("window", None, "상한이 모델보다 넓은 순서의 실제 창 크기와 그것을 정한 모델",
-         {"order": "quick", "says": ["131k", "3번 Inkling-2-Mini"]}, window, writes=False),
+         {"order": "quick", "says": ["131k", "4번 Inkling-2-Mini"]}, window, writes=False),
 )

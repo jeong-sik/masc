@@ -8,7 +8,7 @@ import subprocess
 import time
 import urllib.error
 import urllib.request
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field
 from http.client import HTTPResponse
 from pathlib import Path
@@ -102,24 +102,30 @@ class Server:
         with self.open(path, body, timeout) as answer:
             return json.loads(answer.read())
 
-    def events(self, path: str, body: object, timeout: float = 120) -> list[tuple[str, object]]:
-        """Every event of an answer that streams, in order."""
-        found: list[tuple[str, object]] = []
+    def events(self, path: str, body: object, timeout: float = 120) -> Iterator[tuple[str, object]]:
+        """Every event of an answer that streams, as it comes.
+
+        The server keeps a quiet stream alive with comments, and each of them starts the time limit of the socket
+        again. So the whole answer has a limit too.
+        """
+        deadline = time.monotonic() + timeout
         name = "message"
         with self.open(path, body, timeout) as answer:
             for raw in answer:
+                if time.monotonic() > deadline:
+                    raise TimeoutError(f"{path} had not ended after {timeout:.0f} s")
                 line = raw.decode(errors="replace").rstrip("\n").rstrip("\r")
                 if line.startswith("event:"):
                     name = line[6:].strip()
                 elif line.startswith("data:"):
                     value = line[5:].strip()
                     try:
-                        found.append((name, json.loads(value)))
+                        found: object = json.loads(value)
                     except json.JSONDecodeError:
-                        found.append((name, value))
+                        found = value
+                    yield name, found
                 elif not line:
                     name = "message"
-        return found
 
     def sign_in(self) -> dict[str, object]:
         """The way a person signs in on the first run: the key file, once."""

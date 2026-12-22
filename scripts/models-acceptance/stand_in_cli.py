@@ -17,7 +17,8 @@ from pathlib import Path
 
 STATE_DIR = Path("@STATE_DIR@")
 CHALLENGE_TOOL = "runtime_readiness_challenge"
-CODEX_MODELS = ("gpt-6.2-sol", "gpt-6.2-luna", "gpt-6.3-astra", "gpt-6.1-sol")
+# The last one is new: the service has it before masc has heard of it.
+CODEX_MODELS = ("gpt-6.2-sol", "gpt-6.2-luna", "gpt-6.3-astra", "gpt-6.1-sol", "gpt-nova-7")
 EFFORTS = ("low", "medium", "high", "xhigh", "max", "ultra")
 SIGN_IN_SECONDS = 1.5
 FIVE_HOURS_MINUTES = 300
@@ -32,6 +33,11 @@ def note(**line):
         os.write(descriptor, record.encode())
     finally:
         os.close(descriptor)
+
+
+def kind_of(checking, shape):
+    """A job wants its answer in a shape; the turn of a Keeper does not."""
+    return "check" if checking else "job" if shape else "turn"
 
 
 def emit(frame):
@@ -152,7 +158,7 @@ def claude_turns(args, home, identity):
             mcp("notifications/initialized", {}, None)
             tools = [tool["name"] for tool in mcp("tools/list", {}, 2)["result"]["tools"]]
         checking = next((name for name in tools if name.endswith(CHALLENGE_TOOL)), None)
-        note(program="claude", asked="check" if checking else "turn", home=str(home),
+        note(program="claude", asked=kind_of(checking, after(args, "--json-schema")), home=str(home),
              email=identity.get("email"), says=identity["says"], model=model,
              effort=after(args, "--effort"), thinking=after(args, "--thinking"),
              window=after(args, "--autocompact"))
@@ -188,8 +194,11 @@ def claude_turns(args, home, identity):
 
 
 def codex_home():
+    """The home of the account. A question on the side gets a home of its own, whose login file is a link to the account's."""
     declared = os.environ.get("CODEX_HOME")
-    return Path(declared) if declared else Path(os.environ["HOME"]) / ".codex"
+    home = Path(declared) if declared else Path(os.environ["HOME"]) / ".codex"
+    login = home / "auth.json"
+    return login.resolve().parent if login.is_symlink() else home
 
 
 def write_codex_login(home, identity):
@@ -261,7 +270,7 @@ def codex_server(args, home, identity):
         emit({"id": request["id"], "result": {"turn": {"id": turn_id}}})
         where = {"threadId": thread["id"], "turnId": turn_id}
         checking = next((name for name in thread["tools"] if name.endswith(CHALLENGE_TOOL)), None)
-        note(program="codex", asked="check" if checking else "turn", home=str(home),
+        note(program="codex", asked=kind_of(checking, params.get("outputSchema")), home=str(home),
              email=identity.get("email"), says=identity["says"],
              model=params.get("model") or thread["model"], effort=params.get("effort"),
              window=codex_window(args))

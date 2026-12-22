@@ -254,6 +254,74 @@ let prepare ~home sign_in =
     Error (Printf.sprintf "could not prepare the Muse host HOME %s: %s" home detail)
 ;;
 
+(* What muse unpacks from its own binary into a data folder that lacks it, as
+   (path under the host's HOME, name in the shared folder). muse fills the
+   skills once and leaves the plugins empty (see the interface). muse 1.5.0
+   unpacked 6,455 files and folders, 79 MB, on every start with an empty HOME,
+   and MASC deleted them with that HOME: 4.3 starts a minute on 2026-12-22. On
+   the same busy machine the session opened after 14.0 s with an empty HOME and after
+   4.3 to 5.4 s with these two folders shared. *)
+let unpacked_folders =
+  let data = Filename.concat (Filename.concat ".local" "share") muse_folder in
+  [ List.fold_left Filename.concat data [ "plugins"; "cache"; "builtin" ], "plugins"
+  ; List.fold_left Filename.concat data [ "skills"; "bundled" ], "skills"
+  ]
+;;
+
+let shared_folder_path = Filename.concat "official-clients" "muse-unpacked"
+
+(* A host reads both folders from the shared place or unpacks both itself. So
+   every folder is checked before the first link, and a failure takes away the
+   links that are there. *)
+let share_unpacked ~home ~config_dir =
+  let folders =
+    List.map
+      (fun (relative, name) ->
+         let shared = Filename.concat shared_folder_path name in
+         relative, shared, Filename.concat home relative, Filename.concat config_dir shared)
+      unpacked_folders
+  in
+  let check (relative, shared, _, target) =
+    let* () = ensure_folders ~home:config_dir shared in
+    (* muse starts without its skills and says nothing when it cannot write
+       here. *)
+    Unix.access target [ Unix.W_OK; Unix.X_OK ];
+    ensure_folders ~home (Filename.dirname relative)
+  in
+  let each act =
+    List.fold_left
+      (fun before folder ->
+         let* () = before in
+         act folder)
+      (Ok ())
+      folders
+  in
+  let remove (_, _, path, target) =
+    match Unix.readlink path with
+    | exception Unix.Unix_error _ -> None
+    | found when not (String.equal found target) -> None
+    | _ ->
+      (match Unix.unlink path with
+       | () -> None
+       | exception Unix.Unix_error (error, _, _) ->
+         Some (Printf.sprintf "; the link %s stays: %s" path (Unix.error_message error)))
+  in
+  let failed detail =
+    let left = List.filter_map remove folders |> String.concat "" in
+    Error (Printf.sprintf "could not share what muse unpacks with %s: %s%s" home detail left)
+  in
+  match
+    Fs_compat.mkdir_p config_dir;
+    let* () = each check in
+    each (fun (_, _, path, target) -> place_link ~path ~target)
+  with
+  | Ok () -> Ok ()
+  | Error detail -> failed detail
+  | exception Unix.Unix_error (error, fn, arg) ->
+    failed (Printf.sprintf "%s: %s %s" (Unix.error_message error) fn arg)
+  | exception Sys_error detail -> failed detail
+;;
+
 let host_environment ~home env =
   Array.to_list env
   |> List.filter (fun entry -> not (List.mem (entry_name entry) variables_left_out))

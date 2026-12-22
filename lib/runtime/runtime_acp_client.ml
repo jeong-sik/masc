@@ -3832,11 +3832,32 @@ let start ?(on_initialize_error = ignore) ~sw ~proc_mgr ~clock ?fs ~(config : co
               (fun home -> home, Some home)
               (create_isolated_workspace ~sw ~prefix:"muse-home" ())
         in
-        (match
-           Result.bind (Runtime_muse_home.operator_sign_in ~env:server_env) (fun sign_in ->
-             Runtime_muse_home.prepare ~home sign_in)
-         with
-         | Ok () -> Ok (Runtime_muse_home.host_environment ~home env, None, None, made_home)
+        (* A made HOME would have muse unpack its own skills and plugins again.
+           With the links it reads the skills an earlier host left in a shared
+           folder, which a host with no tool that writes may read, and does
+           without the plugins ({!Runtime_muse_home.share_unpacked}). Sharing
+           only makes the start faster: without it the host unpacks its own
+           copy. *)
+        let share () =
+          match made_home, native_posture with
+          | None, (None | Some _) | Some _, Some Runtime_native_tools.Native_full -> Ok ()
+          | Some home, (None | Some (Runtime_native_tools.Native_none | Native_read)) ->
+            (match Env_config_core.masc_config_dir_opt () with
+             | Some config_dir -> Runtime_muse_home.share_unpacked ~home ~config_dir
+             | None -> Error "no user config directory is known (no absolute XDG_CONFIG_HOME and no HOME)")
+        in
+        let prepared =
+          Eio_guard.run_in_systhread ~label:"muse-host-home" @@ fun () ->
+          let* sign_in = Runtime_muse_home.operator_sign_in ~env:server_env in
+          let* () = Runtime_muse_home.prepare ~home sign_in in
+          Ok (share ())
+        in
+        (match prepared with
+         | Ok shared ->
+           Result.iter_error
+             (Log.Runtime_agent.warn "this Muse host unpacks its own copy of what muse carries: %s")
+             shared;
+           Ok (Runtime_muse_home.host_environment ~home env, None, None, made_home)
          | Error detail ->
            cleanup_gemini_dir ();
            Error (Invalid_config detail))
@@ -3956,6 +3977,9 @@ let start ?(on_initialize_error = ignore) ~sw ~proc_mgr ~clock ?fs ~(config : co
           | Error `Timeout -> Child_not_reaped)
     in
     let spawned_promise, resolve_spawned = Eio.Promise.create () in
+    (* [fork_daemon] starts nothing on a switch cancelled while the host was
+       being prepared, and then nobody would answer the promise below. *)
+    Eio.Switch.check sw;
     Eio.Fiber.fork_daemon ~sw (fun () ->
       on_host_event Host_began;
       (* What the host itself raised goes on first; the removal's exception

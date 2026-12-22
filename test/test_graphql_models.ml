@@ -78,7 +78,8 @@ and own = "own.big-model-1"
 
 let write path text = Out_channel.with_open_bin path (fun out -> output_string out text)
 
-let with_settings f =
+(* The server comes up on the file, as it does in production. *)
+let with_settings ?(text = settings_text) f =
   Eio_main.run
   @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
@@ -95,10 +96,11 @@ let with_settings f =
        let config = Workspace_utils.default_config base_path in
        ignore (Workspace.init config ~agent_name:None);
        let config_path = Filename.concat base_path "runtime.toml" in
-       write config_path settings_text;
-       (match Runtime.init_default ~config_path with
-        | Ok () -> ()
-        | Error detail -> failf "the settings do not load: %s" detail);
+       write config_path text;
+       (match Runtime.init_default_degraded_report ~config_path with
+        | Ok Runtime.Initialized -> ()
+        | Ok (Initialized_degraded _) -> fail "the server left out a model of the settings"
+        | Error error -> failf "the server did not come up: %s" (Runtime.strict_init_error_to_string error));
        f ~config ~config_path)
 ;;
 
@@ -106,7 +108,7 @@ let query =
   {|{ modelSettings {
       generatedAt revision changedRevision contextCap defaultOrder spareOrder
       orders { name contextLimit window resumesAt fusionSeats
-        steps { service model effort thinking ownAccounts window
+        steps { service model effort thinking ownAccounts window refusal
           request { key valueJson }
           calls { account runtimeId enabled lastAnsweredAt
             standing { state cause until { at by } }
@@ -298,6 +300,37 @@ let test_what_the_file_says_of_accounts_and_models () =
     (assigned |> member "next" |> member "runtimeId" |> to_string)
 ;;
 
+(* The catalog of a new build can refuse a step the file has. *)
+let test_a_step_the_server_goes_past_says_why () =
+  let steps effort =
+    Printf.sprintf {|{ service = "claude-code", model = "claude-opus-5-6", effort = %S },|} effort
+  in
+  let text =
+    match Astring.String.cut ~sep:(steps "high") settings_text with
+    | Some (before, after) -> before ^ steps "minimal" ^ "\n  " ^ steps "high" ^ after
+    | None -> fail "the settings have no such step"
+  in
+  with_settings ~text
+  @@ fun ~config ~config_path:_ ->
+  let main = settings config |> member "orders" |> named "main" in
+  match main |> member "steps" |> to_list with
+  | [ refused; good ] ->
+    (match member "refusal" refused with
+     | `String reason ->
+       check bool ("the reason says what the model takes: " ^ reason) true
+         (Astring.String.is_infix ~affix:"takes one of" reason)
+     | other -> failf "no reason: %s" (Yojson.Safe.to_string other));
+    check json "nobody runs it, so it has no window" `Null (member "window" refused);
+    check
+      (list json)
+      "and no account of it can be called"
+      [ `Null; `Null; `Null ]
+      (refused |> member "calls" |> to_list |> List.map (member "standing"));
+    check json "the next step has none" `Null (member "refusal" good);
+    check int "and answers" 1 (main |> member "answersNow" |> member "step" |> to_int)
+  | steps -> failf "%d steps" (List.length steps)
+;;
+
 let test_a_file_changed_outside_says_so () =
   with_settings
   @@ fun ~config ~config_path ->
@@ -351,6 +384,10 @@ let () =
             "what the file says of accounts and models"
             `Quick
             test_what_the_file_says_of_accounts_and_models
+        ; test_case
+            "a step the server goes past says why"
+            `Quick
+            test_a_step_the_server_goes_past_says_why
         ; test_case
             "a file changed outside says so"
             `Quick

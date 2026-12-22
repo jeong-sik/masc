@@ -21,6 +21,7 @@ type step =
   { asks : Runtime_schema.order_step
   ; window : int option
   ; calls : call list
+  ; refusal : string option
   }
 
 type order =
@@ -149,8 +150,19 @@ let walk_from_the_first ~now readings ids =
   |> List.map (fun { runtime; _ } -> runtime.id)
 ;;
 
-let order_view ~now ~is_on ~fusion_seats_of readings (order : Runtime_schema.order) =
-  let step ({ step = asks; calls; start = _ } : Runtime_schema.answered_step) =
+let refusal_in refusals ~order ~step =
+  List.find_map
+    (fun (refusal : Runtime_config_error.order_refusal) ->
+       match refusal with
+       | Step_refused { order = refused; index; step = _; fault = _ }
+         when String.equal refused order && Int.equal index step ->
+         Some (Runtime_config_error.error_of_order_refusal refusal).message
+       | Step_refused _ | Service_table_unknown _ -> None)
+    refusals
+;;
+
+let order_view ~now ~is_on ~fusion_seats_of ~refusals readings (order : Runtime_schema.order) =
+  let step index ({ step = asks; calls; start = _ } : Runtime_schema.answered_step) =
     let calls =
       List.map
         (fun ({ account; runtime_id } : Runtime_schema.step_call) ->
@@ -177,9 +189,9 @@ let order_view ~now ~is_on ~fusion_seats_of readings (order : Runtime_schema.ord
       | [] -> None
       | first :: rest -> Some (List.fold_left Int.min first rest)
     in
-    { asks; window; calls }
+    { asks; window; calls; refusal = refusal_in refusals ~order:order.id ~step:index }
   in
-  let steps = List.map step order.steps in
+  let steps = List.mapi step order.steps in
   let positions =
     List.concat
       (List.mapi
@@ -356,7 +368,9 @@ let load ~now ~(config : Workspace.config) =
       ~some:(fun (provider : Runtime_schema.provider) -> provider.enabled)
   in
   let drawn =
-    List.map (order_view ~now ~is_on ~fusion_seats_of readings) settings.orders.declared
+    List.map
+      (order_view ~now ~is_on ~fusion_seats_of ~refusals:snapshot.rs_steps_passed_over readings)
+      settings.orders.declared
   in
   let positions = List.map (fun ((order : order), positions) -> order.name, positions) drawn in
   let named id = if List.mem_assoc id positions then Some id else None in

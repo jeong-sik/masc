@@ -2081,6 +2081,7 @@ type dashboard_runtime_resolved_snapshot =
   ; rs_media : Runtime_schema.media_overrides
   ; rs_config_path : string option
   ; rs_source : (config_source_revision * Runtime_schema.config) option
+  ; rs_steps_passed_over : order_refusal list
   ; rs_resolve_assignment : string ->
       [ `Lane of Runtime_lane.t | `Unavailable of missing_catalog_model | `Missing ]
   }
@@ -2096,6 +2097,7 @@ let dashboard_runtime_resolved_snapshot () =
   ; rs_media = state.media
   ; rs_config_path = state.config_path
   ; rs_source = state.source
+  ; rs_steps_passed_over = state.steps_passed_over
   ; rs_resolve_assignment = resolve_assignment_in state
   }
 ;;

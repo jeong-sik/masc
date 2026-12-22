@@ -126,6 +126,7 @@ let settings_type ~standing ~failed_attempt =
         ; field "request" (all request_type) (fun (step : View.step) -> step.asks.request)
         ; field "window" int (fun (step : View.step) -> step.window)
         ; field "calls" (all call_type) (fun (step : View.step) -> step.calls)
+        ; field "refusal" string (fun (step : View.step) -> step.refusal)
         ]
   in
   let order_type =

@@ -46,7 +46,7 @@ let of_client snapshot (service : Runtime_service.t) client =
          else
            { model
            ; window = Catalog.max_context snapshot service ~model
-           ; efforts = Catalog.efforts snapshot service ~model
+           ; efforts = Catalog.efforts snapshot service ~model ~stated:None
            ; thinking_switch = false
            ; takes_tools = true
            ; takes_images = supports_image_input
@@ -70,7 +70,7 @@ let of_provider snapshot (service : Runtime_service.t) name =
     | Ok rows ->
       List.map
         (fun (row : Runtime_setup_catalog.row) ->
-           let efforts = Catalog.efforts snapshot service ~model:row.id in
+           let efforts = Catalog.efforts snapshot service ~model:row.id ~stated:None in
            { model = row.id
            ; window = Some row.max_context
            ; efforts
@@ -83,7 +83,12 @@ let of_provider snapshot (service : Runtime_service.t) name =
         rows)
 ;;
 
-let describe (service : Runtime_schema.service) listed (model : Runtime_schema.service_model) =
+let describe
+      snapshot
+      (service : Runtime_schema.service)
+      listed
+      (model : Runtime_schema.service_model)
+  =
   let spec = model.spec in
   let stated read = Option.bind spec.capabilities read in
   let or_listed own of_listed =
@@ -92,8 +97,11 @@ let describe (service : Runtime_schema.service) listed (model : Runtime_schema.s
     | None -> Option.bind listed of_listed
   in
   let efforts =
-    or_listed (stated (fun capabilities -> capabilities.accepted_reasoning_efforts)) (fun offer ->
-      offer.efforts)
+    Catalog.efforts
+      snapshot
+      service.name
+      ~model:spec.api_name
+      ~stated:(stated (fun capabilities -> capabilities.accepted_reasoning_efforts))
   in
   let is_http =
     match service.name with
@@ -134,11 +142,13 @@ let of_service snapshot (service : Runtime_schema.service) =
   List.map
     (fun offer ->
        match Runtime_schema.described_model service offer.model with
-       | Some model -> describe service (Some offer) model
+       | Some model -> describe snapshot service (Some offer) model
        | None -> offer)
     listed
   @ List.filter_map
       (fun model ->
-         if Option.is_some (offer_of model) then None else Some (describe service None model))
+         if Option.is_some (offer_of model)
+         then None
+         else Some (describe snapshot service None model))
       service.models
 ;;

@@ -23,6 +23,9 @@ type step =
   { asks : Runtime_schema.order_step
   ; window : int option  (** [None] when no account that is on runs it. *)
   ; calls : call list  (** In the order they are called. *)
+  ; refusal : string option
+    (** Why the server goes past the step it loaded: its catalog says the step
+        cannot run. *)
   }
 
 type order =

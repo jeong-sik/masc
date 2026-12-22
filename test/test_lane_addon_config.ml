@@ -1900,7 +1900,7 @@ let manifest_and_schema_move_together () =
       Lane_addon_manifest.load ~path:(Filename.concat packages "lane.toml")
       |> Result.map_error Lane_addon_manifest.error_to_string)) [false; true]
 
-let check_schema_group ?(mixed = false) ~linked ~indirect () = with_directory (fun _root packages _other ->
+let check_schema_group ?(mixed = false) ?(linked_schema = false) ~linked ~indirect () = with_directory (fun _root packages _other ->
   let schemas = Filename.concat packages "schemas" in
   Unix.mkdir schemas 0o700;
   let group name tag =
@@ -1911,7 +1911,12 @@ let check_schema_group ?(mixed = false) ~linked ~indirect () = with_directory (f
     List.iter (fun group ->
       let dir = Filename.concat path group in
       Unix.mkdir dir 0o700;
-      output_file (Filename.concat dir "schema.json") tag) ["x"; "y"];
+      let schema = Filename.concat dir "schema.json" in
+      if linked_schema && linked then begin
+        let physical = Filename.concat schemas (tag ^ "-" ^ group ^ ".json") in
+        output_file physical tag;
+        Unix.symlink physical schema
+      end else output_file schema tag) ["x"; "y"];
     if linked then Unix.symlink tag slot;
     slot
   in
@@ -1951,6 +1956,48 @@ let declaration_moves_with_package () =
       |> Result.map (fun (d : Config.declaration) ->
           check string "declaration and manifest" d.id d.package.title;
           d.package))) [true; false]
+
+(* The parent was physical when its name was resolved. Replace it with
+   a link before looking up the child. Even a successful path-based
+   readlink of the child would now describe the wrong directory. *)
+let link_below_replaced_directory () = with_directory (fun _root packages _ ->
+  let module Chain = Fs_compat_internal.Directory_descriptor in
+  let packages = Unix.realpath packages in
+  let make name contents =
+    let dir = Filename.concat packages name in
+    Unix.mkdir dir 0o700;
+    let target = Filename.concat dir "file" in
+    write target contents;
+    Unix.symlink target (Filename.concat dir "leaf");
+    dir, target in
+  let dir, original = make "current" "one" in
+  let second, replacement = make "second" "two" in
+  let next = Filename.concat packages "next" in
+  Unix.symlink second next;
+  let leaf = Filename.concat dir "leaf" in
+  let parents, target = Chain.read_link leaf in
+  check string "original destination" original target;
+  check int "held directory" (Unix.stat dir).st_ino (List.assoc dir parents).st_ino;
+  Fs_compat.exchange_paths dir next;
+  check string "pathname now reaches the other link" replacement (Unix.readlink leaf);
+  match Chain.read_link leaf with
+  | _ -> fail "link lookup followed a replaced directory"
+  | exception Unix.Unix_error ((Unix.ENOTDIR | Unix.ELOOP), _, _) -> ())
+
+let parent_of_link_target () = with_directory (fun _root packages directory ->
+  let nested = Filename.concat packages "nested" in
+  Unix.mkdir nested 0o700;
+  Unix.symlink "../packages/nested" (Filename.concat directory "current");
+  write (Filename.concat packages "file") "resolved";
+  write (Filename.concat directory "file") "lexical";
+  let path = Filename.concat directory "current/./../file" in
+  let input, data = Lane_addon_package_files.read path in
+  check string "parent reached after following the link" "resolved" data;
+  check bool "a stable path is reusable" true (Lane_addon_package_files.current [input]);
+  Unix.unlink (Filename.concat directory "current");
+  Unix.symlink "other" (Filename.concat directory "current");
+  Unix.mkdir (Filename.concat directory "other") 0o700;
+  check bool "a different parent invalidates the read" false (Lane_addon_package_files.current [input]))
 
 let observed_operator_path () = with_directory (fun root packages directory ->
   let path = Filename.concat directory "installation.toml" in
@@ -2017,11 +2064,15 @@ let search_only_parent () = with_directory (fun root packages _ ->
 let () = run "Lane Add-on declarative composition"
   ["configuration",
     [test_case "unreadable worker prevents deletion" `Quick unreadable_worker_defers_reconciliation;
+     test_case "a child link cannot hide a shared folder change" `Quick
+       (check_schema_group ~linked:true ~mixed:true ~linked_schema:true ~indirect:false);
      test_case "a shared name cannot be a folder and a link" `Quick
        (check_schema_group ~linked:true ~mixed:true ~indirect:false);
      test_case "two incomplete workers cannot form one installation" `Quick two_incomplete_workers_never_make_one_package;
      test_case "cached package moves under a new parent" `Quick cached_package_under_new_parent;
      test_case "declaration agrees with package after replacement" `Quick declaration_moves_with_package;
+     test_case "a link cannot replace its previously resolved parent" `Quick link_below_replaced_directory;
+     test_case "dot components follow the link target" `Quick parent_of_link_target;
      test_case "operator path changes retain the caller's scope" `Quick observed_operator_path;
      test_case "schemas agree on their shared folder" `Quick (check_schema_group ~linked:false ~indirect:false);
      test_case "schemas agree on a shared link" `Quick (check_schema_group ~linked:true ~indirect:false);

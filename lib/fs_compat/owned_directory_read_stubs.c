@@ -8,6 +8,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <stdint.h>
+#include <limits.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
@@ -62,6 +63,41 @@ CAMLprim value caml_masc_owned_directory_search(value v_parent, value v_path)
 #else
 #error "descriptor-relative traversal requires O_PATH or O_SEARCH"
 #endif
+}
+
+CAMLprim value caml_masc_owned_directory_search_root(value v_path)
+{
+  CAMLparam1(v_path);
+  CAMLreturn(caml_masc_owned_directory_search(Val_int(AT_FDCWD), v_path));
+}
+
+/* Read the leaf in the directory we opened. A full buffer may be a
+   truncated destination: it must never be interpreted as a path. */
+CAMLprim value caml_masc_owned_read_link(value v_parent, value v_name)
+{
+  CAMLparam2(v_parent, v_name);
+  CAMLlocal1(result);
+  require_c_safe(v_name, "owned link: name holds a NUL byte");
+  int parent = Int_val(v_parent);
+  for (size_t capacity = PATH_MAX; ; capacity *= 2) {
+    char *buffer = caml_stat_alloc(capacity);
+    char *name = caml_stat_strdup(String_val(v_name));
+    caml_enter_blocking_section();
+    ssize_t length = readlinkat(parent, name, buffer, capacity);
+    int saved_errno = errno;
+    caml_leave_blocking_section();
+    caml_stat_free(name);
+    if (length >= 0 && (size_t)length < capacity) {
+      result = caml_alloc_initialized_string((mlsize_t)length, buffer);
+      caml_stat_free(buffer);
+      CAMLreturn(result);
+    }
+    caml_stat_free(buffer);
+    if (length < 0 || capacity > SSIZE_MAX / 2) {
+      errno = length < 0 ? saved_errno : ENAMETOOLONG;
+      uerror("readlinkat", v_name);
+    }
+  }
 }
 
 CAMLprim value caml_masc_owned_directory_root(value v_path)

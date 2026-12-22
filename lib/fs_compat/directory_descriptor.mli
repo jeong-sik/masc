@@ -6,6 +6,12 @@ val names : Unix.file_descr -> string list
     cleanup readers. Child operations accept one name. They never follow a
     final symbolic link. The caller must close the returned descriptor. *)
 
+val read_link : string -> (string * Unix.stats) list * string
+(** Read a link through its held physical parent. The parent path must be
+    absolute and canonical. Return the directories traversed, outermost
+    first, and the unmodified destination of the link. The walk refuses a
+    link replacing any of these directories. *)
+
 val with_regular_file :
   string -> (parents:(string * Unix.stats) list -> Unix.file_descr -> Unix.stats -> 'a) -> 'a
 (** Walk an absolute, canonical file name from the filesystem root. Each

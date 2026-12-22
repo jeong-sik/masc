@@ -22,6 +22,9 @@ let directory path =
    shared prefix too. [realpath] owns resolution, including [..] after
    links. A different result while reconstructing a prefix means the
    original walk can no longer be confirmed. *)
+let physical_parents parents =
+  List.map (fun (name, stat) -> name, identity stat) parents
+
 let aliases path resolved =
   let rec observe stack path target acc =
     if String.equal path target then acc
@@ -29,19 +32,29 @@ let aliases path resolved =
     else
       let parent = Filename.dirname path in
       let resolved_parent = Unix.realpath parent in
-      let name = Filename.concat resolved_parent (Filename.basename path) in
       let stack = path :: stack in
       let acc = observe stack parent resolved_parent acc in
-      if String.equal name target then acc
-      else if not (String.equal (Unix.realpath name) target) then raise End_of_file
-      else
-        let acc = (name, Resolves_to target) :: acc in
-        match Unix.readlink name with
-        | destination ->
-            let next = if Filename.is_relative destination then
-              Filename.concat resolved_parent destination else destination in
-            observe stack next target acc
-        | exception Unix.Unix_error (Unix.EINVAL, _, _) -> acc
+      (* Dot components navigate the resolved parent, including after a
+         link. They cannot themselves be links. *)
+      match Filename.basename path with
+      | "." -> if String.equal target resolved_parent then acc else raise End_of_file
+      | ".." -> if String.equal target (Filename.dirname resolved_parent) then acc else raise End_of_file
+      | leaf ->
+          let name = Filename.concat resolved_parent leaf in
+          if String.equal name target then acc
+          else if not (String.equal (Unix.realpath name) target) then raise End_of_file
+          else
+            (* A second pathname walk could follow a replacement link
+               above this leaf. Require the same physical directories as
+               every other input, and a link in the held parent. *)
+            match Chain.read_link name with
+            | parents, destination ->
+                let next = if Filename.is_relative destination then
+                  Filename.concat resolved_parent destination else destination in
+                let acc = List.rev_append (physical_parents parents) ((name, Resolves_to target) :: acc) in
+                observe stack next target acc
+            | exception Unix.Unix_error ((Unix.EINVAL | Unix.ELOOP | Unix.ENOTDIR | Unix.ENOENT), _, _) ->
+                raise End_of_file
   in
   let absolute = if Filename.is_relative path then Filename.concat (Sys.getcwd ()) path else path in
   observe [] absolute resolved []
@@ -57,8 +70,7 @@ let read ?resolved path =
     let version = Version.version_of_stats before in
     match Fd_read_exact.read fd ~length:before.st_size with
     | Some bytes when Version.same_version version (Version.version_of_stats (Unix.fstat fd)) ->
-        let parents = List.rev_append aliases
-            (List.map (fun (name, stat) -> name, identity stat) parents) in
+        let parents = List.rev_append aliases (physical_parents parents) in
         { path; resolved = Some source; version; parents }, bytes
     | None | Some _ -> raise End_of_file)
 

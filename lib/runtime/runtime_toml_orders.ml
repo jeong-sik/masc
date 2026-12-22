@@ -59,6 +59,38 @@ let binding_value_keys =
     ]
 ;;
 
+let request_keys = model_value_keys @ binding_value_keys
+
+(* What MASC itself does with a conversation that an official client holds. The
+   client writes its own requests, and a turn that brings it a temperature is
+   refused. *)
+let client_value_keys =
+  Number.
+    [ name Context_rollover_threshold
+    ; name Tail_window_messages
+    ; name Compaction_keep_ratio
+    ; name Agent_compaction_threshold
+    ]
+;;
+
+let request_value_refusals ~path (service : Runtime_service.t) fields =
+  match service with
+  | Http _ -> []
+  | Claude_code | Codex | Acp _ ->
+    List.concat_map
+      (fun (key, _) ->
+         if List.mem key request_keys && not (List.mem key client_value_keys)
+         then
+           error
+             (dotted [ path; key ])
+             (Printf.sprintf
+                "%s writes its own requests and takes no %s; leave it out of the step"
+                (Runtime_service.name service)
+                key)
+         else [])
+      fields
+;;
+
 let request_value ~path : Otoml.t -> (Schema.request_value, parse_error list) result = function
   | TomlString text -> Ok (Text text)
   | TomlInteger number -> Ok (Whole number)
@@ -71,6 +103,17 @@ let request_value ~path : Otoml.t -> (Schema.request_value, parse_error list) re
        Error (error path ("expected an array of strings; got " ^ detail)))
   | TomlOffsetDateTime _ | TomlLocalDateTime _ | TomlLocalDate _ | TomlLocalTime _
   | TomlTable _ | TomlInlineTable _ | TomlTableArray _ -> Error (error path "expected a value")
+;;
+
+let as_taken ~key (value : Schema.request_value) : Schema.request_value =
+  let literal =
+    List.find_map (fun table -> Number.in_table table key) [ Number.Model; Binding ]
+    |> Option.map Number.literal
+  in
+  match value, literal with
+  | Whole number, Some (Fractional_literal | Either_literal) -> Fraction (Float.of_int number)
+  | Whole _, (Some Whole_literal | None)
+  | (Text _ | Fraction _ | Flag _ | Texts _), (Some _ | None) -> value
 ;;
 
 type stated =
@@ -93,7 +136,7 @@ let reasoning_contradiction ~effort ~thinking =
 
 let parse_step ~providers ~path value =
   let* fields = table_fields ~path ~what:"a step" value in
-  let* () = only_keys ~path (step_keys @ model_value_keys @ binding_value_keys) fields in
+  let* () = only_keys ~path (step_keys @ request_keys) fields in
   let text key message = required_non_empty_string value ~path ~key ~message in
   let* service = text service_key "a step names the service that answers it" in
   let* model = text model_key "a step names the model that answers it" in
@@ -117,6 +160,7 @@ let parse_step ~providers ~path value =
               (Runtime_service.name service)))
     | (Claude_code | Codex | Acp _), None | Http _, (Some _ | None) -> Ok ()
   in
+  let* () = no_errors (request_value_refusals ~path service fields) in
   let* () =
     if reasoning_contradiction ~effort ~thinking
     then
@@ -143,9 +187,9 @@ let parse_step ~providers ~path value =
       (List.map
          (fun (key, value) ->
             Result.map
-              (fun value -> key, value)
+              (fun value -> key, as_taken ~key value)
               (request_value ~path:(dotted [ path; key ]) value))
-         (valued (model_value_keys @ binding_value_keys)))
+         (valued request_keys))
   in
   let* model_values =
     Result.bind
@@ -175,6 +219,28 @@ let parse_step ~providers ~path value =
     ; model_values
     ; binding_values
     }
+;;
+
+let value_of_request : Schema.request_value -> Toml_line_editor.value = function
+  | Text text -> String text
+  | Whole number -> Int number
+  | Fraction number -> Float number
+  | Flag flag -> Bool flag
+  | Texts texts -> String_list texts
+;;
+
+let row_of_step (step : Schema.order_step) : (string * Toml_line_editor.value) list =
+  let stated key write = Option.fold ~none:[] ~some:(fun value -> [ key, write value ]) in
+  [ service_key, Toml_line_editor.String (Runtime_service.name step.service)
+  ; model_key, Toml_line_editor.String step.model
+  ]
+  @ stated
+      effort_key
+      (fun effort -> Toml_line_editor.String (Llm_provider.Reasoning_effort.to_string effort))
+      step.effort
+  @ stated thinking_key (fun switch -> Toml_line_editor.Bool switch) step.thinking
+  @ stated Services.accounts_key (fun accounts -> Toml_line_editor.String_list accounts) step.accounts
+  @ List.map (fun (key, value) -> key, value_of_request value) step.request
 ;;
 
 (* --- Orders --- *)

@@ -66,6 +66,7 @@
   masc.config_dir_resolver
   masc.config_journal
   masc.host_config
+  masc.json_field
   masc.skill_config
   masc.runtime_toml_namespace
   masc.browser_configuration

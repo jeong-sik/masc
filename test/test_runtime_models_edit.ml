@@ -1,0 +1,953 @@
+(* Changes to the model settings of runtime.toml, and the changes that take
+   them back (RFC models-are-accounts-and-orders, D8). *)
+
+open Alcotest
+module Edit = Runtime_models_edit
+module Wire = Runtime_models_wire
+module Schema = Runtime_schema
+
+let errors_text errors =
+  String.concat
+    "\n"
+    (List.map (fun (e : Runtime_toml.parse_error) -> e.path ^ ": " ^ e.message) errors)
+;;
+
+let loaded text =
+  match Runtime_toml.parse_string text with
+  | Ok config -> config
+  | Error errors -> failf "the text does not load:\n%s\n---\n%s" (errors_text errors) text
+;;
+
+(* A file somebody keeps by hand: comments, two accounts of one client, a
+   server of their own, two orders and the places that name them. *)
+let file =
+  {|# Who answers whom.
+[runtime]
+default = "main" # everybody starts here
+spare = "spare"
+max-context = 400000
+
+[providers.first]
+display-name = "First"
+protocol = "claude-code"
+command = "claude"
+
+[providers.second]
+display-name = "Second"
+protocol = "claude-code"
+command = "claude"
+max-concurrent = 2
+
+[providers.own]
+display-name = "Own server"
+protocol = "openai-compatible-http"
+endpoint = "https://example.invalid/v1"
+
+[runtime.services.claude-code]
+accounts = ["first", "second"]
+
+[runtime.services.claude-code.models.claude-opus-5-6]
+max-context = 1000000
+
+[runtime.services.own.models."big/model:1"]
+max-context = 262144
+tools-support = true
+thinking-support = false
+
+[runtime.services.own.models.small]
+max-context = 32768
+tools-support = true
+
+# The order most Keepers walk.
+[runtime.orders.main]
+steps = [
+  { service = "claude-code", model = "claude-opus-5-6", effort = "high" },
+  { service = "own", model = "big/model:1", temperature = 0.2 },
+]
+
+[runtime.orders.spare]
+max-context = 200000
+steps = [
+  { service = "own", model = "big/model:1" },
+]
+
+[runtime.assignments]
+keeper-a = "spare"
+keeper-b = "main"
+|}
+;;
+
+(* The same file, with a model table of its own and a Keeper that calls the
+   runtime of it by its id. *)
+let file_with_a_runtime =
+  file
+  ^ {|keeper-z = "own.qwen"
+
+[models.qwen]
+api-name = "qwen"
+max-context = 32768
+tools-support = true
+streaming = true
+
+[models.qwen.capabilities]
+supports-tool-choice = true
+
+[own.qwen]
+|}
+;;
+
+let with_part part by text =
+  match Astring.String.cut ~sep:part text with
+  | Some (before, after) -> before ^ by ^ after
+  | None -> failf "the file has no %s" part
+;;
+
+let step ?effort ?thinking ?accounts ?(request = []) service model : Schema.order_step =
+  { service = Runtime_service.of_name service; model; effort; thinking; accounts; request }
+;;
+
+let refusals_text refusals = String.concat "\n" (List.map Wire.refusal_text refusals)
+
+let planned ?(text = file) changes =
+  match Edit.plan ~content:text (loaded text) changes with
+  | Ok plan -> plan
+  | Error refusals -> failf "refused: %s" (refusals_text refusals)
+;;
+
+let refused ?(text = file) label changes expected =
+  match Edit.plan ~content:text (loaded text) changes with
+  | Ok _ -> failf "%s was accepted" label
+  | Error refusals ->
+    check
+      (list string)
+      label
+      (List.map (fun refusal -> Yojson.Safe.to_string (Wire.refusal_to_yojson refusal)) expected)
+      (List.map (fun refusal -> Yojson.Safe.to_string (Wire.refusal_to_yojson refusal)) refusals)
+;;
+
+(* What a Keeper and a screen can tell of a file: the accounts, the services,
+   the orders and the routes. A list no order of the file stands behind is
+   sorted. *)
+let settings text =
+  let config = loaded text in
+  let by_name rows = List.sort compare rows in
+  let accounts =
+    List.map
+      (fun (account : Schema.provider) ->
+         account.id, account.display_name, account.enabled, account.max_concurrent)
+      config.providers
+  in
+  let services =
+    by_name
+      (List.map
+         (fun (service : Schema.service) ->
+            ( Runtime_service.name service.name
+            , Schema.show_service_accounts service.accounts
+            , service.start
+            , by_name (List.map Schema.show_service_model service.models) ))
+         config.orders.services)
+  in
+  let orders =
+    List.map
+      (fun (order : Schema.order) ->
+         ( order.id
+         , order.max_context
+         , List.map
+             (fun (answered : Schema.answered_step) -> Schema.show_order_step answered.step)
+             order.steps ))
+      config.orders.declared
+  in
+  ( (accounts, services)
+  , (by_name orders, config.orders.context_cap)
+  , (config.default_runtime_id, config.spare_lane_id, by_name config.keeper_assignments) )
+;;
+
+let steps_of text id =
+  match
+    List.find_opt
+      (fun (order : Schema.order) -> String.equal order.id id)
+      (loaded text).orders.declared
+  with
+  | None -> failf "no order is called %s" id
+  | Some order -> List.map (fun (answered : Schema.answered_step) -> answered.step) order.steps
+;;
+
+let step_testable = testable Schema.pp_order_step Schema.equal_order_step
+let claude = Runtime_service.Claude_code
+let own = Runtime_service.Http "own"
+
+let give ?effort ?thinking ?request service model : Edit.replacement =
+  { service = Runtime_service.of_name service; model; effort; thinking; request }
+;;
+
+let assign names order =
+  let keeper name =
+    match Keeper_id.Keeper_name.of_string name with
+    | Ok keeper -> keeper
+    | Error detail -> failf "%S is no Keeper name: %s" name detail
+  in
+  Edit.Assign { keepers = List.map keeper names; order }
+;;
+
+let turned account on =
+  Edit.Set_account { account; enabled = Some on; label = None; max_concurrent = None }
+;;
+
+(* One of every change, each on the file above. *)
+let one_of_each : (string * Edit.change list) list =
+  [ ( "make an order"
+    , [ Edit.Set_order
+          { id = "night"
+          ; steps =
+              [ step "own" "big/model:1" ~thinking:false ~request:[ "temperature", Fraction 0.5 ]
+              ; step "claude-code" "claude-opus-5-6" ~effort:Low ~accounts:[ "second" ]
+              ]
+          ; max_context = Some 100000
+          }
+      ] )
+  ; ( "replace an order"
+    , [ Set_order { id = "main"; steps = [ step "own" "small" ]; max_context = Some 30000 } ] )
+  ; "rename the order everybody names", [ Rename_order { order = "main"; name = "daily work" } ]
+  ; "rename the spare", [ Rename_order { order = "spare"; name = "rest" } ]
+  ; "another default", [ Set_default "spare" ]
+  ; "no spare", [ Set_spare None ]
+  ; ( "assign Keepers that walked different orders"
+    , [ assign [ "keeper-a"; "keeper-b"; "keeper-c" ] (Some "main") ] )
+  ; "follow the default", [ assign [ "keeper-a" ] None ]
+  ; ( "a new model in every order"
+    , [ Replace_model { service = own; model = "big/model:1"; effort = None; by = give "own" "small" } ]
+    )
+  ; ( "accounts in another order"
+    , [ Set_service
+          { service = claude; accounts = Some [ "second"; "first" ]; start = Spread_by_keeper }
+      ] )
+  ; ( "a service the file has no table for"
+    , [ Set_service { service = own; accounts = Some [ "own" ]; start = Fixed } ] )
+  ; ( "describe a model"
+    , [ Describe_model
+          { service = own; model = "new/one"; max_context = Some 64000; tools_support = Some true }
+      ] )
+  ; ( "describe a model again"
+    , [ Describe_model
+          { service = own; model = "small"; max_context = Some 16000; tools_support = Some false }
+      ] )
+  ; "forget a model", [ Forget_model { service = own; model = "small" } ]
+  ; ( "change an account"
+    , [ Set_account
+          { account = "second"
+          ; enabled = Some false
+          ; label = Some "Spare one"
+          ; max_concurrent = Some None
+          }
+      ] )
+  ; "no cap", [ Set_context_cap None ]
+  ; ( "several at once"
+    , [ Set_order { id = "night"; steps = [ step "own" "small" ]; max_context = None }
+      ; Rename_order { order = "night"; name = "late" }
+      ; Set_default "late"
+      ; Set_spare None
+      ; assign [ "keeper-a"; "keeper-b" ] None
+      ; Remove_order "spare"
+      ] )
+  ; ( "two orders swap their names"
+    , [ Rename_order { order = "main"; name = "between" }
+      ; Rename_order { order = "spare"; name = "main" }
+      ; Rename_order { order = "between"; name = "spare" }
+      ] )
+  ; ( "a name one order left and another took"
+    , [ Rename_order { order = "main"; name = "daily" }
+      ; Set_order { id = "main"; steps = [ step "own" "small" ]; max_context = None }
+      ] )
+  ]
+;;
+
+let with_file text use =
+  let snapshot = Runtime.For_testing.snapshot () in
+  let dir = Filename.temp_dir "models" "" in
+  let path = Filename.concat dir "runtime.toml" in
+  let write text = Out_channel.with_open_bin path (fun out -> output_string out text) in
+  let read () = In_channel.with_open_bin path In_channel.input_all in
+  Fun.protect
+    ~finally:(fun () ->
+      Runtime.For_testing.restore snapshot;
+      Array.iter (fun name -> Sys.remove (Filename.concat dir name)) (Sys.readdir dir);
+      Sys.rmdir dir)
+    (fun () ->
+       write text;
+       use ~path ~write ~read)
+;;
+
+let revision text =
+  Runtime.(config_source_revision_to_string (config_source_revision_of_text text))
+;;
+
+let failure = function
+  | Runtime.Models_refused refusals -> refusals_text refusals
+  | Models_edit_failed detail -> detail
+  | Models_source_conflict _ -> "the revision was not the one on disk"
+;;
+
+let save ~path ~on changes =
+  Runtime.edit_models ~runtime_config_path:path ~expected_source_revision:(revision on) changes
+;;
+
+let saved ~path ~read label changes =
+  match save ~path ~on:(read ()) changes with
+  | Ok edit -> edit
+  | Error error -> failf "%s was refused: %s" label (failure error)
+;;
+
+(* On disk, since a save judges more than the planner does. *)
+let test_a_change_is_taken_back () =
+  Eio_main.run
+  @@ fun _ ->
+  let made_and_taken_back text (label, changes) =
+    with_file text (fun ~path ~write:_ ~read ->
+      let made = saved ~path ~read label changes in
+      check bool (label ^ " changes the settings") false (settings (read ()) = settings text);
+      match made.undo with
+      | None | Some [] -> failf "%s cannot be taken back" label
+      | Some (_ :: _ as undo) ->
+        let (_ : Runtime.models_edit) = saved ~path ~read (label ^ ", taken back") undo in
+        check bool (label ^ " is taken back") true (settings (read ()) = settings text))
+  in
+  List.iter (made_and_taken_back file) one_of_each;
+  List.iter
+    (made_and_taken_back file_with_a_runtime)
+    [ "a Keeper that called one runtime", [ assign [ "keeper-z" ] (Some "main") ]
+    ; "a default that calls one runtime", [ Set_default "own.qwen" ]
+    ]
+;;
+
+(* Both screens send the JSON, and a save answers with it. *)
+let test_a_change_is_the_same_in_json () =
+  let undos =
+    List.concat_map (fun (_, changes) -> Option.value (planned changes).undo ~default:[]) one_of_each
+  in
+  List.iter
+    (fun change ->
+       let json = Wire.change_to_yojson change in
+       match Wire.changes_of_yojson (`List [ json ]) with
+       | Ok [ read ] ->
+         check string "the change reads back" (Yojson.Safe.to_string json)
+           (Yojson.Safe.to_string (Wire.change_to_yojson read));
+         check bool "and is the same one" true (read = change)
+       | Ok _ -> fail "one change came back as several"
+       | Error message -> failf "%s: %s" (Yojson.Safe.to_string json) message)
+    (List.concat_map snd one_of_each @ undos)
+;;
+
+let test_a_key_nobody_knows_is_refused () =
+  List.iter
+    (fun (label, text) ->
+       match Wire.changes_of_yojson (Yojson.Safe.from_string text) with
+       | Ok _ -> failf "%s was read" label
+       | Error _ -> ())
+    [ "a change nobody knows", {|[{"change":"set_lane","order":"main"}]|}
+    ; ( "a misspelt key"
+      , {|[{"change":"set_order","order":"x","steps":[],"max_context":null,"max_contxt":1}]|} )
+    ; ( "a misspelt key of a step"
+      , {|[{"change":"set_order","order":"x","max_context":null,"steps":[{"service":"own","model":"small","efort":"low"}]}]|}
+      )
+    ; ( "an effort nobody knows"
+      , {|[{"change":"set_order","order":"x","max_context":null,"steps":[{"service":"own","model":"small","effort":"huge"}]}]|}
+      )
+    ; "a start nobody knows", {|[{"change":"set_service","service":"own","accounts":["own"],"start":"best"}]|}
+    ; "a default left out", {|[{"change":"set_default"}]|}
+    ; "no default", {|[{"change":"set_default","order":null}]|}
+    ; "an account neither on nor off", {|[{"change":"set_account","account":"own","enabled":null}]|}
+    ; "an account without a name", {|[{"change":"set_account","account":"own","label":null}]|}
+    ; ( "accounts among the request values"
+      , {|[{"change":"set_order","order":"x","max_context":null,"steps":[{"service":"own","model":"small","request":{"accounts":["own"]}}]}]|}
+      )
+    ; ( "a request value said twice"
+      , {|[{"change":"set_order","order":"x","max_context":null,"steps":[{"service":"own","model":"small","request":{"top-p":0.1,"top-p":0.2}}]}]|}
+      )
+    ; ( "an order that does not say its window is the common one"
+      , {|[{"change":"set_order","order":"x","steps":[{"service":"own","model":"small"}]}]|} )
+    ; ( "a service that does not say its accounts go"
+      , {|[{"change":"set_service","service":"own","start":"by_keeper"}]|} )
+    ; ( "a model of no effort in particular"
+      , {|[{"change":"replace_model","service":"own","model":"small","effort":null,"with":{"service":"own","model":"big/model:1"}}]|}
+      )
+    ; "a Keeper with a space in its name", {|[{"change":"assign","keepers":[" keeper-a "],"order":"main"}]|}
+    ; "a Keeper with no name", {|[{"change":"assign","keepers":[""],"order":"main"}]|}
+    ]
+;;
+
+(* A browser has one kind of number: 1.0 comes back as 1. *)
+let test_a_number_comes_back_from_a_browser () =
+  let text = with_part "temperature = 0.2" "temperature = 1.0" file in
+  let sent =
+    {|[{"change":"set_order","order":"main","max_context":null,"steps":[
+         {"service":"claude-code","model":"claude-opus-5-6","effort":"high"},
+         {"service":"own","model":"big/model:1","request":{"temperature":1}}]}]|}
+  in
+  match Wire.changes_of_yojson (Yojson.Safe.from_string sent) with
+  | Error message -> failf "the order does not read: %s" message
+  | Ok changes -> check string "the order stands as it is written" text (planned ~text changes).text
+;;
+
+let test_the_rest_of_the_file_stays () =
+  let made = planned [ Rename_order { order = "main"; name = "daily" }; Set_context_cap (Some 300000) ] in
+  List.iter
+    (fun line ->
+       check bool ("the file keeps: " ^ line) true
+         (List.mem line (String.split_on_char '\n' made.text)))
+    [ "# Who answers whom."
+    ; {|default = "daily" # everybody starts here|}
+    ; "# The order most Keepers walk."
+    ; {|  { service = "claude-code", model = "claude-opus-5-6", effort = "high" },|}
+    ; "[runtime.orders.daily]"
+    ]
+;;
+
+let test_a_lost_comment_is_told () =
+  let text =
+    {|[runtime]
+default = "main"
+
+[providers.own]
+display-name = "Own server"
+protocol = "openai-compatible-http"
+endpoint = "https://example.invalid/v1"
+
+[runtime.services.own.models.small]
+max-context = 32768
+tools-support = true
+
+[runtime.orders.main] # the plan starts over on Mondays
+steps = [
+  # the small one until January
+  { service = "own", model = "small" }, # 40% of the week
+]
+|}
+  in
+  let made changes = planned ~text changes in
+  let holds (made : Edit.plan) line = List.mem line (String.split_on_char '\n' made.text) in
+  let main ?max_context steps = Edit.Set_order { id = "main"; steps; max_context } in
+  let capped = made [ main ~max_context:16000 [ step "own" "small" ] ] in
+  check bool "a cap leaves the steps as they are written" true
+    (holds capped "  # the small one until January");
+  check bool "with nothing lost" false capped.comments_lost;
+  let renamed = made [ Rename_order { order = "main"; name = "daily" } ] in
+  check bool "the comment stays behind the name" true
+    (holds renamed "[runtime.orders.daily] # the plan starts over on Mondays");
+  check bool "nothing is lost with a name" false renamed.comments_lost;
+  let rewritten = made [ main [ step "own" "small" ~request:[ "temperature", Fraction 0.5 ] ] ] in
+  check bool "steps written anew lose theirs" true rewritten.comments_lost;
+  match rewritten.undo with
+  | Some (_ :: _) -> ()
+  | Some [] | None -> fail "and the steps cannot be taken back"
+;;
+
+let test_what_stands_is_not_a_change () =
+  List.iter
+    (fun (label, change) ->
+       let made = planned [ change ] in
+       check string (label ^ " leaves the file as it is") file made.text;
+       check bool (label ^ " has nothing to take back") true (made.undo = Some []))
+    [ "the default it has", Edit.Set_default "main"
+    ; "the order a Keeper walks", assign [ "keeper-b" ] (Some "main")
+    ; "an account that is on", turned "first" true
+    ; ( "a model as it is described"
+      , Describe_model
+          { service = own; model = "small"; max_context = Some 32768; tools_support = Some true } )
+    ; ( "the steps an order has"
+      , Set_order { id = "spare"; steps = [ step "own" "big/model:1" ]; max_context = Some 200000 }
+      )
+    ; ( "a model for itself"
+      , Replace_model { service = own; model = "big/model:1"; effort = None; by = give "own" "big/model:1" }
+      )
+    ];
+  match (planned [ assign [ "keeper-a"; "keeper-b" ] (Some "main") ]).undo with
+  | Some [ back ] ->
+    check bool "only the Keeper that moved goes back" true (back = assign [ "keeper-a" ] (Some "spare"))
+  | Some _ | None -> fail "two Keepers, one of them moved, are not one change back"
+;;
+
+let test_a_new_model_takes_the_place_of_the_old () =
+  let text =
+    (planned
+       [ Set_order
+           { id = "main"
+           ; steps =
+               [ step "claude-code" "claude-opus-5-6" ~effort:High ~accounts:[ "second" ]
+               ; step "claude-code" "claude-opus-5-6" ~effort:Low
+               ; step "own" "big/model:1"
+               ]
+           ; max_context = None
+           }
+       ])
+      .text
+  in
+  let steps ?effort by =
+    steps_of
+      (planned ~text [ Replace_model { service = claude; model = "claude-opus-5-6"; effort; by } ]).text
+      "main"
+  in
+  check
+    (list step_testable)
+    "a step keeps its effort and its accounts"
+    [ step "claude-code" "claude-fable-5-2" ~effort:High ~accounts:[ "second" ]
+    ; step "claude-code" "claude-fable-5-2" ~effort:Low
+    ; step "own" "big/model:1"
+    ]
+    (steps (give "claude-code" "claude-fable-5-2"));
+  check
+    (list step_testable)
+    "only the steps of one effort"
+    [ step "claude-code" "claude-fable-5-2" ~effort:Medium ~accounts:[ "second" ]
+    ; step "claude-code" "claude-opus-5-6" ~effort:Low
+    ; step "own" "big/model:1"
+    ]
+    (steps ~effort:High (give "claude-code" "claude-fable-5-2" ~effort:(Some Medium)));
+  check
+    (list step_testable)
+    "another service has other accounts, and a step is not written twice"
+    [ step "own" "big/model:1" ]
+    (steps (give "own" "big/model:1" ~effort:None));
+  let at_claude ?request () =
+    steps_of
+      (planned
+         [ Replace_model
+             { service = own
+             ; model = "big/model:1"
+             ; effort = None
+             ; by = give "claude-code" "claude-opus-5-6" ?request
+             }
+         ])
+        .text
+      "main"
+  in
+  let first = step "claude-code" "claude-opus-5-6" ~effort:High in
+  check
+    (list step_testable)
+    "what a step sends along stays with its service"
+    [ first; step "claude-code" "claude-opus-5-6" ]
+    (at_claude ());
+  let sent = [ "tail-window-messages", Schema.Whole 40 ] in
+  check
+    (list step_testable)
+    "unless the change says what to send"
+    [ first; step "claude-code" "claude-opus-5-6" ~request:sent ]
+    (at_claude ~request:sent ())
+;;
+
+let test_what_cannot_stand_is_refused () =
+  refused
+    "an order nobody made"
+    [ Set_default "gone" ]
+    [ Order_absent "gone" ];
+  refused
+    "an order that has another name by then"
+    [ Rename_order { order = "main"; name = "daily" }; assign [ "keeper-c" ] (Some "main") ]
+    [ Order_absent "main" ];
+  refused
+    "a spare that is one runtime"
+    ~text:file_with_a_runtime
+    [ Set_spare (Some "own.qwen") ]
+    [ Order_absent "own.qwen" ];
+  refused
+    "an order called as the runtime a Keeper calls"
+    ~text:file_with_a_runtime
+    [ Rename_order { order = "main"; name = "own.qwen" } ]
+    [ Order_exists "own.qwen" ];
+  refused
+    "a new order called so"
+    ~text:file_with_a_runtime
+    [ Set_order { id = "own.qwen"; steps = [ step "own" "small" ]; max_context = None } ]
+    [ Order_exists "own.qwen" ];
+  refused "a name that is taken" [ Rename_order { order = "main"; name = "spare" } ] [ Order_exists "spare" ];
+  refused
+    "an order in use"
+    [ Remove_order "spare" ]
+    [ Order_in_use { order = "spare"; references = [ Keeper_assignment "keeper-a"; Spare_lane ] } ];
+  refused
+    "a model in use"
+    [ Forget_model { service = own; model = "big/model:1" } ]
+    [ Model_in_use { service = own; model = "big/model:1"; orders = [ "main"; "spare" ] } ];
+  refused
+    "a step no account answers"
+    [ Set_order { id = "main"; steps = [ step "own" "small"; step "codex" "gpt-6.2-sol" ]; max_context = None } ]
+    [ Nobody_answers { order = "main"; step = Some 1 } ];
+  let stranger = step "nowhere" "small" in
+  refused
+    "a service nobody has"
+    [ Set_order { id = "main"; steps = [ stranger ]; max_context = None } ]
+    [ Step_at_fault
+        (Step_refused { order = "main"; index = 0; step = stranger; fault = Unknown_service })
+    ];
+  refused
+    "an order whose accounts are all off"
+    [ turned "own" false ]
+    [ Nobody_answers { order = "spare"; step = None } ];
+  refused
+    "two accounts and no word on which answers"
+    [ Set_service { service = claude; accounts = None; start = Fixed } ]
+    [ Accounts_undecided { service = claude; accounts = [ "first"; "second" ] } ]
+;;
+
+(* A step may wait for its account as long as another one answers. *)
+let test_an_account_may_leave_a_step_empty () =
+  let text = (planned [ turned "first" false; turned "second" false ]).text in
+  let config = loaded text in
+  let on (step : Schema.answered_step) =
+    List.filter
+      (fun (call : Schema.step_call) ->
+         List.exists
+           (fun (account : Schema.provider) ->
+              account.enabled && String.equal account.id call.account)
+           config.providers)
+      step.calls
+  in
+  match config.orders.declared with
+  | { id = "main"; steps = [ waiting; answering ]; _ } :: _ ->
+    check int "nobody answers the first step" 0 (List.length (on waiting));
+    check int "the next one does" 1 (List.length (on answering));
+    refused
+      "a copy of the step that waits"
+      ~text
+      [ Set_order { id = "copy"; steps = [ waiting.step; step "own" "small" ]; max_context = None } ]
+      [ Nobody_answers { order = "copy"; step = Some 0 } ]
+  | _ -> fail "the order lost a step"
+;;
+
+(* The dashboard's first save on a file that has no order yet. *)
+let test_a_file_without_orders_gets_its_first () =
+  let text =
+    {|[providers.own]
+display-name = "Own server"
+protocol = "openai-compatible-http"
+endpoint = "https://example.invalid/v1"
+|}
+  in
+  let made =
+    planned
+      ~text
+      [ Describe_model { service = own; model = "small"; max_context = Some 32768; tools_support = Some true }
+      ; Set_order { id = "main"; steps = [ step "own" "small" ]; max_context = None }
+      ; Set_default "main"
+      ; assign [ "keeper-a" ] (Some "main")
+      ]
+  in
+  let config = loaded made.text in
+  check (option string) "the default is the order" (Some "main") config.default_runtime_id;
+  check
+    (list (pair string string))
+    "the Keeper walks it"
+    [ "keeper-a", "main" ]
+    config.keeper_assignments;
+  check bool "a save needs a default, so there is no way back to none" true (made.undo = None)
+;;
+
+(* Tables a person writes otherwise than the planner does. *)
+let test_a_table_written_otherwise () =
+  let own_account =
+    {|[runtime]
+default = "main"
+
+[providers.own]
+display-name = "Own server"
+protocol = "openai-compatible-http"
+endpoint = "https://example.invalid/v1"
+
+|}
+  in
+  let described name =
+    Edit.Describe_model { service = own; model = name; max_context = Some 64000; tools_support = Some true }
+  in
+  let inline =
+    own_account
+    ^ {|[runtime.services.own]
+models = { small = { max-context = 32768, tools-support = true } }
+
+[runtime.orders]
+main.steps = [{ service = "own", model = "small" }]
+|}
+  in
+  let no_section path what =
+    Edit.Invalid
+      { path
+      ; message = Printf.sprintf "this has no table header of its own, so it is %s in the file" what
+      }
+  in
+  refused
+    "an order under dotted keys"
+    ~text:inline
+    [ Set_order { id = "main"; steps = [ step "own" "small" ]; max_context = Some 16000 } ]
+    [ no_section "runtime.orders.main" "changed" ];
+  check bool "a model written into an inline table stays there" true
+    ((planned ~text:inline [ described "new" ]).undo = None);
+  let apart =
+    own_account
+    ^ {|[runtime.services.own.models.small]
+max-context = 32768
+tools-support = true
+
+[runtime.services.own.models.big]
+max-context = 64000
+tools-support = true
+
+[runtime.orders.main]
+steps = [{ service = "own", model = "big" }]
+
+[runtime.services.own.models.small.capabilities]
+supports-top-k = true
+|}
+  in
+  let forgotten = planned ~text:apart [ Forget_model { service = own; model = "small" } ] in
+  check bool "what a model can do goes with it" false
+    (String_util.contains_substring forgotten.text "models.small");
+  check bool "and no change writes it again" true (forgotten.undo = None);
+  let in_two_places =
+    own_account
+    ^ {|[runtime.services.own.models.small]
+max-context = 32768
+tools-support = true
+
+[runtime.orders.main]
+steps = [{ service = "own", model = "small" }]
+
+[runtime.orders.night]
+max-context = 16000
+
+[runtime.assignments]
+keeper-a = "main"
+
+[[runtime.orders.night.steps]]
+service = "own"
+model = "small"
+|}
+  in
+  (match
+     Edit.plan ~content:in_two_places (loaded in_two_places) [ Remove_order "night" ]
+   with
+   | Error [ Invalid { path = "runtime.orders.night"; message = _ } ] -> ()
+   | Error refusals -> failf "an order in two places was refused otherwise: %s" (refusals_text refusals)
+   | Ok _ -> fail "an order in two places was said to be gone");
+  let accounts start = Edit.Set_service { service = own; accounts = None; start } in
+  let text = own_account ^ {|[runtime.orders.main]
+steps = [{ service = "own", model = "small" }]
+|} in
+  let spread = planned ~text [ accounts Spread_by_keeper ] in
+  check bool "a service gets its table" true
+    (Toml_line_editor.has_table spread.text ~path:"runtime.services.own");
+  check bool "and loses it with the last word in it" false
+    (Toml_line_editor.has_table
+       (planned ~text:spread.text [ accounts Fixed ]).text
+       ~path:"runtime.services.own")
+;;
+
+(* A build can come with a catalog that refuses a step the file has. *)
+let test_a_step_the_catalog_refuses () =
+  Eio_main.run
+  @@ fun _ ->
+  let steps effort = [ step "claude-code" "claude-opus-5-6" ~effort; step "own" "small" ] in
+  let main effort = Edit.Set_order { id = "main"; steps = steps effort; max_context = None } in
+  let text = (planned [ main Llm_provider.Reasoning_effort.Minimal ]).text in
+  with_file text (fun ~path ~write:_ ~read ->
+    let capped = saved ~path ~read "a cap beside the step" [ Set_context_cap (Some 300000) ] in
+    check bool "the cap can be taken back" true (capped.undo = Some [ Set_context_cap (Some 400000) ]);
+    let renamed =
+      saved ~path ~read "a name for its order" [ Rename_order { order = "main"; name = "daily" } ]
+    in
+    let (_ : Runtime.models_edit) =
+      saved ~path ~read "the name, taken back" (Option.get renamed.undo)
+    in
+    (match
+       save ~path ~on:(read ())
+         [ Set_order { id = "copy"; steps = steps Minimal; max_context = None } ]
+     with
+     | Error
+         (Models_refused
+            [ Step_at_fault (Step_refused { order = "copy"; index = 0; fault = Effort_not_taken _; _ }) ])
+       -> ()
+     | Error error -> failf "a copy of the step was refused otherwise: %s" (failure error)
+     | Ok _ -> fail "a copy of the step was saved");
+    let repaired = saved ~path ~read "the repair of the step" [ main High ] in
+    check bool "a save does not take the fault back" true (repaired.undo = None));
+  let text =
+    (planned
+       ~text
+       [ Set_order
+           { id = "spare"; steps = [ step "claude-code" "claude-opus-5-6" ]; max_context = None }
+       ])
+      .text
+  in
+  with_file text (fun ~path ~write:_ ~read ->
+    match save ~path ~on:(read ()) [ turned "own" false ] with
+    | Error (Models_refused [ Nobody_answers { order = "main"; step = None } ]) -> ()
+    | Error error -> failf "the account was kept for another reason: %s" (failure error)
+    | Ok _ -> fail "the last account that answers was turned off")
+;;
+
+(* A step may wait in the file and may not be written so, and a model is not
+   forgotten while a step calls it. *)
+let test_an_undo_no_save_takes_is_not_offered () =
+  Eio_main.run
+  @@ fun _ ->
+  let has_none text label change =
+    with_file text (fun ~path ~write:_ ~read ->
+      check bool (label ^ " has no way back") true ((saved ~path ~read label [ change ]).undo = None))
+  in
+  has_none
+    (planned [ turned "first" false; turned "second" false ]).text
+    "another model for one nobody answers"
+    (Edit.Replace_model
+       { service = claude
+       ; model = "claude-opus-5-6"
+       ; effort = None
+       ; by = give "own" "small" ~effort:None
+       });
+  has_none
+    (with_part
+       "[runtime.services.claude-code.models.claude-opus-5-6]\nmax-context = 1000000\n"
+       ""
+       file)
+    "a word on a model a step calls"
+    (Edit.Describe_model
+       { service = claude
+       ; model = "claude-opus-5-6"
+       ; max_context = Some 500000
+       ; tools_support = None
+       })
+;;
+
+let test_a_refusal_says_where () =
+  Eio_main.run
+  @@ fun _ ->
+  let refusals ~path ~read label changes =
+    match save ~path ~on:(read ()) changes with
+    | Error (Models_refused refusals) -> refusals
+    | Error ((Models_edit_failed _ | Models_source_conflict _) as error) ->
+      failf "%s was refused without a place: %s" label (failure error)
+    | Ok _ -> failf "%s was saved" label
+  in
+  let small = step "own" "small" in
+  with_file file (fun ~path ~write:_ ~read ->
+    let at label steps =
+      match refusals ~path ~read label [ Set_order { id = "main"; steps; max_context = None } ] with
+      | [ Invalid { path; message = _ } ] -> path
+      | refusals -> failf "%s: %s" label (refusals_text refusals)
+    in
+    check string "an account nobody has" "runtime.orders.main.steps.2.accounts"
+      (at "an account nobody has" [ small; step "claude-code" "claude-opus-5-6" ~accounts:[ "third" ] ]);
+    check string "an order without a step" "runtime.orders.main.steps" (at "an order without a step" []));
+  (* A job may still name a runtime by its id, and this one is made by a step. *)
+  let text =
+    (planned
+       [ Set_order
+           { id = "main"; steps = [ step "claude-code" "claude-opus-5-6"; small ]; max_context = None }
+       ; Set_order
+           { id = "spare"; steps = [ step "claude-code" "claude-opus-5-6" ]; max_context = None }
+       ])
+      .text
+    ^ {|
+[runtime.exact_output_lanes.librarian_exact]
+slots = ["own.small"]
+max_output_tokens = 8192
+|}
+  in
+  with_file text (fun ~path ~write:_ ~read ->
+    match refusals ~path ~read "an account a job calls" [ turned "own" false ] with
+    | [ Invalid { path = ""; message } ] ->
+      check bool ("the refusal names what is gone: " ^ message) true
+        (String_util.contains_substring message "own.small")
+    | refusals -> failf "an account a job calls: %s" (refusals_text refusals))
+;;
+
+let test_a_save_is_on_the_revision_it_was_made_on () =
+  Eio_main.run
+  @@ fun _ ->
+  with_file file (fun ~path ~write ~read ->
+    let edit ~on changes = save ~path ~on changes in
+    let narrow = [ Edit.Set_context_cap (Some 300000) ] in
+    let saved =
+      match edit ~on:file narrow with
+      | Ok { receipt; undo; comments_lost; unapplied } ->
+        check bool "no comment is lost" false comments_lost;
+        check (list string) "nothing waits outside the file" [] unapplied;
+        check
+          string
+          "the receipt names the text on disk"
+          (revision (read ()))
+          (Runtime.config_source_revision_to_string receipt.observation.source_revision);
+        check (option int) "the cap is in the file" (Some 300000) (loaded (read ())).orders.context_cap;
+        Option.get undo
+      | Error error -> failf "the change was refused: %s" (failure error)
+    in
+    let text = read () in
+    (match edit ~on:file narrow with
+     | Error (Models_source_conflict current) ->
+       check string "the conflict holds the text of now" text current.source_text
+     | Ok _ | Error (Models_refused _ | Models_edit_failed _) ->
+       fail "a change made on an older text was not told so");
+    (match
+       edit
+         ~on:text
+         [ Set_order { id = "main"; steps = [ step "own" "nobody-knows-it" ]; max_context = None } ]
+     with
+     | Error
+         (Models_refused
+            [ Step_at_fault (Step_refused { order = "main"; index = 0; fault = Unknown_window; _ }) ])
+       -> ()
+     | Error error -> failf "refused otherwise: %s" (failure error)
+     | Ok _ -> fail "a model whose window nobody states was saved");
+    check string "a refused change writes nothing" text (read ());
+    (match edit ~on:text saved with
+     | Ok _ -> check bool "the undo takes it back" true (settings (read ()) = settings file)
+     | Error error -> failf "the undo was refused: %s" (failure error));
+    (* Somebody edits the file by hand: no change at all loads it. *)
+    let by_hand = String.concat "" [ read (); "\n# by hand\n" ] in
+    write by_hand;
+    match edit ~on:by_hand [] with
+    | Ok { receipt; undo = Some []; comments_lost = _; unapplied = _ } ->
+      check string "the text by hand is the one in force" by_hand receipt.observation.source_text
+    | Ok { undo = Some (_ :: _) | None; _ } -> fail "no change has something to take back"
+    | Error error -> failf "the file as it is was refused: %s" (failure error))
+;;
+
+let () =
+  run
+    "runtime_models_edit"
+    [ ( "changes"
+      , [ test_case "a change is taken back" `Quick test_a_change_is_taken_back
+        ; test_case "a change is the same in JSON" `Quick test_a_change_is_the_same_in_json
+        ; test_case "a key nobody knows is refused" `Quick test_a_key_nobody_knows_is_refused
+        ; test_case
+            "a number comes back from a browser"
+            `Quick
+            test_a_number_comes_back_from_a_browser
+        ; test_case "the rest of the file stays" `Quick test_the_rest_of_the_file_stays
+        ; test_case "a lost comment is told" `Quick test_a_lost_comment_is_told
+        ; test_case "what stands is not a change" `Quick test_what_stands_is_not_a_change
+        ; test_case
+            "a new model takes the place of the old"
+            `Quick
+            test_a_new_model_takes_the_place_of_the_old
+        ; test_case "what cannot stand is refused" `Quick test_what_cannot_stand_is_refused
+        ; test_case
+            "an account may leave a step empty"
+            `Quick
+            test_an_account_may_leave_a_step_empty
+        ; test_case
+            "a file without orders gets its first"
+            `Quick
+            test_a_file_without_orders_gets_its_first
+        ; test_case "a table written otherwise" `Quick test_a_table_written_otherwise
+        ] )
+    ; ( "saving"
+      , [ test_case
+            "a save is on the revision it was made on"
+            `Quick
+            test_a_save_is_on_the_revision_it_was_made_on
+        ; test_case "a step the catalog refuses" `Quick test_a_step_the_catalog_refuses
+        ; test_case
+            "an undo no save takes is not offered"
+            `Quick
+            test_an_undo_no_save_takes_is_not_offered
+        ; test_case "a refusal says where" `Quick test_a_refusal_says_where
+        ] )
+    ]
+;;

@@ -550,9 +550,14 @@ let runtimes_that_answer ~purpose cfg runtimes =
      | Strict ->
        Runtime_order_admission.check cfg runtimes
        |> Result.map (fun () -> Runtime_order_admission.nothing_passed)
-     | Save { on_disk } -> Runtime_order_admission.check_change ~on_disk cfg runtimes
+     | Save { on_disk } ->
+       Runtime_order_admission.check_change ~on_disk cfg runtimes
+       |> Result.map_error Runtime_order_admission.stop_refusals
      | Boot ->
-       let+ passed = Runtime_order_admission.pass_over cfg runtimes in
+       let+ passed =
+         Runtime_order_admission.pass_over cfg runtimes
+         |> Result.map_error (List.concat_map snd)
+       in
        warn_steps_passed_over passed.Runtime_order_admission.refusals;
        passed)
     |> Result.map_error (fun refusals -> Orders_refused refusals)
@@ -2422,6 +2427,13 @@ let runtime_parse_errors_to_string errs =
   |> String.concat "; "
 ;;
 
+let order_faults (config : Runtime_schema.config) =
+  let runtimes, _ = partition_bindings config config.bindings in
+  match Runtime_order_admission.check config runtimes with
+  | Ok () -> []
+  | Error refusals -> refusals
+;;
+
 (* A file on disk that cannot be read or parsed offers nothing to compare
    against, so every fault of the new text counts as added. *)
 let order_faults_on_disk ~config_path () =
@@ -2430,11 +2442,7 @@ let order_faults_on_disk ~config_path () =
   | Ok text ->
     (match Runtime_toml.parse_string text with
      | Error _ -> []
-     | Ok cfg ->
-       let runtimes, _ = partition_bindings cfg cfg.bindings in
-       (match Runtime_order_admission.check cfg runtimes with
-        | Ok () -> []
-        | Error refusals -> refusals))
+     | Ok config -> order_faults config)
 ;;
 
 let materialize_runtime_config_text ~config_path content =
@@ -3705,6 +3713,17 @@ let validate_config_text ?runtime_config_path content =
   prepare_config_text ?runtime_config_path content |> Result.map (fun _ -> ())
 ;;
 
+(* What a save leaves out of the running registry. A file with no exact lane
+   has nothing in it to apply. *)
+let unapplied_exact_lanes ~lanes application =
+  match application, lanes with
+  | Exact_output_registry_replaced _, _ | Exact_output_registry_unpublished, [] -> []
+  | Exact_output_registry_unpublished, _ :: _ ->
+    [ "Exact-output registry is unavailable, so a save does not apply these lanes." ]
+  | Exact_output_registry_kept _, _ ->
+    [ "Exact-output registry " ^ exact_output_registry_application_to_string application ]
+;;
+
 (* The preview judges the edited text alone: its runtimes, gaps and
    turned-off bindings, not the loaded file's. *)
 let preview_config_text ?runtime_config_path content =
@@ -3723,13 +3742,11 @@ let preview_config_text ?runtime_config_path content =
            ~gaps
            (Runtime_exact_output_registry.resolver_snapshot registry)
            (Runtime_exact_output_registry.rejected_slots registry))
-    | Commit_with_registry { application = (Exact_output_registry_kept _ as application); _ } ->
-      [ "Exact-output registry " ^ exact_output_registry_application_to_string application ]
-    | Commit_without_registry
-    | Commit_with_registry { application = Exact_output_registry_unpublished; _ } ->
-      match lanes with
-      | [] -> []
-      | _ :: _ -> [ "Exact-output registry is unavailable. Saving will not apply these lanes." ]
+    | Commit_with_registry
+        { application = (Exact_output_registry_kept _ | Exact_output_registry_unpublished) as application
+        ; _
+        } -> unapplied_exact_lanes ~lanes application
+    | Commit_without_registry -> unapplied_exact_lanes ~lanes Exact_output_registry_unpublished
   in
   Ok warnings
 ;;
@@ -4486,6 +4503,106 @@ let remove_runtime_lane_if_revision ?runtime_config_path ~expected_source_revisi
     (fun ~content config ->
       Lane_edit.plan ~content config edit
       |> Result.map_error Lane_edit.error_to_string)
+;;
+
+type models_edit =
+  { receipt : config_commit_receipt
+  ; undo : Runtime_models_edit.change list option
+  ; comments_lost : bool
+  ; unapplied : string list
+  }
+
+type models_edit_error =
+  | Models_refused of Runtime_models_edit.refusal list
+  | Models_source_conflict of config_observation
+  | Models_edit_failed of string
+
+(* What the catalog and the runtimes say of the new settings, where a screen can
+   point at it: a step with its fault, or an order with nobody left. The commit
+   judges the rest. *)
+let admit_change ~on_disk (config : Runtime_schema.config) =
+  let runtimes, _ = partition_bindings config config.bindings in
+  Runtime_order_admission.check_change ~on_disk:(fun () -> order_faults on_disk) config runtimes
+  |> Result.map (fun (_ : Runtime_order_admission.passed) -> ())
+  |> Result.map_error (fun (stop : Runtime_order_admission.stop) ->
+    Models_refused
+      (match stop with
+       | More_faults refusals ->
+         List.map (fun refusal -> Runtime_models_edit.Step_at_fault refusal) refusals
+       | Orders_emptied orders ->
+         List.map (fun (order, _) -> Runtime_models_edit.Nobody_answers { order; step = None }) orders))
+;;
+
+(* A step may wait in the file for its account or for a catalog that takes it,
+   and a save that writes such a step is refused. So the changes that take a
+   save back can be ones the server refuses. A save is judged against the file
+   on disk, and [text] has to be there by now. *)
+let undo_that_saves ~path ~text config undo =
+  match undo with
+  | None | Some [] -> undo
+  | Some (_ :: _ as changes) ->
+    let tried =
+      let* { Runtime_models_edit.text = back; _ } =
+        Runtime_models_edit.plan ~content:text config changes |> Result.map_error ignore
+      in
+      validate_config_text ~runtime_config_path:path back |> Result.map_error ignore
+    in
+    if Result.is_ok tried then undo else None
+;;
+
+let edit_models ?runtime_config_path ~expected_source_revision changes =
+  let failed detail = Models_edit_failed detail in
+  let* path = runtime_config_path_result ?runtime_config_path () |> Result.map_error failed in
+  let* locked =
+    with_runtime_config_lock_using File_lock_eio.with_durable_lock_observed path (fun () ->
+      let* content = load_file_result path |> Result.map_error failed in
+      let current = config_observation ~path content in
+      let* () =
+        if String.equal
+             expected_source_revision
+             (config_source_revision_to_string current.source_revision)
+        then Ok ()
+        else Error (Models_source_conflict current)
+      in
+      let* () =
+        Keeper_config_journal.require_resolved ~runtime_config_path:path
+        |> Result.map_error failed
+      in
+      let* config =
+        Runtime_toml.parse_string content
+        |> Result.map_error (fun errors -> failed (runtime_parse_errors_to_string errors))
+      in
+      let* { Runtime_models_edit.text; config = changed; undo; comments_lost } =
+        Runtime_models_edit.plan ~content config changes
+        |> Result.map_error (fun refusals -> Models_refused refusals)
+      in
+      let* () = admit_change ~on_disk:config changed in
+      let+ receipt =
+        commit_checked_text_locked ~runtime_config_path:path text
+        |> Result.map_error (function
+          | Config_commit_refused message ->
+            Models_refused [ Runtime_models_edit.Invalid { path = ""; message } ]
+          | Config_commit_write_failed failure ->
+            failed (Fs_compat.atomic_replace_failure_to_string failure))
+      in
+      { receipt
+      ; undo = undo_that_saves ~path ~text changed undo
+      ; comments_lost
+      ; unapplied =
+          unapplied_exact_lanes
+            ~lanes:changed.exact_output_lane_decls
+            receipt.exact_output_registry
+      })
+    |> Result.map_error failed
+  in
+  match locked.value with
+  | Ok edit -> Ok { edit with receipt = attach_lock_warnings locked.warnings edit.receipt }
+  | Error error ->
+    List.iter
+      (function Config_lock_release_unconfirmed detail ->
+        Log.Misc.warn "model settings edit lock release unconfirmed: %s" detail)
+      locked.warnings;
+    Error error
 ;;
 
 let create_runtime_lane ?runtime_config_path ~lane_id ~runtime_ids () =

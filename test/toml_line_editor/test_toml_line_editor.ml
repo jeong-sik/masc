@@ -613,6 +613,35 @@ let test_rename_table_moves_only_the_header () =
     Alcotest.(check bool) "the next lane is untouched" true
       (has_line out "[runtime.lanes.coding]")
 
+let test_a_renamed_table_keeps_the_comment_behind_its_name () =
+  match
+    Toml_line_editor.rename_table "[lanes.main] # until Monday\nkey = 1\n"
+      ~path:"lanes.main" ~to_path:"lanes.daily"
+  with
+  | Toml_line_editor.Table_renamed out ->
+    Alcotest.(check string) "only the path changed"
+      "[lanes.daily] # until Monday\nkey = 1\n" out
+  | Toml_line_editor.Table_rename_absent | Toml_line_editor.Table_rename_conflict
+  | Toml_line_editor.Table_rename_refused _ ->
+    Alcotest.fail "the table was not renamed"
+
+let test_comments_are_counted_by_the_grammar () =
+  let source =
+    {|# one
+[a."b # c"] # two
+key = "# in a string" # three
+rows = [
+  # four
+  { name = '#' }, # five
+]
+text = """
+# in a string
+"""
+|}
+  in
+  Alcotest.(check int) "a # inside a string or a name is not one" 5
+    (Toml_line_editor.comment_count source)
+
 let test_rename_table_refuses_a_name_the_file_declares () =
   match
     Toml_line_editor.rename_table lanes_fixture
@@ -1935,6 +1964,10 @@ let () =
             `Quick test_rename_table_ignores_target_header_inside_multiline_string
         ; Alcotest.test_case "rename_table absent source precedes existing target"
             `Quick test_rename_table_absent_source_precedes_existing_target
+        ; Alcotest.test_case "a renamed table keeps the comment behind its name"
+            `Quick test_a_renamed_table_keeps_the_comment_behind_its_name
+        ; Alcotest.test_case "comments are counted by the grammar"
+            `Quick test_comments_are_counted_by_the_grammar
         ; Alcotest.test_case "rename_table allows canonicalizing same path"
             `Quick test_rename_table_allows_canonicalizing_same_path
         ; Alcotest.test_case "rename_table refuses table array and inline key conflicts"

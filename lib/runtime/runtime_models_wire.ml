@@ -1,0 +1,400 @@
+module Schema = Runtime_schema
+module Text = Runtime_config_text
+module Effort = Llm_provider.Reasoning_effort
+module Fields = Json_decode_fields
+open Runtime_models_edit
+open Result.Syntax
+
+(* --- Reading --- *)
+
+let fields ~context allowed json =
+  Fields.Typed.exact_object_fields ~context ~allowed json
+  |> Result.map_error Fields.decode_error_to_string
+;;
+
+let nonempty = Fields.required_nonempty_string_field
+
+(* A key left out keeps what is there; a null takes it away. *)
+let stated fields json key read =
+  match List.assoc_opt key fields with
+  | None -> Ok None
+  | Some `Null -> Ok (Some None)
+  | Some _ -> Result.map (fun value -> Some (Some value)) (read json key)
+;;
+
+(* A key whose value cannot be taken away. *)
+let given fields json key read =
+  if List.mem_assoc key fields then Result.map Option.some (read json key) else Ok None
+;;
+
+(* A key of a change that replaces the whole value: leaving it out would take
+   the value away and not say so. *)
+let stated_or_null fields json key read =
+  let* value = stated fields json key read in
+  Option.to_result ~none:(Printf.sprintf "%s: state it, or null to take it out of the file" key) value
+;;
+
+let effort_field json key =
+  let* raw = nonempty json key in
+  Option.to_result
+    ~none:(Printf.sprintf "%s: %S is no reasoning effort" key raw)
+    (Effort.of_string raw)
+;;
+
+let service_field json = Result.map Runtime_service.of_name (nonempty json "service")
+
+let request_value (key, (json : Yojson.Safe.t)) : (string * Schema.request_value, string) result =
+  let refused () =
+    Error (Printf.sprintf "request.%s takes a string, a number, a boolean or an array of strings" key)
+  in
+  match json with
+  | `String text -> Ok (key, Schema.Text text)
+  | `Int number -> Ok (key, Runtime_toml_orders.as_taken ~key (Whole number))
+  | `Float number -> Ok (key, Fraction number)
+  | `Bool flag -> Ok (key, Flag flag)
+  | `List items ->
+    let texts =
+      List.filter_map
+        (function
+          | `String text -> Some text
+          | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `List _ | `Assoc _ -> None)
+        items
+    in
+    if List.compare_lengths texts items = 0 then Ok (key, Texts texts) else refused ()
+  | `Null | `Intlit _ | `Assoc _ -> refused ()
+;;
+
+(* In the order the loader keeps them, so a step read from here equals the
+   same step read from the file. *)
+let request_field json key =
+  let* request = Fields.required_object_field json key in
+  let* values = fields ~context:key Runtime_toml_orders.request_keys request in
+  let+ values = Fields.decode_list key request_value values in
+  List.sort (fun (left, _) (right, _) -> String.compare left right) values
+;;
+
+let step_keys = [ "service"; "model"; "effort"; "thinking"; "accounts"; "request" ]
+
+let step json : (Schema.order_step, string) result =
+  let* fields = fields ~context:"a step" step_keys json in
+  let* service = service_field json in
+  let* model = nonempty json "model" in
+  let* effort = stated fields json "effort" effort_field in
+  let* thinking = Fields.optional_bool_field json "thinking" in
+  let* accounts = stated fields json "accounts" Fields.require_string_list in
+  let+ request = stated fields json "request" request_field in
+  { Schema.service
+  ; model
+  ; effort = Option.join effort
+  ; thinking
+  ; accounts = Option.join accounts
+  ; request = Option.value (Option.join request) ~default:[]
+  }
+;;
+
+let steps_field json =
+  let* items = Fields.required_list_field json "steps" in
+  Fields.decode_list "steps" step items
+;;
+
+let replacement_field json : (replacement, string) result =
+  let* json = Fields.required_object_field json "with" in
+  let* fields = fields ~context:"with" [ "service"; "model"; "effort"; "thinking"; "request" ] json in
+  let* service = service_field json in
+  let* model = nonempty json "model" in
+  let* effort = stated fields json "effort" effort_field in
+  let* thinking = stated fields json "thinking" Fields.required_bool_field in
+  let+ request = stated fields json "request" request_field in
+  { service; model; effort; thinking; request = Option.map (Option.value ~default:[]) request }
+;;
+
+let keepers_field json =
+  let* names = Fields.require_string_list json "keepers" in
+  Fields.decode_list "keepers" Keeper_id.Keeper_name.of_string names
+;;
+
+let start_field json =
+  let* raw = nonempty json "start" in
+  List.find_opt
+    (fun start -> String.equal raw (Runtime_toml_services.start_name start))
+    [ Runtime_lane.Fixed; Spread_by_keeper ]
+  |> Option.to_result ~none:(Printf.sprintf "start: %S is neither first nor by_keeper" raw)
+;;
+
+let change json =
+  let* kind = nonempty json "change" in
+  let only keys = fields ~context:kind ("change" :: keys) json in
+  match kind with
+  | "set_order" ->
+    let* fields = only [ "order"; "steps"; "max_context" ] in
+    let* id = nonempty json "order" in
+    let* steps = steps_field json in
+    let+ max_context = stated_or_null fields json "max_context" Fields.required_int_field in
+    Set_order { id; steps; max_context }
+  | "rename_order" ->
+    let* _ = only [ "order"; "to" ] in
+    let* order = nonempty json "order" in
+    let+ name = nonempty json "to" in
+    Rename_order { order; name }
+  | "remove_order" ->
+    let* _ = only [ "order" ] in
+    let+ order = nonempty json "order" in
+    Remove_order order
+  | "set_default" ->
+    let* _ = only [ "order" ] in
+    let+ order = nonempty json "order" in
+    Set_default order
+  | "set_spare" ->
+    let* _ = only [ "order" ] in
+    let+ order = Fields.required_nullable_nonblank_string_field json "order" in
+    Set_spare order
+  | "assign" ->
+    let* _ = only [ "keepers"; "order" ] in
+    let* keepers = keepers_field json in
+    let+ order = Fields.required_nullable_nonblank_string_field json "order" in
+    Assign { keepers; order }
+  | "replace_model" ->
+    let* fields = only [ "service"; "model"; "effort"; "with" ] in
+    let* service = service_field json in
+    let* model = nonempty json "model" in
+    (* A null here would not say whether it means every effort or a step that
+       states none. *)
+    let* effort = given fields json "effort" effort_field in
+    let+ by = replacement_field json in
+    Replace_model { service; model; effort; by }
+  | "set_service" ->
+    let* fields = only [ "service"; "accounts"; "start" ] in
+    let* service = service_field json in
+    let* accounts = stated_or_null fields json "accounts" Fields.require_string_list in
+    let+ start = start_field json in
+    Set_service { service; accounts; start }
+  | "describe_model" ->
+    let* fields = only [ "service"; "model"; "max_context"; "tools_support" ] in
+    let* service = service_field json in
+    let* model = nonempty json "model" in
+    let* max_context = stated_or_null fields json "max_context" Fields.required_int_field in
+    (* A client's model says nothing of tools, and the loader asks for it of
+       any other. *)
+    let+ tools_support = Fields.optional_bool_field json "tools_support" in
+    Describe_model { service; model; max_context; tools_support }
+  | "forget_model" ->
+    let* _ = only [ "service"; "model" ] in
+    let* service = service_field json in
+    let+ model = nonempty json "model" in
+    Forget_model { service; model }
+  | "set_account" ->
+    let* fields = only [ "account"; "enabled"; "label"; "max_concurrent" ] in
+    let* account = nonempty json "account" in
+    let* enabled = given fields json "enabled" Fields.required_bool_field in
+    let* label = given fields json "label" nonempty in
+    let+ max_concurrent = stated fields json "max_concurrent" Fields.required_int_field in
+    Set_account { account; enabled; label; max_concurrent }
+  | "set_context_cap" ->
+    let* _ = only [ "tokens" ] in
+    let+ tokens = Fields.required_nullable_int_field json "tokens" in
+    Set_context_cap tokens
+  | other -> Error (Printf.sprintf "%S is no change of the model settings" other)
+;;
+
+let changes_of_yojson json =
+  let* items =
+    match (json : Yojson.Safe.t) with
+    | `List items -> Ok items
+    | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `Assoc _ ->
+      Error "changes must be an array"
+  in
+  Fields.decode_list "changes" change items
+;;
+
+(* --- Writing --- *)
+
+type json_fields = (string * Yojson.Safe.t) list
+
+let text value : Yojson.Safe.t = `String value
+let texts values : Yojson.Safe.t = `List (List.map text values)
+let nullable write : 'a option -> Yojson.Safe.t = Option.fold ~none:`Null ~some:write
+let whole number : Yojson.Safe.t = `Int number
+let flag value : Yojson.Safe.t = `Bool value
+let effort_json effort = text (Effort.to_string effort)
+let service_json service = text (Runtime_service.name service)
+
+(* A key only when there is something to say. *)
+let said key write = Option.fold ~none:[] ~some:(fun value -> [ key, write value ])
+
+let request_json request : Yojson.Safe.t =
+  `Assoc
+    (List.map
+       (fun (key, (value : Schema.request_value)) ->
+          ( key
+          , match value with
+            | Text value -> text value
+            | Whole number -> whole number
+            | Fraction number -> `Float number
+            | Flag value -> flag value
+            | Texts values -> texts values ))
+       request)
+;;
+
+let step_json (step : Schema.order_step) : Yojson.Safe.t =
+  `Assoc
+    ([ "service", service_json step.service; "model", text step.model ]
+     @ said "effort" effort_json step.effort
+     @ said "thinking" flag step.thinking
+     @ said "accounts" texts step.accounts
+     @
+     match step.request with
+     | [] -> []
+     | _ :: _ as request -> [ "request", request_json request ])
+;;
+
+let change_fields : change -> string * json_fields = function
+  | Set_order { id; steps; max_context } ->
+    ( "set_order"
+    , [ "order", text id
+      ; "steps", `List (List.map step_json steps)
+      ; "max_context", nullable whole max_context
+      ] )
+  | Rename_order { order; name } -> "rename_order", [ "order", text order; "to", text name ]
+  | Remove_order order -> "remove_order", [ "order", text order ]
+  | Set_default order -> "set_default", [ "order", text order ]
+  | Set_spare order -> "set_spare", [ "order", nullable text order ]
+  | Assign { keepers; order } ->
+    ( "assign"
+    , [ "keepers", texts (List.map Keeper_id.Keeper_name.to_string keepers)
+      ; "order", nullable text order
+      ] )
+  | Replace_model { service; model; effort; by } ->
+    ( "replace_model"
+    , [ "service", service_json service; "model", text model ]
+      @ said "effort" effort_json effort
+      @ [ ( "with"
+          , `Assoc
+              ([ "service", service_json by.service; "model", text by.model ]
+               @ said "effort" (nullable effort_json) by.effort
+               @ said "thinking" (nullable flag) by.thinking
+               @ said "request" request_json by.request) )
+        ] )
+  | Set_service { service; accounts; start } ->
+    ( "set_service"
+    , [ "service", service_json service
+      ; "accounts", nullable texts accounts
+      ; "start", text (Runtime_toml_services.start_name start)
+      ] )
+  | Describe_model { service; model; max_context; tools_support } ->
+    ( "describe_model"
+    , [ "service", service_json service
+      ; "model", text model
+      ; "max_context", nullable whole max_context
+      ]
+      @ said "tools_support" flag tools_support )
+  | Forget_model { service; model } ->
+    "forget_model", [ "service", service_json service; "model", text model ]
+  | Set_account { account; enabled; label; max_concurrent } ->
+    ( "set_account"
+    , [ "account", text account ]
+      @ said "enabled" flag enabled
+      @ said "label" text label
+      @ said "max_concurrent" (nullable whole) max_concurrent )
+  | Set_context_cap tokens -> "set_context_cap", [ "tokens", nullable whole tokens ]
+;;
+
+let change_to_yojson change : Yojson.Safe.t =
+  let kind, fields = change_fields change in
+  `Assoc (("change", text kind) :: fields)
+;;
+
+(* --- Refusals --- *)
+
+let seat_text ~preset ~seat = preset ^ "." ^ Fusion_policy.seat_kind_key seat
+
+let reference_fields references : json_fields =
+  let named read = List.filter_map read references in
+  [ ( "keepers"
+    , texts
+        (named (function
+           | Text.Keeper_assignment keeper -> Some keeper
+           | Default_runtime | Spare_lane | Fusion_seat _ -> None)) )
+  ; "default", flag (List.mem Text.Default_runtime references)
+  ; "spare", flag (List.mem Text.Spare_lane references)
+  ; ( "fusion_seats"
+    , texts
+        (named (function
+           | Text.Fusion_seat { preset; seat } -> Some (seat_text ~preset ~seat)
+           | Keeper_assignment _ | Default_runtime | Spare_lane -> None)) )
+  ]
+;;
+
+let fault_fields : Runtime_config_error.step_fault -> string * json_fields = function
+  | Unknown_service -> "unknown_service", []
+  | Unknown_window -> "unknown_window", []
+  | Effort_not_taken takes -> "effort_not_taken", [ "takes", `List (List.map effort_json takes) ]
+  | Window_below_client_floor { window; floor } ->
+    "window_too_small", [ "window", whole window; "floor", whole floor ]
+  | Request_refused detail -> "request_refused", [ "detail", text detail ]
+;;
+
+let refusal_fields : refusal -> string * json_fields = function
+  | Order_absent order -> "order_absent", [ "order", text order ]
+  | Order_exists order -> "order_exists", [ "order", text order ]
+  | Order_in_use { order; references } ->
+    "order_in_use", ("order", text order) :: reference_fields references
+  | Model_in_use { service; model; orders } ->
+    ( "model_in_use"
+    , [ "service", service_json service
+      ; "model", text model
+      ; "orders", texts orders
+      ; "jobs", texts []
+      ; "seats", texts []
+      ] )
+  | Accounts_undecided { service; accounts } ->
+    "accounts_undecided", [ "service", service_json service; "accounts", texts accounts ]
+  | Nobody_answers { order; step } ->
+    "nobody_answers", ("order", text order) :: said "step" whole step
+  | Step_at_fault (Service_table_unknown service) ->
+    "unknown_service", [ "service", service_json service ]
+  | Step_at_fault (Step_refused { order; index; step; fault }) ->
+    let code, fields = fault_fields fault in
+    ( code
+    , [ "order", text order
+      ; "step", whole index
+      ; "service", service_json step.service
+      ; "model", text step.model
+      ]
+      @ fields )
+  | Invalid { path; message } -> "invalid", [ "path", text path; "message", text message ]
+;;
+
+let refusal_to_yojson refusal : Yojson.Safe.t =
+  let code, fields = refusal_fields refusal in
+  `Assoc (("code", text code) :: fields)
+;;
+
+let refusal_text : refusal -> string = function
+  | Order_absent order -> Printf.sprintf "no order is called %S" order
+  | Order_exists order -> Printf.sprintf "an order called %S is there already" order
+  | Order_in_use { order; references } ->
+    Printf.sprintf
+      "order %S is in use by %s"
+      order
+      (String.concat ", " (List.map Text.route_reference_to_string references))
+  | Model_in_use { service; model; orders } ->
+    Printf.sprintf
+      "%s of %s is called by %s"
+      model
+      (Runtime_service.name service)
+      (String.concat ", " orders)
+  | Accounts_undecided { service; accounts } ->
+    Printf.sprintf
+      "accounts %s all answer for %S; say which of them answer, in order"
+      (String.concat ", " accounts)
+      (Runtime_service.name service)
+  | Nobody_answers { order; step = None } ->
+    Printf.sprintf "no account that is on answers any step of %S" order
+  | Nobody_answers { order; step = Some index } ->
+    Printf.sprintf "no account that is on answers %s" (Runtime_toml_orders.step_path ~order index)
+  | Step_at_fault refusal ->
+    let { Runtime_toml.path; message } = Runtime_config_error.error_of_order_refusal refusal in
+    path ^ ": " ^ message
+  | Invalid { path = ""; message } -> message
+  | Invalid { path; message } -> path ^ ": " ^ message
+;;

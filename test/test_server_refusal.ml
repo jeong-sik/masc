@@ -236,6 +236,7 @@ let test_preregistered_draft_and_ssot_codes () =
     , "runtime_assignment_revision_conflict"
     , 409
     ; C.Runtime_config C.Runtime_config_not_written, "runtime_config_not_written", 503
+    ; C.Runtime_config C.Model_settings_refused, "model_settings_refused", 400
     ; C.Diagnostics C.Invalid_memprof_query, "invalid_memprof_query", 400
     ; C.Diagnostics C.Memprof_unknown_site, "memprof_unknown_site", 404
     ; C.Skill_editor C.Source_read_only, "source_read_only", 403

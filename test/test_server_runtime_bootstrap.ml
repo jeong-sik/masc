@@ -5866,7 +5866,8 @@ let keepalive_of socket =
 import socket
 peer = socket.socket(fileno=0)
 tcp = socket.IPPROTO_TCP
-quiet = socket.TCP_KEEPIDLE if hasattr(socket, "TCP_KEEPIDLE") else socket.TCP_KEEPALIVE
+# macOS calls it TCP_KEEPALIVE, a name that Python has only since 3.10.
+quiet = getattr(socket, "TCP_KEEPIDLE", 0x10)
 print(int(peer.getsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE) != 0),
       peer.getsockopt(tcp, quiet),
       peer.getsockopt(tcp, socket.TCP_KEEPINTVL),

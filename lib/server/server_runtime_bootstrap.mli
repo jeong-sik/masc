@@ -39,9 +39,9 @@ val config_load_failure_diagnostic : detail:string -> string
     Returns (clock, mono_clock, net, domain_mgr, proc_mgr, fs). The proc_mgr is
     always [Posix_spawn_process_mgr.mgr] — children start via posix_spawn so a
     large live heap does not tax every spawn. The net is the environment's with
-    {!Tcp_keepalive_net.wrap} around it: a TCP connection opened through it ends
-    within [turn.stream_idle_timeout_sec] when its peer can no longer be
-    reached. *)
+    {!Tcp_keepalive_net.wrap} around it, on the time of
+    [turn.stream_idle_timeout_sec]: a quiet TCP connection opened through it
+    ends when its peer can no longer be reached. *)
 
 val init_runtime_context :
   < clock : ([> float Eio.Time.clock_ty] as 'a) Eio.Resource.t;

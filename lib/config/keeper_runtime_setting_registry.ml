@@ -705,8 +705,8 @@ let all =
       ~consumers:
         [ "Keeper_runtime_resolved"; "Runtime_agent_context"; "Server_runtime_bootstrap" ]
       ~category:Turn
-      "Streaming provider inter-line idle timeout; a connection whose peer cannot be reached \
-       ends within two thirds of it, before the first line too"
+      "Streaming provider inter-line idle timeout; also how soon a quiet connection ends when \
+       its peer cannot be reached, before the first line too"
   ; setting
       ~range:
         (float_above ~max:Env_config_keeper.KeeperKeepalive.provider_call_deadline_max_sec 0.0)

@@ -903,9 +903,9 @@ module KeeperKeepalive = struct
 
   (** Explicit idle-gap timeout for streaming AGENT_CORE provider responses.
       This bounds time between streamed lines, not total turn duration.
-      A TCP connection the server opens is also probed on it
-      ([Tcp_keepalive_net]): it ends within two thirds of this time when its
-      peer cannot be reached, whether or not a line has come yet.
+      A TCP connection the server opens takes its probes from it too
+      ([Tcp_keepalive_net.wrap]): a quiet one whose peer cannot be reached ends
+      shortly before this time is over, whether or not a line has come yet.
       Unset means no explicit value: the resolved layer substitutes
       [stream_idle_failsafe_floor_sec]; MASC and AGENT_CORE do not
       synthesize a provider/model default.  A configured value must be finite

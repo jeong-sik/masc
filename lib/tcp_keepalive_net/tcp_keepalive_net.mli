@@ -13,13 +13,15 @@ type net = [ `Generic | `Unix ] Eio.Net.ty Eio.Resource.t
 
 val wrap : unreachable_within_s:(unit -> float) -> net -> net
 (** [wrap ~unreachable_within_s net] is [net], except that a TCP connection it
-    opens is probed once it has been quiet for a third of
-    [unreachable_within_s ()], and ends after two thirds of it when nothing
-    came back. The times are whole seconds, each at least one, so a value below
-    nine ends a connection after six seconds. It is read once per connection.
+    opens is probed whenever it has been quiet for a ninth of
+    [unreachable_within_s ()], and ends at eight ninths when nothing came back.
+    An outage of up to two thirds of the time does not end it. The time is read
+    once per connection. A probe goes out once a second at most, so a value
+    below nine ends a connection after eight seconds.
 
-    Data the kernel has sent and not seen acknowledged is not probed: the
-    kernel sends it again and gives up on its own schedule. Unix sockets,
+    Data that the kernel has sent and not seen acknowledged is sent again on
+    the kernel's own schedule. Linux sends no probe meanwhile, and gives up
+    after about 15 minutes unless the host says otherwise. Unix sockets,
     accepted connections and datagrams are left as they are. A host that
     refuses the options leaves the connection open without them and the refusal
     is logged. *)

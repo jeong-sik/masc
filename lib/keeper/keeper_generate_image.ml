@@ -374,9 +374,11 @@ let classify_http_error (err : Llm_provider.Http_client.http_error) : target_fai
     (match kind with
      | Llm_provider.Http_client.Connection_refused
      | Llm_provider.Http_client.Dns_failure
-     | Llm_provider.Http_client.Unreachable
      | Llm_provider.Http_client.Tls_error
      | Llm_provider.Http_client.Local_resource_exhaustion -> Pre_dispatch_failover
+     (* The connection had opened, so the request may have gone out before its
+        route was lost. One that never opened is [Connect_failed]. *)
+     | Llm_provider.Http_client.Unreachable
      | Llm_provider.Http_client.Timeout
      | Llm_provider.Http_client.Connection_reset
      | Llm_provider.Http_client.End_of_file

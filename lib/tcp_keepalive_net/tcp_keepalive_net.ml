@@ -1,7 +1,6 @@
 external set_keepalive
   :  Unix.file_descr
-  -> quiet_s:int
-  -> interval_s:int
+  -> every_s:int
   -> probes:int
   -> unit
   = "masc_tcp_keepalive_set"
@@ -13,18 +12,17 @@ type t =
   ; unreachable_within_s : unit -> float
   }
 
-(* A connection ends [quiet_steps + probes] steps after it went quiet, six of
-   the nine in the bound. A timer set to the bound itself then never fires
-   first, whatever the probes took to be sent. *)
+(* In ninths of the bound: a connection is probed once it has been quiet for
+   one, and every one after that. Seven probes without an answer end it at the
+   eighth, so a timer set to the bound itself does not fire first. An outage
+   ends nothing as long as one probe after it is answered; with seven of them it
+   may last six ninths. *)
 let steps_in_bound = 9.
-let quiet_steps = 3
-let probes = 3
+let probes = 7
 
 let watch t address fd =
-  let step_s = max 1 (int_of_float (t.unreachable_within_s () /. steps_in_bound)) in
-  try
-    Eio_unix.Fd.use_exn "setsockopt" fd (fun fd ->
-      set_keepalive fd ~quiet_s:(quiet_steps * step_s) ~interval_s:step_s ~probes)
+  let every_s = max 1 (int_of_float (t.unreachable_within_s () /. steps_in_bound)) in
+  try Eio_unix.Fd.use_exn "setsockopt" fd (fun fd -> set_keepalive fd ~every_s ~probes)
   with
   | Unix.Unix_error (error, _, _) ->
     (* The peer may have reset the connection already, which macOS answers with

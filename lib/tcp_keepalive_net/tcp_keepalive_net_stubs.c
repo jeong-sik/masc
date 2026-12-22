@@ -16,14 +16,14 @@ static void set_option(int fd, int level, int name, int number) {
     caml_uerror("setsockopt", Nothing);
 }
 
-/* The times go in before the switch: a connection never runs on the host's
-   own ones, which wait two hours. */
-CAMLprim value masc_tcp_keepalive_set(value socket, value quiet_s,
-                                      value interval_s, value probes) {
+/* The switch goes first and the quiet time last. Setting the quiet time is what
+   starts the timer, and macOS starts it with the host's own two hours while the
+   switch is off. Turning the switch on later does not start it again. */
+CAMLprim value masc_tcp_keepalive_set(value socket, value every_s, value probes) {
   int fd = Int_val(socket);
-  set_option(fd, IPPROTO_TCP, MASC_TCP_QUIET, Int_val(quiet_s));
-  set_option(fd, IPPROTO_TCP, TCP_KEEPINTVL, Int_val(interval_s));
-  set_option(fd, IPPROTO_TCP, TCP_KEEPCNT, Int_val(probes));
   set_option(fd, SOL_SOCKET, SO_KEEPALIVE, 1);
+  set_option(fd, IPPROTO_TCP, TCP_KEEPINTVL, Int_val(every_s));
+  set_option(fd, IPPROTO_TCP, TCP_KEEPCNT, Int_val(probes));
+  set_option(fd, IPPROTO_TCP, MASC_TCP_QUIET, Int_val(every_s));
   return Val_unit;
 }

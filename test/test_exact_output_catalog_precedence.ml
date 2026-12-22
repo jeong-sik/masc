@@ -970,7 +970,7 @@ require_lane_slots
   List.iter
     (fun (protocol, service, command) ->
        write_file runtime_path
-         (runtime_toml binding_slot
+         (runtime_toml ~default:binding_slot binding_slot
           ^ Printf.sprintf
               {|
 [providers.first_cli]

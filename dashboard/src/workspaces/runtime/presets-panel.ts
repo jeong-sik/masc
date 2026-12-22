@@ -345,7 +345,7 @@ export function PresetsPanel({ canEdit, catalog, onPromptsChanged }: PresetsPane
         <${RefreshButton} onRefresh=${() => reread(true)} />
       </div>
       <div style=${{ fontSize: 'var(--fs-12)', color: 'var(--fg-2)' }}>
-        프롬프트 override, Keeper instructions, Runtime 배정과 exact-output lane 을 한 이름으로 저장하고 되돌립니다.
+        프롬프트 override, Keeper instructions, Runtime 배정과 내부 작업 설정을 한 이름으로 저장하고 되돌립니다.
       </div>
       <div role="search" aria-label="프리셋 필터" data-testid="preset-filter-bar"
         style=${{ display: 'flex', alignItems: 'center', gap: 'var(--sp-2)', flexWrap: 'wrap', minWidth: 0 }}>
@@ -442,7 +442,7 @@ export function PresetsPanel({ canEdit, catalog, onPromptsChanged }: PresetsPane
                   </span>
                   <span style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)', overflowWrap: 'anywhere' }}>${p.description}</span>
                   <span style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}>
-                    override ${p.override_count} · Keeper ${p.keepers.length} · 배정 ${p.assignment_count} · lane ${p.lane_count} · ${p.created_at}
+                    override ${p.override_count} · Keeper ${p.keepers.length} · 배정 ${p.assignment_count} · 내부 작업 ${p.lane_count} · ${p.created_at}
                   </span>
                 </button>
               </div>

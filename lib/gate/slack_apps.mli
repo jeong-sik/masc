@@ -51,6 +51,9 @@ val app_file : base_path:string -> keeper_name:string -> string
 type keeper_start =
   | Not_starting of Slack_app.refusal
   | Starting of { bot_token : string }
+  | Bot_checked of { bot_token : string; bot : Slack_app.bot_identity }
+      (** [auth.test] and [bots.info] have completed for this exact token.
+          There is no socket authority until a matching hello. *)
 
 (** What reading the app folder found beside each Keeper's file (RFC
     a-keeper-has-its-own-slack-app §3.1). *)
@@ -84,6 +87,22 @@ val duplicate_bot_token_owner :
   ?except_keeper:string -> bot_token:string -> unit -> string option
 (** The Keeper, other than [except_keeper], whose started app holds
     [bot_token] in memory. Never returns or logs any token value. *)
+
+val verify_file_bot :
+  keeper_name:string ->
+  bot_token:string ->
+  identify:(bot_token:string -> on_scopes:(string list option -> unit) ->
+            (Slack_app.bot_identity, Slack_app.slack_call_error) result) ->
+  (Slack_app.bot_identity, Slack_app.slack_call_error) result option
+(** Record scopes during identification and reserve the checked app ID
+    before starting its socket. Return [None] if this file's verifying slot
+    is no longer current. Only a matching hello can open the app. *)
+
+val app_claimant : except_keeper:string -> app_id:string -> string option
+(** An identified bot holds its app ID while awaiting hello. A missing
+    or mismatched socket ID releases only that provisional claim. A stale
+    hello cannot release another bot's claim. Established apps and verified
+    conflicts remain reserved until replacement or removal. *)
 
 val discovery_pending : unit -> bool
 (** [true] while the Slack connector is enabled, {!begin_keeper_app_load}

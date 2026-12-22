@@ -423,8 +423,8 @@ let parse_auth_test_response ~status ~headers ~body =
              }
          | None -> Error (Other "ok=true but missing 'user_id'"))
 
-let auth_test ?clock ?(timeout_sec = default_http_timeout_sec) ~token () =
-  match send ?clock ~wait:Wait_once ~timeout_sec (build_auth_test_request ~token) with
+let auth_test ?(wait = Wait_once) ?clock ?(timeout_sec = default_http_timeout_sec) ~token () =
+  match send ?clock ~wait ~timeout_sec (build_auth_test_request ~token) with
   | Error _ as error -> error
   | Ok (response : Masc_http_client.response) ->
     parse_auth_test_response ~status:response.status ~headers:response.headers
@@ -670,14 +670,14 @@ let parse_bots_info_response ~status ~body =
           Ok { app_id; name }
         | Some _ | None -> Error (Other "ok=true but missing bot.app_id")
 
-let bots_info ?clock ?(timeout_sec = default_http_timeout_sec) ~token ~bot_id () =
+let bots_info ?wait ?clock ?(timeout_sec = default_http_timeout_sec) ~token ~bot_id () =
   let url = Slack_web_method.(url Bots_info) in
   let headers =
     ("Content-Type", "application/x-www-form-urlencoded; charset=utf-8")
     :: auth_headers ~token
   in
   let body = form_encode [ ("bot", bot_id) ] in
-  call ?clock ~timeout_sec ~parse:parse_bots_info_response (url, headers, body)
+  call ?wait ?clock ~timeout_sec ~parse:parse_bots_info_response (url, headers, body)
 
 (* ── conversations.history and conversations.replies: one message ──── *)
 

@@ -110,7 +110,8 @@ let close_reason_to_string = function
   | Identity App_id_mismatch ->
     "the app-level token and the bot token belong to different Slack apps"
   | Identity (Same_app_as { keeper_name; _ }) ->
-    "the same Slack app is configured as " ^ app_of keeper_name
+    "Keeper " ^ keeper_name ^ " also claimed this Slack app ID. "
+    ^ "Keep the app on one Keeper, then save that Keeper's app settings again to reload it."
   | Identity Hello_without_app_id -> "Slack's hello named no app id"
 
 type token_kind = App_token | Bot_token

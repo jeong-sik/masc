@@ -30,20 +30,20 @@ let runtime_toml =
    protocol = \"codex-app-server\"\n\
    command = \"/usr/bin/true\"\n\
    \n\
-   [models.sonnet]\n\
-   api-name = \"sonnet\"\n\
+   [runtime]\n\
+   default = \"main\"\n\
+   \n\
+   [runtime.orders.main]\n\
+   steps = [{ service = \"claude-code\", model = \"sonnet\" }]\n\
+   \n\
+   [runtime.orders.sol]\n\
+   steps = [{ service = \"codex\", model = \"gpt-5.6-sol\" }]\n\
+   \n\
+   [runtime.services.claude-code.models.sonnet]\n\
    max-context = 200000\n\
    \n\
-   [models.sol]\n\
-   api-name = \"gpt-5.6-sol\"\n\
-   max-context = 400000\n\
-   \n\
-   [usage_claude.sonnet]\n\
-   \n\
-   [usage_codex.sol]\n\
-   \n\
-   [runtime]\n\
-   default = \"usage_claude.sonnet\"\n"
+   [runtime.services.codex.models.\"gpt-5.6-sol\"]\n\
+   max-context = 400000\n"
 ;;
 
 let with_temp_file ~suffix content f =
@@ -120,19 +120,20 @@ let admission_toml = runtime_toml ^ {|
 protocol = "openai-compatible-http"
 kind = "openai_compat"
 endpoint = "https://provider-admission-fixture.invalid/v1"
+max-concurrent = 4
 [providers.usage_admission.credentials]
 type = "inline"
 value = "admission-fixture-key"
-[models.first_admission]
-api-name = "first-admission"
+[runtime.orders.first_admission]
+steps = [{ service = "usage_admission", model = "first_admission" }]
+[runtime.orders.second_admission]
+steps = [{ service = "usage_admission", model = "second_admission" }]
+[runtime.services.usage_admission.models.first_admission]
 max-context = 4096
-[models.second_admission]
-api-name = "second-admission"
+tools-support = false
+[runtime.services.usage_admission.models.second_admission]
 max-context = 4096
-[usage_admission.first_admission]
-max-concurrent = 4
-[usage_admission.second_admission]
-max-concurrent = 4
+tools-support = false
 |}
 ;;
 
@@ -230,7 +231,7 @@ let test_failed_attempt_reaches_the_tui () =
 let test_reports_reach_the_resolved_document () =
   with_runtimes @@ fun () ->
   let claude_scope = scope_of "usage_claude.sonnet" in
-  let codex_scope = scope_of "usage_codex.sol" in
+  let codex_scope = scope_of "usage_codex.gpt-5.6-sol" in
   let public = resolved () in
   check bool "the public document carries no usage windows" true
     (Yojson.Safe.Util.member "provider_usage_windows" public = `Null
@@ -239,7 +240,7 @@ let test_reports_reach_the_resolved_document () =
     (Yojson.Safe.Util.(runtime_row public "usage_claude.sonnet" |> member "quota_scope") = `Null);
   let before = accounts () in
   let claude_label = runtime_scope_label before "usage_claude.sonnet" in
-  let codex_label = runtime_scope_label before "usage_codex.sol" in
+  let codex_label = runtime_scope_label before "usage_codex.gpt-5.6-sol" in
   (* Before any report both scopes are listed, and say so. *)
   check bool "since is the process start" true
     (Yojson.Safe.Util.(before |> member "provider_usage_windows_since" |> to_number)
@@ -304,7 +305,7 @@ let test_reports_reach_the_resolved_document () =
   (* An observation, not a gate: 100 % used leaves the runtime's quota state
      untouched. *)
   check bool "codex runtime is not held back by a usage report" true
-    (Yojson.Safe.Util.(runtime_row (resolved ()) "usage_codex.sol" |> member "quota_rest") = `Null)
+    (Yojson.Safe.Util.(runtime_row (resolved ()) "usage_codex.gpt-5.6-sol" |> member "quota_rest") = `Null)
 ;;
 
 let test_malformed_window_is_a_typed_error () =
@@ -336,15 +337,17 @@ protocol = "claude-code"
 command = "/usr/bin/true"
 account-home = %S
 
-[models.sonnet]
-api-name = "sonnet"
-max-context = 200000
-
-[usage_shared_one.sonnet]
-[usage_shared_two.sonnet]
-
 [runtime]
-default = "usage_shared_one.sonnet"
+default = "main"
+
+[runtime.orders.main]
+steps = [{ service = "claude-code", model = "sonnet", accounts = ["usage_shared_one"] }]
+
+[runtime.orders.usage_shared_two]
+steps = [{ service = "claude-code", model = "sonnet", accounts = ["usage_shared_two"] }]
+
+[runtime.services.claude-code.models.sonnet]
+max-context = 200000
 |}
       first_home second_home
   in
@@ -424,7 +427,7 @@ default = "usage_shared_one.sonnet"
 ;;
 
 let test_default_and_explicit_home_share_scope
-    ~client ~protocol ~model ~api_name ~max_context ~resolve_home () =
+    ~client ~service ~protocol ~model ~max_context ~resolve_home () =
   let home =
     match resolve_home None with
     | Some path -> path
@@ -434,7 +437,19 @@ let test_default_and_explicit_home_share_scope
   let explicit_id = "usage_" ^ client ^ "_explicit" in
   let source =
     Printf.sprintf
-      {|[providers.%s]
+      {|[runtime]
+default = "main"
+
+[runtime.orders.main]
+steps = [{ service = %S, model = %S }]
+
+[runtime.services.%s]
+accounts = [%S, %S]
+
+[runtime.services.%s.models.%S]
+max-context = %d
+
+[providers.%s]
 protocol = %S
 command = "/usr/bin/true"
 
@@ -442,19 +457,9 @@ command = "/usr/bin/true"
 protocol = %S
 command = "/usr/bin/true"
 account-home = %S
-
-[models.%s]
-api-name = %S
-max-context = %d
-
-[%s.%s]
-[%s.%s]
-
-[runtime]
-default = %S
 |}
-      implicit_id protocol explicit_id protocol home model api_name max_context
-      implicit_id model explicit_id model (implicit_id ^ "." ^ model)
+      service model service implicit_id explicit_id service model max_context
+      implicit_id protocol explicit_id protocol home
   in
   let snapshot = Runtime.For_testing.snapshot () in
   Fun.protect
@@ -482,8 +487,8 @@ default = %S
 
 let test_codex_default_and_explicit_home_share_scope =
   test_default_and_explicit_home_share_scope
-    ~client:"codex" ~protocol:"codex-app-server" ~model:"sol"
-    ~api_name:"gpt-5.6-sol" ~max_context:400000
+    ~client:"codex" ~service:"codex" ~protocol:"codex-app-server"
+    ~model:"gpt-5.6-sol" ~max_context:400000
     ~resolve_home:(fun declaration ->
       Runtime_official_account.resolve_home ~client:Codex ~declaration
       |> Result.to_option)
@@ -491,8 +496,8 @@ let test_codex_default_and_explicit_home_share_scope =
 
 let test_claude_default_and_explicit_home_share_scope =
   test_default_and_explicit_home_share_scope
-    ~client:"claude" ~protocol:"claude-code" ~model:"sonnet"
-    ~api_name:"sonnet" ~max_context:200000
+    ~client:"claude" ~service:"claude-code" ~protocol:"claude-code"
+    ~model:"sonnet" ~max_context:200000
     ~resolve_home:(fun declaration ->
       Runtime_official_account.resolve_home ~client:Claude_code ~declaration
       |> Result.to_option)
@@ -518,7 +523,7 @@ let test_codex_read_falls_back_and_refuses_a_bad_map () =
 
 let test_durable_sink_receives_only_accepted_report () =
   with_runtimes (fun () ->
-    let scope = scope_of "usage_codex.sol" in
+    let scope = scope_of "usage_codex.gpt-5.6-sol" in
     let report =
       decode_ok (Usage.decode_codex_rate_limits_updated
                    (Yojson.Safe.from_string codex_exhausted_params))
@@ -539,7 +544,7 @@ let test_durable_sink_receives_only_accepted_report () =
 
 let test_sink_failure_marks_history_gap () =
   with_runtimes (fun () ->
-    let scope = scope_of "usage_codex.sol" in
+    let scope = scope_of "usage_codex.gpt-5.6-sol" in
     let report =
       decode_ok (Usage.decode_codex_rate_limits_updated
                    (Yojson.Safe.from_string codex_exhausted_params))
@@ -1398,28 +1403,48 @@ protocol = "claude-code"
 command = "/usr/bin/true"
 account-home = %S
 
-[models.m_http]
-api-name = "gpt-5"
-max-context = 128000
-
-[models.m_local]
-api-name = "qwen3:8b"
-max-context = 32768
-
-[models.m_cli]
-api-name = "sonnet"
-max-context = 200000
-
-[cred_configured.m_http]
-[cred_missing.m_http]
-[cred_file_http.m_http]
-[ollama.m_local]
-[cred_cli.m_cli]
-[cred_cli_file_ok.m_cli]
-[cred_cli_only.m_cli]
-
 [runtime]
-default = "cred_configured.m_http"
+default = "main"
+
+[runtime.orders.main]
+steps = [{ service = "cred_configured", model = "m_http" }]
+
+[runtime.orders.cred_missing]
+steps = [{ service = "cred_missing", model = "m_http" }]
+
+[runtime.orders.cred_file_http]
+steps = [{ service = "cred_file_http", model = "m_http" }]
+
+[runtime.orders.m_local]
+steps = [{ service = "ollama", model = "m_local" }]
+
+[runtime.orders.cred_cli]
+steps = [{ service = "claude-code", model = "sonnet", accounts = ["cred_cli"] }]
+
+[runtime.orders.cred_cli_file_ok]
+steps = [{ service = "claude-code", model = "sonnet", accounts = ["cred_cli_file_ok"] }]
+
+[runtime.orders.cred_cli_only]
+steps = [{ service = "claude-code", model = "sonnet", accounts = ["cred_cli_only"] }]
+
+[runtime.services.cred_configured.models.m_http]
+max-context = 128000
+tools-support = false
+
+[runtime.services.cred_missing.models.m_http]
+max-context = 128000
+tools-support = false
+
+[runtime.services.cred_file_http.models.m_http]
+max-context = 128000
+tools-support = false
+
+[runtime.services.ollama.models.m_local]
+max-context = 32768
+tools-support = false
+
+[runtime.services.claude-code.models.sonnet]
+max-context = 200000
 |}
              present_env
              missing_env
@@ -1444,8 +1469,8 @@ default = "cred_configured.m_http"
              check string "missing HTTP runtime" "missing" (rt_state "cred_missing.m_http");
              check string "file HTTP runtime" "configured" (rt_state "cred_file_http.m_http");
              check string "local Ollama runtime (Not_required)" "not_required" (rt_state "ollama.m_local");
-             check string "CLI runtime" "client_managed" (rt_state "cred_cli.m_cli");
-             check string "CLI captured file credential" "configured" (rt_state "cred_cli_file_ok.m_cli");
+             check string "CLI runtime" "client_managed" (rt_state "cred_cli.sonnet");
+             check string "CLI captured file credential" "configured" (rt_state "cred_cli_file_ok.sonnet");
              check string "configured HTTP scope" "configured" (sc_state "cred_configured.m_http");
              check string "missing HTTP scope" "missing" (sc_state "cred_missing.m_http");
              check string "file HTTP scope" "configured" (sc_state "cred_file_http.m_http");
@@ -1453,10 +1478,10 @@ default = "cred_configured.m_http"
              (* A Claude CLI row with a key file is charged to that key file
                 (#56432), so it shares the account of the HTTP row reading the
                 same file; the CLI row without one keeps its client home. *)
-             let cli_home = runtime_scope_label acc "cred_cli.m_cli" in
+             let cli_home = runtime_scope_label acc "cred_cli.sonnet" in
              let key_file_account = runtime_scope_label acc "cred_file_http.m_http" in
              check string "a CLI row with a key file shares the key file's account"
-               key_file_account (runtime_scope_label acc "cred_cli_file_ok.m_cli");
+               key_file_account (runtime_scope_label acc "cred_cli_file_ok.sonnet");
              check string "the key file account names a file source" "file"
                Yojson.Safe.Util.(
                  usage_row acc key_file_account |> member "credential_source"
@@ -1464,10 +1489,10 @@ default = "cred_configured.m_http"
              check bool "the CLI row without a key file keeps its own account" false
                (String.equal cli_home key_file_account);
              check string "the CLI home account is client managed" "client_managed"
-               (sc_state "cred_cli.m_cli");
+               (sc_state "cred_cli.sonnet");
              check bool "the managed-only CLI has a separate account home" false
-               (String.equal cli_home (runtime_scope_label acc "cred_cli_only.m_cli"));
-             check string "standalone CLI scope" "client_managed" (sc_state "cred_cli_only.m_cli"))))
+               (String.equal cli_home (runtime_scope_label acc "cred_cli_only.sonnet"));
+             check string "standalone CLI scope" "client_managed" (sc_state "cred_cli_only.sonnet"))))
 ;;
 
 (* agy 1.2.11's answer to [agy -p "/usage" --output-format json], taken on
@@ -1840,15 +1865,17 @@ driver = "antigravity"
 command = "/usr/bin/true"
 args = ["acp"]
 
-[models.m_agy]
-api-name = "gemini-fixture"
-max-context = 128000
-
-[agy_signed_in.m_agy]
-[agy_no_account.m_agy]
-
 [runtime]
-default = "agy_signed_in.m_agy"
+default = "main"
+
+[runtime.orders.main]
+steps = [{ service = "antigravity", model = "m_agy", accounts = ["agy_signed_in"] }]
+
+[runtime.orders.agy_no_account]
+steps = [{ service = "antigravity", model = "m_agy", accounts = ["agy_no_account"] }]
+
+[runtime.services.antigravity.models.m_agy]
+max-context = 128000
 |}
            oauth_file
        in
@@ -2555,9 +2582,27 @@ let test_interleaved_refused_limits () =
     (refusal [ a; b; gating ~limit_id:(Some "a") spent ] = Read.Spent_without_reset)
 ;;
 
-let acp_catalog ~oauth_file ~other_file ~pool =
+(* The build knows which group the models it ships belong to. It knows nothing
+   of the CLI's own choice, or of a name it does not ship. *)
+let acp_catalog ~oauth_file ~other_file =
   Printf.sprintf
-    {|[providers.usage_pool]
+    {|[runtime]
+default = "main"
+
+[runtime.orders.main]
+steps = [{ service = "antigravity", model = "claude-opus-5-5-high", accounts = ["usage_pool"] }]
+
+[runtime.orders.others]
+steps = [
+  { service = "antigravity", model = "claude-sonnet-5-5-high", accounts = ["usage_pool"] },
+  { service = "antigravity", model = "gemini-4-neon-high", accounts = ["usage_pool"] },
+  { service = "antigravity", model = "default", accounts = ["usage_pool"] },
+  { service = "antigravity", model = "claude-opus-5-5-high-future", accounts = ["usage_pool"] },
+  { service = "antigravity", model = "claude-opus-5-5-high", accounts = ["usage_other", "usage_unsigned"] },
+  { service = "muse_code", model = "claude-opus-5-5-high" },
+]
+
+[providers.usage_pool]
 protocol = "acp"
 driver = "antigravity"
 command = "/usr/bin/true"
@@ -2580,50 +2625,25 @@ driver = "muse_code"
 command = "/usr/bin/true"
 credentials = { type = "file", path = %S }
 
-[models.opus]
-api-name = "claude-opus-5-5-high"
+[runtime.services.antigravity.models.claude-opus-5-5-high]
 max-context = 128000
 
-[models.sonnet]
-api-name = "claude-sonnet-5-5-high"
+[runtime.services.antigravity.models.claude-sonnet-5-5-high]
 max-context = 128000
 
-[models.neon]
-api-name = "gemini-4-neon-high"
+[runtime.services.antigravity.models.gemini-4-neon-high]
 max-context = 128000
 
-[models.unspecified]
-api-name = "default"
+[runtime.services.antigravity.models.default]
 max-context = 128000
 
-[models.unknown]
-api-name = "claude-opus-5-5-high-future"
+[runtime.services.antigravity.models.claude-opus-5-5-high-future]
 max-context = 128000
 
-[models.narrow]
-api-name = "operator-model"
-max-context = 8000
-
-[models.wide]
-api-name = "operator-model"
+[runtime.services.muse_code.models.claude-opus-5-5-high]
 max-context = 128000
-
-[usage_pool.opus]
-[usage_pool.sonnet]
-[usage_pool.neon]
-[usage_pool.unspecified]
-[usage_pool.unknown]
-[usage_pool.narrow]
-[usage_pool.wide]
-antigravity-quota-pool = %S
-[usage_other.opus]
-[usage_unsigned.opus]
-[usage_muse.opus]
-
-[runtime]
-default = "usage_pool.opus"
 |}
-    oauth_file other_file oauth_file pool
+    oauth_file other_file oauth_file
 ;;
 
 let require_runtime id =
@@ -2632,27 +2652,30 @@ let require_runtime id =
   | None -> failf "missing runtime %s" id
 ;;
 
+let permitted name result = check bool name true (Result.is_ok result)
+
+(* The usage of the account holds the model of [expected_id] until
+   [expected_end]. *)
+let refused name expected_id expected_end = function
+  | Ok () -> failf "%s: spent model would have been called" name
+  | Error error ->
+    match Keeper_internal_error.classify_masc_internal_error error with
+    | Some (Provider_paths_waiting { runtime_id; release_at }) ->
+      check string name expected_id runtime_id;
+      check (float 0.) name expected_end release_at
+    | _ -> failf "%s: wrong refusal %s" name (Agent_core.Error.to_string error)
+;;
+
 let test_acp_model_admission () =
   let fixture = Masc_test_deps.antigravity_oauth_fixture in
   with_temp_file ~suffix:".json" (fixture "usage-pool-primary") @@ fun oauth_file ->
   with_temp_file ~suffix:".json" (fixture "usage-pool-other") @@ fun other_file ->
-  let toml pool = acp_catalog ~oauth_file ~other_file ~pool in
-  with_runtimes ~toml:(toml "3p") @@ fun () ->
-  let claude = "usage_pool.opus" and gemini = "usage_pool.neon" in
+  with_runtimes ~toml:(acp_catalog ~oauth_file ~other_file) @@ fun () ->
+  let claude = "usage_pool.claude-opus-5-5-high" and gemini = "usage_pool.gemini-4-neon-high" in
   let scope = scope_of claude in
   let now = room_now and reset = 1790581227. in
   let check_model ?(at = now) id =
     Runtime_acp_admission.check_quota ~now:at (require_runtime id)
-  in
-  let permitted name result = check bool name true (Result.is_ok result) in
-  let refused name expected_id expected_end = function
-    | Ok () -> failf "%s: spent model would have been called" name
-    | Error error ->
-      match Keeper_internal_error.classify_masc_internal_error error with
-      | Some (Provider_paths_waiting { runtime_id; release_at }) ->
-        check string name expected_id runtime_id;
-        check (float 0.) name expected_end release_at
-      | _ -> failf "%s: wrong refusal %s" name (Agent_core.Error.to_string error)
   in
   let record observed_at body =
     let report = decode_ok (Usage.decode_antigravity_usage (Yojson.Safe.from_string body)) in
@@ -2661,40 +2684,22 @@ let test_acp_model_admission () =
   permitted "no evidence before the first read" (check_model claude);
   record now antigravity_usage_response;
   refused "spent weekly group" claude reset (check_model claude);
-  refused "other member of the same group" "usage_pool.sonnet" reset
-    (check_model "usage_pool.sonnet");
+  let sonnet = "usage_pool.claude-sonnet-5-5-high" in
+  refused "other member of the same group" sonnet reset (check_model sonnet);
   permitted "Gemini still has room" (check_model gemini);
-  permitted "different account" (check_model "usage_other.opus");
+  permitted "different account" (check_model "usage_other.claude-opus-5-5-high");
+  let muse = "usage_muse.claude-opus-5-5-high" in
   check bool "the other driver sees the same usage scope" true
-    (Runtime_quota_window.scope_equal scope (scope_of "usage_muse.opus"));
-  permitted "different host" (check_model "usage_muse.opus");
-  let unsigned = "usage_unsigned.opus" in
+    (Runtime_quota_window.scope_equal scope (scope_of muse));
+  permitted "different host" (check_model muse);
+  let unsigned = "usage_unsigned.claude-opus-5-5-high" in
   let report =
     decode_ok (Usage.decode_antigravity_usage (Yojson.Safe.from_string antigravity_usage_response))
   in
   Usage.record ~scope:(scope_of unsigned) ~observed_at:now report;
   permitted "no declared account" (check_model unsigned);
-  permitted "unknown model" (check_model "usage_pool.unknown");
-  permitted "unknown CLI default" (check_model "usage_pool.unspecified");
-  refused "explicit custom model" "usage_pool.wide" reset (check_model "usage_pool.wide");
-  let alias = require_runtime "usage_pool.narrow" in
-  refused "alias before its declaration" alias.id reset
-    (Runtime_acp_admission.check_quota ~now alias);
-  let module Pressure = Runtime_candidate_backpressure in
-  let noted_at = Unix.gettimeofday () in
-  Pressure.note_rate_limit_at ~candidate:alias.candidate_backpressure ~noted_at
-    ~retry_after:(Some 600.);
-  let waits (rt : Runtime_instance.t) =
-    Pressure.rate_limits ~now:noted_at ~candidate:rt.candidate_backpressure
-  in
-  let before = waits alias in
-  check bool "the host's independent wait is active" true (before <> []);
-  with_runtimes ~toml:(toml "gemini") (fun () ->
-    check bool "changing the pool retains the host's wait" true
-      (waits (require_runtime alias.id) = before);
-    permitted "the new binding uses the new pool" (check_model "usage_pool.narrow");
-    refused "an earlier attempt keeps the captured model" alias.id reset
-      (Runtime_acp_admission.check_quota ~now alias));
+  permitted "unknown model" (check_model "usage_pool.claude-opus-5-5-high-future");
+  permitted "unknown CLI default" (check_model "usage_pool.default");
   permitted "at the reported reset" (check_model ~at:reset claude);
   check bool "no account-wide refusal" false (Runtime_quota_window.is_exhausted ~scope ~now);
   record (now +. 1.) (antigravity_answer [
@@ -2714,6 +2719,64 @@ let test_acp_model_admission () =
   permitted "no remaining dated refusal" (check_model ~at:reset claude)
 ;;
 
+(* Only a binding table can say which group a model belongs to that the build
+   does not know. It speaks for every binding of that model name. *)
+let test_an_operator_declares_a_model_group () =
+  with_temp_file ~suffix:".json"
+    (Masc_test_deps.antigravity_oauth_fixture "usage-pool-operator")
+  @@ fun oauth_file ->
+  let toml pool =
+    Printf.sprintf
+      {|[providers.usage_pool]
+protocol = "acp"
+driver = "antigravity"
+command = "/usr/bin/true"
+credentials = { type = "file", path = %S }
+
+[models.narrow]
+api-name = "operator-model"
+max-context = 8000
+
+[models.wide]
+api-name = "operator-model"
+max-context = 128000
+
+[usage_pool.narrow]
+[usage_pool.wide]
+antigravity-quota-pool = %S
+
+[runtime]
+default = "usage_pool.wide"
+|}
+      oauth_file pool
+  in
+  with_runtimes ~toml:(toml "3p") @@ fun () ->
+  let now = room_now and reset = 1790581227. in
+  let check_model id = Runtime_acp_admission.check_quota ~now (require_runtime id) in
+  Usage.record ~scope:(scope_of "usage_pool.wide") ~observed_at:now
+    (decode_ok
+       (Usage.decode_antigravity_usage (Yojson.Safe.from_string antigravity_usage_response)));
+  refused "explicit custom model" "usage_pool.wide" reset (check_model "usage_pool.wide");
+  let alias = require_runtime "usage_pool.narrow" in
+  refused "alias before its declaration" alias.id reset
+    (Runtime_acp_admission.check_quota ~now alias);
+  let module Pressure = Runtime_candidate_backpressure in
+  let noted_at = Unix.gettimeofday () in
+  Pressure.note_rate_limit_at ~candidate:alias.candidate_backpressure ~noted_at
+    ~retry_after:(Some 600.);
+  let waits (rt : Runtime_instance.t) =
+    Pressure.rate_limits ~now:noted_at ~candidate:rt.candidate_backpressure
+  in
+  let before = waits alias in
+  check bool "the host's independent wait is active" true (before <> []);
+  with_runtimes ~toml:(toml "gemini") (fun () ->
+    check bool "changing the pool retains the host's wait" true
+      (waits (require_runtime alias.id) = before);
+    permitted "the new binding uses the new pool" (check_model "usage_pool.narrow");
+    refused "an earlier attempt keeps the captured model" alias.id reset
+      (Runtime_acp_admission.check_quota ~now alias))
+;;
+
 (* A usage read races with the selected candidate's preflight. It can
    hold this model, but is neither a sent message nor a second, independent
    refusal that should survive the next read. *)
@@ -2721,8 +2784,8 @@ let test_model_group_preflight () =
   let module Driver = Keeper_turn_driver in
   let fixture = Masc_test_deps.antigravity_oauth_fixture "usage-walk" in
   with_temp_file ~suffix:".json" fixture @@ fun oauth_file ->
-  with_runtimes ~toml:(acp_catalog ~oauth_file ~other_file:oauth_file ~pool:"3p") @@ fun () ->
-  let claude = "usage_pool.opus" and gemini = "usage_pool.neon" in
+  with_runtimes ~toml:(acp_catalog ~oauth_file ~other_file:oauth_file) @@ fun () ->
+  let claude = "usage_pool.claude-opus-5-5-high" and gemini = "usage_pool.gemini-4-neon-high" in
   let scope = scope_of claude and now = Unix.gettimeofday () in
   let reset = int_of_float now + 600 in
   let report =
@@ -2785,10 +2848,9 @@ let test_pool_changes_the_selected_path () =
   let fixture = Masc_test_deps.antigravity_oauth_fixture in
   with_temp_file ~suffix:".json" (fixture "usage-pool-path") @@ fun oauth_file ->
   with_temp_file ~suffix:".json" (fixture "usage-pool-path-other") @@ fun other_file ->
-  let toml = acp_catalog ~oauth_file ~other_file ~pool:"3p" in
-  with_runtimes ~toml @@ fun () ->
-  let selected = require_runtime "usage_pool.opus" in
-  let sibling = require_runtime "usage_pool.neon" in
+  with_runtimes ~toml:(acp_catalog ~oauth_file ~other_file) @@ fun () ->
+  let selected = require_runtime "usage_pool.claude-opus-5-5-high" in
+  let sibling = require_runtime "usage_pool.gemini-4-neon-high" in
   let scope = Runtime_instance.quota_scope_of_runtime selected in
   let candidate = selected.candidate_backpressure in
   let now = room_now and reset = 1790581227. in
@@ -2879,16 +2941,23 @@ let test_model_wait_recovery ?(account = false) ~preflight () =
   let fixture = Masc_test_deps.antigravity_oauth_fixture in
   with_temp_file ~suffix:".json" (fixture "pool-wait-a") @@ fun oauth_file ->
   with_temp_file ~suffix:".json" (fixture "pool-wait-b") @@ fun other_file ->
-  let current = if account then "usage_pool.unknown" else "usage_pool.opus" in
-  let toml = acp_catalog ~oauth_file ~other_file ~pool:"3p" ^ Printf.sprintf {|
-[runtime.lanes.pool_lane]
-candidates = [%S, "usage_other.opus", "usage_pool.neon"]
+  let current_model =
+    if account then "claude-opus-5-5-high-future" else "claude-opus-5-5-high"
+  in
+  let current = "usage_pool." ^ current_model in
+  let toml = acp_catalog ~oauth_file ~other_file ^ Printf.sprintf {|
+[runtime.orders.pool_lane]
+steps = [
+  { service = "antigravity", model = %S, accounts = ["usage_pool"] },
+  { service = "antigravity", model = "claude-opus-5-5-high", accounts = ["usage_other"] },
+  { service = "antigravity", model = "gemini-4-neon-high", accounts = ["usage_pool"] },
+]
 [runtime.assignments]
 pool-wait = "pool_lane"
-|} current in
+|} current_model in
   with_runtimes ~toml @@ fun () ->
   let now = Float.ceil (Unix.gettimeofday ()) in
-  let other = "usage_other.opus" in
+  let other = "usage_other.claude-opus-5-5-high" in
   let report =
     decode_ok (Usage.decode_antigravity_usage (Yojson.Safe.from_string antigravity_usage_response))
   in
@@ -3361,6 +3430,8 @@ command = "/usr/bin/true"|})
             (test_model_wait_recovery ~preflight:false ~account:true)
         ; test_case "ACP quota pool declarations" `Quick test_acp_pool_declaration
         ; test_case "ACP refuses only the spent model group" `Quick test_acp_model_admission
+        ; test_case "an operator declares the group of a model" `Quick
+            test_an_operator_declares_a_model_group
         ; test_case "model groups survive restart" `Quick test_antigravity_history_groups
         ; test_case "version" `Quick test_antigravity_version
         ]

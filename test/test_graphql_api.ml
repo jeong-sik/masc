@@ -7280,7 +7280,26 @@ let test_patchbay_save_create_only () =
   let revised = stored "patch-1" in
   refused "a stale tab cannot replace the file" (edit first "Old");
   Alcotest.(check string) "the other edit survives" revised (stored "patch-1");
-  Sys.remove (patch_path "patch-1");
+  let delete id expected_revision =
+    exec_ok ~config ~caller:admin
+      ~variables_json:
+        (`Assoc [ ("id", `String id); ("expectedRevision", `String expected_revision) ])
+      {|mutation DeletePatch($id: String!, $expectedRevision: String) {
+          deletePatch(id: $id, expectedRevision: $expectedRevision) {
+            __typename
+            ... on DeletePatchSuccess { id }
+            ... on PatchNotFound { id }
+            ... on PatchValidationFailure { reason }
+          }
+        }|}
+    |> gql_member "data" |> gql_member "deletePatch"
+  in
+  refused "stale confirmation cannot delete" (delete "patch-1" (revision first));
+  Alcotest.(check string) "preserved for the other tab" revised (stored "patch-1");
+  Alcotest.(check string) "delete the version shown" "DeletePatchSuccess"
+    (typename (delete "patch-1" (revision concurrent)));
+  Alcotest.(check string) "a repeated delete finds no file" "PatchNotFound"
+    (typename (delete "patch-1" (revision concurrent)));
   refused "a deleted file stays deleted" (edit concurrent "Recreated");
   Alcotest.(check bool) "no resurrection" false (Sys.file_exists (patch_path "patch-1"));
   (* Without the flag, and with it false, the same id is replaced as before. *)
@@ -7310,6 +7329,8 @@ let test_patchbay_save_create_only () =
       write_raw (patch_path "patch-2") original;
       let repair toml = run_save ~id:"patch-2" ~toml () in
       let fixed = toml_named "Fixed" in
+      refused "unreadable file no longer matches" (delete "patch-2" (revision first));
+      Alcotest.(check string) "no deletion without a match" original (stored "patch-2");
       refused "unknown rules cannot be discarded by omission" (repair fixed);
       Alcotest.(check string) "preserved for repair" original (stored "patch-2");
       Alcotest.(check string) "explicit repair" "SavePatchSuccess"
@@ -13613,7 +13634,7 @@ let () =
             `Quick test_patchbay_fusion_template_edit_and_save
         ; test_case "a patchbay mutation announces only what it stores"
             `Quick test_patchbay_mutations_announce_only_what_they_store
-        ; test_case "savePatch createOnly refuses an id a file already holds"
+        ; test_case "patch creation, replacement, repair and deletion respect the version read"
             `Quick test_patchbay_save_create_only
         ; test_case
             "savePatch and deletePatch storage failure is PatchStorageFailure \

@@ -2529,7 +2529,17 @@ let a_person_keeps_patches_over_mcp () =
       "create_only is a boolean"
       "true"
       (fst (save writer ~create_only:(`String "true")));
-    check "the person deletes it" ("false", {|{"patch_id":"mine"}|}) (result writer "masc_my_patch_delete" ~arguments:mine);
+    let delete revision =
+      result writer "masc_my_patch_delete"
+        ~arguments:(`Assoc [ "patch_id", `String "mine"; "expected_revision", revision ])
+    in
+    let revision = Yojson.Safe.Util.member "revision" (saved_patch (save writer)) in
+    Alcotest.(check string) "a different revision is refused" "true"
+      (fst (delete (`String (String.make 64 '0'))));
+    Alcotest.(check string) "the saved file survives the conflict"
+      (owned ~mine:true ~editable:true) (as_read writer);
+    check "the person deletes the version they read"
+      ("false", {|{"patch_id":"mine"}|}) (delete revision);
     Alcotest.(check string) "and it is gone" "none" (as_read writer);
     check
       "a deletion of a patch that is not stored"

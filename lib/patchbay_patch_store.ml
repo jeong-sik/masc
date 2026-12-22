@@ -475,6 +475,7 @@ let save ~(config : Workspace_utils.config) ~(caller : Patchbay_toml.caller)
 type delete_outcome =
   | Deleted of string
   | Delete_not_found of string
+  | Delete_revision_conflict of string
   | Delete_authority_denied of string
   | Delete_validation_failure of string
   | Delete_storage_failure of storage_failure
@@ -495,7 +496,7 @@ let unlink_patch_file ~config_root ~id : delete_outcome =
           }
 
 let delete ~(config : Workspace_utils.config)
-    ~(caller : Patchbay_toml.caller) ~id : delete_outcome =
+    ~(caller : Patchbay_toml.caller) ~id ~expected_revision : delete_outcome =
   let config_root = config_root_of config in
   match Patchbay_toml.validate_patch_id id with
   | Error reason -> Delete_validation_failure reason
@@ -516,13 +517,19 @@ let delete ~(config : Workspace_utils.config)
       | (_ : Unix.stats) -> (
           match
             with_patches_lock ~config_root (fun () ->
+                let remove existing =
+                  match expected_revision, existing with
+                  | None, _ -> unlink_patch_file ~config_root ~id:valid_id
+                  | Some read, Some doc when String.equal read (revision doc) ->
+                      unlink_patch_file ~config_root ~id:valid_id
+                  | Some _, _ -> Delete_revision_conflict valid_id
+                in
                 match load_patch_one ~config_root ~id:valid_id with
                 | Ok None -> Delete_not_found valid_id
                 | Error (Patch_io_error detail) -> storage Read_patch_file detail
                 | Error (Patch_parse_error _) -> (
                     match caller with
-                    | Patchbay_toml.Operator _ ->
-                        unlink_patch_file ~config_root ~id:valid_id
+                    | Patchbay_toml.Operator _ -> remove None
                     | Patchbay_toml.Person _ | Patchbay_toml.Service ->
                         Delete_authority_denied
                           (unparsable_stored_patch_reason ~id:valid_id
@@ -532,7 +539,7 @@ let delete ~(config : Workspace_utils.config)
                     | Error auth_err ->
                         Delete_authority_denied
                           (Patchbay_toml.auth_error_to_string auth_err)
-                    | Ok () -> unlink_patch_file ~config_root ~id:valid_id))
+                    | Ok () -> remove (Some existing)))
           with
           | Error lock_err -> storage Take_patches_lock lock_err
           | Ok outcome -> outcome))

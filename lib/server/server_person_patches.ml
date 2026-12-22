@@ -155,18 +155,24 @@ let save ~base_path ~trusted who ~patch_id ~toml ~create_only ~expected_revision
   | Some replaces -> save_over ~base_path ~trusted who ~patch_id ~toml ~replaces
 ;;
 
-let delete ~base_path who ~patch_id =
+let delete ~base_path who ~patch_id ~expected_revision =
   let caller = Patchbay_caller.writer who in
   let config = Workspace.default_config base_path in
   match
     Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-        Store.delete ~config ~caller ~id:patch_id)
+        Store.delete ~config ~caller ~id:patch_id ~expected_revision)
   with
   | Store.Deleted deleted_id ->
     announce_stored ();
     R.json R.Ok_200 [ "patch_id", `String deleted_id ]
   | Store.Delete_not_found missing_id ->
     error R.Not_found_404 (Printf.sprintf "patch '%s' is not stored" missing_id)
+  | Store.Delete_revision_conflict changed_id ->
+    error
+      R.Conflict_409
+      (Printf.sprintf
+         "Patch '%s' changed. Read it again with masc_my_patches before deleting."
+         changed_id)
   | Store.Delete_authority_denied reason -> error R.Forbidden_403 reason
   | Store.Delete_validation_failure reason -> error R.Bad_request_400 reason
   | Store.Delete_storage_failure failure ->

@@ -2175,10 +2175,14 @@ let dock_targets ~(config : Workspace_utils.config)
            ~subject:drag.dragged ~targets:drag.targets ground.dock_draft)
 
 let delete_patch ~(config : Workspace_utils.config)
-    ~(caller : Patchbay_toml.caller) ~id : delete_patch_outcome =
-  match Patch_store.delete ~config ~caller ~id with
+    ~(caller : Patchbay_toml.caller) ~id ~expected_revision : delete_patch_outcome =
+  match Patch_store.delete ~config ~caller ~id ~expected_revision with
   | Patch_store.Deleted patch_id -> Delete_patch_ok patch_id
   | Patch_store.Delete_not_found patch_id -> Delete_patch_not_found patch_id
+  | Patch_store.Delete_revision_conflict patch_id ->
+      Delete_patch_validation_failure
+        (Printf.sprintf "Patch '%s' changed. Reload it and review the changes before deleting."
+           patch_id)
   | Patch_store.Delete_authority_denied reason ->
       Delete_patch_authority_denied reason
   | Patch_store.Delete_validation_failure reason ->
@@ -4742,14 +4746,14 @@ let make_fields (type ctx)
                          ~outcome:`Saved failure)))
     ; Schema.io_field "deletePatch"
         ~typ:(Schema.non_null delete_patch_result_typ)
-        ~args:Arg.[ arg "id" ~typ:(non_null string) ]
-        ~resolve:(fun info () id ->
+        ~args:Arg.[ arg "id" ~typ:(non_null string); arg "expectedRevision" ~typ:string ]
+        ~resolve:(fun info () id expected_revision ->
           match authorize_patch_delete info.ctx with
           | Error msg -> Error msg
           | Ok (config, caller) ->
               let outcome =
                 Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__
-                  (fun () -> delete_patch ~config ~caller ~id)
+                  (fun () -> delete_patch ~config ~caller ~id ~expected_revision)
               in
               Ok
                 (match outcome with

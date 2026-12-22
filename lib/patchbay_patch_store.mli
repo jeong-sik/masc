@@ -122,6 +122,7 @@ val save :
 type delete_outcome =
   | Deleted of string
   | Delete_not_found of string
+  | Delete_revision_conflict of string
   | Delete_authority_denied of string
   | Delete_validation_failure of string
   | Delete_storage_failure of storage_failure
@@ -130,8 +131,11 @@ val delete :
   config:Workspace_utils.config ->
   caller:Patchbay_toml.caller ->
   id:string ->
+  expected_revision:string option ->
   delete_outcome
 (** Validates [id] and, under the patches lock, removes [<id>.toml] when
     {!Patchbay_toml.authorize_delete} lets [caller] delete it. A missing
     config root or file is [Delete_not_found]. Only an [Operator] deletes a
-    stored file that does not parse. *)
+    stored file that does not parse. With [expected_revision], a different
+    or unreadable document stays in place and the caller gets
+    [Delete_revision_conflict] after the authority check. *)

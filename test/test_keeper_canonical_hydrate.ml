@@ -15,6 +15,17 @@ module By_the_rule = struct
     ; says : string list
     }
 
+  (* The first entry under the canonical key names the turn when it is text,
+     then the first one under the bridged key. *)
+  let names (message : Types.message) =
+    List.find_map
+      (fun key ->
+         match List.assoc_opt key message.metadata with
+         | Some (`String turn) when String.trim turn <> "" -> Some turn
+         | _ -> None)
+      Keeper_turn_ref_metadata.[ canonical_key; bridged_key ]
+  ;;
+
   let seen (message : Types.message) =
     let blocks =
       List.filter_map
@@ -24,7 +35,7 @@ module By_the_rule = struct
         message.content
     in
     { role = message.role
-    ; names = Option.map Ids.Turn_id.to_string (Keeper_turn_ref_metadata.turn_of_message message)
+    ; names = names message
     ; says =
         List.filter
           (fun text -> text <> "")
@@ -97,20 +108,31 @@ let several random ~below make = List.init (Random.State.int random below) (fun 
 let text random = pick random [ "a"; "b"; "c"; " a "; ""; "  "; "a\nb"; "b\n" ]
 let turn_id random = pick random [ "t1"; "t2"; "t3"; "t4"; "t5" ]
 
+(* Half the messages name no turn. The others may hold both keys, a key twice,
+   and values that name nothing. *)
 let metadata random =
-  let canonical value = Keeper_turn_ref_metadata.canonical_key, value in
-  match Random.State.int random 12 with
-  | 0 | 1 | 2 -> [ canonical (`String (turn_id random)) ]
-  | 3 -> [ "other", `Int 1; Keeper_turn_ref_metadata.bridged_key, `String (turn_id random) ]
-  | 4 -> [ canonical (`String " "); Keeper_turn_ref_metadata.bridged_key, `String (turn_id random) ]
-  | 5 -> [ canonical (`Int 3); canonical (`String (turn_id random)) ]
-  | _ -> []
+  let entry random =
+    ( pick random Keeper_turn_ref_metadata.[ canonical_key; canonical_key; bridged_key; "other" ]
+    , match Random.State.int random 5 with
+      | 0 -> `Int 3
+      | 1 -> `String " "
+      | _ -> `String (turn_id random) )
+  in
+  if Random.State.bool random then [] else several random ~below:4 entry
 ;;
 
 let block random =
-  if Random.State.int random 6 = 0
-  then Types.ToolUse { id = "call"; name = "tool"; input = `Assoc [] }
-  else Types.Text (text random)
+  match Random.State.int random 8 with
+  | 0 -> Types.ToolUse { id = "call"; name = "tool"; input = `Assoc [] }
+  | 1 ->
+    Types.ToolResult
+      { tool_use_id = "call"
+      ; content = text random
+      ; outcome = Types.Tool_succeeded
+      ; json = None
+      ; content_blocks = None
+      }
+  | _ -> Types.Text (text random)
 ;;
 
 let message random : Types.message =

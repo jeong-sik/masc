@@ -176,6 +176,38 @@ let test_a_later_turn_matched_by_text_in_the_tail_counts () =
     (tail_outcomes ~keepers_dir ~keeper_id history)
 ;;
 
+(* The first turn's input is in the tail, but the question of the second turn
+   ends any search for its reply. *)
+let test_an_earlier_input_before_the_newest_question_does_not_ask_for_the_whole () =
+  with_pool
+  @@ fun () ->
+  with_keepers_dir
+  @@ fun keepers_dir ->
+  let keeper_id = "keeper-input-before" in
+  commit ~keepers_dir ~keeper_id ~turn:"t#1" ~input:"wake" ~reply:"ok" 1.0;
+  commit ~keepers_dir ~keeper_id ~turn:"t#2" ~input:"p2" ~reply:"r2" 2.0;
+  commit ~keepers_dir ~keeper_id ~turn:"t#3" ~input:"p3" ~reply:"r3" 3.0;
+  let history =
+    [ system
+    ; user "wake"
+    ; assistant "cut short"
+    ; user ~turn:"t#2" "p2"
+    ; assistant ~turn:"t#2" "r2"
+    ]
+  in
+  check
+    (list outcome)
+    "only a tail without the second turn's question asks for the whole history"
+    [ Same
+    ; Same
+    ; Same
+    ; Same
+    ; Whole (Hydrate.No_user_message_up_to_newest { newest = turn "t#2" })
+    ; Whole Hydrate.No_conversation_in_tail
+    ]
+    (tail_outcomes ~keepers_dir ~keeper_id history)
+;;
+
 let test_an_earlier_turn_that_ends_past_the_newest_asks_for_the_whole () =
   with_pool
   @@ fun () ->
@@ -272,6 +304,10 @@ let () =
             "a later turn matched by text in the tail counts"
             `Quick
             test_a_later_turn_matched_by_text_in_the_tail_counts
+        ; test_case
+            "an earlier input before the newest question does not ask for the whole"
+            `Quick
+            test_an_earlier_input_before_the_newest_question_does_not_ask_for_the_whole
         ; test_case
             "an earlier turn that ends past the newest asks for the whole"
             `Quick

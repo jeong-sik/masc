@@ -1,9 +1,10 @@
-(** The stored turns a message history lacks.
+(** The stored turns that continue a message history.
 
     Every runtime commits its turns to {!Keeper_canonical_turn_store}. A turn
-    that ran where no checkpoint was saved is only there, so a turn starts from
-    the saved history followed by the stored turns after the last one that
-    history holds.
+    that ran where no checkpoint was saved is not in the saved history, so a
+    turn starts from that history followed by the stored turns after the last
+    one it holds. A stored turn that the history lacks before that one is not
+    put back.
 
     {1 Which stored turns a history holds}
 
@@ -18,8 +19,9 @@
       turn or says something. A turn stored without a reply ends at its input,
       and one stored without an input ends at its reply.
 
-    The names are read in one pass over the history. Text is read only when a
-    stored turn has to be looked for by it. *)
+    The names are read in one pass over the history. The text of a whole
+    history is read only when a stored turn has to be looked for by it; a
+    tail's text is always read, to see that no earlier turn ends in it. *)
 
 (** The stored turns after the last one the history holds, in order; every
     turn when it holds none. *)
@@ -28,10 +30,10 @@ val turns_after_last_held
   -> Keeper_canonical_turn_store.canonical_turn list
   -> Keeper_canonical_turn_store.canonical_turn list
 
-(** The messages of the stored turns [existing_messages] lacks. When it holds
-    no conversation, only system messages or none, this is the whole
-    {!Keeper_canonical_turn_store.handoff_messages}, its anchor included.
-    Read-only. *)
+(** The messages of {!turns_after_last_held}, with [existing_messages] as the
+    history. When it holds no conversation, only system messages or none, this
+    is the whole {!Keeper_canonical_turn_store.handoff_messages}, its anchor
+    included. Read-only. *)
 val missing_turns
   :  keepers_dir:string
   -> keeper_id:string
@@ -61,7 +63,7 @@ type whole_history_required =
       ; newest : Ids.Turn_id.t
       }
   (** The input of an earlier stored turn, or the reply of one with no
-      input, is in a message naming no turn where a match would end after the
+      input, is in a message naming no turn where a match could end after the
       newest one. *)
 
 val whole_history_required_to_string : whole_history_required -> string

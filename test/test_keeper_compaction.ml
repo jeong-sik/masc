@@ -2451,6 +2451,12 @@ let test_canonical_turn_store_compaction_watermark_and_failover () =
     (contains ~needle:"ACP Turn 4 must hydrate" hydrated);
   check bool "stale checkpoint does NOT duplicate already-present T3" false
     (contains ~needle:"HTTP Turn 3 stays retained verbatim." hydrated);
+  let started_cold = ok_store (Store.load_handoff_context ~keepers_dir ~keeper_id) in
+  check bool "a cold start follows a compaction" true (Option.is_some started_cold.anchor);
+  check (list string) "a cold start gets the anchor's message, then every turn after it"
+    (List.map Agent_core.Types.show_message (Store.handoff_messages started_cold))
+    (List.map Agent_core.Types.show_message
+       (ok_store (Keeper_canonical_hydrate.missing_turns ~keepers_dir ~keeper_id ~existing_messages:[])));
   ok_store (Store.record_history_reset ~keepers_dir ~keeper_id);
   check int "after history reset, empty checkpoint hydrates 0 messages" 0
     (List.length (ok_store (Keeper_canonical_hydrate.missing_turns ~keepers_dir ~keeper_id ~existing_messages:[])));

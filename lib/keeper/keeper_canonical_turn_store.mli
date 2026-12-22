@@ -227,4 +227,3 @@ val load_handoff_context
     turn, its tool calls as text included, so a caller that needs only some
     of the turns takes them from [turns_after_anchor]. *)
 val handoff_messages : handoff_context -> Agent_core.Types.message list
-

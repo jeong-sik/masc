@@ -4,8 +4,9 @@ module Turn_id = Ids.Turn_id
 module Positions = Set.Make (Int)
 open Result.Syntax
 
-(* The texts a message says: each of its text blocks, and the blocks joined as
-   [Llm_provider.Types.text_of_content] joins them. *)
+(* The texts a message says: each of its text blocks, and those blocks joined
+   by newlines. A tool's result is not one of them: a user message that only
+   carries results asks nothing. *)
 let texts (message : Types.message) =
   let blocks =
     List.filter_map
@@ -30,8 +31,8 @@ let texts (message : Types.message) =
 let names_a_turn message = Option.is_some (Keeper_turn_ref_metadata.turn_of_message message)
 
 (* A history as stored turns are looked for in it. A position is a message's
-   place in the history. The parts read from text are made when a turn is first
-   looked for by its text. *)
+   place in the history. The parts read from text are made when they are first
+   asked for. *)
 type history =
   { last_named : (string, int) Hashtbl.t
     (* For each turn a message names, the last message naming it. *)
@@ -40,8 +41,8 @@ type history =
   ; replies : (string, Positions.t) Hashtbl.t Lazy.t
     (* The same for assistant messages. *)
   ; questions : Positions.t Lazy.t
-    (* The user messages that name a turn or say something. What follows one
-       answers it, not the input before it. *)
+    (* The user messages that name a turn or say something. A reply answers the
+       last one before it. *)
   }
 
 let said_by role messages =
@@ -93,6 +94,7 @@ let positions_of said text =
 ;;
 
 let first_from from positions = Positions.find_first_opt (fun position -> position >= from) positions
+let last_to upto positions = Positions.find_last_opt (fun position -> position <= upto) positions
 
 (* Where a turn no message names ends, looked for from [from] on. *)
 let end_by_text history ~from (turn : Store.canonical_turn) =
@@ -101,20 +103,19 @@ let end_by_text history ~from (turn : Store.canonical_turn) =
   | input, "" -> Option.map succ (first_from from (positions_of history.inputs input))
   | "", reply -> Option.map succ (first_from from (positions_of history.replies reply))
   | input, reply ->
-    let asked = positions_of history.inputs input in
-    if Positions.is_empty asked
-    then None
-    else (
-      let replies = positions_of history.replies reply in
-      let answered_at asked =
-        match
-          first_from (asked + 1) replies, first_from (asked + 1) (Lazy.force history.questions)
-        with
-        | None, _ -> None
-        | Some reply, Some question when question < reply -> None
-        | Some reply, (Some _ | None) -> Some (reply + 1)
-      in
-      Seq.find_map answered_at (Positions.to_seq_from from asked))
+    let open Option.Syntax in
+    let inputs = positions_of history.inputs input in
+    let replies = lazy (positions_of history.replies reply) in
+    (* When the reply found answers a later question, no input before that
+       question has this reply. *)
+    let rec end_from from =
+      let* asked = first_from from inputs in
+      let* replied = first_from asked (Lazy.force replies) in
+      match last_to replied (Lazy.force history.questions) with
+      | Some question when question > asked -> end_from question
+      | Some _ | None -> Some (replied + 1)
+    in
+    end_from from
 ;;
 
 (* Where [turn] ends when the history holds it at or after [from]. *)
@@ -142,14 +143,17 @@ let holds_conversation messages =
 ;;
 
 let missing_turns ~keepers_dir ~keeper_id ~existing_messages =
-  let* (handoff : Store.handoff_context) = Store.load_handoff_context ~keepers_dir ~keeper_id in
-  Ok
-    (Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
-       if holds_conversation existing_messages
-       then
-         turns_after_last_held existing_messages handoff.turns_after_anchor
-         |> List.concat_map Store.messages_of_canonical_turn
-       else Store.handoff_messages handoff))
+  let+ (handoff : Store.handoff_context) = Store.load_handoff_context ~keepers_dir ~keeper_id in
+  let on_the_pool work = Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ work in
+  if holds_conversation existing_messages
+  then (
+    match handoff.turns_after_anchor with
+    | [] -> []
+    | _ :: _ as turns ->
+      on_the_pool (fun () ->
+        turns_after_last_held existing_messages turns
+        |> List.concat_map Store.messages_of_canonical_turn))
+  else on_the_pool (fun () -> Store.handoff_messages handoff)
 ;;
 
 type whole_history_required =
@@ -232,10 +236,7 @@ let refusal history { newest; mark; earlier_rev; later = (_ : Store.canonical_tu
     | None -> false
   in
   let said_from from said text = Option.is_some (first_from from (positions_of said text)) in
-  match
-    ( List.find_opt named_after_mark earlier
-    , Positions.find_last_opt (fun position -> position <= mark) (Lazy.force history.questions) )
-  with
+  match List.find_opt named_after_mark earlier, last_to mark (Lazy.force history.questions) with
   | Some turn, _ -> Some (Earlier_turn_marked_after_newest { turn_id = turn.turn_id; newest })
   | None, None -> Some (No_user_message_up_to_newest { newest })
   | None, Some question ->

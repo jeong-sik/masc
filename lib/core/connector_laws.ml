@@ -439,9 +439,9 @@ let permit_delivery who current_app what =
            | Decline -> false))
   else false
 
-(** val permit_notice : role -> bool -> bool -> bool -> bool **)
+(** val permit_writer_access : role -> bool -> bool -> bool -> bool **)
 
-let permit_notice who current_app same_team original =
+let permit_writer_access who current_app same_team original =
   match route_for who Conversation with
   | Owner_turn ->
     (&&) original

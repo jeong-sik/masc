@@ -506,11 +506,9 @@ let files_follow_the_original_writer () =
   let admitted ?(sender = team) user_id =
     let sender_team_id = Some sender in
     let route = raw sender_team_id user_id in
-    let registration =
-      match A.decide environment ~keeper ~sender_team_id ~sender_user_id:user_id ~place:in_general with
-      | Guest { grant; _ } -> Some (A.invitation_receipt ~keeper grant)
-      | Linked_and_allowed _ -> None
-      | decision -> failf "message refused: %s" (A.decision_code decision)
+    let _, registration =
+      A.decide_with_registration environment ~keeper ~sender_team_id ~sender_user_id:user_id
+        ~place:in_general
     in
     match registration with
     | None -> route
@@ -520,8 +518,8 @@ let files_follow_the_original_writer () =
   let read route = A.authorize_read ~keeper ~token:(token ()) route in
   let owner_read = read (admitted owner) in
   check bool "the owner can attach files" true (owner_read ());
-  check bool "a route without an invitation is checked for its owner"
-    true (read (raw (Some team) owner) ());
+  check bool "an owner route must carry its original registration"
+    false (read (raw (Some team) owner) ());
   let invite generation = grant ~generation t ~author:t.admin_user_id ~keeper (person_subject guest) in
   invite "initial-";
   let route = admitted guest in

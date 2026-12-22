@@ -47,7 +47,7 @@ Print Assumptions settlement_tracks_unresolved.
 Print Assumptions private_owner_only.
 Print Assumptions stopped_app_cannot_post.
 Print Assumptions answer_authority.
-Print Assumptions notice_authority.
+Print Assumptions writer_access_exact.
 Print Assumptions isolated_authority.
 Print Assumptions prompt_authority.
 Print Assumptions no_authority_after_revocation.

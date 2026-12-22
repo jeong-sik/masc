@@ -526,13 +526,16 @@ let append_creation_with_policy store ~(policy : sub_boards_source_observation) 
         ordinary (write_raised store ~pre_write:observation ~kind:Append_write ~intended
           ~diagnostics:[] exception_ (Printexc.get_raw_backtrace ()))
 
-(* Encoding and copying every row is work for the pool, not for the domain that
-   answers requests. The rows are immutable, and persistence keeps the file and
-   the source state from moving meanwhile. *)
+(* Encoding and copying every row is work for the host that writes the file,
+   not for the domain that answers requests. The rows are immutable, and
+   persistence keeps the file and the source state from moving meanwhile.
+
+   It is not work for the pool: a reader there can hold a worker while it waits
+   for the persistence this call holds. *)
 let rewrite store posts = match expected store with
   | Error failure -> not_written failure []
   | Ok (observation, rows) ->
-    match Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
+    match Fs_compat.Systhread_host.run ~label:"board-rewrite-rows" (fun () ->
       Board_row_index.rewrite observation.snapshot.content
         ~id:(fun (post : post) -> Post_id.to_string post.id) ~encode:row_line posts rows) with
     | exception exception_ -> not_encoded store exception_ (Printexc.get_raw_backtrace ())

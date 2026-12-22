@@ -237,8 +237,10 @@ val flush_dirty : store -> unit
     A pending deletion is resumed first, in its order, and the rest waits for
     it. Each rewrite is an exact CAS under the persistence lock. A file whose
     rewrite failed stays due for the next flush, and the others are still
-    rewritten. Source refusals remain refused; retrying does not refresh their
-    authority. Every failure is recorded as a persist error. *)
+    rewritten; only the comments wait for the posts
+    ({!Board_core_persist.rewrite_comments}). Source refusals remain refused;
+    retrying does not refresh their authority. A failed write is recorded as a
+    persist error, and so is the first failure of the flush. *)
 
 (** {1 Karma} *)
 

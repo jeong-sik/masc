@@ -22,11 +22,21 @@ let log_loaded ~noun ~loaded ~path ~elapsed = function
       loaded noun path elapsed reason
 
 let replace_loaded_posts store posts =
+  let before = Hashtbl.copy store.posts in
+  (* A post read again keeps the later activity time: what gave it, a comment
+     that is gone since, may be in no table and not yet in the post's row. *)
+  let keep_activity id (post : post) =
+    match Hashtbl.find_opt before id with
+    | Some (known : post) when known.updated_at > post.updated_at ->
+      { post with updated_at = known.updated_at }
+    | Some _ | None -> post
+  in
   Hashtbl.clear store.posts;
   Hashtbl.clear store.posts_by_turn_ref;
   Hashtbl.clear store.posts_by_run_id;
   List.iter (fun (post : post) ->
-    Hashtbl.replace store.posts (Post_id.to_string post.id) post;
+    let id = Post_id.to_string post.id in
+    Hashtbl.replace store.posts id (keep_activity id post);
     index_post_origin store post) posts;
   store.post_count := Hashtbl.length store.posts;
   (* More rows than posts: the process that changed one ended before the row it

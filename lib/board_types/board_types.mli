@@ -1204,9 +1204,14 @@ end
     from memory.
 
     A new post, comment, vote or reaction is in its file before it is in
-    memory, so nothing waits here to be saved. What a vote or a comment changes
-    on its post (the counts, the time of the last activity) is not a reason to
-    write the post again: loading works it out from the votes and comments. *)
+    memory. What a vote or a comment changes on its post (the counts, the time
+    of the last activity) is not a reason to write the post again: loading
+    works it out from the votes and comments. Only an activity time given by a
+    comment that is gone waits here to be saved, and that comment's row stays
+    until the post's own row says it.
+
+    The provisional row of a confirmed comment is not a reason either. It goes
+    when something else makes the comments due. *)
 
 type store = {
   (** Canonical posts observation/refusal/uncertainty, owned by persist_mutex.

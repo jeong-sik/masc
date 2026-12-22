@@ -573,11 +573,11 @@ let publish_append store receipt = match store.comments_source with
   | Comments_publishing _ | Comments_unobserved | Comments_readable _
   | Comments_refused _ | Comments_unsettled _ | Comments_recovered _ -> not_written Comments_snapshot_stale []
 
-(* As for posts, the pool encodes and copies the rows. *)
+(* As for posts, the host that writes the file encodes and copies the rows. *)
 let rewrite store comments = match expected store with
   | Error failure -> not_written failure []
   | Ok (before, rows) ->
-    match Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
+    match Fs_compat.Systhread_host.run ~label:"board-rewrite-rows" (fun () ->
       Board_row_index.rewrite before.snapshot.content
         ~id:(fun (comment : comment) -> Comment_id.to_string comment.id)
         ~encode:row_line comments rows) with

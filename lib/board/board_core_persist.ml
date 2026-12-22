@@ -668,7 +668,15 @@ let finish_comments_write ?(where = "comments source") outcome =
        Printexc.raise_with_backtrace exception_ backtrace)
 
 type comment_append_receipt = Board_comments_source.append_receipt
+
+(* The row of a removed comment can be the only one that says when its thread
+   was last active. It leaves the file after the post's own row says so. *)
 let rewrite_comments store =
+  let* () =
+    if Rewrites.mem Rewrites.Posts store.rewrites_due
+    then settle_rewrite store Rewrites.Posts (fun () -> rewrite_posts store)
+    else Ok ()
+  in
   let comments =
     with_lock store (fun () ->
       Hashtbl.fold (fun _ comment comments -> comment :: comments) store.comments [])

@@ -766,6 +766,17 @@ let test_dashboard_delete_preserves_applied_pending_and_refused () =
       ~body:(Yojson.Safe.to_string (`Assoc ["post_id", `String post_id])) ()
   in
   let post_id = create "delete with a failed snapshot" in
+  (* The deletion writes the reactions again only when one of them goes. *)
+  (match
+     Masc.Board_dispatch.toggle_reaction
+       ~reader:Masc_board_handlers.Board_access.Operator
+       ~target_type:Masc.Board.Reaction_post
+       ~target_id:post_id
+       ~user_id:"board-delete-author"
+       ~emoji:"👍"
+   with
+   | Ok _ -> ()
+   | Error error -> fail (Masc.Board.show_board_error error));
   (* [create] leaves the visibility at its default, Internal. A change to a
      post that is not Public is announced as [Board_changed], which names no
      post. *)

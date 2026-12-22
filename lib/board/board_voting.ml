@@ -263,7 +263,12 @@ let cast store content ~reader ~voter ~id ~direction =
     match inspect () with
     | Error _ as error -> error
     | Ok (_, Board_vote_transition.Already_cast) -> Ok (admission, Duplicate_cast (duplicate ()))
-    | Ok (_, Board_vote_transition.Cast _) -> Ok (admission, Cast_at (Time_compat.now ()))
+    | Ok (_, Board_vote_transition.Cast _) ->
+      (* The row of the vote it replaces goes. An earlier time than that one's,
+         after the clock was set back, would move the post's activity time back
+         at the next start. *)
+      let replaced = Option.fold ~none:0. ~some:snd (Hashtbl.find_opt store.vote_log vote_key) in
+      Ok (admission, Cast_at (Float.max replaced (Time_compat.now ())))
   in
   match with_lock store stage with
   | Error _ as error -> error

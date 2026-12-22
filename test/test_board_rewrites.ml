@@ -52,6 +52,12 @@ let react store target_type target_id =
        (Board.toggle_reaction store ~reader:Access.Operator ~target_type ~target_id
           ~user_id:"reader" ~emoji:"👍"))
 
+let expire (store : Board.store) comment_id =
+  let (comment : Board.comment) = Hashtbl.find store.comments comment_id in
+  Hashtbl.replace store.comments comment_id { comment with expires_at = 1.0 };
+  Alcotest.(check (pair int int)) "the expired answer is removed" (0, 1)
+    (Masc_board_handlers.Board_core.sweep store)
+
 let require_durable = function
   | Board.Durable_deletion -> ()
   | Board.Deletion_decision_pending detail | Board.Deletion_persistence_pending detail ->
@@ -247,6 +253,58 @@ let test_a_failed_rewrite_is_tried_again base_path =
   check_due "and nothing is due" [] store;
   check_restart base_path store
 
+let last_active (store : Board.store) post_id =
+  let (post : Board.post) = Hashtbl.find store.posts post_id in
+  post.updated_at
+
+(* An answer can be what gave its post the activity time. Once it has expired,
+   memory and its row say so until the post itself is written again. *)
+let test_an_expired_answer_stays_until_its_post_says_when base_path =
+  let store = open_store base_path in
+  let post_id = post store "answered once" in
+  let answered = answer store "the only answer" post_id in
+  let active = last_active store post_id in
+  expire store answered;
+  check_due "both files are due" [ Posts; Comments ] store;
+  ignore (post (open_store base_path) "by another process" : string);
+  Board.flush_dirty store;
+  check_due "the posts file had moved, so neither was written" [ Posts; Comments ] store;
+  Alcotest.(check int) "the answer's row is still there" 1 (row_count store Comments);
+  Alcotest.(check (float 0.)) "a restart reads the activity time from it" active
+    (last_active (open_store base_path) post_id);
+  require (Board.reobserve_posts store);
+  Alcotest.(check (float 0.)) "reading the posts again keeps the activity time" active
+    (last_active store post_id);
+  Board.flush_dirty store;
+  check_due "nothing is due" [] store;
+  Alcotest.(check int) "the answer's row is gone" 0 (row_count store Comments);
+  check_restart base_path store
+
+(* A reader on the pool keeps its worker while it waits for persistence. The
+   rewrite holds persistence, so it may not wait for a worker. *)
+let test_a_rewrite_waits_for_no_pool_worker env base_path =
+  Eio.Switch.run @@ fun sw ->
+  Domain_pool_ref.set (Domain_pool.create ~sw ~domain_count:1 (Eio.Stdenv.domain_mgr env));
+  Fun.protect ~finally:Domain_pool_ref.clear_for_tests @@ fun () ->
+  let store = open_store base_path in
+  expire store (answer store "the only answer" (post store "answered once"));
+  let reader =
+    Board.with_persist_lock store (fun () ->
+      let started, start = Eio.Promise.create () in
+      let reader =
+        Eio.Fiber.fork_promise ~sw (fun () ->
+          Domain_pool_ref.submit_cpu_or_inline ~name:"reader" (fun () ->
+            Eio.Promise.resolve start ();
+            Board.with_persist_lock store ignore))
+      in
+      Eio.Promise.await started;
+      require (Masc_board_handlers.Board_core_persist.rewrite_comments store);
+      reader)
+  in
+  Eio.Promise.await_exn reader;
+  Alcotest.(check (pair int int)) "the posts and the comments were rewritten" (1, 0)
+    (row_count store Posts, row_count store Comments)
+
 let test_a_damaged_vote_ledger_still_counts base_path =
   let store = open_store base_path in
   let post_id = post store "voted on before the ledger was damaged" in
@@ -373,16 +431,17 @@ let rec remove_tree path =
     Unix.rmdir path)
   else Sys.remove path
 
-let in_workspace test () =
+let in_workspace_with_env test () =
   Eio_main.run @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
   let base_path = Filename.temp_dir "masc-board-rewrites-" "" in
   Fun.protect
     ~finally:(fun () -> Fs_compat.clear_fs (); remove_tree base_path)
-    (fun () -> Masc_test_deps.with_workspace base_path (fun () -> test base_path))
+    (fun () -> Masc_test_deps.with_workspace base_path (fun () -> test env base_path))
 
 let () =
-  let case title test = Alcotest.test_case title `Quick (in_workspace test) in
+  let case_with_env title test = Alcotest.test_case title `Quick (in_workspace_with_env test) in
+  let case title test = case_with_env title (fun _env -> test) in
   Alcotest.run "Board rewrites"
     [ "what an operation writes",
       [ case "votes and answers write only their own row" test_votes_and_answers_write_their_own_row
@@ -392,6 +451,9 @@ let () =
       ; case "a deletion rewrites only the files that held a row"
           test_a_deletion_rewrites_only_what_held_a_row
       ; case "a failed rewrite is tried again" test_a_failed_rewrite_is_tried_again
+      ; case "an expired answer stays until its post says when it was active"
+          test_an_expired_answer_stays_until_its_post_says_when
+      ; case_with_env "a rewrite waits for no pool worker" test_a_rewrite_waits_for_no_pool_worker
       ; case "a damaged vote ledger still counts" test_a_damaged_vote_ledger_still_counts ]
     ; "any order of operations",
       List.map

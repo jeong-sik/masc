@@ -123,7 +123,10 @@ let load_votes_under_persistence store =
                the rows that could be read say more than they do. *)
             install rows;
             recalculate_vote_counts store
-          | Source.Unavailable _ -> ());
+          | Source.Unavailable _ ->
+            (* Without a vote to count, a post shows the votes its own row had
+               when it was written: none, unless it was edited after them. *)
+            ());
         Source.publish_read store outcome;
         outcome
       with exception_ ->

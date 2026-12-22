@@ -130,7 +130,10 @@ val settle_rewrite :
 
 val rewrite_posts : store -> (unit, board_error) result
 val rewrite_comments : store -> (unit, board_error) result
-(** Make the file hold the table's rows and nothing else. *)
+(** Make the file hold the table's rows and nothing else. The comments are
+    rewritten after the posts when both are due, and not when that fails: until
+    then the row of a removed comment can be all that says when its thread was
+    last active. *)
 
 val remove_dependents : store -> Board_content_removal.t -> int * int
 (** Remove the reactions and votes of the removed content, under the state lock

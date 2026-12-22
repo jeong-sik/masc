@@ -2667,6 +2667,36 @@ let test_local_media_delivery () =
          E.Attachment_emitted
            { attachment_id; role = Attachment_tool; tool_call_id = Some "speak"; caption = None }
        in
+       let value = "orchard-fixture" in
+       check (result unit string) "keeper-specific masking" (Ok ())
+         (Masc.Keeper_secret_projection.set_env_entry ~base_path ~keeper_name:feedback_keeper
+            ~scope:Keeper_secret ~name:"REPORT_CODE" ~value);
+       let document ?filename bytes =
+         match Attachment_store.put ~declared_mime:"text/plain" ?filename
+             ~origin:Attachment_store.Model_generated ~created_by:"keeper"
+             ~retention:Attachment_store.Durable store ~bytes with
+         | Ok meta -> meta.id
+         | Error failure -> fail (Attachment_store.put_error_to_string failure)
+       in
+       let named = document ~filename:("chart-" ^ value ^ ".txt") "one" in
+       let unnamed = document "two" in
+       let sent = ref [] in
+       let _, results =
+         run_with
+           ~upload_file:(fun ~filename ~title ~content_type:_ ~bytes ->
+             sent := (filename, title, bytes) :: !sent;
+             Ok "F_REPORT")
+           [started; made named; made unnamed
+           ; E.Attachment_emitted
+               { attachment_id = named; role = Attachment_assistant
+               ; tool_call_id = None; caption = Some ("Report " ^ value) }
+           ; media_only; run_finished]
+       in
+       check bool "generated documents sent" true (results = [Ok ()]);
+       check (list (triple string (option string) string))
+         "mask both labels after deduplication, keep bytes and name missing files by position"
+         [ "chart-[REDACTED].txt", Some "Report [REDACTED]", "one"; "file-2.txt", None, "two" ]
+         (List.rev !sent);
        let no_upload ~filename:_ ~title:_ ~content_type:_ ~bytes:_ = fail "unexpected upload" in
        let base_url = "https://masc.example.com" in
        let uploads = ref [] in

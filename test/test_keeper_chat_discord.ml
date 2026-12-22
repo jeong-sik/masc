@@ -1286,6 +1286,77 @@ let test_group_table_receipt () =
 ;;
 
 
+let test_labels_use_the_policy_at_settlement () =
+  let open Masc in
+  let module M = Keeper_chat_reply_media in
+  with_saved_media @@ fun ~base_path ~store:_ ~save ->
+  let value = "pearl-fixture" and keeper_name = "atlas" in
+  let id = save Model_generated ("late-" ^ value ^ ".txt") "text/plain" "report" in
+  let batch =
+    match M.reply_attachment ~batch:M.empty ~base_path ~keeper_name
+            ~title:(Some ("caption " ^ value)) id with
+    | M.Ready file -> M.add M.empty file |> Result.get_ok
+    | Excluded | Unavailable _ -> fail "the model-generated file should be admitted"
+  in
+  check (result unit string) "masking changed while the stream was open" (Ok ())
+    (Keeper_secret_projection.set_env_entry ~base_path ~keeper_name
+       ~scope:Keeper_secret ~name:"REPORT_CODE" ~value);
+  match M.items ~base_path ~keeper_name batch with
+  | [file] ->
+    check string "name at settlement" "late-[REDACTED].txt" file.filename;
+    check (option string) "caption at settlement" (Some "caption [REDACTED]") file.title
+  | _ -> fail "one file should remain"
+;;
+
+let test_generated_labels_and_metadata () =
+  let module E = Masc.Keeper_chat_events in
+  let module Rest = Discord_rest_client in
+  with_saved_media @@ fun ~base_path ~store ~save ->
+  let value = "orchard-fixture" and keeper_name = "atlas" in
+  check (result unit string) "keeper-specific masking" (Ok ())
+    (Masc.Keeper_secret_projection.set_env_entry ~base_path ~keeper_name
+       ~scope:Keeper_secret ~name:"REPORT_CODE" ~value);
+  let id = save Model_generated ("report-" ^ value ^ ".txt") "text/plain" "report contents" in
+  let body = ref None in
+  let run answer = run_adapter
+    ~destination:{ base_path; keeper_name }
+    ~post_message:(fun ~nonce:_ ~content:_ -> fail "no draft")
+    ~edit_message:(fun ~message_id:_ ~content:_ -> fail "no edit")
+    ~send_message:(fun ~content:_ -> Ok ())
+    ~send_files:(fun ~reply_to_message_id ~files ->
+      let document = Rest.prepare_files ~channel_id:"12" ?reply_to_message_id ~files ()
+                     |> Result.get_ok in
+      let _, _, payload = Rest.build_document_request ~token:"test" document in
+      body := Some payload;
+      Ok ())
+    [reply_started; media_event id
+    ; E.Attachment_emitted
+        { attachment_id = id; role = Attachment_assistant
+        ; tool_call_id = None; caption = Some ("Report " ^ value) }
+    ; answer; reply_finished]
+  in
+  List.iter (fun answer ->
+    body := None;
+    check_single_ok "valid upload" (run answer);
+    let text = Option.get !body in
+    check bool "masked filename" true (contains text "report-[REDACTED].txt");
+    check bool "masked later caption" true (contains text "Report [REDACTED]");
+    check bool "no raw name or caption" false (contains text value);
+    check bool "unchanged contents" true (contains text "report contents"))
+    [media_only_reply; reply_details "Result"];
+  let file = Attachment_store.get_meta store ~id |> Result.get_ok |> Option.get in
+  let sidecar = Filename.concat (Attachment_store.root_dir store)
+      (Printf.sprintf "meta/%s/%s.json" (String.sub file.sha256 0 2) file.sha256) in
+  let original = Yojson.Safe.from_file sidecar |> Yojson.Safe.Util.to_assoc in
+  List.iter (fun (key, attr) ->
+    Yojson.Safe.to_file sidecar (`Assoc ((key, attr) :: List.remove_assoc key original));
+    body := None;
+    check bool "inconsistent local file fails delivery" true
+      (match run media_only_reply with [Error (Rest.Request_refused _)] -> true | _ -> false);
+    check (option string) "no upload" None !body)
+    ["bytes", `Int (file.bytes + 1); "mime_type", `String "text/plain; charset=utf-8"]
+;;
+
 let test_checkpoint_respects_keeper_pins () =
   let module Rest = Discord_rest_client in
   with_saved_media @@ fun ~base_path ~store ~save:_ ->
@@ -2685,6 +2756,10 @@ let () =
         ; test_case "settled chart uploads exactly once" `Quick test_chart_delivery_uses_the_settled_answer
         ; test_case "derived embed failure settles with the text receipt" `Quick
             test_final_derived_embed_affects_settlement
+        ; test_case "mask generated labels with the final policy" `Quick
+            test_labels_use_the_policy_at_settlement
+        ; test_case "mask generated labels and verify stored metadata" `Quick
+            test_generated_labels_and_metadata
         ; test_case "generated files stay scoped to the Keeper" `Quick
             test_uploads_resolve_at_the_keeper_boundary
         ; test_case "checkpoint uploads honor Keeper pins" `Quick test_checkpoint_respects_keeper_pins

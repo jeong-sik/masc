@@ -19,12 +19,6 @@ let slack_ids = function
   | Keeper_surface_post.Slack_files (first, rest) -> first :: rest
   | Slack_text_only -> []
 
-let positional_name ~index mime_type =
-  let extension = Store.mime_of_string mime_type
-    |> Option.fold ~none:".bin" ~some:Store.extension_of_mime in
-  Printf.sprintf "file-%d%s" index extension
-;;
-
 let capture ~base_path ~redact = function
   | [] -> Ok Positional
   | ids ->
@@ -40,9 +34,7 @@ let capture ~base_path ~redact = function
           Error ("invalid stored MIME type for attachment " ^ id)
         | Ok (Some meta) ->
           let filename =
-            match Option.bind meta.filename (fun name -> Store.sanitize_filename (redact name)) with
-            | Some name -> name
-            | None -> positional_name ~index meta.mime_type
+            Keeper_upload_name.resolve ~redact ~index ~mime_type:meta.mime_type meta.filename
           in
           let entry = { id; filename; mime_type = meta.mime_type; bytes = meta.bytes } in
           collect (index + 1) (entry :: acc) rest
@@ -86,7 +78,7 @@ let filename plan ~index (meta : Store.meta) =
   if index < 1 then Error "invalid attachment position"
   else
     match plan with
-    | Positional -> Ok (positional_name ~index meta.mime_type)
+    | Positional -> Ok (Keeper_upload_name.positional ~index meta.mime_type)
     | Approved entries ->
       match List.nth_opt entries (index - 1) with
       | Some entry when String.equal meta.id entry.id && meta.bytes = entry.bytes

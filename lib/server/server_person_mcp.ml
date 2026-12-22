@@ -42,6 +42,7 @@ type tool =
   | Keeper_conversation
   | Keeper_conversation_delete
   | Patches
+  | Patch_jacks
   | Patch_save
   | Patch_delete
 
@@ -57,6 +58,7 @@ let tools =
   ; Keeper_conversation
   ; Keeper_conversation_delete
   ; Patches
+  ; Patch_jacks
   ; Patch_save
   ; Patch_delete
   ]
@@ -74,6 +76,7 @@ let name_of = function
   | Keeper_conversation -> "masc_my_keeper_conversation"
   | Keeper_conversation_delete -> "masc_my_keeper_conversation_delete"
   | Patches -> "masc_my_patches"
+  | Patch_jacks -> "masc_my_patch_jacks"
   | Patch_save -> "masc_my_patch_save"
   | Patch_delete -> "masc_my_patch_delete"
 ;;
@@ -93,6 +96,7 @@ let definition_of =
   let keeper_conversation = load Keeper_conversation in
   let keeper_conversation_delete = load Keeper_conversation_delete in
   let patches = load Patches in
+  let patch_jacks = load Patch_jacks in
   let patch_save = load Patch_save in
   let patch_delete = load Patch_delete in
   function
@@ -107,6 +111,7 @@ let definition_of =
   | Keeper_conversation -> keeper_conversation
   | Keeper_conversation_delete -> keeper_conversation_delete
   | Patches -> patches
+  | Patch_jacks -> patch_jacks
   | Patch_save -> patch_save
   | Patch_delete -> patch_delete
 ;;
@@ -310,6 +315,10 @@ let run installation caller tool ~arguments =
       Auth_preview.patch_reader
       caller
       (Server_person_patches.list ~base_path:installation.base_path ~trusted:caller.trusted)
+  | Patch_jacks ->
+    judged Auth_preview.patch_reader caller (fun who ->
+      with_optional_string "module" arguments (fun module_ ->
+        Server_person_patches.jacks ~base_path:installation.base_path who ~module_))
   | Patch_save ->
     judged Auth_preview.patch_writer caller (fun who ->
       with_string "patch_id" arguments (fun patch_id ->

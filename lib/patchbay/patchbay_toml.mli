@@ -81,6 +81,11 @@ val gate_to_string : Patchbay_signal.gate_condition -> string
 type parse_error =
   | Invalid_toml of string
   | Invalid_schema of string
+  | Unknown_jack of string
+      (** A cable's [from] or [to] is no jack of the grammar
+          ({!Patchbay_first_class.parse_out_jack},
+          {!Patchbay_first_class.parse_in_jack}). It reads as a schema error,
+          and a stored file with one is {!Refused_invalid_schema}. *)
   | Invalid_graph of Patchbay_signal.validation_error list
 
 val parse_error_to_string : parse_error -> string

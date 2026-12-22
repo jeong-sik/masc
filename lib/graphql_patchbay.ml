@@ -3,6 +3,7 @@ module Arg = Schema.Arg
 module StringMap = Map.Make (String)
 module StringSet = Set.Make (String)
 module Patch_store = Patchbay_patch_store
+module Offered_jacks = Patchbay_offered_jacks
 
 (* ------------------------------------------------------------------------- *)
 (* Payload-free enum projections                                             *)
@@ -92,30 +93,6 @@ let lane_archetype_name = function
   | Lane_watch -> "WATCH"
   | Lane_solo -> "SOLO"
 
-type tool_category =
-  | Toolcat_plan
-  | Toolcat_operator
-  | Toolcat_runtime
-  | Toolcat_run
-  | Toolcat_agent
-  | Toolcat_task
-  | Toolcat_state
-  | Toolcat_control
-  | Toolcat_timeline
-  | Toolcat_schedule
-  | Toolcat_code
-  | Toolcat_misc
-  | Toolcat_wiki
-  | Toolcat_external
-  | Toolcat_inline
-  | Toolcat_keeper_task
-  | Toolcat_goal
-  | Toolcat_board
-  | Toolcat_keeper
-  | Toolcat_mcp
-  | Toolcat_tool
-[@@deriving enumerate]
-
 let template_category_name : Patchbay_template_card.category -> string =
   function
   | Starter -> "STARTER"
@@ -127,7 +104,7 @@ let template_output_binding_name :
     Patchbay_template_card.output_binding -> string = function
   | Chosen_installation -> "CHOSEN_INSTALLATION"
 
-let tool_category_name = function
+let tool_category_name : Offered_jacks.tool_category -> string = function
   | Toolcat_plan -> "PLAN"
   | Toolcat_operator -> "OPERATOR"
   | Toolcat_runtime -> "RUNTIME"
@@ -159,11 +136,6 @@ type group_member_view = {
   member_status : member_status;
 }
 
-type out_jack_view = {
-  jack : Patchbay_first_class.out_jack;
-  produced : bool;
-}
-
 type group_view = {
   group_id : Patchbay_first_class.slug;
   group_name : string;
@@ -173,10 +145,10 @@ type group_view = {
   group_required_identities : string list;
   group_checks : Keeper_group_check.t list;
   members : group_member_view list;
-  group_out_jacks : out_jack_view list;
+  group_out_jacks : Offered_jacks.out_jack_view list;
 }
 
-type refused_file_view = {
+type refused_file_view = Offered_jacks.refused_file = {
   id_or_file : string;
   reason : Patchbay_toml.refused_reason;
   detail : string;
@@ -340,7 +312,7 @@ type utility_view = {
   fusion_member : string option;
   utility_gate : string option;
   branches : switch_branch_view list;
-  utility_out_jacks : out_jack_view list;
+  utility_out_jacks : Offered_jacks.out_jack_view list;
 }
 
 (* A line of a cable's log with what the Keeper's queue says of the row the
@@ -451,30 +423,6 @@ type template_view = {
   template_card : Patchbay_template_card.t option;
 }
 
-type tool_port_view = {
-  tool_name : string;
-  category : tool_category;
-  tool_out_ports : string list;
-  tool_out_jacks : out_jack_view list;
-}
-
-type addon_port_view = {
-  run_id : string;
-  installation_id : string;
-  addon_enabled : bool;
-  addon_title : string;
-  addon_description : string option;
-  (** The package manifest's [interface.presentation] description, the same
-      text the package catalog lists. [None] when the package writes none. *)
-  outputs : string list;
-  actions : string list;
-  input_actions : string list;
-  (** The actions used by both individual input jacks and card docking. *)
-  addon_in_ports : string list;
-  addon_out_ports : string list;
-  addon_out_jacks : out_jack_view list;
-}
-
 type goal_throughput_view = {
   active_goal_count : int;
   patched_group_count : int;
@@ -500,10 +448,10 @@ type snapshot_view = {
   refused_patches : refused_file_view list;
   templates : template_view list;
   refused_templates : refused_file_view list;
-  available_tools : tool_port_view list;
-  available_addons : addon_port_view list;
+  available_tools : Offered_jacks.tool_port_view list;
+  available_addons : Offered_jacks.addon_port_view list;
   refused_addons : refused_file_view list;
-  out_jacks : out_jack_view list;
+  out_jacks : Offered_jacks.out_jack_view list;
   goal_throughput : goal_throughput_view;
   goal_producer : Patchbay_goal_producer.stopped option;
   configured_keeper_names : string list;
@@ -660,11 +608,6 @@ type set_group_outcome =
   | Set_group_profile_not_found of string
   | Set_group_validation_failure of string
 
-let group_read_error_reason = function
-  | Keeper_group_config.Io_error _ -> Patchbay_toml.Refused_io_error
-  | Keeper_group_config.Invalid_toml _ -> Patchbay_toml.Refused_invalid_toml
-  | Keeper_group_config.Invalid_schema _ -> Patchbay_toml.Refused_invalid_schema
-
 (* ------------------------------------------------------------------------- *)
 (* Exhaustive Yojson.Safe.t readers (no open Yojson.Safe.Util)               *)
 (* ------------------------------------------------------------------------- *)
@@ -707,80 +650,6 @@ let scan_patches_dir ~config_root :
 (* Projection builders                                                       *)
 (* ------------------------------------------------------------------------- *)
 
-(* An offered jack is one a saved cable may name: each is built and checked by
-   the grammar the save path uses, so a module or port that grammar refuses is
-   not offered. [rings] is [Patchbay_jack_rings.can_ring] applied to the
-   place the jack is in, the answer a cable from the same jack gives there.
-   [utilities] are the utilities of the patch the jack is in; a jack outside
-   a patch names none. *)
-let offered_out_jack_view ?utilities ~rings owner port =
-  let jack_val = { Patchbay_first_class.owner; port } in
-  match Patchbay_first_class.validate_out_jack ?utilities jack_val with
-  | Ok () ->
-      Some
-        {
-          jack = jack_val;
-          produced = rings jack_val;
-        }
-  | Error _ -> None
-
-(* How a jack outside any patch rings, for the add-ons in [installed]. *)
-let rings_outside_patch ~installed =
-  Patchbay_jack_rings.can_ring ~installed Patchbay_jack_rings.Outside_patch
-
-let static_out_ports =
-  [
-    Patchbay_first_class.Out_turn_closed;
-    Patchbay_first_class.Out_approval_requested;
-    Patchbay_first_class.Out_approval_approved;
-    Patchbay_first_class.Out_approval_rejected;
-    Patchbay_first_class.Out_task_submitted;
-    Patchbay_first_class.Out_task_created;
-    Patchbay_first_class.Out_task_claimed;
-    Patchbay_first_class.Out_task_started;
-    Patchbay_first_class.Out_task_done;
-    Patchbay_first_class.Out_task_cancelled;
-    Patchbay_first_class.Out_verdict_approved;
-    Patchbay_first_class.Out_verdict_rejected;
-    Patchbay_first_class.Out_verdict_stopped;
-
-    Patchbay_first_class.Out_group_all_idle;
-    Patchbay_first_class.Out_check_passed;
-    Patchbay_first_class.Out_check_failed;
-    Patchbay_first_class.Out_check_stopped;
-    Patchbay_first_class.Out_check_invalid;
-    Patchbay_first_class.Out_guest_message;
-    Patchbay_first_class.Out_goal_phase_changed;
-    Patchbay_first_class.Out_goal_executing;
-    Patchbay_first_class.Out_goal_verifying;
-    Patchbay_first_class.Out_goal_awaiting_confirmation;
-    Patchbay_first_class.Out_goal_completed;
-    Patchbay_first_class.Out_goal_blocked;
-    Patchbay_first_class.Out_goal_paused;
-    Patchbay_first_class.Out_goal_dropped;
-    Patchbay_first_class.Out_goal_criterion_reviewed;
-    Patchbay_first_class.Out_fusion_settled;
-    Patchbay_first_class.Out_fusion_degraded;
-    Patchbay_first_class.Out_board_post_published;
-    Patchbay_first_class.Out_board_comment_published;
-    Patchbay_first_class.Out_board_upvoted;
-
-
-
-
-
-    Patchbay_first_class.Out_tool_called;
-    Patchbay_first_class.Out_tool_succeeded;
-    Patchbay_first_class.Out_tool_failed;
-    Patchbay_first_class.Out_utility_fire;
-    Patchbay_first_class.Out_all;
-  ]
-
-let offered_out_jacks_of_owner ~rings owner =
-  List.filter_map
-    (offered_out_jack_view ~rings owner)
-    static_out_ports
-
 let project_group ~base_path ~member_names (group : Keeper_group_config.t) :
     group_view =
   let members =
@@ -804,8 +673,8 @@ let project_group ~base_path ~member_names (group : Keeper_group_config.t) :
     members;
     group_out_jacks =
       (* A group's ports name no add-on, so no installation decides them. *)
-      offered_out_jacks_of_owner
-        ~rings:(rings_outside_patch ~installed:[])
+      Offered_jacks.offered_out_jacks_of_owner
+        ~rings:(Offered_jacks.rings_outside_patch ~installed:[])
         (Patchbay_first_class.Mod_group group.id);
   }
 
@@ -1211,7 +1080,7 @@ let project_patch ~installed ~all_patches ~(passages : passages) ~loop_of
   in
   let utility_out_jacks utility_slug ports =
     List.filter_map
-      (offered_out_jack_view ~utilities:utility_pairs ~rings
+      (Offered_jacks.offered_out_jack_view ~utilities:utility_pairs ~rings
          (Patchbay_first_class.Mod_utility utility_slug))
       ports
   in
@@ -1358,293 +1227,14 @@ let shipped_template_views, shipped_template_refusals =
         refused_file_of_patch (Patchbay_templates.to_refused_patch refusal))
       shipped.refused )
 
-let category_of_module_tag = function
-  | Tool_dispatch.Mod_plan -> Toolcat_plan
-  | Tool_dispatch.Mod_operator -> Toolcat_operator
-  | Tool_dispatch.Mod_local_runtime -> Toolcat_runtime
-  | Tool_dispatch.Mod_run -> Toolcat_run
-  | Tool_dispatch.Mod_agent -> Toolcat_agent
-  | Tool_dispatch.Mod_task -> Toolcat_task
-  | Tool_dispatch.Mod_state -> Toolcat_state
-  | Tool_dispatch.Mod_control -> Toolcat_control
-  | Tool_dispatch.Mod_agent_timeline -> Toolcat_timeline
-  | Tool_dispatch.Mod_schedule -> Toolcat_schedule
-  | Tool_dispatch.Mod_code_query -> Toolcat_code
-  | Tool_dispatch.Mod_misc -> Toolcat_misc
-  | Tool_dispatch.Mod_wiki -> Toolcat_wiki
-  | Tool_dispatch.Mod_external -> Toolcat_external
-  | Tool_dispatch.Mod_inline -> Toolcat_inline
-  | Tool_dispatch.Mod_keeper_task -> Toolcat_keeper_task
-
-module Tool_inventory = Tool_dispatch.Snapshot
-
-let category_of_tool_name inventory name =
-  if Option.is_some (Tool_name.Task_name.of_string name) then Toolcat_task
-  else if Option.is_some (Tool_name.Goal_name.of_string name) then Toolcat_goal
-  else if Option.is_some (Tool_name.Board_name.of_string name) then Toolcat_board
-  else if Option.is_some (Tool_name.Operator_name.of_string name) then
-    Toolcat_operator
-  else
-    match Tool_inventory.lookup_tag inventory name with
-    | Some tag -> category_of_module_tag tag
-    | None -> (
-        match Tool_catalog.keeper_column name with
-        | Some _ -> Toolcat_keeper
-        | None -> if Tool_catalog.is_public_mcp name then Toolcat_mcp else Toolcat_tool)
-
-let offered_in_jack target port =
-  let jack = { Patchbay_first_class.target; port } in
-  match Patchbay_first_class.validate_in_jack jack with
-  | Ok () -> Some (Patchbay_first_class.in_jack_to_string jack)
-  | Error _ -> None
-
-(* Every tool jack outside a patch has an observer independently of
-   installed add-ons. Reuse the registered tools for the life of their
-   publication. Compare the complete list of reader-visible exports before
-   reusing a merged view. Keep only the last list alive. Other readers can
-   reuse an earlier view while its selection survives garbage collection. *)
-module Selections = Ephemeron.K1.Make (struct
-  type t = string list
-  let equal = List.equal String.equal
-  let hash = Hashtbl.hash
-end)
-
-type registered_tool_views = {
-  inventory : Tool_inventory.t;
-  names : StringSet.t;
-  tools : tool_port_view list;
-  last_selection : (string list * tool_port_view list) option Atomic.t;
-  selections : tool_port_view list Selections.t;
-  lock : Stdlib.Mutex.t;
-}
-
-let registered_tool_views : registered_tool_views option Atomic.t = Atomic.make None
-
-let tool_port_view ~inventory ~rings tool_name =
-  let owner = Patchbay_first_class.Mod_tool tool_name in
-  let tool_out_jacks =
-    List.filter_map (offered_out_jack_view ~rings owner)
-      [ Patchbay_first_class.Out_tool_called
-      ; Patchbay_first_class.Out_tool_succeeded
-      ; Patchbay_first_class.Out_tool_failed
-      ; Patchbay_first_class.Out_all ] in
-  match tool_out_jacks with
-  | [] -> None
-  | _ :: _ ->
-    let tool_out_ports = List.map (fun (v : out_jack_view) ->
-      Patchbay_first_class.out_jack_to_string v.jack) tool_out_jacks in
-    Some { tool_name; category = category_of_tool_name inventory tool_name;
-           tool_out_ports; tool_out_jacks }
-
-let add_tool_name names name =
-  if String.equal (String.trim name) "" then names else StringSet.add name names
-
-let read_registered_tools ~inventory ~rings =
-  let prior = Atomic.get registered_tool_views in
-  match prior with
-  | Some view when Tool_inventory.same view.inventory inventory -> view
-  | Some _ | None ->
-    let names =
-      List.fold_left add_tool_name StringSet.empty
-        (Config.all_tool_names () @ Tool_inventory.registered_names inventory) in
-    let tools = List.filter_map (tool_port_view ~inventory ~rings) (StringSet.elements names) in
-    let view =
-      { inventory; names; tools; last_selection = Atomic.make None;
-        selections = Selections.create 0; lock = Stdlib.Mutex.create () } in
-    if Tool_inventory.initialized inventory && Tool_inventory.same (Tool_inventory.current ()) inventory
-    then ignore (Atomic.compare_and_set registered_tool_views prior (Some view));
-    view
-
-let with_exports ~rings (base : registered_tool_views) addon_names =
-  let additions =
-    List.fold_left (fun acc name ->
-      if StringSet.mem name base.names then acc else add_tool_name acc name)
-      StringSet.empty addon_names in
-  if StringSet.is_empty additions then base.tools
-  else
-    let extra = List.filter_map (tool_port_view ~inventory:base.inventory ~rings)
-        (StringSet.elements additions) in
-    List.merge (fun (a : tool_port_view) b -> String.compare a.tool_name b.tool_name)
-      base.tools extra
-
-let load_available_tools ~rings ~addon_names =
-  let inventory = Tool_inventory.current () in
-  let base = read_registered_tools ~inventory ~rings in
-  match addon_names with
-  | [] -> base.tools
-  | _ :: _ ->
-    match Atomic.get base.last_selection with
-    | Some (names, tools) when List.equal String.equal names addon_names -> tools
-    | Some _ | None ->
-      let tools =
-        match Stdlib.Mutex.protect base.lock (fun () ->
-            Selections.find_opt base.selections addon_names) with
-        | Some tools -> tools
-        | None ->
-          let tools = with_exports ~rings base addon_names in
-          Stdlib.Mutex.protect base.lock (fun () ->
-            Selections.replace base.selections addon_names tools);
-          tools in
-      Atomic.set base.last_selection (Some (addon_names, tools));
-      tools
-
-(* The declaration directory as the runtime reads it. A load with an
-   [Unreadable] issue is incomplete ([Lane_addon_config.load]): an add-on it
-   lacks may still be installed, so the snapshot names the issues
-   ({!refused_addons}) instead of folding them into "not installed". *)
-let load_addon_config ~base_path ~config_root =
-  let packages = Config_dir_resolver.packages_dir ~base_path in
-  let directory = Lane_addon_config.directory ~config_root in
-  Lane_addon_config.load ~packages ~workspace:base_path ~directory
-
-(* A package's names as a jack names them: blank ones dropped, each once,
-   sorted. *)
-let jack_names names =
-  names
-  |> List.filter (fun name -> not (String.equal (String.trim name) ""))
-  |> List.sort_uniq String.compare
-
-let is_dynamic_webhook_package (decl : Lane_addon_config.declaration) =
-  Lane_webhook_config.is_dynamic_port_package decl.package.id
-
-(* The outputs whose commits the runtime announces: the package's outputs,
-   not its exact outputs ([Lane_addon_runtime] [notify_observation_committed]).
-   For the dedicated [webhook] package, declared inbound webhook ports become
-   first-class Patchbay output jacks. *)
-let announced_outputs (decl : Lane_addon_config.declaration) =
-  let webhook_outputs = Lane_webhook_config.inbound_output_ids decl.webhooks in
-  if is_dynamic_webhook_package decl then jack_names webhook_outputs
-  else jack_names (List.map fst decl.package.outputs @ webhook_outputs)
-
-let declared_outputs (decl : Lane_addon_config.declaration) =
-  jack_names
-    (announced_outputs decl
-    @ List.map
-        (fun (eo : Lane_addon_types.exact_output) -> eo.name)
-        decl.package.exact_outputs)
-
-let declared_actions (decl : Lane_addon_config.declaration) =
-  let webhook_actions = Lane_webhook_config.outbound_action_ids decl.webhooks in
-  if is_dynamic_webhook_package decl then jack_names webhook_actions
-  else
-    jack_names (Option.to_list decl.package.action_tool @ decl.package.exported_tools @ webhook_actions)
-
-(* The declarations the reader's access lets it read, narrowed once for a
-   request. The add-ons the reader is told about and the ones that ring for
-   it come from the same value. *)
-type visible_declarations =
-  | Visible of Lane_addon_config.declaration list
-
-let visible_declarations ~(access : Lane_addon_sources.access) declarations =
-  Visible (Lane_addon_runtime.filter_visible_declarations ~access declarations)
-
-let visible_addon_tools (Visible declarations) =
-  List.concat_map
-    (fun (decl : Lane_addon_config.declaration) ->
-      if decl.enabled then decl.package.exported_tools else [])
-    declarations
-
-(* The add-ons the server runs that the reader may see: an enabled visible
-   declaration. A disabled one has no worker and refuses its actions, so its
-   jacks do not ring. Narrowing to the reader keeps a draft from asking
-   whether an add-on it cannot see is installed. [outputs] are its
-   [announced_outputs]. A package action tool accepts actions directly. A
-   plugin without that tool (or the dedicated [webhook] package) hands its
-   declared webhook ports to the host. *)
-let installed_addons (Visible declarations) :
-    Patchbay_jack_rings.installed_addon list =
-  declarations
-  |> List.filter_map (fun (decl : Lane_addon_config.declaration) ->
-         if decl.enabled then
-           Some
-             {
-               Patchbay_jack_rings.run_id = decl.run_id;
-               installation_id = decl.id;
-               outputs = announced_outputs decl;
-               actions =
-                 if is_dynamic_webhook_package decl then
-                   Patchbay_jack_rings.Webhook_actions
-                     (Lane_webhook_config.outbound_action_ids decl.webhooks)
-                 else
-                   (match decl.package.action_tool with
-                    | Some _ -> Patchbay_jack_rings.Package_actions
-                    | None ->
-                        Webhook_actions
-                          (Lane_webhook_config.outbound_action_ids decl.webhooks));
-             }
-         else None)
-
 (* Each call reads the declaration directory again: a mutation answers from
    the declarations as they are when it runs. *)
 let installed_addons_of_config ~access (config : Workspace_utils.config) =
-  installed_addons
-    (visible_declarations ~access
-       (load_addon_config ~base_path:config.base_path
+  Offered_jacks.installed_addons
+    (Offered_jacks.visible_declarations ~access
+       (Offered_jacks.load_addon_config ~base_path:config.base_path
           ~config_root:(Patch_store.config_root_of config))
          .declarations)
-
-let addon_port_views ~rings (Visible declarations) : addon_port_view list =
-  declarations
-  |> List.map (fun (decl : Lane_addon_config.declaration) ->
-         let outputs = declared_outputs decl in
-         let actions = declared_actions decl in
-         let owner =
-           Patchbay_first_class.Mod_addon
-             { run_id = decl.run_id; installation_id = decl.id }
-         in
-         let input_actions =
-           if is_dynamic_webhook_package decl then actions
-           else
-             match decl.package.action_tool with
-             | Some _ -> actions
-             | None -> jack_names (Lane_webhook_config.outbound_action_ids decl.webhooks)
-         in
-         let refresh_port =
-           if is_dynamic_webhook_package decl then []
-           else [ Patchbay_first_class.In_addon_refresh ]
-         in
-         let addon_in_ports =
-           List.filter_map (offered_in_jack owner)
-             (refresh_port
-             @ List.map
-                 (fun action_id -> Patchbay_first_class.In_addon_act action_id)
-                 input_actions)
-         in
-         let addon_out_jacks =
-           List.filter_map
-             (offered_out_jack_view ~rings owner)
-             (List.map
-                (fun output_id -> Patchbay_first_class.Out_addon_output output_id)
-                outputs
-             @ List.map
-                 (fun action_id ->
-                   Patchbay_first_class.Out_addon_action_completed action_id)
-                 actions
-             @ [ Patchbay_first_class.Out_all ])
-         in
-         let addon_out_ports =
-           List.map
-             (fun (v : out_jack_view) ->
-               Patchbay_first_class.out_jack_to_string v.jack)
-             addon_out_jacks
-         in
-         {
-           run_id = decl.run_id;
-           installation_id = decl.id;
-           addon_enabled = decl.enabled;
-           addon_title = decl.package.title;
-           addon_description = decl.package.presentation.description;
-           outputs;
-           actions;
-           input_actions;
-           addon_in_ports;
-           addon_out_ports;
-           addon_out_jacks;
-         })
-  |> List.sort (fun (a : addon_port_view) (b : addon_port_view) ->
-         let cmp = String.compare a.run_id b.run_id in
-         if cmp <> 0 then cmp
-         else String.compare a.installation_id b.installation_id)
 
 let collect_filter_goal_ids acc = function
   | Patchbay_signal.Filter_any
@@ -1686,16 +1276,6 @@ let add_group_addr ~valid_group_ids acc = function
 let is_operator_access = function
   | Lane_addon_sources.Operator_configuration -> true
   | Lane_addon_sources.Keeper _ | Lane_addon_sources.Unauthenticated -> false
-
-let operator_fusion_policy ~base_path access =
-  if is_operator_access access then Fusion_config_loader.load ~base_path
-  else Ok Fusion_config.disabled
-
-let fusion_profiles = function
-  | Ok (policy : Fusion_policy.t) when policy.enabled ->
-      policy.presets |> List.filter_map (fun p ->
-        Result.to_option (Patchbay_fusion_wiring.profile_address (Fusion_policy.Validated_preset.preset p).name))
-  | Ok _ | Error _ -> []
 
 let replace_substring ~needle ~replacement text =
   let nlen = String.length needle in
@@ -1755,43 +1335,16 @@ let sanitize_refused ~base_path ~config_root ~access ~dir_label
       detail = sanitize_host_paths ~base_path ~config_root ~access item.detail;
     }
 
-(* A load issue as a refused file. A reconciliation notice is not one: the
-   load never makes it, and it names no file the load refused. *)
-let addon_issue_reason :
-    Lane_addon_config.issue_kind -> Patchbay_toml.refused_reason option =
-  function
-  | Lane_addon_config.Unreadable -> Some Patchbay_toml.Refused_io_error
-  | Lane_addon_config.Invalid_declaration ->
-      Some Patchbay_toml.Refused_invalid_schema
-  | Lane_addon_config.Duplicate_id -> Some Patchbay_toml.Refused_duplicate_id
-  | Lane_addon_config.Reconciliation_notice -> None
-
-(* What the declaration load refused or could not read. The operator reads
-   every issue. Another reader is not told about an invalid or duplicate
-   file: which add-on it would have been cannot be checked against what the
-   reader may see. It reads the read failures, the issues that leave the
-   load incomplete and so change what [produced] means for every reader.
-   Paths are sanitized as for the other refused files. *)
-let refused_addons ~access (load : Lane_addon_config.snapshot) =
-  load.issues
-  |> List.filter (fun (issue : Lane_addon_config.issue) ->
-         is_operator_access access
-         ||
-         match issue.kind with
-         | Lane_addon_config.Unreadable -> true
-         | Lane_addon_config.Invalid_declaration
-         | Lane_addon_config.Duplicate_id
-         | Lane_addon_config.Reconciliation_notice ->
-             false)
-  |> List.filter_map (fun (issue : Lane_addon_config.issue) ->
-         Option.map
-           (fun reason ->
-             {
-               id_or_file = Option.value issue.id ~default:issue.source_path;
-               reason;
-               detail = issue.message;
-             })
-           (addon_issue_reason issue.kind))
+(* An add-on issue as the refused file GraphQL shows: by its id, or by the
+   path of the file when it names no add-on. Paths are sanitized as for the
+   other refused files. *)
+let refused_file_of_addon (refused : Offered_jacks.refused_addon) : refused_file_view =
+  {
+    id_or_file =
+      Option.value refused.addon_issue.id ~default:refused.addon_issue.source_path;
+    reason = refused.addon_reason;
+    detail = refused.addon_issue.message;
+  }
 
 (* ------------------------------------------------------------------------- *)
 (* Credit-aware live AI lane cover generator                                 *)
@@ -1932,58 +1485,23 @@ let with_lane_cover_generator_for_test (gen : lane_cover_generator) f =
     f
 
 let load_snapshot ~(config : Workspace_utils.config)
-    ~(access : Lane_addon_sources.access) : snapshot_view =
+    ~(access : Lane_addon_sources.access) ~reader : snapshot_view =
   let base_path = config.base_path in
   let config_root = Patch_store.config_root_of config in
-  let addon_load = load_addon_config ~base_path ~config_root in
-  let visible = visible_declarations ~access addon_load.declarations in
-  let installed = installed_addons visible in
-  let rings = rings_outside_patch ~installed in
+  (* The add-ons, Keepers, groups, goals, sub-boards, schedules and Fusion
+     policy the offered jacks are named from, read once for the whole
+     snapshot. *)
+  let offer = Offered_jacks.load ~config ~access ~reader in
+  let installed = offer.installed in
   let goal_producer = Patchbay_goal_producer.stopped ~config in
   let passages = load_passages ~config in
-  let group_scan = Keeper_group_config.scan_dir ~config_root in
+  let group_scan = offer.group_scan in
   let group_table = Hashtbl.create (max 4 (List.length group_scan.groups)) in
-  let valid_groups, group_errors =
-    List.fold_left
-      (fun (oks, errs) (gid, res) ->
-        Hashtbl.replace group_table gid res;
-        match res with
-        | Ok group -> (group :: oks, errs)
-        | Error err ->
-            let refused =
-              {
-                id_or_file = Patchbay_first_class.slug_to_string gid;
-                reason = group_read_error_reason err;
-                detail = Keeper_group_config.read_error_to_string err;
-              }
-            in
-            (oks, refused :: errs))
-      ([], []) group_scan.groups
-  in
-  let valid_groups = List.rev valid_groups in
-  let refused_groups =
-    (match group_scan.dir_error with
-    | None -> []
-    | Some detail ->
-        [
-          {
-            id_or_file = Keeper_group_config.groups_dir ~config_root;
-            reason = Patchbay_toml.Refused_dir_error;
-            detail;
-          };
-        ])
-    @ List.map
-        (fun (filename, detail) ->
-          { id_or_file = filename; reason = Patchbay_toml.Refused_invalid_filename; detail })
-        group_scan.invalid_files
-    @ List.rev group_errors
-  in
-  let keeper_snapshot =
-    Keeper_types_profile.read_keeper_profile_snapshot ~base_path
-  in
-  let configured_keepers =
-    Keeper_types_profile.snapshot_configured_keeper_names keeper_snapshot
-  in
+  List.iter (fun (gid, res) -> Hashtbl.replace group_table gid res) group_scan.groups;
+  let valid_groups = offer.groups in
+  let refused_groups = Offered_jacks.refused_groups ~config_root group_scan in
+  let keeper_snapshot = offer.keeper_profiles in
+  let configured_keepers = offer.configured_keepers in
   let members_by_group, unresolved_rev =
     List.fold_left
       (fun (by_group, unresolved) keeper_name ->
@@ -2128,11 +1646,7 @@ let load_snapshot ~(config : Workspace_utils.config)
         (idle_n, busy_n, gids))
       (0, 0, patch_goal_ids) groups
   in
-  let loaded_goals =
-    match Goal_store.list_goals_result config () with
-    | Error _ -> []
-    | Ok goals -> goals
-  in
+  let loaded_goals = offer.goals in
   let active_goal_count =
     let rollup = Goal_store.compute_rollup loaded_goals in
     rollup.active_count
@@ -2149,45 +1663,9 @@ let load_snapshot ~(config : Workspace_utils.config)
       linked_goal_ids = StringSet.elements linked_goal_ids;
     }
   in
-  let available_tools = load_available_tools ~rings ~addon_names:(visible_addon_tools visible) in
-  let available_addons = addon_port_views ~rings visible in
-  let fusion_policy = operator_fusion_policy ~base_path access in
   let fusion_templates, fusion_refusals = Patchbay_templates.fusion
       ~reserved:(List.map (fun (template : template_view) -> template.template_id) shipped_template_views)
-      fusion_policy in
-  let static_owners =
-    [
-      Patchbay_first_class.Mod_tasks;
-      Patchbay_first_class.Mod_goal Patchbay_first_class.All_goals;
-      Patchbay_first_class.Mod_verifier;
-      Patchbay_first_class.Mod_board Patchbay_first_class.All_boards;
-
-
-    ]
-    @ List.map (fun slug -> Patchbay_first_class.Mod_fusion slug) (fusion_profiles fusion_policy)
-    @ List.filter_map
-        (fun name ->
-          match Patchbay_first_class.parse_module_addr ("keeper:" ^ name) with
-          | Ok addr -> Some addr
-          | Error _ -> None)
-        configured_keepers
-    @ List.map
-        (fun (g : Keeper_group_config.t) -> Patchbay_first_class.Mod_group g.id)
-        valid_groups
-    @ List.filter_map
-        (fun (g : Goal_store.goal) ->
-          match Patchbay_first_class.parse_module_addr ("goal:" ^ g.id) with
-          | Ok addr -> Some addr
-          | Error _ -> None)
-        loaded_goals
-  in
-  let out_jacks =
-    List.concat_map (offered_out_jacks_of_owner ~rings) static_owners
-    @ List.concat_map (fun (t : tool_port_view) -> t.tool_out_jacks)
-        available_tools
-    @ List.concat_map (fun (a : addon_port_view) -> a.addon_out_jacks)
-        available_addons
-  in
+      offer.fusion_policy in
   {
     groups;
     refused_groups =
@@ -2207,14 +1685,15 @@ let load_snapshot ~(config : Workspace_utils.config)
             project_template { Patchbay_templates.patch; groups = []; card = None })
           fusion_templates;
     refused_templates = shipped_template_refusals @ List.map refused_file_of_patch fusion_refusals;
-    available_tools;
-    available_addons;
+    available_tools = offer.tools;
+    available_addons = offer.addons;
     refused_addons =
       List.map
         (sanitize_refused ~base_path ~config_root ~access
            ~dir_label:"lane-addons")
-        (refused_addons ~access addon_load);
-    out_jacks;
+        (List.map refused_file_of_addon
+           (Offered_jacks.refused_addons ~access offer.addon_config));
+    out_jacks = offer.out_jacks;
     goal_throughput;
     goal_producer =
       (let sanitize = sanitize_host_paths ~base_path ~config_root ~access in
@@ -2358,7 +1837,8 @@ let save_patch ~(config : Workspace_utils.config)
     if create_only then Patch_store.Nothing else Patch_store.Whatever_is_stored
   in
   match Patch_store.save ~config ~caller ~replaces ~id ~toml with
-  | Patch_store.Save_validation_failure reason ->
+  | Patch_store.Save_validation_failure reason
+  | Patch_store.Save_jack_refused reason ->
       Save_patch_validation_failure reason
   | Patch_store.Save_walk_law_failure refusals ->
       Save_patch_walk_law_failure refusals
@@ -2398,23 +1878,27 @@ let save_patch ~(config : Workspace_utils.config)
 (* Catalog entries populate the dock's selectable suggestions. *)
 let dock_catalog ~(config : Workspace_utils.config) ~access ~visible ~installed :
     Patchbay_dock.catalog =
-  let rings = rings_outside_patch ~installed in
+  let rings = Offered_jacks.rings_outside_patch ~installed in
   let base_path = config.base_path in
   let config_root = Patch_store.config_root_of config in
   let group_scan = Keeper_group_config.scan_dir ~config_root in
   {
     addons =
       List.map
-        (fun (addon : addon_port_view) ->
+        (fun (addon : Offered_jacks.addon_port_view) ->
           {
             Patchbay_sticky_dock.run_id = addon.run_id;
             installation_id = addon.installation_id;
             outputs = addon.outputs;
             actions = addon.input_actions;
             supports_refresh =
-              List.exists (String.ends_with ~suffix:".in.refresh") addon.addon_in_ports;
+              List.exists
+                (fun (jack : Patchbay_first_class.in_jack) ->
+                  Patchbay_first_class.equal_in_port jack.port
+                    Patchbay_first_class.In_addon_refresh)
+                addon.addon_in_jacks;
           })
-        (addon_port_views ~rings visible);
+        (Offered_jacks.addon_port_views ~rings visible);
     keepers =
       Keeper_types_profile.snapshot_configured_keeper_names
         (Keeper_types_profile.read_keeper_profile_snapshot ~base_path);
@@ -2429,13 +1913,13 @@ let dock_catalog ~(config : Workspace_utils.config) ~access ~visible ~installed 
       (match Goal_store.list_goals_result config () with
        | Ok goals -> List.map (fun (goal : Goal_store.goal) -> goal.id) goals
        | Error _ -> []);
-    fusions = fusion_profiles (operator_fusion_policy ~base_path access);
+    fusions = Offered_jacks.fusion_profiles (Offered_jacks.operator_fusion_policy ~base_path access);
     sub_boards = [];
     schedules = [];
     tools =
       List.map
-        (fun (tool : tool_port_view) -> tool.tool_name)
-        (load_available_tools ~rings ~addon_names:(visible_addon_tools visible));
+        (fun (tool : Offered_jacks.tool_port_view) -> tool.tool_name)
+        (Offered_jacks.load_available_tools ~rings ~addon_names:(Offered_jacks.visible_addon_tools visible));
   }
 
 type dock_ground = {
@@ -2498,12 +1982,12 @@ let dock_ground ~(config : Workspace_utils.config)
   Result.map
     (fun (dock_draft, dock_others) ->
       let visible =
-        visible_declarations ~access
-          (load_addon_config ~base_path:config.base_path
+        Offered_jacks.visible_declarations ~access
+          (Offered_jacks.load_addon_config ~base_path:config.base_path
              ~config_root:(Patch_store.config_root_of config))
             .declarations
       in
-      let dock_installed = installed_addons visible in
+      let dock_installed = Offered_jacks.installed_addons visible in
       {
         dock_draft;
         dock_others;
@@ -2560,26 +2044,6 @@ let reseat_draft ~(config : Workspace_utils.config)
 let enabled_patches (patches : Patchbay_toml.patch_doc list) =
   List.filter (fun (patch : Patchbay_toml.patch_doc) -> patch.enabled) patches
 
-let patchbay_schedules config ~reader =
-  match Schedule_store.read_state_result config with
-  | Error _ -> []
-  | Ok state ->
-      List.filter_map
-        (fun (row : Schedule_domain.schedule_request) ->
-          if Schedule_domain.is_terminal row.status then None
-          else
-            match Schedule_payload_projection.delivery_of_payload
-                    (Schedule_domain.payload_to_yojson row.payload) with
-            | Ok Schedule_supported_kinds.Keeper_wake_to_patchbay ->
-                if Tool_schedule.schedule_readable_by ~config ~caller:reader row then
-                  Some row.schedule_id
-                else None
-            | Ok (Schedule_supported_kinds.Keeper_wake_to_queue
-                 | Schedule_supported_kinds.Keeper_wake_to_receipt)
-            | Error _ -> None)
-        state.schedules
-      |> List.sort String.compare
-
 let dock_patch ~(config : Workspace_utils.config)
     ~(access : Lane_addon_sources.access) ~(caller : Patchbay_toml.caller) ~reader
     (drop : Graphql_patchbay_dock.drop) :
@@ -2593,7 +2057,10 @@ let dock_patch ~(config : Workspace_utils.config)
         | Drag_module_template Tpl_schedule ->
             {
               ground.dock_catalog with
-              schedules = patchbay_schedules config ~reader;
+              schedules =
+                (match Offered_jacks.patchbay_schedules config ~reader with
+                 | Ok schedule_ids -> schedule_ids
+                 | Error _ -> []);
             }
         | Drag_module_template
             (Tpl_keeper | Tpl_group | Tpl_goal | Tpl_fusion | Tpl_board
@@ -3121,7 +2588,10 @@ let announce_stored () =
 
 let make_fields (type ctx)
     ~(authorize_read :
-       ctx -> (Workspace_utils.config * Lane_addon_sources.access, Gql_field_error.t) result)
+       ctx ->
+       ( Workspace_utils.config * Lane_addon_sources.access * Keeper_access.caller,
+         Gql_field_error.t )
+       result)
     ~(authorize_patch_write :
        ctx ->
        ( Workspace_utils.config * Patchbay_toml.caller * Lane_addon_sources.access,
@@ -3221,16 +2691,16 @@ let make_fields (type ctx)
         [ Schema.field "jack"
             ~typ:(Schema.non_null Schema.string)
             ~args:Arg.[]
-            ~resolve:(fun _ (j : out_jack_view) ->
+            ~resolve:(fun _ (j : Offered_jacks.out_jack_view) ->
               Patchbay_first_class.out_jack_to_string j.jack)
         ; Schema.field "produced"
             ~typ:(Schema.non_null Schema.bool)
             ~args:Arg.[]
-            ~resolve:(fun _ (j : out_jack_view) -> j.produced)
+            ~resolve:(fun _ (j : Offered_jacks.out_jack_view) -> j.produced)
         ; Schema.field "parts"
             ~typ:(Schema.non_null jack_parts.out_jack_parts_typ)
             ~args:Arg.[]
-            ~resolve:(fun _ (j : out_jack_view) -> j.jack)
+            ~resolve:(fun _ (j : Offered_jacks.out_jack_view) -> j.jack)
         ]
   in
   let out_jack_list_typ =
@@ -4185,7 +3655,7 @@ let make_fields (type ctx)
       ~values:
         (List.map
            (fun v -> Schema.enum_value (tool_category_name v) ~value:v)
-           all_of_tool_category)
+           Offered_jacks.all_of_tool_category)
   in
   let tool_port_typ =
     Schema.obj "PatchbayToolPort"
@@ -4193,19 +3663,19 @@ let make_fields (type ctx)
         [ Schema.field "toolName"
             ~typ:(Schema.non_null Schema.string)
             ~args:Arg.[]
-            ~resolve:(fun _ (t : tool_port_view) -> t.tool_name)
+            ~resolve:(fun _ (t : Offered_jacks.tool_port_view) -> t.tool_name)
         ; Schema.field "category"
             ~typ:(Schema.non_null tool_category_typ)
             ~args:Arg.[]
-            ~resolve:(fun _ (t : tool_port_view) -> t.category)
+            ~resolve:(fun _ (t : Offered_jacks.tool_port_view) -> t.category)
         ; Schema.field "outPorts"
             ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string)))
             ~args:Arg.[]
-            ~resolve:(fun _ (t : tool_port_view) -> t.tool_out_ports)
+            ~resolve:(fun _ (t : Offered_jacks.tool_port_view) -> t.tool_out_ports)
         ; Schema.field "outJacks"
             ~typ:out_jack_list_typ
             ~args:Arg.[]
-            ~resolve:(fun _ (t : tool_port_view) -> t.tool_out_jacks)
+            ~resolve:(fun _ (t : Offered_jacks.tool_port_view) -> t.tool_out_jacks)
         ]
   in
   let addon_port_typ =
@@ -4214,43 +3684,43 @@ let make_fields (type ctx)
         [ Schema.field "runId"
             ~typ:(Schema.non_null Schema.string)
             ~args:Arg.[]
-            ~resolve:(fun _ (a : addon_port_view) -> a.run_id)
+            ~resolve:(fun _ (a : Offered_jacks.addon_port_view) -> a.run_id)
         ; Schema.field "installationId"
             ~typ:(Schema.non_null Schema.string)
             ~args:Arg.[]
-            ~resolve:(fun _ (a : addon_port_view) -> a.installation_id)
+            ~resolve:(fun _ (a : Offered_jacks.addon_port_view) -> a.installation_id)
         ; Schema.field "enabled"
             ~typ:(Schema.non_null Schema.bool)
             ~args:Arg.[]
-            ~resolve:(fun _ (a : addon_port_view) -> a.addon_enabled)
+            ~resolve:(fun _ (a : Offered_jacks.addon_port_view) -> a.addon_enabled)
         ; Schema.field "title"
             ~typ:(Schema.non_null Schema.string)
             ~args:Arg.[]
-            ~resolve:(fun _ (a : addon_port_view) -> a.addon_title)
+            ~resolve:(fun _ (a : Offered_jacks.addon_port_view) -> a.addon_title)
         ; Schema.field "description"
             ~typ:Schema.string
             ~args:Arg.[]
-            ~resolve:(fun _ (a : addon_port_view) -> a.addon_description)
+            ~resolve:(fun _ (a : Offered_jacks.addon_port_view) -> a.addon_description)
         ; Schema.field "outputs"
             ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string)))
             ~args:Arg.[]
-            ~resolve:(fun _ (a : addon_port_view) -> a.outputs)
+            ~resolve:(fun _ (a : Offered_jacks.addon_port_view) -> a.outputs)
         ; Schema.field "actions"
             ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string)))
             ~args:Arg.[]
-            ~resolve:(fun _ (a : addon_port_view) -> a.actions)
+            ~resolve:(fun _ (a : Offered_jacks.addon_port_view) -> a.actions)
         ; Schema.field "inPorts"
             ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string)))
             ~args:Arg.[]
-            ~resolve:(fun _ (a : addon_port_view) -> a.addon_in_ports)
+            ~resolve:(fun _ (a : Offered_jacks.addon_port_view) -> a.addon_in_ports)
         ; Schema.field "outPorts"
             ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string)))
             ~args:Arg.[]
-            ~resolve:(fun _ (a : addon_port_view) -> a.addon_out_ports)
+            ~resolve:(fun _ (a : Offered_jacks.addon_port_view) -> a.addon_out_ports)
         ; Schema.field "outJacks"
             ~typ:out_jack_list_typ
             ~args:Arg.[]
-            ~resolve:(fun _ (a : addon_port_view) -> a.addon_out_jacks)
+            ~resolve:(fun _ (a : Offered_jacks.addon_port_view) -> a.addon_out_jacks)
         ]
   in
   let goal_throughput_typ =
@@ -4800,10 +4270,10 @@ let make_fields (type ctx)
       ~resolve:(fun info () ->
         match authorize_read info.ctx with
         | Error msg -> Error msg
-        | Ok (config, access) ->
+        | Ok (config, access, reader) ->
             Ok
               (Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-                   load_snapshot ~config ~access)))
+                   load_snapshot ~config ~access ~reader)))
   in
   let dock_fields =
     Graphql_patchbay_dock.make_fields ~patch_typ

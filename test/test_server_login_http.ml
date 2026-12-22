@@ -1680,6 +1680,7 @@ let a_person_calls_mcp () =
       ; "masc_my_keeper_conversation"
       ; "masc_my_keeper_conversation_delete"
       ; "masc_my_patches"
+      ; "masc_my_patch_jacks"
       ; "masc_my_patch_save"
       ; "masc_my_patch_delete"
       ]
@@ -2384,6 +2385,19 @@ let a_person_keeps_patches_over_mcp () =
       (result writer "masc_my_patch_delete" ~arguments:mine))
 ;;
 
+(* Makes a Keeper for the person of [token], who has none, and gives its
+   engine name. *)
+let make_the_keeper router token =
+  Alcotest.(check string)
+    "a Keeper is made"
+    "false"
+    (fst (tool_answer router token "masc_my_keeper_create" ~arguments:(`Assoc [ "keeper_id", `String "helper" ])));
+  let module U = Yojson.Safe.Util in
+  match U.to_list (U.member "keepers" (Yojson.Safe.from_string (snd (tool_answer router token "masc_my_keepers")))) with
+  | [ keeper ] -> U.to_string (U.member "engine_name" keeper)
+  | keepers -> Alcotest.failf "%d Keepers" (List.length keepers)
+;;
+
 (* A cable into a Keeper's inbox delivers when the patch reaches that Keeper
    and the server has its definition. The others are saved too, and the save
    and the list name them, each with the reason the passage record gives. *)
@@ -2407,18 +2421,8 @@ let a_patch_names_its_cables_that_deliver_nothing () =
     let result = tool_answer router in
     let module U = Yojson.Safe.Util in
     let rows name token tool = U.to_list (U.member name (Yojson.Safe.from_string (snd (result token tool)))) in
-    (* The engine name of the one Keeper the person of [token] makes. *)
-    let made token =
-      Alcotest.(check string)
-        "a Keeper is made"
-        "false"
-        (fst (result token "masc_my_keeper_create" ~arguments:(`Assoc [ "keeper_id", `String "helper" ])));
-      match rows "keepers" token "masc_my_keepers" with
-      | [ keeper ] -> U.to_string (U.member "engine_name" keeper)
-      | keepers -> Alcotest.failf "%d Keepers" (List.length keepers)
-    in
-    let my_keeper = made mine in
-    let their_keeper = made theirs in
+    let my_keeper = make_the_keeper router mine in
+    let their_keeper = make_the_keeper router theirs in
     let cable (id, keeper) =
       Printf.sprintf
         "\n[[cables]]\nid = \"%s\"\nfrom = \"domain:tasks.out.task_submitted\"\nto = \"keeper:%s.in.inbox\"\n"
@@ -2519,6 +2523,361 @@ let a_save_replaces_only_the_revision_it_read () =
       "false"
       (fst (result "masc_my_patch_delete" ~arguments:(`Assoc [ "patch_id", `String "shared-draft" ])));
     refused "a save over it does not bring it back" (save "Fourth" ~naming:(read_at third)))
+;;
+
+(* What [masc_my_patch_jacks] answers the PAT [token]. *)
+let jack_answer router token ?module_ () =
+  let arguments = Option.map (fun address -> `Assoc [ "module", `String address ]) module_ in
+  tool_answer router ?arguments token "masc_my_patch_jacks"
+;;
+
+let jacks_read router token ?module_ () =
+  match jack_answer router token ?module_ () with
+  | "false", text -> Yojson.Safe.from_string text
+  | flag, text -> Alcotest.failf "masc_my_patch_jacks answered %s %S" flag text
+;;
+
+let strings_of name json =
+  List.map Yojson.Safe.Util.to_string (Yojson.Safe.Util.to_list (Yojson.Safe.Util.member name json))
+;;
+
+(* The one group of modules in [answer] that [address] is in. *)
+let group_of answer address =
+  match
+    List.filter
+      (fun group -> List.exists (String.equal address) (strings_of "addresses" group))
+      Yojson.Safe.Util.(to_list (member "modules" answer))
+  with
+  | [ group ] -> group
+  | groups -> Alcotest.failf "%s is in %d groups" address (List.length groups)
+;;
+
+let module_not_offered address =
+  error_json
+    (Printf.sprintf
+       "the server offers you no module '%s'. masc_my_patch_jacks without module lists the modules it \
+        offers you, and what it could not read."
+       address)
+;;
+
+(* The jack list of the MCP endpoint (RFC
+   a-persons-patch-reaches-their-own-keepers 2.5). Without a module it names
+   the modules in groups that have the same ports, each port once, the tools
+   by name, and the files the server does not read; with a module, the jacks
+   of that module alone. *)
+let a_person_reads_the_jacks_over_mcp () =
+  with_installation (fun t ->
+    let groups = Filename.concat (Config_dir_resolver.config_root_path_for_base_path ~base_path:t.base) "groups" in
+    Fs_compat.mkdir_p groups;
+    let write_group id text = Fs_compat.save_file (Filename.concat groups (id ^ ".toml")) text in
+    let readable = "[group]\nname = \"Review\"\ndescription = \"\"\ninstructions = \"\"\ngoals = []\n" in
+    write_group "review" readable;
+    write_group "broken" "[group\n";
+    make_keepers_folder t;
+    Fs_compat.save_file (Config_dir_resolver.keeper_toml_path_for_base_path ~base_path:t.base "alpha") "[keeper]\n";
+    let router = Server_login_http.add_person_routes t.routes ~sw:t.sw ~env:t.env ~base_path:t.base
+      ~observer_cursor:no_observer_position t.router in
+    let admin = fresh_browser () in
+    Alcotest.(check int)
+      "the Admin joins"
+      200
+      (sign_in t admin ~fields:[ "invite", admin_token ] ~user_id:583231).status;
+    let reader = person_pat router admin ~csrf:(csrf_of t admin) {|["read_state"]|} in
+    let module U = Yojson.Safe.Util in
+    let module F = Patchbay_first_class in
+    let answer = jack_answer router reader in
+    let jacks = jacks_read router reader in
+    let texts key name json = List.map (fun row -> U.to_string (U.member key row)) (U.to_list (U.member name json)) in
+    (* The row of the list [name] of [json] for the jack [value], as JSON
+       text, or "none". *)
+    let row name value json =
+      match
+        List.filter
+          (fun row -> Yojson.Safe.equal (U.member "jack" row) (`String value))
+          (U.to_list (U.member name json))
+      with
+      | [] -> "none"
+      | [ row ] -> Yojson.Safe.to_string row
+      | _ :: _ :: _ -> Alcotest.failf "two rows of %s are %s" name value
+    in
+    let every = jacks () in
+    (* The answer about the module [address] as the ports of its group make
+       it: a jack is the address, a dot and the port. *)
+    let made_of_ports address =
+      let rows ports ~into ~key =
+        ( into
+        , `List
+            (List.map
+               (function
+                 | `Assoc ((_, `String port) :: facts) -> `Assoc ((key, `String (address ^ "." ^ port)) :: facts)
+                 | row -> Alcotest.failf "%s names no port" (Yojson.Safe.to_string row))
+               (U.to_list (U.member ports (group_of every address)))) )
+      in
+      Yojson.Safe.to_string
+        (`Assoc
+            [ rows "out_ports" ~into:"out_jacks" ~key:"jack"
+            ; rows "in_ports" ~into:"in_jacks" ~key:"jack"
+            ; rows "in_port_forms" ~into:"in_jack_forms" ~key:"form"
+            ])
+    in
+    let addresses = List.concat_map (strings_of "addresses") (U.to_list (U.member "modules" every)) in
+    Alcotest.(check (list string))
+      "the modules of the workspace"
+      [ "domain:tasks"; "domain:goals"; "domain:verifier"; "domain:board"; "keeper:alpha"; "group:review" ]
+      addresses;
+    List.iter
+      (fun address ->
+         Alcotest.(check string)
+           (address ^ " has the jacks the ports of its group make")
+           (Yojson.Safe.to_string (jacks ~module_:address ()))
+           (made_of_ports address))
+      addresses;
+    Alcotest.(check (list string))
+      "a Keeper's jacks, with what only an operator's patch may name"
+      [ {|{"jack":"keeper:alpha.out.turn_closed","produced":true,"operator_only":false}|}
+      ; {|{"jack":"keeper:alpha.out.guest_message","produced":true,"operator_only":true}|}
+      ; {|{"jack":"keeper:alpha.in.inbox","operator_only":false}|}
+      ; {|{"jack":"keeper:alpha.in.guest_reply","operator_only":true}|}
+      ]
+      (let alpha = jacks ~module_:"keeper:alpha" () in
+       [ row "out_jacks" "keeper:alpha.out.turn_closed" alpha
+       ; row "out_jacks" "keeper:alpha.out.guest_message" alpha
+       ; row "in_jacks" "keeper:alpha.in.inbox" alpha
+       ; row "in_jacks" "keeper:alpha.in.guest_reply" alpha
+       ]);
+    let group = jacks ~module_:"group:review" () in
+    Alcotest.(check (list string))
+      "a group's in jacks"
+      [ "group:review.in.dispatch_one"; "group:review.in.route_owner"; "group:review.in.broadcast" ]
+      (texts "jack" "in_jacks" group);
+    Alcotest.(check (list string))
+      "and its quorum, as a form"
+      [ "group:review.in.quorum:<k>" ]
+      (texts "form" "in_jack_forms" group);
+    let tool =
+      match strings_of "tools" every with
+      | name :: (_ : string list) -> name
+      | [] -> Alcotest.failf "no tool listed in %S" (Yojson.Safe.to_string every)
+    in
+    let one_tool = jacks ~module_:("tool:" ^ tool) () in
+    Alcotest.(check (list string))
+      "a tool has its four out jacks"
+      (List.map
+         (fun port -> F.out_jack_to_string { F.owner = F.Mod_tool tool; port })
+         [ F.Out_tool_called; F.Out_tool_succeeded; F.Out_tool_failed; F.Out_all ])
+      (texts "jack" "out_jacks" one_tool);
+    Alcotest.(check (pair (list string) (list string)))
+      "and no in jack"
+      ([], [])
+      (texts "jack" "in_jacks" one_tool, texts "form" "in_jack_forms" one_tool);
+    Alcotest.(check (list string))
+      "every store was read, the group file that does not read is named, and no add-on file is"
+      [ "[]"; {|[{"group":"broken","reason":"invalid_toml"}]|}; "[]" ]
+      (List.map
+         (fun name -> Yojson.Safe.to_string (U.member name every))
+         [ "unread_stores"; "refused_groups"; "refused_addons" ]);
+    let malformed = "nowhere:at-all" in
+    Alcotest.(check (pair string string))
+      "an address the grammar refuses"
+      ( "true"
+      , error_json
+          (match F.parse_module_addr malformed with
+           | Error reason -> reason
+           | Ok (_ : F.module_addr) -> Alcotest.failf "%s parses" malformed) )
+      (answer ~module_:malformed ());
+    List.iter
+      (fun (label, address) ->
+         Alcotest.(check (pair string string)) label ("true", module_not_offered address) (answer ~module_:address ()))
+      [ "a group the workspace does not declare", "group:nobody"
+      ; "a group whose file does not read", "group:broken"
+      ];
+    let size json = String.length (Yojson.Safe.to_string json) in
+    let more = List.init 20 (Printf.sprintf "more-%d") in
+    List.iter (fun id -> write_group id readable) more;
+    Alcotest.(check int)
+      "twenty more groups add their addresses, and no port"
+      (List.fold_left (fun bytes id -> bytes + String.length (Printf.sprintf {|,"group:%s"|} id)) 0 more)
+      (size (jacks ()) - size every))
+;;
+
+(* The jack list names each Goal, with the finished ones apart, each
+   sub-board, and the schedules that send to the Patchbay and that the caller
+   may read. A store the server cannot read is named, not shown as empty. *)
+let the_jack_list_names_goals_sub_boards_and_schedules () =
+  with_installation (fun t ->
+    let access =
+      Runtime_account_access.Multi_account
+        { zone = t.routes.R.zone
+        ; base_path = t.base
+        ; now = (fun () -> Ptime.to_float_s (t.routes.R.now ()))
+        }
+    in
+    Runtime_account_access.For_testing.with_published access (fun () ->
+      let router = Server_login_http.add_person_routes t.routes ~sw:t.sw ~env:t.env ~base_path:t.base
+        ~observer_cursor:no_observer_position t.router in
+      let admin = fresh_browser () in
+      Alcotest.(check int)
+        "the Admin joins"
+        200
+        (sign_in t admin ~fields:[ "invite", admin_token ] ~user_id:583231).status;
+      let csrf = csrf_of t admin in
+      let effects = {|["manage_own_keeper","read_state"]|} in
+      let mine = person_pat router admin ~csrf effects in
+      let (_ : string) = registration_of (register t admin ~csrf {|{"provider":"github","user_id":7}|}) in
+      let other = fresh_browser () in
+      Alcotest.(check int) "another person joins" 200 (sign_in t other ~user_id:7).status;
+      let theirs = person_pat router other ~csrf:(csrf_of t other) effects in
+      let config = Masc.Workspace.default_config t.base in
+      let goal goal_id =
+        match
+          Goal_store.upsert_goal_with_events
+            config
+            ~actor:(Goal_event_row.Person "test")
+            ~id:goal_id
+            ~title:goal_id
+            ~measure:(Goal_measure.done_when ~condition:(get_ok (Goal_measure.make_label "the work is done")))
+            ~procedure:"read the work"
+            ()
+        with
+        | Ok _ -> ()
+        | Error error -> Alcotest.fail (Goal_store.write_error_to_string error)
+      in
+      goal "goal-open";
+      goal "goal-done";
+      (match
+         Goal_store.transact_goal config ~goal_id:"goal-done" (fun goal ->
+           Ok ({ goal with Goal_store.phase = Goal_phase.Completed }, ()))
+       with
+       | Ok ((_ : Goal_store.goal), ()) -> ()
+       | Error error -> Alcotest.fail (Goal_store.write_error_to_string error));
+      let board = Masc.Board.create_store ~base_path:t.base () in
+      (match Masc.Board.reload_sub_boards board with
+       | Ok (_ : int) -> ()
+       | Error (path, error) -> Alcotest.failf "%s: %s" path (Printexc.to_string error));
+      (match
+         Masc.Board.create_sub_board board ~slug:"releases" ~name:"Releases" ~description:"" ~owner:"operator" ()
+       with
+       | Ok (_ : Masc.Board.sub_board) -> ()
+       | Error error -> Alcotest.fail (Masc.Board.show_board_error error));
+      let schedule schedule_id ~keeper ~delivery =
+        let actor = { Schedule_domain.id = "operator"; kind = Schedule_domain.Human_operator; display_name = None } in
+        match
+          Schedule_service.create
+            config
+            ~now:0.
+            ~runner_tick_sec:1.
+            ~schedule_id
+            ~requested_by:actor
+            ~scheduled_by:actor
+            ~due_at:4_000_000_000.
+            ~payload:
+              (`Assoc
+                  [ "kind", `String "masc.keeper_wake"
+                  ; ( "body"
+                    , `Assoc
+                        [ "keeper_name", `String keeper
+                        ; "message", `String "Write the digest."
+                        ; "delivery", `String delivery
+                        ] )
+                  ])
+            ~source:Schedule_domain.Operator_request
+            ()
+        with
+        | Ok (_ : Schedule_domain.schedule_request) -> ()
+        | Error error -> Alcotest.fail (Schedule_service.service_error_to_string error)
+      in
+      let my_keeper = make_the_keeper router mine in
+      let their_keeper = make_the_keeper router theirs in
+      schedule "daily.digest" ~keeper:my_keeper ~delivery:"patchbay";
+      schedule "queued" ~keeper:my_keeper ~delivery:"queue";
+      schedule "their-digest" ~keeper:their_keeper ~delivery:"patchbay";
+      let module U = Yojson.Safe.Util in
+      let every = jacks_read router mine () in
+      let with_ports_of address = strings_of "addresses" (group_of every address) in
+      let digest = Patchbay_first_class.(module_addr_to_string (Mod_schedule "daily.digest")) in
+      Alcotest.(check (list (list string)))
+        "a Goal, a sub-board, and the one schedule that sends to the Patchbay and is mine to read"
+        [ [ "domain:goals"; "goal:goal-open" ]; [ "domain:board"; "board:releases" ]; [ digest ] ]
+        (List.map with_ports_of [ "goal:goal-open"; "board:releases"; digest ]);
+      Alcotest.(check (list string))
+        "a schedule's ports"
+        [ {|{"port":"out.tick","produced":true,"operator_only":false}|}
+        ; {|{"port":"out.all","produced":true,"operator_only":false}|}
+        ]
+        (List.map Yojson.Safe.to_string (U.to_list (U.member "out_ports" (group_of every digest))));
+      Alcotest.(check (pair (list string) (list string)))
+        "the finished Goal is apart, and every store was read"
+        ([ "goal:goal-done" ], [])
+        (strings_of "finished_goals" every, strings_of "unread_stores" every);
+      let out_ports address =
+        List.map
+          (fun row ->
+             match Patchbay_first_class.parse_out_jack (U.to_string (U.member "jack" row)) with
+             | Ok jack -> Patchbay_first_class.out_port_to_string jack.Patchbay_first_class.port
+             | Error reason -> Alcotest.fail reason)
+          (U.to_list (U.member "out_jacks" (jacks_read router mine ~module_:address ())))
+      in
+      Alcotest.(check (list string))
+        "it has the ports of domain:goals"
+        (out_ports "domain:goals")
+        (out_ports "goal:goal-done");
+      Alcotest.(check (pair string string))
+        "a schedule of another person's Keeper"
+        ("true", module_not_offered "schedule:their-digest")
+        (jack_answer router mine ~module_:"schedule:their-digest" ());
+      Fs_compat.save_file (Goal_store.goals_path config) "{";
+      Alcotest.(check (list string))
+        "a Goal store the server cannot read is named"
+        [ "goals" ]
+        (strings_of "unread_stores" (jacks_read router mine ()))))
+;;
+
+(* A save that a jack is why is refused with the name of the tool that lists
+   the jacks. A save refused for another reason is not. *)
+let a_refused_jack_names_the_tool_that_lists_them () =
+  with_installation (fun t ->
+    let router = Server_login_http.add_person_routes t.routes ~sw:t.sw ~env:t.env ~base_path:t.base
+      ~observer_cursor:no_observer_position t.router in
+    let admin = fresh_browser () in
+    Alcotest.(check int)
+      "the Admin joins"
+      200
+      (sign_in t admin ~fields:[ "invite", admin_token ] ~user_id:583231).status;
+    let pat = person_pat router admin ~csrf:(csrf_of t admin) {|["read_state","use_tool"]|} in
+    let refusal ?(more = "") ~from to_ =
+      match
+        tool_answer
+          router
+          pat
+          "masc_my_patch_save"
+          ~arguments:
+            (`Assoc
+                [ "patch_id", `String "draft"
+                ; ( "toml"
+                  , `String
+                      (Printf.sprintf
+                         "[patch]\nname = \"Draft\"\n\n[[cables]]\nid = \"c\"\nfrom = \"%s\"\nto = \"%s\"\n%s"
+                         from
+                         to_
+                         more) )
+                ])
+      with
+      | "true", text -> Yojson.Safe.Util.(to_string (member "error" (Yojson.Safe.from_string text)))
+      | flag, text -> Alcotest.failf "the save answered %s %S" flag text
+    in
+    let names_the_tool reason = contains ~sub:"masc_my_patch_jacks" reason in
+    List.iter
+      (fun (label, expected, reason) -> Alcotest.(check bool) (label ^ ": " ^ reason) expected (names_the_tool reason))
+      [ ( "a port the grammar does not know"
+        , true
+        , refusal ~from:"domain:tasks.out.task_created" "keeper:alpha.in.mailbox" )
+      ; ( "a jack nothing sends on"
+        , true
+        , refusal ~from:"tool:masc_transition.out.called" "keeper:alpha.in.inbox" )
+      ; ( "a key no cable has"
+        , false
+        , refusal ~from:"domain:tasks.out.task_created" "keeper:alpha.in.inbox" ~more:"colour = \"red\"\n" )
+      ])
 ;;
 
 (* The status of the answer, and its code when it has one. *)
@@ -7449,6 +7808,15 @@ let () =
             "a save replaces only the revision it read"
             `Quick
             a_save_replaces_only_the_revision_it_read
+        ; Alcotest.test_case "a person reads the jacks over MCP" `Quick a_person_reads_the_jacks_over_mcp
+        ; Alcotest.test_case
+            "the jack list names Goals, sub-boards and schedules"
+            `Quick
+            the_jack_list_names_goals_sub_boards_and_schedules
+        ; Alcotest.test_case
+            "a refused jack names the tool that lists them"
+            `Quick
+            a_refused_jack_names_the_tool_that_lists_them
         ; Alcotest.test_case "a person removes a key account" `Quick a_person_removes_a_key_account
         ; Alcotest.test_case "a person registers a key" `Quick a_person_registers_a_key
         ; Alcotest.test_case "an HTTP provider key over the routes" `Quick an_http_provider_key_over_the_routes

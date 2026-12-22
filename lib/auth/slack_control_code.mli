@@ -10,3 +10,9 @@ val contains : kind -> string -> bool
     after a mention or inside a quote. Used to keep codes out of conversation
     even after they expire. Redemption requires the entire trimmed DM to
     match a live entry in the relevant store. *)
+
+type presentation = Alone of kind | Embedded of kind
+
+val presentation : string -> presentation option
+(** Distinguish a complete trimmed code from a quote, prose, markup or
+    several codes. No text is extracted or returned for redemption. *)

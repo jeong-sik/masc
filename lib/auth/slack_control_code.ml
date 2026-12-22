@@ -26,3 +26,15 @@ let contains kind text =
   in
   search 0
 ;;
+
+type presentation = Alone of kind | Embedded of kind
+
+let presentation text =
+  let inspect kind =
+    if not (contains kind text) then None
+    else if String.length (String.trim text) = String.length (prefix kind) + hex_length
+    then Some (Alone kind)
+    else Some (Embedded kind)
+  in
+  match inspect Link with Some _ as code -> code | None -> inspect Guest
+;;

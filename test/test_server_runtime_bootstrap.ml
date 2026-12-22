@@ -6733,11 +6733,18 @@ steps = [
   { service = "custom", model = "startup-uncatalogued-fixture" },
 ]
 |})
-    (fun ~health:_ ~model_runtime ~dashboard ~log ->
+    (fun ~health ~model_runtime ~dashboard ~log ->
        check_only_the_catalogued_model_serves ~model_runtime ~dashboard
          "custom.startup-catalogued-fixture";
+       let step = "runtime.orders.main.steps.2.model" in
        Alcotest.(check bool) "the log names the uncatalogued step" true
-         (String_util.contains_substring log "runtime.orders.main.steps.2.model"))
+         (String_util.contains_substring log step);
+       let degradation = Yojson.Safe.Util.member "runtime_startup_degradation" health in
+       Alcotest.(check bool) "the health is degraded" true
+         Yojson.Safe.Util.(degradation |> member "degraded" |> to_bool);
+       Alcotest.(check (list string)) "and names the step" [ step ]
+         Yojson.Safe.Util.(degradation |> member "steps_passed_over"
+           |> to_list |> List.map (fun passed -> passed |> member "path" |> to_string)))
 
 let test_main_eio_partial_catalog_excludes_uncatalogued_binding () =
   with_server_on_a_partial_catalog ~write:write_partial_catalog_bindings

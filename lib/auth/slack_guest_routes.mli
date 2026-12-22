@@ -51,6 +51,13 @@ type path_refusal =
 
 val path_refusal_to_string : path_refusal -> string
 
+type guest =
+  { keeper_name : string
+  ; grant_id : Authz_types.Slack_guest_grant_id.t
+  ; sender_team_id : string
+  ; user_id : string
+  }
+
 (** What the routes share. [may_change state signed_in keeper] says whether
     the person of [signed_in] may change the Keeper of engine name [keeper] in
     [state]: the server judges it with [Keeper_access.check] for that browser
@@ -61,7 +68,16 @@ val path_refusal_to_string : path_refusal -> string
     asks it only after [may_change] let the person in.
     [open_path ~author keeper] sees that a patch wires the Keeper's guest
     path, and makes one when none does. {!grant} and {!code} ask it after
-    [may_change] and before they write anything. *)
+    [may_change] and before they write anything.
+
+    The last two are the names of person guests (RFC
+    a-slack-guest-speaks-in-the-keepers-chat-queue §3.5). A name is no part
+    of a grant: the person changes it in Slack. [guest_name guest] is
+    the name kept for that grant and installation, [None] when none was seen, and {!list} asks it
+    for each person it lists. [learn_guest_name guest] asks
+    Slack for the name and keeps it, and answers for its own failures: only a
+    cancellation rises. {!grant} calls it once a person's grant is written,
+    and answers the same whatever comes of it. *)
 type t =
   { login : Login_routes.t
   ; may_change :
@@ -72,6 +88,8 @@ type t =
       author:Authz_types.User_id.t
       -> Authz_types.Engine_name.t
       -> (unit, path_refusal) result
+  ; guest_name : guest -> string option
+  ; learn_guest_name : guest -> unit
   }
 
 (** ["/api/v1/auth/keepers/slack-guests"]. *)
@@ -86,10 +104,11 @@ val code_path : string
 (** [query] holds [keeper] once and nothing else. The answer is a 200
     [{"grants": [...]}]: each live grant of the Keeper as
     [{"grant_id", "kind": "person", "team_id", "slack_user_id",
-    "revocation_pending"}] or
+    "display_name", "revocation_pending"}] or
     [{"grant_id", "kind": "channel", "team_id", "channel_id",
     "revocation_pending"}], in the order of their ids, from the trusted
-    snapshot that judged the session. A grant whose revocation was given up
+    snapshot that judged the session. A person has ["display_name"] only when
+    a name was seen for the id. A grant whose revocation was given up
     before it reached the log is live and listed, with
     ["revocation_pending": true]: it lets nobody in, and revoking it again
     closes the block (design 8.3). Every other grant has [false].

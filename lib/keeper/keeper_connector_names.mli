@@ -6,6 +6,7 @@
 
 type scope =
   | Person
+  | Slack_guest
   | Channel
   | Server
   | Role

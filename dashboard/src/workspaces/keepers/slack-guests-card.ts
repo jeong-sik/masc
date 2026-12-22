@@ -118,8 +118,12 @@ export function SlackGuestsCard({ keeperName }: SlackGuestsCardProps): ReactElem
   const reach = known ? known.reach : null
   const keeperTeamId = reach?.state === 'reached' ? reach.teamId : null
   const channelNames = new Map(reach?.state === 'reached' ? reach.channels.map((c) => [c.channelId, c.name]) : [])
-  const nameOf = (subject: SlackGuestSubject): string | undefined =>
-    subject.kind === 'channel' && subject.teamId === keeperTeamId ? channelNames.get(subject.channelId) : undefined
+  /** What a guest is called, null when nobody saw a name. People change theirs in Slack, so the id stays beside it. */
+  const nameOf = ({ subject, displayName }: SlackGuestGrant): string | null => {
+    if (subject.kind === 'person') return displayName
+    const name = subject.teamId === keeperTeamId ? channelNames.get(subject.channelId) : undefined
+    return name === undefined ? null : words.channelName(name)
+  }
   // A channel already granted in the Keeper's workspace, a held revocation included, is not offered again: the
   // server would answer that it is granted.
   const grantedHere = new Set(
@@ -186,15 +190,15 @@ export function SlackGuestsCard({ keeperName }: SlackGuestsCardProps): ReactElem
 
   const row = (grant: SlackGuestGrant) => {
     const { kindLabel, label, id } = subjectWords(grant.subject)
-    const name = nameOf(grant.subject)
+    const name = nameOf(grant)
     const revokingHere = busy?.kind === 'revoking' && busy.grantId === grant.grantId
     return html`
       <li key=${grant.grantId} className="ap-acct-row ap-acct-row--col" data-slack-guest-grant-id=${grant.grantId}>
         <div className="ap-acct-row-split">
           <div className="ap-acct-row-top">
             <span className="rack-wh-pill">${kindLabel}</span>
+            ${name !== null && html`<strong data-testid="slack-guest-name">${name}</strong>`}
             <span>${words.workspace} <code className="mono">${grant.subject.teamId}</code></span>
-            ${name !== undefined && html`<strong data-testid="slack-guest-channel-name">${words.channelName(name)}</strong>`}
             <span>${label} <code className="mono">${id}</code></span>
             ${grant.revocationPending && html`
               <span className="rack-wh-pill" data-tone="warn" title=${words.pendingHint} data-testid="slack-guest-pending">

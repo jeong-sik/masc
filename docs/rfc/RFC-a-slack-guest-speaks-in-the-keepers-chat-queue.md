@@ -153,7 +153,7 @@ type person =
 - 채팅 저장소의 말한 사람(`Keeper_chat_store.speaker_authority`)은 바꾸지 않는다. 대시보드 대화는 손님 말도 이름과 함께 보인다.
 - 이름
   - 채널 첫 멘션(`App_mention`)도 `Message_create` 처럼 이름을 찾고 기억한다(`resolve_event_identity`, `remember_resolved_names`). 주인 멘션도 이름이 생긴다. 지금 `App_mention` 에는 이름 칸이 없어(`slack_gateway_state.mli:137-151`) 타입에 칸을 더한다.
-  - 디렉터리가 이름을 못 찾으면 이름 기록에서 읽는다(지금 `remembered_user_name` 과 같다). §3.5 가 등록할 때 적어 두므로 손님은 첫 말부터 이름이 있다.
+  - 이름을 읽지 못한 손님은 Slack 사용자 ID로 구분한다(§3.5).
   - Slack 이름은 그 사람이 직접 정한다. 손님이 이름을 주인 이름으로 바꿀 수 있다. 그래서 Keeper 는 이름이 아니라 종류(`guest`)로 주인이 아님을 안다. 이름은 escape 해서 싣는다(지금과 같다).
 - Keeper 런타임 프롬프트(`config/prompts/keeper.md`)에 손님 덩어리를 더하지 않는다(사용자 12-21: 프롬프트로 억지로 막지 말고 Patchbay 게이팅으로). 손님 턴이 할 수 있는 일은 Patchbay 가 정한다(§4).
 
@@ -218,14 +218,11 @@ type person =
   - 허락 기록 몸은 칸이 정확히 맞아야 읽힌다(`Authz_slack_guest_event.of_body`). 칸을 더하면 옛 기록 한 줄에서 `Authz_state.slack_guest` 가 `Slack_guest_unreadable` 을 낸다(`lib/auth/authz_state.ml:911-914`). 그러면 권한 로그 전체가 `Fold_refused` 로 거절되고 계정 서버가 뜨지 않는다.
   - 로그는 해시 사슬이라 옛 줄을 고쳐 쓸 수 없다.
   - 이름은 권한 사실이 아니다. 사람이 Slack 에서 바꾸는 값이다.
-- 이름은 이미 있는 Slack 이름 기록(`Keeper_connector_names`, `slack-people.jsonl`)에 적는다. 메시지마다 같은 기록이 새 이름으로 덮는다.
-- 적는 때
-  - 손님 코드로 등록할 때(`guest_by_code`): 게이트웨이가 그 앱의 사용자 디렉터리로 `users.info` 를 읽어 적는다.
-  - 대시보드에서 id 로 허락할 때: 허락을 기록한 뒤 그 Keeper 의 Slack 앱으로 `users.info` 를 읽어 적는다. 앱이 없거나 Slack 이 거절하면 허락은 그대로 두고 이름은 비워 둔다. 그 사람의 첫 말이 이름을 적는다.
-- `lib/auth` 는 서버·Keeper 모듈을 모른다(`lib/auth/dune`). 서버가 함수 둘을 허락 경로에 넘긴다(callback).
-  - 이름 읽기: 목록 경로(`Slack_guest_routes.list`)가 사람 허락에 `display_name` 을 더한다. 값이 없으면 칸을 빼고 보낸다.
-  - 이름 적기: 허락을 기록한 뒤 부른다. 실패는 허락 응답을 바꾸지 않고 서버 로그에 남는다.
-- 카드는 이름이 있으면 이름을, 없으면 지금처럼 `U…` id 를 보인다.
+- `Keeper_connector_names` 의 손님 기록(`slack-guest-people.jsonl`)에 Keeper, 수신 앱과 설치 팀, 봇, 허락 ID, 발신 팀과 사용자 ID를 함께 구분해 이름을 보관한다. 다른 앱이나 이전 초대, 일반 사용자 목록에서 본 이름은 가져오지 않는다.
+- 손님이 코드를 쓰면 허락을 먼저 기록하고 환영 안내를 보낸 뒤 같은 Keeper의 대기열에서 이름을 조회한다. 소켓 응답은 이름을 기다리지 않는다.
+- `users.info` 의 사용자와 팀이 허락을 받은 계정과 일치해야 한다. Slack Connect에서 발신 팀은 설치 팀과 다를 수 있다. 조회 도중 권한이나 앱이 바뀌면 결과를 버린다. 조회에 실패해도 이미 기록된 허락은 유지한다.
+- 대시보드에서 사용자를 직접 허락하면 등록이 끝난 다음 Keeper의 앱으로 이름을 조회한다. 이후 허용한 메시지에서 새 이름을 확인하면 같은 허락에만 반영한다.
+- 목록 경로(`Slack_guest_routes.list`)는 확인한 이름이 있을 때만 `display_name`을 보낸다. 본인이 이름을 바꿀 수 있고 같은 이름이 둘일 수 있으므로 카드에는 항상 워크스페이스와 사용자 ID를 함께 표시한다.
 
 ### 3.6 반응
 

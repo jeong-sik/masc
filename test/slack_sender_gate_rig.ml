@@ -94,6 +94,9 @@ type t =
   ; asked : asked list ref  (** The same turns, newest first. *)
   ; ephemerals : string list ref  (** Newest first. *)
   ; looked_up : string list ref  (** Slack ids [users.info] was asked for. *)
+  ; slack_calls : string list ref
+        (** The calls behind [ephemerals] and [looked_up] in one order, newest
+            first, by method: ["chat.postEphemeral"] and ["users.info"]. *)
   ; user_directory : Slack_user_directory.t
         (** What [users.info] says: [robot] is a bot, [of_no_workspace] has
             no workspace, everyone else is a person of [team]. *)
@@ -120,7 +123,7 @@ let with_temp_base f =
     Fun.protect ~finally:(fun () -> ignore (Sys.command ("rm -rf " ^ Filename.quote base))) f)
 ;;
 
-let with_rig f =
+let with_rig ?(on_lookup = fun () -> ()) f =
   with_temp_base @@ fun () ->
   List.iter
     (fun id ->
@@ -154,8 +157,10 @@ let with_rig f =
             ; status = Gate_protocol.Queued; modalities = [ "text" ]; transport = Some channel
             ; metadata = [] } }
   in
+  let slack_calls = ref [] in
   let ephemerals = ref [] in
   let post_ephemeral ~channel_id:_ ~user_id:_ ?thread_ts:_ ~text () =
+    slack_calls := "chat.postEphemeral" :: !slack_calls;
     ephemerals := text :: !ephemerals;
     Ok ()
   in
@@ -164,7 +169,9 @@ let with_rig f =
     Slack_user_directory.create
       ~success_ttl_sec:3600.0 ~failure_ttl_sec:300.0
       ~fetch:(fun ~user_id ->
+        slack_calls := "users.info" :: !slack_calls;
         looked_up := user_id :: !looked_up;
+        on_lookup ();
         Ok
           { Slack_rest_client.user_id; name = None; real_name = None
           ; display_name = Some (display_name user_id)
@@ -255,6 +262,7 @@ let with_rig f =
     ; asked
     ; ephemerals
     ; looked_up
+    ; slack_calls
     ; user_directory
     ; resolve =
         (fun user_directory ev -> G.For_testing.with_sender_team ~clock ?user_directory ev)
@@ -352,4 +360,34 @@ let told ~by_direct_message decision =
     (Server_slack_sender_gate.verdict ~path:Server_slack_sender_gate.Turn
        ~asked:(fun () -> { Server_slack_sender_gate.givers = keeper_givers; by_direct_message })
        decision)
+;;
+
+let with_open_app ?on_lookup f =
+  let previous = Env_config_slack.connector_state () in
+  Fun.protect ~finally:(fun () ->
+    Slack_apps.set_keeper_apps ~folder_problems:[] [];
+    Env_config_slack.configure_connector previous)
+  @@ fun () ->
+  Env_config_slack.configure_connector Env_config_slack.Enabled;
+  Slack_apps.set_keeper_apps ~folder_problems:[]
+    [ keeper, Slack_apps.Starting { bot_token = "xoxb-fixture" } ];
+  let bot : Slack_app.bot_identity =
+    { bot_user_id = own_bot; team_id = team; bot_app_id = "AOWN"
+    ; bot_name = None; team_name = None }
+  in
+  Slack_apps.claim_keeper_hello ~keeper_name:keeper ~bot ~app_id:(Some "AOWN") |> Result.get_ok;
+  with_rig ?on_lookup f
+;;
+
+let guest_name (rig : t) user_id =
+  let engine_name = Result.get_ok (Authz_types.Engine_name.of_string keeper) in
+  let team_id = Result.get_ok (Authz_types.Slack_team_id.of_string team) in
+  let slack_user_id = Result.get_ok (Authz_types.Slack_user_id.of_string user_id) in
+  let trusted = Result.get_ok (Authz_zone.read rig.fixture.zone) in
+  let grant_id =
+    Result.get_ok
+      (Authz_slack_guest.admits trusted ~engine_name ~team_id ~slack_user_id ~channel:None)
+  in
+  Server_slack_guest_names.recall ~base_path:(Env_config_core.base_path ())
+    { keeper_name = keeper; grant_id; sender_team_id = team; user_id }
 ;;

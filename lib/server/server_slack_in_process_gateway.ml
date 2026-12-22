@@ -941,18 +941,21 @@ let resolved_user_name ?user_directory ~user_id user_name =
   | Some _, (Some _ | None) | None, None -> user_name
   | None, Some directory -> Slack_user_directory.display_label directory ~user_id
 
-let resolve_event_identity ?user_directory (ev : Gw.slack_event) =
+let map_event_name resolve (ev : Gw.slack_event) =
   match ev with
   | Gw.Message_create ({ user_id; user_name; _ } as message) ->
     Gw.Message_create
-      { message with user_name = resolved_user_name ?user_directory ~user_id user_name }
+      { message with user_name = resolve ~user_id user_name }
   | Gw.App_mention ({ user_id; user_name; _ } as mention) ->
     Gw.App_mention
-      { mention with user_name = resolved_user_name ?user_directory ~user_id user_name }
+      { mention with user_name = resolve ~user_id user_name }
   | Gw.Reaction_added _ | Gw.Agent_session_stopped _
   | Gw.Feedback_given _ | Gw.Tool_approval_action _ | Gw.App_home_opened _
   | Gw.App_context_changed _ | Gw.Agent_session_title_changed _
   | Gw.Ignored_event _ -> ev
+
+let resolve_event_identity ?user_directory ev =
+  map_event_name (resolved_user_name ?user_directory) ev
 
 (* What the directory found, written down, and what it did not find, read back.
 
@@ -1026,18 +1029,8 @@ let render_event_text ~app ~base_dir ?user_directory ?bot_user_id (ev : Gw.slack
   | Gw.Tool_approval_action _ | Gw.App_home_opened _ | Gw.App_context_changed _
   | Gw.Agent_session_title_changed _ | Gw.Ignored_event _ -> ev
 
-let remember_resolved_names ~base_dir (ev : Gw.slack_event) =
-  match ev with
-  | Gw.Message_create ({ user_id; user_name; _ } as message) ->
-    Gw.Message_create
-      { message with user_name = remembered_user_name ~base_dir ~user_id user_name }
-  | Gw.App_mention ({ user_id; user_name; _ } as mention) ->
-    Gw.App_mention
-      { mention with user_name = remembered_user_name ~base_dir ~user_id user_name }
-  | Gw.Reaction_added _ | Gw.Agent_session_stopped _
-  | Gw.Feedback_given _ | Gw.Tool_approval_action _ | Gw.App_home_opened _
-  | Gw.App_context_changed _ | Gw.Agent_session_title_changed _
-  | Gw.Ignored_event _ -> ev
+let remember_resolved_names ~base_dir ev =
+  map_event_name (remembered_user_name ~base_dir) ev
 
 let operation_receipt ~keeper_name ~operation_id
     (outcome : (Channel_gate.outbound_message, Channel_gate.gate_error) result) =
@@ -1383,6 +1376,22 @@ let tell_sender ~ingress ~post_ephemeral ~keeper_name ~channel_id ~thread_ts ~ev
 (* Slack guests (RFC a-slack-guest-speaks-in-the-keepers-chat-queue)  *)
 (* ---------------------------------------------------------------- *)
 
+(* Keeps the name of a writer a guest code just let in, so the Keeper's guest
+   card shows it before their first message (§3.5). [write] asks Slack, so it
+   runs on the Keeper's lane: an event not acknowledged in time is sent again,
+   and the code in it would then be a guest's message to the Keeper. *)
+let name_new_guest ~ingress ~keeper_name ~event_id write =
+  match
+    Connector_ingress_lane.submit ingress
+      ~lane:(Connector_ingress_lane.Keeper_lane keeper_name)
+      ~event_id:{ Connector_ingress_lane.source = "slack_guest_name"; opaque_id = event_id }
+      write
+  with
+  | Ok () -> ()
+  | Error error ->
+    Log.Server.warn "Slack guest name handoff failed keeper=%s event=%s: %s"
+      keeper_name event_id (Connector_ingress_lane.submit_error_to_string error)
+
 (* Where a message was written, for a guest grant of a channel.
 
    A direct message and the app's Messages tab are both a person's
@@ -1482,7 +1491,8 @@ let judge_reaction ~(app : gateway_app) ~team_id ~user_directory ~clock ~base_di
        (* The path that takes no guest and tells nothing: a guest calls the
           Keeper by writing to it, and a notice for an emoji is noise. *)
        (match
-          Server_slack_sender_gate.gate ~path:Server_slack_sender_gate.Ambient ~tell:ignore ~text:None
+          Server_slack_sender_gate.gate ~path:Server_slack_sender_gate.Ambient ~tell:ignore
+            ~name_guest:ignore ~text:None
             ~base_path:base_dir ~keeper_name ~channel_id ~event_id:event_ts ~user_id
             ~sender_team_id:(Some reactor_team_id)
             ~place:
@@ -1681,15 +1691,28 @@ let submit_event ~(app : gateway_app) ?deliver ?team_id ?user_directory ?bot_use
     | None -> default_post_ephemeral ~app ~clock
   in
   (* A writer's name is looked up and written down only for an event the
-     sender gate admits, so nothing of a writer turned away is kept. *)
+     sender gate admits or a guest code that let its writer in, so nothing of
+     a writer turned away is kept. *)
   let named ev = remember_resolved_names ~base_dir (resolve_event_identity ?user_directory ev) in
   let keeper_name = app.keeper_name in
   let submit ~channel_id ~conversation ~event_id ~user_id ~thread_ts ~sender_team_id ~text =
     (* A guest's message is admitted as the owner's is, to the same chat
        queue (RFC a-slack-guest-speaks-in-the-keepers-chat-queue §3.1); only
        a fork does not take it. *)
-    let admit fork_offer =
-      let ev = render_event_text ~app ~base_dir ?user_directory ?bot_user_id (named ev) in
+    let place = guest_place ~conversation ~gateway_team_id:team_id ~channel_id in
+    let guest_name grant_id ~authorize ~user_id name =
+      Option.bind sender_team_id (fun sender_team_id ->
+        Server_slack_guest_names.from_socket ~base_path:base_dir ~team_id:app.team_id
+          ~bot_token:app.bot_token ~authorize ~directory:user_directory ~name
+          { keeper_name; grant_id; sender_team_id; user_id })
+    in
+    let admit ?grant_id fork_offer =
+      let ev =
+        match grant_id with
+        | None -> named ev
+        | Some id -> map_event_name (guest_name id ~authorize:(fun () -> true)) ev
+      in
+      let ev = render_event_text ~app ~base_dir ?user_directory ?bot_user_id ev in
       match
         accept_event ~app ~bot_user_id ~fork_offer ~context_cache ~dispatch_for_delivery ~clock
           ~base_dir ~team_id ev
@@ -1743,14 +1766,25 @@ let submit_event ~(app : gateway_app) ?deliver ?team_id ?user_directory ?bot_use
     let tell =
       tell_sender ~ingress ~post_ephemeral ~keeper_name ~channel_id ~thread_ts ~event_id ~user_id
     in
-    let place = guest_place ~conversation ~gateway_team_id:team_id ~channel_id in
+    let name_guest grant_id =
+      let authorize () =
+        match Slack_sender_access.decide (Runtime_account_access.keeper_access_environment ())
+                ~keeper:keeper_name ~sender_team_id ~sender_user_id:user_id ~place with
+        | Guest { grant; _ } -> Authz_types.Slack_guest_grant_id.equal grant grant_id
+        | Linked_and_allowed _ | Links_not_in_force | Not_linked | Linked_not_allowed _
+        | Guest_refused _ | Zone_uncertain _ | No_access_environment -> false
+      in
+      name_new_guest ~ingress ~keeper_name ~event_id (fun () ->
+        ignore (guest_name grant_id ~authorize ~user_id None))
+    in
     match
       Server_slack_sender_gate.gate ~path:Server_slack_sender_gate.Turn ~base_path:base_dir ~tell
-        ~keeper_name ~channel_id ~event_id ~user_id ~sender_team_id ~place ~text:(Some text)
+        ~name_guest ~keeper_name ~channel_id ~event_id ~user_id ~sender_team_id ~place
+        ~text:(Some text)
     with
     | Server_slack_sender_gate.Admitted -> admit Fork_may_answer
     | Server_slack_sender_gate.Guest_admitted grant_id ->
-      let receipt = admit Queue_only in
+      let receipt = admit ~grant_id Queue_only in
       (match receipt with
        | Ok Gw.Durable_accepted ->
          Log.Server.info
@@ -1850,7 +1884,8 @@ let submit_event ~(app : gateway_app) ?deliver ?team_id ?user_directory ?bot_use
        out. *)
     let opener_admitted =
       match
-        Server_slack_sender_gate.gate ~path:Server_slack_sender_gate.Home ~tell:ignore ~text:None
+        Server_slack_sender_gate.gate ~path:Server_slack_sender_gate.Home ~tell:ignore
+          ~name_guest:ignore ~text:None
           ~base_path:base_dir ~keeper_name ~channel_id ~event_id:("app_home:" ^ channel_id) ~user_id
           ~sender_team_id:event_team_id ~place:Slack_sender_access.Direct_message
       with
@@ -1917,7 +1952,8 @@ let handle_ambient ~(app : gateway_app) ~recover_triggered ?user_directory ?bot_
     ~sender_team_id () =
   let keeper_name = app.keeper_name in
   (match
-     Server_slack_sender_gate.gate ~path:Server_slack_sender_gate.Ambient ~tell:ignore ~text:None
+     Server_slack_sender_gate.gate ~path:Server_slack_sender_gate.Ambient ~tell:ignore
+       ~name_guest:ignore ~text:None
        ~base_path:base_dir ~keeper_name ~channel_id ~event_id:ts ~user_id ~sender_team_id
        ~place:(guest_place ~conversation ~gateway_team_id:team_id ~channel_id)
    with

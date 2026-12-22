@@ -45,14 +45,32 @@ let direct ~user_id ~text ~ts =
 
 let sent (rig : Rig.t) ~user_id ~text ~ts = Rig.receipt_label (rig.own_app (direct ~user_id ~text ~ts))
 
+let a_lookup_failure_does_not_undo_the_grant () =
+  Rig.with_open_app ~on_lookup:(fun () -> raise End_of_file) @@ fun rig ->
+  let code = take_code rig.fixture.admin_user_id in
+  check string "invitation acknowledged" "guest_code_sent"
+    (sent rig ~user_id:stranger ~text:code ~ts:"1710000000.000899");
+  rig.drain ();
+  check (list string) "one welcome, then one failed lookup" [ "chat.postEphemeral"; "users.info" ]
+    (List.rev !(rig.slack_calls));
+  check (list string) "a single welcome" [ welcomed ] !(rig.ephemerals);
+  check (option string) "permission without a display name" None (Rig.guest_name rig stranger);
+  check int "no invitation turn" 0 !(rig.turns)
+;;
+
 let a_stranger_becomes_a_guest_by_sending_a_code () =
-  Rig.with_rig @@ fun rig ->
+  Rig.with_open_app @@ fun rig ->
   let code = take_code rig.fixture.admin_user_id in
   check string "acknowledged, no turn" "guest_code_sent"
     (sent rig ~user_id:stranger ~text:("  " ^ code ^ "\n") ~ts:"1710000000.000801");
   rig.drain ();
   check int "no turn" 0 !(rig.turns);
   check (list string) "told they are a guest" [ welcomed ] !(rig.ephemerals);
+  check (option string) "named before their first message" (Some (Rig.display_name stranger))
+    (Rig.guest_name rig stranger);
+  check (option string) "not in the shared directory" None (rig.remembered stranger);
+  check (list string) "told first, then named" [ "chat.postEphemeral"; "users.info" ]
+    (List.rev !(rig.slack_calls));
   check bool "the code is spent" false (still_live code);
   check bool "the Keeper's guest path is open" true
     (match
@@ -107,6 +125,7 @@ let a_code_whose_taker_may_not_change_the_keeper_grants_nothing () =
     (sent rig ~user_id:stranger ~text:code ~ts:"1710000000.000804");
   rig.drain ();
   check (list string) "told it failed" [ not_welcomed ] !(rig.ephemerals);
+  check (option string) "no name of a writer who is no guest is kept" None (rig.remembered stranger);
   check bool "the code is spent" false (still_live code);
   check string "still no guest" "sender_not_linked"
     (sent rig ~user_id:stranger ~text:"안녕하세요" ~ts:"1710000000.000805")
@@ -190,6 +209,7 @@ let a_turned_away_writer_is_told_whom_to_ask () =
 let cases =
   [ test_case "a stranger becomes a guest by sending a code" `Quick
       a_stranger_becomes_a_guest_by_sending_a_code
+  ; test_case "name lookup failure preserves the grant" `Quick a_lookup_failure_does_not_undo_the_grant
   ; test_case "a code lets nobody in while the path is shut" `Quick
       a_code_lets_nobody_in_while_the_path_is_shut
   ; test_case "a code of another Keeper is not read" `Quick a_code_of_another_keeper_is_not_read

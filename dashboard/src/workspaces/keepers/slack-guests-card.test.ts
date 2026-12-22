@@ -97,6 +97,20 @@ describe('Keeper Config → Slack 손님 (SlackGuestsCard)', () => {
     expect(channel?.querySelector('[data-testid="slack-guest-pending"]')?.textContent).toContain('취소 보류')
   })
 
+  it('names a person by what Slack last gave, beside the id, and leaves out a name nobody saw', async () => {
+    guestServer({ grants: [{ ...PERSON, display_name: '김손님' }, { ...PERSON, grant_id: 'guest-c', slack_user_id: 'U0CCC' }, CHANNEL] })
+    const view = render(html`<${SlackGuestsCard} keeperName="sangsu" />`)
+    await waitFor(() => expect(view.getByText('Slack 손님 (3)')).toBeTruthy())
+    const row = (grantId: string) => view.container.querySelector(`[data-slack-guest-grant-id="${grantId}"]`)
+    const nameIn = (grantId: string) => row(grantId)?.querySelector('[data-testid="slack-guest-name"]')?.textContent
+    expect(nameIn('guest-a')).toBe('김손님')
+    expect(row('guest-a')?.textContent).toContain('U0AAA')
+    expect(nameIn('guest-c')).toBeUndefined()
+    expect(row('guest-c')?.textContent).toContain('U0CCC')
+    // The Keeper is not reached here, so nothing names its channels.
+    expect(nameIn('guest-b')).toBeUndefined()
+  })
+
   it('grants a channel with the members in the order the server reads', async () => {
     const { sent } = guestServer()
     const view = render(html`<${SlackGuestsCard} keeperName="sangsu" />`)
@@ -299,9 +313,16 @@ describe('decodeSlackGuests', () => {
     expect(() => decodeSlackGuests({ grants: [{ ...PERSON, kind: 'group' }], reach })).toThrow()
     expect(() => decodeSlackGuests({ grants: [{ ...PERSON, revocation_pending: 'no' }], reach })).toThrow()
     expect(() => decodeSlackGuests({ grants: [PERSON, PERSON], reach })).toThrow()
+    expect(() => decodeSlackGuests({ grants: [{ ...PERSON, display_name: '' }], reach })).toThrow()
+    expect(() => decodeSlackGuests({ grants: [{ ...PERSON, display_name: null }], reach })).toThrow()
     expect(decodeSlackGuests({ grants: [CHANNEL], reach })).toEqual({
       grants: [
-        { grantId: 'guest-b', subject: { kind: 'channel', teamId: 'T0BBB', channelId: 'C0BBB' }, revocationPending: true },
+        {
+          grantId: 'guest-b',
+          subject: { kind: 'channel', teamId: 'T0BBB', channelId: 'C0BBB' },
+          displayName: null,
+          revocationPending: true,
+        },
       ],
       reach: { state: 'not_reached' },
     })

@@ -45,7 +45,7 @@ let recall (scope : Keeper_connector_names.scope) ~id =
   | Keeper_connector_names.Channel, "200" -> Some "general"
   | Keeper_connector_names.Role, "600" -> Some "ops"
   | ( ( Keeper_connector_names.Server | Keeper_connector_names.Channel
-      | Keeper_connector_names.Role | Keeper_connector_names.Person )
+      | Keeper_connector_names.Role | Keeper_connector_names.Person | Keeper_connector_names.Slack_guest )
     , _ ) -> None
 ;;
 

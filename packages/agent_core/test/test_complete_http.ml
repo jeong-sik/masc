@@ -7387,11 +7387,15 @@ let test_invalid_lifetime_preserves_subtotal () =
 ;;
 
 let test_fresh_lifetimes_after_flat_count () =
-  exercise_anthropic_lifetimes
-    ~start:{|"cache_creation_input_tokens":0|}
-    ~middle:{|"cache_creation":{"ephemeral_5m_input_tokens":5}|}
-    ~update:{|"cache_creation":{"ephemeral_1h_input_tokens":7}|}
-    ~total:12 ~priced:true (5, 7)
+  let refresh middle =
+    exercise_anthropic_lifetimes
+      ~start:{|"cache_creation_input_tokens":0|}
+      ~middle
+      ~update:{|"cache_creation":{"ephemeral_1h_input_tokens":7}|}
+      ~total:12 ~priced:true (5, 7)
+  in
+  refresh {|"cache_creation":{"ephemeral_5m_input_tokens":5}|};
+  refresh {|"cache_creation_input_tokens":-1,"cache_creation":{"ephemeral_5m_input_tokens":5}|}
 ;;
 
 let test_malformed_lifetime_does_not_rollback_sibling () =

@@ -249,14 +249,12 @@ module Cache_usage = struct
   let merge_creation previous next : int field * Types.cache_write_lifetime option =
     match next.creation with
     | Reported _ -> next.creation, None
-    | Invalid ->
-      (* A malformed flat count does not establish a fresh snapshot. If
-         there is no earlier valid total, keep the contradiction visible
-         even when both buckets are present in this same frame. *)
-      (match total_creation previous with
-       | Reported _ -> previous.creation, previous.newer_lifetime
-       | Invalid | Absent -> Invalid, None)
-    | Absent ->
+    | Invalid when Option.is_none (value (total_creation previous)) ->
+      (* An invalid initial total contradicts a same-frame breakdown. *)
+      Invalid, None
+    | Invalid | Absent ->
+      (* A later malformed total cannot supersede an established reading.
+         Valid lifetime updates alongside it still count towards refresh. *)
       match previous.creation with
       | Absent -> Absent, None
       | (Invalid | Reported _) as creation ->

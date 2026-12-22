@@ -10,56 +10,25 @@
 open Alcotest
 module Backend = Backend
 
-let rec rm_rf path =
-  if Sys.file_exists path then
-    if Sys.is_directory path then (
-      Array.iter (fun name -> rm_rf (Filename.concat path name)) (Sys.readdir path);
-      Unix.rmdir path
-    )
-    else
-      Unix.unlink path
-
-let make_unique_key prefix =
-  Printf.sprintf "%s_%d_%d" prefix (Unix.getpid ())
-    (int_of_float (Unix.gettimeofday () *. 1_000_000.))
-
-let make_test_dir base =
-  let tmp_dir = Filename.concat (Filename.get_temp_dir_name ()) (make_unique_key base) in
-  (try Unix.mkdir tmp_dir 0o755 with Unix.Unix_error (Unix.EEXIST, _, _) -> ());
-  tmp_dir
-
-(* [f backend clock rival]: [rival ()] builds another backend value on the
-   same base path, as an independently initialised component of the same
-   process would. *)
-let with_eio_backends f =
+let with_store f =
   Eio_main.run @@ fun env ->
   let fs = Eio.Stdenv.fs env in
   let clock = Eio.Stdenv.clock env in
-  let tmp_dir = make_test_dir "masc_lock_backlog" in
-  let config =
-    { Backend.base_path = tmp_dir
-    ; node_id = "test-node"
-    }
-  in
-  Fun.protect
-    ~finally:(fun () -> try rm_rf tmp_dir with _ -> ())
+  Workspace_core.with_scratch_config ~fs @@ fun config ->
+  Eio.Switch.run @@ fun sw ->
+  Eio_context.with_test_env
+    ~net:(Eio.Stdenv.net env) ~clock ~mono_clock:(Eio.Stdenv.mono_clock env) ~sw
     (fun () ->
-      Eio.Switch.run @@ fun sw ->
-      Eio_context.with_test_env
-        ~net:(Eio.Stdenv.net env)
-        ~clock
-        ~mono_clock:(Eio.Stdenv.mono_clock env)
-        ~sw
-        (fun () ->
-          let backend = Backend.FileSystem.create ~fs config in
-          f backend clock (fun () -> Backend.FileSystem.create ~fs config)))
+      let make base_path =
+        Backend.FileSystem.create ~fs { config.backend_config with base_path } in
+      f ~clock ~root:config.backend_config.base_path ~make)
+
+let with_eio_backends f =
+  with_store @@ fun ~clock ~root ~make ->
+  f (make root) clock (fun () -> make root)
 
 let with_eio_backend f = with_eio_backends (fun backend clock _rival -> f backend clock)
-
-(* Mirrors the key construction in backend.ml ("locks:" ^ key), which is where
-   acquire/release/read actually build it. The cases below hit the backend
-   through this helper, so a drift here fails them rather than passing quietly. *)
-let lock_key namespace = "locks:" ^ namespace
+let lock_key = Backend_file_key.lease
 
 let test_backlog_lock_key () =
   check string "backlog key uses lock namespace"
@@ -186,8 +155,8 @@ let fence_probe_env = "MASC_LEASE_FENCE_PROBE"
 (* Runs in a separate process: this executable re-invoked with
    [fence_probe_env] naming the fence file. It tries the file's fcntl lock
    without waiting and exits 0 when the lock was free, 3 when another process
-   holds it. fcntl locks belong to a process, so only another process can
-   observe the one this process holds. *)
+   holds it. Keep the peer on traditional process locks so the test also
+   covers cooperating programs that have not switched lock implementations. *)
 let run_fence_probe path =
   let fd = Unix.openfile path [ Unix.O_RDWR; Unix.O_CREAT ] 0o644 in
   let code =
@@ -221,7 +190,7 @@ let fence_path_of backend key =
 (* A's lease expired and B took it over. A's publication must not run. *)
 let test_commit_refused_after_takeover () =
   with_eio_backend (fun backend clock ->
-    let key = make_unique_key "lease_stolen" in
+    let key = "lease_stolen" in
     acquire_expired backend clock ~key ~owner:"holder-a";
     acquire_ok backend ~key ~owner:"holder-b" ~ttl_seconds:60;
     let published = ref 0 in
@@ -240,7 +209,7 @@ let test_commit_refused_after_takeover () =
 
 let test_nonwaiting_acquire_returns_while_fence_is_held () =
   with_eio_backends (fun backend clock rival ->
-    let key = make_unique_key "lease_try_fence" in
+    let key = "lease_try_fence" in
     acquire_ok backend ~key ~owner:"holder-a" ~ttl_seconds:60;
     let entered, signal_entered = Eio.Promise.create () in
     let resume, signal_resume = Eio.Promise.create () in
@@ -340,14 +309,14 @@ let check_takeover_waits ~backend ~rival ~clock ~key ~while_held =
 let test_takeover_waits_between_owner_read_and_renewal () =
   with_eio_backends (fun backend clock rival ->
     check_takeover_waits ~backend ~rival:(rival ()) ~clock
-      ~key:(make_unique_key "lease_race") ~while_held:(fun () -> ()))
+      ~key:"lease_race" ~while_held:(fun () -> ()))
 
 (* The same point seen from a real second process: while the holder is
    between its owner read and its renewal, another process cannot take the
    fence's fcntl lock; once the commit is done it can. *)
 let test_fence_excludes_another_process () =
   with_eio_backend (fun backend _clock ->
-    let key = make_unique_key "lease_process" in
+    let key = "lease_process" in
     acquire_ok backend ~key ~owner:"holder-a" ~ttl_seconds:60;
     let fence_path = fence_path_of backend key in
     let probe_inside = ref (-1) in
@@ -355,8 +324,7 @@ let test_fence_excludes_another_process () =
       (fun ~key:hook_key ->
         if String.equal hook_key key then begin
           let fence = lock_key key ^ ".fence" in
-          (* Even closing an unrelated descriptor would drop this process's
-             fcntl lock. Observe exclusion after attempting the lookup. *)
+          (* Exercise the direct-key rule independently of descriptor ownership. *)
           let lookup = Backend.FileSystem.get backend fence in
           probe_inside := probe_fence_from_another_process fence_path;
           (match lookup with
@@ -377,49 +345,133 @@ let test_fence_excludes_another_process () =
     check int "another process takes the fence once the commit is done" 0
       (probe_fence_from_another_process fence_path))
 
-(* Backends for one directory spelled three ways: its own path, a link to
-   it, and a path through [..]. [make path] builds a backend on [path]. *)
-let with_eio_alias_backends f =
-  Eio_main.run @@ fun env ->
-  let fs = Eio.Stdenv.fs env in
-  let clock = Eio.Stdenv.clock env in
-  let tmp_dir = make_test_dir "masc_lock_alias" in
-  let link = tmp_dir ^ ".link" in
-  let config base_path =
-    { Backend.base_path
-    ; node_id = "test-node"
-    }
-  in
-  Fun.protect
-    ~finally:(fun () ->
-      (try Unix.unlink link with _ -> ());
-      try rm_rf tmp_dir with _ -> ())
-    (fun () ->
-      Unix.symlink tmp_dir link;
-      Unix.mkdir (Filename.concat tmp_dir "sub") 0o755;
-      let dotdot = Filename.concat (Filename.concat tmp_dir "sub") ".." in
-      Eio.Switch.run @@ fun sw ->
-      Eio_context.with_test_env
-        ~net:(Eio.Stdenv.net env)
-        ~clock
-        ~mono_clock:(Eio.Stdenv.mono_clock env)
-        ~sw
-        (fun () ->
-          let make base_path = Backend.FileSystem.create ~fs (config base_path) in
-          f ~backend:(make tmp_dir) ~via_link:(make link)
-            ~via_dotdot:(make dotdot) clock))
-
 let physical_root_of backend =
   match Backend.FileSystem.physical_root backend with
   | Ok root -> root
   | Error e -> fail (Backend.show_error e)
+
+let test_lease_exclusion_survives_other_readers () =
+  with_eio_backend (fun backend _clock ->
+    let key = "lease_read" in
+    acquire_ok backend ~key ~owner:"holder" ~ttl_seconds:60;
+    let path = fence_path_of backend key in
+    let locks = Filename.dirname path in
+    let alias = Filename.concat (Filename.dirname locks) "alias" in
+    Unix.symlink locks alias;
+    Fun.protect ~finally:(fun () -> Unix.unlink alias) @@ fun () ->
+    with_owner_read_hook
+      (fun ~key:hook ->
+        if String.equal hook key then begin
+          check int "before an independent close" 3 (probe_fence_from_another_process path);
+          (* An unrelated opener need not use a MASC path or mutex. *)
+          In_channel.with_open_bin (Filename.concat alias (Filename.basename path)) ignore;
+          check int "after an independent close" 3 (probe_fence_from_another_process path)
+        end)
+      (fun () ->
+        match Backend.FileSystem.commit_under_lease backend ~key ~owner:"holder"
+                ~ttl_seconds:60 (fun () -> ()) with
+        | Ok (Ok ()) -> ()
+        | Ok (Error _) -> fail "lease refused"
+        | Error e -> fail (Backend.show_error e));
+    check int "after release" 0 (probe_fence_from_another_process path))
+
+let test_shared_range_and_copies () =
+  with_store @@ fun ~clock:_ ~root ~make:_ ->
+  let module Lock = Storage_file_lock in
+  let path = Filename.concat root "range" in
+  let open_record f =
+    let fd = Unix.openfile path [ Unix.O_RDWR; Unix.O_CREAT; Unix.O_CLOEXEC ] 0o600 in
+    Fun.protect ~finally:(fun () -> Unix.close fd) (fun () -> f fd)
+  in
+  open_record @@ fun a ->
+  open_record @@ fun b ->
+  ignore (Unix.lseek a 3 Unix.SEEK_SET);
+  Lock.lock a Shared;
+  (* [a] was at offset three. A lock relative to that position would
+     wrongly allow another writer to take byte zero. *)
+  (match Unix.lockf b Unix.F_TLOCK 1 with
+   | exception Unix.Unix_error ((Unix.EAGAIN | Unix.EACCES), _, _) -> ()
+   | () -> fail "byte zero was unlocked");
+  check bool "readers coexist" true (Lock.try_lock b Shared);
+  Lock.unlock b;
+  check bool "reader excludes a second writer" false (Lock.try_lock b Exclusive);
+  ignore (Unix.lseek a 0 Unix.SEEK_SET);
+  Lock.unlock a;
+  check bool "release independent of position" true (Lock.try_lock b Exclusive);
+  let copy = Unix.dup ~cloexec:true b in
+  Unix.close copy;
+  check bool "closing a copy keeps exclusion" false (Lock.try_lock a Shared);
+  Lock.unlock b;
+  Unix.lockf a Unix.F_TLOCK 0;
+  check bool "a legacy writer excludes readers" false (Lock.try_lock b Shared);
+  check bool "a legacy writer excludes writers" false (Lock.try_lock b Exclusive)
+
+let test_early_reader () =
+  with_eio_backend (fun backend _clock ->
+    let path = Filename.concat (physical_root_of backend) "record" in
+    Out_channel.with_open_bin path (fun channel -> output_string channel "old");
+    let reader = open_in_bin path in
+    Fun.protect ~finally:(fun () -> close_in_noerr reader) @@ fun () ->
+    let read () =
+      check int "while a previous reader is open" 3 (probe_fence_from_another_process path);
+      close_in reader;
+      check int "after the previous reader closes" 3 (probe_fence_from_another_process path);
+      (match Backend.FileSystem.get backend "record" with
+       | Ok row -> check string "ordinary payload" "old" row
+       | Error e -> fail (Backend.show_error e));
+      check int "after the next reader closes" 3 (probe_fence_from_another_process path)
+    in
+    (match File_lock_eio.with_durable_lock ~lock_path:path read with
+     | Ok () -> ()
+     | Error e -> fail (File_lock_eio.durable_lock_error_to_string e));
+    check int "after release" 0 (probe_fence_from_another_process path))
+
+let test_plain_log_read_while_writing () =
+  with_eio_backend (fun backend _clock ->
+    let path = Filename.concat (physical_root_of backend) "events.jsonl" in
+    let writing, start = Eio.Promise.create () in
+    let finish = Semaphore.Binary.make false in
+    let prepare ~path:_ fd bytes pos len =
+      if not (Eio.Promise.is_resolved writing) then begin
+        Eio.Promise.resolve_ok start ();
+        Semaphore.Binary.acquire finish
+      end;
+      Unix.single_write_substring fd bytes pos len
+    in
+    let append () =
+      try Fs_compat.append_jsonl_rows_locked path "1\n" with exn ->
+        if not (Eio.Promise.is_resolved writing) then Eio.Promise.resolve_error start exn;
+        raise exn
+    in
+    let read () =
+      Fun.protect ~finally:(fun () -> Semaphore.Binary.release finish) @@ fun () ->
+      Eio.Promise.await_exn writing;
+      check int "before ordinary read" 3 (probe_fence_from_another_process path);
+      (match Backend.FileSystem.get backend "events.jsonl" with
+       | Ok _ -> ()
+       | Error e -> fail (Backend.show_error e));
+      check int "after ordinary read" 3 (probe_fence_from_another_process path)
+    in
+    Fs_compat.with_locked_jsonl_write_for_testing ~prepare (fun () -> Eio.Fiber.both append read);
+    check int "after append" 0 (probe_fence_from_another_process path))
+
+(* Backends for one directory spelled three ways: its own path, a link to
+   it, and a path through [..]. [make path] builds a backend on [path]. *)
+let with_eio_alias_backends f =
+  with_store @@ fun ~clock ~root ~make ->
+  let link = root ^ ".link" in
+  Unix.symlink root link;
+  let sub = Filename.concat root "sub" in
+  Unix.mkdir sub 0o700;
+  f ~backend:(make root) ~via_link:(make link)
+    ~via_dotdot:(make (Filename.concat sub "..")) clock
 
 (* A fence named from the base path as written would give one directory
    three fences here. Named from the physical root, all three spellings
    share one root, and so one fence file and one process-wide mutex. *)
 let test_alias_backends_share_root_and_fence () =
   with_eio_alias_backends (fun ~backend ~via_link ~via_dotdot _clock ->
-    let key = make_unique_key "lease_alias" in
+    let key = "lease_alias" in
     check string "a link reaches the same physical root"
       (physical_root_of backend) (physical_root_of via_link);
     check string "a path through .. reaches the same physical root"
@@ -437,7 +489,7 @@ let test_alias_backends_share_root_and_fence () =
    process must find the fence held for as long as A is inside it. *)
 let test_alias_backend_waits_on_the_same_fence () =
   with_eio_alias_backends (fun ~backend ~via_link ~via_dotdot:_ clock ->
-    let key = make_unique_key "lease_alias_race" in
+    let key = "lease_alias_race" in
     let fence_path = fence_path_of via_link key in
     let probe_while_held = ref (-1) in
     check_takeover_waits ~backend ~rival:via_link ~clock ~key
@@ -452,7 +504,7 @@ let test_alias_backend_waits_on_the_same_fence () =
    leave B's lease in place. *)
 let test_release_and_extend_after_takeover_keep_new_holder () =
   with_eio_backend (fun backend clock ->
-    let key = make_unique_key "lease_late" in
+    let key = "lease_late" in
     acquire_expired backend clock ~key ~owner:"holder-a";
     acquire_ok backend ~key ~owner:"holder-b" ~ttl_seconds:60;
     (match
@@ -486,6 +538,12 @@ let () =
       ];
       "metadata", [
         test_case "lock_info json roundtrip" `Quick test_lock_info_roundtrip;
+      ];
+      "record owners", [
+        test_case "shared locks, offsets and copies" `Quick test_shared_range_and_copies;
+        test_case "independent close through a link" `Quick test_lease_exclusion_survives_other_readers;
+        test_case "readers opened before and after acquisition" `Quick test_early_reader;
+        test_case "ordinary read during an append" `Quick test_plain_log_read_while_writing;
       ];
       "lease fence", [
         test_case "nonwaiting acquire returns while fence is held" `Quick

@@ -64,13 +64,9 @@ let with_private_jsonl_snapshot_guard_with_io_for_testing ~io path ~expected ~f 
 let append_with_dependency ~io ~dependency_io path ~expected
     ~dependency_path ~dependency suffix =
   with_guard ~io path ~expected ~f:(fun ~dir ~path ~lock_identity ->
-    (* The dependency guard takes this process's path mutex and a second
-       descriptor on its stable lock. When both names reach the lock held
-       here, the mutex is re-locked by its owner, or closing the second
-       descriptor drops the POSIX lock of the first. Compare the held
-       descriptor with the entry the dependency would open, by [lstat]: opening
-       it to [fstat] would itself be that second descriptor. A missing entry
-       cannot be the held lock. *)
+    (* A dependency naming this same lock would wait for the parent to
+       release its path mutex or descriptor lock. Detect the cycle before
+       attempting admission. *)
     match private_jsonl_capture Inspect_stable_lock (fun () ->
       match Unix.lstat (private_jsonl_requested_lock_path dependency_path) with
       | stats -> Some stats

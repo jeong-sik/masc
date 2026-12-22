@@ -1,18 +1,11 @@
-(** File_lock_eio — cooperative per-key locking via [Eio.Mutex] + [flock].
+(** File_lock_eio — per-key mutexes and descriptor-owned file locks.
 
-    Two-layer locking for local filesystem paths:
-
-    + {b Eio.Mutex} (cooperative) — prevents blocking the Eio fiber
-      scheduler; serialises fibers within the process so most contention
-      is resolved cooperatively.
-    + {b Unix.lockf F_TLOCK} (non-blocking) — preserves cross-process
-      safety; acquired after the Eio.Mutex. If another process holds
-      the flock the caller yields and retries.
+    {!Cross_context_mutex} serialises fibers, threads and domains for the
+    same key. After local admission, {!Storage_file_lock.try_lock} checks
+    the file lock without waiting. Fibers yield between attempts.
 
     Distributed backend paths (non-local keys in
     [workspace_utils_ops.ml]) are not affected. *)
-
-(** {1 Tuning constants} *)
 
 (** {1 Low-level flock helpers}
 
@@ -47,7 +40,7 @@ type durable_lock_error =
 
 val durable_lock_error_to_string : durable_lock_error -> string
 
-(** Non-blocking [F_TLOCK] with retry. On success returns the open
+(** Non-blocking exclusive lock with retry. On success returns the open
     file descriptor holding the lock. On timeout closes the fd and
     raises {!Flock_timeout}. [clock] is accepted but ignored in this
     variant (systhread-friendly). *)
@@ -105,9 +98,9 @@ val try_with_mutex : string -> (unit -> 'a) -> 'a option
     after admission the body runs with cancellation deferred through release. *)
 
 (** [with_lock ?clock path f] runs [f] while holding both the
-    cooperative cross-context mutex and an OS-level flock on the canonical
+    cooperative cross-context mutex and a descriptor-owned lock on the canonical
     parent's [<basename>.lock] sidecar (leaf symlinks are not dereferenced and
-    lock their own [<leaf>.lock] sidecar). The flock uses non-blocking F_TLOCK
+    lock their own [<leaf>.lock] sidecar). The file lock uses non-blocking
     retries — max 200 attempts, ~2s total with default sleeps. A symbolic
     link to a regular file at the sidecar path is rejected with [ELOOP].
     The sidecar opens in nonblocking mode to avoid waiting for a FIFO
@@ -207,6 +200,7 @@ module For_testing : sig
       Normalizes [lock_path] with the same parent-directory canonicalization as
       {!with_lock}, {!with_mutex}, and {!with_durable_lock}, so callers may pass
       either raw or canonical paths. *)
+
   val with_durable_lock_observed_with_release_failure :
     release_failure:durable_lock_error ->
     lock_path:string ->
@@ -225,7 +219,7 @@ end
     completes — once per lock acquisition invocation, with
     [outcome] = ["acquired"] or ["timeout"].
 
-    [retries] is the number of failed [F_TLOCK] attempts before the
+    [retries] is the number of failed lock attempts before the
     final outcome (0 = succeeded on the first attempt).  [elapsed_s]
     is the wall-clock time spent in the retry loop excluding [openfile].
 

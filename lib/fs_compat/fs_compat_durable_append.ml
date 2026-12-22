@@ -128,17 +128,8 @@ let fsync_parent_directory dir =
     (fun () -> Unix.fsync fd)
 ;;
 
-let rec lock_whole_file fd =
-  match Unix.lockf fd Unix.F_LOCK 0 with
-  | () -> ()
-  | exception Unix.Unix_error (Unix.EINTR, _, _) -> lock_whole_file fd
-;;
-
-let rec lock_whole_file_shared fd =
-  match Unix.lockf fd Unix.F_RLOCK 0 with
-  | () -> ()
-  | exception Unix.Unix_error (Unix.EINTR, _, _) -> lock_whole_file_shared fd
-;;
+let lock_whole_file fd = Storage_file_lock.lock fd Exclusive
+let lock_whole_file_shared fd = Storage_file_lock.lock fd Shared
 
 type capability_append_operation_failure =
   { exception_ : exn

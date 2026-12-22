@@ -1,11 +1,11 @@
-(** File_lock_eio — Cooperative per-key locking via Cross_context_mutex + flock.
+(** File_lock_eio — Cooperative per-key locking via Cross_context_mutex and descriptor locks.
 
     Two-layer locking for local filesystem paths:
     1. {!Cross_context_mutex} — serializes Eio fibers, system threads and
        Domains without blocking the Eio scheduler
-    2. Unix.lockf F_TLOCK (non-blocking) — preserves cross-process safety
+    2. Storage_file_lock.try_lock — preserves cross-process safety
 
-    Layer 1 resolves most contention inside the process. The flock is
+    Layer 1 resolves most contention inside the process. The file lock is
     acquired non-blocking after it; if another process holds it, we yield
     and retry.
 
@@ -62,7 +62,7 @@ let durable_lock_error_to_string error =
     startup ([lib/workspace.ml]) to a Otel_metric_store counter + histogram so
     lock-contention spikes become visible without scraping logs.
 
-    [retries] is the number of failed [F_TLOCK] attempts before the
+    [retries] is the number of failed lock attempts before the
     final outcome (0 means the first attempt succeeded).  [elapsed_s]
     is the wall-clock time spent inside [acquire_flock_retry*]
     excluding [openfile].  [outcome] is ["acquired"] or ["timeout"].
@@ -187,15 +187,9 @@ let rec openfile_no_eintr path mode perm =
   try Unix.openfile path mode perm with
   | Unix.Unix_error (Unix.EINTR, _, _) -> openfile_no_eintr path mode perm
 
-let rec try_tlock_no_eintr fd =
-  try
-    Unix.lockf fd Unix.F_TLOCK 0;
-    true
-  with
-  | Unix.Unix_error (Unix.EINTR, _, _) -> try_tlock_no_eintr fd
-  | Unix.Unix_error ((Unix.EAGAIN | Unix.EACCES), _, _) -> false
+let try_exclusive fd = Storage_file_lock.try_lock fd Exclusive
 
-(** Acquire a non-blocking Unix file lock (F_TLOCK) with retry.
+(** Acquire a non-blocking exclusive file lock with retry.
     This is the blocking variant for callers that already run in a systhread
     (for example backend and Hebbian file I/O paths). On success, returns the
     open file descriptor with the lock held. On timeout, closes the fd and
@@ -211,7 +205,7 @@ let acquire_flock_retry ?clock:(_clock = None) ~lock_path ~mode ~perm
       raise (Flock_timeout { caller; path = lock_path; attempts = max_attempts })
     end
     else
-      let success = try_tlock_no_eintr fd in
+      let success = try_exclusive fd in
       if success then begin
         observe_lock_attempt ~caller
           ~retries:(max_attempts - attempts) ~started_at ~outcome:"acquired";
@@ -228,7 +222,7 @@ let acquire_flock_retry ?clock:(_clock = None) ~lock_path ~mode ~perm
     raise exn
 
 (** Fiber-friendly wrapper around [acquire_flock_retry].
-    Runs non-blocking [F_TLOCK] directly without dispatching to [run_in_systhread]
+    Runs the non-blocking operation directly without dispatching to [run_in_systhread]
     while holding an in-process mutex (avoiding systhread-pool starvation).
     Retry sleep yields to the Eio scheduler when a clock is available. *)
 let acquire_flock_retry_cooperative ?clock ~lock_path ~mode ~perm
@@ -242,7 +236,7 @@ let acquire_flock_retry_cooperative ?clock ~lock_path ~mode ~perm
       raise (Flock_timeout { caller; path = lock_path; attempts = max_attempts })
     end
     else
-      let success = try_tlock_no_eintr fd in
+      let success = try_exclusive fd in
       if success then begin
         observe_lock_attempt ~caller
           ~retries:(max_attempts - attempts) ~started_at ~outcome:"acquired";
@@ -262,15 +256,12 @@ let acquire_flock_retry_cooperative ?clock ~lock_path ~mode ~perm
   in
   try acquire max_attempts
   with exn ->  (* re-raises below *)
-    (* Lock was NOT acquired along this exception path: do not call F_ULOCK,
-       which in POSIX releases any lock held by another descriptor on the same
-       inode within this process. *)
     let bt = Printexc.get_raw_backtrace () in
     (try Unix.close fd with Unix.Unix_error _ -> ());
     Printexc.raise_with_backtrace exn bt
 
 let release_flock_fd fd =
-  (try Unix.lockf fd Unix.F_ULOCK 0 with Unix.Unix_error _ -> ());
+  (try Storage_file_lock.unlock fd with Unix.Unix_error _ -> ());
   Unix.close fd
 
 let locked_fd_is_current ~lock_path fd =
@@ -352,7 +343,7 @@ let lock_suffix = Fs_compat.lock_suffix
 let lock_file_path = Storage_lock_path.sidecar
 
 (** Run [f] while holding both the per-path {!Cross_context_mutex} and an
-    OS-level flock on [path].lock. The flock uses non-blocking F_TLOCK
+    OS lock on [path].lock. The lock uses non-blocking
     retries; sleep/yield stays scheduler-friendly whether or not a clock
     is provided. Max 200 attempts (~2s with sleeps). *)
 let with_lock_canonical ?clock canonical f =
@@ -384,7 +375,7 @@ let close_fd_result fd =
 let release_durable_fd_result fd =
   let unlock =
     try
-      Unix.lockf fd Unix.F_ULOCK 0;
+      Storage_file_lock.unlock fd;
       Ok ()
     with
     | Unix.Unix_error (error, operation, argument) ->
@@ -454,16 +445,12 @@ let open_durable_lock_file ~execution_context lock_path =
   Atomic.set opened_fd None;
   result
 
-(* One non-blocking attempt at the process lock: [Ok false] when another
-   process holds it. *)
-let rec try_process_lock fd ~process_lock_held =
+let try_process_lock fd ~process_lock_held =
   try
-    Unix.lockf fd Unix.F_TLOCK 0;
-    Atomic.set process_lock_held true;
-    Ok true
+    let acquired = try_exclusive fd in
+    if acquired then Atomic.set process_lock_held true;
+    Ok acquired
   with
-  | Unix.Unix_error (Unix.EINTR, _, _) -> try_process_lock fd ~process_lock_held
-  | Unix.Unix_error ((Unix.EAGAIN | Unix.EACCES), _, _) -> Ok false
   | Unix.Unix_error (error, operation, argument) ->
     Error (unix_failure (error, operation, argument))
 
@@ -503,8 +490,8 @@ let acquire_durable_flock ~execution_context lock_path =
             ~started_at ~outcome:"acquired";
           Ok ()
         | Ok false ->
-          (* POSIX record locks expose no readiness source to Eio. Pace unbounded
-             cancellable F_TLOCK retries with [retry_sleep_sec] on Eio Unix (falling
+          (* Record locks expose no readiness source to Eio. Pace unbounded
+             cancellable retries with [retry_sleep_sec] on Eio Unix (falling
              back to [Fiber.yield] on non-Unix mock schedulers) so cross-process
              contention never spins a domain at 100% CPU while imposing no attempt
              cap or wall-clock timeout. *)
@@ -519,17 +506,13 @@ let acquire_durable_flock ~execution_context lock_path =
           Eio.Fiber.check ();
           acquire_eio 0
         | Eio_guard.Non_eio ->
-          let rec lock_no_eintr () =
-            try
-              Unix.lockf fd Unix.F_LOCK 0;
-              Atomic.set process_lock_held true;
-              Ok ()
-            with
-            | Unix.Unix_error (Unix.EINTR, _, _) -> lock_no_eintr ()
-            | Unix.Unix_error (error, operation, argument) ->
-              Error (unix_failure (error, operation, argument))
-          in
-          lock_no_eintr ()
+          (try
+             Storage_file_lock.lock fd Exclusive;
+             Atomic.set process_lock_held true;
+             Ok ()
+           with
+           | Unix.Unix_error (error, operation, argument) ->
+               Error (unix_failure (error, operation, argument)))
       in
       let acquired =
         match acquire () with

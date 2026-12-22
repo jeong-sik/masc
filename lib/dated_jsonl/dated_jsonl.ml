@@ -2805,20 +2805,7 @@ let iter_committed_range_entries_result t ~since ~until f =
   iter_selected_range t ~since ~until ~incomplete_tail:Report_incomplete_line f
 ;;
 
-let rec shared_file_lock fd =
-  match Unix.lockf fd Unix.F_RLOCK 0 with
-  | () -> ()
-  | exception Unix.Unix_error (Unix.EINTR, _, _) -> shared_file_lock fd
-;;
-
 let settled_lock_probe = Atomic.make None
-let rec observe_shared_lock fd contended =
-  match Unix.lockf fd Unix.F_TRLOCK 0 with
-  | () -> ()
-  | exception Unix.Unix_error ((Unix.EACCES | Unix.EAGAIN),_,_) ->
-      contended (); shared_file_lock fd
-  | exception Unix.Unix_error (Unix.EINTR,_,_) -> observe_shared_lock fd contended
-;;
 
 let inspect_settled_descriptor path channel =
   let fd = Unix.descr_of_in_channel channel in
@@ -2826,11 +2813,17 @@ let inspect_settled_descriptor path channel =
     | Some (target,contended,acquired) when String.equal target path -> Some (contended,acquired)
     | Some _ | None -> None in
   try
-    (match probe with Some (contended,_) -> observe_shared_lock fd contended | None -> shared_file_lock fd);
+    (match probe with
+     | Some (contended, _) ->
+         if not (Storage_file_lock.try_lock fd Shared) then begin
+           contended ();
+           Storage_file_lock.lock fd Shared
+         end
+     | None -> Storage_file_lock.lock fd Shared);
     (* The path opener already holds the in-process append mutex. The shared
        descriptor lock synchronizes with other processes. Once this extent
        is captured, later appends can write and roll back only beyond it. *)
-    Ok (Fun.protect ~finally:(fun () -> Unix.lockf fd Unix.F_ULOCK 0)
+    Ok (Fun.protect ~finally:(fun () -> Storage_file_lock.unlock fd)
           (fun () ->
              Option.iter (fun (_,acquired) -> acquired ()) probe;
              Unix.fstat fd))

@@ -698,15 +698,10 @@ let private_jsonl_validate_open_binding ~operation ~path fd =
     private_jsonl_validate_unique_regular_binding ~path ~path_stats ~fd_stats
 ;;
 
-let rec try_lock_whole_file fd =
-  match Unix.lockf fd Unix.F_TLOCK 0 with
-  | () -> true
-  | exception Unix.Unix_error (Unix.EINTR, _, _) -> try_lock_whole_file fd
-  | exception Unix.Unix_error ((Unix.EACCES | Unix.EAGAIN), _, _) -> false
-;;
+let try_lock_whole_file fd = Storage_file_lock.try_lock fd Exclusive
 
-(* The caller owns the canonical data-path mutex. Keep every independent
-   admission descriptor closed before this process-scoped POSIX lock opens. *)
+(* The caller owns the canonical data-path mutex. The stable descriptor
+   keeps the file lock until the transaction closes it. *)
 let private_jsonl_with_stable_lock_fd_under_mutex ?wait_and_revalidate ~io ~success ~dir ~path f =
   let lock_path = private_jsonl_lock_path path in
   match private_jsonl_open_stable_lock lock_path with
@@ -838,8 +833,8 @@ let unlink_private_jsonl_stable_lock_if_unheld ~data_path ~target_absent =
   then Private_jsonl_stale_lock_kept_target_present
   else
     (* Acquire the exact in-process canonical data-path mutex that
-       [with_private_jsonl_stable_lock*] holds, so we never open/close/unlock
-       a POSIX [lockf] descriptor while a same-process fiber owns it. *)
+       [with_private_jsonl_stable_lock*] holds. A busy path means a local
+       caller may already be opening or validating the stable lock. *)
     match
       try_with_append_path_mutex data_path (fun () ->
         if not (target_absent ())
@@ -870,7 +865,7 @@ let unlink_private_jsonl_stable_lock_if_unheld ~data_path ~target_absent =
                Fun.protect
                  ~finally:(fun () ->
                    if !lock_held
-                   then (try Unix.lockf fd Unix.F_ULOCK 0 with Unix.Unix_error _ -> ());
+                   then (try Storage_file_lock.unlock fd with Unix.Unix_error _ -> ());
                    try Unix.close fd with Unix.Unix_error _ -> ())
                  (fun () ->
                     match Unix.fstat fd with

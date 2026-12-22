@@ -20,3 +20,6 @@ module Writes = Addon_records_writes
 module Log = Addon_records_log
 module Blobs = Addon_records_blobs
 module Pages = Addon_records_pages
+
+val traverse : ('a -> ('b, 'e) result) -> 'a list -> ('b list, 'e) result
+(** Read items in order and stop at the first error. *)

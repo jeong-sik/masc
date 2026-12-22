@@ -29,10 +29,6 @@ let all read items =
     | item :: rest -> let* item = read item in go (item :: done_) rest in
   go [] items
 
-let rec last = function [] -> None | [ only ] -> Some only | _ :: rest -> last rest
-
-(* -- The binding. -- *)
-
 let invalid_binding text = Error (`Invalid_binding text)
 
 let language_of_binding binding =
@@ -48,84 +44,12 @@ let no_sources binding =
   | Some (`List (_ :: _) | `Assoc _ | `Bool _ | `Float _ | `Int _ | `Intlit _ | `Null | `String _), _ | None, _ ->
     invalid_binding "binding.sources must be empty: this package reads binding.records and follows no lesson"
 
-(* -- Compose. -- *)
-
-(* Whether a compose asks for this answered question's grade again: after a
-   final failure, or when a written answer has no grading at all. *)
-let needs_grade grading response =
-  match last grading with
-  | Some (Event.Grade_failed _) -> true
-  | Some (Event.Grade_requested _ | Event.Judged _ | Event.Disputed _) -> false
-  | None -> (match response with Response.Wrote _ -> true | Response.Chose _ | Response.Skipped -> false)
-
-let response (answer : Event.Answer_received.t) question_id =
-  match Grading.response_to answer question_id with
-  | Some response -> Ok response
-  | None -> Error (`Log_error (Printf.sprintf "the answer to %s gives no response to %s" answer.ask_id question_id))
-
-let grade_again store (session : Session.t) =
-  match session.state with
-  | Session.Answered answer ->
-    let* events = all (fun (posed : Event.Posed.t) ->
-        let* response = response answer posed.question_id in
-        if needs_grade (Session.grading_of session posed.question_id) response then
-          Store.request_grade store session posed response ~dispute:None
-        else Ok []) session.posed in
-    Ok (List.concat events)
-  | Session.Writing | Session.Asked | Session.Failed _ | Session.Superseded _ -> Ok []
-
 let compose store ~action_request_id ~questions ~binding ~opened_at =
   let* grants = Grant.of_binding binding in
   let* language = language_of_binding binding in
-  let session_id = Bodies.session_id_of action_request_id in
-  let* sessions = sessions store in
-  if List.exists (fun (session : Session.t) -> String.equal session.session_id session_id) sessions then Ok session_id
-  else
-    (* A grade that ended in a final failure is asked again here, once per
-       compose (§6.2), and so is a written answer that has no grading. *)
-    let* again = all (grade_again store) sessions in
-    let opened = Event.Session_opened { session_id; action_request_id; questions; grants; language; opened_at } in
-    let* () = Store.append store (opened :: List.concat again) in
-    Ok session_id
+  Operator_quiz_actions.compose store ~action_request_id ~questions ~grants ~language ~opened_at
 
-(* -- Dispute. -- *)
-
-(* The grade request a dispute action was written with. *)
-let rec written_with action_request_id = function
-  | Event.Disputed disputed :: rest when String.equal disputed.action_request_id action_request_id ->
-    Some (match rest with
-      | Event.Grade_requested requested :: _ -> Ok requested.request_id
-      | (Event.Judged _ | Event.Grade_failed _ | Event.Disputed _) :: _ | [] ->
-        Error (`Log_error (Printf.sprintf "dispute %s has no grade request after it" action_request_id)))
-  | (Event.Disputed _ | Event.Grade_requested _ | Event.Judged _ | Event.Grade_failed _) :: rest ->
-    written_with action_request_id rest
-  | [] -> None
-
-let dispute store ~action_request_id ~ask_id ~question_id ~note =
-  let* sessions = sessions store in
-  match List.find_map (fun (session : Session.t) -> written_with action_request_id session.grading) sessions with
-  | Some request_id -> request_id
-  | None ->
-    let refused text = Error (`Dispute_refused text) in
-    let not_answered = Printf.sprintf "%s/%s is not an answered question of this package" ask_id question_id in
-    if Json.is_blank note then refused "a dispute says what is wrong with the grade"
-    else
-      (* An ask belongs to one session (the log refuses a second). *)
-      match List.find_opt (fun session -> Session.ask_id session = Some ask_id) sessions with
-      | None -> refused not_answered
-      | Some session ->
-        (match Session.dispute_standing session question_id with
-         | Session.Not_answered -> refused not_answered
-         | Session.Grade_waiting _ -> refused (Printf.sprintf "a grade request for %s/%s is still waiting" ask_id question_id)
-         | Session.Disputable { posed; answer } ->
-           let* response = response answer question_id in
-           let* prior = Grading.verdict posed response (Session.judgments_of session question_id) in
-           let* records = Store.record_texts store sessions posed.sources in
-           let disputed = Event.Grading (Event.Disputed { ask_id; question_id; note; action_request_id }) in
-           let* requested = Store.request_grade store session posed response
-               ~dispute:(Some { Bodies.note; prior; records }) in
-           let* () = Store.append store (disputed :: requested) in
-           Ok (Bodies.grade_request_id session posed))
+let dispute = Operator_quiz_actions.dispute
 
 (* -- Consuming results. -- *)
 

@@ -56,7 +56,9 @@ val compose :
 (** Opens the session of one compose action and names it; the same action
     again names the same session and writes nothing. The opening carries
     the grade requests of every written answer whose grading ended in a
-    final failure or never started, once per compose. *)
+    final failure or never started, once per compose. If a recovered
+    opening is missing one of those requests, replay returns a log error
+    without appending anything. *)
 
 val dispute :
   t -> action_request_id:string -> ask_id:string -> question_id:string -> note:string ->
@@ -65,7 +67,8 @@ val dispute :
     line and a new grade request with the note, the verdict it disputes and
     the records this package read for each source, in one write. Names the
     grade request. The same action again writes nothing and names the same
-    request. Refused before anything is written: a blank note, a question
+    request if its two lines are complete and agree with the action.
+    Refused before anything is written: a blank note, a question
     no answered ask of this package posed, and one whose grade request
     still waits. *)
 

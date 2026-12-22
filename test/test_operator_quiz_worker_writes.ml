@@ -57,6 +57,97 @@ let failed_dispute_body state =
     check_int "a grade request was renamed" (Array.length kept + 1) (Array.length (Sys.readdir requests_dir));
     check_int "no grade was published" 0 (List.length (requests worker)))
 
+let retry_worker state path =
+  let failed = Unix.stat (Filename.concat state path) in
+  let fsync fd =
+    let actual = Unix.fstat fd in
+    if (failed.st_dev, failed.st_ino) = (actual.st_dev, actual.st_ino)
+    then raise (Unix.Unix_error (Unix.EIO, "fsync", ""));
+    Unix.fsync fd in
+  let worker = start ~fsync state in
+  ignore (observe worker);
+  worker
+
+let recovered_log_entry state =
+  with_fault Parent state (fun worker -> unknown "first" (compose worker "first"));
+  let second = retry_worker state "operator-quiz" in
+  unknown "second" (compose second "second")
+
+let recovered_session state =
+  with_fault File state (fun worker -> unknown "first" (compose worker "first"));
+  let again = retry_worker state "operator-quiz/log.jsonl" in
+  unknown "first" (compose again "first");
+  let ready = start state in
+  ignore (observe ready);
+  check_string "can resume" "confirmed" (str (get "status" (compose ready "first")));
+  check_int "only one session" 1 (log_events (quiz state))
+
+let appeal worker id ask_id =
+  act worker id [ "kind", `String "dispute"; "ask_id", `String ask_id;
+                  "question_id", `String "q1"; "note", `String "look again" ]
+
+let reuse_grade_body state =
+  let module H = Operator_quiz_fake_host in
+  let quiz = H.quiz state in
+  let session = H.asked quiz [ first_quote ] in
+  H.answer quiz session [ Q.Parts.Response.Chose [ "a" ] ];
+  let ask = ask_id quiz session in
+  let initial = log_events quiz in
+  with_fault Parent state (fun worker -> unknown "first" (appeal worker "first" ask));
+  let again = retry_worker state "operator-quiz/requests" in
+  unknown "retry" (appeal again "retry" ask);
+  check_int "do not publish a reference to an unsynced body" initial (log_events quiz);
+  let ready = start state in
+  ignore (observe ready);
+  check_string "published after recovery" "confirmed" (str (get "status" (appeal ready "next" ask)));
+  ignore (one "one grade" (requests ready))
+
+let interrupted_dispute ~retry_other state =
+  let module H = Operator_quiz_fake_host in
+  let quiz = H.quiz state in
+  let session = H.asked quiz ~questions:2 [ first_quote; (fun p -> draft (material p 1) "keepers") ] in
+  H.answer quiz session Q.Parts.Response.[ Chose [ "a" ]; Wrote "they choose" ];
+  quiz.host.grade <- status "invalid_output";
+  run quiz.host quiz.flow;
+  let ask_id = ask_id quiz session in
+  (* Only the first line of a dispute batch reached disk. A later
+     compose can request another question in this same session. *)
+  let first = Q.Event.Disputed { ask_id; question_id = "q1"; note = "look again"; action_request_id = "d-1" } in
+  (match Q.Log.append (Q.Log.create state) [ Q.Event.Grading first ] with
+   | Ok () -> ()
+   | Error error -> Alcotest.fail (Addon_records.Errors.message error));
+  if retry_other then ignore (H.compose ~action:"second" ~opened_at:12. quiz);
+  let worker = start state in
+  ignore (observe worker);
+  let before = log_events quiz in
+  unknown "d-1" (appeal worker "d-1" ask_id);
+  check_int "no duplicate dispute" before (log_events quiz)
+
+let recovered_regrade ~complete state =
+  let module H = Operator_quiz_fake_host in
+  let quiz = H.quiz state in
+  let session = H.asked quiz [ first_quote ] in
+  H.answer quiz session [ Q.Parts.Response.Wrote "facts" ];
+  quiz.host.grade <- status "invalid_output";
+  run quiz.host quiz.flow;
+  let before = log_events quiz in
+  let id = H.compose ~action:"again" quiz in
+  check_int "opening and grade" (before + 2) (log_events quiz);
+  if not complete then begin
+    let path = Flow.log_path quiz.flow in
+    let lines = In_channel.with_open_bin path In_channel.input_lines in
+    write_file path (String.concat "\n" (List.take (before + 1) lines) ^ "\n")
+  end;
+  let worker = start state in
+  ignore (observe worker);
+  let count = log_events quiz in
+  let replay = compose worker "again" in
+  if complete then begin
+    check_string "the complete batch can be confirmed" "confirmed" (str (get "status" replay));
+    check_string "session" id (str (get "session_id" (get "result" replay)))
+  end else unknown "again" replay;
+  check_int "recovery appends nothing" count (log_events quiz)
+
 let () =
   let case name test = Alcotest.test_case name `Quick (with_dir test) in
   Alcotest.run "operator_quiz_worker_writes"
@@ -64,4 +155,13 @@ let () =
         case "compose file sync" (failed_compose File);
         case "compose directory sync" (failed_compose Parent);
         case "dispute body directory sync before log append" failed_dispute_body;
+      ];
+      "recovery", [
+        case "reopened log directory still refuses sync" recovered_log_entry;
+        case "a visible session may still be unsynced" recovered_session;
+        case "an existing body needs a durable entry" reuse_grade_body;
+        case "complete regrade on compose" (recovered_regrade ~complete:true);
+        case "missing regrade after a session opened" (recovered_regrade ~complete:false);
+        case "a lone dispute line" (interrupted_dispute ~retry_other:false);
+        case "another question follows a torn dispute" (interrupted_dispute ~retry_other:true);
       ] ]

@@ -22,6 +22,12 @@ val fits : t -> Yojson.Safe.t -> bool
 val events : t -> (Event.t list, [> error ]) result
 (** Every event of the log, oldest first. *)
 
+val snapshot : t -> (Event.t list * Session.t list, [> error ]) result
+(** The original event order and the sessions folded from the same read. *)
+
+val confirm : t -> (unit, [> error ]) result
+(** Re-establish durability before answering an action from the log. *)
+
 val sessions : t -> (Session.t list, [> error ]) result
 (** The fold of the log, redone only when the log grew. *)
 

@@ -79,6 +79,8 @@ type installation_error =
   | Not_installed of { folder : string }
   | Differs of { folder : string; detail : string }
       (** The folder exists and holds other files or other bytes. *)
+  | Unverified of { folder : string; detail : string }
+      (** I/O or a concurrent edit prevented a comparison. *)
   | Carried_package_invalid of string
       (** This binary's own copy has no usable revision. *)
 

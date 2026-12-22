@@ -126,7 +126,7 @@ let host_packages_are_written_only_when_asked () = with_workspace (fun ~base_pat
       check bool (Carried.name id ^ " folder is not written") true
         (match Carried.installed_manifest ~packages id with
          | Error (Carried.Not_installed _) -> true
-         | Ok _ | Error (Carried.Differs _ | Carried.Carried_package_invalid _) -> false))
+         | Ok _ | Error (Carried.Differs _ | Carried.Unverified _ | Carried.Carried_package_invalid _) -> false))
     on_request;
   let builds_before = builds state in
   let written = reports ~host_packages:Setup.Write_host_packages ~base_path ~docker () in

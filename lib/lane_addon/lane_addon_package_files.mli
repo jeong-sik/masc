@@ -15,7 +15,9 @@ val alias : path:string -> resolved:string -> t
 (** Bind a workspace-checked path spelling to its approved physical file.
     Do not reopen the original name for contents. *)
 
-val verify_tree : path:string -> (string * string) list -> (t list, string) result
+type tree_error = Differs of string | Unreadable of string
+
+val verify_tree : path:string -> (string * string) list -> (t list, tree_error) result
 (** Compare an installed tree with the expected relative paths and contents
     under one open directory. No child may be a link or a special file.
     Returns the evidence for the caller to revalidate with {!current}. *)

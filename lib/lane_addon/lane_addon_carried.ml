@@ -127,6 +127,7 @@ let folder ~packages id =
 type installation_error =
   | Not_installed of { folder : string }
   | Differs of { folder : string; detail : string }
+  | Unverified of { folder : string; detail : string }
   | Carried_package_invalid of string
 
 module Files = Lane_addon_package_files
@@ -144,16 +145,18 @@ let io_detail = function
 let inspect folder id =
   match Unix.lstat folder with
   | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Error (Not_installed {folder})
-  | exception (Unix.Unix_error _ as exn) -> Error (Differs {folder; detail = io_detail exn})
+  | exception (Unix.Unix_error _ as exn) -> Error (Unverified {folder; detail = io_detail exn})
   | stat when stat.st_kind <> Unix.S_DIR ->
       Error (Differs {folder; detail = folder ^ " is not a directory"})
   | _ ->
       let expected = List.map (fun file -> file.path, file.contents) (package_files id) in
       let* inputs = Files.verify_tree ~path:folder expected
-        |> Result.map_error (fun detail -> Differs {folder; detail}) in
+        |> Result.map_error (function
+          | Files.Differs detail -> Differs {folder; detail}
+          | Files.Unreadable detail -> Unverified {folder; detail}) in
       if Files.current inputs then
         Ok {manifest_path = Filename.concat folder (manifest_name id); inputs}
-      else Error (Differs {folder; detail = "package changed while reading"})
+      else Error (Unverified {folder; detail = "package changed while reading"})
 
 let installed_cache_max_entries = 16
 let installed_cache_mu = Stdlib.Mutex.create ()
@@ -192,13 +195,19 @@ let installation_error_to_string id = function
       (name id) folder (setup_command id)
   | Differs { folder; detail } ->
     Printf.sprintf "%s is not the %s package this server carries: %s" folder (name id) detail
+  | Unverified {folder; detail} ->
+    Printf.sprintf "cannot confirm the installed %s package in %s: %s" (name id) folder detail
   | Carried_package_invalid detail ->
     Printf.sprintf "the %s package this server carries has no usable revision: %s" (name id) detail
 
 let observe_manifest ~packages id =
   let* installed = observe_installed ~packages id
-    |> Result.map_error (fun detail ->
-        Lane_addon_manifest.Invalid_manifest (installation_error_to_string id detail)) in
+    |> Result.map_error (fun error ->
+        let detail = installation_error_to_string id error in
+        match error with
+        | Unverified _ -> Lane_addon_manifest.Io_failure detail
+        | Not_installed _ | Differs _ | Carried_package_invalid _ ->
+            Lane_addon_manifest.Invalid_manifest detail) in
   Lane_addon_manifest.observe_with ~inputs:installed.inputs ~path:installed.manifest_path
 
 type folder_outcome = Written | Already_installed
@@ -263,6 +272,7 @@ let install ~packages id =
       | Error (Not_installed _) ->
           Error (Folder_unwritable {folder; reason = "it does not exist after it was written"})
       | Error (Differs {detail; _}) -> Error (Folder_differs {folder; detail})
+      | Error (Unverified {detail; _}) -> Error (Folder_unwritable {folder; reason = detail})
       | Error (Carried_package_invalid detail) -> Error (No_usable_revision detail)
       | Ok verified -> Ok (verified.manifest_path, outcome) in
     match Unix.lstat folder with

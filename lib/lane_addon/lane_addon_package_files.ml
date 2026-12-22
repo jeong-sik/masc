@@ -77,10 +77,17 @@ let memo read =
 
 let current files =
   let stat = memo Unix.lstat and resolve = memo Unix.realpath in
+  let seen = Hashtbl.create 16 in
   let matches (path, id) =
-    match id with
-    | Resolves_to target -> String.equal target (resolve path)
-    | Directory _ -> identity (stat path) = id
+    (* A shared name cannot be a physical directory for one input and
+       a symbolic link for another. Bind the kind as well as its value. *)
+    match Hashtbl.find_opt seen path with
+    | Some expected -> expected = id
+    | None ->
+        Hashtbl.add seen path id;
+        match id with
+        | Resolves_to target -> String.equal target (resolve path)
+        | Directory _ -> identity (stat path) = id
   in
   let check {path; resolved; version; parents} =
     let source = Option.value resolved ~default:path in
@@ -111,11 +118,14 @@ let tree files =
   List.fold_left (fun entries (name, bytes) ->
     add entries (String.split_on_char '/' name, bytes)) Names.empty files
 
+type tree_error = Differs of string | Unreadable of string
+exception Mismatch of string
+
 let verify_tree ~path files =
   let use fd f = Fun.protect ~finally:(fun () -> Unix.close fd) (fun () -> f fd) in
   let version = Version.version_of_stats in
   let at name prefix = if prefix = "" then name else Filename.concat prefix name in
-  let reject relative detail = raise (Sys_error (relative ^ " " ^ detail)) in
+  let reject relative detail = raise (Mismatch (relative ^ " " ^ detail)) in
   let rec walk root dir relative expected tracked =
     let remaining = ref expected in
     let entries = Chain.names dir
@@ -124,7 +134,7 @@ let verify_tree ~path files =
     let tracked = List.fold_left (fun acc name ->
       let child = at name relative in
       let entry = match Names.find_opt name !remaining with
-        | None -> raise (Sys_error ("unexpected " ^ child))
+        | None -> raise (Mismatch ("unexpected " ^ child))
         | Some entry -> entry in
       remaining := Names.remove name !remaining;
       let fd = match Chain.open_entry dir name with
@@ -151,7 +161,7 @@ let verify_tree ~path files =
       tracked entries in
     match Names.min_binding_opt !remaining with
     | None -> tracked
-    | Some (name, _) -> raise (Sys_error ("missing " ^ at name relative))
+    | Some (name, _) -> raise (Mismatch ("missing " ^ at name relative))
   in
   try
     let resolved = Unix.realpath path in
@@ -165,6 +175,8 @@ let verify_tree ~path files =
       let tracked = walk resolved fd "" expected [root; held] in
       Ok tracked)
   with
-  | End_of_file -> Error "package changed while reading"
-  | Sys_error detail | Invalid_argument detail -> Error detail
-  | Unix.Unix_error (error, call, arg) -> Error (call ^ " " ^ arg ^ ": " ^ Unix.error_message error)
+  | Mismatch detail -> Error (Differs detail)
+  | End_of_file -> Error (Unreadable "package changed while reading")
+  | Sys_error detail | Invalid_argument detail -> Error (Unreadable detail)
+  | Unix.Unix_error (error, call, arg) ->
+      Error (Unreadable (call ^ " " ^ arg ^ ": " ^ Unix.error_message error))

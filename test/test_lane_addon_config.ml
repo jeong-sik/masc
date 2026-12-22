@@ -641,6 +641,25 @@ let two_incomplete_workers_never_make_one_package () = with_directory (fun _ pac
   Unix.rmdir untracked;
   check bool "original contents restored" true (Result.is_ok (C.installed_manifest ~packages id)))
 
+let unreadable_worker_defers_reconciliation () = with_directory (fun root packages directory ->
+  let worker = place_carried packages Lane_addon_carried.Candle_appraiser in
+  let path = Filename.concat worker "server.py" in
+  write (Filename.concat directory "installed.toml")
+    "id=\"test\"\nrun_id=\"game\"\npackage=\"candle-appraiser\"\n[binding]\nsources=[]\n";
+  let snapshot () = Config.load ~packages ~workspace:root ~directory in
+  ignore (only_declaration (snapshot ()));
+  Unix.chmod path 0;
+  Fun.protect ~finally:(fun () -> Unix.chmod path 0o600) (fun () ->
+    match Unix.access path [Unix.R_OK] with
+    | () -> skip ()
+    | exception Unix.Unix_error (Unix.EACCES, _, _) ->
+        let result = snapshot () in
+        check bool "cannot confirm disappearance" false result.complete;
+        match result.issues with
+        | [{kind=Config.Unreadable; id=Some "test"; _}] -> ()
+        | _ -> fail "expected the unreadable worker to retain its declaration id");
+  ignore (only_declaration (snapshot ())))
+
 let carried_packages_are_complete_manifests () = with_directory (fun _root packages _directory ->
   check (list string) "every carried image copies the same two shared modules"
     ["exact_worker.py"; "protocol.py"]
@@ -1881,11 +1900,12 @@ let manifest_and_schema_move_together () =
       Lane_addon_manifest.load ~path:(Filename.concat packages "lane.toml")
       |> Result.map_error Lane_addon_manifest.error_to_string)) [false; true]
 
-let check_schema_group ~linked ~indirect () = with_directory (fun _root packages _other ->
+let check_schema_group ?(mixed = false) ~linked ~indirect () = with_directory (fun _root packages _other ->
   let schemas = Filename.concat packages "schemas" in
   Unix.mkdir schemas 0o700;
   let group name tag =
     let slot = Filename.concat schemas name in
+    let linked = linked && (not mixed || String.equal name "next") in
     let path = if linked then Filename.concat schemas tag else slot in
     Unix.mkdir path 0o700;
     List.iter (fun group ->
@@ -1996,7 +2016,10 @@ let search_only_parent () = with_directory (fun root packages _ ->
 
 let () = run "Lane Add-on declarative composition"
   ["configuration",
-    [test_case "two incomplete workers cannot form one installation" `Quick two_incomplete_workers_never_make_one_package;
+    [test_case "unreadable worker prevents deletion" `Quick unreadable_worker_defers_reconciliation;
+     test_case "a shared name cannot be a folder and a link" `Quick
+       (check_schema_group ~linked:true ~mixed:true ~indirect:false);
+     test_case "two incomplete workers cannot form one installation" `Quick two_incomplete_workers_never_make_one_package;
      test_case "cached package moves under a new parent" `Quick cached_package_under_new_parent;
      test_case "declaration agrees with package after replacement" `Quick declaration_moves_with_package;
      test_case "operator path changes retain the caller's scope" `Quick observed_operator_path;

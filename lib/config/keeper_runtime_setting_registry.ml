@@ -1865,7 +1865,6 @@ let all =
       ~value_kind:(Integer Number_unit.Count)
       ~consumers:
         [ "Keeper_turn_sandbox_runtime_start"
-        ; "Keeper_owned_job_backend"
         ; "Keeper_sandbox_read_backend"
         ; "Keeper_sandbox_control"
         ]
@@ -1877,7 +1876,7 @@ let all =
       ~env_name:Env_config_sandbox.Hardening.nofile_limit_env
       ~toml_key:Env_config_sandbox.Hardening.nofile_limit_toml_key
       ~value_kind:(Integer Number_unit.Count)
-      ~consumers:[ "Keeper_sandbox_runtime_setup"; "Keeper_owned_job_backend" ]
+      ~consumers:[ "Keeper_sandbox_runtime_setup" ]
       ~category:Sandbox
       "Soft and hard nofile limit inside hardened keeper containers"
   ; shipped_file_setting
@@ -1887,7 +1886,6 @@ let all =
       ~value_kind:String
       ~consumers:
         [ "Keeper_turn_sandbox_runtime_start"
-        ; "Keeper_owned_job_backend"
         ; "Keeper_sandbox_read_backend"
         ; "Keeper_sandbox_control"
         ]
@@ -1900,7 +1898,6 @@ let all =
       ~value_kind:String
       ~consumers:
         [ "Keeper_turn_sandbox_runtime_start"
-        ; "Keeper_owned_job_backend"
         ; "Keeper_sandbox_read_backend"
         ; "Keeper_sandbox_control"
         ]

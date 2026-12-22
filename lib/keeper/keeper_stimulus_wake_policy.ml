@@ -149,7 +149,7 @@ let effective_urgency (stimulus : Keeper_event_queue.stimulus) =
   | Board_signal _ | Board_routing_pending _ | Board_attention _ | Bootstrap
   | Tool_result_ready _ | Schedule_due _ | Connector_attention _
   | Hitl_resolved _ | Ask_answered _ | Task_cancelled _ | Workspace_message _
-  | Delegate_completed _ | Composition_completed _ | Owned_job_completed _ | Check_run_finished _ | Fork_completed _
+  | Delegate_completed _ | Composition_completed _ | Check_run_finished _ | Fork_completed _
   (* The cable chose the wake and the row records it. *)
   | Patchbay_event _ ->
     stimulus.urgency
@@ -170,6 +170,6 @@ let carried (stimulus : Keeper_event_queue.stimulus) =
   | Board_attention _ | Bootstrap | Tool_result_ready _
   | Schedule_due _ | Connector_attention _ | Hitl_resolved _ | Ask_answered _
   | Task_cancelled _ | Workspace_message _ | Delegate_completed _
-  | Composition_completed _ | Owned_job_completed _ | Check_run_finished _ | Fork_completed _ ->
+  | Composition_completed _ | Check_run_finished _ | Fork_completed _ ->
     false
 ;;

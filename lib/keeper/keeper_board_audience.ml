@@ -139,5 +139,5 @@ let can_project_queued_stimulus ~meta (stimulus : Keeper_event_queue.stimulus) =
   | Connector_attention _ | Hitl_resolved _ | Ask_answered _
   | Completion_authority_rejected _ | Task_outcome _ | Task_cancelled _
   | Workspace_message _ | Delegate_completed _ | Composition_completed _
-  | Tool_result_ready _ | Owned_job_completed _ | Check_run_finished _ | Fork_completed _ | Patchbay_event _ -> true
+  | Tool_result_ready _ | Check_run_finished _ | Fork_completed _ | Patchbay_event _ -> true
 ;;

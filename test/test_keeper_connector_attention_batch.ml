@@ -282,7 +282,7 @@ let connector_event_ids_of_queue queue =
        | Q.Completion_authority_rejected _
        | Q.Task_outcome _
        | Q.Task_cancelled _ | Q.Workspace_message _
-       | Q.Delegate_completed _ | Q.Composition_completed _ | Q.Tool_result_ready _ | Q.Owned_job_completed _ | Q.Check_run_finished _
+       | Q.Delegate_completed _ | Q.Composition_completed _ | Q.Tool_result_ready _ | Q.Check_run_finished _
        | Q.Fork_completed _
        | Q.Patchbay_event _ -> None)
   |> List.sort String.compare
@@ -2511,19 +2511,12 @@ let test_checkpoint_preserves_results_and_services_successors () =
     let require label = function
       | Ok value -> value | Error detail -> failf "%s: %s" label detail in
     let channel = Keeper_continuation_channel.unrouted "checkpoint fixture" in
-    let trace_id = Random_id.uuid_v7 () in
-    let source : Keeper_owned_job_identity.source =
-      {task_id=Some "original-task";
-       turn_ref=Some (Ids.Turn_ref.make ~trace_id ~absolute_turn:7);
-       tool_use_id=Some "original-call";trace_id=Some trace_id;keeper_turn_id=Some 7} in
     let authority = Masc_domain.System_llm_agent {agent_run_id="original-verifier"} in
     let payloads =
       [ Q.Delegate_completed {dc_operation_id="original-delegate";dc_keeper="delegate";
                               dc_terminal=Delegate_replied "complete original answer"}
       ; Q.Composition_completed {cc_request_id="original-composition";cc_tool="keeper_compose_original";
                                  cc_terminal=Composition_succeeded}
-      ; Q.Owned_job_completed {oj_job_id=Keeper_owned_job_identity.Job_id.fresh ();
-                               oj_source=source;oj_channel=channel}
       ; Q.Check_run_finished {cr_run_id="original-check";cr_sentence="original check sentence";
                               cr_channel=channel}
       ; Q.Workspace_message {wmsg_request_id="original-message";wmsg_from="another-keeper"}

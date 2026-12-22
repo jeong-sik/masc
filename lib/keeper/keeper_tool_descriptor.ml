@@ -125,7 +125,6 @@ type runtime_handler =
   | Tool_masc_schedule_dispatch
   | Tool_keeper_fork_dispatch
   | Tool_keeper_check_dispatch
-  | Tool_keeper_job_dispatch
   | Tool_keeper_code_query_dispatch
   | Tool_receipt_wait
   | Tool_masc_keeper_dispatch
@@ -263,7 +262,6 @@ let runtime_handler_to_string = function
   | Tool_masc_schedule_dispatch -> "tool_masc_schedule_dispatch"
   | Tool_keeper_fork_dispatch -> "tool_keeper_fork_dispatch"
   | Tool_keeper_check_dispatch -> "tool_keeper_check_dispatch"
-  | Tool_keeper_job_dispatch -> "tool_keeper_job_dispatch"
   | Tool_keeper_code_query_dispatch -> "tool_keeper_code_query_dispatch"
   | Tool_receipt_wait -> "tool_receipt_wait"
   | Tool_masc_keeper_dispatch -> "tool_masc_keeper_dispatch"
@@ -332,7 +330,6 @@ let lane_addon_export = function
   | Tool_masc_schedule_dispatch
   | Tool_keeper_fork_dispatch
   | Tool_keeper_check_dispatch
-  | Tool_keeper_job_dispatch
   | Tool_keeper_code_query_dispatch
   | Tool_receipt_wait
   | Tool_masc_keeper_dispatch
@@ -403,12 +400,11 @@ let reach_of_handler : runtime_handler -> Keeper_tool_reach.t option = function
   | Tool_surface_react | Tool_surface_start_thread | Tool_surface_slack_session ->
       Some Keeper_tool_reach.Network
   (* Tools of one handler that reach different places: voice speak goes to a
-     configured TTS service or the host, voice agent reads config; keeper job
-     start runs a container, job result reads the store; keeper sandbox
-     start/stop drives containers, the other keeper tools stay in MASC; misc
-     garbage-collects host volumes, lane act runs in an add-on, the rest stays
+     configured TTS service or the host, voice agent reads config; keeper
+     sandbox start/stop drives containers, the other keeper tools stay in MASC;
+     misc garbage-collects host volumes, lane act runs in an add-on, the rest stays
      in MASC. *)
-  | Tool_voice_dispatch | Tool_keeper_fork_dispatch | Tool_keeper_check_dispatch | Tool_keeper_job_dispatch | Tool_masc_keeper_dispatch
+  | Tool_voice_dispatch | Tool_keeper_fork_dispatch | Tool_keeper_check_dispatch | Tool_masc_keeper_dispatch
   | Tool_masc_misc_dispatch ->
       None
 ;;
@@ -674,7 +670,6 @@ let descriptor
       | Tool_masc_schedule_dispatch
       | Tool_keeper_fork_dispatch
       | Tool_keeper_check_dispatch
-      | Tool_keeper_job_dispatch
       | Tool_masc_keeper_dispatch
       | Tool_masc_file_dispatch
       | Tool_masc_wiki_dispatch
@@ -686,9 +681,7 @@ let descriptor
      read-only hint. The batch planner (Agent_core Agent_tool_batch_plan)
      fans an ordinary [Concurrent] run out onto sibling Eio fibers, so an
      effectful tool admitted by mistake would execute its side effect
-     concurrently with no ordering guarantee. Async catalog admission also
-     accepts the durable owned-job producer; that effectful launch retains
-     its Serial execution contract. *)
+     concurrently with no ordering guarantee. *)
   (match execution, policy.readonly_hint with
    | Ordinary Concurrent, Some true -> ()
    | Ordinary Concurrent, (Some false | None) ->
@@ -1218,7 +1211,7 @@ let in_process_descriptor_with_schema_source
       ~capability_identity
       ~keeper_model_projection
       ~input_schema_source ~id ~name ~description ~input_schema ~policy ~handler
-      ?ordinary_execution_mode ?tool_kind
+      ?ordinary_execution_mode
       ()
   =
   descriptor
@@ -1231,7 +1224,6 @@ let in_process_descriptor_with_schema_source
     ~description
     ~input_schema
     ?ordinary_execution_mode
-    ?tool_kind
     ~policy
     ~executor:In_process
     ~backend:Ocaml_runtime
@@ -1270,7 +1262,7 @@ let cluster_policy ~readonly () =
 ;;
 
 let cluster_descriptor_with_schema_source
-      ?ordinary_execution_mode ?tool_kind
+      ?ordinary_execution_mode
       ~capability_identity
       ~keeper_model_projection
       ~input_schema_source
@@ -1292,7 +1284,6 @@ let cluster_descriptor_with_schema_source
     ~description
     ~input_schema
     ?ordinary_execution_mode
-    ?tool_kind
     ~policy
     ~handler
     ()
@@ -1664,26 +1655,6 @@ let keeper_check_run_descriptor (definition : Tool_schemas_check_run.definition)
     ~description:schema.description
     ~handler:Tool_keeper_check_dispatch
     ~ordinary_execution_mode ~readonly ()
-;;
-
-let keeper_owned_job_descriptor (definition : Tool_schemas_owned_job.definition) =
-  let schema : Masc_domain.tool_schema = definition.schema in
-  cluster_descriptor_with_schema_source
-    ~capability_identity:Internal_name_identity
-    ~keeper_model_projection:Internal_name
-    ~input_schema_source:Canonical_registry
-    ~input_schema:schema.input_schema
-    ~id:("masc.job." ^ definition.id)
-    ~name:schema.name
-    ~description:schema.description
-    ~handler:Tool_keeper_job_dispatch
-    ~ordinary_execution_mode:(if definition.read_only then Concurrent else Serial)
-    ~tool_kind:(match definition.action with
-      | Tool_schemas_owned_job.Start | Tool_schemas_owned_job.Status
-      | Tool_schemas_owned_job.Cancel | Tool_schemas_owned_job.Read_result ->
-        Async_composition_tool)
-    ~readonly:definition.read_only
-    ()
 ;;
 
 let keeper_code_query_descriptor () =
@@ -2529,7 +2500,6 @@ let internal_descriptors : t list =
   @ List.map masc_schedule_descriptor Tool_schemas_schedule.definitions
   @ List.map keeper_fork_descriptor Tool_schemas_fork.definitions
   @ List.map keeper_check_run_descriptor Tool_schemas_check_run.definitions
-  @ List.map keeper_owned_job_descriptor Tool_schemas_owned_job.definitions
   (* ── keeper_code_query (1 entry) ───────────────────── *)
   @ [ keeper_code_query_descriptor () ]
   @ [ keeper_receipt_wait_descriptor () ]

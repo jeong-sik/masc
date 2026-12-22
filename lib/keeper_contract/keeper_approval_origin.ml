@@ -167,7 +167,7 @@ let from_admission admission ~turn_ref =
              | Bootstrap | Schedule_due _ | Connector_attention _
              | Hitl_resolved _ | Ask_answered _ | Completion_authority_rejected _
              | Task_cancelled _ | Workspace_message _ | Delegate_completed _
-             | Composition_completed _ | Tool_result_ready _ | Owned_job_completed _ | Check_run_finished _
+             | Composition_completed _ | Tool_result_ready _ | Check_run_finished _
              | Fork_completed _ | Task_outcome _
              | Patchbay_event _ -> None
            in

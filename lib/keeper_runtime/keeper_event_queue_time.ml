@@ -20,7 +20,7 @@ let clocks (event : Q.stimulus) =
   | Bootstrap | Tool_result_ready _ | Connector_attention _
   | Hitl_resolved _ | Ask_answered _ | Completion_authority_rejected _
   | Task_cancelled _ | Workspace_message _ | Delegate_completed _
-  | Composition_completed _ | Owned_job_completed _ | Check_run_finished _ | Fork_completed _ | Task_outcome _
+  | Composition_completed _ | Check_run_finished _ | Fork_completed _ | Task_outcome _
   | Patchbay_event _ -> []
 
 let finite event = List.for_all Float.is_finite (clocks event)

@@ -93,7 +93,7 @@ let workspace =
     ; no_reference Keeper_chat_store.chat_index_dirname
     ; tree Workspace_utils_paths_backend.messages_dirname
     ; tree Workspace_init.traces_dirname
-    ; tree Keeper_owned_job_invocation.requests_dirname
+    ; tree Keeper_msg_async_store.requests_dirname
       (* Published reports own every revision, whatever chat or logs keep.
          Their bodies live in [Tool_blob_store] and may embed [Attachment_store]
          media, so attachment GC dereferences their live body blobs too. *)

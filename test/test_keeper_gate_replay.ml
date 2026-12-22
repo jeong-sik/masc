@@ -1390,7 +1390,7 @@ module Media_replay_tests = struct
        | Schedule_due _ | Connector_attention _ | Ask_answered _
        | Completion_authority_rejected _ | Task_cancelled _ | Workspace_message _
        | Delegate_completed _ | Composition_completed _ | Tool_result_ready _
-       | Owned_job_completed _ | Check_run_finished _ | Fork_completed _ | Task_outcome _ | Patchbay_event _ -> None) in
+       | Check_run_finished _ | Fork_completed _ | Task_outcome _ | Patchbay_event _ -> None) in
     match found with Some value -> value | None -> Alcotest.fail "actual approval wake missing"
 
   let with_fixture f =

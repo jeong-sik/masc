@@ -1225,7 +1225,6 @@ let test_keeper_skill_refusal_names_why_the_skill_is_not_carried () =
     Masc.Keeper_capability_surface.create_with_descriptors
       ~tool_descriptors:descriptors
       ~tool_deny:[]
-      ~sandbox_profile:Masc.Keeper_types_profile.Docker
       ~skill_names
       ~global_skill_catalog:catalog
       ~skill_inventory:inventory
@@ -1415,7 +1414,6 @@ let test_keeper_skill_reads_a_skill_outside_the_selection_by_name () =
     Masc.Keeper_capability_surface.create_with_descriptors
       ~tool_descriptors:descriptors
       ~tool_deny:[]
-      ~sandbox_profile:Masc.Keeper_types_profile.Docker
       ~skill_names:(Some [ "guide" ])
       ~global_skill_catalog:catalog
       ~skill_inventory:inventory

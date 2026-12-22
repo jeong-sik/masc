@@ -171,16 +171,6 @@ let check =
     | Tool_schemas_check_run.Status -> known L.Within unknown)
 ;;
 
-let job =
-  of_name Tool_schemas_owned_job.find_definition (fun definition ->
-    match definition.Tool_schemas_owned_job.action with
-    | Tool_schemas_owned_job.Start | Tool_schemas_owned_job.Cancel ->
-      known L.Runs_code nothing
-    (* A status reconciles the job with its container backend. *)
-    | Tool_schemas_owned_job.Status -> known L.Runs_code nothing
-    | Tool_schemas_owned_job.Read_result -> known L.Within workspace_files)
-;;
-
 let wiki =
   of_name Tool_wiki.find_operation (function
     | Tool_schemas_wiki.List_pages | Tool_schemas_wiki.Read_page

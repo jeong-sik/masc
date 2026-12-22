@@ -139,7 +139,7 @@ let with_fixture ?(tool_deny = []) ?(damage_exports = false) f =
           (`Assoc [ "name", `String "skill-author" ]) |> require "Keeper fixture" in
       let skill_snapshot = Skill_catalog_snapshot.config_unreadable ~detail:"fixture" in
       let surface = Keeper_capability_surface.create
-        ~tool_deny ~sandbox_profile:meta.sandbox_profile ~skill_names:None
+        ~tool_deny ~skill_names:None
         ~global_skill_catalog:Keeper_skill_catalog.empty
         ~skill_inventory:(Keeper_skill_inventory.of_snapshot skill_snapshot)
  in

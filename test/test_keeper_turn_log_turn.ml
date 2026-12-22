@@ -381,24 +381,6 @@ let test_every_kind_of_queue_entry () =
   List.iter
     (fun (entry, expected) -> check string expected expected (stimulus_text (Turn.stimulus entry)))
     entries;
-  let job = Keeper_owned_job_identity.Job_id.fresh () in
-  check string "an owned job"
-    (Printf.sprintf {|{"kind":"owned_job","job":"%s"}|}
-       (Keeper_owned_job_identity.Job_id.to_string job))
-    (stimulus_text
-       (Turn.stimulus
-          (queued
-             (Owned_job_completed
-                { oj_job_id = job
-                ; oj_source =
-                    { task_id = None
-                    ; turn_ref = None
-                    ; tool_use_id = None
-                    ; trace_id = None
-                    ; keeper_turn_id = None
-                    }
-                ; oj_channel = channel
-                }))));
   (* The queue's own label of a kind and the line type's kind are one to one. *)
   let pairs =
     List.sort_uniq

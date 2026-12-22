@@ -5588,11 +5588,6 @@
  (libraries alcotest masc masc.secret_patterns re unix))
 
 (test
- (name test_keeper_owned_jobs)
- (modules test_keeper_owned_jobs)
- (libraries masc_test_deps masc.operator masc.server masc.skill_config masc.skill_reference masc.skill_snapshot_service mtime.clock.os keeper_owned_job_fixture_transport masc.tool_async_laws))
-
-(test
  (name test_h5_media_failover_continuity)
  (modules test_h5_media_failover_continuity)
  (libraries masc_test_deps))
@@ -5635,16 +5630,10 @@
 
 (include stanzas/test_utf8_prefix_parity.inc)
 
-; Shared synthetic CLI bytes; no Alcotest top-level is imported by the driver.
 (test
  (name test_keeper_prepared_edit)
  (modules test_keeper_prepared_edit)
  (libraries masc_test_deps eio_main masc.skill_snapshot))
-
-(library
- (name keeper_owned_job_fixture_transport)
- (wrapped false)
- (modules keeper_owned_job_fixture_transport))
 
 (test
  (name test_keeper_turn_transcript_http)

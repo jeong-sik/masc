@@ -119,13 +119,16 @@ type slack_event =
       ; team_id : string option
       }
   | Agent_session_stopped of
-      { channel_id : string
+      { user_id : string
+      ; channel_id : string
       ; thread_ts : string
       ; event_ts : string
       ; team_id : string option
       }
   | Feedback_given of
       { feedback : Slack_feedback.t
+      ; user_id : string
+      ; user_team_id : string option
       ; channel_id : string
       ; message_ts : string
       ; team_id : string option
@@ -340,7 +343,7 @@ let admission (cfg : config) = function
        a message: it reaches only work that answers its own thread. *)
     Turn
   | Feedback_given _ ->
-    (* A rating starts no turn; whoever pressed it, it is counted. *)
+    (* The host checks the current owner before counting a rating. *)
     Turn
   | Question_submitted _ | Tool_approval_action _ ->
     (* A tool approval button starts no turn; the host enforces authorization
@@ -448,11 +451,11 @@ let step t ~now_mono input =
     (t, ack_effect env @ [ Close_wss; Schedule_backoff { delay_sec = delay } ])
   | Connected, Envelope_received ({ kind = Interactive_env; event; envelope_id } as env) ->
     (match event with
-     | Some (Question_submitted _ as event) ->
+     | Some ((Question_submitted _ | Feedback_given _) as event) ->
        (* Slack's three-second receipt is independent of queue admission.
           The socket owner sends it before dispatch, exactly once. *)
        (t, ack_effect env @ [ Emit_event { envelope_id = None; event } ])
-     | Some ((Feedback_given _ | Tool_approval_action _) as e) ->
+     | Some (Tool_approval_action _ as e) ->
        (* The host handles the click, then its receipt ACKs the envelope. *)
        (t, [ Emit_event { envelope_id; event = e } ])
      | Some (Ignored_event reason) ->
@@ -724,7 +727,11 @@ let decode_event ~bot_user_id ~team_id ~event_type ~payload =
     if String.equal channel_id "" || String.equal thread_ts ""
        || String.equal event_ts "" then
       Error "agent_session_stopped event missing channel/thread_ts/event_ts"
-    else Ok (Agent_session_stopped { channel_id; thread_ts; event_ts; team_id })
+    else
+      (match non_empty_opt (string_field_opt "user" payload) with
+       | None -> Ok (Ignored_event "agent_session_stopped missing user")
+       | Some user_id ->
+         Ok (Agent_session_stopped { user_id; channel_id; thread_ts; event_ts; team_id }))
   | "app_home_opened" ->
     let channel_id = string_field "channel" payload in
     let user_id = string_field "user" payload in
@@ -762,8 +769,8 @@ let decode_events_api_payload ~bot_user_id payload =
   | other -> Ok (Ignored_event other)
 ;;
 
-(* An [interactive] payload. Surfaces either masc's feedback buttons or masc's
-   tool-approval buttons inside a [block_actions] payload, under the message
+(* An [interactive] payload. Surfaces feedback, questions and tool-approval
+   buttons inside a [block_actions] payload, under the message
    [container] names. Any other action or malformed payload becomes
    [Ignored_event] so the gateway ACKs it cleanly. *)
 let decode_interactive payload =
@@ -793,9 +800,11 @@ let decode_interactive payload =
     in
     (match List.find_opt is_feedback actions with
      | Some action ->
-       (match object_field "container" payload with
-        | Error e -> Ignored_event ("feedback_buttons " ^ e)
-        | Ok container ->
+       (match object_field "container" payload, object_field "user" payload with
+        | Error e, (Ok _ | Error _) | Ok _, Error e -> Ignored_event ("feedback_buttons " ^ e)
+        | Ok container, Ok user ->
+          let user_id = string_field "id" user in
+          let user_team_id = non_empty_opt (string_field_opt "team_id" user) in
           let channel_id = string_field "channel_id" container in
           let message_ts = string_field "message_ts" container in
           (match Slack_feedback.of_value (string_field "value" action) with
@@ -803,7 +812,9 @@ let decode_interactive payload =
            | Ok feedback ->
              if String.equal channel_id "" || String.equal message_ts "" then
                Ignored_event "feedback_buttons container missing channel_id/message_ts"
-             else Feedback_given { feedback; channel_id; message_ts; team_id }))
+             else if String.equal (String.trim user_id) "" || Option.is_none user_team_id then
+               Ignored_event "feedback_buttons missing user or user workspace"
+             else Feedback_given { feedback; user_id; user_team_id; channel_id; message_ts; team_id }))
      | None ->
        (match List.find_map find_tool_approval actions with
         | None ->

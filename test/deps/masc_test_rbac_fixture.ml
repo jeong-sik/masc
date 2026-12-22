@@ -394,6 +394,31 @@ let with_fixture ?base_path ?(now_ms = fun () -> default_now_ms) ?(operator_keep
       Runtime_account_access.For_testing.with_published access (fun () -> f fixture))
 ;;
 
+let grant_worker_admin (installation : t) =
+  let author =
+    Authz_records.Author.Authenticated (Authz_types.Principal.Human installation.admin_user_id)
+  in
+  let body =
+    Authz_admin_event.to_body (Granted { user_id = installation.worker_user_id }) |> Result.get_ok
+  in
+  Authz_zone.commit installation.zone { Authz_zone.author; kind = Authz_record.Kind.Admin_assignment; body }
+;;
+
+(* The next append observes another writer's bytes and stops the log.
+   Publishing this zone for the check leaves the original fixture intact. *)
+let with_unreadable_zone f =
+  with_fixture @@ fun stopped ->
+  Out_channel.with_open_gen [ Open_append; Open_binary ] 0o600 stopped.log_path
+    (fun out -> Out_channel.output_string out "{}\n");
+  (match grant_worker_admin stopped with
+   | Ok _ -> failwith "the moved log accepted a commit"
+   | Error _ -> ());
+  (match Authz_zone.read stopped.zone with
+   | Ok _ -> failwith "the stopped log remained readable"
+   | Error _ -> ());
+  f ()
+;;
+
 let with_fixture_eio ?base_path ?now_ms ?operator_keepers f =
   let sigchld_before = Sys.signal Sys.sigchld Sys.Signal_default in
   Fun.protect

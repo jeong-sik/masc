@@ -730,6 +730,29 @@ val cancel_queued_operation
     for that child to finish before committing cancellation. A caller can stop
     waiting after sending the command; the Owner still runs it. *)
 
+type operation_stop =
+  | Stopped_operations of { interrupted : bool; cancelled : int }
+  | Stop_unconfirmed of string
+
+type pending_stop
+
+val begin_operation_stop
+  :  t
+  -> matches:(Yojson.Safe.t -> bool)
+  -> authorize:(unit -> (bool, string) result)
+  -> (pending_stop, error) result
+(** Select queued and running executions in one mailbox step. [matches] must
+    accept every source of a shared execution. [authorize] runs immediately
+    before each effect, including a cancellation after child teardown. Loss
+    of authority ends the walk, uncertainty returns [Stop_unconfirmed].
+    Both callbacks must tolerate a store worker and never re-enter the Owner.
+    The admission lock covers this step, including any interrupt. *)
+
+val await_operation_stop : pending_stop -> (operation_stop, error) result
+(** Wait outside the admission lock. A publishing child may have requeued
+    its execution, including during interruption. The Owner settles that
+    cancellation before starting another child, even if the caller leaves. *)
+
 val batch_operations : t -> Chat_operation.Operation_id.t -> (Chat_operation.t list, error) result
 val claim_next_operation : t -> (Chat_operation.t option, error) result
 (** Manual claim on a free Owner. When a child holds the slot only that

@@ -135,9 +135,9 @@ module For_testing : sig
     refused:(string -> unit) ->
     Slack_gateway_state.delivery ->
     unit
-  (** [deliver] as the loop calls it: a [Reaction_added] in its own fiber on
-      [sw], any other event before it returns. [refused] hears a host refusal,
-      and a reaction's failed ACK. *)
+  (** Reactions, questions and stop requests run in their own fibers on
+      [sw]. The ACK of a deferred delivery still follows host acceptance.
+      [refused] reports host refusal and a failed asynchronous ACK. *)
 
   val input_to_step :
     closed_by_other:(unit -> Slack_app.identity_rejection option) ->

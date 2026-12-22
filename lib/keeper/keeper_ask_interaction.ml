@@ -24,10 +24,20 @@ let closed = function
   | Not_authorized | Not_this_message | Invalid_answer | Retry | Unconfirmed -> false
 ;;
 
-let operator ~keeper_name =
+let operator_access ~keeper_name =
   match Runtime_account_access.engine_keeper_admission keeper_name with
-  | Registered_operator_keeper -> true
-  | Active_person_keeper _ | Owner_disabled _ | Unregistered_keeper | Authz_uncertain -> false
+  | Registered_operator_keeper -> Ok ()
+  | Active_person_keeper _ | Owner_disabled _ | Unregistered_keeper ->
+    Error Keeper_ask_store.Permission_denied
+  | Authz_uncertain -> Error Keeper_ask_store.Cannot_verify
+;;
+
+let operator ~keeper_name = Result.is_ok (operator_access ~keeper_name)
+
+let refused = function
+  | Keeper_ask_store.Permission_denied -> Not_authorized
+  | Source_changed -> Not_this_message
+  | Queue_unavailable _ | Cannot_verify -> Retry
 ;;
 
 let outcome = function
@@ -39,7 +49,8 @@ let outcome = function
      | Already_withdrawn _ -> Withdrawn
      | Ask_not_found _ -> Not_this_message
      | Rejected _ -> Invalid_answer
-     | Store_failed _ | Admission_failed _ -> Retry
+     | Store_failed _ -> Retry
+     | Admission_failed reason -> refused reason
      | Answer_recorded_unconfirmed _ -> Unconfirmed)
 ;;
 
@@ -61,37 +72,53 @@ let choose ~matches selection (q : Keeper_ask.question) =
    answer from the dashboard or copy a queue/store failure into chat. *)
 let submit ~base_path ~keeper_name ~ask_id ~message_id ~responder ~now
     ~source ~same_conversation ~response =
+  let open Result.Syntax in
+  let eligible ask =
+    let* () = operator_access ~keeper_name in
+    let* actor = source ask in
+    if Connector_laws.may_answer actor then Ok actor
+    else Error Keeper_ask_store.Permission_denied
+  in
+  let delivery (ask : Keeper_ask.ask) =
+    match Keeper_ask_store.same_delivery ~base_path ~keeper_name ~ask_id ~message_id with
+    | Error _ -> Error Keeper_ask_store.Cannot_verify
+    | Ok delivered -> Ok (delivered && same_conversation ask.continuation)
+  in
+  let validate (ask : Keeper_ask.ask) =
+    let* actor = eligible ask |> Result.map_error refused in
+    let* delivered = delivery ask |> Result.map_error refused in
+    let submission =
+      match ask.questions with
+      | [ q ] -> Option.map (fun answer -> q.question_id, answer) (response q)
+      | [] | _ :: _ :: _ -> None
+    in
+    match Connector_laws.answer actor delivered (Option.is_some submission), submission with
+    | WrongActor, _ -> Error Not_authorized
+    | WrongMessage, _ -> Error Not_this_message
+    | WrongSelection, _ | Record, None -> Error Invalid_answer
+    | Record, Some answer -> Ok answer
+  in
   match Keeper_ask_store.rows_result ~base_path ~keeper_name with
   | Error _ -> Retry
   | Ok Missing_log -> Not_this_message
   | Ok (Stored_rows rows) ->
-    (match List.assoc_opt ask_id rows with
-     | None -> Not_this_message
-     | Some (ask, resolution) ->
-       let actor = source ask in
-       if not (Connector_laws.may_answer actor) || not (operator ~keeper_name)
-       then Not_authorized
-       else
-         match Keeper_ask_store.same_delivery ~base_path ~keeper_name ~ask_id ~message_id with
-         | Error _ -> Retry
-         | Ok delivered ->
-           let same_message = delivered && same_conversation ask.Keeper_ask.continuation in
-           let submission =
-             match ask.questions with
-             | [ q ] -> Option.map (fun answer -> q.question_id, answer) (response q)
-             | [] | _ :: _ :: _ -> None
-           in
-           match Connector_laws.answer actor same_message (Option.is_some submission), submission with
-           | WrongActor, _ -> Not_authorized
-           | WrongMessage, _ -> Not_this_message
-           | WrongSelection, _ | Record, None -> Invalid_answer
-           | Record, Some answer ->
-             (match resolution with
-              | Answered_by _ -> Already_answered
-              | Withdrawn_because _ -> Withdrawn
-              | Open ->
-                Keeper_ask_answer_wake.answer ~base_path ~keeper_name ~ask_id
-                  ~submissions:[ answer ] ~responder:(responder ask.continuation) ~now |> outcome))
+    match List.assoc_opt ask_id rows with
+    | None -> Not_this_message
+    | Some (ask, resolution) ->
+      match validate ask with
+      | Error reason -> reason
+      | Ok answer ->
+        match resolution with
+        | Answered_by _ -> Already_answered
+        | Withdrawn_because _ -> Withdrawn
+        | Open ->
+          let authorize current =
+            let* delivered = delivery current in
+            if not delivered then Error Keeper_ask_store.Source_changed
+            else Result.map (fun _ -> ()) (eligible current)
+          in
+          Keeper_ask_answer_wake.answer_when ~authorize ~base_path ~keeper_name ~ask_id
+            ~submissions:[answer] ~responder:(responder ask.continuation) ~now |> outcome
 ;;
 
 let slack ~base_path ~keeper_name ~app_team_id ~bot_user_id ~role ~now
@@ -108,21 +135,28 @@ let slack ~base_path ~keeper_name ~app_team_id ~bot_user_id ~role ~now
   } in
   if not (String.equal app_team_id press.team_id && bot_user_id = Some press.bot_user_id)
   then Not_this_message
-  else if not (Connector_laws.may_answer (SlackActor role)) then Not_authorized
   else
+    let source _ =
+      match role () with
+      | Ok who -> Ok (Connector_laws.SlackActor who)
+      | Error () -> Error Keeper_ask_store.Cannot_verify
+    in
     submit ~base_path ~keeper_name ~ask_id:press.ask_id ~message_id:press.message_ts ~responder:(fun _ -> responder) ~now
-      ~source:(fun _ -> Connector_laws.SlackActor role) ~same_conversation
+      ~source ~same_conversation
       ~response:(choose ~matches:(Slack_ask_choice.matches press) press.selection)
 ;;
 
-let discord ~base_path ~keeper_name ~now (s : Discord_question.submission) =
+let discord ~base_path ~keeper_name ~bound ~now (s : Discord_question.submission) =
   let source (ask : Keeper_ask.ask) =
     let opener =
       match ask.discord_origin with
       | Some (Triggered_by user_id) -> String.equal user_id s.actor_id
       | Some Not_triggered | None -> false
     in
-    Connector_laws.DiscordActor opener
+    match bound () with
+    | Ok true -> Ok (Connector_laws.DiscordActor opener)
+    | Ok false -> Error Keeper_ask_store.Source_changed
+    | Error () -> Error Keeper_ask_store.Cannot_verify
   in
   let same_conversation = function
     | Keeper_continuation_channel.Discord route ->

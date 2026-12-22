@@ -725,28 +725,39 @@ let reaction_delivery : Gw.delivery =
 let message_delivery : Gw.delivery =
   { envelope_id = Some "message"; event = slack_message ~ts:"1710000002.000100" () }
 
-let test_a_reaction_being_read_holds_up_no_message () =
+let check_suspended_delivery (waiting : Gw.delivery) =
+  let expected = Option.get waiting.envelope_id in
   Eio_main.run @@ fun _env ->
   let acks = ref [] in
   let send_ack id = acks := id :: !acks in
   Eio.Switch.run (fun sw ->
     let slack_answered, answer = Eio.Promise.create () in
     let admit = function
-      | Gw.Reaction_added _ ->
+      | Gw.Reaction_added _ | Gw.Agent_session_stopped _ ->
         Eio.Promise.await slack_answered;
         Ok Gw.Durable_accepted
-      | Gw.Message_create _ | Gw.App_mention _ | Gw.Agent_session_stopped _
+      | Gw.Message_create _ | Gw.App_mention _
       | Gw.Feedback_given _ | Gw.Question_submitted _ | Gw.Tool_approval_action _ | Gw.App_home_opened _
       | Gw.App_context_changed _ | Gw.Agent_session_title_changed _
       | Gw.Ignored_event _ -> Ok Gw.Durable_accepted
     in
     let hand_over = Slack_socket_client.For_testing.hand_over ~sw ~admit ~send_ack ~refused:fail in
-    hand_over reaction_delivery;
-    check (list string) "no ACK before the reaction is taken" [] !acks;
+    hand_over waiting;
+    check (list string) "no ACK before host acceptance" [] !acks;
     hand_over message_delivery;
     check (list string) "the message behind it is taken" [ "message" ] !acks;
     Eio.Promise.resolve answer ());
-  check (list string) "then the reaction" [ "reaction"; "message" ] !acks
+  check (list string) "the delayed event follows acceptance" [ expected; "message" ] !acks
+
+let test_a_reaction_being_read_holds_up_no_message () =
+  check_suspended_delivery reaction_delivery
+
+let test_stopping_one_turn_does_not_delay_the_next_ack () =
+  check_suspended_delivery
+    { envelope_id = Some "stop"
+    ; event = Gw.Agent_session_stopped
+        { user_id = "U123"; channel_id = "C123"; team_id = Some "T123"
+        ; thread_ts = "1710000000.000100"; event_ts = "1710000001.000100" } }
 
 (* The fiber runs on the gateway's switch, which a raise would fail. *)
 let test_a_reactions_failed_ack_leaves_the_gateway_running () =
@@ -2362,7 +2373,7 @@ let test_app_home_opened_sets_suggested_prompts_best_effort () =
    and the stop cancels it. *)
 let sol_app : G.gateway_app = { G.keeper_name = "sol"; team_id = "T123"; bot_token = "xoxb-sol" }
 
-let with_slack_owner_config f =
+let with_slack_owner_config ?operation_runner f =
   with_temp_base @@ fun () ->
   Eio_main.run @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
@@ -2375,7 +2386,7 @@ let with_slack_owner_config f =
      the channel names are written after it, where the gateway reads them. *)
   let config = Workspace_core.default_config requested in
   ignore (Workspace_core.init config ~agent_name:(Some "test"));
-  (match Keeper_owner_registry.install_from_store ~sw ~operation_runner:None config with
+  (match Keeper_owner_registry.install_from_store ~sw ~operation_runner config with
    | Ok _ -> ()
    | Error error -> fail (Keeper_owner_registry.install_error_to_string error));
   let base = config.Workspace_utils_backend_setup.base_path in
@@ -2396,7 +2407,7 @@ let with_slack_owners f =
 
 (* The continuation and the surface name the same channel and thread: the
    payload refuses a Slack operation whose two differ. *)
-let queue_slack_work base ~keeper_name ~id ~channel_id ~thread_ts ~continuation
+let queue_slack_work base ~keeper_name ~user_id ~id ~channel_id ~thread_ts ~continuation
     ~posted_at =
   let source =
     Keeper_chat_operation_payload.source_to_json ~submitted_by:"slack-user"
@@ -2404,7 +2415,7 @@ let queue_slack_work base ~keeper_name ~id ~channel_id ~thread_ts ~continuation
       ~surface:(Surface_ref.Slack
                   { team_id = Some "T123"; channel_id; channel_name = None
                   ; thread_ts = Some thread_ts })
-      ~channel:"slack" ~channel_user_id:"U123" ~channel_user_name:"operator"
+      ~channel:"slack" ~channel_user_id:user_id ~channel_user_name:"operator"
       ~channel_workspace_id:"T123" ~conversation_id:None
       ~external_message_id:(Some posted_at) ~workspace_id:(Some "T123")
       ~extra_mentions:[] ~sender_keeper:None
@@ -2678,46 +2689,116 @@ let test_an_older_ambient_receipt_needs_both_commits () =
   check int "one original chat row" 1 (List.length (Chat.load_all ~base_dir:base ~keeper_name));
   check int "one original wake" 1 (List.length (pending_queue base))
 
-let test_the_stop_button_stops_only_its_threads_work () =
+let with_control_owner f =
   with_slack_owners @@ fun env sw base ->
+  Masc_test_rbac_fixture.with_fixture ~operator_keepers:[ "luna"; "sol" ] @@ fun fixture ->
+  let register keeper =
+    Masc_test_rbac_fixture.register_slack_owner fixture ~keeper
+      ~app_id:("A" ^ String.uppercase_ascii keeper)
+      ~owner:fixture.admin_user_id ~team:"T123" ~user:"U0OPERATOR"
+  in
+  ignore (register "luna");
+  ignore (register "sol");
+  let owner_link = Masc_test_rbac_fixture.slack_owner_link fixture ~keeper:"sol" in
+  let engine_name = Authz_types.Engine_name.of_string "sol" |> Result.get_ok in
+  let team_id = Authz_types.Slack_team_id.of_string "T123" |> Result.get_ok in
+  let slack_user_id = Authz_types.Slack_user_id.of_string "UOTHER" |> Result.get_ok in
+  (match Authz_slack_guest.grant fixture.zone ~author:fixture.admin_user_id ~engine_name
+           ~subject:(By_code { team_id; slack_user_id; owner_link })
+           ~draw:(fun () -> "guest-control") with
+   | Ok _ -> ()
+   | Error err -> fail (Authz_slack_guest.error_to_string err));
+  let previous = Env_config_slack.connector_state () in
+  Fun.protect ~finally:(fun () ->
+    Slack_apps.set_keeper_apps ~folder_problems:[] [];
+    Env_config_slack.configure_connector previous)
+  @@ fun () ->
+  Env_config_slack.configure_connector Env_config_slack.Enabled;
+  let apps = [ sol_app; luna_app ] in
+  Slack_apps.set_keeper_apps ~folder_problems:[] (List.map (fun (app : G.gateway_app) ->
+    app.keeper_name, Slack_apps.Starting {bot_token = app.bot_token}) apps);
+  List.iter (fun (app : G.gateway_app) ->
+    let bot : Slack_app.bot_identity =
+      { bot_user_id = "B" ^ app.keeper_name; team_id = app.team_id
+      ; bot_app_id = "A" ^ String.uppercase_ascii app.keeper_name; bot_name = None; team_name = None }
+    in
+    match Slack_apps.claim_keeper_hello ~keeper_name:app.keeper_name ~bot ~app_id:(Some bot.bot_app_id) with
+    | Ok () -> ()
+    | Error _ -> fail "could not open the fixture app") apps;
+  f env sw base
+
+let test_the_stop_button_stops_only_its_threads_work () =
+  with_control_owner @@ fun env sw base ->
   let dm_thread = "1765400000.000100" and pressed = "1765400010.000000" in
-  let queue_dm ~id ~thread_ts ~posted_at =
-    queue_slack_work base ~keeper_name:"sol" ~id ~channel_id:"D777" ~thread_ts
+  let queue_dm ~user_id ~sender_team_id ~id ~thread_ts ~posted_at =
+    queue_slack_work base ~keeper_name:"sol" ~user_id ~id ~channel_id:"D777" ~thread_ts
       ~continuation:
-        (Keeper_continuation_channel.slack_direct_message ~sender_team_id:None ~direct_messages_team_id:"T123"
+        (Keeper_continuation_channel.slack_direct_message ~sender_team_id ~direct_messages_team_id:"T123"
            ~team_id:(Some "T123") ~channel_id:"D777" ~thread_ts:(Some thread_ts)
-           ~user_id:"U123"
+           ~user_id
          |> expect_value)
       ~posted_at
   in
-  queue_dm ~id:"kmsg-asked-before-stop" ~thread_ts:dm_thread ~posted_at:dm_thread;
-  queue_dm ~id:"kmsg-another-thread" ~thread_ts:"1765400000.000200"
+  let user_id = "U0OPERATOR" in
+  let sender_team_id = Some "T123" in
+  let queue_owner = queue_dm ~user_id ~sender_team_id in
+  queue_owner ~id:"kmsg-asked-before-stop" ~thread_ts:dm_thread ~posted_at:dm_thread;
+  queue_owner ~id:"kmsg-another-thread" ~thread_ts:"1765400000.000200"
     ~posted_at:"1765400000.000200";
   (* Posted in the same thread after the button was pressed: a stop Slack
      delivers late must not reach it. *)
-  queue_dm ~id:"kmsg-asked-after-stop" ~thread_ts:dm_thread
+  queue_owner ~id:"kmsg-asked-after-stop" ~thread_ts:dm_thread
     ~posted_at:"1765400020.000000";
+  queue_dm ~user_id:"UOTHER" ~sender_team_id ~id:"kmsg-other-user"
+    ~thread_ts:dm_thread ~posted_at:dm_thread;
+  queue_dm ~user_id ~sender_team_id:(Some "T456") ~id:"kmsg-other-team"
+    ~thread_ts:dm_thread ~posted_at:dm_thread;
+  queue_dm ~user_id ~sender_team_id:None ~id:"kmsg-unknown-team"
+    ~thread_ts:dm_thread ~posted_at:dm_thread;
   let channel_thread = "1765400000.000300" in
-  queue_slack_work base ~keeper_name:"luna" ~id:"kmsg-channel-thread"
+  queue_slack_work base ~keeper_name:"luna" ~user_id ~id:"kmsg-channel-thread"
     ~channel_id:"C123" ~thread_ts:channel_thread
     ~continuation:
-      (Keeper_continuation_channel.slack ~sender_team_id:None ~team_id:(Some "T123") ~channel_id:"C123"
-         ~thread_ts:(Some channel_thread) ~user_id:"U123"
+      (Keeper_continuation_channel.slack ~sender_team_id ~team_id:(Some "T123") ~channel_id:"C123"
+         ~thread_ts:(Some channel_thread) ~user_id
        |> expect_value)
     ~posted_at:channel_thread;
   let ingress = Connector_ingress_lane.create ~sw ~on_failure:(fun _ -> ()) () in
-  let stop ~app ~channel_id ~thread_ts ~team_id =
+  let stop ~user_id ~app ~channel_id ~thread_ts ~team_id =
     G.For_testing.submit_event ~context_cache:(fresh_context_cache ()) ~app ~deliver:(fun () -> fail "a stop delivers nothing")
       ingress
       ~dispatch_for_delivery:(fun _ -> fun ~channel:_ ~channel_user_id:_
         ~channel_user_name:_ ~channel_workspace_id:_ ~keeper_name:_
         ~idempotency_key:_ ~metadata:_ ~content:_ -> fail "a stop starts no turn")
       ~clock:(Eio.Stdenv.clock env) ~base_dir:base
-      (Gw.Agent_session_stopped { channel_id; thread_ts; event_ts = pressed; team_id })
+      (Gw.Agent_session_stopped { user_id; channel_id; thread_ts; event_ts = pressed; team_id })
   in
+  let original = queued_ids base ~keeper_name:"sol" in
+  List.iter (fun (app, user_id, team_id) ->
+    (match stop ~app ~user_id ~team_id ~channel_id:"D777" ~thread_ts:dm_thread with
+     | Ok (Gw.Intentionally_ignored Gw.Sender_not_allowed) -> ()
+     | Ok _ | Error _ -> fail "a stop requires the current app, team and owner");
+    check (list string) "an unrelated stop leaves the queue intact" original
+      (queued_ids base ~keeper_name:"sol"))
+    [ sol_app, "UOTHER", sender_team_id; sol_app, user_id, None
+    ; sol_app, user_id, Some "T456"; { sol_app with bot_token = "retired" }, user_id, sender_team_id ];
+  let after_read authorize =
+    Server_slack_session_stop.stop ~base_path:base ~keeper_name:"sol"
+      ~team_id:"T123" ~user_id ~authorize ~channel_id:"D777" ~thread_ts:dm_thread
+      ~pressed_at:pressed
+  in
+  (match after_read (fun () -> Ok false), after_read (fun () -> Error "uncertain") with
+   | Ok { interrupted = false; cancelled = 0 }, Error _ -> ()
+   | _ -> fail "a stop must recheck before cancelling and surface an uncertain read");
+  check (list string) "losing access leaves the queue intact" original
+    (queued_ids base ~keeper_name:"sol");
+  let stop = stop ~user_id in
   expect_ingress (stop ~app:sol_app ~channel_id:"D777" ~thread_ts:dm_thread ~team_id:(Some "T123"));
-  check (list string) "the DM thread's earlier work is cancelled; the rest stays"
-    [ "kmsg-another-thread"; "kmsg-asked-after-stop" ]
+  let survivors =
+    [ "kmsg-another-thread"; "kmsg-asked-after-stop"; "kmsg-other-user"
+    ; "kmsg-other-team"; "kmsg-unknown-team" ]
+  in
+  check (list string) "only the owner's earlier work is cancelled" survivors
     (queued_ids base ~keeper_name:"sol");
   check (list string) "the channel Keeper's work is untouched"
     [ "kmsg-channel-thread" ] (queued_ids base ~keeper_name:"luna");
@@ -2726,15 +2807,139 @@ let test_the_stop_button_stops_only_its_threads_work () =
     (queued_ids base ~keeper_name:"luna");
   expect_ingress (stop ~app:luna_app ~channel_id:"D777" ~thread_ts:dm_thread ~team_id:(Some "T123"));
   check (list string) "another Keeper's app does not stop sol's DM"
-    [ "kmsg-another-thread"; "kmsg-asked-after-stop" ]
+    survivors
     (queued_ids base ~keeper_name:"sol")
+
+(* Admit both messages before the runner claims anything. The Owner freezes
+   the real batch and the runner holds the slot until interrupted or released
+   after deferral. *)
+let with_slack_stop_batch f =
+  let module Owner = Keeper_owner in
+  let module Op = Keeper_chat_operation in
+  let owner_ok result = Result.map_error Owner.error_to_string result |> expect_value in
+  let ready = Atomic.make false in
+  let started, start = Eio.Promise.create () and release, finish = Eio.Promise.create () in
+  let operation_runner : Owner.operation_runner =
+    { ready = (fun ~keeper_name:_ -> Atomic.get ready)
+    ; execute = (fun ~sw:_ ~keeper_name:_ ~claim ->
+        Atomic.set ready false;
+        Eio.Promise.resolve start (claim ());
+        Eio.Promise.await release;
+        Owner.Operation_deferred)
+    ; on_execution_settled = (fun ~keeper_name:_ ~claimed_operation_id:_ ~operations:_ ~execution:_ -> ())
+    ; on_queued_operation_cancelled = (fun ~keeper_name:_ ~operations:_ -> ())
+    ; on_interrupted_by_restart = (fun ~keeper_name:_ ~operations:_ -> ())
+    }
+  in
+  with_slack_owner_config ~operation_runner @@ fun _env _sw base _config ->
+  let keeper_name = "sol" and user_id = "U0OPERATOR" and channel_id = "D777" in
+  let thread_ts = "1765400000.000100" and later = "1765400020.000000" in
+  let continuation = Keeper_continuation_channel.slack_direct_message
+      ~sender_team_id:(Some "T123") ~direct_messages_team_id:"T123"
+      ~team_id:(Some "T123") ~channel_id ~thread_ts:(Some thread_ts) ~user_id
+    |> expect_value in
+  let queue id posted_at =
+    queue_slack_work base ~keeper_name ~user_id ~id ~channel_id ~thread_ts ~continuation ~posted_at
+  in
+  queue "kmsg-before-stop" thread_ts;
+  queue "kmsg-after-stop" later;
+  let owner = Keeper_owner_registry.get ~base_path:base ~keeper_name
+    |> Result.map_error Keeper_owner_registry.lookup_error_to_string |> expect_value in
+  Atomic.set ready true;
+  Owner.wake_operation_drain owner |> owner_ok;
+  let operation = Eio.Promise.await started |> owner_ok |> Option.get in
+  let members () = Owner.batch_operations owner operation.operation_id |> owner_ok in
+  let check_members state =
+    let batch = members () in
+    check (list string) "both messages share the execution" ["kmsg-before-stop"; "kmsg-after-stop"]
+      (List.map (fun (op : Op.t) -> Op.Operation_id.to_string op.operation_id) batch);
+    List.iter (fun (op : Op.t) ->
+      check bool "member shares the expected state" true (Op.state_name op.state = state)) batch
+  in
+  let defer () =
+    let checkpoint = Keeper_checkpoint_ref.of_persisted
+        ~trace_id:(Keeper_id.Trace_id.of_string "slack-stop" |> Result.get_ok) ~turn_count:1
+        ~sha256:(Keeper_checkpoint_ref.sha256_of_canonical_bytes "stop checkpoint") |> Result.get_ok in
+    let continuation = Keeper_semantic_execution.runtime_retry ~not_before:None
+        ~checkpoint ~assignment_id:"original-lane" ~failed_runtime_id:"primary.test_model"
+        ~next_runtime_id:"alternate.test_model" ~later_runtime_ids:[] |> expect_value in
+    Owner.defer_direct_runtime_retry owner ~operation_id:operation.operation_id
+      ~execution_digest:operation.execution_digest ~continuation |> owner_ok |> ignore;
+    check (list string) "only the requeued leader is visible" ["kmsg-before-stop"]
+      (queued_ids base ~keeper_name);
+    fun () -> Eio.Promise.resolve finish ()
+  in
+  let stop ~pressed_at ~authorize =
+    Server_slack_session_stop.stop ~base_path:base ~keeper_name ~team_id:"T123" ~user_id
+      ~channel_id ~thread_ts ~pressed_at ~authorize
+  in
+  check_members Op.State_name.Running;
+  f ~owner ~stop ~defer ~check_members
+
+let test_a_stop_checks_every_frozen_member () =
+  with_slack_stop_batch @@ fun ~owner:_ ~stop ~defer ~check_members ->
+  let stop pressed_at = stop ~pressed_at ~authorize:(fun () -> Ok true) |> expect_value in
+  let before_later () =
+    match stop "1765400010.000000" with
+    | { Server_slack_session_stop.interrupted = false; cancelled = 0 } -> ()
+    | _ -> fail "a later batch member was stopped"
+  in
+  before_later ();
+  check_members Keeper_chat_operation.State_name.Running;
+  let finish = defer () in
+  finish ();
+  before_later ();
+  check_members Keeper_chat_operation.State_name.Queued;
+  (match stop "1765400030.000000" with
+   | { interrupted = false; cancelled = 1 } -> ()
+   | _ -> fail "the later stop should cancel one shared execution");
+  check_members Keeper_chat_operation.State_name.Cancelled
+
+let test_a_stop_rechecks_before_interrupting () =
+  with_slack_stop_batch @@ fun ~owner ~stop ~defer:_ ~check_members ->
+  let token = Keeper_owner.chat_control_token owner in
+  let stop authorize = stop ~pressed_at:"1765400030.000000" ~authorize in
+  (match stop (fun () -> Ok false), stop (fun () -> Error "uncertain") with
+   | Ok { Server_slack_session_stop.interrupted = false; cancelled = 0 }, Error _ -> ()
+   | _ -> fail "a running stop requires a current grant");
+  check string "a refused interrupt leaves control intact" token (Keeper_owner.chat_control_token owner);
+  check_members Keeper_chat_operation.State_name.Running;
+  (match stop (fun () -> Ok true) |> expect_value with
+   | { interrupted = true; cancelled = 0 } -> ()
+   | _ -> fail "the current grant should interrupt the execution");
+  check_members Keeper_chat_operation.State_name.Failed
+
+let test_a_stop_rechecks_after_the_publisher_finishes () =
+  let module Owner = Keeper_owner in
+  with_slack_stop_batch @@ fun ~owner ~stop ~defer ~check_members ->
+  let finish = defer () in
+  let pending () =
+    let grant = Atomic.make (Ok true) in
+    let ticket = Owner.begin_operation_stop owner ~matches:(fun _ -> true)
+        ~authorize:(fun () -> Atomic.get grant)
+      |> Result.map_error Owner.error_to_string |> expect_value in
+    grant, ticket
+  in
+  let revoked, first = pending () and uncertain, second = pending () in
+  Atomic.set revoked (Ok false);
+  Atomic.set uncertain (Error "uncertain");
+  finish ();
+  (match Owner.await_operation_stop first, Owner.await_operation_stop second with
+   | Ok (Owner.Stopped_operations { interrupted = false; cancelled = 0 }),
+     Ok (Owner.Stop_unconfirmed _) -> ()
+   | _ -> fail "a deferred cancellation used stale authority");
+  check_members Keeper_chat_operation.State_name.Queued;
+  (match stop ~pressed_at:"1765400030.000000" ~authorize:(fun () -> Ok true) |> expect_value with
+   | { Server_slack_session_stop.interrupted = false; cancelled = 1 } -> ()
+   | _ -> fail "a retry should cancel the requeued execution");
+  check_members Keeper_chat_operation.State_name.Cancelled
 
 (* RFC a-slack-app-is-one-keepers-agent §3.5: a feedback click is counted
    under the Keeper that answered and its rating. It starts no turn and
    delivers nothing. A click naming a Keeper other than the one whose app
    received it is not counted. *)
 let test_a_feedback_click_is_counted () =
-  with_slack_owners @@ fun env sw base ->
+  with_control_owner @@ fun env sw base ->
   let ingress = Connector_ingress_lane.create ~sw ~on_failure:(fun _ -> ()) () in
   let turn = Ids.Turn_ref.make ~trace_id:"trace-7" ~absolute_turn:3 in
   let count ?(keeper_name = "sol") rating =
@@ -2743,8 +2948,9 @@ let test_a_feedback_click_is_counted () =
       ~labels:[ ("keeper", keeper_name); ("rating", Slack_feedback.rating_label rating) ]
       ()
   in
-  let click ?(keeper_name = "sol") rating =
-    G.For_testing.submit_event ~context_cache:(fresh_context_cache ()) ~app:sol_app ~deliver:(fun () -> fail "a rating delivers nothing")
+  let click ?(keeper_name = "sol") ?(app = sol_app) ?(user_id = "U0OPERATOR")
+      ?(team_id = Some "T123") ?(user_team_id = Some "T123") rating =
+    G.For_testing.submit_event ~context_cache:(fresh_context_cache ()) ~app ~deliver:(fun () -> fail "a rating delivers nothing")
       ingress
       ~dispatch_for_delivery:(fun _ -> fun ~channel:_ ~channel_user_id:_
         ~channel_user_name:_ ~channel_workspace_id:_ ~keeper_name:_
@@ -2754,10 +2960,19 @@ let test_a_feedback_click_is_counted () =
          { feedback = { keeper_name; turn; rating }
          ; channel_id = "D777"
          ; message_ts = "1765400020.000100"
-         ; team_id = Some "T123"
+         ; user_id; user_team_id; team_id
          })
   in
   let good = count Slack_feedback.Good and bad = count Slack_feedback.Bad in
+  List.iter (function
+    | Ok (Gw.Intentionally_ignored Gw.Observational_event) -> ()
+    | Ok _ | Error _ -> fail "a refused rating is acknowledged")
+    [ click ~app:{ sol_app with bot_token = "retired" } Slack_feedback.Good
+    ; click ~user_id:"UOTHER" Slack_feedback.Good
+    ; click ~user_team_id:None Slack_feedback.Good
+    ; click ~user_team_id:(Some "T456") Slack_feedback.Good
+    ; click ~team_id:(Some "T456") Slack_feedback.Good ];
+  check (float 0.) "refused ratings do not count" good (count Slack_feedback.Good);
   (match click Slack_feedback.Good with
    | Ok (Gw.Intentionally_ignored Gw.Observational_event) -> ()
    | Ok _ | Error _ -> fail "a click is acknowledged as observed");
@@ -3005,37 +3220,8 @@ let unused_approval_dispatch _ =
       ~keeper_name:_ ~idempotency_key:_ ~metadata:_ ~content:_ ->
     fail "tool approval clicks start no turn"
 
-let with_approval_owner f =
-  with_slack_owners @@ fun env sw base ->
-  Masc_test_rbac_fixture.with_fixture ~operator_keepers:[ "luna"; "sol" ] @@ fun fixture ->
-  List.iter (fun keeper ->
-    ignore (Masc_test_rbac_fixture.register_slack_owner fixture ~keeper
-      ~app_id:("A" ^ String.uppercase_ascii keeper)
-      ~owner:fixture.admin_user_id ~team:"T123" ~user:"U0OPERATOR")) [ "luna"; "sol" ];
-  let previous = Env_config_slack.connector_state () in
-  Fun.protect ~finally:(fun () ->
-    Slack_apps.set_keeper_apps ~folder_problems:[] [];
-    Env_config_slack.configure_connector previous)
-  @@ fun () ->
-  Env_config_slack.configure_connector Env_config_slack.Enabled;
-  let apps = [ sol_app; luna_app ] in
-  Slack_apps.set_keeper_apps ~folder_problems:[]
-    (List.map (fun (app : G.gateway_app) ->
-      app.keeper_name, Slack_apps.Starting { bot_token = app.bot_token }) apps);
-  List.iter (fun (app : G.gateway_app) ->
-    let bot : Slack_app.bot_identity =
-      { bot_user_id = "U" ^ String.uppercase_ascii app.keeper_name
-      ; team_id = app.team_id; bot_app_id = "A" ^ String.uppercase_ascii app.keeper_name
-      ; bot_name = None; team_name = None }
-    in
-    match Slack_apps.claim_keeper_hello ~keeper_name:app.keeper_name ~bot
-            ~app_id:(Some bot.bot_app_id) with
-    | Ok () -> ()
-    | Error _ -> fail "the verified app did not open") apps;
-  f env sw base
-
 let test_tool_approval_authorized_approve_and_deny () =
-  with_approval_owner @@ fun env sw base ->
+  with_control_owner @@ fun env sw base ->
   let clock = Eio.Stdenv.clock env in
   let ingress = Connector_ingress_lane.create ~sw ~on_failure:(fun _ -> ()) () in
   let run_case decision expected_outcome expected_label approval_id =
@@ -3142,7 +3328,7 @@ let test_tool_approval_authorized_approve_and_deny () =
     "거절됨" "ap-auth-deny"
 
 let test_tool_approval_bystander_refused_and_requester_still_settles () =
-  with_approval_owner @@ fun env sw base ->
+  with_control_owner @@ fun env sw base ->
   let clock = Eio.Stdenv.clock env in
   let ingress = Connector_ingress_lane.create ~sw ~on_failure:(fun _ -> ()) () in
   let registry = Keeper_tool_approval_registry.create () in
@@ -3168,8 +3354,8 @@ let test_tool_approval_bystander_refused_and_requester_still_settles () =
   Fun.protect
     ~finally:(fun () -> Slack_tool_approval.remove_prompt ~approval_id)
     (fun () ->
-       let click ~operator_keeper_authorized ~user_id decision =
-         G.For_testing.submit_event ~context_cache:(fresh_context_cache ()) ~app:luna_app
+       let click ?(app = luna_app) ?(team_id = Some "T123") ~operator_keeper_authorized ~user_id decision =
+         G.For_testing.submit_event ~context_cache:(fresh_context_cache ()) ~app
            ~deliver:(fun () -> fail "tool approval delivers no reply")
            ~approval_registry:registry ~approval_late_store:late
            ~approval_operator_keeper_authorized:operator_keeper_authorized
@@ -3189,9 +3375,15 @@ let test_tool_approval_bystander_refused_and_requester_still_settles () =
               ; keeper_name = "luna"
               ; approval_id
               ; decision
-              ; team_id = Some "T123"; user_team_id = Some "T123"
+              ; team_id; user_team_id = Some "T123"
               })
        in
+       List.iter (fun (app, team_id) ->
+         match click ~app ~team_id ~operator_keeper_authorized:true
+                 ~user_id:"U0OPERATOR" Slack_tool_approval.Approve with
+         | Ok (Gw.Intentionally_ignored Gw.Sender_not_allowed) -> ()
+         | Ok _ | Error _ -> fail "an old app or foreign team cannot resolve this approval")
+         [ { luna_app with bot_token = "retired" }, Some "T123"; luna_app, Some "T456" ];
        (* External requester under Mention_or_thread MUST NOT self-approve. *)
        (match
           click ~operator_keeper_authorized:true
@@ -3232,7 +3424,7 @@ let test_tool_approval_bystander_refused_and_requester_still_settles () =
        check int "chat.update ran once for authorized operator" 1 (List.length !edits))
 
 let test_tool_approval_uses_registered_owner () =
-  with_approval_owner @@ fun env sw base ->
+  with_control_owner @@ fun env sw base ->
   let clock = Eio.Stdenv.clock env in
   let ingress = Connector_ingress_lane.create ~sw ~on_failure:(fun _ -> ()) () in
   let registry = Keeper_tool_approval_registry.create () in
@@ -3314,7 +3506,7 @@ let test_tool_approval_uses_registered_owner () =
        check int "chat.update ran once for operator" 1 (List.length !edits))
 
 let test_tool_approval_app_channel_keeper_and_spoof_guards () =
-  with_approval_owner @@ fun env sw base ->
+  with_control_owner @@ fun env sw base ->
   let clock = Eio.Stdenv.clock env in
   let ingress = Connector_ingress_lane.create ~sw ~on_failure:(fun _ -> ()) () in
   let registry = Keeper_tool_approval_registry.create () in
@@ -3417,7 +3609,7 @@ let test_tool_approval_app_channel_keeper_and_spoof_guards () =
        check int "chat.update ran once via the Keeper's app" 1 (List.length !edits))
 
 let test_tool_approval_late_answer_remembered () =
-  with_approval_owner @@ fun env sw base ->
+  with_control_owner @@ fun env sw base ->
   let clock = Eio.Stdenv.clock env in
   let ingress = Connector_ingress_lane.create ~sw ~on_failure:(fun _ -> ()) () in
   let registry = Keeper_tool_approval_registry.create () in
@@ -3552,6 +3744,7 @@ let () =
         ; test_case "an unreadable attention log withholds the thread ACK" `Quick
             test_an_unreadable_attention_log_withholds_the_thread_ack
         ; test_case "transport refusal and exception withhold ACK" `Quick test_transport_refusal_and_exception_withhold_ack
+        ; test_case "stop waits only for its own ACK" `Quick test_stopping_one_turn_does_not_delay_the_next_ack
         ; test_case "a reaction being read holds up no message" `Quick test_a_reaction_being_read_holds_up_no_message
         ; test_case "a reaction's failed ACK leaves the gateway running" `Quick test_a_reactions_failed_ack_leaves_the_gateway_running
         ; test_case "a personal Keeper records ambient messages without waking" `Quick
@@ -3607,6 +3800,12 @@ let () =
             test_tool_approval_late_answer_remembered
         ; test_case "the stop button stops only its thread's work" `Quick
             test_the_stop_button_stops_only_its_threads_work
+        ; test_case "a stop checks every running and requeued batch member" `Quick
+            test_a_stop_checks_every_frozen_member
+        ; test_case "a running stop requires live authority" `Quick
+            test_a_stop_rechecks_before_interrupting
+        ; test_case "a deferred stop rechecks after the publisher finishes" `Quick
+            test_a_stop_rechecks_after_the_publisher_finishes
         ; test_case "Slack file operation payload roundtrip, validation, hard cut" `Quick
             test_slack_file_payload_roundtrip
         ; test_case "inbound Slack files ride the operation without a download" `Quick

@@ -570,8 +570,10 @@ let test_slack_answer_requires_the_original_post () =
                         ; "thread_ts", `String "1765960000.000100" ]
     ; "actions", `List [ action ] ]) |> Option.get in
   let module A = Keeper_ask_interaction in
-  let submit ?(bot = "UBOT") role =
+  let press_as ?(bot = "UBOT") role =
     A.slack ~base_path ~keeper_name ~app_team_id:"T1" ~bot_user_id:(Some bot) ~role ~now:200. press
+  in
+  let submit ?bot role = press_as ?bot (fun () -> Ok role)
   in
   let remember message_id =
     Keeper_ask_store.remember_delivery ~base_path ~keeper_name ~ask_id ~message_id |> Result.get_ok
@@ -583,6 +585,16 @@ let test_slack_answer_requires_the_original_post () =
   check bool "other bot" true (submit ~bot:"UOTHER" Owner = Not_this_message);
   check bool "code guests cannot decide" true (submit Code_guest = Not_authorized);
   check bool "no approval for an outsider" true (submit Outside = Not_authorized);
+  let change_before_admission next =
+    let current = ref (Ok Connector_laws.Owner) in
+    press_as (fun () -> let before = !current in current := next; before)
+  in
+  check bool "revoked while waiting for intake" true
+    (change_before_admission (Ok Outside) = Not_authorized);
+  check bool "unreadable while waiting for intake" true
+    (change_before_admission (Error ()) = Retry);
+  check int "withdrawn authority leaves the question open" 1
+    (Keeper_ask_store.open_ask_count ~base_path ~keeper_name);
   check int "no pointer yet" 0 (List.length (pending_asks ~base_path ~keeper_name));
   check bool "first owner answer" true (submit Owner = Recorded);
   check bool "duplicate" true (submit Owner = Already_answered);
@@ -814,6 +826,7 @@ let test_slack_owner_submission_uses_the_posted_message () =
   let ingress = Connector_ingress_lane.create ~sw ~on_failure:(fun _ -> fail "ingress failed") () in
   let context_cache = Slack_context_cache.create ~max_entries:1 () in
   let app : Gateway.gateway_app = { keeper_name; team_id = "T1"; bot_token = "test-bot-token" } in
+  let last_notice_authority = ref None in
   let submit ~ts selected =
     let state = `Assoc [ "values", `Assoc [ to_string block_id,
       `Assoc [ to_string (member "action_id" menu),
@@ -830,8 +843,9 @@ let test_slack_owner_submission_uses_the_posted_message () =
       ~edit_message:(fun ~channel_id ~ts ~text:_ ~blocks ->
         edits := (channel_id, ts, Slack_ask_choice.first_action_id (`List blocks)) :: !edits;
         Ok ())
-      ~post_ephemeral:(fun ~authorize:_ ~channel_id ~user_id ?thread_ts ~text () ->
-        notices := (channel_id, user_id, thread_ts, text) :: !notices;
+      ~post_ephemeral:(fun ~authorize ~channel_id ~user_id ?thread_ts ~text () ->
+        last_notice_authority := Some authorize;
+        if authorize () then notices := (channel_id, user_id, thread_ts, text) :: !notices;
         Ok ())
       ingress ~dispatch_for_delivery:(fun _ -> fail "the submission started a new chat")
       ~clock ~base_dir:base_path event
@@ -848,15 +862,26 @@ let test_slack_owner_submission_uses_the_posted_message () =
   in
   refused ~ts:"1765960001.000300" options Not_this_message;
   refused ~ts:message_id [] Invalid_answer;
+  (* The socket already acknowledged the click. During an account outage
+     only the presser should learn that this attempt saved no answer. *)
+  let retry_authority =
+    Masc_test_rbac_fixture.with_unreadable_zone (fun () ->
+      refused ~ts:message_id options Retry;
+      check int "a retry leaves the question open" 1
+        (Keeper_ask_store.open_ask_count ~base_path ~keeper_name);
+      Option.get !last_notice_authority)
+  in
   check bool "accepted" true (submit ~ts:message_id options = Ok Gw.Durable_accepted);
   check bool "controls removed only from the original message" true
     (!edits = [ channel, message_id, None ] && !notices = []);
   check int "one wake" 1 (List.length (pending_asks ~base_path ~keeper_name));
-  match Keeper_ask_store.settled ~base_path ~keeper_name ~ask_id with
+  (match Keeper_ask_store.settled ~base_path ~keeper_name ~ask_id with
   | Some (Answered_by { answers = [ { response = Chose { choice_ids }; _ } ]; responder; _ }) ->
     check (list string) "both choices" [ "c1"; "c2" ] choice_ids;
     check (option string) "the registered owner" (Some "U1") responder.actor_id
-  | _ -> fail "the answer was not persisted"
+  | _ -> fail "the answer was not persisted");
+  with_slack_app ~team_id:"T2" ~keeper_name (fun () ->
+    check bool "a new installation cannot send the old retry" false (retry_authority ()))
 ;;
 
 let test_a_question_slack_cannot_show_is_still_recorded () =
@@ -1049,7 +1074,7 @@ let test_discord_click_has_one_author_and_one_answer () =
   let components = field "components" input in
   let button = List.nth (items components) 1 |> field "components" |> items |> List.hd in
   let message_id = "7777" in
-  let submit ?(guild = "523456789012345678") actor =
+  let submit ?(guild = "523456789012345678") ?(bound = fun () -> Ok true) actor =
     let payload = `Assoc [
       "type", `Int 3; "guild_id", `String guild; "channel_id", `String discord_channel_id
     ; "member", `Assoc [ "user", `Assoc [ "id", `String actor ] ]
@@ -1057,13 +1082,22 @@ let test_discord_click_has_one_author_and_one_answer () =
     ; "message", `Assoc [ "id", `String message_id; "channel_id", `String discord_channel_id
                         ; "author", `Assoc [ "id", `String "333" ]; "components", components ] ] in
     match Discord_question.parse ~bot_user_id:"333" payload with
-    | Some (Defer s) -> Keeper_ask_interaction.discord ~base_path ~keeper_name ~now:200. s
+    | Some (Defer s) -> Keeper_ask_interaction.discord ~base_path ~keeper_name ~bound ~now:200. s
     | _ -> fail "message not recognized"
   in
   check bool "unposted" true (submit discord_asker = Not_this_message);
   Keeper_ask_store.remember_delivery ~base_path ~keeper_name ~ask_id ~message_id |> Result.get_ok;
   check bool "not the opener" true (submit "999" = Not_authorized);
   check bool "different guild" true (submit ~guild:"999" discord_asker = Not_this_message);
+  let rebound next =
+    let state = ref (Ok true) in
+    let bound () = let previous = !state in state := next; previous in
+    submit ~bound discord_asker
+  in
+  check bool "rebound while waiting for intake" true (rebound (Ok false) = Not_this_message);
+  check bool "lost binding while waiting for intake" true (rebound (Error ()) = Retry);
+  check int "a stale route cannot answer" 1
+    (Keeper_ask_store.open_ask_count ~base_path ~keeper_name);
   check int "no premature pointer" 0 (List.length (pending_asks ~base_path ~keeper_name));
   check bool "accepted" true (submit discord_asker = Recorded);
   check bool "repeat" true (submit discord_asker = Already_answered);

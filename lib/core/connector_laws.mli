@@ -96,6 +96,12 @@ type route =
 
 val route_for : role -> surface -> route
 
+val admit_control : role -> bool -> bool -> bool
+
+val admit_own_stop : role -> bool -> bool
+
+val stop_target : bool -> bool -> bool -> bool
+
 val resume_guest : role -> bool -> bool
 
 type control =

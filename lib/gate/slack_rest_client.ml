@@ -36,6 +36,10 @@ let pp_error fmt = function
   | Slack_api { error; _ } -> Format.fprintf fmt "slack api: %s" error
   | Other msg -> Format.fprintf fmt "other: %s" msg
 
+let block_refusal_code = function
+  | "invalid_blocks" | "invalid_blocks_format" | "msg_blocks_too_long" -> true
+  | _ -> false
+
 (* Slack's own rule: of all [ok=false] codes, only these two may leave a call
    partly applied. Of the rest, the codes below say what is wrong is the
    request's own arguments or encoding, so the same request is refused again
@@ -48,13 +52,14 @@ let refusal_outcome_of_code = function
   | "fatal_error" | "internal_error" -> May_have_applied
   | "agent_prompt_display_not_allowed" | "attachment_payload_limit_exceeded"
   | "cannot_reply_to_message" | "invalid_arg_name" | "invalid_arguments"
-  | "invalid_array_arg" | "invalid_blocks" | "invalid_blocks_format"
+  | "invalid_array_arg"
   | "invalid_charset" | "invalid_form_data" | "invalid_metadata_format"
   | "invalid_metadata_schema" | "invalid_post_type" | "markdown_text_conflict"
   | "metadata_too_large" | "missing_argument" | "missing_post_type"
-  | "msg_blocks_too_long" | "no_text" | "too_many_attachments"
+  | "no_text" | "too_many_attachments"
   | "too_many_contact_cards" ->
     Refused_request
+  | code when block_refusal_code code -> Refused_request
   | _ -> Applied_nothing
 
 (* Slack's sentences add to its code and never replace it, so an answer
@@ -150,6 +155,11 @@ let send_effect = function
   | Slack_api { outcome = May_have_applied; _ } -> Maybe_sent
   | Other _ -> Maybe_sent
 
+let refused_blocks error =
+  match send_effect error with
+  | Refused { code } -> block_refusal_code code
+  | Not_sent | Maybe_sent -> false
+
 (* Retry-After holds whole seconds. *)
 let retry_after_sec headers =
   List.find_map
@@ -239,9 +249,7 @@ let call ?on_post ?authorize ?(wait = Wait_once) ?clock ~timeout_sec ~parse requ
 let no_unfurl_fields =
   [ ("unfurl_links", `Bool false); ("unfurl_media", `Bool false) ]
 
-let build_post_message_request ~token ~channel_id ~text ?thread_ts () =
-  let url = Slack_web_method.(url Chat_post_message) in
-  let headers = ("Content-Type", "application/json") :: auth_headers ~token in
+let markdown_body ~channel_id ~text ?thread_ts () =
   (* Slack owns Markdown parsing at this protocol boundary. Using its native
      [markdown_text] field preserves the authored document without a local,
      incomplete Markdown-to-mrkdwn heuristic. Slack rejects combining this
@@ -260,8 +268,12 @@ let build_post_message_request ~token ~channel_id ~text ?thread_ts () =
     | None -> fields
     | Some ts -> ("thread_ts", `String ts) :: fields
   in
-  let body = Yojson.Safe.to_string (`Assoc fields) in
-  (url, headers, body)
+  Yojson.Safe.to_string (`Assoc fields)
+
+let build_post_message_request ~token ~channel_id ~text ?thread_ts () =
+  let url = Slack_web_method.(url Chat_post_message) in
+  let headers = ("Content-Type", "application/json") :: auth_headers ~token in
+  (url, headers, markdown_body ~channel_id ~text ?thread_ts ())
 
 let message_ts json =
   match Gate_rest_json.string_field "ts" json with
@@ -271,11 +283,12 @@ let message_ts json =
 let parse_post_body_response ~status ~body =
   Result.map message_ts (parse_web_response ~status ~body)
 
-let parse_post_response ~status ~body =
-  let* ts = parse_post_body_response ~status ~body in
-  match ts with
+let require_message_ts = function
   | Some ts -> Ok ts
   | None -> Error (Other "ok=true but missing 'ts'")
+
+let parse_post_response ~status ~body =
+  Result.bind (parse_post_body_response ~status ~body) require_message_ts
 
 let send_message ?authorize ?clock ?(timeout_sec = default_http_timeout_sec) ~token
     ~channel_id ~text ?thread_ts () =

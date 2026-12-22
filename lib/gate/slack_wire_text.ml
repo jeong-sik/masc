@@ -78,16 +78,18 @@ let escape s =
   Buffer.contents b
 
 let without_mentions s =
-  let last = String.length s - 1 in
-  let b = Buffer.create (String.length s) in
-  String.iteri
-    (fun i c ->
-      match c with
-      | '<' when i < last && (s.[i + 1] = '@' || s.[i + 1] = '!') ->
-        Buffer.add_string b "&lt;"
-      | c -> Buffer.add_char b c)
-    s;
-  Buffer.contents b
+  if not (String.contains s '<') then s
+  else
+    let last = String.length s - 1 in
+    let b = Buffer.create (String.length s) in
+    String.iteri
+      (fun i c ->
+        match c with
+        | '<' when i < last && (s.[i + 1] = '@' || s.[i + 1] = '!') ->
+          Buffer.add_string b "&lt;"
+        | c -> Buffer.add_char b c)
+      s;
+    Buffer.contents b
 
 let is_id_char c = (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
 let is_id s = (not (String.equal s "")) && String.for_all is_id_char s

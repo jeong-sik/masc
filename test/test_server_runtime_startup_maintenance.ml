@@ -949,6 +949,32 @@ let test_sweep_stale_durable_locks_agents_and_runs () =
   Alcotest.(check bool) "held run lock dir kept" true (Sys.file_exists held_run_lock_dir);
   Alcotest.(check bool) "symlink run lock dir untouched" true (Sys.file_exists outside_fence)
 
+let test_sweep_preserves_run_leases_named_like_sidecars () =
+  Eio_main.run @@ fun env ->
+  let module Store = Backend.FileSystem in
+  let base_path = fresh_dir "masc_run_leases" in
+  let root = Common.masc_dir_from_base_path ~base_path in
+  let db = Store.create ~fs:env#fs { Backend.base_path = root; node_id = "lease-test" } in
+  let get = function
+    | Ok value -> value
+    | Error error -> Alcotest.fail (Backend.show_error error)
+  in
+  let keys = [ "runs:direct.lock"; "runs:no-run-yet:run.json.lock" ] in
+  let acquire owner key = get (Store.acquire_lock db ~key ~owner ~ttl_seconds:300) in
+  List.iter (fun key -> Alcotest.(check bool) key true (acquire "worker" key)) keys;
+  ignore (SM.sweep_stale_durable_locks ~base_path);
+  Alcotest.(check (list bool)) "no second owner after the startup sweep"
+    [ false; false ] (List.map (acquire "other") keys);
+  List.iter (fun key ->
+    Alcotest.(check bool) "the original lease still permits publication" true
+      (Result.is_ok
+         (get (Store.commit_under_lease db ~key ~owner:"worker" ~ttl_seconds:300 Fun.id)));
+    Alcotest.(check bool) "release" true (get (Store.release_lock db ~key ~owner:"worker"))) keys;
+  ignore (SM.sweep_stale_durable_locks ~base_path);
+  List.iter (fun key ->
+    let fence = get (Store.lease_fence_path db ~key) in
+    Alcotest.(check bool) "orphaned fence removed" false (Sys.file_exists fence)) keys
+
 let test_sweep_stale_durable_locks_verifications () =
   let base_path = fresh_dir "masc_stale_verif_locks" in
   let masc_root = Common.masc_dir_from_base_path ~base_path in
@@ -2070,6 +2096,8 @@ let () =
             test_sweep_stale_durable_locks_board_attention_partitions;
           Alcotest.test_case "stale durable locks prune orphan agent fences and run lock dirs" `Quick
             test_sweep_stale_durable_locks_agents_and_runs;
+          Alcotest.test_case "the run sweep never removes a lease ending in .lock" `Quick
+            test_sweep_preserves_run_leases_named_like_sidecars;
           Alcotest.test_case "stale durable locks sweep orphan verification locks" `Quick
             test_sweep_stale_durable_locks_verifications;
           Alcotest.test_case "stale current_tasks sweep fails closed and removes terminal pointers" `Quick

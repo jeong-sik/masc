@@ -824,6 +824,19 @@ let sweep_stale_durable_locks ~base_path =
     let is_safe_leaf name =
       name <> "" && name <> "." && name <> ".." && not (String.contains name '/')
     in
+    (* Lease names are arbitrary valid keys, including names ending in
+       [.lock]. It is the fence, not the record, that carries the OS lock. *)
+    let sweep_fence ~parent_dir ~target_of acc name =
+      match Filename.chop_suffix_opt ~suffix:Backend_file_key.fence_suffix name with
+      | Some base when is_safe_leaf base ->
+        let target = target_of base in
+        let lease = Filename.concat parent_dir base in
+        let lock_path = Filename.concat parent_dir name in
+        record_lock_outcome acc
+          (File_lock_eio.unlink_if_unheld ~lock_path ~target_absent:(fun () ->
+             path_is_absent target && path_is_absent lease))
+      | Some _ | None -> acc
+    in
     (* 5. locks/agents/<target>.fence (File_lock_eio-owned durable lease fence) *)
     let report =
       let locks_agents_dir =
@@ -836,23 +849,7 @@ let sweep_stale_durable_locks ~base_path =
       | Error _ -> report
       | Ok entries ->
         List.fold_left
-          (fun acc name ->
-             if Filename.check_suffix name ".fence"
-             then (
-               let target_name = Filename.chop_suffix name ".fence" in
-               if not (is_safe_leaf target_name)
-               then acc
-               else
-                 let lock_path = Filename.concat locks_agents_dir name in
-                 let target_path = Filename.concat agents_dir target_name in
-                 let lease_path = Filename.concat locks_agents_dir target_name in
-                 record_lock_outcome
-                   acc
-                   (File_lock_eio.unlink_if_unheld
-                      ~lock_path
-                      ~target_absent:(fun () ->
-                        path_is_absent target_path && path_is_absent lease_path)))
-             else acc)
+          (sweep_fence ~parent_dir:locks_agents_dir ~target_of:(Filename.concat agents_dir))
           report
           entries
     in
@@ -860,30 +857,6 @@ let sweep_stale_durable_locks ~base_path =
           orphan directories when runs/<id> does not exist) *)
     let locks_runs_dir = Filename.concat locks_dir Run_eio.runs_dirname in
     let runs_dir = Filename.concat masc_root Run_eio.runs_dirname in
-    let sweep_run_lock_file ~target_run ~parent_dir acc child =
-      let suffix_opt =
-        if Filename.check_suffix child ".fence"
-        then Some ".fence"
-        else if Filename.check_suffix child ".lock"
-        then Some ".lock"
-        else None
-      in
-      match suffix_opt with
-      | None -> acc
-      | Some suffix ->
-        let base = Filename.chop_suffix child suffix in
-        if not (is_safe_leaf base)
-        then acc
-        else
-          let lock_path = Filename.concat parent_dir child in
-          let lease_path = Filename.concat parent_dir base in
-          record_lock_outcome
-            acc
-            (File_lock_eio.unlink_if_unheld
-               ~lock_path
-               ~target_absent:(fun () ->
-                 path_is_absent target_run && path_is_absent lease_path))
-    in
     match list_dir_entries_nofollow locks_runs_dir with
     | Error _ -> report
     | Ok entries ->
@@ -908,7 +881,7 @@ let sweep_stale_durable_locks ~base_path =
                     | Ok children ->
                       let acc =
                         List.fold_left
-                          (sweep_run_lock_file ~target_run ~parent_dir:lock_entry)
+                          (sweep_fence ~parent_dir:lock_entry ~target_of:(fun _ -> target_run))
                           acc
                           children
                       in
@@ -935,22 +908,8 @@ let sweep_stale_durable_locks ~base_path =
                         | Error _ -> { acc with failed = acc.failed + 1 })
                       else acc)
                 | Unix.S_REG ->
-                  let suffix_opt =
-                    if Filename.check_suffix entry_name ".fence"
-                    then Some ".fence"
-                    else if Filename.check_suffix entry_name ".lock"
-                    then Some ".lock"
-                    else None
-                  in
-                  (match suffix_opt with
-                   | None -> acc
-                   | Some suffix ->
-                     let base = Filename.chop_suffix entry_name suffix in
-                     if not (is_safe_leaf base)
-                     then acc
-                     else
-                       let target_run = Filename.concat runs_dir base in
-                       sweep_run_lock_file ~target_run ~parent_dir:locks_runs_dir acc entry_name)
+                  sweep_fence ~parent_dir:locks_runs_dir ~target_of:(Filename.concat runs_dir)
+                    acc entry_name
                 | Unix.S_LNK | Unix.S_CHR | Unix.S_BLK | Unix.S_FIFO | Unix.S_SOCK -> acc)))
         report
         entries)

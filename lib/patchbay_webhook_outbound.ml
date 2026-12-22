@@ -134,7 +134,7 @@ let result ~delivery_id (connection : Binding.connection) outcome =
     "connection_identity", Binding.identity_to_json connection.identity;
     "detail", `String detail ]
     @ match code with None -> [] | Some code -> ["http_status", `Int code]) in
-  { Lane_addon_action.status; result; output = {rows = []; coverage = []} }, detail
+  { Lane_addon_action.status; result; output = None }, detail
 
 let payload_fields (req : Patchbay_addon_driver.request) (connection : Binding.connection) =
   [

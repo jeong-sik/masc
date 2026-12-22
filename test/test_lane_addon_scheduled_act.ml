@@ -70,7 +70,7 @@ let backend worker : Runtime.For_testing.backend = {
       act = (fun ~arguments ->
         worker.calls := text "request_id" arguments :: !(worker.calls);
         Option.iter Eio.Promise.await !(worker.barrier);
-        Ok { Lane_addon_action.status = Package_confirmed; result = obj [ "composed", `Bool true ]; output });
+        Ok { Lane_addon_action.status = Package_confirmed; result = obj [ "composed", `Bool true ]; output = Some output });
       stop = (fun () -> Ok (Lane_addon_lifecycle.Released
         { engine = Lane_addon_lifecycle.Docker_engine "fixture-engine"; container_id = Some instance_id }));
       resource = Lane_addon_lifecycle.Container_resource instance_id; host = None } in

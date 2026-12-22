@@ -8,7 +8,7 @@ type receipt = {
 }
 type package_status = Lane_action_laws.package_status =
   | Package_confirmed | Package_failed_before_effect | Package_outcome_unknown
-type package_result = { status : package_status; result : Yojson.Safe.t; output : Lane_addon_types.output }
+type package_result = { status : package_status; result : Yojson.Safe.t; output : Lane_addon_types.output option }
 let state_name = function Queued -> "queued" | Running -> "running" | Confirmed -> "confirmed"
   | Failed_before_effect -> "failed_before_effect" | Outcome_unknown -> "outcome_unknown"
 let optional f = Option.fold ~none:`Null ~some:f
@@ -304,5 +304,10 @@ let decode_result ~store json =
   let* result = match List.assoc "result" fields with
     | `Assoc _ as value -> canonical value
     | _ -> Error "package action result must be an object" in
-  let* output = Lane_addon_packet.decode ~store (List.assoc "output" fields) in
+  let* output = match List.assoc "output" fields with
+    | `Null ->
+        (match status with
+         | Package_confirmed -> Error "a confirmed action requires an observation"
+         | Package_failed_before_effect | Package_outcome_unknown -> Ok None)
+    | packet -> Result.map Option.some (Lane_addon_packet.decode ~store packet) in
   Ok {status; result; output}

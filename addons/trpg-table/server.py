@@ -228,6 +228,11 @@ def frame_bytes(rpc_id: object, result: dict[str, object]) -> int:
     return len(reply(rpc_id, result).encode("utf-8")) + 1
 
 
+def no_observation(transfer: Outcomes) -> dict[str, object]:
+    """The host keeps its last committed rows and records only the receipt."""
+    return {"status": transfer.without_result, "result": {}, "output": None}
+
+
 def act_result(answer: dict[str, object]) -> dict[str, object]:
     return tool_result(answer, cast(str, answer["status"]))
 
@@ -298,28 +303,25 @@ class Worker:
         return self.observation()
 
     def unanswered(self, request_id: str | None, reason: str, rpc_id: object, *,
-                   transfer: Outcomes = NOT_ATTEMPTED, before: dict[str, object] | None = None) -> dict[str, object]:
-        """The host already retains the action ID. Keep the actual observation
-        when optional detail exceeds the frame. After an attempted write, the
-        measured pre-write view is also available if the next read fails."""
+                   transfer: Outcomes = NOT_ATTEMPTED) -> dict[str, object]:
+        """The host already retains the action ID. Prefer fresh rows over
+        optional detail. Never substitute a previous view or invent empty rows."""
         try:
-            output = self.observation()
+            output: dict[str, object] | None = self.observation()
         except (InvalidInput, InvalidResult, OSError):
-            if before is not None:
-                return before
-            output = {"rows": [], "coverage": []}
+            output = None
         detail = said(reason)
         for result in ({"reason": detail, "request_id": request_id}, {"reason": detail}, {}):
             answer: dict[str, object] = {"status": transfer.without_result, "result": result, "output": output}
             if frame_bytes(rpc_id, act_result(answer)) <= self.max_reply_bytes:
                 return answer
-        if before is not None:
-            return before
+        minimal = no_observation(transfer)
+        if frame_bytes(rpc_id, act_result(minimal)) <= self.max_reply_bytes:
+            return minimal
         raise InvalidInput("the action refusal exceeds max_reply_bytes")
 
     def act(self, args: object, *, rpc_id: object = WIDEST_ID) -> dict[str, object]:
         request_id: str | None = None
-        before: dict[str, object] | None = None
         try:
             typed = arguments_of(Tool.ACT, args)
             self.bind(typed["context"])
@@ -367,14 +369,10 @@ class Worker:
                 raise InvalidInput(outcome.reason)
             rows = self.served(outcome, self.flow.designs_now(), self.screen())[1]
             after = confirmed(outcome, rows)
-            previous: dict[str, object] = {"status": STARTED.without_result,
-                                           "result": {"observation": "before_write"},
-                                           "output": self.observation()}
-            before = previous
-            self.flow.write(outcome, check_reply=lambda: self.check_receipts(rpc_id, after, previous))
+            self.flow.write(outcome, check_reply=lambda: self.check_receipts(rpc_id, after, no_observation(STARTED)))
             return after
         except AppendUnconfirmed as error:
-            return self.unanswered(request_id, str(error), rpc_id, transfer=STARTED, before=before)
+            return self.unanswered(request_id, str(error), rpc_id, transfer=STARTED)
         except Unfit as unfit:
             return self.unanswered(request_id, unwritten(unfit), rpc_id)
         except (InvalidInput, LogError, OSError) as error:

@@ -139,7 +139,7 @@ class AppendReceipts(unittest.TestCase):
         self.assertFalse(answer["isError"])
         content = answer["structuredContent"]
         self.assertEqual((answer["content"][0]["text"], content["status"]), (expected, expected))
-        if expected != "confirmed" and "observation" not in content["result"]:
+        if expected != "confirmed":
             self.assertEqual(content["result"]["request_id"], "open-1")
         return content
 
@@ -173,25 +173,19 @@ class AppendReceipts(unittest.TestCase):
         self.failed_sync(directory=True)
 
     def test_a_second_read_failure_preserves_the_unknown_receipt(self):
-        original = self.table.worker.observation
-        before = original()
-        attempted = False
+        sync = os.fsync
 
-        def write(*args):
-            nonlocal attempted
-            attempted = True
-            raise OSError(errno.EIO, "write")
+        def fail(fd):
+            if stat.S_ISREG(os.fstat(fd).st_mode):
+                raise OSError(errno.EIO, "file sync")
+            return sync(fd)
 
-        def read():
-            if attempted:
-                raise OSError(errno.EIO, "read")
-            return original()
-
-        with patch("os.write", write), patch.object(self.table.worker, "observation", read):
+        with patch("os.fsync", fail), patch.object(self.table.worker, "observation",
+                                                 side_effect=OSError(errno.EIO, "reread")):
             receipt = self.start("outcome_unknown")
-        self.assertTrue(attempted)
-        self.assertEqual(receipt["result"]["observation"], "before_write")
-        self.assertEqual(receipt["output"], before)
+        self.assertIsNotNone(Table(self.root).worker.flow.table())
+        self.assertIsNone(receipt["output"])
+        self.assertIn("file sync", receipt["result"]["reason"])
 
     def test_long_action_id_or_storage_error_preserves_receipt_and_actual_rows(self):
         for request_id, reason in (("a" * LIMIT, "write"), ("open-1", "한" * LIMIT)):
@@ -204,7 +198,6 @@ class AppendReceipts(unittest.TestCase):
                 self.assertLessEqual(table.size(reply), LIMIT)
                 receipt = reply["structuredContent"]
                 self.assertEqual(receipt["status"], "outcome_unknown")
-                self.assertNotIn("observation", receipt["result"])
                 self.assertEqual(receipt["output"], table.worker.observation())
 
     def test_action_id_must_be_encodable_before_the_campaign_uses_it(self):

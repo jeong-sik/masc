@@ -667,7 +667,7 @@ class OverStdio(unittest.TestCase):
                             reply["content"][0]["text"])
         refused = self.worker.call("lane_act", {"context": CONTEXT, "request_id": "d-1", "action": {
             "kind": "declare", "seat": "brin", "option": 1, "intent": "문을 찬다"}})["structuredContent"]
-        self.assertEqual((refused["status"], refused["output"]), ("failed_before_effect", {"rows": [], "coverage": []}))
+        self.assertEqual((refused["status"], refused["output"]), ("failed_before_effect", None))
         self.assertEqual(self.worker.rpc("ping", {})["result"], {})
 
     def test_a_log_that_cannot_be_opened_is_an_error_reply_and_the_worker_and_its_screen_answer_on(self):

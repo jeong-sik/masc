@@ -704,7 +704,9 @@ let check_message_coordinates ~keeper_name ~message_id ~author_id ~channel_id ~g
   check_ids (message_id :: author_id :: channel_id :: Option.to_list guild_id)
 ;;
 
-type original_error = Unavailable of string | Incompatible of string
+type original_error = Keeper_discord_passive_inbox.admission_error =
+  | Unavailable of string
+  | Incompatible of string
 
 let original_error_detail = function Unavailable detail | Incompatible detail -> detail
 
@@ -734,15 +736,15 @@ let check_author ~author_id ~author_is_user_message ((original, _) as admission)
 
 (* The timeline keeps file metadata without the signed URL. An unknown
    byte count stays [None] from gateway decoding through persistence. *)
-let attention_attachments ~author_is_user_message attachments =
+let attention_attachments ~redact ~author_is_user_message attachments =
   List.map
     (fun (attachment : Discord_gateway_state.inbound_attachment) ->
        let file =
-         Keeper_external_attention.attachment ~name:(Some attachment.ia_filename)
-           ~media_type:attachment.ia_content_type
+         Keeper_external_attention.attachment ~name:(Some (redact attachment.ia_filename))
+           ~media_type:(Option.map redact attachment.ia_content_type)
            ~bytes:attachment.ia_size
        in
-       if author_is_user_message
+       if author_is_user_message && Connector_account_ref.is_discord_snowflake attachment.ia_id
        then Keeper_external_attention.with_file_id attachment.ia_id file
        else file)
     attachments
@@ -793,7 +795,7 @@ let record_external_attention ~base_dir ~keeper_name ~guild_id ~channel_id
            | Triggered_route { explicit_mentions_bot } | Model_confirmation_route { explicit_mentions_bot } ->
              metadata_bool "discord.explicit_mentions_bot" explicit_mentions_bot
            | Wake_route | Passive_route -> [])
-    ; attachments = Some (attention_attachments ~author_is_user_message attachments)
+    ; attachments = Some attachments
     }
   in
   let incompatible detail = Incompatible detail in
@@ -1059,6 +1061,7 @@ let accept_message_create
        A confirmed question has its own route and cannot replay as an
        ordinary turn or take a second model choice. *)
     let submit purpose ~route ~dispatch ~content ~text ~authored_text =
+      let attachments = attention_attachments ~redact:Fun.id ~author_is_user_message attachments in
       match record_external_attention ~base_dir ~keeper_name ~guild_id ~channel_id ~conversation
               ~message_id ~author_id ~author_name ~display_name ~content ~text
               ~authored_text:(Some authored_text) ~attachments ~mentions_bot ~author_is_user_message
@@ -1246,7 +1249,8 @@ type unmentioned_message =
   ; conversation : Keeper_external_attention.conversation_ref
   ; thread_id : string option
   ; display_name : string option
-  ; admit : content:string -> (Keeper_external_attention.item, string) result
+  ; admit : redact:(string -> string) -> refresh:(string -> string) -> content:string ->
+      (Keeper_external_attention.item, original_error) result
   ; confirm : unit -> (unit, string) result
   }
 
@@ -1300,15 +1304,29 @@ let read_unmentioned_message ~(resolution : State.keeper_binding_resolution)
       | Passive_route -> None
       | Wake_route | Triggered_route _ | Model_confirmation_route _ -> Some authored_content
     in
-    let admit ~content =
-      let* admission =
-        record_external_attention ~base_dir ~keeper_name ~guild_id ~channel_id ~conversation
-          ~message_id ~author_id ~author_name ~display_name ~content ~text ~attachments
-          ~authored_text ~mentions_bot:false ~author_is_user_message
-          ~route ~urgency:Keeper_external_attention.Ambient
-        |> Result.map_error original_error_detail
-      in
-      check admission
+    let admit ~redact =
+      (* A passive admission can wait in process. Complete the transformation
+         here so only redacted facts, never a gateway event, URL or redaction
+         snapshot, can be captured by its returned function. *)
+      let text = redact text and authored_text = Option.map redact authored_text in
+      let display_name = Option.map redact display_name in
+      let author_name = Option.map redact author_name in
+      let channel_name = Option.map redact channel_name in
+      let attachments = attention_attachments ~redact ~author_is_user_message attachments in
+      fun ~refresh ~content ->
+        (* The attention writer refreshes the activity text and file metadata.
+           Refresh the transcript preview and display labels here too. *)
+        let conversation, _ = discord_conversation ~guild_id ~channel_id
+            ~channel_name:(Option.map refresh channel_name)
+            ~parent_channel_id:resolution.parent_channel_id in
+        let* admission =
+          record_external_attention ~base_dir ~keeper_name ~guild_id ~channel_id ~conversation
+            ~message_id ~author_id ~author_name:(Option.map refresh author_name)
+            ~display_name:(Option.map refresh display_name) ~content:(refresh content)
+            ~text ~attachments ~authored_text ~mentions_bot:false ~author_is_user_message
+            ~route ~urgency:Keeper_external_attention.Ambient
+        in
+        check admission |> Result.map_error (fun detail -> Incompatible detail)
     in
     validate { content; conversation; thread_id; display_name; admit; confirm }
   in
@@ -1326,7 +1344,7 @@ let read_unmentioned_message ~(resolution : State.keeper_binding_resolution)
     | Ok (Some item) ->
       validate
         { content = item.content_preview; conversation = item.conversation; thread_id
-        ; display_name = item.actor.display_name; admit = (fun ~content:_ -> Ok item); confirm }
+        ; display_name = item.actor.display_name; admit = (fun ~redact:_ ~refresh:_ ~content:_ -> Ok item); confirm }
 ;;
 
 let external_speaker ~author_id ~display_name =
@@ -1364,7 +1382,8 @@ let handle_ambient ~(resolution : State.keeper_binding_resolution) ~base_dir ~re
             ~parent_channel_id:resolution.parent_channel_id ~thread_id
             ~reply_to_message_id:message_id ~user_id:author_id ()
         in
-        let* original = admit ~content in
+        let* original = admit ~redact:Fun.id ~refresh:Fun.id ~content
+            |> Result.map_error original_error_detail in
         let* id = Keeper_chat_delivery_identity.Request_id.of_string original.event_id in
         let delivery_key = Keeper_chat_delivery_identity.Connector_message id in
         let* appended = Keeper_chat_store.append_user_message_once
@@ -1409,15 +1428,25 @@ let retain_passive ~(resolution : State.keeper_binding_resolution) ~base_dir ~re
       Discord_observability.record_ambient outcome;
       None
     | Ok { content; conversation; thread_id = _; display_name; admit; confirm } ->
-      let record_attention (candidate : Keeper_discord_passive_inbox.message) =
-        let open Result.Syntax in
-        let* original = admit ~content:candidate.content in
-        Ok { Keeper_discord_passive_inbox.surface = original.conversation.surface
-           ; content = original.content_preview; display_name = original.actor.display_name }
+      let prepare ~redact ({ content; _ } : Keeper_discord_passive_inbox.message) =
+        let commit = admit ~redact in
+        fun ~refresh ->
+          let open Result.Syntax in
+          let* original = commit ~refresh ~content in
+          Ok { Keeper_discord_passive_inbox.surface = original.conversation.surface
+             ; content = original.content_preview; display_name = original.actor.display_name }
+      in
+      let reauthorize () =
+        match State.current_binding ~base_path:base_dir ~channel_id ~guild_id
+                ~parent_channel_id:resolution.parent_channel_id with
+        | Error error -> Error (Unavailable (State.binding_lookup_error_to_string error))
+        | Ok (Some binding) when binding = resolution -> Ok ()
+        | Ok None | Ok (Some _) -> Error (Incompatible "Discord passive binding changed")
       in
       (match
          Keeper_discord_passive_inbox.retain ~base_path:base_dir ~keeper_name ~current_owner
-           ~record_attention ~confirm_attention:confirm ~conversation_id:conversation.conversation_id ~message_id
+           ~attention:{ prepare; reauthorize; author_is_user_message; confirm }
+           ~conversation_id:conversation.conversation_id ~message_id
            ~surface:conversation.surface ~author_id ~display_name ~content
        with
        | Error detail ->
@@ -1668,12 +1697,13 @@ let submit_message ?deliver ?(react = react_with_receipt) ~current_installation
 
 let passive_owner ~base_dir ~keeper_name =
   let same_lifetime = Keeper_discord_passive_inbox.until_purged ~base_path:base_dir ~keeper_name in
-  let expected = Keeper_registry.get ~base_path:base_dir keeper_name in
+  let expected = Option.map (fun entry -> entry.Keeper_registry.fiber_stop)
+      (Keeper_registry.get ~base_path:base_dir keeper_name) in
   let path = Filename.concat (Common.keepers_runtime_dir_of_base ~base_path:base_dir)
       (Keeper_runtime_root_entry.keeper_basename ~keeper_name Metadata) in
   let present () =
     match expected, Keeper_registry.get ~base_path:base_dir keeper_name with
-    | Some previous, Some current when previous.fiber_stop == current.fiber_stop -> true
+    | Some previous, Some current when previous == current.fiber_stop -> true
     | Some _, Some _ | None, Some _ | (Some _ | None), None ->
       (match Keeper_meta_store.read_meta_file_path_read_only ~ownership_root:base_dir path with
        | Ok (Some meta) -> String.equal meta.name keeper_name

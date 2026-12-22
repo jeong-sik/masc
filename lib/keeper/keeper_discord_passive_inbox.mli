@@ -17,6 +17,21 @@ type message =
   ; content : string
   }
 
+type admission_error = Unavailable of string | Incompatible of string
+
+type attention =
+  { author_is_user_message : bool
+  ; prepare : redact:(string -> string) -> message ->
+      refresh:(string -> string) -> (message, admission_error) result
+  ; reauthorize : unit -> (unit, admission_error) result
+  ; confirm : unit -> (unit, string) result
+  }
+(** [prepare] receives a redacted message. Its returned admission must
+    capture only redacted facts, never the redactor or a gateway payload.
+    [refresh] applies the current policy again after a delay.
+    [reauthorize] checks the current binding before a deferred admission.
+    [confirm] checks a previously admitted original without recording it. *)
+
 val event_id : conversation_id:string -> message_id:string -> item -> string
 (** Identity shared by the transcript and ingress replay for this item. *)
 
@@ -28,8 +43,7 @@ val retain :
   base_path:string ->
   keeper_name:string ->
   current_owner:(unit -> bool) ->
-  record_attention:(message -> (message, string) result) ->
-  confirm_attention:(unit -> (unit, string) result) ->
+  attention:attention ->
   conversation_id:string ->
   message_id:string ->
   surface:Surface_ref.t ->
@@ -38,11 +52,10 @@ val retain :
   content:string ->
   (receipt, string) result
 (** Check [current_owner] under the Keeper lifecycle and replay locks.
-    [record_attention] receives the redacted candidate and must commit or
-    restore the original message for this author and route. Only the returned
-    message can enter SQLite or its retry queue. A redelivery of an unstored
-    receipt must pass [confirm_attention] under the same locks. This verifies
-    the original author and route without recording the event again. *)
+    Only an admitted original can reach SQLite or the transcript. When the
+    log is unavailable, the first prepared admission waits in process until
+    matching redelivery or scoped replay. An incompatible original is refused.
+    Process exit loses any retry that has yet to reach durable storage. *)
 
 val retain_reaction :
   base_path:string ->
@@ -78,7 +91,8 @@ val replay_if_owned :
     lock as transcript purge. [Owner_changed] means the replay was skipped. *)
 
 val pending_keepers : base_path:string -> (string list, string) result
-(** Keepers with durable receipts or redacted admissions awaiting a storage retry. An unreadable store returns an error. *)
+(** Keepers with durable receipts or redacted messages awaiting attention
+    or storage. An unreadable store returns an error. *)
 
 val purge :
   base_path:string -> keeper_name:string -> remove_transcript:(unit -> ('a, string) result) ->

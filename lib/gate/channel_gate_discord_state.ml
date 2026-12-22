@@ -569,11 +569,15 @@ let current_token token = Option.equal String.equal (bot_token_opt ()) (Some tok
 let current_installation ~base_path ~token =
   same_workspace ~base_path && current_token token
 
+let current_binding ~base_path ~channel_id ~parent_channel_id ~guild_id =
+  if same_workspace ~base_path then
+    resolve_keeper_for_recorded_channel_result ~channel_id ~parent_channel_id ~guild_id
+  else Ok None
+
 let current_recipient ~base_path ~keeper_name ~channel_id ~parent_channel_id ~guild_id =
-  same_workspace ~base_path
-  && match resolve_keeper_for_recorded_channel_result ~channel_id ~parent_channel_id ~guild_id with
-     | Ok (Some binding) -> String.equal binding.keeper_name keeper_name
-     | Ok None | Error _ -> false
+  match current_binding ~base_path ~channel_id ~parent_channel_id ~guild_id with
+  | Ok (Some binding) -> String.equal binding.keeper_name keeper_name
+  | Ok None | Error _ -> false
 
 let current_post_target ~base_path ~keeper_name ~channel_id =
   let parent_channel_id = current_thread_parent ~channel_id in

@@ -40,6 +40,10 @@ type t = private
           (** The workspace of the DM this message came from: the Keeper's
               own app received it (RFC a-keeper-has-its-own-slack-app §3.8).
               [None] for a channel message. *)
+      registration : string option;
+          (** Internal reference to the continuous owner registration for
+              this Keeper, app and account. A legacy route has [None].
+              Never infer a missing registration from the current app. *)
     }
   | Telegram of {
       bot_user_id : int64;
@@ -106,6 +110,12 @@ val slack_direct_message :
   (t, string) result
 (** A Slack direct message in workspace [direct_messages_team_id] that the
     Keeper's own app received. *)
+
+val with_slack_registration : t -> string -> (t, string) result
+(** Bind a newly received Slack route to the verified registration from
+    admission. Checks the canonical record reference, not its authority.
+    Repeating that reference is idempotent. A different reference and a
+    non-Slack route are rejected. *)
 
 val telegram :
   bot_user_id:int64 -> chat_id:int64 -> message_thread_id:int option -> direct_messages_topic_id:int64 option ->
@@ -202,13 +212,23 @@ val same_route : t -> t -> bool
     connector conversation for stimulus-batching purposes: same
     channel/thread location, regardless of which specific message a reply
     would target. A Slack thread belongs to its workspace, channel and
-    DM binding. A message outside the thread stays outside. Discord's
+    DM binding and owner registration. A message outside the thread stays outside. Discord's
     [reply_to_message_id] is per message within a channel. Different authors
     can share a conversation. [Unrouted] never matches. *)
 val same_conversation : t -> t -> bool
 
-(** [to_yojson t] serializes to a tagged object [{ "kind": <tag>; ... }]. *)
+(** Lossless internal encoding for persistent records and trusted transport.
+    Includes the Slack registration. Use {!public_yojson} for display. *)
 val to_yojson : t -> Yojson.Safe.t
+
+(** Channel coordinates for prompts, tools and public APIs. The internal
+    registration is omitted. This projection cannot restore authority. *)
+val public_yojson : t -> Yojson.Safe.t
+
+(** [public_yojson_at path record] applies the display projection to an
+    already encoded channel at the given object field path. Leaves the
+    other fields and their order intact. Never use this for replay. *)
+val public_yojson_at : string list -> Yojson.Safe.t -> Yojson.Safe.t
 
 (** [of_yojson json] parses a tagged object produced by {!to_yojson}. A
     missing or unknown ["kind"], a missing or blank required field, or a

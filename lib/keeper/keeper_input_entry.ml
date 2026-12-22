@@ -114,7 +114,7 @@ let surface_value = function
 let reply_value (channel : Channel.t) =
   match channel with
   | Dashboard _ -> "dashboard"
-  | Slack { channel_id; thread_ts; team_id = _; user_id = _; sender_team_id = _; direct_messages_team_id = _ } ->
+  | Slack { channel_id; thread_ts; _ } ->
     words "slack" (required "channel" channel_id @ field "thread_ts" thread_ts)
   | Discord { channel_id; thread_id; guild_id = _; parent_channel_id = _; reply_to_message_id = _; user_id = _ } ->
     words "discord" (required "channel" channel_id @ field "thread" thread_id)

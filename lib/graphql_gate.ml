@@ -1390,7 +1390,7 @@ let project_payload_definition (request : Schedule_domain.schedule_request) =
   let opaque () =
     Def_opaque
       { op_kind = Schedule_payload_projection.kind request
-      ; op_payload_json = Yojson.Safe.to_string payload_json
+      ; op_payload_json = Yojson.Safe.to_string (Schedule_payload_projection.public_payload_json payload_json)
       }
   in
   match Schedule_payload_projection.dispatch_view_detailed request with

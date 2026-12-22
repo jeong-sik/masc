@@ -35,6 +35,7 @@ LOG_NAME = "clock-shadow.jsonl"
 class Asked:
     request: Request
     asked_ahead: bool
+    turn_held: bool
     bound: Deadline
     before: dict | None
     # The queue at the decision point. A start from it is the model's `queue` or `panel`.
@@ -189,7 +190,7 @@ class ClockShadow:
             kept = self._cut_short(air, ch.id, ended)
             reading = world(air, ch, st, now, ended, kept)
             self._asked[ch.id] = Asked(
-                Request(reading.served, reading.world), reading.asked_ahead, reading.bound,
+                Request(reading.served, reading.world), reading.asked_ahead, reading.turn_held, reading.bound,
                 reading.before, reading.queued, st.decide_timeout_seconds)
         except Exception as exc:  # noqa: BLE001
             self._error(now, ch.id, "read", exc)
@@ -209,7 +210,7 @@ class ClockShadow:
                 assert current is not None
                 item = Start(current["id"], current["kind"], current["title"], started.air, started.station)
             cut = asked.before["id"] if asked.before is not None and python is not Action.CONTINUE else None
-            observation = Observation(python, asked.bound, item, cut, asked.asked_ahead)
+            observation = Observation(python, asked.bound, item, cut, asked.asked_ahead, asked.turn_held)
             model = self.decider.ask(asked.request, asked.timeout)
             self._flush_gaps()
             # Retain the countdown only where a change can alter §6.1's verdict.

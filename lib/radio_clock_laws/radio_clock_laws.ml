@@ -295,7 +295,7 @@ type material =
 | M_news
 
 type observation = { started : material; cut : bool; asked_ahead : bool;
-                     timed_deadline : bool }
+                     turn_held : bool; timed_deadline : bool }
 
 type reason =
 | Notice_fills
@@ -621,9 +621,9 @@ let describes minute0 w obs aired candidate row =
       | A_opening -> false
       | A_timed ->
         (match w.w_panel with
-         | PA_none -> w.w_listener
+         | PA_none -> (||) w.w_listener obs.turn_held
          | PA_waiting -> true
-         | PA_answer_ready -> w.w_listener
+         | PA_answer_ready -> (||) w.w_listener obs.turn_held
          | PA_pickup -> true)
       | A_queue -> false
       | A_panel -> false

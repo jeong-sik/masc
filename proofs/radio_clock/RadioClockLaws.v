@@ -502,7 +502,9 @@ Proof. split; reflexivity. Qed.
 
     These rows describe a difference only after the recorded choice
     has been replayed successfully. Station labels and the deadline
-    that won a tie are known to the host, not to [clock]. *)
+    that won a tie are known to the host, not to [clock]. So is
+    [turn_held]: the station keeps the turn for a listener request
+    whose hold is over in the world the model was asked about. *)
 
 Inductive material := M_other | M_id | M_interlude | M_news.
 
@@ -510,6 +512,7 @@ Record observation := {
   started : material;
   cut : bool;
   asked_ahead : bool;
+  turn_held : bool;
   timed_deadline : bool
 }.
 
@@ -600,7 +603,7 @@ Definition describes (minute : minute_due) (w : world) (obs : observation)
   | Timed_waits_for_turn =>
       match candidate, w_panel w with
       | A_timed, (PA_waiting | PA_pickup) => true
-      | A_timed, _ => w_listener w
+      | A_timed, _ => w_listener w || turn_held obs
       | _, _ => false
       end
   | Station_audio_for_listener =>
@@ -676,6 +679,17 @@ Theorem report_requires_window served w obs aired candidate :
 Proof.
   rewrite explanations_iff. unfold describes.
   destruct candidate; try discriminate. destruct aired; intuition discriminate.
+Qed.
+
+Theorem timed_wait_requires_a_held_turn served w obs aired candidate :
+  In Timed_waits_for_turn (explanations served w obs aired candidate) ->
+  candidate = A_timed /\
+  (w_panel w = PA_waiting \/ w_panel w = PA_pickup \/
+   w_listener w = true \/ turn_held obs = true).
+Proof.
+  rewrite explanations_iff. unfold describes.
+  destruct candidate; try discriminate.
+  destruct (w_panel w), (w_listener w), (turn_held obs); intuition discriminate.
 Qed.
 
 Theorem paid_due_is_not_free served w obs aired :

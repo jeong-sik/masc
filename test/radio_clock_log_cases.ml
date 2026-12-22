@@ -121,6 +121,10 @@ let starts_and_cuts quiet () =
     pair ~extra:[ "asked_ahead", `Bool true ] (set [ key, `String value ] quiet) "silence"
   in
   ignore (observe (ahead "head" "continues"));
+  let held listener =
+    pair ~extra:[ "turn_held", `Bool true ] (set [ "listener", `Bool listener ] quiet) "silence"
+  in
+  Alcotest.(check bool) "turn kept past the model's hold" true (observe (held false)).evidence.turn_held;
   List.iter (fun row -> refuses (json row))
     [ pair quiet "stop"; pair quiet "continue"; pair music "stop"; pair music "silence";
       pair ~extra:[ cut ] music "continue"; pair ~extra:[ cut ] quiet "silence";
@@ -137,7 +141,7 @@ let starts_and_cuts quiet () =
       start "queue" "panel"; start "panel" "queue"; start "timed" "news"; start "song" "nothing";
       start "silence" "queue"; pair quiet "song"; pair ~extra:[ "started", started "queue" ] music "queue";
       pair ~extra:[ "cut", `String "new"; "started", started "queue" ] music "queue";
-      ahead "slot" "hostless"; ahead "head" "ready"; ahead "panel" "answer_ready" ]
+      held true; ahead "slot" "hostless"; ahead "head" "ready"; ahead "panel" "answer_ready" ]
 
 module Report = Radio_clock_report
 

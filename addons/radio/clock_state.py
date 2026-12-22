@@ -311,6 +311,8 @@ class Reading:
     world: World
     # A presenter's question waits for the panel's answer before it airs (RFC §6.1, the report row).
     asked_ahead: bool
+    # The station keeps the turn for a listener request past the model's hold (RFC §6.1).
+    turn_held: bool
     # The end that set `world.left`.
     bound: Deadline
     queued: frozenset[str]
@@ -369,6 +371,8 @@ def world(air: AirEngine, ch: ChannelConfig, st: StationConfig, now: float,
                 break
         head, panel, window, asked_ahead = candidate or (Head.NONE, Panel.NONE, None, False)
         listener = pending and _listener(air, ch, st, slot_start, now, skipped)
+        turn_held = (pending and not listener
+                     and air.listener_has_priority(ch, now, for_fill=True, view=PanelQueue(tuple(skipped), observe=True)))
         served, booking = _booking(air, ch, st, now, slot_end, slot=slot, bookings=bookings,
                                    queued=candidate is not None, skipped=skipped, panel_lead=window)
     occurrence = booking.occurrence(ch, st, now) if booking is not None else None
@@ -415,4 +419,4 @@ def world(air: AirEngine, ch: ChannelConfig, st: StationConfig, now: float,
         # No [[ambience]] recordings yet (RFC §4). A later stage adds them.
         ambience=False,
         listener=listener,
-    ), asked_ahead, bound, queued, cur or kept)
+    ), asked_ahead, turn_held, bound, queued, cur or kept)

@@ -132,7 +132,7 @@ let verify_shadow () =
     let verdict = W.assess request ~recorded ~observed ~evidence in
     Alcotest.(check bool) name true (verdict = expected)
   in
-  let plain = { started = M_other; cut = false; asked_ahead = false; timed_deadline = false } in
+  let plain = { started = M_other; cut = false; asked_ahead = false; turn_held = false; timed_deadline = false } in
   let id = { plain with started = M_id } in
   let due = set [ ("occurrence", notice 5 true) ] in
   compare "false agreement" quiet A_queue A_queue plain (Drift A_song);
@@ -140,6 +140,9 @@ let verify_shadow () =
   compare "new occurrence" due A_timed A_timed plain Matched;
   compare "same occurrence already served" ~served:5 due A_timed A_timed plain (Drift A_song);
   compare "paid occurrence cannot be free" due A_timed A_queue plain Unexplained;
+  compare "a due clip left out" due A_timed A_silence plain Unexplained;
+  compare "a turn kept for a request" due A_timed A_silence { plain with turn_held = true }
+    (Explained (Timed_waits_for_turn, []));
   compare "preserve all matching rows" quiet A_song A_silence plain
     (Explained (Notice_fills, [ Reserve_deferred; Turn_kept_for_request ]));
   compare "an ID when a song fits" quiet A_song A_timed id (Explained (Notice_fills, []));

@@ -291,8 +291,28 @@ type passed =
   ; jobs : exact_output_lane_decl list
   }
 
-let nothing_passed (config : config) =
-  { refusals = []; runtime_ids = []; jobs = config.exact_output_lane_decls }
+(* Nobody chose the runtimes of the default order for a job that follows it. The
+   ones that do not do its work are left out, and that is no fault of the file. *)
+let without_unable runtimes (job : exact_output_lane_decl) =
+  match job.steps with
+  | Own (_ : answered_step list) -> job
+  | Follows_default (_ : order) ->
+    let is_unable id =
+      List.exists
+        (fun (runtime : Runtime_instance.t) ->
+           String.equal runtime.id id
+           && Option.is_some (Runtime_step_fitness.unfit (Job job.owner) runtime))
+        runtimes
+    in
+    { job with slot_ids = List.filter (fun id -> not (is_unable id)) job.slot_ids }
+;;
+
+let jobs_of (config : config) runtimes =
+  List.map (without_unable runtimes) config.exact_output_lane_decls
+;;
+
+let nothing_passed config runtimes =
+  { refusals = []; runtime_ids = []; jobs = jobs_of config runtimes }
 ;;
 
 (* What does not do the work of a job goes on answering the other places that
@@ -342,7 +362,7 @@ let pass_over (config : config) (runtimes : Runtime_instance.t list) =
           List.map (fun service -> Refusal.Service_table_unknown service) tables
           @ List.concat_map refusals_of steps
       ; runtime_ids
-      ; jobs = List.map (without_unfit steps) config.exact_output_lane_decls
+      ; jobs = List.map (without_unfit steps) (jobs_of config runtimes)
       }
   | _ :: _ as emptied -> Error emptied
 ;;
@@ -359,7 +379,7 @@ let stop_refusals = function
 let check_change ~on_disk config runtimes =
   let now = judge config runtimes in
   match refusals now with
-  | [] -> Ok (nothing_passed config)
+  | [] -> Ok (nothing_passed config runtimes)
   | _ :: _ ->
     (match added ~before:(on_disk ()) now with
      | [] -> Result.map_error (fun orders -> Orders_emptied orders) (pass_over config runtimes)

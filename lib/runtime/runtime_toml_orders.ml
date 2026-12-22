@@ -600,18 +600,85 @@ let expand_order ~providers ~expand_steps made { id; steps; max_context } =
   Ok (made, { Schema.id; steps; max_context })
 ;;
 
-let expand_job ~expand_steps made ((job : Schema.exact_output_lane_decl), steps) =
-  match steps with
-  | [] -> Ok (made, job)
-  | _ :: _ ->
+(* Whether the account is on and takes jobs. Each call of a client starts a
+   process here, so its account says how many run at once; an HTTP account says
+   how long a whole request may take. *)
+let takes_jobs ~providers (call : Schema.step_call) =
+  let takes (provider : Schema.provider) =
+    match Schema.exact_slot_kind_of_api_format provider.api_format with
+    | Exact_cli -> Option.is_some provider.max_concurrent
+    | Exact_http -> Option.is_some provider.exact_body_timeout_s
+  in
+  List.exists
+    (fun (provider : Schema.provider) ->
+       provider.enabled && String.equal provider.id call.account && takes provider)
+    providers
+;;
+
+let runtime_ids = List.map (fun (call : Schema.step_call) -> call.runtime_id)
+let calls_of = List.concat_map (fun (answered : Schema.answered_step) -> answered.calls)
+
+(* The accounts of a step that names none are those of its service that take
+   jobs. When none does all stay, and the load says what each lacks. *)
+let job_calls ~providers (answered : Schema.answered_step) =
+  match answered.step.accounts, List.filter (takes_jobs ~providers) answered.calls with
+  | None, (_ :: _ as able) -> able
+  | None, [] | Some _, _ -> answered.calls
+;;
+
+(* Nobody chose the accounts of the default order for this job, so the ones that
+   take none are left out of it and not refused. *)
+let follow ~providers (job : Schema.exact_output_lane_decl) (order : Schema.order) =
+  match job.thinking with
+  | Some (_ : bool) ->
+    Error
+      (error
+         (dotted [ place_path (Job job.owner); thinking_key ])
+         "the table names no model, and a step of the default order says itself how its model \
+          thinks; remove thinking")
+  | None ->
+    Ok
+      { job with
+        steps = Follows_default order
+      ; slot_ids = runtime_ids (List.filter (takes_jobs ~providers) (calls_of order.steps))
+      }
+;;
+
+let expand_job
+      ~providers
+      ~expand_steps
+      ~default_order
+      made
+      ((job : Schema.exact_output_lane_decl), steps)
+  =
+  match steps, job.slot_ids, default_order with
+  | _ :: _, _, _ ->
     let* made, steps = expand_steps ~window:None made steps in
-    let slot_ids =
-      List.concat_map
-        (fun (answered : Schema.answered_step) ->
-           List.map (fun (call : Schema.step_call) -> call.runtime_id) answered.calls)
-        steps
-    in
-    Ok (made, { job with steps; slot_ids })
+    let slot_ids = runtime_ids (List.concat_map (job_calls ~providers) steps) in
+    Ok (made, { job with steps = Own steps; slot_ids })
+  | [], _ :: _, _ -> Ok (made, job)
+  | [], [], Some order -> Result.map (fun job -> made, job) (follow ~providers job order)
+  | [], [], None when job.enabled ->
+    Error
+      (error
+         (place_path (Job job.owner))
+         "exact-output lane must list steps or at least one slot, unless [runtime].default names \
+          an order for it to follow")
+  | [], [], None -> Ok (made, job)
+;;
+
+(* The jobs of MASC the file says nothing of. One that has to state an output
+   limit does not run until its table does. *)
+let unlisted_jobs jobs =
+  let is_listed lane =
+    List.exists
+      (fun ((job : Schema.exact_output_lane_decl), _) ->
+         Schema.equal_exact_lane_owner job.owner (Builtin lane))
+      jobs
+  in
+  Standalone_lane.all
+  |> List.filter (fun lane -> not (is_listed lane || Standalone_lane.states_output_limit lane))
+  |> List.map (fun lane -> Schema.unstated_job lane, [])
 ;;
 
 let expand_seat ~providers ~expand_steps made (seat, step) =
@@ -634,7 +701,7 @@ type expansion =
   ; bindings : Schema.binding list
   }
 
-let expand ~providers ~declared_bindings ~jobs ~media toml =
+let expand ~providers ~declared_bindings ~default ~jobs ~media toml =
   let orders = parse_orders ~providers toml in
   let jobs = partition_results (List.map (parse_job ~providers toml) jobs) in
   let seats =
@@ -686,7 +753,18 @@ let expand ~providers ~declared_bindings ~jobs ~media toml =
       []
       orders
   in
-  let* made, jobs = in_turn (expand_job ~expand_steps) made [] jobs in
+  let default_order =
+    Option.bind default (fun name ->
+      List.find_opt (fun (order : Schema.order) -> String.equal order.id name) declared)
+  in
+  let jobs =
+    match default_order with
+    | Some (_ : Schema.order) -> jobs @ unlisted_jobs jobs
+    | None -> jobs
+  in
+  let* made, jobs =
+    in_turn (expand_job ~providers ~expand_steps ~default_order) made [] jobs
+  in
   let* made, seats = in_turn (expand_seat ~providers ~expand_steps) made [] seats in
   Ok
     { orders = { declared; services; context_cap }

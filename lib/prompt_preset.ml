@@ -626,8 +626,9 @@ let runtime_of_text text =
            } as job)
         ->
           match Runtime_schema.models_of_job job with
-          (* The runtime ids of such a job come from its steps. Saved as slots,
-             they would be written beside the steps on restore. *)
+          (* The runtime ids of such a job come from its steps, or from those
+             of the default order. Saved as slots, they would be written beside
+             the steps on restore, or in place of following the order. *)
           | Steps _ -> None
           | Runtime_ids _ | No_model ->
             Some

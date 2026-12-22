@@ -350,9 +350,13 @@ let test_what_has_no_replacement_is_refused () =
 let sol = {|service = "codex", model = "gpt-6.2-sol"|}
 let opus = {|service = "claude-code", model = "claude-opus-5-6"|}
 
-let two_clients =
-  "[providers.claude]\nprotocol = \"claude-code\"\ncommand = \"claude\"\n\n\
-   [providers.codex]\nprotocol = \"codex-app-server\"\ncommand = \"codex\"\n"
+let clients ~each =
+  Printf.sprintf
+    "[providers.claude]\nprotocol = \"claude-code\"\ncommand = \"claude\"\n%s\n\
+     [providers.codex]\nprotocol = \"codex-app-server\"\ncommand = \"codex\"\n%s"
+    each each
+
+let two_clients = clients ~each:""
 
 let listing table steps =
   Printf.sprintf "\n[%s]\nsteps = [%s]\n" table
@@ -377,7 +381,24 @@ let test_an_order_keeps_the_accounts_it_lists () =
     [ "codex.gpt-6.2-sol" ] (lane config "main");
   (match refused ~text:(two_clients ^ order [ opus ]) "claude" with
    | R.Rejected [ { path = "runtime.orders.main"; _ } ] -> ()
-   | other -> Alcotest.failf "not refused at the order: %s" (R.error_message other))
+   | other -> Alcotest.failf "not refused at the order: %s" (R.error_message other));
+  let seated = clients ~each:"max-concurrent = 1\n" ^ "\n[runtime]\ndefault = \"main\"\n" in
+  let config = loaded (removed ~text:(seated ^ order [ opus; sol ]) "claude").text in
+  Alcotest.(check (list (list string))) "and the jobs that follow it go on with it"
+    [ [ "codex.gpt-6.2-sol" ] ]
+    (List.sort_uniq compare
+       (List.map (fun (lane : S.exact_output_lane_decl) -> lane.slot_ids)
+          config.exact_output_lane_decls));
+  let off =
+    seated ^ order [ opus; sol ]
+    ^ "\n[runtime.exact_output_lanes.librarian_exact]\nenabled = false\nslots = [\"codex.gpt-6.2-sol\"]\n"
+  in
+  let librarian =
+    List.find
+      (fun (lane : S.exact_output_lane_decl) -> S.exact_lane_key lane.owner = "librarian_exact")
+      (loaded (removed ~text:off "codex").text).exact_output_lane_decls
+  in
+  Alcotest.(check bool) "one that is off loses its last runtime and stays off" false librarian.enabled
 
 let test_a_job_and_a_seat_keep_the_accounts_they_list () =
   let librarian = "runtime.exact_output_lanes.librarian_exact" in

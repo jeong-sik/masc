@@ -71,6 +71,12 @@ let media_seat_name : Runtime_schema.media_seat -> string = function
   | Makes_images -> "MAKES_IMAGES"
 ;;
 
+let job_lack_name : View.job_lack -> string = function
+  | Output_limit -> "OUTPUT_LIMIT"
+  | Model -> "MODEL"
+  | Able_account -> "ABLE_ACCOUNT"
+;;
+
 let service_label service =
   match Runtime_service.label service with
   | Some label -> label
@@ -154,7 +160,12 @@ let settings_type ~standing ~failed_attempt =
         ; field "required" (req bool) (fun (job : View.job) -> job.required)
         ; field "enabled" (req bool) (fun (job : View.job) -> job.enabled)
         ; field "maxOutputTokens" int (fun (job : View.job) -> job.max_output_tokens)
+        ; field "followsDefault" (req bool) (fun (job : View.job) -> job.follows_default)
         ; field "steps" (all step_type) (fun (job : View.job) -> job.steps)
+        ; field
+            "lacks"
+            (enum "ModelJobLack" job_lack_name View.all_of_job_lack)
+            (fun (job : View.job) -> job.lacks)
         ; field "answersNow" position_type (fun (job : View.job) -> job.answers_now)
         ; field "resumesAt" float (fun (job : View.job) -> job.resumes_at)
         ]

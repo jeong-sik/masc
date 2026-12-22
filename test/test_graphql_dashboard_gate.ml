@@ -139,7 +139,7 @@ let fixture_lane slot_ids : Runtime_schema.exact_output_lane_decl =
   in
   { Runtime_schema.owner
   ; enabled = true
-  ; steps = []
+  ; steps = Own []
   ; slot_ids
   ; max_output_tokens = Some 4_096
   ; thinking = None

@@ -1012,7 +1012,19 @@ status: reference
   운영자가 runtime toml을 고치고, `Reason_authorization_refused`는 provider가 권한 사유로 요청을
   거절한 경우(`Keeper_terminal_reason.Authorization_refused`)로 wire에 주간·5시간 사용량 한도가 실려
   운영자가 슬롯을 옮긴다.
-  → [Keeper_execution_receipt](../../lib/keeper/keeper_execution_receipt.mli),
+
+  영수증을 읽을 때는 두 키가 한 번씩 나오고 작성기가 실제로 만들 수 있는 조합이어야 한다.
+  누락·중복·모순이 있으면 판정은 `null`이다. `unknown`은 작성기가 직접 기록한 판정이다.
+
+  명단에서 `operatorDisposition`과 `operatorDispositionReason`은 현재 조치다.
+  레지스트리가 효과 검토, 설정 복구, 공식 클라이언트 복구를 요청하면 그 조치가 우선한다.
+  `KeeperRosterReady.receiptDisposition { kind reason }`은 `runtimeLaneObservationJson`과
+  같은 영수증에서 읽은 판정이다. REST와 도구의 상세 명단은 `receipt_disposition`에
+  같은 쌍을 소문자로 담는다. 직전 요청의 제공자 오류를 그릴 때는 이 판정을 사용한다.
+  현재 조치가 바뀌어도 직전 요청의 경로와 완료 시각은 보존된다.
+
+  → [Keeper_roster_row](../../lib/keeper/keeper_roster_row.mli),
+  [Keeper_execution_receipt](../../lib/keeper/keeper_execution_receipt.mli),
   [Keeper_terminal_reason](../../lib/keeper_runtime/keeper_terminal_reason.mli)
 
 **Stop Reason (제공자 발화 중단 사유)**

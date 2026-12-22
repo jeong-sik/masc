@@ -212,6 +212,14 @@ function asStr(v: unknown): string | null {
   return typeof v === 'string' && v.trim().length > 0 ? v.trim() : null
 }
 
+function recordedDisposition(raw: unknown): KeeperRosterItem['receipt_disposition'] {
+  if (raw === undefined) return undefined
+  if (!isRecord(raw)) return null
+  const kind = asStr(raw.kind)
+  const reason = asStr(raw.reason)
+  return kind && reason ? { kind, reason } : null
+}
+
 function asNum(v: unknown): number | null {
   return typeof v === 'number' && Number.isFinite(v) ? v : null
 }
@@ -444,6 +452,10 @@ const keepersApiRosterQuery = graphql`
             }
             operatorDisposition
             operatorDispositionReason
+            receiptDisposition {
+              kind
+              reason
+            }
             failingSince
             nextAction
             runtimeLaneObservationJson
@@ -1225,6 +1237,10 @@ export function mapRelayKeeperRosterPage(
           }),
           operator_disposition: asStr(row.operatorDisposition),
           operator_disposition_reason: asStr(row.operatorDispositionReason),
+          receipt_disposition: row.receiptDisposition == null ? null : {
+            kind: row.receiptDisposition.kind.toLowerCase(),
+            reason: row.receiptDisposition.reason.toLowerCase(),
+          },
           failing_since: asNum(row.failingSince),
           next_action: asStr(row.nextAction),
           runtime_lane_failures: decodeLaneFailures(laneObs),
@@ -1494,6 +1510,7 @@ export function decodeKeeperRoster(gateRaw: unknown): KeeperRosterItem[] {
       runtime_path_rest: pathRest,
       operator_disposition: asStr(raw.operator_disposition),
       operator_disposition_reason: asStr(raw.operator_disposition_reason),
+      receipt_disposition: recordedDisposition(raw.receipt_disposition),
       failing_since: asNum(raw.failing_since),
       next_action: asStr(raw.next_action),
       runtime_lane_failures: laneFailures,

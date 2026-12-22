@@ -1105,15 +1105,27 @@ let process_task_once ?(registry=Verification_run_registry.global ())
       :: !tools
   in
   let store=Lane_addon_store.of_config runtime.config in
+  (* The run row shows this review and decides nothing about it. When its end
+     cannot be written, the review still ends the way it did, and the row says
+     it runs until the next attempt registers or the server starts again. *)
   let complete ?evaluator_runtime (process_outcome, outcome) =
-    Verification_run_registry.mark_completed
-      registry
-      ~verification_id
-      ~outcome
-      ~tools:(List.rev !tools)
-      ?evaluator_runtime
-      ~elapsed_s:(Eio.Time.now runtime.clock -. started_at)
-      ();
+    (match
+       Verification_run_registry.mark_completed
+         registry
+         ~verification_id
+         ~outcome
+         ~tools:(List.rev !tools)
+         ?evaluator_runtime
+         ~elapsed_s:(Eio.Time.now runtime.clock -. started_at)
+         ()
+     with
+     | () -> ()
+     | exception Sys_error detail ->
+       Log.Misc.error
+         "completion review ended and its run row could not be written task_id=%s verification_id=%s: %s"
+         task.id
+         verification_id
+         detail);
     process_outcome
   in
   let complete_retained ~store ~retained (process_outcome,outcome) =
@@ -1185,14 +1197,28 @@ let process_task_once ?(registry=Verification_run_registry.global ())
           stage=Verification_run_registry.Review_preparation;outlook=Not_known_to_pass;
           detail="Task is not awaiting this verification and has no retained host judgment"})
     | Review_completion ->
-  Verification_run_registry.register_running
-    registry
-    ~verification_id
-    ~task_id:task.id
-    ~producer:assignee
-    ~authority_kind:(Verification_run_registry.authority_kind_of_completion_authority authority)
-    ~authority_actor:(Masc_domain.completion_authority_actor authority)
-    ~started_at;
+    match
+      Verification_run_registry.register_running
+        registry
+        ~verification_id
+        ~task_id:task.id
+        ~producer:assignee
+        ~authority_kind:(Verification_run_registry.authority_kind_of_completion_authority authority)
+        ~authority_actor:(Masc_domain.completion_authority_actor authority)
+        ~started_at
+    with
+    | exception Sys_error detail ->
+      (* A verdict's row is confirmed against the last registration, and one of
+         an earlier attempt refuses it. So no reviewer is asked before this
+         attempt has its own. There is no row to end either: the earlier one
+         stays the way its attempt left it. *)
+      Stalled
+        (Infrastructure_unavailable
+           { stage = Verification_run_registry.Review_preparation
+           ; detail = "review run row could not be written: " ^ detail
+           ; outlook = Passes_with_time
+           })
+    | () ->
     match
       prepare_review
         ~config:runtime.config
@@ -1677,7 +1703,21 @@ let run_claimed (runtime : runtime) (key : review_key) turn =
   let ended =
     (* fun-protect-finally-ok: [release_review] is non-suspending and must give
        the claim back on normal completion, exception, or cancellation. *)
-    Fun.protect ~finally:(fun () -> woken := release_review runtime key) turn
+    Fun.protect
+      ~finally:(fun () -> woken := release_review runtime key)
+      (fun () ->
+         match turn () with
+         | ended -> ended
+         (* A turn runs in a fiber of the server's switch, where an exception
+            that escapes it ends the server. It ends this review instead. Only
+            a reserved one, such as a cancellation, goes on, also when a
+            handler of the turn wrapped it. *)
+         | exception Retained_review_failed (exn, backtrace)
+           when Llm_provider.Reserved_exn.contains_reserved exn ->
+           Printexc.raise_with_backtrace exn backtrace
+         | exception exn ->
+           Llm_provider.Reserved_exn.reraise_if_reserved exn;
+           Reviewed (Stalled (Raised { detail = Printexc.to_string exn })))
   in
   (* A wake that came during the turn has asked for the next look already. A
      timer beside it would ask for a second one. *)

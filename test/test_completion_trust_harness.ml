@@ -1005,6 +1005,14 @@ let no_credit ~evaluator_runtime ~on_runtime_attempt_error =
     ~dispatch:Runtime_attempt_dispatch.Dispatched error;
   Error error
 
+(* The provider refuses for now, which time alone changes. *)
+let overloaded ~evaluator_runtime ~on_runtime_attempt_error =
+  let error = Agent_core.Error.Api
+    (Llm_provider.Retry.Overloaded {message="overloaded for now"}) in
+  on_runtime_attempt_error ~runtime_id:evaluator_runtime ~attempt:0
+    ~dispatch:Runtime_attempt_dispatch.Dispatched error;
+  Error error
+
 (* Runs [fn] with a reviewer that answers its first call with [first] and
    approves from the second call on. [fn] receives the number of calls. *)
 let with_first_answer first fn =
@@ -1137,6 +1145,71 @@ let test_a_failed_backlog_read_keeps_what_it_was_asked_for () =
           check int "the refused review was not asked again" 2 !calls;
           check string "and still waits" refused (awaiting_submission config))))
 
+(* Puts a folder where the run log is, so no run row can be written. The
+   function it returns puts the log back. *)
+let break_run_log () =
+  let path = Filename.concat registry_root Masc.Verification_run_registry.storage_filename in
+  let kept = path ^ ".kept" in
+  let written = Sys.file_exists path in
+  if written then Sys.rename path kept;
+  Unix.mkdir path 0o700;
+  fun () ->
+    Unix.rmdir path;
+    if written then Sys.rename kept path
+
+(* The log breaks while the reviewer refuses, so the end of the run cannot be
+   written. The daemon takes the turn in a fiber of the server's switch, which
+   is this case's own here: a turn that raised would end the case. *)
+let test_a_review_whose_run_row_cannot_be_ended_ends_as_it_did () =
+  with_shortest_pulse (fun () ->
+    with_unreviewed_submission "completion_unwritable_run_end" (fun ~clock ~config ~meta:_ ~submit ->
+      let restore = ref Fun.id in
+      with_first_answer (fun ~evaluator_runtime ~on_runtime_attempt_error ->
+        restore := break_run_log ();
+        overloaded ~evaluator_runtime ~on_runtime_attempt_error) (fun calls ->
+        let verification_id = submit "ready while the run log cannot be written" in
+        Fun.protect ~finally:(fun () -> !restore ()) (fun () ->
+          sweep ();
+          await_condition ~clock "the timer of a refusal that passes with time" (fun () ->
+            retry_pending ~task_id:"task-001" ~verification_id));
+        ignore (await_authority_verdict ~clock config "task-001" : Masc_domain.task option);
+        check_done config;
+        check int "a reviewer was asked again" 2 !calls)))
+
+(* No run row can be written when the second attempt starts, so no reviewer is
+   asked. The review comes back by itself once the log can be written. *)
+let test_a_review_whose_run_row_cannot_be_started_comes_back () =
+  with_shortest_pulse (fun () ->
+    with_unreviewed_submission "completion_unwritable_run_start" (fun ~clock ~config ~meta:_ ~submit ->
+      with_first_answer no_credit (fun calls ->
+        let verification_id = submit "ready for a reviewer that refuses first" in
+        take_turn ~verification_id ();
+        Fun.protect ~finally:(break_run_log ()) (fun () ->
+          take_turn ~verification_id ();
+          check int "no reviewer is asked" 1 !calls;
+          check bool "the review is looked at again" true (retry_pending ~task_id:"task-001" ~verification_id));
+        ignore (await_authority_verdict ~clock config "task-001" : Masc_domain.task option);
+        check_done config;
+        check int "a reviewer was asked again" 2 !calls)))
+
+(* The read of the Task raises, which no step of the turn turns into a result.
+   Only this review ends: the daemon takes the next sweep. *)
+let test_a_turn_that_raises_ends_only_its_review () =
+  with_unreviewed_submission "completion_raising_turn" (fun ~clock ~config ~meta:_ ~submit ->
+    reviewer_response := Reviewer_verdict (AR.Approve "asked by the next sweep");
+    let verification_id = submit "ready while the read of its Task raises" in
+    let hook = Workspace_backlog.before_backlog_cache_registration_hook in
+    let previous = Atomic.exchange hook (fun () -> failwith "the read of the Task raised") in
+    Fun.protect ~finally:(fun () -> Atomic.set hook previous) (fun () ->
+      (* A backlog of another size is read from the file again. *)
+      Out_channel.with_open_gen [Open_wronly; Open_append] 0o600 (Workspace_backlog.backlog_path config)
+        (fun out -> output_string out "\n");
+      take_turn ~verification_id ();
+      check int "no reviewer is asked" 0 (List.length !reviewer_calls));
+    sweep ();
+    ignore (await_authority_verdict ~clock config "task-001" : Masc_domain.task option);
+    check_done config)
+
 let () =
   let prompt_dir = Masc_test_deps.source_path "config/prompts" in
   Prompt_registry.set_markdown_dir prompt_dir;
@@ -1185,5 +1258,11 @@ let () =
             test_a_verdict_that_could_not_be_saved_is_saved_later
         ; test_case "a failed backlog read keeps what it was asked for" `Quick
             test_a_failed_backlog_read_keeps_what_it_was_asked_for
+        ; test_case "a review whose run row cannot be ended ends as it did" `Quick
+            test_a_review_whose_run_row_cannot_be_ended_ends_as_it_did
+        ; test_case "a review whose run row cannot be started comes back" `Quick
+            test_a_review_whose_run_row_cannot_be_started_comes_back
+        ; test_case "a turn that raises ends only its review" `Quick
+            test_a_turn_that_raises_ends_only_its_review
         ] )
     ]

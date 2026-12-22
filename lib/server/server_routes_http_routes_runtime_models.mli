@@ -11,6 +11,11 @@
       ({!Server_model_connection}) and answers with its name in [account] and
       with the [orders] that call it.
 
+    [POST /api/v1/runtime/models/logins/remove] takes a [kept_login] of a
+    [service] off this computer unless an account uses it
+    ({!Server_setup_unused_accounts.remove_login}). The settings stay as they
+    are, so it takes no revision and has no [undo].
+
     The others write nothing.
 
     - [POST /api/v1/runtime/models/check] asks each of the [steps] one

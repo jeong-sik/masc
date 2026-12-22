@@ -277,13 +277,12 @@ it('opens a song that has unsaved edits as it was saved meanwhile, with the edit
   before.field('roll').querySelector('canvas')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true }))
   close?.()
   before.host.remove()
-  // Without its one note the track is gone too.
   kept.save([{ kind: 'remove', id: kept.open().tracks[1]!.notes[0]!.id }])
 
   const { field } = await studio(kept.open(), 'Bass', kept.reply, drafts)
   await vi.waitFor(() => expect(field('message').textContent).toContain(': Keys.'))
   field('save').click()
-  await vi.waitFor(() => expect(kept.notes()).toEqual([[[0, 61]], [[0, 67]]]))
+  await vi.waitFor(() => expect(kept.notes()).toEqual([[[0, 61]], [], [[0, 67]]]))
   await vi.waitFor(() => expect(field('undo').disabled).toBe(false))
   field('undo').click()
   field('save').click()

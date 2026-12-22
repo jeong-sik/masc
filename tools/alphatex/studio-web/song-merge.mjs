@@ -1,6 +1,7 @@
 // A song that two editors change at once. Each state of it holds the tracks of its
 // file and the added parts. Tracks, parts and notes keep their IDs through a save,
-// so what one editor changed can be put on what the other one saved.
+// so what one editor changed can be put on what the other one saved. The tracks of
+// the file are the same ones, in one order, in every state.
 import { validatePartRoutes } from '../studio-performance.mjs'
 import { editOverlaps } from './note-edits.mjs'
 
@@ -56,10 +57,9 @@ function mergedItems(base, mine, theirs, merged) {
 
 // Whether notes that were changed here fall on others of their key.
 function clashes(tracks, parts, saved) {
-  const there = byId(saved)
   return tracks.some((track, index) => {
-    const before = there.get(track.id)
-    if (!before || before.notes === track.notes) return false
+    const before = saved[index]
+    if (before.notes === track.notes) return false
     const was = byId(before.notes), here = byId(track.notes)
     const changes = [...track.notes.filter(note => note !== was.get(note.id)).map(note => [was.get(note.id), note]),
       ...before.notes.filter(note => !here.has(note.id)).map(note => [note, undefined])]
@@ -80,9 +80,9 @@ export function mergedSong(base, mine, theirs) {
 // Earlier states of the song, to go back to after a save turned `base` into
 // `saved`. A note that the file no longer holds is one to put in, with a new ID.
 export function restorable(states, base, saved) {
-  const there = byId(saved.tracks), renamed = new Map()
-  for (const { id, notes } of base.tracks) {
-    const kept = byId(there.get(id)?.notes ?? [])
+  const renamed = new Map()
+  for (const [index, { notes }] of base.tracks.entries()) {
+    const kept = byId(saved.tracks[index].notes)
     for (const note of notes) if (!kept.has(note.id)) renamed.set(note.id, 'new:' + crypto.randomUUID())
   }
   // Most states share most of their tracks.

@@ -15,13 +15,13 @@ function noteValues(note) {
   return Object.fromEntries(fields.map((k) => [k, note[k]]))
 }
 function editList(original, edited) {
-  const removed = [], result = [], saved = new Map(original.map((t) => [t.id, t]))
-  for (const track of edited) {
-    const before = saved.get(track.id)
-    saved.delete(track.id)
-    if (before === track) continue
-    const old = new Map(before?.notes.map((n) => [n.id, n]))
-    for (const n of track.notes) {
+  const removed = [], result = []
+  for (let i = 0; i < original.length; ++i) {
+    const before = original[i],
+      after = edited[i]
+    if (before === after) continue
+    const old = new Map(before.notes.map((n) => [n.id, n]))
+    for (const n of after.notes) {
       const prev = old.get(n.id)
       if (prev) {
         old.delete(n.id)
@@ -30,14 +30,13 @@ function editList(original, edited) {
         result.push({
           kind: 'insert',
           id: n.id,
-          track: track.index,
-          channel: n.channel ?? track.channel,
+          track: before.index,
+          channel: n.channel ?? before.channel,
           ...noteValues(n),
         })
     }
     for (const id of old.keys()) removed.push({ kind: 'remove', id })
   }
-  for (const { notes } of saved.values()) for (const { id } of notes) removed.push({ kind: 'remove', id })
   return removed.concat(result)
 }
 const isConflict = (error) => ['conflict', 'conflict_cas'].includes(error?.code)
@@ -789,7 +788,7 @@ export function mountStudio(host, bridge) {
   }
   function applyChanges(pairs) {
     const t = track(), savedTracks = draft.sourceTie?.tracks ?? song.tracks
-    const saved = draft.tracks.includes(t) && new Set(savedTracks.find(({ id }) => id === t.id)?.notes.map((n) => n.id))
+    const saved = draft.tracks.includes(t) && new Set(savedTracks[draft.tracks.indexOf(t)].notes.map((n) => n.id))
     // A note not saved yet plays on the port in force where it is put.
     const changes = pairs.filter(([note, next]) => fields.some((f) => next[f] !== note[f]))
       .map(([note, next]) => [note, saved && !saved.has(note.id) ? { ...next, port: portAt(t, next.tick) } : next])

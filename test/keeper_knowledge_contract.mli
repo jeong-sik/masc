@@ -91,4 +91,4 @@ val prompt : contract -> blocks:block list -> question:string -> knowledge:strin
 
 val quoted : block list -> string -> bool
 (** The quote lies inside one block's own text, byte for byte. A heading the
-    layout adds is not memory. *)
+    layout adds is not memory, and blanks alone quote nothing. *)

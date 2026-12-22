@@ -162,7 +162,7 @@ class Judge(unittest.TestCase):
                       'c3 no answer (its row says why), c4 quote not in the blocks\n', done.stderr)
         self.assertEqual((len(calls), len(rows(self.dir / 'calibration.jsonl'))), (30, 31), 'the file stays')
         self.assertEqual(rows(self.dir / 'calibration.jsonl')[4]['error'],
-                         'codex exited 1: an answer that quotes memory ERROR: usage limit reached')
+                         'codex exited 1: codex\nan answer that quotes memory\nERROR: usage limit reached')
         done, calls = self.judge()
         self.assertEqual((done.returncode, calls), (1, []), 'nothing is asked of a judge below the bar')
         self.assertFalse((self.dir / 'verdicts.jsonl').exists())
@@ -203,7 +203,7 @@ class Judge(unittest.TestCase):
         self.received(read_to=2000, block=BLOCK * 10000)
         for ending, reported in (
                 ('Error loading config.toml: invalid transport\nin `mcp_servers.notes`',
-                 'codex exited 1: Error loading config.toml: invalid transport in `mcp_servers.notes`'),
+                 'codex exited 1: Error loading config.toml: invalid transport\nin `mcp_servers.notes`'),
                 ('', 'codex ended before it had read the question')):
             with self.subTest(reported):
                 (self.bin / 'skips_the_question').write_text(ending)

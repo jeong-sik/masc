@@ -18,19 +18,20 @@ open Keeper_knowledge_case
 open Keeper_knowledge_evidence
 open Keeper_knowledge_score
 
-(* Why [codex] failed: the last two lines it wrote to stderr, as an error in
-   its settings names the place on the second. It repeats the question there
-   and may write the model's answer, so these lines can quote memory. *)
-let cause stderr =
-  match List.rev (List.filter (fun line -> not (is_blank line)) (String.split_on_char '\n' stderr)) with
+(* Why [codex] failed: what it wrote to stderr, without the question it
+   repeats there. It can hold the model's answer, which quotes memory. *)
+let cause ~stdin stderr =
+  let lines text = List.filter (fun line -> not (is_blank line)) (String.split_on_char '\n' text) in
+  let asked = lines stdin in
+  match List.filter (fun line -> not (List.mem line asked)) (lines stderr) with
   | [] -> "no output"
-  | [ last ] -> last
-  | last :: above :: (_ : string list) -> above ^ " " ^ last
+  | _ :: _ as said -> String.concat "\n" said
 ;;
 
 (* What [codex] printed, or why it failed. A [codex] that ends before it has
    read everything breaks the pipe. Its own ending says why, so that is what
-   is reported. One that then ends well answered a question it had not read. *)
+   is reported. One that then ends well answered a question it had not read.
+   A question that fits in the pipe breaks nothing, read or not. *)
 let run_codex ~process_mgr ?env ~stdin args =
   let stdout = Buffer.create 256 in
   let stderr = Buffer.create 256 in
@@ -54,7 +55,7 @@ let run_codex ~process_mgr ?env ~stdin args =
   | `Exited 0, true -> Ok (Buffer.contents stdout)
   | `Exited 0, false -> Error "codex ended before it had read the question"
   | `Exited code, (true | false) ->
-    Error (Printf.sprintf "codex exited %d: %s" code (cause (Buffer.contents stderr)))
+    Error (Printf.sprintf "codex exited %d: %s" code (cause ~stdin (Buffer.contents stderr)))
   | `Signaled signal, (true | false) ->
     Error ("codex was killed by " ^ Process_exit_text.signal_name signal)
   (* Eio reports a program that was found and cannot be run as [Failure]. *)

@@ -45,8 +45,8 @@ $E score     --contract $C --pairs $D/pairs.jsonl --calibration $D/calibration.j
   answer with a wrong quote is a miss.
 - `judge` fails when a statement is not settled: Codex gave no answer, or an
   answer that would pass the probe came without its support. A yes needs a
-  passage that is in the blocks, and a no must quote none. An answer that
-  fails the probe is settled, whatever it quotes.
+  passage that is in the blocks, and a no must quote none. Blanks alone are no
+  passage. An answer that fails the probe is settled, whatever it quotes.
 - Why Codex gave no answer is the `error` of its row. The commands do not print
   it, because what Codex writes can quote memory.
 - Both keep the file, and so does a run that a signal ended. The same command

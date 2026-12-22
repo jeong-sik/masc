@@ -78,7 +78,16 @@ module Timing : sig
     Types.inference_timings option ->
     Types.inference_timings option
 
-  val ollama_count : Yojson.Safe.t -> string -> int option
+  type ollama_cache =
+    | No_cache_field
+    | Invalid_cache
+    | Inclusive of int
+    | Exclusive of int
+
+  val ollama_cache : Yojson.Safe.t -> ollama_cache
+  (** Keep a malformed cache reading distinct from a payload with no
+      counter. Agreement requires the same prompt accounting convention. *)
+
   val ollama_counts : Yojson.Safe.t -> (int option * int option) option
   (** [None] if neither counter was supplied. Within a reading each
       unmeasured direction stays [None], including malformed counts. *)

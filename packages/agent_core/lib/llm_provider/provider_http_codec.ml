@@ -277,22 +277,26 @@ module Cache_usage = struct
   let merge_creation previous next : int field * Types.cache_write_lifetime option =
     match next.creation with
     | Reported _ -> next.creation, None
-    | Invalid when Option.is_none (value (total_creation previous)) ->
-      (* An invalid initial total contradicts a same-frame breakdown.
-         Repeating it cannot reset the refresh of a valid lifetime. *)
-      Invalid, previous.newer_lifetime
+    | Invalid when previous.creation = Absent && Option.is_none (value (total_creation previous)) ->
+      (* A malformed initial total leaves its own breakdown in doubt. *)
+      Invalid, None
     | Invalid | Absent ->
       (* A later malformed total cannot supersede an established reading.
          Valid lifetime updates alongside it still count towards refresh. *)
       match previous.creation with
       | Absent -> Absent, None
       | (Invalid | Reported _) as creation ->
-        let updated field lifetime =
-          match field with
-          | Reported _ -> true
-          | Absent | Invalid -> previous.newer_lifetime = Some lifetime
+        (* A retransmission of a contradictory packet supplies no new
+           evidence. A changed bucket alongside that same malformed total
+           does. With an unambiguous update even a repeated zero is fresh. *)
+        let updated prior field lifetime =
+          previous.newer_lifetime = Some lifetime
+          || match field with
+             | Reported _ -> creation <> Invalid || next.creation <> Invalid || prior <> field
+             | Absent | Invalid -> false
         in
-        match updated next.short Types.Provider_default, updated next.long Types.One_hour with
+        match updated previous.short next.short Types.Provider_default,
+              updated previous.long next.long Types.One_hour with
         | true, true -> Absent, None
         | true, false -> creation, Some Types.Provider_default
         | false, true -> creation, Some Types.One_hour
@@ -430,7 +434,40 @@ module Timing = struct
     | Invalid | Reported _ -> Invalid
   ;;
 
-  let ollama_count fields key = value (ollama_counter fields key)
+  type ollama_cache =
+    | No_cache_field
+    | Invalid_cache
+    | Inclusive of int
+    | Exclusive of int
+
+  let ollama_cache json =
+    let nested section key =
+      match member section json with
+      | Reported (`Assoc _ as fields) -> ollama_counter fields key
+      | Absent | Reported _ -> Absent
+      | Invalid ->
+        (* A repeated container is ambiguous only if one copy actually
+           carries the counter. Empty timing objects do not replace usage. *)
+        match json with
+        | `Assoc fields when List.exists (function
+            | name, `Assoc values -> String.equal name section && List.mem_assoc key values
+            | _ -> false) fields -> Invalid
+        | _ -> Absent
+    in
+    let inclusive =
+      agree (ollama_counter json "prompt_eval_cached_count")
+        (agree (nested "prompt_tokens_details" "cached_tokens")
+           (ollama_counter json "cached_tokens"))
+    and exclusive =
+      agree (ollama_counter json "cache_n") (nested "timings" "cache_n")
+    in
+    match inclusive, exclusive with
+    | Absent, Absent -> No_cache_field
+    | Reported count, Absent -> Inclusive count
+    | Absent, Reported count -> Exclusive count
+    | Invalid, _ | _, Invalid | Reported _, Reported _ -> Invalid_cache
+  ;;
+
   let ollama_fields json =
     ollama_counter json "prompt_eval_count", ollama_counter json "eval_count"
   ;;

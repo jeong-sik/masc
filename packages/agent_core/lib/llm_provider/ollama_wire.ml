@@ -83,43 +83,14 @@ let optional_non_negative_int_member key obj =
   Option.bind (Json_util.assoc_member_opt key obj) clamped_non_negative_int_of_json
 ;;
 
-let non_negative_int_member key obj =
-  Provider_http_codec.Timing.ollama_count obj key
+let cache_value = function
+  | Provider_http_codec.Timing.Inclusive tokens ->
+    Some { tokens; semantics = Inclusive_in_prompt_eval }
+  | Exclusive tokens -> Some { tokens; semantics = Exclusive_from_prompt_eval }
+  | No_cache_field | Invalid_cache -> None
 ;;
 
-let extract_kv_cache_read json =
-  match json with
-  | `Assoc _ ->
-    let open Yojson.Safe.Util in
-    (match non_negative_int_member "prompt_eval_cached_count" json with
-     | Some tokens -> Some { tokens; semantics = Inclusive_in_prompt_eval }
-     | None ->
-       (match non_negative_int_member "cache_n" json with
-        | Some tokens -> Some { tokens; semantics = Exclusive_from_prompt_eval }
-        | None ->
-          (match json |> member "timings" with
-           | `Assoc _ as timings ->
-             (match non_negative_int_member "cache_n" timings with
-              | Some tokens -> Some { tokens; semantics = Exclusive_from_prompt_eval }
-              | None -> None)
-           | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> None)
-          |> function
-          | Some _ as hit -> hit
-          | None ->
-            let inclusive =
-              match json |> member "prompt_tokens_details" with
-              | `Assoc _ as details -> non_negative_int_member "cached_tokens" details
-              | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ ->
-                None
-            in
-            let inclusive =
-              match inclusive with
-              | Some _ as hit -> hit
-              | None -> non_negative_int_member "cached_tokens" json
-            in
-            Option.map (fun tokens -> { tokens; semantics = Inclusive_in_prompt_eval }) inclusive))
-  | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> None
-;;
+let extract_kv_cache_read json = cache_value (Provider_http_codec.Timing.ollama_cache json)
 
 let resolve_prompt_tokens ~prompt_eval_count ~kv_cache_read =
   let prompt_eval_count = Json_util.clamp_non_negative prompt_eval_count in
@@ -133,9 +104,9 @@ let resolve_prompt_tokens ~prompt_eval_count ~kv_cache_read =
     max prompt_eval_count tokens, tokens, Some tokens
 ;;
 
-let measurements ~counts json =
+let measurements ~counts ~cache json =
   let prompt_count, predicted_n = Option.value counts ~default:(None, None) in
-  let cache = extract_kv_cache_read json in
+  let cache = cache_value cache in
   let input_tokens, cache_read_input_tokens, cache_n =
     resolve_prompt_tokens ~prompt_eval_count:(Option.value ~default:0 prompt_count)
       ~kv_cache_read:cache in
@@ -164,7 +135,8 @@ let measurements ~counts json =
 ;;
 
 let response_measurements json =
-  measurements ~counts:(Provider_http_codec.Timing.ollama_counts json) json
+  let module Timing = Provider_http_codec.Timing in
+  measurements ~counts:(Timing.ollama_counts json) ~cache:(Timing.ollama_cache json) json
 ;;
 
 let ollama_required_fields json =
@@ -258,9 +230,10 @@ let parse_ollama_ndjson_chunk ?on_model_json ?on_usage data_str : ollama_ndjson_
         | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> []
       in
       let counts = Provider_http_codec.Timing.ollama_counts json in
-      let oll_usage, oll_timings = measurements ~counts json in
+      let cache = Provider_http_codec.Timing.ollama_cache json in
+      let oll_usage, oll_timings = measurements ~counts ~cache json in
       let cache_read = Option.bind oll_timings (fun t -> t.cache_n) in
-      if Option.is_some counts || Option.is_some cache_read then
+      if Option.is_some counts || cache <> Provider_http_codec.Timing.No_cache_field then
         Option.iter (fun observe -> observe json ~usage:oll_usage ~cache_read) on_usage;
       Ollama_chunk
         { oll_model

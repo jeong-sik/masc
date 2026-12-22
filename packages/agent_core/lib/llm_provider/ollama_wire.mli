@@ -75,7 +75,8 @@ val optional_non_negative_int_member : string -> Yojson.Safe.t -> int option
 
 (** Extract non-negative KV-cache reuse telemetry from an Ollama or llama.cpp
     JSON response object. Returns [None] when no KV-cache field is present or
-    when a field carries a negative/non-integer value. *)
+    when a field carries a negative/non-integer value. Repeated keys and
+    conflicting values or prompt accounting conventions have no reading. *)
 val extract_kv_cache_read : Yojson.Safe.t -> kv_cache_read option
 
 (** Normalize [(prompt_eval_count, kv_cache_read)] into

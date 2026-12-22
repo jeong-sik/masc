@@ -7344,7 +7344,7 @@ data: {"type":"message_stop"}
   run {|{"output_tokens":2,"cache_read_input_tokens":-1}|} (Some 5) 8
 ;;
 
-let exercise_anthropic_lifetimes ?(middle = []) ~start ~update ~total ~priced lifetimes =
+let exercise_anthropic_lifetimes ?(middle = []) ?reported ~start ~update ~total ~priced lifetimes =
   let intermediate =
     List.map (fun fields ->
       {|event: message_delta
@@ -7376,7 +7376,7 @@ data: {"type":"message_stop"}
   in
   let tokens = 3 + total in
   exercise_token_usage ~stream_input:tokens ~lifetimes ~cache_priced:priced
-    ~cache_evidence:(Some total, None) ~compatibility:(Some (tokens, 2))
+    ~cache_evidence:(Option.value reported ~default:(Some total), None) ~compatibility:(Some (tokens, 2))
     true "Anthropic lifetimes" (fun url -> make_config url) body [ Some tokens, Some 2 ]
 ;;
 
@@ -7620,12 +7620,23 @@ data: {"type":"response.completed","response":{"id":"resp-prelude-1","model":"gp
 ;;
 
 let test_repeated_malformed_total () =
-  exercise_anthropic_lifetimes
-    ~start:{|"cache_creation_input_tokens":-1|}
-    ~middle:[ {|"cache_creation":{"ephemeral_5m_input_tokens":5}|}
-            ; {|"cache_creation_input_tokens":-1|} ]
-    ~update:{|"cache_creation":{"ephemeral_1h_input_tokens":7}|}
-    ~total:12 ~priced:true (5, 7)
+  let refresh middle update =
+    exercise_anthropic_lifetimes
+      ~start:{|"cache_creation_input_tokens":-1|}
+      ~middle ~update ~total:12 ~priced:true (5, 7)
+  in
+  let short = {|"cache_creation":{"ephemeral_5m_input_tokens":5}|} in
+  let long = {|"cache_creation":{"ephemeral_1h_input_tokens":7}|} in
+  let invalid = {|"cache_creation_input_tokens":-1|} in
+  refresh [ short; invalid ] long;
+  refresh [ invalid ^ "," ^ short ] long;
+  refresh [ long ] (invalid ^ "," ^ short);
+  refresh [ invalid ^ "," ^ long ] (invalid ^ "," ^ short);
+  let conflict =
+    invalid ^ {|,"cache_creation":{"ephemeral_5m_input_tokens":5,"ephemeral_1h_input_tokens":7}|}
+  in
+  exercise_anthropic_lifetimes ~start:conflict ~update:conflict
+    ~total:0 ~reported:None ~priced:false (5, 7)
 ;;
 
 let test_chat_invalidates_prior_cache_write () =
@@ -7690,6 +7701,25 @@ let test_replaced_ollama_usage () =
       body expected
   in
   run ~decode_rate:None "invalid last reading replaces earlier counters" {|"eval_count":-1|} None [];
+  List.iter (fun fields ->
+    run ~decode_rate:None ("unusable cache reading " ^ fields) fields None [])
+    [ {|"timings":{"cache_n":-1}|}
+    ; {|"prompt_eval_cached_count":null|}
+    ; {|"cached_tokens":0.25|}
+    ; {|"cache_n":3,"cache_n":3|}
+    ; {|"prompt_tokens_details":{"cached_tokens":"7"}|}
+    ; {|"timings":{"cache_n":4},"timings":{}|}
+    ; {|"timings":{},"timings":{"cache_n":4}|}
+    ; {|"prompt_tokens_details":{},"prompt_tokens_details":{"cached_tokens":4}|}
+    ; {|"cache_n":2,"timings":{"cache_n":3}|}
+    ; {|"cache_n":2,"prompt_eval_cached_count":2|}
+    ];
+  run ~reported_cache:2 "an envelope alone has no cache observation"
+    {|"timings":{},"timings":{},"prompt_tokens_details":null|} (Some (5, 2))
+    [ Some 5, Some 2 ];
+  run ~reported_cache:4 "matching cache aliases count once"
+    {|"prompt_eval_count":5,"cached_tokens":4,"prompt_tokens_details":{"cached_tokens":4}|}
+    (Some (5, 0)) [ Some 5, None ];
   run "explicit terminal zero" {|"prompt_eval_count":0,"eval_count":0|} None
     [ Some 0, Some 0 ];
   run ~reported_cache:2 "a timing is not a token reading" {|"eval_duration":20000000|} (Some (5, 2))

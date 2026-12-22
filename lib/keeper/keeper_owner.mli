@@ -237,7 +237,8 @@ type operation_execution =
       (** The same facts are read back from the accepted operation on
           settlement and recovery. Before committing them, the Owner fills
           an absent outcome reference from this invocation's unambiguous
-          turn and accounts for unresolved native calls. *)
+          turn. The store considers native call evidence when recording the
+          public issue for this operation. *)
 
 type operation_executor =
   sw:Eio.Switch.t ->

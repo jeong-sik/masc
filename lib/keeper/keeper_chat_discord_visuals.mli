@@ -1,7 +1,8 @@
 (** Text, tables and chart files for a Discord message. *)
 
-type coverage = Complete_text | Table_in_upload
-(** [Table_in_upload] means the text alone omits rows of the answer. *)
+type coverage = Complete_text | Table_in_upload of string
+(** [Table_in_upload source] means the text alone omits rows of the answer.
+    [source] is the table as the Keeper wrote it. *)
 
 type 'file projection =
   { content : string

@@ -1,6 +1,6 @@
 import { barAt, barSpan, meterSegments } from '../meter-bars.mjs'
 import { auditionMidi } from '../studio-audition-midi.mjs'
-import { performanceMidi, validatePartRoutes } from '../studio-performance.mjs'
+import { performanceMidi, trackSounds, validatePartRoutes } from '../studio-performance.mjs'
 
 export function selectionBar(song, tick, horizon) {
   if (!Number.isSafeInteger(horizon) || horizon < 1 || !Number.isFinite(tick))
@@ -76,7 +76,7 @@ export function proposalAudition(bridge) {
     try {
       validatePartRoutes(parts, song.tracks)
       const [font, midi] = await Promise.all([bridge.loadSoundFont(),
-        performanceMidi(song, song.midi, parts, [...audibleTracks]).then(bytes => auditionMidi(bytes, auditionRange))])
+        performanceMidi(song, song.midi, parts, [...audibleTracks], trackSounds(song.tracks)).then(bytes => auditionMidi(bytes, auditionRange))])
       if (current !== playback || bridge.signal.aborted) return false
       synth.loadSoundFont(font, false)
       synth.loadMidiFile(bridge.readSmf(midi))

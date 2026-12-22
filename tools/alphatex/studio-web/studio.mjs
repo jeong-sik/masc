@@ -2,7 +2,8 @@ import { bindArrangementPort } from './arrangement-port.mjs'
 import { arrangementPanel } from './arrangement-panel.mjs'
 import { barsSelection, selectionBar, selectionSpan, proposalAudition } from './proposal-audition.mjs'
 import { keeperAccessPanel } from './keeper-access.mjs'
-import { applySourceEdits, performanceMidi, validatePartRoutes } from '../studio-performance.mjs'
+import { applySourceEdits, neutralSound, performanceMidi, trackSounds, validatePartRoutes } from '../studio-performance.mjs'
+import { instrumentName, instrumentOptions } from './instruments.mjs'
 import { pianoRoll, pitchName, write, arrangementView, observeStudioGestures, trackColor, studioPalette, rhythmTicks, stepOccupancy, editOverlaps, tieTarget } from './piano-roll.mjs'
 
 const decode = (data) => Uint8Array.from(atob(data), (c) => c.charCodeAt(0))
@@ -141,6 +142,9 @@ export function mountStudio(host, bridge) {
       <section class="ms-edit-zone">
         <div class="ms-editor-bar">
           <h3 data-el="trackName"></h3>
+          <div class="ms-sound"><select data-el="program" aria-label="악기"></select>
+            <label>볼륨 <input data-el="level" type="range" min="0" max="127"><output data-el="levelText"></output></label>
+            <label>좌우 <input data-el="pan" type="range" min="0" max="127"><output data-el="panText"></output></label></div>
           <div class="ms-view-tabs"><button data-el="rollView" title="MIDI 피아노롤">Key Editor</button><button data-el="scoreView">악보 · TAB</button></div>
           <select data-el="profile" aria-label="악보 형식"><option value="score-tab">악보 + TAB</option><option value="tab">TAB</option><option value="score">오선보</option></select>
           <div data-el="rollTools" class="ms-tools"><label>음가·Snap <select data-el="snap"><option value="1">1/1</option><option value="2">1/2</option><option value="4">1/4</option><option value="8">1/8</option><option value="16" selected>1/16</option><option value="32">1/32</option><option value="64">1/64</option></select></label>
@@ -255,6 +259,8 @@ export function mountStudio(host, bridge) {
   const track = () => all().find((t) => t.id === selectedTrack)
   const writable = () => draft.parts.includes(track()) || ['midi', 'dawproject'].includes(song.kind)
   const dirty = () => draft !== baseline
+  // A part keeps its sound in its own fields, a track of the source what was changed about it.
+  const soundOf = (t) => (draft.parts.includes(t) ? t : t.sound ?? {})
   const step = () => rhythmTicks(song.ppq, Number(ui.snap.value), ui.feel.value)
   function configureRhythm() {
     if (!step()) {
@@ -374,7 +380,8 @@ export function mountStudio(host, bridge) {
         if (token === previewOwner) endPreview()
       })
       synth.loadSoundFont(font, false)
-      synth.loadMidiFile(bridge.previewMidi(n.channel ?? t.channel, t.program ?? 0, n.pitch, n.velocity, timing))
+      const { program = t.program ?? 0, level = neutralSound.level, pan = neutralSound.pan } = soundOf(t)
+      synth.loadMidiFile(bridge.previewMidi(n.channel ?? t.channel, { program, level, pan }, n.pitch, n.velocity, timing))
       if (!synth.play()) throw new Error('음표를 미리 들을 수 없습니다.')
     } catch (e) {
       if (token === previewOwner) {
@@ -435,7 +442,7 @@ export function mountStudio(host, bridge) {
   }
   function body() {
     if (song.kind === 'audio') return { id: song.id, revision: song.revision, audioEdit: draft.audioEdit }
-    return { id: song.id, revision: song.revision, parts: draft.parts, edits: sourceEdits() }
+    return { id: song.id, revision: song.revision, parts: draft.parts, edits: sourceEdits(), sounds: trackSounds(draft.tracks) }
   }
   async function play() {
     if (!song || busy) return
@@ -498,7 +505,7 @@ export function mountStudio(host, bridge) {
   async function prepareMidi() {
     validatePartRoutes(draft.parts, draft.tracks)
     const midi = applySourceEdits(song.kind, song.midi, sourceEdits())
-    return bridge.readSmf(await performanceMidi(song, midi, draft.parts, audibleTrackIds()))
+    return bridge.readSmf(await performanceMidi(song, midi, draft.parts, audibleTrackIds(), trackSounds(draft.tracks)))
   }
   function usePendingMidi() {
     const synth = transport,
@@ -633,6 +640,45 @@ export function mountStudio(host, bridge) {
       if (sourceTie && items === next.tracks)
         next.sourceTie = { tracks: next.tracks, edits: sourceEdits().concat(sourceTie) }
     })
+  }
+  function setSound(field, value) {
+    const t = track()
+    if (busy || !t) return
+    const own = draft.parts.includes(t), { [field]: before, ...rest } = soundOf(t)
+    // A track of the source plays as its file says where nothing is changed.
+    const next = own || value !== neutralSound[field] ? value : undefined
+    if (next === before) return
+    const sound = next === undefined ? rest : { ...rest, [field]: next }
+    mutate((changed) => {
+      const items = own ? changed.parts : changed.tracks
+      const { sound: _, ...plain } = t
+      items[items.indexOf(t)] = own ? sound : { ...plain, ...(Object.keys(sound).length ? { sound } : {}) }
+    })
+    // While the song plays, the change is heard in it.
+    if (['idle', 'paused'].includes(mode)) void previewNote(track().notes[selected] ?? track().notes[0] ?? { pitch: 60, velocity: 96 })
+  }
+  let menu
+  function drawSound() {
+    const t = track()
+    if (!t) return
+    const { program, level = neutralSound.level, pan = neutralSound.pan } = soundOf(t), drums = t.channel === 9
+    const unset = !draft.parts.includes(t) ? '원본 · ' + instrumentName(t.program ?? 0, drums)
+      : program !== undefined ? undefined : drums ? '원본 드럼 킷' : instrumentName(0)
+    const shown = JSON.stringify([drums, unset, drums && program])
+    if (menu !== shown) {
+      menu = shown
+      ui.program.replaceChildren(...instrumentOptions(drums, unset, program))
+    }
+    ui.program.value = String(program ?? '')
+    ui.level.value = String(level)
+    ui.pan.value = String(pan)
+    drawSoundText()
+    ui.program.disabled = ui.level.disabled = ui.pan.disabled = busy
+  }
+  function drawSoundText() {
+    const side = Number(ui.pan.value) - neutralSound.pan
+    ui.levelText.textContent = ui.level.value
+    ui.panText.textContent = side === 0 ? '가운데' : (side < 0 ? '왼쪽 ' : '오른쪽 ') + Math.abs(side)
   }
   function insertionPoint() {
     return entry ?? { tick, pitch: Math.min(high, 60), velocity: 96 }
@@ -928,6 +974,7 @@ export function mountStudio(host, bridge) {
     }
     write(ui.trackName, track()?.name ?? '')
     ui.trackName.style.setProperty('--track', trackColor(Math.max(0, all().indexOf(track()))))
+    drawSound()
     write(ui.count, String(all().length))
     ui.rollTools.hidden = view !== 'roll'
     ui.undo.disabled = busy || !past.length
@@ -1434,6 +1481,11 @@ export function mountStudio(host, bridge) {
     view = 'roll'
     chooseTrack(part.id)
   })
+  ui.program.onchange = () => setSound('program', ui.program.value === '' ? undefined : Number(ui.program.value))
+  for (const field of ['level', 'pan']) {
+    ui[field].oninput = drawSoundText
+    ui[field].onchange = () => setSound(field, Number(ui[field].value))
+  }
   listen(ui.scoreView, () => {
     view = 'score'
     render()
@@ -1487,8 +1539,9 @@ export function mountStudio(host, bridge) {
   listen(ui.undo, () => undo(past, future))
   listen(ui.redo, () => undo(future, past))
   host.onkeydown = (e) => {
-    if (!song || inspecting || /INPUT|SELECT|TEXTAREA/.test(e.target.tagName)) return
-    if (e.code === 'Space' && e.target.tagName !== 'BUTTON') {
+    // Fields that take text keep these keys for it. A slider does not.
+    if (!song || inspecting || e.target.matches('textarea, input:not([type=range])')) return
+    if (e.code === 'Space' && !/BUTTON|SELECT/.test(e.target.tagName)) {
       e.preventDefault()
       if (song.kind === 'audio') waveEditor.toggle()
       else void play().catch(fail)

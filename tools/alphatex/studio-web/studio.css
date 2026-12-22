@@ -106,7 +106,12 @@
 .ms-editor-bar {gap:10px;min-height:39px;background:var(--bg-2);border-top:1px solid var(--line-2);border-bottom:1px solid var(--line-1);padding:4px 9px}
 .ms-editor-bar h3 {display:flex;align-items:center;gap:7px;font-size:13px;min-width:0;max-width:14rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ms-editor-bar h3::before {content:'';width:3px;height:16px;background:var(--track);flex:none}
-.ms-view-tabs button,.ms-tools button,.ms-tools select,.ms-editor-bar > select {min-height:23px;font-size:11px}
+.ms-view-tabs button,.ms-tools button,.ms-tools select,.ms-sound select,.ms-editor-bar > select {min-height:23px;font-size:11px}
+.ms-sound {display:flex;align-items:center;gap:9px;flex-wrap:wrap}
+.ms-sound select {width:12rem;padding-block:2px}
+.ms-sound label {font-size:11px;white-space:nowrap}
+.ms-sound input {width:5rem;min-height:0;padding:0}
+.ms-sound output {min-width:4em;color:var(--fg-2);font-variant-numeric:tabular-nums}
 .ms-view-tabs button {background:transparent;border-color:transparent}
 .ms-view-tabs button[aria-pressed=true] {background:var(--selection-bg);border-color:var(--selection-border);color:var(--fg-1)}
 .ms-tools {margin-left:auto;gap:10px;flex-wrap:wrap}

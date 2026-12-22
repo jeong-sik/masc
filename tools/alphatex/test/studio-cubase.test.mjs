@@ -222,6 +222,21 @@ test('a part added in Studio survives a CPR that gained a track in Cubase', asyn
   assert.deepEqual([again.parts.map(p => [p.name, p.channel]), again.tracks.map(t => [t.name, t.channels])], [[['Bass', 14]], [['Keys', [15]], ['Pad', [13]]]])
 })
 
+test('the sound of a Cubase track stays with the track of its name when the CPR is put in again', async t => {
+  const root = await library(t)
+  const song = (...names) => cubaseProject(4, {}, w => {
+    w.a.put(uint(names.length))
+    for (const name of names) w.track('MInstrumentTrackEvent', name, [() => w.a.object('MMidiPartEvent', () => {
+      w.place(0, 7680); w.midiPart(name, [() => w.note(0, 60, 100, 480)]) })])
+  }).toString('base64')
+  const made = await studioCommand(root, { op: 'import', name: 'song.cpr', data: song('Keys', 'Vox', 'Vox') })
+  const sounds = Object.fromEntries([4, 53, 54].map((program, index) => [made.tracks[index].id, { program }]))
+  const saved = await studioCommand(root, { op: 'save', id: made.id, revision: made.revision, sounds })
+  await studioCommand(root, { op: 'reimport', id: made.id, revision: saved.revision, name: 'song.cpr', data: song('Vox', 'Pad', 'Vox', 'Vox') })
+  const again = await studioCommand(root, { op: 'open', id: made.id })
+  assert.deepEqual(again.tracks.map(track => [track.name, track.sound?.program]), [['Vox', 53], ['Pad', undefined], ['Vox', 54], ['Vox', undefined]])
+})
+
 test('a reimported revision shows the name and warnings of its own CPR', async t => {
   const root = await library(t)
   const overlapping = oneTrack(w => [() => w.note(0, 60, 100, 480), () => w.note(240, 60, 100, 480)])

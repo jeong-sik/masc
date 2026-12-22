@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import * as alphaTab from '@coderline/alphatab'
 import { readScore } from '../engine.mjs'
-import { exportMidiSource, importMidiSource, midiSourceFromEvents, midiSourcePattern } from '../midi-source.mjs'
+import { exportMidiSource, importMidiSource, midiSourceFromEvents, midiSourceFromTracks, midiSourcePattern } from '../midi-source.mjs'
 import { newProject } from '../sequencer-project.mjs'
 import { studioCommand } from '../studio-command.mjs'
 import { applySourceEdits, performanceMidi } from '../studio-performance.mjs'
@@ -88,8 +88,8 @@ test('MIDI edits, stale save, historical save-as and independent source bytes', 
 })
 
 // Studio's page makes the sound itself from what `open` returned.
-const played = async (song, { parts = song.parts, edits = [], audibleTracks }) => midiSourcePattern(importMidiSource(
-  await performanceMidi(song, applySourceEdits(song.kind, song.midi, edits), parts, audibleTracks)))
+const played = async (song, { parts = song.parts, edits = [], audibleTracks, sounds }) => midiSourcePattern(importMidiSource(
+  await performanceMidi(song, applySourceEdits(song.kind, song.midi, edits), parts, audibleTracks, sounds)))
 // How hard a key is let go is not heard.
 const sounding = performance => performance.events.filter(event => event.kind === 'channel' || [0x51, 0x58].includes(event.type))
   .map(event => [event.tick, ...(event.bytes?.[0] >> 4 === 8 ? event.bytes.slice(0, 2) : event.bytes ?? event.data)])
@@ -139,6 +139,56 @@ test('every melodic track of a large score plays its own instrument', async t =>
       assert.deepEqual(new Set(heard.map(event => event.bytes[1])), new Set([programs[track]]), 'track ' + track)
     }
   }
+})
+
+// Each note with the instrument, volume and pan of its channel when it starts.
+const heard = performance => performance.notes.map(({ id, port, channel, pitch }) => {
+  const before = performance.events.slice(0, performance.events.findIndex(event => event.id === id))
+    .filter(event => event.kind === 'channel' && event.port === port && (event.bytes[0] & 15) === channel).map(event => event.bytes)
+  const control = number => before.findLast(([status, controller]) => status >> 4 === 0xb && controller === number)?.[2]
+  return [pitch, channel === 9 ? 'drums' : 'keys', before.findLast(([status]) => status >> 4 === 0xc)?.[1], control(7), control(10)]
+}).sort((a, b) => a[0] - b[0])
+
+test('the sound set for a track is heard on that track alone, and stays with the project', async t => {
+  const { run } = await setup(t)
+  const on = (tick, ...bytes) => ({ tick, kind: 'channel', bytes }), end = { tick: 960, kind: 'meta', type: 0x2f, data: [] }
+  const note = (tick, channel, pitch) => [on(tick, 0x90 | channel, pitch, 90), on(tick + 240, 0x80 | channel, pitch, 0)]
+  // The first track plays nothing and sets the channels. Two tracks share channel 1, two the drums.
+  const data = Buffer.from(exportMidiSource(midiSourceFromTracks([
+    [on(0, 0xc0, 48), on(0, 0xb0, 7, 80), on(0, 0xb0, 10, 40), on(0, 0xc9, 8), on(480, 0xb0, 7, 120), end],
+    [...note(0, 0, 60), ...note(480, 0, 62), end], [...note(0, 0, 72), end],
+    [...note(0, 9, 36), end], [...note(0, 9, 38), end], [...note(0, 3, 50), end],
+  ], { ppq: 480 }))).toString('base64')
+  const song = await run({ op: 'import', name: 'band.mid', data })
+  assert.deepEqual(song.tracks.filter(track => track.notes.length).map(track => track.program), [48, 48, 8, 8, undefined])
+  const sounds = { 'track-1-0': { program: 33, level: 50, pan: 84 }, 'track-4-9': { level: 25 }, 'track-5-3': { pan: 0 } }
+  const overlay = { id: 'clap', name: 'Clap', channel: 9, level: 30, notes: [{ tick: 0, duration: 240, pitch: 39, velocity: 90 }] }
+  const expected = [[36, 'drums', 8, undefined, undefined], [38, 'drums', 8, 25, undefined], [39, 'drums', 8, 30, undefined],
+    [50, 'keys', undefined, undefined, 0], [60, 'keys', 33, 40, 60], [62, 'keys', 33, 60, 60], [72, 'keys', 48, 80, 40]]
+  assert.deepEqual(heard(await played(song, { sounds, parts: [overlay] })), expected)
+
+  const saved = await run({ op: 'save', id: song.id, revision: song.revision, parts: [overlay], sounds })
+  const copy = await run({ op: 'save-as', id: song.id, revision: saved.revision, title: 'Copy' })
+  // A later save of the parts alone, as the terminal and a Keeper make, leaves the sounds.
+  await run({ op: 'save', id: song.id, revision: saved.revision, parts: [overlay] })
+  for (const { id } of [song, copy]) {
+    const project = await run({ op: 'open', id })
+    assert.deepEqual(Object.fromEntries(project.tracks.filter(track => track.sound).map(track => [track.id, track.sound])), sounds)
+    const file = await run({ op: 'export', id, format: 'midi' })
+    assert.deepEqual(heard(midiSourcePattern(importMidiSource(Buffer.from(file.data, 'base64')))), expected)
+  }
+  await assert.rejects(run({ op: 'open', id: song.id, sounds: { 'track-9-0': { level: 50 } } }), /Choose a track of the project/)
+  await assert.rejects(run({ op: 'open', id: song.id, sounds: { 'track-1-0': { level: 128 } } }), /Invalid channel volume/)
+})
+
+test('a MIDI file of the library keeps a track sound only as a Studio project', async t => {
+  const { root, run } = await setup(t)
+  await writeFile(join(root, 'song.json'), JSON.stringify(importMidiSource(source(), { name: 'song.mid' })))
+  const { projects: [{ id }] } = await run({ op: 'list' })
+  const { revision } = await run({ op: 'open', id }), sounds = { 'track-0-0': { program: 40 } }
+  await assert.rejects(run({ op: 'save', id, revision, sounds }), /Save as a Studio project/)
+  const project = await run({ op: 'save-as', id, revision, title: 'Violin', sounds })
+  assert.deepEqual((await run({ op: 'open', id: project.id })).tracks[0].sound, { program: 40 })
 })
 
 test('edits of different notes are one change, so notes can trade places on one key', async t => {

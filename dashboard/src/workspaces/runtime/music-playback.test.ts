@@ -24,9 +24,22 @@ beforeEach(() => {
 })
 afterEach(() => { close?.(); close = undefined; document.body.replaceChildren(); vi.unstubAllGlobals() })
 
-/** The page with one opened song, and the pitches it played each time. */
+interface Performance {
+  notes: { id: string; port: number; channel: number; pitch: number }[]
+  events: { id?: string; kind: string; port: number; bytes: number[] }[]
+}
+
+/** Each note's pitch with the instrument and volume of its channel when it starts. */
+const sounds = ({ notes, events }: Performance) => notes.map(({ id, port, channel, pitch }) => {
+  const before = events.slice(0, events.findIndex(event => event.id === id))
+    .filter(event => event.kind === 'channel' && event.port === port && (event.bytes[0]! & 15) === channel).map(event => event.bytes)
+  return [pitch, before.findLast(bytes => bytes[0]! >> 4 === 0xc)?.[1],
+    before.findLast(bytes => bytes[0]! >> 4 === 0xb && bytes[1] === 7)?.[2]]
+})
+
+/** The page with one opened song, the songs it played and the pitches of each. */
 async function studio(song: { id: string }, firstTrack: string) {
-  const heard: number[][] = []
+  const heard: number[][] = [], files: Performance[] = [], previews: unknown[] = []
   let moved: (event: { currentTick: number }) => void = () => {}
   const host = document.createElement('main')
   document.body.append(host)
@@ -34,6 +47,7 @@ async function studio(song: { id: string }, firstTrack: string) {
     switch (request.op) {
       case 'list': return { projects: [song] }
       case 'open': return song
+      case 'save': return { ...song, revision: 'r2' }
       default: throw new Error('Unexpected command: ' + request.op)
     }
   })
@@ -42,7 +56,7 @@ async function studio(song: { id: string }, firstTrack: string) {
     command, recordDiagnostic: async () => {}, signal: new AbortController().signal, project: song.id,
     remember() {}, recall() {}, playingState: playing,
     loadSoundFont: async () => new Uint8Array(),
-    previewMidi: () => ({ notes: [] }),
+    previewMidi: (_channel: number, sound: unknown) => { previews.push(sound); return { notes: [] } },
     readSmf: (bytes: Uint8Array) => midiSourcePattern(importMidiSource(bytes)),
     createSynth() {
       let changed: (event: { state: number }) => void = () => {}
@@ -50,8 +64,10 @@ async function studio(song: { id: string }, firstTrack: string) {
         positionChanged: { on(listener: typeof moved) { moved = listener } }, finished: { on() {} },
         stateChanged: { on(listener: typeof changed) { changed = listener } },
         loadSoundFont() {}, stop() {}, destroy() {}, pause() {},
-        loadMidiFile(file: { notes: { pitch: number }[] }) {
-          if (file.notes.length) heard.push(file.notes.map(note => note.pitch))
+        loadMidiFile(file: Performance) {
+          if (!file.notes.length) return
+          files.push(file)
+          heard.push(file.notes.map(note => note.pitch))
         },
         play() { changed({ state: playing }); return true },
       }
@@ -59,7 +75,7 @@ async function studio(song: { id: string }, firstTrack: string) {
   })
   const field = (id: string) => host.querySelector<HTMLInputElement>('[data-el=' + id + ']')!
   await vi.waitFor(() => expect(field('trackName').textContent).toBe(firstTrack))
-  return { host, field, heard, command, moveTo: (currentTick: number) => moved({ currentTick }) }
+  return { host, field, heard, files, previews, command, moveTo: (currentTick: number) => moved({ currentTick }) }
 }
 
 it('plays, mutes and edits an opened song without asking the host again', async () => {
@@ -81,6 +97,28 @@ it('plays, mutes and edits an opened song without asking the host again', async 
   roll.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true }))
   await vi.waitFor(() => expect(heard.at(-1)).toEqual([61]))
   expect(new Set(command.mock.calls.map(([request]) => request.op))).toEqual(new Set(['list', 'open']))
+})
+
+it('plays a track with the instrument and volume chosen for it, and saves them', async () => {
+  // Both tracks are on one channel, as many MIDI files have them.
+  const midi = midiSourceFromTracks([track(0, 'Bass', 40), track(0, 'Keys', 72)], { ppq: 480 })
+  const { field, files, previews, command } = await studio({ id: 'song', title: 'Song', revision: 'r1', kind: 'midi', source: null, parts: [], midi,
+    ...describePerformance({ kind: 'midi' }, midi) }, 'Bass')
+  const choose = (id: string, value: string) => {
+    field(id).value = value
+    field(id).dispatchEvent(new Event('change'))
+  }
+  choose('program', '33')
+  await vi.waitFor(() => expect(previews.at(-1)).toEqual({ program: 33, level: 100, pan: 64 }))
+  field('play').click()
+  await vi.waitFor(() => expect(sounds(files.at(-1)!)).toEqual([[40, 33, undefined], [72, undefined, undefined]]))
+  choose('level', '50')
+  await vi.waitFor(() => expect(sounds(files.at(-1)!)).toEqual([[40, 33, 50], [72, undefined, undefined]]))
+  field('undo').click()
+  await vi.waitFor(() => expect(sounds(files.at(-1)!)).toEqual([[40, 33, undefined], [72, undefined, undefined]]))
+  expect(field('level').value).toBe('100')
+  field('save').click()
+  await vi.waitFor(() => expect(command).toHaveBeenCalledWith(expect.objectContaining({ op: 'save', sounds: { 'track-0-0': { program: 33 } } })))
 })
 
 it('plays a new part before it is saved, and gives a phrase no second drum part', async () => {

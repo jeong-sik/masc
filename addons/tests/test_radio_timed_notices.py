@@ -16,7 +16,7 @@ from test_radio_addon import MULTI_CHANNEL_TOML, _kst_ts
 import test_radio_reserve
 from clock_model import Deadline, Head
 from clock_state import world
-from models import AskState, SegmentKind, SegmentStatus, TrackSource
+from models import AskState, RequestStatus, SegmentKind, SegmentStatus, TrackSource
 from script_desk import State, Verdict
 from song_rotation import original_history
 from station_breaks import Rotation, StationBreaks, StationClip, StationService
@@ -1163,6 +1163,27 @@ class TimedNotices(test_radio_reserve.ReserveStation):
         self.assertTrue(reading.world.listener)
         self.assertIs(reading.world.head, Head.READY)
         self.assertFalse(reading.asked_ahead)
+
+    async def test_a_turn_kept_for_an_answer_in_review_is_evidence_for_a_late_booking(self):
+        # The station keeps the turn until the review ends. The model gives the request its hold and no more.
+        self.use(timed_minutes=[30], request_hold_seconds=60)
+        self.reel()
+        self.campaign()
+        self.now = _kst_ts(16, 28)
+        request = self.store.add_listener_request(listener_name="청취자", query_text="신청", track_id=self.track["id"],
+                                                  now=self.now)["id"]
+        await self.air.speak(actor="host-a", channel="main", text="신청하신 {song}.", consent=True, delivery="scripted",
+                             listen_for="첫 소절을 들어 보세요.", track_id=self.track["id"], request_id=request)
+        reading = self.observe()
+        self.assertEqual((reading.world.listener, reading.turn_held), (True, False))
+        self.now = _kst_ts(16, 30)
+        reading = self.observe()
+        self.assertEqual((reading.world.listener, reading.turn_held), (False, True))
+        self.assertTrue(reading.world.occurrence.paid)
+        await self.air.tick()
+        self.assertNotEqual((self.store.current_segment() or {}).get("audio_file"), "campaign.mp3")
+        self.store.update_listener_request(request, status=RequestStatus.DISMISSED, now=self.now)
+        self.assertFalse(self.observe().turn_held)
 
     async def test_private_panel_can_use_a_whole_notice_without_a_rotation_draw(self):
         await self.waiting_panel()

@@ -107,11 +107,12 @@ let turn_success_of_stop_reason ~meta = function
    channel and all of them are the same conversation; one channel-less member
    ([Board_signal], [Bootstrap], ...) routes the batch nowhere. The chosen
    member is the last in the wake's order, which is intake's selection order
-   over the queue's urgency-stable order rather than arrival order. The
-   members agree on the conversation, so the choice decides only the
-   per-message stamps a reply inherits. All Slack members already agree
-   on the workspace, channel, DM binding and thread root. *)
-let continuation_channel_of_wake = function
+   over the queue's urgency-stable order rather than arrival order. All Slack
+   members already agree on the workspace, channel, DM binding and thread
+   root, but not on who wrote. A post in the conversation reaches every one of
+   them, so a member whose writer the Keeper's own posts may not reach is
+   chosen over the last one. *)
+let continuation_channel_of_wake ~keeper_name = function
   | Keeper_registry.Woken (_ :: _ as payloads) ->
     let routable payload =
       match Keeper_event_queue.continuation_channel_of_payload payload with
@@ -119,14 +120,21 @@ let continuation_channel_of_wake = function
         Some channel
       | Some _ | None -> None
     in
-    (match List.rev_map routable payloads with
+    let members = List.rev_map routable payloads in
+    (match members with
      | Some newest :: older
        when List.for_all
               (function
                 | Some channel ->
                   Keeper_continuation_channel.same_conversation channel newest
                 | None -> false)
-              older -> Some newest
+              older ->
+       let takes_no_posts member =
+         Result.is_error (Keeper_chat_writer.takes_posts ~keeper_name member)
+       in
+       (match List.find_opt takes_no_posts members with
+        | Some member -> member
+        | None -> Some newest)
      | Some _ :: _ | None :: _ | [] -> None)
   | Keeper_registry.Woken []
   | Keeper_registry.Proactive_tick
@@ -154,7 +162,7 @@ let run_keeper_cycle
   : (turn_success, turn_failure) result
   =
   let wake = Keeper_heartbeat_source_batch.wake turn_input in
-  let continuation_channel = continuation_channel_of_wake wake in
+  let continuation_channel = continuation_channel_of_wake ~keeper_name:meta.name wake in
   match
     Keeper_publication_recovery_scope.resolve_turn_resources
       ~provider:publication_recovery_provider
@@ -568,7 +576,10 @@ let run_keeper_cycle
                  Eio_guard.with_named_switch "turn:prompt" (fun () ->
                  let prepared = Keeper_unified_prompt.prepare_prompt
                      ~turn_decision
-                     ~origin_channel:continuation_channel
+                     ~origin_channel:
+                       (Option.map
+                          (Keeper_wake_reply_delivery.origin ~keeper_name:meta.name)
+                          continuation_channel)
                      ~current_task
                      ~active_goal_summaries
                      ~workspace_memory

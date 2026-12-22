@@ -421,13 +421,13 @@ let test_scheduled_batches_preserve_result_delivery () =
     check (list string) "unrouted one-shots and Board work share a completed turn"
       [first.post_id; last.post_id; board.post_id] (ids general);
     check bool "general batch has no captured reply route" true
-      (Option.is_none (Keeper_unified_turn.continuation_channel_of_wake
+      (Option.is_none (Keeper_unified_turn.continuation_channel_of_wake ~keeper_name
         (Batch.for_turn ~channel:Keeper_world_observation.Reactive general |> Batch.wake)));
     complete general;
     let routed_a = (intake ()).source_batch in
     check (list string) "distinct requests to the same exact reply route share a turn"
       [a1.post_id; a2.post_id] (ids routed_a);
-    let channel = Keeper_unified_turn.continuation_channel_of_wake
+    let channel = Keeper_unified_turn.continuation_channel_of_wake ~keeper_name
       (Batch.for_turn ~channel:Keeper_world_observation.Reactive routed_a |> Batch.wake) in
     check bool "the origin reply route survives batching" true
       (Option.exists (Keeper_continuation_channel.same_route a) channel);
@@ -443,7 +443,7 @@ let test_scheduled_batches_preserve_result_delivery () =
       [b1.post_id] (ids routed_b);
     check bool "another thread in the same Slack channel keeps its own route" true
       (Option.exists (Keeper_continuation_channel.same_route b)
-        (Keeper_unified_turn.continuation_channel_of_wake
+        (Keeper_unified_turn.continuation_channel_of_wake ~keeper_name
           (Batch.for_turn ~channel:Keeper_world_observation.Reactive routed_b |> Batch.wake)));
     complete routed_b;
     let resumed_a = (intake ()).source_batch in
@@ -579,7 +579,7 @@ let test_fork_delivery_protects_one_source () =
         let batch = intake.source_batch in
         check (list string) "one readable source in this turn" [expected.post_id]
           (Batch.stimuli batch |> List.map (fun (s : Q.stimulus) -> s.post_id));
-        let actual = Keeper_unified_turn.continuation_channel_of_wake
+        let actual = Keeper_unified_turn.continuation_channel_of_wake ~keeper_name
           (Batch.for_turn ~channel:Keeper_world_observation.Reactive batch |> Batch.wake) in
         let original = match Q.continuation_channel_of_payload expected.payload with
           | Some c when Keeper_continuation_channel.is_routable c -> Some c
@@ -676,7 +676,7 @@ let test_unrouted_schedule_does_not_take_a_connector_reply_route () =
         let expected = match sources with
           | [source] -> Q.continuation_channel_of_payload source.payload
           | [] | _ :: _ :: _ -> fail "a no-delivery schedule swallowed routed input" in
-        let actual = Keeper_unified_turn.continuation_channel_of_wake
+        let actual = Keeper_unified_turn.continuation_channel_of_wake ~keeper_name
           (Batch.for_turn ~channel:Keeper_world_observation.Reactive batch |> Batch.wake) in
         check bool "each batch preserves its original reply route" true
           (Option.equal Keeper_continuation_channel.same_route expected actual);
@@ -1219,7 +1219,7 @@ let test_slack_replies_keep_their_thread () =
       let stimuli = Batch.stimuli batch in
       check (list string) "only the selected thread enters this turn" expected
         (List.map (fun (s : Q.stimulus) -> s.post_id) stimuli);
-      let actual = Keeper_unified_turn.continuation_channel_of_wake
+      let actual = Keeper_unified_turn.continuation_channel_of_wake ~keeper_name
         (Batch.for_turn ~channel:Keeper_world_observation.Reactive batch |> Batch.wake) in
       check bool "exact destination" true
         (Option.equal Keeper_continuation_channel.same_route channel actual);
@@ -1297,7 +1297,7 @@ let test_discord_answers_keep_their_channel () =
       let stimuli = Batch.stimuli batch in
       check (list string) "only the selected channel enters this turn" expected
         (List.map (fun (s : Q.stimulus) -> s.post_id) stimuli);
-      let actual = Keeper_unified_turn.continuation_channel_of_wake
+      let actual = Keeper_unified_turn.continuation_channel_of_wake ~keeper_name
         (Batch.for_turn ~channel:Keeper_world_observation.Reactive batch |> Batch.wake) in
       check bool "exact destination" true
         (Option.equal Keeper_continuation_channel.same_route channel actual);
@@ -2631,7 +2631,7 @@ let test_batch_wake_continues_on_its_newest_member () =
       ; wake_payload ~channel_id:"C-batch" ~message_id:"m2"
       ]
   in
-  match Keeper_unified_turn.continuation_channel_of_wake wake with
+  match Keeper_unified_turn.continuation_channel_of_wake ~keeper_name:"batch-keeper" wake with
   | None -> fail "a batched conversation wake must continue on its conversation"
   | Some channel ->
     check bool "the newest member's route" true
@@ -2644,7 +2644,7 @@ let test_batch_wake_continues_on_its_newest_member () =
 
 let test_single_payload_wake_keeps_its_channel () =
   match
-    Keeper_unified_turn.continuation_channel_of_wake
+    Keeper_unified_turn.continuation_channel_of_wake ~keeper_name:"batch-keeper"
       (Keeper_registry.Woken [ wake_payload ~channel_id:"C-one" ~message_id:"m1" ])
   with
   | None -> fail "a single connector payload must continue on its channel"
@@ -2656,7 +2656,7 @@ let test_single_payload_wake_keeps_its_channel () =
 
 let test_batch_spanning_conversations_routes_nowhere () =
   let none label wake =
-    match Keeper_unified_turn.continuation_channel_of_wake wake with
+    match Keeper_unified_turn.continuation_channel_of_wake ~keeper_name:"batch-keeper" wake with
     | None -> ()
     | Some _ -> failf "%s must not route" label
   in
@@ -2681,7 +2681,7 @@ let test_batch_of_mixed_kinds_in_one_conversation_routes_there () =
       ; wake_payload ~channel_id:"C-mixed" ~message_id:"m1"
       ]
   in
-  match Keeper_unified_turn.continuation_channel_of_wake wake with
+  match Keeper_unified_turn.continuation_channel_of_wake ~keeper_name:"batch-keeper" wake with
   | None -> fail "mixed kinds in one conversation must continue on it"
   | Some channel ->
     check bool "the last member's route" true
@@ -2694,7 +2694,7 @@ let test_batch_of_mixed_kinds_in_one_conversation_routes_there () =
 
 let test_batch_with_a_channel_less_member_routes_nowhere () =
   match
-    Keeper_unified_turn.continuation_channel_of_wake
+    Keeper_unified_turn.continuation_channel_of_wake ~keeper_name:"batch-keeper"
       (Keeper_registry.Woken
          [ wake_payload ~channel_id:"C-batch" ~message_id:"m1"
          ; Q.Bootstrap

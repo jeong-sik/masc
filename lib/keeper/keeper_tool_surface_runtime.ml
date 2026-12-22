@@ -1577,6 +1577,54 @@ module Make (Gate : GATE) = struct
     discord_bound_channel_of ?conversation ~meta requested
   ;;
 
+  (* Whether what the Keeper writes itself may go to a Slack channel. In the
+     channel of the conversation the turn goes on with it passes no patch, so a
+     guest is not reached that way: the final text of the turn that answers
+     them is, through the answer cable (RFC
+     a-slack-guest-turn-passes-through-patchbay-jacks §3.5). The channel counts
+     whole, not the one thread: the guest reads the rest of it too, and Slack
+     does not say where a post goes whose [thread_ts] names a reply. The writer
+     is read when the tool is called, so a guest let out while the turn runs is
+     not written to either. *)
+  let channel_takes_text ~(meta : keeper_meta) ~continuation_channel channel_id =
+    let refuse ~class_ message =
+      Error
+        (Keeper_tool_execution.failure
+           ~class_
+           ~effect_disposition:Tool_result.Proven_pre_effect
+           (Keeper_surface_post.error_json message))
+    in
+    let in_hand =
+      match (continuation_channel : Keeper_continuation_channel.t option) with
+      | Some (Keeper_continuation_channel.Slack here) -> String.equal channel_id here.channel_id
+      | Some
+          ( Keeper_continuation_channel.Dashboard _
+          | Keeper_continuation_channel.Discord _
+          | Keeper_continuation_channel.Telegram _
+          | Keeper_continuation_channel.Imessage _
+          | Keeper_continuation_channel.Gate _
+          | Keeper_continuation_channel.Keeper _
+          | Keeper_continuation_channel.Unrouted _ )
+      | None -> false
+    in
+    if not in_hand then Ok ()
+    else
+      match Keeper_chat_writer.takes_posts ~keeper_name:meta.name continuation_channel with
+      | Ok () -> Ok ()
+      | Error Keeper_chat_writer.To_a_guest ->
+        refuse ~class_:Tool_result.Policy_rejection
+          "A guest is talking with you in this channel. A guest gets only the final text of the \
+           turn that answers their message. Nothing was sent."
+      | Error Keeper_chat_writer.To_someone_refused ->
+        refuse ~class_:Tool_result.Policy_rejection
+          "This Keeper does not answer the person it is talking with in this channel. Nothing \
+           was sent."
+      | Error Keeper_chat_writer.To_someone_unread ->
+        refuse ~class_:Tool_result.Runtime_failure
+          "Whether this Keeper answers the person it is talking with in this channel could not \
+           be read. Nothing was sent."
+  ;;
+
   (* The Slack channel a reaction goes to: the one asked for, else the channel
      of the Slack conversation in hand. The Keeper reaches any channel or DM id
      its own app belongs to, and Slack enforces membership (RFC
@@ -2514,13 +2562,23 @@ module Make (Gate : GATE) = struct
          (match slack_session_thread_ts ?continuation_channel ~channel_id thread_ts with
           | Error message -> refuse ~class_:Tool_result.Policy_rejection message
           | Ok thread_ts ->
-            replay_connector_slack_session_with_outcome
-              ~config
-              ~meta
-              ?continuation_channel
-              ?gate_context
-              ?gate_grant
-              { Keeper_surface_slack_session.channel_id; thread_ts; action }))
+            (* A title is text the person sees; closing writes none. *)
+            let taken =
+              match action with
+              | Keeper_surface_slack_session.Close -> Ok ()
+              | Keeper_surface_slack_session.Rename { title = (_ : string) } ->
+                channel_takes_text ~meta ~continuation_channel channel_id
+            in
+            (match taken with
+             | Error refusal -> refusal
+             | Ok () ->
+               replay_connector_slack_session_with_outcome
+                 ~config
+                 ~meta
+                 ?continuation_channel
+                 ?gate_context
+                 ?gate_grant
+                 { Keeper_surface_slack_session.channel_id; thread_ts; action })))
   ;;
 
   (* [ask_id] is set only by masc's question post ([post_ask_to_discord]), whose
@@ -2781,6 +2839,20 @@ module Make (Gate : GATE) = struct
             ~effect_disposition:Tool_result.Proven_pre_effect
             (Keeper_surface_post.error_json message)
         | Ok target ->
+          let taken =
+            match target with
+            | Keeper_surface_post.To_slack
+                { channel_id
+                ; thread_ts = (_ : string option)
+                ; blocks = (_ : Keeper_surface_post.rich_block list option)
+                } -> channel_takes_text ~meta ~continuation_channel channel_id
+            | Keeper_surface_post.To_native (_ : Keeper_native_origin_reply.t)
+            | Keeper_surface_post.To_dashboard
+            | Keeper_surface_post.To_discord { channel_id = (_ : string) } -> Ok ()
+          in
+          match taken with
+          | Error refusal -> refusal
+          | Ok () ->
           let target = Keeper_surface_post.set_blocks target requested_blocks in
           let messages =
             Keeper_chat_store.load

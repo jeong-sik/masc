@@ -279,7 +279,7 @@ type person =
 - 운영 Keeper 의 손님 턴은 운영 턴이라 Keeper 기억을 읽고(`keeper_agent_run.ml:991-992`), 막히면 예비 lane 으로 넘친다(`keeper_turn_driver.ml:364-368`).
 - 손님이 올린 파일도 도구가 있는 턴에 들어간다.
 - 손님 턴의 `masc_ask` 질문과 승인은 손님이 누르지 못한다. 주인이 대시보드에서 푼다(§3.4).
-- 운영 Keeper 의 손님 턴이 `masc_ask` 로 묻고 주인이 대시보드에서 답하면, 자율 턴이 손님 대화의 continuation 으로 깬다(`lib/mcp_tool_runtime_ask.ml:119-137`). 그 턴은 판정하지 않는다(§3.4). 말한 사람은 `Host_prompt`(`Autonomous_wake`, `keeper_unified_prompt.ml:867-875`)라 `guest` 가 아니다. 도구를 다 쓴다. 답을 고른 사람이 주인이라 받아들인다. 손님 잭 RFC 의 J4 부터 그 턴은 손님에게 답하지 않고, 결과는 운영자 화면에 남는다(그 RFC §3.5).
+- 운영 Keeper 의 손님 턴이 `masc_ask` 로 묻고 주인이 대시보드에서 답하면, 자율 턴이 손님 대화의 continuation 으로 깬다(`lib/mcp_tool_runtime_ask.ml:119-137`). 그 턴은 판정하지 않는다(§3.4). 말한 사람은 `Host_prompt`(`Autonomous_wake`, `keeper_unified_prompt.ml:867-875`)라 `guest` 가 아니다. 도구를 다 쓴다. 답을 고른 사람이 주인이라 받아들인다. 그 턴은 손님에게 답하지 않고, 결과는 운영자 화면에 남는다(손님 잭 RFC §3.5).
   - 손님 거르기 RFC(§4)는 이 턴을 `speaker=guest` 로 찾지 못한다. 세션 글쓴이(그 대화에 손님 글이 들었다는 사실)로 맞춰야 한다.
 - 손님 턴은 Keeper 큐에 쌓인 사건 줄을 읽는다. 패치의 `Wake_carry` 줄은 다음에 열리는 턴을 기다리고(`patchbay_runtime.mli:248-254`), 그 턴이 손님 턴일 수 있다. 대화를 이어받는 것과 같은 값이다.
 - 요약의 「지금 하던 일」은 가장 최근 사람 요청이다. 주인 일 중간에 손님이 말하면 손님 부탁이 그 자리에 온다. 주인이 짧게 말할 때와 같다.

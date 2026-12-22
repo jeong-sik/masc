@@ -7,6 +7,16 @@ let render_fragment key vars =
   | Error detail -> key ^ ": " ^ detail
 ;;
 
+type origin =
+  | Takes_posts of Keeper_continuation_channel.t
+  | Takes_no_posts of Keeper_continuation_channel.t
+
+let origin ~keeper_name channel =
+  match Keeper_chat_writer.takes_posts ~keeper_name (Some channel) with
+  | Ok () -> Takes_posts channel
+  | Error (_ : Keeper_chat_writer.no_posts) -> Takes_no_posts channel
+;;
+
 (* The surface keeper_surface_post names to answer where the work came from.
    Discord and Slack take the channel from the continuation when channel_id is
    omitted; Telegram and iMessage post only to the originating conversation.
@@ -34,18 +44,21 @@ let origin_drawing (channel : Keeper_continuation_channel.t) =
   | Keeper_continuation_channel.Unrouted _ -> []
 ;;
 
+let names_origin channel =
+  render_fragment Prompt_names.keeper_context_wake_reply_delivery_names_origin
+    [ "origin", Keeper_continuation_channel.describe channel ]
+;;
+
 let render ~origin_channel =
   match origin_channel with
   | None -> render_fragment Prompt_names.keeper_context_wake_reply_delivery_operator_view []
-  | Some channel ->
-    let origin = Keeper_continuation_channel.describe channel in
+  | Some (Takes_no_posts channel) -> names_origin channel
+  | Some (Takes_posts channel) ->
     (match origin_post_surface channel with
      | Some surface ->
        String.concat "\n\n"
          (render_fragment Prompt_names.keeper_context_wake_reply_delivery_posts_to_origin
-            [ "origin", origin; "surface", surface ]
+            [ "origin", Keeper_continuation_channel.describe channel; "surface", surface ]
           :: origin_drawing channel)
-     | None ->
-       render_fragment Prompt_names.keeper_context_wake_reply_delivery_names_origin
-         [ "origin", origin ])
+     | None -> names_origin channel)
 ;;

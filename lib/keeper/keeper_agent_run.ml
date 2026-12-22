@@ -476,7 +476,7 @@ let resolve_turn_walk_owner
       ~(turn_kind : Turn_record.turn_kind)
       ~(wake_reason : Keeper_registry.wake_reason option)
       ~(person_caller : Keeper_chat_operation_payload.person_caller option)
-      ~(chat_writer : Keeper_turn_principal.chat_writer Lazy.t)
+      ~(chat_writer : Keeper_chat_writer.t Lazy.t)
   : (Keeper_turn_driver.walk_owner, Agent_core.Error.t) result
   =
   match Runtime_account_access.engine_keeper_admission keeper_name with
@@ -658,7 +658,7 @@ let run_turn
       ?event_bus
       ?trace_link
       ?continuation_channel
-      ~(chat_writer : Keeper_turn_principal.chat_writer Lazy.t)
+      ~(chat_writer : Keeper_chat_writer.t Lazy.t)
       ?hitl_resolutions
       ?on_gate_inputs_prepared
       ?on_gate_deferred

@@ -388,6 +388,14 @@ let make_tool_bundle_for_capability_surface
            result)
       gate_context
   in
+  (* A post ends the turn because it is the turn's answer. A conversation that
+     takes no posts, such as a Slack guest's, is not answered that way: a post
+     from there goes somewhere else, and the turn goes on after it to the final
+     text the guest gets (RFC a-slack-guest-turn-passes-through-patchbay-jacks
+     §3.5). *)
+  let a_post_ends_the_turn =
+    Result.is_ok (Keeper_chat_writer.takes_posts ~keeper_name:meta.name continuation_channel)
+  in
   (* Every descriptor authorized by this caller is materialized through the
      canonical Keeper handler. A Keeper turn supplies its frozen Tool Group
      surface; bounded internal roles supply their own closed typed subset. *)
@@ -403,7 +411,10 @@ let make_tool_bundle_for_capability_surface
      failure dominates every state regardless of callback order. Failure is
      sticky so its first detail remains authoritative. *)
   let terminal_effect_state =
-    Atomic.make (initial_terminal_effect_state gate_replay_inputs)
+    Atomic.make
+      (if a_post_ends_the_turn
+       then initial_terminal_effect_state gate_replay_inputs
+       else Keeper_tools_agent_core.Terminal_effect_open)
   in
   (* Skills, attached services and the loader come with the full set only. *)
   let full_masc_tools =
@@ -524,15 +535,21 @@ let make_tool_bundle_for_capability_surface
                   Agent_core.Tool_contract.Concurrent)
            | Keeper_tool_descriptor.Terminal ->
              Some
-               (Agent_core.Tool.terminal_descriptor
-                  Agent_core.Tool_contract.Effect_outcome_unknown)
+               (if a_post_ends_the_turn
+                then
+                  Agent_core.Tool.terminal_descriptor
+                    Agent_core.Tool_contract.Effect_outcome_unknown
+                else
+                  Agent_core.Tool.ordinary_descriptor ~call_effect
+                    Agent_core.Tool_contract.Serial)
          in
          let on_completed, on_failed, on_externalization_error =
            match descriptor.execution with
            | Keeper_tool_descriptor.Terminal ->
              ( Some
                  (function
-                   | Some receipt -> mark_terminal_effect_completed receipt
+                   | Some receipt ->
+                     if a_post_ends_the_turn then mark_terminal_effect_completed receipt
                    | None ->
                      mark_terminal_effect_failed
                        { failure_class = Tool_result.Runtime_failure

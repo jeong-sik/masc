@@ -98,14 +98,17 @@ val completed_outcome : turn_success -> Keeper_transition_audit.completed_turn_o
 (** Registry and trace disposition of a returned autonomous turn. *)
 
 val continuation_channel_of_wake :
+  keeper_name:string ->
   Keeper_registry.wake_reason -> Keeper_continuation_channel.t option
 (** The channel a turn woken by [wake] continues on: a single payload's
     routable channel, or for a batch the last member's channel when
     every member has a routable channel and all are the same conversation
     ([Keeper_continuation_channel.same_conversation]). Intake orders the wake
     by the queue's urgency-stable order, not arrival, so "last" is not
-    "latest"; the members agree on the conversation, so the choice decides
-    only which member's per-message stamps a reply inherits. The result feeds
+    "latest". The members agree on the conversation, not on who wrote: when
+    the Keeper's own posts may not reach the writer of one
+    ([Keeper_chat_writer.takes_posts], read now), that member's channel is the
+    one, and the turn posts nothing there. The result feeds
     [Keeper_surface_post] defaults (an omitted [channel_id], Slack
     [thread_ts]) exactly as a single-payload wake's channel does. [None] for
     an empty wake, a proactive tick, a chat request, an unroutable payload, a

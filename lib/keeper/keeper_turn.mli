@@ -130,7 +130,7 @@ val handle_keeper_msg_admitted :
   ?approval_gate:Keeper_tool_approval_gate.t ->
   ?event_bus:Agent_core.Event_bus.t ->
   ?continuation_channel:Keeper_continuation_channel.t ->
-  chat_writer:Keeper_turn_principal.chat_writer ->
+  chat_writer:Keeper_chat_writer.t ->
   _ Keeper_types_profile.context ->
   Keeper_invocation_contract.direct_message ->
   dispatch

@@ -121,7 +121,7 @@ val dispatch_keeper_msg_stream_admitted :
   ?on_tool_result_ready:(tool_call_id:string -> turn:int -> planned_index:int -> execution_id:Ids.Execution_id.t -> is_error:bool option -> unit) ->
   ?approval_gate:Keeper_tool_approval_gate.t ->
   ?continuation_channel:Keeper_continuation_channel.t ->
-  chat_writer:Keeper_turn_principal.chat_writer ->
+  chat_writer:Keeper_chat_writer.t ->
   _ context ->
   message:Keeper_invocation_contract.direct_message ->
   input_speaker:Keeper_input_speaker.t ->

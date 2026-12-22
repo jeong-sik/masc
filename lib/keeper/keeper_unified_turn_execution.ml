@@ -265,7 +265,7 @@ let run (ctx : ctx)
                     principal reads the continuation once. *)
                  ~chat_writer:
                    (lazy
-                     (Keeper_turn_principal.chat_writer ~keeper_name:meta.name
+                     (Keeper_chat_writer.of_route ~keeper_name:meta.name
                         continuation_channel))
                  ?hitl_resolutions
                  ?on_gate_inputs_prepared:(Option.map

@@ -275,7 +275,7 @@ let input_person_of_parts ~chat_writer ~sender ~channel ~channel_user_id ~channe
          if name = "" then None else Some name)
     }
   in
-  match sender, (chat_writer : Keeper_turn_principal.chat_writer) with
+  match sender, (chat_writer : Keeper_chat_writer.t) with
   | Sender_keeper keeper_id, _ -> Keeper_input_speaker.Keeper keeper_id
   | Agent_session name, _ -> Keeper_input_speaker.Agent_session name
   | Route_speaker, Slack_turn_admission_laws.Guest -> Keeper_input_speaker.Guest (account ())
@@ -306,7 +306,7 @@ let input_speaker_of_request ~chat_writer payload =
 let operation_chat_writer ~keeper_name (operation : Keeper_chat_operation.t) =
   Keeper_chat_operation_payload.source_of_json operation.source
   |> Result.map (fun (source : Keeper_chat_operation_payload.decoded_source) ->
-    Keeper_turn_principal.chat_writer ~keeper_name (Some source.continuation_channel))
+    Keeper_chat_writer.of_route ~keeper_name (Some source.continuation_channel))
 
 let combined_turn_instructions ~turn_instructions ~surface_context =
   let ctx_text =
@@ -595,7 +595,7 @@ type operation_payload =
   ; passive_quote : Keeper_chat_store.passive_quote option
       (* What the prompt quotes from the conversation's passive rows; the
          turn's user row records it. *)
-  ; chat_writer : Keeper_turn_principal.chat_writer
+  ; chat_writer : Keeper_chat_writer.t
       (* The judgment this operation's speaker was built from. *)
   }
 
@@ -1639,7 +1639,7 @@ type turn_submission =
       ; input_marker : Keeper_input_marker.t
           (* The mark the rendered input's host lines open with. The turn
              names it in the Admitted Request Source. *)
-      ; chat_writer : Keeper_turn_principal.chat_writer
+      ; chat_writer : Keeper_chat_writer.t
           (* The judgment the turn's input speaker was built from. The turn
              owner and the principal read the same one. *)
       }
@@ -4461,7 +4461,7 @@ module For_testing = struct
     let* chat_writer =
       Keeper_chat_operation_payload.source_of_json source
       |> Result.map (fun (decoded : Keeper_chat_operation_payload.decoded_source) ->
-        Keeper_turn_principal.chat_writer ~keeper_name (Some decoded.continuation_channel))
+        Keeper_chat_writer.of_route ~keeper_name (Some decoded.continuation_channel))
     in
     operation_payload_of_json
       ~connector_source:(base_path, clock)

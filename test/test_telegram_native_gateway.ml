@@ -336,7 +336,7 @@ let test_autonomous_wake_native_reply () = with_token (fun clock ->
      result receipt substitutes for a transport callback. *)
   let restored = Queue.stimulus_to_yojson wake |> Yojson.Safe.to_string
     |> Yojson.Safe.from_string |> Queue.stimulus_of_yojson |> ok in
-  let channel = Keeper_unified_turn.continuation_channel_of_wake
+  let channel = Keeper_unified_turn.continuation_channel_of_wake ~keeper_name:"keeper-custom"
     (Keeper_registry.Woken [restored.payload]) |> Option.get in
   let native = Native.of_continuation channel |> ok in
   let no_slack = Channel_gate_slack_state.Unreachable Slack_app.No_app_file in

@@ -9,18 +9,6 @@
 
 type principal = Outside_text_writer.principal
 
-type chat_writer = Authz_types.User_id.t Slack_turn_admission_laws.writer
-(** Who wrote a direct turn's chat message, as the access judgment reads it
-    when the turn opens (RFC a-slack-guest-speaks-in-the-keepers-chat-queue
-    §3.2). The input speaker, the turn owner and the principal all read one
-    such value, so they never see two different reads. *)
-
-val chat_writer :
-  keeper_name:string -> Keeper_continuation_channel.t option -> chat_writer
-(** Read the zone now: {!Slack_sender_access.decide} for a Slack route's
-    sender and place. A route that is not Slack's is [Not_slack] and reads
-    nothing. *)
-
 val speaker :
   walk_owner:Keeper_turn_driver.walk_owner ->
   input_speaker:Keeper_input_speaker.t ->
@@ -62,7 +50,7 @@ val of_turn :
   walk_owner:Keeper_turn_driver.walk_owner ->
   turn_speaker:turn_speaker ->
   dashboard_sender:Authz_types.User_id.t option ->
-  chat_writer:chat_writer Lazy.t ->
+  chat_writer:Keeper_chat_writer.t Lazy.t ->
   principal
 (** {!speaker} with the zone read for what it asks: the installation runs
     without accounts when the access environment is the test operator's or

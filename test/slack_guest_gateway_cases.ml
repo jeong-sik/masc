@@ -67,7 +67,7 @@ let judged_at_turn_start (rig : Rig.t) =
   List.rev_map
     (fun (asked : Rig.asked) ->
       writer_label
-        (Keeper_turn_principal.chat_writer ~keeper_name:Rig.keeper
+        (Keeper_chat_writer.of_route ~keeper_name:Rig.keeper
            (Some asked.delivery.continuation_channel)))
     !(rig.asked)
 ;;

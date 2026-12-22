@@ -483,14 +483,17 @@ let encode (_, _, conversation_id, message_id, _) ~recipient ~redact ~author_id 
 
 let resume ((base_path, keeper_name, _, _, _) as key) deferred =
   let redact = redactor ~base_path ~keeper_name in
-  match deferred.resume ~refresh:redact with
-  | Error (Unavailable detail) -> Error detail
-  | Error (Incompatible detail) -> forget key; Error detail
-  | Ok original ->
-    let* encoded = encode key ~recipient:deferred.recipient ~redact
-        ~author_id:deferred.author ~reaction_emoji:None original in
-    remember key (Awaiting_storage encoded);
-    Ok encoded
+  let admitted =
+    let* original = deferred.resume ~refresh:redact in
+    encode key ~recipient:deferred.recipient ~redact
+      ~author_id:deferred.author ~reaction_emoji:None original
+    |> Result.map_error (fun detail -> Incompatible detail)
+  in
+  (match admitted with
+   | Ok encoded -> remember key (Awaiting_storage encoded)
+   | Error (Incompatible _) -> forget key
+   | Error (Unavailable _) -> ());
+  admitted
 ;;
 
 let retain_payload ~base_path ~keeper_name ~current_owner ~attention
@@ -522,7 +525,9 @@ let retain_payload ~base_path ~keeper_name ~current_owner ~attention
           (match attention with
            | Some a when String.equal deferred.author payload.author_id
                       && deferred.user_message = a.author_is_user_message
-                      && Surface_ref.equal deferred.route route -> resume key deferred
+                      && Surface_ref.equal deferred.route route ->
+             resume key deferred
+             |> Result.map_error (function Unavailable detail | Incompatible detail -> detail)
            | None | Some _ -> Error "passive redelivery changed sender or parent")
         | None ->
           let redact = redactor ~base_path ~keeper_name in
@@ -605,15 +610,25 @@ let retry_attention ~base_path ~keeper_name ~scope ~current_owner =
       if not (current_owner ()) then Ok ()
       else
         let* current = recipient ~base_path ~keeper_name in
-        List.fold_left (fun result (key, deferred) ->
-          match ownership ~current deferred.recipient with
-          | Replaced -> forget key; result
-          | Unknown -> Error "cannot verify passive owner"
-          | Current ->
-            match resume key deferred with
-            | Ok _ -> result
-            | Error _ as failure -> failure)
-          (Ok ()) (snapshot waiting_attention))
+        (* What makes an admission unavailable, an unreadable log or binding
+           file, holds for every waiting message, and each try reads the whole
+           file under the Keeper's lock. The first one ends the pass. *)
+        let rec retry result = function
+          | [] -> result
+          | (((_, _, channel, message_id, _) as key), deferred) :: rest ->
+            match ownership ~current deferred.recipient with
+            | Replaced -> forget key; retry result rest
+            | Unknown -> retry (Error "cannot verify passive owner") rest
+            | Current ->
+              match resume key deferred with
+              | Ok _ -> retry result rest
+              | Error (Incompatible detail) ->
+                Log.Keeper.warn "Discord passive message dropped (channel=%s message=%s keeper=%s): %s"
+                  channel message_id keeper_name detail;
+                retry result rest
+              | Error (Unavailable detail) -> Error detail
+        in
+        retry (Ok ()) (snapshot waiting_attention))
 ;;
 
 let retry_unstored ~base_path ~keeper_name ~scope =

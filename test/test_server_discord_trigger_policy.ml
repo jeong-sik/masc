@@ -1352,8 +1352,7 @@ let test_unstored_passive_requires_original_sender_and_parent () =
   check_unstored_passive ~block_attention:false
 ;;
 
-let with_waiting_passive run =
-  let rows = [row ~unmentioned:Passive (Channel "8123")] in
+let with_waiting_passive ?(rows = [row ~unmentioned:Passive (Channel "8123")]) run =
   with_env "DISCORD_BOT_TOKEN" "" @@ fun () ->
   with_bound_luna ~rows @@ fun ~base_dir ingress ->
   let submit = G.For_testing.submit_ambient_event ingress ~base_dir ~dispatch_for_delivery:no_turn in
@@ -1654,6 +1653,48 @@ let test_passive_receipts_stay_with_the_original_keeper () =
   List.iter (fun uidless ->
     exercise ~uidless ~replace:false;
     exercise ~uidless ~replace:true) [false; true]
+;;
+
+(* Three messages wait for one broken log. A pass reads it once, not once for
+   each, and they come in the order they arrived once it reads again. *)
+let test_a_broken_log_is_read_once_a_pass () =
+  with_waiting_passive @@ fun ~base_dir ~ingress:_ ~path ~submit ~pending:_ ~contents ->
+  write_file path "{broken}\n";
+  let reads run =
+    let total () = Otel_metric_store.(metric_total metric_persistence_read_drops) in
+    let before = total () in
+    run ();
+    total () -. before
+  in
+  let pass () = G.replay_pending_passive ~base_dir in
+  let wait message_id content = submit (file_message ~message_id ~content []) in
+  wait "9301" "first";
+  let for_one = reads pass in
+  check bool "the pass met the broken log" true (for_one > 0.);
+  wait "9302" "second";
+  wait "9303" "third";
+  check (float 0.) "three wait, and the log is read as for one" for_one (reads pass);
+  write_file path "";
+  pass ();
+  check (list string) "all three, in order" ["first"; "second"; "third"] (contents ())
+;;
+
+(* One of two channels is unbound while its message waits. That message is
+   dropped, and the other channel's message is not reported as unread. *)
+let test_a_dropped_passive_message_does_not_fail_the_rest () =
+  let rows = List.map (fun id -> row ~unmentioned:Passive (Channel id)) ["8124"; "8123"] in
+  with_waiting_passive ~rows @@ fun ~base_dir ~ingress:_ ~path ~submit ~pending:_ ~contents ->
+  write_file path "{broken}\n";
+  submit (plain_message ~channel_id:"8124" ~message_id:"9301" ~content:"unbound" ());
+  submit (file_message ~message_id:"9302" ~content:"still bound" []);
+  (match State.unbind ~channel_id:"8124" ~actor_name:"test" with
+   | Ok _ -> ()
+   | Error detail -> fail detail);
+  write_file path "";
+  (match Keeper_discord_passive_inbox.replay ~base_path:base_dir ~keeper_name:"luna" ~scope:All with
+   | Ok () -> ()
+   | Error detail -> failf "the replay failed: %s" detail);
+  check (list string) "only the bound channel's message" ["still bound"] (contents ())
 ;;
 
 let test_passive_waits_for_the_original_tail () =
@@ -2821,6 +2862,9 @@ let () =
             test_replacement_retires_held_passive_attention
         ; test_case "a durable passive receipt stays with its Keeper" `Quick
             test_passive_receipts_stay_with_the_original_keeper
+        ; test_case "a broken log is read once a pass" `Quick test_a_broken_log_is_read_once_a_pass
+        ; test_case "a dropped passive message does not fail the rest" `Quick
+            test_a_dropped_passive_message_does_not_fail_the_rest
         ; test_case "a repaired tail restores only the original author and body" `Quick
             test_passive_waits_for_the_original_tail
         ; test_case "a deferred passive admission respects revocation and purge" `Quick

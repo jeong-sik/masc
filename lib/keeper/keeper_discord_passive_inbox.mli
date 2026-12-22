@@ -100,7 +100,10 @@ val retain_reaction :
 
 val replay :
   base_path:string -> keeper_name:string -> scope:scope -> (unit, string) result
-(** Retry the selected unstored items in one SQLite transaction, then
+(** Admit the selected messages that wait for a readable log, up to the first
+    one it still refuses. A message whose channel's binding changed while it
+    waited is dropped, which is not a failure of the replay.
+    Retry the selected unstored items in one SQLite transaction, then
     attempt each durable receipt in admission order. Transcript writes run
     outside a database transaction. A proven replacement retires the old
     Keeper's items without projecting them. Missing or unreadable metadata

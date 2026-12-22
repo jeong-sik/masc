@@ -1310,9 +1310,12 @@ let received_webhook ~base_path ~keeper_name (event : Keeper_event_queue.patchba
        | Lane_webhook_config.Masc_v1 ->
          let text = Yojson.Safe.to_string evidence in
          if String.length text <= webhook_received_max_bytes then Some text else None
-       (* These carry what people outside wrote: a review, a chat line. The
-          turn input is what the Librarian and memory selection read whole,
-          and a tool result is not, so such a body stays behind the tool. *)
+       (* The protocol says who signed, not who wrote. masc_v1 is signed with a
+          key the operator gave a sender, and such a sender can relay an
+          outsider's words (a call, a text message), so the User message is
+          marked as holding an unknown writer's. The others arrive from a
+          service outside, and their bodies stay behind the tool: the Librarian
+          and memory selection read the turn input whole. *)
        | Standard_v1 | Github_v1 | Stripe_v1 | Slack_v1 | Discord_v1 | Linear_v1
        | Vercel_v1 | Cloudevents_v1 | Cloudevents_hmac_v1 | Hmac_sha256_v1 | Bearer_v1 -> None)
     | Error detail ->

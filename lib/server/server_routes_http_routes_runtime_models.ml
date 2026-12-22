@@ -18,7 +18,7 @@ let request_of_body body =
 ;;
 
 (* What the save left behind the file. The write itself has landed. *)
-let warnings (receipt : Runtime.config_commit_receipt) skills =
+let warnings ({ receipt; unapplied; undo = _ } : Runtime.models_edit) skills =
   let disk =
     match receipt.durability with
     | Durable -> []
@@ -31,18 +31,12 @@ let warnings (receipt : Runtime.config_commit_receipt) skills =
           "The lock on the file may still be held: " ^ detail)
       receipt.lock_warnings
   in
-  let registry =
-    match receipt.exact_output_registry with
-    | Exact_output_registry_replaced _ -> []
-    | (Exact_output_registry_unpublished | Exact_output_registry_kept _) as application ->
-      [ "Exact-output registry " ^ Runtime.exact_output_registry_application_to_string application ]
-  in
   let skills =
     match skills with
     | Ok (Server_skill_snapshot_runtime.Applied _ | Superseded _) -> []
     | Error _ -> [ "The Skill settings of the file were not applied." ]
   in
-  disk @ locks @ registry @ skills
+  disk @ locks @ unapplied @ skills
 ;;
 
 let handle_post state agent_name request reqd body =
@@ -81,7 +75,7 @@ let handle_post state agent_name request reqd body =
          ~code:Code.Revision_conflict
          "runtime.toml changed since it was read; read the model settings again"
      | Error (Models_edit_failed detail) -> refused ~status:`Bad_request detail
-     | Ok { receipt; undo } ->
+     | Ok ({ receipt; undo; unapplied = _ } as edit) ->
        let observation = receipt.observation in
        (* The file is replaced: a client that leaves now must not stop the
           Skill snapshot or the audit row from following it. *)
@@ -112,7 +106,7 @@ let handle_post state agent_name request reqd body =
                   undo )
             ; ( "warnings"
               , `List
-                  (List.map (fun warning -> `String warning) (warnings receipt skill_application))
+                  (List.map (fun warning -> `String warning) (warnings edit skill_application))
               )
             ]))
 ;;

@@ -1093,6 +1093,9 @@ type models_edit =
   ; undo : Runtime_models_edit.change list option
     (** The changes that take this one back, or [None] when the file lost
         something no change can write. *)
+  ; unapplied : string list
+    (** What the file says and the running exact-output registry does not
+        follow, in words. *)
   }
 
 type models_edit_error =

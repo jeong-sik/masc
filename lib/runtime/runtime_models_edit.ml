@@ -543,13 +543,7 @@ let answering state (step : Schema.order_step) =
       (fun (known : Schema.provider) -> known.enabled && String.equal known.id account)
       state.config.providers
   in
-  let stated : Schema.service_accounts =
-    match step.accounts, find_service state step.service with
-    | Some accounts, _ -> In_order accounts
-    | None, Some service -> service.accounts
-    | None, None -> Nobody
-  in
-  match stated with
+  match Schema.accounts_of_step ~services:state.config.orders.services step with
   | In_order accounts -> Ok (List.filter is_on accounts)
   | Only account -> Ok [ account ]
   | Nobody -> Ok []

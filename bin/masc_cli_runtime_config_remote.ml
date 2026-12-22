@@ -371,43 +371,6 @@ let apply_voice_setup ~clock server ~revision changes =
   | Ok (200, _) -> Ok ()
   | Ok (status, body) -> Error (error_of_body ~status body)
 
-(* The server validates the whole file, commits it and writes its audit before
-   it answers, so the batch waits longer than a plain read. A save that lands
-   after this is reported as unobserved, never as refused. *)
-let setup_publication_timeout_sec = 60.0
-
-(* The commit of a setup batch decided against the running server's text:
-   the validated text saved over [source], the text the batch started from.
-   It is saved even when it equals [source], as the local commit would be, so
-   the receipt is the server's. *)
-let publish_setup_text ~clock server (source : source) ~text =
-  (* Nothing was sent when the kernel names another process: a refusal. *)
-  checked server ~refused:(fun message -> Error (Runtime_setup_batch.Commit_refused message)) @@ fun () ->
-  let request =
-    Yojson.Safe.to_string
-      (`Assoc
-         [ "source_text", `String text
-         ; "expected_source_revision", `String source.revision
-         ; "expected_source_path", `String source.path
-         ])
-  in
-  match
-    Masc_http_client.post_sync ~clock ~timeout_sec:setup_publication_timeout_sec
-      ~url:(server.origin ^ raw_path) ~headers:server.headers ~body:request ()
-  with
-  | Error detail -> Error (Runtime_setup_batch.Commit_unobserved detail)
-  | Ok (409, _) -> Error Runtime_setup_batch.Changed_configuration
-  | Ok (200, body) ->
-    Result.map_error
-      (fun reason ->
-        Runtime_setup_batch.Commit_unobserved ("the server answered 200 and " ^ reason))
-      (Runtime_setup_batch.commit_of_answer body)
-  (* The server answers its save after committing, so a server error may
-     follow a save that landed. *)
-  | Ok (status, body) when status >= 500 ->
-    Error (Runtime_setup_batch.Commit_unobserved (error_of_body ~status body))
-  | Ok (status, body) -> Error (Runtime_setup_batch.Commit_refused (error_of_body ~status body))
-
 (* The running server as a table edit's store (browser-lane-setup): it reads
    the text the server holds and commits through the text route. The path is
    the one the server read when the store was made; it names the file in

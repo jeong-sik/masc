@@ -1080,19 +1080,16 @@ let probe_protocol io =
 ;;
 
 type listed_model = {
-  id : string; model : string; display_name : string; is_default : bool;
+  id : string; model : string; is_default : bool;
   supported_reasoning_efforts : string list;
-  default_reasoning_effort : string;
 }
 
-let read_model_pages io ~include_hidden ~request_id =
+let read_model_pages io ~request_id =
   let stage = "model/list" in
   let parse_model json =
     let* fields = assoc_at stage json in
     let* id = required_string stage "id" fields in
     let* model = required_string stage "model" fields in
-    let* display_name = required_string stage "displayName" fields in
-    let* default_reasoning_effort = required_string stage "defaultReasoningEffort" fields in
     let* supported_reasoning_efforts =
       match List.assoc_opt "supportedReasoningEfforts" fields with
       | Some (`List items) ->
@@ -1107,11 +1104,11 @@ let read_model_pages io ~include_hidden ~request_id =
     in
     match List.assoc_opt "isDefault" fields with
     | Some (`Bool is_default) ->
-      Ok {id; model; display_name; is_default; supported_reasoning_efforts; default_reasoning_effort}
+      Ok {id; model; is_default; supported_reasoning_efforts}
     | _ -> protocol_error stage "invalid default marker"
   in
   let rec page request_id cursor seen rows =
-    let params = ["includeHidden", `Bool include_hidden] @
+    let params = ["includeHidden", `Bool true] @
       (match cursor with None -> [] | Some value -> ["cursor", `String value]) in
     send_control_request io ~id:request_id ~method_:stage ~params:(`Assoc params);
     let* response = await_response io ~id:request_id ~method_:stage in
@@ -1335,12 +1332,6 @@ let read_hook_protocol ~cwd hook io =
     (trust_pre_tool_hook hook listing)
 ;;
 
-let model_list_protocol io =
-  let* _ = probe_protocol io in
-  let* rows, _ = read_model_pages io ~include_hidden:false ~request_id:3 in
-  Ok rows
-;;
-
 let resolve_reasoning_effort row effort =
   let accepted = List.filter_map (fun wire ->
     match Llm_provider.Reasoning_effort.of_string wire with
@@ -1362,7 +1353,7 @@ let admit_reasoning_effort io ~model ~requested ~request_id =
   match requested with
   | None -> Ok (None, request_id)
   | Some effort ->
-    let* rows, next_request_id = read_model_pages io ~include_hidden:true ~request_id in
+    let* rows, next_request_id = read_model_pages io ~request_id in
     let* row = match List.find_opt (fun row -> String.equal row.model model) rows with
       | Some row -> Ok row
       | None -> protocol_error "model/list" "selected model has no advertised reasoning metadata" in
@@ -3104,7 +3095,7 @@ let run_protocol io (config : config) ~on_undelivered_tool_result ~on_tool_respo
     | (Ephemeral | Persistent Start), Some effort ->
         admission ~model:(Option.value ~default:"<account default>" config.model) (fun () ->
           let* rows, next_request_id =
-            read_model_pages io ~include_hidden:true ~request_id:first_free_request_id in
+            read_model_pages io ~request_id:first_free_request_id in
           let selected = List.filter (fun row -> match config.model with
             | Some model -> String.equal row.model model || String.equal row.id model
             | None -> row.is_default) rows in
@@ -4148,10 +4139,6 @@ let delete_threads ~mgr ~clock ~cwd ~account config thread_ids =
 
 let probe_subscription ~mgr ~clock ~cwd ~account config =
   probe_metadata ~label:subscription_probe_label ~mgr ~clock ~cwd ~account config probe_protocol
-;;
-
-let list_models ~mgr ~clock ~cwd ~account config =
-  probe_metadata ~label:subscription_probe_label ~mgr ~clock ~cwd ~account config model_list_protocol
 ;;
 
 let read_rate_limits ~mgr ~clock ~cwd ~account config =

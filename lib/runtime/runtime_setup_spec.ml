@@ -818,6 +818,5 @@ let matches_existing_selection spec (config:Runtime_schema.config) =
             && model.streaming=spec.streaming
             && effort_matches Runtime_binding_effort.for_setup
             && matches_image_input))
-let render_json value = `Assoc ["runtime_id",`String value.runtime_id;"runtime_toml",`String value.runtime_toml]
 
 let model_id spec = spec.model

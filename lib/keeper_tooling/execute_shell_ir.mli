@@ -63,6 +63,7 @@ val dispatch :
   sandbox:Masc_exec.Sandbox_target.t ->
   ?base_host_env:string array ->
   ?timeout_sec:float ->
+  ?stdin_content:string ->
   ?on_output_chunk:([ `Stdout of string | `Stderr of string ] -> unit) ->
   Masc_exec.Shell_ir.t ->
   (Masc_exec.Exec_dispatch.dispatch_result, dispatch_error) result
@@ -71,4 +72,5 @@ val dispatch :
     an outer product concern and is deliberately absent from this adapter.
     The gate and the path boundary stat and realpath the command's paths, so
     they run through {!Systhread_host.run}, which chooses their thread's
-    domain; the execution runs on the caller's fiber. *)
+    domain; the execution runs on the caller's fiber. [stdin_content] is the
+    command's standard input ({!Masc_exec.Exec_dispatch.dispatch}). *)

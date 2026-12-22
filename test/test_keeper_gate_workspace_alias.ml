@@ -109,6 +109,7 @@ let test_execute_network_change_does_not_spend_approval () =
     ignore (Mode.set config ~actor:"operator" Mode.Manual |> get Fun.id);
     let make_input network_mode args =
       Masc.Keeper_tool_execute_runtime.execute_gate_input
+        ~stdin:None
         ~input:args ~cwd:"/repo" ~sandbox_profile:"docker"
         ~sandbox_target:"docker:fixture" ~ssh_endpoint:None ~network_mode
     in

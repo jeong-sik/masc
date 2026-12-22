@@ -7,7 +7,8 @@ val typed_input_call_summary
   :  Keeper_tool_execute_typed_input.execute_input
   -> string option
 (** The one line an Execute approval is about: the first non-blank line of
-    {!typed_input_command_text}, whole. This is the Execute tool's declared
+    {!typed_input_command_text}, whole, followed by the stored result the
+    command reads when it names one. This is the Execute tool's declared
     call summary; the Gate request carries it and the replay engine recovers
     it from the approved input through the same function. [None] when the
     command text is blank. *)

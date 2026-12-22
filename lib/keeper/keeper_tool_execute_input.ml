@@ -42,10 +42,15 @@ let typed_input_command_text
 ;;
 
 (* What an Execute approval is about, in one line: the first line of the
-   command the caller wrote, whole. A multi-line command is named by its first
-   line; fitting the line into a pane is the renderer's decision. *)
+   command the caller wrote, whole, and the stored result it reads, if any. A
+   multi-line command is named by its first line; fitting the line into a pane
+   is the renderer's decision. *)
 let typed_input_call_summary input =
-  String_util.first_nonblank_line (typed_input_command_text input)
+  let line = String_util.first_nonblank_line (typed_input_command_text input) in
+  match input.stdin_result with
+  | None -> line
+  | Some sha256 ->
+    Option.map (fun line -> Printf.sprintf "%s < stored result %s" line sha256) line
 ;;
 
 (* Execute's callable surface is synchronous: the call holds the Keeper's only

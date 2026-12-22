@@ -511,14 +511,25 @@ let gc_retains_delivery_evidence config =
     let old = {message with timestamp = "2022-01-01T00:00:00Z"; mention_delivery = Mention_rejected} in
     Workspace_utils.write_json config path (Masc_domain.message_to_yojson old);
     deliveries := 0;
+    let reconcile () = B.reconcile_pending_mentions config |> Result.get_ok in
+    let marker = Filename.concat
+        (Filename.concat (Workspace_utils.masc_dir config) B.mention_outbox_dirname)
+        (receipt.request_id ^ ".json") in
+    let pending = {message with timestamp = old.timestamp} in
+    let set_marker value = Workspace_utils.write_json config marker (Masc_domain.message_to_yojson value) in
+    check int "same id, other submission time" 1 (reconcile ()).corrupt_rows;
+    set_marker {pending with routing = Exact_keeper};
+    check int "a different recorded route cannot be discarded" 1 (reconcile ()).corrupt_rows;
+    set_marker pending;
     ignore (Workspace.gc config ~days:1 ());
-    let report = B.reconcile_pending_mentions config |> Result.get_ok in
+    let report = reconcile () in
     check int "the original marker is settled" 1 report.outbox_rows;
     check int "no second delivery" 0 !deliveries;
     let kept = only_message () in
     check string "the actual receipt" receipt.request_id kept.request_id;
     check bool "rejected" true (kept.mention_delivery = Mention_rejected);
-    check int "marker cleared" 0 (B.reconcile_pending_mentions config |> Result.get_ok).outbox_rows;
+    check int "marker cleared" 0 (reconcile ()).outbox_rows;
+    check bool "matching local marker is gone" false (Sys.file_exists marker);
     ignore (Workspace.gc config ~days:1 ());
     check (list string) "settled history can expire" []
       (contents (Workspace.get_all_messages_raw config ~since_seq:0)))
@@ -530,6 +541,23 @@ let gc_with_memory f =
     put_memory memory backend state (In_channel.with_open_bin state In_channel.input_all);
     copy_initial_backlog filesystem memory backend;
     f memory)
+
+let settle_with_divergent_mirror () =
+  gc_with_memory (fun config ->
+    let module B = Workspace_broadcast in
+    let dir = Filename.concat (Workspace_utils.masc_dir config) B.mention_outbox_dirname in
+    let file id = Filename.concat dir (id ^ ".json") in
+    let replaced = "independent document" in
+    let previous = B.For_testing.replace_on_broadcast_mention (fun receipt ->
+      Out_channel.with_open_bin (file receipt.request_id) (fun oc -> output_string oc replaced);
+      B.Accepted) in
+    let receipt = Fun.protect ~finally:(fun () -> B.set_on_broadcast_mention previous)
+        (fun () -> Workspace.broadcast ~audience:B.System_record config ~from_agent:"sender"
+          ~content:"@gemini retain other bytes" |> Result.get_ok) in
+    check int "authoritative marker cleared" 0
+      (B.reconcile_pending_mentions config |> Result.get_ok).outbox_rows;
+    check string "different local bytes remain" replaced
+      (In_channel.with_open_bin (file receipt.request_id) In_channel.input_all))
 
 let gc_keeps_open_task_messages () =
   gc_with_memory (fun config ->
@@ -644,6 +672,7 @@ let () =
       ; test_case "dashboard observation" `Quick memory_message_overview
       ; test_case "changed message retained" `Quick replacement_while_expiring
       ; test_case "retention follows the selected store" `Quick gc_uses_the_selected_store
+      ; test_case "independent outbox mirror" `Quick settle_with_divergent_mirror
       ; test_case "outbox receipt in memory" `Quick (fun () -> gc_with_memory gc_retains_delivery_evidence)
       ; test_case "outbox receipt on disk" `Quick (fun () -> with_workspace (fun _ config -> gc_retains_delivery_evidence config))
       ; test_case "messages for open tasks" `Quick gc_keeps_open_task_messages

@@ -326,7 +326,6 @@ let message_file config (message : Masc_domain.message) =
        committed_message_suffix)
 
 let mention_outbox_dirname = Store.outbox_dirname
-let mention_outbox_dir = Store.outbox_dir
 
 let mention_outbox_quarantine_dirname = "message-mention-outbox-quarantine"
 
@@ -334,50 +333,6 @@ let mention_outbox_quarantine_dir config =
   Filename.concat (masc_dir config) mention_outbox_quarantine_dirname
 
 let mention_outbox_file = Store.file
-
-let delete_outbox_marker config request_id =
-  let path = mention_outbox_file config request_id in
-  match key_of_path config path with
-  | Some key ->
-    (match backend_delete config ~key with
-     | Error error -> Error (Backend_types.show_error error)
-     | Ok _ ->
-       (try
-          if should_dual_write_local config && Sys.file_exists path
-          then Sys.remove path;
-          Ok ()
-        with
-        | Eio.Cancel.Cancelled _ as exn -> raise exn
-        | exn -> Error (Printexc.to_string exn)))
-  | None ->
-    (try
-       if Sys.file_exists path then Sys.remove path;
-       Ok ()
-     with
-     | Eio.Cancel.Cancelled _ as exn -> raise exn
-     | exn -> Error (Printexc.to_string exn))
-
-let delete_outbox_source config name =
-  let path = Filename.concat (mention_outbox_dir config) name in
-  match key_of_path config path with
-  | Some key ->
-    (match backend_delete config ~key with
-     | Error error -> Error (Backend_types.show_error error)
-     | Ok _ ->
-       (try
-          if should_dual_write_local config && Sys.file_exists path
-          then Sys.remove path;
-          Ok ()
-        with
-        | Eio.Cancel.Cancelled _ as exn -> raise exn
-        | exn -> Error (Printexc.to_string exn)))
-  | None ->
-    (try
-       if Sys.file_exists path then Sys.remove path;
-       Ok ()
-     with
-     | Eio.Cancel.Cancelled _ as exn -> raise exn
-     | exn -> Error (Printexc.to_string exn))
 
 let write_outbox_marker config message =
   let path = mention_outbox_file config message.Masc_domain.request_id in
@@ -429,7 +384,7 @@ let persist_delivery_status config message mention_delivery =
       notify_workspace_message_mutation config settled;
       (match status with
        | Mention_accepted | Mention_rejected ->
-         delete_outbox_marker config message.request_id
+         Store.remove_settled config message
          |> Result.iter_error (fun detail ->
            Log.Misc.warn
              "workspace mention terminal outbox cleanup failed request_id=%s: %s"
@@ -457,7 +412,7 @@ let reconcile_persisted_mention config message =
     in
     Some (deliver_committed_mention ~audience config message)
   | Mention_passive | Mention_accepted | Mention_rejected ->
-    delete_outbox_marker config message.request_id
+    Store.remove_settled config message
     |> Result.iter_error (fun detail ->
       Log.Misc.warn
         "workspace mention settled outbox cleanup failed request_id=%s: %s"
@@ -493,7 +448,7 @@ let quarantine_outbox_source config ~name ~reason ~detail ~raw =
            "workspace mention quarantine mirror failed source=%s quarantine=%s: %s"
            name quarantine_name error)
       mirror_error;
-    delete_outbox_source config name
+    Store.remove_quarantined config ~name ~raw
     |> Result.map_error (fun error -> "quarantine source delete failed: " ^ error)
     |> Result.map (fun () ->
       { source_name = name; quarantine_name; reason; detail; raw_sha256 })
@@ -681,8 +636,16 @@ let reconcile_pending_mentions_unlocked ?before_seq config =
              let committed =
                match read_committed_message config committed_path with
                | Ok None ->
-                 rematerialize_committed_message config outbox_message
-                 |> Result.map_error (fun detail -> Committed_message_unavailable detail)
+                 (* A marker can be settled by another process after the
+                    directory listing. A stale copy is not authority to
+                    recreate a message which has since expired. *)
+                 (match Store.read_outbox config ~request_id:outbox_message.request_id with
+                  | Ok (Some current) when current = outbox_message ->
+                      rematerialize_committed_message config current
+                      |> Result.map_error (fun detail -> Committed_message_unavailable detail)
+                  | Ok (Some _) | Ok None ->
+                      Error (Committed_message_unavailable "outbox changed during recovery")
+                  | Error detail -> Error (Committed_message_unavailable detail))
                | Ok (Some message) -> Ok message
                | Error failure -> Error failure
              in
@@ -700,7 +663,7 @@ let reconcile_pending_mentions_unlocked ?before_seq config =
                    ( { report with corrupt_rows = report.corrupt_rows + 1 }
                    , block All_routes )
               | Ok message when
-                     not (String.equal message.request_id outbox_message.request_id) ->
+                     not (Store.same_submission ~marker:outbox_message ~committed:message) ->
                    Log.Misc.error
                      "workspace mention recovery committed identity mismatch outbox_request_id=%s request_id=%s"
                      outbox_message.request_id message.request_id;

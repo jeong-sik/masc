@@ -645,6 +645,11 @@ val jobs : unit -> Runtime_schema.exact_output_lane_decl list
 (** The internal jobs of the loaded file. A job does not call the runtimes of a
     step whose model cannot do it. *)
 
+val called_by_jobs : Runtime_schema.config -> (string * string list) list
+(** The same for settings nobody runs yet: each job by its
+    {!Runtime_schema.exact_lane_key}, with the runtimes a server that comes up
+    on them can call for it. *)
+
 val runtimes_and_media : unit -> t list * Runtime_schema.media_overrides
 (** Atomically consistent snapshot of configured runtimes plus optional
     [\[runtime.media\]] overrides. *)

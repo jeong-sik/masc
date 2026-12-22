@@ -31,3 +31,4 @@ val types :
 val billing_name : Models_account_view.billing -> string
 val source_name : Models_connect_view.source -> string
 val by_name : Models_connect_view.by -> string
+val job_lack_name : Models_view.job_lack -> string

@@ -463,6 +463,15 @@ let jobs_of (settings : Runtime_schema.config) =
   List.map builtin Standalone_lane.all @ List.filter is_of_an_addon declared
 ;;
 
+let job_lacks settings ~called =
+  List.filter_map
+    (fun (job : Runtime_schema.exact_output_lane_decl) ->
+       let called = List.assoc_opt (Runtime_schema.exact_lane_key job.owner) called in
+       steps_shown (Runtime_schema.models_of_job job)
+       |> Option.map (fun steps -> job, lack_of job ~steps ~called))
+    (jobs_of settings)
+;;
+
 let job_views ~now ~step_of readings settings =
   (* The server leaves out of a job what cannot do it, so what the file lists
      can be more than what the job calls. While the registry cannot be read, no

@@ -2386,6 +2386,20 @@ let judged_orders (config : Runtime_schema.config) =
   Runtime_order_admission.judge config runtimes
 ;;
 
+let called_by_jobs (config : Runtime_schema.config) =
+  let runtimes, _ = partition_bindings config config.bindings in
+  let (passed : Runtime_order_admission.passed) =
+    Runtime_order_admission.pass_over config runtimes
+    |> Result.value ~default:(Runtime_order_admission.nothing_passed config runtimes)
+  in
+  let called = runtime_ids (still_called passed runtimes) in
+  List.map
+    (fun (job : Runtime_schema.exact_output_lane_decl) ->
+       ( Runtime_schema.exact_lane_key job.owner
+       , List.filter (fun id -> List.mem id called) job.slot_ids ))
+    passed.jobs
+;;
+
 (* The clients the jobs would start with no number to keep to. *)
 let undeclared_seats ~runtimes jobs =
   List.filter (fun (job : Runtime_schema.exact_output_lane_decl) -> job.enabled) jobs

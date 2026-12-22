@@ -546,6 +546,16 @@ SOMETHING_ELSE, LATER = 'Connect something else…', 'Later'
 BILLING = {'SUBSCRIPTION': 'subscription', 'API_KEY': 'pay per use', 'LOCAL': 'your own hardware'}
 WAY_IN = {'LOGIN': 'sign in here', 'TERMINAL': 'sign in here', 'KEY': 'paste an API key',
           'ADDRESS': 'type its address', 'OPEN': 'start it first'}
+# What MASC does itself with the models that Keepers call.
+JOBS = {
+    'librarian_exact': 'note what a Keeper is doing',
+    'librarian_memory': 'pick what a Keeper remembers',
+    'workspace_memory_curator': 'tidy the memory every Keeper reads',
+    'verifier_exact': 'check that finished work is done',
+    'hitl_auto_judge': 'decide whether a tool may be used',
+    'board_attention_exact': 'pick which Keeper should see a new post',
+    'candle_appraiser': 'set the reward for finished work',
+}
 
 # What mends an account that gave no answer, and which of them each way in takes.
 SIGN_IN, NEW_KEY, INSTALL = 'sign in', 'new key', 'install'
@@ -1055,8 +1065,13 @@ class ModelStep:
         self.ask()
         working = [account for account in self.first_calls() if self.works(account)]
         if working:
-            print('Keepers call: ' + terminal_text(', then '.join(self.names(working)))
-                  + '\nChange this any time on the Models screen.', file=sys.stderr)
+            print('Keepers call: ' + terminal_text(', then '.join(self.names(working))), file=sys.stderr)
+            undone = [JOBS.get(job['name'], 'do ' + job['name']) for job in self.found['jobs']
+                      if job['followsDefault'] and job['lacks'] == 'ABLE_ACCOUNT']
+            if undone:
+                print(terminal_text(' and '.join(self.names(self.first_calls())) + ' cannot ' + ', or '.join(undone)
+                                    + '. Claude Code or an API model can.'), file=sys.stderr)
+            print('Change this any time on the Models screen.', file=sys.stderr)
         return bool(working)
 
     def question(self, accounts):

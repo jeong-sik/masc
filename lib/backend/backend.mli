@@ -41,8 +41,9 @@ module FileSystem : sig
   (** Payload writes through Unix-backed file capabilities run on a system
       thread, keeping the caller's Eio scheduler available during disk I/O.
       A descriptor lock protects the stage through rename or cleanup.
-      Later writers reclaim abandoned staging names on collision. Adjacent
-      writers sharing this directory must follow the same lock protocol. *)
+      Later writers reclaim abandoned private slots on collision. Old
+      siblings that may alias payload keys are left for offline cleanup.
+      Writers sharing this directory must follow the same lock protocol. *)
   val set : t -> string -> string -> unit result
   val set_with_file_version :
     t -> string -> string -> File_version_cache.version option result

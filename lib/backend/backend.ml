@@ -307,7 +307,13 @@ module FileSystem = struct
     match Eio.Path.kind ~follow:false Eio.Path.(parent / stage) with
     | `Not_found -> Ok ()
     | `Regular_file ->
-      ignore (recover_stage parent stage);
+      (* Old names can alias writable keys. On a folding volume a payload
+         rename could replace the locked inode just before unlink. Only
+         attempt legacy cleanup when the alternate spelling is absent.
+         New stages never need this probe because [..] cannot be a key. *)
+      let alternate = leaf ^ String.uppercase_ascii Key.staging_suffix in
+      if Eio.Path.kind ~follow:false Eio.Path.(parent / alternate) = `Not_found
+      then ignore (recover_stage parent stage);
       Ok ()
     | _ -> Error (IOError "reserved staging path is not a regular file")
     | exception exn

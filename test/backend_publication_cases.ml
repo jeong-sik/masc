@@ -35,7 +35,8 @@ let test_update_preserves_open_reader () =
 let test_staging_is_owned () =
   let module Store = Backend.FileSystem in
   with_store @@ fun ~fs:_ ~config db ->
-  let stage = Filename.concat config.backend_config.base_path "entry.tmp-atomic" in
+  let stage = Filename.concat config.backend_config.base_path
+      (Backend_file_key.staging_leaf "entry" ~slot:0) in
   Out_channel.with_open_bin stage (fun channel ->
     Alcotest.(check bool) "another writer holds the stage" true
       (Fs_compat.try_lock_stage_fd_for_testing (Unix.descr_of_out_channel channel));
@@ -48,6 +49,19 @@ let test_staging_is_owned () =
   Store.set db "entry" "replacement" |> require;
   Alcotest.(check bool) "abandoned sibling recovered" false (Sys.file_exists stage);
   Alcotest.(check string) "complete replacement" "replacement" (Store.get db "entry" |> require)
+
+let test_legacy_stage_ambiguity () =
+  let module Store = Backend.FileSystem in
+  with_store @@ fun ~fs:_ ~config db ->
+  let root = config.backend_config.base_path in
+  let old = Filename.concat root "entry.tmp-atomic" in
+  Out_channel.with_open_bin old (fun c -> output_string c "legacy");
+  let folds_names = Sys.file_exists (Filename.concat root "entry.TMP-ATOMIC") in
+  Store.set db "entry" "current" |> require;
+  Alcotest.(check bool) "retire only an unambiguous legacy name" folds_names
+    (Sys.file_exists old);
+  Alcotest.(check string) "legacy name cannot block publication" "current"
+    (Store.get db "entry" |> require)
 
 let test_versioned_stage_recovery () =
   let module Store = Backend.FileSystem in
@@ -321,6 +335,7 @@ let cases =
     Alcotest.test_case "another payload cannot replace the stage" `Quick test_payload_cannot_replace_another_publication;
     Alcotest.test_case "an aliased payload is not an orphan" `Quick test_payload_spelling_is_not_a_stage;
     Alcotest.test_case "hard links are not abandoned stages" `Quick test_shared_inode_is_not_an_orphan;
+    Alcotest.test_case "legacy spelling ambiguity" `Quick test_legacy_stage_ambiguity;
     Alcotest.test_case "recover versioned stage" `Quick test_versioned_stage_recovery;
     Alcotest.test_case "writer owns stage until rename" `Quick test_publication_holds_lock;
     Alcotest.test_case "first update loses to a concurrent creator" `Quick test_first_update_respects_creator;

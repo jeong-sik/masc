@@ -29,8 +29,12 @@ type slack_file =
   ; url : string option  (** [url_private_download], else [url_private]. *)
   }
 
+type discord_file_scope =
+  | Supported_file
+  | Image_only  (** An already admitted image must still be an image on replay. *)
+
 type connector_attachment =
-  | Discord_image of { attachment_id : string }
+  | Discord_file of { attachment_id : string; scope : discord_file_scope }
   | Slack_file of slack_file
 
 type discord_selection =
@@ -162,6 +166,9 @@ val input_to_json :
   surface_context:Yojson.Safe.t option ->
   attachments:Keeper_chat_store.attachment list ->
   Yojson.Safe.t
+
+val discord_files : string list -> connector_attachment list
+(** Canonical Discord attachment IDs, once each, in upload order. *)
 
 val with_connector_attachments :
   source:Yojson.Safe.t -> connector_attachment list -> (Yojson.Safe.t, string) result

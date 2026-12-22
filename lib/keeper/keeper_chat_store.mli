@@ -607,6 +607,13 @@ val append_assistant_message :
   unit ->
   unit
 
+val project_user_input :
+  base_dir:string -> keeper_name:string ->
+  content:string -> attachments:attachment list ->
+  string * attachment list
+(** Apply the user-row writer's current redaction to a caption and file
+    names before constructing connector model blocks. Writes no row. *)
+
 (** [append_user_message ~base_dir ~keeper_name ~content ?attachments
     ?surface ?conversation_id ?external_message_id ?speaker ()] appends one
     inbound user line with no paired assistant turn. Written at delivery time by the inbound

@@ -375,9 +375,10 @@ val build_files_info_request :
   token:string -> file_id:string -> string * (string * string) list * string
 
 val parse_files_info_response :
-  status:int -> body:string -> (Slack_file_object.t, error) result
+  file_id:string -> status:int -> body:string -> (Slack_file_object.t, error) result
 (** Classifies a [files.info] response as {!parse_users_info_response} does:
-    non-2xx HTTP status is [Http_status]; Slack's [ok=false] is [Slack_api]. *)
+    non-2xx HTTP status is [Http_status], Slack's [ok=false] is [Slack_api].
+    An answer for a different [file_id] is [Other]. *)
 
 val users_info :
   ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->

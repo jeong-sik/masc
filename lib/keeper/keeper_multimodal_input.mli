@@ -81,8 +81,9 @@ val fallback_message :
     Raw media data is never included. *)
 
 (** [Invalid_input]: the blocks or an attachment payload are malformed,
-    including base64 that does not decode. [Media_store_unavailable]: the
-    payloads were valid and the store could not keep them. *)
+    including base64 that does not decode. [Media_store_unavailable]: a
+    canonical attachment could not be read or history could not keep the
+    payload. The public message excludes storage diagnostics. *)
 type input_error =
   | Invalid_input of string
   | Media_store_unavailable of Agent_core.History.media_error

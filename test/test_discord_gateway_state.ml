@@ -568,8 +568,6 @@ let test_decodes_attachments () =
       Alcotest.(check string) "id" "A1" a.S.ia_id;
       Alcotest.(check string) "filename" "photo.png" a.S.ia_filename;
       Alcotest.(check int) "size" 2103 a.S.ia_size;
-      Alcotest.(check string)
-        "url" "https://cdn.example/A1/photo.png" a.S.ia_url;
       Alcotest.(check (option string))
         "content_type" (Some "image/png") a.S.ia_content_type
   | other ->
@@ -668,11 +666,10 @@ let contains_substring haystack needle =
   let rec at i = i + nn <= hn && (String.sub haystack i nn = needle || at (i + 1)) in
   at 0
 
-let file ?content_type ~name ~size url =
+let file ?content_type ~name ~size () =
   { S.ia_id = name
   ; S.ia_filename = name
   ; S.ia_size = size
-  ; S.ia_url = url
   ; S.ia_content_type = content_type
   }
 
@@ -687,7 +684,7 @@ let test_caption_less_photo_is_not_a_blank_message () =
             ~content_type:"image/png"
             ~name:"screenshot.png"
             ~size:88123
-            "https://cdn.example/A5/screenshot.png"
+            ()
         ]
   in
   Alcotest.(check bool) "not blank" false (String.trim body = "");
@@ -696,8 +693,8 @@ let test_caption_less_photo_is_not_a_blank_message () =
     true
     (contains_substring body "screenshot.png");
   Alcotest.(check bool)
-    "points at it"
-    true
+    "the expiring URL stays off the message"
+    false
     (contains_substring body "https://cdn.example/A5/screenshot.png")
 
 let test_caption_keeps_its_text_above_the_files () =
@@ -705,8 +702,8 @@ let test_caption_keeps_its_text_above_the_files () =
     S.content_with_attachments
       ~content:"  see this  "
       ~attachments:
-        [ file ~name:"a.png" ~size:1 "https://cdn.example/a.png"
-        ; file ~name:"b.png" ~size:2 "https://cdn.example/b.png"
+        [ file ~name:"a.png" ~size:1 ()
+        ; file ~name:"b.png" ~size:2 ()
         ]
   in
   match String.split_on_char '\n' body with
@@ -726,8 +723,8 @@ let test_text_only_message_is_untouched () =
 
 let test_attachment_caption_keeps_paragraphs () =
   let content = "    첫 줄\n    둘째 줄  \n\n" in
-  let attachments = [ file ~name:"notes.txt" ~size:0 "https://cdn.example/notes.txt" ] in
-  let suffix = "[file] notes.txt https://cdn.example/notes.txt" in
+  let attachments = [ file ~name:"notes.txt" ~size:0 () ] in
+  let suffix = "[file] notes.txt" in
   check string "caption and file boundary" (content ^ "\n" ^ suffix)
     (S.content_with_attachments ~content ~attachments);
   check string "whitespace-only caption stays absent" suffix

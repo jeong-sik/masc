@@ -304,7 +304,7 @@ let test_durable_message () =
     (Result.is_error (Payload.with_model_choice ~source { selection with question_message_id = "11" }));
   check bool "cannot override an earlier selection" true
     (Result.is_error (Payload.with_model_choice ~source:selected selection));
-  let photo = Payload.with_connector_attachments ~source [Discord_image {attachment_id="94"}] |> require in
+  let photo = Payload.with_connector_attachments ~source (Payload.discord_files [ "94" ]) |> require in
   check bool "image sources keep their existing version" true
     ((require (Payload.source_of_json photo)).model_choice = None);
   check bool "no attachment and model mix" true

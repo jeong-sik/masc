@@ -710,6 +710,11 @@ let operation_payload_error_to_string = function
   | Operation_input_invalid detail | Operation_media_store_unavailable detail -> detail
 ;;
 
+let operation_payload_failure = function
+  | Operation_input_invalid detail -> Keeper_chat_operation.Invalid_input, detail
+  | Operation_media_store_unavailable detail -> Keeper_chat_operation.Store_unavailable, detail
+;;
+
 let connector_input ~base_path ~clock ~keeper_name ~operation_id
       (source : Keeper_chat_operation_payload.decoded_source)
       (input : Keeper_chat_operation_payload.decoded_input) =
@@ -717,9 +722,15 @@ let connector_input ~base_path ~clock ~keeper_name ~operation_id
   (* Each file gets the block its kind reads as: an image as an image, a
      document or text as a document, the way a dashboard upload arrives. *)
   let with_files ~message files =
-    { input with message;
-      user_blocks = Keeper_multimodal_input.normalize_user_blocks ~attachments:files input.user_blocks;
-      attachments = input.attachments @ files }
+    let user_blocks = Keeper_multimodal_input.normalize_user_blocks ~attachments:files [] in
+    (* A file-only message must supply the same caption before and after
+       the user-row writer records the fallback. *)
+    let message =
+      if String.trim message = ""
+      then Keeper_multimodal_input.fallback_message ~attachments:files user_blocks
+      else message
+    in
+    { input with message; user_blocks; attachments = files }
   in
   match source.connector_attachments with
   | [] -> Ok (input, false)
@@ -729,13 +740,14 @@ let connector_input ~base_path ~clock ~keeper_name ~operation_id
     let delivery_key = Keeper_chat_delivery_identity.Operation request_id in
     let* row_id =
       Keeper_chat_store.accepted_user_row_id ~base_dir:base_path ~keeper_name ~delivery_key
+      |> Result.map_error (fun _ -> "The accepted connector message cannot be located")
     in
     (match row_id with
      | None ->
-       let discord_images, discord_warnings =
+       let discord_files, discord_warnings =
          if not (List.exists
                    (function
-                     | Keeper_chat_operation_payload.Discord_image _ -> true
+                     | Keeper_chat_operation_payload.Discord_file _ -> true
                      | Keeper_chat_operation_payload.Slack_file _ -> false)
                    source.connector_attachments)
          then ([], [])
@@ -745,10 +757,10 @@ let connector_input ~base_path ~clock ~keeper_name ~operation_id
            in
            let warnings =
              List.map (fun (id, failure) ->
-               Printf.sprintf "[Discord image %s unavailable: %s]" id
+               Printf.sprintf "[Discord file %s unavailable: %s]" id
                  (Server_discord_inbound_media.reason failure)) media.failures
            in
-           (media.images, warnings)
+           (media.files, warnings)
        in
        let slack = Server_slack_inbound_files.load ~base_path ~clock ~keeper_name source in
        let slack_warnings =
@@ -761,19 +773,29 @@ let connector_input ~base_path ~clock ~keeper_name ~operation_id
        in
        let warnings = discord_warnings @ slack_warnings in
        let message = String.concat "\n" (input.message :: warnings) in
-       Ok (with_files ~message (discord_images @ slack.files), false)
+       let message, files =
+         Keeper_chat_store.project_user_input ~base_dir:base_path ~keeper_name
+           ~content:message ~attachments:(discord_files @ slack.files)
+       in
+       Ok (with_files ~message files, false)
      | Some row_id ->
        Executor_pool_ref.submit_or_inline ~name:__FUNCTION__ (fun () ->
          let* captures =
            Keeper_chat_store.load_captured_result ~base_dir:base_path ~keeper_name
              ~select:(fun row -> row.id = row_id)
-           |> Result.map_error Keeper_chat_store.strict_decode_error_to_string
+           |> Result.map_error (fun _ -> "The accepted connector message cannot be read")
          in
          let* row =
            match captures with
            | [ capture ] ->
              let row = Keeper_chat_store.captured_row_message capture in
-             if row.role = Keeper_chat_store.Role.User
+             let same_delivery =
+               Option.exists (fun (p : Keeper_chat_delivery_identity.delivery_provenance) ->
+                 Keeper_chat_delivery_identity.delivery_key_equal p.delivery_key delivery_key
+                 && Keeper_chat_delivery_identity.transcript_slot_equal p.transcript_slot Accepted_user)
+                 row.delivery_provenance
+             in
+             if same_delivery && row.role = Keeper_chat_store.Role.User
                 && row.external_message_id = source.external_message_id
                 && row.surface = Some source.surface then Ok row
              else Error "Accepted connector attachment row differs from the original message"
@@ -781,76 +803,37 @@ let connector_input ~base_path ~clock ~keeper_name ~operation_id
          in
          let blob_store = Tool_blob_store.create ~base_path in
          let att_store = Attachment_store.create ~base_path in
-         let admitted_count = List.length source.connector_attachments in
-         let has_discord_in_source =
-           List.exists
-             (function
-               | Keeper_chat_operation_payload.Discord_image _ -> true
-               | Keeper_chat_operation_payload.Slack_file _ -> false)
-             source.connector_attachments
-         in
+         let attachments = Option.value row.attachments ~default:[] in
+         let* () = Server_connector_file.validate_replay
+             ~admitted:source.connector_attachments attachments in
          let rec rehydrate acc = function
            | [] -> Ok (List.rev acc)
-           | (image : Keeper_chat_store.attachment) :: rest ->
-             let trimmed_id = String.trim image.id in
-             if Result.is_ok (Attachment_store.parse_id trimmed_id) then (
-               (* A Slack file gets its store ID when the turn first reads it,
-                  so the operation names only Slack's file IDs. The row, found
-                  as this message's user row above, is the record of what that
-                  read kept; the count still bounds it. *)
-               if List.length acc >= admitted_count
-               then
-                 Error
-                   (if has_discord_in_source then
-                      "Accepted Discord image count exceeds original operation"
-                    else
-                      "Accepted Slack file count exceeds original operation")
-               else
-                 let* readable =
-                   Attachment_store.can_keeper_read att_store ~keeper:keeper_name
-                     ~id_or_sha256:trimmed_id
-                   |> Result.map_error Attachment_store.get_error_to_string
-                 in
-                 if not readable then
-                   Error "Accepted connector image is not readable by this keeper"
-                 else
-                   match Attachment_store.get_meta att_store ~id:trimmed_id with
-                   | Ok (Some { kind = Attachment_store.Video; id; _ }) ->
-                     (* Never base64-inline raw video binaries into LLM prompts; keep the URL ref. *)
-                     rehydrate ({ image with data = Attachment_store.url_of_id id } :: acc) rest
-                   | Ok (Some { kind = Attachment_store.Image | Attachment_store.Audio | Attachment_store.Document; _ }) ->
-                     (match Attachment_store.get_bytes att_store ~id:trimmed_id with
-                      | Ok (Some raw_bytes) ->
-                        rehydrate ({ image with data = Base64.encode_string raw_bytes } :: acc) rest
-                      | Ok None -> Error "Accepted connector image payload is missing"
-                      | Error err -> Error (Attachment_store.get_error_to_string err))
-                   | Ok None -> Error "Accepted connector image payload is missing"
-                   | Error err -> Error (Attachment_store.get_error_to_string err)
-             ) else (
-               let* () =
-                 if List.exists (function
-                      | Keeper_chat_operation_payload.Discord_image { attachment_id } ->
-                        String.equal attachment_id image.id
-                      | Keeper_chat_operation_payload.Slack_file _ -> false)
-                      source.connector_attachments
-                 then Ok () else Error "Accepted Discord image was not admitted on the original operation"
+           | (file : Keeper_chat_store.attachment) :: rest ->
+             if Result.is_ok (Attachment_store.parse_id file.id) then (
+               let* restored =
+                 Keeper_chat_attachment.restore ~store:att_store ~keeper:keeper_name file
                in
+               rehydrate (restored :: acc) rest
+             ) else (
+               (* Before the attachment store, Discord images used their
+                  platform ID plus a retained Tool_blob. No other type can
+                  be satisfied from this legacy representation. *)
                let* reference =
-                 match Tool_output.decode_from_agent_core image.data with
+                 match Tool_output.decode_from_agent_core file.data with
                  | Tool_output.Decoded reference -> Ok reference
                  | Tool_output.Not_marker | Tool_output.Invalid_marker _ ->
-                   Error "Accepted Discord image has no retained payload reference"
+                   Error "Accepted Discord file has no retained payload reference"
                in
                let* bytes =
                  Tool_blob_store.fetch_bounded blob_store ~sha256:reference.sha256 ~max_bytes:reference.bytes
-                 |> Result.map_error Tool_blob_store.fetch_error_to_string
+                 |> Result.map_error (fun _ -> "The accepted Discord image cannot be read")
                in
                match bytes with
-               | Some data -> rehydrate ({ image with data } :: acc) rest
-               | None -> Error "Accepted Discord image payload is missing")
+               | Some data -> rehydrate ({ file with data } :: acc) rest
+               | None -> Error "Accepted Discord file payload is missing")
          in
-         let* images = rehydrate [] (Option.value row.attachments ~default:[]) in
-         Ok (with_files ~message:row.content images, true)))
+         let* files = rehydrate [] attachments in
+         Ok (with_files ~message:row.content files, true)))
 ;;
 
 (* A passive quote counts as read once the ledger holds its operation as
@@ -883,13 +866,19 @@ let operation_payload_of_json ?base_path ?connector_source ?batch
   let invalid result = Result.map_error (fun detail -> Operation_input_invalid detail) result in
   let* source = invalid (Keeper_chat_operation_payload.source_of_json source) in
   let* input = invalid (Keeper_chat_operation_payload.input_of_json input) in
+  let* () =
+    match source.connector_attachments, input.user_blocks, input.attachments with
+    | [], _, _ | _ :: _, [], [] -> Ok ()
+    | _ :: _, _, _ ->
+      Error (Operation_input_invalid "Connector files require a caption-only operation input")
+  in
   let* input, accepted_user_exists =
     match connector_source with
     | Some (base_path, clock) ->
       connector_input ~base_path ~clock ~keeper_name ~operation_id source input
       |> Result.map_error (fun detail -> Operation_media_store_unavailable detail)
     | None when source.connector_attachments = [] -> Ok (input, false)
-    | None -> Error (Operation_input_invalid "Connector images require an individual operation")
+    | None -> Error (Operation_input_invalid "Connector files require an individual operation")
   in
   let source =
     if accepted_user_exists then
@@ -3382,10 +3371,9 @@ let operation_executor ~state ~clock ~turn_reactions : Keeper_owner.operation_ex
               ~source:operation.source
               ~input ()
           with
-          | Error (Operation_input_invalid detail) ->
-            failed Keeper_chat_operation.Invalid_input detail
-          | Error (Operation_media_store_unavailable detail) ->
-            failed Keeper_chat_operation.Store_unavailable detail
+          | Error error ->
+            let kind, detail = operation_payload_failure error in
+            failed kind detail
           | Ok operation_payload ->
             let payload = operation_payload.payload in
             let operation_id =
@@ -4454,11 +4442,15 @@ let handle_keeper_chat_stream ~sw ~clock ~principal ~pat_binding state request r
 (** Build routes for MCP server *)
 
 module For_testing = struct
-  let connector_turn_input ~base_path ~clock ~keeper_name ~operation_id ~received_at ~source ~input =
+  let build_connector_turn ~base_path ~clock ~keeper_name ~operation_id ~received_at ~source ~input =
     let open Result.Syntax in
-    let* input_marker = input_marker_of_operation ~base_path operation_id in
+    let* input_marker =
+      input_marker_of_operation ~base_path operation_id
+      |> Result.map_error (fun detail -> Operation_media_store_unavailable detail)
+    in
     let* chat_writer =
       Keeper_chat_operation_payload.source_of_json source
+      |> Result.map_error (fun detail -> Operation_input_invalid detail)
       |> Result.map (fun (decoded : Keeper_chat_operation_payload.decoded_source) ->
         Keeper_chat_writer.for_queued_turn ~keeper_name decoded.continuation_channel)
     in
@@ -4473,6 +4465,16 @@ module For_testing = struct
       ~source
       ~input
       ()
+  ;;
+
+  let connector_turn_payload ~base_path ~clock ~keeper_name ~operation_id ~received_at ~source ~input =
+    build_connector_turn ~base_path ~clock ~keeper_name ~operation_id ~received_at ~source ~input
+    |> Result.map (fun built -> built.payload, built.source.user_row_origin)
+    |> Result.map_error operation_payload_failure
+  ;;
+
+  let connector_turn_input ~base_path ~clock ~keeper_name ~operation_id ~received_at ~source ~input =
+    build_connector_turn ~base_path ~clock ~keeper_name ~operation_id ~received_at ~source ~input
     |> Result.map (fun built ->
       ( Keeper_invocation_contract.direct_message_prompt built.payload.direct_message
       , built.passive_quote

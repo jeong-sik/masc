@@ -873,6 +873,142 @@ let test_step_whose_thinking_request_admission_refuses_is_refused_at_load () =
   | Ok _ -> Alcotest.fail "a step whose thinking request admission refuses loaded"
 ;;
 
+(* The old tables: a model row decides by what it says of the model. One that
+   thinks is asked to and one that does not is told not to, unless the row says
+   its thinking is not MASC's to control. *)
+let model_row_thinking_runtime_config =
+  {|
+[runtime]
+default = "openai.asks"
+
+[providers.openai]
+display-name = "OpenAI"
+protocol = "openai-compatible-http"
+endpoint = "https://api.openai.example/v1"
+exact-body-timeout-s = 120.0
+
+[models.asks]
+api-name = "gpt"
+max-context = 64000
+tools-support = true
+thinking-support = true
+
+[models.asks.capabilities]
+thinking-control-format = "reasoning-enabled"
+
+[models.free]
+api-name = "small"
+max-context = 32000
+tools-support = true
+thinking-support = true
+reasoning-uncontrolled = true
+
+[models.plain]
+api-name = "plain"
+max-context = 32000
+tools-support = true
+thinking-support = false
+
+[openai.asks]
+is-default = true
+max-concurrent = 1
+
+[openai.free]
+max-concurrent = 1
+
+[openai.plain]
+max-concurrent = 1
+|}
+;;
+
+let test_uncontrolled_row_sends_no_thinking_request () =
+  let snapshot = Runtime.For_testing.snapshot () in
+  Fun.protect
+    ~finally:(fun () -> Runtime.For_testing.restore snapshot)
+    (fun () ->
+       with_model_catalog_content runtime_route_model_catalog @@ fun () ->
+       with_temp_dir "runtime-uncontrolled-thinking" @@ fun dir ->
+       let path = Filename.concat dir "runtime.toml" in
+       write_file path model_row_thinking_runtime_config;
+       match Runtime.init_default ~config_path:path with
+       | Error msg -> Alcotest.failf "uncontrolled runtime init failed: %s" msg
+       | Ok () ->
+         let seed name = (Runtime_inference.for_runtime ~name).Runtime_thinking_seed.thinking_enabled in
+         let model name = match Runtime.get_runtime_by_id name with
+           | Some runtime -> runtime.Runtime_instance.model
+           | None -> Alcotest.failf "runtime %s is not materialized" name in
+         let request name = Runtime_schema.thinking_request (model name) in
+         Alcotest.(check (option bool))
+           "a row with thinking-support asks for thinking" (Some true) (seed "openai.asks");
+         Alcotest.(check (option bool))
+           "the shared rule agrees for that row" (Some true) (request "openai.asks");
+         Alcotest.(check (option bool))
+           "a row whose model does not think turns it off" (Some false) (seed "openai.plain");
+         Alcotest.(check (option bool))
+           "a reasoning-uncontrolled row asks for nothing" None (seed "openai.free");
+         Alcotest.(check (option bool))
+           "the shared rule agrees for the uncontrolled row" None (request "openai.free");
+         Alcotest.(check (option bool))
+           "the uncontrolled row still says the model thinks" (Some true)
+           (model "openai.free").Runtime_schema.thinking_support)
+;;
+
+(* A row's request that admission refuses is refused at load as well, under a
+   refusal of its own. *)
+let unencodable_model_row_runtime_config =
+  {|
+[runtime]
+default = "openai.plain"
+
+[providers.openai]
+display-name = "OpenAI"
+protocol = "openai-compatible-http"
+endpoint = "https://api.openai.example/v1"
+exact-body-timeout-s = 120.0
+
+[models.plain]
+api-name = "small"
+max-context = 32000
+tools-support = true
+
+[models.effortless]
+api-name = "effortless-thinker"
+max-context = 32000
+tools-support = true
+thinking-support = true
+
+[models.effortless.capabilities]
+thinking-control-format = "reasoning-effort"
+
+[openai.plain]
+is-default = true
+max-concurrent = 1
+
+[openai.effortless]
+max-concurrent = 1
+|}
+;;
+
+let test_row_whose_thinking_request_admission_refuses_is_refused_at_load () =
+  with_model_catalog_content runtime_route_model_catalog @@ fun () ->
+  with_temp_dir "runtime-unencodable-thinking" @@ fun dir ->
+  let path = Filename.concat dir "runtime.toml" in
+  write_file path unencodable_model_row_runtime_config;
+  match Runtime.load_list ~config_path:path with
+  | Error (Runtime_config_error.Thinking_requests_inadmissible refusals) ->
+    Alcotest.(check (list string))
+      "the refused runtimes"
+      [ "openai.effortless" ]
+      (List.map
+         (fun (refusal : Runtime_config_error.thinking_request_refusal) -> refusal.runtime_id)
+         refusals)
+  | Error failure ->
+    Alcotest.failf
+      "refused for another reason: %s"
+      (Runtime_config_error.to_diagnostic_text ~config_path:path failure)
+  | Ok _ -> Alcotest.fail "a row whose thinking request admission refuses loaded"
+;;
+
 let test_runtime_inventory_surfaces_declared_model_capabilities () =
   with_runtime_initialized (fun () ->
     let json = Server_dashboard_http_runtime_info.runtime_inventory_json () in
@@ -5442,6 +5578,14 @@ let () =
             "a step whose thinking request admission refuses is refused at load"
             `Quick
             test_step_whose_thinking_request_admission_refuses_is_refused_at_load
+        ; Alcotest.test_case
+            "a reasoning-uncontrolled row sends no thinking request"
+            `Quick
+            test_uncontrolled_row_sends_no_thinking_request
+        ; Alcotest.test_case
+            "a row whose thinking request admission refuses is refused at load"
+            `Quick
+            test_row_whose_thinking_request_admission_refuses_is_refused_at_load
         ] )
     ; ( "per-model thinking gate"
       , [ Alcotest.test_case

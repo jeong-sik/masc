@@ -3900,6 +3900,62 @@ price-output = 1.5
      | _ -> fail "exactly one binding must parse")
 ;;
 
+(* The same of a binding table, which has the markers of a default too. *)
+let test_a_binding_table_accepts_every_key_it_reads () =
+  let extra =
+    "enabled = true\n\
+     wizard-default = false\n\
+     max-concurrent = 2\n\
+     disable-parallel-tool-use = true\n\
+     max-tokens = 128\n\
+     price-input = 0.5\n\
+     price-output = 1.5\n\
+     keep-alive = \"5m\"\n\
+     num-ctx = 4096\n\
+     repeat-penalty = 1.1\n\
+     repeat-last-n = 64\n\
+     return-progress = true\n"
+  in
+  (* The Ollama options (repeat-penalty, repeat-last-n) load only on an
+     ollama-http provider, so this binding is declared on one. *)
+  let toml =
+    "[providers.local]\n\
+     protocol = \"ollama-http\"\n\
+     endpoint = \"http://127.0.0.1:11434\"\n\
+     \n\
+     [models.sample]\n\
+     api-name = \"sample\"\n\
+     max-context = 1024\n\
+     \n\
+     [local.sample]\n\
+     is-default = true\n"
+    ^ extra
+    ^ "\n[runtime]\ndefault = \"local.sample\"\n"
+  in
+  match Runtime_toml.parse_string toml with
+  | Error errs ->
+    fail
+      (String.concat "; "
+         (List.map (fun (e : Runtime_toml.parse_error) -> e.path ^ ": " ^ e.message) errs))
+  | Ok cfg ->
+    (match cfg.Runtime_schema.bindings with
+     | [ (b : Runtime_schema.binding) ] ->
+       check bool "enabled" true b.enabled;
+       check bool "is-default" true b.is_default;
+       check bool "wizard-default" false b.wizard_default;
+       check (option int) "max-concurrent" (Some 2) b.max_concurrent;
+       check bool "disable-parallel-tool-use" true b.disable_parallel_tool_use;
+       check (option int) "max-tokens" (Some 128) b.max_tokens;
+       check (option (float 1e-9)) "price-input" (Some 0.5) b.price_input;
+       check (option (float 1e-9)) "price-output" (Some 1.5) b.price_output;
+       check (option string) "keep-alive" (Some "5m") b.keep_alive;
+       check (option int) "num-ctx" (Some 4096) b.num_ctx;
+       check (option (float 1e-9)) "repeat-penalty" (Some 1.1) b.repeat_penalty;
+       check (option int) "repeat-last-n" (Some 64) b.repeat_last_n;
+       check (option bool) "return-progress" (Some true) b.return_progress
+     | _ -> fail "exactly one binding must parse")
+;;
+
 let test_runtime_toml_rejects_a_table_inside_a_binding () =
   match Runtime_toml.parse_string (binding_with_extra "max-concurrent = 2\n\n[local.sample.alias]\nname = \"x\"\n") with
   | Ok _ -> fail "a table inside a binding must not load"
@@ -5357,7 +5413,13 @@ let test_runtime_capability_gate_reports_missing_catalog_models () =
            (String_util.contains_substring
               (Runtime.strict_init_error_to_string
                  (Runtime.Missing_catalog_models report))
-              "provider_label=custom"))
+              "provider_label=custom");
+         match Runtime.init_default_degraded_report ~config_path:path with
+         | Error (Runtime.Runtime_config_error msg) ->
+           check bool "a degraded boot has no runtime left to run" true
+             (String_util.contains_substring msg "all configured runtime models are absent")
+         | Error (Runtime.Missing_catalog_models _) | Ok _ ->
+           fail "a degraded boot came up with no model the catalog knows")
 
 let test_degraded_assignment_isolation_preserves_routing_and_recovers () =
   Eio_main.run @@ fun env ->
@@ -5823,7 +5885,9 @@ let test_server_degraded_init_rejects_uncatalogued_default () =
          check bool "error names missing default runtime" true
            (String_util.contains_substring msg "ollama.missing");
          check bool "error rejects alternate default routing" true
-           (String_util.contains_substring msg "default fallback"))
+           (String_util.contains_substring msg "default fallback");
+         check bool "error says the configured default stays" true
+           (String_util.contains_substring msg "will not select a different default runtime"))
 
 let test_runtime_toml_max_concurrent_flows_to_provider_config () =
   with_fake_runtime_model_catalog @@ fun () ->
@@ -5939,6 +6003,49 @@ let test_runtime_toml_reasoning_effort_flows_to_provider_config () =
       in
       check (option string) "declared effort reaches the provider config"
         (Some "low") (effort "local.quiet-low");
+      check (option string) "omitted effort stays absent" None
+        (effort "local.undeclared"))
+
+(* The old tables state the effort on the model's row. *)
+let test_a_model_row_effort_flows_to_provider_config () =
+  with_fake_runtime_model_catalog @@ fun () ->
+  let content =
+    "[providers.local]\n\
+     protocol = \"openai-compatible-http\"\n\
+     endpoint = \"http://127.0.0.1:1/v1\"\n\
+     \n\
+     [models.undeclared]\n\
+     api-name = \"undeclared\"\n\
+     max-context = 1024\n\
+     \n\
+     [models.quiet]\n\
+     api-name = \"quiet\"\n\
+     max-context = 1024\n\
+     reasoning-effort = \"none\"\n\
+     \n\
+     [local.undeclared]\n\
+     \n\
+     [local.quiet]\n\
+     \n\
+     [runtime]\n\
+     default = \"local.undeclared\"\n"
+  in
+  with_temp_runtime_toml content (fun path ->
+    match load_list_text ~config_path:path with
+    | Error msg -> failf "runtime TOML should materialize: %s" msg
+    | Ok (runtimes, _default, _assignments, _media_failover, _lanes) ->
+      let effort id =
+        match
+          List.find_opt (fun (rt : Runtime_instance.t) -> String.equal rt.id id) runtimes
+        with
+        | None -> failf "expected runtime %s" id
+        | Some rt ->
+          Option.map
+            Llm_provider.Reasoning_effort.to_string
+            (agent_core_provider_config rt).reasoning_effort
+      in
+      check (option string) "declared effort reaches the provider config"
+        (Some "none") (effort "local.quiet");
       check (option string) "omitted effort stays absent" None
         (effort "local.undeclared"))
 
@@ -6703,6 +6810,34 @@ let test_runtime_max_context_missing_both_sources_rejected_at_load () =
            check bool "load error names the max-context field" true
              (String_util.contains_substring msg "max-context")))
 
+(* A binding table may take its window from the account, the model's row or the
+   catalog, and one that finds none has a refusal of its own. *)
+let test_a_binding_without_a_window_is_rejected_at_load () =
+  with_temp_runtime_toml
+    "[providers.local]\n\
+     protocol = \"openai-compatible-http\"\n\
+     endpoint = \"http://127.0.0.1:1/v1\"\n\
+     \n\
+     [models.nocap]\n\
+     api-name = \"nocap\"\n\
+     \n\
+     [local.nocap]\n\
+     \n\
+     [runtime]\n\
+     default = \"local.nocap\"\n"
+    (fun path ->
+       match Runtime.load_list ~config_path:path with
+       | Error (Runtime_config_error.Max_context_absent { runtime_id; _ } as failure) ->
+         check string "the runtime without a window" "local.nocap" runtime_id;
+         check bool "load error names the max-context field" true
+           (String_util.contains_substring
+              (Runtime_config_error.to_diagnostic_text ~config_path:path failure)
+              "max-context")
+       | Error failure ->
+         failf "refused for another reason: %s"
+           (Runtime_config_error.to_diagnostic_text ~config_path:path failure)
+       | Ok _ -> fail "a binding with no window and no catalog row loaded")
+
 let test_resolved_routing_snapshot_survives_lane_reload () =
   let original = Runtime.For_testing.snapshot () in
   Fun.protect ~finally:(fun () -> Runtime.For_testing.restore original) (fun () ->
@@ -7388,14 +7523,15 @@ supports-tool-choice = true
     (scoped_account ~http) provider_context order_context service service model_context tools service
 ;;
 
-let binding_table_scoped_config ?(provider_context = "") ?(binding_context = "") ?(http = false) () =
+let binding_table_scoped_config ?(provider_context = "") ?(binding_context = "")
+    ?(model_context = "max-context = 272000") ?(http = false) () =
   Printf.sprintf
     {|[providers.scoped]
 %s
 %s
 [models.shared]
 api-name = "scoped-context-fixture"
-max-context = 272000
+%s
 [models.shared.capabilities]
 supports-tool-choice = true
 [scoped.shared]
@@ -7403,7 +7539,7 @@ supports-tool-choice = true
 [runtime]
 default = "scoped.shared"
 |}
-    (scoped_account ~http) provider_context binding_context
+    (scoped_account ~http) provider_context model_context binding_context
 ;;
 
 let parse_scoped_context text =
@@ -7474,19 +7610,12 @@ let test_context_declaration_precedence_and_http_agreement () =
     [false; true]
 ;;
 
-let test_same_model_context_windows_coexist () =
-  let provider id extra = Printf.sprintf
-    "[providers.%s]\nprotocol = \"codex-app-server\"\ncommand = \"codex\"\naccount-home = \"/tmp/shared-context-account\"\n%s\n" id extra in
-  let text = String.concat "\n"
-    [provider "standard" "max-context = 272000"; provider "medium" "max-context = 400000";
-     provider "large" "";
-     "[runtime]\ndefault = \"main\"";
-     "[runtime.orders.main]\nsteps = [{ service = \"codex\", model = \"gpt-6.1-sol\" }]";
-     "[runtime.services.codex]\naccounts = [\"standard\", \"medium\", \"large\"]";
-     "[runtime.services.codex.models.\"gpt-6.1-sol\"]\nmax-context = 1000000"] in
-  let cfg = match Runtime_toml.parse_string text with
-    | Ok cfg -> cfg | Error errs -> failf "coexisting config: %s" (render_parse_errors errs) in
-  check string "one model definition" "gpt-6.1-sol" (described_model_spec cfg).api_name;
+let context_account id extra = Printf.sprintf
+  "[providers.%s]\nprotocol = \"codex-app-server\"\ncommand = \"codex\"\naccount-home = \"/tmp/shared-context-account\"\n%s\n" id extra
+;;
+
+(* One model, served by three accounts that each hold it to another window. *)
+let check_three_windows (cfg : Runtime_schema.config) =
   let inventory = Runtime_wizard_inventory.to_json cfg |> Yojson.Safe.Util.member "runtimes" |> Yojson.Safe.Util.to_list in
   List.iter (fun (provider_id, expected) ->
     let binding = List.find (fun (binding : Runtime_schema.binding) -> binding.provider_id = provider_id) cfg.bindings in
@@ -7505,6 +7634,35 @@ let test_same_model_context_windows_coexist () =
     ["standard", 272000; "medium", 400000; "large", 1000000]
 ;;
 
+let test_same_model_context_windows_coexist () =
+  let text = String.concat "\n"
+    [context_account "standard" "max-context = 272000"; context_account "medium" "max-context = 400000";
+     context_account "large" "";
+     "[runtime]\ndefault = \"main\"";
+     "[runtime.orders.main]\nsteps = [{ service = \"codex\", model = \"gpt-6.1-sol\" }]";
+     "[runtime.services.codex]\naccounts = [\"standard\", \"medium\", \"large\"]";
+     "[runtime.services.codex.models.\"gpt-6.1-sol\"]\nmax-context = 1000000"] in
+  let cfg = match Runtime_toml.parse_string text with
+    | Ok cfg -> cfg | Error errs -> failf "coexisting config: %s" (render_parse_errors errs) in
+  check string "one model definition" "gpt-6.1-sol" (described_model_spec cfg).api_name;
+  check_three_windows cfg
+;;
+
+(* The old tables: the window of the model's row, the account's over it, and the
+   binding's over both. *)
+let test_one_model_table_serves_three_context_windows () =
+  let text = String.concat "\n"
+    [context_account "standard" ""; context_account "medium" "max-context = 400000";
+     context_account "large" "max-context = 400000";
+     "[models.shared]\napi-name = \"gpt-6.1-sol\"\nmax-context = 272000";
+     "[standard.shared]\n[medium.shared]\n[large.shared]\nmax-context = 1000000";
+     "[runtime]\ndefault = \"standard.shared\""] in
+  let cfg = match Runtime_toml.parse_string text with
+    | Ok cfg -> cfg | Error errs -> failf "coexisting config: %s" (render_parse_errors errs) in
+  check int "one model definition" 1 (List.length cfg.models);
+  check_three_windows cfg
+;;
+
 let test_context_declarations_reject_nonpositive_and_wrong_type () =
   List.iter (fun value ->
     List.iter (fun provider ->
@@ -7517,9 +7675,26 @@ let test_context_declarations_reject_nonpositive_and_wrong_type () =
     ["0"; "-1"; "\"400000\""; "400000.0"; "true"]
 ;;
 
+let scoped_context_catalog =
+  "[[models]]\nmodel_id = \"scoped-context-fixture\"\nprovider_name = \"scoped\"\nbase = \"openai_chat\"\nmax_context_tokens = 500000\n"
+;;
+
+let check_effective_window config ~declared ~effective ~provenance =
+  let runtime = materialize_scoped_context config in
+  let row = Yojson.Safe.Util.(Runtime_wizard_inventory.to_json config
+    |> member "runtimes" |> index 0) in
+  check int "the editing form keeps the declared value" declared
+    Yojson.Safe.Util.(row |> member "max_context" |> to_int);
+  check (option (pair int string)) "the runtime reports the effective value and its source"
+    (Some (effective, provenance))
+    (Runtime_instance.resolve_max_context_of_runtime runtime
+     |> Option.map (fun (tokens, source) -> tokens, Runtime_instance.max_context_source_to_string source));
+  check (option int) "HTTP admission agrees with runtime resolution" (Some effective)
+    (agent_core_provider_config runtime).max_context
+;;
+
 let test_context_scopes_preserve_genuine_catalog_cap () =
-  with_model_catalog_content
-    "[[models]]\nmodel_id = \"scoped-context-fixture\"\nprovider_name = \"scoped\"\nbase = \"openai_chat\"\nmax_context_tokens = 500000\n"
+  with_model_catalog_content scoped_context_catalog
     (fun () ->
       (* A direct caller can supply an OCaml record without the TOML parser.
          A malformed binding must not silently acquire the catalog window. *)
@@ -7537,17 +7712,7 @@ let test_context_scopes_preserve_genuine_catalog_cap () =
       List.iter (fun (model_context, provider_context, order_context, declared, effective, provenance) ->
         let config = parse_scoped_context
           (scoped_context_config ~http:true ~model_context ~provider_context ~order_context ()) in
-        let runtime = materialize_scoped_context config in
-        let row = Yojson.Safe.Util.(Runtime_wizard_inventory.to_json config
-          |> member "runtimes" |> index 0) in
-        check int "the editing form keeps the declared value" declared
-          Yojson.Safe.Util.(row |> member "max_context" |> to_int);
-        check (option (pair int string)) "the runtime reports the effective value and its source"
-          (Some (effective, provenance))
-          (Runtime_instance.resolve_max_context_of_runtime runtime
-           |> Option.map (fun (tokens, source) -> tokens, Runtime_instance.max_context_source_to_string source));
-        check (option int) "HTTP admission agrees with runtime resolution" (Some effective)
-          (agent_core_provider_config runtime).max_context)
+        check_effective_window config ~declared ~effective ~provenance)
         [ "max-context = 272000", "", "", 272000, 272000, "binding_override"
         ; "max-context = 1000000", "", "", 1000000, 500000, "binding_override_clamped_by_capability"
         ; "max-context = 1000000", "max-context = 800000", "", 800000, 500000, "binding_override_clamped_by_capability"
@@ -7555,20 +7720,27 @@ let test_context_scopes_preserve_genuine_catalog_cap () =
         ; "max-context = 1000000", "max-context = 800000", "max-context = 128000", 128000, 128000, "binding_override" ])
 ;;
 
-let test_the_config_projection_keeps_the_winning_context_scope () =
-  List.iter (fun (provider_context, binding_context, scope, declared) ->
-    let config = parse_scoped_context
-      (binding_table_scoped_config ~http:true ~provider_context ~binding_context ()) in
-    let projection = match Runtime_config_models.of_config config with
-      | Ok {bindings = [row]; _} -> row
-      | Ok _ -> fail "expected one binding"
-      | Error message -> fail message in
-    check bool "config projection retains the winning declaration" true
-      (projection.context = Some (scope, declared)))
-    [ "", "", Model, 272000
-    ; "max-context = 1000000", "", Provider, 1000000
-    ; "max-context = 400000", "max-context = 1000000", Binding, 1000000
-    ; "max-context = 1000000", "max-context = 128000", Binding, 128000 ]
+(* The old tables tell which of the three places won, and the screen that edits
+   them asks. *)
+let test_binding_table_context_scopes_preserve_genuine_catalog_cap () =
+  with_model_catalog_content scoped_context_catalog
+    (fun () ->
+      List.iter (fun (model_context, provider_context, binding_context, scope, declared, effective, provenance) ->
+        let config = parse_scoped_context
+          (binding_table_scoped_config ~http:true ~model_context ~provider_context ~binding_context ()) in
+        let projection = match Runtime_config_models.of_config config with
+          | Ok {bindings = [row]; _} -> row
+          | Ok _ -> fail "expected one binding"
+          | Error message -> fail message in
+        check bool "config projection retains the winning declaration" true
+          (projection.context = Some (scope, declared));
+        check_effective_window config ~declared ~effective ~provenance)
+        [ "max-context = 272000", "", "", Model, 272000, 272000, "override"
+        ; "max-context = 1000000", "", "", Model, 1000000, 500000, "override_clamped_by_capability"
+        ; "max-context = 272000", "max-context = 1000000", "", Provider, 1000000, 500000, "provider_override_clamped_by_capability"
+        ; "max-context = 272000", "max-context = 400000", "max-context = 1000000", Binding, 1000000, 500000, "binding_override_clamped_by_capability"
+        ; "max-context = 272000", "max-context = 400000", "max-context = 500000", Binding, 500000, 500000, "binding_override"
+        ; "max-context = 272000", "max-context = 1000000", "max-context = 128000", Binding, 128000, 128000, "binding_override" ])
 ;;
 
 let test_reselect_inherited_context () =
@@ -8195,6 +8367,8 @@ let () =
             test_api_concurrency_save_updates_shared_allowance;
           test_case "same model serves three context windows concurrently" `Quick
             test_same_model_context_windows_coexist;
+          test_case "one model table serves three context windows concurrently" `Quick
+            test_one_model_table_serves_three_context_windows;
           test_case "the narrowest declared context reaches admission" `Quick
             test_the_narrowest_declared_context_reaches_admission;
           test_case "context declarations resolve by deployment scope" `Quick
@@ -8203,8 +8377,8 @@ let () =
             test_context_declarations_reject_nonpositive_and_wrong_type;
           test_case "scoped declarations retain real catalog context caps" `Quick
             test_context_scopes_preserve_genuine_catalog_cap;
-          test_case "the config projection keeps the winning context scope" `Quick
-            test_the_config_projection_keeps_the_winning_context_scope;
+          test_case "binding table declarations retain real catalog context caps" `Quick
+            test_binding_table_context_scopes_preserve_genuine_catalog_cap;
           test_case "named selections inherit the same model context as execution" `Quick
             test_reselect_inherited_context;
           test_case "scoped context declarations survive config edits" `Quick
@@ -8437,12 +8611,16 @@ let () =
             test_runtime_toml_rejects_a_table_inside_a_binding;
           test_case "every binding key the parser reads is accepted" `Quick
             test_runtime_toml_accepts_every_binding_key_it_reads;
+          test_case "every key of a binding table is accepted" `Quick
+            test_a_binding_table_accepts_every_key_it_reads;
           test_case "non-positive max-concurrent is rejected" `Quick
             test_runtime_toml_rejects_non_positive_max_concurrent;
           test_case "max-concurrent flows from binding to provider config" `Quick
             test_runtime_toml_max_concurrent_flows_to_provider_config;
-          test_case "reasoning-effort flows from model row to provider config" `Quick
+          test_case "effort flows from step to provider config" `Quick
             test_runtime_toml_reasoning_effort_flows_to_provider_config;
+          test_case "reasoning-effort flows from model row to provider config" `Quick
+            test_a_model_row_effort_flows_to_provider_config;
           test_case "return-progress is optional opt-in" `Quick
             test_runtime_toml_parses_optional_return_progress;
           test_case "repetition samplers are optional opt-in" `Quick
@@ -8513,6 +8691,9 @@ let () =
           test_case
             "max-context: missing both sources is rejected at load"
             `Quick test_runtime_max_context_missing_both_sources_rejected_at_load;
+          test_case
+            "max-context: a binding without a window is rejected at load"
+            `Quick test_a_binding_without_a_window_is_rejected_at_load;
           test_case
             "assignments: unassigned keeper rides [runtime].default"
             `Quick test_runtime_assignment_default_rider_resolves_to_default_runtime;

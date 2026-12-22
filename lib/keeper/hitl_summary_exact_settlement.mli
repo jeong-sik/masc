@@ -35,6 +35,11 @@ val mark_persistence_uncertain :
   pending_approval ->
   (bool, exact_attempt_error) result
 
+val observe_persistence_uncertainty : pending_approval -> unit
+(** Marks the approval as one whose judgment is not known to be saved. It then
+    reads as blocked, not as being judged. A mark the store refuses is
+    logged. *)
+
 val persist_identity_unbound :
   pending_approval ->
   (unit,

@@ -201,6 +201,17 @@ let visible_after_rename_writer path body =
       }
 ;;
 
+(* A full disk: the new bytes never reach the path. *)
+let full_disk_writer path _body =
+  Error
+    { Fs_compat.path
+    ; stage = Fs_compat.Before_rename
+    ; exception_ = Unix.Unix_error (Unix.ENOSPC, "write", path)
+    ; backtrace = Printexc.get_raw_backtrace ()
+    }
+;;
+
+exception Judge_broke
 exception Unknown_writer_failure
 exception Cancel_after_request_arrived
 
@@ -2225,14 +2236,20 @@ let test_detached_worker_start_survives_keeper_turn_stop () =
             ~keeper_name:entry.keeper_name))
 ;;
 
-let test_visible_uncertainty_withholds_production_drain () =
+(* The judge runs in a fiber of the server's switch, here [judge_sw]. An
+   exception that escapes the fiber ends that switch, and with it the server:
+   [Eio.Switch.run] raises it here and the case fails. A judgment that is not
+   saved ends with its own approval instead. The owner's next approval keeps
+   waiting and the owner's claim is given back. [inspect] reads what the
+   approval was left with. *)
+let unsaved_judgment_ends_with_its_approval ~label ~queue_ops ~inspect =
   run_eio_without_context @@ fun ~sw ~net ~clock ~mono_clock ->
-  with_temp_dir "hitl-uncertain-lifecycle" @@ fun base_path ->
+  with_temp_dir label @@ fun base_path ->
   Fun.protect
     ~finally:Q.For_testing.reset_runtime_state
     (fun () ->
-       (* This case isolates the persistence-uncertain lifecycle. Keep one slot
-          so the successor cannot legitimately start in parallel. *)
+       (* Keep one slot so the successor cannot legitimately start in
+          parallel. *)
        with_hitl_concurrency 1 @@ fun () ->
        install_queue base_path;
        Prompt_registry.set_markdown_dir
@@ -2245,71 +2262,47 @@ let test_visible_uncertainty_withholds_production_drain () =
            (F.Reply (F.openai_response (judgment_json "approve")))
        in
        publish_lane
-         [ "hitl-uncertain-lifecycle" ]
+         [ label ]
          (F.resolver_snapshot
-            ~source:"hitl-uncertain-lifecycle"
-            [ { id = "hitl-uncertain-lifecycle"; base_url = server.base_url } ]);
+            ~source:label
+            [ { id = label; base_url = server.base_url } ]);
        select_auto_judge_mode base_path;
-       let uncertain = pending_entry ~input_tag:"uncertain" ~base_path () in
+       let unsaved = pending_entry ~input_tag:"unsaved" ~base_path () in
        let successor = pending_entry ~input_tag:"successor" ~base_path () in
-       let writer_reached, resolve_writer_reached = Eio.Promise.create () in
-       let visible_writer path body =
-         let outcome = visible_after_rename_writer path body in
-         ignore (Eio.Promise.try_resolve resolve_writer_reached ());
-         outcome
-       in
-       let supervisor_observed_uncertainty =
+       let ended, resolve_ended = Eio.Promise.create () in
+       Eio.Switch.run (fun judge_sw ->
+         Eio_context.with_test_env ~net ~clock ~mono_clock ~sw:judge_sw
+         @@ fun () ->
+         (match
+            Gate.For_testing.spawn_auto_judge_entry_with_worker
+              ~spawn_worker:
+                (fun ~sw ~entry ~on_summary ~on_finish () ->
+                   Worker.For_testing.spawn_with_queue_ops
+                     ~queue_ops
+                     ~sw
+                     ~entry
+                     ~on_summary
+                     ~on_finish:(fun outcome ->
+                       on_finish outcome;
+                       Eio.Promise.resolve resolve_ended outcome)
+                     ())
+              unsaved
+          with
+          | Ok true -> ()
+          | Ok false -> fail "production Gate chain did not claim oldest work"
+          | Error detail -> fail detail);
          match
-           Eio.Switch.run
-           @@ fun worker_sw ->
-           Eio_context.with_test_env
-             ~net
-             ~clock
-             ~mono_clock
-             ~sw:worker_sw
-           @@ fun () ->
-           (match
-              Gate.For_testing.spawn_auto_judge_entry_with_worker
-                ~spawn_worker:
-            (fun ~sw ~entry ~on_summary ~on_finish () ->
-                     Worker.For_testing.spawn_with_queue_ops
-                       ~queue_ops:
-                         (exact_queue_ops ~complete_writer:visible_writer ())
-                       ~sw
-                       ~entry
-                       ~on_summary
-                       ~on_finish
-                       ())
-                uncertain
-            with
-            | Ok true -> ()
-            | Ok false -> fail "production Gate chain did not claim oldest work"
-            | Error detail -> fail detail);
            F.await_within_fixture_budget
              ~clock
-             ~failure:"visible completion writer was not reached"
-             writer_reached;
-           false
+             ~failure:"the judge did not end"
+             ended
          with
-         | exception Worker.Exact_terminalization_persistence_failed _ -> true
-         | observed -> observed
-       in
-       check bool
-         "typed persistence uncertainty reached the worker supervisor"
-         true
-         supervisor_observed_uncertainty;
-       check int "only the uncertain entry dispatched" 1 (F.post_count server);
-       (match Q.For_testing.get_pending_entry_unchecked ~id:uncertain.id with
-       | Some
-           { exact_attempt =
-               QT.Exact_bound { status = QT.Exact_completed; _ }
-           ; summary_status = QT.Summary_available _
-           ; summary_attempt_disposition =
-               QT.Summary_attempt_persistence_uncertain
-           ; _
-           } ->
-         ()
-       | _ -> fail "uncertain completion did not remain durably visible");
+         | Worker.Terminalization_persistence_uncertain -> ()
+         | Worker.Conclusive_terminalization
+         | Worker.Terminalization_identity_unbound
+         | Worker.Terminalization_rejected ->
+           fail "an unsaved judgment ended as another outcome");
+       check int "only the unsaved entry dispatched" 1 (F.post_count server);
        (match Q.For_testing.get_pending_entry_unchecked ~id:successor.id with
         | Some
             { exact_attempt = QT.Exact_unbound
@@ -2317,12 +2310,85 @@ let test_visible_uncertainty_withholds_production_drain () =
             ; _
             } ->
           ()
-        | _ -> fail "uncertainty lifecycle dispatched the same-owner successor");
+        | _ -> fail "an unsaved judgment started the owner's next approval");
        check bool
-         "uncertain lifecycle released the active-owner claim"
+         "the owner's claim is given back"
          true
          (Gate.For_testing.claim_auto_judge successor);
-       Gate.For_testing.release_auto_judge successor)
+       Gate.For_testing.release_auto_judge successor;
+       inspect ~base_path ~id:unsaved.id)
+;;
+
+let test_visible_uncertainty_withholds_production_drain () =
+  unsaved_judgment_ends_with_its_approval
+    ~label:"hitl-uncertain-lifecycle"
+    ~queue_ops:(exact_queue_ops ~complete_writer:visible_after_rename_writer ())
+    ~inspect:(fun ~base_path:_ ~id ->
+      match Q.For_testing.get_pending_entry_unchecked ~id with
+      | Some
+          { exact_attempt = QT.Exact_bound { status = QT.Exact_completed; _ }
+          ; summary_status = QT.Summary_available _
+          ; summary_attempt_disposition =
+              QT.Summary_attempt_persistence_uncertain
+          ; _
+          } ->
+        ()
+      | _ -> fail "uncertain completion did not remain durably visible")
+;;
+
+(* The mark cannot be written either, and the store closes, as after any other
+   write it refuses. The next start leaves the approval to a person. *)
+let test_a_full_disk_leaves_the_approval_to_the_next_start () =
+  unsaved_judgment_ends_with_its_approval
+    ~label:"hitl-full-disk"
+    ~queue_ops:(exact_queue_ops ~complete_writer:full_disk_writer ())
+    ~inspect:(fun ~base_path ~id ->
+      (match Q.list_pending_entries_for_workspace ~base_path with
+       | Error _ -> ()
+       | Ok _ -> fail "the approval store stayed open after a write it refused");
+      install_queue base_path;
+      match Q.For_testing.get_pending_entry_unchecked ~id with
+      | Some
+          { exact_attempt =
+              QT.Exact_bound { status = QT.Exact_restart_quarantined; _ }
+          ; summary_status = QT.Summary_pending
+          ; summary_attempt_disposition =
+              QT.Summary_attempt_persistence_uncertain
+          ; _
+          } ->
+        ()
+      | _ -> fail "the next start did not leave the approval to a person")
+;;
+
+(* The judge breaks when it saves its judgment and again when it cleans up. No
+   start sorts the approval out while the server goes on, so it is marked. *)
+let test_a_judge_that_raises_leaves_its_approval_marked () =
+  let queue_ops =
+    Worker.For_testing.make_exact_queue_ops
+      ~complete:
+        (fun ~id:_ ~input_hash:_ ~sequence:_ ~slot_id:_ ~call_id:_
+             ~plan_fingerprint:_ ~request_body_sha256:_ ~summary:_ ->
+           raise Judge_broke)
+      ~quarantine:
+        (fun ~id:_ ~input_hash:_ ~sequence:_ ~slot_id:_ ~call_id:_
+             ~plan_fingerprint:_ ~request_body_sha256:_ ~cause:_ ->
+           raise Judge_broke)
+      ()
+  in
+  unsaved_judgment_ends_with_its_approval
+    ~label:"hitl-raising-judge"
+    ~queue_ops
+    ~inspect:(fun ~base_path:_ ~id ->
+      match Q.For_testing.get_pending_entry_unchecked ~id with
+      | Some
+          { exact_attempt =
+              QT.Exact_bound { status = QT.Exact_dispatch_uncertain; _ }
+          ; summary_attempt_disposition =
+              QT.Summary_attempt_persistence_uncertain
+          ; _
+          } ->
+        ()
+      | _ -> fail "an approval without a judge says that it is being judged")
 ;;
 
 let test_same_owner_workers_run_in_parallel_with_bound () =
@@ -3778,6 +3844,14 @@ let () =
             "visible uncertainty withholds production drain"
             `Quick
             test_visible_uncertainty_withholds_production_drain
+        ; test_case
+            "a full disk leaves the approval to the next start"
+            `Quick
+            test_a_full_disk_leaves_the_approval_to_the_next_start
+        ; test_case
+            "a judge that raises leaves its approval marked"
+            `Quick
+            test_a_judge_that_raises_leaves_its_approval_marked
         ; test_case
             "same-owner workers run in parallel within the bound"
             `Quick

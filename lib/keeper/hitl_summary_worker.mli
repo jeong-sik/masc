@@ -82,7 +82,10 @@ val spawn
     the walk, for either kind. A summary reaches [on_summary] only after domain validation, exact
     receipt/provenance verification, and [Fsync_completed] completion.
     [on_finish] always permits active-owner cleanup, but only
-    [Conclusive_terminalization] permits the caller to drain later owner work. *)
+    [Conclusive_terminalization] permits the caller to drain later owner work.
+    A judgment that cannot be saved, or any other exception of the judge, is
+    logged and ends with this approval. Only a cancellation or another reserved
+    exception reaches [sw]. *)
 
 module For_testing : sig
   val next_observed_outcome : flow_outcome option -> flow_outcome -> flow_outcome option

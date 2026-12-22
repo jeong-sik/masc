@@ -268,7 +268,7 @@ val directories_removed : unit -> unit
   | 최근 TurnRecord | 마지막 줄(`last_row`) | L2d-1 |
   | 가장 새 온전한 receipt | JSON 으로 읽히는 가장 새 줄(`newest_parsed_row`) | L2d-2 |
   | 도구 호출 | 원장의 마지막 16줄(`last_rows ~count`). 깨진 줄도 `None` 으로 자리를 지킨다 | L2d-3 |
-  | 결정 기록 | 마지막 object 행. `Dated_jsonl` 저장소가 아니라서 `Keeper_row_facts` 의 표에 `Fact_cell` 을 둔다 | L2d-4 |
+  | 결정 기록 | 읽기 창 안의 마지막 턴 결정. `Dated_jsonl` 저장소가 아니라서 `Keeper_row_facts` 의 표에 `Fact_cell` 을 둔다 | L2d-4 |
   | metrics | decoder 가 받는 가장 새 줄(Turn tool audit, `newest_selected`) | L3a |
   | metrics | 끝 120줄 | L3b |
 
@@ -297,7 +297,7 @@ val directories_removed : unit -> unit
 - 결정 기록 칸은 `Keeper_row_facts` 의 표에 둔다. key 는 결정 기록 파일을 file system 이 부르는 이름이다. 저장소 디렉터리와 같은 규칙으로 얻는다. 줄 쓰기의 경로 mutex 등록부에는 칸을 걸 수 없다. 그 등록부는 쓰는 쪽이 없으면 항목을 지우고(`fs_compat_base_io.ml:263-268`), 경로를 고를 때마다 `realpath` 를 돈다.
   - 표는 `File_system_named` 등록부 하나다. 항목이 곧 칸이다. 결정 기록은 사실이 하나라서 (사실, 칸) 목록이 없다. 쓰는 쪽과 읽는 쪽이 `keeper_decision_log_path` 로 만든 경로로 그때그때 칸을 찾는다.
   - 결정 기록에 쓰는 곳을 따라가 봤다. 줄을 더하고 파일을 돌리는 것은 `Keeper_types_support.append_decision_record` 하나다. Keeper 의 턴이 부른다. 파일을 지우는 것은 그 Keeper 의 purge 다. 턴과 purge 는 lease 를 쥔 process 에서만 돈다. 그래서 `Fact_cell.keep_in_this_process` 를 말한 process 만 행을 든다. 종류가 하나라 저장소 목록 같은 표는 두지 않았다.
-  - 쓰는 쪽은 파일을 돌렸으면 기억한 이름을 지운다(`File_system_named.removed`). 돌리기는 파일을 다른 이름으로 옮기고, 다음 쓰기가 같은 이름의 새 파일을 만든다. 대소문자를 접는 file system 에서는 새 파일의 이름이 그 쓰기가 적은 글자를 따른다. 기록 경로가 symlink 이면 어느 file system 에서나 이름이 바뀐다. 돌리기가 링크를 옮기고 다음 쓰기가 일반 파일을 만들기 때문이다. 옛 이름을 기억한 채로 두면, 처음 보는 표기가 새 이름의 칸을 따로 얻는다. 돌렸다는 이유만으로 칸을 비우지는 않는다. 쓴 줄을 드는 규칙은 돌리지 않은 쓰기와 같다(줄 길이, object 인지, 다른 writer 와 겹쳤는지). 돌린 뒤 그 경로가 다른 이름의 파일이 됐으면 두 칸을 모두 비운다.
+  - 쓰는 쪽은 파일을 돌렸으면 기억한 이름을 지운다(`File_system_named.removed`). 돌리기는 파일을 다른 이름으로 옮기고, 다음 쓰기가 같은 이름의 새 파일을 만든다. 대소문자를 접는 file system 에서는 새 파일의 이름이 그 쓰기가 적은 글자를 따른다. 기록 경로가 symlink 이면 어느 file system 에서나 이름이 바뀐다. 돌리기가 링크를 옮기고 다음 쓰기가 일반 파일을 만들기 때문이다. 옛 이름을 기억한 채로 두면, 처음 보는 표기가 새 이름의 칸을 따로 얻는다. 돌렸다는 이유만으로 칸을 비우지는 않는다. 쓴 줄을 드는 규칙은 돌리지 않은 쓰기와 같다(줄 길이, 턴 결정인지, 다른 writer 와 겹쳤는지). 돌린 뒤 그 경로가 다른 이름의 파일이 됐으면 두 칸을 모두 비운다.
   - purge 는 `Keeper_row_facts.decision_records_removed` 를 부른다. 기억한 이름과 모든 결정 기록 칸을 비운다. `Dated_jsonl.directories_removed` 와 같은 자리에서, 끝나는 모든 경로에서 부른다.
 - 지금 운영 경로에서 표기가 갈리는 곳은 찾지 못했다. 쓰는 쪽, prune, 도구 호출 `init` 이 모두 `config.base_path` 에 조각을 붙인다(`workspace_utils_paths_backend.ml:99`, `server_runtime_startup_maintenance.ml:66-67`, `keeper_tool_call_log.ml:473-478`). 이 규칙은 그 사실을 리뷰가 아니라 구조로 지키려는 것이다.
 - 등록부에 항목을 남기지 않는 handle 은 `Dated_jsonl.Reader` 다. 운영에 한 곳 있고 읽기만 한다(`keeper_autonomous_turn_source.ml` 의 `read_store`). 추측한 이름마다 등록부 항목이 생기지 않게 하려는 것이다. 그 handle 에는 칸이 없고, 읽는 쪽은 파일을 읽는다. 쓰는 함수는 이 타입을 받지 않는다. 등록부 밖 handle 로 쓰면 칸이 틀리기 때문이다.
@@ -336,10 +336,10 @@ Fact_cell.settle cell seen ~step:(fun held -> fact.step held written)
 - append 뒤 바이트 prune(metrics 에 `max_bytes` 를 켠 때)은 `on_committed` 다음에 파일을 지운다. `prune_to_max_bytes_unlocked` 는 지운 파일 수를 돌려준다(`dated_jsonl.ml:831-850`). 지금 부르는 쪽은 그 수를 버린다(`:865-870`). 하나라도 지웠거나 prune 이 예외로 끝나면 그 저장소의 칸을 모두 비운다.
 - 쓰기는 지금 시각의 날짜 파일로 간다(`dated_jsonl.ml:885`, `:1748`). 읽는 쪽은 날짜 파일을 새것부터 읽는다. 시계가 뒤로 가서 지난 날짜 파일에 쓰면 그 행은 읽는 쪽에게 가장 새 행이 아니다. 그래서 쓴 날짜 파일이 값이 본 가장 새 날짜 파일(`newest`)보다 앞이면 칸을 비운다. 아니면 새 값의 `newest` 를 쓴 날짜 파일로 둔다. 같은 날 크기 회전으로 닫힌 파일(`18.2.jsonl`)은 지금 쓰는 파일(`18.jsonl`)보다 앞이다.
 - 결정 기록: 돌리기에는 잠금이 없고, 쓰기의 잠금은 system thread 안의 OS mutex 다(§1.4). 이 RFC 는 잠금을 더하지 않는다. 쓰는 쪽은 돌리기 전에 칸을 읽고, 쓰기가 끝난 뒤 칸을 맞춘다. 같은 Keeper 의 결정 기록을 두 곳이 같이 쓰면 늦게 온 compare-and-set 이 실패해 칸이 비워진다. 그래도 불변식은 지켜진다.
-- 결정 기록의 새 값은 디스크에 쓴 줄(`utf8_repair_string` 을 거친 줄)로 만든다. 줄바꿈까지 쳐서 읽는 쪽 창보다 한 바이트 이상 짧고(39,999바이트 이하) JSON object 인 줄만 `Row` 로 넣는다. 아니면 칸을 비운다.
+- 결정 기록의 새 값은 디스크에 쓴 줄(`utf8_repair_string` 을 거친 줄)로 만든다. 줄바꿈까지 쳐서 읽는 쪽 창보다 한 바이트 이상 짧고(39,999바이트 이하) `Keeper_row_facts.decision_line` 이 턴 결정으로 판정한 줄만 `Row` 로 넣는다. 아니면 칸을 비운다.
   - 읽는 쪽은 마지막 40,000바이트를 한 번에 읽는다. 창이 파일 처음보다 뒤에서 시작하면 첫 줄바꿈까지의 조각을 버린다(`keeper_memory_recall.ml` 의 `tail_lines_of_fd`). 창이 그 조각을 잘랐을 수 있어서다. 빈 줄은 그 뒤에 걸러낸다. 그래서 마지막 줄 앞의 줄바꿈이 창에 들어오면 마지막 줄은 버려지지 않는다. 그 줄바꿈은 마지막 줄 바로 앞 바이트다. 줄이 줄바꿈까지 쳐서 창보다 한 바이트 짧으면 그 줄바꿈이 창의 첫 바이트다. 줄이 창과 같은 길이면 창이 그 줄의 첫 바이트에서 시작하고, 읽는 쪽은 그 줄을 잘린 조각으로 보고 버린다. 그 줄이 파일의 하나뿐인 줄이면 창이 파일 처음에서 시작해서 버리지 않는다. 쓰는 쪽은 파일에 무엇이 있었는지 보지 않고 길이만 본다.
   - 로그를 돌린 직후에는 새 파일에 쓴 줄 하나만 있다. 창이 파일 처음에서 시작하므로 첫 줄을 버리지 않고, 쓴 줄이 그대로 값이다. 읽는 쪽은 `.1` 로 옮긴 파일을 지금도 읽지 않는다.
-  - object 가 아닌 줄은 건너뛰고 앞 줄을 찾는다(`keeper_runtime_trust_snapshot.ml:336-366`). 그 결과는 쓴 줄 하나로 알 수 없다.
+  - 읽는 쪽은 `event = "turn"` 행과 이벤트 이름이 없는 기존 턴 결정을 찾는다. 같은 파일에 쓰는 도구 실행, 메모리 검색, 턴 평가 행은 다음 결정이 아니다. 이 행들도 읽기 창의 줄 수와 바이트를 차지하므로 쓰는 쪽은 칸을 비우고 다음 읽기가 창 안의 턴을 다시 찾는다. 깨진 줄과 객체가 아닌 줄도 같은 규칙을 따른다.
 - metrics 쓰기는 칸 둘을 맞춘다. `metrics_recent` 에는 쓴 줄을 더하고, 120줄을 넘는 앞 줄을 뺀다(L3b). `turn_audit` 은 쓴 행이 Turn tool audit 행이면 그 행으로 바꾸고, 아니면 같은 값으로 세대만 올린다(L3a). 행이 Turn tool audit 인지는 읽는 쪽과 같은 함수로 본다(`Keeper_status_metrics.tool_audit_of_metrics_row`). `Dated_jsonl.newest_selected` 가 그 함수 하나를 받아 읽기와 `step` 을 같이 만든다. heartbeat 가 이어져도 `Filled` 인 `turn_audit` 은 비워지지 않는다.
   - 고르는 함수는 저장소 디렉터리를 같이 받는다(`~base_dir`). 읽지 못하는 줄을 그 Keeper 의 metrics 디렉터리 이름으로 보고하려는 것이다. 보고는 파일을 훑을 때 한다. 쓴 줄은 방금 만든 JSON 이라 보고할 것이 없다.
 - 쓰기가 예외로 끝나면 그 저장소의 칸을 모두 비우고 예외를 다시 던진다. 취소도 예외로 온다.

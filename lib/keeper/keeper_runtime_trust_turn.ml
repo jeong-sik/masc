@@ -22,24 +22,27 @@ type stamp =
   }
 
 let decision_stamp json =
-  { trace = json_string_opt_member "trace_id" json
-  ; number = keeper_turn_id_of_json json
+  { trace = Keeper_row_facts.trace_id json
+  ; number = Keeper_row_facts.turn_number "turn_id" json
   ; at = decision_time json
   }
 ;;
 
 let receipt_stamp json =
-  { trace = json_string_opt_member "trace_id" json
-  ; number = json_int_opt_member "turn_count" json
+  { trace = Keeper_row_facts.trace_id json
+  ; number = Keeper_row_facts.turn_number "turn_count" json
   ; at = receipt_time json
   }
 ;;
 
 type order = Same_turn | Decision | Receipt | Unordered
 
-let compare_rows ~trace_id decision receipt =
+let compare_rows decision receipt =
   let by_time () =
     match decision.at, receipt.at with
+    (* The receipt writer records whole seconds. A decision's fractional
+       part cannot place it after a receipt in the same second. *)
+    | Some a, Some b when Float.equal (Float.floor a) (Float.floor b) -> Unordered
     | Some a, Some b when a > b -> Decision
     | Some a, Some b when b > a -> Receipt
     | _ -> Unordered
@@ -50,8 +53,6 @@ let compare_rows ~trace_id decision receipt =
      | Some x, Some y ->
        if x = y then Same_turn else if x > y then Decision else Receipt
      | _ -> by_time ())
-  | Some a, Some _ when String.equal a trace_id -> Decision
-  | Some _, Some b when String.equal b trace_id -> Receipt
   | _ -> by_time ()
 ;;
 
@@ -91,15 +92,26 @@ let terminal_event json stamp (reason : Terminal.t) =
 ;;
 
 let select ~trace_id ~decision ~receipt =
-  let disposition = Option.bind receipt (fun (row : Receipt.observed_row) ->
+  let current stamp =
+    match stamp.trace with
+    | Some id -> String.equal id trace_id
+    | None -> true
+  in
+  let decision = Option.bind decision (fun json ->
+    let stamp = decision_stamp json in
+    if current stamp then Some (json, stamp) else None)
+  in
+  let receipt = Option.bind receipt (fun (row : Receipt.observed_row) ->
+    let stamp = receipt_stamp row.json in
+    if current stamp then Some (row, stamp) else None)
+  in
+  let disposition = Option.bind receipt (fun (row, _) ->
     Receipt.receipt_operator_disposition row.json)
   in
-  let decision = Option.map (fun json -> json, decision_stamp json) decision in
-  let receipt = Option.map (fun (row : Receipt.observed_row) -> row, receipt_stamp row.json) receipt in
   let decision, receipt, disposition =
     match decision, receipt with
     | Some (_, a), Some (_, b) ->
-      (match compare_rows ~trace_id a b with
+      (match compare_rows a b with
        | Same_turn -> decision, receipt, disposition
        | Decision -> decision, None, None
        | Receipt -> None, receipt, disposition

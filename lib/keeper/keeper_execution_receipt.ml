@@ -670,13 +670,8 @@ type runtime_lane_observation =
 
 let runtime_lane_observation_of_receipt_json json =
   let open Result.Syntax in
-  let member path key = function
-    | `Assoc fields ->
-      (match List.filter (fun (name, _) -> String.equal name key) fields with
-       | [_, value] -> Ok value
-       | [] | _ :: _ -> Error path)
-    | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null | `String _ ->
-      Error path
+  let member path key json =
+    Option.to_result ~none:path (Keeper_row_facts.unique_member key json)
   in
   let string path key json =
     let* value = member path key json in

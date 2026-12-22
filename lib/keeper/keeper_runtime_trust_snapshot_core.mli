@@ -28,6 +28,9 @@ type disposition_reason =
   | Healthy
   | Approval_queue_unreadable
   | Pending_operator_decision
+  | Decision_effect_review
+  (** The decision recorded a review action, but there is no matching
+      receipt. It cannot supply a receipt disposition or reason. *)
   | Runtime_blocker of Keeper_status_bridge_blocker.runtime_blocker_class
   (** Shown as the class's own name
       ({!Keeper_status_bridge_blocker.runtime_blocker_class_to_string}), except

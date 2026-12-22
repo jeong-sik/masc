@@ -53,43 +53,25 @@ type descriptor =
       { admission : ordinary_admission
       ; call_effect : effect_contract
       ; prepared_for : execution_env_tool_handler option
-      ; max_concurrency : int option
       }
   | Terminal_descriptor of Tool_contract.failure_effect_disposition
 
-let validate_max_concurrency = function
-  | None -> None
-  | Some limit when limit > 0 -> Some limit
-  | Some limit -> invalid_arg (Printf.sprintf "max_concurrency must be positive (got %d)" limit)
-;;
-
-let ordinary_descriptor ?max_concurrency ?(call_effect = Always Effect_possible) execution_mode =
-  let max_concurrency = validate_max_concurrency max_concurrency in
-  Ordinary_descriptor
-    { admission = Static execution_mode; call_effect; prepared_for = None; max_concurrency }
+let ordinary_descriptor ?(call_effect = Always Effect_possible) execution_mode =
+  Ordinary_descriptor { admission = Static execution_mode; call_effect; prepared_for = None }
 
 (* One predicate, one fact: an input it proves read-only is both admitted
    concurrently and certified read-only for retry. *)
-let ordinary_descriptor_concurrent_when ?max_concurrency proves_read_only =
-  let max_concurrency = validate_max_concurrency max_concurrency in
+let ordinary_descriptor_concurrent_when proves_read_only =
   Ordinary_descriptor
     { admission = Concurrent_when proves_read_only
     ; prepared_for = None
-    ; max_concurrency
     ; call_effect =
         By_input (fun input -> if proves_read_only input then Read_only else Effect_possible)
     }
 ;;
 
-let ordinary_descriptor_scoped_with_limit ?max_concurrency ~call_effect ~prepare () =
-  let max_concurrency = validate_max_concurrency max_concurrency in
-  Ordinary_descriptor
-    { admission = Resource_scoped prepare; call_effect
-    ; prepared_for = None; max_concurrency }
-;;
-
 let ordinary_descriptor_scoped ~call_effect ~prepare =
-  ordinary_descriptor_scoped_with_limit ~call_effect ~prepare ()
+  Ordinary_descriptor { admission = Resource_scoped prepare; call_effect; prepared_for = None }
 ;;
 
 let terminal_descriptor failure_effect = Terminal_descriptor failure_effect
@@ -224,12 +206,6 @@ let execute ?context ?invocation (tool : t) input =
 ;;
 
 let descriptor tool = tool.descriptor
-
-let max_concurrency tool =
-  match tool.descriptor with
-  | Some (Ordinary_descriptor { max_concurrency; _ }) -> max_concurrency
-  | Some (Terminal_descriptor _) | None -> None
-;;
 
 let effect_contract tool =
   match tool.descriptor with
@@ -423,7 +399,7 @@ let with_defaults (defaults : (string * Yojson.Safe.t) list) (tool : t) : t =
           Resource_scoped prepare, Some handler
         | Resource_scoped _ -> ordinary.admission, ordinary.prepared_for
       in
-      Some (Ordinary_descriptor { admission; prepared_for; call_effect; max_concurrency = ordinary.max_concurrency })
+      Some (Ordinary_descriptor { admission; prepared_for; call_effect })
     | Some (Terminal_descriptor _) | None -> tool.descriptor
   in
   { tool with handler; descriptor }

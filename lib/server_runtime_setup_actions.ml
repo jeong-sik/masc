@@ -144,6 +144,13 @@ let resolve_login_target client ~command =
   in
   {client; cli_path = command; spawn_path}
 
+let login_target_of_service service =
+  match Runtime_setup_login_client.of_service service with
+  | None -> Error Unsupported_connection
+  | Some client ->
+    let installed = Runtime_setup_login_client.installation client in
+    resolve_login_target client ~command:(Runtime_official_cli_install.name installed)
+
 let login_target_of_config config ~integration_id =
   let* row = integration_of_config config ~integration_id in
   if not row.official_login then Error Unsupported_connection

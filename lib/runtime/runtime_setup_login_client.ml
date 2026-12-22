@@ -60,6 +60,14 @@ let of_choice choice =
   Option.bind (Runtime_setup_spec.official_client choice) (fun selected ->
     List.find_opt (fun client -> installation client = selected) all_of_client)
 
+let of_service : Runtime_service.t -> client option = function
+  | Codex -> Some Codex
+  | Claude_code -> Some Claude
+  | Acp Mistral_vibe -> Some Mistral_vibe
+  | Acp Kimi_code -> Some Kimi_code
+  | Acp Antigravity -> Some Antigravity_acp
+  | Acp (Muse_code | Grok_build) | Http _ -> None
+
 type operator_refusal = Inherited_home | Unsupported_connection
 
 let operator_account ~declared client =

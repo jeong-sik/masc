@@ -1,0 +1,220 @@
+open Runtime_toml_base
+module Effort = Llm_provider.Reasoning_effort
+
+let ( let* ) = Result.bind
+
+type billing =
+  | Subscription
+  | Per_use
+
+type way =
+  | Login
+  | Key of
+      { variable : string
+      ; page : string
+      ; billing : billing
+      }
+  | Open
+
+type first_step =
+  { model : string
+  ; effort : Effort.t option
+  }
+
+type client_model =
+  { id : string
+  ; max_context : int option
+  ; efforts : Effort.t list option
+  }
+
+type t =
+  { service : Runtime_service.t
+  ; label : string
+  ; way : way
+  ; first_step : first_step option
+  ; models : client_model list
+  ; account : Otoml.t
+  }
+
+type file =
+  { services : t list
+  ; own_server : Otoml.t
+  }
+
+let services_key = "services"
+let own_server_key = "own-server"
+let label_key = "label"
+let billing_key = "billing"
+let variable_key = "key-variable"
+let page_key = "key-page"
+let first_step_key = "first-step"
+let models_key = "models"
+let account_key = "account"
+
+(* --- Fields --- *)
+
+let effort ~path ~key raw = Runtime_toml_bindings.parse_effort_string ~path ~key raw
+
+let text ~path table key =
+  required_non_empty_string table ~path ~key ~message:(key ^ " is a non-empty string")
+;;
+
+let account ~path fields =
+  match List.assoc_opt account_key fields with
+  | None -> Error (error (dotted [ path; account_key ]) "states the table of a new account")
+  | Some table ->
+    let* (_ : (string * Otoml.t) list) =
+      table_fields ~path:(dotted [ path; account_key ]) ~what:"an account" table
+    in
+    Ok table
+;;
+
+let billings = [ "subscription", Subscription; "per-use", Per_use ]
+
+let key ~path table =
+  let* variable = text ~path table variable_key in
+  let* page = text ~path table page_key in
+  let* billing = text ~path table billing_key in
+  let* billing =
+    List.assoc_opt billing billings
+    |> Option.to_result
+         ~none:
+           (error
+              (dotted [ path; billing_key ])
+              ("expected " ^ String.concat " or " (List.map fst billings)))
+  in
+  Ok (Key { variable; page; billing })
+;;
+
+let first_step ~path fields =
+  match List.assoc_opt first_step_key fields with
+  | None -> Ok None
+  | Some table ->
+    let path = dotted [ path; first_step_key ] in
+    let* fields = table_fields ~path ~what:"a first step" table in
+    let* () = only_keys ~path [ "model"; "effort" ] fields in
+    let* model = text ~path table "model" in
+    let* raw = typed_find "a string" path table "effort" Otoml.get_string in
+    let* effort =
+      match raw with
+      | None -> Ok None
+      | Some raw -> Result.map Option.some (effort ~path ~key:"effort" raw)
+    in
+    Ok (Some { model; effort })
+;;
+
+let client_model ~path table =
+  let max_context_key = Runtime_number_key.(name Max_context) in
+  let* fields = table_fields ~path ~what:"a model" table in
+  let* () = only_keys ~path [ "id"; max_context_key; "efforts" ] fields in
+  let* id = text ~path table "id" in
+  let* max_context =
+    Runtime_toml_providers.positive_int_opt_field ~path ~key:max_context_key table
+  in
+  let* raw = typed_find "an array of efforts" path table "efforts" (Otoml.get_array Otoml.get_string) in
+  let* efforts =
+    match raw with
+    | None -> Ok None
+    | Some raw ->
+      Result.map
+        Option.some
+        (partition_results (List.map (effort ~path ~key:"efforts") raw))
+  in
+  Ok { id; max_context; efforts }
+;;
+
+let client_models ~path table =
+  let* rows = typed_find "an array of tables" path table models_key (Otoml.get_array Fun.id) in
+  let path = dotted [ path; models_key ] in
+  partition_results
+    (List.mapi
+       (fun index row -> client_model ~path:(dotted [ path; Int.to_string (index + 1) ]) row)
+       (Option.value rows ~default:[]))
+;;
+
+(* --- Services --- *)
+
+(* An official client has a name and a login of its own. Only an ACP client's
+   models are listed here: the catalog suggests those of the other two. *)
+let keys_of : Runtime_service.t -> string list = function
+  | Claude_code | Codex -> [ first_step_key; account_key ]
+  | Acp _ -> [ first_step_key; models_key; account_key ]
+  | Http _ -> [ label_key; billing_key; variable_key; page_key; first_step_key; account_key ]
+;;
+
+let service (name, table) =
+  let path = dotted [ services_key; name ] in
+  let service = Runtime_service.of_name name in
+  let* fields = table_fields ~path ~what:"a service" table in
+  let* () = only_keys ~path (keys_of service) fields in
+  let* label, way =
+    match Runtime_service.label service with
+    | Some label -> Ok (label, Login)
+    | None ->
+      let* label = text ~path table label_key in
+      let* way =
+        if List.exists (fun key -> List.mem_assoc key fields) [ variable_key; page_key; billing_key ]
+        then key ~path table
+        else Ok Open
+      in
+      Ok (label, way)
+  in
+  let* first_step = first_step ~path fields in
+  let* models = client_models ~path table in
+  let* account = account ~path fields in
+  Ok { service; label; way; first_step; models; account }
+;;
+
+let file toml =
+  let* fields = table_fields ~path:"" ~what:"the file" toml in
+  let* () = only_keys ~path:"" [ services_key; own_server_key ] fields in
+  let table key =
+    List.assoc_opt key fields
+    |> Option.to_result ~none:(error key "is missing")
+    |> Fun.flip Result.bind (table_fields ~path:key ~what:"this")
+  in
+  let* services = table services_key in
+  let* services = partition_results (List.map service services) in
+  let* own = table own_server_key in
+  let* () = only_keys ~path:own_server_key [ account_key ] own in
+  let* own_server = account ~path:own_server_key own in
+  Ok { services; own_server }
+;;
+
+let of_string content =
+  let* toml = Otoml.Parser.from_string_result content in
+  file toml
+  |> Result.map_error (fun errors ->
+    String.concat "; " (List.map (fun { path; message } -> path ^ ": " ^ message) errors))
+;;
+
+(* --- The file in this binary --- *)
+
+(* Two fibers that race here both read the same bytes and keep an equal
+   value. *)
+let read : file option Atomic.t = Atomic.make None
+
+let shipped () =
+  match Atomic.get read with
+  | Some file -> file
+  | None ->
+    let name = Common.model_services_file in
+    let file =
+      match
+        Embedded_config.read name
+        |> Option.to_result ~none:"it is not in the binary"
+        |> Fun.flip Result.bind of_string
+      with
+      | Ok file -> file
+      | Error detail ->
+        raise
+          (Env_config_core.Config_error
+             (Printf.sprintf "config/%s of this masc build cannot be read: %s" name detail))
+    in
+    Atomic.set read (Some file);
+    file
+;;
+
+let find service =
+  List.find_opt (fun row -> Runtime_service.equal row.service service) (shipped ()).services
+;;

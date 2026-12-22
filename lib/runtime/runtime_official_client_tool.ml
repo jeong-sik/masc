@@ -19,6 +19,15 @@ let host_stop_failed = function
       { outcome = Terminal_completed | Durable_stimulus_deferred; _ } -> false
 ;;
 
+let prefer_host_stop ~previous stop =
+  let rank = function
+    | Terminal_tool_boundary { outcome = Terminal_failed _; _ } -> 2
+    | Terminal_tool_boundary { outcome = Terminal_completed; _ } -> 1
+    | Terminal_tool_boundary { outcome = Durable_stimulus_deferred; _ } -> 0
+  in
+  if rank stop > rank previous then stop else previous
+;;
+
 type dynamic_tool_result =
   { success : bool
   ; content : string

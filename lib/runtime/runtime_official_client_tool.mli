@@ -35,6 +35,11 @@ val host_stop_failed : host_stop -> bool
     the turn on purpose, and the Keeper settles them as completed or yielded
     turns, so a transport logs them as stops rather than failures. *)
 
+val prefer_host_stop : previous:host_stop -> host_stop -> host_stop
+(** The stop that decides the turn when overlapping calls return more than
+    one: a failed terminal effect first, then a completed one, then a
+    deferral. Of two equal ones, the earlier. *)
+
 type dynamic_tool_result =
   { success : bool
   ; content : string

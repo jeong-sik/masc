@@ -14,6 +14,7 @@
   unix
   masc.masc_core
   masc.masc_types
+  masc.agent_core.llm_provider
   masc.config
   masc_random_id
   eio

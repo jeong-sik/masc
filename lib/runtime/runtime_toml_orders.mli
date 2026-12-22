@@ -46,6 +46,19 @@ val row_of_step : Runtime_schema.order_step -> (string * Toml_line_editor.value)
 val max_context_key : string
 (** The [\[runtime\]] key of the cap, and an order's key for its own. *)
 
+val ask_account :
+  orders:Runtime_schema.orders ->
+  service:Runtime_service.t ->
+  Runtime_schema.provider ->
+  model:string ->
+  effort:Llm_provider.Reasoning_effort.t option ->
+  thinking:bool option ->
+  (Runtime_schema.answered_step * Runtime_schema.binding, parse_error list) result
+(** What a step comes to when it asks one account that runtime.toml does not
+    name: the step, which calls that account alone, and the runtime of the call.
+    The table of the service and the cap of [orders] hold as they do for a step
+    of the file, and an error is one such a step would be refused for. *)
+
 type expansion =
   { orders : Runtime_schema.orders
   ; jobs : Runtime_schema.exact_output_lane_decl list

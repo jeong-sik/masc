@@ -1133,7 +1133,12 @@ let binding_key (b : binding) : string =
   Runtime_binding_key.make ~provider_id:b.provider_id ~model_id:b.model_id
 ;;
 
-let alone (config : config) provider binding : config =
+let alone (config : config) provider binding (order : order) : config =
+  let asked (service : service) =
+    List.exists
+      (fun ({ step; _ } : answered_step) -> Runtime_service.equal service.name step.service)
+      order.steps
+  in
   { config with
     providers = [ provider ]
   ; bindings = [ binding ]
@@ -1141,7 +1146,11 @@ let alone (config : config) provider binding : config =
   ; spare_lane_id = None
   ; keeper_assignments = []
   ; media = empty_media_overrides
-  ; orders = no_orders
+  ; orders =
+      { config.orders with
+        declared = [ order ]
+      ; services = List.filter asked config.orders.services
+      }
   ; lane_decls = []
   ; exact_output_lane_decls = []
   }

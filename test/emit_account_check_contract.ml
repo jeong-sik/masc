@@ -31,7 +31,6 @@ let () =
     [ "schema", `String C.schema
     ; "path", `String A.path
     ; "waitMs", `Int (int_of_float (A.reply_timeout_s *. 1000.))
-    ; "bindingSeparator", `String Runtime_binding_key.separator
     ; "records", `Assoc records
     ; "success", rule None
     ; "failures", `Assoc failures ]

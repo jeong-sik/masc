@@ -8,10 +8,9 @@
     conversation of the Keeper (plan S1b-3).
 
     {b Records.} The Keeper record names the Runtime, and the Runtime record
-    names the account. The runtime is the workspace provider of the
-    integration of the account, with the home of that account and the binding
-    whose Runtime id on the account is the one the Keeper record names
-    ({!Server_setup_account_login.person_runtime}). The login receipt names
+    names the account and what it is asked for. The runtime is the workspace
+    provider of the integration of the account, with the home of that account,
+    and asks for that ({!Server_setup_account_login.person_runtime}). The login receipt names
     the integration of a login account, and the record that linked it the
     integration of a key account, whose key file the runtime also carries.
 

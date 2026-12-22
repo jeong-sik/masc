@@ -3593,7 +3593,7 @@
 (executable
  (name emit_account_check_contract)
  (modules emit_account_check_contract)
- (libraries masc.runtime_verification_contract masc.runtime_toml_namespace yojson))
+ (libraries masc.runtime_verification_contract yojson))
 
 (rule
  (target account-check-contract.json)

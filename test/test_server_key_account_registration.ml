@@ -85,6 +85,7 @@ let get_text = function
 let start_ms = 1_700_000_000_000
 let workspace = get (Workspace_id.of_string "workspace-1")
 let the_key = "made-up-key-of-alice"
+let asked_for model = Login.Asked_for { Authz_runtime_event.model; effort = None; thinking = None }
 
 (* A provider of the client whose key is taken, one of another client, and
    one that is called over HTTP. The commands name no file. *)
@@ -432,11 +433,7 @@ let test_registered =
        the provider, on the account, inside its call. *)
     (match
        Runtime_account_call.one_call_of account ~busy:None (fun in_call ->
-         Login.person_runtime
-           in_call
-           alice
-           ~base_path
-           ~binding:(Runtime_account_runtime.Model "claude-sonnet-5")
+         Login.person_runtime in_call alice ~base_path (asked_for "claude-sonnet-5")
          |> Result.map_error Option.some)
      with
      | Ok { Login.provider_account_id; runtime_id = _; runtime = _ } ->
@@ -1552,7 +1549,7 @@ streaming = true
      | _ -> Alcotest.fail "missing linked HTTP key account");
     (match
        Runtime_account_call.one_call_of account ~busy:None (fun in_call ->
-         Login.person_runtime in_call alice ~base_path ~binding:(Runtime_account_runtime.Model "anthropic-claude-sonnet-5")
+         Login.person_runtime in_call alice ~base_path (asked_for "anthropic/claude-sonnet-5")
          |> Result.map_error Option.some)
      with
      | Ok { Login.runtime; _ } ->

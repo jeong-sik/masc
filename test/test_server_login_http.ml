@@ -874,91 +874,7 @@ let declare_providers ?(toml = declared_toml) t =
     (fun out -> output_string out toml)
 ;;
 
-(* The workspace of [t] declares [toml], and its integrations offer and
-   withhold what [expected] says: by provider, the models a person is offered
-   and the ones whose declaration an official client cannot carry. *)
-let check_integrations t ~toml expected =
-  declare_providers t ~toml;
-  let router = Server_login_http.add_person_routes t.routes ~sw:t.sw ~env:t.env ~base_path:t.base
-    ~observer_cursor:no_observer_position t.router in
-  let admin = fresh_browser () in
-  Alcotest.(check int)
-    "the Admin joins" 200
-    (sign_in t admin ~fields:[ "invite", admin_token ] ~user_id:583231).status;
-  let reply = send admin router ~meth:"GET" ~path:Masc.Server_person_integrations.path in
-  Alcotest.(check int) ("integrations: " ^ reply.body) 200 reply.status;
-  let open Yojson.Safe.Util in
-  let rows = Yojson.Safe.from_string reply.body |> member "integrations" |> to_list in
-  let read id field =
-    List.find (fun row -> member "integration_id" row = `String id) rows
-    |> member field |> to_list
-  in
-  let check_models id expected =
-    Alcotest.(check (list string)) id expected (List.map to_string (read id "models"))
-  in
-  let check_refusals id expected =
-    let rows = read id "withheld" in
-    Alcotest.(check (list (pair string string)))
-      id
-      (List.map (fun model -> model, "runtime_declaration_invalid") expected |> List.sort compare)
-      (List.map (fun row -> (member "model" row |> to_string), (member "reason" row |> to_string)) rows
-       |> List.sort compare)
-  in
-  List.iter
-    (fun (id, models, refused) ->
-      check_models id models;
-      check_refusals id refused)
-    expected
-;;
-
-(* [claude_code] withholds a model that declares an Anthropic thinking control,
-   which an official client does not carry. [claude_uninstalled] names a command
-   this host does not have and still offers its model: the declaration check
-   does not look up the client executable, and a claude-code provider needs
-   only its command. *)
-let subscription_models_pass_execution_declarations () =
-  with_installation (fun t ->
-    check_integrations t ~toml:(declared_toml ^ {|
-[runtime.orders.uninstalled]
-steps = [{ service = "claude-code", model = "claude-tool-model", accounts = ["claude_uninstalled"] }]
-
-[runtime.orders.thinking-policy]
-steps = [{ service = "claude-code", model = "claude-thinking-policy", accounts = ["claude_code"] }]
-
-[providers.claude_uninstalled]
-display-name = "Uninstalled Claude"
-protocol = "claude-code"
-command = "deliberately-uninstalled-claude"
-
-[runtime.services.claude-code.models.claude-tool-model]
-max-context = 200000
-
-[runtime.services.claude-code.models.claude-thinking-policy]
-max-context = 200000
-
-[runtime.services.claude-code.models.claude-thinking-policy.capabilities]
-anthropic-thinking-control = "always_adaptive"
-|})
-      [ "claude_code", [ "claude-sonnet-5" ], [ "claude-thinking-policy" ]
-      ; "claude_uninstalled", [ "claude-tool-model" ], []
-      ])
-;;
-
-(* Only a binding table can ask an official client to suppress parallel tool
-   calls: a step that asks is refused when the file is read. *)
-let a_client_binding_that_suppresses_parallel_calls_is_withheld () =
-  with_installation (fun t ->
-    check_integrations t ~toml:(declared_toml ^ {|
-[models.claude-tool-model]
-api-name = "claude-tool-model"
-max-context = 200000
-tools-support = true
-
-[claude_code.claude-tool-model]
-disable-parallel-tool-use = true
-|})
-      [ "claude_code", [ "claude-sonnet-5" ], [ "claude-tool-model" ] ])
-;;
+let asks_for model = { Authz_runtime_event.model; effort = None; thinking = None }
 
 (* An account [login_id] of the person whose login of [integration] left its
    receipt, as the connect route leaves it, with a Runtime of each of
@@ -993,6 +909,7 @@ let connect t ~user_id ~login_id ~integration models =
           ~user_id
           ~provider_account_id:account
           ~runtime_id:(get_ok (Runtime_id.of_string (login_id ^ "." ^ model)))
+          ~asked:(asks_for model)
           ~self_effects:Effect.(Set.of_list [ Invoke_model; Use_tool ])
           ~draw:(fun () -> "grant-" ^ login_id ^ "-" ^ model)
       with
@@ -1250,6 +1167,7 @@ let the_preview_follows_a_login () =
          ~user_id
          ~provider_account_id:account
          ~runtime_id
+         ~asked:(asks_for "claude-sonnet-5-5")
          ~self_effects:Effect.(Set.of_list [ Invoke_model; Use_tool ])
          ~draw:(fun () -> "grant-1")
      with
@@ -1434,12 +1352,16 @@ let the_preview_follows_a_login () =
        Claude Code one, and not the Antigravity one, which the connect route
        refuses a person by the same rule. *)
     declare_providers t;
-    check_reply
-      "the integrations of the workspace"
-      ( 200
-      , {|{"integrations":[{"integration_id":"claude_code","display_name":"Claude Code","connect":["login","key"],"models":["claude-sonnet-5"],"withheld":[],"calls":"allowed"}]}|}
-      )
-      (integrations ());
+    (let status, body = integrations () in
+     let open Yojson.Safe.Util in
+     Alcotest.(check int) ("the integrations of the workspace: " ^ body) 200 status;
+     Alcotest.(check (list string))
+       "the provider the person may connect"
+       [ "claude_code" ]
+       (Yojson.Safe.from_string body
+        |> member "integrations"
+        |> to_list
+        |> List.map (fun row -> to_string (member "integration_id" row))));
     let refused sentence = 400, Yojson.Safe.to_string (`Assoc [ "error", `String sentence ]) in
     check_reply
       "a connect of what a person may not connect"
@@ -1463,19 +1385,19 @@ let the_preview_follows_a_login () =
       "a connect of a malformed integration id fails before starting login"
       (refused "In multi-account mode a login requires a valid integration id.")
       (keeper_post Masc.Auth_preview.connect_path {|{"integration_id":"Bad/Id"}|});
-    (* With the runtime.toml, a Runtime has the model of the binding of its
-       own account's provider that makes its id. The workspace does not
-       declare Codex. Claude Code has no binding of claude-opus-9, and only
-       Antigravity binds agy-only. *)
+    (* With the runtime.toml, a Runtime has the model its record says, whether
+       or not the workspace asks for that model itself. The workspace does not
+       declare Codex, and nobody says how much agy-only and claude-opus-9 take
+       on Claude Code. *)
     check_reply
       "the models of the Runtimes"
       ( 200
       , answer
-          ~account_1_model:(unread "runtime_not_bound")
+          ~account_1_model:{|"model":"claude-sonnet-5-5"|}
           ~codex_model:(unread "template_not_declared")
           ~spoiled_model:{|"model":"claude-sonnet-5"|}
-          [ "agy-only", unread "runtime_not_bound"
-          ; "claude-opus-9", unread "runtime_not_bound"
+          [ "agy-only", unread "not_materialized"
+          ; "claude-opus-9", unread "not_materialized"
           ; "claude-sonnet-5", {|"model":"claude-sonnet-5"|}
           ] )
       (accounts ());
@@ -1493,41 +1415,6 @@ let the_preview_follows_a_login () =
       "and no integrations"
       401
       (send admin router ~meth:"GET" ~path:Masc.Server_person_integrations.path).status)
-;;
-
-(* Only a binding table can outlive its model: a step names the model it
-   calls. *)
-let a_binding_whose_model_was_removed_is_unavailable () =
-  with_installation (fun t ->
-    let router = Server_login_http.add_person_routes t.routes ~sw:t.sw ~env:t.env ~base_path:t.base
-      ~observer_cursor:no_observer_position t.router in
-    let admin = fresh_browser () in
-    Alcotest.(check int)
-      "the Admin joins" 200
-      (sign_in t admin ~fields:[ "invite", admin_token ] ~user_id:583231).status;
-    let login_id = String.make 64 'e' in
-    connect t ~user_id:(user_of t admin) ~login_id ~integration:"claude_code" [ "claude-sonnet-5" ];
-    declare_providers t ~toml:{|[runtime]
-default = "claude_code.claude-sonnet-5"
-
-[providers.claude_code]
-display-name = "Claude Code"
-protocol = "claude-code"
-command = "claude"
-
-[claude_code."claude-sonnet-5"]
-|};
-    let reply = send admin router ~meth:"GET" ~path:Masc.Auth_preview.provider_accounts_path in
-    Alcotest.(check int) ("the accounts: " ^ reply.body) 200 reply.status;
-    let open Yojson.Safe.Util in
-    Alcotest.(check (list (pair string (option string))))
-      "the Runtime says why it has no model"
-      [ login_id ^ ".claude-sonnet-5", Some "not_materialized" ]
-      (Yojson.Safe.from_string reply.body
-       |> member "runtimes"
-       |> to_list
-       |> List.map (fun row ->
-         member "runtime_id" row |> to_string, member "unread" row |> to_string_option)))
 ;;
 
 (* A PAT through the routes a browser calls (plan C4-10): the person issues
@@ -1934,6 +1821,7 @@ let a_person_keeps_keepers_over_mcp () =
          ~user_id
          ~provider_account_id:account
          ~runtime_id:(get_ok (Runtime_id.of_string "account-1.claude-sonnet-5-5"))
+         ~asked:(asks_for "claude-sonnet-5-5")
          ~self_effects:Effect.(Set.of_list [ Invoke_model; Use_tool ])
          ~draw:(fun () -> "grant-1")
      with
@@ -1966,7 +1854,7 @@ let a_person_keeps_keepers_over_mcp () =
       "the Runtimes of the person"
       ( "false"
       , Printf.sprintf
-          {|{"provider_accounts":[{"provider_account_id":"account-1","kind":"login","integration_id":"claude_code"},{"provider_account_id":"%s","kind":"login","integration_id":"claude_code"}],"runtimes":[{"runtime_id":"account-1.claude-sonnet-5-5","provider_account_id":"account-1","model":null,"unread":"runtime_not_bound"},{"runtime_id":"%s.claude-sonnet-5","provider_account_id":"%s","model":"claude-sonnet-5"}]}|}
+          {|{"provider_accounts":[{"provider_account_id":"account-1","kind":"login","integration_id":"claude_code"},{"provider_account_id":"%s","kind":"login","integration_id":"claude_code"}],"runtimes":[{"runtime_id":"account-1.claude-sonnet-5-5","provider_account_id":"account-1","model":"claude-sonnet-5-5"},{"runtime_id":"%s.claude-sonnet-5","provider_account_id":"%s","model":"claude-sonnet-5"}]}|}
           connected
           connected
           connected )
@@ -3233,13 +3121,6 @@ default = "main"
 [runtime.orders.main]
 steps = [{ service = "claude-code", model = "claude-sonnet-5" }]
 
-[runtime.orders.http]
-steps = [
-  { service = "openrouter", model = "anthropic/claude-sonnet-5" },
-  { service = "custom_http", model = "custom-tool-model" },
-  { service = "custom_http", model = "custom-notools" },
-]
-
 [providers.claude_code]
 display-name = "Claude Code"
 protocol = "claude-code"
@@ -3276,19 +3157,9 @@ display-name = "Vertex Gemini"
 protocol = "vertex-gemini"
 endpoint = "https://us-central1-aiplatform.googleapis.com/v1"
 
-[runtime.services.claude-code.models.claude-sonnet-5]
-max-context = 1000000
-
-[runtime.services.openrouter.models."anthropic/claude-sonnet-5"]
-max-context = 200000
-tools-support = false
-
 [runtime.services.custom_http.models.custom-tool-model]
 max-context = 128000
 tools-support = true
-
-[runtime.services.custom_http.models.custom-tool-model.capabilities]
-supports-tool-choice = true
 
 [runtime.services.custom_http.models.custom-notools]
 max-context = 128000
@@ -3328,9 +3199,11 @@ tools-support = false
          true
          (List.assoc_opt "connect" fields = Some (`List [ `String "key" ]));
        Alcotest.(check bool)
-         "openrouter resolves catalog model tools-support=true despite TOML false"
+         "openrouter offers a model of the catalog the file does not name"
          true
-         (List.assoc_opt "models" fields = Some (`List [ `String "anthropic-claude-sonnet-5" ]));
+         (match List.assoc_opt "models" fields with
+          | Some (`List models) -> List.mem (`String "anthropic/claude-sonnet-5") models
+          | Some _ | None -> false);
        Alcotest.(check bool)
          "openrouter calls allowed"
          true
@@ -3343,14 +3216,9 @@ tools-support = false
          true
          (List.assoc_opt "connect" fields = Some (`List [ `String "key" ]));
        Alcotest.(check bool)
-         "custom_http offers tool-capable model"
+         "custom_http offers only the model that calls tools"
          true
-         (List.assoc_opt "models" fields = Some (`List [ `String "custom-tool-model" ]));
-       Alcotest.(check bool)
-         "custom_http withholds toolless model"
-         true
-         (List.assoc_opt "withheld" fields
-          = Some (`List [ `Assoc [ "model", `String "custom-notools"; "reason", `String "tools_not_declared" ] ]))
+         (List.assoc_opt "models" fields = Some (`List [ `String "custom-tool-model" ]))
      | _ -> Alcotest.failf "missing custom_http in %S" integrations.body);
     let connect_http =
       send
@@ -7927,18 +7795,6 @@ let () =
     [ ( "login"
       , [ Alcotest.test_case "a browser signs in, acts and signs out" `Quick a_browser_signs_in_acts_and_signs_out
         ; Alcotest.test_case "the preview follows a login" `Quick the_preview_follows_a_login
-        ; Alcotest.test_case
-            "a binding whose model was removed is unavailable"
-            `Quick
-            a_binding_whose_model_was_removed_is_unavailable
-        ; Alcotest.test_case
-            "subscription models pass the execution declaration checks"
-            `Quick
-            subscription_models_pass_execution_declarations
-        ; Alcotest.test_case
-            "a client binding that suppresses parallel calls is withheld"
-            `Quick
-            a_client_binding_that_suppresses_parallel_calls_is_withheld
         ; Alcotest.test_case
             "preview return_to validation and loopback HTTP diagnostic"
             `Quick

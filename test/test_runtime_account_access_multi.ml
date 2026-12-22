@@ -51,6 +51,8 @@ type person =
   ; home : string  (** The Claude Code home of [account], as the layout spells it. *)
   }
 
+let asks model = { Authz_runtime_event.model; effort = None; thinking = None }
+
 (* A Runtime of the person on [account] and a Keeper on that Runtime, each
    through its writer. *)
 let runtime_and_keeper zone ~user_id ~account ~name =
@@ -61,6 +63,7 @@ let runtime_and_keeper zone ~user_id ~account ~name =
        ~user_id
        ~provider_account_id:account
        ~runtime_id:runtime
+       ~asked:(asks "model")
        ~self_effects:Effect.(Set.of_list [ Read_state; Invoke_model; Use_tool ])
        ~draw:(fun () -> "grant-" ^ name)
    with
@@ -1344,7 +1347,8 @@ let test_multi_account () =
           Alcotest.(check bool) "operator at capture" true
             (Access.authorize_native_for_account account Runtime_native_tools.Native_read = Ok ());
           (match Authz_runtime.make zone ~user_id:alice.user_id ~provider_account_id:alice.account
-                   ~runtime_id ~self_effects:Effect.(Set.of_list [Read_state; Invoke_model; Use_tool])
+                   ~runtime_id ~asked:(asks "model")
+                   ~self_effects:Effect.(Set.of_list [Read_state; Invoke_model; Use_tool])
                    ~draw:(fun () -> "grant-later-private") with
            | Ok _ -> ()
            | Error error -> Alcotest.fail (Authz_runtime.error_detail error));
@@ -1649,7 +1653,7 @@ let test_multi_account () =
         allowed "a turn on an account no purge names" (turn erin ()) erin_account;
         allowed "the own account no purge names" (own erin ()) erin_account;
         (* RFC §3.4: credential-free person seals ([seal_person] /
-           [Runtime_account_runtime.of_person_template]) carry no key or env
+           [Runtime_person_template.of_person_template]) carry no key or env
            at table-build time; [authorize] resolves namespace, home,
            integration, and current-generation key on demand. *)
         let grace = person zone ~base_path ~name:"grace" ~hex:'9' in
@@ -1757,7 +1761,7 @@ streaming = true
              ~provider_id:(Provider_account_id.to_string frank_key.account)
              ~account_home:(Some frank_key.home)
              ~account:(Runtime_account_runtime.Key { key_file = key_of_frank })
-             ~binding:(Runtime_account_runtime.Model "sonnet")
+             (asks "sonnet")
          with
          | Error error ->
            Alcotest.failf
@@ -1798,16 +1802,17 @@ streaming = true
             in
             let runtime =
               match
-                Runtime_account_runtime.of_person_template
+                Runtime_person_template.of_person_template
                   template_cfg
                   ~template:"claude_code"
                   ~provider_account_id:grace_key.account
                   ~integration_id:claude_integration
                   ~account_home:(Some grace_key.home)
-                  ~binding:(Runtime_account_runtime.Model "sonnet")
+                  ~runtime_id:grace_key.runtime
+                  (asks "sonnet")
               with
               | Ok rt -> rt
-              | Error error -> Alcotest.fail (Runtime_account_runtime.error_to_string error)
+              | Error error -> Alcotest.fail (Runtime_person_template.error_to_string error)
             in
             sealed, runtime)
         in
@@ -1881,18 +1886,19 @@ streaming = true
                  key it was, so [record] could not refuse it. *)
               let person_http account =
                 match
-                  Runtime_account_runtime.of_person_template
+                  Runtime_person_template.of_person_template
                     template_cfg
                     ~template:"local"
                     ~provider_account_id:account
                     ~integration_id:claude_integration
                     ~account_home:None
-                    ~binding:(Runtime_account_runtime.Model "sonnet")
+                    ~runtime_id:grace_key.runtime
+                    (asks "sonnet")
                 with
                 | Ok rt -> Runtime_instance.quota_scope_of_runtime rt
                 | Error error ->
                   Alcotest.failf "person HTTP runtime from the template: %s"
-                    (Runtime_account_runtime.error_to_string error)
+                    (Runtime_person_template.error_to_string error)
               in
               let person_scope = person_http grace_key.account in
               (match Runtime_quota_window.owner person_scope with
@@ -1954,13 +1960,14 @@ streaming = true
                | Runtime_account_call.Account_busy _ -> Alcotest.fail "fixture could not hold Grace's account");
               attempt ~on_busy:(fun _ -> Alcotest.fail "released account still busy") (fun () -> ())));
         (match
-           Runtime_account_runtime.of_person_template
+           Runtime_person_template.of_person_template
              template_cfg
              ~template:"claude_code"
              ~provider_account_id:grace_key.account
              ~integration_id:claude_integration
              ~account_home:None
-             ~binding:(Runtime_account_runtime.Model "sonnet")
+             ~runtime_id:grace_key.runtime
+             (asks "sonnet")
          with
          | Ok (_ : Runtime_instance.t) ->
            Alcotest.fail "of_person_template must refuse official CLI binding with account_home=None"
@@ -2147,13 +2154,14 @@ streaming = true
         (* Codex person seal captures login when clean, refuses config.toml env_key. *)
         let sealed_grace_codex =
           match
-            Runtime_account_runtime.of_person_template
+            Runtime_person_template.of_person_template
               template_cfg
               ~template:"codex"
               ~provider_account_id:grace_codex.account
               ~integration_id:codex_integration
               ~account_home:(Some grace_codex.home)
-              ~binding:(Runtime_account_runtime.Model "codex")
+              ~runtime_id:grace_codex.runtime
+              (asks "codex")
           with
           | Ok rt ->
             (match rt.Runtime_instance.execution with
@@ -2162,7 +2170,7 @@ streaming = true
              | Runtime_execution.Claude_code _
              | Runtime_execution.Acp _ ->
                Alcotest.fail "expected Codex_app_server execution")
-          | Error error -> Alcotest.fail (Runtime_account_runtime.error_to_string error)
+          | Error error -> Alcotest.fail (Runtime_person_template.error_to_string error)
         in
         (match Access.authorize (turn grace_codex ()) sealed_grace_codex with
          | Ok _ -> ()
@@ -2463,16 +2471,17 @@ supports-tool-choice = true
           let operator_integration = get (Integration_id.of_string "operator") in
           let person_runtime =
             match
-              Runtime_account_runtime.of_person_template
+              Runtime_person_template.of_person_template
                 http_config
                 ~template:"operator_api"
                 ~provider_account_id:frank_key.account
                 ~integration_id:operator_integration
                 ~account_home:None
-                ~binding:(Runtime_account_runtime.Model "first")
+                ~runtime_id:frank_key.runtime
+                (asks "first")
             with
             | Ok rt -> rt
-            | Error err -> Alcotest.fail (Runtime_account_runtime.error_to_string err)
+            | Error err -> Alcotest.fail (Runtime_person_template.error_to_string err)
           in
           let verify_op =
             Runtime_verification.verify_as_command

@@ -105,6 +105,7 @@ let setup_person zone ~name ~hex =
        ~user_id
        ~provider_account_id:account
        ~runtime_id
+       ~asked:{ Authz_runtime_event.model = "claude-sonnet-5"; effort = None; thinking = None }
        ~self_effects:Effect.(Set.of_list [ Read_state; Invoke_model; Use_tool ])
        ~draw:(fun () -> "grant-" ^ name)
    with
@@ -1104,6 +1105,7 @@ let test_a2_2_person_turn_seams () =
                      ~user_id:alice.user_id
                      ~provider_account_id:acct
                      ~runtime_id:rt_id
+                     ~asked:{ Authz_runtime_event.model = "first-model"; effort = None; thinking = None }
                      ~self_effects:Effect.(Set.of_list [ Read_state; Invoke_model; Use_tool ])
                      ~draw:(fun () -> "grant-" ^ acct_name)
                  with

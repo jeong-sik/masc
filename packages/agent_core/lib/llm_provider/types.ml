@@ -1073,8 +1073,6 @@ let output_token_receipt_to_yojson = Output_token_wire_internal.receipt_to_yojso
 let output_token_receipt_of_yojson = Output_token_wire_internal.receipt_of_yojson
 let equal_output_token_receipt = Output_token_wire_internal.equal_receipt
 
-(** Per-call inference telemetry.
-    Parsed from the raw API response; never computed by downstream. *)
 (** Native Responses output-item boundaries, referencing the existing content
     partition rather than copying provider payloads. No phase belongs to the
     flattened canonical assistant message. *)
@@ -1535,6 +1533,18 @@ let reported_model_id (response : api_response) =
   match Option.bind response.telemetry (fun telemetry -> telemetry.reported_model) with
   | Some (Provider_reported_model id) when String.trim id <> "" -> Some id
   | Some (Provider_reported_model _ | Provider_model_not_reported) | None -> None
+;;
+
+let reported_tokens (resp : api_response) =
+  let valid = function Some n when n >= 0 -> Some n | Some _ | None -> None in
+  let counts input output =
+    { reported_input_tokens = valid input; reported_output_tokens = valid output }
+  in
+  match resp.telemetry, resp.usage with
+  | Some { reported_token_usage = Some reported; _ }, _ ->
+    counts reported.reported_input_tokens reported.reported_output_tokens
+  | _, Some usage -> counts (Some usage.input_tokens) (Some usage.output_tokens)
+  | _, None -> counts None None
 ;;
 
 let reported_cache_creation_input_tokens (resp : api_response) =

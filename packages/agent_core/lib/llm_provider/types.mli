@@ -1095,6 +1095,11 @@ val reported_model_id : api_response -> string option
 (** The model named by this response's provider. [api_response.model] can
     be the configured fallback when the provider reported no identity. *)
 
+val reported_tokens : api_response -> reported_token_usage
+(** Nonnegative input and output observations, independently. A decoder's
+    capture takes precedence even when it recorded neither direction. For
+    transports without a capture, a typed [api_usage] supplies both counts. *)
+
 val reported_cache_creation_input_tokens : api_response -> int option
 (** Return the wire-reported [cache_creation_input_tokens] when usage was
     reported: [None] if usage is absent or the wire parser recorded no

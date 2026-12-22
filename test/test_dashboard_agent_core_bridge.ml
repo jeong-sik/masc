@@ -264,6 +264,50 @@ let test_clear_provider () =
 
 (* --- AGENT_CORE response projection --- *)
 
+let observed_sample ?usage ?cache_read ?timings input output =
+  let telemetry : Agent_core.Types.inference_telemetry =
+    { (make_telemetry ?timings ()) with
+      reported_token_usage = Some
+        { reported_input_tokens = input; reported_output_tokens = output }
+    ; reported_cache_usage = Some
+        { cache_creation_input_tokens = None; cache_read_input_tokens = cache_read }
+    }
+  in
+  DOB.sample_of_response ~provider_id:"provider" ~model_id:"model" ~status:DOB.Success
+    (make_response ?usage ~telemetry ())
+;;
+
+let test_partial_usage () =
+  let usage = make_usage ~input:0 ~output:0 () in
+  let sample = observed_sample ~usage (Some 0) None in
+  Alcotest.(check (option int)) "measured input zero" (Some 0) sample.input_tokens;
+  Alcotest.(check (option int)) "omitted output" None sample.output_tokens;
+  Alcotest.(check (option (float 0.))) "no derived rate" None sample.throughput_tokens_per_s;
+  Alcotest.(check bool) "JSON null" true
+    (DOB.sample_to_yojson sample |> Json.member "output_tokens" = `Null);
+  let invalid = observed_sample ~usage (Some (-1)) (Some 9) in
+  Alcotest.(check (option int)) "invalid input" None invalid.input_tokens;
+  Alcotest.(check (option int)) "other direction survives" (Some 9) invalid.output_tokens
+;;
+
+let test_wire_zero_without_compatibility_usage () =
+  let sample = observed_sample (Some 0) (Some 0) in
+  Alcotest.(check bool) "all-zero wire is reported" true sample.usage_reported;
+  Alcotest.(check (option int)) "Ollama input" (Some 0) sample.input_tokens;
+  Alcotest.(check (option int)) "Ollama output" (Some 0) sample.output_tokens
+;;
+
+let test_cache_observation () =
+  let read ?cache_read () =
+    let usage = make_usage ~input:0 ~output:0 () in
+    (observed_sample ~usage ?cache_read None None).cache_hit
+  in
+  Alcotest.(check (option bool)) "no cache field" None (read ());
+  Alcotest.(check (option bool)) "invalid cache count" None (read ~cache_read:(-1) ());
+  Alcotest.(check (option bool)) "observed miss" (Some false) (read ~cache_read:0 ());
+  Alcotest.(check (option bool)) "observed hit" (Some true) (read ~cache_read:1 ())
+;;
+
 let test_sample_of_response_uses_usage_and_native_telemetry () =
   let usage = make_usage ~input:11 ~output:5 ~cache_read:7 ~cost:0.12 () in
   let timings : Agent_core.Types.inference_timings =
@@ -573,7 +617,10 @@ let () =
       , [ Alcotest.test_case "clear provider" `Quick test_clear_provider
         ] )
     ; ( "agent_core_response"
-      , [ Alcotest.test_case
+      , [ Alcotest.test_case "independent token directions" `Quick test_partial_usage
+        ; Alcotest.test_case "wire zero without usage" `Quick test_wire_zero_without_compatibility_usage
+        ; Alcotest.test_case "cache evidence" `Quick test_cache_observation
+        ; Alcotest.test_case
             "usage + native telemetry"
             `Quick
             test_sample_of_response_uses_usage_and_native_telemetry

@@ -28,10 +28,6 @@ transactions. An end-to-end property needs a theorem relating those values.
 
 | Decision suites | Witness | Product boundary |
 | --- | --- | --- |
-| `keeper_knowledge`, `goal_phase` | [goal_reopened](keeper_knowledge/Composition.v) | The host reads the committed Goal phase. An active item returns on reopen in the same store when the turn names that Goal, the audience can hear it and the bound items fit. |
-| `keeper_knowledge`, `task_lifecycle` | [task_verdict, agent_cancel and operator_cancel](keeper_knowledge/Composition.v) | With the matching Task as source, an accepted approval or cancellation excludes an item even from ranked search. A rejection preserves its active status. |
-| `keeper_knowledge`, `goal_phase` | [goal_answer](keeper_knowledge/Composition.v) | With one valid store and one source snapshot, a closed Goal can receive no new active item in a whole answer. |
-| `keeper_knowledge`, `task_lifecycle` | [approved_answer and cancelled_answer](keeper_knowledge/Composition.v) | The same write condition applies to a Task after approval or cancellation. |
 | `goal_phase`, `task_lifecycle` | [Membership.serialized_attachment](task_lifecycle/Composition.v) | Read the Goal, then the Task, then the index. Each lease must remain valid from its own read until publication. |
 | `sandbox_profile`, `task_lifecycle` | [Capture.approved_producer](task_lifecycle/Composition.v) | Approval of the matching submission retains the producer and verification ID. The evidence tree is resolved again for review. |
 | `tool_dispatch`, `task_lifecycle`, `sandbox_profile` | [SubmittedArtifact.projection](tool_dispatch/Composition.v) | Registered MCP dispatch passes the selected Task and the producer of its submission to review. A note cannot supply that producer. |

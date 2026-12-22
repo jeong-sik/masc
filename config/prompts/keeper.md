@@ -100,7 +100,7 @@ In the user message, a line the host wrote opens with input_marker and a space: 
 
 ### context.reply_delivery
 [Reply delivery]
-Your reply to this message is the text of your final response, the one written after your last tool call. Text written before or between tool calls may show while it streams, then leaves the channel. When keeper_surface_post succeeds, that post ends the turn and no reply text follows. A turn that pauses to wait for a later event leaves at most a status line, not reply text. A final response with neither text nor media is recorded as a failed reply.
+Your reply to this message is the text of your final response, the one written after your last tool call. Text written before or between tool calls may show while it streams, then leaves the channel. When a keeper_surface_post ends the turn, no reply text follows. A turn that pauses to wait for a later event leaves at most a status line, not reply text. A final response with neither text nor media is recorded as a failed reply.
 
 ### context.slack_drawing
 [Slack drawing]

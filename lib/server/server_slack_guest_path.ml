@@ -26,7 +26,7 @@ let follow ~config ~keeper_name ~arrived =
     No_guest_path (shut_detail ~what:"a Slack guest wrote" ~jack:"out.guest_message" shut))
 ;;
 
-let open_turn ~config ~keeper_name ~(chat_writer : Keeper_turn_principal.chat_writer)
+let open_turn ~config ~keeper_name ~(chat_writer : Keeper_chat_writer.t)
     ~pending_continuation members =
   match chat_writer with
   | Slack_turn_admission_laws.Allowed (_ : Authz_types.User_id.t)
@@ -50,7 +50,7 @@ let open_turn ~config ~keeper_name ~(chat_writer : Keeper_turn_principal.chat_wr
 (* Whether whoever wrote may hear the Keeper now. One read of the grants
    answers for the moment it is made, so it is asked right before a send. *)
 let standing ~keeper_name route : Patchbay_runtime.guest_standing =
-  match Keeper_turn_principal.chat_writer ~keeper_name (Some route) with
+  match Keeper_chat_writer.of_route ~keeper_name (Some route) with
   | Slack_turn_admission_laws.Guest
   | Slack_turn_admission_laws.Allowed (_ : Authz_types.User_id.t) -> Guest_let_in
   | Slack_turn_admission_laws.Zone_unreadable -> Guest_unread
@@ -101,7 +101,7 @@ let held_detail = function
 ;;
 
 let release_answer ~ground ~config ~keeper_name
-    ~(chat_writer : Keeper_turn_principal.chat_writer) ~operation_id ~guest_message ~route
+    ~(chat_writer : Keeper_chat_writer.t) ~operation_id ~guest_message ~route
     ~tell =
   match chat_writer with
   | Slack_turn_admission_laws.Allowed (_ : Authz_types.User_id.t)

@@ -498,7 +498,7 @@ let channel_after_answer ~base_path ~keeper_name ~ask_id =
   match List.filter (fun (_, (payload : Keeper_event_queue.ask_answered)) ->
       String.equal payload.ask_id ask_id) (pending_asks ~base_path ~keeper_name) with
   | [ source, _ ] ->
-    Keeper_unified_turn.continuation_channel_of_wake (Keeper_registry.Woken [ source.payload ])
+    Keeper_unified_turn.continuation_channel_of_wake ~keeper_name (Keeper_registry.Woken [ source.payload ])
   | _ -> fail "the recorded answer has no single pointer"
 ;;
 
@@ -527,7 +527,9 @@ let test_an_answer_returns_to_the_slack_conversation_that_asked () =
       (Keeper_continuation_channel.same_route channel thread);
     check bool "and hears how to post there" true
       (String_util.contains_substring
-         (Keeper_wake_reply_delivery.render ~origin_channel:(Some channel))
+         (Keeper_wake_reply_delivery.render
+            ~origin_channel:
+              (Some (Keeper_wake_reply_delivery.origin ~keeper_name:"alpha" channel)))
          "keeper_surface_post with surface slack")
 ;;
 
@@ -722,7 +724,9 @@ let test_an_answer_returns_to_the_discord_conversation_that_asked () =
       (Keeper_continuation_channel.same_route channel conversation);
     check bool "and hears how to post there" true
       (String_util.contains_substring
-         (Keeper_wake_reply_delivery.render ~origin_channel:(Some channel))
+         (Keeper_wake_reply_delivery.render
+            ~origin_channel:
+              (Some (Keeper_wake_reply_delivery.origin ~keeper_name:"alpha" channel)))
          "keeper_surface_post with surface discord")
 ;;
 

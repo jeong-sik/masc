@@ -273,7 +273,7 @@ val run_turn
   -> ?event_bus:Agent_core.Event_bus.t
   -> ?trace_link:string * string
   -> ?continuation_channel:Keeper_continuation_channel.t
-  -> chat_writer:Keeper_turn_principal.chat_writer Lazy.t
+  -> chat_writer:Keeper_chat_writer.t Lazy.t
        (** Who wrote the turn's chat message, judged once: the value the
            server read when it prepared a direct turn's input, or a read of
            [continuation_channel] the turn forces at most once. The turn
@@ -304,7 +304,7 @@ val resolve_turn_walk_owner
   -> turn_kind:Turn_record.turn_kind
   -> wake_reason:Keeper_registry.wake_reason option
   -> person_caller:Keeper_chat_operation_payload.person_caller option
-  -> chat_writer:Keeper_turn_principal.chat_writer Lazy.t
+  -> chat_writer:Keeper_chat_writer.t Lazy.t
   -> (Keeper_turn_driver.walk_owner, Agent_core.Error.t) result
 (** Resolves the typed turn walk owner and channel in single-user or
     multi-account mode. Disallowed channels and missing/mismatched person

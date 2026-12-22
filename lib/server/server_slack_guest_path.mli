@@ -18,7 +18,7 @@ type refusal =
 val open_turn :
   config:Workspace.config ->
   keeper_name:string ->
-  chat_writer:Keeper_turn_principal.chat_writer ->
+  chat_writer:Keeper_chat_writer.t ->
   pending_continuation:
     (unit -> (Keeper_direct_gate_continuation.pending option, string) result) ->
   Keeper_chat_operation.t list ->
@@ -41,7 +41,7 @@ val release_answer :
   ground:(unit -> (Patchbay_walk_host.ground, string) result) ->
   config:Workspace.config ->
   keeper_name:string ->
-  chat_writer:Keeper_turn_principal.chat_writer ->
+  chat_writer:Keeper_chat_writer.t ->
   operation_id:string ->
   guest_message:string ->
   route:Keeper_continuation_channel.t ->

@@ -2,46 +2,6 @@ module Laws = Outside_text_laws
 
 type principal = Outside_text_writer.principal
 
-let slack_route_decision ~keeper_name (route : Keeper_continuation_channel.t option) =
-  match route with
-  | Some
-      (Keeper_continuation_channel.Slack
-         { sender_team_id; user_id; team_id; channel_id; direct_messages_team_id; _ }) ->
-    let place =
-      match direct_messages_team_id with
-      | Some (_ : string) -> Slack_sender_access.Direct_message
-      | None -> Slack_sender_access.Channel { team_id; channel_id }
-    in
-    Some
-      (Slack_sender_access.decide
-         (Runtime_account_access.keeper_access_environment ())
-         ~keeper:keeper_name ~sender_team_id ~sender_user_id:user_id ~place)
-  | Some
-      ( Keeper_continuation_channel.Dashboard _ | Keeper_continuation_channel.Discord _
-      | Keeper_continuation_channel.Telegram _ | Keeper_continuation_channel.Imessage _
-      | Keeper_continuation_channel.Gate _ | Keeper_continuation_channel.Keeper _
-      | Keeper_continuation_channel.Unrouted _ )
-  | None -> None
-;;
-
-type chat_writer = Authz_types.User_id.t Slack_turn_admission_laws.writer
-
-let chat_writer ~keeper_name route : chat_writer =
-  match slack_route_decision ~keeper_name route with
-  | None -> Slack_turn_admission_laws.Not_slack
-  | Some (Slack_sender_access.Linked_and_allowed person) -> Slack_turn_admission_laws.Allowed person
-  | Some (Slack_sender_access.Guest { grant = _; linked = _ }) -> Slack_turn_admission_laws.Guest
-  | Some
-      ( Slack_sender_access.Not_linked
-      | Slack_sender_access.Linked_not_allowed (_ : Slack_sender_access.refusal)
-      | Slack_sender_access.Guest_refused { linked = _; refusal = _ } ) ->
-    Slack_turn_admission_laws.Refused
-  | Some (Slack_sender_access.Zone_uncertain (_ : Authz_zone.uncertain)) ->
-    Slack_turn_admission_laws.Zone_unreadable
-  | Some Slack_sender_access.Links_not_in_force -> Slack_turn_admission_laws.Links_off
-  | Some Slack_sender_access.No_access_environment -> Slack_turn_admission_laws.No_environment
-;;
-
 let speaker ~(walk_owner : Keeper_turn_driver.walk_owner)
     ~(input_speaker : Keeper_input_speaker.t) ~dashboard_sender ~accounts_off ~channel_person
   : Authz_types.User_id.t Laws.speaker

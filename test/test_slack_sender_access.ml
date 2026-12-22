@@ -403,7 +403,7 @@ let turn_owner ?route keeper =
     Keeper_agent_run.resolve_turn_walk_owner ~keeper_name:keeper
       ~turn_kind:Turn_record.Direct ~wake_reason:(Some Keeper_registry.Chat_request)
       ~person_caller:None
-      ~chat_writer:(lazy (Keeper_turn_principal.chat_writer ~keeper_name:keeper route))
+      ~chat_writer:(lazy (Keeper_chat_writer.of_route ~keeper_name:keeper route))
   with
   | Ok (Keeper_turn_driver.Person_keeper_turn { owner; _ }) ->
     "person " ^ Authz_types.User_id.to_string owner
@@ -547,7 +547,7 @@ let a_guest_s_messages_share_a_turn_and_the_owner_s_do_not () =
       | Error detail -> failf "an unreadable source: %s" detail
       | Ok source ->
         (match
-           Keeper_turn_principal.chat_writer ~keeper_name:operator_keeper
+           Keeper_chat_writer.of_route ~keeper_name:operator_keeper
              (Some source.continuation_channel)
          with
          | Slack_turn_admission_laws.Guest -> "guest"
@@ -1059,7 +1059,7 @@ let the_speaker_decides_the_principal () =
 ;;
 
 let turn_principal ?resumes ?dashboard_sender ~route ~input_speaker keeper =
-  let chat_writer = lazy (Keeper_turn_principal.chat_writer ~keeper_name:keeper (Some route)) in
+  let chat_writer = lazy (Keeper_chat_writer.of_route ~keeper_name:keeper (Some route)) in
   match
     Keeper_agent_run.resolve_turn_walk_owner ~keeper_name:keeper ~turn_kind:Turn_record.Direct
       ~wake_reason:(Some Keeper_registry.Chat_request) ~person_caller:None ~chat_writer

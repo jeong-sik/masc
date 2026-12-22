@@ -3,7 +3,7 @@
  *
  * - Read queries travel as `GET /graphql?...` (weak ETag / 304
  *   revalidation via `apiGet` + `BROWSER_REVALIDATED_PATHS`), falling back to
- *   `POST /graphql` (`apiMutate`) only when the encoded URL exceeds 7,500 chars.
+ *   a read-only `POST /graphql` when the encoded URL exceeds GRAPHQL_GET_URL_LIMIT.
  * - A build names the document by id and sends its text when the server
  *   refuses the id (`./graphql-document`).
  * - Pre-boot `503 server_booting` is handled honestly by `core/transport.ts`
@@ -38,7 +38,7 @@ import {
 } from './auth'
 import { GRAPHQL_CLIENT_HEADERS } from './graphql-client'
 import { BUNDLE_HASH, documentIdOf, sendDocument, type GraphqlDocument } from './graphql-document'
-import { apiGet, apiMutate, requestTimeoutError, type ApiError } from './transport'
+import { apiGet, apiMutate, apiReadOnce, requestTimeoutError, type ApiError } from './transport'
 
 /**
  * Maximum encoded GET `/graphql?...` path length before falling back to POST.
@@ -301,33 +301,26 @@ function executeGraphqlOperation(
     const operationName = params.name || undefined
 
     const isQuery = params.operationKind === 'query'
+    const options = { headers: GRAPHQL_CLIENT_HEADERS, signal: controller.signal, timeoutMs, fetchImpl }
     const send = (document: GraphqlDocument) => {
-      const getPath = !isQuery
-        ? null
-        : document.kind === 'id'
+      if (isQuery) {
+        const path = document.kind === 'id'
           ? graphqlGetPath({ documentId: document.documentId }, variables, operationName)
           : buildGraphqlGetPath(document.text, variables, operationName)
-      const resolvedGetLength = getPath !== null ? resolveWorkspaceUrl(getPath).length : Number.POSITIVE_INFINITY
-      const useGet = getPath !== null && resolvedGetLength <= GRAPHQL_GET_URL_LIMIT
-
-      return useGet
-        ? apiGet<unknown>(getPath, {
-            cache: noStore ? 'no-store' : 'no-cache',
-            headers: GRAPHQL_CLIENT_HEADERS,
-            signal: controller.signal,
-            timeoutMs,
-            fetchImpl,
-          })
-        : apiMutate<unknown>(
-            'POST',
-            '/graphql',
-            {
-              ...(document.kind === 'id' ? { documentId: document.documentId } : { query: document.text }),
-              variables,
-              ...(operationName ? { operationName } : {}),
-            },
-            { headers: GRAPHQL_CLIENT_HEADERS, signal: controller.signal, timeoutMs, fetchImpl },
-          )
+        if (resolveWorkspaceUrl(path).length <= GRAPHQL_GET_URL_LIMIT) {
+          return noStore
+            ? apiReadOnce<unknown>({ method: 'GET', path, cache: 'no-store' }, options)
+            : apiGet<unknown>(path, { ...options, cache: 'no-cache' })
+        }
+      }
+      const body = {
+        ...(document.kind === 'id' ? { documentId: document.documentId } : { query: document.text }),
+        variables,
+        ...(operationName ? { operationName } : {}),
+      }
+      return isQuery
+        ? apiReadOnce<unknown>({ method: 'POST', path: '/graphql', body, cache: noStore ? 'no-store' : undefined }, options)
+        : apiMutate<unknown>('POST', '/graphql', body, options)
     }
 
     void sendDocument(documentIdOf(params, BUNDLE_HASH), queryText, send).then(
@@ -414,7 +407,8 @@ export interface FetchRelaySnapshotOptions extends FetchRelayQueryOptions {
   /**
    * The answer stays out of the browser's HTTP cache and the transport's ETag
    * cache, so private rows do not outlive the section that showed them. Only a
-   * snapshot read takes it: it runs on its own Relay environment, so the store
+   * snapshot read takes it. Even with a supplied `environment`, the
+   * snapshot runs on its own Relay environment, so the supplied store
    * does not keep the answer and no read in flight is joined. Without it a GET
    * revalidates with its ETag (`no-cache`).
    */
@@ -451,13 +445,9 @@ export function fetchRelaySnapshot<TQuery extends OperationType>(
   variables: TQuery['variables'],
   opts: FetchRelaySnapshotOptions,
 ): Promise<Result<TQuery['response'], ApiError>> {
-  const { noStore = false, ...queryOpts } = opts
-  return runRelayQuery<TQuery>(
-    query,
-    variables,
-    { ...queryOpts, environment: queryOpts.environment ?? createRelayEnvironment() },
-    noStore,
-  )
+  const { noStore = false, environment, ...rest } = opts
+  const snapshotEnvironment = noStore || !environment ? createRelayEnvironment() : environment
+  return runRelayQuery<TQuery>(query, variables, { ...rest, environment: snapshotEnvironment }, noStore)
 }
 
 /**

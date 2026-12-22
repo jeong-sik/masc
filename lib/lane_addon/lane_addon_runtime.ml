@@ -4,7 +4,7 @@ module Host_progress = Lane_host_progress_laws
 module Lifecycle = Lane_addon_lifecycle
 module String_set = Set.Make (String)
 open Result.Syntax
-type operation = Attach | List_live | Inspect | Observe | Detach | Restart | Retain | Slice | Evidence | Act | Action_status
+type operation = Attach | List_live | Inspect | Inspect_live | Observe | Detach | Restart | Retain | Slice | Evidence | Act | Action_status
 type error =
   | Request_rejected of string
   | Policy_rejected of string
@@ -3970,7 +3970,11 @@ let configuration_json ?(detail = Whole) m ~access =
           |> fun listed -> listed @ unreadable);
         "declarations", `List (reading.snapshot.declarations |> List.filter (fun (d : Lane_addon_config.declaration) -> visible d.id)
           |> List.map declaration)] @ superseded)
-let snapshot m ~access ?instance_id () =
+(* Nearly every retained binding is a detached instance, so a reader that
+   shows only what runs asks for [Live_only] and none of them is built. The
+   directory is read either way: one that cannot be listed fails both. *)
+type retained_instances = With_retained | Live_only
+let snapshot m ~access ~retained:wanted ?instance_id () =
   let* reading = historical m in
   let live = entries m |> List.filter (fun e ->
     can_read access e.visibility && Option.fold ~none:true ~some:(String.equal e.instance_id) instance_id) in
@@ -4003,7 +4007,9 @@ let snapshot m ~access ?instance_id () =
       :: (fields |> List.remove_assoc "runtime_presence"
           |> List.remove_assoc "phase" |> List.remove_assoc "lifecycle"
           |> List.remove_assoc "configuration")) in
-  let past = List.map retained past in
+  let past = match wanted with
+    | With_retained -> List.map retained past
+    | Live_only -> [] in
   let output = { rows = List.concat_map (fun (e : entry) -> e.output.rows) live;
     coverage = List.concat_map (fun e -> status_coverage e :: e.output.coverage) live } in
   (* [stopping] is not in the phase: a worker that failed and is being retired
@@ -5983,7 +5989,7 @@ let dispatch ?caller ?(access = Lane_addon_sources.Unauthenticated) ?keeper_call
   let* args = request_result (object_ json) in
   let allowed = match operation with
     | Attach -> ["manifest_path"; "run_id"; "binding"; "expected_execution_revision"]
-    | List_live -> []
+    | List_live | Inspect_live -> []
     | Inspect -> ["instance_id"]
     | Observe | Detach | Restart | Retain -> ["instance_id"]
     | Slice -> ["run_id"; "instance_id"; "lane_id"; "since"; "until"]
@@ -6001,14 +6007,14 @@ let dispatch ?caller ?(access = Lane_addon_sources.Unauthenticated) ?keeper_call
     | Restart, Lane_addon_sources.Operator_configuration -> Ok ()
     | Restart, (Lane_addon_sources.Keeper _ | Lane_addon_sources.Unauthenticated) ->
         Error (Request_rejected "only the operator restarts a declared worker")
-    | (Attach | List_live | Inspect | Observe | Detach | Slice | Evidence | Act | Action_status), _ -> Ok () in
+    | (Attach | List_live | Inspect | Inspect_live | Observe | Detach | Slice | Evidence | Act | Action_status), _ -> Ok () in
   let m = manager config in
   (* A durable delivery retry must authorize its saved caller before this
      lookup: its original source binding may already be gone. *)
   let* () =
     match
       match operation with
-      | List_live | Inspect | Slice | Attach | Evidence -> None
+      | List_live | Inspect | Inspect_live | Slice | Attach | Evidence -> None
       | Observe | Action_status -> Some Keeper_access_scope.Private_read
       | Detach | Restart | Act -> Some Keeper_access_scope.Private_mutate
       | Retain -> Some Keeper_access_scope.Operator_admin
@@ -6028,7 +6034,8 @@ let dispatch ?caller ?(access = Lane_addon_sources.Unauthenticated) ?keeper_call
   | Inspect ->
       let* instance_id = match List.assoc_opt "instance_id" args with
         | None -> Ok None | Some _ -> Result.map Option.some (request_result (text args "instance_id")) in
-      runtime_result (snapshot m ~access ?instance_id ())
+      runtime_result (snapshot m ~access ~retained:With_retained ?instance_id ())
+  | Inspect_live -> runtime_result (snapshot m ~access ~retained:Live_only ())
   | Slice -> slice m ~access args
   | Evidence ->
       let* broadcast = match List.assoc_opt "broadcast" args with

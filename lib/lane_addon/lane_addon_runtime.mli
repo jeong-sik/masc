@@ -1,9 +1,12 @@
 (** Optional observers run in independent server-owned fibers. No Keeper tool
     set, input queue, turn switch or environment owner is replaced. *)
-type operation = Attach | List_live | Inspect | Observe | Detach | Restart | Retain | Slice | Evidence | Act | Action_status
+type operation = Attach | List_live | Inspect | Inspect_live | Observe | Detach | Restart | Retain | Slice | Evidence | Act | Action_status
 (** [List_live] names the instances that run now and the declarations, without
     their packages, rows or detached predecessors: those are read one instance
     at a time with [Inspect].
+
+    [Inspect_live] is [Inspect] without an instance id and without the retained
+    instances. It fails where [Inspect] fails.
 
     [Restart] is the operator's alone. It records on a declared worker that the
     worker is to be replaced, wakes the configuration pass and returns without

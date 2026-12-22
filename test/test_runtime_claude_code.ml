@@ -806,7 +806,7 @@ let test_dynamic_tool_bytes_counts_every_field () =
     ; loading = Runtime_official_client_tool.On_demand
     ; result_bound = Runtime_official_client_tool.Unbounded
     ; execution_mode = (fun _ -> Agent_core.Tool_contract.Serial)
-    ; call_effect = (fun _ -> Agent_core.Tool.Effect_possible)
+    ; call_effect = Agent_core.Tool.(Always Effect_possible)
     ; call =
         (fun ~call_id:_ _ ->
           { Runtime_claude_code.success = true; content = ""; content_blocks = None; abort_turn = None; on_response_sent = None })
@@ -832,7 +832,7 @@ let test_dynamic_tool_bytes_counts_meta () =
     ; loading
     ; result_bound
     ; execution_mode = (fun _ -> Agent_core.Tool_contract.Serial)
-    ; call_effect = (fun _ -> Agent_core.Tool.Effect_possible)
+    ; call_effect = Agent_core.Tool.(Always Effect_possible)
     ; call =
         (fun ~call_id:_ _ ->
           { Runtime_claude_code.success = true; content = ""; content_blocks = None; abort_turn = None; on_response_sent = None })
@@ -874,7 +874,7 @@ let test_upfront_tools_split_the_surface_bytes () =
     ; loading
     ; result_bound = Runtime_official_client_tool.Unbounded
     ; execution_mode = (fun _ -> Agent_core.Tool_contract.Serial)
-    ; call_effect = (fun _ -> Agent_core.Tool.Effect_possible)
+    ; call_effect = Agent_core.Tool.(Always Effect_possible)
     ; call =
         (fun ~call_id:_ _ ->
           { Runtime_claude_code.success = true; content = ""; content_blocks = None; abort_turn = None; on_response_sent = None })
@@ -2188,7 +2188,7 @@ let probe_tool call_count : Runtime_claude_code.dynamic_tool =
   ; loading = Runtime_official_client_tool.On_demand
   ; result_bound = Runtime_official_client_tool.Unbounded
   ; execution_mode = (fun _ -> Agent_core.Tool_contract.Serial)
-  ; call_effect = (fun _ -> Agent_core.Tool.Effect_possible)
+  ; call_effect = Agent_core.Tool.(Always Effect_possible)
     ; call =
       (fun ~call_id:_ _ ->
         incr call_count;
@@ -2867,7 +2867,7 @@ let test_dynamic_tool_meta_follows_declared_loading () =
     ; loading
     ; result_bound
     ; execution_mode = (fun _ -> Agent_core.Tool_contract.Serial)
-    ; call_effect = (fun _ -> Agent_core.Tool.Effect_possible)
+    ; call_effect = Agent_core.Tool.(Always Effect_possible)
     ; call =
         (fun ~call_id:_ _ ->
           { success = true; content = "unused"; content_blocks = None; abort_turn = None; on_response_sent = None })
@@ -2950,7 +2950,7 @@ let test_dynamic_tool_abort_stops_the_provider_loop () =
     ; loading = Runtime_official_client_tool.On_demand
     ; result_bound = Runtime_official_client_tool.Unbounded
     ; execution_mode = (fun _ -> Agent_core.Tool_contract.Serial)
-    ; call_effect = (fun _ -> Agent_core.Tool.Effect_possible)
+    ; call_effect = Agent_core.Tool.(Always Effect_possible)
     ; call =
         (fun ~call_id:_ _ ->
           { success = false
@@ -2994,7 +2994,7 @@ let test_host_stop_carries_the_newest_request_input () =
     ; loading = Runtime_official_client_tool.On_demand
     ; result_bound = Runtime_official_client_tool.Unbounded
     ; execution_mode = (fun _ -> Agent_core.Tool_contract.Serial)
-    ; call_effect = (fun _ -> Agent_core.Tool.Effect_possible)
+    ; call_effect = Agent_core.Tool.(Always Effect_possible)
     ; call =
         (fun ~call_id:_ _ ->
           { success = false
@@ -3051,7 +3051,7 @@ let test_dynamic_tool_callback ?(content = "MASC_TOOL_RESULT")
     ; loading = Runtime_official_client_tool.On_demand
     ; result_bound = Runtime_official_client_tool.Unbounded
     ; execution_mode = (fun _ -> Agent_core.Tool_contract.Serial)
-    ; call_effect = (fun _ -> Agent_core.Tool.Effect_possible)
+    ; call_effect = Agent_core.Tool.(Always Effect_possible)
     ; call =
         (fun ~call_id input ->
           observed_call_id := Some call_id;
@@ -3240,7 +3240,7 @@ let test_stream_events_preserve_text_and_tool_identity () =
     ; loading = Runtime_official_client_tool.On_demand
     ; result_bound = Runtime_official_client_tool.Unbounded
     ; execution_mode = (fun _ -> Agent_core.Tool_contract.Serial)
-    ; call_effect = (fun _ -> Agent_core.Tool.Effect_possible)
+    ; call_effect = Agent_core.Tool.(Always Effect_possible)
     ; call =
         (fun ~call_id:_ _ ->
           { success = true; content = "MASC_TOOL_RESULT"; content_blocks = None; abort_turn = None; on_response_sent = None })
@@ -4407,7 +4407,7 @@ let test_dynamic_tool_tokenizer_chars_are_validated () =
     ; loading = Runtime_official_client_tool.On_demand
     ; result_bound = Runtime_official_client_tool.Unbounded
     ; execution_mode = (fun _ -> Agent_core.Tool_contract.Serial)
-    ; call_effect = (fun _ -> Agent_core.Tool.Effect_possible)
+    ; call_effect = Agent_core.Tool.(Always Effect_possible)
     ; call =
         (fun ~call_id:_ _ ->
           { success = true; content = "unused"; content_blocks = None; abort_turn = None; on_response_sent = None })
@@ -5230,7 +5230,7 @@ let stub_dynamic_tool =
   ; loading = Runtime_official_client_tool.On_demand
   ; result_bound = Runtime_official_client_tool.Unbounded
   ; execution_mode = (fun _ -> Agent_core.Tool_contract.Serial)
-  ; call_effect = (fun _ -> Agent_core.Tool.Effect_possible)
+  ; call_effect = Agent_core.Tool.(Always Effect_possible)
     ; call =
       (fun ~call_id:_ _ ->
         { Runtime_claude_code.success = true

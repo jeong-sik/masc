@@ -598,7 +598,7 @@ let test_concurrent_tool_does_not_block_status () =
   let order = ref [] in
   let tool = dispatch_tool
     ~execution_mode:(fun _ -> Agent_core.Tool_contract.Concurrent)
-    ~call_effect:(fun _ -> Agent_core.Tool.Read_only)
+    ~call_effect:Agent_core.Tool.(Always Read_only)
     (fun ~call_id _ ->
       if call_id = "call-1" then Eio.Promise.await status
       else Eio.Promise.resolve signal_status ();
@@ -624,7 +624,7 @@ let test_concurrent_tool_stops_keep_authoritative_outcome ~first ~second
   let effects = ref [] and responses = ref [] in
   let tool = dispatch_tool
     ~execution_mode:(fun _ -> Agent_core.Tool_contract.Concurrent)
-    ~call_effect:(fun _ -> Agent_core.Tool.Effect_possible)
+    ~call_effect:Agent_core.Tool.(Always Effect_possible)
     (fun ~call_id _ ->
       let stop =
         if call_id = "call-1" then begin
@@ -726,7 +726,7 @@ let run_outer_protocol_error_survives_tool_drain ~failure ~expected ~stop () =
     let handlers = ref 0 and response_writes = ref 0 and retained = ref [] in
     let tool = dispatch_tool
       ~execution_mode:(fun _ -> Agent_core.Tool_contract.Concurrent)
-      ~call_effect:(fun _ -> Agent_core.Tool.Effect_possible)
+      ~call_effect:Agent_core.Tool.(Always Effect_possible)
       (fun ~call_id:_ _ ->
         incr handlers;
         Eio.Promise.resolve signal_started ();
@@ -775,7 +775,7 @@ let test_serial_tool_fences_concurrent_calls () =
     ~execution_mode:(fun input ->
       if Yojson.Safe.Util.(input |> member "step" |> to_int) = 2
       then Agent_core.Tool_contract.Serial else Concurrent)
-    ~call_effect:(fun _ -> Agent_core.Tool.Effect_possible)
+    ~call_effect:Agent_core.Tool.(Always Effect_possible)
     (fun ~call_id _ ->
       if call_id = "call-1" then begin
         Eio.Promise.resolve signal_started ();
@@ -894,7 +894,7 @@ let run_undelivered_fixture ?(queued_effect = false) ?(provider_error = false) ?
     ~execution_mode:(fun input ->
       if Yojson.Safe.Util.(input |> member "step" |> to_int) = 2
       then Agent_core.Tool_contract.Serial else Concurrent)
-    ~call_effect:(fun _ -> Agent_core.Tool.Effect_possible)
+    ~call_effect:Agent_core.Tool.(Always Effect_possible)
     (fun ~call_id _ ->
       check string "queued effect cannot enter its handler" "call-1" call_id;
       Eio.Promise.resolve signal_started ();
@@ -1030,7 +1030,7 @@ let test_dynamic_tool_callback ?(worker_pool = false) ?(content = "MASC_TOOL_RES
     ; loading = Runtime_official_client_tool.On_demand
     ; result_bound = Runtime_official_client_tool.Unbounded
     ; execution_mode = (fun _ -> Agent_core.Tool_contract.Serial)
-    ; call_effect = (fun _ -> Agent_core.Tool.Effect_possible)
+    ; call_effect = Agent_core.Tool.(Always Effect_possible)
     ; call =
         (fun ~call_id:id input ->
           check bool "tool callback remains on the protocol owner" true
@@ -1098,7 +1098,7 @@ let test_buffered_response_observer_interrupt_keeps_typed_cause () =
   let undelivered = ref [] in
   let tool = dispatch_tool
       ~execution_mode:(fun _ -> Agent_core.Tool_contract.Serial)
-      ~call_effect:(fun _ -> Agent_core.Tool.Effect_possible)
+      ~call_effect:Agent_core.Tool.(Always Effect_possible)
       (fun ~call_id:_ _ ->
         incr effects;
         { (tool_response "ORIGINAL_WRITTEN_RESULT") with
@@ -1223,7 +1223,7 @@ let test_dynamic_tool_abort_stops_the_provider_loop () =
     ; loading = Runtime_official_client_tool.On_demand
     ; result_bound = Runtime_official_client_tool.Unbounded
     ; execution_mode = (fun _ -> Agent_core.Tool_contract.Serial)
-    ; call_effect = (fun _ -> Agent_core.Tool.Effect_possible)
+    ; call_effect = Agent_core.Tool.(Always Effect_possible)
     ; call =
         (fun ~call_id:_ _ ->
           { success = false
@@ -1258,7 +1258,7 @@ let test_context_error_records_prior_tool_effect () =
     ; loading = Runtime_official_client_tool.On_demand
     ; result_bound = Runtime_official_client_tool.Unbounded
     ; execution_mode = (fun _ -> Agent_core.Tool_contract.Serial)
-    ; call_effect = (fun _ -> Agent_core.Tool.Effect_possible)
+    ; call_effect = Agent_core.Tool.(Always Effect_possible)
     ; call =
         (fun ~call_id:_ _ ->
           { Runtime_codex_app_server.success = true
@@ -1303,7 +1303,7 @@ let test_read_only_overflow_contract () =
         ; loading = Runtime_official_client_tool.On_demand
         ; result_bound = Runtime_official_client_tool.Unbounded
         ; execution_mode = (fun _ -> Agent_core.Tool_contract.Serial)
-        ; call_effect = (fun _ -> call_effect)
+        ; call_effect = Agent_core.Tool.Always call_effect
         ; call = (fun ~call_id:_ _ ->
             { success = true; content = "observed"; content_blocks = None; abort_turn = None; on_response_sent = None })
         }
@@ -1331,7 +1331,7 @@ let test_native_effect_before_overflow () =
     ; loading = Runtime_official_client_tool.On_demand
     ; result_bound = Runtime_official_client_tool.Unbounded
     ; execution_mode = (fun _ -> Agent_core.Tool_contract.Serial)
-    ; call_effect = (fun _ -> Agent_core.Tool.Read_only)
+    ; call_effect = Agent_core.Tool.(Always Read_only)
     ; call = (fun ~call_id:_ _ ->
         {success = true; content = "read"; content_blocks = None; abort_turn = None; on_response_sent = None}) }
   in
@@ -2062,7 +2062,7 @@ let test_context_frame_callback () =
     ; loading=Runtime_official_client_tool.On_demand
     ; result_bound=Runtime_official_client_tool.Unbounded
     ; execution_mode = (fun _ -> Agent_core.Tool_contract.Serial)
-    ; call_effect=(fun _ -> Agent_core.Tool.Effect_possible)
+    ; call_effect=Agent_core.Tool.(Always Effect_possible)
     ; call=(fun ~call_id:_ _ -> fail "fragment fixture does not request a tool call") } in
   List.iter (fun thread_mode ->
     let observed=ref [] in
@@ -2633,7 +2633,7 @@ let test_thread_resume_sends_dynamic_tools () =
          ; loading = Runtime_official_client_tool.On_demand
          ; result_bound = Runtime_official_client_tool.Unbounded
          ; execution_mode = (fun _ -> Agent_core.Tool_contract.Serial)
-         ; call_effect = (fun _ -> Agent_core.Tool.Effect_possible)
+         ; call_effect = Agent_core.Tool.(Always Effect_possible)
     ; call =
              (fun ~call_id:_ _ ->
                { success = true; content = "unused"; content_blocks = None; abort_turn = None; on_response_sent = None })
@@ -2694,7 +2694,7 @@ let test_dynamic_tools_clear_what_the_server_needs_to_defer () =
          ; loading
          ; result_bound = Runtime_official_client_tool.Unbounded
          ; execution_mode = (fun _ -> Agent_core.Tool_contract.Serial)
-         ; call_effect = (fun _ -> Agent_core.Tool.Effect_possible)
+         ; call_effect = Agent_core.Tool.(Always Effect_possible)
     ; call =
              (fun ~call_id:_ _ ->
                { success = true; content = "unused"; content_blocks = None; abort_turn = None; on_response_sent = None })
@@ -2914,7 +2914,7 @@ let test_elicitation_cancel_then_dynamic_tool () =
           loading = Runtime_official_client_tool.On_demand;
           result_bound = Runtime_official_client_tool.Unbounded;
           execution_mode = (fun _ -> Agent_core.Tool_contract.Serial);
-          call_effect = (fun _ -> Agent_core.Tool.Effect_possible);
+          call_effect = Agent_core.Tool.(Always Effect_possible);
           call = (fun ~call_id:_ _ -> incr calls;
             { success = true; content = "MASC_TOOL_RESULT"; content_blocks = None; abort_turn = None; on_response_sent = None }) } in
       (match run_fixture ~dynamic_tools:[tool]
@@ -3621,7 +3621,7 @@ let test_dynamic_tool_bytes_counts_name_description_and_schema () =
     ; loading = Runtime_official_client_tool.On_demand
     ; result_bound = Runtime_official_client_tool.Unbounded
     ; execution_mode = (fun _ -> Agent_core.Tool_contract.Serial)
-    ; call_effect = (fun _ -> Agent_core.Tool.Effect_possible)
+    ; call_effect = Agent_core.Tool.(Always Effect_possible)
     ; call =
         (fun ~call_id:_ _ ->
           { Runtime_codex_app_server.success = true
@@ -4008,7 +4008,7 @@ let test_post_accept_writes_are_bounded_by_admission () =
     ; loading = Runtime_official_client_tool.On_demand
     ; result_bound = Runtime_official_client_tool.Unbounded
     ; execution_mode = (fun _ -> Agent_core.Tool_contract.Serial)
-    ; call_effect = (fun _ -> Agent_core.Tool.Effect_possible)
+    ; call_effect = Agent_core.Tool.(Always Effect_possible)
     ; call =
         (fun ~call_id:_ _ ->
           { success = true
@@ -5746,7 +5746,7 @@ let check_keeper_shrinks_history_after_typed_context_error
          if read_only_tool then
            [ fixture_tool
                ~descriptor:(Agent_core.Tool.ordinary_descriptor
-                 ~call_effect:(fun _ -> Agent_core.Tool.Read_only)
+                 ~call_effect:Agent_core.Tool.(Always Read_only)
                  Agent_core.Tool_contract.Serial)
                ~name:"masc_probe" ~description:"Read-only fixture" () ]
          else []
@@ -5834,7 +5834,7 @@ let test_tool_completion_evidence_belongs_to_retry () =
     let calls = ref 0 and acceptance_calls = ref 0 in
     let tool = Agent_core.Tool.create
       ~descriptor:(Agent_core.Tool.ordinary_descriptor
-        ~call_effect:(fun _ -> Agent_core.Tool.Read_only) Agent_core.Tool_contract.Serial)
+        ~call_effect:Agent_core.Tool.(Always Read_only) Agent_core.Tool_contract.Serial)
       ~name:"masc_probe" ~description:"Read with an attempt-local outcome" ~parameters:[]
       (fun _ ->
         incr calls;
@@ -9270,7 +9270,7 @@ let test_live_dynamic_tool_subscription () =
       ; loading = Runtime_official_client_tool.On_demand
       ; result_bound = Runtime_official_client_tool.Unbounded
       ; execution_mode = (fun _ -> Agent_core.Tool_contract.Serial)
-      ; call_effect = (fun _ -> Agent_core.Tool.Effect_possible)
+      ; call_effect = Agent_core.Tool.(Always Effect_possible)
     ; call =
           (fun ~call_id:_ _ ->
             incr tool_calls;

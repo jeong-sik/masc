@@ -135,7 +135,7 @@ let fence_effect_capable_call
   { tool with
     call =
       (fun ~call_id input ->
-        (match tool.call_effect input with
+        (match Agent_core.Tool.effect_of tool.call_effect input with
          | Agent_core.Tool.Read_only -> ()
          | Agent_core.Tool.Effect_possible -> observe_effect_attempted ());
         tool.call ~call_id input)

@@ -389,7 +389,7 @@ let recording_dynamic_tool ~(schema : Masc_domain.tool_schema) ~seen =
   ; loading = Runtime_official_client_tool.On_demand
   ; result_bound = Runtime_official_client_tool.Unbounded
   ; execution_mode = (fun _ -> Agent_core.Tool_contract.Serial)
-  ; call_effect = (fun _ -> Agent_core.Tool.Effect_possible)
+  ; call_effect = Agent_core.Tool.(Always Effect_possible)
     ; call =
       (fun ~call_id:_ _arguments ->
         seen := schema.name :: !seen;

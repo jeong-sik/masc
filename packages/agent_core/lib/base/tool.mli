@@ -55,13 +55,25 @@ type call_effect = Read_only | Effect_possible
     change that work. Missing declarations remain
     [Effect_possible]; execution concurrency is not effect evidence. *)
 
+(** What a producer declares about the calls of one tool.
+
+    [Always] is one answer for every input, so a client can be told it before
+    it sends a call. [By_input classify] answers for one input at a time:
+    [classify] must be pure, total, and return the same answer for the same
+    input. *)
+type effect_contract =
+  | Always of call_effect
+  | By_input of (Yojson.Safe.t -> call_effect)
+
+val effect_of : effect_contract -> Yojson.Safe.t -> call_effect
+
 (** Immutable execution metadata. A terminal tool is serial by construction,
     so [Terminal + Concurrent] is not representable. *)
 type descriptor
 
 val ordinary_descriptor :
   ?max_concurrency:int ->
-  ?call_effect:(Yojson.Safe.t -> call_effect) ->
+  ?call_effect:effect_contract ->
   Tool_contract.execution_mode ->
   descriptor
 
@@ -74,13 +86,13 @@ val ordinary_descriptor :
 val ordinary_descriptor_concurrent_when : ?max_concurrency:int -> (Yojson.Safe.t -> bool) -> descriptor
 
 val ordinary_descriptor_scoped
-  :  call_effect:(Yojson.Safe.t -> call_effect)
+  :  call_effect:effect_contract
   -> prepare:(sw:Eio.Switch.t -> Yojson.Safe.t -> (scoped_call option, Types.tool_error) result)
   -> descriptor
 
 val ordinary_descriptor_scoped_with_limit
   :  ?max_concurrency:int
-  -> call_effect:(Yojson.Safe.t -> call_effect)
+  -> call_effect:effect_contract
   -> prepare:(sw:Eio.Switch.t -> Yojson.Safe.t -> (scoped_call option, Types.tool_error) result)
   -> unit
   -> descriptor
@@ -221,13 +233,14 @@ val execution_mode : t -> input:Yojson.Safe.t -> Tool_contract.execution_mode
     exists. *)
 val completion : t -> Tool_contract.completion
 
+val effect_contract : t -> effect_contract
+(** What the producer declared. A terminal, undescribed or unpaired
+    resource-scoped tool is [Always Effect_possible]. *)
+
 val call_effect : t -> Yojson.Safe.t -> call_effect
-(** Read the producer's contract before entering the handler. A terminal,
-    undescribed or unpaired resource-scoped tool is [Effect_possible].
-    The producer callback must be pure,
-    total, and return the same classification for the same input: transports
-    may evaluate it more than once before execution. This does not authorize
-    execution. *)
+(** {!effect_contract} read for one input, before entering the handler.
+    Transports may evaluate it more than once before execution. This does not
+    authorize execution. *)
 
 val descriptor_to_yojson : descriptor option -> Yojson.Safe.t
 

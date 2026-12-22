@@ -248,7 +248,7 @@ type dynamic_tool = Runtime_official_client_tool.dynamic_tool =
   ; loading : Runtime_official_client_tool.loading
   ; result_bound : Runtime_official_client_tool.result_bound
   ; execution_mode : Yojson.Safe.t -> Agent_core.Tool_contract.execution_mode
-  ; call_effect : Yojson.Safe.t -> Agent_core.Tool.call_effect
+  ; call_effect : Agent_core.Tool.effect_contract
   ; call : call_id:string -> Yojson.Safe.t -> dynamic_tool_result
   }
 
@@ -959,7 +959,7 @@ let handle_dynamic_tool_call io ~tools ~terminal_tools_closed ~thread_id ~turn_i
       emit_stream_event
         on_stream_event
         (Dynamic_tool_started { call_id; tool_name; arguments });
-      (match tool.call_effect arguments with
+      (match Agent_core.Tool.effect_of tool.call_effect arguments with
        | Agent_core.Tool.Read_only -> ()
        | Agent_core.Tool.Effect_possible -> tool_effect_attempted := true);
       let result =
@@ -2371,7 +2371,7 @@ let with_turn_dispatch io ~terminal_tools_closed
                decide whether the vendor turn still exists. *)
             let tool_io = { io with send = (fun ?on_response_sent frame json -> response := Some (frame, json, on_response_sent)) } in
             let outcome =
-              if !vendor_closed && tool.call_effect arguments = Agent_core.Tool.Effect_possible then begin
+              if !vendor_closed && Agent_core.Tool.effect_of tool.call_effect arguments = Agent_core.Tool.Effect_possible then begin
                 send_dynamic_tool_response tool_io ~id
                   {success = false; content = "The vendor turn ended before this call started. No execution was attempted. Reassess the request in the next turn.";
                    content_blocks = None; abort_turn = None; on_response_sent = None};

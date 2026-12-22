@@ -84,7 +84,7 @@ let results = function
 
 let contents rows = List.map (fun (row : Agent_tools.tool_execution_result) -> row.content) rows
 
-let prepared_tool ?(parameters = []) ?(call_effect = fun _ -> Tool.Effect_possible)
+let prepared_tool ?(parameters = []) ?(call_effect = Tool.(Always Effect_possible))
     ?max_concurrency ~name prepare fallback =
   Tool.create ~descriptor:(Tool.ordinary_descriptor_scoped_with_limit ?max_concurrency ~call_effect ~prepare ())
     ~name ~description:"fixture owned resource effect" ~parameters fallback
@@ -242,7 +242,7 @@ let test_barriers_and_failure_semantics () =
       if fail_call then Error (unavailable "ordinary tool failure") else output name))))
       (fun _ -> fail "unexpected fallback") in
   let readonly = Tool.create ~name:"read" ~description:"read" ~parameters:[]
-      ~descriptor:(Tool.ordinary_descriptor ~call_effect:(fun _ -> Tool.Read_only) Tool_contract.Concurrent)
+      ~descriptor:(Tool.ordinary_descriptor ~call_effect:Tool.(Always Read_only) Tool_contract.Concurrent)
       (fun _ -> step 1; output "read") in
   let serial = Tool.create ~name:"serial" ~description:"serial" ~parameters:[]
       (fun _ -> step 3; output "serial") in
@@ -528,7 +528,7 @@ let test_unattempted_sibling_preserves_original_wave () =
             (fun _ -> fail "scoped producer bypassed preparation")
         else
           Tool.of_schema
-            ~descriptor:(Tool.ordinary_descriptor ~call_effect:(fun _ -> Tool.Read_only) Tool_contract.Concurrent)
+            ~descriptor:(Tool.ordinary_descriptor ~call_effect:Tool.(Always Read_only) Tool_contract.Concurrent)
             (Types.tool_schema_of_params ~name ~description:"read-only sibling fixture" ~parameters:[] ())
             (perform name) in
       let original_left = make ~current:false "left" in
@@ -659,7 +659,8 @@ let test_scoped_effect_contracts_follow_defaulted_execution_input () =
        | None | Some (`Bool false) -> true
        | Some (`Bool true | `Null | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ | `Assoc _) -> false)
     | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> false in
-  let call_effect input = if reads_only input then Tool.Read_only else Tool.Effect_possible in
+  let call_effect =
+    Tool.By_input (fun input -> if reads_only input then Tool.Read_only else Tool.Effect_possible) in
   let parameters = [{name="write"; description="Mutate the observed source"; param_type=Boolean; required=false}] in
   let source = ref "before" and observed = ref [] in
   let left_started, start_left = Eio.Promise.create () in
@@ -851,7 +852,7 @@ let observe_maximum maximum active =
 
 let test_legacy_scoped_constructor_compatibility () =
   let descriptor = Tool.ordinary_descriptor_scoped
-      ~call_effect:(fun _ -> Tool.Effect_possible)
+      ~call_effect:Tool.(Always Effect_possible)
       ~prepare:(fun ~sw:_ _ -> Ok None) in
   let tool = Tool.create ~descriptor ~name:"legacy-scoped"
       ~description:"legacy scoped constructor" ~parameters:[]

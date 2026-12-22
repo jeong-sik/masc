@@ -165,7 +165,7 @@ let turn ~env (setting : setting) (candidate : candidate) ~label ~hook ~offer pl
     ; loading = Runtime_official_client_tool.Upfront
     ; result_bound = Runtime_official_client_tool.Unbounded
     ; execution_mode = (fun _ -> Agent_core.Tool_contract.Serial)
-    ; call_effect = (fun _ -> Agent_core.Tool.Read_only)
+    ; call_effect = Agent_core.Tool.(Always Read_only)
     ; call =
         (fun ~call_id _ ->
           came := { Judge.masc_tool = masc_tool_name; request_id = call_id } :: !came;

@@ -20,8 +20,8 @@ let dashboard_runtime_probe_force_min_refresh_sec = 10.0
    declared healthcheck or a protocol-specific metadata endpoint. It never
    sends a completion request, so there
    is no warm-KV inference to wait for. A dead/dropping runtime therefore fails
-   fast (RST) and a slow one is bounded here. 15s matched the completion-probe
-   timeout and let one unreachable runtime stall the whole dashboard for the
+   fast (RST) and a slow one is bounded here. A 15s
+   timeout let one unreachable runtime stall the whole dashboard for the
    full window ("runtime-probe 한 번 잡히면 모든 게 다 느려짐"); 5s is a ~10x margin
    over observed metadata latency (<500ms) while cutting the worst-case stall
    by 3x.

@@ -3810,9 +3810,11 @@ let start ?(on_initialize_error = ignore) ~sw ~proc_mgr ~clock ?fs ~(config : co
               (create_isolated_workspace ~sw ~prefix:"muse-home" ())
         in
         (* A made HOME would have muse unpack its own skills and plugins again.
-           The hosts before it left them in a shared folder, which a host with
-           no tool that writes may read. Sharing only makes the start faster:
-           without it the host unpacks its own copy. *)
+           With the links it reads the skills an earlier host left in a shared
+           folder, which a host with no tool that writes may read, and does
+           without the plugins ({!Runtime_muse_home.share_unpacked}). Sharing
+           only makes the start faster: without it the host unpacks its own
+           copy. *)
         let share () =
           match made_home, native_posture with
           | None, (None | Some _) | Some _, Some Runtime_native_tools.Native_full -> Ok ()

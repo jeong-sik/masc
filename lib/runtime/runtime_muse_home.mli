@@ -71,10 +71,13 @@ val share_unpacked : home:string -> config_dir:string -> (unit, string) result
     host shares. Removing [home] removes the links and leaves the shared
     folder.
 
-    What muse 1.5.0 does with the links (echo provider, 2026-12-22): the first
-    host fills the skills folder and later ones read it. The plugin cache
-    stays empty, since muse writes no plugin through a link; a host without it
-    offered the same commands and logged the same session as one with it.
+    What muse does with the links (echo provider, 2026-12-22): the first host
+    fills the skills folder and later ones read it. The plugin cache stays
+    empty in 1.5.0 and 1.5.1, since muse writes no plugin through a link, so
+    these hosts run without muse's built-in plugins (29 in 1.5.0). The plugins
+    are skills that work through muse's own tools, and the hosts that share
+    today, Fusion seats and reviewers, have none. A host without the plugins
+    offered the same commands and logged the same session as one with them.
     Four hosts that started together on an empty shared folder, and one
     started after another was killed while it unpacked, left the same files
     as a single start. muse 1.5.1 on a folder that 1.5.0 had filled wrote ten
@@ -83,7 +86,8 @@ val share_unpacked : home:string -> config_dir:string -> (unit, string) result
     A Keeper's kept [HOME] has its own copy instead: its host may run tools
     that write there. [config_dir] is the user's MASC config directory, made
     when missing; the folders under it are made [0700]. [Error] when a folder
-    on the way is not a folder or a file operation fails. *)
+    on the way is not a folder, a shared folder cannot be written, or a file
+    operation fails. *)
 
 val variables_left_out : string list
 (** [XDG_CONFIG_HOME], [XDG_DATA_HOME], [XDG_STATE_HOME], [CODEX_HOME],

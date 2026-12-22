@@ -255,7 +255,8 @@ let prepare ~home sign_in =
 ;;
 
 (* What muse unpacks from its own binary into a data folder that lacks it, as
-   (path under the host's HOME, name in the shared folder). muse 1.5.0
+   (path under the host's HOME, name in the shared folder). muse fills the
+   skills once and leaves the plugins empty (see the interface). muse 1.5.0
    unpacked 6,455 files and folders, 79 MB, on every start with an empty HOME,
    and MASC deleted them with that HOME: 4.3 starts a minute on 2026-12-22. On
    the same busy machine the session opened after 14.0 s with an empty HOME and after
@@ -273,6 +274,9 @@ let share_unpacked ~home ~config_dir =
   let share (relative, name) =
     let shared = Filename.concat shared_folder_path name in
     let* () = ensure_folders ~home:config_dir shared in
+    (* muse starts without its skills and says nothing when it cannot write
+       here. *)
+    Unix.access (Filename.concat config_dir shared) [ Unix.W_OK; Unix.X_OK ];
     let* () = ensure_folders ~home (Filename.dirname relative) in
     place_link
       ~path:(Filename.concat home relative)

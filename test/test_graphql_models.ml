@@ -367,6 +367,34 @@ key = "MASC_TEST_A_KEY_NOBODY_SET"
     (member "skipped" assigned)
 ;;
 
+let test_an_undeclared_key_stops_the_walk () =
+  let text = with_part "[providers.own]" "[providers.glm-coding]" in
+  let text = with_part ~text "[runtime.services.own.models." "[runtime.services.glm-coding.models." in
+  let call = {|{ service = "own", model = "big/model:1", temperature = 0.5 },|} in
+  with_settings
+    ~text:
+      (with_part
+         ~text
+         call
+         ({|{ service = "glm-coding", model = "big/model:1", temperature = 0.5 },|} ^ {|
+  { service = "claude-code", model = "claude-opus-5-6", effort = "high" },|}))
+  @@ fun ~config ~config_path:_ ->
+  let check_stopped () =
+    let view = settings config in
+    let backup = order_of view "backup" in
+    let assigned = keeper_of view "assigned" in
+    check json "order has no answer" `Null (member "answersNow" backup);
+    check json "order has no resumption" `Null (member "resumesAt" backup);
+    check json "Keeper has no next account" `Null (member "next" assigned);
+    check json "Keeper has no resumption" `Null (member "resumesAt" assigned);
+    check json "neither account was passed over" (`List []) (member "skipped" assigned)
+  in
+  check_stopped ();
+  let resets_at = Unix.gettimeofday () +. 3600. in
+  List.iter (spend ~resets_at) [ first; second ];
+  check_stopped ()
+;;
+
 (* A Keeper calls again itself what it saw fail, and the others call it last. *)
 let test_a_failure_is_read_as_the_keeper_reads_it () =
   with_settings
@@ -618,6 +646,10 @@ let () =
             "an account without its key is passed over"
             `Quick
             test_an_account_without_its_key_is_passed_over
+        ; test_case
+            "an undeclared key stops the walk"
+            `Quick
+            test_an_undeclared_key_stops_the_walk
         ; test_case
             "a failure is read as the Keeper reads it"
             `Quick

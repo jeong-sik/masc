@@ -92,11 +92,30 @@ type path =
   | Needs_a_person
     (** It is called and refused, until someone gives the account a key, logs it
         in or pays for it. *)
+  | Stops_walk
+    (** The runtime refuses unfinished credential configuration before dispatch. *)
+
+let missing_key_path (runtime : Runtime_instance.t) =
+  match runtime.execution with
+  | Runtime_execution.Agent_core sealed ->
+    (* Standing has already found the key missing. Validate the empty provider
+       declaration to distinguish a missing key from a missing declaration. *)
+    (match
+       Runtime_instance.validate_dispatch_credential
+         ~provider_config:(Runtime_account_access.api_declaration sealed)
+         runtime
+     with
+     | Error (Undeclared_credential _ | Missing_credential_selection _) -> Stops_walk
+     | Ok () | Error (Required_env_credential_missing _ | Declared_credential_unavailable _) ->
+       Needs_a_person)
+  | Runtime_execution.Claude_code _ | Runtime_execution.Codex_app_server _ | Runtime_execution.Acp _ ->
+    Needs_a_person
+;;
 
 let path_of ~now (runtime : Runtime_instance.t) (standing : Standing.standing) =
   match standing.st_state, standing.st_cause with
-  | ( Laws.Blocked_account
-    , Some (Laws.Cause_key_missing | Cause_credential | Cause_payment | Cause_request) ) ->
+  | Laws.Blocked_account, Some Laws.Cause_key_missing -> missing_key_path runtime
+  | Laws.Blocked_account, Some (Cause_credential | Cause_payment | Cause_request) ->
     Needs_a_person
   | ( Blocked_account
     , (Some (Cause_rate | Cause_window | Cause_provider | Cause_connection) | None) )
@@ -159,7 +178,7 @@ let resumption readings ids =
   List.filter_map
     (function
       | _, Held_until until -> Some until
-      | _, (Callable | Needs_a_person) -> None)
+      | _, (Callable | Needs_a_person | Stops_walk) -> None)
     (paths readings ids)
   |> function
   | [] -> None
@@ -184,8 +203,9 @@ let walk_from_the_first ~now readings ids =
    for is not called, so it changes nothing. *)
 let rec answering ~now readings ids =
   match paths readings ids with
-  | [] -> None
-  | (id, Callable) :: _ -> Some id
+  | [] -> Ok None
+  | (id, Callable) :: _ -> Ok (Some id)
+  | (id, Stops_walk) :: _ -> Error id
   | (_, Held_until _) :: rest -> answering ~now readings (List.map fst rest)
   | (_, Needs_a_person) :: rest ->
     answering ~now readings (walk_from_the_first ~now readings (List.map fst rest))
@@ -257,11 +277,13 @@ let order_view ~now ~is_on ~fusion_seats_of ~refusals readings (order : Runtime_
          steps)
   in
   let ids = List.map (fun (position : position) -> position.runtime_id) positions in
-  let answers_now =
-    Option.bind
-      (answering ~now readings (walk_from_the_first ~now readings ids))
-      (fun id ->
-         List.find_opt (fun (position : position) -> String.equal position.runtime_id id) positions)
+  let answers_now, resumes_at =
+    match answering ~now readings (walk_from_the_first ~now readings ids) with
+    | Ok (Some id) ->
+      ( List.find_opt (fun (position : position) -> String.equal position.runtime_id id) positions
+      , None )
+    | Ok None -> None, resumption readings ids
+    | Error _ -> None, None
   in
   ( { name = order.id
     ; context_limit = order.max_context
@@ -271,10 +293,7 @@ let order_view ~now ~is_on ~fusion_seats_of ~refusals readings (order : Runtime_
          | first :: rest -> Some (List.fold_left Int.min first rest))
     ; steps
     ; answers_now
-    ; resumes_at =
-        (match answers_now with
-         | Some _ -> None
-         | None -> resumption readings ids)
+    ; resumes_at
     ; fusion_seats = fusion_seats_of order.id
     ; spare_unreached = []
     }
@@ -327,18 +346,20 @@ let turn_start ~now ~snapshot ~spare ~readings ~positions ~keeper_name order =
          | `Lane lane -> Runtime_lane.walk_ids (Runtime.lane_walk ~keeper_name ~spill lane)
          | `Unavailable _ | `Missing -> walk.declared) )
   in
-  let next = answering ~now readings walked in
+  let next, resumes_at, boundary =
+    match answering ~now readings walked with
+    | Ok (Some id) -> place id, None, Some id
+    | Ok None -> None, resumption readings walked, None
+    | Error id -> None, None, Some id
+  in
   let rec before = function
     | [] -> []
     | id :: rest ->
-      if Option.fold next ~none:false ~some:(String.equal id) then [] else id :: before rest
+      if Option.fold boundary ~none:false ~some:(String.equal id) then [] else id :: before rest
   in
   { order
-  ; next = Option.bind next place
-  ; resumes_at =
-      (match next with
-       | Some _ -> None
-       | None -> resumption readings walked)
+  ; next
+  ; resumes_at
   ; skipped =
       List.filter_map
         (fun id ->

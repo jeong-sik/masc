@@ -22,7 +22,10 @@ let write_file ~fsync path text =
 
 let write ?writes blobs digest value =
   let* target = path blobs digest in
-  if Sys.file_exists target then Ok ()
+  if Sys.file_exists target then
+    (* Rename follows file sync. It can survive a failed directory sync
+       and leave the entry visible to this worker or its successor. *)
+    Addon_records_writes.perform writes (fun ~fsync -> Disk.sync_entry ~fsync blobs.directory)
   else begin
     let* text = match Json.dumps ~sort_keys:true ~separators:Json.Spaced ~allow_nan:false value with
       | Ok text -> Ok text
@@ -34,7 +37,7 @@ let write ?writes blobs digest value =
       let* () = match Unix.rename temporary target with
         | () -> Ok ()
         | exception Unix.Unix_error (error, _, _) -> Error (Disk.io "rename" temporary error) in
-      Disk.fsync_directory ~fsync blobs.directory)
+      Disk.sync_entry ~fsync blobs.directory)
   end
 
 (* The file's first [limit] bytes, or all of them; a negative limit reads

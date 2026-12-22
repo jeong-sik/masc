@@ -44,7 +44,8 @@ val host_requests : t -> Yojson.Safe.t -> (Yojson.Safe.t list, string) result
     ([Operator_quiz_worker_reply.bytes]) fits the frame. A request that
     does not fit is left for a later listing, not a stop. The flow's own
     frame check, which ends a request that cannot fit even alone, measures
-    the same line. *)
+    the same line. A nonempty backlog in which no request fits alone
+    is reported as an error so it cannot pass for an empty listing. *)
 
 val host_result : t -> Yojson.Safe.t -> (Yojson.Safe.t, string) result
 (** [lane_host_result]: [{"accepted": bool}]. A result this package cannot

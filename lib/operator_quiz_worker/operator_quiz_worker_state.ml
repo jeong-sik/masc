@@ -188,7 +188,9 @@ let host_requests worker args =
   let listed = List.fold_left (fun listed request ->
       if fits worker.max_reply_bytes (List.rev (request :: listed)) then request :: listed else listed)
       [] listing in
-  Ok (List.rev listed)
+  match listing, listed with
+  | _ :: _, [] -> Error "pending host requests cannot fit individually in max_reply_bytes"
+  | [], _ | _ :: _, _ :: _ -> Ok (List.rev listed)
 
 let host_result worker args =
   let* args = exact (as_loaded args) [ "request_id"; "result" ] "lane_host_result arguments" in

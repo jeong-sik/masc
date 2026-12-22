@@ -18,7 +18,8 @@ val path : t -> string -> (string, [> Addon_records_errors.log_error ]) result
 
 val write : ?writes:Addon_records_writes.t -> t -> string -> Yojson.Safe.t -> (unit, [> error ]) result
 (** Keeps the body under the digest unless a file of that digest exists
-    already. It is written to [<digest>.tmp], synced, renamed into place,
+    already. A recovered entry must still sync before the log may refer
+    to it. A new body is written to [<digest>.tmp], synced, renamed into place,
     and the folder synced. A value the JSON writer refuses is a
     [`Log_error]. The digest is the caller's: it is not checked against
     the body. *)

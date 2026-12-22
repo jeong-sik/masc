@@ -16,6 +16,10 @@ let fsync_directory ~fsync path =
   using path [ Unix.O_RDONLY ] 0 ~missing:(fun () -> Error (io "open" path Unix.ENOENT)) (fun descriptor ->
     Ok (fsync descriptor))
 
+let sync_entry ~fsync directory =
+  let* () = fsync_directory ~fsync directory in
+  fsync_directory ~fsync (Filename.dirname directory)
+
 let is_directory path =
   match Unix.stat path with
   | stats -> stats.Unix.st_kind = Unix.S_DIR

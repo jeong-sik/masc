@@ -103,6 +103,19 @@ let a_reply_over_the_frame_is_replaced_by_an_error_that_says_nothing_was_sent st
   check_string "refusal" "the reply exceeds the declared max_reply_bytes; nothing was sent" (text result);
   Alcotest.(check (option bool)) "error" (Some true) result.is_error
 
+let too_small_for_any_pending_request state =
+  let normal = start state in
+  ignore (observe normal);
+  ignore (compose normal "saved");
+  let pending = one "pending read" (requests normal) in
+  let required = Worker.Reply.bytes (Worker.Reply.listing [ pending ]) in
+  let reopened bytes = start ~max_reply_bytes:bytes state in
+  Alcotest.(check bool) "cannot hide the entire backlog" true
+    (Result.is_error (State.host_requests (reopened (required - 1)) (`Assoc [])));
+  let listed = requests (reopened required) in
+  Alcotest.(check bool) "the exact frame still lists the read" true
+    (Yojson.Safe.equal pending (one "pending after reopening" listed))
+
 let () =
   let case name test = Alcotest.test_case name `Quick (with_dir test) in
   Alcotest.run "operator_quiz_worker_frame" [
@@ -111,6 +124,7 @@ let () =
       case "a request that does not fit is skipped, not a stop"
         a_request_that_does_not_fit_with_the_ones_before_is_skipped_not_a_stop;
       case "DEL characters near the frame" del_characters_near_the_frame_are_listed_within_it_or_recorded_as_too_large;
+      case "no pending request fits" too_small_for_any_pending_request;
       case "a reply over the frame is an error" a_reply_over_the_frame_is_replaced_by_an_error_that_says_nothing_was_sent;
     ];
   ]

@@ -209,6 +209,11 @@ let a_log_changed_under_its_cache_is_read_again dir =
   let log = Log.create dir in
   ok "append" (Log.append log [ first; second ]);
   Alcotest.check events "decoded" [ first; second ] (ok "read" (Log.read log));
+  let other = Filename.concat dir "replacement" in
+  let changed = { first with name = String.map (function 'q' -> 'z' | c -> c) first.name } in
+  write_file other (String.map (function 'q' -> 'z' | c -> c) first_line ^ second_line);
+  Unix.rename other (Log.path log);
+  Alcotest.check events "a different file with the same last line" [ changed; second ] (ok "read" (Log.read log));
   write_file (Log.path log) (first_line ^ String.map (fun c -> if c = 'c' then 'k' else c) second_line);
   Alcotest.check events "the same length, another last line" [ first; { second with name = "sekond" } ]
     (ok "read" (Log.read log));

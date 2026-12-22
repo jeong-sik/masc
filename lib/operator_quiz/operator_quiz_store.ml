@@ -21,7 +21,7 @@ type t = {
   fits : Yojson.Safe.t -> bool;
   reads : Pages.t;
   writes : Addon_records.Writes.t option;
-  folded : (int * Session.t list) ref;  (* the fold of a log of that many events *)
+  folded : (Event.t list * Session.t list) ref;
 }
 
 type error = Addon_records.Errors.t
@@ -31,7 +31,7 @@ let ( let* ) = Result.bind
 let create ~state ~prompts ~fits =
   let pages = Operator_quiz_log.blobs state Operator_quiz_log.Pages in
   { log = Operator_quiz_log.create state; pages; requests = Operator_quiz_log.blobs state Operator_quiz_log.Requests;
-    prompts; fits; reads = Pages.create pages; writes = None; folded = ref (-1, []) }
+    prompts; fits; reads = Pages.create pages; writes = None; folded = ref ([], []) }
 
 let with_writes writes store = { store with writes = Some writes }
 let log_path store = Operator_quiz_log.path store.log
@@ -39,15 +39,20 @@ let fits store = store.fits
 let events store = Operator_quiz_log.read store.log
 let append store events = Operator_quiz_log.append ?writes:store.writes store.log events
 
-let sessions store =
+let confirm store = Operator_quiz_log.confirm ?writes:store.writes store.log
+
+let snapshot store =
   let* events = events store in
-  let count = List.length events in
-  let folded, sessions = !(store.folded) in
-  if folded = count then Ok sessions
+  let previous, sessions = !(store.folded) in
+  (* The log retains its immutable list until it decodes new data.
+     Equal lengths alone do not identify a recovered history. *)
+  if previous == events then Ok (events, sessions)
   else
     let* sessions = Session.fold events in
-    store.folded := (count, sessions);
-    Ok sessions
+    store.folded := (events, sessions);
+    Ok (events, sessions)
+
+let sessions store = Result.map snd (snapshot store)
 
 let digest value =
   match Json.digest value with

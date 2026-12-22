@@ -617,6 +617,7 @@ module Surface = Keeper_tool_surface_runtime.Make (struct
 end)
 
 let handle_surface_read_with_outcome = Surface.handle_surface_read_with_outcome
+let surface_target = Surface.surface_target
 let discord_rest_error = Surface.discord_rest_error
 let replay_connector_post_with_outcome = Surface.replay_connector_post_with_outcome
 let replay_connector_reaction_with_outcome = Surface.replay_connector_reaction_with_outcome

@@ -253,6 +253,11 @@ val outside_text_problems :
     its current registration and native tool access. The messages are
     distinct and safe for the operator's settings view. *)
 
+val outside_text_rules_for :
+  config_root:string -> keeper_name:string -> string Outside_text_laws.rules_state
+(** A Keeper with no rows has an empty policy. Failure to read the source
+    is not an empty policy, including at official-client launch. *)
+
 val outside_text_rules : config_root:string -> string Outside_text_laws.rules_state
 (** Read enabled human approval rules, including rows in patches whose
     graph was rejected. A broken cable cannot disable an unrelated rule.

@@ -257,14 +257,37 @@ type t =
   ; mcp_servers : Runtime_external_mcp_server.t list
   }
 
+(* Only a launching client can lose its full built-ins here. The surface
+   projection must continue to report the incompatible declaration, so an
+   operator sees and can repair a lane changed after the patch was saved. *)
+let launch ~base_path ~keeper_name client declaration =
+  let* posture, change = decide ~keeper_name client declaration in
+  match posture with
+  | Runtime_native_tools.Native_none | Native_read -> Ok (posture, change)
+  | Native_full ->
+    let config_root = (Config_dir_resolver.resolve_for_base_path ~base_path).config_root.path in
+    match Patchbay_toml.outside_text_rules_for ~config_root ~keeper_name with
+    | Outside_text_laws.Rules_read [] -> Ok (posture, change)
+    | Rules_read (_ :: _) | Rules_unread ->
+      let reason = "Patchbay human approval cannot cover full built-in tools" in
+      match declaration with
+      | Required _ -> Error (config_error ~field:"required_native_posture" reason)
+      | Profile _ ->
+        let safe =
+          Runtime_native_tools.degrade_on_admission ~posture ~none_supported:client.none_supported ()
+        in
+        let* effective, _ = decide ~keeper_name client (Required safe) in
+        Ok (effective, Some (posture, reason))
+;;
+
 let resolve ~base_path ~keeper_name ~posture_source client =
   match (posture_source : Runtime_native_tools.posture_source) with
   | Program_defined declared ->
-    let* (posture, _) = decide ~keeper_name client (Required declared) in
+    let* (posture, _) = launch ~base_path ~keeper_name client (Required declared) in
     Ok { posture; sandbox_profile = None; mcp_servers = [] }
   | Declared_on_disk ->
     let* profile = load_profile ~base_path ~keeper_name in
-    let* (posture, change) = decide ~keeper_name client (Profile profile.native_tool_posture) in
+    let* (posture, change) = launch ~base_path ~keeper_name client (Profile profile.native_tool_posture) in
     (* A surface read, a program override or a refused request is not an
        admitted profile turn. None can publish or re-arm a degradation. *)
     (match change with

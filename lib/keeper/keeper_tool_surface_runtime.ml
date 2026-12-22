@@ -2212,49 +2212,36 @@ module Make (Gate : GATE) = struct
                  ("slack reaction failed: " ^ detail))))
   ;;
 
-  let handle_surface_react_with_outcome
-        ~config
-        ~(meta : keeper_meta)
-        ?continuation_channel
-        ?gate_context
-        ?gate_grant
-        ~args
-        ()
-    =
-    let refuse ~class_ message =
-      Keeper_tool_execution.failure
-        ~class_
-        ~effect_disposition:Tool_result.Proven_pre_effect
-        (Keeper_surface_post.error_json message)
+  let resolve_reaction ~meta ~continuation_channel ~args =
+    let refuse message =
+      Error (Keeper_tool_execution.failure ~class_:Tool_result.Policy_rejection
+               ~effect_disposition:Tool_result.Proven_pre_effect
+               (Keeper_surface_post.error_json message))
     in
     match Keeper_surface_reaction.request_of_args args with
-    | Error message -> refuse ~class_:Tool_result.Policy_rejection message
+    | Error message -> refuse message
     | Ok (Keeper_surface_reaction.Discord_request { channel_id; message_id; emoji }) ->
       (match discord_reaction_channel ~meta ?continuation_channel channel_id with
-       | Error selection_error -> channel_selection_refusal selection_error
+       | Error selection_error -> Error (channel_selection_refusal selection_error)
        | Ok channel_id ->
          (match Discord_rest_client.snowflake_of_string channel_id with
-          | Error message ->
-            refuse ~class_:Tool_result.Policy_rejection ("channel_id: " ^ message)
+          | Error message -> refuse ("channel_id: " ^ message)
           | Ok channel_id ->
-            replay_connector_reaction_with_outcome
-              ~config
-              ~meta
-              ?continuation_channel
-              ?gate_context
-              ?gate_grant
-              (Keeper_surface_reaction.Discord { channel_id; message_id; emoji })))
+            Ok (Keeper_surface_reaction.Discord { channel_id; message_id; emoji })))
     | Ok (Keeper_surface_reaction.Slack_request { channel_id; message_ts; emoji }) ->
       (match slack_reaction_channel ~meta ?continuation_channel channel_id with
-       | Error selection_error -> channel_selection_refusal selection_error
+       | Error selection_error -> Error (channel_selection_refusal selection_error)
        | Ok channel_id ->
-         replay_connector_reaction_with_outcome
-           ~config
-           ~meta
-           ?continuation_channel
-           ?gate_context
-           ?gate_grant
-           (Keeper_surface_reaction.Slack { channel_id; message_ts; emoji }))
+         Ok (Keeper_surface_reaction.Slack { channel_id; message_ts; emoji }))
+  ;;
+
+  let handle_surface_react_with_outcome ~config ~meta ?continuation_channel
+        ?gate_context ?gate_grant ~args () =
+    match resolve_reaction ~meta ~continuation_channel ~args with
+    | Error refusal -> refusal
+    | Ok reaction ->
+      replay_connector_reaction_with_outcome ~config ~meta ?continuation_channel
+        ?gate_context ?gate_grant reaction
   ;;
 
   (* The channel a thread starts in: the one asked for, else the channel of the
@@ -2521,20 +2508,11 @@ module Make (Gate : GATE) = struct
       control
   ;;
 
-  let handle_surface_slack_session_with_outcome
-        ~config
-        ~(meta : keeper_meta)
-        ?continuation_channel
-        ?gate_context
-        ?gate_grant
-        ~args
-        ()
-    =
+  let resolve_slack_session ~config ~(meta : keeper_meta) ~continuation_channel ~args =
     let refuse ~class_ message =
-      Keeper_tool_execution.failure
-        ~class_
-        ~effect_disposition:Tool_result.Proven_pre_effect
-        (Keeper_surface_post.error_json message)
+      Error (Keeper_tool_execution.failure ~class_
+               ~effect_disposition:Tool_result.Proven_pre_effect
+               (Keeper_surface_post.error_json message))
     in
     let redact_action = function
       | Keeper_surface_slack_session.Close -> Ok Keeper_surface_slack_session.Close
@@ -2557,7 +2535,7 @@ module Make (Gate : GATE) = struct
          , slack_reaction_channel ~meta ?continuation_channel channel_id )
        with
        | Error message, _ -> refuse ~class_:Tool_result.Policy_rejection message
-       | Ok _, Error selection_error -> channel_selection_refusal selection_error
+       | Ok _, Error selection_error -> Error (channel_selection_refusal selection_error)
        | Ok action, Ok channel_id ->
          (match slack_session_thread_ts ?continuation_channel ~channel_id thread_ts with
           | Error message -> refuse ~class_:Tool_result.Policy_rejection message
@@ -2569,16 +2547,18 @@ module Make (Gate : GATE) = struct
               | Keeper_surface_slack_session.Rename { title = (_ : string) } ->
                 channel_takes_text ~meta ~continuation_channel channel_id
             in
-            (match taken with
-             | Error refusal -> refusal
-             | Ok () ->
-               replay_connector_slack_session_with_outcome
-                 ~config
-                 ~meta
-                 ?continuation_channel
-                 ?gate_context
-                 ?gate_grant
-                 { Keeper_surface_slack_session.channel_id; thread_ts; action })))
+            Result.map
+              (fun () -> { Keeper_surface_slack_session.channel_id; thread_ts; action })
+              taken))
+  ;;
+
+  let handle_surface_slack_session_with_outcome ~config ~meta ?continuation_channel
+        ?gate_context ?gate_grant ~args () =
+    match resolve_slack_session ~config ~meta ~continuation_channel ~args with
+    | Error refusal -> refusal
+    | Ok control ->
+      replay_connector_slack_session_with_outcome ~config ~meta ?continuation_channel
+        ?gate_context ?gate_grant control
   ;;
 
   (* [ask_id] is set only by masc's question post ([post_ask_to_discord]), whose
@@ -2586,7 +2566,9 @@ module Make (Gate : GATE) = struct
      approval in the question-post form. A Keeper's own arguments never carry
      that field, and the exported [handle_surface_post_with_outcome] takes no
      [ask_id]. *)
-  let surface_post_with_outcome
+  let with_surface_post
+        ~reject
+        ~resolved
         ~config
         ~(meta : keeper_meta)
         ?turn_ref
@@ -2597,12 +2579,8 @@ module Make (Gate : GATE) = struct
         ~args
         ()
     =
-    let succeed target payload =
-      Keeper_tool_execution.success payload
-      |> Keeper_tool_execution.with_surface_post_receipt target
-    in
     let fail ~class_ ~effect_disposition payload =
-      Keeper_tool_execution.failure ~class_ ~effect_disposition payload
+      reject (Keeper_tool_execution.failure ~class_ ~effect_disposition payload)
     in
     let surface = String.trim (Safe_ops.json_string ~default:"" "surface" args) in
     let content = Safe_ops.json_string ~default:"" "content" args in
@@ -2851,9 +2829,19 @@ module Make (Gate : GATE) = struct
             | Keeper_surface_post.To_discord { channel_id = (_ : string) } -> Ok ()
           in
           match taken with
-          | Error refusal -> refusal
+          | Error refusal -> reject refusal
           | Ok () ->
           let target = Keeper_surface_post.set_blocks target requested_blocks in
+          (* Reading a roster can contact the connector. Only dispatch
+             may continue past the resolved, validated destination. *)
+          resolved target (fun () ->
+          let succeed target payload =
+            Keeper_tool_execution.success payload
+            |> Keeper_tool_execution.with_surface_post_receipt target
+          in
+          let fail ~class_ ~effect_disposition payload =
+            Keeper_tool_execution.failure ~class_ ~effect_disposition payload
+          in
           let messages =
             Keeper_chat_store.load
               ~base_dir:config.Workspace.base_path
@@ -3036,13 +3024,40 @@ module Make (Gate : GATE) = struct
                 ; mention_user_ids
                 ; files = slack_files
                 })
-           |> Keeper_tool_execution.with_surface_post_receipt target))
+           |> Keeper_tool_execution.with_surface_post_receipt target)))
+  ;;
+
+  let surface_post_with_outcome ~config ~meta ?turn_ref ?continuation_channel
+        ?gate_context ?gate_grant ?ask_id ~args () =
+    with_surface_post ~reject:Fun.id ~resolved:(fun _ send -> send ())
+      ~config ~meta ?turn_ref ?continuation_channel ?gate_context ?gate_grant ?ask_id ~args ()
   ;;
 
   let handle_surface_post_with_outcome ~config ~meta ?turn_ref ?continuation_channel
       ?gate_context ?gate_grant ~args () =
     surface_post_with_outcome ~config ~meta ?turn_ref ?continuation_channel ?gate_context
       ?gate_grant ~args ()
+  ;;
+
+  let surface_target ~config ~meta ~continuation_channel ~args action =
+    let open Result.Syntax in
+    match action with
+    | `Post ->
+      with_surface_post ~reject:Result.error
+        ~resolved:(fun target _ -> Ok (`Target target))
+        ~config ~meta ?continuation_channel ~args ()
+    | `Reaction ->
+      let* reaction = resolve_reaction ~meta ~continuation_channel ~args in
+      (match reaction with
+       | Keeper_surface_reaction.Discord { channel_id; _ } ->
+         let channel_id = Discord_rest_client.snowflake_to_string channel_id in
+         Ok (`Target (Keeper_surface_post.To_discord { channel_id }))
+       | Keeper_surface_reaction.Slack { channel_id; message_ts; _ } ->
+         Ok (`Slack_message (channel_id, message_ts)))
+    | `Slack_session ->
+      let* control = resolve_slack_session ~config ~meta ~continuation_channel ~args in
+      Ok (`Target (Keeper_surface_post.To_slack
+        { channel_id = control.channel_id; thread_ts = Some control.thread_ts; blocks = None }))
   ;;
 
   module For_testing = struct

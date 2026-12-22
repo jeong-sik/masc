@@ -983,6 +983,77 @@ let a_keeper_without_a_path_gets_the_template_s () =
     check string "takes them as well" "into the turn" (arrives ~at:"nova.of_two" keeper))
 ;;
 
+let approval_rules_follow_registration_and_enabled_patches () =
+  with_keeper (fun keeper ->
+    let module Store = Patchbay_patch_store in
+    let module T = Patchbay_toml in
+    let base_path = keeper.config.base_path and author = keeper.fx.admin_user_id in
+    let config_root = Store.config_root_of keeper.config in
+    let rules keeper_name =
+      match T.outside_text_rules_for ~config_root ~keeper_name with
+      | Rules_read rows -> List.length rows
+      | Rules_unread -> fail "unreadable approval table"
+    in
+    let other = "desk" in
+    let caller = T.Operator (T.Owner.of_string (Authz_types.User_id.to_string author)) in
+    let save ~replaces (doc : T.patch_doc) enabled =
+      let toml = T.to_toml_string { doc with enabled } in
+      Store.save ~config:keeper.config ~caller ~id:doc.id ~toml ~replaces
+    in
+    let saved = function
+      | Store.Saved patch -> patch
+      | _ -> fail "could not save the operator's template"
+    in
+    let power current enabled =
+      save ~replaces:(Store.Revision (Store.revision current)) current enabled |> saved
+    in
+    let guard =
+      let template =
+        List.find
+          (fun (t : Patchbay_templates.template) -> String.equal t.patch.id "outside-text-guard")
+          (Patchbay_templates.shipped ()).templates
+      in
+      Patchbay_reseat.reseat ~seat:(Patchbay_first_class.Mod_keeper "host")
+        ~occupant:(Mod_keeper other) template.patch
+      |> require Patchbay_reseat.refusal_to_string
+    in
+    let meta =
+      Masc_test_deps.meta_of_json_fixture (`Assoc [ "name", `String other ]) |> require Fun.id
+    in
+    let live () =
+      ignore (Keeper_registry.For_testing.register ~base_path other meta);
+      check bool "second Keeper is running" true (Keeper_registry.is_running ~base_path other)
+    in
+    let stop () = Keeper_registry.For_testing.unregister ~base_path other in
+    Fun.protect ~finally:stop (fun () ->
+      live ();
+      (match save ~replaces:Store.Nothing guard true with
+       | Store.Save_validation_failure _ -> ()
+       | _ -> fail "a running Keeper alone does not establish registration");
+      F.register_operator_keeper keeper.fx other;
+      check string "the first Keeper" "open" (open_path keeper ~author);
+      check string "the second Keeper" "open" (open_path ~at:other keeper ~author);
+      stop ();
+      check bool "no live registry entry" false (Keeper_registry.is_registered ~base_path other);
+      let guard = save ~replaces:Store.Nothing guard true |> saved in
+      check string "approval leaves the route in place" "into the turn" (arrives ~at:other keeper);
+      check (pair int int) "rules belong to separate Keepers" (1, 2) (rules keeper_name, rules other);
+      let patch =
+        List.find (fun (patch : T.patch_doc) -> String.equal patch.id "connector-path-desk")
+          (T.scan_dir ~config_root).active_patches
+      in
+      let off = power patch false in
+      check string "another invite cannot enable it" "open" (open_path ~at:other keeper ~author);
+      check (pair int int) "standalone approval stays on" (1, 1) (rules keeper_name, rules other);
+      check string "the second path stays off" "connector-path-desk is off" (arrives ~at:other keeper);
+      ignore (power guard false);
+      check (pair int int) "only the first rule applies" (1, 0) (rules keeper_name, rules other);
+      ignore (power off true);
+      check (pair int int) "registration survives stopping" (1, 1) (rules keeper_name, rules other);
+      live ();
+      check string "the same path after restart" "into the turn" (arrives ~at:other keeper)))
+;;
+
 let a_path_turned_off_stays_off () =
   with_keeper (fun keeper ->
     let stays label =
@@ -1082,6 +1153,8 @@ let () =
     ; ( "patch"
       , [ test_case "a Keeper without a path gets the template's" `Quick
             a_keeper_without_a_path_gets_the_template_s
+        ; test_case "a registered Keeper keeps its rule when stopped" `Quick
+            approval_rules_follow_registration_and_enabled_patches
         ; test_case "a path turned off stays off" `Quick a_path_turned_off_stays_off
         ; test_case "an id another patch holds keeps nobody out" `Quick
             an_id_another_patch_holds_keeps_nobody_out

@@ -205,6 +205,25 @@ let test_every_cable_starts_from_a_ringing_jack () =
         template.cables)
     shipped_patches
 
+let test_approval_template_keeps_the_existing_channel_routes () =
+  let module V = Outside_text_vocabulary in
+  let module T = Patchbay_toml in
+  match List.find_opt
+          (fun (patch : T.patch_doc) -> String.equal patch.id "outside-text-guard")
+          shipped_patches with
+  | Some ({ outside_text = [row]; _ } as patch) ->
+    let keeper = FC.Mod_keeper row.rule_keeper in
+    Alcotest.(check bool) "the rule follows the visible seat" true
+      (List.exists (FC.equal_module_addr keeper) patch.mounted);
+    Alcotest.(check bool) "no change to the channel wiring" true (List.is_empty patch.cables);
+    let names project values = List.map project values |> List.sort String.compare in
+    Alcotest.(check (list string)) "all outward effects" (names V.effect_name V.outward_effects)
+      (names V.effect_name row.rule_ask);
+    Alcotest.(check (list string)) "channel, web and add-on writers"
+      (names V.standing (Outside_text_laws.Web :: Addon_outside :: V.channel_writers))
+      (names V.standing row.rule_writers)
+  | Some _ | None -> Alcotest.fail "expected the standalone approval template with one row"
+
 (* A template names roles, not the modules of a workspace. *)
 let test_every_template_ships_turned_off () =
   List.iter
@@ -988,6 +1007,8 @@ let () =
             test_every_template_saves_as_a_patch;
           Alcotest.test_case "every cable starts from a jack a producer rings"
             `Quick test_every_cable_starts_from_a_ringing_jack;
+          Alcotest.test_case "approval without changing channel wiring" `Quick
+            test_approval_template_keeps_the_existing_channel_routes;
           Alcotest.test_case "every template ships turned off" `Quick
             test_every_template_ships_turned_off;
           Alcotest.test_case "templates are read in place" `Quick

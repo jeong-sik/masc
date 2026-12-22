@@ -109,5 +109,11 @@ Print Assumptions open_session_stop.
 Print Assumptions report_missing_exact.
 Print Assumptions reviewed_reply_excludes_missing_notice.
 Print Assumptions missing_notice_after_text.
+Print Assumptions matching_prompt_exact.
+Print Assumptions earlier_prompt_exact.
+Print Assumptions prompt_evidence_missing.
+Print Assumptions no_approval_hint.
+Print Assumptions dashboard_hint_exact.
+Print Assumptions card_hint_exact.
 Print Assumptions restore_table_exact.
 Print Assumptions unconfirmed_table_after_summary.

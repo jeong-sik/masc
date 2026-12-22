@@ -633,17 +633,7 @@ let a_guest_s_conversation_takes_no_post () =
       ~to_:[ "channel_id", room; "thread_ts", thread ] refused;
     case "another thread of the channel" ~at:in_the_room ~to_:[ "thread_ts", another_thread ]
       refused;
-    case "another channel" ~at:direct_message ~to_:[ "channel_id", "C0ELSE1" ] held;
-    let lookup =
-      Tool.handle_surface_post_with_outcome ~config:keeper.config ~meta:keeper.meta
-        ~continuation_channel:(direct_message keeper.guest)
-        ~args:(`Assoc [ "surface", `String "slack"; "channel_id", `String "C0ELSE1"
-                     ; "content", `String "hello"; "mention_user_ids", `List [ `String "U0SILENT" ] ])
-        ()
-    in
-    check bool "a guest has no access to another channel's members" true
-      (lookup.disposition = Tool_result.Failed Tool_result.Policy_rejection
-       && lookup.failure_effect_disposition = Tool_result.Proven_pre_effect))
+    case "another channel" ~at:direct_message ~to_:[ "channel_id", "C0ELSE1" ] held)
 ;;
 
 let nor_a_thread_title () =

@@ -3731,6 +3731,83 @@ let test_a_persons_keeper_asks_about_a_held_call () =
     (!settlements = [ Keeper_chat_events.Cancelled ])
 ;;
 
+let test_tool_approval_previous_registration () =
+  with_control_fixture @@ fun env sw base fixture ->
+  let keeper_name = "luna" and owner = "U0OPERATOR" and team_id = Some "T123" in
+  let channel_id = "D777" and thread_ts = "1765400000.000100" in
+  let approval_id = "ap-earlier" and message_ts = "1765400001.000100" in
+  let clock = Eio.Stdenv.clock env in
+  let ingress = Connector_ingress_lane.create ~sw ~on_failure:(fun _ -> ()) () in
+  let original = control_registration keeper_name in
+  let reconnect () =
+    List.iter (fun app_id ->
+      ignore (Masc_test_rbac_fixture.register_slack_owner fixture ~keeper:keeper_name
+        ~app_id ~owner:fixture.admin_user_id ~team:"T123" ~user:owner))
+      [ "AREPLACEMENT"; "ALUNA" ]
+  in
+  let notices = ref [] and edits = ref 0 in
+  let click user_id decision =
+    notices := [];
+    let find () = Slack_tool_approval.find_prompt ~now:(Eio.Time.now clock) ~approval_id in
+    let prior = find () |> Option.get in
+    let outcome =
+      G.For_testing.submit_event ~context_cache:(fresh_context_cache ()) ~app:luna_app
+        ~deliver:(fun () -> fail "approval must not start a turn")
+        ~approval_registry:(Keeper_tool_approval_registry.create ())
+        ~approval_late_store:(Keeper_late_approval.create ())
+        ~edit_message:(fun ~channel_id:_ ~ts:_ ~text:_ ~blocks:_ -> incr edits; Ok ())
+        ~post_ephemeral:(fun ~authorize ~channel_id ~user_id ?thread_ts ~text () ->
+          if authorize () then notices := (channel_id, user_id, thread_ts, text, authorize) :: !notices;
+          Ok ())
+        ingress ~dispatch_for_delivery:unused_approval_dispatch ~clock ~base_dir:base
+        (Gw.Tool_approval_action
+          { channel_id; message_ts; thread_ts = None; user_id; keeper_name; approval_id
+          ; decision; team_id; user_team_id = team_id })
+    in
+    drain_keeper_lane ingress ~keeper_name;
+    check bool "the pending prompt survives" true (find () = Some prior);
+    check int "the button was not replaced" 0 !edits;
+    outcome
+  in
+  let refused () =
+    match click owner Slack_tool_approval.Approve with
+    | Ok (Gw.Intentionally_ignored Gw.Sender_not_allowed) -> ()
+    | _ -> fail "a replaced or missing registration cannot settle"
+  in
+  let explain () =
+    refused ();
+    match !notices with
+    | [ (channel, recipient, thread, text, authorize) ] ->
+      check (triple string string (option string)) "only the owner, on the original message"
+        (channel_id, owner, Some thread_ts) (channel, recipient, thread);
+      check bool "the reason is a change of registration" true (contains_substring text "이전 Slack 앱 연결");
+      reconnect ();
+      check bool "even this notice cannot pass a second reconnect" false (authorize ())
+    | _ -> fail "expected one private explanation"
+  in
+  let register ?registration () =
+    Slack_tool_approval.register_prompt ~approval_id ~keeper_name ~channel_id ~message_ts
+      ~thread_ts ?registration ~tool_call_id:"tc-earlier" ~tool_call_name:"keeper_shell" ()
+  in
+  Fun.protect ~finally:(fun () -> Slack_tool_approval.remove_prompt ~approval_id) @@ fun () ->
+  reconnect ();
+  register ();
+  refused ();
+  check int "no registration is not evidence of a reconnect" 0 (List.length !notices);
+  register ~registration:original ();
+  explain ();
+  (match click "UOTHER" Slack_tool_approval.Deny with
+   | Ok (Gw.Intentionally_ignored Gw.Observational_event) -> ()
+   | _ -> fail "a bystander was not refused");
+  List.iter (fun (_, _, _, text, _) ->
+    check bool "a bystander learns no approval state" false (contains_substring text "이전 Slack 앱 연결"))
+    !notices;
+  ignore (Slack_tool_approval.mark_timed_out ~approval_id ~now:(Eio.Time.now clock)
+      ~ttl_sec:Keeper_late_approval.ttl_sec);
+  explain ()
+;;
+
+
 let test_tool_approval_authorized_approve_and_deny () =
   with_control_owner @@ fun env sw base ->
   let clock = Eio.Stdenv.clock env in
@@ -4357,6 +4434,8 @@ let () =
         ; test_case "a feedback click is counted" `Quick test_a_feedback_click_is_counted
         ; test_case "authorized Slack click settles Approve and Deny" `Quick
             test_tool_approval_authorized_approve_and_deny
+        ; test_case "only the current owner can see why an earlier approval button was refused" `Quick
+            test_tool_approval_previous_registration
         ; test_case "controls stay with the original Slack registration" `Quick
             test_controls_stay_with_the_original_registration
         ; test_case "a person's Keeper asks about a held call" `Quick

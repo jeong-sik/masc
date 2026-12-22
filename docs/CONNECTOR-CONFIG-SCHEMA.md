@@ -858,6 +858,12 @@ executable that only accepts the original table definition will refuse the
 extended store. Use an executable that understands the column for recovery.
 Restoring an older backup can lose subsequent operations and their receipts.
 
+For Slack, also preserve the late approval journal in
+`.masc/gate/late-approval.log.jsonl`. Entries can include the original
+`slack_owner_fingerprint`. An older server cannot read these entries.
+Keep the journal and server versions together. Removing the field would
+discard the evidence needed to check an approval.
+
 | Evidence | What to do |
 |---|---|
 | Another attempt is still running | Wait for the selected answer. An intermediate failure is not a final response. |

@@ -149,6 +149,55 @@ Proof.
   - intros [a [b [H _]]]. discriminate.
 Qed.
 
+(** Only an authorized operator's private click reaches this check.
+    A prior registration can explain the refusal to the current owner.
+    Absent evidence does not establish a change of registration. *)
+Inductive prompt_binding (R : Type) :=
+  | Matching_prompt
+  | Earlier_prompt (recipient : R)
+  | Unknown_prompt_binding.
+Arguments Matching_prompt {R}.
+Arguments Earlier_prompt {R} _.
+Arguments Unknown_prompt_binding {R}.
+
+Definition bind_prompt {R} (equal : R -> R -> bool) (saved live : option R) :=
+  match saved, live with
+  | Some _, Some current =>
+      if same_registration equal saved live
+      then Matching_prompt
+      else Earlier_prompt current
+  | _, _ => Unknown_prompt_binding
+  end.
+
+Theorem matching_prompt_exact : forall R (equal : R -> R -> bool) saved live,
+  bind_prompt equal saved live = Matching_prompt <->
+  same_registration equal saved live = true.
+Proof.
+  intros R eq [x|] [y|]; simpl; try destruct (eq x y); intuition discriminate.
+Qed.
+
+Theorem earlier_prompt_exact : forall R (equal : R -> R -> bool) saved live current,
+  bind_prompt equal saved live = Earlier_prompt current <->
+  exists prior, saved = Some prior /\ live = Some current /\ equal prior current = false.
+Proof.
+  intros R eq [x|] [y|] now; simpl.
+  - destruct (eq x y) eqn:E.
+    + split; [discriminate|intros [a [A [B C]]]; congruence].
+    + split.
+      * intro H. injection H as H. subst now. exists x. auto.
+      * intros [a [A [B C]]]. congruence.
+  - split; [discriminate|intros [a [_ [H _]]]; discriminate].
+  - split; [discriminate|intros [a [H _]]; discriminate].
+  - split; [discriminate|intros [a [H _]]; discriminate].
+Qed.
+
+Theorem prompt_evidence_missing : forall R (equal : R -> R -> bool) saved live,
+  bind_prompt equal saved live = Unknown_prompt_binding <->
+  saved = None \/ live = None.
+Proof.
+  intros R eq [x|] [y|]; simpl; try destruct (eq x y); intuition discriminate.
+Qed.
+
 (** The owner link and grant have independent revocation histories. *)
 Inductive invitation := No_code | Another_owner_link | Held | Current.
 Definition guest_permitted (owner_active : bool) (grant : invitation) : bool :=
@@ -467,6 +516,41 @@ Theorem private_owner_only : forall who operator private_room,
   who = Owner /\ operator = true /\ private_room = true.
 Proof.
   destruct who, operator, private_room; simpl; split; intros; intuition discriminate.
+Qed.
+
+(** One receipt flag per still-pending question. A visible button
+    settles its question only. No live question means no approval hint. *)
+Inductive approval_hint := On_cards | On_dashboard.
+
+Definition approval_hint_for (receipts : list bool) : option approval_hint :=
+  match receipts with
+  | [] => None
+  | _ :: _ => Some (if existsb negb receipts then On_dashboard else On_cards)
+  end.
+
+Theorem no_approval_hint receipts :
+  approval_hint_for receipts = None <-> receipts = [].
+Proof. destruct receipts; simpl; intuition discriminate. Qed.
+
+Theorem dashboard_hint_exact receipts :
+  approval_hint_for receipts = Some On_dashboard <-> In false receipts.
+Proof.
+  destruct receipts as [|x xs].
+  - simpl. intuition discriminate.
+  - unfold approval_hint_for.
+    assert (E : existsb negb (x :: xs) = true <-> In false (x :: xs)).
+    { rewrite existsb_exists. split.
+      - intros [[|] [H G]]; [discriminate|exact H].
+      - intro H. exists false. auto. }
+    rewrite <- E. destruct (existsb negb (x :: xs)); intuition discriminate.
+Qed.
+
+Theorem card_hint_exact receipts :
+  approval_hint_for receipts = Some On_cards <->
+  receipts <> [] /\ ~ In false receipts.
+Proof.
+  rewrite <- (no_approval_hint receipts), <- (dashboard_hint_exact receipts).
+  destruct (approval_hint_for receipts) as [[|]|]; intuition discriminate.
 Qed.
 
 (** Every network attempt observes current authority, including after a

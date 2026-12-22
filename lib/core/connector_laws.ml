@@ -32,6 +32,14 @@ let fold_left f =
     | b :: l0 -> fold_left0 l0 (f a0 b)
   in fold_left0
 
+(** val existsb : ('a1 -> bool) -> 'a1 list -> bool **)
+
+let existsb f =
+  let rec existsb0 = function
+  | [] -> false
+  | a :: l0 -> (||) (f a) (existsb0 l0)
+  in existsb0
+
 type socket_identity =
 | No_socket_app
 | Wrong_socket_app
@@ -139,6 +147,25 @@ let same_registration equal saved live =
      | Some current -> equal original current
      | None -> false)
   | None -> false
+
+type 'r prompt_binding =
+| Matching_prompt
+| Earlier_prompt of 'r
+| Unknown_prompt_binding
+
+(** val bind_prompt :
+    ('a1 -> 'a1 -> bool) -> 'a1 option -> 'a1 option -> 'a1 prompt_binding **)
+
+let bind_prompt equal saved live =
+  match saved with
+  | Some _ ->
+    (match live with
+     | Some current ->
+       if same_registration equal saved live
+       then Matching_prompt
+       else Earlier_prompt current
+     | None -> Unknown_prompt_binding)
+  | None -> Unknown_prompt_binding
 
 type invitation =
 | No_code
@@ -405,6 +432,16 @@ let show_approval who operator private_room =
   | Owner_turn -> (&&) operator private_room
   | Isolated_reply -> false
   | Decline -> false
+
+type approval_hint =
+| On_cards
+| On_dashboard
+
+(** val approval_hint_for : bool list -> approval_hint option **)
+
+let approval_hint_for receipts = match receipts with
+| [] -> None
+| _ :: _ -> Some (if existsb negb receipts then On_dashboard else On_cards)
 
 type delivery =
 | Ordinary_answer

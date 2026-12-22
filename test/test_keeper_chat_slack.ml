@@ -286,7 +286,7 @@ let reply_details ?(turn_outcome = Masc.Keeper_turn_outcome.Visible_reply) ?term
   Masc.Keeper_chat_events.Reply_details
     { reply; turn_outcome; turn_ref = answer_turn; terminal_stream_scope }
 
-let run_adapter ?release_reply ?on_visible_reply ?stream_transport ?set_activity_status
+let run_adapter ?release_reply ?post_approval ?on_visible_reply ?stream_transport ?set_activity_status
     ?session_turn ?now ?mentionable ?extra_mentionable events ~send_plain ~send_blocks =
   Eio_main.run @@ fun _env ->
   let stream = Masc.Keeper_chat_events.create () in
@@ -296,7 +296,7 @@ let run_adapter ?release_reply ?on_visible_reply ?stream_transport ?set_activity
   let outcomes = ref [] in
   S.adapter_loop ~keeper_name:feedback_keeper ?mentionable ?extra_mentionable ~events:stream ~send_plain ~send_blocks
     ?stream_transport ?set_activity_status ?session_turn ?now
-    ?release_reply ?on_visible_reply
+    ?release_reply ?post_approval ?on_visible_reply
     ~on_send_result:(fun result -> outcomes := result :: !outcomes)
     ();
   List.rev !outcomes
@@ -850,12 +850,12 @@ let stream_calls_of_run
     ?(stop = fun ~ts:_ ~chunks:_ ~blocks:_ -> Ok ())
     ?(delete = fun ~ts:_ -> Ok ())
     ?(plain_result = Ok ()) ?(blocks_result = Ok ()) ?(on_blocks = fun _ -> ())
-    ?(settles = Ok ()) ?on_visible_reply ?set_activity_status ?session_turn ?now ?mentionable ?extra_mentionable events =
+    ?(settles = Ok ()) ?on_visible_reply ?post_approval ?set_activity_status ?session_turn ?now ?mentionable ?extra_mentionable events =
   let calls = ref [] in
   let note call = calls := call :: !calls in
   let started = ref 0 in
   let outcomes =
-    run_adapter ?on_visible_reply ?set_activity_status ?session_turn ?now ?mentionable ?extra_mentionable
+    run_adapter ?on_visible_reply ?post_approval ?set_activity_status ?session_turn ?now ?mentionable ?extra_mentionable
       ~stream_transport:
         { S.start_stream =
             (fun ~chunks ->
@@ -2523,6 +2523,8 @@ let test_awaiting_gate_approval_suspends_agent_session () =
          ; run_finished
          ])
   in
+  check bool "an external-effect status does not promise a live tool question" false
+    (List.exists (fun line -> contains line "in the dashboard") calls);
   check bool "stream stops with session_status=suspended" true
     (List.exists (fun line -> contains line "stop s1 suspended:") calls);
   let _ =
@@ -2803,34 +2805,76 @@ let test_native_tool_start_discards_streamed_narration () =
 (* Layer 5: Task_display_plan stream emits live Plan_update titles across tool
    start, approval wait, approval resume, and completion before final text. *)
 let test_plan_update_emitted_across_tool_and_approval_lifecycle () =
-  check (list string) "plan transitions Working -> Waiting for approval -> Working -> Completed"
-    [ "start: plan Working on tools | card tool-0-1 Bash in_progress"
-    ; "append s1: plan Waiting for approval"
-    ; "append s1: plan Working on tools"
-    ; "append s1: card tool-0-1 Bash complete"
-    ; "append s1: plan Completed | text All checks passed."
-    ; "stop s1 active:  +1 blocks"
-    ]
-    (stream_calls_of_run
-       [ tool_started 0 "Bash"
-       ; Masc.Keeper_chat_events.Tool_approval_requested
-           { tool_call_id = "Bash-call"
-           ; approval_id = "ap-plan-1"
-           ; tool_call_name = "Bash"
-           ; args = "{}"
-           ; question = "run?"
-           ; because = "policy"
-           }
-       ; Masc.Keeper_chat_events.Tool_approval_settled
-           { tool_call_id = "Bash-call"
-           ; approval_id = "ap-plan-1"
-           ; outcome = Masc.Keeper_chat_events.Answered_approve
-           }
-       ; tool_result 0 "Bash"
-       ; said 1 "All checks passed. "
-       ; reply_details "All checks passed."
-       ; run_finished
-       ])
+  let lifecycle ?post_approval waiting =
+    check (list string) ("plan transitions Working -> " ^ waiting ^ " -> Working -> Completed")
+      [ "start: plan Working on tools | card tool-0-1 Bash in_progress"
+      ; "append s1: plan " ^ waiting
+      ; "append s1: plan Working on tools"
+      ; "append s1: card tool-0-1 Bash complete"
+      ; "append s1: plan Completed | text All checks passed."
+      ; "stop s1 active:  +1 blocks"
+      ]
+      (stream_calls_of_run ?post_approval
+         [ tool_started 0 "Bash"
+         ; Masc.Keeper_chat_events.Tool_approval_requested
+             { tool_call_id = "Bash-call"
+             ; approval_id = "ap-plan-1"
+             ; tool_call_name = "Bash"
+             ; args = "{}"
+             ; question = "run?"
+             ; because = "policy"
+             }
+         ; Masc.Keeper_chat_events.Tool_approval_settled
+             { tool_call_id = "Bash-call"
+             ; approval_id = "ap-plan-1"
+             ; outcome = Masc.Keeper_chat_events.Answered_approve
+             }
+         ; tool_result 0 "Bash"
+         ; said 1 "All checks passed. "
+         ; reply_details "All checks passed."
+         ; run_finished
+         ])
+  in
+  (* A person's Keeper and a shared channel show no buttons. *)
+  lifecycle "Waiting for approval in the dashboard";
+  lifecycle "Waiting for approval in the dashboard"
+    ~post_approval:(fun ~wait:_ ~content:_ ~blocks:_ -> Error (Slack_rest_client.Other "no post"));
+  lifecycle "Waiting for approval"
+    ~post_approval:(fun ~wait:_ ~content:_ ~blocks:_ -> Ok "1700000201.000003")
+
+let test_plan_title_tracks_remaining_questions () =
+  let module E = Masc.Keeper_chat_events in
+  let ask id = E.Tool_approval_requested
+    { tool_call_id = id; approval_id = "ap-" ^ id; tool_call_name = "Edit"
+    ; args = "{}"; question = "private prompt"; because = "private rule" }
+  and finish id = E.Tool_approval_settled
+    { tool_call_id = id; approval_id = "ap-" ^ id; outcome = E.Answered_deny }
+  in
+  let ordinary = "append s1: plan Waiting for approval"
+  and dashboard = "append s1: plan Waiting for approval in the dashboard" in
+  let run ~posted ~resolved_first expected =
+    let attempts = ref 0 in
+    let post_approval ~wait:_ ~content:_ ~blocks:_ =
+      incr attempts;
+      if !attempts = posted then Ok "1700000201.000005"
+      else Error (Slack_rest_client.Other "private transport failure")
+    in
+    let last = if resolved_first = "one" then "two" else "one" in
+    let calls = stream_calls_of_run ~post_approval
+        [ tool_started 0 "Edit"; ask "one"; ask "two"; finish resolved_first
+        ; finish resolved_first; finish last; tool_result 0 "Edit"
+        ; said 1 "Done. "; reply_details "Done."; run_finished ]
+    in
+    check int "one attempt per question" 2 !attempts;
+    check (list string) "only an unanswered question without a card needs the dashboard"
+      ([ "start: plan Working on tools | card tool-0-1 Edit in_progress" ] @ expected @
+       [ "append s1: plan Working on tools"; "append s1: card tool-0-1 Edit complete"
+       ; "append s1: plan Completed | text Done."; "stop s1 active:  +1 blocks" ]) calls
+  in
+  run ~posted:1 ~resolved_first:"one" [ordinary; dashboard];
+  run ~posted:1 ~resolved_first:"two" [ordinary; dashboard; ordinary];
+  run ~posted:2 ~resolved_first:"one" [dashboard; ordinary];
+  run ~posted:2 ~resolved_first:"two" [dashboard]
 
 let session_token = "fixture-session-bot"
 let session_channel = "DSESSION"
@@ -3162,7 +3206,7 @@ let test_fifty_card_rollover_preserves_suspended_status_and_syncs_activity () =
   check (list string) "rollover while approval open stops s1 as suspended"
     [ "start: plan Working on tools | card tool-0-1 t0 in_progress"
     ; "stop s1 suspended: "
-    ; "start: plan Waiting for approval | card tool-50-1 t50 in_progress"
+    ; "start: plan Waiting for approval in the dashboard | card tool-50-1 t50 in_progress"
     ; "stop s2 active: plan Completed | text Done. +1 blocks"
     ]
     primary_calls;
@@ -3185,7 +3229,7 @@ let test_fifty_card_rollover_preserves_suspended_status_and_syncs_activity () =
     [ "start: plan Working on tools | card tool-0-1 t0 in_progress"
     ; "stop s1 suspended: "
     ; "stop s1 suspended (no wait): "
-    ; "start: plan Waiting for approval | card tool-50-1 t50 in_progress"
+    ; "start: plan Waiting for approval in the dashboard | card tool-50-1 t50 in_progress"
     ; "stop s2 active: plan Completed | text Done. +1 blocks"
     ]
     fallback_calls;
@@ -4409,6 +4453,7 @@ let test_approval_buttons_only_for_a_live_question () =
   let module E = Masc.Keeper_chat_events in
   Eio_main.run @@ fun env ->
   let clock = Eio.Stdenv.clock env and events = E.create () in
+  E.publish events (tool_started 0 "Edit");
   let registry = Registry.create () and late_approvals = Late.create () in
   let module F = Masc_test_rbac_fixture in
   let module Route = Keeper_continuation_channel in
@@ -4490,8 +4535,19 @@ let test_approval_buttons_only_for_a_live_question () =
     (exact ~base_path ~keeper_name:"other" ~tool_call_id);
   check bool "other calls cannot borrow this wait" false
     (exact ~base_path ~keeper_name ~tool_call_id:"other");
+  let titles = ref [] in
+  let record chunks =
+    List.iter (function
+      | Slack_chat_stream.Plan_update { title } -> titles := title :: !titles
+      | _ -> ()) chunks
+  in
   let posts = ref 0 and edits = ref 0 in
   S.adapter_loop ~keeper_name ~events ~base_path ~approval_registry:registry
+    ~stream_transport:{
+      S.start_stream = (fun ~chunks -> record chunks; Ok "s1");
+      append_stream = (fun ~ts:_ ~chunks -> record chunks; Ok ());
+      stop_stream = (fun ~wait:_ ~ts:_ ~chunks ~blocks:_ ~session_status:_ -> record chunks; Ok ());
+      delete_stream = (fun ~ts:_ -> Ok ()) }
     ~approval_registration:registration ~approval_channel_id:session_channel
     ~send_plain:(fun ~content:_ -> Ok ()) ~send_blocks:(fun ~content:_ ~blocks:_ -> Ok ())
     ~post_approval:(fun ~wait:_ ~content:_ ~blocks:_ ->
@@ -4510,6 +4566,8 @@ let test_approval_buttons_only_for_a_live_question () =
   check bool "the last call got its own decision" true (Eio.Promise.await_exn call = Agent_core.Hooks.Denied);
   check bool "the journal still records all four outcomes" true
     (List.rev !outcomes = [ E.Cancelled; E.Timed_out; E.Remembered_approve; E.Answered_deny ]);
+  check (list string) "no waits after settlement, including a decision during the post"
+    ["Working on tools"] (List.rev !titles);
   check int "one live prompt" 1 !posts;
   check int "one retirement" 1 !edits
 ;;
@@ -5860,6 +5918,8 @@ let () =
             test_live_text_divergence_replaces_stream_cleanly
         ; test_case "Native_tool_start discards streamed narration" `Quick
             test_native_tool_start_discards_streamed_narration
+        ; test_case "approval title follows the remaining live questions" `Quick
+            test_plan_title_tracks_remaining_questions
         ; test_case "Plan_update tracks tool start, approval wait, and completion" `Quick
             test_plan_update_emitted_across_tool_and_approval_lifecycle
         ; test_case "explicit session close preserves closed terminal status" `Quick

@@ -663,11 +663,13 @@ type stream_transport =
 type plan_phase =
   | Plan_working
   | Plan_awaiting_approval
+  | Plan_awaiting_dashboard_approval
   | Plan_completed
 
 let plan_title = function
   | Plan_working -> "Working on tools"
   | Plan_awaiting_approval -> "Waiting for approval"
+  | Plan_awaiting_dashboard_approval -> "Waiting for approval in the dashboard"
   | Plan_completed -> "Completed"
 
 type stream_text_state =
@@ -1450,6 +1452,20 @@ let adapter_loop_with_transport
     ref String_map.empty
   in
   let registered_approval_ids : string list ref = ref [] in
+  (* A button answers only its own question. Posting it or editing a
+     previous card can suspend while another question is answered. Keep
+     the card until its settlement event, but title only live questions. *)
+  let approval_phase () =
+    let receipt (approval_id, tool_call_id) =
+      if approval_pending ~tool_call_id ~approval_id then
+        Some (String_map.mem approval_id !approval_messages)
+      else None
+    in
+    match Connector_laws.approval_hint_for (List.filter_map receipt !open_approvals) with
+    | None -> None
+    | Some On_dashboard -> Some Plan_awaiting_dashboard_approval
+    | Some On_cards -> Some Plan_awaiting_approval
+  in
   let owns_card_update = function
     | Some { Slack_tool_approval.settlement = Settled_via_slack _; _ } -> false
     | Some { Slack_tool_approval.settlement = Open | Timed_out_pending_late _; _ } -> true
@@ -1695,10 +1711,8 @@ let adapter_loop_with_transport
     match carried with
     | [] -> stream := Not_started
     | carried ->
-      let phase =
-        if !open_approvals <> [] || !awaiting_approval then Plan_awaiting_approval
-        else Plan_working
-      in
+      let phase = Option.value (approval_phase ())
+          ~default:(if !awaiting_approval then Plan_awaiting_approval else Plan_working) in
       let chunks =
         Slack_chat_stream.Plan_update { title = plan_title phase }
         :: task_chunks carried
@@ -1868,6 +1882,7 @@ let adapter_loop_with_transport
       match carried with
       | [] -> [ text ], None
       | _ :: _ ->
+        let phase = Option.value (approval_phase ()) ~default:phase in
         ( Slack_chat_stream.Plan_update { title = plan_title phase }
           :: task_chunks carried @ [ text ]
         , Some phase )
@@ -2852,7 +2867,7 @@ let adapter_loop_with_transport
     | Tool_approval_requested { tool_call_id; approval_id; _ }
       when not (approval_pending ~tool_call_id ~approval_id) -> loop ()
     | Tool_approval_settled { approval_id; _ }
-      when not (List.mem approval_id !open_approvals) -> loop ()
+      when not (List.mem_assoc approval_id !open_approvals) -> loop ()
     (* Move the agent session to [suspended] on [Tool_approval_requested].
        Recheck [post_approval] before handling any arguments or registering
        the prompt. Shared conversations use the dashboard or TUI.
@@ -2860,10 +2875,9 @@ let adapter_loop_with_transport
        gateway already claimed the single settlement update. *)
     | Tool_approval_requested
         { tool_call_id; approval_id; tool_call_name; args; question; because } ->
-        if not (List.mem approval_id !open_approvals) then
-          open_approvals := approval_id :: !open_approvals;
+        if not (List.mem_assoc approval_id !open_approvals) then
+          open_approvals := (approval_id, tool_call_id) :: !open_approvals;
         let pending () = approval_pending ~tool_call_id ~approval_id in
-        emit_plan_update Plan_awaiting_approval;
         if not (String_map.mem approval_id !approval_messages) then begin
           match post_approval ~pending with
           | None -> ()
@@ -2918,11 +2932,11 @@ let adapter_loop_with_transport
                     "keeper_chat_slack: failed to post tool approval prompt approval_id=%s: %s"
                     approval_id (Format.asprintf "%a" pp_error error)))
         end;
+        Option.iter emit_plan_update (approval_phase ());
         if pending () then update_activity Session_suspended;
         loop ()
     | Tool_approval_settled { tool_call_id = _; approval_id; outcome } ->
-        open_approvals :=
-          List.filter (fun id -> not (String.equal id approval_id)) !open_approvals;
+        open_approvals := List.remove_assoc approval_id !open_approvals;
         let global_prompt =
           match approval_context with
           | Some _ ->
@@ -2952,13 +2966,13 @@ let adapter_loop_with_transport
            if owns_card_update global_prompt then
              update_posted_approval ~ts ~tool_call_name
                ~outcome_label:(approval_settlement_label outcome) ~actor:None);
-        (match !open_approvals with
-         | [] ->
+        (match approval_phase () with
+         | None ->
            emit_plan_update Plan_working;
            (match !last_activity_status with
             | Some Session_suspended -> update_activity Session_processing
             | Some (Session_processing | Session_active | Session_closed) | None -> ())
-         | _ :: _ -> ());
+         | Some phase -> emit_plan_update phase);
         loop ()
     | Tool_transcript_committed _ ->
         loop ()

@@ -1156,7 +1156,8 @@ let tool_approval_late_outcome_label = function
       exact prompt. Message triggers never grant this authority. *)
 let handle_tool_approval_action ~(app : gateway_app) ~ingress ~clock ~base_dir ~user_team_id
     ~approval_registry ~approval_late_store ~presser
-    ~operator_keeper_authorized ~check_registration ~edit_message ~post_ephemeral ~channel_id
+    ~operator_keeper_authorized ~owner_registration ~edit_message ~post_ephemeral ~notice_authorized
+    ~channel_id
     ~message_ts ~thread_ts ~user_id ~keeper_name ~approval_id ~decision =
   Slack_observability.record_gateway_event ~route:Slack_observability.Control
     Slack_observability.Tool_approval_answered;
@@ -1173,10 +1174,10 @@ let handle_tool_approval_action ~(app : gateway_app) ~ingress ~clock ~base_dir ~
     in
     handoff (Connector_ingress_lane.submit ingress ~lane ~event_id run)
   in
-  let send_ephemeral ~reply_thread_ts ~text =
+  let send_if authorize ~reply_thread_ts ~text =
     schedule_slack_ui ~opaque_id:(approval_id ^ ":ephemeral") (fun () ->
       match
-        post_ephemeral ~channel_id ~user_id ?thread_ts:reply_thread_ts ~text ()
+        post_ephemeral authorize ~channel_id ~user_id ?thread_ts:reply_thread_ts ~text ()
       with
       | Ok () -> ()
       | Error detail ->
@@ -1184,6 +1185,7 @@ let handle_tool_approval_action ~(app : gateway_app) ~ingress ~clock ~base_dir ~
           "Slack tool approval ephemeral notice failed keeper=%s approval_id=%s channel=%s: %s"
           keeper_name approval_id channel_id detail)
   in
+  let send_ephemeral = send_if notice_authorized in
   let expired_notice = "이미 처리되었거나 만료된 도구 승인 요청입니다." in
   let now = Eio.Time.now clock in
   if not (String.equal app.keeper_name keeper_name) then begin
@@ -1251,15 +1253,32 @@ let handle_tool_approval_action ~(app : gateway_app) ~ingress ~clock ~base_dir ~
              ~text:(Server_slack_sender_gate.approval_refusal_notice refusal);
            Ok (Gw.Intentionally_ignored Gw.Observational_event)
          | Slack_tool_approval.Authorized ->
-           (* The prompt carries the registration of the original turn. Read
-              permission before claiming that exact prompt, outside the CAS. *)
-           let current = check_registration prompt.registration in
-           let* allowed =
-             current () |> Result.map_error (fun detail -> Gw.Retryable_refusal detail)
+           (* A different registration cannot answer this prompt. Bind the
+              private explanation to the pressing owner's current registration,
+              never to the previous one or to the next one. *)
+           let still_owner expected () =
+             match owner_registration () with
+             | Ok live -> Slack_sender_access.same_registration expected live
+             | Error _ -> false
            in
+           let may_settle () =
+             let* live =
+               owner_registration () |> Result.map_error (fun detail -> Gw.Retryable_refusal detail)
+             in
+             match Connector_laws.bind_prompt String.equal prompt.registration live with
+             | Matching_prompt -> Ok true
+             | Unknown_prompt_binding -> Ok false
+             | Earlier_prompt recipient ->
+               Log.Server.info ~keeper_name
+                 "Slack approval ignored because the original registration changed";
+               send_if (still_owner (Some recipient)) ~reply_thread_ts:prompt.thread_ts
+                 ~text:"이 버튼은 이전 Slack 앱 연결에서 만든 요청이라 승인하거나 거절할 수 없습니다. 아직 작업이 대기 중이면 대시보드에서 중지하고 다시 요청하세요.";
+               Ok false
+           in
+           let* allowed = may_settle () in
            if not allowed then Ok (Gw.Intentionally_ignored Gw.Sender_not_allowed)
            else
-           let authorize () = Result.value (current ()) ~default:false in
+           let authorize = still_owner prompt.registration in
            let registry_decision = tool_approval_decision_of_slack decision in
            let schedule_update ~opaque_suffix ~outcome_label ~actor =
              let blocks =
@@ -1297,9 +1316,7 @@ let handle_tool_approval_action ~(app : gateway_app) ~ingress ~clock ~base_dir ~
              let claim () =
                Slack_tool_approval.claim_late_settlement ~now:(Eio.Time.now clock) ~prompt
              in
-             let* allowed =
-               current () |> Result.map_error (fun detail -> Gw.Retryable_refusal detail)
-             in
+             let* allowed = may_settle () in
              if not allowed then Ok (Gw.Intentionally_ignored Gw.Sender_not_allowed)
              else match Keeper_late_approval.remember_late approval_late_store
                      ~now:(Eio.Time.now clock) ~base_path:base_dir ~keeper_name
@@ -2187,20 +2204,21 @@ let submit_event ~(app : gateway_app) ?prior_join ?deliver ?team_id ?user_direct
       private_follow_up app ~sender_team_id:user_team_id ~user_id
         (fun ~operator_keeper -> Connector_laws.Approval_update operator_keeper)
     in
-    let post_ephemeral =
+    let notice_authorized =
       match Slack_tool_approval.authorize_actor ~presser ~operator_keeper_authorized
               ~clicking_user_id:user_id with
-      | Authorized -> ephemeral authorize
-      | Unauthorized _ -> ephemeral (refusal_notice app)
+      | Authorized -> authorize
+      | Unauthorized _ -> refusal_notice app
     in
-    let check_registration original () =
+    let owner_registration () =
       control_authority app ~event_team_id:team_id ~sender_team_id:user_team_id ~user_id ()
       |> Result.map (fun (admitted, live, operator) ->
-        admitted && operator && Slack_sender_access.same_registration original live)
+        if admitted && operator then live else None)
     in
     handle_tool_approval_action ~app ~ingress ~clock ~base_dir ~user_team_id
       ~approval_registry ~approval_late_store ~presser
-      ~operator_keeper_authorized ~check_registration ~edit_message:edit ~post_ephemeral ~channel_id
+      ~operator_keeper_authorized ~owner_registration ~edit_message:edit ~post_ephemeral:ephemeral
+      ~notice_authorized ~channel_id
       ~message_ts ~thread_ts ~user_id ~keeper_name:payload_keeper ~approval_id ~decision
   | Gw.App_home_opened { channel_id; user_id; tab; context_entities; team_id = event_team_id } ->
     Slack_observability.record_gateway_event ~route:Slack_observability.Control

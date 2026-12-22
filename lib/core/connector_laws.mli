@@ -7,6 +7,8 @@ val rev_append : 'a1 list -> 'a1 list -> 'a1 list
 
 val fold_left : ('a1 -> 'a2 -> 'a1) -> 'a2 list -> 'a1 -> 'a1
 
+val existsb : ('a1 -> bool) -> 'a1 list -> bool
+
 type socket_identity =
 | No_socket_app
 | Wrong_socket_app
@@ -57,6 +59,14 @@ val same_installation : bool -> bool -> bool
 
 val same_registration :
   ('a1 -> 'a1 -> bool) -> 'a1 option -> 'a1 option -> bool
+
+type 'r prompt_binding =
+| Matching_prompt
+| Earlier_prompt of 'r
+| Unknown_prompt_binding
+
+val bind_prompt :
+  ('a1 -> 'a1 -> bool) -> 'a1 option -> 'a1 option -> 'a1 prompt_binding
 
 type invitation =
 | No_code
@@ -184,6 +194,12 @@ val all_issues : issue list
 val settlement_issue : issue option -> bool -> issue option
 
 val show_approval : role -> bool -> bool -> bool
+
+type approval_hint =
+| On_cards
+| On_dashboard
+
+val approval_hint_for : bool list -> approval_hint option
 
 type delivery =
 | Ordinary_answer

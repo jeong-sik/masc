@@ -101,6 +101,10 @@ val agent_tool :
     the cycle's one-shot resolution, threaded so a byte-identical re-emission
     inside the woken cycle can also spend it.
 
+    Calls of a tool the provider marks [readOnlyHint] may overlap; any other
+    tool's calls run one at a time. The mark changes nothing else: the effect of
+    a call stays possible.
+
     Dispatch observers and the tool-call log receive the same disposition for
     this invocation. A successful answer carrying an approval request therefore
     records a deferred call even though Agent Core received [Ok].

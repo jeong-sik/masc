@@ -911,6 +911,75 @@ let test_a_refused_credential_after_the_read_is_renewed_once_and_the_read_sent_a
     (contains ~needle:"the guide" execution.Execution.raw_output)
 ;;
 
+(* Two reads overlap and both present the refused token. The one refused last
+   takes the token its sibling stored instead of failing. *)
+let test_a_refusal_that_arrives_after_a_sibling_renewed_uses_the_siblings_token () =
+  with_base_path
+  @@ fun base_path ->
+  let provider, account = attached ~base_path () in
+  project_token ~base_path ~provider ~account "stale-token";
+  (match
+     Projection.set_file_entry ~base_path ~keeper_name:keeper ~scope:Projection.Keeper_secret
+       ~container_path:provider.Provider.refresh_token_file ~value:"the-refresh-token"
+   with
+   | Ok () -> ()
+   | Error message -> Alcotest.failf "could not store a refresh token: %s" message);
+  (match
+     Store.save_binding
+       ~path:
+         (Identity_tools.client_binding_path ~base_path ~keeper_name:keeper
+            ~provider_id:provider.Provider.id ~account)
+       (Store.Bound_to_registered
+          { Store.Registered.client_id = "client-abc"; client_secret = None; secret_expires_at = None })
+   with
+   | Ok () -> ()
+   | Error message -> Alcotest.failf "could not record the login's client: %s" message);
+  (* While the first read waits for its 401, a second read is refused, renews
+     the token and finishes. *)
+  let sibling = ref None in
+  let refuses headers method_ =
+    let refused =
+      String.equal method_ "resources/read"
+      && List.assoc_opt "Authorization" headers <> Some "Bearer the-new-one"
+    in
+    (match !sibling with
+     | Some run when refused ->
+       sibling := None;
+       run ()
+     | Some _ | None -> ());
+    refused
+  in
+  let transports, sent = recording (publishing_service ~refuses ()) () in
+  let renewals = ref 0 in
+  let token_post ~url:_ ~headers:_ ~body:_ =
+    incr renewals;
+    Ok (200, {|{"access_token":"the-new-one","refresh_token":"rotated","expires_in":28800}|})
+  in
+  let discover ~mcp_url:_ =
+    Ok
+      { Keeper_oauth_discovery.resource = "https://mcp.example.com/v1/mcp"
+      ; issuer = "https://auth.example.com"
+      ; authorize_url = "https://auth.example.com/authorize"
+      ; token_url = "https://auth.example.com/oauth/token"
+      ; registration_url = None
+      ; revocation_endpoint = None
+      ; scopes_supported = []
+      ; token_endpoint_auth_methods_supported = []
+      ; iss_parameter_supported = false
+      ; supports_public_cimd = false
+      ; supports_pkce_s256 = true
+      }
+  in
+  let transports = { transports with Identity_tools.token_post; discover } in
+  let read_guide () = completed (handle ~base_path ~transports (read "skill://x/guide")) in
+  sibling := Some (fun () -> ignore (read_guide () : Execution.t));
+  let execution = read_guide () in
+  check (Alcotest.int) "one renewal" 1 !renewals;
+  check (Alcotest.int) "each read was sent twice: once refused, once answered" 4 (count sent "resources/read");
+  check (Alcotest.bool) "the answer is the document" true
+    (contains ~needle:"the guide" execution.Execution.raw_output)
+;;
+
 let () =
   Alcotest.run "keeper_identity_resource"
     [ ( "document",
@@ -948,6 +1017,8 @@ let () =
             test_a_status_from_the_service_says_whether_the_same_read_can_answer
         ; Alcotest.test_case "a refused credential after the read renews once and sends it again" `Quick
             test_a_refused_credential_after_the_read_is_renewed_once_and_the_read_sent_again
+        ; Alcotest.test_case "a refusal after a sibling renewed uses the sibling's token" `Quick
+            test_a_refusal_that_arrives_after_a_sibling_renewed_uses_the_siblings_token
         ; Alcotest.test_case "a refusal after a proactive renewal is cleared by one more" `Quick
             test_a_refusal_after_a_proactive_renewal_is_cleared_by_one_more
         ] )

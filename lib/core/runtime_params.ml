@@ -46,6 +46,7 @@ type erased = {
   default_json : unit -> Yojson.Safe.t;
   has_override : unit -> bool;
   set_from_json : Yojson.Safe.t -> (unit, string) result;
+  restore_from_json : Yojson.Safe.t -> (unit, string) result;
   clear_override : unit -> unit;
   meta : param_meta option;
 }
@@ -99,9 +100,28 @@ let effective_base_path ?base_path () =
 
 (* ── registration ────────────────────────────────────────────── *)
 
-let register ~key ~default ~validate ~serialize ~deserialize ?meta () =
+let register ~key ~default ~validate ~serialize ~deserialize ?restore_rejected ?meta () =
   let entry =
     { key; default; validate; serialize; deserialize; override = Atomic.make None }
+  in
+  let install v =
+    Atomic.set entry.override (Some v);
+    Ok ()
+  in
+  let set_from_json json =
+    let ( let* ) = Result.bind in
+    let* v = entry.deserialize json in
+    let* () = entry.validate v in
+    install v
+  in
+  let restore_from_json json =
+    match set_from_json json, restore_rejected with
+    | (Error _ as rejected), Some recover ->
+      (match recover json with
+       | Some v -> install v
+       | None -> rejected)
+    | (Error _ as rejected), None -> rejected
+    | Ok (), _ -> Ok ()
   in
   let erased =
     {
@@ -114,16 +134,8 @@ let register ~key ~default ~validate ~serialize ~deserialize ?meta () =
           entry.serialize v);
       default_json = (fun () -> entry.serialize (entry.default ()));
       has_override = (fun () -> Option.is_some (Atomic.get entry.override));
-      set_from_json =
-        (fun json ->
-          match entry.deserialize json with
-          | Error msg -> Error msg
-          | Ok v -> (
-              match entry.validate v with
-              | Error msg -> Error msg
-              | Ok () ->
-                  Atomic.set entry.override (Some v);
-                  Ok ()));
+      set_from_json;
+      restore_from_json;
       clear_override = (fun () -> Atomic.set entry.override None);
       meta;
     }
@@ -199,7 +211,7 @@ let restore ~base_path =
                 match Hashtbl.find_opt registry_tbl key with
                 | None -> () (* param not registered yet; skip *)
                 | Some erased -> (
-                    match erased.set_from_json json with
+                    match erased.restore_from_json json with
                     | Ok () -> ()
                     | Error msg ->
                         Log.Config.warn

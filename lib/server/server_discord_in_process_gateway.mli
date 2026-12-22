@@ -24,11 +24,9 @@ val default_trigger_policy : unit -> Discord_gateway_client.trigger_policy
     config/runtime.toml holds. Raises {!Env_config_core.Config_error} when
     that value does not parse, which is a broken build. *)
 
-(** Typed trigger-policy loading, mirroring the Slack sibling. A missing
-    runtime.toml or missing key is "unset"; unreadable/malformed
-    TOML, a wrong field type, or a value the strict grammar rejects is an
-    explicit load error — the gateway does not start on one (fail-closed,
-    masc#25123). *)
+(** A missing file or key means unset. An existing [user_only] rule with
+    a malformed nonempty ID matches nobody. Unknown rules, empty IDs, wrong
+    types and unreadable or malformed TOML prevent gateway startup. *)
 type trigger_policy_toml_load =
   | Runtime_toml_missing
   | Trigger_policy_missing
@@ -47,11 +45,9 @@ val load_trigger_policy_from_toml :
 
 val resolved_trigger_policy :
   unit -> (Discord_gateway_client.trigger_policy, trigger_policy_load_error) result
-(** runtime.toml > default. The [discord.trigger_policy] key answers when
-    present and valid; an invalid value is a load error (never a silent
-    default); a missing file, missing key or blank value yields
-    {!default_trigger_policy}. There is no env plane — which inbound messages
-    start a turn is written in the config file. *)
+(** Read the stored rule as in {!trigger_policy_toml_load}. Only an unset
+    or blank value selects {!default_trigger_policy}. A runtime override
+    takes precedence when the gateway evaluates the rule. *)
 
 val apply_trigger_policy :
   ?commit_order:Runtime.config_commit_order ->

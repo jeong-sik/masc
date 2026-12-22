@@ -492,12 +492,6 @@
   color: var(--ok-fg);
 }
 
-.cmsg-outcome.warn {
-  background: var(--warn-soft);
-  border-color: var(--warn-border);
-  color: var(--warn-fg);
-}
-
 .cmsg-outcome.info {
   background: var(--info-soft);
   border-color: var(--info-border);
@@ -533,41 +527,19 @@
   font-weight: 600;
 }
 
-/* Slack Interactive Tool Approval Block */
-.capprove-card {
-  display: flex;
-  flex-direction: column;
-  gap: var(--sp-1);
-  padding: var(--sp-2) var(--sp-3);
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--warn-border);
-  border-left: 3px solid var(--warn);
-  background: var(--bg-1);
-  font-size: var(--fs-11);
-}
-
-.capprove-btns {
+.conn-preview-choices {
   display: flex;
   gap: var(--sp-1);
   flex-wrap: wrap;
+  margin-top: var(--sp-1);
 }
 
-.capprove-yes {
+.conn-preview-choices > span {
   padding: var(--sp-0) var(--sp-2);
   border-radius: var(--radius-sm);
-  background: var(--ok-soft);
-  border: 1px solid var(--ok-border);
-  color: var(--ok-fg);
-  font-size: var(--fs-11);
-  font-weight: 600;
-}
-
-.capprove-no {
-  padding: var(--sp-0) var(--sp-2);
-  border-radius: var(--radius-sm);
-  background: var(--err-soft);
-  border: 1px solid var(--err-border);
-  color: var(--err-fg);
+  background: var(--bg-1);
+  border: 1px solid var(--info-border);
+  color: var(--info-fg);
   font-size: var(--fs-11);
   font-weight: 600;
 }

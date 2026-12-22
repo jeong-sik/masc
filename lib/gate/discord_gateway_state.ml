@@ -260,7 +260,7 @@ type config =
 
 let user_only_prefix = "user_only:"
 
-let parse_trigger_policy s =
+let parse_stored_trigger_policy s =
   match s with
   | "mention_only" -> Ok Mention_only
   | "mention_or_thread" -> Ok Mention_or_thread
@@ -275,6 +275,17 @@ let parse_trigger_policy s =
         (Printf.sprintf
            "unknown trigger policy %S — expected mention_or_thread | mention_only | user_only:<id> | all"
            s)
+
+let validate_trigger_policy = function
+  | User_only id when not (Discord_wire.Snowflake.is_valid id) ->
+      Error "user_only:<id> requires a Discord user snowflake"
+  | User_only _ | Mention_only | Mention_or_thread | All -> Ok ()
+
+let parse_trigger_policy s =
+  let ( let* ) = Result.bind in
+  let* policy = parse_stored_trigger_policy s in
+  let* () = validate_trigger_policy policy in
+  Ok policy
 
 let trigger_policy_to_string = function
   | Mention_only -> "mention_only"
@@ -936,7 +947,7 @@ let message_starts_turn policy ~author_id ~author_is_bot
   | All -> not author_is_bot
   | Mention_only -> calls_bot && not author_is_bot
   | Mention_or_thread -> (calls_bot || is_thread) && not author_is_bot
-  | User_only id -> String.equal author_id id
+  | User_only id -> String.equal author_id id && Discord_wire.Snowflake.is_valid id
 
 let message_passes_policy policy ~bot_user_id ~author_id ~author_is_bot
       ~explicit_mentions_bot ~replies_to_bot_with_ping ~is_thread =

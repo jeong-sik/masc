@@ -24,8 +24,13 @@ let slack_room ?(channel = "C1") ?(root = "1.0") () =
   |> Result.get_ok
 ;;
 
+(* A binding takes only a Discord ID. *)
+let discord_guild = "100000000000000001"
+let discord_channel = "100000000000000009"
+
 let discord_room () =
-  D.address ~workspace:"G1" ~channel:"C9" ~message:"90" ~speaker:"U1" ~receiver:"B1"
+  D.address ~workspace:discord_guild ~channel:discord_channel ~message:"100000000000000090"
+    ~speaker:"100000000000000002" ~receiver:"100000000000000003"
     ~route:(Discord {parent=None; binding=Exact})
   |> Result.get_ok
 ;;
@@ -61,7 +66,7 @@ let room base_path =
   said (slack ~channel:"C2" ()) "another channel";
   said (slack ~team:(Some "T2") ()) "another workspace";
   said (slack ~team:None ()) "no workspace";
-  said (Surface_ref.Discord {guild_id=Some "G1"; channel_id="C9"; channel_name=None;
+  said (Surface_ref.Discord {guild_id=Some discord_guild; channel_id=discord_channel; channel_name=None;
                              parent_channel_id=None; thread_id=None}) "on Discord";
   let earlier address =
     match Keeper_fork_conversation.earlier ~base_path ~keeper address with

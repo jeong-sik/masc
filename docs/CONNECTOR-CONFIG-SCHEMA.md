@@ -29,9 +29,15 @@ stance the operator writes down, so it is read from `[discord].trigger_policy`
 in the resolved `runtime.toml` and nowhere else. Resolution is the
 `discord.trigger_policy` runtime param > `[discord].trigger_policy` > default
 (`mention_or_thread`). Closed sum: `mention_only`, `mention_or_thread`,
-`user_only:<discord_user_id>`, or `all`. A non-empty invalid value is a typed
-configuration error and the Discord gateway does not start; it is never coerced
-to a fallback policy.
+`user_only:<discord_user_id>`, or `all`. Use the complete positive unsigned
+64-bit decimal user ID with no leading zero. The settings editor, runtime
+override API and binding API require valid IDs. An existing `user_only` rule
+in `runtime.toml` or a saved override may contain a malformed nonempty ID.
+It matches nobody and stays visible when effective. The gateway warns on
+startup about such a file rule. Channel and server rules, bound DMs and
+valid overrides still work. Replace the ID in the file or the settings
+editor. Clearing an override exposes the stored rule again. An unknown
+policy, an empty `user_only:` ID or malformed TOML prevents startup.
 
 A missing `runtime.toml`, a missing `[discord].trigger_policy`, or a blank
 value are three ways of saying unset and yield the default.
@@ -39,8 +45,7 @@ value are three ways of saying unset and yield the default.
 The runtime param sits above both file planes and is where an operator changes
 the policy without a restart: the gateway client reads it before every step, so
 a change decides the next inbound message. `POST /api/v1/runtime/params/set`
-writes it. Clearing the override returns to whatever env
-and `runtime.toml` resolved to at startup, not to the hardcoded baseline.
+writes it. Clearing the override restores the configured rule.
 Changes persist in `.masc/runtime_params.json` and are recorded in
 `.masc/param_audit.jsonl`.
 
@@ -49,8 +54,8 @@ The connector status JSON reads the runtime param again on every read
 disconnected, so the screen follows a param change without a second copy of the
 policy.
 
-Slack's `[slack].trigger_policy` and its `slack.trigger_policy` param work the
-same way, through the same shared resolution (`Connector_trigger_policy`).
+Slack uses the same precedence and file reader (`Connector_trigger_policy`)
+with its own policy parser.
 
 Channel→keeper bindings: `Channel_gate_discord_state.bind` / `unbind` write to
 `.masc/connectors/discord/bindings.json` under the base path. The dashboard mutates bindings through the
@@ -166,6 +171,20 @@ replaces its row, stance included. `unbind` takes `channel_id` or
 `target_kind` with `target_id`, and `keeper_name` to remove the row only while
 that Keeper owns it. Another connector given `target_kind`, `target_id`,
 `trigger` or `unmentioned` answers 400.
+
+Discord checks the channel or server ID and any `user_only` ID on every bind,
+including replacements. A malformed ID returns HTTP 400. Existing rows with
+malformed IDs remain visible and can be unbound using their stored target.
+A stored `user_only` with a malformed ID never matches an author. The row's
+`unmentioned` behavior still applies.
+
+Before downgrading, pause Discord intake and drain pending work. Check
+the `pending` table in `discord_passive_inbox.sqlite3` as well. The replay
+list omits receipts whose original Keeper cannot be established. New rows
+include a `recipient`. Older readers expect five fields and reject a Keeper's
+whole list on an incompatible row. They can also replay old rows by name
+after a change of owner. Keep a reader that checks ownership if any rows
+remain. Preserve the recipient information.
 
 Status. `configured_bindings` is the channel rows every connector with rows
 reports. Slack's status has no binding fields, and its GraphQL `bindings` is

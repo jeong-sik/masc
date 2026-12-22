@@ -1,9 +1,6 @@
-(* F941 / masc#25123 — the server's trigger-policy loading is typed and
-   fail-closed, mirroring the Slack sibling: a missing runtime.toml or a
-   missing key is "unset" (default applies); unreadable/malformed TOML, a
-   wrong field type or an invalid policy value is an explicit load error — the
-   gateway must not boot on a policy the operator did not write.
-   [discord.trigger_policy] in runtime.toml is the only configured plane. *)
+(* Missing and blank settings use the default. Unknown policies and
+   malformed TOML stop startup. Keep old nonempty user restrictions visible
+   even if the ID can never match. *)
 
 open Alcotest
 open Masc
@@ -119,12 +116,15 @@ let test_toml_wrong_type_is_load_error () =
 let test_toml_invalid_policy_is_load_error () =
   with_temp_dir @@ fun dir ->
   let path = Filename.concat dir "runtime.toml" in
-  write_file path "[discord]\ntrigger_policy = \"mention_ony\"\n";
-  match G.load_trigger_policy_from_toml ~path with
-  | Error (G.Trigger_policy_invalid _) -> ()
-  | Error e -> failf "expected Trigger_policy_invalid, got: %s"
-                 (G.trigger_policy_load_error_to_string e)
-  | Ok _ -> fail "a typo policy must not load"
+  List.iter
+    (fun value ->
+      write_file path (Printf.sprintf "[discord]\ntrigger_policy = %S\n" value);
+      match G.load_trigger_policy_from_toml ~path with
+      | Error (G.Trigger_policy_invalid _) -> ()
+      | Error e -> failf "expected Trigger_policy_invalid, got: %s"
+                     (G.trigger_policy_load_error_to_string e)
+      | Ok _ -> failf "%s must not load" value)
+    [ "mention_ony"; "user_only:" ]
 
 (* -- resolved_trigger_policy: runtime.toml > default -- *)
 
@@ -260,7 +260,7 @@ let test_full_directory_pages_keep_channels_and_global_people () =
 
 let discord_message ~message_id =
   Discord_gateway_client.Message_create
-    { channel_id = "C123"
+    { channel_id = "8123"
     ; guild_id = Some "G123"
     ; message_id
     ; author_id = "U123"
@@ -283,10 +283,29 @@ let discord_message ~message_id =
     }
 ;;
 
+let luna_metadata ~base_dir =
+  Filename.concat (Common.keepers_runtime_dir_of_base ~base_path:base_dir)
+    (Keeper_runtime_root_entry.keeper_basename ~keeper_name:"luna" Metadata)
+;;
+
+let write_luna ~base_dir keeper_id =
+  let path = luna_metadata ~base_dir in
+  Fs_compat.mkdir_p (Filename.dirname path);
+  let meta = Masc_test_deps.meta_of_json_fixture
+      (`Assoc ([ "name", `String "luna"; "paused", `Bool true ]
+               @ List.map (fun id -> "keeper_id", Keeper_id.uid_to_yojson id)
+                   (Option.to_list keeper_id)))
+    |> Result.get_ok in
+  write_file path (Yojson.Safe.to_string (Keeper_meta_json.meta_to_json meta))
+;;
+
+let install_luna ~base_dir = write_luna ~base_dir (Some (Keeper_id.Uid.generate ()))
+
 let test_durable_accept_precedes_delivery_handoff () =
   with_temp_dir @@ fun base_dir ->
+  install_luna ~base_dir;
   Masc_test_deps.with_workspace base_dir @@ fun () ->
-  (match State.bind ~channel_id:"C123" ~keeper_name:"luna" ~actor_name:"test" with
+  (match State.bind ~channel_id:"8123" ~keeper_name:"luna" ~actor_name:"test" with
    | Error detail -> fail detail
    | Ok _ -> ());
   Eio_main.run @@ fun _env ->
@@ -344,7 +363,7 @@ let test_durable_accept_precedes_delivery_handoff () =
        ; mention_source = _
        ; fork_candidate
        } ->
-     check string "Discord delivery channel" "C123" channel_id;
+     check string "Discord delivery channel" "8123" channel_id;
      check string "Discord delivery actor" "U123" user_id;
      check (option string) "Discord continuation guild"
        (Some "G123") continuation_guild_id;
@@ -354,12 +373,12 @@ let test_durable_accept_precedes_delivery_handoff () =
        None continuation_thread_id;
      check (option string) "Discord continuation reply target"
        (Some "discord-exact-123") reply_to_message_id;
-     check string "Discord surface channel" "C123" surface_channel_id;
+     check string "Discord surface channel" "8123" surface_channel_id;
      check (option string) "Discord surface guild" (Some "G123") guild_id;
      check (option string) "Discord surface parent" None parent_channel_id;
      check (option string) "Discord surface thread" None thread_id;
      check (option string) "Discord conversation identity"
-       (Some "discord:G123:channel:C123") conversation_id;
+       (Some "discord:G123:channel:8123") conversation_id;
      check (option string) "Discord external event identity"
        (Some "discord-exact-123") external_message_id;
      check (option string) "Discord delivery workspace identity"
@@ -367,7 +386,7 @@ let test_durable_accept_precedes_delivery_handoff () =
      (match fork_candidate with
       | Some address ->
         check string "Discord fork workspace" "G123" address.Keeper_fork_dialogue.workspace;
-        check string "Discord fork channel" "C123" address.channel;
+        check string "Discord fork channel" "8123" address.channel;
         check string "Discord fork speaker" "U123" address.speaker;
         check string "Discord fork receiver" "B123" address.receiver;
         check string "Discord fork message" "discord-exact-123" address.message;
@@ -389,7 +408,7 @@ let test_durable_accept_precedes_delivery_handoff () =
   check string "resolved Keeper lane" "luna" keeper_name
 ;;
 
-(* #51900: the guild calls the bot "KinoBot" and channel C123 is bound to
+(* #51900: the guild calls the bot "KinoBot" and channel 8123 is bound to
    "luna". A Keeper that read "@KinoBot 안녕" took its own mention for
    another bot. The mention is named only after the binding is read: the
    bot's id reads as the bound Keeper on both lanes, other people keep their
@@ -441,7 +460,7 @@ let row ?trigger ?(unmentioned = Channel_gate_discord_binding.Wake) target =
 (* The channel bound so that a message that starts no turn wakes the Keeper. *)
 let wake_rows =
   [ row ~unmentioned:Channel_gate_discord_binding.Wake
-      (Channel_gate_discord_binding.Channel "C123")
+      (Channel_gate_discord_binding.Channel "8123")
   ]
 
 let drain_luna ingress =
@@ -460,17 +479,11 @@ let drain_luna ingress =
 
 let with_bound_luna ?thread_id ?rows f =
   with_temp_dir @@ fun base_dir ->
-  let keeper_dir = Common.keepers_runtime_dir_of_base ~base_path:base_dir in
-  Fs_compat.mkdir_p keeper_dir;
-  let meta = Masc_test_deps.meta_of_json_fixture
-      (`Assoc [ "name", `String "luna"; "paused", `Bool true ]) |> Result.get_ok in
-  write_file
-    (Filename.concat keeper_dir (Keeper_runtime_root_entry.keeper_basename ~keeper_name:"luna" Metadata))
-    (Yojson.Safe.to_string (Keeper_meta_json.meta_to_json meta));
+  install_luna ~base_dir;
   Masc_test_deps.with_workspace base_dir @@ fun () ->
   (match rows with
    | None ->
-     (match State.bind ~channel_id:"C123" ~keeper_name:"luna" ~actor_name:"test" with
+     (match State.bind ~channel_id:"8123" ~keeper_name:"luna" ~actor_name:"test" with
       | Error detail -> fail detail
       | Ok _ -> ())
    | Some rows ->
@@ -484,7 +497,7 @@ let with_bound_luna ?thread_id ?rows f =
   Eio.Switch.run @@ fun sw ->
   Option.iter
     (fun thread_id ->
-      State.register_thread ~thread_id ~parent_channel_id:"C123";
+      State.register_thread ~thread_id ~parent_channel_id:"8123";
       Eio.Switch.on_release sw (fun () -> State.unregister_thread ~thread_id))
     thread_id;
   let failures = ref [] in
@@ -615,10 +628,10 @@ let test_own_bot_mention_reads_as_the_bound_keeper () =
       ~dispatch_for_delivery:(fun _ -> dispatch) ~base_dir event
   in
   triggered
-    (decoded_mention ~bot_user_id:(Some discord_bot_id) ~channel_id:"C123"
+    (decoded_mention ~bot_user_id:(Some discord_bot_id) ~channel_id:"8123"
        ~message_id:"9100");
   triggered
-    (decoded_mention ~bot_user_id:None ~channel_id:"C123" ~message_id:"9101");
+    (decoded_mention ~bot_user_id:None ~channel_id:"8123" ~message_id:"9101");
   triggered
     (decoded_mention ~bot_user_id:(Some discord_bot_id) ~channel_id:"C404"
        ~message_id:"9102");
@@ -638,7 +651,7 @@ let test_ambient_own_bot_mention_reads_as_the_bound_keeper () =
   with_bound_luna ~rows:wake_rows @@ fun ~base_dir ingress ->
   G.For_testing.submit_ambient_event ingress ~base_dir
     ~dispatch_for_delivery:no_turn
-    (decoded_mention ~bot_user_id:(Some discord_bot_id) ~channel_id:"C123"
+    (decoded_mention ~bot_user_id:(Some discord_bot_id) ~channel_id:"8123"
        ~message_id:"9103");
   fun () ->
     let ambient =
@@ -686,7 +699,7 @@ let test_thread_and_guild_nickname_survive_ingress () =
     check string "triggered nickname" "New nickname" channel_user_name;
     (match delivery.surface with
      | Surface_ref.Discord
-         { guild_id = Some "G123"; parent_channel_id = Some "C123";
+         { guild_id = Some "G123"; parent_channel_id = Some "8123";
            thread_id = Some id; _ } ->
        check string "delivery thread" thread_id id
      | _ -> fail "missing Discord delivery thread coordinates");
@@ -731,7 +744,7 @@ let test_thread_and_guild_nickname_survive_ingress () =
       |> List.map (fun (Keeper_external_attention.Recorded item) ->
         (match item.conversation.surface with
          | Surface_ref.Discord
-             { guild_id = Some "G123"; parent_channel_id = Some "C123";
+             { guild_id = Some "G123"; parent_channel_id = Some "8123";
                thread_id = Some id; _ } ->
            check string "recorded thread" thread_id id
          | _ -> fail "missing Discord observation thread coordinates");
@@ -1023,52 +1036,52 @@ let test_model_control_admission () =
 
 let test_row_stance_decides_an_unmentioned_message () =
   let outcome = check (pair int (list string)) in
-  let channel = Channel_gate_discord_binding.Channel "C123" in
+  let channel = Channel_gate_discord_binding.Channel "8123" in
   outcome "an inheriting row records it" (0, [ "9200" ])
-    (route_plain_message ~rows:[ row channel ] ~channel_id:"C123" ());
+    (route_plain_message ~rows:[ row channel ] ~channel_id:"8123" ());
   outcome "a row trigger replaces the connector policy" (1, [ "9200" ])
     (route_plain_message
        ~rows:[ row ~trigger:Discord_gateway_state.All channel ]
-       ~channel_id:"C123" ());
+       ~channel_id:"8123" ());
   let mention_only =
     row ~trigger:Discord_gateway_state.Mention_only channel
   in
   outcome "a row trigger counts a reply that pings the bot" (1, [ "9200" ])
     (route_plain_message ~rows:[ mention_only ] ~reply_ping:true
-       ~channel_id:"C123" ());
+       ~channel_id:"8123" ());
   outcome "and not a reply with the ping off" (0, [ "9200" ])
     (route_plain_message ~rows:[ mention_only ] ~reply_ping:false
-       ~channel_id:"C123" ());
+       ~channel_id:"8123" ());
   outcome "a passive row records it" (0, [ "9200" ])
     (route_plain_message
        ~rows:[ row ~unmentioned:Channel_gate_discord_binding.Passive channel ]
-       ~channel_id:"C123" ());
+       ~channel_id:"8123" ());
   outcome "an ignoring row records nothing" (0, [])
     (route_plain_message
        ~rows:[ row ~unmentioned:Channel_gate_discord_binding.Ignore channel ]
-       ~channel_id:"C123" ());
+       ~channel_id:"8123" ());
   outcome "a server row answers an unbound channel" (0, [ "9200" ])
     (route_plain_message
        ~rows:[ row (Channel_gate_discord_binding.Server "G123") ]
        ~channel_id:"C777" ());
   outcome "a bound direct message starts a turn" (1, [ "9200" ])
-    (route_plain_message ~rows:[ row channel ] ~guild:false ~channel_id:"C123" ());
+    (route_plain_message ~rows:[ row channel ] ~guild:false ~channel_id:"8123" ());
   outcome "a server row never answers a direct message" (0, [])
     (route_plain_message
        ~rows:[ row (Channel_gate_discord_binding.Server "G123") ]
-       ~guild:false ~channel_id:"C123" ())
+       ~guild:false ~channel_id:"8123" ())
 
 (* What one unmentioned message that names the Keeper leaves behind on a row
    with the given stance: the chat rows, how many entries the Keeper's queue
    holds, how many lines it owes, and its recent direct lines. *)
 let stored_after_unmentioned_message ?(deliveries = 1) ~unmentioned () =
   let rows = ref [] and queued = ref (-1) in
-  let channel = Channel_gate_discord_binding.Channel "C123" in
+  let channel = Channel_gate_discord_binding.Channel "8123" in
   with_bound_luna ~rows:[ row ~unmentioned channel ] (fun ~base_dir ingress ->
     for _ = 1 to deliveries do
       G.For_testing.submit_ambient_event ~deliver:(fun () -> ()) ingress ~base_dir
         ~dispatch_for_delivery:no_turn
-        (plain_message ~content:"@luna 이건 지나가는 말" ~channel_id:"C123"
+        (plain_message ~content:"@luna 이건 지나가는 말" ~channel_id:"8123"
            ~message_id:"9300" ())
     done;
     fun () ->
@@ -1150,52 +1163,13 @@ let queued_for_luna ~base_dir =
   | Error detail -> fail detail
 ;;
 
-let test_deferred_message_restart () =
-  let module Inbox = Keeper_discord_passive_inbox in
-  let exercise unmentioned queued =
-    with_bound_luna ~rows:[row ~unmentioned (Channel "C123")] @@ fun ~base_dir ingress ->
-    let keeper_name = "luna" and base_path = base_dir in
-    let path = Keeper_external_attention.attention_path ~base_path ~keeper_name in
-    Fs_compat.mkdir_p (Filename.dirname path);
-    let pending () = Inbox.pending_keepers ~base_path |> Result.get_ok in
-    let submit content =
-      G.For_testing.submit_ambient_event ingress ~base_dir ~dispatch_for_delivery:no_turn
-        (plain_message ~channel_id:"C123" ~message_id:"9701" ~content ());
-      drain_luna ingress
-    in
-    write_file path "{broken}\n";
-    submit "first @teammate";
-    check bool "a durable candidate exists before restart" true
-      (Sys.file_exists (Inbox.For_testing.path ~base_path));
-    check (list string) "discover the interrupted admission" ["luna"] (pending ());
-    check int "no transcript before confirmation" 0
-      (List.length (Keeper_chat_store.load_all ~base_dir ~keeper_name));
-    check int "no premature wake" 0 (queued_for_luna ~base_dir);
-    submit "edited @luna";
-    G.replay_pending_passive ~base_dir;
-    check (list string) "a failed retry stays durable" ["luna"] (pending ());
-    write_file path "";
-    G.replay_pending_passive ~base_dir;
-    G.replay_pending_passive ~base_dir;
-    submit "another edit";
-    fun () ->
-      check (list string) "one original" ["9701"] (recorded_message_ids ~base_dir);
-      check (list string) "one transcript slot" ["first @teammate"]
-        (List.map (fun (m : Keeper_chat_store.chat_message) -> m.content)
-           (Keeper_chat_store.load_all ~base_dir ~keeper_name));
-      check int "only wake is queued" queued (queued_for_luna ~base_dir);
-      check (list string) "both sinks acknowledged" [] (pending ())
-  in
-  with_env "DISCORD_BOT_TOKEN" "" @@ fun () ->
-  exercise Channel_gate_discord_binding.Passive 0;
-  exercise Channel_gate_discord_binding.Wake 1
-;;
-
 let image : Discord_gateway_state.inbound_attachment =
   { ia_id = "9509"; ia_filename = "diagram.png"; ia_size = Some 7; ia_content_type = Some "image/png" }
 ;;
 
-let file_message ?(channel_id = "C123") ~message_id ~content attachments =
+let file_channel = "8123"
+
+let file_message ?(channel_id = file_channel) ~message_id ~content attachments =
   match plain_message ~channel_id ~message_id ~content () with
   | Discord_gateway_client.Message_create message ->
     Discord_gateway_client.Message_create { message with attachments }
@@ -1254,7 +1228,7 @@ let test_triggered_retries_with_model_routing () =
 let test_previously_ambiguous_question_stays_history () =
   with_env "DISCORD_BOT_TOKEN" "" @@ fun () ->
   with_bound_luna ~rows:wake_rows @@ fun ~base_dir ingress ->
-  let event = plain_message ~channel_id:"C123" ~message_id:"9504" () in
+  let event = plain_message ~channel_id:"8123" ~message_id:"9504" () in
   let dispatch_for_delivery _delivery ~channel:_ ~channel_user_id:_
       ~channel_user_name:_ ~channel_workspace_id:_ ~keeper_name:_
       ~idempotency_key:_ ~metadata:_ ~content:_ =
@@ -1282,7 +1256,7 @@ let test_previously_ambiguous_question_stays_history () =
 
 let test_empty_ambient_retry_recovers_the_admitted_file () =
   let exercise unmentioned ~queued =
-    with_bound_luna ~rows:[row ~unmentioned (Channel "C123")] @@ fun ~base_dir ingress ->
+    with_bound_luna ~rows:[row ~unmentioned (Channel "8123")] @@ fun ~base_dir ingress ->
     let submit = G.For_testing.submit_ambient_event ingress ~base_dir ~dispatch_for_delivery:no_turn in
     let message = file_message ~message_id:"9501" ~content:"" in
     let transcript = Keeper_chat_store.chat_path ~base_dir ~keeper_name:"luna" in
@@ -1363,7 +1337,7 @@ let check_unstored_passive ~block_attention =
   check (list string) "mismatched retries cannot introduce an original"
     (if block_attention then [] else [message_id]) (recorded_message_ids ~base_dir);
   check (list string) "the original is still available for recovery" ["luna"] (pending ());
-  State.register_thread ~thread_id ~parent_channel_id:"C123";
+  State.register_thread ~thread_id ~parent_channel_id:"8123";
   submit retry;
   fun () ->
     check (list string) "matching retry projects only the first body" ["first body"]
@@ -1379,7 +1353,7 @@ let test_unstored_passive_requires_original_sender_and_parent () =
 ;;
 
 let with_waiting_passive run =
-  let channel_id = "8123" in
+  let channel_id = file_channel in
   let rows = [row ~unmentioned:Passive (Channel channel_id)] in
   with_env "DISCORD_BOT_TOKEN" "" @@ fun () ->
   with_bound_luna ~rows @@ fun ~base_dir ingress ->
@@ -1395,7 +1369,7 @@ let with_waiting_passive run =
     Keeper_chat_store.load_all ~base_dir ~keeper_name:"luna"
     |> List.map (fun (entry : Keeper_chat_store.chat_message) -> entry.content)
   in
-  run ~base_dir ~path ~submit ~pending ~contents ~channel_id ~file_message:(file_message ~channel_id);
+  run ~base_dir ~ingress ~path ~submit ~pending ~contents;
   fun () ->
     check int "no wake" 0 (queued_for_luna ~base_dir);
     check (list string) "no unresolved receipt" [] (pending ())
@@ -1403,7 +1377,7 @@ let with_waiting_passive run =
 
 let test_passive_waits_for_a_readable_log () =
   let module Inbox = Keeper_discord_passive_inbox in
-  with_waiting_passive @@ fun ~base_dir ~path ~submit ~pending ~contents ~channel_id ~file_message ->
+  with_waiting_passive @@ fun ~base_dir ~ingress:_ ~path ~submit ~pending ~contents ->
   let marker = "masked-on-arrival" and later = "masked-before-admission" in
   let env = Filename.concat
       (Keeper_secret_projection.secret_root ~base_path:base_dir ~keeper_name:"luna") "env" in
@@ -1425,7 +1399,7 @@ let test_passive_waits_for_a_readable_log () =
     (String_util.contains_substring (In_channel.with_open_bin inbox In_channel.input_all) marker);
   write_file fixture later;
   write_file path "";
-  let conversation_id = Keeper_discord_conversation.id ~guild_id:(Some "G123") ~channel_id in
+  let conversation_id = Keeper_discord_conversation.id ~guild_id:(Some "G123") ~channel_id:file_channel in
   let before trigger_message_id =
     match Inbox.replay ~base_path:base_dir ~keeper_name:"luna"
             ~scope:(Before { conversation_id; trigger_message_id }) with
@@ -1448,10 +1422,246 @@ let test_passive_waits_for_a_readable_log () =
   | _ -> fail "expected the first redacted message exactly once"
 ;;
 
+let test_passive_retry_cannot_change_producer () =
+  with_waiting_passive @@ fun ~base_dir ~ingress ~path ~submit ~pending ~contents ->
+  let message_id = "9301" in
+  let message content = file_message ~message_id ~content [] in
+  let _, _, _, menu = model_control_fixture () in
+  let select ~model_choice:_ ~delivery:_ = fail "a passive retry selected a model" in
+  let post ~authorize:_ ~channel_id:_ ~reply_to_message_id:_ ~content:_ =
+    fail "a passive retry posted a reply" in
+  let models : G.model_routing = { menu; select; post } in
+  let ping content =
+    match message ("<@" ^ discord_bot_id ^ "> " ^ content) with
+    | Discord_gateway_client.Message_create created ->
+      G.For_testing.submit_triggered_event ~models ingress ~base_dir ~dispatch_for_delivery:no_turn
+        (Discord_gateway_client.Message_create
+           { created with mentions_bot = true; explicit_mentions_bot = true })
+    | _ -> fail "expected a Discord message"
+  in
+  let bind unmentioned =
+    match State.bind_target ~target:(Channel "8123") ~keeper_name:"luna"
+            ~stance:{ trigger = None; unmentioned } ~actor_name:"test" with
+    | Ok _ -> ()
+    | Error detail -> fail detail
+  in
+  write_file path "{broken}\n";
+  submit (message "first body");
+  check (list string) "first candidate retained" ["luna"] (pending ());
+  ping "/model changed";
+  write_file path "";
+  ping "/model changed";
+  ping "edited into a question";
+  drain_luna ingress;
+  check bool "no model control claim" false (Server_discord_model_menu.claimed menu ~message_id);
+  check (list string) "a ping cannot introduce an original" [] (recorded_message_ids ~base_dir);
+  bind Wake;
+  submit (message "edited into a wake");
+  drain_luna ingress;
+  check int "no stimulus for the held ID" 0 (queued_for_luna ~base_dir);
+  check (list string) "no wake admission" [] (recorded_message_ids ~base_dir);
+  check (list string) "no wake projection" [] (contents ());
+  check (list string) "the passive candidate survived both retries" ["luna"] (pending ());
+  bind Passive;
+  G.replay_pending_passive ~base_dir;
+  check (list string) "one original" [message_id] (recorded_message_ids ~base_dir);
+  check (list string) "only the first body" ["first body"] (contents ())
+;;
+
+let while_luna_waits ingress run =
+  let release, resume = Eio.Promise.create () in
+  (match Connector_ingress_lane.submit ingress
+           ~lane:(Connector_ingress_lane.Keeper_lane "luna")
+           ~event_id:{ source = "test"; opaque_id = "hold" }
+           (fun () -> Eio.Promise.await release) with
+   | Ok () -> ()
+   | Error error -> fail (Connector_ingress_lane.submit_error_to_string error));
+  Fun.protect ~finally:(fun () -> Eio.Promise.resolve resume ()) run;
+  drain_luna ingress
+;;
+
+let test_queued_wake_cannot_outlive_the_passive_claim () =
+  with_waiting_passive @@ fun ~base_dir ~ingress ~path ~submit ~pending ~contents ->
+  let message content = file_message ~message_id:"9301" ~content [] in
+  write_file path "{broken}\n";
+  submit (message "held");
+  check (list string) "first candidate retained" ["luna"] (pending ());
+  write_file path "";
+  (match State.bind_target ~target:(Channel "8123") ~keeper_name:"luna"
+           ~stance:{ trigger = None; unmentioned = Wake } ~actor_name:"test" with
+   | Ok _ -> ()
+   | Error detail -> fail detail);
+  while_luna_waits ingress (fun () ->
+    submit (message "edited into a wake");
+    G.replay_pending_passive ~base_dir;
+    check (list string) "maintenance retires the revoked claim" [] (pending ()));
+  check (list string) "the queued edit cannot become an original" [] (recorded_message_ids ~base_dir);
+  check (list string) "no projection after revocation" [] (contents ())
+;;
+
+let purge_luna ~base_dir =
+  match Keeper_discord_passive_inbox.purge ~base_path:base_dir ~keeper_name:"luna"
+          ~remove_transcript:(fun () -> Ok ()) with
+  | Ok () -> ()
+  | Error detail -> fail detail
+;;
+
+(* No pending passive item. A former recipient's wake must not create
+   attention in the next lifetime, even if the same name is still bound. *)
+let test_queued_wake_requires_the_original_keeper () =
+  let exercise label change =
+    with_bound_luna ~rows:wake_rows @@ fun ~base_dir ingress ->
+    let wake id =
+      G.For_testing.submit_ambient_event ingress ~base_dir ~dispatch_for_delivery:no_turn
+        (file_message ~message_id:id ~content:"waiting" [])
+    in
+    while_luna_waits ingress (fun () ->
+      wake "9310";
+      change ~base_dir);
+    check (list string) (label ^ ": no original") [] (recorded_message_ids ~base_dir);
+    check int (label ^ ": no stimulus") 0 (queued_for_luna ~base_dir);
+    check int (label ^ ": no transcript") 0
+      (List.length (Keeper_chat_store.load_all ~base_dir ~keeper_name:"luna"));
+    fun () -> ()
+  in
+  with_env "DISCORD_BOT_TOKEN" "" @@ fun () ->
+  exercise "purged, identical metadata" purge_luna;
+  exercise "missing Keeper" (fun ~base_dir -> Sys.remove (luna_metadata ~base_dir));
+  exercise "another Keeper with the same name" install_luna;
+  exercise "removed channel binding" (fun ~base_dir:_ ->
+    match State.unbind ~channel_id:"8123" ~actor_name:"test" with
+    | Ok _ -> ()
+    | Error detail -> fail detail)
+;;
+
+let test_trigger_requires_the_original_keeper () =
+  with_env "DISCORD_BOT_TOKEN" "" @@ fun () ->
+  with_bound_luna ~rows:wake_rows @@ fun ~base_dir ingress ->
+  let turns = ref [] and receipts = ref [] in
+  let dispatch_for_delivery _ ~channel:_ ~channel_user_id:_ ~channel_user_name:_
+      ~channel_workspace_id:_ ~keeper_name:_ ~idempotency_key:_ ~metadata:_ ~content =
+    turns := content :: !turns;
+    Gate_protocol.Reply { content = ""; structured = None; stats = None;
+                          message_request = Some (queued_request "accepted") }
+  in
+  let react ~authorize ~channel_id:_ ~message_id =
+    receipts := (message_id, authorize ()) :: !receipts;
+    Ok ()
+  in
+  let ask message_id content =
+    G.For_testing.submit_triggered_event ~current_installation:(Fun.const true) ~react
+      ingress ~base_dir ~dispatch_for_delivery (file_message ~message_id ~content [])
+  in
+  while_luna_waits ingress (fun () ->
+    ask "9320" "before";
+    purge_luna ~base_dir);
+  Sys.remove (luna_metadata ~base_dir);
+  ask "9321" "nobody";
+  install_luna ~base_dir;
+  ask "9322" "after";
+  fun () ->
+    check (list string) "only messages with a recipient reached the gate" ["before"; "after"]
+      (List.rev !turns);
+    check (list (pair string bool)) "a delayed receipt cannot reach the next lifetime"
+      ["9320", false; "9322", true] (List.rev !receipts)
+;;
+
+let test_prior_question_survives_a_waiting_passive_retry () =
+  with_waiting_passive @@ fun ~base_dir ~ingress ~path ~submit ~pending ~contents ->
+  let message content = file_message ~message_id:"9301" ~content [] in
+  let turns = ref [] in
+  let dispatch_for_delivery _delivery ~channel:_ ~channel_user_id:_
+      ~channel_user_name:_ ~channel_workspace_id:_ ~keeper_name:_
+      ~idempotency_key:_ ~metadata:_ ~content =
+    turns := content :: !turns;
+    Gate_protocol.Reply { content = ""; structured = None; stats = None; message_request = None }
+  in
+  let trigger = G.For_testing.submit_triggered_event ~deliver:ignore ingress ~base_dir
+      ~dispatch_for_delivery in
+  trigger (message "the original question");
+  drain_luna ingress;
+  let log = In_channel.with_open_bin path In_channel.input_all in
+  write_file path (String.trim log);
+  submit (message "passive retry");
+  check (list string) "waiting for the complete log" ["luna"] (pending ());
+  write_file path log;
+  trigger (message "edited question");
+  drain_luna ingress;
+  G.replay_pending_passive ~base_dir;
+  check (list string) "only the admitted question reaches the gate"
+    ["the original question"; "the original question"] !turns;
+  check string "no second admission" log (In_channel.with_open_bin path In_channel.input_all);
+  check (list string) "no passive projection" [] (contents ())
+;;
+
+let test_passive_waits_for_owner_evidence () =
+  with_waiting_passive @@ fun ~base_dir ~ingress:_ ~path ~submit ~pending ~contents ->
+  let keeper_name = "luna" in
+  let metadata = Filename.concat (Common.keepers_runtime_dir_of_base ~base_path:base_dir)
+      (Keeper_runtime_root_entry.keeper_basename ~keeper_name Metadata) in
+  let original = In_channel.with_open_bin metadata In_channel.input_all in
+  write_file path "{broken}\n";
+  submit (file_message ~message_id:"9301" ~content:"first body" []);
+  write_file path "";
+  write_file metadata "{broken}\n";
+  (match Keeper_discord_passive_inbox.replay ~base_path:base_dir ~keeper_name ~scope:All with
+   | Error _ -> ()
+   | Ok () -> fail "history replay could not confirm the owner");
+  check (list string) "cannot admit under an unknown owner" [] (recorded_message_ids ~base_dir);
+  check (list string) "a metadata read failure is retryable" ["luna"] (pending ());
+  write_file metadata original;
+  G.replay_pending_passive ~base_dir;
+  check (list string) "the original survives metadata recovery" ["first body"] (contents ())
+;;
+
+let test_replacement_retires_held_passive_attention () =
+  with_waiting_passive @@ fun ~base_dir ~ingress:_ ~path ~submit ~pending ~contents ->
+  write_file path "{broken}\n";
+  submit (file_message ~message_id:"9301" ~content:"former Keeper" []);
+  check (list string) "first candidate retained" ["luna"] (pending ());
+  write_file path "";
+  install_luna ~base_dir;
+  (match Keeper_discord_passive_inbox.replay ~base_path:base_dir ~keeper_name:"luna" ~scope:All with
+   | Error detail -> fail detail
+   | Ok () -> ());
+  check (list string) "a known replacement retires the candidate" [] (pending ());
+  check (list string) "no attention for the successor" [] (recorded_message_ids ~base_dir);
+  check (list string) "no old transcript" [] (contents ())
+;;
+
+let test_passive_receipts_stay_with_the_original_keeper () =
+  let module Inbox = Keeper_discord_passive_inbox in
+  let exercise ~uidless ~replace =
+    with_waiting_passive @@ fun ~base_dir ~ingress ~path:_ ~submit ~pending ~contents ->
+    if uidless then write_luna ~base_dir None;
+    let metadata = luna_metadata ~base_dir in
+    let original = In_channel.with_open_bin metadata In_channel.input_all in
+    let replay () = Inbox.replay ~base_path:base_dir ~keeper_name:"luna" ~scope:All in
+    while_luna_waits ingress (fun () ->
+      submit (file_message ~message_id:"9301" ~content:"first" []);
+      check (list string) "the lane still owes a receipt" ["luna"] (pending ());
+      Sys.remove metadata;
+      check bool "missing metadata does not identify the recipient" true (Result.is_error (replay ()));
+      write_file metadata "{broken}\n";
+      check bool "unreadable metadata is retryable" true (Result.is_error (replay ()));
+      check (list string) "waiting for evidence" ["luna"] (pending ());
+      check (list string) "no early projection" [] (contents ());
+      if replace then install_luna ~base_dir else write_file metadata original;
+      submit (file_message ~message_id:"9302" ~content:"second" []);
+      G.replay_pending_passive ~base_dir;
+      check (list string) "maintenance settles the matching and retired receipts" [] (pending ()));
+    check (list string) "only the matching Keeper sees the first item"
+      (if replace then ["second"] else ["first"; "second"]) (contents ())
+  in
+  List.iter (fun uidless ->
+    exercise ~uidless ~replace:false;
+    exercise ~uidless ~replace:true) [false; true]
+;;
+
 let test_passive_waits_for_the_original_tail () =
   let module Inbox = Keeper_discord_passive_inbox in
   let exercise ~changed_author =
-    with_waiting_passive @@ fun ~base_dir ~path ~submit ~pending ~contents ~channel_id:_ ~file_message ->
+    with_waiting_passive @@ fun ~base_dir ~ingress:_ ~path ~submit ~pending ~contents ->
     let db = Inbox.For_testing.path ~base_path:base_dir in
     Fs_compat.mkdir_p db;
     let message content = file_message ~message_id:"9301" ~content [] in
@@ -1481,7 +1691,7 @@ let test_passive_waits_for_the_original_tail () =
 
 let test_deferred_passive_obeys_revocation_and_purge () =
   let exercise ~purge =
-    with_waiting_passive @@ fun ~base_dir ~path ~submit ~pending ~contents ~channel_id ~file_message ->
+    with_waiting_passive @@ fun ~base_dir ~ingress:_ ~path ~submit ~pending ~contents ->
     write_file path "{broken}\n";
     submit (file_message ~message_id:"9301" ~content:"not admitted" []);
     check (list string) "one waiting message" ["luna"] (pending ());
@@ -1490,7 +1700,7 @@ let test_deferred_passive_obeys_revocation_and_purge () =
               ~remove_transcript:(fun () -> Ok ()) with
       | Ok () -> () | Error detail -> fail detail)
     else (
-      match State.unbind ~channel_id ~actor_name:"test" with
+      match State.unbind ~channel_id:file_channel ~actor_name:"test" with
       | Ok _ -> () | Error detail -> fail detail);
     write_file path "";
     G.replay_pending_passive ~base_dir;
@@ -1501,11 +1711,54 @@ let test_deferred_passive_obeys_revocation_and_purge () =
   exercise ~purge:true
 ;;
 
+let test_deferred_message_restart () =
+  let module Inbox = Keeper_discord_passive_inbox in
+  let exercise unmentioned queued =
+    with_bound_luna ~rows:[row ~unmentioned (Channel "8123")] @@ fun ~base_dir ingress ->
+    let keeper_name = "luna" and base_path = base_dir in
+    let path = Keeper_external_attention.attention_path ~base_path ~keeper_name in
+    Fs_compat.mkdir_p (Filename.dirname path);
+    let pending () = Inbox.pending_keepers ~base_path |> Result.get_ok in
+    let submit content =
+      G.For_testing.submit_ambient_event ingress ~base_dir ~dispatch_for_delivery:no_turn
+        (plain_message ~channel_id:"8123" ~message_id:"9701" ~content ());
+      drain_luna ingress
+    in
+    write_file path "{broken}\n";
+    submit "first @teammate";
+    check bool "a durable candidate exists before restart" true
+      (Sys.file_exists (Inbox.For_testing.path ~base_path));
+    check (list string) "discover the interrupted admission" ["luna"] (pending ());
+    check int "no transcript before confirmation" 0
+      (List.length (Keeper_chat_store.load_all ~base_dir ~keeper_name));
+    check int "no premature wake" 0 (queued_for_luna ~base_dir);
+    Inbox.For_testing.forget_callbacks ~base_path ~keeper_name;
+    submit "edited @luna";
+    Inbox.For_testing.forget_callbacks ~base_path ~keeper_name;
+    G.replay_pending_passive ~base_dir;
+    check (list string) "a failed retry stays durable" ["luna"] (pending ());
+    write_file path "";
+    G.replay_pending_passive ~base_dir;
+    G.replay_pending_passive ~base_dir;
+    submit "another edit";
+    fun () ->
+      check (list string) "one original" ["9701"] (recorded_message_ids ~base_dir);
+      check (list string) "one transcript slot" ["first @teammate"]
+        (List.map (fun (m : Keeper_chat_store.chat_message) -> m.content)
+           (Keeper_chat_store.load_all ~base_dir ~keeper_name));
+      check int "only wake is queued" queued (queued_for_luna ~base_dir);
+      check (list string) "both sinks acknowledged" [] (pending ())
+  in
+  with_env "DISCORD_BOT_TOKEN" "" @@ fun () ->
+  exercise Channel_gate_discord_binding.Passive 0;
+  exercise Channel_gate_discord_binding.Wake 1
+;;
+
 let test_wake_retries_the_original_admission () =
   with_env "DISCORD_BOT_TOKEN" "" @@ fun () ->
   with_bound_luna ~rows:wake_rows @@ fun ~base_dir ingress ->
   let wake = G.For_testing.submit_ambient_event ingress ~base_dir ~dispatch_for_delivery:no_turn in
-  let message content = plain_message ~channel_id:"C123" ~message_id:"9300" ~content () in
+  let message content = plain_message ~channel_id:"8123" ~message_id:"9300" ~content () in
   let path = Keeper_chat_store.chat_path ~base_dir ~keeper_name:"luna" in
   Fs_compat.mkdir_p path;
   wake (message "first @teammate");
@@ -1547,7 +1800,7 @@ let test_uncertain_attention_cannot_dispatch () =
   with_env "DISCORD_BOT_TOKEN" "" @@ fun () ->
   with_bound_luna ~rows:wake_rows @@ fun ~base_dir ingress ->
   let submit message_id =
-    let event = plain_message ~channel_id:"C123" ~message_id ~content:"@luna" () in
+    let event = plain_message ~channel_id:"8123" ~message_id ~content:"@luna" () in
     G.For_testing.submit_ambient_event ingress ~base_dir ~dispatch_for_delivery:no_turn event;
     G.For_testing.submit_triggered_event ~deliver:ignore ingress ~base_dir
       ~dispatch_for_delivery:no_turn event;
@@ -1602,7 +1855,7 @@ let test_unconfirmed_question_notice () =
 
 let check_rich_display ~description ~display ~omitted =
   let message = Yojson.Safe.from_string (Printf.sprintf {|{
-    "id":"9301","type":0,"channel_id":"C123","guild_id":"G123",
+    "id":"9301","type":0,"channel_id":"8123","guild_id":"G123",
     "content":"hello @teammate","author":{"id":"900000000000000007","username":"operator"},
     "embeds":[{"type":"rich","description":%s}],
     "attachments":[
@@ -1615,7 +1868,7 @@ let check_rich_display ~description ~display ~omitted =
     | Error detail -> fail detail
   in
   let check_stored stance expected_mentions =
-    with_bound_luna ~rows:[row ~unmentioned:stance (Channel "C123")] @@ fun ~base_dir ingress ->
+    with_bound_luna ~rows:[row ~unmentioned:stance (Channel "8123")] @@ fun ~base_dir ingress ->
     G.For_testing.submit_ambient_event ingress ~base_dir ~dispatch_for_delivery:no_turn event;
     fun () ->
       let markers =
@@ -1739,7 +1992,7 @@ let reaction_event ?(guild = true) ?(emoji = "👍")
    [no_turn] fails the test if any of them starts a turn. *)
 let stored_after_reactions ~unmentioned events =
   let rows = ref [] and queued = ref (-1) in
-  let channel = Channel_gate_discord_binding.Channel "C123" in
+  let channel = Channel_gate_discord_binding.Channel "8123" in
   with_bound_luna ~rows:[ row ~unmentioned channel ] (fun ~base_dir ingress ->
     List.iter
       (G.For_testing.submit_ambient_event ~deliver:(fun () -> ()) ingress
@@ -1763,7 +2016,7 @@ let stored_after_reactions ~unmentioned events =
    Keeper, whatever the row says about messages that start no turn. *)
 let test_a_reaction_is_recorded_and_wakes_nobody () =
   let on_own_message () =
-    reaction_event ~message_author_id:discord_bot_id ~channel_id:"C123"
+    reaction_event ~message_author_id:discord_bot_id ~channel_id:"8123"
       ~message_id:"9400" ()
   in
   List.iter
@@ -1803,7 +2056,7 @@ let test_a_reaction_is_recorded_and_wakes_nobody () =
 (* One row per account, emoji and message: a redelivery adds none. *)
 let test_a_redelivered_reaction_is_one_row () =
   let react ?emoji ?user_id ?(message_id = "9401") () =
-    reaction_event ?emoji ?user_id ~channel_id:"C123" ~message_id ()
+    reaction_event ?emoji ?user_id ~channel_id:"8123" ~message_id ()
   in
   let rows, _, _ =
     stored_after_reactions ~unmentioned:Channel_gate_discord_binding.Passive
@@ -1846,7 +2099,7 @@ let admitted_source (delivery : Gate_keeper_backend.connector_delivery)
    does not write a passive row on its own loop, and the turn a later trigger
    starts still quotes it. *)
 let test_a_turn_quotes_a_passive_row_while_the_lane_is_held () =
-  let channel = Channel_gate_discord_binding.Channel "C123" in
+  let channel = Channel_gate_discord_binding.Channel "8123" in
   let quoted = ref None in
   with_env "DISCORD_BOT_TOKEN" "" @@ fun () ->
   with_bound_luna
@@ -1897,7 +2150,7 @@ let test_a_turn_quotes_a_passive_row_while_the_lane_is_held () =
       in
       G.For_testing.submit_ambient_event ~deliver:(fun () -> ()) ingress ~base_dir
         ~dispatch_for_delivery
-        (plain_message ~content:"step 3 broke" ~channel_id:"C123"
+        (plain_message ~content:"step 3 broke" ~channel_id:"8123"
            ~message_id:"9300" ());
       (match Keeper_discord_passive_inbox.pending_keepers ~base_path:base_dir with
        | Ok owners -> check (list string) "the gateway committed the receipt" [ "luna" ] owners
@@ -1906,7 +2159,7 @@ let test_a_turn_quotes_a_passive_row_while_the_lane_is_held () =
         (passive_ids ());
       G.For_testing.submit_triggered_event ~deliver:(fun () -> ()) ingress
         ~dispatch_for_delivery ~base_dir
-        (decoded_mention ~bot_user_id:(Some discord_bot_id) ~channel_id:"C123"
+        (decoded_mention ~bot_user_id:(Some discord_bot_id) ~channel_id:"8123"
            ~message_id:"9301");
       Eio.Promise.resolve resolve_release ();
       fun () ->
@@ -1919,7 +2172,7 @@ let test_a_turn_quotes_a_passive_row_while_the_lane_is_held () =
       (List.exists (String.ends_with ~suffix:": step 3 broke") lines)
 
 let test_maintenance_recovers_an_offline_keeper_receipt () =
-  let channel = Channel_gate_discord_binding.Channel "C123" in
+  let channel = Channel_gate_discord_binding.Channel "8123" in
   with_env "DISCORD_BOT_TOKEN" "" @@ fun () ->
   with_bound_luna
     ~rows:[ row ~unmentioned:Channel_gate_discord_binding.Passive channel ]
@@ -1928,11 +2181,11 @@ let test_maintenance_recovers_an_offline_keeper_receipt () =
       Fs_compat.mkdir_p transcript;
       G.For_testing.submit_ambient_event ~deliver:(fun () -> ()) ingress ~base_dir
         ~dispatch_for_delivery:no_turn
-        (plain_message ~content:"resume this receipt" ~channel_id:"C123"
+        (plain_message ~content:"resume this receipt" ~channel_id:"8123"
            ~message_id:"9300" ());
       G.For_testing.submit_ambient_event ~deliver:(fun () -> ()) ingress ~base_dir
         ~dispatch_for_delivery:no_turn
-        (reaction_event ~channel_id:"C123" ~message_id:"9300" ());
+        (reaction_event ~channel_id:"8123" ~message_id:"9300" ());
       fun () ->
         check bool "the paused Keeper still has no registered fiber" false
           (Keeper_registry.is_registered ~base_path:base_dir "luna");
@@ -1959,7 +2212,7 @@ let test_maintenance_recovers_an_offline_keeper_receipt () =
         check (list string) "the projected receipts are settled" [] (pending ()))
 
 let test_a_trigger_retries_a_failed_passive_append () =
-  let channel = Channel_gate_discord_binding.Channel "C123" in
+  let channel = Channel_gate_discord_binding.Channel "8123" in
   with_env "DISCORD_BOT_TOKEN" "" @@ fun () ->
   with_bound_luna
     ~rows:[ row ~unmentioned:Channel_gate_discord_binding.Passive channel ]
@@ -1985,7 +2238,7 @@ let test_a_trigger_retries_a_failed_passive_append () =
           { content = ""; structured = None; stats = None; message_request = None }
       in
       G.For_testing.submit_ambient_event ingress ~dispatch_for_delivery ~base_dir
-        (plain_message ~content:"kept after write failure" ~channel_id:"C123"
+        (plain_message ~content:"kept after write failure" ~channel_id:"8123"
            ~message_id:"9300" ());
       fun () ->
         let attention () =
@@ -2000,7 +2253,7 @@ let test_a_trigger_retries_a_failed_passive_append () =
         Unix.rmdir path;
         G.For_testing.submit_triggered_event ~deliver:(fun () -> ()) ingress
           ~dispatch_for_delivery ~base_dir
-          (decoded_mention ~bot_user_id:(Some discord_bot_id) ~channel_id:"C123"
+          (decoded_mention ~bot_user_id:(Some discord_bot_id) ~channel_id:"8123"
              ~message_id:"9301");
         check bool "the trigger quotes the recovered passive row" true
           (Option.is_some !quote);
@@ -2048,10 +2301,10 @@ let with_clean_override f =
     f
 ;;
 
-let test_start_without_token_publishes_configured_policy () =
+let with_started_policy configured check_routing =
   with_temp_dir @@ fun base_path ->
   write_file (runtime_toml_in base_path)
-    "[discord]\ntrigger_policy = \"all\"\n";
+    (Printf.sprintf "[discord]\ntrigger_policy = %S\n" (ps configured));
   Masc_test_deps.with_workspace base_path @@ fun () ->
   with_env "DISCORD_BOT_TOKEN" "" @@ fun () ->
   with_clean_override @@ fun () ->
@@ -2059,25 +2312,58 @@ let test_start_without_token_publishes_configured_policy () =
     ~finally:(fun () ->
       Connector_trigger_params.set_discord_configured Gw.Mention_or_thread)
     (fun () ->
-      Eio_main.run @@ fun env ->
-      Eio.Switch.run @@ fun sw ->
-      let state = Mcp_server.For_testing.create_state ~base_path in
-      List.iter (fun override ->
-        Connector_trigger_params.set_discord_configured Gw.Mention_or_thread;
-        Runtime_params.clear Connector_trigger_params.discord;
-        Option.iter set_override override;
-        G.start ~sw ~env ~clock:(Eio.Stdenv.clock env) ~state;
-        let expected = Option.value ~default:Gw.All override in
-        List.iter (fun json ->
-          check string "start without a token reports the effective policy"
-            (ps expected)
-            Yojson.Safe.Util.(json |> member "trigger_policy" |> to_string))
-          [State.status_json (); State.connector_json ()];
-        check bool "transport remains disconnected" false (State.connected ());
-        Runtime_params.clear Connector_trigger_params.discord;
-        check string "clearing exposes the configuration published by start"
-          (ps Gw.All) (installed_policy ()))
-        [None; Some Gw.Mention_only])
+      let start () =
+        Eio_main.run @@ fun env ->
+        Eio.Switch.run @@ fun sw ->
+        let state = Mcp_server.For_testing.create_state ~base_path in
+        List.iter (fun override ->
+          Connector_trigger_params.set_discord_configured Gw.Mention_or_thread;
+          Runtime_params.clear Connector_trigger_params.discord;
+          Option.iter set_override override;
+          check bool "no token in the startup fixture" false
+            (Option.is_some (Env_config_discord.bot_token_opt ()));
+          G.start ~sw ~env ~clock:(Eio.Stdenv.clock env) ~state;
+          let expected = Option.value ~default:configured override in
+          List.iter (fun json ->
+            check string "startup accepted the configuration" "enabled"
+              Yojson.Safe.Util.(json |> member "config_state" |> member "state" |> to_string);
+            check string "start without a token reports the effective policy"
+              (ps expected)
+              Yojson.Safe.Util.(json |> member "trigger_policy" |> to_string))
+            [State.status_json (); State.connector_json ()];
+          check bool "transport remains disconnected" false (State.connected ());
+          Runtime_params.clear Connector_trigger_params.discord;
+          check string "clearing exposes the configuration published by start"
+            (ps configured) (installed_policy ()))
+          [None; Some Gw.Mention_only]
+      in
+      start ();
+      check_routing (Runtime_params.get Connector_trigger_params.discord))
+;;
+
+let test_start_without_token_publishes_configured_policy () =
+  with_started_policy Gw.All ignore
+;;
+
+let test_start_preserves_stored_user_restrictions () =
+  let check_id id =
+    with_started_policy (Gw.User_only id) @@ fun policy ->
+    List.iter
+      (fun author_id ->
+        check bool "the stored restriction matches nobody" false
+          (Gw.message_starts_turn policy ~author_id ~author_is_bot:false
+             ~explicit_mentions_bot:true ~replies_to_bot_with_ping:true ~is_thread:true))
+      [ id; "900000000000000007" ];
+    let channel_id = "8123" in
+    let channel = Channel_gate_discord_binding.Channel channel_id in
+    let routed label = check (pair int (list string)) label (1, [ "9200" ]) in
+    routed "a binding's mention rule still works"
+      (route_plain_message ~rows:[ row ~trigger:Gw.Mention_only channel ]
+         ~reply_ping:true ~channel_id ());
+    routed "a bound DM still works"
+      (route_plain_message ~rows:[ row channel ] ~guild:false ~channel_id ())
+  in
+  List.iter check_id [ "U123"; "0" ]
 ;;
 
 let test_configured_answers_without_override () =
@@ -2112,6 +2398,48 @@ let test_user_only_round_trips_through_the_param () =
     set_override (Gw.User_only "123456789");
     check string "user_only survives serialize and deserialize"
       (ps (Gw.User_only "123456789")) (installed_policy ()))
+;;
+
+let test_stored_user_restriction_survives_restart () =
+  with_temp_dir @@ fun base_path ->
+  let param = Connector_trigger_params.discord in
+  let key = Runtime_params.key param in
+  let dir = Common.masc_dir_from_base_path ~base_path in
+  Fs_compat.mkdir_p dir;
+  write_file (Filename.concat dir Runtime_params.params_filename)
+    (Yojson.Safe.to_string (`Assoc [ key, `String "user_only:0" ]));
+  let reset () =
+    Runtime_params.clear ~base_path:(Filename.concat base_path "reset") param
+  in
+  Fun.protect
+    ~finally:(fun () ->
+      reset ();
+      Connector_trigger_params.set_discord_configured Gw.Mention_or_thread)
+    (fun () ->
+      Connector_trigger_params.set_discord_configured Gw.All;
+      let restart () =
+        reset ();
+        check string "startup default before override restore" "all" (installed_policy ());
+        Runtime_params.restore ~base_path;
+        check string "restriction restored verbatim" "user_only:0" (installed_policy ());
+        List.iter
+          (fun author_id ->
+            check bool "a stored invalid user never triggers" false
+              (Gw.message_starts_turn (Runtime_params.get param) ~author_id
+                 ~author_is_bot:false ~explicit_mentions_bot:true
+                 ~replies_to_bot_with_ping:true ~is_thread:true))
+          [ "0"; "123" ]
+      in
+      restart ();
+      check bool "a new invalid JSON override is rejected" true
+        (Result.is_error (Runtime_params.set_by_key ~base_path key (`String "user_only:01")));
+      check bool "a new invalid typed override is rejected" true
+        (Result.is_error (Runtime_params.set ~base_path param (Gw.User_only "U123")));
+      Runtime_params.persist ~base_path;
+      restart ();
+      check bool "a valid replacement is accepted" true
+        (Result.is_ok (Runtime_params.set_by_key ~base_path key (`String "user_only:123")));
+      check string "restriction repaired" "user_only:123" (installed_policy ()))
 ;;
 
 (* The runtime parameter commits before persistence/audit. Status must follow
@@ -2169,10 +2497,10 @@ let test_status_follows_param_set_clear_and_failed_audit () =
 let test_gateway_admits_image_ids_with_the_origin () =
   with_bound_luna @@ fun ~base_dir ingress ->
   let raw = {|{
-    "id":"30001","type":0,"channel_id":"C123","guild_id":"G123","content":"what is in the image?",
+    "id":"30001","type":0,"channel_id":"8123","guild_id":"G123","content":"what is in the image?",
     "author":{"id":"30002","username":"alice"},
     "attachments":[{"id":"30003","filename":"image.png","size":40,"content_type":"image/png",
-      "url":"https://cdn.discordapp.com/attachments/C123/30003/image.png?hm=old"}]}|} in
+      "url":"https://cdn.discordapp.com/attachments/8123/30003/image.png?hm=old"}]}|} in
   let event =
     match Discord_gateway_state.decode_dispatch ~bot_user_id:None
             ~event_name:"MESSAGE_CREATE" ~payload:(Yojson.Safe.from_string raw) with
@@ -2194,10 +2522,10 @@ let test_gateway_admits_image_ids_with_the_origin () =
   G.For_testing.submit_triggered_event ~deliver:(fun () -> ()) ingress
     ~dispatch_for_delivery ~base_dir event;
   let raw_non_image = {|{
-    "id":"30011","type":0,"channel_id":"C123","guild_id":"G123","content":"read this PDF",
+    "id":"30011","type":0,"channel_id":"8123","guild_id":"G123","content":"read this PDF",
     "author":{"id":"30002","username":"alice"},
     "attachments":[{"id":"30013","filename":"guide.pdf","size":0,"content_type":"application/pdf",
-      "url":"https://cdn.discordapp.com/attachments/C123/30013/guide.pdf"}]}|} in
+      "url":"https://cdn.discordapp.com/attachments/8123/30013/guide.pdf"}]}|} in
   let non_image_event =
     match Discord_gateway_state.decode_dispatch ~bot_user_id:(Some "B123")
             ~event_name:"MESSAGE_CREATE" ~payload:(Yojson.Safe.from_string raw_non_image) with
@@ -2242,13 +2570,13 @@ let test_gateway_admits_image_ids_with_the_origin () =
 let test_gateway_admits_component_uploads () =
   with_bound_luna @@ fun ~base_dir ingress ->
   let payload = Yojson.Safe.from_string {|{
-    "id":"30021","type":0,"channel_id":"C123","guild_id":"G123","content":"",
+    "id":"30021","type":0,"channel_id":"8123","guild_id":"G123","content":"",
     "author":{"id":"30002","username":"alice"},"attachments":[],"flags":32768,
     "components":[{"type":12,"items":[
       {"description":"매출","media":{"attachment_id":"30023","content_type":"image/png",
-       "url":"https://cdn.discordapp.com/attachments/C123/30023/chart.png?hm=expires"}},
+       "url":"https://cdn.discordapp.com/attachments/8123/30023/chart.png?hm=expires"}},
       {"spoiler":true,"description":"hidden","media":{"attachment_id":"30024",
-       "url":"https://cdn.discordapp.com/attachments/C123/30024/other.png?hm=expires"}}
+       "url":"https://cdn.discordapp.com/attachments/8123/30024/other.png?hm=expires"}}
     ]}]}|} in
   let event = match Discord_gateway_state.decode_dispatch ~bot_user_id:(Some "B123")
     ~event_name:"MESSAGE_CREATE" ~payload with
@@ -2551,6 +2879,22 @@ let () =
             test_unstored_passive_requires_original_sender_and_parent
         ; test_case "a passive message waits for readable attention" `Quick
             test_passive_waits_for_a_readable_log
+        ; test_case "a held passive message cannot become a turn, menu or wake" `Quick
+            test_passive_retry_cannot_change_producer
+        ; test_case "a queued wake cannot claim a retired passive message" `Quick
+            test_queued_wake_cannot_outlive_the_passive_claim
+        ; test_case "a queued wake stays in the original Keeper lifetime" `Quick
+            test_queued_wake_requires_the_original_keeper
+        ; test_case "trigger and receipt recheck the original Keeper" `Quick
+            test_trigger_requires_the_original_keeper
+        ; test_case "a repaired question predates a held passive retry" `Quick
+            test_prior_question_survives_a_waiting_passive_retry
+        ; test_case "a passive retry waits for readable owner evidence" `Quick
+            test_passive_waits_for_owner_evidence
+        ; test_case "a replacement retires held passive attention" `Quick
+            test_replacement_retires_held_passive_attention
+        ; test_case "a durable passive receipt stays with its Keeper" `Quick
+            test_passive_receipts_stay_with_the_original_keeper
         ; test_case "a repaired tail restores only the original author and body" `Quick
             test_passive_waits_for_the_original_tail
         ; test_case "a deferred passive admission respects revocation and purge" `Quick
@@ -2612,6 +2956,8 @@ let () =
     ; ( "params_plane"
       , [ test_case "start without token publishes configuration and keeps overrides" `Quick
             test_start_without_token_publishes_configured_policy
+        ; test_case "a stored invalid ID leaves channel rules, DMs and overrides active" `Quick
+            test_start_preserves_stored_user_restrictions
         ; test_case "configured answers without an override" `Quick
             test_configured_answers_without_override
         ; test_case "override wins over configured" `Quick
@@ -2620,6 +2966,8 @@ let () =
             test_clear_returns_to_configured
         ; test_case "user_only round trips" `Quick
             test_user_only_round_trips_through_the_param
+        ; test_case "stored invalid user restriction survives restart without matching" `Quick
+            test_stored_user_restriction_survives_restart
         ; test_case "status follows set, clear and post-commit audit failure" `Quick
             test_status_follows_param_set_clear_and_failed_audit
         ] )

@@ -196,7 +196,12 @@ val adapter_loop :
     [adapter_loop ~token ~channel ~events ?base_url ?on_send_result ()]
     blocks on the event stream until [Run_finished] or [Error].
 
-    With [thread_ts] and [recipient] the reply streams text and task cards.
+    Session status and streams require a verified thread registration at
+    adapter startup. If verification is pending, a later hello can authorize
+    ordinary replies and file uploads in the original thread, but cannot
+    enable session writes for this turn.
+
+    With a registered thread and [recipient] the reply streams text and task cards.
     Each card shows the tool name and turns [complete] or [error] when the
     call ends. Arguments and results stay private. The adapter replaces a
     stream carrying retired narration. It closes the current stream with

@@ -211,6 +211,86 @@ let test_trust_relays_only_a_shown_receipt_operator_disposition () =
     None pending.receipt_operator_disposition
 ;;
 
+let with_turn_sources name test =
+  Eio_main.run @@ fun env ->
+  Fs_compat.set_fs (Eio.Stdenv.fs env);
+  init_runtime_default_for_tests ();
+  let root = temp_dir () in
+  Fun.protect ~finally:(fun () -> remove_tree root) @@ fun () ->
+  Masc_test_deps.with_workspace root @@ fun () ->
+  let config = Masc.Workspace.default_config root in
+  let meta = make_meta name in
+  let entry = Masc.Keeper_registry.For_testing.register ~base_path:root name meta in
+  Fun.protect
+    ~finally:(fun () -> ignore (Masc.Keeper_registry.unregister_exact entry))
+    (fun () ->
+       let store = Masc.Keeper_types_support.keeper_execution_receipt_store config name in
+       let append receipt = Dated_jsonl.append store (`Assoc receipt) in
+       let observe () =
+         let summary = K.summary_json ~config ~meta in
+         let full =
+           K.For_testing.snapshot_json_inner_with_pending_reader
+             ~read_pending:(fun ~base_path:_ -> Ok []) ~config ~meta
+         in
+         summary, full
+       in
+       test config (Keeper_id.Trace_id.to_string meta.runtime.trace_id) append observe)
+;;
+
+let effect_receipt ~trace ~turn ~ended_at ~reason ~code =
+  [ "trace_id", `String trace; "turn_count", `Int turn
+  ; "ended_at", `String ended_at; "outcome", `String (Receipt.outcome_kind_to_receipt_tag `Error)
+  ; "terminal_reason_code", `String code
+  ; "operator_disposition", `String "effect_review_required"
+  ; "operator_disposition_reason", `String reason
+  ; "runtime", `Assoc [ "selected_model", `String "receipt-model"; "outcome", `String "failed" ]
+  ]
+;;
+
+let check_effect_turn ~turn ~code (summary, full) =
+  let open Yojson.Safe.Util in
+  List.iter
+    (fun json ->
+       let read key = json |> member key |> to_string_option in
+       Alcotest.(check (option string)) "the effect still needs review"
+         (Some "review_effect_before_retry") (read "next_human_action");
+       Alcotest.(check (option string)) "the terminal action agrees"
+         (Some "review_effect_before_retry") (read "latest_next_action");
+       Alcotest.(check string) "the original terminal code survives" code
+         (json |> member "latest_terminal_reason" |> member "code" |> to_string))
+    [summary; full];
+  let terminal =
+    full |> member "causal_timeline" |> to_list
+    |> List.find (fun event -> member "kind" event = `String "terminal_reason")
+  in
+  Alcotest.(check (option int)) "the terminal event belongs to the Keeper turn"
+    (Some turn) (terminal |> member "keeper_turn_id" |> to_int_option);
+  Alcotest.(check (option string)) "the terminal event carries the effect check"
+    (Some "review_effect_before_retry")
+    (terminal |> member "next_human_action" |> to_string_option)
+;;
+
+let test_effect_review_survives_a_missing_decision () =
+  Alcotest.(check bool) "a mismatched reason cannot confer an effect review" true
+    (Receipt.effect_review_of_disposition
+       (Receipt.Disp_effect_review_required, Receipt.Reason_healthy) = None);
+  Alcotest.(check bool) "a mismatched disposition cannot confer an effect review" true
+    (Receipt.effect_review_of_disposition
+       (Receipt.Disp_pass, Receipt.Reason_terminal_effect_failed) = None);
+  with_turn_sources "review-from-receipt" @@ fun _ trace append observe ->
+  List.iteri
+    (fun n (reason, code) ->
+       let turn = n + 1 in
+       let ended_at = Printf.sprintf "2026-06-01T00:00:%02dZ" turn in
+       append (effect_receipt ~trace ~turn ~ended_at ~reason ~code);
+       check_effect_turn ~turn ~code (observe ()))
+    [ "provider_attempt_effect_fenced", "provider_attempt_effect_fenced"
+    ; "tool_correction_lost", "tool_correction_lost"
+    ; "terminal_effect_failed",
+      "agent_error_terminal_tool_durability_failed:tool_use_id=publish-1,effect_disposition=effect_outcome_unknown"
+    ]
+;;
+
 let test_active_blocker_overrides_success_until_cleared () =
   Eio_main.run @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
@@ -1529,6 +1609,8 @@ let () =
     ; ( "status_runtime_provenance"
       , [ Alcotest.test_case "active blocker survives historical success" `Quick
             test_active_blocker_overrides_success_until_cleared
+        ; Alcotest.test_case "effect review survives an absent decision row" `Quick
+            test_effect_review_survives_a_missing_decision
         ; Alcotest.test_case "historical candidate evidence survives trust and compact projections"
             `Quick test_historical_runtime_observation_projections
         ; Alcotest.test_case "trust follows structured blocker state" `Quick

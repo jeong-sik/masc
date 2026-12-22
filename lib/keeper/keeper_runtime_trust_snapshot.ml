@@ -86,8 +86,15 @@ let terminal_reason_from_decision json =
   | _ -> None
 
 let terminal_reason_from_receipt receipt =
+  let module R = Keeper_execution_receipt in
+  let source = "execution_receipt" in
   Option.map
-    (Keeper_turn_terminal.of_code ~source:"execution_receipt")
+    (fun code ->
+       match Option.bind (R.receipt_operator_disposition receipt) R.effect_review_of_disposition with
+       | Some reason ->
+         Keeper_turn_terminal.of_disposition ~source
+           (Keeper_turn_disposition.Effect_review_required { reason; code })
+       | None -> Keeper_turn_terminal.of_code ~source code)
     (json_string_opt_member "terminal_reason_code" receipt)
 
 (* The provider-runtime class keeps its blocker label in the typed payload
@@ -179,7 +186,10 @@ let terminal_reason_timeline_event ~latest_decision ~latest_receipt =
       Some
         (timeline_event_json
            ?trace_id:(json_string_opt_member "trace_id" source_json)
-           ?keeper_turn_id:(keeper_turn_id_of_json source_json)
+           ?keeper_turn_id:
+             (match keeper_turn_id_of_json source_json with
+              | Some _ as turn -> turn
+              | None -> json_int_opt_member "turn_count" source_json)
            ?task_id:
              (match json_string_opt_member "task_id" source_json with
               | Some _ as value -> value

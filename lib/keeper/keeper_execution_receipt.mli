@@ -265,6 +265,12 @@ val receipt_operator_disposition :
     Returns [Some (kind, reason)] when both are present and recognized;
     [None] when either field is missing, null, or unrecognized. *)
 
+val effect_review_of_disposition :
+  operator_disposition_kind * operator_disposition_reason ->
+  Keeper_terminal_reason.effect_review_reason option
+(** Invert the writer's decision for effect reviews. The terminal code is
+    diagnostic data, never evidence for a review. *)
+
 (** Derived display pair (disposition, reason) computed from receipt fields.
     Exposed for test access; the runtime path consumes it via [append]. *)
 val operator_disposition : t -> operator_disposition_kind * operator_disposition_reason

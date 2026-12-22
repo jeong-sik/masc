@@ -114,6 +114,26 @@ let operator_disposition_reason_of_string value =
     all_of_operator_disposition_reason
 ;;
 
+(* Both directions use the same finite correspondence. A reader can
+   recover the operator decision without interpreting a tool ID or prose. *)
+type effect_review_reason = Keeper_terminal_reason.effect_review_reason =
+  | Provider_attempt_effect_fenced
+  | Tool_correction_lost
+  | Terminal_effect_failed
+[@@deriving enumerate]
+
+let effect_reason = function
+  | Provider_attempt_effect_fenced -> Reason_provider_attempt_effect_fenced
+  | Tool_correction_lost -> Reason_tool_correction_lost
+  | Terminal_effect_failed -> Reason_terminal_effect_failed
+;;
+
+let effect_review_of_disposition (kind, reason) =
+  if kind = Disp_effect_review_required
+  then List.find_opt (fun cause -> effect_reason cause = reason) all_of_effect_review_reason
+  else None
+;;
+
 let receipt_operator_disposition receipt_json =
   match
     ( Option.bind
@@ -284,14 +304,7 @@ let operator_disposition (receipt : t)
      | Keeper_terminal_reason.Effect_review_required reason ->
        (* An earlier retry cannot settle a later tool effect. Keep the
           receipt actionable even as the Keeper moves on to another turn. *)
-       let cause =
-         match reason with
-         | Keeper_terminal_reason.Provider_attempt_effect_fenced ->
-           Reason_provider_attempt_effect_fenced
-         | Keeper_terminal_reason.Tool_correction_lost -> Reason_tool_correction_lost
-         | Keeper_terminal_reason.Terminal_effect_failed -> Reason_terminal_effect_failed
-       in
-       Disp_effect_review_required, cause
+       Disp_effect_review_required, effect_reason reason
      | Keeper_terminal_reason.Runtime_exhausted ->
        Disp_fail_open_next_runtime, Reason_runtime_exhausted
      | Keeper_terminal_reason.Config_invalid ->

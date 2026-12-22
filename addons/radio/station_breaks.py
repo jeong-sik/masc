@@ -10,6 +10,7 @@ from collections import Counter
 from collections.abc import Callable, Collection, Iterable, Iterator
 from dataclasses import dataclass, field, replace
 from datetime import datetime
+from functools import cached_property
 import hashlib
 import json
 import math
@@ -17,10 +18,16 @@ from pathlib import Path
 import re
 import secrets
 import shutil
+from typing import TYPE_CHECKING
 
 from models import AIR_TICK_SECONDS, plain, read_private_file, scheduled_minute, slug, spoken
 from spot_mix import probe_audio_duration
 from voice import HandoverTone, MAX_MP3_BYTES, _atomic_write_mp3, voice_stamp
+
+
+if TYPE_CHECKING:
+    from models import StationConfig
+    from store import RadioStore
 
 
 def timed_slot(minutes: tuple[int, ...], now: float, tz, window: int) -> int | None:
@@ -29,6 +36,53 @@ def timed_slot(minutes: tuple[int, ...], now: float, tz, window: int) -> int | N
     day = datetime.fromtimestamp(second, tz).date()
     slot = max((scheduled_minute(m, second, day, tz, following=False) for m in minutes), default=None)
     return slot if slot is not None and second - slot < window else None
+
+
+class StationService:
+    """Read each piece of station history at most once per selection.
+
+    The shadow, a preview and the actual start each make their own selection.
+    A start must see any play recorded since the preview.
+    """
+
+    def __init__(self, store: RadioStore, channel: str, station: StationConfig, now: float):
+        self._store = store
+        self._channel = channel
+        self._station = station
+        self._now = now
+
+    @cached_property
+    def slot(self) -> int | None:
+        st = self._station
+        if not st.timed_minutes:
+            return None
+        return timed_slot(st.timed_minutes, self._now, st.tz(), st.timed_window_seconds)
+
+    @cached_property
+    def following(self) -> int | None:
+        st = self._station
+        if not st.timed_minutes:
+            return None
+        return next_timed_minute(st.timed_minutes, self._now, st.tz())
+
+    @cached_property
+    def served(self) -> float | None:
+        window = None
+        if self.slot is not None:
+            st = self._station
+            end = self.slot + st.timed_window_seconds
+            # Real minutes can be closer than the wall schedule at a DST jump.
+            following = self.following
+            window = (self.slot, min(end, following) if following is not None else end)
+        return self._store.last_station_slot(self._channel, window=window)
+
+    @cached_property
+    def recent(self) -> dict[str, float]:
+        return self._store.recent_timed_starts(self._channel, self._now - self._station.timed_rest_seconds)
+
+    @property
+    def open(self) -> bool:
+        return self.slot is not None and (self.served is None or self.served < self.slot)
 
 
 def next_timed_minute(minutes: tuple[int, ...], now: float, tz) -> int | None:

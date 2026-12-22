@@ -20,7 +20,7 @@ from audio_files import AudioStamp
 from models import (AIR_TICK_SECONDS, LIVE_QUEUE, PanelQueue, PlaybackMode, SegmentKind, ShiftStatus, SlotFormat,
                     TrackSource, handle, identity, plain, read_private_file, slug, speech_label, spoken)
 from song_rotation import expand, used_in_rotation
-from station_breaks import Rotation, StationClip
+from station_breaks import Rotation, StationClip, StationService
 from voice import voice_stamp
 
 LOG = logging.getLogger("radio.reserve")
@@ -503,17 +503,17 @@ class MusicReserve:
         return None
 
     @staticmethod
-    def _spots(air, ch, now, remaining):
+    def _spots(air, ch, now, remaining, *, service: StationService | None = None):
         st = air.config.station
+        service = service or StationService(air.store, ch.id, st, now)
         return air.breaks.due_spots(
             ch.id, remaining=remaining, now=now, tz=st.tz(), window=st.timed_window_seconds,
-            last_slot=air.store.last_station_slot(ch.id),
-            recent=air.store.recent_timed_starts(ch.id, now - st.timed_rest_seconds),
+            last_slot=service.served, recent=service.recent,
         )
 
-    def has_due_spot(self, air, ch, now, remaining, *, observe=False):
+    def has_due_spot(self, air, ch, now, remaining, *, observe=False, service: StationService | None = None):
         supply = air.breaks.can_supply if observe else air.breaks.available
-        return any(supply(c.filename) for c in self._spots(air, ch, now, remaining))
+        return any(supply(c.filename) for c in self._spots(air, ch, now, remaining, service=service))
 
     @staticmethod
     def _fits(air, ch, now, duration, deadline):
@@ -524,11 +524,11 @@ class MusicReserve:
         end = ch.current_show(now, tz)[2] if ch.shows else st.broadcast_day(now)[1]
         if not air.breaks or deadline is None or now + duration > min(end, deadline):
             return False
+        service = StationService(air.store, ch.id, st, now)
         return not air.breaks.missed_opening(
             StationClip("", "", "", duration, None), channel=ch.id, now=now, tz=tz,
             window=st.timed_window_seconds, rest=st.timed_rest_seconds, remaining=end - now,
-            last_slot=air.store.last_station_slot(ch.id),
-            recent_timed=air.store.recent_timed_starts(ch.id, now - st.timed_rest_seconds),
+            last_slot=service.served, recent_timed=service.recent,
         )
 
     def expired(self, air, ch, seg, now, *, observe=False):

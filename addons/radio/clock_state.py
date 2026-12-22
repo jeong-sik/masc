@@ -19,7 +19,7 @@ import panel_fill
 from clock_model import Action, Air, Deadline, Head, Occurrence, Panel, Regime, Slot, World, action_of
 from models import PanelQueue, PlaybackMode, PlayPurpose, QueueRemoval, ReportUse, SegmentKind, SlotFormat, SegmentStatus
 from song_rotation import used_in_rotation
-from station_breaks import next_timed_minute, timed_slot
+from station_breaks import StationService
 from voice import voice_stamp
 
 if TYPE_CHECKING:
@@ -236,23 +236,16 @@ class _Booking:
         return Occurrence(self.slot, False) if any(notices) else None
 
 
-def _booking(air: AirEngine, ch: ChannelConfig, st: StationConfig, now: float, slot_end: int, *,
-             slot: int | None, bookings: tuple[Booking, ...], queued: bool, skipped: list[str],
+def _booking(air: AirEngine, ch: ChannelConfig, now: float, slot_end: int, *,
+             service: StationService, bookings: tuple[Booking, ...], queued: bool, skipped: list[str],
              panel_lead: float | None) -> tuple[int, _Booking | None]:
     """Read the booking, queue reservation and starts at the same cut (§3.5)."""
-    store = air.store
-    last = store.last_station_slot(ch.id)
+    slot, last = service.slot, service.served
     served = int(last) if last is not None else 0
     reel = air.breaks
     if (slot is None and not bookings) or reel is None or reel.suspended:
         return served, None
-    # A start at the first instant counts as service. A rest ends at its exact endpoint.
-    cutoff = now - st.timed_rest_seconds
-    before = math.nextafter(slot, -math.inf) if slot is not None else cutoff
-    starts = store.recent_timed_starts(ch.id, min(before, cutoff))
-    if slot is not None and (any(at >= slot for at in starts.values()) or store.recent_notices(ch.id, before)):
-        served = max(served, slot)
-    recent = frozenset(name for name, at in starts.items() if at > cutoff)
+    recent = frozenset(service.recent)
     # A panel lead already reserves the queued conversation and handover.
     room = notice_room = panel_lead
     if panel_lead is None:
@@ -343,12 +336,13 @@ def world(air: AirEngine, ch: ChannelConfig, st: StationConfig, now: float,
     candidate = None
     # Preserve all IDs to classify the actual start, but the lines _next_air
     # would discard before its first playable item reserve no airtime.
-    slot = timed_slot(st.timed_minutes, now, tz, st.timed_window_seconds) if st.timed_minutes else None
-    bookings = (tuple(air.breaks.bookings(ch.id, now, tz, st.timed_window_seconds))
-                if air.breaks and (slot is not None or not st.timed_minutes) else ())
     skipped = []
     withdrawn = set()
     with air.store.observe_queue(ch.id) as (queued, segments):
+        service = StationService(air.store, ch.id, st, now)
+        slot = service.slot
+        bookings = (tuple(air.breaks.bookings(ch.id, now, tz, st.timed_window_seconds))
+                    if air.breaks and (slot is not None or not st.timed_minutes) else ())
         pending = ((show is None or show.format is not SlotFormat.READING)
                    and air.store.has_pending_listener_request(ch.id))
         keep_prefix = pending or air.prepare_panel or ((slot is not None or bool(bookings)) and bool(ch.shows))
@@ -369,7 +363,7 @@ def world(air: AirEngine, ch: ChannelConfig, st: StationConfig, now: float,
                 break
         head, panel, window, asked_ahead = candidate or (Head.NONE, Panel.NONE, None, False)
         listener = pending and _listener(air, ch, st, slot_start, now, skipped)
-        served, booking = _booking(air, ch, st, now, slot_end, slot=slot, bookings=bookings,
+        served, booking = _booking(air, ch, now, slot_end, service=service, bookings=bookings,
                                    queued=candidate is not None, skipped=skipped, panel_lead=window)
     occurrence = booking.occurrence(ch, st, now) if booking is not None else None
     opening = _opening(air, ch, *offer, slot_start, slot_end, now, first) if offer and not listener else None
@@ -383,7 +377,7 @@ def world(air: AirEngine, ch: ChannelConfig, st: StationConfig, now: float,
     deadlines: list[tuple[float, Deadline]] = [(st.broadcast_day(now)[1], Deadline.DAY_END)]
     if ch.shows:
         deadlines.append((slot_end, Deadline.SLOT_END))
-    timed = next_timed_minute(st.timed_minutes, now, tz) if st.timed_minutes else None
+    timed = service.following
     if not st.timed_minutes and air.breaks:
         timed = air.breaks.next_timed_at(ch.id, now, tz, st.timed_window_seconds,
                                          until=min(at for at, _ in deadlines))

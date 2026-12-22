@@ -327,6 +327,12 @@ val read_post_for_evidence : reader:Board_access.reader -> post_id:string -> (Bo
 val get_post : reader:Board_access.reader -> post_id:string -> (Board.post, Board.board_error) Result.t
 (** {!read_post} as a [board_error] result, for callers that also write. *)
 
+val get_comment : reader:Board_access.reader -> comment_id:string -> (Board.comment, Board.board_error) Result.t
+(** A comment on a post the reader can read. A missing comment, a comment
+    whose post is gone and a comment on a post hidden from the reader all
+    answer [Comment_not_found]. While the comments or the posts were not all
+    read, every id answers [Io_error]. *)
+
 val find_post_by_run_id : reader:Board_access.reader -> run_id:string -> Board.post option
 (** Exact O(1) lookup through the Board typed-origin [fusion_run_id] index.
     Returns [None] on a miss; does not scan post text or [meta_json]. *)

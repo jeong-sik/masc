@@ -175,9 +175,9 @@ val decode : string -> node_ref option
 
 | 실체 | 도메인 id (범위) | id 로 찾기 | 권한 | 비고 |
 |---|---|---|---|---|
-| BoardPost | `postId` (작업공간) | `get_post ~reader` (`board_dispatch.ml:716`) | `boardPost`. Direct·Internal 규칙(`board_access.ml:52-79`)을 함께 따른다 | ① 뒤 |
-| BoardComment | `commentId` (작업공간) | `Board.get_comment` (`board_comments.ml:374`). reader 를 검사하는 판이 없다 | 부모 글의 `boardPost` 검사 | 댓글 → 글 → 읽기 검사를 잇는 함수를 새로 만든다 |
-| BoardSubBoard | `subBoardId` (작업공간) | `get_sub_board` (`board_dispatch.ml:1480`) | `boardSubBoards` | |
+| BoardPost | `postId` (작업공간) | `read_post_for_evidence ~reader` (`board_dispatch.ml:713`). `get_post` 는 글 파일을 다 읽지 못했을 때도 「없음」으로 답한다 | `boardPost`. Direct·Internal 규칙(`board_access.ml:52-79`)을 함께 따른다 | ① 뒤 |
+| BoardComment | `commentId` (작업공간) | `Board_dispatch.get_comment ~reader`. 댓글과 부모 글을 한 번에 읽고(`Board.read_comment_and_post`), reader 가 부모 글을 읽을 수 있을 때만 준다 | 부모 글의 `boardPost` 검사 | |
+| BoardSubBoard | `subBoardId` (작업공간) | `list_sub_boards` 에서 id 로 고른다. `get_sub_board` (`board_dispatch.ml:1480`)는 slug 도 받아서, 한 하위 게시판을 두 id 로 부르게 된다 | `boardSubBoards` | |
 | Attachment | `att_` + sha256 (작업공간, 내용 주소) | `get_meta` (`attachment_store.ml:1058`) | 지금 REST 규칙(`server_routes_http_routes_attachments.ml:639-654`)을 옮긴다 | Keeper 대화와 저장소를 같이 써서 이름은 `BoardAttachment` 가 아니라 `Attachment` 다 |
 | PublishedArtifact | `artifactId` (작업공간) | `read` (`published_artifact_store.ml:82`) | `publishedArtifact` | ② 뒤 |
 | Repository | `id` (작업공간) | `find` (`repo_store.ml:356`) | `repositories` | §3.6 |
@@ -351,7 +351,7 @@ type KeeperRosterPage {
 
 ## 5. 단계와 확인
 
-각 층은 Native Stack 하나다. 층 안의 PR 은 실체 하나나 고칠 것 하나다. §3.6 의 세 PR 은 각각 하나로 센다.
+층 안의 PR 은 실체 하나나 고칠 것 하나다. 같은 함수를 함께 고치는 실체는 PR 하나에 담고, 커밋을 실체마다 나눈다. §3.6 의 PR 은 각각 하나로 센다. 앞 PR 의 코드가 있어야 하는 PR 은 앞 PR 이 병합된 뒤에 연다.
 
 | 층 | 하는 일 | 먼저 | 확인 |
 |---|---|---|---|

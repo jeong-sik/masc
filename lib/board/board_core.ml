@@ -31,6 +31,30 @@ let read_post_for_evidence store ~post_id : (post, board_read_error) Result.t =
           | None -> Error (Read_post_not_found post_id)))
 ;;
 
+(* The comment is looked up under the lock that checked both sources, so an id
+   is never called absent while posts or comments were not read whole. *)
+let read_comment_and_post store ~comment_id
+  : (comment * post, board_read_error) Result.t =
+  maybe_sweep store;
+  match Comment_id.of_string_for_read comment_id with
+  | Error error -> Error error
+  | Ok cid ->
+    with_persist_lock store (fun () ->
+      match
+        Result.bind (require_posts_source_readable store) (fun () ->
+          require_comments_source_readable store)
+      with
+      | Error error -> Error (Read_source_unavailable error)
+      | Ok () ->
+        with_lock store (fun () ->
+          match Hashtbl.find_opt store.comments (Comment_id.to_string cid) with
+          | None -> Error (Read_comment_not_found comment_id)
+          | Some comment ->
+            (match Hashtbl.find_opt store.posts (Post_id.to_string comment.post_id) with
+             | None -> Error (Read_comment_not_found comment_id)
+             | Some post -> Ok (comment, post))))
+;;
+
 (* Exact O(1) index lookups, mirroring [read_post] by
    primary key. The index is keyed on the full join string (turn_ref =
    "trace#turn", or the fusion run_id) — never a meta_json substring or a

@@ -160,7 +160,8 @@ type BoardAudienceThreadParticipants {
   threadParticipants: Boolean!
 }
 
-type BoardComment {
+type BoardComment implements Node {
+  id: ID!
   commentId: String!
   postId: String!
   parentId: String
@@ -218,7 +219,8 @@ type BoardHearth {
   count: Int!
 }
 
-type BoardPost {
+type BoardPost implements Node {
+  id: ID!
   postId: String!
   author: String!
   authorKarma: Int!
@@ -329,7 +331,8 @@ enum BoardSortOrder {
   DISCUSSED
 }
 
-type BoardSubBoard {
+type BoardSubBoard implements Node {
+  id: ID!
   subBoardId: String!
   slug: String!
   name: String!

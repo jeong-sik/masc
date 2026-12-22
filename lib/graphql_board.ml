@@ -82,6 +82,13 @@ type signal_page = {
   sp_signal_scan_truncated : bool;
 }
 
+type 'ctx bundle = {
+  query_fields : ('ctx, unit) Schema.field list;
+  post_typ : ('ctx, post_row option) Schema.typ;
+  comment_typ : ('ctx, comment_row option) Schema.typ;
+  sub_board_typ : ('ctx, Board.sub_board option) Schema.typ;
+}
+
 type hearth_filter_resolution =
   | Filter_none
   | Filter_hearth of string
@@ -287,7 +294,133 @@ let resolve_hearth_filter ~reader ~hearth ~sub_board :
           | Board.Recipient_lookup_failed _ ) ->
           Ok Filter_empty_sub_board)
 
-let make_fields ~authorize =
+(* What a Node load answers for a Board read that gave no object. A source
+   that cannot be read is a failure. Every other refusal says that this reader
+   has no such object. *)
+let loaded_of_board_error = function
+  | Board.Io_error _ as err ->
+      Graphql_node_ref.Failed (Board_tool_format.board_error_to_string err)
+  | Board.Invalid_id _
+  | Board.Post_not_found _
+  | Board.Comment_not_found _
+  | Board.Validation_error _
+  | Board.Already_voted _
+  | Board.Already_exists _
+  | Board.Unauthorized _
+  | Board.Recipient_lookup_failed _ ->
+      Graphql_node_ref.Hidden
+
+let reactions_lookup ~(auth : authorized) targets =
+  Server_utils.board_reactions_batch ~reader:auth.reader ~targets
+    ~voter:auth.actor
+  |> Server_utils.board_reactions_lookup
+
+(* [boardPosts], [boardPost] and the [BoardPost] Node all make their row here,
+   so one post has the same values wherever a query meets it. *)
+let post_row ~(auth : authorized) ~author_karma ~reactions_for ~chain
+    (post : Board.post) =
+  let post_id = Board.Post_id.to_string post.id in
+  {
+    pr_post = post;
+    pr_author_karma = author_karma;
+    pr_current_vote =
+      Server_utils.board_current_vote_for_post ~reader:auth.reader
+        ~voter:auth.actor ~post_id
+      |> unwrap_current_vote;
+    pr_reactions =
+      Option.value ~default:[] (reactions_for (Board.Reaction_post, post_id));
+    pr_attachments =
+      resolve_attachments ~base_path:auth.base_path post.attachment_ids;
+    pr_chain = chain;
+  }
+
+(* The row of a post read without the list. Its chain is read only when a
+   query asks for it, because that reads as many posts as the list does. *)
+let single_post_row ~(auth : authorized) ~reactions_for (post : Board.post) =
+  let post_id = Board.Post_id.to_string post.id in
+  post_row ~auth
+    ~author_karma:
+      (Board_dispatch.get_agent_karma ~reader:auth.reader
+         ~agent_name:(Board.Agent_id.to_string post.author))
+    ~reactions_for
+    ~chain:
+      (lazy
+        (Domain_pool_ref.submit_io_or_inline
+           ~name:"Graphql_board.boardPost.chain" (fun () ->
+             Hashtbl.find_opt
+               (snd (read_succession_chains ~reader:auth.reader))
+               post_id)))
+    post
+
+(* The thread of [boardPost] and the [BoardComment] Node make their rows
+   here. *)
+let comment_row ~(auth : authorized) ~reactions_for (comment : Board.comment) =
+  let comment_id = Board.Comment_id.to_string comment.id in
+  {
+    cr_comment = comment;
+    cr_current_vote =
+      Server_utils.board_current_vote_for_comment ~reader:auth.reader
+        ~voter:auth.actor ~comment_id
+      |> unwrap_current_vote;
+    cr_reactions =
+      Option.value ~default:[]
+        (reactions_for (Board.Reaction_comment, comment_id));
+    cr_attachments =
+      resolve_attachments ~base_path:auth.base_path comment.attachment_ids;
+  }
+
+(* The lookup refuses posts that were not all read, as [boardPost] does: a
+   post missing from them is not known to be absent. *)
+let load_post (auth : authorized) post_id =
+  let post_id = Board.Post_id.to_string post_id in
+  Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+      match
+        Board_dispatch.read_post_for_evidence ~reader:auth.reader ~post_id
+      with
+      | Error error ->
+          loaded_of_board_error (Board.board_error_of_read_error error)
+      | Ok post ->
+          let reactions_for =
+            reactions_lookup ~auth [ (Board.Reaction_post, post_id) ]
+          in
+          Graphql_node_ref.Found (single_post_row ~auth ~reactions_for post))
+
+let load_comment (auth : authorized) comment_id =
+  let comment_id = Board.Comment_id.to_string comment_id in
+  Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+      match Board_dispatch.get_comment ~reader:auth.reader ~comment_id with
+      | Error error -> loaded_of_board_error error
+      | Ok comment ->
+          let reactions_for =
+            reactions_lookup ~auth [ (Board.Reaction_comment, comment_id) ]
+          in
+          Graphql_node_ref.Found (comment_row ~auth ~reactions_for comment))
+
+(* [boardSubBoards] and the [BoardSubBoard] Node read the same list, so both
+   give a sub-board the same post count and name the same failure. *)
+let read_sub_boards (auth : authorized) =
+  Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+      Board_dispatch.list_sub_boards ~reader:auth.reader ())
+  |> Result.map_error Board_tool_format.board_error_to_string
+
+(* The list is searched by id alone. [Board_dispatch.get_sub_board] also takes
+   a slug, and an id made from a slug would be a second id of one
+   sub-board. *)
+let load_sub_board auth sub_board_id =
+  let wanted = Board.Sub_board_id.to_string sub_board_id in
+  match read_sub_boards auth with
+  | Error detail -> Graphql_node_ref.Failed detail
+  | Ok sub_boards -> (
+      match
+        List.find_opt
+          (fun (sb : Board.sub_board) ->
+            String.equal wanted (Board.Sub_board_id.to_string sb.id))
+          sub_boards
+      with
+      | Some sub_board -> Graphql_node_ref.Found sub_board
+      | None -> Graphql_node_ref.Hidden)
+
+let make_bundle ~authorize =
   let sub_board_access_typ =
     Schema.enum "BoardSubBoardAccess"
       ~values:
@@ -566,7 +699,12 @@ let make_fields ~authorize =
   let post_typ =
     Schema.obj "BoardPost"
       ~fields:
-        [ Schema.field "postId"
+        [ Schema.field "id"
+            ~typ:(Schema.non_null Schema.guid)
+            ~args:Arg.[]
+            ~resolve:(fun _ (r : post_row) ->
+              Graphql_node_ref.(encode (Board (Post r.pr_post.id))))
+        ; Schema.field "postId"
             ~typ:(Schema.non_null Schema.string)
             ~args:Arg.[]
             ~resolve:(fun _ (r : post_row) ->
@@ -719,7 +857,12 @@ let make_fields ~authorize =
   let comment_typ =
     Schema.obj "BoardComment"
       ~fields:
-        [ Schema.field "commentId"
+        [ Schema.field "id"
+            ~typ:(Schema.non_null Schema.guid)
+            ~args:Arg.[]
+            ~resolve:(fun _ (r : comment_row) ->
+              Graphql_node_ref.(encode (Board (Comment r.cr_comment.id))))
+        ; Schema.field "commentId"
             ~typ:(Schema.non_null Schema.string)
             ~args:Arg.[]
             ~resolve:(fun _ (r : comment_row) ->
@@ -952,7 +1095,12 @@ let make_fields ~authorize =
   let sub_board_typ =
     Schema.obj "BoardSubBoard"
       ~fields:
-        [ Schema.field "subBoardId"
+        [ Schema.field "id"
+            ~typ:(Schema.non_null Schema.guid)
+            ~args:Arg.[]
+            ~resolve:(fun _ (sb : Board.sub_board) ->
+              Graphql_node_ref.(encode (Board (Sub_board sb.id))))
+        ; Schema.field "subBoardId"
             ~typ:(Schema.non_null Schema.string)
             ~args:Arg.[]
             ~resolve:(fun _ (sb : Board.sub_board) ->
@@ -1082,15 +1230,9 @@ let make_fields ~authorize =
         match authorize info.Schema.ctx ~field:"boardSubBoards" with
         | Error msg -> Error msg
         | Ok auth -> (
-            match
-              Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-                  Board_dispatch.list_sub_boards ~reader:auth.reader ())
-            with
+            match read_sub_boards auth with
             | Ok sub_boards -> Ok (sub_boards_as_ready sub_boards)
-            | Error err ->
-                Ok
-                  (sub_boards_as_unavailable
-                     (Board_tool_format.board_error_to_string err))))
+            | Error detail -> Ok (sub_boards_as_unavailable detail)))
   in
   let board_post_field =
     Schema.io_field "boardPost"
@@ -1147,11 +1289,6 @@ let make_fields ~authorize =
                                (0, Comment_id_map.empty) comments
                            in
                            let comment_revision = comment_revision_of comments in
-                           let author = Board.Agent_id.to_string post.author in
-                           let author_karma =
-                             Board_dispatch.get_agent_karma ~reader:auth.reader
-                               ~agent_name:author
-                           in
                            match
                              Board.Comment_page.select
                                ~comment_id_of:(fun (c : Board.comment) ->
@@ -1185,77 +1322,21 @@ let make_fields ~authorize =
                                       context_comments
                                in
                                let reactions_for =
-                                 Server_utils.board_reactions_batch
-                                   ~reader:auth.reader ~targets:reaction_targets
-                                   ~voter:auth.actor
-                                 |> Server_utils.board_reactions_lookup
+                                 reactions_lookup ~auth reaction_targets
                                in
-                               let post_reactions =
-                                 match
-                                   reactions_for
-                                     (Board.Reaction_post, canonical_post_id)
-                                 with
-                                 | Some rows -> rows
-                                 | None -> []
-                               in
-                               let post_current_vote =
-                                 Server_utils.board_current_vote_for_post
-                                   ~reader:auth.reader ~voter:auth.actor
-                                   ~post_id:canonical_post_id
-                                 |> unwrap_current_vote
-                               in
+                               (* Read before the comment rows, so the post's
+                                  vote stays close to the counts it is shown
+                                  with. *)
                                let post_row =
-                                 {
-                                   pr_post = post;
-                                   pr_author_karma = author_karma;
-                                   pr_current_vote = post_current_vote;
-                                   pr_reactions = post_reactions;
-                                   pr_attachments =
-                                     resolve_attachments
-                                       ~base_path:auth.base_path
-                                       post.attachment_ids;
-                                   pr_chain =
-                                     lazy
-                                       (Domain_pool_ref.submit_io_or_inline
-                                          ~name:"Graphql_board.boardPost.chain"
-                                          (fun () ->
-                                            Hashtbl.find_opt
-                                              (snd
-                                                 (read_succession_chains
-                                                    ~reader:auth.reader))
-                                              canonical_post_id));
-                                 }
-                               in
-                               let make_comment_row (c : Board.comment) =
-                                 let cid = Board.Comment_id.to_string c.id in
-                                 let current_vote =
-                                   Server_utils.board_current_vote_for_comment
-                                     ~reader:auth.reader ~voter:auth.actor
-                                     ~comment_id:cid
-                                   |> unwrap_current_vote
-                                 in
-                                 let reactions =
-                                   match
-                                     reactions_for (Board.Reaction_comment, cid)
-                                   with
-                                   | Some rows -> rows
-                                   | None -> []
-                                 in
-                                 {
-                                   cr_comment = c;
-                                   cr_current_vote = current_vote;
-                                   cr_reactions = reactions;
-                                   cr_attachments =
-                                     resolve_attachments
-                                       ~base_path:auth.base_path
-                                       c.attachment_ids;
-                                 }
+                                 single_post_row ~auth ~reactions_for post
                                in
                                let context_rows_rev, context_by_id =
                                  List.fold_left
                                    (fun (acc_rows, acc_map) (c : Board.comment) ->
                                      let cid = Board.Comment_id.to_string c.id in
-                                     let row = make_comment_row c in
+                                     let row =
+                                       comment_row ~auth ~reactions_for c
+                                     in
                                      let thread_offset =
                                        match
                                          Comment_id_map.find_opt cid
@@ -1281,7 +1362,8 @@ let make_fields ~authorize =
                                        Comment_id_map.find_opt cid context_by_id
                                      with
                                      | Some row -> row
-                                     | None -> make_comment_row c)
+                                     | None ->
+                                         comment_row ~auth ~reactions_for c)
                                    page.items
                                in
                                let comment_intake =
@@ -1406,39 +1488,19 @@ let make_fields ~authorize =
                         (Board.Reaction_post, Board.Post_id.to_string p.id))
                       paged
                   in
-                  let reactions_for =
-                    Server_utils.board_reactions_batch ~reader:auth.reader
-                      ~targets:reaction_targets ~voter:auth.actor
-                    |> Server_utils.board_reactions_lookup
-                  in
+                  let reactions_for = reactions_lookup ~auth reaction_targets in
                   let post_rows =
                     List.map
                       (fun (p : Board.post) ->
-                        let post_id = Board.Post_id.to_string p.id in
-                        let author_name = Board.Agent_id.to_string p.author in
-                        let current_vote =
-                          Server_utils.board_current_vote_for_post
-                            ~reader:auth.reader ~voter:auth.actor ~post_id
-                          |> unwrap_current_vote
-                        in
-                        let reactions =
-                          match
-                            reactions_for (Board.Reaction_post, post_id)
-                          with
-                          | Some rows -> rows
-                          | None -> []
-                        in
-                        {
-                          pr_post = p;
-                          pr_author_karma = get_karma author_name;
-                          pr_current_vote = current_vote;
-                          pr_reactions = reactions;
-                          pr_attachments =
-                            resolve_attachments ~base_path:auth.base_path
-                              p.attachment_ids;
-                          pr_chain =
-                            Lazy.from_val (Hashtbl.find_opt chains post_id);
-                        })
+                        post_row ~auth
+                          ~author_karma:
+                            (get_karma (Board.Agent_id.to_string p.author))
+                          ~reactions_for
+                          ~chain:
+                            (Lazy.from_val
+                               (Hashtbl.find_opt chains
+                                  (Board.Post_id.to_string p.id)))
+                          p)
                       paged
                   in
                   {
@@ -1478,4 +1540,10 @@ let make_fields ~authorize =
                 | Ok (Filter_hearth h) ->
                     Ok (build_page ~effective_hearth:(Some h))))
   in
-  [ board_sub_boards_field; board_post_field; board_posts_field ]
+  {
+    query_fields =
+      [ board_sub_boards_field; board_post_field; board_posts_field ];
+    post_typ;
+    comment_typ;
+    sub_board_typ;
+  }

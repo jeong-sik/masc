@@ -7,6 +7,7 @@
     succession chain projection. *)
 
 module Graphql_api = Masc.Graphql_api
+module Graphql_node_ref = Masc.Graphql_node_ref
 module Workspace = Masc.Workspace
 module Auth_gate = Masc.Auth_gate
 module Board = Masc.Board
@@ -62,6 +63,39 @@ let every_name_declared =
            (Board.Agent_id.parse
               (Masc.Recipient_lookup.Candidate.to_string candidate))))
 
+(* Drops the process's Board store and opens [base_path]'s files again. *)
+let open_board ~base_path =
+  Board.reset_global_for_test ();
+  Board_dispatch.reset_for_test ();
+  match
+    Board_dispatch.init_jsonl ~base_path ~recipient_lookup:every_name_declared
+      ()
+  with
+  | Ok () -> ()
+  | Error
+      ( Board_dispatch.Workspace_mismatch _
+      | Board_dispatch.Workspace_binding_refused _ ) ->
+      Alcotest.fail "Board_dispatch.init_jsonl refused isolated workspace"
+
+(* Leaves a row that does not parse in one of the Board's files and opens the
+   Board again, so that the store has not read that file whole. *)
+let damage_file ~base_path path_of =
+  Out_channel.with_open_gen
+    [ Open_append; Open_binary ] 0o600
+    (path_of (Board_dispatch.backend ()))
+    (fun out -> output_string out "{malformed-row}\n");
+  open_board ~base_path
+
+(* [check] runs while only this file is damaged. The Board is whole again
+   afterwards. *)
+let while_damaged ~base_path path_of check =
+  let path = path_of (Board_dispatch.backend ()) in
+  let whole = In_channel.with_open_bin path In_channel.input_all in
+  damage_file ~base_path path_of;
+  check ();
+  Out_channel.with_open_bin path (fun out -> output_string out whole);
+  open_board ~base_path
+
 let with_board_workspace f =
   Eio_main.run @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
@@ -75,17 +109,7 @@ let with_board_workspace f =
       Masc_test_deps.with_workspace base_path @@ fun () ->
       let config = Workspace_utils.default_config base_path in
       ignore (Workspace.init config ~agent_name:None);
-      Board.reset_global_for_test ();
-      Board_dispatch.reset_for_test ();
-      (match
-         Board_dispatch.init_jsonl ~base_path
-           ~recipient_lookup:every_name_declared ()
-       with
-       | Ok () -> ()
-       | Error
-           ( Board_dispatch.Workspace_mismatch _
-           | Board_dispatch.Workspace_binding_refused _ ) ->
-           Alcotest.fail "Board_dispatch.init_jsonl refused isolated workspace");
+      open_board ~base_path;
       f ~base_path ~config)
 
 let exec_ok ~config ?(caller = Masc_test_deps.operator_caller ())
@@ -177,9 +201,10 @@ let test_field_permissions_and_uppercase_enums () =
         (enum_name ^ " values") expected_values actual_values)
     expected_enums
 
-let test_authorization_denials_and_missing_reader () =
-  with_board_workspace @@ fun ~base_path:_ ~config ->
-  let open Yojson.Safe.Util in
+(* The callers every Board root refuses, with the Board reader each request
+   carries: a Player, a Service, a caller whose permission set has no read, and
+   a member whose request came without a Board reader. *)
+let refused_callers () =
   let worker = make_worker_caller ~narrowing:Auth.Unnarrowed () in
   let player = { worker with Auth_gate.role = Masc_domain.Player } in
   let service =
@@ -208,29 +233,423 @@ let test_authorization_denials_and_missing_reader () =
            })
       ()
   in
+  let operator = Some Board_access.Operator in
+  [ ("Player", player, operator)
+  ; ("Service", service, operator)
+  ; ("narrowed worker", narrowed_no_read, operator)
+  ; ("missing board_reader", worker, None)
+  ]
+
+(* A workspace member who owns no Keeper. *)
+let member_reader actor_id =
+  Board_access.Workspace_member { actor_id; owned_keeper_ids = [] }
+
+let error_messages response =
+  let open Yojson.Safe.Util in
+  match member "errors" response with
+  | `Null -> []
+  | errors ->
+      to_list errors |> List.map (fun e -> e |> member "message" |> to_string)
+
+let test_authorization_denials_and_missing_reader () =
+  with_board_workspace @@ fun ~base_path:_ ~config ->
   let queries =
     [ ("boardSubBoards", "{ boardSubBoards { __typename } }")
     ; ("boardPost", {|{ boardPost(id: "p-missing") { __typename } }|})
     ; ("boardPosts", "{ boardPosts { count } }")
     ]
   in
-  let check_denied ~label ~caller ?board_reader (name, q) =
-    let resp = exec_ok ~config ~caller ?board_reader q in
-    let errs = resp |> member "errors" |> to_list in
-    Alcotest.(check bool)
-      (Printf.sprintf "%s denied on Query.%s" label name)
-      true (List.length errs >= 1)
+  List.iter
+    (fun (name, q) ->
+      List.iter
+        (fun (label, caller, board_reader) ->
+          Alcotest.(check bool)
+            (Printf.sprintf "%s denied on Query.%s" label name)
+            true
+            (error_messages (exec_ok ~config ~caller ?board_reader q) <> []))
+        (refused_callers ()))
+    queries
+
+let create_sub_board ~slug ~access =
+  match
+    Board_dispatch.create_sub_board ~reader:Board_access.Operator ~slug
+      ~name:(String.capitalize_ascii slug) ~description:(slug ^ " desc")
+      ~owner:"owner-a" ~members:[ "member-b" ] ~access ()
+  with
+  | Ok sub_board -> sub_board.Board.id
+  | Error err -> Alcotest.fail (Board.show_board_error err)
+
+(* [node(id:)] for an object of the type [on]. The answer picks [__typename],
+   then [fields]. *)
+let read_node ~config ~caller ?board_reader ~on ~fields node_ref =
+  exec_ok ~config ~caller ?board_reader
+    (Printf.sprintf "{ node(id: %S) { __typename ... on %s { %s } } }"
+       (Graphql_node_ref.encode node_ref) on fields)
+
+let node_of response =
+  Yojson.Safe.Util.(response |> member "data" |> member "node")
+
+let sub_board_fields =
+  "id subBoardId slug name description owner members access createdAt \
+   postCount"
+
+let sub_boards_query =
+  Printf.sprintf
+    "{ boardSubBoards { __typename ... on BoardSubBoardsReady { subBoards { \
+     __typename %s } } ... on BoardSubBoardsUnavailable { detail } } }"
+    sub_board_fields
+
+(* [node(id:)] gives the sub-board [boardSubBoards] lists for the same reader,
+   down to a post count without the Direct posts that reader cannot see
+   (RFC every-entity-is-a-node §3.1 point 4). *)
+let test_sub_board_node_is_the_listed_sub_board () =
+  with_board_workspace @@ fun ~base_path ~config ->
+  let open Yojson.Safe.Util in
+  let worker = make_worker_caller ~narrowing:Auth.Unnarrowed () in
+  let general = create_sub_board ~slug:"general" ~access:Board.Open in
+  let secret = create_sub_board ~slug:"secret-room" ~access:Board.Members_only in
+  ignore (create_post ~hearth:"general" ~title:"Public note" "visible to all");
+  ignore
+    (create_post ~author:"member-b" ~visibility:Board.Direct
+       ~hearth:"secret-room" ~title:"Private note" "for @bob only");
+  let read_sub_board board_reader id =
+    read_node ~config ~caller:worker ~board_reader ~on:"BoardSubBoard"
+      ~fields:sub_board_fields
+      (Graphql_node_ref.Board (Graphql_node_ref.Sub_board id))
+  in
+  let secret_count reader =
+    let rows =
+      exec_ok ~config ~caller:worker ~board_reader:reader sub_boards_query
+      |> member "data" |> member "boardSubBoards" |> member "subBoards"
+      |> to_list
+    in
+    let row_of id =
+      List.find
+        (fun row ->
+          String.equal
+            (row |> member "subBoardId" |> to_string)
+            (Board.Sub_board_id.to_string id))
+        rows
+    in
+    List.iter
+      (fun id ->
+        let response = read_sub_board reader id in
+        Alcotest.(check (list string)) "no error" [] (error_messages response);
+        Alcotest.(check string)
+          "node gives the listed row"
+          (Yojson.Safe.to_string (row_of id))
+          (Yojson.Safe.to_string (node_of response)))
+      [ general; secret ];
+    row_of secret |> member "postCount" |> to_int
+  in
+  Alcotest.(check int) "an outsider's count leaves the Direct post out" 0
+    (secret_count (member_reader "charlie"));
+  Alcotest.(check int) "the addressed reader's count has it" 1
+    (secret_count (member_reader "bob"));
+  let by_slug =
+    match Board.Sub_board_id.of_string "general" with
+    | Ok id -> read_sub_board Board_access.Operator id
+    | Error err -> Alcotest.fail (Board.show_board_error err)
+  in
+  Alcotest.(check (list string)) "a slug is no error" [] (error_messages by_slug);
+  Alcotest.(check bool) "a slug is not a second id" true
+    (node_of by_slug = `Null);
+  damage_file ~base_path Board.sub_boards_path;
+  let detail =
+    exec_ok ~config ~caller:worker ~board_reader:Board_access.Operator
+      sub_boards_query
+    |> member "data" |> member "boardSubBoards" |> member "detail" |> to_string
+  in
+  let unreadable = read_sub_board Board_access.Operator general in
+  Alcotest.(check (list string)) "node names the failure the root names"
+    [ detail ] (error_messages unreadable);
+  Alcotest.(check bool) "an unread sub-board is null" true
+    (node_of unreadable = `Null)
+
+let post_node_ref post_id =
+  match Board.Post_id.of_string post_id with
+  | Ok id -> Graphql_node_ref.Board (Graphql_node_ref.Post id)
+  | Error err -> Alcotest.fail (Board.show_board_error err)
+
+let audience_fields =
+  "audience { __typename ... on BoardAudienceTargets { targets } }"
+
+(* Every field of [BoardPost]. *)
+let post_fields =
+  "id postId author authorKarma title body postKind visibility isSignal "
+  ^ audience_fields
+  ^ " classificationReason hearth threadId pinned votesUp votesDown votes \
+     currentVote replyCount createdAt createdAtIso contentUpdatedAt updatedAt \
+     updatedAtIso expiresAt origin { turnRef source fusionRunId \
+     fusionProducer } closed { closedBy closedAt closedAtIso successorId \
+     summary } flair { name emoji label } reactions { emoji count reacted \
+     recentUserIds } supportedReactionEmojis attachmentIds attachments { \
+     attachmentId } metaJson successionChainRootId chainDepth"
+
+let read_post_root ~config ~caller ~board_reader ~fields post_id =
+  exec_ok ~config ~caller ~board_reader
+    (Printf.sprintf
+       "{ boardPost(id: %S) { __typename ... on BoardPostFound { %s } ... on \
+        BoardPostUnavailable { detail } } }"
+       post_id fields)
+  |> fun response ->
+  Yojson.Safe.Util.(response |> member "data" |> member "boardPost")
+
+(* [boardPosts], [boardPost] and [node(id:)] give one post the same values.
+   The post has a vote and a reaction of the caller and stands second in a
+   chain, so those values are not the ones a post without them has
+   (RFC every-entity-is-a-node §3.1 point 4). *)
+let test_post_node_is_the_listed_post () =
+  with_board_workspace @@ fun ~base_path ~config ->
+  let open Yojson.Safe.Util in
+  let ok = function
+    | Ok value -> value
+    | Error err -> Alcotest.fail (Board.show_board_error err)
+  in
+  let worker = make_worker_caller ~narrowing:Auth.Unnarrowed () in
+  let operator = Board_access.Operator in
+  let first = create_post ~author:"alice" ~title:"Plan v1" "first" in
+  let post_id =
+    create_post ~author:"alice" ~hearth:"ops"
+      ~meta_json:(`Assoc [ ("tag", `String "v2") ])
+      ~title:"Plan v2" "[flair:insight] Hello @bob"
+  in
+  let direct =
+    create_post ~author:"alice" ~visibility:Board.Direct ~title:"Private"
+      "for @bob only"
+  in
+  ok
+    (Board_dispatch.set_closed ~post_id:first ~closed_by:"alice"
+       ~successor:(Board.Successor post_id) ~summary:"continued" ());
+  ignore (add_comment ~reader:operator ~post_id ~author:"bob" "a reply");
+  ignore
+    (ok
+       (Board_dispatch.vote ~reader:operator ~voter:"user-board-1" ~post_id
+          ~direction:Board.Up)
+      : int);
+  ignore
+    (ok
+       (Board_dispatch.toggle_reaction ~reader:operator
+          ~target_type:Board.Reaction_post ~target_id:post_id
+          ~user_id:"user-board-1" ~emoji:"👍")
+      : Board_dispatch.reaction_write);
+  let read board_reader id =
+    read_node ~config ~caller:worker ~board_reader ~on:"BoardPost"
+      ~fields:post_fields (post_node_ref id)
+  in
+  let rows =
+    exec_ok ~config ~caller:worker ~board_reader:(member_reader "bob")
+      (Printf.sprintf
+         "{ boardPosts(sortBy: RECENT) { posts { __typename %s } } }"
+         post_fields)
+    |> member "data" |> member "boardPosts" |> member "posts" |> to_list
+  in
+  Alcotest.(check int) "bob is listed every post" 3 (List.length rows);
+  List.iter
+    (fun row ->
+      let id = row |> member "postId" |> to_string in
+      let response = read (member_reader "bob") id in
+      Alcotest.(check (list string)) "no error" [] (error_messages response);
+      Alcotest.(check string) "node gives the listed row"
+        (Yojson.Safe.to_string row)
+        (Yojson.Safe.to_string (node_of response));
+      Alcotest.(check string) "boardPost gives the listed row"
+        (Yojson.Safe.to_string row)
+        (Yojson.Safe.to_string
+           (read_post_root ~config ~caller:worker ~board_reader:(member_reader "bob")
+              ~fields:(Printf.sprintf "post { __typename %s }" post_fields)
+              id
+           |> member "post")))
+    rows;
+  let node = node_of (read (member_reader "bob") post_id) in
+  Alcotest.(check string) "the caller's vote" "UP"
+    (node |> member "currentVote" |> to_string);
+  Alcotest.(check (list bool)) "the caller's reaction" [ true ]
+    (node |> member "reactions" |> to_list
+    |> List.map (fun r -> r |> member "reacted" |> to_bool));
+  Alcotest.(check int) "the author's karma" 1
+    (node |> member "authorKarma" |> to_int);
+  Alcotest.(check int) "the reply" 1 (node |> member "replyCount" |> to_int);
+  Alcotest.(check int) "the place in the chain" 1
+    (node |> member "chainDepth" |> to_int);
+  let hidden = read (member_reader "charlie") direct in
+  Alcotest.(check (list string)) "a hidden Direct post is no error" []
+    (error_messages hidden);
+  Alcotest.(check bool) "a hidden Direct post is null" true
+    (node_of hidden = `Null);
+  let root_detail () =
+    let root =
+      read_post_root ~config ~caller:worker ~board_reader:operator
+        ~fields:"post { id }" post_id
+    in
+    Alcotest.(check string) "boardPost is unavailable" "BoardPostUnavailable"
+      (root |> member "__typename" |> to_string);
+    root |> member "detail" |> to_string
+  in
+  damage_file ~base_path Board.comments_path;
+  ignore (root_detail () : string);
+  Alcotest.(check string) "a post needs no comments" "BoardPost"
+    (node_of (read operator post_id) |> member "__typename" |> to_string);
+  damage_file ~base_path Board.persist_path;
+  let unreadable = read operator post_id in
+  Alcotest.(check (list string)) "node names the failure boardPost names"
+    [ root_detail () ] (error_messages unreadable);
+  Alcotest.(check bool) "an unread post is null" true
+    (node_of unreadable = `Null)
+
+let comment_node_ref comment_id =
+  match Board.Comment_id.of_string comment_id with
+  | Ok id -> Graphql_node_ref.Board (Graphql_node_ref.Comment id)
+  | Error err -> Alcotest.fail (Board.show_board_error err)
+
+(* Every field of [BoardComment]. *)
+let comment_fields =
+  "id commentId postId parentId author content " ^ audience_fields
+  ^ " createdAt createdAtIso expiresAt votesUp votesDown votes currentVote \
+     reactions { emoji count reacted recentUserIds } supportedReactionEmojis \
+     attachmentIds attachments { attachmentId }"
+
+(* [node(id:)] gives a comment as its post's thread does, and only to a reader
+   of that post (RFC every-entity-is-a-node §3.1 point 4). *)
+let test_comment_node_is_the_thread_comment () =
+  with_board_workspace @@ fun ~base_path ~config ->
+  let open Yojson.Safe.Util in
+  let ok = function
+    | Ok value -> value
+    | Error err -> Alcotest.fail (Board.show_board_error err)
+  in
+  let worker = make_worker_caller ~narrowing:Auth.Unnarrowed () in
+  let operator = Board_access.Operator in
+  let read board_reader id =
+    read_node ~config ~caller:worker ~board_reader ~on:"BoardComment"
+      ~fields:comment_fields (comment_node_ref id)
+  in
+  let direct =
+    create_post ~author:"alice" ~visibility:Board.Direct ~title:"Private"
+      "for @bob only"
+  in
+  let root = add_comment ~reader:operator ~post_id:direct ~author:"bob" "root" in
+  let reply =
+    add_comment ~reader:operator ~post_id:direct ~author:"alice"
+      ~parent_id:root "a reply to @bob"
+  in
+  ignore
+    (ok
+       (Board_dispatch.vote_comment ~reader:operator ~voter:"user-board-1"
+          ~comment_id:reply ~direction:Board.Down)
+      : int);
+  ignore
+    (ok
+       (Board_dispatch.toggle_reaction ~reader:operator
+          ~target_type:Board.Reaction_comment ~target_id:reply
+          ~user_id:"user-board-1" ~emoji:"👍")
+      : Board_dispatch.reaction_write);
+  let thread =
+    read_post_root ~config ~caller:worker ~board_reader:(member_reader "bob")
+      ~fields:(Printf.sprintf "comments { __typename %s }" comment_fields)
+      direct
+    |> member "comments" |> to_list
+  in
+  Alcotest.(check (list string)) "the thread has both comments" [ root; reply ]
+    (List.map (fun row -> row |> member "commentId" |> to_string) thread);
+  List.iter
+    (fun row ->
+      let response = read (member_reader "bob") (row |> member "commentId" |> to_string) in
+      Alcotest.(check (list string)) "no error" [] (error_messages response);
+      Alcotest.(check string) "node gives the thread's row"
+        (Yojson.Safe.to_string row)
+        (Yojson.Safe.to_string (node_of response)))
+    thread;
+  let node = node_of (read (member_reader "bob") reply) in
+  Alcotest.(check string) "the caller's vote" "DOWN"
+    (node |> member "currentVote" |> to_string);
+  Alcotest.(check (list bool)) "the caller's reaction" [ true ]
+    (node |> member "reactions" |> to_list
+    |> List.map (fun r -> r |> member "reacted" |> to_bool));
+  let is_absent label response =
+    Alcotest.(check (list string)) (label ^ ": no error") []
+      (error_messages response);
+    Alcotest.(check bool) (label ^ ": null") true (node_of response = `Null)
+  in
+  is_absent "a comment on a hidden Direct post" (read (member_reader "charlie") reply);
+  let kept = create_post ~title:"Kept" "stays" in
+  let kept_comment = add_comment ~reader:operator ~post_id:kept ~author:"bob" "kept" in
+  (match
+     ok
+       (Board_dispatch.delete_post ~authorization:Board.Operator_deletion
+          ~post_id:direct)
+   with
+   | Board.Durable_deletion -> ()
+   | Board.Deletion_decision_pending detail
+   | Board.Deletion_persistence_pending detail ->
+       Alcotest.fail detail);
+  is_absent "a comment deleted with its post" (read (member_reader "bob") reply);
+  let fails_as_boardPost_does () =
+    let detail =
+      read_post_root ~config ~caller:worker ~board_reader:operator
+        ~fields:"post { id }" kept
+      |> member "detail" |> to_string
+    in
+    List.iter
+      (fun (label, comment_id) ->
+        let response = read operator comment_id in
+        Alcotest.(check (list string))
+          (label ^ ": node names the failure boardPost names")
+          [ detail ] (error_messages response);
+        Alcotest.(check bool) (label ^ ": null") true
+          (node_of response = `Null))
+      [ ("a comment", kept_comment)
+      ; ( "an id that names no comment"
+        , Board.Comment_id.to_string (Board.Comment_id.generate ()) )
+      ]
+  in
+  while_damaged ~base_path Board.persist_path fails_as_boardPost_does;
+  while_damaged ~base_path Board.comments_path fails_as_boardPost_does;
+  Alcotest.(check string) "the comment reads again once both files are whole"
+    "BoardComment"
+    (node_of (read operator kept_comment) |> member "__typename" |> to_string)
+
+(* A Board Node makes the check of its root field, so the callers that root
+   refuses get its message for an object that exists. *)
+let test_board_nodes_refuse_whom_their_roots_refuse () =
+  with_board_workspace @@ fun ~base_path:_ ~config ->
+  let sub_board = create_sub_board ~slug:"general" ~access:Board.Open in
+  let post_id = create_post ~title:"Note" "for everyone" in
+  let comment_id =
+    add_comment ~reader:Board_access.Operator ~post_id ~author:"bob" "noted"
+  in
+  let nodes =
+    [ ( "BoardPost"
+      , Printf.sprintf "{ boardPost(id: %S) { __typename } }" post_id
+      , post_node_ref post_id )
+    ; ( "BoardComment"
+      , Printf.sprintf "{ boardPost(id: %S) { __typename } }" post_id
+      , comment_node_ref comment_id )
+    ; ( "BoardSubBoard"
+      , "{ boardSubBoards { __typename } }"
+      , Graphql_node_ref.Board (Graphql_node_ref.Sub_board sub_board) )
+    ]
   in
   List.iter
-    (fun pair ->
-      check_denied ~label:"Player" ~caller:player
-        ~board_reader:Board_access.Operator pair;
-      check_denied ~label:"Service" ~caller:service
-        ~board_reader:Board_access.Operator pair;
-      check_denied ~label:"narrowed worker" ~caller:narrowed_no_read
-        ~board_reader:Board_access.Operator pair;
-      check_denied ~label:"missing board_reader" ~caller:worker pair)
-    queries
+    (fun (type_name, root_query, node_ref) ->
+      List.iter
+        (fun (caller_label, caller, board_reader) ->
+          let label = Printf.sprintf "%s, %s" type_name caller_label in
+          let refusal =
+            error_messages (exec_ok ~config ~caller ?board_reader root_query)
+          in
+          let response =
+            read_node ~config ~caller ?board_reader ~on:type_name ~fields:"id"
+              node_ref
+          in
+          Alcotest.(check bool) (label ^ ": the root refuses") true
+            (refusal <> []);
+          Alcotest.(check (list string)) (label ^ ": node refuses the same way")
+            refusal (error_messages response);
+          Alcotest.(check bool) (label ^ ": a refused node is null") true
+            (node_of response = `Null))
+        (refused_callers ()))
+    nodes
 
 let test_board_sub_boards_and_reader_counts () =
   with_board_workspace @@ fun ~base_path:_ ~config ->
@@ -713,6 +1132,8 @@ let () =
             test_field_permissions_and_uppercase_enums
         ; Alcotest.test_case "Player, Service, narrowed worker, and missing reader denied"
             `Quick test_authorization_denials_and_missing_reader
+        ; Alcotest.test_case "a Board Node refuses whom its root refuses" `Quick
+            test_board_nodes_refuse_whom_their_roots_refuse
         ] )
     ; ( "board_reads"
       , [ Alcotest.test_case "Query.boardSubBoards reader-scoped postCount and access enum"
@@ -723,5 +1144,11 @@ let () =
             `Quick test_board_posts_filters_chains_and_direct_privacy
         ; Alcotest.test_case "boardPost and boardPosts agree on a chain the reader sees in part"
             `Quick test_board_post_chain_matches_the_list_for_the_reader
+        ; Alcotest.test_case "a BoardPost Node is the listed post" `Quick
+            test_post_node_is_the_listed_post
+        ; Alcotest.test_case "a BoardComment Node is the thread's comment" `Quick
+            test_comment_node_is_the_thread_comment
+        ; Alcotest.test_case "a BoardSubBoard Node is the listed sub-board" `Quick
+            test_sub_board_node_is_the_listed_sub_board
         ] )
     ]

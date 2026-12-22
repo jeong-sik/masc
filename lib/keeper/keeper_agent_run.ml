@@ -1080,7 +1080,7 @@ let run_turn
       ~created_at:meta.created_at
   in
   let outside_text =
-    Keeper_outside_text.create ~config ~config_root ~meta ~principal
+    Keeper_outside_text.create ~config ~config_root ~meta ~principal ~chat_writer
       ~continuation:continuation_channel
   in
   let setup = match native_scope with

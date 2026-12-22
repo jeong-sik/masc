@@ -4,9 +4,8 @@
 
     The standing is {!Outside_text_laws.standing_of}, proved in
     [proofs/outside_text]. This module gives it masc's persons and the account
-    facts of one zone snapshot. It answers who wrote, not whether the writer
-    may make the Keeper act, so it does not read {!Slack_sender_access.decide}:
-    that one turns a linked colleague away from another person's Keeper. *)
+    facts of one zone snapshot. Only {!slack_admission} also asks whether
+    a writer may currently address the Keeper. *)
 
 type person = Authz_types.User_id.t
 type identity = (person, string) Outside_text_laws.identity
@@ -36,6 +35,14 @@ val read_facts :
     grants count. [place] is where the text read was written, not where the
     turn came from: a grant of a channel admits the writers of that channel
     only. *)
+
+val slack_admission :
+  facts -> keeper:string -> sender_team_id:string option -> sender_user_id:string ->
+  place:Slack_sender_access.place -> Slack_sender_access.decision
+(** Judge the requester's admission on the same snapshot as {!may_review}.
+    A disabled account check, a missing environment and an unreadable zone
+    have distinct admission decisions even though their writer facts are all
+    [Not_read]. *)
 
 val at_place : facts -> place:Slack_sender_access.place -> facts
 (** The same snapshot for text written in [place]. A read of rows from many

@@ -454,9 +454,11 @@ let better_or_equal a b =
                                 then true
                                 else if (<) cb ca
                                      then false
-                                     else let ha = has_isrc_order a.av_has_isrc
+                                     else let ha =
+                                            has_isrc_order a.av_has_isrc
                                           in
-                                          let hb = has_isrc_order b.av_has_isrc
+                                          let hb =
+                                            has_isrc_order b.av_has_isrc
                                           in
                                           if (<) ha hb
                                           then true

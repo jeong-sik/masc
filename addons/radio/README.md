@@ -1279,12 +1279,14 @@ part that reads a title, such as finding the mark of a live or karaoke version,
 is handwritten OCaml.
 
 The program plans the catalogue searches for a YouTube track and says which
-Apple Music or Spotify result is the same recording. It also picks the song of
-an Apple Music storefront. Nothing takes its place while it is missing or does
-not answer: a search that loses an answer adds no recording to the track and is
-tried again after 15 minutes, and a storefront is asked about again at the next
-request. Two choices need no answer from it: a result with the same ISRC, and
-the YouTube upload of an Apple Music or Spotify track.
+Apple Music or Spotify result is the same recording. It also picks the YouTube
+video of an Apple Music or Spotify track and the song of an Apple Music
+storefront. Nothing takes its place while it is missing or does not answer. A
+YouTube track then gets no recording at all, and a catalogue track only those
+that were answered for. Both are tried again after 15 minutes, and a storefront
+is asked about again at the next request. Install the program and the worker of
+the same release together: the worker does not use a program that knows other
+names, and says so in its log.
 
 The worker starts the program with itself and logs an error if it cannot run.
 `/health` says whether it runs, under `"recording_decider"`.

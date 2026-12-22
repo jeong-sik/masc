@@ -716,8 +716,13 @@ let run_keeper_invocation_turn_admitted_inner
       (* The writers of the rendered input and of the recent conversation go
          on the session record before any runtime reads them (RFC
          a-turn-that-read-others-text-asks-before-acting-outward §3.5). *)
+      let record_writers =
+        match operation_start with
+        | Keeper_turn_driver.From_admitted_input _ -> Keeper_tool_entry.record_turn_writers
+        | From_runtime_retry | From_other_continuation -> Keeper_tool_entry.record_input_writers
+      in
       match
-        Keeper_tool_entry.record_input_writers ~config:ctx.config ~meta
+        record_writers ~config:ctx.config ~meta
           (input_writers @ Keeper_world_observation_message_scope.writers recent_direct_lines)
       with
       | Error error ->

@@ -53,6 +53,12 @@ module Reaction_ledger = Masc.Keeper_reaction_ledger
 module Chat_store = Masc.Keeper_chat_store
 module World_observation = Masc.Keeper_world_observation
 
+let dashboard_reviewer name ~keeper:_ =
+  match Authz_types.User_id.of_string name with
+  | Ok user -> Some user
+  | Error detail -> Alcotest.fail (Authz_id.error_to_string detail)
+;;
+
 (* Test-local shim for the excised [Keeper_approval_queue.resolve] wrapper:
    reproduces its unit projection over [resolve_with_policy] so these
    assertions keep exercising the production resolution path. *)
@@ -2298,7 +2304,7 @@ let test_expired_rule_reapproval_reaches_gate_and_http_readback () =
        in
        let approve ~created_by ~id expires_at =
          match Server_dashboard_http.dashboard_gate_resolve_http_json
-           ~base_path ~created_by
+           ~base_path ~reviewer:(dashboard_reviewer created_by)
            ~args:(`Assoc [ "id", `String id; "decision", `String "approve"
                         ; "remember_rule", `Bool true; "rule_expires_at", `Float expires_at ]) ()
          with
@@ -2325,7 +2331,7 @@ let test_expired_rule_reapproval_reaches_gate_and_http_readback () =
        Alcotest.(check bool) "expired rule produces a new approval" true
          (not (String.equal first_id renewed_id));
        (match Server_dashboard_http.dashboard_gate_resolve_http_json
-          ~base_path ~created_by:"renewing-operator"
+          ~base_path ~reviewer:(dashboard_reviewer "renewing-operator")
           ~args:(`Assoc [ "id", `String renewed_id; "decision", `String "approve"
                        ; "remember_rule", `Bool true
                        ; "rule_expires_at", `String "tomorrow" ]) () with
@@ -2392,7 +2398,7 @@ let test_retained_rule_deliveries_are_idempotent_after_restart_and_delete () =
     let until = Unix.gettimeofday () +. 600.0 in
     let resolve_result id expires_at =
       Server_dashboard_http.dashboard_gate_resolve_http_json
-        ~base_path ~created_by:"same-operator"
+        ~base_path ~reviewer:(dashboard_reviewer "same-operator")
         ~args:(`Assoc [ "id", `String id; "decision", `String "approve"
                      ; "remember_rule", `Bool true; "rule_expires_at", `Float expires_at ]) ()
     in
@@ -5356,7 +5362,7 @@ let test_dashboard_resolve_rejects_cross_workspace_approval () =
        let resolve ~decision ~remember_rule =
          Server_dashboard_http.dashboard_gate_resolve_http_json
            ~base_path:base_b
-           ~created_by:"operator-b"
+           ~reviewer:(dashboard_reviewer "operator-b")
            ~args:
              (`Assoc
                  [ "id", `String approval_id
@@ -7305,7 +7311,7 @@ let test_http_success_exposes_failed_resolution_and_rule_delete_audit () =
          match
            Server_dashboard_http.dashboard_gate_resolve_http_json
              ~base_path
-             ~created_by:"http-test-operator"
+             ~reviewer:(dashboard_reviewer "http-test-operator")
              ~args:
                (`Assoc
                   [ "id", `String approval_id
@@ -7381,7 +7387,7 @@ let test_rule_audit_rows_name_creator_and_deleter () =
          match
            Server_dashboard_http.dashboard_gate_resolve_http_json
              ~base_path
-             ~created_by:"rule-author"
+             ~reviewer:(dashboard_reviewer "rule-author")
              ~args:
                (`Assoc
                   [ "id", `String approval_id

@@ -196,10 +196,17 @@ let human_grant (call : Gate.request) approval_id =
   |> Option.get
 ;;
 
+let reviewer ~base_path id ~keeper =
+  (* The callback must be free to read the queue outside its lock. *)
+  let entry = pending ~base_path id in
+  Alcotest.(check string) "review the pending Keeper" entry.keeper_name keeper;
+  Some (Authz_types.User_id.of_string "reviewer" |> get Authz_id.error_to_string)
+;;
+
 let resolve_human ~base_path id =
   ignore
-    (AQ.resolve_with_policy ~base_path ~id ~decision:Rule_types.Decision.Approve
-       ~source:Human_operator ~created_by:"reviewer" ()
+    (AQ.resolve_as_reviewer ~base_path ~id ~decision:Rule_types.Decision.Approve
+       ~reviewer:(reviewer ~base_path id) ()
      |> get AQ.resolve_error_to_string)
 ;;
 
@@ -249,7 +256,12 @@ let test_human_scope_survives_modes_and_restart () =
     invalid ~created_by:"judge" Auto_judge;
     invalid ~created_by:"rule" Always_allowed;
     invalid Human_operator;
+    invalid ~created_by:"reviewer" Human_operator;
     invalid ~created_by:"reviewer" ~remember_rule:true Human_operator;
+    (match AQ.resolve_as_reviewer ~base_path ~id ~decision:Rule_types.Decision.Approve
+             ~reviewer:(reviewer ~base_path id) ~remember_rule:true () with
+     | Error (AQ.Human_resolution_required _) -> ()
+     | Ok _ | Error _ -> Alcotest.fail "a human-only decision cannot remember a rule");
     check_untouched "still waiting" (pending ~base_path id);
     resolve_human ~base_path id;
     reload base_path;
@@ -315,6 +327,154 @@ let test_human_scope_rechecks_before_release () =
     refused call (human_grant call id))
 ;;
 
+let test_human_wake_settlement () =
+  let module Intake = Masc.Keeper_heartbeat_stimulus_intake in
+  let module Result_row = Masc.Keeper_approval_queue_result in
+  with_workspace (fun config keeper_name ->
+    let call = human_request config keeper_name in
+    let base_path = call.base_path in
+    let pending_wakes () =
+      Keeper_event_queue_persistence.pending_selections_result ~base_path ~keeper_name
+      |> get Fun.id
+      |> List.filter_map (fun (selection : Keeper_event_queue_state.pending_selection) ->
+           match selection.source.payload with
+           | Hitl_resolved resolution -> Some (selection, resolution)
+           | _ -> None)
+    in
+    let first_wake id =
+      match pending_wakes () with
+      | (selection, resolution) :: _ ->
+        Alcotest.(check string) "first pending approval" id resolution.approval_id;
+        selection, resolution
+      | [] -> Alcotest.fail "the keeper lost its wake"
+    in
+    let settle record id =
+      let selection, resolution = first_wake id in
+      let write () =
+        match record ~base_path ~keeper_name ~resolution with
+        | Ok AQ.Continuation_projection_recorded -> ()
+        | Ok Continuation_projection_not_ready -> Alcotest.fail "no host replay is due"
+        | Error reason -> Alcotest.fail reason
+      in
+      write ();
+      reload base_path;
+      write ();
+      let delivery = AQ.approved_resolution_delivery ~base_path ~id
+        |> get Result_row.grant_error_to_string in
+      Alcotest.(check bool) "a closed review claims no host replay" true
+        (delivery.state = Resolution_consumed && delivery.replay_outcome = None);
+      let message = Masc.Keeper_gate_replay.user_message_with_hitl_resolution
+          ~base_path ~user_message:"continue" (Some resolution) in
+      Alcotest.(check string) "no retry or lost-result prompt" "continue" message.text;
+      (match Intake.reconcile_spent_selection ~config ~keeper_name selection with
+       | Ok Spent_grant_replay_acknowledged -> ()
+       | Ok _ -> Alcotest.fail "the next decision is still blocked"
+       | Error reason -> Alcotest.fail reason)
+    in
+    let first = ask call in
+    resolve_human ~base_path first;
+    let _, wake = first_wake first in
+    let other = Keeper_continuation_channel.dashboard ~thread_id:"other" |> get Fun.id in
+    (match AQ.ensure_settled_continuation_chat_projection ~base_path ~keeper_name
+             ~resolution:{ wake with channel = other } with
+     | Error _ | Ok Continuation_projection_not_ready -> ()
+     | Ok Continuation_projection_recorded -> Alcotest.fail "a different route cannot close a review");
+    let changed = { call with input =
+      `Assoc [ "call", `String "publish"; "writers", `List [`String "first"; `String "new"] ] } in
+    let authorize ~reviewer ~approved_input =
+      String.equal "reviewer" reviewer && Yojson.Safe.equal changed.input approved_input
+    in
+    (match Gate.decide_human ~authorize ~cycle_grant:(human_grant call first) changed with
+     | Error Authority_changed -> ()
+     | _ -> Alcotest.fail "the writers changed");
+    let next = ask changed in
+    resolve_human ~base_path next;
+    settle AQ.ensure_settled_continuation_chat_projection first;
+    ignore (first_wake next);
+    (match Gate.decide_human ~authorize ~cycle_grant:(human_grant changed next) changed with
+     | Ok (Gate.Allow { source = One_shot_resolution id; _ }) ->
+       Alcotest.(check string) "only the new decision authorizes the effect" next id
+     | _ -> Alcotest.fail "the new call cannot run");
+    settle AQ.ensure_settled_continuation_chat_projection next;
+    let unused = ask call in
+    Alcotest.(check bool) "the skipped decision cannot return" false (String.equal first unused);
+    resolve_human ~base_path unused;
+    settle AQ.record_native_continuation_delivery unused;
+    Alcotest.(check bool) "a settled native review grants no further call" false
+      (String.equal unused (ask call));
+    Alcotest.(check int) "no pending wake after a settled turn" 0 (List.length (pending_wakes ())))
+;;
+
+let test_dashboard_review_checks_the_pending_keeper () =
+  let module R = Server_keeper_event_readers in
+  let module F = Masc_test_rbac_fixture in
+  let module Http = Server_dashboard_http in
+  with_workspace (fun config keeper_name ->
+    let base_path = config.Masc.Workspace.base_path in
+    let now = ref F.default_now_ms in
+    F.with_fixture_eio ~base_path ~operator_keepers:[ keeper_name ] ~now_ms:(fun () -> !now)
+    @@ fun fx ->
+    let other = "worker-keeper" in
+    F.create_person_keeper fx ~owner:fx.worker_user_id ~keeper_id:"worker-id" ~engine_name:other;
+    let request ~authorization ~session_cookies ~csrf =
+      R.admission
+        { Masc.Auth_gate.credentials =
+            { Authz_credential_presentation.authorization; internal_token = []
+            ; session_cookies; query_credential = false }
+        ; method_ = Unsafe; origin = Same_origin; csrf }
+    in
+    let session cookie =
+      request ~authorization:[] ~session_cookies:[ Authz_browser_session.Cookie.to_value cookie ]
+        ~csrf:(Some (Authz_browser_session.csrf_token cookie))
+    in
+    let bearer headers =
+      request ~authorization:[ List.assoc "authorization" headers ] ~session_cookies:[] ~csrf:None
+    in
+    let admin = session fx.admin_session in
+    let call = human_request config keeper_name in
+    let id = ask call in
+    let resolve admission ~id decision =
+      Http.dashboard_gate_resolve_http_json ~workspace_config:config ~base_path ~reviewer:(R.gate_reviewer admission)
+        ~args:(`Assoc
+          [ "id", `String id; "decision", `String decision; "reason", `String "declined"
+          ; "keeper_name", `String keeper_name; "created_by", `String "not-the-reviewer" ]) ()
+    in
+    let denied admission id =
+      List.iter (fun decision ->
+        match resolve admission ~id decision with
+        | Error (Http.Gone (AQ.Not_found _)) -> ()
+        | Error e -> Alcotest.fail (Http.approval_resolve_http_error_to_string e)
+        | Ok _ -> Alcotest.fail "a caller without authority decided a request")
+        [ "approve"; "reject" ]
+    in
+    let other_id = ask (human_request config other) in
+    denied admin other_id;
+    check_untouched "another person's Keeper" (pending ~base_path other_id);
+    denied (session fx.worker_session) id;
+    denied (bearer (F.service_headers fx.service_credential)) id;
+    denied (bearer (F.pat_headers fx.admin_pat)) id;
+    denied (request ~authorization:[] ~session_cookies:[] ~csrf:None) id;
+    denied (request ~authorization:[]
+              ~session_cookies:[ Authz_browser_session.Cookie.to_value fx.admin_session ]
+              ~csrf:None) id;
+    check_untouched "still needs the Keeper's operator" (pending ~base_path id);
+    ignore (resolve admin ~id "approve" |> get Http.approval_resolve_http_error_to_string);
+    let expires = ask { call with input = `Assoc [ "call", `String "after-expiry" ] } in
+    now := max_int;
+    denied admin expires;
+    check_untouched "expired browser session" (pending ~base_path expires);
+    denied admin id;
+    reload base_path;
+    let authorize ~reviewer ~approved_input =
+      Alcotest.(check string) "reviewed by the authenticated session" (F.admin_actor fx) reviewer;
+      Yojson.Safe.equal approved_input call.input
+    in
+    match Gate.decide_human ~authorize ~cycle_grant:(human_grant call id) call with
+    | Ok (Gate.Allow { source = One_shot_resolution receipt; _ }) ->
+      Alcotest.(check string) "the authorized request reached execution" id receipt
+    | _ -> Alcotest.fail "the signed-in operator's decision was lost")
+;;
+
 let test_human_duplicate_wake_during_review () =
   with_workspace (fun config keeper_name ->
     let call = { (human_request config keeper_name) with continuation_channel = None } in
@@ -357,8 +517,12 @@ let () =
     [ ( "scoped human review"
       , [ Alcotest.test_case "one decision across modes and recovery" `Quick
             test_human_scope_survives_modes_and_restart
+        ; Alcotest.test_case "a changed scope, spent review and skipped call release the queue"
+            `Quick test_human_wake_settlement
         ; Alcotest.test_case "bind the route and recheck before release" `Quick
             test_human_scope_rechecks_before_release
+        ; Alcotest.test_case "the session may decide the stored Keeper" `Quick
+            test_dashboard_review_checks_the_pending_keeper
         ; Alcotest.test_case "two wakes can spend a review only once" `Quick
             test_human_duplicate_wake_during_review ] )
     ; ( "external services lane in Manual"

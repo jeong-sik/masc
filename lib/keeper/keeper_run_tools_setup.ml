@@ -214,6 +214,7 @@ let deferred_names_absent_from ~declared_names ~actual_names =
 ;;
 
 let prepare_agent_setup
+      ~outside_text
       ?preview
       ?observation_token
       ?(answer_source_ids = [])
@@ -495,6 +496,7 @@ let prepare_agent_setup
     ; cleanup = keeper_tools_cleanup
     ; terminal_effect_state
     ; gate_replay_inputs
+    ; gate_outside_text
     ; turn_sandbox_factory
     }
     =
@@ -897,7 +899,7 @@ let prepare_agent_setup
     ; result_bounds
     }
   in
-  Keeper_run_tools_hooks.assemble_hooks
+  let* setup = Keeper_run_tools_hooks.assemble_hooks
     ?preview
     ?observation_token
     ?dynamic_context_for_tools
@@ -910,3 +912,13 @@ let prepare_agent_setup
     ~trajectory_acc
     ~skill_projection_diagnostics:preparation.diagnostics
     ?runtime_manifest_context ?runtime_manifest_append ()
+  in
+  (* Official clients invoke the host with no chat approval callback.
+     A chat gate on Agent Core runs first and settles its own question.
+     Only a call that has not been held can reach this durable path. *)
+  let pre_tool_use = Keeper_outside_text.before_call outside_text
+    ~identity_tool_index:setup.Keeper_run_tools_hooks.identity_tool_index
+    ~on_review:gate_outside_text in
+  let outer = { Agent_core.Hooks.empty with pre_tool_use = Some pre_tool_use } in
+  let hooks = Agent_core.Hooks.compose ~outer ~inner:setup.hooks in
+  Ok { setup with hooks }

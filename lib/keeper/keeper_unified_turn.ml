@@ -390,7 +390,12 @@ let run_keeper_cycle
            with
            | Error err -> Error err
            | Ok execution ->
-             Keeper_tool_entry.record_input_writers ~config ~meta
+             let record_writers =
+               match deferred_runtime_lane, hitl_resolutions with
+               | None, None -> Keeper_tool_entry.record_turn_writers
+               | Some _, _ | None, Some _ -> Keeper_tool_entry.record_input_writers
+             in
+             record_writers ~config ~meta
                (Keeper_unified_prompt.autonomous_user_message_writers observation)
              |> Result.map (fun () -> entry_profile_defaults, execution)
          in

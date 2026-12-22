@@ -19,7 +19,10 @@
     callback with no hook is never reached. *)
 
 type t =
-  { pre_tool_use : identity_tool_index:Keeper_identity_tool_index.t -> Agent_core.Hooks.hook
+  { for_session :
+      Keeper_outside_text.t -> identity_tool_index:Keeper_identity_tool_index.t ->
+      Agent_core.Hooks.tool_approval_callback
+  ; pre_tool_use : identity_tool_index:Keeper_identity_tool_index.t -> Agent_core.Hooks.hook
   ; tool_approval : Agent_core.Hooks.tool_approval_callback
   ; identity_tool_index : Keeper_identity_tool_index.t
       (** Empty at stream creation; agent setup copies the gate with the exact
@@ -81,3 +84,7 @@ val create :
     under the same ID or automatically acknowledged. A journaled Deliver is
     delivery intent, not evidence of a completed tool effect; consume-only
     uncertainty keeps its existing acknowledgement contract. *)
+
+val attach : t -> Keeper_outside_text.t -> identity_tool_index:Keeper_identity_tool_index.t -> t
+(** Attach the current turn and its own tool index before any pre-tool call.
+    Calls outside the patch still go through the supplied policy. *)

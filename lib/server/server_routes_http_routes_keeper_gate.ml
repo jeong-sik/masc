@@ -220,12 +220,12 @@ let handle_gate_external_mode_body state operator_name request reqd body_str =
     body_str
 ;;
 
-let handle_gate_resolve_body state operator_name request reqd body_str =
+let handle_gate_resolve_body state reviewer request reqd body_str =
   try
     let args = Yojson.Safe.from_string body_str in
     let workspace_config = Mcp_server.workspace_config state in
     let base_path = workspace_config.Workspace.base_path in
-    match dashboard_gate_resolve_http_json ~workspace_config ~base_path ~created_by:operator_name ~args () with
+    match dashboard_gate_resolve_http_json ~workspace_config ~base_path ~reviewer ~args () with
     | Ok json -> respond_json_value_with_cors request reqd json
     | Error (Gone _ as error) ->
       respond_json_value_with_cors
@@ -364,9 +364,14 @@ let add_routes router =
   |> Server_route.post (Server_route.Token_permission Masc_domain.CanAdmin) "/api/v1/dashboard/gate/external-mode" (fun state operator_name request reqd ->
            Http.Request.read_body_async reqd
              (handle_gate_external_mode_body state operator_name request reqd))
-  |> Server_route.post (Server_route.Token_permission Masc_domain.CanAdmin) "/api/v1/dashboard/gate/resolve" (fun state operator_name request reqd ->
+  |> Server_route.post (Server_route.Token_permission Masc_domain.CanAdmin) "/api/v1/dashboard/gate/resolve" (fun state _actor request reqd ->
+           let admission = Server_keeper_event_readers.current () in
+           let reviewer ~keeper =
+             Option.bind admission (fun admitted ->
+               Server_keeper_event_readers.gate_reviewer admitted ~keeper)
+           in
            Http.Request.read_body_async reqd
-             (handle_gate_resolve_body state operator_name request reqd))
+             (handle_gate_resolve_body state reviewer request reqd))
   |> Server_route.post (Server_route.Token_permission Masc_domain.CanAdmin) "/api/v1/dashboard/gate/retry" (fun state operator_name request reqd ->
            Http.Request.read_body_async reqd
              (handle_gate_retry_body state operator_name request reqd))

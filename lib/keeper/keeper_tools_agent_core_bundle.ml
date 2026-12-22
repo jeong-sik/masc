@@ -1119,6 +1119,11 @@ let make_tool_bundle_for_capability_surface
         Option.iter Keeper_sandbox_factory.cleanup turn_sandbox_factory)
   ; terminal_effect_state = (fun () -> Atomic.get terminal_effect_state)
   ; gate_replay_inputs
+  ; gate_outside_text =
+      (fun review ->
+        Keeper_outside_text.gate review ?cycle_grant:gate_grant
+          ~causal_context:(Option.map (fun snapshot -> snapshot ()) gate_context_provider)
+          ~on_deferred:mark_external_effect_deferred ())
   ; turn_sandbox_factory
   }
 ;;

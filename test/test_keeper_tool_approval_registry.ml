@@ -10,6 +10,7 @@ let outcome_to_string : Registry.outcome -> string = function
   | Registry.Answered Registry.Approve -> "approved"
   | Registry.Answered Registry.Deny -> "denied"
   | Registry.Timed_out -> "timed_out"
+  | Registry.Invalidated -> "invalidated"
   | Registry.Displaced -> "displaced"
 
 let outcome = testable (Fmt.of_to_string outcome_to_string) ( = )
@@ -66,10 +67,10 @@ let test_only_the_accepted_person_settles () =
     in
     let check_owner reviewer =
       check int "authority reads are outside the lock" 1 (List.length (Registry.pending registry));
-      reviewer = owner
+      if reviewer = owner then Registry.Authorized else Registry.Unauthorized
     in
     let result, reviewer =
-      Registry.await_reviewed ~accepts:check_owner registry ~clock ~timeout_sec:5.0
+      Registry.await_reviewed ~check_reviewer:check_owner registry ~clock ~timeout_sec:5.0
         ~keeper_name:keeper ~tool_call_id:call ~approval_id:id ~tool_name:"Execute"
         ~question:"run?" ~because:"review" ~args:"{}"
         ~on_registered:(fun () ->
@@ -81,6 +82,37 @@ let test_only_the_accepted_person_settles () =
     check outcome "accepted" (Registry.Answered Registry.Approve) result;
     check bool "actual answerer" true (reviewer = Some owner);
     check bool "exactly once" false (settle ~reviewer:owner ()))
+
+let test_review_does_not_reserve_the_question () =
+  with_env (fun ~clock ->
+    let registry = Registry.create () in
+    let owner = Outside_text_laws.Slack_account (Some "team", "owner") in
+    let other = Outside_text_laws.Slack_account (Some "team", "other") in
+    let settle reviewer claim decision =
+      Registry.settle_reviewed ~reviewer ~claim registry ~keeper_name:keeper
+        ~tool_call_id:"same-call" ~approval_id:"same-question" decision
+    in
+    let check_reviewer reviewer =
+      if reviewer = owner then Registry.Authorized
+      else (
+        (* The owner answers while the other actor's check is in progress. *)
+        check bool "the owner's denial wins" true
+          (settle owner (fun () -> true) Registry.Deny = Registry.Settled);
+        Registry.Unauthorized)
+    in
+    let result, reviewer =
+      Registry.await_reviewed ~check_reviewer registry ~clock ~timeout_sec:5.0
+        ~keeper_name:keeper ~tool_call_id:"same-call" ~approval_id:"same-question"
+        ~tool_name:"Execute" ~question:"run?" ~because:"review" ~args:"{}"
+        ~on_registered:(fun () ->
+          check bool "losing the prompt claim leaves the wait open" true
+            (settle owner (fun () -> false) Registry.Approve = Registry.Claim_lost);
+          check bool "the other actor never claims or replaces the owner's decision" true
+            (settle other (fun () -> fail "unauthorized claim") Registry.Approve
+             = Registry.Reviewer_unauthorized))
+    in
+    check outcome "denied once" (Registry.Answered Registry.Deny) result;
+    check bool "reviewer is the winner" true (reviewer = Some owner))
 
 let test_a_denial_is_carried_as_itself () =
   with_env (fun ~clock ->
@@ -199,6 +231,40 @@ let test_waits_are_scoped_to_their_keeper () =
       check outcome "the other keeper's answer does not release this wait"
         Registry.Timed_out (fst result);
       check bool "and it reports that nothing was waiting" false (snd result))
+
+let test_review_invalidated_during_replacement () =
+  Eio_mock.Backend.run @@ fun () ->
+  let clock = Eio_mock.Clock.make () and registry = Registry.create () in
+  let checking, start = Eio.Promise.create () and resume, finish = Eio.Promise.create () in
+  let check_reviewer _ =
+    Eio.Promise.resolve start ();
+    Eio.Promise.await resume;
+    Registry.Obsolete
+  in
+  let old = Random_id.uuid_v7 () and fresh = Random_id.uuid_v7 () in
+  Eio.Switch.run @@ fun sw ->
+  let wait ?check_reviewer approval_id =
+    Eio.Fiber.fork_promise ~sw (fun () ->
+      Registry.await_reviewed ?check_reviewer registry ~clock ~timeout_sec:5.
+        ~keeper_name:keeper ~tool_call_id:"reused" ~approval_id ~tool_name:"Execute"
+        ~on_registered:Fun.id ~args:"{}" ~question:"run?" ~because:"review")
+  in
+  let answer approval_id =
+    Registry.settle registry ~reviewer:Outside_text_laws.Operator_console
+      ~keeper_name:keeper ~tool_call_id:"reused" ~approval_id Registry.Approve
+  in
+  let first = wait ~check_reviewer old in
+  let stale = Eio.Fiber.fork_promise ~sw (fun () -> answer old) in
+  Eio.Promise.await checking;
+  let second = wait fresh in
+  Eio.Promise.resolve finish ();
+  check bool "invalidated answer cannot settle a replacement" false (Eio.Promise.await_exn stale);
+  check outcome "first was already displaced" Registry.Displaced (fst (Eio.Promise.await_exn first));
+  check int "not an answer" 0 (Registry.outcome_totals registry).answered_total;
+  check bool "new request remains open" true (answer fresh);
+  check outcome "only its own answer" (Registry.Answered Registry.Approve)
+    (fst (Eio.Promise.await_exn second))
+;;
 
 let test_stale_approval_cannot_answer_a_replacement () =
   Eio_mock.Backend.run (fun () ->
@@ -531,6 +597,7 @@ let () =
         ; test_case "an answer settled as the timeout passed is the answer" `Quick
             test_an_answer_settled_as_the_timeout_passed_is_the_answer
         ; test_case "only the authorized human settles" `Quick test_only_the_accepted_person_settles
+        ; test_case "review does not reserve the question" `Quick test_review_does_not_reserve_the_question
         ; test_case "a denial is carried as itself" `Quick
             test_a_denial_is_carried_as_itself
         ; test_case "decision labels round-trip" `Quick
@@ -555,6 +622,8 @@ let () =
     ; ( "identity and cleanup"
       , [ test_case "a second wait on the same id displaces the first" `Quick
             test_a_second_wait_on_the_same_id_displaces_the_first
+        ; test_case "a stale review cannot close a replacement while checking" `Quick
+            test_review_invalidated_during_replacement
         ; test_case "a stale approval cannot answer a replacement wait" `Quick
             test_stale_approval_cannot_answer_a_replacement
         ; test_case "waits are scoped to their keeper" `Quick

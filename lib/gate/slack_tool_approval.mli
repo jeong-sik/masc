@@ -148,9 +148,9 @@ val authorize_actor :
     - [Timed_out_pending_late]: wait timed out and buttons were removed, but
       coordinates remain retained until [expires_at] so a racing late click can
       be verified and remembered once via {!Keeper_late_approval}.
-    - [Settled_via_slack]: claimed atomically by the Slack gateway BEFORE
-      waking {!Keeper_tool_approval_registry.settle}, making the gateway the
-      sole [chat.update] owner so {!Keeper_chat_slack} skips duplicate updates
+    - [Settled_via_slack]: the gateway claimed the shared prompt after the
+      reviewer check and before the registry woke the waiting turn. Only
+      the gateway calls [chat.update] so {!Keeper_chat_slack} skips duplicate updates
       and never overwrites the Slack actor mention. *)
 type prompt_settlement =
   | Open
@@ -202,8 +202,8 @@ val claim_slack_settlement :
   actor:string ->
   outcome_label:string ->
   bool
-(** Atomically transition an [Open] prompt to [Settled_via_slack] before
-    calling {!Keeper_tool_approval_registry.settle}. Returns [true] iff this
+(** Atomically transition an [Open] prompt to [Settled_via_slack] when {!Keeper_tool_approval_registry.settle_reviewed}
+    calls its [claim] callback. Returns [true] iff this
     call won the [Open -> Settled_via_slack] transition (preventing double
     settlement and duplicate concurrent [chat.update] calls). *)
 

@@ -70,6 +70,11 @@ let retain_initial (session : session) ~checkpoint ~outcome =
   let* () = if Keeper_checkpoint_ref.equal (Checkpoint.exact_snapshot_reference snapshot)
       (Checkpoint.exact_snapshot_reference expected) then Ok () else Error Initial_source_changed in
   let* () = retain ~session_dir snapshot in
+  let* () =
+    Keeper_session_record.enter_turn ~base_path ~keeper_name:creation.keeper_name
+      ~trace_id:creation.trace_id []
+    |> Result.map_error (fun detail -> Directory_failed detail)
+  in
   if not (live ~base_path ~intake_token creation) then Error Intake_expired else
   Ok {session;snapshot}
 

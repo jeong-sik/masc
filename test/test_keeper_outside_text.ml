@@ -1,0 +1,214 @@
+open Alcotest
+open Masc
+module L = Outside_text_laws
+module Outside = Keeper_outside_text
+module Gate = Keeper_tool_approval_gate
+module Mode = Keeper_tool_approval_mode
+module Record = Keeper_session_record
+module Registry = Keeper_tool_approval_registry
+module F = Masc_test_rbac_fixture
+
+let keeper_name = "luna"
+let tool_name = "Execute"
+let input = `Assoc ["argv", `List [`String "ls"]; "cwd", `String "."]
+let identity_tool_index = Keeper_identity_tool_index.empty
+let ok = function Ok x -> x | Error detail -> fail detail
+
+let with_session run =
+  Eio_main.run @@ fun env ->
+  let restore = Fs_compat.get_fs_opt () in
+  Fun.protect ~finally:(fun () ->
+    match restore with None -> Fs_compat.clear_fs () | Some fs -> Fs_compat.set_fs fs)
+  @@ fun () ->
+  Fs_compat.set_fs (Eio.Stdenv.fs env);
+  F.with_fixture ~operator_keepers:[keeper_name] @@ fun installation ->
+  let base_path = installation.base_path in
+  let config = Workspace.default_config base_path in
+  let meta = ok (Masc_test_deps.meta_of_json_fixture
+    (`Assoc ["name", `String keeper_name; "trace_id", `String "review-trace"])) in
+  let session_dir = Keeper_tool_entry.session_dir ~config ~meta in
+  ok (Record.append ~session_dir Started);
+  let config_root = (Config_dir_resolver.resolve_for_base_path ~base_path).config_root.path in
+  let path = Patchbay_toml.patch_file_path ~config_root ~id:"ask" in
+  Fs_compat.mkdir_p (Filename.dirname path);
+  let write ~enabled =
+    Out_channel.with_open_text path (fun out ->
+      Printf.fprintf out {|[patch]
+name = "Review"
+operator_authority = true
+enabled = %b
+[[outside_text]]
+keeper = %S
+writers = ["web", "bot"]
+ask = ["runs_code"]
+|} enabled keeper_name)
+  in
+  write ~enabled:true;
+  let turn = Outside.create ~config ~config_root ~meta ~continuation:None ~principal:L.Nobody in
+  run ~clock:(Eio.Stdenv.clock env) ~installation ~turn ~session_dir ~write
+;;
+
+let invocation () =
+  Agent_core.Tool_contract.Invocation.create ~tool_use_id:"call" ~turn:1
+    ~schedule:{ planned_index = 0; batch_index = 0; batch_size = 1
+              ; execution_mode = Agent_core.Tool_contract.Serial }
+    ~completion:Agent_core.Tool_contract.Continue_after_success
+;;
+
+let test_policy () =
+  with_session @@ fun ~clock:_ ~(installation : F.t) ~turn ~session_dir ~write ->
+  let check_call () = Outside.check turn ~identity_tool_index ~tool_name ~input in
+  check bool "no outside writer" true (check_call () = Outside.Run);
+  ok (Record.enter ~session_dir [L.Workspace]);
+  check bool "not selected" true (check_call () = Outside.Run);
+  ok (Record.enter ~session_dir [L.Web_domain "docs.example.org"]);
+  let review = match check_call () with
+    | Ask review -> review
+    | Reject detail -> fail detail
+    | Run -> fail "a web author must ask" in
+  check bool "the question names the host-observed source" true
+    (String_util.contains_substring (Outside.because review) "docs.example.org");
+  let scope = Outside.scope review in
+  check bool "the queue gets only a binding for the private context" true
+    (match scope with `String _ -> true | _ -> false);
+  let admin = L.Masc_person installation.admin_user_id in
+  check bool "a current manager can review" true (Outside.accepts review admin);
+  check bool "the worker cannot review" false
+    (Outside.accepts review (L.Masc_person installation.worker_user_id));
+  check bool "reading is unaffected" true
+    (Outside.check turn ~identity_tool_index ~tool_name:"Read"
+       ~input:(`Assoc ["file_path", `String "a.ml"]) = Outside.Run);
+  ok (Record.enter ~session_dir [L.Bot_app "another"]);
+  check bool "an arriving writer invalidates a live approval" false (Outside.accepts review admin);
+  (match check_call () with
+   | Ask changed -> check bool "new writers have a different binding" false
+                      (Yojson.Safe.equal scope (Outside.scope changed))
+   | Run | Reject _ -> fail "the updated request needs its own decision");
+  write ~enabled:false;
+  check bool "no lingering policy" true (check_call () = Outside.Run);
+  write ~enabled:true;
+  Sys.remove (Record.path ~session_dir);
+  match check_call () with
+  | Ask _ -> fail "a missing session has no possible reviewer"
+  | Reject _ -> ()
+  | Run -> fail "a missing session cannot clear the rule"
+;;
+
+let test_chat () =
+  with_session @@ fun ~clock ~(installation : F.t) ~turn ~session_dir ~write:_ ->
+  ok (Record.enter ~session_dir [L.Bot_app "B1"]);
+  let base_path = installation.base_path and registry = Registry.create () in
+  let modes = Mode.shared () in
+  let set mode = ignore (ok (Mode.set modes ~base_path ~keeper_name ~actor:"test" mode)) in
+  let before = Mode.resolve modes ~keeper_name in
+  Fun.protect ~finally:(fun () -> set before) @@ fun () ->
+  set Mode.Yolo;
+  let publish = function
+    | Keeper_chat_events.Tool_approval_requested { approval_id; tool_call_id; _ } ->
+      let answer person =
+        Registry.settle ~base_path ~reviewer:(L.Masc_person person) registry
+          ~keeper_name ~approval_id ~tool_call_id Registry.Approve in
+      check bool "a different person leaves the question pending" false
+        (answer installation.worker_user_id);
+      check bool "the requested human can answer" true (answer installation.admin_user_id)
+    | _ -> ()
+  in
+  let base = Gate.create ~registry ~base_path ~keeper_name ~clock ~timeout_sec:(Some 1.)
+    ~late_approvals:(Keeper_late_approval.create ()) ~publish ~redact_text:Fun.id in
+  let gate = Gate.attach base turn ~identity_tool_index and invocation = invocation () in
+  let event = Agent_core.Hooks.PreToolUse { invocation; tool_name; input; usage = None } in
+  match gate.pre_tool_use ~identity_tool_index event with
+  | ElicitToolApproval prompt ->
+    check bool "one settled manual question" true
+      (gate.tool_approval { prompt; invocation; tool_name; input } = Agent_core.Hooks.Approved)
+  | _ -> fail "Yolo cannot replace the selected human"
+;;
+
+let test_changed_review timing () =
+  with_session @@ fun ~clock ~(installation : F.t) ~turn ~session_dir ~write:_ ->
+  let module Late = Keeper_late_approval in
+  let base_path = installation.base_path and registry = Registry.create () in
+  let reviewer = L.Masc_person installation.admin_user_id in
+  let late_approvals = Late.create () in
+  ok (Record.enter ~session_dir [L.Bot_app "B1"]);
+  let review = match Outside.check turn ~identity_tool_index ~tool_name ~input with
+    | Ask review -> review
+    | Run | Reject _ -> fail "expected human review" in
+  if timing = `Remembered then (
+    let now = Eio.Time.now clock and approval_id = Random_id.uuid_v7 () in
+    Late.note_timed_out late_approvals ~now ~scope:(Outside.scope review)
+      ~base_path ~keeper_name ~approval_id ~tool_call_id:"old" ~tool_name ~args:input ();
+    check bool "original review remembered" true
+      (Late.remember_late late_approvals ~now ~base_path ~keeper_name ~reviewer
+         ~approval_id ~tool_call_id:"old" ~actor:"manager" Registry.Approve ()
+       = Late.Remembered { tool_name }));
+  let fresh = ref false in
+  let publish = function
+    | Keeper_chat_events.Tool_approval_requested { approval_id; tool_call_id; _ } ->
+      let answer () =
+        Registry.settle ~base_path ~reviewer registry ~keeper_name
+          ~approval_id ~tool_call_id Registry.Approve
+      in
+      if !fresh || timing = `Settlement then
+        check bool "the current question can be answered" true (answer ())
+      else (
+        ok (Record.enter ~session_dir [L.Web_domain "changed.example.org"]);
+        if timing = `Pending then (
+          check bool "an obsolete approval was not accepted" false (answer ());
+          check int "obsolete wait removed" 0 (List.length (Registry.pending registry))))
+    | Keeper_chat_events.Tool_approval_settled _ when timing = `Settlement && not !fresh ->
+      ok (Record.enter ~session_dir [L.Web_domain "changed.example.org"])
+    | _ -> ()
+  in
+  let base = Gate.create ~registry ~base_path ~keeper_name ~clock ~timeout_sec:None
+    ~late_approvals ~publish ~redact_text:Fun.id in
+  let gate = Gate.attach base turn ~identity_tool_index in
+  let call () =
+    let invocation = invocation () in
+    let event = Agent_core.Hooks.PreToolUse { invocation; tool_name; input; usage = None } in
+    match gate.pre_tool_use ~identity_tool_index event with
+    | ElicitToolApproval prompt ->
+      Eio.Time.with_timeout_exn clock 2. (fun () ->
+        gate.tool_approval { prompt; invocation; tool_name; input })
+    | _ -> fail "the current writers require approval"
+  in
+  check bool "the old answer cannot run this call" true (call () = Agent_core.Hooks.Denied);
+  fresh := true;
+  check bool "next attempt asks about the new writers" true (call () = Agent_core.Hooks.Approved)
+;;
+
+let test_no_chat () =
+  with_session @@ fun ~clock:_ ~(installation : F.t) ~turn ~session_dir ~write:_ ->
+  let base_path = installation.base_path in
+  let module Queue = Keeper_approval_queue in
+  Fun.protect ~finally:Queue.For_testing.reset_runtime_state @@ fun () ->
+  ignore (Queue.install_persistence ~base_path
+          |> Result.map_error Keeper_approval_queue_result.install_error_to_string |> ok);
+  ok (Record.enter ~session_dir [L.Web_domain "news.example.org"]);
+  let ids = ref [] in
+  let on_review review =
+    Outside.gate review ~causal_context:None
+      ~on_deferred:(fun ~approval_id -> ids := approval_id :: !ids) () in
+  let hook = Outside.before_call turn ~identity_tool_index ~on_review in
+  let event = Agent_core.Hooks.PreToolUse { invocation = invocation (); tool_name; input; usage = None } in
+  let held () =
+    match hook event with
+    | Block _ -> ()
+    | _ -> fail "there is no chat to wait on, so the call must park"
+  in
+  held ();
+  held ();
+  match !ids with
+  | [Some a; Some b] -> check string "only one pending call" a b
+  | _ -> fail "the two holds need durable approvals"
+;;
+
+let () =
+  run "Keeper approvals for outside text"
+    [ "source", [ test_case "fresh record and live rules" `Quick test_policy ]
+    ; "host", [ test_case "Yolo still waits" `Quick test_chat
+              ; test_case "writer joins a pending review" `Quick (test_changed_review `Pending)
+              ; test_case "writer joins a remembered review" `Quick (test_changed_review `Remembered)
+              ; test_case "writer joins during settlement" `Quick (test_changed_review `Settlement)
+              ; test_case "no chat parks the call" `Quick test_no_chat ]
+    ]

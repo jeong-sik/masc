@@ -92,16 +92,34 @@ type prepared_resolution =
   | Newly_journaled of persisted_delivery
   | Previously_journaled of persisted_delivery
 
-let journal_resolution ~base_path ~id ~decision ~source ~remember_rule ~rule_expires_at ~created_by =
+type resolution_origin =
+  | Reviewed_by of Authz_types.User_id.t
+  | Policy_decision of Keeper_approval_queue_rules_types.decision_source * string option
+
+let resolution_identity = function
+  | Reviewed_by user ->
+    Keeper_approval_queue_rules_types.Human_operator, Some (Authz_types.User_id.to_string user)
+  | Policy_decision (source, created_by) -> source, created_by
+;;
+
+let journal_resolution ~expected_keeper ~origin ~base_path ~id ~decision ~remember_rule ~rule_expires_at =
+  let source, created_by = resolution_identity origin in
+  let human =
+    match origin with
+    | Reviewed_by _ ->
+      Option.is_some
+        (Keeper_approval_queue_grant.human_reviewer ~source ~created_by ~remember_rule)
+    | Policy_decision _ -> false
+  in
   with_pending_store_lock (fun () ->
     match resolution_target_unlocked ~base_path ~id with
     | Error _ as error -> error
-    | Ok (Journaled_resolution delivery) -> Ok (Previously_journaled delivery)
-    | Ok (Pending_resolution entry)
-      when Keeper_gate_types.requires_human entry.tool_name
-           && Option.is_none
-                (Keeper_approval_queue_grant.human_reviewer ~source ~created_by ~remember_rule) ->
+    | Ok (Pending_resolution entry | Journaled_resolution { entry; _ })
+      when not (String.equal entry.keeper_name expected_keeper) -> Error (Not_found id)
+    | Ok (Pending_resolution entry | Journaled_resolution { entry; _ })
+      when Keeper_gate_types.requires_human entry.tool_name && not human ->
       Error (Human_resolution_required id)
+    | Ok (Journaled_resolution delivery) -> Ok (Previously_journaled delivery)
     | Ok (Pending_resolution entry) ->
       let open Result.Syntax in
       let* resolution_sequence =

@@ -37,10 +37,15 @@ type decision =
 val decision_to_string : decision -> string
 val decision_of_string : string -> decision option
 
-(** How the wait ended. *)
+(** [Unauthorized] leaves a valid question open. [Obsolete] means no
+    reviewer can authorize this request with its original scope. *)
+type reviewer_status = Authorized | Unauthorized | Obsolete
+
 type outcome =
   | Answered of decision
   | Timed_out
+  | Invalidated
+      (** The request changed and no answer could authorize the former call. *)
   | Displaced
       (** A second wait opened on the same tool call id and this one was
           dropped. Reported rather than merged: two waits mean the id is not
@@ -49,7 +54,7 @@ type outcome =
 
 val await_reviewed :
   ?base_path:string ->
-  ?accepts:(Outside_text_writer.identity -> bool) ->
+  ?check_reviewer:(Outside_text_writer.identity -> reviewer_status) ->
   ?on_timed_out:(unit -> unit) ->
   ?timeout_sec:float ->
   t ->
@@ -64,7 +69,8 @@ val await_reviewed :
   because:string ->
   outcome * Outside_text_writer.identity option
 (** Return the authenticated reviewer of the answer which won settlement.
-    A rejected answer leaves the original question open. *)
+    An unauthorized answer leaves a current question open. An obsolete
+    question ends with [Invalidated] and no reviewer. *)
 
 val await :
   ?base_path:string ->
@@ -119,6 +125,29 @@ val await :
     {!Keeper_tool_approval_broadcast.waits_changed}; a timeout and an ending
     turn broadcast it after the entry is removed. *)
 
+type settlement =
+  | Settled
+  | Reviewer_unauthorized
+  | Claim_lost
+  | Question_obsolete
+  | No_waiter
+
+val settle_reviewed :
+  ?base_path:string ->
+  ?reviewer:Outside_text_writer.identity ->
+  claim:(unit -> bool) ->
+  t ->
+  keeper_name:string ->
+  tool_call_id:string ->
+  approval_id:string ->
+  decision ->
+  settlement
+(** [Reviewer_unauthorized] leaves the question open without calling [claim].
+    Otherwise the channel can claim its prompt before this call wakes the
+    waiter. A lost claim consumes nothing. Only [No_waiter] can refer to an
+    ask handed over to the late-answer store. The check and claim both run
+    outside the registry lock. *)
+
 val settle :
   ?base_path:string ->
   ?reviewer:Outside_text_writer.identity ->
@@ -128,12 +157,12 @@ val settle :
   approval_id:string ->
   decision ->
   bool
-(** Answer the exact wait the operator saw. A wait with [accepts] requires
+(** Answer the exact wait the operator saw. A wait with [check_reviewer] requires
     the authenticated [reviewer] to pass that check. An unauthorized answer
     leaves the wait open for the person who can settle it. The optional workspace [base_path],
     Keeper, provider call ID and immutable approval ID are compared under the
     registry lock before removal.
-    Returns [false] for a replacement, timed-out, answered or unknown wait. Callers report that
+    Returns [false] for a replaced, obsolete, timed-out, answered or unknown wait. Callers report that
     rather than treating it as success, so an operator is not told a call was
     approved when nothing was listening. A settled wait broadcasts
     {!Keeper_tool_approval_broadcast.waits_changed} once it is removed. *)

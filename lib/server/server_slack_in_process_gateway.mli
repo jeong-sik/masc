@@ -113,6 +113,8 @@ val guest_runner : guest_runner Atomic.t
 
 (** Why {!send_reply} did not send. *)
 type reply_failure =
+  | Reply_too_long
+      (** A guest answer could not fit one message. No part was posted. *)
   | Reply_app_unreachable of Slack_app.token_error
       (** No bot token of the Keeper's app now; nothing was sent. Only
           [App_unreachable App_verifying] passes by itself: the app's
@@ -139,7 +141,9 @@ val send_reply :
   thread_ts:string ->
   text:string ->
   (string, reply_failure) result
-(** Posts [text] once to the thread [thread_ts] of [channel_id] with the bot
+(** Delivers [text] as a single answer with optional native tables and
+    charts. A refusal of the blocks permits a text fallback under a fresh
+    authorization check. Posts to the thread [thread_ts] of [channel_id] with the bot
     token of [keeper_name]'s own app, and gives the [ts] of the posted
     message. For a guest's answer (RFC a-keeper-answers-its-slack-guests
     §3.6) that app received the message and is a member of that channel. *)

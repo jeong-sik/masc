@@ -160,6 +160,96 @@ let test_content_blocks_detects_mermaid () =
 let sales_chart_fence =
   "```chart\n{\"type\":\"bar\",\"title\":\"Sales\",\"labels\":[\"Q1\",\"Q2\"],\"series\":[{\"label\":\"A\",\"values\":[1,2]}]}\n```"
 
+module Guest = Masc.Keeper_chat_slack.Guest_reply
+
+let guest_send ~post text =
+  Guest.send ~channel:"C1" ~thread_ts:"11.22" ~post ~text
+
+let test_guest_figures_stay_in_the_original_exchange () =
+  let open Yojson.Safe.Util in
+  let sent = ref [] in
+  let post body =
+    sent := Yojson.Safe.from_string body :: !sent;
+    Ok (Some "11.23")
+  in
+  let table = "| Name | Code |\n| --- | --- |\n| Q1 | 007 |" in
+  let text =
+    "<@U123> <!channel> <!subteam^S1> ![photo](https://example.org/img.png)\n\n"
+    ^ table ^ "\n\n" ^ sales_chart_fence
+  in
+  (match guest_send ~post text with
+   | Ok ts -> check string "one timestamp" "11.23" ts
+   | Error _ -> fail "a guest answer with both figures should fit");
+  let body = match !sent with [ body ] -> body | _ -> fail "expected one request" in
+  check string "original channel" "C1" (body |> member "channel" |> to_string);
+  check string "original thread" "11.22" (body |> member "thread_ts" |> to_string);
+  check bool "no link unfurl" false (body |> member "unfurl_links" |> to_bool);
+  check bool "no media unfurl" false (body |> member "unfurl_media" |> to_bool);
+  check bool "no simultaneous markdown_text" false (List.mem_assoc "markdown_text" (to_assoc body));
+  let blocks = body |> member "blocks" |> to_list in
+  check (list string) "no image, action or mention block"
+    [ "markdown"; "data_table"; "data_visualization" ]
+    (List.map (fun block -> block |> member "type" |> to_string) blocks);
+  let prose = List.hd blocks |> member "text" |> to_string in
+  let fallback = body |> member "text" |> to_string in
+  List.iter (fun raw ->
+    check bool "guest mentions nobody" false (contains prose raw || contains fallback raw))
+    [ "<@"; "<!" ];
+  check bool "accessible table data" true (contains fallback "007");
+  check bool "accessible chart name" true (contains fallback "Sales");
+  check bool "no chart JSON in notifications" false (contains fallback "```chart");
+  let rows = List.nth blocks 1 |> member "rows" |> to_list in
+  let code = List.nth rows 1 |> to_list |> fun row -> List.nth row 1 in
+  check string "raw data, never an action" "raw_text" (code |> member "type" |> to_string);
+  check string "leading zeros" "007" (code |> member "text" |> to_string)
+
+let test_guest_fallback_requires_a_block_refusal () =
+  let open Yojson.Safe.Util in
+  let module R = Slack_rest_client in
+  let send result =
+    let requests = ref [] in
+    let post body =
+      let first = !requests = [] in
+      requests := Yojson.Safe.from_string body :: !requests;
+      if first then result else Error R.Delivery_withdrawn
+    in
+    let sent = guest_send ~post sales_chart_fence in
+    sent, List.rev !requests
+  in
+  List.iter (fun code ->
+    match send (Error (R.refusal_of_code code)) with
+    | Error (Guest.Send_failed R.Delivery_withdrawn), [ rich; fallback ] ->
+      check bool "first post is rich" true (List.mem_assoc "blocks" (to_assoc rich));
+      check string "the other form needs a new authorization" sales_chart_fence
+        (fallback |> member "markdown_text" |> to_string);
+      check bool "markdown and blocks are exclusive" false (List.mem_assoc "blocks" (to_assoc fallback))
+    | _ -> fail "a block refusal permits exactly one independently authorized text attempt")
+    [ "invalid_blocks"; "invalid_blocks_format"; "msg_blocks_too_long" ];
+  List.iter (fun first ->
+    match send first with
+    | Error (Guest.Send_failed _), [ _ ] -> ()
+    | _ -> fail "authorization, unrelated refusal or uncertain outcome allowed a second send")
+    [ Ok None; Error R.Delivery_withdrawn; Error (R.refusal_of_code "internal_error")
+    ; Error (R.refusal_of_code "cannot_reply_to_message")
+    ; Error (R.Http_status { code = 503; body = "" }) ]
+
+let test_guest_answer_never_sends_a_prefix () =
+  let open Yojson.Safe.Util in
+  let sent = ref [] in
+  let post body = sent := Yojson.Safe.from_string body :: !sent; Ok (Some "11.23") in
+  let long = String.concat "" (List.init (Slack_limits.markdown_text_chars + 1) (fun _ -> "주")) in
+  (match guest_send ~post long with
+   | Ok _ -> ()
+   | Error _ -> fail "a plain Slack message can fit this answer");
+  let request = match !sent with [ request ] -> request | _ -> fail "one long message" in
+  check string "the complete text" long (request |> member "text" |> to_string);
+  check bool "no oversized Markdown" false (List.mem_assoc "markdown_text" (to_assoc request));
+  sent := [];
+  (match guest_send ~post (String.concat "" [ long; long; long; long ]) with
+   | Error Guest.Too_long -> ()
+   | _ -> fail "the exchange cannot represent several messages");
+  check int "no prefix and no uncertain side effect" 0 (List.length !sent)
+
 let test_content_blocks_draw_a_chart_after_the_text () =
   let blocks = S.content_blocks_of_text ("Sales went up.\n\n" ^ sales_chart_fence) in
   check (list string) "the text, then the chart"
@@ -3861,6 +3951,12 @@ let () =
         ; test_case "detects bare image URL" `Quick
             test_content_blocks_detects_bare_image_url
         ; test_case "detects link" `Quick test_content_blocks_detects_link
+        ; test_case "guest figures stay in the original exchange" `Quick
+            test_guest_figures_stay_in_the_original_exchange
+        ; test_case "guest fallback requires a block refusal" `Quick
+            test_guest_fallback_requires_a_block_refusal
+        ; test_case "guest answers never send a prefix" `Quick
+            test_guest_answer_never_sends_a_prefix
         ; test_case "draw a chart after the text" `Quick
             test_content_blocks_draw_a_chart_after_the_text
         ; test_case "mixed content" `Quick test_content_blocks_mixed_content

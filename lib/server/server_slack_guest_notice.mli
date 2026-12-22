@@ -16,6 +16,7 @@ type t =
       (** The input was over the runtime's limit, in a direct message: the
           conversation is the whole channel, so a new thread does not start
           a new one. *)
+  | Answer_too_long  (** No representation of the answer fits one message. *)
   | No_text  (** The message had no text, such as one that only carries a file. *)
   | Turned_away of refusal  (** Judged again, the guest is no longer let in. *)
 

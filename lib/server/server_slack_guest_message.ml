@@ -129,6 +129,7 @@ let tell deps ~engine_name (received : Line.received) notice =
 
 let withdrawn = function
   | Gateway.Reply_not_sent Slack_rest_client.Delivery_withdrawn -> true
+  | Gateway.Reply_too_long
   | Gateway.Reply_app_unreachable _
   | Gateway.Reply_not_sent (Network _ | Http_status _ | Slack_api _ | Other _) -> false
 ;;
@@ -287,9 +288,11 @@ let process deps ~base_path inbox ~engine_name ({ Inbox.claim; received } : Inbo
           ~text:answer
       in
       (match result, !refusal with
+       | Error Gateway.Reply_too_long, _ ->
+         close Line.Executor_failure.Send_failed ~notice:(Some Notice.Answer_too_long)
        | Error failure, Some (notice, detail) when withdrawn failure ->
          refused ~step:"delivery" ~notice ~detail
-       | Error failure, _ ->
+       | Error ((Gateway.Reply_app_unreachable _ | Reply_not_sent _) as failure), _ ->
          (* It may still have arrived, so nothing more is sent. *)
          Log.Keeper.warn
            ~keeper_name:engine_name

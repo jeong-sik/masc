@@ -813,10 +813,12 @@ let record_inbound ~(app : gateway_app) ~context_cache ~clock
 let receipt_reaction = Server_slack_turn_reactions.reaction Server_slack_turn_reactions.Received
 
 type reply_failure =
+  | Reply_too_long
   | Reply_app_unreachable of Slack_app.token_error
   | Reply_not_sent of Slack_rest_client.error
 
 let reply_failure_to_string = function
+  | Reply_too_long -> "the guest answer exceeds one Slack message"
   | Reply_app_unreachable error -> Slack_app.token_error_to_string error
   | Reply_not_sent error -> Format.asprintf "slack rest error: %a" Slack_rest_client.pp_error error
 
@@ -827,8 +829,12 @@ let send_reply ~authorize ~keeper_name ~clock ~channel_id ~thread_ts ~text =
   | Error error -> Error (Reply_app_unreachable error)
   | Ok token ->
     let current () = Slack_apps.permits_delivery ~keeper_name ~token authorize in
-    Slack_rest_client.send_message ~authorize:current ~clock ~token ~channel_id ~text ~thread_ts ()
-    |> Result.map_error (fun error -> Reply_not_sent error)
+    let module Reply = Keeper_chat_slack.Guest_reply in
+    let post body = Slack_rest_client.post_message_body ~authorize:current ~clock ~token body in
+    Reply.send ~channel:channel_id ~thread_ts ~post ~text
+    |> Result.map_error (function
+      | Reply.Too_long -> Reply_too_long
+      | Reply.Send_failed error -> Reply_not_sent error)
 
 let send_ephemeral ~authorize ~keeper_name ~clock ~channel_id ~user_id ~thread_ts ~text =
   match Slack_apps.bot_token_for ~keeper_name with

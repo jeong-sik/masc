@@ -202,6 +202,20 @@ let test_revoked_after_durable_answer () =
     check_no_exchange "no exchange" base_path key)
 ;;
 
+let test_oversized_answer_sends_only_the_notice () =
+  with_base_path (fun env base_path ->
+    let key = thread_key (message_ts 1) in
+    receive base_path (message key 1);
+    let rig = rig () in
+    let send ~authorize:_ ~keeper_name:_ ~channel_id:_ ~thread_ts:_ ~text:_ =
+      Error Server_slack_in_process_gateway.Reply_too_long
+    in
+    answer_all env base_path (deps ~send rig);
+    check_failed "no guest message was posted" base_path 1 (Line.Executor Line.Executor_failure.Send_failed);
+    check_posted "only the private limit notice" rig [ ephemeral Notice.Answer_too_long ];
+    check_no_exchange "no partial exchange" base_path key)
+;;
+
 let test_a_failed_send_is_failed_and_not_kept () =
   with_base_path (fun env base_path ->
     let key = thread_key (message_ts 1) in
@@ -539,6 +553,8 @@ let one_message =
       `Quick
       test_a_refused_runtime_tells_the_guest_only_that
   ; test_case "revoke after answering and before retry" `Quick test_revoked_after_durable_answer
+  ; test_case "an oversized guest answer does not enter history" `Quick
+      test_oversized_answer_sends_only_the_notice
   ; test_case "a failed send is failed and not kept" `Quick test_a_failed_send_is_failed_and_not_kept
   ; test_case
       "an unreadable reply ts keeps no exchange"

@@ -459,6 +459,13 @@ Person Keepers always use the isolated guest reply with no tools, Keeper
 memory or review. Operator Keepers use the same reply when no enabled guest
 patch applies, including when the server discards an invalid patch.
 
+A guest answer has one posting receipt. The host can render a Markdown table
+or a `chart` fence from the reviewed text, using the same limits as the
+ordinary reply. This never adds file access, a button or a mention. Explicit
+block rejection allows a text fallback after another grant and installation
+check. An ambiguous result precludes fallback. When no complete representation
+fits one Slack message, the guest receives a request to narrow the question.
+
 An operator Keeper's [guest patch](examples/slack-guest-answer-patch.toml)
 can give its answering step web search (`masc_web_search`) or a Keeper memory
 digest (`memory = "digest"`), never both. The required reviewer cannot search

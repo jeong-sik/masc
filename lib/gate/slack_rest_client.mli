@@ -156,6 +156,17 @@ val send :
     failure to reach Slack is [Network]; any HTTP answer, a last 429
     included, is [Ok], for the caller's parse to read. *)
 
+val refused_blocks : error -> bool
+(** True only for a rejection of the blocks themselves. An authorization,
+    transport or ambiguous error never permits a text fallback. *)
+
+val require_message_ts : string option -> (string, error) result
+(** A successful post without its timestamp cannot confirm a guest reply or
+    identify a question for a later interaction. *)
+
+val markdown_body : channel_id:string -> text:string -> ?thread_ts:string -> unit -> string
+(** The native Markdown body with mentions and unfurls disabled. *)
+
 val send_message :
   ?authorize:(unit -> bool) ->
   ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->

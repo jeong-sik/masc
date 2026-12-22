@@ -1995,7 +1995,7 @@ let test_connector_delivery_decisions () =
     ; O.No_visible_reply, text, B.Connector_no_visible_reply, Include_media
     ; O.Input_restart, text, B.Connector_no_visible_reply, Omit_media
     ; O.Terminal_effect_settled, text, B.Connector_no_visible_reply, Omit_media
-    ; O.Continuation_checkpoint, text, B.Connector_status {kind = Continuation_checkpoint}, Omit_media
+    ; O.Continuation_checkpoint, text, B.Connector_status {kind = Continuation_checkpoint}, Include_media
     ; O.Awaiting_gate_approval, text, B.Connector_status {kind = Awaiting_gate_approval}, Omit_media ];
   let server text = Draft.append_text Draft.empty ~response:Masc.Keeper_chat_events.Server_text text in
   let blank = server " \t\n" in

@@ -385,8 +385,9 @@ Theorem preserve_partial : forall prior current,
   failure_after (combine_effect prior current) = Possibly_visible.
 Proof. destruct prior, current; simpl; intuition discriminate. Qed.
 
-(** A restarted attempt or a status may leave text on a surface, but it
-    never grants permission to flush the media collected by that attempt. *)
+(** A checkpoint closes the run that produced the files. Its continuation
+    will not announce them again. A restart discards the run's payload,
+    and a replayed approval status cannot release files. *)
 Inductive turn_outcome :=
   | Visible_reply | Continuation_checkpoint | Input_restart
   | Terminal_effect_settled | Awaiting_gate_approval | No_visible_reply.
@@ -408,7 +409,7 @@ Definition reply_plan {A : Type} (outcome : turn_outcome) (text : option A)
       (match text with Some value => Answer_text value | None => No_body end,
        Include_media)
   | No_visible_reply => (No_body, Include_media)
-  | Continuation_checkpoint => (Show_checkpoint, Omit_media)
+  | Continuation_checkpoint => (Show_checkpoint, Include_media)
   | Awaiting_gate_approval => (Show_approval, Omit_media)
   | Input_restart | Terminal_effect_settled => (No_body, Omit_media)
   end.
@@ -454,7 +455,8 @@ Proof. intros A [[body media]|]; reflexivity. Qed.
 
 Theorem media_only_at_settlement : forall A outcome (text : option A),
   snd (reply_plan outcome text) = Include_media <->
-  outcome = Visible_reply \/ outcome = No_visible_reply.
+  outcome = Visible_reply \/ outcome = No_visible_reply \/
+  outcome = Continuation_checkpoint.
 Proof. intros A [] []; simpl; intuition discriminate. Qed.
 
 (** Accumulate only the parts required for a particular receipt. A failed

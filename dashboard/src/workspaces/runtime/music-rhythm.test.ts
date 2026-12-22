@@ -207,6 +207,16 @@ it('enters the same pitch at the same tick on different MIDI ports', async () =>
   })
 })
 
+it('enters a note on the key of a part that has an instrument, and so a channel, of its own', async () => {
+  const track = { ...source.tracks[0]!, notes: [], ports: [] }
+  const part = { id: 'overlay', name: 'Overlay', channel: track.channel, program: 33, notes: [{ ...source.tracks[0]!.notes[0]!, port: 0 }] }
+  const { field, key, command } = await editor({ ...source, tracks: [track], parts: [part] })
+  key('Enter')
+  expect(field('message').textContent).toBe('')
+  field('save').click()
+  expect(savedBy(command)).toMatchObject({ edits: [{ kind: 'insert', tick: 0, pitch: 60 }] })
+})
+
 it('refuses a dotted length, inspector change or nudge into an adjacent note on an authored part', async () => {
   const track = source.tracks[0]!
   const part = { ...track, notes: [
@@ -319,6 +329,43 @@ it('moves, stretches and strengthens the notes inside a drawn frame as one edit'
   ] })
 })
 
+const chord = [50, 100, 80].map((velocity, index) => ({ ...source.tracks[0]!.notes[0]!, id: 'chord-' + index, pitch: 60 + index * 4, velocity }))
+const velocities = (command: ReturnType<typeof vi.fn>) =>
+  Object.fromEntries(savedBy(command).edits.map(({ id, velocity }: { id: string; velocity: number }) => [id, velocity]))
+// The height of a bar of the velocity lane.
+const barAt = (velocity: number) => 328 - velocity / 127 * 44
+
+it('changes a chord by as much as the bar that is dragged, and one note where a bar is clicked', async () => {
+  const { roll, field, key, command } = await editor({ ...source, tracks: [{ ...source.tracks[0]!, notes: chord }] })
+  key('a', { metaKey: true })
+  drag(roll, [64, barAt(80)], [64, barAt(80)])
+  expect([field('noteName').textContent, field('velocity').value]).toEqual(['G♯4', '80'])
+  expect(field('save').disabled).toBe(true)
+  key('a', { metaKey: true })
+  drag(roll, [64, barAt(100)], [64, barAt(120)])
+  field('save').click()
+  expect(velocities(command)).toEqual({ 'chord-0': 70, 'chord-1': 120, 'chord-2': 100 })
+})
+
+it('takes a velocity typed for notes that differ in it, and leaves their lengths', async () => {
+  const { field, key, command } = await editor({ ...source, tracks: [{ ...source.tracks[0]!, notes: chord }] })
+  key('a', { metaKey: true })
+  expect([field('velocity').value, field('duration').value]).toEqual(['', String(160 / 480)])
+  field('velocity').value = '80'
+  field('apply').click()
+  field('save').click()
+  expect(velocities(command)).toEqual({ 'chord-0': 80, 'chord-1': 80 })
+  expect(field('velocity').value).toBe('80')
+})
+
+it('leaves picked notes alone when a click on one wavers across the edge of its key', async () => {
+  const { roll, field, key } = await editor()
+  key('a', { metaKey: true })
+  drag(roll, [68, 146], [68, 144])
+  expect(field('noteName').textContent).toBe('C4')
+  expect(field('save').disabled).toBe(true)
+})
+
 it('lets go of several notes with a click beside them, and one undo takes back their move', async () => {
   const { roll, field, key, select } = await editor()
   select('snap', '16')
@@ -378,9 +425,11 @@ it('copies a phrase of a read-only score into a part, from beat to beat, and rep
 
 it('puts played notes on the grid without joining two strikes of one key', async () => {
   const track = source.tracks[0]!, at = (id: string, tick: number, duration: number, pitch = 60) => ({ ...track.notes[0]!, id, tick, duration, pitch })
+  // On key 65 nothing moves, and its first note, of another track, rings into the third.
   const { key, field, command, select } = await editor({ ...source, tracks: [{ ...track,
-    notes: [at('early', 110, 140), at('late', 245, 100), at('flam', 262, 60, 62), at('hit', 270, 60, 62)],
-  }] })
+    notes: [at('early', 110, 140), at('late', 245, 100), at('flam', 262, 60, 62), at('hit', 270, 60, 62),
+      at('double', 480, 125, 64), at('again', 480, 130, 64), at('next', 605, 60, 64), at('second', 1080, 400, 65), at('third', 1440, 120, 65)],
+  }, { ...track, id: 'other', index: 1, name: 'Other', notes: [at('first', 960, 500, 65)] }] })
   select('snap', '16')
   key('a', { metaKey: true })
   // The physical key, with a Korean input source on.
@@ -390,6 +439,8 @@ it('puts played notes on the grid without joining two strikes of one key', async
   expect(savedBy(command).edits).toEqual([
     expect.objectContaining({ id: 'early', tick: 120, duration: 120 }), expect.objectContaining({ id: 'late', tick: 240, duration: 100 }),
     expect.objectContaining({ id: 'flam', tick: 240, duration: 30 }),
+    expect.objectContaining({ id: 'double', tick: 480, duration: 120 }), expect.objectContaining({ id: 'again', tick: 480, duration: 120 }),
+    expect.objectContaining({ id: 'next', tick: 600, duration: 60 }),
   ])
 })
 

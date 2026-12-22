@@ -4,9 +4,14 @@ import { shifted } from './note-edits.mjs'
 
 const ROWS = 25
 const RULER = 25
+// The velocity lane, and the room its bars leave below and above them.
 const VELOCITY = 58
-// How near its end a note is taken to change its length, in pixels.
+const BAR_FOOT = 5
+const BAR_HEAD = 9
+// How near its end a note is taken to change its length, and how near its bar
+// in the velocity lane to change its velocity, in pixels.
 const NOTE_END = 6
+const BAR_REACH = 8
 // Stable track hues are shared by the track list, clips, notes and velocity lane.
 const trackTokens = ['--k-8', '--k-11', '--k-3', '--k-6', '--k-1', '--k-5']
 export const trackColor = (index) => 'var(' + trackTokens[index % trackTokens.length] + ')'
@@ -398,7 +403,6 @@ export function pianoRoll(container, palette, actions) {
         }
       }
     }
-    const velocityTop = bottom + 9
     ctx.fillStyle = colors.panel
     ctx.fillRect(0, bottom, width, VELOCITY)
     ctx.fillStyle = colors.secondary
@@ -477,9 +481,9 @@ export function pianoRoll(container, palette, actions) {
     for (const n of notes) {
       if (n.tick < first || n.tick >= first + state.beats * ppq) continue
       const x = gutter + ((n.tick - first) / ppq) * beat + 2,
-        y = height - 5 - (n.velocity / 127) * (height - velocityTop - 5)
+        y = barTop(n.velocity, height, bottom)
       ctx.fillStyle = picked.has(n.id) ? colors.ink : color
-      ctx.fillRect(x, y, 2, height - 5 - y)
+      ctx.fillRect(x, y, 2, height - BAR_FOOT - y)
       ctx.fillRect(x - 2, y - 2, 6, 4)
     }
     position(tick)
@@ -495,25 +499,29 @@ export function pianoRoll(container, palette, actions) {
       pitch: state.high - Math.floor((y - RULER) / row),
       x,
       y,
-      velocity: limit(Math.round(((rect.height - 5 - y) / (rect.height - bottom - 14)) * 127), 1, 127),
+      velocity: limit(Math.round(((rect.height - BAR_FOOT - y) / (rect.height - bottom - BAR_FOOT - BAR_HEAD)) * 127), 1, 127),
     }
   }
+  const barTop = (velocity, height, bottom) => height - BAR_FOOT - (velocity / 127) * (height - bottom - BAR_FOOT - BAR_HEAD)
   const noteAt = p => state.notes.findLast(n => n.pitch === p.pitch && n.tick <= p.time && p.time < n.tick + n.duration)
   // A short note is all middle: it is moved, not stretched.
   function atEnd(note, p) {
     const pixels = ticks => (ticks / state.ppq) * metrics().beat
     return pixels(note.duration) >= 3 * NOTE_END && pixels(note.tick + note.duration - p.time) <= NOTE_END
   }
+  // Notes struck together have their bars in one place, so the height tells them apart.
   function velocityAt(p) {
-    const { beat } = metrics()
-    const near = state.notes.map(note => ({ note, away: Math.abs((note.tick - p.time) / state.ppq) * beat })).filter(n => n.away <= 8)
-    return (near.find(n => state.picked.has(n.note.id)) ?? near.sort((a, b) => a.away - b.away)[0])?.note
+    const { rect, bottom, beat } = metrics()
+    const near = state.notes.map(note => ({ note, x: ((note.tick - p.time) / state.ppq) * beat, y: barTop(note.velocity, rect.height, bottom) - p.y }))
+      .filter(({ x }) => Math.abs(x) <= BAR_REACH)
+    const picked = near.filter(({ note }) => state.picked.has(note.id))
+    return (picked.length ? picked : near).sort((a, b) => Math.hypot(a.x, a.y) - Math.hypot(b.x, b.y))[0]?.note
   }
   // What a drag does to every picked note, in grid steps, keys and velocity.
-  function effect({ kind, time, pitch, note }, p) {
+  function effect({ kind, time, y, note }, p) {
     const ticks = Math.round((p.time - time) / state.step) * state.step
     if (kind === 'velocity') return { velocity: p.velocity - note.velocity }
-    return kind === 'length' ? { duration: ticks } : { tick: ticks, pitch: p.pitch - pitch }
+    return kind === 'length' ? { duration: ticks } : { tick: ticks, pitch: Math.round((y - p.y) / metrics().row) }
   }
   // A frame ends at the edges of the notes on view, so it picks only what it shows.
   function onView({ x, y }) {
@@ -525,7 +533,8 @@ export function pianoRoll(container, palette, actions) {
     return state.notes.filter(n => n.tick < end && n.tick + n.duration > start && n.pitch >= low && n.pitch <= high).map(n => n.id)
   }
   canvas.onpointerdown = (e) => {
-    if (!state || e.button !== 0) return
+    // Another finger leaves the drag alone.
+    if (!state || e.button !== 0 || drag && drag.id !== e.pointerId) return
     const p = point(e),
       { gutter, bottom } = metrics()
     canvas.focus()
@@ -591,12 +600,11 @@ export function pianoRoll(container, palette, actions) {
       else if (!start.more) actions.add(Math.floor(start.time / state.step) * state.step, start.pitch)
       return
     }
-    const change = effect(start, p)
-    if (start.kind === 'velocity') actions.change(change, moved || p.velocity !== start.velocity)
-    else if (moved || Object.values(change).some(by => by !== 0)) actions.change(change, true)
-    else if (state.picked.size > 1) actions.pick([start.note.id], false)
+    // A click is for the one note under it, and in the velocity lane sets it.
+    if (!moved && state.picked.size > 1) actions.pick([start.note.id], false)
+    if (moved || start.kind === 'velocity') actions.change(effect(start, p), moved || p.velocity !== start.velocity)
   }
-  canvas.onpointercancel = (e) => {
+  canvas.onpointercancel = canvas.onlostpointercapture = (e) => {
     if (drag?.id === e.pointerId) endDrag()
   }
   canvas.onkeydown = (e) => {
@@ -640,6 +648,7 @@ export function pianoRoll(container, palette, actions) {
       redraw()
     },
     position,
+    dragging: () => drag !== undefined,
     close() {
       observer.disconnect()
     },
@@ -657,37 +666,4 @@ export function rhythmTicks(ppq, denominator, feel) {
   if (!ratio || !Number.isSafeInteger(ppq) || ppq <= 0 || ![1, 2, 4, 8, 16, 32, 64].includes(denominator)) return null
   const ticks = (4 * ppq * ratio[0]) / (denominator * ratio[1])
   return Number.isSafeInteger(ticks) && ticks > 0 ? ticks : null
-}
-
-// Step entry shares MIDI destinations across tracks. An occupied cursor can pass
-// over the sounding note; a later attack inside a proposed step must stay intact.
-export function stepOccupancy(tracks, note, channel, port) {
-  let occupiedUntil = note.tick
-  let laterAttack = false
-  for (const track of tracks) {
-    for (const other of track.notes) {
-      if (other.duration <= 0 || other.pitch !== note.pitch || (other.channel ?? track.channel) !== channel
-        || (other.port ?? 0) !== port) continue
-      const end = other.tick + other.duration
-      if (other.tick <= note.tick && note.tick < end) occupiedUntil = Math.max(occupiedUntil, end)
-      else if (note.tick < other.tick && other.tick < note.tick + note.duration) laterAttack = true
-    }
-  }
-  if (occupiedUntil > note.tick) return { kind: 'occupied', end: occupiedUntil }
-  return { kind: laterAttack ? 'overlap' : 'free' }
-}
-
-export function tieTarget(notes, first, defaultChannel, tracks = []) {
-  if (!first || first.duration <= 0) return null
-  const end = first.tick + first.duration
-  const channel = first.channel ?? defaultChannel
-  const sameKey = (n, trackChannel) => n.pitch === first.pitch && (n.channel ?? trackChannel) === channel && (n.port ?? 0) === (first.port ?? 0)
-  const second = notes.find(n => n.tick === end && n.duration > 0 && sameKey(n, defaultChannel))
-  if (!second || !Number.isSafeInteger(end + second.duration)) return null
-  // An overlapping attack on this key would leave the intended release ambiguous.
-  const overlaps = (n, trackChannel) => n !== first && n !== second && sameKey(n, trackChannel)
-    && n.tick < end + second.duration && (n.tick + n.duration > first.tick || n.tick === first.tick)
-  if (notes.some(n => overlaps(n, defaultChannel))) return null
-  if (tracks.some(t => t.notes !== notes && t.notes.some(n => overlaps(n, t.channel)))) return null
-  return second
 }

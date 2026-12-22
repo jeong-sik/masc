@@ -4,9 +4,10 @@ import { randomUUID } from 'node:crypto'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { exportMidiSource, importMidiSource, midiSourceFromTracks, midiSourcePattern } from '../midi-source.mjs'
+import { editMidiSourceNotes, exportMidiSource, importMidiSource, midiSourceFromTracks, midiSourcePattern, orderMidiSourceExpression } from '../midi-source.mjs'
 import { studioCommand } from '../studio-command.mjs'
-import { rhythmTicks, tieTarget } from '../studio-web/piano-roll.mjs'
+import { rhythmTicks } from '../studio-web/piano-roll.mjs'
+import { tieTarget } from '../studio-web/note-edits.mjs'
 
 async function workspace(t) {
   const root = await mkdtemp(join(tmpdir(), 'masc-studio-rhythm-'))
@@ -38,7 +39,8 @@ test('a dotted entry, a rest, triplets and a tied Studio part survive save, reop
     })),
   ]
   const first = notes[2]
-  const next = tieTarget(notes, first, 8)
+  const played = { id: 'lead', channel: 8, notes }
+  const next = tieTarget({ tracks: [], parts: [played] }, played, first)
   assert.equal(next, notes[3])
   const tied = notes.filter(note => note !== next).map(note => note === first
     ? { ...first, duration: first.duration + next.duration } : note)
@@ -71,7 +73,7 @@ for (const release of [[0x82, 60, 83], [0x92, 60, 0]]) {
     const first = track.notes.find(n => n.tick === 0)
     const otherPort = track.notes.find(n => n.velocity === 86)
     const second = track.notes.find(n => n.velocity === 101)
-    assert.equal(tieTarget(track.notes, first, track.channel), second)
+    assert.equal(tieTarget(song, track, first), second)
     const saveTie = nextId => run({ op: 'save', id: song.id, revision: song.revision,
       edits: [{ kind: 'tie', id: first.id, nextId }] })
     await assert.rejects(saveTie(otherPort.id))
@@ -113,6 +115,31 @@ test('a note put right before another of its key ends before that one is struck'
   // Most synthesizers end every note of a key at its release.
   const events = readPerformance(await exported(run, song.id)).events.filter(event => event.kind === 'channel' && event.bytes[1] === 40)
   assert.deepEqual(events.map(({ tick, bytes }) => [tick, bytes[0] & 0xf0]), [[0, 0x90], [960, 0x80], [960, 0x90], [1920, 0x80]])
+})
+
+test('a doubled line keeps every note through an edit, though its file strikes a key before releasing it', async t => {
+  const run = await workspace(t)
+  const twice = (tick, ...bytes) => [message(tick, ...bytes), message(tick, ...bytes)]
+  const raw = bytesOf([[...twice(0, 0x90, 60, 90), ...twice(960, 0x90, 60, 90), ...twice(960, 0x80, 60, 0), ...twice(1920, 0x80, 60, 0), meta(1920, 0x2f)]])
+  const song = await run({ op: 'import', name: 'doubled.mid', data: raw.toString('base64') })
+  for (const { id } of song.tracks[0].notes) {
+    const changed = await run({ ...song, op: 'open', edits: [{ kind: 'change', id, velocity: 50 }] })
+    assert.deepEqual(changed.tracks[0].notes.map(n => [n.tick, n.duration, n.velocity]),
+      song.tracks[0].notes.map(n => [n.tick, n.duration, n.id === id ? 50 : 90]))
+  }
+})
+
+test('a note that ends where another starts fits beside an ordered expression at that tick', () => {
+  const pedal = [0xb0, 64, 127]
+  let source = importMidiSource(new Uint8Array(bytesOf([[message(960, 0x90, 60, 90), message(960, ...pedal), message(1920, 0x80, 60, 0),
+    message(1920, 0x90, 67, 70), message(2880, 0x80, 67, 0), meta(2880, 0x2f)]])))
+  const [strike, expression] = midiSourcePattern(source).events
+  source = orderMidiSourceExpression(source, { id: expression.id, before: strike.id })
+  source = editMidiSourceNotes(source, [{ kind: 'insert', id: 'new:before', track: 0, channel: 0, start: 0, duration: 960, pitch: 60, velocity: 80 }])
+  const together = midiSourcePattern(source).events.filter(event => event.tick === 960).map(({ bytes }) => bytes)
+  assert.deepEqual(together, [pedal, [0x80, 60, 0], [0x90, 60, 90]])
+  const other = midiSourcePattern(source).notes.find(note => note.pitch === 67)
+  assert.equal(midiSourcePattern(editMidiSourceNotes(source, [{ id: other.id, velocity: 99 }])).notes.find(note => note.id === other.id).velocity, 99)
 })
 
 test('a named source insertion can join two imported notes in one save, while a duplicate ID cannot', async t => {

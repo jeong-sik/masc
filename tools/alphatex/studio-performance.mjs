@@ -147,8 +147,13 @@ export function describeDraft(doc, source, edited, sounds) {
   return projection
 }
 
-// MIDI 1.0 shares key state within a port/channel. Preserve all imported
-// overlaps; reject only ambiguous new parts on the same destination.
+// Notes of one pitch that share a lane sound on one key, where a release ends
+// every one of them. MIDI tells keys apart by port and channel. A part plays on
+// the first port, and with a sound of its own shares its channel with nothing.
+export const sourceLane = ({ port, channel }) => port + ' ' + channel
+export const partLane = part => hasSound(part) ? part.id : sourceLane({ port: 0, channel: part.channel })
+
+// Preserve all imported overlaps; reject only those of a new part.
 export function validatePartRoutes(parts, backingTracks) {
   const lanes = new Map()
   const insert = (lane, source, note) => {
@@ -157,11 +162,8 @@ export function validatePartRoutes(parts, backingTracks) {
     if (!keys.has(note.pitch)) keys.set(note.pitch, [])
     keys.get(note.pitch).push({ tick: note.tick, end: note.tick + note.duration, source })
   }
-  // New Studio parts play on MIDI port zero. Other source ports have
-  // independent key state even when their channel and pitch coincide.
-  for (const track of backingTracks) for (const note of track.notes) if ((note.port ?? 0) === 0) insert(note.channel, true, note)
-  // A part with a sound of its own shares its channel with nothing.
-  for (const part of parts) for (const note of part.notes) insert(hasSound(part) ? part.id : part.channel, false, note)
+  for (const track of backingTracks) for (const note of track.notes) insert(sourceLane(note), true, note)
+  for (const part of parts) for (const note of part.notes) insert(partLane(part), false, note)
   for (const keys of lanes.values()) for (const spans of keys.values()) {
     spans.sort((a, b) => a.tick - b.tick)
     let end = -1, addedEnd = -1

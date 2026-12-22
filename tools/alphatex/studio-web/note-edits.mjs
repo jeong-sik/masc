@@ -1,43 +1,91 @@
-// Edits of one or many notes of a track. Notes are never changed in place: an
-// edit pairs each note with the one it becomes, and a new note with undefined.
+// Edits of one or many notes of a track, in a song of tracks and parts. Notes are
+// never changed in place: an edit pairs each note with the one it becomes, a new
+// note with undefined, and a removed one the other way round.
+import { partLane, sourceLane } from '../studio-performance.mjs'
+
 const clamp = (value, low, high) => Math.min(high, Math.max(low, value))
 const endOf = note => note.tick + note.duration
-// MIDI knows a sounding note by its port, channel and key. Notes of an added
-// part name neither port nor channel.
-const keyOf = (note, channel) => [note.port ?? 0, note.channel ?? channel, note.pitch].join(' ')
 
-function byKey(tracks) {
+function keyIn({ parts }, track) {
+  const lane = parts.includes(track) ? partLane(track) : undefined
+  return note => (lane ?? sourceLane(note)) + ' ' + note.pitch
+}
+function byKey(song, notesOf = track => track.notes) {
   const keys = new Map()
-  for (const track of tracks) for (const note of track.notes) {
-    const key = keyOf(note, track.channel)
-    if (!keys.has(key)) keys.set(key, [])
-    keys.get(key).push(note)
+  for (const track of [...song.tracks, ...song.parts]) {
+    const keyOf = keyIn(song, track)
+    for (const note of notesOf(track)) {
+      const key = keyOf(note)
+      if (!keys.has(key)) keys.set(key, [])
+      keys.get(key).push(note)
+    }
   }
   return keys
+}
+// The notes of a song that sound on the same key as a note of the track.
+function onKey(song, track, note) {
+  const key = keyIn(song, track)(note)
+  return [...song.tracks, ...song.parts].flatMap(other => {
+    const keyOf = keyIn(song, other)
+    return other.notes.filter(n => n.pitch === note.pitch && keyOf(n) === key)
+  })
 }
 
 // Whether edits make two notes of one key sound at once, where one key release
 // would end both. A song can come with such notes: only the time a note newly
-// takes counts, and the one struck first must still end first, as a release says
-// only its key. Notes that move together stay as they are to each other.
-export function editOverlaps(tracks, changes, channel) {
-  const edited = new Map(changes.filter(([before]) => before))
-  const after = byKey(tracks.map(track => ({ ...track, notes: track.notes.map(note => edited.get(note) ?? note) }))
-    .concat({ channel, notes: changes.filter(([before]) => !before).map(([, note]) => note) }))
-  const origin = new Map(changes.map(([before, note]) => [note, before]))
+// takes counts, and the one struck first must still be struck and end first, as a
+// release says only its key. Notes that move together stay as they are to each other.
+export function editOverlaps(song, track, changes) {
+  const keyOf = keyIn(song, track), origin = new Map(changes.map(([before, note]) => [note, before]))
+  const edited = new Map(changes.filter(([before]) => before)), added = changes.filter(([before]) => !before).map(([, note]) => note)
+  const own = new Set([...track.notes.map(note => edited.has(note) ? edited.get(note) : note), ...added].filter(Boolean))
+  const after = byKey(song, other => other === track ? own : other.notes)
   const moves = (from, to) => [to.tick - from.tick, to.pitch - from.pitch, to.duration - from.duration]
   const together = (from, to, other) => {
     const [tick, pitch, length] = moves(from, to), [otherTick, otherPitch, otherLength] = moves(origin.get(other) ?? other, other)
     return tick === otherTick && pitch === otherPitch && length === 0 && otherLength === 0
   }
+  // A note of no length must not even touch another: which of the two a release
+  // at that tick ends would hang on the order of the file.
+  const meets = (a, b) => a.duration && b.duration ? a.tick < endOf(b) && b.tick < endOf(a) : a.tick <= endOf(b) && b.tick <= endOf(a)
   const share = (other, from, until) => from < until && other.tick < until && endOf(other) > from
-  const inTime = ([before, note]) => !before || note.tick !== before.tick || note.duration !== before.duration || note.pitch !== before.pitch
-  return changes.filter(inTime).some(([before, note]) => after.get(keyOf(note, channel)).some(other => {
-    if (other === note || other.duration === 0 || !share(other, note.tick, endOf(note)) || before && together(before, note, other)) return false
-    if (!before || keyOf(before, channel) !== keyOf(note, channel)) return true
-    return (note.tick - other.tick) * (endOf(note) - endOf(other)) <= 0
+  const inTime = ([before, note]) => note && (!before || note.tick !== before.tick || note.duration !== before.duration || note.pitch !== before.pitch)
+  return changes.filter(inTime).some(([before, note]) => after.get(keyOf(note)).some((other, place, sameKey) => {
+    if (other === note || !meets(other, note) || before && together(before, note, other)) return false
+    if (!before || keyOf(before) !== keyOf(note)) return true
+    const was = origin.get(other) ?? other
+    // Notes written twice are listed in the order of their releases.
+    const [first, second] = (before.tick - was.tick || endOf(before) - endOf(was) || sameKey.indexOf(note) - place) < 0 ? [note, other] : [other, note]
+    // At one tick the order of the file decides, which a track knows only of its own notes.
+    const swapped = (a, b, equalBefore) => a > b || a === b && !own.has(other) && !equalBefore
+    return swapped(first.tick, second.tick, before.tick === was.tick) || swapped(endOf(first), endOf(second), endOf(before) === endOf(was))
       || share(other, note.tick, Math.min(before.tick, endOf(note))) || share(other, Math.max(note.tick, endOf(before)), endOf(note))
   }))
+}
+
+// Whether a step has room for a note. A cursor on a sounding note can pass over
+// it; a later attack inside the step must stay whole.
+export function stepOccupancy(song, track, note) {
+  let occupiedUntil = note.tick
+  let laterAttack = false
+  for (const other of onKey(song, track, note)) {
+    if (other.duration <= 0) continue
+    if (other.tick <= note.tick && note.tick < endOf(other)) occupiedUntil = Math.max(occupiedUntil, endOf(other))
+    else if (note.tick < other.tick && other.tick < endOf(note)) laterAttack = true
+  }
+  if (occupiedUntil > note.tick) return { kind: 'occupied', end: occupiedUntil }
+  return { kind: laterAttack ? 'overlap' : 'free' }
+}
+
+// The note of the track that a tie would join to this one.
+export function tieTarget(song, track, first) {
+  if (!first || first.duration <= 0) return null
+  const end = endOf(first), here = onKey(song, track, first), own = new Set(track.notes)
+  const second = here.find(n => n.tick === end && n.duration > 0 && own.has(n))
+  if (!second || !Number.isSafeInteger(endOf(second))) return null
+  // An overlapping attack on this key would leave the intended release ambiguous.
+  const overlaps = n => n !== first && n !== second && n.tick < endOf(second) && (endOf(n) > first.tick || n.tick === first.tick)
+  return here.some(overlaps) ? null : second
 }
 
 // Moves, stretches or strengthens notes together. They go no further than the
@@ -59,26 +107,32 @@ export function shifted(notes, { tick = 0, pitch = 0, duration = 0, velocity = 0
 // Moves the starts of notes to the grid, in playing order. Strikes of one key
 // neither swap nor fall together: a note with another of its key in the way
 // stays, and is counted. One that would run into the next of its key ends there.
-export function quantized(tracks, notes, step, channel) {
-  const chosen = new Set(notes), keys = byKey(tracks), edited = new Map()
+export function quantized(song, track, notes, step) {
+  const chosen = new Set(notes), keys = byKey(song), keyOf = keyIn(song, track), edited = new Map()
   const now = note => edited.get(note) ?? note
   let stuck = 0
   for (const note of notes.toSorted((a, b) => a.tick - b.tick)) {
     const tick = Math.round(note.tick / step) * step
     if (tick === note.tick) continue
     const from = Math.min(tick, note.tick), until = Math.max(tick, note.tick)
-    const inTheWay = keys.get(keyOf(note, channel)).some(other => {
+    const inTheWay = keys.get(keyOf(note)).some(other => {
       const { tick: start } = now(other)
       return other !== note && (start >= from && start <= until || !chosen.has(other) && start < tick && endOf(other) > tick)
     })
     if (inTheWay) stuck++
     else edited.set(note, { ...note, tick })
   }
-  for (const lane of keys.values()) {
-    lane.sort((a, b) => now(a).tick - now(b).tick)
-    for (const [index, note] of lane.entries()) {
-      const { tick, duration } = now(note), next = lane[index + 1] && now(lane[index + 1]).tick
-      if (chosen.has(note) && next > tick && tick + duration > next) edited.set(note, { ...now(note), duration: next - tick })
+  // From the last strike of each key back. Notes that ran together before may
+  // still do so, but the one struck first must not end after the other.
+  for (const sameKey of keys.values()) {
+    let strike = { tick: Infinity, end: Infinity }, next
+    for (const note of sameKey.toSorted((a, b) => now(b).tick - now(a).tick)) {
+      const { tick } = now(note), moved = tick !== note.tick
+      if (tick < strike.tick) [strike, next] = [{ tick, end: Infinity, moved: false }, strike]
+      const until = moved || next.moved ? next.tick : next.end
+      if (chosen.has(note) && endOf(now(note)) > until) edited.set(note, { ...now(note), duration: until - tick })
+      strike.moved ||= moved
+      strike.end = Math.min(strike.end, endOf(now(note)))
     }
   }
   return { changes: [...edited], stuck }

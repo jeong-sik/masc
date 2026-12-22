@@ -59,10 +59,11 @@ type entry = (Masc_domain.message, rejection * string) result
 val message_file : config -> Masc_domain.message -> string
 
 val bind_exact :
-  config -> source:[ `Marker | `Receipt ] -> Masc_domain.message ->
-  (Masc_domain.message * Workspace_utils.write_json_commit, string) result
-(** Bind a matching legacy retry under the delivery lock. Keep the original
-    envelope, including any owner established before the interruption. *)
+  config -> recipient:Keeper_id.Keeper_name.t -> source:[ `Marker | `Receipt ] ->
+  Masc_domain.message -> (Masc_domain.message, string) result
+(** Bind a matching legacy retry under the delivery lock. Confirm the
+    committed receipt before advancing its marker. An interrupted pair
+    must complete this transition before Keeper intake. *)
 
 val restore_marker :
   config -> Masc_domain.message -> (Workspace_utils.write_json_commit, string) result

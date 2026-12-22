@@ -1174,21 +1174,21 @@ let broadcast_once_internal ?explicit_mention ?(fleet_delivery=Immediate_fleet) 
     | None -> false
   in
   let bind_route current =
-      let routing = Exact_keeper in
-      let unavailable detail = Broadcast_dependency_unavailable detail in
-      match current with
-      | Some (Committed_broadcast (m, delivery)) when needs_route current ->
-        let* () = confirm_replay_marker config m in
-        let* bound, written = Store.bind_exact config ~source:`Receipt m
-          |> Result.map_error unavailable in
-        let updated = record_mention_commit config bound written in
-        Ok (Some (Committed_broadcast (updated, {delivery with routing})))
-      | Some (Deferred_outbox (m, delivery)) when needs_route current ->
-        let* updated, written = Store.bind_exact config ~source:`Marker m
-          |> Result.map_error unavailable in
-        observe_marker_commit updated written;
-        Ok (Some (Deferred_outbox (updated, {delivery with routing})))
-      | Some (Committed_broadcast _ | Deferred_outbox _) | None -> Ok current
+    match explicit_mention, current with
+    | Some recipient, Some row when needs_route current ->
+        let source, message, delivery = match row with
+          | Committed_broadcast (m, delivery) -> `Receipt, m, delivery
+          | Deferred_outbox (m, delivery) -> `Marker, m, delivery in
+        let* updated = Store.bind_exact config ~recipient ~source message
+          |> Result.map_error (fun detail -> Broadcast_dependency_unavailable detail) in
+        let delivery = {delivery with routing = updated.routing} in
+        let result = match source with
+          | `Receipt ->
+              notify_workspace_message_mutation config updated;
+              Committed_broadcast (updated, delivery)
+          | `Marker -> Deferred_outbox (updated, delivery) in
+        Ok (Some result)
+    | _ -> Ok current
   in
   let locked_lookup () =
     let* current = read_existing () in

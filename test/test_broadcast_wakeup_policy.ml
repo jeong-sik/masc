@@ -1959,6 +1959,94 @@ let test_exact_retry_preserves_assignment ~from () =
     (count_delivery_rows ~base_path:config.Workspace.base_path ~keeper_name:"alpha" ~request_id)
 ;;
 
+let test_unrecorded_route_survives_receipt_loss ~marker () =
+  with_workspace @@ fun config ->
+  configure_mention_targets config "alpha" ["review"];
+  with_broadcast_handler config ["alpha"] @@ fun () ->
+  let request_id = Workspace_request_id.(create () |> to_string) in
+  let content = "artifact comment: @beta" and from_agent = "sender" in
+  let seq = seed_unrecorded_route config ~request_id ~from_agent ~content
+      ~state:Masc_domain.Mention_pending in
+  let recover () = Workspace_broadcast.reconcile_pending_mentions config |> Result.get_ok in
+  check int "the old pair is pending without a chosen owner" 1 (recover ()).deferred;
+  let receipt = receipt_file config request_id and path = marker_file config request_id in
+  if marker <> `Present then Sys.remove path;
+  if marker = `Conflicting then (
+    let fields = Workspace_utils.read_json config receipt |> Yojson.Safe.Util.to_assoc in
+    Workspace_utils.write_json config receipt (`Assoc (("resolved_primary_keeper", `String "beta") :: fields)));
+  let recipient = Keeper_id.Keeper_name.of_string "alpha" |> Result.get_ok in
+  let retry () = Workspace_broadcast.broadcast_once_to_keeper ~request_id ~recipient config
+      ~from_agent ~content in
+  if marker = `Conflicting then (
+    check bool "no transfer on an exact retry" true (Result.is_error (retry ()));
+    check bool "no new outbox for a disputed target" false (Sys.file_exists path))
+  else (
+    let first = with_intake_transform (fun _ -> Workspace_broadcast.Deferred Handler_unavailable)
+        retry |> committed in
+    check int "same legacy request" seq first.seq;
+    check int "alpha already accepted" 1
+      (count_delivery_rows ~base_path:config.Workspace.base_path ~keeper_name:"alpha" ~request_id);
+    Sys.remove receipt;
+    Keeper_meta_store.remove_snapshot config ~name:"alpha" |> Result.get_ok;
+    Sys.remove (keeper_toml_path config "alpha");
+    check int "the surviving marker identifies the original intake" 1 (recover ()).already_accepted;
+    let settled = Workspace_utils.read_json config receipt |> Masc_domain.message_of_yojson |> Result.get_ok in
+    check bool "recovered route and receipt" true
+      (settled.routing = Exact_keeper && settled.mention_delivery = Mention_accepted))
+;;
+
+let test_interrupted_route_mirror ~row () =
+  with_workspace @@ fun disk ->
+  let config = delivery_memory disk in
+  let backend = match config.Workspace_utils.backend with
+    | Memory backend -> backend | FileSystem _ -> fail "expected memory fixture" in
+  with_broadcast_handler config ["alpha"] @@ fun () ->
+  let request_id = Workspace_request_id.(create () |> to_string) in
+  let from_agent = "sender" and content = "@alpha route mirror" in
+  ignore (seed_unrecorded_route config ~request_id ~from_agent ~content ~state:Masc_domain.Mention_pending);
+  let recover () = Workspace_broadcast.reconcile_pending_mentions config |> Result.get_ok in
+  let deferred _ = Workspace_broadcast.Deferred Workspace_broadcast.Handler_unavailable in
+  let path =
+    match row with
+    | `Marker -> marker_file config request_id
+    | `Assigned ->
+        ignore (with_intake_transform deferred recover);
+        receipt_file config request_id
+    | `Unassigned | `Other_envelope ->
+        let original = Workspace_broadcast.For_testing.replace_on_broadcast_mention deferred in
+        Fun.protect ~finally:(fun () -> Workspace_broadcast.set_on_broadcast_mention original)
+          (fun () -> ignore (recover ()));
+        receipt_file config request_id in
+  (* Reopen the actual gap between writing the Memory key and replacing
+     its filesystem mirror. An unrelated local extension must survive. *)
+  let previous = Workspace_utils.read_json config path in
+  let message = Masc_domain.message_of_yojson previous |> Result.get_ok in
+  let route = Masc_domain.message_to_yojson {message with routing = Exact_keeper}
+      |> Yojson.Safe.Util.member "routing" in
+  let fields = List.remove_assoc "routing" (Yojson.Safe.Util.to_assoc previous) in
+  let key = Workspace_utils.key_of_path config path |> Option.get in
+  Backend.Memory.set backend key (Workspace_utils.encode_json_pretty (`Assoc (("routing", route) :: fields)) :> string)
+  |> Result.get_ok;
+  if row = `Other_envelope then
+    Workspace_utils.write_json disk path (`Assoc (("another_claim", `Bool true) :: fields));
+  let outcome = recover () in
+  let rows () = count_delivery_rows ~base_path:config.Workspace.base_path
+      ~keeper_name:"alpha" ~request_id in
+  if row = `Other_envelope then (
+    check int "a conflicting mirror forbids chat intake" 0 (rows ());
+    check bool "the unrelated extension survives" true
+      (Workspace_utils.read_json disk path |> Yojson.Safe.Util.member "another_claim" = `Bool true))
+  else (
+    check int "route commit can finish after a failed mirror" 1
+        (outcome.accepted + outcome.already_accepted);
+    check int "one published user" 1 (rows ());
+    let installed = Workspace_utils.read_json disk (receipt_file disk request_id)
+        |> Masc_domain.message_of_yojson |> Result.get_ok in
+    check bool "a disk retry sees the same terminal exact row" true
+      (installed.routing = Exact_keeper && installed.mention_delivery = Mention_accepted);
+    check bool "the local marker is retired" false (Sys.file_exists (marker_file disk request_id)))
+;;
+
 let test_exact_retry_refuses_another_owner () =
   with_workspace @@ fun config ->
   with_broadcast_handler config ["alpha"; "beta"] @@ fun () ->
@@ -2576,6 +2664,20 @@ let () =
             (test_exact_retry_preserves_assignment ~from:`Marker_only)
         ; test_case "an exact retry repairs a marker-only assignment" `Quick
             (test_exact_retry_preserves_assignment ~from:`Interrupted)
+        ; test_case "exact intake survives loss of receipt and Keeper" `Quick
+            (test_unrecorded_route_survives_receipt_loss ~marker:`Present)
+        ; test_case "an exact retry supplies the missing legacy destination" `Quick
+            (test_unrecorded_route_survives_receipt_loss ~marker:`Absent)
+        ; test_case "a disputed owner cannot recreate the marker" `Quick
+            (test_unrecorded_route_survives_receipt_loss ~marker:`Conflicting)
+        ; test_case "finish a route mirror after admission" `Quick
+            (test_interrupted_route_mirror ~row:`Assigned)
+        ; test_case "finish a route mirror before admission" `Quick
+            (test_interrupted_route_mirror ~row:`Unassigned)
+        ; test_case "finish a route mirror for an outbox-only row" `Quick
+            (test_interrupted_route_mirror ~row:`Marker)
+        ; test_case "preserve a disputed local envelope before intake" `Quick
+            (test_interrupted_route_mirror ~row:`Other_envelope)
         ; test_case "an exact retry cannot displace another owner" `Quick
             test_exact_retry_refuses_another_owner
         ; test_case "restore a missing marker with a known exact destination" `Quick

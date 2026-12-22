@@ -95,19 +95,20 @@ let with_delivery_lock config ~unavailable f =
 (* A Memory mirror may be absent, already current, or the exact predecessor
    of this transition. An unrelated local document never grants permission
    to replace it. Compare JSON objects independently of their key order. *)
-let mirror_plan ?previous path next =
+let mirror_plan ?previous ?(precedes = fun _ _ -> false) path next =
   let* local = Workspace_document_presence.local_contents path in
   match local with
   | None -> Ok `Write
   | Some raw ->
-      let* _, current = decode_document ~context:path raw
+      let* message, current = decode_document ~context:path raw
         |> Result.map_error (function Malformed detail | Incompatible detail -> detail) in
       if Yojson.Safe.equal current next then Ok `Current
-      else if Option.exists (Yojson.Safe.equal current) previous then Ok `Write
+      else if Option.exists (Yojson.Safe.equal current) previous || precedes message current
+      then Ok `Write
       else Error "local receipt disagrees with the expected transition"
 
-let repair_mirror ~previous path next =
-  let* plan = mirror_plan ~previous path next in
+let repair_mirror ?precedes ~previous path next =
+  let* plan = mirror_plan ?precedes ~previous path next in
   match plan with `Current -> Ok () | `Write -> write_json_local path next
 
 let commit_document ?previous config path json =
@@ -395,11 +396,11 @@ let settle config (message : Masc_domain.message) status =
   if current <> message || owner <> recorded then Error "pending workspace assignment changed"
   else commit_document ~previous:receipt config (message_file config message) (with_status status receipt)
 
+let with_owner owner = update_field owner_key (`String (Name.to_string owner))
+
 (* Failure after the Memory key has advanced must be repeatable. Before
    appending to chat, repair only a missing or still-unassigned mirror of
    the same request. An already verified projection requires no write. *)
-let with_owner owner = update_field owner_key (`String (Name.to_string owner))
-
 let bind config path json owner =
   let* previous = assignment json in
   match previous, config.backend with
@@ -422,12 +423,12 @@ let recorded_owner source receipt =
   | Some _ when owner = projected -> Ok owner
   | Some _ -> Error "disputed assigned Keeper"
 
-let check_destination (message : Masc_domain.message) owner =
+let exact_destination (message : Masc_domain.message) owner =
   match message.mention with
   | None -> Error "missing exact Keeper"
   | Some target ->
       let* keeper = Name.of_string target in
-      if Option.for_all ((=) keeper) owner then Ok ()
+      if Option.for_all ((=) keeper) owner then Ok keeper
       else Error "the assigned Keeper differs from the requested Keeper"
 
 let restore_marker config (message : Masc_domain.message) =
@@ -437,34 +438,83 @@ let restore_marker config (message : Masc_domain.message) =
   else
     let* owner = assignment envelope in
     let* () = match message.routing, owner with
-      | Exact_keeper, _ -> check_destination message owner
+      | Exact_keeper, _ -> Result.map ignore (exact_destination message owner)
       | (Resolve_mentions _ | Routing_unrecorded), Some _ -> Ok ()
       | (Resolve_mentions _ | Routing_unrecorded), None ->
           Error "no recorded Keeper for the lost outbox marker" in
     create_document config (file config message.request_id) envelope
 
-let bind_exact config ~source (message : Masc_domain.message) =
-  let request_id = message.request_id in
-  let* path, current, previous, owner = match source with
-    | `Marker ->
-        let* row = read_outbox_document config ~request_id in
-        let* marker, envelope = Option.to_result ~none:"missing pending mention" row in
-        let+ owner = assignment envelope in
-        file config request_id, marker, envelope, owner
-    | `Receipt ->
-        let* _, marker, committed, receipt = read_pair config ~request_id in
-        let+ owner = recorded_owner marker receipt in
-        message_file config committed, committed, receipt, owner in
-  if current <> message || current.routing <> Routing_unrecorded
-     || current.mention_delivery <> Mention_pending || current.sender_origin <> None
-  then Error "expected the same unrouted pending message"
-  else
-    let* () = check_destination message owner in
+let require_mirror {mirror_error} =
+  match mirror_error with None -> Ok () | Some detail -> Error detail
+
+module Exact = struct
+  let with_route (message : Masc_domain.message) envelope =
     let bound = {message with routing = Exact_keeper} in
     let routing = Yojson.Safe.Util.member "routing" (Masc_domain.message_to_yojson bound) in
-    let envelope = match owner with None -> previous | Some name -> with_owner name previous in
-    let+ written = commit_document ~previous config path (update_field "routing" routing envelope) in
-    bound, written
+    update_field "routing" routing envelope
+
+  (* A storage interruption can leave the Memory key ahead of its file
+     by a route, an assignment, or both. Allow only those field changes,
+     including on old records that omitted the routing field entirely. *)
+  let confirm config path (message : Masc_domain.message) json =
+    match config.backend with
+    | FileSystem _ -> Ok ()
+    | Memory _ ->
+        let previous = without_owner json in
+        let precedes (local : Masc_domain.message) fields =
+          message.routing = Exact_keeper && local.routing = Routing_unrecorded
+          && local.sender_origin = None && local.mention_delivery = Mention_pending
+          && let advanced = with_route local fields in
+             Yojson.Safe.equal advanced json || Yojson.Safe.equal advanced previous in
+        repair_mirror ~precedes ~previous path json
+
+  let advance config path ~owner (message, envelope) =
+    let* () = confirm config path message envelope in
+    let* recorded = assignment envelope in
+    if message.routing = Exact_keeper && recorded = owner then Ok envelope
+    else
+      let assigned = match owner with None -> envelope | Some name -> with_owner name envelope in
+      let next = with_route message assigned in
+      let* written = commit_document ~previous:envelope config path next in
+      let+ () = require_mirror written in
+      next
+
+  (* [same_submission] permits exactly one intermediate state: a legacy
+     marker with its new exact receipt. The reverse order is inadmissible
+     even if the process stops between the two mirror publications. *)
+  let pair config ~owner ((message : Masc_domain.message), _ as receipt) marker =
+    let* committed = advance config (message_file config message) ~owner receipt in
+    let path = file config message.request_id in
+    match marker with
+    | Some pending -> Result.map ignore (advance config path ~owner pending)
+    | None -> Result.bind (create_document config path committed) require_mirror
+end
+
+let bind_exact config ~recipient ~source (message : Masc_domain.message) =
+  let request_id = message.request_id in
+  let changed = Error "expected the same unrouted pending message" in
+  if message.routing <> Routing_unrecorded || message.mention_delivery <> Mention_pending
+     || message.sender_origin <> None || message.mention <> Some (Name.to_string recipient)
+  then changed
+  else
+    let* marker = read_outbox_document config ~request_id in
+    let* () = match marker with Some (row, _) when row <> message -> changed | _ -> Ok () in
+    let* () = match source, marker with
+      | `Marker, None -> changed
+      | `Marker, Some ((_, envelope) as pending) ->
+          let* owner = assignment envelope in
+          let* _ = exact_destination message owner in
+          Result.map ignore (Exact.advance config (file config request_id) ~owner pending)
+      | `Receipt, _ ->
+          let* ((current, fields) as receipt) = read_receipt config (message_file config message) in
+          if current <> message then changed
+          else
+            let* owner = match marker with
+              | None -> assignment fields
+              | Some (_, source) -> recorded_owner source fields in
+            let* _ = exact_destination message owner in
+            Exact.pair config ~owner receipt marker in
+    Ok {message with routing = Exact_keeper}
 
 let pending_owner config ~request_id =
   let* _ = Workspace_request_id.of_string request_id in
@@ -480,15 +530,17 @@ let pending_owner config ~request_id =
   in
   if committed.mention_delivery <> Mention_pending || marker.mention_delivery <> Mention_pending
   then Error "expected pending mention"
-  else
-    let* () = match committed.routing with
-      | Exact_keeper -> check_destination committed owner
-      | Resolve_mentions _ | Routing_unrecorded -> Ok () in
-    match owner with
-    | None -> Ok (committed, `Assign assign)
-    | Some name ->
-        let+ () = assign name in
-        committed, `Assigned name
+  else match committed.routing with
+    | Exact_keeper ->
+        let* keeper = exact_destination committed owner in
+        let+ () = Exact.pair config ~owner (committed, receipt) (Some (marker, source)) in
+        committed, `Assigned keeper
+    | Resolve_mentions _ | Routing_unrecorded ->
+        match owner with
+        | None -> Ok (committed, `Assign assign)
+        | Some name ->
+            let+ () = assign name in
+            committed, `Assigned name
 
 let remove_settled config (message : Masc_domain.message) =
   let path = message_file config message in

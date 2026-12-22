@@ -343,13 +343,9 @@ let resolve_delivery ~config ~(delivery : Workspace_broadcast.broadcast_delivery
   match delivery.mention_delivery, delivery.routing with
   | Pending, _ ->
       let* pending = Workspace_mention_intake.pending config delivery |> Result.map_error unavailable in
-      (match pending, delivery.routing with
-       | Assigned keeper, _ -> selected keeper
-       | Unassigned _, Exact_keeper ->
-           (match Keeper_id.Keeper_name.of_string target with
-            | Ok keeper -> selected keeper
-            | Error _ -> Ok (`Target None))
-       | Unassigned assign, (Resolve_mentions _ | Routing_unrecorded) ->
+      (match pending with
+       | Assigned keeper -> selected keeper
+       | Unassigned assign ->
            let* current = resolve () in
            match current with
            | None -> Ok (`Target None)

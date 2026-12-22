@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<7e0aedebbce2a9d361addc0a911d929b>>
+ * @generated SignedSource<<366932e6e437454e16afb609603f141a>>
  * @lightSyntaxTransform
  */
 
@@ -15,7 +15,7 @@ export type ReposReadsRepositoriesQuery$data = {
     readonly autoSync: boolean;
     readonly errorMessage: string | null | undefined;
     readonly name: string;
-    readonly repoId: string;
+    readonly repositoryId: string;
     readonly resolvedLocalPath: string;
     readonly status: RepositoryStatus;
     readonly syncInterval: number;
@@ -38,10 +38,10 @@ var v0 = [
     "plural": true,
     "selections": [
       {
-        "alias": "repoId",
+        "alias": null,
         "args": null,
         "kind": "ScalarField",
-        "name": "id",
+        "name": "repositoryId",
         "storageKey": null
       },
       {
@@ -115,16 +115,16 @@ return {
     "selections": (v0/*:: as any*/)
   },
   "params": {
-    "cacheID": "a91b7f99629ae9ff8a16796ae3777c8d",
+    "cacheID": "813fb9b9e1b4b803945ae9ce2c375d7b",
     "id": null,
     "metadata": {},
     "name": "ReposReadsRepositoriesQuery",
     "operationKind": "query",
-    "text": "query ReposReadsRepositoriesQuery {\n  repositories {\n    repoId: id\n    name\n    resolvedLocalPath\n    status\n    errorMessage\n    autoSync\n    syncInterval\n    updatedAt\n  }\n}\n"
+    "text": "query ReposReadsRepositoriesQuery {\n  repositories {\n    repositoryId\n    name\n    resolvedLocalPath\n    status\n    errorMessage\n    autoSync\n    syncInterval\n    updatedAt\n  }\n}\n"
   }
 };
 })();
 
-(node as any).hash = "dc8e824bbc5eba1c0bdfd833f3ef3c21";
+(node as any).hash = "3192511373de498b9c533f7e2a7d7851";
 
 export default node;

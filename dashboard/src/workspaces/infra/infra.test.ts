@@ -885,7 +885,7 @@ describe('workspaces/infra', () => {
       const url = String(input)
       if (isReposGql(url)) {
         return gqlReposResponse([{
-          repoId: 'repo-masc',
+          repositoryId: 'repo-masc',
           name: 'masc',
           resolvedLocalPath: '/workspace/masc',
           status: 'ACTIVE',
@@ -940,7 +940,7 @@ describe('workspaces/infra', () => {
       seenUrls.push(url)
       if (isReposGql(url)) {
         return gqlReposResponse([{
-          repoId: 'repo-masc',
+          repositoryId: 'repo-masc',
           name: 'masc',
           resolvedLocalPath: '/workspace/masc',
           status: 'ACTIVE',
@@ -1361,7 +1361,7 @@ describe('workspaces/infra', () => {
       const url = String(input)
       if (isReposGql(url)) {
         return gqlReposResponse([{
-          repoId: 'repo-masc',
+          repositoryId: 'repo-masc',
           name: 'masc',
           resolvedLocalPath: '/workspace/masc',
           status: 'ACTIVE',
@@ -1401,7 +1401,7 @@ describe('workspaces/infra', () => {
       const url = String(input)
       if (isReposGql(url)) {
         return gqlReposResponse([{
-          repoId: 'repo-masc',
+          repositoryId: 'repo-masc',
           name: 'masc',
           resolvedLocalPath: '/workspace/masc',
           status: 'ACTIVE',
@@ -1472,7 +1472,7 @@ describe('workspaces/infra', () => {
     // Reject malformed null or missing-id/name rows in Query.repositories instead of silently filtering to 0
     for (const badRepos of [
       [null],
-      [{ repoId: 'repo-only-id', name: null }],
+      [{ repositoryId: 'repo-only-id', name: null }],
     ]) {
       globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
         const url = String(input)
@@ -1498,7 +1498,7 @@ describe('workspaces/infra', () => {
       seenUrls.push(url)
       if (isReposGql(url)) {
         return gqlReposResponse([{
-          repoId: 'repo-1',
+          repositoryId: 'repo-1',
           name: 'masc',
           resolvedLocalPath: '/ws/masc',
           status: 'ACTIVE',
@@ -1655,7 +1655,7 @@ describe('workspaces/infra', () => {
       }
       if (isReposGql(url)) {
         return gqlReposResponse(repos.map((r) => ({
-          repoId: r.id,
+          repositoryId: r.id,
           name: r.name,
           resolvedLocalPath: r.local_path,
           status: r.status.toUpperCase(),

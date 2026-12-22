@@ -46,7 +46,7 @@ import type { InfraRepository, RepoActivityChange, RepoActivityData } from './ty
 const reposReadsRepositoriesQuery = graphql`
   query ReposReadsRepositoriesQuery {
     repositories {
-      repoId: id
+      repositoryId
       name
       resolvedLocalPath
       status
@@ -196,10 +196,10 @@ function mapRelayRepositories(
     if (row === null || typeof row !== 'object') {
       throw new Error(`${where}: 예상된 객체가 아닙니다.`)
     }
-    const id = typeof row.repoId === 'string' ? row.repoId.trim() : ''
+    const id = typeof row.repositoryId === 'string' ? row.repositoryId.trim() : ''
     const name = typeof row.name === 'string' ? row.name.trim() : ''
     if (id === '' || name === '') {
-      throw new Error(`${where}: "id"와 "name" 필드는 비어 있을 수 없습니다.`)
+      throw new Error(`${where}: "repositoryId"와 "name" 필드는 비어 있을 수 없습니다.`)
     }
     return {
       id,

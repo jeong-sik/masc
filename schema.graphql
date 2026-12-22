@@ -6675,6 +6675,7 @@ type Query {
 
 type Repository {
   id: String!
+  repositoryId: String!
   name: String!
   url: String!
   codebase: String

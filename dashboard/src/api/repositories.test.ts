@@ -68,7 +68,7 @@ describe('repositories API', () => {
       data: {
         repositories: [
           {
-            repoId: 'masc',
+            repositoryId: 'masc',
             name: 'masc',
             url: 'https://github.com/jeong-sik/masc',
             codebase: 'github.com/jeong-sik/masc',
@@ -80,7 +80,7 @@ describe('repositories API', () => {
             updatedAt: 1_700_000_000,
           },
           {
-            repoId: 'broken',
+            repositoryId: 'broken',
             name: 'broken',
             url: '/srv/broken',
             codebase: null,

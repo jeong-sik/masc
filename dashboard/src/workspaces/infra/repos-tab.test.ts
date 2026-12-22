@@ -22,7 +22,7 @@ const NOW_SEC = Math.floor(Date.now() / 1000)
 const DAY_SEC = 86_400
 
 const repoRow = (id: string, over: Record<string, unknown> = {}) => ({
-  repoId: id,
+  repositoryId: id,
   name: id,
   resolvedLocalPath: `/workspace/${id}`,
   status: 'ACTIVE',

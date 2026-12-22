@@ -70,26 +70,42 @@ let document ~content blocks =
    this Keeper with its recorded size and media type. *)
 let media ~base_path ~keeper (row : Chat.chat_message) =
   let store = lazy (Attachment_store.create ~base_path) in
-  (* A sidecar may outlive its blob. A zero-length range checks the regular
-     file and its size without loading the attachment into the page. *)
-  let blob_present store ~id =
-    match Attachment_store.get_byte_range store ~id ~start:0 ~length:0 with
-    | Ok (Some _) -> true
-    | Ok None | Error _ -> false
-  in
+  (* Use the redacted name from the accepted message. A failed read never
+     authorizes a download or discloses a path, reference or raw error. *)
   let entry ~id ~name ~mime_type ~size =
     if not (Result.is_ok (Attachment_store.parse_id id)) then None
     else
       let store = Lazy.force store in
+      let unavailable status =
+        Some (id, Error (`Assoc ["name", `String name; "status", `String status]))
+      in
+      let failed stage (error : Attachment_store.get_error) =
+        let category =
+          match error with
+          | Invalid_id _ -> "invalid_id"
+          | Integrity_mismatch _ -> "integrity_mismatch"
+          | Corrupt_metadata _ -> "corrupt_metadata"
+          | Read_failed _ -> "read_failed"
+        in
+        Log.Keeper.warn "activity attachment unavailable keeper=%s stage=%s cause=%s"
+          keeper stage category;
+        unavailable "read_failed"
+      in
       match Attachment_store.can_keeper_read store ~keeper ~id_or_sha256:id with
-      | Error _ | Ok false -> None
+      | Error error -> failed "access" error
+      | Ok false -> unavailable "unavailable"
       | Ok true ->
-        (match Attachment_store.get_meta store ~id with
-         | Ok (Some meta) when meta.bytes = size && String.equal meta.mime_type mime_type
-                               && blob_present store ~id ->
-           Some (id, `Assoc [
-             "id", `String id; "name", `String name; "media_type", `String mime_type; "bytes", `Int size ])
-         | Ok (Some _ | None) | Error _ -> None)
+        match Attachment_store.get_meta store ~id with
+        | Error error -> failed "metadata" error
+        | Ok (Some meta) when meta.bytes = size && String.equal meta.mime_type mime_type ->
+          (* A zero-length range checks the blob without loading its bytes. *)
+          (match Attachment_store.get_byte_range store ~id ~start:0 ~length:0 with
+           | Error error -> failed "blob" error
+           | Ok None -> unavailable "unavailable"
+           | Ok (Some _) ->
+             Some (id, Ok (`Assoc [
+               "id", `String id; "name", `String name; "media_type", `String mime_type; "bytes", `Int size ])))
+        | Ok (Some _ | None) -> unavailable "unavailable"
   in
   let uploaded = Option.value row.attachments ~default:[]
     |> List.filter_map (fun (att : Chat.attachment) ->
@@ -107,7 +123,12 @@ let media ~base_path ~keeper (row : Chat.chat_message) =
     | (id, _) :: rest when List.mem id seen -> unique seen rest
     | (id, value) :: rest -> value :: unique (id :: seen) rest
   in
-  match unique [] (uploaded @ posted) with [] -> [] | files -> ["media", `List files]
+  let available, unavailable =
+    List.partition_map (function Ok file -> Either.Left file | Error issue -> Either.Right issue)
+      (unique [] (uploaded @ posted))
+  in
+  let field key = function [] -> [] | entries -> [ key, `List entries ] in
+  field "media" available @ field "unavailable_media" unavailable
 ;;
 
 let same_surface ~message_id expected actual =

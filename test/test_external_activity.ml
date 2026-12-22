@@ -891,10 +891,37 @@ let slack_inbound_files () =
   check (list string) "only the matching Slack message gets a link" ["reverse"; "reply"; "root"] (linked ());
   let blob = List.fold_left Filename.concat (Attachment_store.root_dir store)
       ["blobs"; String.sub meta.sha256 0 2; meta.sha256] in
+  let unavailable label expected =
+    let open Yojson.Safe.Util in
+    let rows = entries (External_activity_message.enrich_page ~base_path page) in
+    let missing = List.filter_map (fun row ->
+      let message = member "message" row in
+      match member "unavailable_media" message with
+      | `Null -> None
+      | files ->
+        check (list string) "only the redacted name and a public status"
+          [ "name"; "status" ]
+          (to_list files |> List.hd |> to_assoc |> List.map fst |> List.sort String.compare);
+        check (list (pair string string)) label [ "notes.txt", expected ]
+          (to_list files |> List.map (fun entry -> field "name" entry, field "status" entry));
+        check bool "no reference, hash, path or diagnostic" false
+          (List.exists (String_util.contains_substring (Yojson.Safe.to_string files))
+             [meta.id; meta.sha256; base_path; "not-json"]);
+        Some (field "text" message)) rows in
+    check (list string) "unavailable only for the accepted origin"
+      ["reverse"; "reply"; "root"] missing
+  in
   Unix.truncate blob 1;
   check (list string) "a short blob loses its link" [] (linked ());
+  unavailable "failure reading the byte range" "read_failed";
   Unix.unlink blob;
-  check (list string) "the sidecar alone gives no link" [] (linked ())
+  check (list string) "the sidecar alone gives no link" [] (linked ());
+  unavailable "the file is unavailable" "unavailable";
+  let sidecar = List.fold_left Filename.concat (Attachment_store.root_dir store)
+      ["meta"; String.sub meta.sha256 0 2; meta.sha256 ^ ".json"] in
+  Out_channel.with_open_bin sidecar (fun channel -> output_string channel "not-json");
+  check (list string) "a broken permission read gives no link" [] (linked ());
+  unavailable "store failures are visible without detail" "read_failed"
 
 (* A reply shows the answer its operation wrote for the turn the channel
    received; a post shows the row it wrote and the files it sent. *)

@@ -859,6 +859,12 @@ let test_slack_native_figures_use_the_chat_codec () =
   let hidden = Yojson.Safe.from_string
     {|{"type":"actions","elements":[{"type":"button","action_id":"do-it","value":"secret",
        "text":{"type":"plain_text","text":"보기"}}]}|} in
+  let raw text = `Assoc ["type", `String "raw_text"; "text", `String text] in
+  let sensitive =
+    `Assoc ["type", `String "table";
+            "rows", `List [`List [raw "key"]; `List [raw ("ghp_" ^ String.make 36 'a')]]] in
+  Alcotest.(check string) "redact before escaping table punctuation"
+    "| key |\n| --- |\n| \\[REDACTED\\] |" (Slack_block_text.document [sensitive]);
   let source = Slack_block_text.document [chart;table;captioned;hidden] in
   match B.parse_text_to_blocks source with
   | [ B.Chart { labels = Some ["Jan"; "Feb"]; series = [{values=[first; second];_}];

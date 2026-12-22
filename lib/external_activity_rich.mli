@@ -16,7 +16,9 @@ val media :
   base_path:string -> keeper:string -> Keeper_chat_store.chat_message ->
   (string * Yojson.Safe.t) list
 (** Canonical store references from actual files. Markdown and provider
-    addresses never authorize attachment reads. *)
+    addresses never authorize attachment reads. [unavailable_media]
+    contains only the redacted names recorded on the message and public
+    status codes. It cannot be used to fetch an attachment. *)
 
 val origin_matches :
   Keeper_external_attention.item -> Keeper_chat_store.chat_message -> bool

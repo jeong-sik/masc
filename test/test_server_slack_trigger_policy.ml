@@ -1549,7 +1549,7 @@ let test_ambient_mentions_read_by_names_seen_before () =
        (Gw.Message_create
           { channel_id = "C123"; thread_ts = None; user_id = "U123"
           ; user_name = Some "operator"; text = "<@U999> <!subteam^S999> <@U111>"
-          ; ts = "1710000011.000001"; parent_user_id = None
+          ; figures = []; ts = "1710000011.000001"; parent_user_id = None
           ; mentioned_user_ids = [ "U999"; "U111" ]; mentions_bot = false; bot_id = None
           ; files = []; conversation = None; team_id = None; sender_team_id = None
           ; context_entities = [] }));

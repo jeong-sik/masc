@@ -125,6 +125,7 @@ let cell item =
   | Some _ | None -> None
 
 let escape_cell value =
+  let value = Secret_patterns.redact_text value in
   let out = Buffer.create (String.length value) in
   String.iter (function
     | '\n' | '\r' -> Buffer.add_char out ' '

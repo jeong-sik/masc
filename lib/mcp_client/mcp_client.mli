@@ -271,7 +271,9 @@ val offers : t -> Mcp_client_offer.features
 
 val list_resources : post:post -> t -> (Mcp_client_offer.resource list, error) result
 (** Every page of [resources/list] under one deadline. A row that does not
-    read refuses the whole answer as [Malformed]. *)
+    read refuses the whole answer as [Malformed]. Resource, prompt and
+    tool listings all pass cursors through unchanged, including repeated
+    and empty strings. *)
 
 val read_resource :
   post:post -> t -> uri:string -> (Mcp_client_offer.contents list, error) result

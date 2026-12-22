@@ -694,6 +694,42 @@ let complete_result t ~method_ result =
   | Modern, None | (Legacy | Modern), Some _ ->
     Error (malformed (method_ ^ " did not return a complete result"))
 
+let fresh_id t = Atomic.fetch_and_add t.request_ids.next 1
+
+let ask ~post ~deadline ?id t ~method_ ~params =
+  let id = match id with Some id -> id | None -> fresh_id t in
+  let* _, result =
+    rpc ~deadline ~extra_headers:[] ~post t ~include_protocol_version:true ~id ~method_ ~params
+  in
+  let* () = check_deadline deadline in
+  let* () = complete_result t ~method_ result in
+  Ok result
+
+let rows_of ~method_ ~key result =
+  let* rows = unique_member key result in
+  match rows with
+  | Some (`List rows) -> Ok rows
+  | Some _ | None -> Error (malformed (Printf.sprintf "%s carries no %s list" method_ key))
+
+(* Cursors are opaque. Only an absent or null cursor ends a listing.
+   All pages, including decoding and ordering the last one, share a deadline. *)
+let list_pages ~post ~deadline t ~method_ ~key ~next_id ~append =
+  let rec pages params acc =
+    let* id = next_id () in
+    let* result = ask ~post ~deadline ~id t ~method_ ~params in
+    let* rows = rows_of ~method_ ~key result in
+    let* next = unique_member "nextCursor" result in
+    let* acc = append acc rows in
+    match next with
+    | None | Some `Null ->
+      let ordered = List.rev acc in
+      let* () = check_deadline deadline in
+      Ok ordered
+    | Some (`String next) -> pages (`Assoc [ "cursor", `String next ]) acc
+    | Some _ -> Error (malformed (method_ ^ " returned a non-string cursor"))
+  in
+  pages (`Assoc []) []
+
 let catalog_with_deadline ~post ~deadline t =
   let generation = Atomic.get t.tools in
   let current () =
@@ -702,43 +738,27 @@ let catalog_with_deadline ~post ~deadline t =
   in
   (* tools/call carries only a name. Count names before filtering out app-only
      and malformed entries, including earlier pages of this enumeration. *)
-  let names = Hashtbl.create 32 in
+  let names = Hashtbl.create ~random:true 32 in
   let observe = function
     | `Assoc fields ->
         List.iter (function
           | "name", `String name -> Hashtbl.replace names name (not (Hashtbl.mem names name))
           | _ -> ()) fields
     | _ -> () in
-  let rec pages cursor acc =
+  let next_id () =
     let* () = current () in
-    let params =
-      match cursor with
-      | None -> `Assoc []
-      | Some cursor -> `Assoc [ "cursor", `String cursor ]
-    in
-    let* _, result =
-      let id = next_request_id t.request_ids ~slot:t.request_ids.list_used ~primary:2 in
-      rpc ~deadline ~extra_headers:[] ~post t ~include_protocol_version:true ~id ~method_:"tools/list"
-        ~params
-    in
-    let* () = check_deadline deadline in
-    let* () = complete_result t ~method_:"tools/list" result in
-    let* rows =
-      let* tools = unique_member "tools" result in
-      match tools with
-      | Some (`List rows) -> Ok rows
-      | Some _ | None -> Error (malformed "the answer carries no tools list")
-    in
-    List.iter observe rows;
-    let acc = List.rev_append (List.filter_map (tool_of_json ~era:t.era) rows) acc in
-    let* next = unique_member "nextCursor" result in
-    match next with
-    | None | Some `Null -> Ok (List.rev acc)
-    | Some (`String next) ->
-      pages (Some next) acc
-    | Some _ -> Error (malformed "tools/list returned a non-string cursor")
+    Ok (next_request_id t.request_ids ~slot:t.request_ids.list_used ~primary:2)
   in
-  let* candidates = pages None [] in
+  let append acc rows =
+    Ok (List.fold_left (fun acc row ->
+      observe row;
+      match tool_of_json ~era:t.era row with
+      | Some entry -> entry :: acc
+      | None -> acc) acc rows)
+  in
+  let* candidates =
+    list_pages ~post ~deadline t ~method_:"tools/list" ~key:"tools" ~next_id ~append
+  in
   let by_name = Hashtbl.create ~random:true (List.length candidates) in
   let ordered =
     List.filter_map (fun ((tool, _) as entry) ->
@@ -757,64 +777,31 @@ let list_tools ~post t =
 
 let offers t = t.offers
 
-let ask ~post ~deadline t ~method_ ~params =
-  let id = Atomic.fetch_and_add t.request_ids.next 1 in
-  let* _, result =
-    rpc ~deadline ~extra_headers:[] ~post t ~include_protocol_version:true ~id ~method_ ~params
-  in
-  let* () = check_deadline deadline in
-  let* () = complete_result t ~method_ result in
-  Ok result
+(* Dropping a resource or prompt would expose a partial answer as complete. *)
+let read_rows_rev ~method_ ~read acc rows =
+  Mcp_client_offer.read_rows_rev ~read acc rows
+  |> Result.map_error (fun detail -> malformed (Printf.sprintf "%s: %s" method_ detail))
 
-(* Every row is read, or the answer is refused naming the method: a list
-   with a row left out would look complete to the Keeper reading it. *)
-let rows_of ~method_ ~key ~read result =
-  let* rows = unique_member key result in
-  match rows with
-  | Some (`List rows) ->
-    List.fold_right
-      (fun row acc ->
-        let* acc = acc in
-        match read row with
-        | Ok value -> Ok (value :: acc)
-        | Error detail -> Error (malformed (Printf.sprintf "%s: %s" method_ detail)))
-      rows (Ok [])
-  | Some _ | None -> Error (malformed (Printf.sprintf "%s carries no %s list" method_ key))
-
-(* Every page, under one operation deadline: a server that keeps handing out
-   cursors cannot hold the caller past it. *)
-let list_pages ~post t ~method_ ~key ~read =
-  let deadline = operation_deadline post in
-  let rec pages cursor acc =
-    let params =
-      match cursor with
-      | None -> `Assoc []
-      | Some cursor -> `Assoc [ "cursor", `String cursor ]
-    in
-    let* result = ask ~post ~deadline t ~method_ ~params in
-    let* rows = rows_of ~method_ ~key ~read result in
-    let acc = List.rev_append rows acc in
-    let* next = unique_member "nextCursor" result in
-    match next with
-    | None | Some `Null -> Ok (List.rev acc)
-    | Some (`String next) -> pages (Some next) acc
-    | Some _ -> Error (malformed (method_ ^ " returned a non-string cursor"))
-  in
-  pages None []
+let list_offers ~post t ~method_ ~key ~read =
+  list_pages ~post ~deadline:(operation_deadline post) t ~method_ ~key
+    ~next_id:(fun () -> Ok (fresh_id t)) ~append:(read_rows_rev ~method_ ~read)
 
 let list_resources ~post t =
-  list_pages ~post t ~method_:"resources/list" ~key:"resources"
+  list_offers ~post t ~method_:"resources/list" ~key:"resources"
     ~read:Mcp_client_offer.resource_of_json
 
 let read_resource ~post t ~uri =
   let method_ = "resources/read" in
-  let* result =
-    ask ~post ~deadline:(operation_deadline post) t ~method_ ~params:(`Assoc [ "uri", `String uri ])
-  in
-  rows_of ~method_ ~key:"contents" ~read:Mcp_client_offer.contents_of_json result
+  let deadline = operation_deadline post in
+  let* result = ask ~post ~deadline t ~method_ ~params:(`Assoc [ "uri", `String uri ]) in
+  let* rows = rows_of ~method_ ~key:"contents" result in
+  let* rev = read_rows_rev ~method_ ~read:Mcp_client_offer.contents_of_json [] rows in
+  let contents = List.rev rev in
+  let* () = check_deadline deadline in
+  Ok contents
 
 let list_prompts ~post t =
-  list_pages ~post t ~method_:"prompts/list" ~key:"prompts" ~read:Mcp_client_offer.prompt_of_json
+  list_offers ~post t ~method_:"prompts/list" ~key:"prompts" ~read:Mcp_client_offer.prompt_of_json
 
 let get_prompt ~post t ~name ~arguments =
   let method_ = "prompts/get" in

@@ -344,34 +344,74 @@ let with_fixture_sequence
     (fun () -> f path)
 ;;
 
-let runtime_toml ?(tools_support = true) ?(reasoning_effort = None)
-    ?(model_id = "claude") cli_path =
-  let inference =
-    match reasoning_effort with
-    | None -> ""
-    | Some effort -> Printf.sprintf "reasoning-effort = %S\n"
-        (Llm_provider.Reasoning_effort.to_string effort) in
+(* The model half of the fixture's runtime id: a step's effort is part of it. *)
+let claude_model_id ?(model = "claude-fixture") reasoning_effort =
+  match reasoning_effort with
+  | None -> model
+  | Some effort -> model ^ "-" ^ Llm_provider.Reasoning_effort.to_string effort
+;;
+
+(* Only a [models] table can turn a client's tools off or name an effort the
+   client has no flag for. *)
+let model_table_toml ~tools_support ~reasoning_effort ~model =
+  let model_id = claude_model_id ~model reasoning_effort in
   Printf.sprintf
-    "[providers.claude]\n\
-     protocol = \"claude-code\"\n\
-     command = %S\n\
-     \n\
-     [models.%s]\n\
-     api-name = \"claude-fixture\"\n\
-     max-context = 200000\n\
-     tools-support = %b\n\
-     %s\
-     \n\
-     [claude.%s]\n\
-     \n\
-     [runtime]\n\
-     default = %S\n"
-    cli_path
+    {|[models.%s]
+api-name = %S
+max-context = 200000
+tools-support = %b
+%s[claude.%s]
+[runtime]
+default = %S
+|}
     model_id
+    model
     tools_support
-    inference
+    (match reasoning_effort with
+     | None -> ""
+     | Some effort ->
+       Printf.sprintf "reasoning-effort = %S\n"
+         (Llm_provider.Reasoning_effort.to_string effort))
     model_id
     ("claude." ^ model_id)
+;;
+
+let order_toml ~reasoning_effort ~model =
+  Printf.sprintf
+    {|[runtime]
+default = "main"
+[runtime.orders.main]
+steps = [{ service = "claude-code", model = %S%s }]
+[runtime.services.claude-code.models.%s]
+max-context = 200000
+%s|}
+    model
+    (match reasoning_effort with
+     | None -> ""
+     | Some effort ->
+       Printf.sprintf ", effort = %S" (Llm_provider.Reasoning_effort.to_string effort))
+    model
+    (match reasoning_effort with
+     | Some Llm_provider.Reasoning_effort.None_ ->
+       (* A step turns thinking off only for a model that says it takes that. *)
+       Printf.sprintf
+         {|[runtime.services.claude-code.models.%s.capabilities]
+accepted-reasoning-efforts = ["none", "low", "medium", "high", "xhigh", "max"]
+|}
+         model
+     | None | Some (Minimal | Low | Medium | High | XHigh | Max | Ultra) -> "")
+;;
+
+let runtime_toml ?(tools_support = true)
+    ?(reasoning_effort : Llm_provider.Reasoning_effort.t option = None)
+    ?(model = "claude-fixture") cli_path =
+  Printf.sprintf "[providers.claude]\nprotocol = \"claude-code\"\ncommand = %S\n" cli_path
+  ^
+  match tools_support, reasoning_effort with
+  | false, (None | Some _) | true, Some (Minimal | Ultra) ->
+    model_table_toml ~tools_support ~reasoning_effort ~model
+  | true, (None | Some (None_ | Low | Medium | High | XHigh | Max)) ->
+    order_toml ~reasoning_effort ~model
 ;;
 
 let with_runtime_config ?tools_support ?reasoning_effort cli_path f =
@@ -487,7 +527,7 @@ let run_keeper_turn ?(tools = []) ?(tools_support = true) ?(initial_messages = [
                       Result.map
                         (fun selected -> selected.Keeper_turn_driver.run_result)
                         (Keeper_turn_driver.run_named ~input_source ~walk_owner:Masc.Keeper_turn_driver.One_shot_walk
-                           ~runtime_id:"claude.claude"
+                           ~runtime_id:(Runtime.get_default_route ())
                            ~keeper_name:"claude-fixture"
                            ~base_path ~media_store:(Tool_blob_media_store.of_base_path ~base_path)
                            ~goal
@@ -1444,7 +1484,7 @@ let test_keeper_distinguishes_native_and_masc_tool_provenance () =
                   native_starts);
              check bool "only the built-in reaches Skill native action observer" true
                (match List.rev !native_actions with
-                | [ ( "claude.claude"
+                | [ ( "claude.claude-fixture"
                     , 1
                     , Runtime_native_tools.Call_id "native-call-1"
                     , "Bash" ) ] -> true
@@ -2855,7 +2895,7 @@ let test_blank_completion_completes_and_keeps_session () =
           | Store.Settled {session_id; turn_id = "blank"} -> session_id
           | _ -> fail "blank response was misclassified as protocol recovery" in
         match Store.plan_claim ~expected:(Some binding) ~client_kind:Claude_code
-                ~runtime_id:"claude.claude" with
+                ~runtime_id:"claude.claude-fixture" with
         | Ok {previous_settlement = Some previous; _} ->
             check string "next turn resumes the completed session"
               settled_session previous.session_id
@@ -2886,6 +2926,9 @@ let test_selected_claude_inference_survives_catalog_reload
     (Llm_provider.Catalog_snapshot.publish previous_catalog);
     cleanup_tree base_path) @@ fun () ->
   let marker = Filename.concat base_path "selected-argv.jsonl" in
+  let selected_id = "claude." ^ claude_model_id selected in
+  let replacement_model = if remove_runtime then "replacement" else "claude-fixture" in
+  let replacement_id = "claude." ^ claude_model_id ~model:replacement_model replacement in
   let install_http_catalog () =
     let source = Printf.sprintf {|[[models]]
 model_id = "claude-fixture"
@@ -2906,18 +2949,19 @@ accepted_reasoning_efforts = [%s]
     (fun cli_path ->
       let replacement_path = Filename.concat base_path "replacement.toml" in
       Out_channel.with_open_bin replacement_path (fun out -> output_string out
-        (runtime_toml ~reasoning_effort:replacement
-           ~model_id:(if remove_runtime then "replacement" else "claude") cli_path));
+        (runtime_toml ~reasoning_effort:replacement ~model:replacement_model cli_path));
       let attempts = ref 0 in
       let on_runtime_attempt (attempt : Keeper_turn_driver.runtime_attempt) =
         incr attempts;
-        check string "the callback follows selection of this runtime" "claude.claude" attempt.runtime_id;
+        check string "the callback follows selection of this runtime" selected_id attempt.runtime_id;
         Runtime.init_default ~config_path:replacement_path |> require_ok Fun.id;
         check bool "the live declaration really changed" true
-          (Runtime.reasoning_effort_of_runtime_id "claude.claude"
-             = (if remove_runtime then None else replacement));
-        if remove_runtime then check bool "the selected runtime is absent from the new catalog" true
-            (Option.is_none (Runtime.get_runtime_by_id "claude.claude"));
+          (Option.is_some (Runtime.get_runtime_by_id replacement_id)
+           && Runtime.reasoning_effort_of_runtime_id replacement_id = replacement);
+        (* An effort is part of the runtime's id, so another effort is another runtime. *)
+        check bool "the selected runtime is absent from the new catalog"
+          (not (String.equal selected_id replacement_id))
+          (Option.is_none (Runtime.get_runtime_by_id selected_id));
         install_http_catalog () in
       let hooks = Option.map (fun effort ->
         {Agent_core.Hooks.empty with before_turn_params=Some (function
@@ -3484,7 +3528,7 @@ let test_dated_quota_refusal_rests_the_keeper seconds () =
           check (float 0.) "the rest ends at the reset the CLI stated"
             (float_of_int resets_at) rest.Keeper_turn_driver.release_at;
           let scope =
-            match Runtime.quota_scope_of_runtime_id "claude.claude" with
+            match Runtime.quota_scope_of_runtime_id "claude.claude-fixture" with
             | Some scope -> scope
             | None -> fail "the fixture did not register its quota scope"
           in
@@ -3566,7 +3610,7 @@ let test_unrepresentable_reset_is_undated () =
     [ Emit (rate_limit_event ~status:"rejected" milliseconds); Emit quota_result ]
     (fun ~base_path:_ ~keeper_name:_ _ ->
        let scope =
-         match Runtime.quota_scope_of_runtime_id "claude.claude" with
+         match Runtime.quota_scope_of_runtime_id "claude.claude-fixture" with
          | Some scope -> scope
          | None -> fail "the fixture did not register its quota scope"
        in
@@ -3960,7 +4004,7 @@ let run_direct_attempt
                ~sw
                (fun () ->
                   Runtime.init_default ~config_path:runtime_path |> Result.get_ok;
-                  let runtime = Runtime.get_runtime_by_id "claude.claude" |> Option.get in
+                  let runtime = Runtime.get_runtime_by_id "claude.claude-fixture" |> Option.get in
                   let config =
                     match runtime.Runtime_instance.execution with
                     | Runtime_execution.Claude_code config -> config
@@ -3983,7 +4027,7 @@ let run_direct_attempt
                     ~accepts_image_input:(Runtime_agent.runtime_accepts_image_input
                       ~runtime)
                     ~pre_tool_rejects:(ref [])
-                    ~runtime_id:"claude.claude"
+                    ~runtime_id:"claude.claude-fixture"
                     ~keeper_name:"claude-pre-dispatch"
                     ~base_path ~media_store:(Tool_blob_media_store.of_base_path ~base_path)
                     ~goal
@@ -6817,17 +6861,12 @@ let run_claude_failover_lane_with_stream
        protocol = \"claude-code\"\n\
        command = %S\n\
        \n\
-       [models.claude]\n\
-       api-name = \"claude-fixture\"\n\
+       [runtime.services.claude-code.models.claude-fixture]\n\
        max-context = 200000\n\
-       tools-support = true\n\
        \n\
-       [claude_first.claude]\n\
-       \n\
-       [claude_second.claude]\n\
-       \n\
-       [runtime.lanes.claude_failover]\n\
-       candidates = [\"claude_first.claude\", \"claude_second.claude\"]\n\
+       [runtime.orders.claude_failover]\n\
+       steps = [{ service = \"claude-code\", model = \"claude-fixture\", \
+       accounts = [\"claude_first\", \"claude_second\"] }]\n\
        \n\
        [runtime]\n\
        default = \"claude_failover\"\n"
@@ -6913,7 +6952,7 @@ let test_streamed_text_to_live_consumer_fences_failover () =
                    [ "ALREADY_STREAMED_TO_USER" ] (List.rev !streamed);
                  check (list string)
                    "live stream consumer fences same-turn failover after Text_delta"
-                   [ "claude_first.claude" ]
+                   [ "claude_first.claude-fixture" ]
                    attempted_live;
                  (match outcome_live with
                   | Ok _ -> fail "fenced streamed turn unexpectedly rotated and succeeded"
@@ -6970,7 +7009,7 @@ let test_streamed_text_to_live_consumer_fences_failover () =
                    (List.mem "ALREADY_STREAMED_TO_USER" !bg_observed);
                  check (list string)
                    "autonomous observer still rotates on zero-tool Native_none transport drop"
-                   [ "claude_first.claude"; "claude_second.claude" ]
+                   [ "claude_first.claude-fixture"; "claude_second.claude-fixture" ]
                    attempted_bg;
                  match outcome_bg with
                  | Error err -> fail (Agent_core.Error.to_string err)
@@ -6999,13 +7038,13 @@ let test_cut_auth_probe_hands_the_turn_to_the_next_candidate () =
               in
               check (list string)
                 "cut auth probe rotates to the second candidate"
-                [ "claude_first.claude"; "claude_second.claude" ]
+                [ "claude_first.claude-fixture"; "claude_second.claude-fixture" ]
                 attempted;
               match outcome with
               | Error error -> fail (Agent_core.Error.to_string error)
               | Ok selected ->
                 check string "selected fallback candidate"
-                  "claude_second.claude" selected.selected_runtime_id;
+                  "claude_second.claude-fixture" selected.selected_runtime_id;
                 check string "fallback answer"
                   "MASC_CLAUDE_AUTH_FAILOVER_OK"
                   (keeper_response_text selected.run_result))))
@@ -7059,13 +7098,13 @@ let test_exit_before_turn_admission_rotates_to_next_candidate () =
               in
               check (list string)
                 "pre-admission exit rotates to second candidate"
-                [ "claude_first.claude"; "claude_second.claude" ]
+                [ "claude_first.claude-fixture"; "claude_second.claude-fixture" ]
                 attempted;
               match outcome with
               | Error error -> fail (Agent_core.Error.to_string error)
               | Ok selected ->
                 check string "selected fallback candidate"
-                  "claude_second.claude" selected.selected_runtime_id;
+                  "claude_second.claude-fixture" selected.selected_runtime_id;
                 check string "fallback answer"
                   "MASC_CLAUDE_FAILOVER_OK"
                   (keeper_response_text selected.run_result))));
@@ -7087,13 +7126,13 @@ let test_exit_before_turn_admission_rotates_to_next_candidate () =
               in
               check (list string)
                 "post-admission exit under none rotates to second candidate"
-                [ "claude_first.claude"; "claude_second.claude" ]
+                [ "claude_first.claude-fixture"; "claude_second.claude-fixture" ]
                 attempted;
               match outcome with
               | Error error -> fail (Agent_core.Error.to_string error)
               | Ok selected ->
                 check string "selected fallback candidate"
-                  "claude_second.claude" selected.selected_runtime_id;
+                  "claude_second.claude-fixture" selected.selected_runtime_id;
                 check string "fallback answer"
                   "MASC_CLAUDE_POST_ADMISSION_OK"
                   (keeper_response_text selected.run_result))))
@@ -7710,7 +7749,7 @@ let superseding_start_carries_the_address_form ~failure ~detail =
         R.get
           (Store.claim ~base_path ~keeper_name:R.keeper_name ~expected:None
              ~client_kind:Store.Claude_code ~owner_epoch:(Store.process_epoch ())
-             ~runtime_id:"claude.claude"
+             ~runtime_id:"claude.claude-fixture"
              ~tool_surface_sha256:Agent_core_sha256.(to_hex (digest_string "refused-surface"))
              ~updated_at:now)
       in
@@ -7939,7 +7978,7 @@ let test_p0_4_minimal_anchor_only_latched_across_memory_retry () =
     (fun () ->
        let module Store = Keeper_official_client_session_store in
        let keeper_name = "claude-pre-dispatch" in
-       let runtime_id = "claude.claude" in
+       let runtime_id = "claude.claude-fixture" in
        let now = Time_compat.now () in
        Masc_test_deps.declare_fixture_keeper ~base_path ~sandbox_profile:None keeper_name;
        let () =
@@ -8063,7 +8102,7 @@ let test_p1_3_official_client_size_refusal_records_refused_model_input () =
             match !refused with
             | [ obs ] ->
               check string "refused observation names official runtime"
-                "claude.claude" obs.Turn_record.runtime_profile;
+                "claude.claude-fixture" obs.Turn_record.runtime_profile;
               check bool "refused observation records Durable_shape" true
                 (obs.Turn_record.window.measurement = Turn_record.Durable_shape);
               check bool "refused observation records Model_error_not_retryable" true
@@ -8083,7 +8122,7 @@ let test_p0_7_claude_post_claim_exception_settles_session () =
     ~finally:(fun () -> cleanup_tree base_path)
     (fun () ->
        let keeper_name = "claude-pre-dispatch" in
-       let runtime_id = "claude.claude" in
+       let runtime_id = "claude.claude-fixture" in
        let raised = ref false in
        with_fixture
          [ Emit (assistant ~turn_id:"turn-post-claim" "RECOVERED_AFTER_EXN")
@@ -8152,7 +8191,7 @@ let test_p0_4_minimal_anchor_only_commits_anchor_despite_librarian_front () =
     (fun () ->
        let module Store = Keeper_official_client_session_store in
        let keeper_name = "claude-pre-dispatch" in
-       let runtime_id = "claude.claude" in
+       let runtime_id = "claude.claude-fixture" in
        let now = Time_compat.now () in
        Masc_test_deps.declare_fixture_keeper ~base_path ~sandbox_profile:None keeper_name;
        let () =

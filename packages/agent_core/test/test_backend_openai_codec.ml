@@ -2920,7 +2920,7 @@ let test_cache_write_rejected_sibling () =
     match allocation with
     | None -> Alcotest.fail (label ^ " dropped the rejected report")
     | Some counts ->
-      check_bool label true counts.has_rejected_counts;
+      check_bool label true (counts.rejected_fields = [ Twelve_hour_bucket ]);
       check_int "retained default allocation" 10 counts.provider_default_input_tokens;
       check_int "no allocation for negative counts" 0 counts.twelve_hour_input_tokens
   in

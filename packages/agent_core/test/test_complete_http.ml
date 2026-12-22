@@ -6983,7 +6983,11 @@ let exercise_token_usage ?stream_input ?cache_priced ?lifetimes ?prefill_ms ?pre
         let config = config_of url in
         let reports = ref [] and prefill = ref None in
         let last_delta = ref None in
-        let replay = Option.map (fun _ -> Complete_stream_acc.create_stream_acc ()) stream_input in
+        let replay =
+          if stream && (Option.is_some stream_input || Option.is_some cache_priced)
+          then Some (Complete_stream_acc.create_stream_acc ())
+          else None
+        in
         let metrics =
           { Metrics.noop with on_token_usage = (fun reading -> reports := reading :: !reports) }
         in
@@ -7496,6 +7500,49 @@ let test_bad_flat_after_valid_lifetime () =
     ~total:5 ~priced:true (5, 0)
 ;;
 
+let openai_bad_bucket =
+  {|"cache_write_tokens":10,"cache_write_tokens_details":{"ttl_30m_tokens":10,"ttl_12h_tokens":-1}|}
+
+let chat_writes ~start ~update ~priced =
+  let body =
+    {|data: {"id":"c","model":"m","choices":[{"index":0,"delta":{"content":"ok"},"finish_reason":"stop"}],"usage":{"prompt_tokens":10,"prompt_tokens_details":{|}
+    ^ start ^ "}}}" ^
+    {|
+
+data: {"id":"c","model":"m","choices":[],"usage":{"completion_tokens":2,"prompt_tokens_details":{|}
+    ^ update ^ "}}}\n\ndata: [DONE]\n\n"
+  in
+  exercise_token_usage ~cache_evidence:(Some 10, None) ~cache_priced:priced
+    true "Chat cache update" make_openai_config body [ Some 10, Some 2 ]
+;;
+
+let test_chat_corrected_total () =
+  chat_writes ~start:{|"cache_write_tokens":-1|} ~update:{|"cache_write_tokens":10|} ~priced:true
+;;
+
+let test_chat_partial_lifetime () =
+  chat_writes ~start:openai_bad_bucket
+    ~update:{|"cache_write_tokens_details":{"ttl_30m_tokens":10}|} ~priced:false;
+  chat_writes ~start:openai_bad_bucket
+    ~update:{|"cache_write_tokens_details":{"ttl_12h_tokens":0}|} ~priced:true
+;;
+
+let test_responses_initial_lifetimes () =
+  let body =
+    {|event: response.created
+data: {"type":"response.created","response":{"id":"resp-prelude-1","model":"gpt-5.5","status":"in_progress","usage":{"input_tokens":12,"input_tokens_details":{|}
+    ^ openai_bad_bucket ^ "}}}}" ^ "\n\n" ^ responses_sse_frame_text_delta "ok" ^
+    {|event: response.completed
+data: {"type":"response.completed","response":{"id":"resp-prelude-1","model":"gpt-5.5","status":"completed","output":[{"id":"msg_1","type":"message","role":"assistant","content":[{"type":"output_text","text":"ok"}]}],"usage":{"output_tokens":3}}}
+
+|}
+  in
+  exercise_token_usage ~cache_evidence:(Some 10, None) ~cache_priced:false true
+    "Responses initial pricing evidence"
+    (make_config ~kind:Provider_config.OpenAI_compat ~request_path:"/v1/responses")
+    body [ Some 12, Some 3 ]
+;;
+
 let test_chat_invalidates_prior_cache_write () =
   let body =
     {|data: {"id":"c","model":"m","choices":[{"index":0,"delta":{"content":"ok"},"finish_reason":"stop"}],"usage":{"prompt_tokens":10,"prompt_tokens_details":{"cache_write_tokens":5}}}
@@ -7505,7 +7552,7 @@ data: {"id":"c","model":"m","choices":[],"usage":{"completion_tokens":2,"prompt_
 data: [DONE]
 
 |} in
-  exercise_token_usage ~cache_evidence:(None, None) true "invalid Chat write"
+  exercise_token_usage ~cache_evidence:(None, None) ~cache_priced:false true "invalid Chat write"
     make_openai_config body [ Some 10, Some 2 ]
 ;;
 
@@ -8082,6 +8129,9 @@ let () =
         ; test_case "both updated lifetimes replace flat count" `Quick test_fresh_lifetimes_after_flat_count
         ; test_case "invalid lifetime keeps the sibling update" `Quick test_malformed_lifetime_does_not_rollback_sibling
         ; test_case "lifetimes replace invalid flat count" `Quick test_valid_lifetimes_after_invalid_flat
+        ; test_case "a valid Chat total replaces a rejected total" `Quick test_chat_corrected_total
+        ; test_case "Chat reconciles lifetimes independently" `Quick test_chat_partial_lifetime
+        ; test_case "Responses retains initial lifetime evidence" `Quick test_responses_initial_lifetimes
         ; test_case "invalid Chat write removes prior count" `Quick test_chat_invalidates_prior_cache_write
         ; test_case "invalid flat preserves derived writes" `Quick test_bad_flat_after_valid_lifetime
         ; test_case "sync cache observations" `Quick (test_chat_cache_observations false)

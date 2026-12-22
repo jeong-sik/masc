@@ -209,7 +209,7 @@ let test_lifetime_allocation_bounds () =
       { provider_default_input_tokens = regular
       ; one_hour_input_tokens = hour
       ; twelve_hour_input_tokens = extended
-      ; has_rejected_counts = false }
+      ; rejected_fields = [] }
     in
     Pricing.estimate_cost ~pricing ~cache_writes:Provider_default ~input_tokens:max_int
       ~output_tokens:0 ~cache_creation_input_tokens:max_int ~cache_read_input_tokens:0

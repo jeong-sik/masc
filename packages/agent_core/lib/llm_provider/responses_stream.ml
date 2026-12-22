@@ -584,7 +584,13 @@ let responses_sse_to_events ?on_model_json ?on_usage_json ?on_terminal
             observe_usage response;
             emit (MessageStart { id = Option.value ~default:"" id
               ; model = Cli_common_json.member_str "model" response
-              ; usage = responses_usage_of_response response }))
+              ; usage = responses_usage_of_response response });
+            (* MessageStart only has flat counters. As on Anthropic, send
+               the lifetime evidence even when the terminal omits usage. *)
+            match responses_delta_usage_of_response response with
+            | Some ({ cache_write_breakdown = Some _; _ } as delta) ->
+              emit (MessageDelta { stop_reason = None; usage = Some delta })
+            | Some _ | None -> ())
        | "response.output_text.delta" ->
          (match responses_member_string_opt "delta" json with
           | Some delta when delta <> "" ->

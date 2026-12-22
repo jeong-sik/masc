@@ -36,7 +36,7 @@ let delta_usage_partial : Agent_core.Types.delta_usage =
         { provider_default_input_tokens = 30
         ; one_hour_input_tokens = 60
         ; twelve_hour_input_tokens = 90
-        ; has_rejected_counts = true
+        ; rejected_fields = [ One_hour_bucket ]
         }
   }
 

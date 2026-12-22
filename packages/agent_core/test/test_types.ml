@@ -591,7 +591,7 @@ let test_usage_and_inference_telemetry_yojson_roundtrip () =
           { provider_default_input_tokens = 30
           ; one_hour_input_tokens = 60
           ; twelve_hour_input_tokens = 90
-          ; has_rejected_counts = true
+          ; rejected_fields = [ One_hour_bucket ]
           }
     ; provider_internal_action_count = Some 2
     ; ttfrc_ms = Some 10.0
@@ -620,7 +620,7 @@ let test_usage_and_inference_telemetry_yojson_roundtrip () =
             { provider_default_input_tokens = 30
             ; one_hour_input_tokens = 60
             ; twelve_hour_input_tokens = 90
-            ; has_rejected_counts = true
+            ; rejected_fields = [ One_hour_bucket ]
             });
      Alcotest.(check bool)
        "telemetry show"
@@ -634,7 +634,7 @@ let test_usage_and_inference_telemetry_yojson_roundtrip () =
   in
   (match Types.cache_write_breakdown_of_yojson legacy_breakdown with
    | Ok counts ->
-     Alcotest.(check bool) "legacy record had no rejection" false counts.has_rejected_counts;
+     Alcotest.(check bool) "legacy record had no rejection" true (counts.rejected_fields = []);
      Alcotest.(check bool) "preserve the legacy representation" true
        (Types.cache_write_breakdown_to_yojson counts = legacy_breakdown)
    | Error message -> Alcotest.fail message);

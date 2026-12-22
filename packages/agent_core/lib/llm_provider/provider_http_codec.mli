@@ -88,6 +88,10 @@ module Token_usage : sig
       using the same cumulative reading as final response accounting. *)
   val anthropic_event : observation -> Yojson.Safe.t -> observation * Types.delta_usage
 
+  val project_event : t -> observation -> Types.sse_event -> Types.sse_event
+  (** Include accumulated OpenAI allocations in the same delta used by
+      stream consumers and the response accumulator. *)
+
   (** Use the codec's inclusive accounting only for directions with evidence. *)
   val attach : t -> observation -> Types.api_response -> Types.api_response
 

@@ -984,6 +984,7 @@ let complete_stream_http
                   (fun evt ->
                      if not (Complete_stream_acc.stream_failed acc)
                      then
+                       let evt = Usage.project_event http_codec !observed_usage evt in
                        match Complete_stream_acc.resolve_event acc evt with
                        | Types.Stream_event_accepted emitted_evt ->
                          project_event emitted_evt

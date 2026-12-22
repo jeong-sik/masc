@@ -608,6 +608,39 @@ let place_carried packages id =
     (Lane_addon_carried.package_files id);
   folder
 
+let two_incomplete_workers_never_make_one_package () = with_directory (fun _ packages other ->
+  let module C = Lane_addon_carried in
+  let id = C.Candle_appraiser in
+  let left = place_carried packages id and right = place_carried other id in
+  let files = C.package_files id in
+  let first = List.hd files and last = List.hd (List.rev files) in
+  check bool "independent inputs" false (String.equal first.path last.path);
+  let change folder (file : C.file) =
+    let bytes = Bytes.of_string file.contents in
+    Bytes.set bytes 0 (Char.chr ((Char.code file.contents.[0] + 1) land 255));
+    write (Filename.concat folder file.path) (Bytes.to_string bytes)
+  in
+  change left first;
+  change right last;
+  let refused () = match C.installed_manifest ~packages id with
+    | Ok _ -> fail "combined files from two incomplete packages"
+    | Error _ -> () in
+  let exchange () = Fs_compat.exchange_paths left right in
+  refused ();
+  exchange ();
+  refused ();
+  let running = Atomic.make true in
+  let worker = Domain.spawn (fun () -> while Atomic.get running do exchange () done) in
+  Fun.protect ~finally:(fun () -> Atomic.set running false; Domain.join worker)
+    (fun () -> for _ = 1 to 100 do refused () done);
+  ignore (place_carried packages id);
+  check bool "complete worker restored" true (Result.is_ok (C.installed_manifest ~packages id));
+  let untracked = Filename.concat left "extra" in
+  Unix.mkdir untracked 0o700;
+  refused ();
+  Unix.rmdir untracked;
+  check bool "original contents restored" true (Result.is_ok (C.installed_manifest ~packages id)))
+
 let carried_packages_are_complete_manifests () = with_directory (fun _root packages _directory ->
   check (list string) "every carried image copies the same two shared modules"
     ["exact_worker.py"; "protocol.py"]
@@ -1963,7 +1996,8 @@ let search_only_parent () = with_directory (fun root packages _ ->
 
 let () = run "Lane Add-on declarative composition"
   ["configuration",
-    [test_case "cached package moves under a new parent" `Quick cached_package_under_new_parent;
+    [test_case "two incomplete workers cannot form one installation" `Quick two_incomplete_workers_never_make_one_package;
+     test_case "cached package moves under a new parent" `Quick cached_package_under_new_parent;
      test_case "declaration agrees with package after replacement" `Quick declaration_moves_with_package;
      test_case "operator path changes retain the caller's scope" `Quick observed_operator_path;
      test_case "schemas agree on their shared folder" `Quick (check_schema_group ~linked:false ~indirect:false);

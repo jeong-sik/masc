@@ -543,6 +543,15 @@ let observe ~path =
           Hashtbl.replace manifest_cache path entry);
         Ok entry)
 
+let observe_with ~inputs ~path =
+  let* entry = observe ~path in
+  match inputs with
+  | [] -> Ok entry
+  | _ :: _ ->
+      let combined = {entry with files = List.rev_append inputs entry.files} in
+      if current combined then Ok combined
+      else Error (Io_failure "package changed while reading")
+
 let load ~path = Result.map (fun entry -> entry.package) (observe ~path)
 
 let resolve_in_workspace ~workspace path =

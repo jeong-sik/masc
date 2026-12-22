@@ -82,6 +82,11 @@ type installation_error =
   | Carried_package_invalid of string
       (** This binary's own copy has no usable revision. *)
 
+val observe_manifest :
+  packages:string -> id -> (Lane_addon_manifest.observation, Lane_addon_manifest.error) result
+(** Check the entire installed worker and load its manifest as one package.
+    Setup and declarations share this validation. *)
+
 val installed_manifest : packages:string -> id -> (string, installation_error) result
 (** The {!manifest_name} path in {!folder} when the folder holds the carried
     package files with the same bytes and nothing else. A symbolic link or

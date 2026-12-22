@@ -370,6 +370,71 @@ let test_lease_observation_read_failure () =
   Alcotest.(check (triple int int int)) "a concurrent release is not corruption"
     (0, 0, 0) (held, expired, malformed)
 
+let test_lease_observation_raced_link () =
+  let module Store = Backend.FileSystem in
+  with_store @@ fun ~fs ~config db ->
+  let write key = Store.set db (Backend_file_key.lease key)
+      {|{"owner":"worker","acquired_at":1,"expires_at":10}|} |> require in
+  write "first";
+  write "second";
+  let redirected = ref false in
+  let input path =
+    match Filename.basename path with
+    | "second" ->
+        Unix.unlink path;
+        Unix.symlink "first" path;
+        redirected := true;
+        path
+    | "first" -> path
+    | _ -> Filename.concat path "no-directory-descriptor"
+  in
+  let reader = Store.create ~fs:(observe_fs ~input fs) config.backend_config in
+  let result = Store.observe_leases reader ~now:10. in
+  Alcotest.(check bool) "replaced the second name before open" true !redirected;
+  match result with
+  | Error (Backend.IOError _) -> ()
+  | Error error -> Alcotest.fail (Backend.show_error error)
+  | Ok counts ->
+      Alcotest.(check int) "the redirected name cannot duplicate the first record" 1 counts.held
+
+let test_lease_observation_raced_directory () =
+  let module Store = Backend.FileSystem in
+  with_store @@ fun ~fs ~config db ->
+  let write key = Store.set db (Backend_file_key.lease key)
+      {|{"owner":"worker","acquired_at":1,"expires_at":10}|} |> require in
+  write "first:job";
+  write "second:job";
+  let redirected = ref false in
+  let input path =
+    if Filename.basename path = "job" then path
+    else Filename.concat path "no-directory-descriptor"
+  in
+  let opening_dir path =
+    if Filename.basename path = "second" then (
+      Unix.rename path (Filename.concat config.backend_config.base_path "previous");
+      Unix.symlink "first" path;
+      redirected := true)
+  in
+  let reader = Store.create ~fs:(observe_fs ~input ~opening_dir fs) config.backend_config in
+  let result = Store.observe_leases reader ~now:10. in
+  Alcotest.(check bool) "replaced a group before open" true !redirected;
+  match result with
+  | Error (Backend.IOError _) -> ()
+  | Error error -> Alcotest.fail (Backend.show_error error)
+  | Ok counts -> Alcotest.(check int) "the redirected group cannot duplicate a lease" 1 counts.held
+
+let test_lease_observation_linked_parent () =
+  let module Store = Backend.FileSystem in
+  with_store @@ fun ~fs:_ ~config db ->
+  let path = Filename.concat config.backend_config.base_path in
+  Unix.mkdir (path "locks") 0o700;
+  Unix.mkdir (path "locks/group:1") 0o700;
+  Unix.symlink "group:1" (path "locks/alias");
+  Alcotest.(check bool) "nested alias acquired" true
+    (require (Store.acquire_lock db ~key:"alias:job" ~owner:"working" ~ttl_seconds:60));
+  let counts = require (Store.observe_leases db ~now:0.) in
+  Alcotest.(check int) "a physical group reachable through a valid alias" 1 counts.held
+
 let test_lease_observation_invalid_root () =
   let module Store = Backend.FileSystem in
   with_store @@ fun ~fs:_ ~config db ->
@@ -793,6 +858,9 @@ let () =
       Alcotest.test_case "finite legacy lease" `Quick test_legacy_lease_metadata;
       Alcotest.test_case "stored lease observations" `Quick test_lease_observation;
       Alcotest.test_case "lease read faults and releases" `Quick test_lease_observation_read_failure;
+      Alcotest.test_case "lease swap before open" `Quick test_lease_observation_raced_link;
+      Alcotest.test_case "lease group swap before open" `Quick test_lease_observation_raced_directory;
+      Alcotest.test_case "lease in physically named group" `Quick test_lease_observation_linked_parent;
       Alcotest.test_case "lease inventory root" `Quick test_lease_observation_invalid_root;
       Alcotest.test_case "leases and private fence files" `Quick test_lease_keys;
       Alcotest.test_case "linked private reads" `Quick test_linked_private_lookup;

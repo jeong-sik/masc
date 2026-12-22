@@ -157,6 +157,10 @@ let fold_leases ~root ~init ~native ~portable =
   match scan_root ~traversal:Lease_records root Key.lease_prefix with
   | None -> init
   | Some (_, dir, _) ->
-      let valid name = Option.is_none (Key.component_error name) in
-      let accept ~at_root name = Key.lease_entry ~at_root name = Lease && valid name in
-      Directory_entries.fold_regular_files dir ~descend:valid ~accept ~init ~native ~portable
+      (* A valid logical alias may resolve to a physical group with a name
+         that cannot itself be a key component. Walk each group directly,
+         skipping the alias. The final name is always a logical component. *)
+      let accept ~at_root name =
+        Key.lease_entry ~at_root name = Lease && Option.is_none (Key.component_error name)
+      in
+      Directory_entries.fold_regular_files dir ~accept ~init ~native ~portable

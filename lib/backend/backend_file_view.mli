@@ -26,7 +26,7 @@ val fold_leases :
   root:path ->
   init:'a ->
   native:('a -> Unix.file_descr -> Unix.stats -> 'a) ->
-  portable:('a -> path -> 'a) ->
+  portable:('a -> Eio.File.ro_ty Eio.Resource.t -> 'a) ->
   'a
 (** Visit direct lease records in unspecified order. Respect the configured
     lease root but skip links below it. A missing directory is empty.

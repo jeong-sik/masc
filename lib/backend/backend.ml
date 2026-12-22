@@ -642,11 +642,7 @@ module FileSystem = struct
       | Recorded _ -> Ok { counts with expired = counts.expired + 1 }
     in
     let native counts fd stat = count counts (read_native_payload fd stat) in
-    let portable counts path =
-      match Eio.Path.with_open_in path read_payload with
-      | payload -> count counts payload
-      | exception Eio.Io (Eio.Fs.E (Eio.Fs.Not_found _), _) -> counts
-    in
+    let portable counts flow = count counts (read_payload flow) in
     with_view (fun () ->
       View.fold_leases ~root:t.fs ~init:(Ok { held = 0; expired = 0; malformed = 0 })
         ~native ~portable)

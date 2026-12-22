@@ -36,11 +36,11 @@ external open_entry : Unix.file_descr -> Leaf.t -> Unix.file_descr
 external open_directory : Unix.file_descr -> Leaf.t -> Unix.file_descr
   = "caml_masc_owned_directory_open"
 
-let fold_regular_files path ~descend ~accept ~init ~native ~portable =
+let fold_regular_files path ~accept ~init ~native ~portable =
   let rec walk ~at_root acc dir =
     let visit acc (name, kind) =
       let file = kind <> Directory && accept ~at_root name in
-      let group = kind <> Regular && descend name in
+      let group = kind <> Regular in
       if not (file || group) then acc
       else match Leaf.of_string name with
         | None -> acc
@@ -60,16 +60,38 @@ let fold_regular_files path ~descend ~accept ~init ~native ~portable =
     in
     List.fold_left visit acc (entries dir Regular Directory Inspect)
   in
+  (* A name can be replaced between inspecting and opening it. Check the
+     actual open object, then operate through that object, including when
+     descending into a directory. The supplied root can itself be a link. *)
+  let if_named acc path kind (held : Eio.File.Stat.t) f =
+    match Eio.Path.stat ~follow:false path with
+    | exception Eio.Io (Eio.Fs.E (Eio.Fs.Not_found _), _) -> acc
+    | current when current.kind <> kind -> acc
+    | current when held.kind = kind && current.dev = held.dev && current.ino = held.ino -> f ()
+    | _ -> raise (Sys_error "directory entry changed while opening it")
+  in
   let rec fallback ~at_root acc dir =
+    let visit acc name =
+      let path = Eio.Path.(dir / name) in
+      match Eio.Path.kind ~follow:false path with
+      | `Directory ->
+          Eio.Switch.run (fun sw ->
+            match Eio.Path.open_dir ~sw path with
+            | exception Eio.Io (Eio.Fs.E (Eio.Fs.Not_found _), _) -> acc
+            | child ->
+                let held = Eio.Path.stat ~follow:false Eio.Path.(child / ".") in
+                if_named acc path `Directory held (fun () -> fallback ~at_root:false acc child))
+      | `Regular_file when accept ~at_root name ->
+          Eio.Switch.run (fun sw ->
+            match Eio.Path.open_in ~sw path with
+            | exception Eio.Io (Eio.Fs.E (Eio.Fs.Not_found _), _) -> acc
+            | flow ->
+                if_named acc path `Regular_file (Eio.File.stat flow) (fun () -> portable acc flow))
+      | _ -> acc
+    in
     match Eio.Path.read_dir dir with
     | exception Eio.Io (Eio.Fs.E (Eio.Fs.Not_found _), _) -> acc
-    | names ->
-        List.fold_left (fun acc name ->
-          let child = Eio.Path.(dir / name) in
-          match Eio.Path.kind ~follow:false child with
-          | `Directory when descend name -> fallback ~at_root:false acc child
-          | `Regular_file when accept ~at_root name -> portable acc child
-          | _ -> acc) acc names
+    | names -> List.fold_left visit acc names
   in
   match with_native path (walk ~at_root:true init) with
   | Some result -> result

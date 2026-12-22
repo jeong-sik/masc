@@ -3,7 +3,7 @@ rfc: "one-slot-fault-judgment-for-every-walk"
 title: "다음 후보로 넘길지는 한 곳에서 정한다 — exact 걸음과 Keeper 걸음이 같은 오류에 같은 답을 한다"
 status: Draft
 created: 2026-09-24
-updated: 2026-11-27
+updated: 2026-12-22
 author: claude
 related: ["librarian-lifecycle", "0440", "0454", "0492", "typed-terminal-reason", "exact-lane-walks-one-slot-list"]
 ---
@@ -300,8 +300,8 @@ exact 걸음의 동작은 바뀌지 않는다. 이 실패는 지금처럼 `Befor
    `Local_admission` 에 접지 않는다. 그건 MASC 자신의 대기열이라 어느 바인딩의 이야기도 아니다.
    `Not_sent` 는 이 바인딩의 host 이름이 틀렸을 수도 있다. route 가 두 class 를 따로 적어야 운영자가 가른다.
    Keeper 걸음의 넘김은 바뀌지 않는다. 바뀌는 것은 요청 하나의 판정, route class, 증거 이름, 같은 실행 안의 다시 잇기다.
-   - 다시 잇기(`connection_recovery_sequence`)는 다시 쓴 연결을 상대가 닫았을 때의 처방이다.
-     열리지 않은 연결은 다시 쓴 연결이 아니다. 그래서 `Connect_failed` 는 `kind` 와 상관없이 다시 잇지 않는다.
+   - 다시 잇기(`connection_recovery_sequence`)는 열린 연결을 잃었을 때의 처방이다(`Http_client.network_error_kind_loses_connection`).
+     열리지 않은 연결은 잃은 연결이 아니다. 그래서 `Connect_failed` 는 `kind` 와 상관없이 다시 잇지 않는다.
    - 전에는 새 연결의 TLS handshake 중 EOF·reset 이 `NetworkError {End_of_file | Connection_reset}` 로 읽혀 새 연결로 한 번 더 보냈다.
      이제 걸음은 다음 후보로 넘어간다. 후보가 하나뿐이면 턴이 끝나고, route `Connection_not_opened` 의 쉼(`rate_limit_backoff_floor_sec`)을 기다린다.
    - 이 경우가 얼마나 자주 일어나는지는 재지 않았다. **[확인 필요]**

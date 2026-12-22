@@ -1343,6 +1343,13 @@ val undeclared_reasoning_member_reason : declared:string -> member:string -> str
 (** The diagnostic text for {!SSEUndeclaredReasoningMember}: the member that
     carried the text, then the member the row declared. *)
 
+val sse_event_starts_answer : sse_event -> bool
+(** Whether the provider has begun to answer the request with this event, be it
+    with an error. A request whose connection is lost before then can be sent
+    again without repeating output. The response headers ([Connected]), [Ping],
+    [MessageStart] and [PromptProgress] come before the answer; [Timeout] is
+    our own deadline. *)
+
 (** Terminal error captured while accumulating a streaming response. The accumulator
     stores this typed value (not a flattened string). Provider-owned error
     envelopes, malformed payloads, unknown events, and incomplete streams stay

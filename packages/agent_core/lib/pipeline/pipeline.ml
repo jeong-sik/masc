@@ -43,15 +43,6 @@ let stage_parse = Pipeline_stage_prepare.stage_parse
 
 (* ── Stage 3: Route ──────────────────────────────────────── *)
 
-let blocks_model_retry : Types.sse_event -> bool = function
-  | Connected | Ping | MessageStart _ | PromptProgress _ | Timeout _ -> false
-  | ContentBlockStart _ | ContentBlockDelta _ | ContentBlockStop _
-  | MessageDelta _ | InlineContentReplay _ | ResponsesOutputItems _ | MessageStop
-  | SSEError _ | NDJSONError _ | SSEParseFailed _ | SSEUndeclaredReasoningMember _ | NDJSONParseFailed _
-  | SSEUnknownEventType _ | SSEUnsupportedPart _ | SSEUnsupportedResponse _
-  | StreamIncomplete _ -> true
-;;
-
 let retryable_stream_failure = function
   | Error.Api (Llm_provider.Retry.Connect_failed
       { kind = Connection_refused | Dns_failure | Unreachable | Timeout; _ })
@@ -153,7 +144,7 @@ let stage_route
                 .supports_native_streaming ->
       let blocked = ref false in
       let on_event event =
-        if blocks_model_retry event then blocked := true;
+        if Types.sse_event_starts_answer event then blocked := true;
         on_event event
       in
       let strategy = Stream { on_event; on_telemetry } in

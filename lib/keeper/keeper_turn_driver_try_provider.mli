@@ -905,17 +905,17 @@ val connection_recovery_sequence :
   reconnect:(unit -> (('ok, Agent_core.Error.t) result * 'checkpoint * 'sample)) ->
   attempt:(unit -> (('ok, Agent_core.Error.t) result * 'checkpoint * 'sample)) ->
   unit -> (('ok, Agent_core.Error.t) result * 'checkpoint * 'sample)
-(** A lost connection ([Http_client.network_error_kind_loses_connection])
+(** A connection lost ([Http_client.network_error_kind_loses_connection])
+    before the answer began ([Agent_core.Types.sse_event_starts_answer]) and
     before checkpoint or effect progress may be answered by rebuilding the same
     HTTP attempt with fresh connections. The reconnect result is returned
     directly, including its checkpoint and failure; it does not enter another
     reconnect loop. Other failures remain unchanged.
 
-    The connection must have opened ([Http_client.NetworkError]). A connection that never opened
-    ([Http_client.Connect_failed]) was not a reused one, so fresh connections
-    are not its remedy, whatever its kind: a reset or EOF during the TLS
-    handshake of a new connection is not rebuilt. The walk moves to the next
-    candidate (RFC #52028 §3.5). *)
+    The connection must have opened ([Http_client.NetworkError]). For one that
+    never opened ([Http_client.Connect_failed]) the walk moves to the next
+    candidate, whatever its kind: a reset or EOF during the TLS handshake of a
+    new connection is not rebuilt (RFC #52028 §3.5). *)
 
 val run_try_provider_with_truncation_recovery :
   ?on_reconnect_admission:(unit -> (unit, Agent_core.Error.t) result) ->

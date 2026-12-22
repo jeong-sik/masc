@@ -13,10 +13,10 @@ type t =
   }
 
 (* In ninths of the bound: a connection is probed once it has been quiet for
-   one, and every one after that. Seven probes without an answer end it at the
-   eighth, so a timer set to the bound itself does not fire first. An outage
-   ends nothing as long as one probe after it is answered; with seven of them it
-   may last six ninths. *)
+   one, and every one after that. The seventh probe without an answer ends it
+   at the eighth. When the peer vanished with the last byte, that is before a
+   timer set to the bound. An outage ends nothing as long as one probe after it
+   is answered, so it may last six. *)
 let steps_in_bound = 9.
 let probes = 7
 

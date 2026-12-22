@@ -298,12 +298,15 @@ let arrivals_wait_for_one_another_outside_sqlite () = with_inbox (fun ~base_path
       Eio.Switch.run (fun sw ->
         let first = Eio.Fiber.fork_promise ~sw (fun () -> named "first") in
         (* SQLite keeps this file from a transaction's first write to its end. *)
-        while not (Sys.file_exists (path ^ "-journal")) do
+        while not (Sys.file_exists (path ^ "-journal") || Eio.Promise.is_resolved first) do
           Eio.Time.sleep env#clock 0.001
         done;
+        let asked_at = Eio.Time.now env#clock in
         Eio.Fiber.first
           (fun () -> ignore (named "cancelled" : (S.row * S.acceptance, S.error) result))
           (fun () -> ());
+        check bool "the cancelled arrival left before SQLite would give up" true
+          (Eio.Time.now env#clock -. asked_at < 2.0);
         check bool "the first write still waits for the reader" false (Eio.Promise.is_resolved first);
         read_step "COMMIT";
         let _, acceptance = stored (Eio.Promise.await_exn first) in

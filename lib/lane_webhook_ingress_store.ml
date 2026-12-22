@@ -260,7 +260,8 @@ let transaction_at ~path ~mode ~missing ?(after_commit = fun _ -> ()) run =
    process writes this file, so its writes wait for one another here instead,
    as fibers and without a limit. [use_ro] opens the line again when a write
    raises; its connection is closed by then, which rolls the write back.
-   Outside an Eio loop a free mutex is taken without an effect. *)
+   Outside an Eio loop a free mutex is taken without an effect; a write there
+   must not meet one that is taken, because it has no fiber to suspend. *)
 let writers = Eio.Mutex.create ()
 
 let with_db_at ~path ~mode ~missing ?after_commit run =

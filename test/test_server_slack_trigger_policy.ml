@@ -3304,13 +3304,16 @@ let test_controls_stay_with_the_original_registration () =
   check bool "an invited guest cannot inherit the owner's permission" false
     (permitted ~keeper_name:"sol" guest ());
   queue "kmsg-current" (bind_control current route);
+  let notices = ref [] in
   let submit event =
     G.For_testing.submit_event ~context_cache:(fresh_context_cache ()) ~app:luna_app
       ~deliver:(fun () -> fail "a control starts no turn")
       ~approval_registry:(Keeper_tool_approval_registry.create ())
       ~approval_late_store:(Keeper_late_approval.create ())
       ~edit_message:(fun ~channel_id:_ ~ts:_ ~text:_ ~blocks:_ -> fail "stale edit")
-      ~post_ephemeral:(fun ~authorize:_ ~channel_id:_ ~user_id:_ ?thread_ts:_ ~text:_ () -> Ok ())
+      ~post_ephemeral:(fun ~authorize:_ ~channel_id ~user_id ?thread_ts:_ ~text:_ () ->
+        notices := (channel_id, user_id) :: !notices;
+        Ok ())
       ingress ~dispatch_for_delivery:unused_approval_dispatch ~clock ~base_dir:base event
   in
   expect_ingress (submit (Gw.Agent_session_stopped
@@ -3327,10 +3330,13 @@ let test_controls_stay_with_the_original_registration () =
       ~thread_ts ?registration ~tool_call_id:"tc-old" ~tool_call_name:"keeper_shell" ();
     let intact () =
       let find () = Slack_tool_approval.find_prompt ~now:(Eio.Time.now clock) ~approval_id in
-      let prior = find () |> Option.get in
+      let prior = find () |> Option.get and told = !notices in
       (match submit press with
        | Ok (Gw.Intentionally_ignored Gw.Sender_not_allowed) -> ()
        | _ -> fail "a replaced or missing registration cannot settle");
+      drain_keeper_lane ingress ~keeper_name;
+      check (list (pair string string)) "only the presser is told why nothing happened"
+        ((channel_id, user_id) :: told) !notices;
       check bool "the press did not claim the pending prompt" true (find () = Some prior)
     in
     intact ();

@@ -1245,6 +1245,9 @@ let handle_tool_approval_action ~(app : gateway_app) ~ingress ~clock ~base_dir
           keeper_name approval_id channel_id detail)
   in
   let expired_notice = "이미 처리되었거나 만료된 도구 승인 요청입니다." in
+  let earlier_registration_notice =
+    "Slack 앱을 다시 연결하기 전에 시작한 작업이라 여기서 답할 수 없습니다. 아직 기다리고 있으면 대시보드에서 그 작업을 중지하고 다시 요청하세요."
+  in
   let now = Eio.Time.now clock in
   if not (String.equal app.keeper_name keeper_name) then begin
     Log.Server.warn
@@ -1317,7 +1320,12 @@ let handle_tool_approval_action ~(app : gateway_app) ~ingress ~clock ~base_dir
            let* allowed =
              current () |> Result.map_error (fun detail -> Gw.Retryable_refusal detail)
            in
-           if not allowed then Ok (Gw.Intentionally_ignored Gw.Sender_not_allowed)
+           if not allowed then (
+             Log.Server.info
+               "Slack tool approval ignored: prompt of an earlier registration keeper=%s approval_id=%s channel=%s"
+               keeper_name approval_id channel_id;
+             send_ephemeral ~reply_thread_ts ~text:earlier_registration_notice;
+             Ok (Gw.Intentionally_ignored Gw.Sender_not_allowed))
            else
            let authorize () = Result.value (current ()) ~default:false in
            let registry_decision = tool_approval_decision_of_slack decision in

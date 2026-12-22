@@ -174,6 +174,40 @@ describe('Connector message documents', () => {
     expect(old.text).toBe('요약 1')
   })
 
+  it('keeps every bar inside its own date when series share a narrow plot', () => {
+    const labels = Array.from({ length: 30 }, (_, day) => String(day + 1))
+    const series = Array.from({ length: 6 }, (_, index) => ({
+      label: '채널 ' + index,
+      values: labels.map((_, day) => (day - 1) * (index + 1)),
+    }))
+    const graph = body(shown({ blocks: [{ ...chart, labels, series }] })).getByTestId('structured-chart')
+    const viewport = within(graph).getByRole('region', { name: chart.title })
+    expect(viewport.tabIndex).toBe(0)
+    Object.defineProperties(viewport, { clientWidth: { value: 320 }, scrollWidth: { value: 720 } })
+    fireEvent.keyDown(viewport, { key: 'End' })
+    expect(viewport.scrollLeft).toBe(viewport.scrollWidth - viewport.clientWidth)
+    fireEvent.keyDown(viewport, { key: 'Home' })
+    expect(viewport.scrollLeft).toBe(0)
+    const axis = graph.querySelector('line')!
+    const left = Number(axis.getAttribute('x1'))
+    const groupWidth = (Number(axis.getAttribute('x2')) - left) / labels.length
+    const bars = graph.querySelectorAll('rect')
+    expect(bars).toHaveLength(labels.length * series.length)
+    labels.forEach((_, day) => {
+      let end = left + day * groupWidth
+      series.forEach((line, index) => {
+        const bar = bars[index * labels.length + day]!
+        const x = Number(bar.getAttribute('x'))
+        const width = Number(bar.getAttribute('width'))
+        expect(x).toBeGreaterThanOrEqual(end)
+        expect(width).toBeGreaterThan(0)
+        end = x + width
+        expect(end).toBeLessThanOrEqual(left + (day + 1) * groupWidth)
+        if (line.values[day] === 0) expect(Number(bar.getAttribute('height'))).toBe(0)
+      })
+    })
+  })
+
   it('keeps negative and extreme bars finite when the vertical maximum is explicit', () => {
     const blocks = [{ ...chart, yMax: -1, series: [
       { label: 'A', values: [-5, -7] },

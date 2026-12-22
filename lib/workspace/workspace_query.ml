@@ -829,7 +829,7 @@ let readdir_or_evict msgs_path =
     evict_message_dir_cache msgs_path;
     raise exn
 
-let load_message_dir_entries msgs_path =
+let load_local_message_dir_entries msgs_path =
   let now_before = Time_compat.now () in
   match observe_dir_stat msgs_path with
   | Dir_missing ->
@@ -866,6 +866,16 @@ let load_message_dir_entries msgs_path =
       Atomic.incr message_dir_cache_misses;
       Dir_entries_uncached_raw (readdir_or_evict msgs_path)
     end
+
+(* Select the source before ordering the window. A committed memory key
+   need not have a mirror, and two backends can use the same base path. *)
+let load_message_dir_entries config msgs_path =
+  match config.backend with
+  | FileSystem _ -> load_local_message_dir_entries msgs_path
+  | Memory _ ->
+      match list_leaf_json_names config msgs_path with
+      | Ok names -> Dir_entries_uncached_raw (Array.of_list names)
+      | Error detail -> raise (Sys_error detail)
 
 let read_cached_message config ~use_cache ~now path =
   let cached =
@@ -981,7 +991,7 @@ let collect_from_sorted_entries config ~msgs_path ~since_seq ~limit ~scan ~warn_
       loop 0 limit []
 
 let collect_recent_messages config ~msgs_path ~since_seq ~limit ~scan ~warn_label =
-  match load_message_dir_entries msgs_path with
+  match load_message_dir_entries config msgs_path with
   | Dir_entries_missing -> []
   | Dir_entries_sorted entries ->
     collect_from_sorted_entries
@@ -1074,7 +1084,7 @@ let get_messages_after config ~since_seq ~limit ~keep =
   else
     let msgs_path = messages_dir config in
     let entries =
-      match load_message_dir_entries msgs_path with
+      match load_message_dir_entries config msgs_path with
       | Dir_entries_missing -> [||]
       | Dir_entries_sorted entries -> entries
       | Dir_entries_uncached_raw raw_names ->

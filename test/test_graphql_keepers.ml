@@ -152,6 +152,51 @@ let seed_persisted_keeper ~base_path ~config ?group name =
   seed_declaration ~base_path ?group name;
   seed_persisted_snapshot ~config name
 
+let test_roster_receipt_and_live_action () =
+  with_workspace @@ fun ~base_path ~config ->
+  let name = "receipt-action" in
+  seed_persisted_keeper ~base_path ~config name;
+  let meta = ok_or_fail "roster meta"
+      (Masc_test_deps.meta_of_json_fixture (`Assoc ["name", `String name])) in
+  ignore (Keeper_registry.For_testing.register ~base_path name meta);
+  Keeper_registry.set_failure_reason ~base_path name
+    (Some (Keeper_registry.Turn_effect_review
+       { reason = Terminal_effect_failed; code = "opaque"; runtime_id = None; detail = "fixture" }));
+  let receipt = Keeper_types_support.keeper_execution_receipt_store config name in
+  let append reason =
+    Dated_jsonl.append receipt
+      (`Assoc [ "trace_id", `String "prior"; "turn_count", `Int 42
+              ; "ended_at", `String "2026-10-20T00:00:00Z"
+              ; "operator_disposition", `String "retry_later"
+              ; "operator_disposition_reason", `String reason
+              ; "runtime", `Assoc [ "lane_evidence", `Null ] ])
+  in
+  let open Yojson.Safe.Util in
+  let read () =
+    let result = exec_ok ~config
+      {|query { keepers(fresh: true, name: "receipt-action") {
+           members { observation { ... on KeeperRosterReady {
+             operatorDisposition operatorDispositionReason receiptDisposition { kind reason }
+           } } }
+         } }|} in
+    Alcotest.(check (list string)) "query resolves" [] (error_messages result);
+    let row = result |> member "data" |> member "keepers" |> member "members" |> index 0
+      |> member "observation" in
+    Alcotest.(check string) "current review" "effect_review_required"
+      (row |> member "operatorDisposition" |> to_string);
+    Alcotest.(check string) "current reason" "terminal_effect_failed"
+      (row |> member "operatorDispositionReason" |> to_string);
+    row |> member "receiptDisposition"
+  in
+  Alcotest.(check bool) "no recorded action" true (read () = `Null);
+  append "provider_runtime_error";
+  let recorded = read () in
+  Alcotest.(check string) "recorded kind" "RETRY_LATER" (member "kind" recorded |> to_string);
+  Alcotest.(check string) "recorded reason" "PROVIDER_RUNTIME_ERROR"
+    (member "reason" recorded |> to_string);
+  append "healthy";
+  Alcotest.(check bool) "contradictory evidence" true (read () = `Null)
+
 let test_field_permissions_and_denied_callers () =
   with_workspace @@ fun ~base_path:_ ~config ->
   Alcotest.(check bool)
@@ -1144,6 +1189,8 @@ let () =
     [ ( "keepers"
       , [ Alcotest.test_case "field_permissions, narrowing, and missing reads_keeper"
             `Quick test_field_permissions_and_denied_callers
+        ; Alcotest.test_case "receipt disposition and current action"
+            `Quick test_roster_receipt_and_live_action
         ; Alcotest.test_case "only census errors mark the roster unavailable"
             `Quick test_keeper_roster_read_error
         ; Alcotest.test_case

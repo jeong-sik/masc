@@ -56,6 +56,19 @@ type failure_streak = {
 }
 
 (** Everything a Keeper pane shows for a Keeper whose metadata was read. *)
+type operator_disposition =
+  Keeper_execution_receipt.operator_disposition_kind
+  * Keeper_execution_receipt.operator_disposition_reason
+
+type operator_actions =
+  { intervention : Keeper_execution_receipt.intervention option
+  ; recorded : operator_disposition option
+  }
+
+val effective_disposition : operator_actions -> operator_disposition option
+(** A live intervention takes precedence. [recorded] and [runtime_lane]
+    describe the same receipt even when that intervention supersedes it. *)
+
 type ready = {
   runtime_class : string;
   name : Keeper_id.Keeper_name.t;
@@ -79,12 +92,7 @@ type ready = {
   runtime_lane : Keeper_execution_receipt.runtime_lane_observation option;
       (** [None] when the Keeper has no receipt. *)
   path_rest : path_rest;
-  disposition :
-    (Keeper_execution_receipt.operator_disposition_kind
-    * Keeper_execution_receipt.operator_disposition_reason)
-    option;
-      (** The intervention the registry establishes, otherwise the disposition
-          on the newest receipt. [runtime_lane] always keeps its own turn. *)
+  actions : operator_actions;
   failing_since : Finite_float.t option;
   turn_failure_streak : failure_streak option;
   recent_turns : turn_pulse option;

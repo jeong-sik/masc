@@ -4004,6 +4004,46 @@ type KeeperProfileNotFound {
   keeperName: String!
 }
 
+type KeeperReceiptDisposition {
+  kind: KeeperReceiptDispositionKind!
+  reason: KeeperReceiptDispositionReason!
+}
+
+enum KeeperReceiptDispositionKind {
+  PASS
+  FAIL_OPEN_NEXT_RUNTIME
+  RETRY_LATER
+  PASS_NEXT_MODEL
+  OPERATOR_ACTION_REQUIRED
+  EFFECT_REVIEW_REQUIRED
+  USER_CANCELLED
+  SKIPPED
+  UNKNOWN
+}
+
+enum KeeperReceiptDispositionReason {
+  HEALTHY
+  RUNTIME_EXHAUSTED
+  CONFIG_INVALID
+  AUTHORIZATION_REFUSED
+  DEGRADED_RETRY
+  RUNTIME_FALLBACK
+  TRANSIENT_RUNTIME_RETRY
+  PROVIDER_RUNTIME_ERROR
+  INTERNAL_ERROR
+  INPUT_REQUIRED
+  CANCELLED
+  PHASE_SKIPPED
+  TRANSCRIPT_CORRUPTION
+  OFFICIAL_CLIENT_RECOVERY_REQUIRED
+  OFFICIAL_CLIENT_SESSION_REFUSED
+  PROVIDER_ATTEMPT_EFFECT_FENCED
+  TOOL_CORRECTION_LOST
+  ACCEPT_REJECTED
+  TERMINAL_EFFECT_FAILED
+  UNMAPPED_RUNTIME_STATE
+}
+
 type KeeperRecentTurnSlot {
   startsAt: Int!
   ok: Int!
@@ -4071,6 +4111,7 @@ type KeeperRosterReady {
   runtimePathRest: KeeperPathRest!
   operatorDisposition: String
   operatorDispositionReason: String
+  receiptDisposition: KeeperReceiptDisposition
   failingSince: Float
   turnFailureStreak: KeeperTurnFailureStreak
   recentTurns: KeeperRecentTurns

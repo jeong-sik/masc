@@ -817,6 +817,11 @@ let check_registered_action reason previous expected_cause expected_action () =
         (Some (fst expected_action), Some (snd expected_action))
         (row |> member "operator_disposition" |> to_string_option,
          row |> member "operator_disposition_reason" |> to_string_option);
+      let recorded = match member "receipt_disposition" row with
+        | `Null -> None
+        | receipt -> Some (member "kind" receipt |> to_string, member "reason" receipt |> to_string)
+      in
+      check (option (pair string string)) "the disposition recorded with the lane" previous recorded;
       match previous with
       | None -> check bool "no fabricated lane" true (member "runtime_lane_observation" row = `Null)
       | Some _ ->
@@ -841,6 +846,9 @@ let current_action_cases =
   in
   [ test_case "current effect, no receipt" `Quick
       (check_registered_action execution None "effect_review_required" review)
+  ; test_case "current effect, earlier retry" `Quick
+      (check_registered_action execution (Some ("retry_later", "provider_runtime_error"))
+         "effect_review_required" review)
   ; test_case "current effect, earlier setup" `Quick
       (check_registered_action execution (Some config) "effect_review_required" review)
   ; test_case "current setup, earlier effect" `Quick

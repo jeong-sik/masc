@@ -1789,6 +1789,7 @@ let node_root_field = function
       "boardPost"
   | Graphql_node_ref.Board_sub_board_node -> "boardSubBoards"
   | Graphql_node_ref.Repository_node -> "repositories"
+  | Graphql_node_ref.Published_artifact_node -> "publishedArtifact"
   | Graphql_node_ref.Keeper_ask_node -> "keeperAsks"
   | Graphql_node_ref.Lane_addon_ask_node -> "laneAddonAsks"
 
@@ -15657,15 +15658,32 @@ let keeper_ask_node =
     load = Graphql_gate.load_keeper_ask;
   }
 
-let published_artifacts_query_fields =
-  Graphql_published_artifacts.make_fields ~authorize:(fun ctx ~parent ~field ->
-    match authorize_entry ctx ~parent ~field with
-    | Error msg -> Error msg
-    | Ok live ->
-        Ok
-          { Graphql_published_artifacts.config = live.workspace_config
-          ; caller = live.caller
-          })
+let authorize_published_artifacts ctx ~parent ~field =
+  Result.map
+    (fun (live : live_ctx) ->
+      { Graphql_published_artifacts.config = live.workspace_config
+      ; caller = live.caller
+      })
+    (authorize_entry ctx ~parent ~field)
+
+let published_artifacts_bundle =
+  Graphql_published_artifacts.make_bundle
+    ~authorize:authorize_published_artifacts
+
+let published_artifact_node =
+  let typ = published_artifacts_bundle.artifact_typ in
+  {
+    typ;
+    as_node = Schema.add_type node_typ typ;
+    authorize =
+      (fun ctx ->
+        let field = node_root_field Graphql_node_ref.Published_artifact_node in
+        Result.bind (authorize_published_artifacts ctx ~parent:"Query" ~field)
+          (fun auth ->
+            Result.map (fun () -> auth)
+              (Graphql_published_artifacts.require_human_member auth)));
+    load = Graphql_published_artifacts.load_published_artifact;
+  }
 
 let dashboard_gate_fields =
   Graphql_dashboard_gate.make_fields ~authorize:(fun ctx ~parent ~field ->
@@ -15874,6 +15892,8 @@ let refetch_node ctx = function
       answer_node ctx lane_addon_ask_node ask
   | Graphql_node_ref.Attachment id -> answer_node ctx attachment_node id
   | Graphql_node_ref.Repository id -> answer_node ctx repository_node id
+  | Graphql_node_ref.Published_artifact id ->
+      answer_node ctx published_artifact_node id
 
 let execution =
   Graphql_execution.create ~introspection:Introspection_only
@@ -17446,7 +17466,7 @@ let execution =
     @ storage_candidate_fields
     @ board_bundle.query_fields
     @ gate_bundle.query_fields
-    @ published_artifacts_query_fields
+    @ published_artifacts_bundle.query_fields
     @ dashboard_gate_fields
     @ sandboxes_query_fields
     @ keepers_query_fields

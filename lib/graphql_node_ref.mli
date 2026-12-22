@@ -24,6 +24,7 @@ type node_type =
   | Lane_addon_ask_node
   | Attachment_node
   | Repository_node
+  | Published_artifact_node
 [@@deriving enumerate]
 
 val type_name : node_type -> string
@@ -82,6 +83,8 @@ type node_ref =
   | Lane_addon of lane_addon
   | Attachment of string  (** The attachment store's id, ["att_<sha256>"]. *)
   | Repository of string  (** The key of a [repositories.toml] entry. *)
+  | Published_artifact of string
+      (** An id {!Published_artifact.valid_id} accepts. *)
 
 val type_of_ref : node_ref -> node_type
 
@@ -119,7 +122,10 @@ val decode : string -> node_ref option
     - A WikiPage whose file cannot be read is [Failed]. [wikiPages] reads the
       wiki index, which holds only readable pages, and answers [null].
     - A BoardPost whose comments cannot be read is [Found]. [boardPost] gives
-      the thread with the post, so it answers [BoardPostUnavailable]. *)
+      the thread with the post, so it answers [BoardPostUnavailable].
+    - A PublishedArtifact whose latest body or share record cannot be read is
+      [Found]. [publishedArtifact] gives the body and the sharing state too, so
+      it answers [PublishedArtifactUnavailable]. *)
 type 'a loaded =
   | Found of 'a  (** The object the id names. *)
   | Hidden

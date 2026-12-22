@@ -91,6 +91,12 @@ let read ~base_path ~id ~revision =
       let* content = read_revision_body ~base_path selected in
       Ok (artifact, selected, content))
 
+let read_latest ~base_path ~id =
+  if not (valid_id id) then Error (Invalid invalid_id_message)
+  else protect (fun () ->
+    let* artifact = load ~base_path id in
+    Option.to_result ~none:Missing (select_revision ~revision:None artifact))
+
 let exists ~base_path ~id =
   if not (valid_id id) then Ok false
   else

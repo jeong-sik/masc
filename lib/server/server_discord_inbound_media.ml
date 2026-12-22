@@ -149,15 +149,18 @@ let load ~base_path ~clock ~keeper_name (source : Keeper_chat_operation_payload.
     (match Env_config_discord.bot_token_opt () with
      | None -> unavailable requested Discord_unconfigured
      | Some token ->
-       let deadline = Eio.Time.now clock +. Masc_http_client.default_request_timeout_sec in
+       (* One deadline for every file of the message. Each request may take
+          what is left of it: a request's own limit is shorter, and would end
+          a large file however long the setting is. *)
+       let deadline = Eio.Time.now clock +. Env_config_discord.download_deadline_sec () in
        let within_deadline run =
          let remaining = deadline -. Eio.Time.now clock in
          if remaining <= 0. then Error Deadline_exceeded
          else
-           try Eio.Time.with_timeout_exn clock remaining run
+           try Eio.Time.with_timeout_exn clock remaining (fun () -> run ~timeout_sec:remaining)
            with Eio.Time.Timeout -> Error Deadline_exceeded
        in
-       let fetch_original () = within_deadline (fun () ->
+       let fetch_original () = within_deadline (fun ~timeout_sec ->
          let open Result.Syntax in
          let snowflake id =
            Discord_rest_client.snowflake_of_string id
@@ -165,11 +168,11 @@ let load ~base_path ~clock ~keeper_name (source : Keeper_chat_operation_payload.
          in
          let* channel_id = snowflake channel_id in
          let* message_id = snowflake message_id in
-         Discord_rest_client.get_message ~clock ~token ~channel_id ~message_id ()
+         Discord_rest_client.get_message ~clock ~timeout_sec ~token ~channel_id ~message_id ()
          |> Result.map_error (fun _ -> Original_unavailable))
        in
-       let fetch_bytes ~max_bytes url = within_deadline (fun () ->
-         match Masc_http_client.get_sync ~clock ~max_body_bytes:max_bytes ~url ~headers:[] () with
+       let fetch_bytes ~max_bytes url = within_deadline (fun ~timeout_sec ->
+         match Masc_http_client.get_sync ~clock ~timeout_sec ~max_body_bytes:max_bytes ~url ~headers:[] () with
          | Ok (200, bytes) -> Ok bytes
          | Ok _ | Error _ -> Error Download_failed)
        in

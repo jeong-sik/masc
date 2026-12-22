@@ -1060,6 +1060,7 @@ let test_connector_runtime_schema_validation_and_hot_sync () =
              | None -> Alcotest.fail ("missing positive default for " ^ key))
            [ "slack_files.download_deadline_sec"
            ; "slack_files.upload_timeout_sec"
+           ; "discord_files.download_deadline_sec"
            ; "discord_files.upload_timeout_sec" ];
          let slack_enabled = find_field "slack.enabled" in
          Alcotest.(check bool) "slack.enabled default is true" true

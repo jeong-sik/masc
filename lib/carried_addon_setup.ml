@@ -168,60 +168,6 @@ let bound_directories ~base_path =
   let+ paths = Lane_addon_json.traverse binding_directory records in
   List.filter_map Fun.id paths
 
-let rec validate_removable_subtree ~expected_uid path =
-  match Unix.lstat path with
-  | exception Unix.Unix_error _ -> false
-  | stat when stat.Unix.st_uid <> expected_uid -> false
-  | stat ->
-    (match stat.Unix.st_kind with
-     | Unix.S_REG -> true
-     | Unix.S_DIR ->
-       (match Sys.readdir path with
-        | exception (Sys_error _ | Unix.Unix_error _) -> false
-        | entries ->
-          Array.for_all
-            (fun name -> validate_removable_subtree ~expected_uid (Filename.concat path name))
-            entries)
-     | Unix.S_LNK | Unix.S_CHR | Unix.S_BLK | Unix.S_FIFO | Unix.S_SOCK -> false)
-
-let rec remove_validated_tree ~expected_uid path =
-  match Unix.lstat path with
-  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> true
-  | exception Unix.Unix_error _ -> false
-  | stat when stat.Unix.st_uid <> expected_uid -> false
-  | stat ->
-    (match stat.Unix.st_kind with
-     | Unix.S_REG ->
-       (match Unix.unlink path with
-        | () -> true
-        | exception Unix.Unix_error (Unix.ENOENT, _, _) -> true
-        | exception Unix.Unix_error _ -> false)
-     | Unix.S_DIR ->
-       let writable = stat.Unix.st_perm lor 0o700 in
-       let chmod_ok =
-         if stat.Unix.st_perm = writable then true
-         else
-           (try Unix.chmod path writable; true
-            with Unix.Unix_error _ -> false)
-       in
-       if not chmod_ok then false
-       else
-         (match Sys.readdir path with
-          | exception (Sys_error _ | Unix.Unix_error _) -> false
-          | entries ->
-            let children_ok =
-              Array.for_all
-                (fun name -> remove_validated_tree ~expected_uid (Filename.concat path name))
-                entries
-            in
-            if not children_ok then false
-            else
-              (match Unix.rmdir path with
-               | () -> true
-               | exception Unix.Unix_error (Unix.ENOENT, _, _) -> true
-               | exception Unix.Unix_error _ -> false))
-     | Unix.S_LNK | Unix.S_CHR | Unix.S_BLK | Unix.S_FIFO | Unix.S_SOCK -> false)
-
 let prune_superseded_carried_packages ~base_path ~packages
     ~(references : Lane_addon_config.package_references) reports =
   let installed = List.filter_map (fun (report : report) ->
@@ -232,7 +178,7 @@ let prune_superseded_carried_packages ~base_path ~packages
     Option.bind (Lane_addon_carried.package_of_folder entry) (fun id ->
       match List.assoc_opt id installed with
       | Some current when not (String.equal entry (Filename.basename current)) ->
-          Some (Filename.concat packages entry)
+          Some (id, current, entry)
       | Some _ | None -> None)
   in
   try
@@ -245,15 +191,17 @@ let prune_superseded_carried_packages ~base_path ~packages
         | Ok bindings ->
             let protected = Lane_addon_package_files.referenced_directories
                 ~manifests:references.manifests ~bindings in
-            let expected_uid = Unix.geteuid () in
-            List.filter (fun path ->
-              let stat = Unix.lstat path in
-              stat.st_kind = Unix.S_DIR && stat.st_uid = expected_uid
-              && validate_removable_subtree ~expected_uid path
-              && references.current ()
-              && bound_directories ~base_path = Ok bindings
-              && not (protected stat)
-              && remove_validated_tree ~expected_uid path) candidates
+            List.filter_map (fun (id, release, name) ->
+              let eligible stat =
+                references.current ()
+                && bound_directories ~base_path = Ok bindings
+                && not (protected stat)
+                && match Lane_addon_carried.installed_manifest ~packages id with
+                   | Ok path -> String.equal (Filename.dirname path) release
+                   | Error _ -> false in
+              if Lane_addon_package_files.retire ~packages ~name ~eligible then
+                Some (Filename.concat packages name)
+              else None) candidates
             |> List.sort String.compare
   with Unix.Unix_error _ | Sys_error _ | End_of_file -> []
 

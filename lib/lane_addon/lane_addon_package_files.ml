@@ -347,17 +347,25 @@ let tree files =
 type tree_error = Missing | Differs of string | Unreadable of string
 exception Mismatch of string
 
+let use fd f = Fun.protect ~finally:(fun () -> Unix.close fd) (fun () -> f fd)
+
+let observe_entry path stat =
+  {path; resolved = None; version = Version.version_of_stats stat; parents = []}
+
+let observe_listing inputs path dir =
+  let entries = sorted_names dir in
+  inputs := Listing (path, None, entries) :: !inputs;
+  entries
+
 let verify_tree ~path files =
-  let use fd f = Fun.protect ~finally:(fun () -> Unix.close fd) (fun () -> f fd) in
   let version = Version.version_of_stats in
   let at name prefix = if prefix = "" then name else Filename.concat prefix name in
   let reject relative detail = raise (Mismatch (relative ^ " " ^ detail)) in
   let inputs = ref [] in
   let rec walk root dir relative expected =
     let remaining = ref expected in
-    let entries = sorted_names dir in
     let folder = if relative = "" then root else Filename.concat root relative in
-    inputs := Listing (folder, None, entries) :: !inputs;
+    let entries = observe_listing inputs folder dir in
     List.iter (fun name ->
       let child = at name relative in
       let entry = match Names.find_opt name !remaining with
@@ -370,8 +378,7 @@ let verify_tree ~path files =
             reject child "is not a regular file or directory" in
       use fd (fun fd ->
         let stat = Unix.fstat fd in
-        let input = {path = Filename.concat root child; resolved = None;
-                     version = version stat; parents = []} in
+        let input = observe_entry (Filename.concat root child) stat in
         inputs := Observed input :: !inputs;
         match entry with
         | Folder children ->
@@ -418,3 +425,59 @@ let verify_tree ~path files =
   | Sys_error detail | Invalid_argument detail -> reject (Unreadable detail)
   | Unix.Unix_error (error, call, arg) ->
       reject (Unreadable (call ^ " " ^ arg ^ ": " ^ Unix.error_message error))
+
+(* Installation excludes competing writers. Keep the checked package and
+   parent handles through the eligibility decision. Older installations can
+   include read-only directories. Only change permissions through handles
+   retained from the inspected tree, after the entire tree has qualified. *)
+let retire ~packages ~name ~eligible =
+  let read_only = ref [] in
+  let release_handles () =
+    List.iter (fun (fd, _) -> Unix.close fd) !read_only in
+  let retire_under_lock () =
+    let root = Unix.realpath packages in
+    let path = Filename.concat root name in
+    let owner_uid = Unix.geteuid () in
+    let directory path (stat : Unix.stats) : Fs_compat.cleanup_directory =
+      {path; device=stat.st_dev; inode=stat.st_ino; owner_uid=stat.st_uid; permissions=stat.st_perm} in
+    use (Chain.open_root root) @@ fun parent ->
+    let parent_stat = Unix.fstat parent in
+    let check (stat : Unix.stats) =
+      if stat.st_uid <> owner_uid || stat.st_dev <> parent_stat.st_dev then raise End_of_file in
+    check parent_stat;
+    use (Chain.open_child parent name) @@ fun folder ->
+    let original = Unix.fstat folder in
+    let inputs = ref [Resolution (packages, Some root); Observed (observe_entry root parent_stat)] in
+    let rec inspect path fd stat =
+      check stat;
+      inputs := Observed (observe_entry path stat) :: !inputs;
+      match stat.st_kind with
+      | Unix.S_DIR ->
+          if stat.st_perm land 0o700 <> 0o700 then
+            read_only := (Unix.dup ~cloexec:true fd, stat.st_perm) :: !read_only;
+          observe_listing inputs path fd |> List.iter (fun entry ->
+            use (Chain.open_entry fd entry) (fun child ->
+              inspect (Filename.concat path entry) child (Unix.fstat child)))
+      | Unix.S_REG -> ()
+      | Unix.S_LNK | Unix.S_FIFO | Unix.S_CHR | Unix.S_BLK | Unix.S_SOCK -> raise End_of_file
+    in
+    inspect path folder original;
+    if not (eligible original && current !inputs) then false
+    else
+      let changed = ref [] in
+      Fun.protect ~finally:(fun () ->
+        List.iter (fun (fd, permissions) ->
+          try Unix.fchmod fd permissions with Unix.Unix_error _ -> ()) !changed)
+        (fun () ->
+          List.iter (fun ((fd, permissions) as item) ->
+            Unix.fchmod fd (permissions lor 0o700);
+            changed := item :: !changed) !read_only;
+          match Fs_compat.remove_owned_tree
+              [directory root parent_stat; directory path (Unix.fstat folder)] with
+          | Ok () -> changed := []; true
+          | Error _ -> false)
+  in
+  try
+    Fs_compat_internal.Capability_leaf.is_valid name
+    && Fun.protect ~finally:release_handles retire_under_lock
+  with Unix.Unix_error _ | Sys_error _ | End_of_file -> false

@@ -41,12 +41,12 @@ let test_aggregating_on_retry () =
 let test_aggregating_on_token_usage () =
   let agg = Agg.create () in
   let hooks = Agg.to_hooks agg in
-  hooks.on_token_usage
+  M.report_token_usage hooks
     ~provider:"anthropic"
     ~model_id:"claude-3"
     ~input_tokens:(Some 100)
     ~output_tokens:(Some 50);
-  hooks.on_token_usage
+  M.report_token_usage hooks
     ~provider:"anthropic"
     ~model_id:"claude-3"
     ~input_tokens:(Some 200)
@@ -61,12 +61,12 @@ let test_token_evidence_through_aggregation () =
   let observed = ref [] in
   let inner =
     { M.noop with
-      on_token_usage = (fun ~provider:_ ~model_id:_ ~input_tokens ~output_tokens ->
+      on_token_usage = (fun { input_tokens; output_tokens; _ } ->
         observed := (input_tokens, output_tokens) :: !observed)
     }
   in
   let agg = Agg.create ~inner () in
-  let record = (Agg.to_hooks agg).on_token_usage ~provider:"test" in
+  let record = M.report_token_usage (Agg.to_hooks agg) ~provider:"test" in
   record ~model_id:"invalid" ~input_tokens:(Some (-1)) ~output_tokens:(Some (-2));
   record ~model_id:"partial" ~input_tokens:(Some (-3)) ~output_tokens:(Some 4);
   record ~model_id:"partial" ~input_tokens:(Some 0) ~output_tokens:(Some 0);
@@ -229,7 +229,7 @@ let test_aggregating_multiple_providers () =
   let agg = Agg.create () in
   let hooks = Agg.to_hooks agg in
   hooks.on_retry ~provider:"openai" ~model_id:"gpt-4" ~attempt:1;
-  hooks.on_token_usage
+  M.report_token_usage hooks
     ~provider:"anthropic"
     ~model_id:"claude"
     ~input_tokens:(Some 50)
@@ -349,7 +349,7 @@ let test_aggregating_save_snapshot_json () =
   let agg = Agg.create () in
   let hooks = Agg.to_hooks agg in
   hooks.on_retry ~provider:"openai" ~model_id:"gpt-4.1" ~attempt:1;
-  hooks.on_token_usage
+  M.report_token_usage hooks
     ~provider:"openai"
     ~model_id:"gpt-4.1"
     ~input_tokens:(Some 10)

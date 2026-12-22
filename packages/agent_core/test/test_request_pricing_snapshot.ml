@@ -198,6 +198,33 @@ let test_reported_observation observation expected () =
       check_cost (match cost with Some _ -> cost | None -> expected) actual)
       [None; Some 0.0; Some 0.25])
 
+let test_lifetime_allocation_bounds () =
+  let pricing : Pricing.pricing =
+    { input_per_million = 1.; output_per_million = 1.; long_context = None
+    ; cache_write_multiplier = Some 1.25; cache_write_1h_multiplier = Some 2.
+    ; cache_write_12h_multiplier = Some 3.; cache_read_multiplier = None }
+  in
+  let estimate regular hour extended =
+    let cache_write_breakdown : Types.cache_write_breakdown =
+      { provider_default_input_tokens = regular
+      ; one_hour_input_tokens = hour
+      ; twelve_hour_input_tokens = extended
+      ; rejected_fields = [] }
+    in
+    Pricing.estimate_cost ~pricing ~cache_writes:Provider_default ~input_tokens:max_int
+      ~output_tokens:0 ~cache_creation_input_tokens:max_int ~cache_read_input_tokens:0
+      ~cache_write_breakdown ()
+  in
+  Alcotest.(check bool) "exact boundary remains representable" true
+    (match estimate (max_int - 2) 1 1 with
+     | Pricing.Estimated _ -> true
+     | Pricing.Incomplete _ -> false);
+  List.iter (fun (a, b, c) ->
+    Alcotest.(check bool) "unrepresentable total is not a price" true
+      (estimate a b c = Pricing.Incomplete [ Pricing.Cache_creation ]))
+    [max_int, 1, 0; 0, max_int, 1; max_int, max_int, max_int]
+;;
+
 let () = Alcotest.run "request pricing snapshot"
   ["price authority", List.map (fun (name, run) -> Alcotest.test_case name `Quick run)
     ["selection before config conversion", test_selected_before_config;
@@ -225,5 +252,6 @@ let () = Alcotest.run "request pricing snapshot"
        test_reported_observation (Some (Llm_provider.Types.Provider_reported_model "returned-model")) (Some 12.0);
      "typed reported-model absence grants no estimate",
        test_reported_observation (Some Llm_provider.Types.Provider_model_not_reported) None;
+     "cache lifetime allocation must sum exactly", test_lifetime_allocation_bounds;
      "unobserved model grants no estimate",
        test_reported_observation None None]]

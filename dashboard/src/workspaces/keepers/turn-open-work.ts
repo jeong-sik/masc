@@ -132,41 +132,49 @@ export type OpenWorkPiece =
   | { readonly kind: 'single'; readonly activity: TurnOpenActivity }
   | { readonly kind: 'batch'; readonly batchSize: number; readonly members: readonly ToolActivity[] }
 
-function concurrentBatchOf(activity: TurnOpenActivity): { readonly index: number; readonly size: number } | null {
-  if (activity.kind !== 'tool' || activity.cohort === null) return null
-  return activity.cohort.concurrent && activity.cohort.batch_size > 1
-    ? { index: activity.cohort.batch_index, size: activity.cohort.batch_size }
-    : null
+/** Claude Code and Codex send their calls one by one, so the host plans no
+ *  batch for them and each says it is a batch of one. */
+const UNPLANNED = 'unplanned'
+
+function concurrentBatchOf(activity: ToolActivity): { readonly key: number | typeof UNPLANNED; readonly size: number } | null {
+  if (activity.cohort === null || !activity.cohort.concurrent) return null
+  if (activity.cohort.batch_size > 1) return { key: activity.cohort.batch_index, size: activity.cohort.batch_size }
+  return activity.stage === 'executing' ? { key: UNPLANNED, size: 1 } : null
 }
 
 /** Server order, except that the open calls of one concurrent batch sit
  *  together at the place of the first one. A batch with one call still open
- *  stays a batch: the others ran with it. */
+ *  stays a batch: the others ran with it. Calls that belong to no planned
+ *  batch sit together while two or more of them run. */
 export function openWorkPieces(activities: readonly TurnOpenActivity[]): readonly OpenWorkPiece[] {
   const pieces: OpenWorkPiece[] = []
-  const batchAt = new Map<number, number>()
+  const batchAt = new Map<number | typeof UNPLANNED, number>()
   for (const activity of activities) {
-    const batch = concurrentBatchOf(activity)
-    if (batch === null || activity.kind !== 'tool') {
+    if (activity.kind !== 'tool') {
       pieces.push({ kind: 'single', activity })
       continue
     }
-    const at = batchAt.get(batch.index)
+    const batch = concurrentBatchOf(activity)
+    if (batch === null) {
+      pieces.push({ kind: 'single', activity })
+      continue
+    }
+    const at = batchAt.get(batch.key)
     if (at === undefined) {
-      batchAt.set(batch.index, pieces.length)
+      batchAt.set(batch.key, pieces.length)
       pieces.push({ kind: 'batch', batchSize: batch.size, members: [activity] })
     } else {
       const piece = pieces[at]
       if (piece?.kind === 'batch') {
-        pieces[at] = {
-          kind: 'batch',
-          batchSize: Math.max(piece.batchSize, batch.size),
-          members: [...piece.members, activity],
-        }
+        const members = [...piece.members, activity]
+        pieces[at] = { kind: 'batch', batchSize: Math.max(piece.batchSize, batch.size, members.length), members }
       }
     }
   }
-  return pieces
+  return pieces.map((piece) => {
+    const [only] = piece.kind === 'batch' && piece.batchSize === 1 ? piece.members : []
+    return only === undefined ? piece : { kind: 'single', activity: only }
+  })
 }
 
 /** Where a tool call stands. A call that runs says the word the turn's

@@ -23,6 +23,15 @@ end
 type streaming_chunk_observer =
   provider:string -> model_id:string -> chunk_index:int -> inter_chunk_ms:float -> unit
 
+type token_usage =
+  { provider : string
+  ; model_id : string
+  ; response_model : string option
+  ; request_stream : bool option
+  ; input_tokens : int option
+  ; output_tokens : int option
+  }
+
 type t =
   { on_cache_hit : model_id:string -> unit
   ; on_cache_miss : model_id:string -> unit
@@ -41,12 +50,7 @@ type t =
   ; on_retry : provider:string -> model_id:string -> attempt:int -> unit
     (** Fired when a request is retried due to a retryable error.
       @since 0.185.0 *)
-  ; on_token_usage :
-      provider:string
-      -> model_id:string
-      -> input_tokens:int option
-      -> output_tokens:int option
-      -> unit
+  ; on_token_usage : token_usage -> unit
     (** Fired when a response carries usage tokens.
       @since 0.185.0 *)
   ; on_tool_calls : provider:string -> model_id:string -> count:int -> unit
@@ -62,6 +66,20 @@ let[@inline] deliver f =
     Diag.warn "metrics" "metric callback failed (%s)" (Printexc.exn_slot_name exn)
 ;;
 
+let report_token_usage
+      ?response_model
+      ?request_stream
+      metrics
+      ~provider
+      ~model_id
+      ~input_tokens
+      ~output_tokens
+  =
+  deliver (fun () ->
+    metrics.on_token_usage
+      { provider; model_id; response_model; request_stream; input_tokens; output_tokens })
+;;
+
 let noop =
   { on_cache_hit = (fun ~model_id:_ -> ())
   ; on_cache_miss = (fun ~model_id:_ -> ())
@@ -71,7 +89,7 @@ let noop =
   ; on_http_status = (fun ~provider:_ ~model_id:_ ~status:_ -> ())
   ; on_capability_drop = (fun ~model_id:_ ~field:_ -> ())
   ; on_retry = (fun ~provider:_ ~model_id:_ ~attempt:_ -> ())
-  ; on_token_usage = (fun ~provider:_ ~model_id:_ ~input_tokens:_ ~output_tokens:_ -> ())
+  ; on_token_usage = ignore
   ; on_tool_calls = (fun ~provider:_ ~model_id:_ ~count:_ -> ())
   ; on_streaming_first_chunk = (fun ~provider:_ ~model_id:_ ~ttfrc_ms:_ -> ())
   ; on_streaming_chunk =
@@ -337,11 +355,11 @@ module Aggregating = struct
           with_state agg (key ~provider ~model_id) (fun s ->
             s.retry_total <- increment s.retry_total))
     ; on_token_usage =
-        (fun ~provider ~model_id ~input_tokens ~output_tokens ->
+        (fun usage ->
+          let { provider; model_id; input_tokens; output_tokens; _ } = usage in
           (* Delegation preserves the observation. A negative count must not
              become an extra zero sample in a downstream histogram. *)
-          deliver (fun () ->
-            agg.hooks.on_token_usage ~provider ~model_id ~input_tokens ~output_tokens);
+          deliver (fun () -> agg.hooks.on_token_usage usage);
           let valid = function Some n -> n >= 0 | None -> false in
           let add total = function
             | Some n -> Json_util.saturating_add_non_negative total n

@@ -73,6 +73,13 @@ type gate_ending =
       }
 
 module For_testing : sig
+  val run_observed_dispatch :
+    name:string ->
+    continuation_committed:(unit -> bool) ->
+    finish:(Keeper_transition_audit.completed_turn_outcome -> unit) ->
+    (unit -> dispatch) -> dispatch
+  (** Run the same trace and audit boundary used by an admitted direct turn. *)
+
   (** [failed_run_end] is {!Keeper_direct_gate_continuation.failed_run_end}
       applied to the run's error; a test passes its own to read a session
       record that cannot be loaded. *)

@@ -58,6 +58,7 @@ type hive =
   ; mutable during : unit -> unit
   ; mutable yield : unit -> unit  (** what preparation yields to *)
   ; mutable token : int P.token
+  ; mutable clock : float  (** what [now] reads *)
   }
 
 let all_taken ids = counted ~accepted:(List.length ids) ~rejected:0
@@ -69,6 +70,7 @@ let make ?(capacity = 100) ?(max_bytes = 1_000_000) () =
     ; during = ignore
     ; yield = ignore
     ; token = P.Token { value = "secret"; stamp = 1 }
+    ; clock = 1.
     }
   in
   let post ~headers ~body =
@@ -85,6 +87,7 @@ let make ?(capacity = 100) ?(max_bytes = 1_000_000) () =
         ~yield:(fun () -> hive.yield ())
         ~read_token:(fun () -> hive.token)
         ~same_stamp:Int.equal ~post ~request_id:(fun () -> "req")
+        ~now:(fun () -> hive.clock)
     with
     | Ok reporter -> reporter
     | Error reason -> Alcotest.fail reason
@@ -322,6 +325,7 @@ let test_no_record_no_buffer () =
       ~same_stamp:Int.equal
       ~post:(fun ~headers:_ ~body:_ -> Alcotest.fail "no request")
       ~request_id:(fun () -> "req")
+      ~now:(fun () -> 0.)
   with
   | Ok _ -> Alcotest.fail "a buffer without the record"
   | Error reason ->
@@ -475,10 +479,12 @@ let test_cancelled_preparation_keeps_items () =
 ;;
 
 (* [prepare] raising on an item loses nothing either: the record made
-   before it waits in order, and that item and the rest go back. *)
+   before it waits in order, and that item and the rest go back. The status
+   read follows: nothing stays "being prepared". *)
 let test_raising_preparation_keeps_items () =
   let raise_on = ref (Some 2) in
   let sent = ref [] in
+  let clock = ref 0. in
   match
     R.create ~capacity:10 ~max_bytes:1_000_000 ~yield:ignore
       ~prepare:(fun id ->
@@ -490,19 +496,28 @@ let test_raising_preparation_keeps_items () =
         sent := !sent @ [ ids ];
         counted ~accepted:(List.length ids) ~rejected:0)
       ~request_id:(fun () -> "req")
+      ~now:(fun () -> !clock)
   with
   | Error reason -> Alcotest.fail reason
   | Ok reporter ->
-    List.iter (R.add reporter ~bytes:1) [ 1; 2; 3 ];
+    List.iter
+      (fun id ->
+         clock := float_of_int id;
+         R.add reporter ~bytes:1 id)
+      [ 1; 2; 3 ];
     (match R.tick reporter with
      | Some _ | None -> Alcotest.fail "the exception is kept"
      | exception Failure _ -> ());
     Alcotest.(check int) "nothing sent" 0 (List.length !sent);
     Alcotest.(check int) "all kept" 3 (R.buffered reporter);
     check_conserved reporter ~added:3;
+    Alcotest.(check (option (float 0.))) "the oldest is the first added" (Some 1.)
+      (R.status reporter).oldest_unsent_at;
     raise_on := None;
     ignore (R.tick reporter);
-    Alcotest.check Alcotest.(list ints) "in order" [ [ 1; 2; 3 ] ] !sent
+    Alcotest.check Alcotest.(list ints) "in order" [ [ 1; 2; 3 ] ] !sent;
+    Alcotest.(check (option (float 0.))) "nothing left unsent" None
+      (R.status reporter).oldest_unsent_at
 ;;
 
 (* A map entry counts once per batch: 30 records sharing a 1 MB entry fit
@@ -539,6 +554,7 @@ let test_prepare_none () =
         sent := List.length (ids_of_body body);
         counted ~accepted:!sent ~rejected:0)
       ~request_id:(fun () -> "req")
+      ~now:(fun () -> 0.)
   with
   | Error reason -> Alcotest.fail reason
   | Ok reporter ->
@@ -584,6 +600,7 @@ let settings_text ?(drop = "") () =
     ; "usage_interval_seconds", "60"
     ; "usage_buffer_records", "50000"
     ; "usage_buffer_bytes", "67108864"
+    ; "usage_client_max_bytes", "256"
     ; "usage_timeout_seconds", "10"
     ; "cdn_timeout_seconds", "5"
     ; "cdn_found_entries", "256"
@@ -617,6 +634,7 @@ let test_enabled () =
     ; "usage_interval_seconds"
     ; "usage_buffer_records"
     ; "usage_buffer_bytes"
+    ; "usage_client_max_bytes"
     ; "usage_timeout_seconds"
     ];
   let zero =
@@ -729,13 +747,146 @@ let test_add_does_not_wait_on_a_send () =
   Alcotest.(check int) "dropped as buffer full" 2 (R.counts reporter).buffer_full
 ;;
 
+(* The reference's header order: the x- name first, then the plain one; a
+   client only with both. Each value is at most the bound, valid UTF-8, and
+   without a control byte, or there is no client. *)
+let test_client_of_headers () =
+  let read headers =
+    Option.map
+      (fun { Report.name; version } -> name, version)
+      (Report.client_of_headers ~max_bytes:8 (fun name -> List.assoc_opt name headers))
+  in
+  let check label expected headers =
+    Alcotest.(check (option (pair string string))) label expected (read headers)
+  in
+  check "x- headers" (Some ("tui", "1"))
+    [ "x-graphql-client-name", "tui"; "x-graphql-client-version", "1" ];
+  check "plain headers" (Some ("tui", "1"))
+    [ "graphql-client-name", "tui"; "graphql-client-version", "1" ];
+  check "x- wins" (Some ("x", "2"))
+    [ "graphql-client-name", "plain"
+    ; "x-graphql-client-name", "x"
+    ; "graphql-client-version", "1"
+    ; "x-graphql-client-version", "2"
+    ];
+  check "mixed forms" (Some ("tui", "1"))
+    [ "x-graphql-client-name", "tui"; "graphql-client-version", "1" ];
+  check "name only" None [ "x-graphql-client-name", "tui" ];
+  check "version only" None [ "graphql-client-version", "1" ];
+  check "none" None [];
+  let with_version version = [ "x-graphql-client-name", "tui"; "x-graphql-client-version", version ] in
+  let with_name name = [ "x-graphql-client-name", name; "x-graphql-client-version", "1" ] in
+  check "at the bound" (Some ("tui", "12345678")) (with_version "12345678");
+  check "over the bound" None (with_version "123456789");
+  check "a name over the bound" None (with_name "123456789");
+  check "NUL" None (with_version "1\0002");
+  check "a control byte in the name" None (with_name "t\nui");
+  check "DEL" None (with_version "1\127");
+  check "invalid UTF-8" None (with_name "\xff");
+  check "UTF-8 is kept" (Some ("\xed\x95\x9c", "1")) (with_name "\xed\x95\x9c");
+  (* The first header present decides; a bad one does not fall back. *)
+  check "a bad x- value is not replaced by the plain one" None
+    [ "x-graphql-client-name", "t\001"; "graphql-client-name", "tui"; "graphql-client-version", "1" ]
+;;
+
+let failure_name = function
+  | R.Will_retry (R.No_response _) -> "no response"
+  | R.Will_retry (R.Server_error status) -> Printf.sprintf "retry %d" status
+  | R.Quota_exceeded -> "429"
+  | R.Stopped (R.Refused { status; body = _ }) -> Printf.sprintf "refused %d" status
+  | R.Stopped (R.Answer_too_large _ | R.Not_sent _ | R.Unreadable_answer _ | R.Count_mismatch _) ->
+    "other stop"
+;;
+
+(* RFC §3.4 "상태": when collecting began, the oldest record Hive does not
+   have (the batch in flight and the items being prepared included), the
+   last counted 200 and the answer that holds the mode. *)
+(* A character that crosses the bound is left out whole. *)
+let test_a_cut_answer_is_utf_8 () =
+  let hive, reporter = make () in
+  hive.answer <- (fun _ -> response 401 (String.make 511 'a' ^ "가"));
+  add_ids reporter [ 1 ];
+  tick reporter;
+  match (R.status reporter).last_failure with
+  | None -> Alcotest.fail "expected a failure"
+  | Some { R.at = _; failure } ->
+    let text = R.failure_to_string failure in
+    Alcotest.(check bool) "valid UTF-8" true (String.is_valid_utf_8 text);
+    Alcotest.(check bool)
+      "ends at the last whole character"
+      true
+      (String.ends_with ~suffix:(String.make 511 'a') text)
+;;
+
+let test_status () =
+  let hive, reporter = make () in
+  let status () = R.status reporter in
+  let failure () =
+    Option.map (fun { R.at; failure } -> at, failure_name failure) (status ()).last_failure
+  in
+  let check_oldest label expected =
+    Alcotest.(check (option (float 0.))) label expected (status ()).oldest_unsent_at
+  in
+  let failed = Alcotest.(option (pair (float 0.) string)) in
+  Alcotest.(check (float 0.)) "started" 1. (status ()).started_at;
+  check_oldest "nothing held" None;
+  hive.clock <- 2.;
+  add_ids reporter [ 1 ];
+  hive.clock <- 3.;
+  add_ids reporter [ 2 ];
+  check_oldest "the first added" (Some 2.);
+  let seen = ref None in
+  hive.during <- (fun () -> seen := (status ()).oldest_unsent_at);
+  hive.clock <- 4.;
+  tick reporter;
+  Alcotest.(check (option (float 0.))) "the batch in flight counts" (Some 2.) !seen;
+  check_oldest "all taken" None;
+  Alcotest.(check (option (float 0.))) "success" (Some 4.) (status ()).last_success_at;
+  hive.during <- ignore;
+  hive.clock <- 5.;
+  add_ids reporter [ 3 ];
+  let held = ref 0 in
+  hive.yield
+  <- (fun () ->
+      seen := (status ()).oldest_unsent_at;
+      held := (status ()).buffered);
+  hive.answer <- (fun _ -> response 503 "");
+  hive.clock <- 6.;
+  tick reporter;
+  Alcotest.(check (option (float 0.))) "an item being prepared counts" (Some 5.) !seen;
+  Alcotest.(check int) "and is in the buffered count" 1 !held;
+  check_oldest "returned to the front" (Some 5.);
+  Alcotest.check failed "5xx" (Some (6., "retry 503")) (failure ());
+  Alcotest.(check (option (float 0.))) "success kept" (Some 4.) (status ()).last_success_at;
+  hive.answer <- (fun _ -> response 401 "no");
+  hive.clock <- 7.;
+  tick reporter;
+  Alcotest.(check string) "stopped" "stopped until new record" (name_of_mode (status ()).mode);
+  Alcotest.check failed "the stop's answer" (Some (7., "refused 401")) (failure ());
+  hive.clock <- 8.;
+  tick reporter;
+  Alcotest.check failed "no send while stopped" (Some (7., "refused 401")) (failure ());
+  hive.token <- P.Token { value = "secret"; stamp = 2 };
+  hive.answer <- (fun _ -> response 429 "");
+  hive.clock <- 9.;
+  tick reporter;
+  Alcotest.(check string) "429" "rate limited" (name_of_mode (status ()).mode);
+  Alcotest.check failed "429 kept" (Some (9., "429")) (failure ());
+  Alcotest.(check int) "held" 1 (status ()).buffered;
+  check_conserved reporter ~added:3
+;;
+
 let test_report_shape () =
   let other =
     some
       (Option.map
          (fun entry ->
            Report.record entry ~timestamp_ms:3 ~duration_ns:5 ~errors_total:2
-             ~client:(Some { Report.name = "masc-dashboard"; version = "abc" }))
+             ~client:
+               (Report.client_of_headers ~max_bytes:32 (function
+                  | "x-graphql-client-name" -> Some "masc-dashboard"
+                  | "x-graphql-client-version" -> Some "abc"
+                  | _ -> None)))
          (Report.entry ~request_operation_name:None ~document ~coordinates:[ "Query.ping"; "Query.x" ]))
   in
   let body = Report.body [ record 1; record 2; other ] in
@@ -848,9 +999,12 @@ let () =
         ; Alcotest.test_case "shutdown sends once unless stopped or after 429" `Quick test_shutdown
         ; Alcotest.test_case "a batch stays under the report limit" `Quick
             test_batch_stays_under_the_report_limit
+        ; Alcotest.test_case "the status read" `Quick test_status
+        ; Alcotest.test_case "a cut answer is UTF-8" `Quick test_a_cut_answer_is_utf_8
         ] )
     ; ( "report"
       , [ Alcotest.test_case "body shape" `Quick test_report_shape
+        ; Alcotest.test_case "the client comes from two headers" `Quick test_client_of_headers
         ; Alcotest.test_case "entries are kept by request shape" `Quick test_entry_cache
         ] )
     ; ( "start"

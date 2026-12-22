@@ -7,7 +7,7 @@ type t =
 
 type ended =
   | Shut_down
-  | Raised of exn
+  | Died of Graphql_hive_fiber.ended
 
 type woken =
   | Interval
@@ -42,16 +42,19 @@ let start ~sw ~clock ~interval_seconds ~on_mode ~on_end reporter =
   in
   Eio.Fiber.fork_daemon ~sw (fun () ->
     (try
-       send_every_interval ();
-       resolve_once finish;
-       (* Requests are answered until the switch ends. Their records wait in
-          the buffer, so [on_end] counts them as not sent. *)
-       Eio.Fiber.await_cancel ()
+       Graphql_hive_fiber.run
+         ~now:(fun () -> Eio.Time.now clock)
+         ~on_end:(fun died -> ended (Died died))
+         (fun () ->
+           send_every_interval ();
+           resolve_once finish;
+           (* Requests are answered until the switch ends. Their records wait
+              in the buffer, so [on_end] counts them as not sent. *)
+           Eio.Fiber.await_cancel ())
      with
      | Eio.Cancel.Cancelled _ as cancelled ->
        ended Shut_down;
-       raise cancelled
-     | exn -> ended (Raised exn));
+       raise cancelled);
     `Stop_daemon);
   { ask; over }
 ;;

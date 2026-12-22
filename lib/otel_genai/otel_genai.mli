@@ -4,6 +4,8 @@ type attr = string * [ `Bool of bool | `Int of int | `String of string ]
 
 module Attr_key : sig
   val gen_ai_operation_name : string
+  val gen_ai_agent_name : string
+  val masc_gen_ai_runtime_id : string
   val gen_ai_provider_name : string
   val gen_ai_tool_name : string
   val gen_ai_request_model : string
@@ -53,9 +55,21 @@ end
 
 module Event_name : sig
   val client_inference_operation_details : string
+  val client_operation_exception : string
+  val keeper_turn_usage : string
 end
 
 val tool_execution_attrs : tool_name:string -> attr list
+
+val agent_run_attrs : agent_name:string -> attr list
+
+(** One agent run may call several models or recover from a failed attempt.
+    Only a terminal error category marks the enclosing span as failed. *)
+val with_agent_run_span
+  :  agent_name:string
+  -> error_type:('error -> string option)
+  -> (unit -> ('a, 'error) result)
+  -> ('a, 'error) result
 
 val with_keeper_turn_span
   :  keeper_name:string

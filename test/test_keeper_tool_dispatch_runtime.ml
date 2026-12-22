@@ -4711,6 +4711,7 @@ let test_approved_background_execute_refused_start_settles_failed () =
       let cwd = KES.keeper_playground_root ~config ~meta in
       let gate_input =
         Masc.Keeper_tool_execute_runtime.execute_gate_input
+          ~stdin:None
           ~input:(background_command_input ~config ~meta "touch background-refused-marker")
           ~cwd
           ~sandbox_profile:"docker"
@@ -4897,7 +4898,8 @@ let test_tool_execute_raw_cmd_requires_typed_shell_ir () =
            let json = Yojson.Safe.from_string raw in
            check string "cmd is refused by the parser, which lists command"
              "$.cmd is not a supported typed Execute field; accepted: argv, \
-              command, shell, cwd, timeout_sec, intent, run_in_background, endpoint"
+              command, shell, cwd, timeout_sec, intent, run_in_background, endpoint, \
+              stdin_result"
              Yojson.Safe.Util.(member "error" json |> to_string);
            check bool "typed marker" true
              Yojson.Safe.Util.(member "typed" json |> to_bool))

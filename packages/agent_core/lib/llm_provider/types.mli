@@ -681,15 +681,23 @@ val cache_write_lifetime_of_string : string -> cache_write_lifetime option
 (** Reads a {!cache_write_lifetime_to_string} label back. Any other text is
     [None]. *)
 
+type cache_write_field = Write_total | Default_bucket | One_hour_bucket | Twelve_hour_bucket
+[@@deriving show, yojson]
+
 type cache_write_breakdown =
   { provider_default_input_tokens : int
   ; one_hour_input_tokens : int
   ; twelve_hour_input_tokens : int
+  ; rejected_fields : cache_write_field list [@default []]
   }
 [@@deriving show, yojson]
 (** Non-overlapping cache-write token counts by billed lifetime. The default
     is five minutes on Anthropic and 30 minutes on OpenAI Responses. A response
-    may mix lifetimes; its components sum to [cache_creation_input_tokens]. *)
+    can report multiple lifetimes. Only valid, allocated counts are included.
+    [rejected_fields] names the unusable counters even when the usable
+    buckets happen to add up to the supplied total. Older records omit the
+    list. Pricing requires no outstanding rejection and an exact allocation
+    of [cache_creation_input_tokens]. *)
 
 type reported_gateway_spend =
   { billing_source : string option
@@ -719,6 +727,9 @@ type delta_usage =
   ; output_tokens : int option
   ; cache_creation_input_tokens : int option
   ; cache_read_input_tokens : int option
+  ; cache_snapshot : bool [@default false]
+    (** Replace the entire cache observation, including explicit withdrawals.
+        Older events update only the fields they carry. *)
   ; cost_usd : float option [@default None]
     (** Optional provider-reported cumulative charge; zero is authoritative. *)
   ; reasoning_tokens : int option [@default None]
@@ -760,6 +771,9 @@ type api_usage =
 
 (** All-fields-present projection for producers whose terminal usage report
     is a complete {!api_usage} (OpenAI-format final usage chunk). *)
+val empty_delta_usage : delta_usage
+(** An empty incremental update. *)
+
 val delta_usage_of_api_usage : api_usage -> delta_usage
 
 type inference_timings =
@@ -845,6 +859,8 @@ end
 type reported_model =
   | Provider_reported_model of string
   | Provider_model_not_reported
+  | Unpaired_stream_model of string
+  | Conflicting_stream_models
 [@@deriving show, yojson]
 
 (** Per-direction evidence, after the provider's normal cache or reasoning
@@ -1092,8 +1108,41 @@ type api_response =
 [@@deriving show]
 
 val reported_model_id : api_response -> string option
-(** The model named by this response's provider. [api_response.model] can
-    be the configured fallback when the provider reported no identity. *)
+(** A model attested by the provider response parser. An unpaired stream
+    name cannot establish pricing or tool identity. *)
+
+val usage_model_id : api_response -> string option
+(** Also accept an unpaired model observed on a parsed stream frame for
+    usage diagnostics. Conflicting observations never identify a model. *)
+
+val reported_tokens : api_response -> reported_token_usage
+(** Nonnegative input and output observations, independently. A decoder's
+    capture takes precedence even when it recorded neither direction. For
+    transports without a capture, a typed [api_usage] supplies both counts. *)
+
+type throughput =
+  | Native_decode of float
+  | Timed_decode of float
+  | Request_average of float
+
+val tokens_per_second : tokens:int option -> ms:float option -> float option
+(** A finite rate needs a nonnegative count and a strictly positive interval. *)
+
+val observed_throughput :
+  output_tokens:int option -> request_ms:float option ->
+  inference_telemetry option -> throughput option
+(** Prefer a provider-reported rate, then a measured decoder pair. The
+    final fallback averages the reported output over a measured request. *)
+
+(** Accept a cache timing only within a measured, inclusive prompt. *)
+val cache_read_from_timing : input_tokens:int option -> cache_n:int option -> int option
+
+(** A captured cache count is authoritative, including a measured zero
+    without a compatibility usage record. Older typed responses can instead
+    supply a bounded cache timing. With neither observation, a positive
+    compatibility count within the measured input establishes a hit.
+    A compatibility zero can be a default and stays unknown. *)
+val cache_hit : api_response -> bool option
 
 val reported_cache_creation_input_tokens : api_response -> int option
 (** Return the wire-reported [cache_creation_input_tokens] when usage was

@@ -119,23 +119,25 @@ let test_timeout_ttft_exceeded () =
   | _ -> fail "variant mismatch"
 ;;
 
-let test_prefill_complete () =
+let check_prefill cache_hit =
   let ev =
     Telemetry_event.Prefill_complete
       { provider = "ollama"
       ; model = "qwen"
       ; prompt_eval_tokens = 1024
       ; prompt_eval_ms = 55.5
-      ; cache_hit = true
+      ; cache_hit
       }
   in
   match roundtrip ev with
   | Telemetry_event.Prefill_complete r ->
     check int "prompt_eval_tokens" 1024 r.prompt_eval_tokens;
     check_float "prompt_eval_ms" 55.5 r.prompt_eval_ms;
-    check bool "cache_hit" true r.cache_hit
+    check (option bool) "cache_hit" cache_hit r.cache_hit
   | _ -> fail "variant mismatch"
 ;;
+
+let test_prefill_complete () = List.iter check_prefill [ None; Some true; Some false ]
 
 let test_wire_observer_failure () =
   let failure : Wire_observer.failure =

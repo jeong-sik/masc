@@ -23,7 +23,7 @@ let sorted_unique_strings values = List.sort_uniq String.compare values
 
 let configured_keeper_names ?profile_snapshot config =
   match profile_snapshot with
-  | Some snapshot -> Keeper_types_profile.snapshot_configured_keeper_names snapshot
+  | Some snapshot -> (Keeper_types_profile.snapshot_configured_keeper_names snapshot :> string list)
   | None -> Keeper_meta_store.configured_keeper_names config
 
 let profile_defaults ?profile_snapshot config name =
@@ -172,7 +172,7 @@ let running_persisted_count reading =
 
 let with_matching_profiles reading profile_snapshot =
   let declared =
-    Keeper_types_profile.snapshot_configured_keeper_names profile_snapshot
+    (Keeper_types_profile.snapshot_configured_keeper_names profile_snapshot :> string list)
     |> sorted_unique_strings
   in
   if List.equal String.equal reading.declared_names declared

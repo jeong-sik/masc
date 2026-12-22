@@ -16,7 +16,7 @@ type tool_result =
   ; content_blocks : Llm_provider.Types.content_block list option
   }
 
-(** The message [handle_message] just answered, as this module decoded it.
+(** The message that was just answered, as this module decoded it.
     [Other_notification] is a notification it ignores; [Unsupported_request]
     is a request it answered with -32601. *)
 type request =
@@ -33,9 +33,18 @@ type dispatch =
   ; tool_called : bool
   }
 
-type tool_call_policy =
-  | Reject_tool_calls
-  | Allow_tool_calls
+(** One decoded [tools/call]. [answer] builds the reply from the tool's result;
+    [None] is a tool this server does not have. *)
+type tool_call =
+  { name : string
+  ; call_id : string
+  ; arguments : Yojson.Safe.t
+  ; answer : tool_result option -> dispatch
+  }
+
+type received =
+  | Answered of dispatch
+  | Tool_call of tool_call
 
 type phase =
   | Awaiting_initialize
@@ -61,10 +70,19 @@ val is_initialize_request : Yojson.Safe.t -> bool
     call, or a persistent ACP client reconnecting across turns) may re-run
     [initialize] without an [MCP-Protocol-Version] header. *)
 
+val receive_message :
+  session:session ->
+  server_name:string ->
+  tool_specs:(unit -> Yojson.Safe.t list) ->
+  Yojson.Safe.t ->
+  (received, error) result
+(** Decode one message and answer everything but a [tools/call]. Whether, when
+    and on which fiber a [tools/call] runs is the caller's decision: nothing
+    here waits for a tool. *)
+
 val handle_message :
   session:session ->
   server_name:string ->
-  tool_call_policy:tool_call_policy ->
   tool_specs:(unit -> Yojson.Safe.t list) ->
   call_tool:
     (name:string ->
@@ -73,3 +91,5 @@ val handle_message :
      tool_result option) ->
   Yojson.Safe.t ->
   (dispatch, error) result
+(** {!receive_message}, with a [tools/call] run by [call_tool] on the caller's
+    fiber. *)

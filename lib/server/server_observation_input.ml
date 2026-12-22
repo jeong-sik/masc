@@ -62,7 +62,6 @@ let number fields name = match field fields name with
   | Some (`Float value) when Float.is_finite value -> Some value
   | Some (`Int value) -> Some (Float.of_int value)
   | Some _ | None -> None
-let integer = function `Int _ -> true | _ -> false
 let boolean = function `Bool _ -> true | _ -> false
 let nullable predicate = function `Null -> true | value -> predicate value
 let has fields name predicate = Option.exists predicate (field fields name)
@@ -114,6 +113,12 @@ let telemetry_sample fields =
   let* sample = object_ entry "sample" in
   let* provider_in_sample = text sample "provider_id" in
   let* model_in_sample = text sample "model_id" in
+  let measurement = function
+    | `Float n -> Float.is_finite n && n >= 0.
+    | `Int n -> n >= 0
+    | _ -> false
+  in
+  let count = function `Int n -> n >= 0 | _ -> false in
   let status_valid = match object_ sample "status" with
     | None -> false
     | Some status ->
@@ -124,15 +129,18 @@ let telemetry_sample fields =
        | Some _ | None -> false) in
   if unique_fields entry && unique_fields sample && Float.equal at recorded_at
      && String.equal provider provider_in_sample && String.equal model model_in_sample
-     && List.for_all (fun name -> has sample name finite)
-          ["ttfb_ms"; "total_duration_ms"; "serialization_ms"]
+     && List.for_all (fun name -> has sample name (nullable measurement))
+          ["ttfb_ms"; "total_duration_ms"; "serialization_ms"; "cost_usd"]
+     && (match field sample "run_duration_ms" with
+         | None -> true
+         | Some value -> nullable measurement value)
      && has sample "usage_reported" boolean
-     && has sample "input_tokens" (nullable integer)
-     && has sample "output_tokens" (nullable integer)
-     && has sample "throughput_tokens_per_s" (nullable finite)
-     && has sample "cost_usd" (nullable finite)
+     && List.for_all (fun name -> has sample name (nullable count))
+          ["input_tokens"; "output_tokens"; "retry_count"]
+     && has sample "throughput_tokens_per_s" (fun value ->
+          Dashboard_agent_core_bridge.valid_throughput ~value ~basis:(field sample "throughput_basis"))
      && has sample "cache_hit" (nullable boolean)
-     && has sample "retry_count" integer && status_valid
+     && status_valid
   then Some Telemetry_sample else None
 ;;
 

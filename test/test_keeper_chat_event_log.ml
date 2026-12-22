@@ -29,13 +29,15 @@ let delta_usage_partial : Agent_core.Types.delta_usage =
   ; cache_read_input_tokens = None
   ; cost_usd = None
   ; reasoning_tokens = Some 42
-  ; cache_write_lifetime = None
+  ; cache_write_lifetime = Some One_hour
+  ; cache_snapshot = true
   ; gateway_spend = None
   ; cache_write_breakdown =
       Some
         { provider_default_input_tokens = 30
         ; one_hour_input_tokens = 60
         ; twelve_hour_input_tokens = 90
+        ; rejected_fields = [ One_hour_bucket ]
         }
   }
 
@@ -228,6 +230,11 @@ let test_codec_round_trip_all_constructors () =
     Alcotest.(check (float 1e-9)) "live/durable delta encoder reports the charge" charge amount;
     match L.keeper_chat_event_of_json encoded with
     | Ok (E.Agent_core_stream_message_delta {usage=Some usage; _}) ->
+        Alcotest.(check bool) "journal keeps the cache update scope" true usage.cache_snapshot;
+        Alcotest.(check bool) "lifetime survives the journal" true
+          (usage.cache_write_lifetime = delta_usage_partial.cache_write_lifetime);
+        Alcotest.(check bool) "rejected buckets survive the journal" true
+          (usage.cache_write_breakdown = delta_usage_partial.cache_write_breakdown);
         Alcotest.(check (option (float 1e-9))) "delta charge and authoritative zero round-trip"
           (Some charge) usage.cost_usd
     | Ok _ | Error _ -> Alcotest.fail "charged delta must decode") [0.001; 0.0];

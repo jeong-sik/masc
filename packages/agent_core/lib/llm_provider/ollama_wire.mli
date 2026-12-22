@@ -75,7 +75,8 @@ val optional_non_negative_int_member : string -> Yojson.Safe.t -> int option
 
 (** Extract non-negative KV-cache reuse telemetry from an Ollama or llama.cpp
     JSON response object. Returns [None] when no KV-cache field is present or
-    when a field carries a negative/non-integer value. *)
+    when a field carries a negative/non-integer value. Repeated keys and
+    conflicting values or prompt accounting conventions have no reading. *)
 val extract_kv_cache_read : Yojson.Safe.t -> kv_cache_read option
 
 (** Normalize [(prompt_eval_count, kv_cache_read)] into
@@ -88,7 +89,9 @@ val resolve_prompt_tokens
 
 (** Usage and inference timings from the same sync response or NDJSON
     terminal chunk. Usage includes cached input. [timings.prompt_n] counts
-    the fresh tokens underlying [prompt_ms] and [prompt_per_second]. *)
+    the fresh tokens underlying [prompt_ms] and [prompt_per_second].
+    Rates are derived from paired counts and durations. Invalid, duplicate
+    and negative timing fields leave that measurement unavailable. *)
 val response_measurements : Yojson.Safe.t -> Types.api_usage option * Types.inference_timings option
 
 (** Parse one NDJSON line without collapsing provider errors or malformed
@@ -96,10 +99,11 @@ val response_measurements : Yojson.Safe.t -> Types.api_usage option * Types.infe
     fact; missing or incorrectly typed data fields are wire failures. When a
     provider error object omits [message], [message] stays empty and the
     original payload remains available only through [raw].
-    [on_usage] receives each token or cache reading together with the
+    [on_usage] receives each cache or token reading (including invalid counts) together with the
     compatible usage and reported cache count from that same payload. A
     frame containing only a duration does not replace the last reading. *)
 val parse_ollama_ndjson_chunk
-  :  ?on_usage:(Yojson.Safe.t -> usage:Types.api_usage option -> cache_read:int option -> unit)
+  :  ?on_model_json:(Yojson.Safe.t -> unit)
+  -> ?on_usage:(Yojson.Safe.t -> usage:Types.api_usage option -> cache_read:int option -> unit)
   -> string
   -> ollama_ndjson_parse_result

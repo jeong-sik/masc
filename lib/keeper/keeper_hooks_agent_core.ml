@@ -548,9 +548,7 @@ let make_hooks
              ~delta:(Float.of_int n)
              ()
          | Some _ | None -> ());
-        Llm_metric_bridge.emit_usage_details
-          ~provider:provider_label
-          ~model_id:model
+        Llm_metric_bridge.emit_keeper_turn_details
           ?reasoning_output_tokens
           ~finish_reason:(stop_reason_to_label response.stop_reason)
           ();

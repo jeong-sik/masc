@@ -430,6 +430,7 @@
 (include stanzas/test_graphql_hive_usage_reporter.inc)
 (include stanzas/test_graphql_hive_usage_fiber.inc)
 (include stanzas/test_graphql_hive_usage_collect.inc)
+(include stanzas/test_graphql_hive_usage_route.inc)
 (include stanzas/test_vision_attachments_overhaul.inc)
 (include stanzas/test_keeper_music_render.inc)
 
@@ -3437,6 +3438,7 @@
 (include stanzas/test_keeper_receipt_wait_resume.inc)
 (include stanzas/test_keeper_arrived_preview_readership.inc)
 (include stanzas/test_keeper_result_producer_liveness.inc)
+(include stanzas/test_runtime_tool_overlap.inc)
 (include stanzas/test_runtime_claude_code.inc)
 (include stanzas/test_runtime_claude_input_attribution.inc)
 (include stanzas/test_server_scheduler_eintr.inc)
@@ -3470,6 +3472,7 @@
 (include stanzas/test_keeper_purge_inherited_stores.inc)
 (include stanzas/test_runtime_gc_scope_and_purge.inc)
 (include stanzas/test_keeper_portrait_http.inc)
+(include stanzas/test_keeper_roster_wire.inc)
 
 (include stanzas/test_log_file_sink_self_heal.inc)
 

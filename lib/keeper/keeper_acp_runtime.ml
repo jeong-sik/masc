@@ -1281,19 +1281,6 @@ type stream_projection =
   ; observed_tool_calls : unit -> Yojson.Safe.t
   }
 
-let delta_usage_of_api_usage (u : Agent_core.Types.api_usage) : Agent_core.Types.delta_usage =
-  { Agent_core.Types.input_tokens = Some u.input_tokens
-  ; output_tokens = Some u.output_tokens
-  ; cache_creation_input_tokens = Some u.cache_creation_input_tokens
-  ; cache_read_input_tokens = Some u.cache_read_input_tokens
-  ; cost_usd = u.cost_usd
-  ; reasoning_tokens = None
-  ; cache_write_lifetime = None
-  ; gateway_spend = None
-  ; cache_write_breakdown = None
-  }
-;;
-
 let completion_of_acp_tool_status
   : Acp.tool_call_status -> Runtime_native_tools.completion option
   = function
@@ -1980,7 +1967,7 @@ let make_stream_projection
     drain_events_if_owner should_drain
   in
   let finish ~stop_reason ~usage =
-    let delta_usage = Option.map delta_usage_of_api_usage usage in
+    let delta_usage = Option.map Agent_core.Types.delta_usage_of_api_usage usage in
     let pending_native, should_drain =
       Stdlib.Mutex.protect stream_mu (fun () ->
         if !finished

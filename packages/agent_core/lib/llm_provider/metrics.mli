@@ -31,6 +31,18 @@ end
 type streaming_chunk_observer =
   provider:string -> model_id:string -> chunk_index:int -> inter_chunk_ms:float -> unit
 
+(** A single provider reading. [model_id] identifies the request for
+    aggregation. [response_model] is present only when the provider
+    reported it. [request_stream] records the mode known to the caller. *)
+type token_usage =
+  { provider : string
+  ; model_id : string
+  ; response_model : string option
+  ; request_stream : bool option
+  ; input_tokens : int option
+  ; output_tokens : int option
+  }
+
 (** Metrics callback interface. All callbacks are optional — provide [noop]
     as a default that does nothing.
 
@@ -59,12 +71,7 @@ type t =
   ; on_retry : provider:string -> model_id:string -> attempt:int -> unit
     (** Fired when a request is retried due to a retryable error.
       @since 0.185.0 *)
-  ; on_token_usage :
-      provider:string
-      -> model_id:string
-      -> input_tokens:int option
-      -> output_tokens:int option
-      -> unit
+  ; on_token_usage : token_usage -> unit
     (** One notification when at least one token count is known. Omitted
         and invalid wire counters are [None]. Measured zero is [Some 0].
         Aggregation forwards the observation before validating its totals.
@@ -96,6 +103,18 @@ val noop : t
     and cannot replace the result of the observed call or silence its other
     metrics. Reserved exceptions, including cancellation, propagate. *)
 val deliver : (unit -> unit) -> unit
+
+(** Delegate a reading through [deliver]. Callers without transport evidence
+    leave [response_model] and [request_stream] absent. *)
+val report_token_usage
+  :  ?response_model:string
+  -> ?request_stream:bool
+  -> t
+  -> provider:string
+  -> model_id:string
+  -> input_tokens:int option
+  -> output_tokens:int option
+  -> unit
 
 (** Install a process-wide metrics sink.  When a caller invokes
     {!Complete.complete} (or a wrapper) without passing [~metrics]

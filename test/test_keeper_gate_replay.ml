@@ -204,6 +204,7 @@ let test_non_object_input_is_rejected () =
    (#26143), while live approvals then replayed nowhere. *)
 let approved_execute_input =
   Masc.Keeper_tool_execute_runtime.execute_gate_input
+    ~stdin:None
     ~input:
       (`Assoc
          [ "argv", `List [ `String "git"; `String "status" ]
@@ -238,6 +239,7 @@ let test_execute_args_are_the_approved_arguments () =
 let test_execute_gate_input_round_trips () =
   let producer args =
     Masc.Keeper_tool_execute_runtime.execute_gate_input
+      ~stdin:None
       ~input:args
       ~cwd:"/approved"
       ~sandbox_profile:"docker"
@@ -294,6 +296,7 @@ let test_execute_gate_input_tells_ssh_endpoints_apart () =
       ssh_endpoint
     =
     Masc.Keeper_tool_execute_runtime.execute_gate_input
+      ~stdin:None
       ~input:(`Assoc [ "argv", `List [ `String "make"; `String "install" ] ])
       ~cwd:"/srv/masc/playground/keeper-a"
       ~sandbox_profile
@@ -1170,6 +1173,7 @@ let test_execute_summary_is_the_first_command_line () =
     (execute_summary approved_execute_input);
   let command text =
     Masc.Keeper_tool_execute_runtime.execute_gate_input
+      ~stdin:None
       ~input:(`Assoc [ "command", `String text ])
       ~cwd:"/repo"
       ~sandbox_profile:"docker"
@@ -1183,6 +1187,24 @@ let test_execute_summary_is_the_first_command_line () =
     (Some "cd repos/masc && git log --oneline -8 -- test/dune")
     (execute_summary
        (command "\n  cd repos/masc && git log --oneline -8 -- test/dune\n  dune build\n"));
+  let sha256 = String.make 64 'a' in
+  Alcotest.check
+    summary
+    "a command that reads a stored result says which"
+    (Some ("wc -l < stored result " ^ sha256))
+    (execute_summary
+       (Masc.Keeper_tool_execute_runtime.execute_gate_input
+          ~stdin:None
+          ~input:
+            (`Assoc
+               [ "argv", `List [ `String "wc"; `String "-l" ]
+               ; "stdin_result", `String sha256
+               ])
+          ~cwd:"/repo"
+          ~sandbox_profile:"docker"
+          ~sandbox_target:"docker:masc"
+          ~ssh_endpoint:None
+          ~network_mode:Keeper_types_profile_sandbox.Network_none));
   let long_line = "echo " ^ String.make 300 'a' in
   Alcotest.check
     summary

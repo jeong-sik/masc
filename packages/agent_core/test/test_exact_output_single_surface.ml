@@ -1219,12 +1219,7 @@ let test_execution_reports_token_usage_to_the_metrics_sink () =
     Metrics.set_global
       { Metrics.noop with
         on_token_usage =
-          (fun ~provider ~model_id ~input_tokens ~output_tokens ->
-            reports
-            := Printf.sprintf "%s %s %s %s" provider model_id
-                 (Option.fold ~none:"unreported" ~some:string_of_int input_tokens)
-                 (Option.fold ~none:"unreported" ~some:string_of_int output_tokens)
-               :: !reports)
+          (fun usage -> reports := usage :: !reports)
       };
     let response =
       Printf.sprintf
@@ -1259,13 +1254,26 @@ let test_execution_reports_token_usage_to_the_metrics_sink () =
     let usage = EO.generation_receipt_snapshot_usage (EO.receipt_snapshot receipt) in
     check (option (pair int int)) (id ^ " original receipt usage") expected_usage
       (Option.map (fun (u : Types.api_usage) -> u.input_tokens, u.output_tokens) usage);
-    check (list string) (id ^ " reported usage") expected_reports (List.rev !reports)
+    let reading (usage : Metrics.token_usage) =
+      (usage.provider, usage.model_id),
+      (usage.response_model, usage.request_stream),
+      (usage.input_tokens, usage.output_tokens)
+    in
+    check
+      (list (triple (pair string string) (pair (option string) (option bool))
+               (pair (option int) (option int))))
+      (id ^ " reported usage")
+      (List.map reading expected_reports)
+      (List.rev_map reading !reports)
   in
-  let reported id =
-    Printf.sprintf
-      "%s %s-model 20 9"
-      (Provider_config.string_of_provider_kind Provider_config.Anthropic)
-      id
+  let reported id : Metrics.token_usage =
+    { provider = Provider_config.string_of_provider_kind Provider_config.Anthropic
+    ; model_id = id ^ "-model"
+    ; response_model = Some "surface"
+    ; request_stream = Some false
+    ; input_tokens = Some 20
+    ; output_tokens = Some 9
+    }
   in
   let usage_field = {|,"usage":{"input_tokens":20,"output_tokens":9}|} in
   let answer = {|[{"type":"text","text":"{\"name\":\"accepted\"}"}]|} in

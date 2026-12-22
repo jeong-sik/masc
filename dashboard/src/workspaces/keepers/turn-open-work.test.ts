@@ -70,6 +70,18 @@ describe('turn open work', () => {
       .toEqual(['thinking', 'batch(2/3):WebFetch+Execute', 'Write', 'Lone'])
   })
 
+  it('gathers running calls that no batch planned, and only while two run', () => {
+    const lone = { batch_index: 0, batch_size: 1, concurrent: true }
+    const names = (raw: readonly unknown[]) => openWorkPieces(decodeOpenActivities(raw) ?? [])
+      .map((piece) => piece.kind === 'batch'
+        ? `batch(${piece.members.length}/${piece.batchSize})`
+        : piece.activity.kind)
+    expect(names([tool('a', 'Read', lone), tool('b', 'Grep', lone)])).toEqual(['batch(2/2)'])
+    expect(names([tool('a', 'Read', lone)])).toEqual(['tool'])
+    expect(names([tool('a', 'Read', lone), { ...tool('b', 'Grep', lone), stage: 'requested' }])).toEqual(['tool', 'tool'])
+    expect(names([tool('a', 'Read', lone), tool('b', 'Write', { ...lone, concurrent: false })])).toEqual(['tool', 'tool'])
+  })
+
   it('says what each piece is doing and where a call reaches', () => {
     const decoded = decodeOpenActivities([
       thinking,

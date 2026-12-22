@@ -544,7 +544,7 @@ let load ~(config : Workspace_utils.config) ~(access : Lane_addon_sources.access
   let rings = rings_outside_patch ~installed in
   let keeper_profiles = Keeper_types_profile.read_keeper_profile_snapshot ~base_path in
   let configured_keepers =
-    Keeper_types_profile.snapshot_configured_keeper_names keeper_profiles
+    (Keeper_types_profile.snapshot_configured_keeper_names keeper_profiles :> string list)
   in
   let group_scan = Keeper_group_config.scan_dir ~config_root in
   let groups =

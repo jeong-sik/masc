@@ -248,7 +248,7 @@ type dynamic_tool = Runtime_official_client_tool.dynamic_tool =
   ; loading : Runtime_official_client_tool.loading
   ; result_bound : Runtime_official_client_tool.result_bound
   ; execution_mode : Yojson.Safe.t -> Agent_core.Tool_contract.execution_mode
-  ; call_effect : Yojson.Safe.t -> Agent_core.Tool.call_effect
+  ; call_effect : Agent_core.Tool.effect_contract
   ; call : call_id:string -> Yojson.Safe.t -> dynamic_tool_result
   }
 
@@ -959,7 +959,7 @@ let handle_dynamic_tool_call io ~tools ~terminal_tools_closed ~thread_id ~turn_i
       emit_stream_event
         on_stream_event
         (Dynamic_tool_started { call_id; tool_name; arguments });
-      (match tool.call_effect arguments with
+      (match Agent_core.Tool.effect_of tool.call_effect arguments with
        | Agent_core.Tool.Read_only -> ()
        | Agent_core.Tool.Effect_possible -> tool_effect_attempted := true);
       let result =
@@ -2246,17 +2246,13 @@ let cancel_unhandled_elicitation io ~thread_id ~turn_id ~on_stream_event ~id par
     Ok ())
 ;;
 
-type turn_input =
-  | Provider_message of (wire_message, error) result
-  | Tool_settled of
-      { call_id : string
-      ; tool_name : string
-      ; arguments : Yojson.Safe.t
-      ; response : (outbound_frame * Yojson.Safe.t * (unit -> unit) option) option
-      ; outcome : (unit, error) result
-      }
-
-type turn_reader_state = Reader_ready | Reader_inflight | Reader_closed
+type settled_tool_call =
+  { call_id : string
+  ; tool_name : string
+  ; arguments : Yojson.Safe.t
+  ; response : (outbound_frame * Yojson.Safe.t * (unit -> unit) option) option
+  ; outcome : (unit, error) result
+  }
 
 let host_stop_of_error = function
   | Stopped_by_host stop -> Some stop
@@ -2273,17 +2269,8 @@ let prefer_tool_error ~previous next =
   match host_stop_of_error previous, host_stop_of_error next with
   | None, (None | Some _) -> previous
   | Some previous_stop, Some next_stop ->
-    (match previous_stop, next_stop with
-     | Terminal_tool_boundary {outcome = Terminal_failed _; _},
-       Terminal_tool_boundary _ -> previous
-     | Terminal_tool_boundary {outcome = Terminal_completed | Durable_stimulus_deferred; _},
-       Terminal_tool_boundary {outcome = Terminal_failed _; _} -> next
-     | Terminal_tool_boundary {outcome = Terminal_completed; _},
-       Terminal_tool_boundary {outcome = Terminal_completed | Durable_stimulus_deferred; _} -> previous
-     | Terminal_tool_boundary {outcome = Durable_stimulus_deferred; _},
-       Terminal_tool_boundary {outcome = Terminal_completed; _} -> next
-     | Terminal_tool_boundary {outcome = Durable_stimulus_deferred; _},
-       Terminal_tool_boundary {outcome = Durable_stimulus_deferred; _} -> previous)
+    Stopped_by_host
+      (Runtime_official_client_tool.prefer_host_stop ~previous:previous_stop next_stop)
   | Some (Terminal_tool_boundary {outcome = Terminal_failed _; _}), None -> previous
   | Some (Terminal_tool_boundary {outcome = Terminal_completed | Durable_stimulus_deferred; _}), None -> next
 ;;
@@ -2298,42 +2285,20 @@ let with_turn_dispatch io ~terminal_tools_closed
     ~on_undelivered_tool_result ~on_tool_response_confirmed
     ~on_terminal_http_failure ~thread_id ~turn_id run =
     Eio.Switch.run (fun sw ->
-      let incoming = Eio.Stream.create max_int in
-      let pending = ref 0 in
-      let barrier = ref None in
-      let concurrent = ref [] in
+      let overlap = Runtime_tool_overlap.create ~sw ~read:io.receive in
+      let pending () = Runtime_tool_overlap.unanswered overlap in
       let calls = Hashtbl.create 8 in
       let written_responses = Hashtbl.create 8 in
       let completed_calls = Hashtbl.create 8 in
-      let reader_state = ref Reader_ready in
       let vendor_terminal = ref None in
       let vendor_closed = ref false in
       let stopped = ref None in
       let close_delivery () =
         if not !vendor_closed then begin
           vendor_closed := true;
-          if !pending > 0 then emit_stream_event on_stream_event
-            (Tool_delivery_closed {pending_tool_calls = !pending})
+          if pending () > 0 then emit_stream_event on_stream_event
+            (Tool_delivery_closed {pending_tool_calls = pending ()})
         end in
-      let take_input () =
-        (* One demand owns one stdout read, including its queued frame. A
-           worker settlement does not consume that demand: the existing
-           partial read stays alive. *)
-        (match !reader_state with
-         | Reader_ready ->
-           reader_state := Reader_inflight;
-           Eio.Fiber.fork_daemon ~sw (fun () ->
-             let message = io.receive () in
-             Eio.Stream.add incoming (Provider_message message);
-             `Stop_daemon)
-         | Reader_inflight | Reader_closed -> ());
-        let input = Eio.Stream.take incoming in
-        (match input with
-         | Provider_message (Ok _) -> reader_state := Reader_ready
-         | Provider_message (Error _) -> reader_state := Reader_closed
-         | Tool_settled _ -> ());
-        input
-      in
       let dispatch ~id params =
         let stage = "item/tool/call" in
         let* fields = assoc_at stage params in
@@ -2350,28 +2315,16 @@ let with_turn_dispatch io ~terminal_tools_closed
         else if Hashtbl.mem calls call_id then
           protocol_error stage "duplicate dynamic tool call id"
         else begin
-          let settled, resolve = Eio.Promise.create () in
-          let predecessors = match tool.execution_mode arguments with
-            | Agent_core.Tool_contract.Concurrent ->
-              concurrent := settled :: !concurrent;
-              Option.to_list !barrier
-            | Agent_core.Tool_contract.Serial ->
-              let preceding = Option.to_list !barrier @ !concurrent in
-              concurrent := [];
-              barrier := Some settled;
-              preceding in
           Hashtbl.add calls call_id ();
-          incr pending;
-          Eio.Fiber.fork ~sw (fun () ->
+          Runtime_tool_overlap.admit overlap (tool.execution_mode arguments) (fun () ->
             Eio.Fiber.yield ();
-            List.iter Eio.Promise.await predecessors;
             let response = ref None in
             (* Only the consumer writes stdin. The
                worker retains the exact response until that consumer can
                decide whether the vendor turn still exists. *)
             let tool_io = { io with send = (fun ?on_response_sent frame json -> response := Some (frame, json, on_response_sent)) } in
             let outcome =
-              if !vendor_closed && tool.call_effect arguments = Agent_core.Tool.Effect_possible then begin
+              if !vendor_closed && Agent_core.Tool.effect_of tool.call_effect arguments = Agent_core.Tool.Effect_possible then begin
                 send_dynamic_tool_response tool_io ~id
                   {success = false; content = "The vendor turn ended before this call started. No execution was attempted. Reassess the request in the next turn.";
                    content_blocks = None; abort_turn = None; on_response_sent = None};
@@ -2385,14 +2338,11 @@ let with_turn_dispatch io ~terminal_tools_closed
                Option.iter (fun _ -> terminal_tools_closed := true)
                  (host_stop_of_error error)
              | Ok () -> ());
-            Eio.Stream.add incoming
-              (Tool_settled {call_id; tool_name; arguments; response = !response; outcome});
-            Eio.Promise.resolve resolve ());
+            {call_id; tool_name; arguments; response = !response; outcome});
           Ok ()
         end
       in
-      let settle ~call_id ~tool_name ~arguments ~response ~outcome =
-        decr pending;
+      let settle {call_id; tool_name; arguments; response; outcome} =
         let delivery = match response with
          | None -> Ok ()
          | Some (frame, json, on_response_sent) ->
@@ -2450,7 +2400,7 @@ let with_turn_dispatch io ~terminal_tools_closed
         vendor_terminal := Some (terminal, http_failure)
       in
       let rec receive () =
-        match !vendor_terminal, !pending, !stopped with
+        match !vendor_terminal, pending (), !stopped with
         | Some (terminal, http_failure), 0, _ ->
           vendor_terminal := None;
           (match !stopped with
@@ -2462,11 +2412,11 @@ let with_turn_dispatch io ~terminal_tools_closed
                Ok terminal)
         | None, 0, Some error -> Error error
         | (Some _ | None), _, (Some _ | None) ->
-          match take_input () with
-          | Provider_message (Ok (Server_request {id; method_ = "item/tool/call"; params})) ->
+          match Runtime_tool_overlap.next overlap with
+          | Frame (Server_request {id; method_ = "item/tool/call"; params}) ->
             let* () = dispatch ~id params in
             receive ()
-          | Provider_message (Ok (Notification {method_ = "turn/completed"; params} as terminal)) ->
+          | Frame (Notification {method_ = "turn/completed"; params} as terminal) ->
             (* Only the exact active terminal closes this dispatch scope. A
                foreign or malformed terminal remains the protocol reader's
                responsibility and cannot cancel this Keeper's tools. *)
@@ -2490,7 +2440,7 @@ let with_turn_dispatch io ~terminal_tools_closed
               save_terminal ~http_status terminal;
               receive ()
             end else Ok terminal
-          | Provider_message (Ok (Notification {method_ = "error"; params} as terminal)) ->
+          | Frame (Notification {method_ = "error"; params} as terminal) ->
             let* fields = assoc_at "error notification" params in
             let* will_retry = required_bool "error notification" "willRetry" fields in
             if will_retry then Ok terminal
@@ -2508,7 +2458,7 @@ let with_turn_dispatch io ~terminal_tools_closed
               save_terminal ~http_status terminal;
               receive ()
             end
-          | Provider_message (Ok (Notification {method_ = "item/completed"; params} as message)) ->
+          | Frame (Notification {method_ = "item/completed"; params} as message) ->
             let field key fields =
               match List.filter (fun (name, _) -> String.equal name key) fields with
               | [(_, value)] -> Some value
@@ -2539,16 +2489,16 @@ let with_turn_dispatch io ~terminal_tools_closed
                 | _ -> ())
              | _ -> ());
             Ok message
-          | Provider_message (Error error) ->
-            if !pending > 0 then begin
+          | Reading_ended error ->
+            if pending () > 0 then begin
               close_delivery ();
               if Option.is_none !vendor_terminal then stopped := Some error;
               receive ()
             end else Error error
-          | Provider_message (Ok ((Response _ | Response_error _
-              | Notification _ | Server_request _) as message)) -> Ok message
-          | Tool_settled {call_id; tool_name; arguments; response; outcome} ->
-            settle ~call_id ~tool_name ~arguments ~response ~outcome;
+          | Frame ((Response _ | Response_error _
+              | Notification _ | Server_request _) as message) -> Ok message
+          | Answer settled ->
+            settle settled;
             receive ()
       in
       let result = run { io with receive } in
@@ -2564,16 +2514,12 @@ let with_turn_dispatch io ~terminal_tools_closed
          a malformed frame or unsupported request. Settle admitted workers
          before releasing their turn scope, retaining results on every such
          exit rather than only on a successful turn/completed. *)
-      if !pending > 0 then begin
+      if pending () > 0 then begin
         close_delivery ();
         let rec drain () =
-          if !pending > 0 then begin
-            (match take_input () with
-             | Tool_settled {call_id; tool_name; arguments; response; outcome} ->
-               settle ~call_id ~tool_name ~arguments ~response ~outcome
-             | Provider_message _ -> ());
-            drain ()
-          end in
+          Option.iter
+            (fun settled -> settle settled; drain ())
+            (Runtime_tool_overlap.next_answer overlap) in
         drain ()
       end;
       match !stopped with Some error -> Error error | None -> result)

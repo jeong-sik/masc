@@ -601,7 +601,7 @@ let capture_instructions ~base_path =
             match discovery with
             | Keeper_types_profile.Loaded { keeper_name = _; defaults } ->
               definition_instructions keeper defaults
-            | Keeper_types_profile.Invalid _ -> None))
+            | Keeper_types_profile.Invalid _ | Keeper_types_profile.Not_a_keeper _ -> None))
 ;;
 
 let parse_error_line (e : Runtime_toml.parse_error) =
@@ -1570,6 +1570,9 @@ let matches_saved_settings ~base_path snapshot =
         List.fold_left (fun result (keeper, path, discovery) ->
           let* instructions = result in
           match discovery with
+          | Keeper_types_profile.Not_a_keeper _ ->
+              (* Not a Keeper, so not a setting: capture skips it too. *)
+              Ok instructions
           | Keeper_types_profile.Invalid { error; _ } ->
               Error (path ^ ": " ^ Keeper_types_profile.keeper_toml_load_error_to_string error)
           | Keeper_types_profile.Loaded { defaults; _ } ->

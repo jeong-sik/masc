@@ -94,6 +94,9 @@ type turn_success =
     and a non-executable phase remain distinct so a durable source cannot be
     acknowledged as completed work. *)
 
+val completed_outcome : turn_success -> Keeper_transition_audit.completed_turn_outcome option
+(** Registry and trace disposition of a returned autonomous turn. *)
+
 val continuation_channel_of_wake :
   Keeper_registry.wake_reason -> Keeper_continuation_channel.t option
 (** The channel a turn woken by [wake] continues on: a single payload's

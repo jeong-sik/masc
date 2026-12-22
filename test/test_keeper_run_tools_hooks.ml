@@ -1191,7 +1191,7 @@ let test_after_turn_uses_only_observed_details () =
     Otel_spans.with_test_event_emitter ~enabled:true
       ~emit_attrs:(fun ~attrs -> span := attrs @ !span)
       ~emit_event:(fun ~name ~attrs ->
-        if String.equal name Otel_genai.Event_name.client_inference_operation_details
+        if String.equal name Otel_genai.Event_name.keeper_turn_usage
         then events := attrs :: !events)
       (fun () ->
         ignore (after_turn (Agent_core.Hooks.AfterTurn { turn; response; tool_source_map = None })));
@@ -1200,14 +1200,13 @@ let test_after_turn_uses_only_observed_details () =
         (List.mem_assoc Key.gen_ai_response_model attrs);
       check bool "a timing alone does not establish request mode" false
         (List.mem_assoc Key.gen_ai_request_stream attrs);
-      check bool "neutral model label" true
-        (List.assoc_opt Key.gen_ai_request_model attrs
-         = Some (`String Keeper_hooks_agent_core_types.runtime_lane_label));
+      check bool "the turn does not relabel the request" false
+        (List.mem_assoc Key.gen_ai_request_model attrs);
       check (option int) "reported reasoning token count" expected
         (match List.assoc_opt Key.gen_ai_usage_reasoning_output_tokens attrs with
          | None -> None | Some (`Int n) -> Some n | Some _ -> fail "non-integer token count")
     in
-    verify !span;
+    check bool "the turn does not change request attributes" true (!span = []);
     match !events with
     | [ attrs ] -> verify attrs
     | _ -> fail "expected one inference details event"

@@ -268,7 +268,7 @@ type dynamic_tool = Runtime_official_client_tool.dynamic_tool =
   ; loading : Runtime_official_client_tool.loading
   ; result_bound : Runtime_official_client_tool.result_bound
   ; execution_mode : Yojson.Safe.t -> Agent_core.Tool_contract.execution_mode
-  ; call_effect : Yojson.Safe.t -> Agent_core.Tool.call_effect
+  ; call_effect : Agent_core.Tool.effect_contract
   ; call : call_id:string -> Yojson.Safe.t -> dynamic_tool_result
   }
 
@@ -491,12 +491,15 @@ val dynamic_tool_spec : dynamic_tool -> Yojson.Safe.t
     tool, which exempts it from Claude Code's tool search, and
     ["anthropic/maxResultSizeChars": n] for a
     {!Runtime_official_client_tool.Bounded_bytes} [n] tool. A tool with
-    neither carries no [_meta]. *)
+    neither carries no [_meta]. Its [annotations] carry
+    ["readOnlyHint": true] for a tool declared [Always Read_only], which lets
+    Claude Code send its calls beside other read-only calls; other tools carry
+    no [annotations]. *)
 
 val dynamic_tool_bytes : dynamic_tool list -> int
 (** Bytes the tool declarations occupy in the request this process builds: each
-    name, description and serialized input schema, plus the serialized [_meta]
-    object for a tool that carries one. Not provider tokens: it bounds the
+    name, description and serialized input schema, plus the serialized
+    [annotations] and [_meta] of a tool that carries them. Not provider tokens: it bounds the
     request, it does not price it. *)
 
 (** The cause Claude Code names on an API diagnostic envelope, in the

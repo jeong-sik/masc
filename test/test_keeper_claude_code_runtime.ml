@@ -6739,7 +6739,7 @@ let test_a_closed_transport_is_judged_by_what_the_stream_showed () =
     Agent_core.Tool.create
       ~descriptor:
         (Agent_core.Tool.ordinary_descriptor
-           ~call_effect:(fun _ -> Agent_core.Tool.Read_only)
+           ~call_effect:Agent_core.Tool.(Always Read_only)
            Agent_core.Tool_contract.Serial)
       ~name:"masc_probe"
       ~description:"Read one deterministic fixture value"

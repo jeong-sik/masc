@@ -116,17 +116,10 @@ let%test "kind owns codec; path and model strings do not infer it" =
     cases
 ;;
 
-module Token_usage = struct
+module Field = struct
   type 'a field = Absent | Invalid | Reported of 'a
 
-  type observation =
-    { input : int field
-    ; output : int field
-    ; reasoning : int field
-    }
-
-  let empty = { input = Absent; output = Absent; reasoning = Absent }
-  let invalid = { input = Invalid; output = Invalid; reasoning = Invalid }
+  let value = function Reported v -> Some v | Invalid | Absent -> None
 
   (* A duplicate key is ambiguous even when its two values agree. Distinct
      aliases may coexist when they report exactly the same count. *)
@@ -145,35 +138,467 @@ module Token_usage = struct
     | _ -> Invalid
   ;;
 
-  let count json name =
-    match member name json with
+  let as_count = function
     | Reported (`Int n) when n >= 0 -> Reported n
     | Absent -> Absent
     | Invalid | Reported _ -> Invalid
   ;;
 
-  let aliases json first second =
-    match count json first, count json second with
+  let count json name = as_count (member name json)
+
+  (* Resolve key uniqueness before interpreting a nullable provider field.
+     A duplicate null is still ambiguous. *)
+  let optional_member name json =
+    match member name json with
+    | Absent | Reported `Null -> Absent
+    | (Reported _ | Invalid) as field -> field
+  ;;
+
+  let optional_count json name = as_count (optional_member name json)
+
+  let agree a b =
+    match a, b with
     | Absent, value | value, Absent -> value
     | Reported a, Reported b when a = b -> Reported a
     | Invalid, _ | _, Invalid | Reported _, Reported _ -> Invalid
   ;;
 
-  let details json name =
+  let aliases json first second = agree (count json first) (count json second)
+
+  let nested json name key =
     match member name json with
     | Absent -> Absent
     | Invalid -> Invalid
-    | Reported fields -> count fields "reasoning_tokens"
+    | Reported fields -> count fields key
   ;;
 
-  let replace previous = function Absent -> previous | (Reported _ | Invalid) as n -> n
+  let replace codec previous next =
+    match next with
+    | Absent -> previous
+    | Reported _ -> next
+    | Invalid ->
+      (* An Anthropic event consumer overlays optional, cumulative fields.
+         Malformed updates have no representation as a new counter. *)
+      (match codec with
+       | Anthropic_messages ->
+         (match previous with Reported _ -> previous | Absent | Invalid -> Invalid)
+       | Openai_chat | Glm_chat | Openai_responses | Gemini_generate_content | Ollama_chat ->
+         Invalid)
+  ;;
+end
 
-  let observe codec previous json =
+module Cache_usage = struct
+  open Field
+
+  type counts =
+    { read : int field
+    ; creation : int field
+    ; short : int field
+    ; long : int field
+    ; newer_lifetime : Types.cache_write_lifetime option
+    }
+
+  let empty =
+    { read = Absent; creation = Absent; short = Absent; long = Absent; newer_lifetime = None }
+  let invalid =
+    { read = Invalid; creation = Invalid; short = Invalid; long = Invalid; newer_lifetime = None }
+
+  let timing json = nested json "timings" "cache_n"
+  let timing_count json = value (timing json)
+
+  let anthropic_input ~exclusive ~creation ~read =
+    let add = Json_util.saturating_add_non_negative in
+    add exclusive (add creation read)
+  ;;
+
+  (* [short] and [long] are the provider's two lifetime counters. Only
+     Anthropic defines a creation total in terms of those counters. *)
+  let write_buckets ~read name usage =
+    match optional_member name usage with
+    | Absent -> fun _ -> Absent
+    | Invalid -> fun _ -> Invalid
+    | Reported counters -> read counters
+  ;;
+
+  let openai_fields key usage =
+    match optional_member key usage with
+    | Absent -> empty
+    | Invalid -> invalid
+    | Reported details ->
+      let bucket = write_buckets ~read:optional_count "cache_write_tokens_details" details in
+      { empty with read = count details "cached_tokens"
+      ; creation = optional_count details "cache_write_tokens"
+      ; short = bucket "ttl_30m_tokens"; long = bucket "ttl_12h_tokens" }
+  ;;
+
+  let chat_fields usage =
+    let fields = openai_fields "prompt_tokens_details" usage in
+    { fields with read = agree (count usage "prompt_cache_hit_tokens") fields.read }
+  ;;
+
+  let responses_fields = openai_fields "input_tokens_details"
+
+  let anthropic_read_field usage = count usage "cache_read_input_tokens"
+
+  let anthropic_fields usage =
+    (* The creation total and object are nullable. A counter supplied
+       inside CacheCreation must still be a nonnegative integer. *)
+    let bucket = write_buckets ~read:count "cache_creation" usage in
+    { empty with read = anthropic_read_field usage
+    ; creation = optional_count usage "cache_creation_input_tokens"
+    ; short = bucket "ephemeral_5m_input_tokens"
+    ; long = bucket "ephemeral_1h_input_tokens"
+    }
+  ;;
+
+  let of_usage codec usage =
+    match codec with
+    | Openai_chat | Glm_chat -> chat_fields usage
+    | Openai_responses -> responses_fields usage
+    | Anthropic_messages -> anthropic_fields usage
+    | Gemini_generate_content ->
+      { empty with read = count usage "cachedContentTokenCount" }
+    | Ollama_chat -> empty
+  ;;
+
+  let total_creation fields =
+    match fields.creation with
+    | (Reported _ | Invalid) as total -> total
+    | Absent ->
+      (match fields.short, fields.long with
+       | Invalid, _ | _, Invalid -> Invalid
+       | Absent, n | n, Absent -> n
+       | Reported a, Reported b -> Reported (Json_util.saturating_add_non_negative a b))
+  ;;
+
+  (* A flat total is a snapshot. A single newer lifetime cannot replace it.
+     Retain which bucket arrived since that snapshot until the other arrives,
+     possibly on another frame. A new flat count starts a fresh comparison. *)
+  let merge_creation previous next : int field * Types.cache_write_lifetime option =
+    match next.creation with
+    | Reported _ -> next.creation, None
+    | Invalid when previous.creation = Absent && Option.is_none (value (total_creation previous)) ->
+      (* A malformed initial total leaves its own breakdown in doubt. *)
+      Invalid, None
+    | Invalid | Absent ->
+      (* A later malformed total cannot supersede an established reading.
+         Valid lifetime updates alongside it still count towards refresh. *)
+      match previous.creation with
+      | Absent -> Absent, None
+      | (Invalid | Reported _) as creation ->
+        (* A retransmission of a contradictory packet supplies no new
+           evidence. A changed bucket alongside that same malformed total
+           does. With an unambiguous update even a repeated zero is fresh. *)
+        let updated prior field lifetime =
+          previous.newer_lifetime = Some lifetime
+          || match field with
+             | Reported _ -> creation <> Invalid || next.creation <> Invalid || prior <> field
+             | Absent | Invalid -> false
+        in
+        match updated previous.short next.short Types.Provider_default,
+              updated previous.long next.long Types.One_hour with
+        | true, true -> Absent, None
+        | true, false -> creation, Some Types.Provider_default
+        | false, true -> creation, Some Types.One_hour
+        | false, false -> creation, None
+  ;;
+
+  let merge codec previous next =
+    let read = replace codec previous.read next.read in
+    match codec with
+    | Anthropic_messages ->
+      (* An unusable update must not erase an established subtotal or discard
+         the other lifetime's new value. Keep the two updates independent. *)
+      let lifetime prior update =
+        match update with
+        | Invalid when Option.is_none (value next.creation)
+                       && previous.creation = Absent
+                       && Option.is_some (value (total_creation previous)) ->
+          (* A subtotal derived from valid lifetimes remains evidence even
+             if a sibling update is malformed. An explicit flat total alone
+             cannot vouch for any particular lifetime. *)
+          prior
+        | Absent | Invalid | Reported _ -> replace codec prior update
+      in
+      let creation, newer_lifetime = merge_creation previous next in
+      { read; creation; newer_lifetime
+      ; short = lifetime previous.short next.short
+      ; long = lifetime previous.long next.long
+      }
+    | Openai_chat | Glm_chat | Openai_responses | Gemini_generate_content | Ollama_chat ->
+      { empty with read; creation = replace codec previous.creation next.creation
+      ; short = replace codec previous.short next.short
+      ; long = replace codec previous.long next.long }
+  ;;
+
+  let resolve ?input_tokens ?cache_n codec fields : Types.reported_cache_usage =
+    let cache_read_input_tokens =
+      match fields.read with
+      | Absent -> Types.cache_read_from_timing ~input_tokens ~cache_n
+      | (Invalid | Reported _) as field -> value field
+    in
+    let total = match codec with
+      | Anthropic_messages -> total_creation fields
+      | Openai_chat | Glm_chat | Openai_responses | Gemini_generate_content | Ollama_chat ->
+        fields.creation
+    in
+    { cache_read_input_tokens; cache_creation_input_tokens = value total }
+  ;;
+
+  let chat ?cache_n usage =
+    let input_tokens = value (aliases usage "prompt_tokens" "input_tokens") in
+    resolve ?input_tokens ?cache_n Openai_chat (chat_fields usage)
+  ;;
+
+  let responses usage = resolve Openai_responses (responses_fields usage)
+
+  (* A missing lifetime contributes no allocated tokens. A rejected one
+     also prevents pricing, even if its siblings account for the total. *)
+  let allocation ~creation ~default ~hour ~extended =
+    let amount field = Option.value (value field) ~default:0 in
+    let record key field fields =
+      match field with Invalid -> key :: fields | Absent | Reported _ -> fields
+    in
+    if default = Absent && hour = Absent && extended = Absent && creation <> Invalid
+    then None
+    else
+      Some
+        { Types.provider_default_input_tokens = amount default
+        ; one_hour_input_tokens = amount hour
+        ; twelve_hour_input_tokens = amount extended
+        ; rejected_fields =
+            [] |> record Types.Twelve_hour_bucket extended |> record Types.One_hour_bucket hour
+               |> record Types.Default_bucket default |> record Types.Write_total creation
+        }
+  ;;
+
+  let openai_allocation fields =
+    allocation ~creation:fields.creation ~default:fields.short ~hour:Absent ~extended:fields.long
+  ;;
+
+  let chat_breakdown usage = openai_allocation (chat_fields usage)
+  let responses_breakdown usage = openai_allocation (responses_fields usage)
+
+  type cache_creation_breakdown =
+    { total_input_tokens : int option
+    ; ephemeral_5m_input_tokens : int option
+    ; ephemeral_1h_input_tokens : int option
+    ; inferred_write_lifetime : Types.cache_write_lifetime option
+    ; cache_write_breakdown : Types.cache_write_breakdown option
+    }
+
+  let creation_breakdown counts =
+    let total_input_tokens = value (total_creation counts) in
+    let ephemeral_5m_input_tokens = value counts.short in
+    let ephemeral_1h_input_tokens = value counts.long in
+    let short = Option.value ephemeral_5m_input_tokens ~default:0 in
+    let long = Option.value ephemeral_1h_input_tokens ~default:0 in
+    let cache_write_breakdown =
+      allocation ~creation:counts.creation ~default:counts.short ~hour:counts.long ~extended:Absent
+    in
+    let inferred_write_lifetime =
+      if long > 0 then Some Types.One_hour
+      else if short > 0 then Some Types.Provider_default
+      else None
+    in
+    { total_input_tokens; ephemeral_5m_input_tokens; ephemeral_1h_input_tokens
+    ; inferred_write_lifetime; cache_write_breakdown }
+  ;;
+
+  let anthropic_creation usage = creation_breakdown (anthropic_fields usage)
+  let anthropic_read usage = value (anthropic_read_field usage)
+end
+
+module Timing = struct
+  open Field
+
+  let number fields key =
+    let finite n = if Float.is_finite n && n >= 0. then Reported n else Invalid in
+    match member key fields with
+    | Absent -> Absent
+    | Reported (`Int n) -> finite (float_of_int n)
+    | Reported (`Float n) -> finite n
+    | Reported (`Intlit s) ->
+      (match float_of_string_opt s with None -> Invalid | Some n -> finite n)
+    | Invalid | Reported _ -> Invalid
+  ;;
+
+  let ollama_counter fields key =
+    match member key fields with
+    | Absent -> Absent
+    | Reported (`Int n) when n >= 0 -> Reported n
+    | Reported (`Intlit s) ->
+      (match int_of_string_opt s with Some n when n >= 0 -> Reported n | _ -> Invalid)
+    | Reported (`Float n) when n >= 0. && n < float_of_int max_int && Float.is_integer n ->
+      Reported (int_of_float n)
+    | Invalid | Reported _ -> Invalid
+  ;;
+
+  type ollama_cache =
+    | No_cache_field
+    | Invalid_cache
+    | Inclusive of int
+    | Exclusive of int
+
+  let ollama_cache json =
+    let nested section key =
+      match member section json with
+      | Reported (`Assoc _ as fields) -> ollama_counter fields key
+      | Absent | Reported _ -> Absent
+      | Invalid ->
+        (* A repeated container is ambiguous only if one copy actually
+           carries the counter. Empty timing objects do not replace usage. *)
+        match json with
+        | `Assoc fields when List.exists (function
+            | name, `Assoc values -> String.equal name section && List.mem_assoc key values
+            | _ -> false) fields -> Invalid
+        | _ -> Absent
+    in
+    let inclusive =
+      agree (ollama_counter json "prompt_eval_cached_count")
+        (agree (nested "prompt_tokens_details" "cached_tokens")
+           (ollama_counter json "cached_tokens"))
+    and exclusive =
+      agree (ollama_counter json "cache_n") (nested "timings" "cache_n")
+    in
+    match inclusive, exclusive with
+    | Absent, Absent -> No_cache_field
+    | Reported count, Absent -> Inclusive count
+    | Absent, Reported count -> Exclusive count
+    | Invalid, _ | _, Invalid | Reported _, Reported _ -> Invalid_cache
+  ;;
+
+  let ollama_fields json =
+    ollama_counter json "prompt_eval_count", ollama_counter json "eval_count"
+  ;;
+
+  let ollama_counts json =
+    let prompt, output = ollama_fields json in
+    if prompt = Absent && output = Absent then None
+    else Some (value prompt, value output)
+  ;;
+
+  let ollama_ms fields key = Option.map (fun ns -> ns /. 1e6) (value (number fields key))
+
+  let section json name =
+    match member name json with
+    | Reported (`Assoc _ as fields) -> Reported fields
+    | Absent | Reported `Null -> Absent
+    | Invalid | Reported _ -> Invalid
+  ;;
+
+  let read fields f =
+    match fields with Reported fields -> f fields | Absent -> Absent | Invalid -> Invalid
+
+  let group ~json ~times ~usage ~count_key ~duration_key ~rate_key ~rate_alias ~tokens ~alternate =
+    let rate fields = agree (number fields rate_key) (number fields rate_alias) in
+    let usage_rate = read usage rate in
+    let per_second = agree (read times rate) (agree (number json rate_alias) usage_rate) in
+    let duration = read times (fun fields -> number fields duration_key) in
+    let n =
+      match read times (fun fields -> count fields count_key) with
+      | Absent when duration = Absent && Option.is_some (value usage_rate) ->
+        (* MLX reports a count and rate together in usage. Never pair that
+           count with a duration from another component. *)
+        read usage (fun fields -> aliases fields tokens alternate)
+      | (Absent | Invalid | Reported _) as field -> field
+    in
+    let ms =
+      match duration with
+      | Reported ms -> Some ms
+      | Invalid -> None
+      | Absent ->
+        (match value n, value per_second with
+         | Some n, Some rate when rate > 0. ->
+           let derived = float_of_int n *. 1000. /. rate in
+           if Float.is_finite derived then Some derived else None
+         | None, _ | Some _, _ -> None)
+    in
+    value n, ms, value per_second
+  ;;
+
+  let chat json =
+    let times = section json "timings" in
+    let usage = section json "usage" in
+    let group = group ~json ~times ~usage in
+    let prompt_n, prompt_ms, prompt_per_second =
+      group ~count_key:"prompt_n" ~duration_key:"prompt_ms"
+        ~rate_key:"prompt_per_second" ~rate_alias:"prompt_tps"
+        ~tokens:"prompt_tokens" ~alternate:"input_tokens"
+    in
+    let predicted_n, predicted_ms, predicted_per_second =
+      group ~count_key:"predicted_n" ~duration_key:"predicted_ms"
+        ~rate_key:"predicted_per_second" ~rate_alias:"generation_tps"
+        ~tokens:"completion_tokens" ~alternate:"output_tokens"
+    in
+    match times, prompt_per_second, predicted_per_second with
+    | (Absent | Invalid), None, None -> None
+    | Reported _, _, _ | _, Some _, _ | _, _, Some _ ->
+      let cache_n = value (read times (fun fields -> count fields "cache_n")) in
+      Some { Types.prompt_n; prompt_ms; prompt_per_second; predicted_n; predicted_ms;
+             predicted_per_second; cache_n }
+  ;;
+
+  let merge_chat ~(previous : Types.inference_timings option)
+      (update : Types.inference_timings option) =
+    match previous, update with
+    | _, None -> previous
+    | None, Some _ -> update
+    | Some prior, Some next ->
+      let prompt =
+        match next.prompt_n, next.prompt_ms, next.prompt_per_second with
+        | None, None, None -> prior
+        | _ -> next
+      in
+      let decode =
+        match next.predicted_n, next.predicted_ms, next.predicted_per_second with
+        | None, None, None -> prior
+        | _ -> next
+      in
+      Some { Types.prompt_n = prompt.prompt_n; prompt_ms = prompt.prompt_ms
+           ; prompt_per_second = prompt.prompt_per_second
+           ; predicted_n = decode.predicted_n; predicted_ms = decode.predicted_ms
+           ; predicted_per_second = decode.predicted_per_second
+           ; cache_n = (match next.cache_n with None -> prior.cache_n | Some _ as n -> n) }
+  ;;
+end
+
+module Token_usage = struct
+  open Field
+
+  type observation =
+    { input : int field
+    ; output : int field
+    ; reasoning : int field
+    ; cache : Cache_usage.counts
+    ; timing : int field
+    }
+
+  let empty =
+    { input = Absent; output = Absent; reasoning = Absent; cache = Cache_usage.empty; timing = Absent }
+  let invalid =
+    { input = Invalid; output = Invalid; reasoning = Invalid; cache = Cache_usage.invalid; timing = Invalid }
+
+  let chat_metadata_only json =
+    match member "choices" json with
+    | Reported (`List []) ->
+      (match member "usage" json with
+       | Absent | Reported (`Null | `Assoc []) -> true
+       | Invalid | Reported _ -> false)
+    | Absent | Invalid | Reported _ -> false
+  ;;
+
+  let details json name = nested json name "reasoning_tokens"
+
+  let frame codec json =
     let envelope =
       match codec with
-      | Openai_chat | Glm_chat ->
-        (match json with `List (first :: _) -> first | _ -> json)
-      | Anthropic_messages | Openai_responses | Ollama_chat | Gemini_generate_content -> json
+      | Openai_chat | Glm_chat -> (match json with `List (first :: _) -> first | _ -> json)
+      | Anthropic_messages | Openai_responses | Gemini_generate_content | Ollama_chat -> json
+    in
+    let timing = match codec with
+      | Openai_chat | Glm_chat -> Cache_usage.timing envelope
+      | Anthropic_messages | Openai_responses | Gemini_generate_content | Ollama_chat -> Absent
     in
     let usage = match codec with
       | Gemini_generate_content -> member "usageMetadata" envelope
@@ -182,38 +607,211 @@ module Token_usage = struct
         member "usage" envelope
     in
     match usage with
-    | Absent | Reported `Null -> previous
+    | Absent | Reported `Null -> if timing = Absent then empty else { empty with timing }
     | Invalid -> invalid
     | Reported fields ->
+      let cache = Cache_usage.of_usage codec fields in
       (match codec with
        | Openai_chat | Glm_chat ->
-         { input = replace previous.input (aliases fields "prompt_tokens" "input_tokens")
-         ; output = replace previous.output (aliases fields "completion_tokens" "output_tokens")
-         ; reasoning = replace previous.reasoning (details fields "completion_tokens_details")
+         { cache; timing
+         ; input = aliases fields "prompt_tokens" "input_tokens"
+         ; output = aliases fields "completion_tokens" "output_tokens"
+         ; reasoning = details fields "completion_tokens_details"
          }
        | Anthropic_messages | Openai_responses ->
-         { input = replace previous.input (count fields "input_tokens")
-         ; output = replace previous.output (count fields "output_tokens")
-         ; reasoning = replace previous.reasoning (details fields "output_tokens_details")
+         { cache; timing
+         ; input = count fields "input_tokens"
+         ; output = count fields "output_tokens"
+         ; reasoning = details fields "output_tokens_details"
          }
        | Gemini_generate_content ->
-         { input = replace previous.input (count fields "promptTokenCount")
-         ; output = replace previous.output (count fields "candidatesTokenCount")
-         ; reasoning = replace previous.reasoning (count fields "thoughtsTokenCount")
+         { cache; timing
+         ; input = count fields "promptTokenCount"
+         ; output = count fields "candidatesTokenCount"
+         ; reasoning = count fields "thoughtsTokenCount"
          }
        | Ollama_chat ->
-         (* Each reading is a snapshot, including a cache-only one. *)
-         { input = count fields "prompt_eval_count"
-         ; output = count fields "eval_count"
-         ; reasoning = Absent
-         })
+         let input, output = Timing.ollama_fields fields in
+         { cache; timing; input; output; reasoning = Absent })
+  ;;
+
+  let merge codec previous next =
+    if next == empty then previous
+    else if previous == empty then next
+    else
+      { input = replace codec previous.input next.input
+      ; output = replace codec previous.output next.output
+      ; reasoning = replace codec previous.reasoning next.reasoning
+      ; timing = replace codec previous.timing next.timing
+      ; cache = Cache_usage.merge codec previous.cache next.cache
+      }
+  ;;
+
+  let observe codec previous json =
+    let next = frame codec json in
+    match codec with
+    | Ollama_chat -> next
+    | Openai_chat | Glm_chat | Anthropic_messages | Openai_responses | Gemini_generate_content ->
+      merge codec previous next
+  ;;
+
+  let inclusive_input observed =
+    Option.map
+      (fun exclusive ->
+        Cache_usage.anthropic_input ~exclusive
+          ~creation:(Option.value (value (Cache_usage.total_creation observed.cache)) ~default:0)
+          ~read:(Option.value (value observed.cache.read) ~default:0))
+      (value observed.input)
+  ;;
+
+  let anthropic_event previous json =
+    let update = frame Anthropic_messages json in
+    let observed = merge Anthropic_messages previous update in
+    let creation = update.cache.creation <> Absent || update.cache.short <> Absent
+                   || update.cache.long <> Absent in
+    let input = creation || update.input <> Absent || update.cache.read <> Absent in
+    let writes = Cache_usage.creation_breakdown observed.cache in
+    let delta : Types.delta_usage =
+      { input_tokens = (if input then inclusive_input observed else None)
+      ; output_tokens = value update.output
+      ; cache_creation_input_tokens = (if creation then writes.total_input_tokens else None)
+      ; cache_read_input_tokens = value update.cache.read
+      ; cache_write_lifetime = (if creation then writes.inferred_write_lifetime else None)
+      ; cache_write_breakdown = (if creation then writes.cache_write_breakdown else None)
+      ; reasoning_tokens = None
+      ; cache_snapshot = false
+      ; gateway_spend = None
+      ; cost_usd = None
+      }
+    in
+    observed, delta
+  ;;
+
+  let cache_counts codec observed =
+    match codec with
+    | Openai_chat | Glm_chat ->
+      Cache_usage.resolve ?cache_n:(value observed.timing) ?input_tokens:(value observed.input)
+        codec observed.cache
+    | Openai_responses | Anthropic_messages | Gemini_generate_content | Ollama_chat ->
+      Cache_usage.resolve codec observed.cache
+  ;;
+
+  let cache_changed codec ~before observed =
+    before != observed
+    && (before.cache <> observed.cache
+        || (cache_counts codec before).cache_read_input_tokens
+           <> (cache_counts codec observed).cache_read_input_tokens)
+  ;;
+
+  let write_details codec observed =
+    match codec with
+    | Anthropic_messages ->
+      let writes = Cache_usage.creation_breakdown observed.cache in
+      writes.inferred_write_lifetime, writes.cache_write_breakdown
+    | Openai_chat | Glm_chat | Openai_responses ->
+      None, Cache_usage.openai_allocation observed.cache
+    | Gemini_generate_content | Ollama_chat -> None, None
+  ;;
+
+  let with_cache codec observed (delta : Types.delta_usage) =
+    let cache = cache_counts codec observed in
+    let cache_write_lifetime, cache_write_breakdown = write_details codec observed in
+    { delta with
+      cache_creation_input_tokens = cache.cache_creation_input_tokens
+    ; cache_read_input_tokens = cache.cache_read_input_tokens
+    ; cache_snapshot = true
+    ; cache_write_lifetime
+    ; cache_write_breakdown
+    }
+  ;;
+
+  let iter_events codec observed emit (events : Types.sse_event list) =
+    match codec with
+    | Gemini_generate_content | Ollama_chat -> List.iter emit events
+    | Anthropic_messages | Openai_chat | Glm_chat | Openai_responses ->
+      let rec iter (events : Types.sse_event list) =
+        match events with
+        | [] -> ()
+        | [ (MessageStart { usage = Some _; _ } as start) ] ->
+          (* A start with lifetime details already has its own delta.
+             Even without details a flat start cannot encode absence. *)
+          emit start;
+          let usage = with_cache codec observed Types.empty_delta_usage in
+          if Option.is_none usage.cache_creation_input_tokens
+             || Option.is_none usage.cache_read_input_tokens
+          then emit (Types.MessageDelta { stop_reason = None; usage = Some usage })
+        | MessageDelta ({ usage = None; _ } as frame) :: rest
+          when codec = Openai_responses && observed.cache <> Cache_usage.empty ->
+          (* The Responses reader can omit a malformed terminal usage.
+             Preserve the accepted or withdrawn cache evidence at this stop. *)
+          let usage = with_cache codec observed Types.empty_delta_usage in
+          emit (Types.MessageDelta { frame with usage = Some usage });
+          iter rest
+        | MessageDelta ({ usage = Some delta; _ } as frame) :: rest ->
+          let usage = with_cache codec observed delta in
+          emit (Types.MessageDelta { frame with usage = Some usage });
+          iter rest
+        | ((MessageDelta { usage = None; _ } | MessageStart _ | Connected | MessageStop
+           | ContentBlockStart _ | ContentBlockDelta _ | ContentBlockStop _
+           | InlineContentReplay _ | ResponsesOutputItems _ | PromptProgress _ | Ping
+           | Timeout _ | StreamIncomplete _ | SSEError _ | NDJSONError _ | SSEParseFailed _
+           | SSEUndeclaredReasoningMember _ | NDJSONParseFailed _ | SSEUnknownEventType _
+           | SSEUnsupportedPart _ | SSEUnsupportedResponse _) as event) :: rest ->
+          emit event;
+          iter rest
+      in
+      iter events
+  ;;
+
+  let prefill_cache_hit observed response =
+    match Types.cache_hit response with
+    | Some _ as hit -> hit
+    | None when Option.is_none response.usage && observed.cache.read = Absent ->
+      (* Native timing-only frames describe actual prefill activity even
+         when no prompt count exists to attribute tokens to billing. *)
+      Option.map (fun n -> n > 0) (value observed.timing)
+    | None -> None
   ;;
 
   let attach codec observed (response : Types.api_response) =
+    let base = Option.value response.telemetry ~default:Types.default_inference_telemetry in
+    let base = match codec with
+      | Anthropic_messages | Openai_chat | Glm_chat | Openai_responses ->
+        let cache_write_lifetime, cache_write_breakdown = write_details codec observed in
+        { base with cache_write_lifetime; cache_write_breakdown }
+      | Gemini_generate_content | Ollama_chat -> base
+    in
+    let timings, reported_cache_usage =
+      match codec with
+      | Ollama_chat ->
+        (* Ollama_wire resolves inclusive and exclusive cache counts from
+           a whole reading, including cache-only observations. *)
+        base.timings, base.reported_cache_usage
+      | Openai_chat | Glm_chat ->
+        let cache_n = value observed.timing in
+        let timings = Option.map (fun (t : Types.inference_timings) -> { t with cache_n })
+            base.timings in
+        timings, Some (cache_counts codec observed)
+      | Anthropic_messages | Openai_responses | Gemini_generate_content ->
+        base.timings, Some (cache_counts codec observed)
+    in
+    let usage =
+      match response.usage, reported_cache_usage with
+      | Some u, Some captured ->
+        let cache_read_input_tokens = Option.value captured.cache_read_input_tokens ~default:0 in
+        let cache_creation_input_tokens = Option.value captured.cache_creation_input_tokens ~default:0 in
+        let input_tokens =
+          match codec with
+          | Anthropic_messages -> Option.value (inclusive_input observed) ~default:0
+          | Openai_chat | Glm_chat | Ollama_chat | Gemini_generate_content | Openai_responses ->
+            u.input_tokens
+        in
+        Some { u with input_tokens; cache_read_input_tokens; cache_creation_input_tokens }
+      | None, _ | Some _, None -> response.usage
+    in
     let measured field get =
-      match field, response.usage with
+      match field, usage with
       | Reported _, Some usage -> let n = get usage in if n >= 0 then Some n else None
-      (* Ollama leaves the compatibility usage empty for an all-zero frame. *)
       | Reported 0, None when codec = Ollama_chat -> Some 0
       | (Invalid | Absent), _ | Reported _, None -> None
     in
@@ -222,13 +820,9 @@ module Token_usage = struct
       ; reported_output_tokens = measured observed.output (fun u -> u.output_tokens)
       }
     in
-    let base = Option.value response.telemetry ~default:Types.default_inference_telemetry in
-    let reasoning_tokens = match observed.reasoning with
-      | Reported n -> Some n
-      | Invalid | Absent -> None
-    in
-    { response with telemetry =
-        Some { base with reported_token_usage = Some reported_token_usage; reasoning_tokens } }
+    { response with usage; telemetry =
+        Some { base with timings; reported_token_usage = Some reported_token_usage
+                       ; reasoning_tokens = value observed.reasoning; reported_cache_usage } }
   ;;
 
   let subtotal (response : Types.api_response) =
@@ -242,5 +836,91 @@ module Token_usage = struct
        | None when input = 0 && output = 0 -> Some Types.zero_api_usage
        | Some _ | None -> None)
     | Some _ | None -> None
+  ;;
+end
+
+let%test_unit "Anthropic cumulative counters replay every pair of partial updates" =
+  let open Token_usage in
+  let readings = [None; Some 0; Some 5; Some (-1)] in
+  let add name value fields =
+    match value with None -> fields | Some n -> (name, `Int n) :: fields
+  in
+  let cases =
+    List.concat_map (fun read ->
+      List.concat_map (fun total ->
+        List.concat_map (fun short ->
+          List.map (fun long ->
+            let lifetimes =
+              [] |> add "ephemeral_1h_input_tokens" long |> add "ephemeral_5m_input_tokens" short
+            in
+            let usage = [ "input_tokens", `Int 3; "cache_creation", `Assoc lifetimes ]
+              |> add "cache_read_input_tokens" read |> add "cache_creation_input_tokens" total in
+            `Assoc [ "usage", `Assoc usage ])
+            readings) readings) readings) readings
+  in
+  let input_only =
+    observe Anthropic_messages empty (`Assoc [ "usage", `Assoc [ "input_tokens", `Int 3 ] ])
+  in
+  let counters observed =
+    inclusive_input observed, Cache_usage.resolve Anthropic_messages observed.cache
+  in
+  List.iter (fun packet ->
+    let first = observe Anthropic_messages empty packet in
+    let after_input, _ = anthropic_event input_only packet in
+    assert (counters first = counters after_input);
+    let input, cache = counters first in
+    List.iter (fun next ->
+      let updated, delta = anthropic_event first next in
+      let overlay original = function None -> original | Some _ as value -> value in
+      let replayed : Types.reported_cache_usage =
+        { cache_creation_input_tokens =
+            overlay cache.cache_creation_input_tokens delta.cache_creation_input_tokens
+        ; cache_read_input_tokens =
+            overlay cache.cache_read_input_tokens delta.cache_read_input_tokens
+        }
+      in
+      assert (counters updated = (overlay input delta.input_tokens, replayed)))
+      cases)
+    cases
+;;
+
+module Stream_model = struct
+  type observation = Missing | Reported of string | Conflict
+
+  let empty = Missing
+
+  let observe current name =
+    if String.trim name = "" then current
+    else match current with
+      | Missing -> Reported name
+      | Reported prior when String.equal prior name -> current
+      | Reported _ | Conflict -> Conflict
+  ;;
+
+  let observe_response current json =
+    match Field.member "model" json with
+    | Reported (`String name) -> observe current name
+    | Reported `Null | Absent -> current
+    | Reported _ | Invalid -> Conflict
+  ;;
+
+  let attach codec observation (response : Types.api_response) =
+    let set reported_model =
+      let telemetry = Option.value response.telemetry ~default:Types.default_inference_telemetry in
+      { response with telemetry = Some { telemetry with reported_model = Some reported_model } }
+    in
+    match observation, Types.reported_model_id response with
+    | Missing, _ -> response
+    | Reported name, Some prior when String.equal name prior -> response
+    | Reported _, Some _ | Conflict, _ -> set Types.Conflicting_stream_models
+    | Reported name, None ->
+      (match codec with
+       | Ollama_chat ->
+         (* Ollama identifies the model on each NDJSON row. There is no
+            message prelude to wait for, and no need to manufacture one. *)
+         { (set (Types.Provider_reported_model name)) with model = name }
+       | Openai_chat | Openai_responses | Glm_chat ->
+         set (Types.Unpaired_stream_model name)
+       | Gemini_generate_content | Anthropic_messages -> response)
   ;;
 end

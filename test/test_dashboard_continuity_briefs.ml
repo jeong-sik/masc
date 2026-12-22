@@ -201,7 +201,8 @@ let test_non_boolean_paused_is_unreadable () =
    [imp] had such a row and every execution render raised on its health "". *)
 let declared_row =
   Masc.Keeper_declared_roster.to_json
-    { Masc.Keeper_declared_roster.name = "imp"
+    { Masc.Keeper_declared_roster.name =
+        Result.get_ok (Keeper_id.Keeper_name.of_string "imp")
     ; group = Masc.Keeper_declared_roster.Group_unread
     ; requirements = [ Masc.Keeper_declared_roster.Runtime_check_required ]
     }

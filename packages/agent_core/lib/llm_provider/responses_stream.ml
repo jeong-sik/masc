@@ -26,45 +26,14 @@ let responses_usage_of_response response =
   | `Assoc _ as usage ->
     let input_tokens = responses_member_int_default "input_tokens" usage in
     let output_tokens = responses_member_int_default "output_tokens" usage in
-    let cache_creation_input_tokens, cache_read_input_tokens =
-      match usage |> member "input_tokens_details" with
-      | `Assoc _ as details ->
-        ( responses_member_int_default "cache_write_tokens" details
-        , responses_member_int_default "cached_tokens" details )
-      | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> 0, 0
-    in
+    let cache = Provider_http_codec.Cache_usage.responses usage in
     Some
       { input_tokens
       ; output_tokens
-      ; cache_creation_input_tokens
-      ; cache_read_input_tokens
+      ; cache_creation_input_tokens = Option.value cache.cache_creation_input_tokens ~default:0
+      ; cache_read_input_tokens = Option.value cache.cache_read_input_tokens ~default:0
       ; cost_usd = None
       }
-  | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> None
-;;
-
-let cache_write_breakdown_of_usage usage =
-  let open Yojson.Safe.Util in
-  (* [input_tokens_details] is optional: a usage object without it, or with
-     it null, reports no cache write breakdown. [member] on a non-object
-     raises, so the details object is matched before it is read. *)
-  let ttl_details =
-    match usage |> member "input_tokens_details" with
-    | `Assoc _ as input_details -> input_details |> member "cache_write_tokens_details"
-    | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> `Null
-  in
-  match ttl_details with
-  | `Assoc _ as details ->
-    let default_tokens = responses_member_int_opt "ttl_30m_tokens" details in
-    let extended_tokens = responses_member_int_opt "ttl_12h_tokens" details in
-    (match default_tokens, extended_tokens with
-     | None, None -> None
-     | Some _, _ | _, Some _ ->
-       Some
-         { Types.provider_default_input_tokens = Option.value default_tokens ~default:0
-         ; one_hour_input_tokens = 0
-         ; twelve_hour_input_tokens = Option.value extended_tokens ~default:0
-         })
   | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> None
 ;;
 
@@ -74,12 +43,9 @@ let responses_delta_usage_of_response response : Types.delta_usage option =
   | `Assoc _ as usage ->
     let input_tokens = responses_member_int_opt "input_tokens" usage in
     let output_tokens = responses_member_int_opt "output_tokens" usage in
-    let cache_creation_input_tokens, cache_read_input_tokens =
-      match usage |> member "input_tokens_details" with
-      | `Assoc _ as details ->
-        ( responses_member_int_opt "cache_write_tokens" details
-        , responses_member_int_opt "cached_tokens" details )
-      | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> None, None
+    let { Types.cache_creation_input_tokens; cache_read_input_tokens }
+          : Types.reported_cache_usage =
+      Provider_http_codec.Cache_usage.responses usage
     in
     let reasoning_tokens =
       match usage |> member "output_tokens_details" with
@@ -87,15 +53,13 @@ let responses_delta_usage_of_response response : Types.delta_usage option =
       | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> None
     in
     Some
-      { input_tokens
+      { Types.empty_delta_usage with
+        input_tokens
       ; output_tokens
       ; cache_creation_input_tokens
       ; cache_read_input_tokens
-      ; cost_usd = None
       ; reasoning_tokens
-      ; cache_write_lifetime = None
-      ; gateway_spend = None
-      ; cache_write_breakdown = cache_write_breakdown_of_usage usage
+      ; cache_write_breakdown = Provider_http_codec.Cache_usage.responses_breakdown usage
       }
   | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> None
 ;;
@@ -539,7 +503,8 @@ let responses_capture_terminal_outputs state emit response =
        |> List.map snd))
 ;;
 
-let responses_sse_to_events ?on_usage_json ?on_terminal (state : openai_stream_state) event_type data_str
+let responses_sse_to_events ?on_model_json ?on_usage_json ?on_terminal
+    (state : openai_stream_state) event_type data_str
   : sse_event list * Telemetry_event.t option
   =
   (* The Responses API delivers its terminal status via a [response.completed]
@@ -561,8 +526,21 @@ let responses_sse_to_events ?on_usage_json ?on_terminal (state : openai_stream_s
       let events = ref [] in
       let emit evt = events := evt :: !events in
       let parse_failed reason = emit (SSEParseFailed { raw = data_str; reason }) in
+      let observe_model response = Option.iter (fun observe -> observe response) on_model_json in
+      let observe_progress expected =
+        match on_model_json, state.responses_response_id with
+        | None, _ | Some _, None -> ()
+        | Some _, (Some _ as prior_id) ->
+          (match Responses_lifecycle.event_response ~event:evt_type ~prior_id json with
+           | Ok (response, observed, _) when observed.status = expected -> observe_model response
+           | Ok _ | Error _ -> ())
+      in
+      let observe_usage response =
+        observe_model response;
+        Option.iter (fun observe -> observe response) on_usage_json
+      in
       let emit_terminal response =
-        Option.iter (fun observe -> observe response) on_usage_json;
+        observe_usage response;
         emit
           (MessageDelta
              { stop_reason =
@@ -601,10 +579,16 @@ let responses_sse_to_events ?on_usage_json ?on_terminal (state : openai_stream_s
           | Ok id ->
             state.responses_response_id <- id;
             let response = json |> member "response" in
-            Option.iter (fun observe -> observe response) on_usage_json;
+            observe_usage response;
             emit (MessageStart { id = Option.value ~default:"" id
               ; model = Cli_common_json.member_str "model" response
-              ; usage = responses_usage_of_response response }))
+              ; usage = responses_usage_of_response response });
+            (* MessageStart only has flat counters. As on Anthropic, send
+               the lifetime evidence even when the terminal omits usage. *)
+            match responses_delta_usage_of_response response with
+            | Some ({ cache_write_breakdown = Some _; _ } as delta) ->
+              emit (MessageDelta { stop_reason = None; usage = Some delta })
+            | Some _ | None -> ())
        | "response.output_text.delta" ->
          (match responses_member_string_opt "delta" json with
           | Some delta when delta <> "" ->
@@ -770,16 +754,16 @@ let responses_sse_to_events ?on_usage_json ?on_terminal (state : openai_stream_s
                  && total_tokens > 0 ->
             emit (PromptProgress (Processing_prompt { response_id; processed_tokens; total_tokens }))
           | _ -> ())
+       | "response.in_progress" -> observe_progress Responses_stop_reason.In_progress
+       | "response.queued" -> observe_progress Responses_stop_reason.Queued
        | "response.generation_progress"
-       | "response.in_progress"
        | "response.image_generation_call.in_progress"
        | "response.image_generation_call.generating"
        | "response.content_part.added"
        | "response.content_part.done"
        | "response.function_call_arguments.done"
        | "response.reasoning_summary_part.added"
-       | "response.reasoning_summary_part.done"
-       | "response.queued" -> ()
+       | "response.reasoning_summary_part.done" -> ()
        | other -> emit (SSEUnknownEventType { event_type = other; raw = data_str }));
       List.rev !events, None
     in

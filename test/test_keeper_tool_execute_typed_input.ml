@@ -13,7 +13,14 @@ let typed_ok input =
 ;;
 
 let mk_argv ?cwd ?timeout_sec argv : Execute_input.execute_input =
-  { source = Argv argv; cwd; timeout_sec; intent = Auto; background = false; endpoint = None }
+  { source = Argv argv
+  ; cwd
+  ; timeout_sec
+  ; intent = Auto
+  ; background = false
+  ; endpoint = None
+  ; stdin_result = None
+  }
 ;;
 
 let mk_exec executable argv = mk_argv (executable :: argv)
@@ -124,6 +131,7 @@ let cases : case list =
         ; intent = Auto
         ; background = false
         ; endpoint = None
+        ; stdin_result = None
         }
     ; expect_typed = false
     ; rationale =
@@ -415,6 +423,39 @@ let test_endpoint_is_a_name_or_absent () =
     (Result.is_error
        (Execute_input.requested_endpoint
           (`Assoc [ "argv", argv; "endpoint", `String "" ])))
+;;
+
+(* [stdin_result] names a stored result by its hash. The parser owns the form
+   only: a marker, a prefixed hash or a cut one is refused with the field's
+   name instead of reaching the store as an id nothing has. *)
+let test_stdin_result_is_a_sha256_or_absent () =
+  let argv = `List [ `String "wc" ] in
+  let sha256 = String.make 64 'a' in
+  let stdin_result fields =
+    (parse_json_exn (`Assoc (("argv", argv) :: fields))).Execute_input.stdin_result
+  in
+  Alcotest.(check (option string)) "omitted is an empty input" None (stdin_result []);
+  Alcotest.(check (option string))
+    "null is an empty input"
+    None
+    (stdin_result [ "stdin_result", `Null ]);
+  Alcotest.(check (option string))
+    "a sha256 is carried as written"
+    (Some sha256)
+    (stdin_result [ "stdin_result", `String sha256 ]);
+  List.iter
+    (fun value ->
+      let message = parse_json_error (`Assoc [ "argv", argv; "stdin_result", value ]) in
+      Alcotest.(check bool)
+        (Yojson.Safe.to_string value ^ " is refused with the field's name")
+        true
+        (String_util.contains_substring_ci message "$.stdin_result must be"))
+    [ `String ""
+    ; `String ("sha256:" ^ sha256)
+    ; `String (String.sub sha256 0 12)
+    ; `String (String.uppercase_ascii sha256)
+    ; `Int 3
+    ]
 ;;
 
 let test_of_json_accepts_single_argv_ssot () =
@@ -1346,6 +1387,10 @@ let suite =
           "of_json_endpoint_is_a_name_or_absent"
           `Quick
           test_endpoint_is_a_name_or_absent
+      ; Alcotest.test_case
+          "of_json_stdin_result_is_a_sha256_or_absent"
+          `Quick
+          test_stdin_result_is_a_sha256_or_absent
       ; Alcotest.test_case
           "of_json_accepts_single_argv_ssot"
           `Quick

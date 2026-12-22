@@ -15,8 +15,42 @@ val missing_context_fields :
 (** Null context fields plus the typed missing-measurement reason. Checkpoint inventory
     is a separate endpoint and is not loaded by fleet context observation. *)
 
+(** The newest TurnRecord read as a measurement, or as the typed absence its
+    diagnostic writes (the closed reason set listed at {!context_fields}). *)
+type unobserved = {
+  provenance : context_provenance;
+  estimated_ratio : Finite_float.t option;
+  reason : string;
+  usage_scope : string option;
+  raw_input_tokens : int option;
+  context_window : int option;
+}
+
+type reading =
+  | Context_unobserved of unobserved
+  | Context_observed of Turn_record.t
+
+val fields_of_reading : reading -> (string * Yojson.Safe.t) list
+(** The row fields {!context_fields} describes, written from one reading. *)
+
+(** The top-level values of {!fields_of_reading} and the [observed_at] and
+    [absolute_turn] of its nested ["context"] object. *)
+type view = {
+  ratio : float option;
+  tokens : int option;
+  maximum : int option;
+  source : string option;
+  view_provenance : context_provenance;
+  view_estimated_ratio : float option;
+  unavailable_reason : string option;
+  observed_at : string option;
+  absolute_turn : int option;
+}
+
+val view : reading -> view
+
 type context_observation = {
-  fields : (string * Yojson.Safe.t) list;
+  reading : reading;
   completeness : Dashboard_projection_read.completeness;
 }
 

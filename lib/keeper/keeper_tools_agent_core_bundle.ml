@@ -507,10 +507,10 @@ let make_tool_bundle_for_capability_surface
          let internal = descriptor.internal_name in
          (* A static declaration holds even when a hook normalizes the input.
             Input-dependent or missing declarations remain effect-possible. *)
-         let call_effect _ =
+         let call_effect =
            match Keeper_tool_descriptor.readonly_static_hint descriptor with
-           | Some true -> Agent_core.Tool.Read_only
-           | Some false | None -> Agent_core.Tool.Effect_possible
+           | Some true -> Agent_core.Tool.(Always Read_only)
+           | Some false | None -> Agent_core.Tool.(Always Effect_possible)
          in
          let agent_core_descriptor =
            match descriptor.execution with
@@ -672,7 +672,7 @@ let make_tool_bundle_for_capability_surface
                           | [] -> invalid_arg "prepared file producer returned no file footprint")
                  in
                  Some (Agent_core.Tool.ordinary_descriptor_scoped
-                   ~call_effect:(Agent_core.Tool.call_effect ordinary) ~prepare)
+                   ~call_effect:(Agent_core.Tool.effect_contract ordinary) ~prepare)
                | None -> agent_core_descriptor
              in
              ( Agent_core.Tool.of_schema ?descriptor:agent_core_descriptor

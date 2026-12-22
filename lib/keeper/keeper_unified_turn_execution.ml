@@ -73,6 +73,29 @@ let run_provider_dispatch_if_authorized ~before_dispatch_authority dispatch =
   | Ok () -> dispatch ()
 ;;
 
+(* The provider walk can still turn into a normal rest, or a failed commit.
+   Keep the turn trace active through that decision. The pending retry is
+   independent of the outcome of this turn. *)
+let with_turn_span ~(meta : keeper_meta) ~runtime_id ~max_context ~channel ~on_success f =
+  Otel_genai.with_keeper_turn_span
+    ~keeper_name:meta.name
+    ~agent_name:meta.name
+    ~runtime_id
+    ~trace_id:(Keeper_id.Trace_id.to_string meta.runtime.trace_id)
+    ~max_context
+    ~channel:(Keeper_world_observation.channel_to_string channel)
+    ~current_task_id:(Option.map Keeper_id.Task_id.to_string meta.current_task_id)
+    (fun trace_link ->
+       Keeper_turn_span.observe
+         ~on_return:(fun (result, _) ->
+           match result with
+           | Ok success -> on_success success
+           | Error error ->
+             Otel_spans.mark_error ~error_type:Agent_core.Error.(category_label (category error));
+             Some Keeper_transition_audit.Turn_failed)
+         (fun () -> f trace_link))
+;;
+
 (** [run] operates on the immutable [Keeper_unified_turn_types.turn_state]
     accumulator instead of casual [ref] cells. *)
 
@@ -81,7 +104,6 @@ type ctx =
   ; build_turn_prompt :
       base_system_prompt:string -> messages:Agent_core.Types.message list ->
       Keeper_agent_run.turn_prompt
-  ; channel : Keeper_world_observation.keeper_cycle_channel
   ; wake : Keeper_registry.wake_reason
   ; continuation_channel : Keeper_continuation_channel.t option
       (* Reply route for a continuation-bearing wake, handed to tool setup so
@@ -113,6 +135,7 @@ type ctx =
   }
 
 let run (ctx : ctx)
+      ~trace_link
       ~event_scope
       ~observation_token
       ~(initial_execution : runtime_execution)
@@ -128,7 +151,6 @@ let run (ctx : ctx)
       ; turn_ctx_cell
       ; observation
       ; keeper_turn_id
-      ; channel
       ; continuation_channel
       ; approval_admission
       ; hitl_resolutions
@@ -210,21 +232,8 @@ let run (ctx : ctx)
     let turn_state =
       { turn_state with last_execution = Some execution }
     in
-    let authorized_settlement =
-      Otel_genai.with_keeper_turn_span
-        ~keeper_name:run_meta.name
-        ~agent_name:run_meta.name
-        ~runtime_id:execution.runtime_id
-        ~trace_id:
-          (Keeper_id.Trace_id.to_string run_meta.runtime.trace_id)
-        ~max_context:execution.max_context
-        ~channel:(Keeper_world_observation.channel_to_string channel)
-        ~current_task_id:
-          (Option.map
-             Keeper_id.Task_id.to_string
-             run_meta.current_task_id)
-        (fun trace_link ->
-           run_provider_dispatch_if_authorized
+    let settlement =
+      match run_provider_dispatch_if_authorized
              ~before_dispatch_authority
              (fun () ->
             Ok (
@@ -311,15 +320,11 @@ let run (ctx : ctx)
                  ?trace_link:(trace_link ())
                  ~on_checkpoint_stage:
                    (fun _stage -> Keeper_checkpoint_progress.reach_stage checkpoint_progress)
-                 ())))
-    in
-    let settlement : Keeper_agent_run.turn_settlement =
-      match authorized_settlement with
+                 ()))
+      with
       | Ok settlement -> settlement
-      (* Authority rejected the dispatch, so no provider ran, no receipt was
-         written, and neither lane settled. *)
-      | Error err ->
-        Keeper_agent_run.not_dispatched err
+      (* Authority rejection leaves neither a receipt nor a pending lane. *)
+      | Error err -> Keeper_agent_run.not_dispatched err
     in
     (* The receipt's own verdict rides up on [turn_state] so the decision
        record below reports it rather than deciding again. *)
@@ -503,8 +508,9 @@ let run (ctx : ctx)
         Keeper_autonomous_stream.finish live_stream Keeper_autonomous_stream.Cancelled);
       Printexc.raise_with_backtrace exn bt
     | exn ->
+      let backtrace = Printexc.get_raw_backtrace () in
       Keeper_autonomous_stream.finish live_stream (Keeper_autonomous_stream.Failed (Printexc.to_string exn));
-      raise exn
+      Printexc.raise_with_backtrace exn backtrace
   in
   (* Common tool visibility is optional. Bind the actual turn and its complete
      prepared approval vector before the existing store appends any row. *)

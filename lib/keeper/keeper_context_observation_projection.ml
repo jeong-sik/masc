@@ -67,7 +67,10 @@ let context_fields_unavailable
       unavailable
   =
   let provenance_wire = `String (context_provenance_to_string provenance) in
-  let estimated_json = Json_util.float_opt_to_json estimated_ratio in
+  let estimated_json =
+    Json_util.float_opt_to_json
+      (Option.map (fun (ratio : Finite_float.t) -> (ratio :> float)) estimated_ratio)
+  in
   let context =
     `Assoc
       [ "source", `Null
@@ -214,8 +217,95 @@ let observed_context_fields (record : Turn_record.t) =
   ]
 ;;
 
+(* The newest TurnRecord read as a measurement or as its typed absence. A
+   [Context_unobserved] keeps the evidence its diagnostic writes; a
+   [Context_observed] record passed every check above. *)
+type unobserved = {
+  provenance : context_provenance;
+  estimated_ratio : Finite_float.t option;
+  reason : string;
+  usage_scope : string option;
+  raw_input_tokens : int option;
+  context_window : int option;
+}
+
+type reading =
+  | Context_unobserved of unobserved
+  | Context_observed of Turn_record.t
+
+let unobserved
+      ?(provenance = Provenance_unavailable)
+      ?estimated_ratio
+      ?usage_scope
+      ?raw_input_tokens
+      ?context_window
+      reason
+  =
+  Context_unobserved
+    { provenance; estimated_ratio; reason; usage_scope; raw_input_tokens; context_window }
+;;
+
+let fields_of_reading = function
+  | Context_unobserved u ->
+    context_fields_unavailable
+      ~provenance:u.provenance
+      ?estimated_ratio:u.estimated_ratio
+      ~reason:u.reason
+      (not_observed_json
+         ?usage_scope:u.usage_scope
+         ?raw_input_tokens:u.raw_input_tokens
+         ?context_window:u.context_window
+         ~reason:u.reason
+         ())
+  | Context_observed record -> observed_context_fields record
+;;
+
+type view = {
+  ratio : float option;
+  tokens : int option;
+  maximum : int option;
+  source : string option;
+  view_provenance : context_provenance;
+  view_estimated_ratio : float option;
+  unavailable_reason : string option;
+  observed_at : string option;
+  absolute_turn : int option;
+}
+
+let view = function
+  | Context_unobserved u ->
+    { ratio = None
+    ; tokens = None
+    ; maximum = None
+    ; source = None
+    ; view_provenance = u.provenance
+    ; view_estimated_ratio =
+        Option.map (fun (ratio : Finite_float.t) -> (ratio :> float)) u.estimated_ratio
+    ; unavailable_reason = Some u.reason
+    ; observed_at = None
+    ; absolute_turn = None
+    }
+  | Context_observed record ->
+    let tokens = record.usage.input_tokens in
+    let maximum = context_window_of_record record in
+    { ratio =
+        (match tokens, maximum with
+         | Some tokens, Some window when window > 0 ->
+           Some (float_of_int tokens /. float_of_int window)
+         | Some _, (Some _ | None) | None, _ -> None)
+    ; tokens
+    ; maximum
+    ; source = Some turn_record_source
+    ; view_provenance = Provenance_measured
+    ; view_estimated_ratio = None
+    ; unavailable_reason = None
+    ; observed_at = Some (Masc_domain.iso8601_of_unix_seconds record.ts)
+    ; absolute_turn = Some record.absolute_turn
+    }
+;;
+
 type context_observation = {
-  fields : (string * Yojson.Safe.t) list;
+  reading : reading;
   completeness : Dashboard_projection_read.completeness;
 }
 
@@ -226,50 +316,31 @@ let context_observation ~config ~keeper_name ~current_trace_id =
         Dashboard_projection_read.Partial
           (Printf.sprintf "Keeper %s context TurnRecord read: %s" keeper_name detail)
     | No_turn_record | Undecodable_turn_record | Observed _ -> Complete in
-  let fields = match observation with
-  | No_turn_record ->
-    context_fields_unavailable
-      ~reason:reason_measurement_missing
-      (not_observed_json ~reason:reason_measurement_missing ())
-  | Undecodable_turn_record ->
-    context_fields_unavailable
-      ~reason:reason_undecodable
-      (not_observed_json ~reason:reason_undecodable ())
-  | Turn_record_read_failed _ ->
-    context_fields_unavailable
-      ~reason:reason_read_failed
-      (not_observed_json ~reason:reason_read_failed ())
+  let reading = match observation with
+  | No_turn_record -> unobserved reason_measurement_missing
+  | Undecodable_turn_record -> unobserved reason_undecodable
+  | Turn_record_read_failed _ -> unobserved reason_read_failed
   | Observed record ->
     (* A reseeded identity starts a new trace while the per-name store keeps
        the previous trace's rows: projecting those would show the prior
        generation's occupancy on a keeper whose context is empty. *)
     if not (String.equal record.trace_id current_trace_id)
-    then
-      context_fields_unavailable
-        ~reason:reason_trace_mismatch
-        (not_observed_json ~reason:reason_trace_mismatch ())
+    then unobserved reason_trace_mismatch
     else (
+      let usage_scope = Runtime_usage_scope.to_string record.usage.scope in
       match record.usage.scope, record.usage.input_tokens, context_window_of_record record with
-      | Runtime_usage_scope.Per_request, None, _ ->
-        context_fields_unavailable
-          ~reason:reason_without_usage
-          (not_observed_json ~reason:reason_without_usage ())
+      | Runtime_usage_scope.Per_request, None, _ -> unobserved reason_without_usage
       | Runtime_usage_scope.Per_request, Some tokens, window ->
-        let unmeasured ?(provenance = Provenance_unavailable) ?estimated_ratio reason =
-          context_fields_unavailable
-            ~provenance
-            ?estimated_ratio
-            ~reason
-            (not_observed_json ~reason
-               ~usage_scope:(Runtime_usage_scope.to_string record.usage.scope)
-               ~raw_input_tokens:tokens ?context_window:window ())
+        let unmeasured ?provenance ?estimated_ratio reason =
+          unobserved ?provenance ?estimated_ratio ~usage_scope ~raw_input_tokens:tokens
+            ?context_window:window reason
         in
         (match record.usage.input_provenance with
          | Some Turn_input_provenance.Context_estimate ->
            let estimated_ratio =
              match window with
-             | Some maximum when maximum > 0 && tokens >= 0 && tokens <= maximum ->
-               Some (float_of_int tokens /. float_of_int maximum)
+             | Some maximum when tokens >= 0 && tokens <= maximum ->
+               Finite_float.ratio ~numerator:tokens ~denominator:maximum
              | Some _ | None -> None
            in
            unmeasured ~provenance:Provenance_estimated ?estimated_ratio reason_input_estimate
@@ -280,39 +351,21 @@ let context_observation ~config ~keeper_name ~current_trace_id =
            (match window with
             | Some maximum when maximum > 0 && tokens > maximum ->
               unmeasured reason_tokens_exceed_window
-            | Some _ | None -> observed_context_fields record))
+            | Some _ | None -> Context_observed record))
       | Runtime_usage_scope.Turn_total, tokens, window ->
-        context_fields_unavailable
-          ~reason:reason_turn_total_usage
-          (not_observed_json
-             ~reason:reason_turn_total_usage
-             ~usage_scope:(Runtime_usage_scope.to_string record.usage.scope)
-             ?raw_input_tokens:tokens
-             ?context_window:window
-             ())
+        unobserved ~usage_scope ?raw_input_tokens:tokens ?context_window:window
+          reason_turn_total_usage
       | Runtime_usage_scope.Conversation_cumulative, tokens, window ->
-        context_fields_unavailable
-          ~reason:reason_cumulative_usage
-          (not_observed_json
-             ~reason:reason_cumulative_usage
-             ~usage_scope:(Runtime_usage_scope.to_string record.usage.scope)
-             ?raw_input_tokens:tokens
-             ?context_window:window
-             ())
+        unobserved ~usage_scope ?raw_input_tokens:tokens ?context_window:window
+          reason_cumulative_usage
       | Runtime_usage_scope.Usage_scope_unavailable, tokens, window ->
-        context_fields_unavailable
-          ~reason:reason_usage_scope_unavailable
-          (not_observed_json
-             ~reason:reason_usage_scope_unavailable
-             ~usage_scope:(Runtime_usage_scope.to_string record.usage.scope)
-             ?raw_input_tokens:tokens
-             ?context_window:window
-             ())) in
-  {fields; completeness}
+        unobserved ~usage_scope ?raw_input_tokens:tokens ?context_window:window
+          reason_usage_scope_unavailable) in
+  {reading; completeness}
 ;;
 
 let context_fields ~config ~keeper_name ~current_trace_id =
-  (context_observation ~config ~keeper_name ~current_trace_id).fields
+  fields_of_reading (context_observation ~config ~keeper_name ~current_trace_id).reading
 ;;
 
 let last_turn_usage_json_of_meta

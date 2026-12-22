@@ -68,13 +68,15 @@ let discover ~keepers_dir =
          unreadable directory is a failed inventory, never a fresh empty one. *)
       (try
          let files = Sys.readdir keepers_dir |> Array.to_list in
+         (* A file whose stem is not a Keeper name declares no Keeper. One that
+            does not read stays in the inventory under its file stem. *)
          let configured = List.filter_map (fun file ->
-           match Filename.chop_suffix_opt ~suffix:".toml" file with
-           | None -> None
-           | Some basename ->
-             Some (match Keeper_types_profile.load_keeper_toml (Filename.concat keepers_dir file) with
-               | Ok (keeper_name, _) -> keeper_name
-               | Error _ -> basename)) files in
+           if not (Filename.check_suffix file Config_dir_resolver.keeper_toml_suffix) then None
+           else
+             Filename.concat keepers_dir file
+             |> Keeper_types_profile_toml.discover_keeper_toml_path
+             |> Keeper_types_profile_toml.keeper_toml_discovery_name
+             |> Option.map Keeper_id.Keeper_name.to_string) files in
          (* A snapshot can disappear independently of its journal.
             Such a Keeper must not silently vanish from the inventory. *)
          let journals =

@@ -23,12 +23,23 @@ let reserved_command = "masc"
 
 let is_reserved_program name = String.equal name reserved_command
 
+(* A [Command] is one argument of a real shell, so a [masc] inside it is that
+   shell's word and never reaches {!rewrite}. *)
+let names_the_reserved_command : Keeper_tool_execute_typed_input.source -> bool = function
+  | Argv (program :: _) -> is_reserved_program program
+  | Argv [] | Command _ -> false
+;;
+
 let requests_named_endpoint_delegation
       ({ endpoint; source; _ } : Keeper_tool_execute_typed_input.execute_input)
   =
-  match endpoint, source with
-  | Some _, Argv (program :: _) -> is_reserved_program program
-  | Some _, (Argv [] | Command _) | None, _ -> false
+  Option.is_some endpoint && names_the_reserved_command source
+;;
+
+let requests_delegation_with_stdin
+      ({ stdin_result; source; _ } : Keeper_tool_execute_typed_input.execute_input)
+  =
+  Option.is_some stdin_result && names_the_reserved_command source
 ;;
 
 (* How the caller reaches a tool.  Deliberately the shape of the runtime's

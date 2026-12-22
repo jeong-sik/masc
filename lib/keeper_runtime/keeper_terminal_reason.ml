@@ -263,11 +263,11 @@ let account_refusal_kind = function
 ;;
 
 let failure_class_of_agent_error = function
-  | Agent_core.Error.TerminalToolEffectFailed _ -> Terminal_effect_failed
+  | Agent_core.Error.TerminalToolEffectFailed _
+  | Agent_core.Error.TerminalToolDurabilityFailed _ -> Terminal_effect_failed
   | Agent_core.Error.UnrecognizedStopReason _
   | Agent_core.Error.ToolRoundLimitExceeded _
   | Agent_core.Error.HookExecutionFailed _
-  | Agent_core.Error.TerminalToolDurabilityFailed _
   | Agent_core.Error.InputRequired _ -> No_failure_policy
 ;;
 

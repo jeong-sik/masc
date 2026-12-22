@@ -1718,9 +1718,9 @@ export function mountStudio(host, bridge) {
       draft = from.pop()()
       render()
       if (song.kind !== 'audio') refreshSound()
-      if (refused && dirty()) message(apartMessage)
-      else if (draft.lacking) message(lackingMessage)
-      else if (ui.message.textContent === lackingMessage) message('')
+      // One save can wait while this state leaves out another.
+      const notices = [refused && dirty() && apartMessage, draft.lacking && lackingMessage].filter(Boolean).join(' ')
+      if (notices || ui.message.textContent.endsWith(lackingMessage)) message(notices)
       // A save that did not go together with the edits here comes in once they are gone.
       if (refused && !dirty()) {
         refused = undefined

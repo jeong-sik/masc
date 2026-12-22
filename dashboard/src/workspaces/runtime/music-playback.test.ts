@@ -506,6 +506,7 @@ it('says so of each save that a redo leaves out, also once the song is saved wit
   await vi.waitFor(() => expect(field('message').textContent).toContain('합치지 못했습니다'))
   field('undo').click()
   expect(field('message').textContent).toContain('합치지 못했습니다')
+  expect(field('message').textContent).toContain('다른 곳에서 저장한 변경을 뺐습니다')
 })
 
 it('takes in a recording that was changed elsewhere once the edit here is undone, and brings that back', async () => {

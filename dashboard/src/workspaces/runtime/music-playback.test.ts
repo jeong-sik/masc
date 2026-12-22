@@ -498,6 +498,14 @@ it('says so of each save that a redo leaves out, also once the song is saved wit
   await vi.waitFor(() => expect(field('message').textContent).toBe('저장했습니다.'))
   field('redo').click()
   expect(field('message').textContent).toContain('다른 곳에서 저장한 변경을 뺐습니다')
+  // One that could not come in is told of for as long as it waits.
+  field('tick').value = '6'
+  field('insert').click()
+  kept.save([{ kind: 'insert', id: 'new:keeper2880', track: 0, channel: 0, tick: 2880, duration: 240, pitch: 60, velocity: 90 }])
+  announce()
+  await vi.waitFor(() => expect(field('message').textContent).toContain('합치지 못했습니다'))
+  field('undo').click()
+  expect(field('message').textContent).toContain('합치지 못했습니다')
 })
 
 it('takes in a recording that was changed elsewhere once the edit here is undone, and brings that back', async () => {
@@ -523,6 +531,16 @@ it('takes in a recording that was changed elsewhere once the edit here is undone
     expect(field('message').textContent).toBe('')
     expect(field('saved').textContent).toBe('저장됨')
   }
+  // An edit of what lacks a save lacks it too.
+  part('redo').click()
+  part('gain').value = '-9'
+  part('gain').dispatchEvent(new Event('change'))
+  part('undo').click()
+  part('undo').click()
+  part('redo').click()
+  part('redo').click()
+  expect(part('gain').value).toBe('-9')
+  expect(field('message').textContent).toContain('다른 곳에서 저장한 변경을 뺐습니다')
 })
 
 it('repeats a range to its end when the notes before it stop earlier', async () => {

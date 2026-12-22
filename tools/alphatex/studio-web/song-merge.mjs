@@ -86,6 +86,8 @@ export function mergedSong(song, base, mine, theirs) {
   const tracks = mergedItems(base.tracks, mine.tracks, theirs.tracks, mergedTrack)
   const parts = mergedItems(base.parts, mine.parts, theirs.parts, mergedPart)
   if (!tracks || !parts || clashes(tracks, parts, theirs.tracks)) return undefined
+  // Each editor took away the part that the other left. A phrase file needs one.
+  if (song.kind === 'phrase' && !parts.length) return undefined
   if (parts.some((part, index) => lacksChannel(song, parts.slice(0, index), part))) return undefined
   try { validatePartRoutes(parts, tracks) } catch { return undefined }
   const areSame = (items, saved) => items.length === saved.length && items.every((item, index) => isSame(item, saved[index]))

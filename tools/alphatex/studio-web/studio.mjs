@@ -1403,7 +1403,7 @@ export function mountStudio(host, bridge) {
       if (!active() || signal?.aborted) return
       waveEditor = audioEditor(ui.audio, palette, {
         error: fail,
-        change: audioEdit => { if (!busy) commit({ audioEdit }) },
+        change: audioEdit => { if (!busy) commit({ ...draft, audioEdit }) },
         undo: () => undo(past, future),
         redo: () => undo(future, past),
         exportWave: (audioEdit, signal) => bridge.command({ op: 'export', format: 'wav', id: song.id, revision: song.revision, audioEdit }, signal),
@@ -1718,7 +1718,8 @@ export function mountStudio(host, bridge) {
       draft = from.pop()()
       render()
       if (song.kind !== 'audio') refreshSound()
-      if (draft.lacking) message(lackingMessage)
+      if (refused && dirty()) message(apartMessage)
+      else if (draft.lacking) message(lackingMessage)
       else if (ui.message.textContent === lackingMessage) message('')
       // A save that did not go together with the edits here comes in once they are gone.
       if (refused && !dirty()) {

@@ -418,7 +418,7 @@ let listen ~transport ~max_frame_bytes ~resources ~on_closing ~on_event t =
     in
     Feed.run ~transport ~max_frame_bytes ~url:t.url ~headers ~body ~id ~requested ~on_closing ~on_event:deliver
 
-let rpc_attempt ?deadline ?(capabilities = `Assoc []) ~extra_headers ~post t ~include_protocol_version ~id ~method_ ~params =
+let rpc_attempt ?discovery_version ?deadline ?(capabilities = `Assoc []) ~extra_headers ~post t ~include_protocol_version ~id ~method_ ~params =
   let name =
     match method_ with
     | "tools/call" | "prompts/get" -> (match member "name" params with Some (`String name) -> Some name | _ -> None)
@@ -443,7 +443,8 @@ let rpc_attempt ?deadline ?(capabilities = `Assoc []) ~extra_headers ~post t ~in
       then response.headers
       else [ "content-type", "application/json" ]
     in
-    match Wire.select_http_reply ~id:(`Int id) ~headers response.body with
+    let discovery_version = if status = 400 then discovery_version else None in
+    match Wire.select_http_reply ?discovery_version ~id:(`Int id) ~headers response.body with
     | No_reply detail -> if success then Error (Failed (malformed detail)) else refused ()
     | Conflicting_reply detail -> Error (Conflicting (malformed detail))
     | Selected json ->
@@ -570,7 +571,7 @@ let probe ~client_info ~user_agent ~post ~url ~authorization ~legacy_fallback =
   | Some initial_version ->
     let rec probe version tried =
     let opening = { url; authorization; session = None; protocol_version = version; era = Modern; client_info; user_agent; tools = Atomic.make (Atomic.make None); request_ids = request_ids (); changes = Mcp_client_listen.none; offers = Mcp_client_offer.no_features } in
-    match rpc_attempt ~extra_headers:[] ~post opening ~include_protocol_version:true ~id:1
+    match rpc_attempt ~discovery_version:version ~extra_headers:[] ~post opening ~include_protocol_version:true ~id:1
             ~method_:"server/discover" ~params:(`Assoc []) with
     | Ok (_, result) ->
       let* supported = unique_member "supportedVersions" result in

@@ -224,10 +224,12 @@ type http_reply =
   | Selected of Yojson.Safe.t
 
 val select_http_reply :
-  id:Yojson.Safe.t -> headers:(string * string) list -> string -> http_reply
+  ?discovery_version:string -> id:Yojson.Safe.t -> headers:(string * string) list -> string -> http_reply
 (** Distinguish a peer that did not answer the request from contradictory
     replies for the requested id. Discovery can use absence as a reason to
-    try initialization. A conflicting reply cannot select a protocol. *)
+    try initialization. A conflicting reply cannot select a protocol.
+    Supply [discovery_version] only for HTTP 400 on a discovery probe. A
+    version rejection before the server read the id must name that version. *)
 
 val decode_http_response :
   id:Yojson.Safe.t -> headers:(string * string) list -> string ->

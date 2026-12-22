@@ -595,20 +595,41 @@ type http_reply =
   | Conflicting_reply of string
   | Selected of Yojson.Safe.t
 
-let select_http_reply ~id ~headers body =
+let select_http_reply ?discovery_version ~id ~headers body =
+  let unrelated = No_reply "the JSON-RPC response does not match the request" in
+  let conflict = Conflicting_reply "ambiguous or malformed JSON-RPC response" in
+  let matched fields json =
+    let one_payload =
+      match String_assoc.find "result" fields, String_assoc.find "error" fields with
+      | One _, Missing | Missing, One _ -> true
+      | (One _ | Missing | Duplicate), (One _ | Missing | Duplicate) -> false
+    in
+    if is_jsonrpc_response json && has_unique_jsonrpc_fields json && one_payload
+    then Selected json
+    else conflict
+  in
+  let before_body fields json =
+    let version_refusal = function
+      | "error", `Assoc error -> List.mem ("code", `Int (-32022)) error
+      | _ -> false
+    in
+    match discovery_version with
+    | Some version when List.mem ("id", `Null) fields && List.exists version_refusal fields ->
+      (match String_assoc.unique "error" fields with
+       | Some (`Assoc error) ->
+         (match String_assoc.unique "data" error with
+          | Some (`Assoc data) when String_assoc.unique "requested" data = Some (`String version) ->
+            matched fields json
+          | Some _ | None -> conflict)
+       | Some _ | None -> conflict)
+    | Some _ | None -> unrelated
+  in
   let matching = function
-    | `Assoc fields as json
-      when (has_field "result" json || has_field "error" json)
-           && List.exists (fun (key, value) -> String.equal key "id" && value = id) fields ->
-      let one_payload =
-        match String_assoc.find "result" fields, String_assoc.find "error" fields with
-        | One _, Missing | Missing, One _ -> true
-        | (One _ | Missing | Duplicate), (One _ | Missing | Duplicate) -> false
-      in
-      if is_jsonrpc_response json && has_unique_jsonrpc_fields json && one_payload
-      then Selected json
-      else Conflicting_reply "ambiguous or malformed JSON-RPC response"
-    | _ -> No_reply "the JSON-RPC response does not match the request"
+    | `Assoc fields as json when has_field "result" json || has_field "error" json ->
+      if List.exists (fun (key, value) -> String.equal key "id" && value = id) fields
+      then matched fields json
+      else before_body fields json
+    | _ -> unrelated
   in
   let parse payload =
     match Yojson.Safe.from_string payload with

@@ -32,7 +32,7 @@ def found(workspace):
             dict(step, accounts=[account['name']]) for step in default['steps'] for account in workspace['accounts']
             if account['enabled'] and account['service'] == step['service']
             and account['name'] in step.get('accounts', [account['name']])])
-    say(dict({key: workspace[key] for key in ('accounts', 'found', 'services')},
+    say(dict({key: workspace[key] for key in ('accounts', 'found', 'services', 'jobs')},
              revision=workspace['revision'], default=default))
     return 0
 

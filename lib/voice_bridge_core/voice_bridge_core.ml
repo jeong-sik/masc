@@ -505,6 +505,8 @@ let clip_extension = function
   | Mp3 -> ".mp3"
   | Wav -> ".wav"
 
+let clip_attachment_filename format = "voice" ^ clip_extension format
+
 let audio_dirname = "audio"
 
 let clip_content_type = function
@@ -547,6 +549,14 @@ let clip_of_path path =
       | Some token when token <> "" -> Some (token, format)
       | Some _ | None -> None)
     clip_formats
+
+let audio_token_bytes = 16
+let fresh_audio_token () = Random_id.hex ~bytes:audio_token_bytes
+
+let is_audio_token token =
+  String.length token = 2 * audio_token_bytes
+  && String.for_all Char.Ascii.is_hex_digit token
+;;
 
 let voice_audio_path_prefix = "/api/v1/voice/audio/"
 let voice_audio_path token = voice_audio_path_prefix ^ token

@@ -115,18 +115,7 @@ let redacted_http_url_opt url =
         (Keeper_chat_blocks.dropped_http_url_reason_to_string reason))
     url
 
-(* Same rule as the Discord adapter, reached the same way: resolve first, then
-   fold. This file used to strip one trailing slash off the argument and leave
-   the configured value alone, so the same server produced a different link depending
-   on which branch ran (#30476). *)
-let public_voice_audio_url ?base_url token =
-  let base =
-    match base_url with
-    | Some b -> b
-    | None -> Env_config_core.masc_http_base_url ()
-  in
-  Host_address.normalize_loopback_base_url base
-  ^ Voice_bridge_core.voice_audio_path token
+module Reply_media = Keeper_chat_reply_media
 
 (* ── Rich block builders ─────────────────────────────────────────── *)
 
@@ -158,18 +147,6 @@ let image_block_json ~url ~caption =
     ; ("alt_text", `String alt_text)
     ]
 
-let audio_block_json ~base_url ~token ~message_text =
-  let url = public_voice_audio_url ?base_url token |> escape_mrkdwn_text in
-  let message_text = redact message_text |> escape_mrkdwn_text in
-  let text =
-    Printf.sprintf "🎙 <%s|Voice message> (%s)" url message_text
-    |> truncate_block_text
-  in
-  `Assoc
-    [ ("type", `String "section")
-    ; ("text", `Assoc [ ("type", `String "mrkdwn"); ("text", `String text) ])
-    ]
-
 let code_block_json ~source ~caption =
   let language = Option.value caption ~default:"code" in
   let body =
@@ -188,9 +165,9 @@ let mermaid_block_json ~source =
     ; ("text", `Assoc [ ("type", `String "mrkdwn"); ("text", `String body) ])
     ]
 
-let status_block_json ({ Keeper_chat_blocks.kind } : Keeper_chat_blocks.status_block) =
+let status_block_json ~has_files ({ Keeper_chat_blocks.kind } : Keeper_chat_blocks.status_block) =
   let body =
-    Keeper_chat_blocks.status_kind_connector_text kind
+    Reply_media.status_text ~has_files kind
     |> redact
     |> escape_mrkdwn_text
     |> truncate_block_text
@@ -361,13 +338,16 @@ let slack_block_of_chat_block = function
 
 (* The images a reply's text names, as blocks of their own: a markdown block
    or chunk shows the link, not the picture. *)
-let media_blocks_of_text ?(expand_images = true) text =
+let media_blocks_of_text ?base_url ?(expand_images = true) text =
   if not expand_images || String.trim text = "" then []
   else
     text
     |> Keeper_chat_blocks.parse_text_to_blocks
     |> List.filter_map (function
-      | Keeper_chat_blocks.Image _ as block -> slack_block_of_chat_block block
+      | Keeper_chat_blocks.Image { src; _ } as block ->
+        (match Reply_media.extract_local_media_token_from_url ?base_url src with
+         | Some _ -> None
+         | None -> slack_block_of_chat_block block)
       | Keeper_chat_blocks.Text _
       | Keeper_chat_blocks.Heading _
       | Keeper_chat_blocks.Unordered_list _
@@ -387,7 +367,7 @@ let media_blocks_of_text ?(expand_images = true) text =
 
 (* The answer's text, then its pictures, then the charts Slack draws
    (RFC a-keeper-uses-slack-to-the-full §3.6 R2). *)
-let content_blocks_of_text ?(expand_images = true) ?(allow_subteam = true) ~mentionable text =
+let content_blocks_of_text ?base_url ?(expand_images = true) ?(allow_subteam = true) ~mentionable text =
   if String.trim text = "" then []
   else
     let { Keeper_chat_slack_chart.text = drawn; charts } =
@@ -397,7 +377,7 @@ let content_blocks_of_text ?(expand_images = true) ?(allow_subteam = true) ~ment
       if String.trim drawn = "" then []
       else [ markdown_block_json ~allow_subteam ~mentionable drawn ]
     in
-    text_blocks @ media_blocks_of_text ~expand_images text @ charts
+    text_blocks @ media_blocks_of_text ?base_url ~expand_images text @ charts
 
 let message_blocks_of_text ~mention_user_ids text =
   let mention_blocks =
@@ -418,8 +398,8 @@ let file_comment_text ~mention_user_ids content =
   | user_ids ->
     (user_ids |> List.map mention_of_slack_id |> String.concat " ") ^ "\n" ^ text
 
-let final_message_blocks ~expand_images ~allow_subteam ~mentionable ~content ~event_blocks =
-  content_blocks_of_text ~expand_images ~allow_subteam ~mentionable content @ event_blocks
+let final_message_blocks ~base_url ~expand_images ~allow_subteam ~mentionable ~content ~event_blocks =
+  content_blocks_of_text ?base_url ~expand_images ~allow_subteam ~mentionable content @ event_blocks
 
 (* ── HTTP delivery ───────────────────────────────────────────────── *)
 
@@ -844,7 +824,6 @@ let reply_blocks text =
    nothing off; the pieces themselves stay unescaped for the fallback text,
    which escapes them its own way. *)
 let reply_pieces text =
-  let text = redact text in
   let length = String.length text in
   let blocks = reply_blocks text in
   let step_in value pos =
@@ -948,178 +927,6 @@ let card_id (task : Slack_chat_stream.task) = task.id
 
 let closed_cards tasks = List.filter (fun task -> not (card_is_open task)) tasks
 
-(* Keep the wire form and the human meaning together. An image address
-   or audio token is needed only to deliver the Slack block. *)
-type described_block =
-  { wire : Yojson.Safe.t
-  ; shown : Keeper_chat_review.block
-  }
-
-type pending_media_upload =
-  { dedup_key : string
-  ; filename : string
-  ; title : string option
-  ; content_type : string
-  ; bytes : string
-  ; fallback_block : described_block option
-  }
-
-type outgoing_file =
-  { filename : string
-  ; title : string option
-  ; content_type : string
-  ; size_bytes : int
-  ; stand_in : Keeper_chat_review.block option
-  }
-
-type outgoing_reply =
-  { text : string
-  ; blocks : Keeper_chat_review.block list
-  ; files : outgoing_file list
-  }
-
-let shown hide block = Keeper_chat_review.map_block hide block.shown
-
-let outgoing_file hide ({ filename; title; content_type; bytes; fallback_block; dedup_key = _ }
-                   : pending_media_upload) =
-  { filename = hide filename
-  ; title = Option.map hide title
-  ; content_type
-  ; size_bytes = String.length bytes
-  ; stand_in = Option.map (shown hide) fallback_block
-  }
-
-let local_media_url_prefix = "/api/v1/media/"
-let max_pending_media_uploads = Slack_rest_client.max_files_per_upload
-
-(* Why a file the reply could carry stays behind. *)
-type withheld =
-  | Not_an_attachment of string
-  | Kept_for_explicit_post of Attachment_store.origin
-  | Empty_file
-  | Too_large of { bytes : int; limit : int }
-  | Not_readable_by_keeper
-  | Store_failed of string
-  | Not_stored
-
-let log_withheld ~keeper_name ~token = function
-  | Kept_for_explicit_post origin ->
-    (* Tool captures, uploads and inbound files leave only through an
-       explicit keeper_surface_post. *)
-    Log.Keeper.info
-      "keeper_chat_slack: %s reply keeps %s behind: a %s file is sent only by keeper_surface_post"
-      keeper_name token (Attachment_store.origin_to_string origin)
-  | Not_an_attachment detail ->
-    Log.Keeper.warn "keeper_chat_slack: %s reply skips %s: not an attachment id: %s"
-      keeper_name token detail
-  | Empty_file ->
-    Log.Keeper.warn "keeper_chat_slack: %s reply skips %s: the file is empty" keeper_name token
-  | Too_large { bytes; limit } ->
-    Log.Keeper.warn
-      "keeper_chat_slack: %s reply skips %s: %d bytes is over the %d byte reply limit"
-      keeper_name token bytes limit
-  | Not_readable_by_keeper ->
-    Log.Keeper.warn "keeper_chat_slack: %s reply skips %s: the Keeper may not read it"
-      keeper_name token
-  | Store_failed detail ->
-    Log.Keeper.warn "keeper_chat_slack: %s reply skips %s: %s" keeper_name token detail
-  | Not_stored ->
-    Log.Keeper.warn "keeper_chat_slack: %s reply skips %s: the file is no longer stored"
-      keeper_name token
-
-let is_valid_audio_token token =
-  let len = String.length token in
-  len > 0 && len <= 128
-  && String.for_all
-       (function
-         | 'A' .. 'Z' | 'a' .. 'z' | '0' .. '9' | '_' | '-' -> true
-         | _ -> false)
-       token
-
-let load_bounded_regular_file ~max_bytes path =
-  let rec stat_fd fd =
-    match Unix.fstat fd with
-    | stat -> Some stat
-    | exception Unix.Unix_error (Unix.EINTR, _, _) -> stat_fd fd
-    | exception Unix.Unix_error (_, _, _) -> None
-  in
-  match
-    Fs_compat.with_regular_file_opt path (fun fd ->
-      match stat_fd fd with
-      | None -> None
-      | Some stat ->
-        if stat.Unix.st_size <= 0 || stat.Unix.st_size > max_bytes then None
-        else
-          let buf = Buffer.create stat.Unix.st_size in
-          let chunk = Bytes.create (min 65536 (max 1 (max_bytes + 1))) in
-          let rec drain total =
-            let remaining = max_bytes + 1 - total in
-            if remaining <= 0 then None
-            else
-              let to_read = min (Bytes.length chunk) remaining in
-              match Unix.read fd chunk 0 to_read with
-              | 0 -> if total = 0 then None else Some (Buffer.contents buf)
-              | n ->
-                if total + n > max_bytes then None
-                else (
-                  Buffer.add_subbytes buf chunk 0 n;
-                  drain (total + n))
-              | exception Unix.Unix_error (Unix.EINTR, _, _) -> drain total
-              | exception Unix.Unix_error (_, _, _) -> None
-          in
-          drain 0)
-  with
-  | Ok (Some (Some bytes)) -> Some bytes
-  | Ok (Some None) | Ok None | Error _ -> None
-
-let resolved_env_base_url_opt () =
-  match Env_config_core.masc_http_base_url_result () with
-  | Ok env_base when String.trim env_base <> "" -> Some (String.trim env_base)
-  | Ok _ | Error _ -> None
-  | exception Env_config_core.Config_error _ -> None
-
-let resolved_base_url_opt ?base_url () =
-  match base_url with
-  | Some b when String.trim b <> "" -> Some (String.trim b)
-  | Some _ | None -> resolved_env_base_url_opt ()
-
-let fallback_audio_block_opt ~base_url ~token ~message_text =
-  let trimmed = String.trim token in
-  if (not (is_valid_audio_token trimmed))
-     || Result.is_ok (Attachment_store.parse_id trimmed)
-  then None
-  else
-    match resolved_base_url_opt ?base_url () with
-    | Some resolved ->
-      Some
-        { wire = audio_block_json ~base_url:(Some resolved) ~token:trimmed ~message_text
-        ; shown = Audio { message_text }
-        }
-    | None -> None
-
-let effective_port uri =
-  match Uri.port uri with
-  | Some _ as p -> p
-  | None ->
-    (match Option.map String.lowercase_ascii (Uri.scheme uri) with
-     | Some "http" -> Some 80
-     | Some "https" -> Some 443
-     | Some _ | None -> None)
-
-let opt_string_ci_eq a b =
-  match a, b with
-  | Some x, Some y ->
-    String.equal (String.lowercase_ascii x) (String.lowercase_ascii y)
-  | Some _, None | None, (Some _ | None) -> false
-
-let same_url_origin a b =
-  opt_string_ci_eq (Uri.scheme a) (Uri.scheme b)
-  && opt_string_ci_eq (Uri.host a) (Uri.host b)
-  &&
-  match effective_port a, effective_port b with
-  | Some pa, Some pb -> Int.equal pa pb
-  | Some _, None | None, (Some _ | None) -> false
-
 let is_https_url url =
   let uri = Uri.of_string (String.trim url) in
   match Uri.scheme uri, Uri.host uri with
@@ -1128,166 +935,17 @@ let is_https_url url =
     && String.trim host <> ""
   | (Some _ | None), (Some _ | None) -> false
 
-let resolve_https_image_url ~base_url raw_url =
-  let trimmed = String.trim raw_url in
-  let candidate =
-    if String.starts_with ~prefix:"/" trimmed
-       && not (String.starts_with ~prefix:"//" trimmed)
-    then
-      match resolved_base_url_opt ?base_url () with
-      | Some base ->
-        let base = Env_config_core.strip_trailing_slashes base in
-        if String.equal base "" then None else Some (base ^ trimmed)
-      | None -> None
-    else Some trimmed
-  in
-  Option.bind candidate (fun url ->
-    match redacted_http_url_opt url with
-    | Some safe_url when is_https_url safe_url -> Some safe_url
-    | Some _ | None -> None)
+(* Retain both delivery and review views from the same selected event. *)
+type described_block =
+  { wire : Yojson.Safe.t
+  ; shown : Keeper_chat_review.block
+  }
 
-let fallback_image_block_opt ~base_url ~url ~caption =
-  Option.map
-    (fun url -> { wire = image_block_json ~url ~caption; shown = Image { destination = Keeper_chat_review.destination url; caption } })
-    (resolve_https_image_url ~base_url url)
-
-let extract_local_media_token_from_url ?base_url raw_url =
-  let trimmed = String.trim raw_url in
-  if String.equal trimmed "" then None
-  else
-    let uri = Uri.of_string trimmed in
-    let origin_allowed =
-      match Uri.scheme uri, Uri.host uri with
-      | None, None ->
-        String.starts_with ~prefix:"/" trimmed
-        && not (String.starts_with ~prefix:"//" trimmed)
-      | Some _, Some _ ->
-        (match resolved_base_url_opt ?base_url () with
-         | Some raw_base ->
-           let normalized_uri =
-             Uri.of_string (Host_address.normalize_loopback_base_url trimmed)
-           in
-           let normalized_base =
-             Uri.of_string (Host_address.normalize_loopback_base_url raw_base)
-           in
-           same_url_origin uri (Uri.of_string raw_base)
-           || same_url_origin normalized_uri normalized_base
-         | None -> false)
-      | Some _, None | None, Some _ -> false
-    in
-    if not origin_allowed then None
-    else
-      let path = Uri.path uri in
-      let strip_exact_segment prefix =
-        if String.starts_with ~prefix path then
-          let rest =
-            String.sub path (String.length prefix)
-              (String.length path - String.length prefix)
-          in
-          if String.contains rest '/' then None
-          else
-            let token = String.trim rest in
-            if String.equal token "" then None else Some token
-        else None
-      in
-      match strip_exact_segment Attachment_store.url_prefix with
-      | Some token when Result.is_ok (Attachment_store.parse_id token) ->
-        Some token
-      | Some _ | None ->
-        (match strip_exact_segment local_media_url_prefix with
-         | Some token when Result.is_ok (Attachment_store.parse_id_or_sha256 token) ->
-           Some token
-         | Some _ | None -> None)
-
-let load_local_attachment ~base_path ~keeper_name ~title token =
-  match Attachment_store.parse_id_or_sha256 (String.trim token) with
-  | Error detail -> Error (Not_an_attachment detail)
-  | Ok sha256 ->
-    let store = Attachment_store.create ~base_path in
-    (match Attachment_store.get_meta_by_sha256 store ~sha256 with
-     | Ok (Some (meta : Attachment_store.meta)) ->
-       (* Implicit reply-stream uploads may only ship model-generated artifacts
-          readable by this keeper. Tool captures, user uploads, and inbound
-          connector images stay behind explicit gated [connector_post] calls so
-          private screenshots and inbound images are never silently uploaded. *)
-       (match meta.origin with
-        | (Attachment_store.User_upload
-          | Attachment_store.Tool_capture
-          | Attachment_store.Connector_inbound) as origin ->
-          Error (Kept_for_explicit_post origin)
-        | Attachment_store.Model_generated ->
-          let limit = Attachment_store.max_video_bytes () in
-          if meta.bytes <= 0 then Error Empty_file
-          else if meta.bytes > limit then Error (Too_large { bytes = meta.bytes; limit })
-          else
-            (match
-               Attachment_store.can_keeper_read store ~keeper:keeper_name
-                 ~id_or_sha256:meta.sha256
-             with
-             | Error error -> Error (Store_failed (Attachment_store.get_error_to_string error))
-             | Ok false -> Error Not_readable_by_keeper
-             | Ok true ->
-               (match Attachment_store.get_bytes_by_sha256 store ~sha256:meta.sha256 with
-                | Error error ->
-                  Error (Store_failed (Attachment_store.get_error_to_string error))
-                | Ok None -> Error Not_stored
-                | Ok (Some bytes) when String.length bytes = 0 -> Error Empty_file
-                | Ok (Some bytes) ->
-                  let filename =
-                    match meta.filename with
-                    | Some name when String.trim name <> "" -> name
-                    | Some _ | None ->
-                      meta.sha256
-                      ^ (match Attachment_store.mime_of_string meta.mime_type with
-                         | Some mime -> Attachment_store.extension_of_mime mime
-                         | None -> "")
-                  in
-                  Ok
-                    { dedup_key = "att:" ^ meta.sha256
-                    ; filename
-                    ; title
-                    ; content_type = meta.mime_type
-                    ; bytes
-                    ; fallback_block = None
-                    })))
-     | Error error -> Error (Store_failed (Attachment_store.get_error_to_string error))
-     | Ok None -> Error Not_stored)
-
-(* The file the reply carries, or [None] with the reason logged. *)
-let reply_attachment ~base_path ~keeper_name ~title token =
-  match load_local_attachment ~base_path ~keeper_name ~title token with
-  | Ok item -> Some item
-  | Error withheld ->
-    log_withheld ~keeper_name ~token withheld;
-    None
-
-let load_local_audio_clip ~base_path ~keeper_name ~message_text token =
-  let token = String.trim token in
-  if not (is_valid_audio_token token) then None
-  else
-    let title =
-      let trimmed = String.trim message_text in
-      if String.equal trimmed "" then None else Some (redact trimmed)
-    in
-    let dir =
-      Filename.concat
-        (Common.masc_dir_from_base_path ~base_path)
-        Voice_bridge_core.audio_dirname
-    in
-    match Voice_bridge_core.find_clip ~dir ~token with
-    | Some (path, format) ->
-      (match load_bounded_regular_file ~max_bytes:(Attachment_store.max_bytes ()) path with
-       | Some bytes ->
-         Some
-           { dedup_key = "audio:" ^ token
-           ; filename = Filename.basename path
-           ; title
-           ; content_type = Voice_bridge_core.clip_content_type format
-           ; bytes
-           ; fallback_block = None
-           }
-       | None -> None)
-    | None -> reply_attachment ~base_path ~keeper_name ~title token
+let external_image_block ~url ~caption =
+  match redacted_http_url_opt url with
+  | Some url when is_https_url url ->
+    Some { wire = image_block_json ~url ~caption; shown = Image { destination = Keeper_chat_review.destination url; caption } }
+  | Some _ | None -> None
 
 module String_map = Map.Make (String)
 
@@ -1310,6 +968,24 @@ let approval_settlement_label = function
   | Keeper_chat_events.Displaced -> "대체되어 취소됨"
   | Keeper_chat_events.Cancelled -> "취소됨"
   | Keeper_chat_events.Failed -> "실패로 중단됨"
+
+type outgoing_file =
+  { filename : string
+  ; title : string option
+  ; content_type : string
+  ; size_bytes : int
+  ; stand_in : Keeper_chat_review.block option
+  }
+
+type outgoing_reply =
+  { text : string
+  ; blocks : Keeper_chat_review.block list
+  ; files : outgoing_file list
+  }
+
+let outgoing_file hide (item : Reply_media.item) : outgoing_file =
+  { filename = hide item.filename; title = Option.map hide item.title; content_type = item.content_type
+  ; size_bytes = String.length item.bytes; stand_in = None }
 
 (* Catch only the review callback. The ordinary refusal path settles the
    delivery once, even when the review fails after yielding. *)
@@ -1429,166 +1105,81 @@ let adapter_loop_with_transport
   let answer_turn = ref None in
   let acc_blocks = ref [] in
   let private_refs = ref [] in
-  let protect token =
-    if Option.is_some release_reply then private_refs := token :: !private_refs
+  let protect token = if reviewing then private_refs := token :: !private_refs in
+  let acc_media = ref Reply_media.empty in
+  let files_missing = ref None in
+  let remember_missing ?(evidence = Reply_media.Not_sent) error =
+    files_missing := Reply_media.missing !files_missing evidence error
   in
-  let acc_media : pending_media_upload list ref = ref [] in
-  (* Files no reply will carry are named in the log, never dropped unseen. *)
+  let media_error = ref None in
+  let remember_media_error error =
+    if Option.is_none !media_error then media_error := Some error
+  in
   let drop_pending_media ~because =
-    List.iter
-      (fun (item : pending_media_upload) ->
-         Log.Keeper.warn "keeper_chat_slack: %s reply drops %s: %s" keeper_name
-           item.filename because)
-      !acc_media;
-    acc_media := []
+    let count = Reply_media.count !acc_media in
+    if count > 0 then
+      Log.Keeper.info "keeper_chat_slack: %s drops %d reply files: %s" keeper_name count because;
+    acc_media := Reply_media.empty;
+    files_missing := None;
+    media_error := None
   in
-  let merge_pending (existing : pending_media_upload)
-      (incoming : pending_media_upload) =
-    { existing with
-      title =
-        (match existing.title with
-         | Some _ as t -> t
-         | None -> incoming.title)
-    ; fallback_block =
-        (match existing.fallback_block with
-         | Some _ as b -> b
-         | None -> incoming.fallback_block)
-    }
-  in
-  let queue_media (item : pending_media_upload) =
-    let found = ref false in
-    let updated =
-      List.map
-        (fun (existing : pending_media_upload) ->
-           if String.equal existing.dedup_key item.dedup_key then (
-             found := true;
-             merge_pending existing item)
-           else existing)
-        !acc_media
-    in
-    if !found then acc_media := updated
-    else
-      let current_bytes =
-        List.fold_left
-          (fun acc (existing : pending_media_upload) ->
-             acc + String.length existing.bytes)
-          0 !acc_media
+  let queue_media item =
+    match Reply_media.add ~max_files:Slack_rest_client.max_files_per_upload !acc_media item with
+    | Ok batch -> acc_media := batch
+    | Error limit ->
+      let detail =
+        match limit with
+        | Reply_media.File_count -> "Slack reply exceeded its file count"
+        | Total_bytes -> "Slack reply exceeded its total file budget"
       in
-      let next_bytes = current_bytes + String.length item.bytes in
-      if
-        List.length !acc_media >= max_pending_media_uploads
-        || next_bytes > Attachment_store.max_video_bytes ()
-      then (
-        Log.Keeper.warn
-          "keeper_chat_slack: skipping queued media %s (count=%d bytes=%d)"
-          item.filename (List.length !acc_media) next_bytes;
-        Option.iter
-          (fun block -> acc_blocks := add_block !acc_blocks block)
-          item.fallback_block)
-      else acc_media := item :: !acc_media
+      remember_missing (Other detail)
   in
-  let queue_or_emit_media_url ~url ~title ~fallback_block =
-    match extract_local_media_token_from_url ?base_url url with
+  let resolve_file ~token load =
+    protect token;
+    match base_path with
+    | None -> remember_missing (Other "reply attachment store unavailable")
+    | Some base_path ->
+      match load ~base_path with
+      | Reply_media.Ready item -> queue_media item
+      | Excluded -> ()
+      | Unavailable reason -> remember_missing (Other reason)
+  in
+  let attachment ~title token =
+    resolve_file ~token (fun ~base_path ->
+      Reply_media.reply_attachment ~batch:!acc_media ~base_path ~keeper_name ~title token)
+  in
+  let queue_media_url ~url ~title ~external_block =
+    match Reply_media.extract_local_media_token_from_url ?base_url url with
+    | Some token -> attachment ~title token
     | None ->
-      Option.iter
-        (fun block -> acc_blocks := add_block !acc_blocks block)
-        fallback_block
-    | Some token ->
-      protect token;
-      (match base_path with
-       | Some bp ->
-         (match reply_attachment ~base_path:bp ~keeper_name ~title token with
-          | Some item ->
-            (match upload_file with
-             | Some _ -> queue_media { item with fallback_block }
-             | None ->
-               Option.iter
-                 (fun block -> acc_blocks := add_block !acc_blocks block)
-                 fallback_block)
-          | None -> ())
-       | None ->
-         Option.iter
-           (fun block -> acc_blocks := add_block !acc_blocks block)
-           fallback_block)
+      Option.iter (fun block -> acc_blocks := add_block !acc_blocks block)
+        (external_block ())
   in
-  let flush_pending_media () =
-    let items = List.rev !acc_media in
-    acc_media := [];
+  let flush_pending_media ~items () =
+    acc_media := Reply_media.empty;
     match upload_file, items with
-    | None, _ | Some _, [] -> ([], false, None)
+    | _, [] -> false
+    | None, _ :: _ ->
+      remember_missing (Other "upload transport unavailable");
+      false
     | Some upload, _ :: _ ->
-      let rev_fallbacks, uploaded_any, first_error =
-        List.fold_left
-          (fun (fallbacks, uploaded_any, first_error) (item : pending_media_upload) ->
-             match
-               upload ~filename:item.filename ~title:item.title
-                 ~content_type:item.content_type ~bytes:item.bytes
-             with
-             | Ok _ -> (fallbacks, true, first_error)
-             | Error err ->
-               Log.Keeper.warn
-                 "keeper_chat_slack: file upload failed for %s (%s); falling \
-                  back to block"
-                 item.filename (Format.asprintf "%a" pp_error err);
-               let fallbacks =
-                 match item.fallback_block with
-                 | Some block -> add_block fallbacks block.wire
-                 | None -> fallbacks
-               in
-               let first_error =
-                 match first_error with
-                 | Some _ -> first_error
-                 | None -> Some err
-               in
-               (fallbacks, uploaded_any, first_error))
-          ([], false, None) items
-      in
-      (List.rev rev_fallbacks, uploaded_any, first_error)
+      List.fold_left
+        (fun uploaded (item : Reply_media.item) ->
+          match upload ~filename:item.filename ~title:item.title
+                  ~content_type:item.content_type ~bytes:item.bytes with
+          | Ok _ -> true
+          | Error err ->
+            (* Even a definite refusal cannot make a private attachment
+               URL readable by Slack. An unanswered share may have landed. *)
+            let evidence = match Slack_rest_client.send_effect err with
+              | Not_sent | Refused _ -> Reply_media.Not_sent
+              | Maybe_sent -> Reply_media.Unconfirmed in
+            remember_missing ~evidence err;
+            uploaded)
+        false items
   in
   let ownership = ref (Keeper_chat_response_ownership.create ()) in
-  (* Reply_details said an external effect settled the turn: the effect
-     delivered it, so the links, images and audio the turn produced stay out
-     of this channel too. *)
-  let settled_by_effect = ref false in
-  (* What the run leaves for this channel. A reply that has to be released is
-     what the turn made: that the turn waits is no part of one. *)
-  let final_reply () =
-    let final = Keeper_chat_reply_draft.final !draft in
-    match release_reply with
-    | None -> final
-    | Some _ ->
-      (match final with
-       | Some (Keeper_chat_blocks.Connector_status _ | Connector_text _)
-         when Option.is_none (Keeper_chat_reply_draft.answer_turn !draft) -> None
-       | Some
-           ( Keeper_chat_blocks.Connector_text _
-           | Keeper_chat_blocks.Connector_status _
-           | Keeper_chat_blocks.Connector_no_visible_reply )
-       | None -> final)
-  in
-  let released final =
-    match release_reply with
-    | None -> Ok ()
-    | Some _ when !settled_by_effect -> Ok ()
-    | Some release ->
-      let text =
-        match final with
-        | Some (Keeper_chat_blocks.Connector_text reply) -> redact reply
-        | Some
-            ( Keeper_chat_blocks.Connector_status _
-            | Keeper_chat_blocks.Connector_no_visible_reply )
-        | None -> ""
-      in
-      (match text, !acc_blocks, !acc_media with
-       | "", [], [] -> Ok ()
-       | text, blocks, files ->
-         let hide = Keeper_chat_review.hide_refs !private_refs in
-         request_release release
-           { text = hide text
-           ; blocks = List.rev_map (shown hide) blocks
-           ; files = List.rev_map (outgoing_file hide) files
-           })
-  in
+  let media_disposition = ref Reply_media.Omit_media in
   let awaiting_approval = ref false in
   let open_approvals = ref [] in
   let approval_messages : posted_approval String_map.t ref =
@@ -2286,7 +1877,7 @@ let adapter_loop_with_transport
   let post_piece ~mentionable ~event_blocks piece =
     let content = Keeper_chat_slack_chart.fallback_text piece in
     let blocks =
-      final_message_blocks ~expand_images ~allow_subteam ~mentionable
+      final_message_blocks ~base_url ~expand_images ~allow_subteam ~mentionable
         ~content:piece ~event_blocks
     in
     send_blocks ~content ~blocks
@@ -2347,11 +1938,26 @@ let adapter_loop_with_transport
       let target_wire =
         markdown_wire ~allow_subteam ~mentionable:turn_mentionable drawn.text
       in
-      let blocks = media_blocks_of_text ~expand_images head @ drawn.charts @ event_blocks in
+      let blocks = media_blocks_of_text ?base_url ~expand_images head @ drawn.charts @ event_blocks in
       let head_feedback =
         match rest with
         | [] -> feedback
         | _ :: _ -> []
+      in
+      (* The text was acknowledged before the final blocks. Its receipt
+         survives a failed block write, but the whole reply does not.
+         Only a definite refusal permits posting those blocks separately. *)
+      let finish_after_text outcome =
+        let block_result =
+          match blocks, outcome with
+          | [], _ | _ :: _, Ended_as_asked -> Ok ()
+          | _ :: _, Refused -> send_blocks ~content:"" ~blocks
+          | _ :: _, Failed error -> Error error
+        in
+        if String.equal target_wire "" then Head_sent block_result
+        else (
+          Result.iter_error remember_media_error block_result;
+          Head_sent (Ok ()))
       in
       let deliver_on_fresh_stream transport =
         let recarried = cards_for_fresh_stream ~also:[] in
@@ -2384,26 +1990,9 @@ let adapter_loop_with_transport
                       ; wire = target_wire
                       }
                 };
-            (match
-               finish_stream transport ~ts ~card_ids:[] ~chunks:[]
-                 ~blocks:(blocks @ head_feedback)
-             with
-             | Ended_as_asked -> Head_sent (Ok ())
-             | Refused ->
-               (* The answer is on the message; the blocks Slack did not
-                  take go on their own, without the buttons it may have
-                  refused. *)
-               (match blocks with
-                | [] -> Head_sent (Ok ())
-                | _ :: _ -> Head_sent (send_blocks ~content:"" ~blocks))
-             | Failed error ->
-               (* The answer is on the message already, and the blocks may
-                  be too: they are not sent again. Slack ends the stream
-                  within 10 minutes. *)
-               Log.Keeper.warn
-                 "keeper_chat_slack: the answer's stream did not stop: %s"
-                 (Format.asprintf "%a" pp_error error);
-               Head_sent (Ok ()))
+            finish_after_text
+              (finish_stream transport ~ts ~card_ids:[] ~chunks:[]
+                 ~blocks:(blocks @ head_feedback))
           | Error error ->
             (match stream_refusal error with
              | Ended_by_slack | Method_paused | Applied_nothing ->
@@ -2435,18 +2024,16 @@ let adapter_loop_with_transport
             if String.equal suffix "" then []
             else [ Slack_chat_stream.Markdown_text suffix ]
           in
-          (match
-             finish_stream transport ~ts ~card_ids
-               ~chunks:(plan_chunks @ text_chunks)
-               ~blocks:(blocks @ head_feedback)
-           with
-           | Ended_as_asked -> Head_sent (Ok ())
-           | Refused ->
-             if String.equal suffix "" then
-               (match blocks with
-                | [] -> Head_sent (Ok ())
-                | _ :: _ -> Head_sent (send_blocks ~content:"" ~blocks))
-             else begin
+          let outcome =
+            finish_stream transport ~ts ~card_ids
+              ~chunks:(plan_chunks @ text_chunks)
+              ~blocks:(blocks @ head_feedback)
+          in
+          if String.equal suffix "" then finish_after_text outcome
+          else
+            (match outcome with
+             | Ended_as_asked -> Head_sent (Ok ())
+             | Refused ->
                (match transport.delete_stream ~ts with
                 | Ok () -> ()
                 | Error error ->
@@ -2454,8 +2041,7 @@ let adapter_loop_with_transport
                     "keeper_chat_slack: chat.delete of partial stream %s failed: %s"
                     ts (Format.asprintf "%a" pp_error error));
                Head_not_sent After_refusal
-             end
-           | Failed error -> Head_sent (Error error))
+             | Failed error -> Head_sent (Error error))
         | Streaming_text _ | Text_uncertain ->
           discard_stream_for_replacement ();
           deliver_on_fresh_stream transport
@@ -2628,14 +2214,7 @@ let adapter_loop_with_transport
         (* The reply is settled once, at Run_finished, from Reply_details. *)
         loop ()
     | Reply_details details ->
-        (settled_by_effect :=
-           match details.turn_outcome with
-           | Keeper_turn_outcome.Terminal_effect_settled -> true
-           | Keeper_turn_outcome.Visible_reply
-           | Keeper_turn_outcome.No_visible_reply
-           | Keeper_turn_outcome.Continuation_checkpoint
-           | Keeper_turn_outcome.Input_restart
-           | Keeper_turn_outcome.Awaiting_gate_approval -> false);
+        media_disposition := Reply_media.disposition details.turn_outcome;
         (awaiting_approval :=
            match details.turn_outcome with
            | Keeper_turn_outcome.Awaiting_gate_approval -> true
@@ -2649,23 +2228,65 @@ let adapter_loop_with_transport
         loop ()
     | Run_finished { run_id = _ } ->
         settle_open_approval_messages ~outcome_label:"실행 종료로 취소됨" ();
-        let final = final_reply () in
-        let release = released final in
-        let media_fallbacks, uploaded_media, first_media_error =
-          match release with
-          | Error _ ->
-            drop_pending_media ~because:"the reply they go with was not released";
-            ([], false, None)
-          | Ok () when !settled_by_effect ->
-            drop_pending_media
-              ~because:"keeper_surface_post ended the turn; that post names the files it sends";
-            ([], false, None)
-          | Ok () -> flush_pending_media ()
+        let final = Keeper_chat_reply_draft.final !draft in
+        (* A server reconciliation without settled reply details, or a
+           status for a waiting turn, belongs to the operator. A checkpoint
+           can still carry files that only this attempt knows about. *)
+        let projection =
+          match final with
+          | Some (Keeper_chat_blocks.Connector_status _ | Connector_text _)
+            when reviewing && Option.is_none (Keeper_chat_reply_draft.answer_turn !draft) -> None
+          | Some (Connector_text text) -> Some (Keeper_chat_blocks.Connector_text (redact text))
+          | Some (Connector_status _ | Connector_no_visible_reply) | None -> final
         in
-        let event_blocks = List.rev_map (fun block -> block.wire) !acc_blocks @ media_fallbacks in
+        let has_files = Reply_media.count !acc_media > 0 || Option.is_some !files_missing in
+        let selected_blocks =
+          match !media_disposition with
+          | Reply_media.Omit_media ->
+            drop_pending_media ~because:"this outcome carries no reply media";
+            []
+          | Include_media -> List.rev !acc_blocks
+        in
+        let items = Reply_media.items !acc_media in
+        let release =
+          match release_reply with
+          | None -> Ok ()
+          | Some review ->
+            let text = match projection with
+              | Some (Keeper_chat_blocks.Connector_text text) -> text
+              | None | Some (Connector_status _ | Connector_no_visible_reply) -> ""
+            in
+            match text, selected_blocks, items with
+            | "", [], [] -> Ok ()
+            | _ ->
+              let hide = Keeper_chat_review.hide_refs !private_refs in
+              request_release review
+                { text = hide text
+                ; blocks =
+                    List.map (fun block -> Keeper_chat_review.map_block hide block.shown)
+                      selected_blocks
+                ; files = List.map (outgoing_file hide) items
+                }
+        in
+        let event_blocks = List.map (fun block -> block.wire) selected_blocks in
+        let uploaded_media =
+          match release, !media_disposition with
+          | Ok (), Reply_media.Include_media -> flush_pending_media ~items ()
+          | Ok (), Omit_media | Error _, _ -> false
+        in
+        let body = match projection with
+          | Some (Keeper_chat_blocks.Connector_text _ | Connector_status _) -> true
+          | Some Connector_no_visible_reply | None -> false in
+        (* A missing file-only answer must survive draft cleanup. Only
+           confirmed prose or status can carry an omission notice. *)
+        if not body then
+          Result.iter_error remember_media_error
+            (Reply_media.settle_files ~body ~tell:send_plain !files_missing (Ok ()));
         let result, visible =
-          match release, final with
-          | Error detail, _ -> Error (Other detail), false
+          match release, projection with
+          | Error detail, _ ->
+            drop_pending_media ~because:"the answer was not released";
+            Error (Other detail), false
           | Ok (), Some (Keeper_chat_blocks.Connector_text reply) ->
             (* The answer, and only the answer, can be rated. *)
             let feedback =
@@ -2685,21 +2306,19 @@ let adapter_loop_with_transport
           | Ok (), Some (Keeper_chat_blocks.Connector_status status) ->
             (* The status stands in for the turn's text as a block of its
                own. *)
-            deliver_blocks ~blocks:(event_blocks @ [ status_block_json status ]), true
+            deliver_blocks ~blocks:(event_blocks @ [ status_block_json ~has_files status ]), true
           | Ok (), (Some Keeper_chat_blocks.Connector_no_visible_reply | None) ->
-            (match !settled_by_effect, event_blocks, uploaded_media, first_media_error with
-             | false, _ :: _, _, _ ->
-               (* Links, images and audio the turn produced still go out,
-                  as Discord sends them when they arrive. *)
+            (match event_blocks, uploaded_media, !media_error with
+             | _ :: _, _, _ ->
+               (* Media-only turns carry their own visible receipt. *)
                deliver_blocks ~blocks:event_blocks, true
-             | false, [], true, _ ->
+             | [], true, _ ->
                (* Local media files were already uploaded directly into the
                   thread; remove any empty tool-card stream. *)
                discard_streams (), true
-             | false, [], false, Some err ->
-               (* Every queued media upload failed with no fallback block and no
-                  reply text: clean up any open stream and propagate the upload
-                  failure instead of silently settling [Ok ()]. *)
+             | [], false, Some err ->
+               (* No visible part reached the channel. Keep the media failure
+                  even when an empty stream also needs cleanup. *)
                (match discard_streams () with
                 | Ok () -> ()
                 | Error cleanup_err ->
@@ -2707,13 +2326,21 @@ let adapter_loop_with_transport
                     "keeper_chat_slack: stream cleanup failed after media upload error: %s"
                     (Format.asprintf "%a" pp_error cleanup_err));
                Error err, true
-             | true, _, _, _ | false, [], false, None ->
+             | [], false, None ->
                (* The turn left no answer here: an external effect
                   delivered it, the Keeper chose silence, or the run ended
                   without one. The stream messages and their cards go away. *)
                discard_streams (), false)
         in
-        settle_delivery result;
+        let delivery =
+          match result, !media_error with
+          | Ok (), Some error -> Error error
+          | Error _, _ | Ok (), None -> result
+        in
+        settle_delivery
+          (if body && Result.is_ok result then
+             Reply_media.settle_files ~body:(not reviewing) ~tell:send_plain !files_missing delivery
+           else delivery);
         (* Only text the channel received in full names the answer; a failed
            or partial send reports its result without it. *)
         (if visible then
@@ -2752,7 +2379,7 @@ let adapter_loop_with_transport
         unsent := [];
         recarry_card_ids := [];
         Pacing.restart pacing;
-        settled_by_effect := false;
+        media_disposition := Reply_media.Omit_media;
         update_activity Session_processing;
         (* A new run's work is its own. *)
         tool_trail := Keeper_chat_tool_trail.for_channel ();
@@ -2771,7 +2398,7 @@ let adapter_loop_with_transport
         (match !last_activity_status with
          | Some Session_suspended -> update_activity Session_processing
          | Some (Session_processing | Session_active | Session_closed) | None -> ());
-        settled_by_effect := false;
+        media_disposition := Reply_media.Omit_media;
         Pacing.restart pacing;
         ownership := Keeper_chat_response_ownership.retire_attempt !ownership;
         draft := Keeper_chat_reply_draft.attempt_restarted !draft;
@@ -2799,18 +2426,19 @@ let adapter_loop_with_transport
     | (Agent_core_thinking_delta _ | Agent_core_thinking_snapshot _)
     | Agent_core_thinking_signature_delta _ ->
         loop ()
-    | Agent_core_media_delta { media_type; media_ref; _ } ->
-        let fallback_block =
-          match
-            Option.map Attachment_store.media_kind_of_mime
-              (Attachment_store.mime_of_string media_type)
-          with
-          | Some Attachment_store.Image ->
-            fallback_image_block_opt ~base_url ~url:media_ref ~caption:None
-          | Some (Attachment_store.Audio | Attachment_store.Video | Attachment_store.Document)
-          | None -> None
-        in
-        queue_or_emit_media_url ~url:media_ref ~title:None ~fallback_block;
+    | Agent_core_media_delta { media_type; media_ref; response; _ } ->
+        (match Keeper_chat_response_ownership.admit !ownership (Observed_response response) with
+         | Stale -> ()
+         | Admitted admitted | Server_written admitted ->
+           ownership := admitted;
+           let external_block () =
+             match Option.map Attachment_store.media_kind_of_mime
+                     (Attachment_store.mime_of_string media_type) with
+             | Some Attachment_store.Image ->
+               external_image_block ~url:media_ref ~caption:None
+             | Some (Audio | Video | Document) | None -> None
+           in
+           queue_media_url ~url:media_ref ~title:None ~external_block);
         loop ()
     | Agent_core_stream_protocol_error error ->
         (* Interim stream diagnostics belong in the operator event journal /
@@ -2950,52 +2578,28 @@ let adapter_loop_with_transport
             };
         loop ()
     | Attachment_emitted { attachment_id; role; tool_call_id = _; caption } ->
-        protect attachment_id;
         (* A tool's files come from the call's own record of what it stored,
            so the reply carries the images, voice and music this turn made.
            The asker's upload is never sent back. *)
         (match role with
-         | Keeper_chat_events.Attachment_user -> ()
+         | Keeper_chat_events.Attachment_user -> protect attachment_id
          | Keeper_chat_events.Attachment_tool
          | Keeper_chat_events.Attachment_assistant ->
-           (match upload_file, base_path with
-            | Some _, Some bp ->
-              let title = Option.map redact caption in
-              (match
-                 reply_attachment ~base_path:bp ~keeper_name ~title
-                   attachment_id
-               with
-               | Some item -> queue_media item
-               | None -> ())
-            | Some _, None | None, (Some _ | None) -> ()));
+           attachment ~title:(Option.map redact caption) attachment_id);
         loop ()
     | Image_block { url; caption } ->
-        let fallback_block = fallback_image_block_opt ~base_url ~url ~caption in
-        let title = Option.map redact caption in
-        queue_or_emit_media_url ~url ~title ~fallback_block;
+        queue_media_url ~url ~title:(Option.map redact caption)
+          ~external_block:(fun () -> external_image_block ~url ~caption);
         loop ()
     | Status_block { kind = _ } ->
         (* The server sends a status block only after Reply_details with the
            same outcome, and Run_finished delivers that outcome's status from
            {!Keeper_chat_blocks.connector_projection}. *)
         loop ()
-    | Audio_block { token; mime = _; message_text; duration_sec = _ } ->
-        protect token;
-        let fallback_block =
-          fallback_audio_block_opt ~base_url ~token ~message_text
-        in
-        let local_item =
-          match upload_file, base_path with
-          | Some _, Some bp ->
-            load_local_audio_clip ~base_path:bp ~keeper_name ~message_text token
-          | Some _, None | None, (Some _ | None) -> None
-        in
-        (match local_item with
-         | Some item -> queue_media { item with fallback_block }
-         | None ->
-           Option.iter
-             (fun block -> acc_blocks := add_block !acc_blocks block)
-             fallback_block);
+    | Audio_block { token; message_text; _ } ->
+        resolve_file ~token (fun ~base_path ->
+          Reply_media.load_local_audio_clip ~batch:!acc_media ~base_path ~keeper_name
+            ~message_text token);
         loop ()
     | Tool_context_block _ -> loop ()
   in
@@ -3129,8 +2733,7 @@ let adapter_loop ~clock ~token ~channel ?thread_ts ?recipient
       ~post_approval ~update_approval ~approval_context:{ channel_id = channel; thread_ts }
       ~keeper_name ~mentionable ~extra_mentionable ~events ?set_activity_status
       ~session_closed
-      ?base_path ?upload_file ?base_url ?release_reply ?on_visible_reply
-      ?on_send_result ())
+      ?base_path ?upload_file ?base_url ?release_reply ?on_visible_reply ?on_send_result ())
 
 module For_testing = struct
   type nonrec stream_transport = stream_transport =
@@ -3153,15 +2756,13 @@ module For_testing = struct
   let escape_mrkdwn_text = escape_mrkdwn_text
   let truncate_to_limit = truncate_to_limit
   let limit_blocks_for_slack = limit_blocks_for_slack
-  let public_voice_audio_url = public_voice_audio_url
   let link_block_json = link_block_json
   let image_block_json = image_block_json
-  let audio_block_json = audio_block_json
   let content_blocks_of_text ?(allow_subteam = true) ?(mentionable = []) text =
     content_blocks_of_text ~allow_subteam ~mentionable text
   let message_blocks_of_text = message_blocks_of_text
   let final_message_blocks =
-    final_message_blocks ~expand_images:true ~allow_subteam:true ~mentionable:[]
+    final_message_blocks ~base_url:None ~expand_images:true ~allow_subteam:true ~mentionable:[]
   let build_session_status_body = build_session_status_body
   let task_display_mode_of_chunks = task_display_mode_of_chunks
   let make_initial_title_status_sender = make_initial_title_status_sender

@@ -122,3 +122,24 @@ val combine_effect : effect_evidence -> effect_evidence -> effect_evidence
 val all_issues : issue list
 
 val show_approval : role -> bool -> bool -> bool
+
+type turn_outcome =
+| Visible_reply
+| Continuation_checkpoint
+| Input_restart
+| Terminal_effect_settled
+| Awaiting_gate_approval
+| No_visible_reply
+
+type media_disposition =
+| Include_media
+| Omit_media
+
+type 'a reply_body =
+| Answer_text of 'a
+| Show_checkpoint
+| Show_approval
+| No_body
+
+val reply_plan :
+  turn_outcome -> 'a1 option -> 'a1 reply_body * media_disposition

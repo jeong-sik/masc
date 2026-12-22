@@ -125,29 +125,8 @@ let truncate_to ~max_len s =
 
 (* ── Rich block delivery helpers ─────────────────────────────────── *)
 
-(* Fold after resolving, not inside one branch. The configured value is a base
-   URL the same way the argument is, and it arrives unfolded:
-   transport.http_base_url is taken verbatim. Folding only the argument made
-   the two branches answer
-   differently for one server, and made this file disagree with its Slack
-   sibling (#30476). *)
-let public_voice_audio_url ?base_url token =
-  let base =
-    match base_url with
-    | Some b -> b
-    | None -> Env_config_core.masc_http_base_url ()
-  in
-  Host_address.normalize_loopback_base_url base
-  ^ Voice_bridge_core.voice_audio_path token
-
-let audio_block_content ~base_url ~audio_token ~message_text ~duration_sec =
-  let url = public_voice_audio_url ?base_url audio_token in
-  let duration_prefix =
-    match duration_sec with
-    | None -> ""
-    | Some d -> Printf.sprintf "%.1fs " d
-  in
-  Printf.sprintf "🔊 %s%s\n%s" duration_prefix message_text url
+module Rich = Keeper_chat_discord_media
+module Reply_media = Keeper_chat_reply_media
 
 let truncate_embed_desc s =
   let max_len = 3900 in
@@ -241,38 +220,6 @@ type reply_message =
   | Created of string
     (* Discord answered with this message id. *)
 
-type rich_post =
-  | Image of Discord_rest_client.embed
-  | Link of Discord_rest_client.embed
-  | Audio of { audio_token : string; message_text : string; duration_sec : float option }
-
-(* Queued posts belong to one attempt. A failed attempt has no final
-   answer authorizing their release. Report counts only, including when a
-   failed notice takes precedence in the terminal delivery result. *)
-let withhold_posts pending_posts cause =
-  if Queue.is_empty pending_posts then Ok ()
-  else
-    let images, links, audio =
-      Queue.fold
-        (fun (images, links, audio) -> function
-          | Image _ -> images + 1, links, audio
-          | Link _ -> images, links + 1, audio
-          | Audio _ -> images, links, audio + 1)
-        (0, 0, 0) pending_posts
-    in
-    Queue.clear pending_posts;
-    let reason =
-      Printf.sprintf
-        "Discord withheld media because %s (images=%d, links=%d, audio=%d)"
-        (match cause with
-         | `Turn_failed -> "the turn failed"
-         | `Attempt_restarted -> "the attempt restarted")
-        images links audio
-    in
-    Log.Keeper.warn "keeper_chat_discord: %s" reason;
-    Error (Discord_rest_client.Other
-             { request_id = "keeper_chat_discord.media_withheld"; reason; body_bytes = 0 })
-
 let combine_delivery_results primary overflow =
   match primary with
   | Error _ -> primary
@@ -280,9 +227,24 @@ let combine_delivery_results primary overflow =
 
 module Review = Keeper_chat_discord_review
 
+(* A reviewed delivery shares the exact selected payload with the sender.
+   Only descriptions cross the review boundary. *)
+let review_parts writes =
+  let file (file : Rich.file) =
+    Review.file ~media_type:(Discord_rest_client.upload_media_type file.upload)
+      ~bytes:(Discord_rest_client.upload_byte_size file.upload) ~description:file.description
+  in
+  List.concat_map (function
+    | Rich.Embed embed -> [ Review.embed embed ]
+    | Upload (first, rest) -> List.map file (first :: rest)
+    | Refused _ -> [ Review.unavailable ]) writes
+
+let uploads (first : Rich.file) rest =
+  first.upload, List.map (fun (file : Rich.file) -> file.upload) rest
+
 let adapter_loop_with_transport ?reply_to_message_id ~events ~post_message
     ~edit_message ~delete_message ~send_message ~send_embed
-    ?show_activity ?clock ?base_url ?release_reply
+    ?destination ?send_files ?show_activity ?clock ?base_url ?release_reply
     ?now
     ?sleep
     (* NDT-OK: a nonce is an opaque Discord dedupe key; nothing branches on
@@ -336,72 +298,70 @@ let adapter_loop_with_transport ?reply_to_message_id ~events ~post_message
   let send_reply ~content =
     after_backoff (fun () -> send_message ~reply_to_message_id ~content)
   in
-  let sent_rich = ref false in
-  let rich_delivery = ref (Ok ()) in
-  let note_rich_delivery outcome =
-    sent_rich := true;
-    rich_delivery := combine_delivery_results !rich_delivery outcome;
-    match outcome with
-    | Ok () -> ()
-    | Error error ->
-      Log.Keeper.warn "keeper_chat_discord: rich delivery failed: %s"
-        (Format.asprintf "%a" Discord_rest_client.pp_error error)
-  in
-  let write_embed embed =
-    finally_write (fun () -> send_embed ~reply_to_message_id embed)
-  in
-  let send_rich_embed embed = note_rich_delivery (write_embed embed) in
-  (* A create-message refusal can be global. Settle any existing draft
-     before making optional POSTs so we never have to guess its scope. *)
-  let pending_posts = Queue.create () in
-  let write_post = function
-    | Image embed | Link embed -> write_embed embed
-    | Audio { audio_token; message_text; duration_sec } ->
-      send_reply ~content:(audio_block_content ~base_url ~audio_token ~message_text ~duration_sec)
-  in
-  let send_post post = note_rich_delivery (write_post post) in
-  let private_refs = ref [] in
-  let reviewing = Option.is_some release_reply in
-  let protect token = if reviewing then private_refs := token :: !private_refs in
   (* A failed run or a declined review has no public answer turn. *)
   let withhold ~text reason =
     let notice = send_reply ~content:text in
     on_send_result (combine_delivery_results notice (Error reason));
     on_visible_reply ~answer:None notice
   in
-  let include_media = ref false in
-  let reset_review () =
-    private_refs := [];
-    include_media := false
+  let fresh_payload () = Rich.create ?destination ?base_url () in
+  let payload = ref (fresh_payload ()) in
+  let private_refs = ref [] in
+  let reviewing = Option.is_some release_reply in
+  let protect token = if reviewing then private_refs := token :: !private_refs in
+  let media_disposition = ref Reply_media.Omit_media in
+  (* An error notice can reach Discord while the failed attempt's media
+     must stay private. Keep visible prose and delivery diagnostics separate.
+     A discarded attempt leaves no uploads on a later attempt's receipt. *)
+  let abandon_payload reason =
+    match Rich.pending !payload with
+    | None -> Ok ()
+    | Some { embeds; uploads } ->
+      let cause =
+        match reason with
+        | `Error -> "turn failed"
+        | `Restart -> "attempt replaced"
+        | `Closed -> "event bus closed"
+      in
+      let detail =
+        Printf.sprintf "Discord media withheld (%s, embeds=%d, files=%d)" cause embeds uploads
+      in
+      Log.Keeper.warn "keeper_chat_discord: %s" detail;
+      Error (Discord_rest_client.Other
+        { request_id = "keeper_chat_discord.media_withheld"; reason = detail; body_bytes = 0 })
   in
-  let reviewed_reply review draft =
-    let answer = Keeper_chat_reply_draft.answer_turn draft in
-    let text = match Keeper_chat_reply_draft.final draft, answer with
-      | Some (Keeper_chat_blocks.Connector_text text), Some _ -> if !include_media then text else ""
-      | Some (Connector_status _ | Connector_no_visible_reply), _
-      | Some (Connector_text _), None | None, _ -> ""
+  let reset_payload () =
+    ignore (abandon_payload `Restart);
+    private_refs := [];
+    payload := fresh_payload ();
+    media_disposition := Reply_media.Omit_media
+  in
+  let flush_payload ~writes ~body =
+    let write = function
+      | Rich.Embed embed -> finally_write (fun () -> send_embed ~reply_to_message_id embed)
+      | Refused error -> Error error
+      | Upload (first, rest) ->
+        (match send_files with
+         | Some post ->
+           finally_write (fun () -> post ~reply_to_message_id ~files:(uploads first rest))
+         | None -> Error (Discord_rest_client.Other
+             { request_id = "discord-reply-media"; reason = "upload transport unavailable"; body_bytes = 0 }))
     in
-    let posts =
-      if !include_media then
-        List.of_seq (Queue.to_seq pending_posts)
-        @ List.map (fun embed -> Image embed) (rich_embeds_of_text text)
-      else []
+    let result, missing = List.fold_left (fun (result, missing) item ->
+      match write item with
+      | Ok () -> result, missing
+      | Error error ->
+        match item with
+        | Rich.Embed _ -> combine_delivery_results result (Error error), missing
+        | Refused _ -> result, Reply_media.missing missing Not_sent error
+        | Upload _ ->
+          let evidence =
+            if Option.is_none send_files || Discord_rest_client.rejected_before_effect error
+            then Reply_media.Not_sent else Unconfirmed in
+          result, Reply_media.missing missing evidence error)
+      (Ok (), None) writes
     in
-    let describe = function
-      | Image embed | Link embed -> Review.embed embed
-      | Audio { message_text; _ } -> Review.audio ~message_text
-    in
-    match Review.release review ~text ~parts:(List.map describe posts) ~private_refs:!private_refs with
-    | Error error -> withhold ~text:Keeper_chat_run_signal.answer_not_sent_notice error
-    | Ok () ->
-      let messages = final_messages ~text ~trail:None in
-      let delivered = List.fold_left (fun result content ->
-        Result.bind result (fun () -> send_reply ~content)) (Ok ()) messages in
-      let result = List.fold_left (fun result post ->
-        Result.bind result (fun () -> write_post post)) delivered posts in
-      on_send_result result;
-      if text <> "" || posts <> [] then
-        on_visible_reply ~answer:(if Result.is_ok result then answer else None) result
+    writes <> [], Reply_media.settle_files ~body ~tell:send_reply missing result
   in
   let tool_trail = ref (Keeper_chat_tool_trail.for_channel ()) in
   let activity_error_logged = ref false in
@@ -423,11 +383,6 @@ let adapter_loop_with_transport ?reply_to_message_id ~events ~post_message
      Only a confirmed write makes [last_edited_text] known again. *)
   let rec loop ~draft ~message ~nonce ~last_edited_text
       ~held_narration ~ownership =
-    let rich_post post =
-      match message with
-      | Not_requested when not reviewing -> send_post post
-      | Not_requested | Created _ | Unanswered _ -> Queue.add post pending_posts
-    in
     let continue ?(draft = draft) ?(message = message)
         ?(last_edited_text = last_edited_text)
         ?(held_narration = held_narration)
@@ -529,6 +484,7 @@ let adapter_loop_with_transport ?reply_to_message_id ~events ~post_message
     in
     match Keeper_chat_events.subscribe events with
     | Keeper_chat_events.Closed ->
+        ignore (abandon_payload `Closed);
         (* The turn closed the bus before any terminal event: there is no
            reply to deliver, so a draft holding its preview goes away, and the
            turn layer is waiting on this result. The settlement names the
@@ -570,13 +526,14 @@ let adapter_loop_with_transport ?reply_to_message_id ~events ~post_message
     | Text_message_end ->
         (* The reply is settled once, at Run_finished, from Reply_details. *)
         continue ()
-    | Run_finished _ when reviewing ->
-        Option.iter (fun review -> reviewed_reply review draft) release_reply;
-        Keeper_chat_events.reader_gone events
     | Run_finished { run_id = _ } ->
-        let trail = Keeper_chat_tool_trail.fenced !tool_trail in
+        let trail = if reviewing then None else Keeper_chat_tool_trail.fenced !tool_trail in
+        let projection = match release_reply, Keeper_chat_reply_draft.answer_turn draft with
+          | Some _, None -> None
+          | None, _ | Some _, Some _ -> Keeper_chat_reply_draft.final draft
+        in
         let delivered_messages text = final_messages ~text ~trail in
-        let deliver messages =
+        let deliver messages () =
           let rec send_rest = function
             | [] -> Ok ()
             | content :: rest ->
@@ -613,14 +570,14 @@ let adapter_loop_with_transport ?reply_to_message_id ~events ~post_message
               in
               Result.bind head_result (fun () -> send_rest rest)
         in
-        let text_result, reply_text, visible =
-          match Keeper_chat_reply_draft.final draft with
+        let terminal_step, reply_text, visible =
+          match projection with
           | Some (Keeper_chat_blocks.Connector_text text) ->
               deliver (delivered_messages text), Some text, true
           | Some (Keeper_chat_blocks.Connector_status { kind }) ->
               deliver
                 (delivered_messages
-                   (Keeper_chat_blocks.status_kind_connector_text kind)),
+                   (Reply_media.status_text ~has_files:(Rich.has_files !payload) kind)),
               None, true
           | Some Keeper_chat_blocks.Connector_no_visible_reply | None ->
               (* The turn left no answer in this channel: an external effect
@@ -630,7 +587,7 @@ let adapter_loop_with_transport ?reply_to_message_id ~events ~post_message
                  left as it is rather than asked for again, since a nonce
                  past Discord's window would create a message only to delete
                  it. *)
-              let cleanup =
+              let cleanup () =
                 match message with
                 | Created mid -> finally_write (fun () -> delete_message ~message_id:mid)
                 | Not_requested | Unanswered (Retry_available | Retry_spent) ->
@@ -638,26 +595,48 @@ let adapter_loop_with_transport ?reply_to_message_id ~events ~post_message
               in
               cleanup, None, false
         in
-        Queue.iter send_post pending_posts;
-        let final_result =
-          if Option.is_some reply_to_message_id
-          then combine_delivery_results text_result !rich_delivery
-          else text_result
+        (* Resolve the selected writes once. Review descriptions and
+           delivery use the same payload, even if the review suspends. *)
+        let add_embeds () =
+          Option.iter (fun text ->
+            List.iter (Rich.embed !payload) (rich_embeds_of_text text)) reply_text
         in
-        on_send_result final_result;
-        (* Only text the channel received in full names the answer; a failed
-           or partial send reports its result without it. *)
-        let answer =
-          match text_result with
-          | Ok () -> Keeper_chat_reply_draft.answer_turn draft
-          | Error _ -> None
+        let writes = lazy (Rich.finish !payload) in
+        let released = match release_reply with
+          | None -> Ok ()
+          | Some review ->
+            let parts = match !media_disposition with
+              | Reply_media.Omit_media -> []
+              | Include_media -> add_embeds (); review_parts (Lazy.force writes)
+            in
+            let text = Option.value reply_text ~default:"" in
+            if text = "" && parts = [] then Ok ()
+            else Review.release review ~text ~parts ~private_refs:!private_refs
         in
-        if visible then on_visible_reply ~answer final_result
-        else if !sent_rich then on_visible_reply ~answer:None !rich_delivery;
-        (match reply_text with
-         | Some text when Result.is_ok final_result ->
-             List.iter send_rich_embed (rich_embeds_of_text text)
-         | Some _ | None -> ());
+        let send_released () =
+          let text_result = terminal_step () in
+          let sent_rich, rich_delivery =
+            match !media_disposition with
+            | Reply_media.Omit_media -> false, Ok ()
+            | Include_media when visible && Result.is_error text_result -> false, Ok ()
+            | Include_media ->
+              if not reviewing then add_embeds ();
+              flush_payload ~writes:(Lazy.force writes) ~body:visible
+          in
+          let final_result = combine_delivery_results text_result rich_delivery in
+          on_send_result final_result;
+          let answer =
+            match text_result with
+            | Ok () -> Keeper_chat_reply_draft.answer_turn draft
+            | Error _ -> None
+          in
+          if visible then on_visible_reply ~answer text_result
+          else if sent_rich then on_visible_reply ~answer:None rich_delivery
+        in
+        (match released with
+         | Ok () -> send_released ()
+         | Error err ->
+           withhold ~text:Keeper_chat_run_signal.answer_not_sent_notice err);
         Keeper_chat_events.reader_gone events
     | External_effect_completed _ ->
         (* Reply_details names what the run delivers. A settled effect left
@@ -665,13 +644,14 @@ let adapter_loop_with_transport ?reply_to_message_id ~events ~post_message
            leaves its status here. *)
         continue ()
     | Event_error { issue; _ } when reviewing ->
-        ignore (withhold_posts pending_posts `Turn_failed);
+        ignore (abandon_payload `Error);
         withhold ~text:(Keeper_chat_notice.message issue)
           (Discord_rest_client.Other
              { request_id = "keeper_chat_discord.not_released"
              ; reason = "Discord run failed before review"; body_bytes = 0 });
         Keeper_chat_events.reader_gone events
     | Event_error { issue; _ } ->
+        let withheld = abandon_payload `Error in
         let content = Keeper_chat_run_signal.failure_notice issue in
         let result =
           match message with
@@ -686,17 +666,12 @@ let adapter_loop_with_transport ?reply_to_message_id ~events ~post_message
                 (finally_write (fun () -> post_reply ~nonce ~content))
                 (fun mid -> finally_write (fun () -> edit_message ~message_id:mid ~content))
         in
-        let omitted = withhold_posts pending_posts `Turn_failed in
-        on_send_result (combine_delivery_results result omitted);
-        (* The visible receipt describes the notice alone. *)
+        on_send_result (combine_delivery_results result withheld);
         on_visible_reply ~answer:None result;
         Keeper_chat_events.reader_gone events
     | Run_started { run_id = _; thread_id = _ } ->
         Pacing.restart pacing;
-        Queue.clear pending_posts;
-        reset_review ();
-        rich_delivery := Ok ();
-        sent_rich := false;
+        reset_payload ();
         refresh_activity ();
         (* A new run's work is its own; the previous run's trail was delivered
            with the previous run's reply. *)
@@ -706,9 +681,7 @@ let adapter_loop_with_transport ?reply_to_message_id ~events ~post_message
           ~held_narration:false
           ~ownership:(Keeper_chat_response_ownership.create ())
     | Agent_core_runtime_attempt_started _ ->
-        reset_review ();
-        (* A replacement attempt settles only its own posts. *)
-        ignore (withhold_posts pending_posts `Attempt_restarted);
+        reset_payload ();
         (* The interrupted attempt's text leaves the screen now, by the same
            rule as a tool call start, rather than when the next attempt
            first writes or calls a tool. *)
@@ -716,9 +689,7 @@ let adapter_loop_with_transport ?reply_to_message_id ~events ~post_message
         show ~wait_for_turn:held_narration ~ownership
           ~draft:(Keeper_chat_reply_draft.attempt_restarted draft) ()
     | Reply_details details ->
-        include_media := (match details.turn_outcome with
-          | Keeper_turn_outcome.Terminal_effect_settled | Input_restart -> false
-          | Visible_reply | No_visible_reply | Continuation_checkpoint | Awaiting_gate_approval -> true);
+        media_disposition := Reply_media.disposition details.turn_outcome;
         continue ~draft:(Keeper_chat_reply_draft.settle draft details) ()
     | Provider_retry_observed _ -> continue ()
     | Text_message_start _ -> continue ()
@@ -739,23 +710,7 @@ let adapter_loop_with_transport ?reply_to_message_id ~events ~post_message
          | Stale -> continue ()
          | Admitted ownership | Server_written ownership ->
            protect media_ref;
-           (match
-              Option.map Attachment_store.media_kind_of_mime
-                (Attachment_store.mime_of_string media_type)
-            with
-            | Some Attachment_store.Image ->
-              let url =
-                if String.starts_with ~prefix:"/" media_ref
-                then
-                  match base_url with
-                  | Some base when String.trim base <> "" ->
-                    String.trim base ^ media_ref
-                  | Some _ | None -> media_ref
-                else media_ref
-              in
-              rich_post (Image (Discord_rest_client.image_embed ~url ~caption:None))
-            | Some (Attachment_store.Audio | Attachment_store.Video | Attachment_store.Document)
-            | None -> ());
+           Rich.generated !payload ~media_type ~media_ref;
            continue ~ownership ())
     | Agent_core_stream_protocol_error error ->
         Log.Keeper.warn
@@ -792,22 +747,26 @@ let adapter_loop_with_transport ?reply_to_message_id ~events ~post_message
     | Tool_transcript_committed _
     | Tool_context_block _ -> continue ()
     | Link_block { url; title; description; image } ->
-        rich_post (Link (Discord_rest_client.link_embed ~url ~title ~description ~image));
+        Rich.embed !payload (Discord_rest_client.link_embed ~url ~title ~description ~image);
         continue ()
-    | Attachment_emitted { attachment_id; _ } ->
+    | Attachment_emitted { role; attachment_id; caption; _ } ->
         protect attachment_id;
+        (match role with
+         | Attachment_user -> ()
+         | Attachment_tool | Attachment_assistant ->
+           Rich.attachment !payload ~attachment_id ~caption);
         continue ()
     | Image_block { url; caption } ->
-        rich_post (Image (Discord_rest_client.image_embed ~url ~caption));
+        Rich.image !payload ~url ~caption;
         continue ()
     | Status_block { kind = _ } ->
         (* The server sends a status block only after Reply_details with the
            same outcome, and {!Keeper_chat_blocks.connector_projection} already
            turned that outcome into the status this run delivers. *)
         continue ()
-    | Audio_block { token = audio_token; mime = _; message_text; duration_sec } ->
-        protect audio_token;
-        rich_post (Audio { audio_token; message_text; duration_sec });
+    | Audio_block { token; message_text; _ } ->
+        protect token;
+        Rich.audio !payload ~token ~message_text;
         continue ()
   in
   let run () =
@@ -829,7 +788,7 @@ let adapter_loop_with_transport ?reply_to_message_id ~events ~post_message
            refresh_loop ())
   | _ -> run ()
 
-let adapter_loop ~clock ~token ~channel_id ?reply_to_message_id ~events ?base_url ?release_reply
+let adapter_loop ~clock ~token ~channel_id ~base_path ~keeper_name ?reply_to_message_id ~events ?base_url ?release_reply
     ?on_visible_reply ?(on_send_result = fun _ -> ()) () =
   adapter_loop_with_transport ?reply_to_message_id ~events
     ~post_message:(fun ~reply_to_message_id ~nonce ~content ->
@@ -845,6 +804,10 @@ let adapter_loop ~clock ~token ~channel_id ?reply_to_message_id ~events ?base_ur
       Discord_rest_client.send_embed_message ~clock ~token ~channel_id ~content:""
         ?reply_to_message_id ~embeds:[embed] ()
       |> Result.map (fun _ -> ()))
+    ~destination:{ Rich.base_path; keeper_name }
+    ~send_files:(fun ~reply_to_message_id ~files ->
+      Discord_rest_client.send_files ~clock ~token ~channel_id ?reply_to_message_id ~files ()
+      |> Result.map (fun _ -> ()))
     ~show_activity:(fun () ->
       Discord_rest_client.trigger_typing ~clock ~token ~channel_id ())
     ~clock ?base_url ?release_reply ?on_visible_reply ~on_send_result ()
@@ -853,7 +816,6 @@ module For_testing = struct
   let streaming_patch_content = streaming_patch_content
   let live_content = live_content
   let final_messages = final_messages
-  let public_voice_audio_url = public_voice_audio_url
   let rich_embeds_of_text = rich_embeds_of_text
   let adapter_loop = adapter_loop_with_transport
 end

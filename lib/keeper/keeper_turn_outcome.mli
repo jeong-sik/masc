@@ -25,7 +25,7 @@
     skipping the row, so dropping the variant would turn those rows into
     decode failures rather than retiring them. *)
 
-type t =
+type t = Connector_laws.turn_outcome =
   | Visible_reply
   | Continuation_checkpoint
   | Input_restart

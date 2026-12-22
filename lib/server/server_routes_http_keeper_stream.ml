@@ -3495,7 +3495,7 @@ let operation_executor ~state ~clock ~turn_reactions : Keeper_owner.operation_ex
                         ~route:operation_payload.source.continuation_channel
                         ~tell:ignore
                     in
-                    Keeper_chat_discord.adapter_loop
+                    Keeper_chat_discord.adapter_loop ~base_path ~keeper_name
                       ?release_reply
                       ~on_visible_reply:(observe_reply (Discord { guild_id }))
                       ~clock

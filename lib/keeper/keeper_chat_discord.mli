@@ -29,6 +29,8 @@ val adapter_loop :
   clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
   token:string ->
   channel_id:string ->
+  base_path:string ->
+  keeper_name:string ->
   ?reply_to_message_id:string ->
   events:Keeper_chat_events.t ->
   ?base_url:string ->
@@ -42,7 +44,8 @@ val adapter_loop :
 
     With [release_reply], no preview, typing activity, tool trail or public
     status is sent. At the end of the run, the selected answer and the
-    descriptions of its media are submitted together, once. Only [Ok ()]
+    descriptions of its media are submitted together, once. Filenames,
+    upload bodies and transport URLs stay with the adapter. Only [Ok ()]
     releases that delivery. A refused review, review exception or failed run
     discards the draft and sends one short public notice to the same target.
     [on_visible_reply] observes that notice with [answer = None]. The original
@@ -69,13 +72,16 @@ val adapter_loop :
     - [Event_error]: the draft becomes the error notice, or one is posted.
     - The bus closing before [Run_finished] or [Event_error]: the draft is
       deleted, and the settlement is an error naming the missing terminal.
-    - [Link_block], [Image_block], [Audio_block]: once a draft may exist,
-      hold these posts in arrival order until [Run_finished] settles the
-      draft. A slow create-message route cannot strand the preview. A
-      provider pause already received still applies to every write.
+    - [Link_block], [Image_block], [Audio_block], [Attachment_emitted] and
+      generated media are collected per attempt. Only the selected attempt
+      can emit them at [Run_finished]. Model-generated files and voice
+      clips use a multipart upload. The turn reports any failed part,
+      including on an unthreaded channel.
 
-    [base_url] is used to build public voice-audio URLs; when omitted the
-    configured {!Env_config_core.masc_http_base_url} is used.
+    [base_url] identifies the local server for attachment URLs. The default
+    is {!Env_config_core.masc_http_base_url}. An image merely quoted in
+    answer text cannot authorize a local upload. Restarts, status-only
+    turns and a terminal external post suppress pending rich messages.
 
     [reply_to_message_id] binds text, retries, overflow, rich blocks and
     error notices to the original message in the routed channel or thread.
@@ -99,9 +105,11 @@ val adapter_loop :
     status, a rich message alone and an error notice carry [None].
     [on_send_result] is invoked once at terminal delivery. The primary reply
     must deliver its final text or error, including any overflow, or delete
-    its draft. When [reply_to_message_id] is present, [Run_finished] also
-    includes the results of typed rich blocks. Final text previews are sent
-    after settlement. The callback defaults to a no-op.
+    its draft. At [Run_finished], rich messages and uploads are sent
+    before settlement, with or without [reply_to_message_id]. The callback
+    includes file failures for a media-only reply. After a confirmed text,
+    missing or unconfirmed files fail delivery if the notice also fails.
+    The callback defaults to a no-op.
 
     The loop exits after one turn; the caller must restart it for
     subsequent turns. *)
@@ -120,10 +128,6 @@ module For_testing : sig
       limit; the fenced [trail] joins the last piece when it fits and is a
       message of its own otherwise. *)
 
-  val public_voice_audio_url : ?base_url:string -> string -> string
-  (** [public_voice_audio_url ?base_url token] returns the public URL for
-      an audio clip. Exposed for testing. *)
-
   val rich_embeds_of_text : string -> Discord_rest_client.embed list
   (** Project text-derived server chat blocks into Discord embeds. Text,
       list/callout/table, trace, and thinking blocks are omitted because
@@ -141,6 +145,10 @@ module For_testing : sig
     delete_message:(message_id:string -> (unit, error) result) ->
     send_message:(reply_to_message_id:string option -> content:string -> (unit, error) result) ->
     send_embed:(reply_to_message_id:string option -> Discord_rest_client.embed -> (unit, error) result) ->
+    ?destination:Keeper_chat_discord_media.destination ->
+    ?send_files:(reply_to_message_id:string option ->
+       files:(Discord_rest_client.upload * Discord_rest_client.upload list) ->
+       (unit, error) result) ->
     ?show_activity:(unit -> (unit, error) result) ->
     ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
     ?base_url:string ->

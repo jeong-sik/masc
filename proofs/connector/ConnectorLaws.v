@@ -291,3 +291,42 @@ Theorem private_owner_only : forall who operator private_room,
 Proof.
   destruct who, operator, private_room; simpl; split; intros; intuition discriminate.
 Qed.
+
+(** A checkpoint closes the run that produced the files. Its continuation
+    will not announce them again. A restart discards the run's payload,
+    and a replayed approval status cannot release files. *)
+Inductive turn_outcome :=
+  | Visible_reply | Continuation_checkpoint | Input_restart
+  | Terminal_effect_settled | Awaiting_gate_approval | No_visible_reply.
+Inductive media_disposition := Include_media | Omit_media.
+
+(** [text] has already passed the producer's nonblank check. Only a
+    visible answer may retain it. An empty answer may still carry a file. *)
+Inductive reply_body (A : Type) :=
+  | Answer_text (value : A) | Show_checkpoint | Show_approval | No_body.
+Arguments Answer_text {A} _.
+Arguments Show_checkpoint {A}.
+Arguments Show_approval {A}.
+Arguments No_body {A}.
+
+Definition reply_plan {A : Type} (outcome : turn_outcome) (text : option A)
+  : reply_body A * media_disposition :=
+  match outcome with
+  | Visible_reply =>
+      (match text with Some value => Answer_text value | None => No_body end,
+       Include_media)
+  | No_visible_reply => (No_body, Include_media)
+  | Continuation_checkpoint => (Show_checkpoint, Include_media)
+  | Awaiting_gate_approval => (Show_approval, Omit_media)
+  | Input_restart | Terminal_effect_settled => (No_body, Omit_media)
+  end.
+
+Theorem approval_exact : forall A outcome (text : option A),
+  fst (reply_plan outcome text) = Show_approval <-> outcome = Awaiting_gate_approval.
+Proof. intros A [] []; simpl; intuition discriminate. Qed.
+
+Theorem media_only_at_settlement : forall A outcome (text : option A),
+  snd (reply_plan outcome text) = Include_media <->
+  outcome = Visible_reply \/ outcome = No_visible_reply \/
+  outcome = Continuation_checkpoint.
+Proof. intros A [] []; simpl; intuition discriminate. Qed.

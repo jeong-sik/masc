@@ -33,3 +33,5 @@ Print Assumptions effects_associate.
 Print Assumptions no_uncertainty_loss.
 Print Assumptions issue_coverage.
 Print Assumptions private_owner_only.
+Print Assumptions approval_exact.
+Print Assumptions media_only_at_settlement.

@@ -126,27 +126,25 @@ type connector_projection =
   | Connector_status of status_block
   | Connector_no_visible_reply
 
+let connector_delivery ~turn_outcome ~reply =
+  let text =
+    match reply with
+    | Some body when String.trim body <> "" -> reply
+    | Some _ | None -> None
+  in
+  let body, media = Connector_laws.reply_plan turn_outcome text in
+  let projection =
+    match body with
+    | Connector_laws.Answer_text value -> Connector_text value
+    | Show_checkpoint -> Connector_status { kind = Continuation_checkpoint }
+    | Show_approval -> Connector_status { kind = Awaiting_gate_approval }
+    | No_body -> Connector_no_visible_reply
+  in
+  projection, media
+;;
+
 let connector_projection ~turn_outcome ~reply =
-  match turn_outcome, reply with
-  | Keeper_turn_outcome.Continuation_checkpoint, _ ->
-    Connector_status { kind = Continuation_checkpoint }
-  | Keeper_turn_outcome.Awaiting_gate_approval, _ ->
-    Connector_status { kind = Awaiting_gate_approval }
-  | Keeper_turn_outcome.Input_restart, _ ->
-    (* The operation runs again from its input and nothing was kept, so
-       there is nothing true to say yet. The next attempt's answer, or the
-       operation's failure, is what the channel gets. *)
-    Connector_no_visible_reply
-  | Keeper_turn_outcome.Terminal_effect_settled, _ ->
-    Connector_no_visible_reply
-  | Keeper_turn_outcome.Visible_reply, Some reply ->
-    if String.equal (String.trim reply) ""
-    then Connector_no_visible_reply
-    else Connector_text reply
-  | Keeper_turn_outcome.Visible_reply, None ->
-    Connector_no_visible_reply
-  | Keeper_turn_outcome.No_visible_reply, _ ->
-    Connector_no_visible_reply
+  fst (connector_delivery ~turn_outcome ~reply)
 ;;
 
 type trace_tool_status =

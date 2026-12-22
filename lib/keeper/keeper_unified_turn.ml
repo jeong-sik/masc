@@ -744,6 +744,12 @@ let run_keeper_cycle
                     | None -> meta)
                  | Error _ -> meta
                in
+               Keeper_unified_turn_execution.with_turn_span
+                 ~meta
+                 ~runtime_id:initial_execution.runtime_id
+                 ~max_context:initial_execution.max_context
+                 ~channel
+               @@ fun trace_link ->
                let (run_result, turn_state), latency_ms =
                  (* Unsubscribe from the runtime event bus at the end of the
                     runtime attempt. Finish the registry observation after
@@ -772,11 +778,11 @@ let run_keeper_cycle
                        start_background_turn_event_bus_drain ~clock;
                        let run_result, turn_state =
                          Keeper_unified_turn_execution.run
+                           ~trace_link
                            ~event_scope
                            ~observation_token
                            { base_dir
                            ; build_turn_prompt
-                           ; channel
                            ; wake
                            ; continuation_channel
                            ; approval_admission = Keeper_approval_origin.Admitted

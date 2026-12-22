@@ -73,15 +73,25 @@ let run_provider_dispatch_if_authorized ~before_dispatch_authority dispatch =
   | Ok () -> dispatch ()
 ;;
 
-(* Only the receipt knows whether the lane walk recovered, queued another
-   runtime, or exhausted the available routes. A consumed retry can fail. *)
-let observe_settlement (settlement : Keeper_agent_run.turn_settlement) =
-  (match settlement.result, settlement.degraded_retry_deferred with
-   | Ok _, _ | Error _, Some _ -> ()
-   | Error error, None ->
-     if not (Keeper_error_classify.is_input_required_error error) then
-       Otel_spans.mark_error ~error_type:Agent_core.Error.(category_label (category error)));
-  settlement
+(* The provider walk can still turn into a normal rest, or a failed commit.
+   Keep the turn trace active through that decision. The pending retry is
+   independent of the outcome of this turn. *)
+let with_turn_span ~(meta : keeper_meta) ~runtime_id ~max_context ~channel f =
+  Otel_genai.with_keeper_turn_span
+    ~keeper_name:meta.name
+    ~agent_name:meta.name
+    ~runtime_id
+    ~trace_id:(Keeper_id.Trace_id.to_string meta.runtime.trace_id)
+    ~max_context
+    ~channel:(Keeper_world_observation.channel_to_string channel)
+    ~current_task_id:(Option.map Keeper_id.Task_id.to_string meta.current_task_id)
+    (fun trace_link ->
+       let (result, _) as settled = f trace_link in
+       (match result with
+        | Ok _ -> ()
+        | Error error ->
+          Otel_spans.mark_error ~error_type:Agent_core.Error.(category_label (category error)));
+       settled)
 ;;
 
 (** [run] operates on the immutable [Keeper_unified_turn_types.turn_state]
@@ -92,7 +102,6 @@ type ctx =
   ; build_turn_prompt :
       base_system_prompt:string -> messages:Agent_core.Types.message list ->
       Keeper_agent_run.turn_prompt
-  ; channel : Keeper_world_observation.keeper_cycle_channel
   ; wake : Keeper_registry.wake_reason
   ; continuation_channel : Keeper_continuation_channel.t option
       (* Reply route for a continuation-bearing wake, handed to tool setup so
@@ -124,6 +133,7 @@ type ctx =
   }
 
 let run (ctx : ctx)
+      ~trace_link
       ~event_scope
       ~observation_token
       ~(initial_execution : runtime_execution)
@@ -139,7 +149,6 @@ let run (ctx : ctx)
       ; turn_ctx_cell
       ; observation
       ; keeper_turn_id
-      ; channel
       ; continuation_channel
       ; approval_admission
       ; hitl_resolutions
@@ -222,21 +231,7 @@ let run (ctx : ctx)
       { turn_state with last_execution = Some execution }
     in
     let settlement =
-      Otel_genai.with_keeper_turn_span
-        ~keeper_name:run_meta.name
-        ~agent_name:run_meta.name
-        ~runtime_id:execution.runtime_id
-        ~trace_id:
-          (Keeper_id.Trace_id.to_string run_meta.runtime.trace_id)
-        ~max_context:execution.max_context
-        ~channel:(Keeper_world_observation.channel_to_string channel)
-        ~current_task_id:
-          (Option.map
-             Keeper_id.Task_id.to_string
-             run_meta.current_task_id)
-        (fun trace_link ->
-           observe_settlement @@
-           match run_provider_dispatch_if_authorized
+      match run_provider_dispatch_if_authorized
              ~before_dispatch_authority
              (fun () ->
             Ok (
@@ -324,10 +319,10 @@ let run (ctx : ctx)
                  ~on_checkpoint_stage:
                    (fun _stage -> Keeper_checkpoint_progress.reach_stage checkpoint_progress)
                  ()))
-           with
-           | Ok settlement -> settlement
-           (* Authority rejection leaves neither a receipt nor a pending lane. *)
-           | Error err -> Keeper_agent_run.not_dispatched err)
+      with
+      | Ok settlement -> settlement
+      (* Authority rejection leaves neither a receipt nor a pending lane. *)
+      | Error err -> Keeper_agent_run.not_dispatched err
     in
     (* The receipt's own verdict rides up on [turn_state] so the decision
        record below reports it rather than deciding again. *)

@@ -827,24 +827,30 @@ let observe_span ~expected f =
 ;;
 
 let test_settlement_span () =
-  let error = Agent_core.Error.Internal "sensitive provider detail" in
+  let module Turn = Keeper_unified_turn in
+  let meta = make_meta "traced-turn" in
+  let error = Agent_core.Error.Internal "private detail" in
   let label = Agent_core.Error.(category_label (category error)) in
-  let attempt = Keeper_agent_run.not_dispatched error in
-  let pending : EC.degraded_retry =
-    { next_runtime = "next"; fallback_reason = EC.Provider_capacity }
-  in
-  let check expected settlement =
+  let check expected settled =
     let result = observe_span ~expected (fun () ->
-      Keeper_unified_turn_execution.observe_settlement settlement) in
-    Alcotest.(check bool) "settlement is returned intact" true (result == settlement)
+      Keeper_unified_turn_execution.with_turn_span ~meta ~runtime_id:"selected"
+        ~max_context:4096 ~channel:Keeper_world_observation.Scheduled_autonomous
+        (fun _ -> settled)) in
+    Alcotest.(check bool) "outcome and lane state pass through intact" true (result == settled)
   in
-  check (Some label) attempt;
-  check None { attempt with degraded_retry_deferred = Some pending };
-  check (Some label) { attempt with degraded_retry_applied = Some pending };
-  let input = Agent_core.Error.Agent
-    (InputRequired { request_id = "wait"; participant_name = None; question = "Continue?"
-                   ; schema = None; timeout_s = None; created_at = 1. }) in
-  check None (Keeper_agent_run.not_dispatched input)
+  check None (Ok (Turn.Turn_completed { meta }), None);
+  check None (Ok (Turn.Turn_input_required meta), None);
+  check None (Ok (Turn.Turn_checkpointed { meta }), Some "next");
+  check (Some label) (Error error, None);
+  check (Some label) (Error error, Some "next");
+  let err = KTD.core_error_of_masc_internal_error
+    (KTD.Provider_paths_waiting { runtime_id = "provider:a"; release_at = 199.5 }) in
+  let rest = KUF.rest_of_turn_failure ~keeper_name:meta.name ~now:200.
+    ~assignment_id:"assign-a" ~route:(KUF.failure_route err) ~err None in
+  match rest with
+  | KUF.Quota_rest rest ->
+    check None (Ok (Turn.Turn_rested { meta; rest; deferred_runtime_lane = None }), None)
+  | KUF.Seat_contention_rest _ | KUF.Not_a_rest -> Alcotest.fail "expected a quota rest"
 ;;
 
 let test_direct_dispatch_span () =
@@ -873,7 +879,7 @@ let () =
   Alcotest.run "keeper_runtime_observation_boundaries"
   [
     ( "terminal span",
-      [ Alcotest.test_case "applied and pending lanes" `Quick test_settlement_span
+      [ Alcotest.test_case "final result independent of pending lane" `Quick test_settlement_span
       ; Alcotest.test_case "direct turn and committed continuation" `Quick test_direct_dispatch_span
       ] );
     ( "terminal to registry to status",

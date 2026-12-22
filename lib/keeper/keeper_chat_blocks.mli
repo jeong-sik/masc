@@ -292,6 +292,10 @@ val redacted_http_url_opt :
 
 val parse_text_to_blocks : string -> chat_block list
 
+val redact_escaped_text : redact:(string -> string) -> string -> string
+(** Mask the stored spelling and the text displayed after undoing one layer
+    of block escaping. Keep the result escaped. No markup is interpreted. *)
+
 val sent_file : name:string -> mime_type:string -> size_bytes:int -> chat_block
 (** A file a post sent, as its conversation row keeps it: the name, type and
     size that went out, with no source, since no copy of the sent bytes is

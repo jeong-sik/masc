@@ -21,6 +21,25 @@
 .ct-document-head:empty { display: none; }
 .ct-document strong, .ct-document h4 { font-weight: 600; }
 .ct-document p, .ct-document h4 { margin: var(--sp-1) 0 0; white-space: pre-wrap; }
+.ct-bullets {
+  list-style: disc;
+  padding-inline-start: 1.25em;
+  margin-block: var(--sp-2);
+}
+.ct-bullets li { white-space: pre-wrap; }
+.ct-cell-muted, .ct-data th[data-muted] .dtable-sort-label { color: var(--ct-muted); }
+.ct-callout {
+  --ct-note: var(--info-fg);
+  border-inline-start: 3px solid var(--ct-note);
+  background: var(--info-soft);
+  border-radius: var(--radius-sm);
+  padding: var(--sp-2) var(--sp-3);
+  margin-block: var(--sp-2);
+}
+.ct-callout[data-tone="warn"] { --ct-note: var(--warn-fg); background: var(--warn-soft); }
+.ct-callout[data-tone="bad"] { --ct-note: var(--err-fg); background: var(--err-soft); }
+.ct-callout strong { color: var(--ct-note); }
+.ct-callout p:first-child { margin: 0; }
 .ct-document-head button, .ct-source, .ct-picture button, .ct-picture a, .ct-conversation-toggle {
   color: var(--info-fg);
   cursor: pointer;

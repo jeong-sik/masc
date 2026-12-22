@@ -16,10 +16,13 @@ interface Column extends DataTableColumn<Row> {
   readonly accessor: (row: Row) => string | number | undefined
 }
 
-function column(id: number, header: string, numeric: boolean, accessor: Column['accessor']): Column {
+function column(
+  id: number, header: string, numeric: boolean, accessor: Column['accessor'],
+  muted?: (row: Row) => boolean | undefined, headerMuted = false,
+): Column {
   return {
-    id: String(id), header, sortable: true, numeric, accessor,
-    cell: row => html`<bdi>${accessor(row)}</bdi>`,
+    id: String(id), header, headerMuted, sortable: true, numeric, accessor,
+    cell: row => html`<bdi className=${muted?.(row) ? 'ct-cell-muted' : undefined}>${accessor(row)}</bdi>`,
     ...(numeric && { sortUndefined: 'last', sortValue: (row: Row) => {
       const value = accessor(row)
       if (typeof value !== 'string') return value
@@ -36,8 +39,8 @@ function tableData(block: ChatChartBlock | ReceiptTable) {
     : block.series.reduce((n, series) => Math.max(n, series.values.length), 0)
   const rows = Array.from({ length: count }, (_, index) => ({ index }))
   const columns = block.t === 'table'
-    ? block.head.map((header, i) => column(i, header, count > 0 && block.rows.every(row => row[i]?.numeric),
-        row => block.rows[row.index]?.[i]?.value))
+    ? block.head.map((header, i) => column(i, header.value, count > 0 && block.rows.every(row => row[i]?.numeric),
+        row => block.rows[row.index]?.[i]?.value, row => block.rows[row.index]?.[i]?.muted, header.muted))
     : [
         column(0, block.xLabel || '항목', false, row => block.labels?.[row.index] ?? `#${row.index + 1}`),
         ...block.series.map((s, i) => column(i + 1, s.label, true, row => s.values[row.index])),
@@ -99,13 +102,23 @@ function Picture({ url, label }: { url: string; label: string }) {
   </div>`
 }
 
+const calloutLabels = { info: '참고', warn: '주의', bad: '경고' } as const
+
 function Display({ block }: { block: ReceiptBlock }) {
   switch (block.t) {
     case 'chart': return html`<${Plot} block=${block} />`
     case 'table': return html`<${Table} block=${block} title="메시지 표" />`
     case 'link': return html`<a className="ct-source" href=${block.url} target="_blank" rel="noopener noreferrer">
       <bdi>${block.label}</bdi> <${ArrowUpRight} size=${14} aria-hidden="true" /></a>`
-    case 'image': return html`<${Picture} url=${block.url} label=${block.label} />`
+    // Viewing a remote picture applies only to this exact URL.
+    case 'image': return html`<${Picture} key=${block.url} url=${block.url} label=${block.label} />`
+    case 'ul': return html`<ul className="ct-bullets">
+      ${block.items.map((item, i) => html`<li key=${i} dir="auto">${item}</li>`)}
+    </ul>`
+    case 'callout': return html`<div className="ct-callout" role="note" data-tone=${block.severity ?? undefined}>
+      ${block.severity && html`<strong>${calloutLabels[block.severity]}</strong>`}
+      <p dir="auto">${block.text}</p>
+    </div>`
     case 'h4': return html`<h4 dir="auto">${block.text}</h4>`
     case 'p': return html`<p dir="auto">${block.text}</p>`
     case 'code': return html`<${ConnectorCode} source=${block.text} language=${block.label} />`

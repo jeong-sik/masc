@@ -6,7 +6,7 @@ import { html } from '../../lib/html'
 import { decodeActivity, type ChatMessage } from './external-activity'
 import { MessageBody } from './connector-message-body'
 import { ConnectorTimeline } from './connector-timeline'
-import { receiptRow } from './connector-timeline-model'
+import { normalizeActivity, receiptRow } from './connector-timeline-model'
 import { streamItems } from './connector-timeline-turns'
 
 const item = (id: number, context: string, fields: Record<string, unknown> = {}) => ({
@@ -121,6 +121,41 @@ describe('Connector message documents', () => {
     const data = within(page.getByRole('table', { name: '메시지 표' }))
     expect(data.getByText('002')).toBeTruthy()
     expect(data.queryByText('001')).toBeNull()
+  })
+
+  it('retains list and callout context around data, including search and text escaping', () => {
+    const blocks = [
+      { t: 'ul', items: ['첫째 항목', '&lt;img src=invalid&gt;'] },
+      { t: 'callout', severity: 'warn', text: '일부 누락 &amp; 보류' },
+      { t: 'table', head: [{ v: '상태', muted: true }], rows: [[{ v: '집계 중', muted: true }]] },
+      { t: 'callout', severity: 'unknown', text: 'unknown tone' },
+      { t: 'ul', items: ['malformed', null] },
+    ]
+    const entry = rows(item(1, 'a', { blocks }))[0]!
+    expect(entry.search).toContain(normalizeActivity('첫째 항목'))
+    expect(entry.search).toContain(normalizeActivity('일부 누락 & 보류'))
+    expect(entry.search).not.toContain('malformed')
+    const page = body(shown({ blocks }))
+    expect(page.getAllByRole('listitem').map(x => x.textContent)).toEqual(['첫째 항목', '<img src=invalid>'])
+    expect(page.queryByRole('img')).toBeNull()
+    expect(page.getByRole('note').textContent).toContain('일부 누락 & 보류')
+    expect(page.getByRole('note').getAttribute('data-tone')).toBe('warn')
+    expect(page.getByRole('columnheader').getAttribute('data-muted')).toBe('true')
+    expect(page.getByText('집계 중').classList.contains('ct-cell-muted')).toBe(true)
+    expect(page.queryByText('unknown tone')).toBeNull()
+  })
+
+  it('requires a new choice when a refreshed message replaces an external image', () => {
+    const photo = (name: string) => shown({ blocks: [
+      { t: 'image', url: `https://example.org/${name}.png`, label: name },
+    ] })
+    const page = body(photo('first'))
+    fireEvent.click(page.getByRole('button', { name: /외부 이미지 보기/ }))
+    expect(page.getByRole('img', { name: 'first' })).toBeTruthy()
+    page.rerender(html`<${MessageBody} message=${photo('second')} author="atelier" compact=${false} />`)
+    expect(page.queryByRole('img')).toBeNull()
+    fireEvent.click(page.getByRole('button', { name: /외부 이미지 보기/ }))
+    expect(page.getByRole('img', { name: 'second' })).toBeTruthy()
   })
 
   it('reconstructs only local media, never redirects through an address provided with the record', () => {

@@ -6,17 +6,20 @@ import { sanitizeConnectorLabel, sanitizeConnectorText } from './keepers-api'
 export interface ReceiptCell {
   readonly value: string
   readonly numeric: boolean
+  readonly muted?: true
 }
 
 export interface ReceiptTable {
   readonly t: 'table'
-  readonly head: readonly string[]
+  readonly head: readonly ReceiptCell[]
   readonly rows: readonly (readonly ReceiptCell[])[]
 }
 
 export type ReceiptBlock =
   | ChatChartBlock
   | ReceiptTable
+  | { readonly t: 'ul'; readonly items: readonly string[] }
+  | { readonly t: 'callout'; readonly text: string; readonly severity: 'info' | 'warn' | 'bad' | null }
   | { readonly t: 'p' | 'h4'; readonly text: string }
   | { readonly t: 'link' | 'image'; readonly label: string; readonly url: string }
   | { readonly t: 'code'; readonly text: string; readonly label: string }
@@ -48,17 +51,20 @@ function plain(s: string) {
 function cell(value: unknown): ReceiptCell | null {
   if (typeof value === 'string') return { value: lines(value), numeric: false }
   if (!isRecord(value) || typeof value.v !== 'string') return null
-  return { value: lines(value.v), numeric: value.num === true }
+  return {
+    value: lines(value.v), numeric: value.num === true,
+    ...(value.muted === true && { muted: true as const }),
+  }
 }
 
 function table(raw: Record<string, unknown>): ReceiptTable | null {
   if (!Array.isArray(raw.head) || !raw.head.length || !Array.isArray(raw.rows)) return null
-  const head: string[] = []
+  const head: ReceiptCell[] = []
   const rows: ReceiptCell[][] = []
   for (const v of raw.head) {
     const parsed = cell(v)
     if (!parsed) return null
-    head.push(parsed.value)
+    head.push(parsed)
   }
   for (const row of raw.rows) {
     if (!Array.isArray(row) || row.length !== head.length) return null
@@ -98,6 +104,15 @@ function chart(raw: Record<string, unknown>): ChatChartBlock | null {
 function block(value: unknown): ReceiptBlock | null {
   if (!isRecord(value)) return null
   switch (value.t) {
+    case 'ul':
+      return Array.isArray(value.items) && value.items.length && value.items.every(x => typeof x === 'string')
+        ? { t: 'ul', items: value.items.map(plain) } : null
+    case 'callout': {
+      const severity = value.severity ?? null
+      if (typeof value.text !== 'string'
+        || (severity !== null && severity !== 'info' && severity !== 'warn' && severity !== 'bad')) return null
+      return { t: 'callout', text: plain(value.text), severity }
+    }
     case 'p':
     case 'h4':
       return typeof value.text === 'string' ? { t: value.t, text: plain(value.text) } : null
@@ -156,8 +171,11 @@ export function receiptDocumentSearch(message: ReceiptDocument): string[] {
   for (const file of message.unavailableMedia ?? []) terms.push(file.name)
   for (const entry of message.blocks ?? []) {
     switch (entry.t) {
+      case 'ul':
+        for (const item of entry.items) terms.push(item)
+        break
       case 'table':
-        terms.push(...entry.head)
+        for (const header of entry.head) terms.push(header.value)
         for (const row of entry.rows) terms.push(row.map(v => v.value).join(' '))
         break
       case 'chart':
@@ -168,6 +186,7 @@ export function receiptDocumentSearch(message: ReceiptDocument): string[] {
       case 'link': terms.push(entry.label); break
       case 'p':
       case 'h4':
+      case 'callout':
       case 'code': terms.push(entry.text); break
     }
   }

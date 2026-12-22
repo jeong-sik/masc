@@ -1021,13 +1021,29 @@ let outgoing_messages () =
     "```chart\n{\"title\":\"studio.private!\",\"series\":[{\"label\":\"A\",\"values\":[1,2]}]}\n```\n\n| Name | Count |\n| --- | --- |\n| A | 2 |"
     [ file "details.txt" meta.mime_type meta.bytes ]
     |> Option.get in
+  let old_key = Filename.concat secrets "BLOCK_KEY" in
+  let raw = {|studio&<>'"key|} in
+  Out_channel.with_open_bin old_key (fun file -> output_string file raw);
+  let escaped = "studio&amp;&lt;&gt;&#39;&quot;key" in
   let blocks = Keeper_chat_blocks.Thinking { content = "do-not-share"; redacted = false }
-               :: Keeper_chat_blocks.Svg { svg = "<svg>do-not-show</svg>"; cap = None } :: blocks in
+               :: Keeper_chat_blocks.Svg { svg = "<svg>do-not-show</svg>"; cap = None }
+               :: Keeper_chat_blocks.Unordered_list
+                    { items = [ "scope"; raw; escaped; "[REDACTED]"; "later&amp;key" ] }
+               :: Keeper_chat_blocks.Callout
+                    { severity = Some Severity_warn; html = escaped ^ " &amp;lt; &lt;b&gt; later&amp;key" }
+               :: Keeper_chat_blocks.Text { html = escaped }
+               :: Keeper_chat_blocks.Heading { html = "later&amp;key" }
+               :: blocks in
   let enriched channel_id at =
     let id = post ~blocks (thread channel_id) "summary" in
     add id at (A.Posted_message {message_id=id}) (Post Confirmed)
   in
   enriched "D1" 8.; enriched "D1" 9.; enriched "D2" 10.;
+  (* A removed value must already be masked in the stored blocks. The new
+     value is visible to the read-time mask only. *)
+  Unix.unlink old_key;
+  Out_channel.with_open_bin (Filename.concat secrets "NEW_BLOCK_KEY")
+    (fun file -> output_string file "later&key");
   let page = read ~base_path ~readers:[keeper] None |> External_activity_message.enrich_page ~base_path in
   let open Yojson.Safe.Util in
   let receipts = List.map (member "message") (entries page) in
@@ -1036,9 +1052,18 @@ let outgoing_messages () =
    | different :: first :: second :: _ ->
      check string "same actual thread" (route first) (route second);
      check bool "same channel label alone cannot join threads" false (route first = route different);
-     check (list string) "structured data only" ["chart";"table"]
+     check (list string) "public content in order" ["ul";"callout";"p";"h4";"chart";"table"]
        (member "blocks" first |> to_list |> List.map (fun block -> member "t" block |> to_string));
-     check string "redacted chart" "[REDACTED]" (first |> member "blocks" |> index 0 |> member "title" |> to_string);
+     let block i = first |> member "blocks" |> index i in
+     check (list string) "raw, escaped, already masked and newly protected list items"
+       [ "scope"; "[REDACTED]"; "[REDACTED]"; "[REDACTED]"; "[REDACTED]" ]
+       (block 0 |> member "items" |> to_list |> List.map to_string);
+     check string "severity" "warn" (block 1 |> member "severity" |> to_string);
+     check string "callout masks both values and preserves literal entities and tags"
+       "[REDACTED] &amp;lt; &lt;b&gt; [REDACTED]" (block 1 |> member "text" |> to_string);
+     check string "paragraph masked at write" "[REDACTED]" (block 2 |> member "text" |> to_string);
+     check string "heading masked at read" "[REDACTED]" (block 3 |> member "text" |> to_string);
+     check string "redacted chart" "[REDACTED]" (block 4 |> member "title" |> to_string);
      check string "verified local file" meta.id (first |> member "media" |> index 0 |> member "id" |> to_string);
      check bool "no private reasoning" false
        (String_util.contains_substring (Yojson.Safe.to_string first) "do-not-")

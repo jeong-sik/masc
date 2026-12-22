@@ -210,13 +210,30 @@ let materialization_defaults_of_content ~path bytes =
   Result.bind (inspect_keeper_toml_content ~path bytes) (fun (name, defaults) ->
     load_keeper_instructions_for_file ~toml_path:path ~file_name name defaults)
 
-let load_keeper_declaration_for_base_path ~base_path name =
+let load_keeper_declaration_for_base_path
+    ?(existing_file = Env_config_core.existing_file)
+    ?(list_dir = Safe_ops.list_dir_safe)
+    ~base_path name =
   let keeper_toml_path =
     Config_dir_resolver.keeper_toml_path_for_base_path ~base_path name
   in
-  if not (Env_config_core.existing_file keeper_toml_path)
-  then declaration_not_found ~expected_path:keeper_toml_path name
-  else
+  let exact_file =
+    if not (existing_file keeper_toml_path)
+    then Ok false
+    else
+      list_dir (Filename.dirname keeper_toml_path)
+      |> Result.map (List.exists (String.equal (Filename.basename keeper_toml_path)))
+  in
+  match exact_file with
+  | Ok false -> declaration_not_found ~expected_path:keeper_toml_path name
+  | Error detail ->
+    Error
+      { keeper_path = keeper_toml_path
+      ; failing_path = keeper_toml_path
+      ; kind = Read_error
+      ; detail
+      }
+  | Ok true ->
     match load_keeper_toml keeper_toml_path with
     | Error _ as error -> error
     | Ok (loaded_name, defaults) ->
@@ -244,7 +261,7 @@ type declaration_index =
 
 type keeper_profile_snapshot =
   { base_path : string
-  ; configured_names : string list
+  ; configured_names : Keeper_id.Keeper_name.t list
   ; file_names : File_names.t
   ; declarations : declaration_index
   }
@@ -279,8 +296,10 @@ let index_keeper_profile_declarations declarations =
   let collect firsts (path, discovery) =
     let file_name = Filename.remove_extension (Filename.basename path) in
     match discovery with
+    | Not_a_keeper _ -> firsts
     | Invalid { error; _ } -> claim firsts file_name path (Error error)
     | Loaded { keeper_name; defaults } ->
+      let keeper_name = (keeper_name :> string) in
       let result = keeper_declaration_of_profile ~toml_path:path ~file_name keeper_name defaults in
       let firsts = claim firsts file_name path result in
       (* A different declared identity is always refused by
@@ -302,6 +321,11 @@ let index_keeper_profile_declarations declarations =
 
 let snapshot_configured_keeper_names snapshot = snapshot.configured_names
 let snapshot_declarations snapshot = snapshot.declarations.rows
+let snapshot_invalid_file_names snapshot =
+  File_names.elements snapshot.file_names
+  |> List.filter (fun name -> Result.is_error (Keeper_id.Keeper_name.of_string name))
+;;
+
 let snapshot_has_file snapshot name = File_names.mem name snapshot.file_names
 let snapshot_keeper_declaration snapshot name =
   match Hashtbl.find_opt snapshot.declarations.by_name name with
@@ -609,11 +633,12 @@ let keeper_toml_config_errors_result () =
 let keeper_toml_unknown_keys () =
   keeper_toml_unknown_keys_in_dir (Config_dir_resolver.keepers_dir ())
 
-(* Read every source on each capture; reuse only exact captured bytes, never
-   filesystem metadata. Parsing consumes this same read, so an external replace
-   cannot bind the cache key to one generation and the profile to another. *)
+(* Read every source named as a Keeper on each capture; reuse only exact
+   captured bytes, never filesystem metadata. Parsing consumes this same
+   read, so an external replace cannot bind the cache key to one generation
+   and the profile to another. A file not named as a Keeper is never read. *)
 type profile_snapshot_entry =
-  { snapshot_sources : (string * (string, keeper_toml_load_error) result) list
+  { snapshot_sources : (string * Keeper_types_profile_toml.keeper_toml_source) list
   ; snapshot : keeper_profile_snapshot
   }
 
@@ -634,9 +659,9 @@ let read_profile_snapshot_from_paths ~after_read ~base_path ~keepers_dir toml_pa
         (fun ~check ->
           List.map (fun path ->
             check ();
-            let contents = Keeper_types_profile_toml.read_keeper_toml_content path in
+            let source = Keeper_types_profile_toml.read_keeper_toml_source path in
             after_read path;
-            path, contents) toml_paths)
+            path, source) toml_paths)
   in
   let cached =
     Stdlib.Mutex.protect profile_snapshot_mu (fun () ->
@@ -648,16 +673,16 @@ let read_profile_snapshot_from_paths ~after_read ~base_path ~keepers_dir toml_pa
   | Some _ | None ->
     let declarations =
       List.map
-        (fun (path, contents) ->
-          path, Keeper_types_profile_toml.discover_keeper_toml_read ~path contents)
+        (fun (path, source) ->
+          path, Keeper_types_profile_toml.discover_keeper_toml_source source)
         snapshot_sources
     in
     let snapshot =
       { base_path
       ; configured_names =
           declarations
-          |> List.map (fun (_, discovery) -> keeper_toml_discovery_name discovery)
-          |> List.sort_uniq String.compare
+          |> List.filter_map (fun (_, discovery) -> keeper_toml_discovery_name discovery)
+          |> List.sort_uniq Keeper_id.Keeper_name.compare
       ; file_names =
           List.fold_left (fun names (path, _) ->
             File_names.add (Filename.remove_extension (Filename.basename path)) names)
@@ -666,7 +691,12 @@ let read_profile_snapshot_from_paths ~after_read ~base_path ~keepers_dir toml_pa
       }
     in
     let holdable =
-      List.for_all (fun (_, contents) -> Result.is_ok contents) snapshot_sources
+      List.for_all
+        (fun (_, (source : Keeper_types_profile_toml.keeper_toml_source)) ->
+           match source with
+           | Named_source { contents = Ok _; _ } | Not_a_keeper_source _ -> true
+           | Named_source { contents = Error _; _ } -> false)
+        snapshot_sources
     in
     if holdable
     then

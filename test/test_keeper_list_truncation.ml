@@ -921,6 +921,22 @@ let test_shared_roster_omits_currency () =
           check bool "no other keeper balance" true (Json_util.assoc_member_opt "candle_balance_milli" row = None);
           check bool "no other keeper account revision" true (Json_util.assoc_member_opt "candle_account_revision" row = None)) rows)) [false; true]
 
+(* The cache holds short roster pages. A page that lists one name stands
+   for a distinct publication. A label is spelled with spaces; the name it
+   becomes has dashes, since a Keeper name has no space. *)
+let labelled label : Keeper_roster_row.short_body Keeper_roster_row.page =
+  let name = String.map (function ' ' -> '-' | c -> c) label in
+  { body = { names = [ Result.get_ok (Keeper_id.Keeper_name.of_string name) ]; short_rows = [] }
+  ; total = 1
+  ; limit = 1
+  ; truncated = false
+  }
+
+let label_of (page : Keeper_roster_row.short_body Keeper_roster_row.page) =
+  match page.body.names, page.body.short_rows with
+  | [ name ], [] -> String.map (function '-' -> ' ' | c -> c) (Keeper_id.Keeper_name.to_string name)
+  | ([] | _ :: _ :: _), _ | [ _ ], _ :: _ -> fail "cache fixture lost its label"
+
 let with_empty_roster_cache f =
   Keeper_tool_surface.For_testing.reset_keeper_list_cache ();
   Fun.protect
@@ -932,19 +948,19 @@ let test_another_list_query_does_not_repeat_completed_work () =
     let calls = ref 0 in
     let result = read ~key:"detailed" ~ttl_s:3600. (fun () ->
       incr calls;
-      ignore (read ~key:"names" ~ttl_s:3600. (fun () -> `String "names"));
-      `String "detailed") in
+      ignore (read ~key:"names" ~ttl_s:3600. (fun () -> (labelled "names")));
+      (labelled "detailed")) in
     check int "one roster computation despite another query's publication" 1 !calls;
     check string "the requested result is returned" "detailed"
-      (Yojson.Safe.Util.to_string result);
+      (label_of result);
     let cached = read ~key:"names" ~ttl_s:3600.
         (fun () -> fail "the newer cache publication was overwritten") in
     check string "the competing publication is retained" "names"
-      (Yojson.Safe.Util.to_string cached);
+      (label_of cached);
     let cached_detailed = read ~key:"detailed" ~ttl_s:3600.
         (fun () -> fail "the outer query's publication was lost") in
     check string "both query keys coexist in the same generation" "detailed"
-      (Yojson.Safe.Util.to_string cached_detailed))
+      (label_of cached_detailed))
 
 let test_same_list_query_retains_the_winning_publication () =
   List.iter
@@ -952,41 +968,41 @@ let test_same_list_query_retains_the_winning_publication () =
       with_empty_roster_cache (fun () ->
         let read = Keeper_tool_surface.For_testing.cached_keeper_list_data in
         if seed_expired then
-          ignore (read ~key:"roster" ~ttl_s:0. (fun () -> `String "expired"));
+          ignore (read ~key:"roster" ~ttl_s:0. (fun () -> (labelled "expired")));
         let calls = ref 0 in
         let result = read ~key:"roster" ~ttl_s:3600. (fun () ->
           incr calls;
-          ignore (read ~key:"roster" ~ttl_s:3600. (fun () -> `String "new roster"));
-          `String "older roster") in
+          ignore (read ~key:"roster" ~ttl_s:3600. (fun () -> (labelled "new roster")));
+          (labelled "older roster")) in
         check int "completed roster computation is not repeated" 1 !calls;
         check string "the in-flight read may return its captured roster" "older roster"
-          (Yojson.Safe.Util.to_string result);
+          (label_of result);
         let cached = read ~key:"roster" ~ttl_s:3600.
             (fun () -> fail "the winning roster was not retained") in
         check string "a later read retains the winning publication" "new roster"
-          (Yojson.Safe.Util.to_string cached)))
+          (label_of cached)))
     [false; true]
 
 let test_same_list_query_does_not_renew_an_expired_winner () =
   with_empty_roster_cache (fun () ->
     let read = Keeper_tool_surface.For_testing.cached_keeper_list_data in
     ignore (read ~key:"roster" ~ttl_s:3600. (fun () ->
-      ignore (read ~key:"roster" ~ttl_s:0. (fun () -> `String "expired winner"));
-      `String "older roster"));
-    let current = read ~key:"roster" ~ttl_s:3600. (fun () -> `String "current roster") in
+      ignore (read ~key:"roster" ~ttl_s:0. (fun () -> (labelled "expired winner")));
+      (labelled "older roster")));
+    let current = read ~key:"roster" ~ttl_s:3600. (fun () -> (labelled "current roster")) in
     check string "an older computation cannot extend the winning roster's TTL"
-      "current roster" (Yojson.Safe.Util.to_string current))
+      "current roster" (label_of current))
 
 let test_same_list_query_does_not_restore_a_pruned_winner () =
   with_empty_roster_cache (fun () ->
     let read = Keeper_tool_surface.For_testing.cached_keeper_list_data in
     ignore (read ~key:"roster" ~ttl_s:3600. (fun () ->
-      ignore (read ~key:"roster" ~ttl_s:0. (fun () -> `String "expired winner"));
-      ignore (read ~key:"other" ~ttl_s:3600. (fun () -> `String "other query"));
-      `String "older roster"));
-    let current = read ~key:"roster" ~ttl_s:3600. (fun () -> `String "current roster") in
+      ignore (read ~key:"roster" ~ttl_s:0. (fun () -> (labelled "expired winner")));
+      ignore (read ~key:"other" ~ttl_s:3600. (fun () -> (labelled "other query")));
+      (labelled "older roster")));
+    let current = read ~key:"roster" ~ttl_s:3600. (fun () -> (labelled "current roster")) in
     check string "pruning a winner cannot authorize its older competitor"
-      "current roster" (Yojson.Safe.Util.to_string current))
+      "current roster" (label_of current))
 
 let test_failed_list_query_removes_its_pending_slot () =
   with_empty_roster_cache (fun () ->
@@ -997,34 +1013,34 @@ let test_failed_list_query_removes_its_pending_slot () =
     check bool "the computation failure propagates" true !failed;
     check int "failed computation leaves no pending query" 0
       (Keeper_tool_surface.For_testing.keeper_list_cache_entry_count ());
-    let current = read ~key:"roster" ~ttl_s:3600. (fun () -> `String "current roster") in
+    let current = read ~key:"roster" ~ttl_s:3600. (fun () -> (labelled "current roster")) in
     check string "a later query can publish" "current roster"
-      (Yojson.Safe.Util.to_string current))
+      (label_of current))
 
 let test_failed_list_query_preserves_a_completed_winner () =
   with_empty_roster_cache (fun () ->
     let read = Keeper_tool_surface.For_testing.cached_keeper_list_data in
     (try ignore (read ~key:"roster" ~ttl_s:3600. (fun () ->
-       ignore (read ~key:"roster" ~ttl_s:3600. (fun () -> `String "winning roster"));
+       ignore (read ~key:"roster" ~ttl_s:3600. (fun () -> (labelled "winning roster")));
        failwith "fixture failure")) with Failure _ -> ());
     let current = read ~key:"roster" ~ttl_s:3600.
         (fun () -> fail "failed competitor removed the winning roster") in
     check string "completed winner survives failed competitor cleanup" "winning roster"
-      (Yojson.Safe.Util.to_string current))
+      (label_of current))
 
 let test_expired_list_query_releases_payload_without_evicting_live_queries () =
   with_empty_roster_cache (fun () ->
     let read = Keeper_tool_surface.For_testing.cached_keeper_list_data in
     ignore (read ~key:"detailed" ~ttl_s:3600. (fun () ->
-      ignore (read ~key:"expired" ~ttl_s:0. (fun () -> `String "expired payload"));
-      ignore (read ~key:"names" ~ttl_s:3600. (fun () -> `String "names"));
-      `String "detailed"));
+      ignore (read ~key:"expired" ~ttl_s:0. (fun () -> (labelled "expired payload")));
+      ignore (read ~key:"names" ~ttl_s:3600. (fun () -> (labelled "names")));
+      (labelled "detailed")));
     check int "expired payload is released while both live queries remain" 2
       (Keeper_tool_surface.For_testing.keeper_list_cache_entry_count ());
     List.iter (fun key ->
       let cached = read ~key ~ttl_s:3600.
         (fun () -> fail "releasing an expired query evicted a live query") in
-      check string "live query is retained" key (Yojson.Safe.Util.to_string cached))
+      check string "live query is retained" key (label_of cached))
       ["detailed"; "names"])
 
 let test_explicit_invalidation_repeats_the_obsolete_read () =
@@ -1035,16 +1051,16 @@ let test_explicit_invalidation_repeats_the_obsolete_read () =
       incr calls;
       if !calls = 1 then (
         Keeper_tool_surface.For_testing.invalidate_keeper_list_cache ();
-        ignore (read ~key:"names" ~ttl_s:3600. (fun () -> `String "new names"));
-        `String "obsolete")
-      else `String "current") in
+        ignore (read ~key:"names" ~ttl_s:3600. (fun () -> (labelled "new names")));
+        (labelled "obsolete"))
+      else (labelled "current")) in
     check int "explicit invalidation forces a fresh computation" 2 !calls;
     check string "obsolete work cannot escape through a competing publication" "current"
-      (Yojson.Safe.Util.to_string result);
+      (label_of result);
     let cached = read ~key:"detailed" ~ttl_s:3600.
         (fun () -> fail "the fresh result was not published") in
     check string "fresh result is cached" "current"
-      (Yojson.Safe.Util.to_string cached))
+      (label_of cached))
 
 (* The actual roster envelope, not a renderer or a row-shaped shortcut, is
    the TUI's boundary. These assertions only inspect typed state. *)

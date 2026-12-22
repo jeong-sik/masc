@@ -5,6 +5,8 @@ type keeper_toml_error_kind =
   | Parse_error
   | Profile_error
   | Invalid_name
+  | Invalid_file_name
+      (** The file stem is not a Keeper name, so the file declares no Keeper. *)
   | Declaration_not_found of string
       (** The keeper name that has no [keepers/<name>.toml]. *)
   | Unknown_deny_tool of string list
@@ -40,15 +42,18 @@ val load_keeper_toml :
 
 type keeper_toml_discovery =
   | Loaded of
-      { keeper_name : string
+      { keeper_name : Keeper_id.Keeper_name.t
       ; defaults : keeper_profile_defaults
       }
   | Invalid of
-      { keeper_name : string
+      { keeper_name : Keeper_id.Keeper_name.t
       ; error : keeper_toml_load_error
       }
+  | Not_a_keeper of { error : keeper_toml_load_error }
+      (** The file stem is not a Keeper name ({!Invalid_file_name}). *)
 
-val keeper_toml_discovery_name : keeper_toml_discovery -> string
+val keeper_toml_discovery_name : keeper_toml_discovery -> Keeper_id.Keeper_name.t option
+(** [None] for {!Not_a_keeper}: that file declares no Keeper. *)
 
 (** The [*.toml] paths directly under a keepers directory, sorted by file
     name. A missing directory, or a path that is not a directory, lists
@@ -60,13 +65,38 @@ val keeper_toml_paths : string -> string list
     raises [Sys_error], as it does in {!keeper_toml_paths}. *)
 val keeper_toml_files : string -> string list option
 
-(** Parse one listed declaration. A file that fails to read, parse, or
-    validate is [Invalid] under its file stem. *)
+val keeper_name_of_toml_path : string -> (Keeper_id.Keeper_name.t, string) result
+(** The Keeper a declaration file is for: a declaration is named by its file,
+    [keepers/<name>.toml]. The file is not read. [Error] says why the stem is
+    not a Keeper name. *)
+
+(** What one listed declaration file gives discovery. A file whose stem is a
+    Keeper name is read: its bytes or their read error, under that name. A
+    file whose stem is not a Keeper name is not read; it keeps the reason.
+    Only {!keeper_toml_source} builds one, so the name is always the stem's. *)
+type keeper_toml_source = private
+  | Named_source of
+      { path : string
+      ; keeper_name : Keeper_id.Keeper_name.t
+      ; contents : (string, keeper_toml_load_error) result
+      }
+  | Not_a_keeper_source of { path : string; reason : string }
+
+val keeper_toml_source :
+  path:string -> (unit -> (string, keeper_toml_load_error) result) -> keeper_toml_source
+(** Calls [read] only when the stem of [path] is a Keeper name. *)
+
+val read_keeper_toml_source : string -> keeper_toml_source
+(** {!keeper_toml_source} reading [path] itself. *)
+
+(** Parse one listed declaration. A file whose stem is not a Keeper name is
+    [Not_a_keeper] and is never read. Otherwise a file that fails to read,
+    parse, or validate is [Invalid] under its file stem. Both are logged once
+    per file and error. *)
 val discover_keeper_toml_path : string -> keeper_toml_discovery
-val discover_keeper_toml_read :
-  path:string -> (string, keeper_toml_load_error) result -> keeper_toml_discovery
-(** Discover from already captured bytes or their read error. Does not reopen
-    the path; errors keep the same discovery naming and logging policy. *)
+val discover_keeper_toml_source : keeper_toml_source -> keeper_toml_discovery
+(** Discover from an already read source. Does not reopen the path; errors
+    keep the same discovery naming and logging policy. *)
 
 val discover_keepers_toml_with_paths : string -> (string * keeper_toml_discovery) list
 val discover_keepers_toml : string -> keeper_toml_discovery list

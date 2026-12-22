@@ -11,11 +11,17 @@ let parse_offset ~detailed ~named query =
        | Some _ | None -> invalid)
   | _ -> invalid
 
+type window =
+  { offset : int
+  ; roster_revision : string
+  ; next_offset : int option
+  }
+
 type t =
-  { names : string list
+  { names : Keeper_id.Keeper_name.t list
   ; total : int
   ; truncated : bool
-  ; fields : (string * Yojson.Safe.t) list
+  ; window : window option
   }
 
 let digest json =
@@ -27,19 +33,32 @@ let select ~offset ~limit all_names =
   let names = List.take limit (List.drop start all_names) in
   let next = start + List.length names in
   let truncated = next < total in
-  let fields =
-    if Option.is_none offset && not truncated then []
+  let window =
+    if Option.is_none offset && not truncated then None
     else
-      let revision = digest (`List (List.map (fun name -> `String name) all_names)) in
-      [ "offset", `Int start; "roster_revision", `String revision ]
-      @ if truncated then [ "next_offset", `Int next ] else []
+      Some
+        { offset = start
+        ; roster_revision =
+            digest
+              (`List (List.map (fun name -> `String (Keeper_id.Keeper_name.to_string name)) all_names))
+        ; next_offset = (if truncated then Some next else None)
+        }
   in
-  { names; total; truncated; fields }
+  { names; total; truncated; window }
+
+let window_fields { offset; roster_revision; next_offset } =
+  [ "offset", `Int offset; "roster_revision", `String roster_revision ]
+  @ match next_offset with
+    | Some next -> [ "next_offset", `Int next ]
+    | None -> []
+
+let scoped_revision ~instance ~admin ~authz_head revision =
+  let head = match authz_head with Some n -> `Int n | None -> `Null in
+  digest (`List [ `String instance; `Bool admin; head; `String revision ])
 
 let bind_projection ~instance ~admin ~authz_head fields =
   match List.assoc_opt "roster_revision" fields with
   | Some (`String revision) ->
-      let head = match authz_head with Some n -> `Int n | None -> `Null in
-      let scoped = digest (`List [ `String instance; `Bool admin; head; `String revision ]) in
+      let scoped = scoped_revision ~instance ~admin ~authz_head revision in
       ("roster_revision", `String scoped) :: List.remove_assoc "roster_revision" fields
   | _ -> fields

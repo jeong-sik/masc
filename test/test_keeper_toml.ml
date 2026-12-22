@@ -2,6 +2,12 @@ open Alcotest
 
 module TL = Keeper_toml_loader
 module KTP = Masc.Keeper_types_profile
+
+let discovered_names result =
+  List.filter_map
+    (fun discovery ->
+       Option.map Keeper_id.Keeper_name.to_string (KTP.keeper_toml_discovery_name discovery))
+    result
 module Runtime = Server_routes_http_runtime
 
 let request_trust_policy =
@@ -1090,7 +1096,7 @@ instructions = "beta instructions"
   write_file "not-toml.json" {|{"ignored": true}|};
   let result = KTP.discover_keepers_toml tmp_dir in
   check int "two keepers" 2 (List.length result);
-  let names = List.map KTP.keeper_toml_discovery_name result in
+  let names = discovered_names result in
   check bool "has alpha" true (List.mem "alpha" names);
   check bool "has beta" true (List.mem "beta" names);
   (* Cleanup *)
@@ -1120,14 +1126,15 @@ activation_mode = "manual"
   write_file "bad.toml" "[broken";
   let result = KTP.discover_keepers_toml tmp_dir in
   check int "valid and invalid keepers remain visible" 2 (List.length result);
-  let names = List.map KTP.keeper_toml_discovery_name result in
+  let names = discovered_names result in
   check (list string) "configured names" [ "bad"; "good" ] names;
   (match List.hd result with
    | KTP.Invalid { keeper_name; error } ->
-     check string "invalid keeper name comes from file" "bad" keeper_name;
+     check string "invalid keeper name comes from file" "bad"
+       (Keeper_id.Keeper_name.to_string keeper_name);
      check bool "invalid file keeps parse kind" true
        (error.kind = KTP.Parse_error)
-   | KTP.Loaded _ -> fail "expected bad.toml to remain as Invalid");
+   | KTP.Loaded _ | KTP.Not_a_keeper _ -> fail "expected bad.toml to remain as Invalid");
   Array.iter
     (fun f -> Sys.remove (Filename.concat tmp_dir f))
     (Sys.readdir tmp_dir);
@@ -1772,16 +1779,16 @@ let test_projection_profile_snapshot_freshness () =
   check (option bool) "same projection keeps its captured declaration" (Some true)
     (Option.map Masc.Keeper_activation_mode.restore_owner (snapshot_defaults_exn before "snapshot-a").activation_mode);
   check (list string) "same projection does not discover later additions" ["snapshot-a"]
-    (KTP.snapshot_configured_keeper_names before);
+    (KTP.snapshot_configured_keeper_names before :> string list);
   let after = KTP.read_keeper_profile_snapshot ~base_path in
   check (option bool) "next projection observes edit immediately" (Some false)
     (Option.map Masc.Keeper_activation_mode.restore_owner (snapshot_defaults_exn after "snapshot-a").activation_mode);
   check (list string) "next projection observes added file" ["snapshot-a"; "snapshot-b"]
-    (KTP.snapshot_configured_keeper_names after);
+    (KTP.snapshot_configured_keeper_names after :> string list);
   Sys.remove a;
   let removed = KTP.read_keeper_profile_snapshot ~base_path in
   check (list string) "next projection observes deletion" ["snapshot-b"]
-    (KTP.snapshot_configured_keeper_names removed);
+    (KTP.snapshot_configured_keeper_names removed :> string list);
   match KTP.snapshot_profile_defaults removed "snapshot-a" with
   | Ok _ -> fail "deleted declaration must not load as empty defaults"
   | Error error ->
@@ -1800,7 +1807,7 @@ let test_projection_profile_snapshot_error_parity () =
     | _ -> fail "snapshot must preserve malformed and missing-instruction errors")
     ["malformed"; "uninstructed"];
   check (list string) "invalid declarations remain configured" ["malformed"; "uninstructed"]
-    (KTP.snapshot_configured_keeper_names snapshot)
+    (KTP.snapshot_configured_keeper_names snapshot :> string list)
 
 (* Proves F386 at the snapshot: a declaration whose keeper.name differs from
    its file name is refused under both names, so the roster -- which asks by
@@ -1814,7 +1821,7 @@ let test_projection_profile_snapshot_refuses_name_mismatch () =
     "[keeper]\nname = \"declared-key\"\ninstructions = \"Answer the question.\"\nactivation_mode = \"manual\"\n";
   let snapshot = KTP.read_keeper_profile_snapshot ~base_path in
   check (list string) "discovery uses declared name" ["declared-key"]
-    (KTP.snapshot_configured_keeper_names snapshot);
+    (KTP.snapshot_configured_keeper_names snapshot :> string list);
   List.iter (fun name ->
     match KTP.snapshot_profile_defaults snapshot name with
     | Ok _ -> failf "mismatched declaration loaded under %s" name
@@ -1841,7 +1848,7 @@ let test_projection_profile_snapshot_refuses_name_mismatch () =
   match Masc.Keeper_declared_roster.missing ~base_path ~persisted_names:[] with
   | [ row ] ->
     check string "roster row carries the declared name" "declared-key"
-      row.Masc.Keeper_declared_roster.name;
+      (Keeper_id.Keeper_name.to_string row.Masc.Keeper_declared_roster.name);
     check bool "roster classifies the mismatch as invalid" true
       (List.mem Masc.Keeper_declared_roster.Declaration_invalid
          row.Masc.Keeper_declared_roster.requirements)
@@ -1988,6 +1995,11 @@ let test_projection_profile_snapshot_sees_atomic_replacement () =
   check (option string) "replacement cannot change an earlier capture" (Some "first answer")
     (snapshot_defaults_exn before "replaced").instructions
 
+(* Discovery of bytes captured earlier, as the profile snapshot does. *)
+let captured_discovery ~path contents =
+  Masc.Keeper_types_profile_toml.discover_keeper_toml_source
+    (Masc.Keeper_types_profile_toml.keeper_toml_source ~path (fun () -> contents))
+
 let test_profile_discovery_consumes_captured_bytes () =
   with_profile_base @@ fun ~base_path:_ ~config_dir:_ ~keepers_dir ->
   let path = Filename.concat keepers_dir "captured.toml" in
@@ -1998,8 +2010,8 @@ let test_profile_discovery_consumes_captured_bytes () =
    | Error _ -> fail "new live declaration must load"
    | Ok (_, defaults) ->
      check (option string) "warm the newer live bytes" (Some "later answer") defaults.instructions);
-  (match Masc.Keeper_types_profile_toml.discover_keeper_toml_read ~path captured with
-   | KTP.Invalid _ -> fail "captured declaration must load"
+  (match captured_discovery ~path captured with
+   | KTP.Invalid _ | KTP.Not_a_keeper _ -> fail "captured declaration must load"
    | KTP.Loaded { defaults; _ } ->
      check (option string) "discovery uses captured bytes despite newer cached bytes"
        (Some "first answer") defaults.instructions);
@@ -2017,10 +2029,11 @@ let test_captured_profile_cache_keeps_path_identity () =
   (match Masc.Keeper_types_profile_toml.inspect_keeper_toml_content ~path:first content with
    | Error _ -> fail "first captured declaration must load without a file"
    | Ok (name, _) -> check string "first fallback name" "first-path" name);
-  match Masc.Keeper_types_profile_toml.discover_keeper_toml_read ~path:second (Ok content) with
-  | KTP.Invalid _ -> fail "second captured declaration must load without a file"
+  match captured_discovery ~path:second (Ok content) with
+  | KTP.Invalid _ | KTP.Not_a_keeper _ -> fail "second captured declaration must load without a file"
   | KTP.Loaded { keeper_name; defaults } ->
-    check string "same bytes keep the second path's name" "second-path" keeper_name;
+    check string "same bytes keep the second path's name" "second-path"
+      (Keeper_id.Keeper_name.to_string keeper_name);
     check (option string) "same bytes keep the second source path" (Some second) defaults.manifest_path
 
 let test_captured_profile_error_does_not_use_cached_success () =
@@ -2033,20 +2046,44 @@ let test_captured_profile_error_does_not_use_cached_success () =
   let error : KTP.keeper_toml_load_error =
     { keeper_path = path; failing_path = path; kind = KTP.Read_error; detail = "captured read refused" }
   in
-  (match Masc.Keeper_types_profile_toml.discover_keeper_toml_read ~path (Error error) with
-   | KTP.Loaded _ -> fail "captured read failure must not use an earlier successful parse"
+  (match captured_discovery ~path (Error error) with
+   | KTP.Loaded _ | KTP.Not_a_keeper _ ->
+     fail "captured read failure must not use an earlier successful parse"
    | KTP.Invalid { keeper_name; error = observed } ->
-     check string "read failure keeps the file name" "refused" keeper_name;
+     check string "read failure keeps the file name" "refused"
+       (Keeper_id.Keeper_name.to_string keeper_name);
      check bool "read failure is preserved exactly" true (observed = error));
-  (match Masc.Keeper_types_profile_toml.discover_keeper_toml_read
-           ~path (Ok "[keeper]\ninstructions = [\n") with
-   | KTP.Loaded _ -> fail "invalid captured bytes must not use an earlier successful parse"
+  (match captured_discovery ~path (Ok "[keeper]\ninstructions = [\n") with
+   | KTP.Loaded _ | KTP.Not_a_keeper _ ->
+     fail "invalid captured bytes must not use an earlier successful parse"
    | KTP.Invalid { error; _ } ->
      check bool "invalid captured bytes retain Parse_error" true (error.kind = KTP.Parse_error));
-  match Masc.Keeper_types_profile_toml.discover_keeper_toml_read ~path (Ok content) with
-  | KTP.Invalid _ -> fail "a read or parse error must not poison later valid bytes"
+  match captured_discovery ~path (Ok content) with
+  | KTP.Invalid _ | KTP.Not_a_keeper _ -> fail "a read or parse error must not poison later valid bytes"
   | KTP.Loaded { defaults; _ } ->
     check (option string) "valid captured bytes remain usable" (Some "Answer the question.") defaults.instructions
+
+(* A file whose stem is not a Keeper name declares no Keeper, so discovery
+   has no reason to open it: its bytes are never read. *)
+let test_a_file_not_named_as_a_keeper_is_not_read () =
+  with_profile_base @@ fun ~base_path:_ ~config_dir:_ ~keepers_dir ->
+  let reads = ref [] in
+  let source name =
+    let path = Filename.concat keepers_dir name in
+    Masc.Keeper_types_profile_toml.keeper_toml_source ~path (fun () ->
+      reads := name :: !reads;
+      Ok (declaration_with_instructions "Answer the question."))
+  in
+  (match Masc.Keeper_types_profile_toml.discover_keeper_toml_source (source "Foo.toml") with
+   | KTP.Loaded _ | KTP.Invalid _ -> fail "Foo is no Keeper name"
+   | KTP.Not_a_keeper { error } ->
+     check bool "the refusal is the file name" true (error.kind = KTP.Invalid_file_name));
+  check (list string) "Foo.toml is never read" [] !reads;
+  (match Masc.Keeper_types_profile_toml.discover_keeper_toml_source (source "foo.toml") with
+   | KTP.Invalid _ | KTP.Not_a_keeper _ -> fail "foo is a Keeper name"
+   | KTP.Loaded { keeper_name; _ } ->
+     check string "foo declares foo" "foo" (Keeper_id.Keeper_name.to_string keeper_name));
+  check (list string) "foo.toml is read once" [ "foo.toml" ] !reads
 
 let test_projection_profile_snapshot_sees_listing_changes () =
   with_profile_base @@ fun ~base_path ~config_dir:_ ~keepers_dir ->
@@ -2062,12 +2099,12 @@ let test_projection_profile_snapshot_sees_listing_changes () =
   set_mtime b 1_000_000.0;
   let added = KTP.read_keeper_profile_snapshot ~base_path in
   check (list string) "next capture sees the added file" [ "listed-a"; "listed-b" ]
-    (KTP.snapshot_configured_keeper_names added);
+    (KTP.snapshot_configured_keeper_names added :> string list);
   ignore (snapshot_defaults_exn added "listed-b");
   Sys.remove a;
   let removed = KTP.read_keeper_profile_snapshot ~base_path in
   check (list string) "next capture sees the removal" [ "listed-b" ]
-    (KTP.snapshot_configured_keeper_names removed);
+    (KTP.snapshot_configured_keeper_names removed :> string list);
   match KTP.snapshot_profile_defaults removed "listed-a" with
   | Ok _ -> fail "removed declaration must not come back from the held capture"
   | Error error ->
@@ -2565,6 +2602,8 @@ let () =
             test_captured_profile_cache_keeps_path_identity;
           test_case "captured read and parse errors reject cached success" `Quick
             test_captured_profile_error_does_not_use_cached_success;
+          test_case "a file not named as a Keeper is not read" `Quick
+            test_a_file_not_named_as_a_keeper_is_not_read;
           test_case "held profile success does not hide unreadability" `Quick
             test_projection_profile_snapshot_rechecks_held_readability;
           test_case "projection snapshot sees added and removed files" `Quick

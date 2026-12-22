@@ -502,7 +502,8 @@ let keepers_json
                            ; "created_at", `String meta.created_at
                            ]
                          @ private_fields
-                         @ context_snapshot.fields
+                         @ Keeper_context_observation_projection.fields_of_reading
+                             context_snapshot.reading
                          @ [ ( "last_turn_usage"
                              , Keeper_context_observation_projection
                                .last_turn_usage_json

@@ -228,6 +228,24 @@ Meaning|}
      return 1 Name Size int 8 bytes a cell of two lines beside it Term Meaning"
     (read "text")
 
+let test_code_is_read_as_its_page_shows_it () =
+  let read html =
+    fetched_text ~content_type:"text/html" "https://example.com/code"
+      ("<article>" ^ html ^ "</article>")
+  in
+  check string "a line in a block element of its own" "```\nnpm create app\n  cd app\nnpm start\n```"
+    (read "<pre><code><div>npm create app</div><div>  cd app</div>npm <b>start</b></code></pre>");
+  check string "a heading between two blocks of code" "```\nRFC 1\n```\n## 1. Introduction\n```\n   Text\n```"
+    (read "<pre>RFC 1\n\n<h2>1. Introduction</h2>\n   Text\n</pre>");
+  check string "code in a heading, a link and a list item"
+    "## The f x call\n[f x](https://example.com/f)\n```\nf\n```"
+    (read
+       {|<h2>The <pre>f
+x</pre> call</h2><div><a href="https://example.com/f"><pre>f
+x</pre></a></div><ul><li><pre>f</pre></li></ul>|});
+  check string "a heading in a table cell" "# Posts\n| first"
+    (read "<table><tr><td></td><td><h1>Posts</h1></td></tr><tr><td>first</td></tr></table>")
+
 let test_a_source_file_keeps_its_lines () =
   check string "indentation and blank lines" "jobs:\n  build:\n\n    steps: 1"
     (fetched_text ~content_type:"text/plain" "https://example.com/ci.yml"
@@ -679,6 +697,8 @@ let () =
             test_plain_text_preserves_angle_brackets;
           test_case "a page reads as it is shown" `Quick
             test_a_page_reads_as_it_is_shown;
+          test_case "code is read as its page shows it" `Quick
+            test_code_is_read_as_its_page_shows_it;
           test_case "a source file keeps its lines" `Quick
             test_a_source_file_keeps_its_lines;
           test_case "extraction matches on the pool" `Quick

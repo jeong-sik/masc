@@ -213,10 +213,12 @@ let select_readable_nodes document =
   in
   List.filter_map prune_node selected, source
 
-(* One line of what a page says. A table row and a block of code are not prose:
-   neither becomes part of the row around it. *)
+(* One line of what a page says. Its marks -- the [#] of a heading, the fence of
+   a block of code -- are written last ({!written}), so a heading or a link that
+   holds one reads as words. *)
 type line =
   | Prose of string
+  | Heading of { level : int; title : string }
   | Row of string
   | Code of string
 
@@ -240,11 +242,22 @@ let end_line reading =
 
 let add_line line reading = { nothing_read with lines = line :: (end_line reading).lines }
 
-let texts reading =
-  List.rev_map (fun (Prose text | Row text | Code text) -> text) (end_line reading).lines
+(* In a block of code the words are what was written there. *)
+let end_code reading =
+  let code = String.concat "" (List.rev reading.words) in
+  if String_util.is_blank code then { reading with words = [] }
+  else { nothing_read with lines = Code code :: reading.lines }
 
-(* The fence is longer than any run of backticks inside, as CommonMark asks. *)
+let start_code_line reading =
+  match reading.words with
+  | [] -> reading
+  | newest :: _ when String.ends_with ~suffix:"\n" newest -> reading
+  | _ :: _ -> add_words "\n" reading
+
+(* The fence is longer than any run of backticks inside, as CommonMark asks. It
+   is a line of its own, so the blank lines next to it say nothing. *)
 let fenced code =
+  let is_line_break = Char.equal '\n' in
   let _, longest_run =
     String.fold_left
       (fun (run, longest) byte ->
@@ -254,56 +267,97 @@ let fenced code =
       code
   in
   let fence = String.make (max 3 (longest_run + 1)) '`' in
-  String.concat "\n" [ fence; String.drop_last_while (Char.equal '\n') code; fence ]
+  let lines = String.drop_first_while is_line_break (String.drop_last_while is_line_break code) in
+  String.concat "\n" [ fence; lines; fence ]
 
-let rec preformatted_text = function
-  | Markup_document.Text text -> text
-  | Markup_document.Element { name = "br"; _ } -> "\n"
-  | Markup_document.Element { children; _ } -> String.concat "" (List.map preformatted_text children)
+let written = function
+  | Prose text | Row text -> text
+  | Heading { level; title } -> String.make level '#' ^ " " ^ title
+  | Code code -> fenced code
+
+let words_of_line = function
+  | Prose text | Row text -> text
+  | Heading { level = _; title } -> title
+  | Code code -> String_util.collapse_whitespace code
+
+let lines_read reading = List.rev (end_line reading).lines
+let on_one_line reading = String.concat " " (List.map words_of_line (lines_read reading))
 
 (* What a cell says, when it adds no more than one line of prose. *)
 let cell_prose ~before ~after =
   match after.lines with
   | lines when lines == before.lines -> Some ""
   | Prose text :: earlier when earlier == before.lines -> Some text
-  | [] | (Prose _ | Row _ | Code _) :: _ -> None
+  | [] | (Prose _ | Heading _ | Row _ | Code _) :: _ -> None
 
-(* The parser has decoded the text of [node] already. Reading it as HTML once
+(* What an element does to the lines of a page. *)
+type element_kind =
+  | Inline
+  | Line_break
+  | Link
+  | Block
+  | Heading_block of int
+  | List_item
+  | Table_row
+  | Preformatted
+
+let kind_of_element = function
+  | "br" -> Line_break
+  | "a" -> Link
+  | "h1" -> Heading_block 1
+  | "h2" -> Heading_block 2
+  | "h3" -> Heading_block 3
+  | "h4" -> Heading_block 4
+  | "h5" -> Heading_block 5
+  | "h6" -> Heading_block 6
+  | "li" -> List_item
+  | "tr" -> Table_row
+  | "listing" | "plaintext" | "pre" | "textarea" | "xmp" -> Preformatted
+  | "address" | "article" | "blockquote" | "body" | "caption" | "center" | "dd" | "details"
+  | "dialog" | "div" | "dl" | "dt" | "fieldset" | "figcaption" | "figure" | "header" | "hgroup"
+  | "hr" | "legend" | "main" | "menu" | "ol" | "optgroup" | "option" | "p" | "search" | "section"
+  | "summary" | "table" | "tbody" | "td" | "tfoot" | "th" | "thead" | "ul" -> Block
+  | _ -> Inline
+
+(* The parser has decoded the text of a node already. Reading it as HTML once
    more would drop the [<int>] of a heading [List<int>]. *)
-let rec read mode reading node =
-  match node with
+let rec read mode reading = function
   | Markup_document.Text text -> add_words text reading
   | Markup_document.Element { name; attributes; children; _ } ->
     let inside reading = List.fold_left (read mode) reading children in
     let block reading = end_line (inside (end_line reading)) in
-    (match mode, name with
-     | (Markdown | Text), "br" -> end_line reading
-     | Markdown, "a" ->
+    (match mode, kind_of_element name with
+     | (Markdown | Text), Inline | Text, Link -> inside reading
+     | (Markdown | Text), Line_break -> end_line reading
+     | (Markdown | Text), Block
+     | Text, (Heading_block _ | List_item | Table_row | Preformatted) -> block reading
+     | Markdown, Link ->
        (match List.assoc_opt ("", "href") attributes with
         | Some href when valid_url href ->
-          (match List.fold_left (read Text) nothing_read children |> texts |> String.concat " " with
+          (match on_one_line (List.fold_left (read Text) nothing_read children) with
            | "" -> add_words " " reading
            | label -> add_words (Printf.sprintf "[%s](%s)" label href) reading)
         | Some _ | None -> inside reading)
-     | Markdown, ("h1" | "h2" | "h3" | "h4" | "h5" | "h6") ->
-       (match inside nothing_read |> texts |> String.concat " " with
+     | Markdown, Heading_block level ->
+       (match on_one_line (inside nothing_read) with
         | "" -> end_line reading
-        | title ->
-          let level = Char.code name.[1] - Char.code '0' in
-          add_line (Prose (String.make level '#' ^ " " ^ title)) reading)
-     | Markdown, "li" -> { (block { (end_line reading) with mark = "- " }) with mark = "" }
-     | Markdown, "pre" ->
-       let code = preformatted_text node in
-       if String_util.is_blank code then end_line reading else add_line (Code (fenced code)) reading
-     | Markdown, "tr" -> read_row { (end_line reading) with mark = "" } children
-     | ( (Markdown | Text)
-       , ( "address" | "article" | "blockquote" | "body" | "caption" | "center" | "dd" | "details"
-         | "dialog" | "div" | "dl" | "dt" | "fieldset" | "figcaption" | "figure" | "h1" | "h2" | "h3"
-         | "h4" | "h5" | "h6" | "header" | "hgroup" | "hr" | "legend" | "li" | "main" | "menu" | "ol"
-         | "optgroup" | "option" | "p" | "pre" | "search" | "section" | "summary" | "table" | "tbody"
-         | "td" | "tfoot" | "th" | "thead" | "tr" | "ul" ) ) ->
-       block reading
-     | (Markdown | Text), _ -> inside reading)
+        | title -> add_line (Heading { level; title }) reading)
+     | Markdown, List_item -> { (block { (end_line reading) with mark = "- " }) with mark = "" }
+     | Markdown, Table_row -> read_row { (end_line reading) with mark = "" } children
+     | Markdown, Preformatted -> end_code (List.fold_left read_code (end_line reading) children))
+
+(* A block element in code starts a line, as it does on the page. A heading
+   there is a heading: an RFC keeps its section titles in a [pre]. *)
+and read_code reading = function
+  | Markup_document.Text text -> add_words text reading
+  | Markup_document.Element { name; children; _ } as node ->
+    let inside reading = List.fold_left read_code reading children in
+    (match kind_of_element name with
+     | Inline | Link -> inside reading
+     | Line_break -> add_words "\n" reading
+     | Heading_block _ -> read Markdown (end_code reading) node
+     | Block | List_item | Table_row | Preformatted ->
+       start_code_line (inside (start_code_line reading)))
 
 (* A row whose cells say no more than a line each is one line. Any other row
    lays out the page, and what its cells say follows in order. *)
@@ -326,8 +380,10 @@ and read_row before children =
       add_line (Row (String.concat " " (List.map after_bar cells))) before
 
 let render mode nodes =
-  let between_lines = match mode with Markdown -> "\n" | Text -> " " in
-  List.fold_left (read mode) nothing_read nodes |> texts |> String.concat between_lines
+  let reading = List.fold_left (read mode) nothing_read nodes in
+  match mode with
+  | Markdown -> String.concat "\n" (List.map written (lines_read reading))
+  | Text -> on_one_line reading
 
 let content_type_base raw =
   match String.split_on_char ';' raw with

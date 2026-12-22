@@ -98,7 +98,7 @@ let test_policy () =
   | Run -> fail "a missing session cannot clear the rule"
 ;;
 
-let test_slack_sender () =
+let with_guest_request run =
   let team = "T0TEAM1" and user = "U0GUEST1" in
   let grant (installation : F.t) id =
     let subject = Authz_slack_guest_event.Person
@@ -116,8 +116,19 @@ let test_slack_sender () =
       ~direct_messages_team_id:team ~team_id:(Some team) ~channel_id:"D0GUEST1"
       ~thread_ts:None ~user_id:user))
   in
-  with_session ~source @@ fun ~clock:_ ~(installation : F.t) ~turn ~restart ~session_dir ~write:_ ->
+  with_session ~source @@ fun ~clock ~(installation : F.t) ~turn ~restart ~session_dir ~write:_ ->
   ok (Record.enter ~session_dir [L.Slack_account (Some team, user)]);
+  let revoke () =
+    Authz_slack_guest.revoke installation.zone ~author:installation.admin_user_id
+      (Result.get_ok (Authz_types.Slack_guest_grant_id.of_string original))
+    |> Result.map_error Authz_slack_guest.error_to_string |> ok
+  in
+  let reinvite () = ignore (grant installation "slack-grant-next") in
+  run ~clock ~installation ~turn ~restart ~original ~revoke ~reinvite
+;;
+
+let test_slack_sender () =
+  with_guest_request @@ fun ~clock:_ ~(installation : F.t) ~turn ~restart ~original ~revoke ~reinvite ->
   let call () = Outside.check turn ~identity_tool_index ~tool_name ~input in
   let review = match call () with
     | Ask review -> review
@@ -141,17 +152,85 @@ let test_slack_sender () =
     | Block _ -> ()
     | _ -> fail "the gate must refuse this sender"
   in
-  Authz_slack_guest.revoke installation.zone ~author:installation.admin_user_id
-    (Result.get_ok (Authz_types.Slack_guest_grant_id.of_string original))
-  |> Result.map_error Authz_slack_guest.error_to_string |> ok;
+  revoke ();
   obsolete ();
-  ignore (grant installation "slack-grant-next");
+  reinvite ();
   obsolete ();
   match Outside.check (restart ()) ~identity_tool_index ~tool_name ~input with
   | Ask next -> check bool "reinviting the same sender changes the approval"
                   false (Yojson.Safe.equal scope (Outside.scope next))
   | Reject detail -> fail detail
   | Run -> fail "the new grant needs its own decision"
+;;
+
+let with_unreadable_accounts (installation : F.t) f =
+  (* Publish the same log with a store that cannot confirm it, then restore
+     the original live zone without altering the invitation or the session. *)
+  let store_path = Filename.concat installation.root "empty-approval-test-store" in
+  Out_channel.with_open_text store_path ignore;
+  let now_ms = installation.now_ms in
+  let zone =
+    Authz_zone.open_at_start ~changes:None ~now_ms ~log_path:installation.log_path ~store_path
+    |> Result.map_error Authz_zone.open_error_to_string |> ok
+  in
+  (match Authz_zone.read zone with
+   | Error Authz_zone.Store_answers_nothing -> ()
+   | Error reason -> fail (Authz_zone.uncertain_to_string reason)
+   | Ok _ -> fail "expected an unreadable account store");
+  Runtime_account_access.For_testing.with_published
+    (Runtime_account_access.Multi_account
+       { zone; base_path = installation.base_path; now = fun () -> Float.of_int (now_ms ()) /. 1000. })
+    f
+;;
+
+let test_pending_review recovery () =
+  with_guest_request @@ fun ~clock ~(installation : F.t) ~turn ~restart:_ ~original:_ ~revoke ~reinvite:_ ->
+  let call () = Outside.check turn ~identity_tool_index ~tool_name ~input in
+  let review = match call () with
+    | Ask review -> review
+    | Reject detail -> fail detail
+    | Run -> fail "expected a guest review" in
+  let registry = Registry.create () and base_path = installation.base_path in
+  let reviewer = L.Masc_person installation.admin_user_id in
+  let tool_call_id = "held" and approval_id = Random_id.uuid_v7 () in
+  let claims = ref 0 in
+  let answer decision =
+    Registry.settle_reviewed registry ~base_path ~keeper_name ~tool_call_id ~approval_id ~reviewer
+      ~claim:(fun () -> incr claims; true) decision
+  in
+  let on_registered () =
+    with_unreadable_accounts installation (fun () ->
+      List.iter (fun decision ->
+        check bool "an uncertain read cannot settle the question" true
+          (answer decision = Registry.Reviewer_unauthorized);
+        check int "the shared prompt is not claimed" 0 !claims;
+        match Registry.pending ~base_path registry with
+        | [ pending ] -> check string "the original question remains" approval_id pending.approval_id
+        | _ -> fail "expected exactly one pending question")
+        [ Registry.Approve; Registry.Deny ];
+      match call () with
+      | Reject detail -> check bool "the refusal identifies a read failure" true
+          (String_util.contains_substring detail "could not be read")
+      | Ask _ | Run -> fail "a new call needs a readable account record");
+    match recovery with
+    | `Answer decision ->
+      check bool "the same question accepts a current answer" true (answer decision = Registry.Settled)
+    | `Revoke ->
+      revoke ();
+      check bool "confirmed revocation closes the question" true
+        (answer Registry.Approve = Registry.Question_obsolete)
+  in
+  let outcome, actor = Registry.await_reviewed ~base_path ~clock ~timeout_sec:1.
+      ~check_reviewer:(Outside.check_reviewer review) registry ~on_registered ~keeper_name
+      ~tool_call_id ~approval_id ~tool_name ~args:(Yojson.Safe.to_string input)
+      ~question:"Run it?" ~because:(Outside.because review) in
+  check int "the prompt was claimed once" 1 !claims;
+  check int "no question remains" 0 (List.length (Registry.pending ~base_path registry));
+  match recovery with
+  | `Answer decision -> check bool "only the later answer counted" true
+      (outcome = Registry.Answered decision && actor = Some reviewer)
+  | `Revoke -> check bool "no approval survived revocation" true
+      (outcome = Registry.Invalidated && actor = None)
 ;;
 
 let test_no_requester kind () =
@@ -315,6 +394,9 @@ let () =
                 ; test_case "observed Slack channel" `Quick (test_no_requester `Observation)
                 ; test_case "Slack grant ended or replaced" `Quick test_slack_sender
                 ; test_case "Discord uses its own admission" `Quick test_discord_sender ]
+    ; "pending", [ test_case "approve after account recovery" `Quick (test_pending_review (`Answer Registry.Approve))
+                 ; test_case "deny after account recovery" `Quick (test_pending_review (`Answer Registry.Deny))
+                 ; test_case "confirm revocation after account recovery" `Quick (test_pending_review `Revoke) ]
     ; "host", [ test_case "Yolo still waits" `Quick test_chat
               ; test_case "writer joins a pending review" `Quick (test_changed_review `Pending)
               ; test_case "writer joins a remembered review" `Quick (test_changed_review `Remembered)

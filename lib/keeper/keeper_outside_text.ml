@@ -7,13 +7,15 @@ module Grant = Authz_types.Slack_guest_grant_id
 module Gate = Keeper_gate
 module Registry = Keeper_tool_approval_registry
 
+type sender_failure = Sender_refused | Accounts_unreadable
+
 (* Session writers describe all text read. Only the sender of this turn's
    Slack request must still hold the admission that opened it. *)
 type sender =
   | Other_channel
   | Without_accounts
   | Observation
-  | Refused
+  | Unverified of sender_failure
   | Manager of Person.t
   | Guest of Grant.t * Person.t option
 
@@ -63,17 +65,19 @@ let read_sender ~keeper ~continuation facts =
      | Guest { grant; linked = false } -> Guest (grant, None)
      | Guest { grant; linked = true } ->
        (match sender_team_id with
-        | None -> Refused
+        | None -> Unverified Sender_refused
         | Some team ->
           match Writer.account_fact facts ~team ~user:user_id with
           | Linked (person, true) -> Guest (grant, Some person)
-          | Linked (_, false) | Not_read | No_grant | Admitted_guest -> Refused)
+          | Not_read -> Unverified Accounts_unreadable
+          | Linked (_, false) | No_grant | Admitted_guest -> Unverified Sender_refused)
      | Links_not_in_force | No_access_environment -> Without_accounts
+     | Zone_uncertain _ -> Unverified Accounts_unreadable
      (* A channel observation wakes the operator without a requesting
         account. The actual authors still count in the session record. *)
      | (Not_linked | Guest_refused _) when sender_team_id = None
           && direct_messages_team_id = None -> Observation
-     | Not_linked | Linked_not_allowed _ | Guest_refused _ | Zone_uncertain _ -> Refused)
+     | Not_linked | Linked_not_allowed _ | Guest_refused _ -> Unverified Sender_refused)
   | Some (Dashboard _ | Telegram _ | Imessage _ | Gate _ | Discord _ | Keeper _ | Unrouted _)
   | None -> Other_channel
 ;;
@@ -83,34 +87,43 @@ let create ~config ~config_root ~(meta : Keeper_meta_contract.keeper_meta)
   let keeper = meta.name in
   let sender =
     match read_sender ~keeper ~continuation (lazy (read_facts ~keeper continuation)) with
-    | (Other_channel | Refused) as source -> source
+    | (Other_channel | Unverified _) as source -> source
     | (Manager _ | Guest _ | Without_accounts | Observation) as source ->
       match Lazy.force chat_writer, source with
       | Allowed expected, Manager person when Person.equal expected person -> source
       | Guest, Guest _
       | (Links_off | No_environment), Without_accounts
       | Refused, Observation -> source
-      | (Allowed _ | Guest | Refused | Not_slack | Links_off | Zone_unreadable | No_environment),
-        (Manager _ | Guest _ | Refused | Other_channel | Without_accounts | Observation) -> Refused
+      | Zone_unreadable, _ -> Unverified Accounts_unreadable
+      | (Allowed _ | Guest | Refused | Not_slack | Links_off | No_environment),
+        (Manager _ | Guest _ | Unverified _ | Other_channel | Without_accounts | Observation) ->
+        Unverified Sender_refused
   in
   { config; config_root; meta; continuation; principal; sender
   ; session_dir = Keeper_tool_entry.session_dir ~config ~meta
   }
 ;;
 
-let sender_current turn facts =
+let check_sender turn facts =
+  let require_same same = if same then Ok () else Error Sender_refused in
   match turn.sender with
-  | Other_channel -> true
-  | Refused -> false
+  | Other_channel -> Ok ()
+  | Unverified reason -> Error reason
   | (Manager _ | Guest _ | Without_accounts | Observation) as original ->
     let current = read_sender ~keeper:turn.meta.name ~continuation:turn.continuation facts in
     match original, current with
-    | Observation, Observation | Without_accounts, Without_accounts -> true
-    | Manager expected, Manager person -> Person.equal expected person
+    | _, Unverified reason -> Error reason
+    | Observation, Observation | Without_accounts, Without_accounts -> Ok ()
+    | Manager expected, Manager person -> require_same (Person.equal expected person)
     | Guest (grant, linked), Guest (now, person) ->
-      Grant.equal grant now && Option.equal Person.equal linked person
-    | (Manager _ | Guest _ | Other_channel | Without_accounts | Observation | Refused),
-      (Manager _ | Guest _ | Other_channel | Without_accounts | Observation | Refused) -> false
+      require_same (Grant.equal grant now && Option.equal Person.equal linked person)
+    | (Manager _ | Guest _ | Other_channel | Without_accounts | Observation | Unverified _),
+      (Manager _ | Guest _ | Other_channel | Without_accounts | Observation) -> Error Sender_refused
+;;
+
+let sender_refusal = function
+  | Accounts_unreadable -> "Slack account records could not be read. The tool did not run."
+  | Sender_refused -> "This Slack request is no longer authorized. The tool did not run."
 ;;
 
 let record turn = Keeper_session_record.record ~session_dir:turn.session_dir
@@ -159,21 +172,21 @@ let check turn ~identity_tool_index ~tool_name ~input =
       | Some _ | None ->
         let writers = record turn in
         let snapshot = lazy (facts turn) in
-        if not (sender_current turn snapshot) then
-          Reject "This Slack request is no longer authorized. The tool did not run."
-        else
-        let facts = Lazy.force snapshot in
-        let fact team user = Writer.account_fact facts ~team ~user in
-        match Law.decide Person.equal String.equal keeper rules writers fact turn.principal kind with
-        | Law.Run -> Run
-        | Law.Ask ->
-          (match writers with
-           | Law.Unrecorded ->
-             Log.Keeper.warn ~keeper_name:keeper
-               "Outside action held. Restore this trace's matching writer record from backup \
-                or start an empty session under a new Keeper name. Existing history was preserved.";
-             Reject "The session record is unavailable. The tool did not run."
-           | Recorded writers -> Ask { turn; tool_name; input; resolve; target; writers; facts })
+        match check_sender turn snapshot with
+        | Error reason -> Reject (sender_refusal reason)
+        | Ok () ->
+          let facts = Lazy.force snapshot in
+          let fact team user = Writer.account_fact facts ~team ~user in
+          match Law.decide Person.equal String.equal keeper rules writers fact turn.principal kind with
+          | Law.Run -> Run
+          | Law.Ask ->
+            (match writers with
+             | Law.Unrecorded ->
+               Log.Keeper.warn ~keeper_name:keeper
+                 "Outside action held. Restore this trace's matching writer record from backup \
+                  or start an empty session under a new Keeper name. Existing history was preserved.";
+               Reject "The session record is unavailable. The tool did not run."
+             | Recorded writers -> Ask { turn; tool_name; input; resolve; target; writers; facts })
 ;;
 
 let because review =
@@ -192,7 +205,7 @@ let because review =
 let private_sender review : Yojson.Safe.t option =
   let person id = `String (Person.to_string id) in
   match review.turn.sender with
-  | Other_channel | Refused | Without_accounts | Observation -> None
+  | Other_channel | Unverified _ | Without_accounts | Observation -> None
   | Manager id -> Some (`Assoc ["manager", person id])
   | Guest (grant, linked) ->
     Some (`Assoc [ "guest", `String (Grant.to_string grant)
@@ -232,16 +245,22 @@ let check_reviewer review reviewer =
   let turn = review.turn in
   let grant = { Law.granted_record = review.writers; granted_principal = turn.principal } in
   let current = record turn in
-  (* A revocation invalidates the question, even if the reviewer still manages this Keeper. *)
+  let applies =
+    Law.grant_applies Person.equal String.equal grant current turn.principal
+    && Target.still_applies review.target (Result.to_option (review.resolve ()))
+  in
+  (* Read both people from one snapshot after the session and target checks. *)
   let snapshot = lazy (facts turn) in
-  if not (Law.grant_applies Person.equal String.equal grant current turn.principal
-          && Target.still_applies review.target (Result.to_option (review.resolve ()))
-          && sender_current turn snapshot)
-  then Registry.Obsolete
-  else if Writer.may_review (Lazy.force snapshot) ~keeper:turn.meta.name ~principal:turn.principal
-            ~record:current reviewer
-  then Registry.Authorized
-  else Registry.Unauthorized
+  match check_sender turn snapshot with
+  (* Neither answer may claim the question while the account store is unreadable. *)
+  | Error Accounts_unreadable -> Registry.Unauthorized
+  | Error Sender_refused -> Registry.Obsolete
+  | Ok () when not applies -> Registry.Obsolete
+  | Ok () ->
+    if Writer.may_review (Lazy.force snapshot) ~keeper:turn.meta.name ~principal:turn.principal
+         ~record:current reviewer
+    then Registry.Authorized
+    else Registry.Unauthorized
 ;;
 
 let accepts review reviewer = check_reviewer review reviewer = Registry.Authorized
@@ -276,25 +295,21 @@ let gate review ?cycle_grant ~causal_context ~on_deferred () =
        | Error _ -> false
        | Ok person -> accepts review (Law.Masc_person person)
   in
-  let decide ?cycle_grant () =
-    if sender_current turn (lazy (facts turn)) then Gate.decide_human ?cycle_grant ~authorize request
-    else Error Gate.Authority_changed
+  let rec decide cycle_grant =
+    match check_sender turn (lazy (facts turn)) with
+    | Error reason -> Agent_core.Hooks.Block (sender_refusal reason)
+    | Ok () ->
+      match cycle_grant, Gate.decide_human ?cycle_grant ~authorize request with
+      | Some _, Error (Gate.Approval_not_applicable | Authority_changed) -> decide None
+      | _, Ok (Gate.Allow _) -> Agent_core.Hooks.Continue
+      | _, Ok (Gate.Deferred { approval_id; _ }) ->
+        on_deferred ~approval_id:(Some approval_id);
+        Agent_core.Hooks.Block "Waiting for human approval. The tool did not run."
+      | _, (Ok (Gate.Unavailable _) | Error Wrong_operation)
+      | None, Error (Approval_not_applicable | Authority_changed) ->
+        Agent_core.Hooks.Block "Human approval could not be verified. The tool did not run."
   in
-  let answer =
-    match cycle_grant with
-    | None -> decide ()
-    | Some cycle_grant ->
-      match decide ~cycle_grant () with
-      | Error (Gate.Approval_not_applicable | Authority_changed) -> decide ()
-      | Error Wrong_operation | Ok _ as result -> result
-  in
-  match answer with
-  | Ok (Gate.Allow _) -> Agent_core.Hooks.Continue
-  | Ok (Gate.Deferred { approval_id; _ }) ->
-    on_deferred ~approval_id:(Some approval_id);
-    Agent_core.Hooks.Block "Waiting for human approval. The tool did not run."
-  | Ok (Gate.Unavailable _) | Error (Wrong_operation | Approval_not_applicable | Authority_changed) ->
-    Agent_core.Hooks.Block "Human approval could not be verified. The tool did not run."
+  decide cycle_grant
 ;;
 
 let before_call turn ~identity_tool_index ~on_review (event : Agent_core.Hooks.hook_event) =

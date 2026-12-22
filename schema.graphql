@@ -1514,17 +1514,12 @@ type EvidenceBoardPost {
   postId: String!
 }
 
-type EvidenceFusionRun {
-  reference: String!
-  runId: String!
-}
-
 type EvidenceNote {
   reference: String!
   text: String!
 }
 
-union EvidenceReference = EvidenceArtifact | EvidenceBoardPost | EvidenceFusionRun | EvidenceNote | EvidenceTask | EvidenceUnresolvable
+union EvidenceReference = EvidenceArtifact | EvidenceBoardPost | EvidenceNote | EvidenceTask | EvidenceUnresolvable
 
 type EvidenceTask {
   reference: String!

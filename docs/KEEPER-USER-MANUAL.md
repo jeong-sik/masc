@@ -1150,7 +1150,7 @@ it is why the board has sub-boards and search rather than one feed.
 Use `keeper_task_release` with the Task ID, a summary of completed and remaining
 work, and the next step. Optional `evidence_refs` retains the sources with that
 handoff: `artifact:<producer-root-relative-path>`, `note:<text>`,
-`board:<post-id>`, `fusion:<run-id>`, `task:<task-id>`, or `check:<run-id>`. The
+`board:<post-id>`, `task:<task-id>`, or `check:<run-id>`. The
 next owner's claim and auto-start
 preserve the outgoing author's handoff and attribution. The recipient can read
 it through `keeper_tasks_list` with `task_ids` and `projection="full"`.

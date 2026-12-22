@@ -1449,7 +1449,6 @@ let goal_measurements config =
                       ... on EvidenceArtifact { reference path }
                       ... on EvidenceNote { reference text }
                       ... on EvidenceBoardPost { reference postId }
-                      ... on EvidenceFusionRun { reference runId }
                       ... on EvidenceTask { reference taskId }
                     }
                   }
@@ -1484,7 +1483,6 @@ let test_goal_measurement_evidence_forms () =
     ; ("goal-note", "note:counted by hand", "EvidenceNote", "text",
        "counted by hand")
     ; ("goal-board", "board:post-17", "EvidenceBoardPost", "postId", "post-17")
-    ; ("goal-fusion", "fusion:run-9", "EvidenceFusionRun", "runId", "run-9")
     ; ("goal-task", "task:task-7", "EvidenceTask", "taskId", "task-7")
     ]
   in

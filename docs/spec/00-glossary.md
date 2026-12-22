@@ -2675,7 +2675,7 @@ status: reference
 : Goal의 선언된 지표(`metric`)를 누가 언제 얼마로 봤는지 남긴 기록 한 건. 값, 증거,
   기록한 사람, 시각, 그 값을 잰 기준의 `criterion_revision`을 함께 적는다.
   Keeper가 `masc_goal_measure`로 남긴다. 증거는 **Evidence Reference**
-  형식(`artifact:`·`note:`·`board:`·`fusion:`)만 받고, 다른 글자는
+  형식(`artifact:`·`note:`·`board:`·`task:`)만 받고, 다른 글자는
   `Invalid_request`로 거절한다.
   - 완료가 아니다: 관측은 Goal phase를 바꾸지 않고 목표 달성을 증명하지도 않는다.
     완료는 **Goal**의 verifier 증명과 사람 확인으로만 정해진다. 그래서 `Completed`·
@@ -3171,12 +3171,12 @@ status: reference
 
 **Evidence Reference (증거 참조)**
 : 관찰·검증·제출·상태 전환에 다는 근거. `evidence_refs` 같은 필드로 나른다.
-  검증 저장소가 읽는 형식은 `artifact:`, `note:`, `board:`, `fusion:`, `task:` 다섯이다.
+  검증 저장소가 읽는 형식은 `artifact:`, `note:`, `board:`, `task:` 넷이다.
   `note:<text>`는 허용된 서술형 근거다. Task 전이에 붙이는 `handoff_context.evidence_refs`는
-  이 다섯과 그룹 검사 실행 `check:` 만 받고, 다른 형식이 하나라도 있으면 전이를 거절한다.
+  이 넷과 그룹 검사 실행 `check:` 만 받고, 다른 형식이 하나라도 있으면 전이를 거절한다.
   제출은 끝난 실행의 `check:` 만 받는다.
   Task 인계 요약과 완료 메모도
-  이 형식으로 바뀌어 붙는다. `note:` 근거는 파일이나 Board 글, Fusion 실행이 실제로
+  이 형식으로 바뀌어 붙는다. `note:` 근거는 파일이나 Board 글이 실제로
   있다는 증명이 아니다. 다른 곳의 `evidence_refs`는 각자 규칙을 따른다.
   → [Workspace_verification_store](../../lib/workspace/workspace_verification_store.ml),
   [Workspace_task_verification](../../lib/workspace/workspace_task_verification.ml),

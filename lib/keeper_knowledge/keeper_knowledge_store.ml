@@ -231,8 +231,10 @@ let every_item = "SELECT id FROM items"
 
 (* The items an answer can depend on: those its question showed, the only
    ones an operation may name, and those that count toward a capacity. The
-   laws get no others, because the time they take for one operation grows
-   with the square of the items they get. *)
+   laws decide the same from these as from the whole store, as
+   [answer_needs_part] in the proof says. They get no others, because the
+   time they take for one operation grows with the square of the items they
+   get. *)
 let items_of_an_answer =
   Printf.sprintf
     {|SELECT value FROM json_each(?)

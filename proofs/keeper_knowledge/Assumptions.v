@@ -35,6 +35,7 @@ Print Assumptions reopen_restores.
 Print Assumptions recall_ignores_unrelated.
 Print Assumptions answer_noninterference.
 Print Assumptions shared_turn_unchanged.
+Print Assumptions answer_needs_part.
 
 Print Assumptions Composition.goal_in_effect.
 Print Assumptions Composition.goal_reopened.

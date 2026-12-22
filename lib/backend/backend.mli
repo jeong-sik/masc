@@ -70,6 +70,10 @@ module FileSystem : sig
 
   val lock_info_to_json : lock_info -> string
   val lock_info_of_json : string -> lock_info option
+  (** Require a single owner and one finite value for each timestamp.
+      Accept numeric strings from older records and ignore extension fields.
+      An invalid record cannot authorize a publication or block recovery. *)
+
   val acquire_lock : t -> key:string -> owner:string -> ttl_seconds:int -> bool result
   val try_acquire_lock : t -> key:string -> owner:string -> ttl_seconds:int -> bool result
   (** One attempt at the fence and lease; [Ok false] means no lease was acquired. *)

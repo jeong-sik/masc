@@ -514,32 +514,22 @@ module FileSystem = struct
     ])
 
   let lock_info_of_json json =
-    let trimmed = String.trim json in
-    if trimmed = "" then
-      None
-    else
-    try
-      let j = Yojson.Safe.from_string trimmed in
-      let parse_float = function
-        | `Float f -> Some f
-        | `Int i -> Some (float_of_int i)
-        | `Intlit s -> float_of_string_opt s
-        | `String s -> float_of_string_opt s
-        | _ -> None
-      in
-      match
-        (Json_util.get_string j "owner",
-         parse_float (Yojson.Safe.Util.member "acquired_at" j),
-         parse_float (Yojson.Safe.Util.member "expires_at" j))
-      with
-      | Some owner, Some acquired_at, Some expires_at ->
-          Some { owner; acquired_at; expires_at }
-      | _ -> None
-    with
-    | Eio.Cancel.Cancelled _ as e -> raise e
-    | e ->
-      Log.Misc.error "parse_lock_info failed: %s" (Printexc.to_string e);
-      None
+    match Yojson.Safe.from_string json with
+    | `Assoc fields ->
+        let timestamp key =
+          match String_assoc.unique key fields with
+          | Some (`Float value) -> Some value
+          | Some (`Int value) -> Some (float_of_int value)
+          | Some (`Intlit value | `String value) -> float_of_string_opt value
+          | Some _ | None -> None
+        in
+        (match String_assoc.unique "owner" fields, timestamp "acquired_at", timestamp "expires_at" with
+         | Some (`String owner), Some acquired_at, Some expires_at
+           when Float.is_finite acquired_at && Float.is_finite expires_at ->
+             Some { owner; acquired_at; expires_at }
+         | _ -> None)
+    | _ -> None
+    | exception Yojson.Json_error _ -> None
 
   (** {2 Lease fence}
 
@@ -630,38 +620,36 @@ module FileSystem = struct
           (File_lock_eio.durable_lock_error_to_string error);
         value
 
-  (* The current record, or [None] when no lease file exists. *)
+  type lease_record = Missing | Malformed | Recorded of lock_info
+
   let read_lease_record t lock_key =
     match get t lock_key with
-    | Ok json -> Ok (Some json)
-    | Error (NotFound _) -> Ok None
-    | Error
-        ((AlreadyExists _ | IOError _ | InvalidKey _) as e) -> Error e
+    | Ok json ->
+        Ok (match lock_info_of_json json with
+            | Some info -> Recorded info
+            | None -> Malformed)
+    | Error (NotFound _) -> Ok Missing
+    | Error ((AlreadyExists _ | IOError _ | InvalidKey _) as e) -> Error e
+
+  (* Expiry permits another acquisition. Until then, a recorded owner
+     can still renew or publish under the fence. *)
+  let blocks_acquisition ~now = function
+    | Recorded info -> info.expires_at >= now
+    | Missing | Malformed -> false
 
   let acquire_lock_in_fence t ~key ~owner ~ttl_seconds =
     let lock_key = Key.lease key in
-      let now = Time_compat.now () in
-      let take () =
-        let* () =
-          set t lock_key
-            (lock_info_to_json
-               { owner; acquired_at = now;
-                 expires_at = now +. float_of_int ttl_seconds })
-        in
-        Ok true
+    let* current = read_lease_record t lock_key in
+    let now = Time_compat.now () in
+    if blocks_acquisition ~now current then Ok false
+    else
+      let* () =
+        set t lock_key
+          (lock_info_to_json
+             { owner; acquired_at = now;
+               expires_at = now +. float_of_int ttl_seconds })
       in
-      let* current = read_lease_record t lock_key in
-      match current with
-      | None -> take ()
-      | Some json -> (
-          match lock_info_of_json json with
-          | Some existing when existing.expires_at >= now -> Ok false
-          | Some _ ->
-              (* Expired: take it over. *)
-              take ()
-          | None ->
-              (* Invalid lock metadata, overwrite to recover *)
-              take ())
+      Ok true
 
   let acquire_lock t ~key ~owner ~ttl_seconds =
     with_lease_fence t ~key (fun () -> acquire_lock_in_fence t ~key ~owner ~ttl_seconds)
@@ -686,12 +674,10 @@ module FileSystem = struct
     with_lease_fence t ~key (fun () ->
       let* current = read_lease_record t lock_key in
       match current with
-      | None -> Ok true  (* Already released *)
-      | Some json -> (
-          match lock_info_of_json json with
-          | Some info when String.equal info.owner owner ->
-              Ok (Result.is_ok (delete t lock_key))
-          | Some _ | None -> Ok false  (* Not owner or invalid *)))
+      | Missing -> Ok true
+      | Recorded info when String.equal info.owner owner ->
+          Ok (Result.is_ok (delete t lock_key))
+      | Recorded _ | Malformed -> Ok false)
 
   let renew_lease t ~lock_key info ~ttl_seconds =
     set t lock_key
@@ -702,26 +688,25 @@ module FileSystem = struct
     let lock_key = Key.lease key in
     with_lease_fence t ~key (fun () ->
       let* current = read_lease_record t lock_key in
-      match Option.bind current lock_info_of_json with
-      | Some info when String.equal info.owner owner ->
+      match current with
+      | Recorded info when String.equal info.owner owner ->
           let* () = renew_lease t ~lock_key info ~ttl_seconds in
           Ok true
-      | Some _ | None -> Ok false)
+      | Recorded _ | Missing | Malformed -> Ok false)
 
   type lease_lost = { holder : string option }
 
   let commit_under_lease t ~key ~owner ~ttl_seconds publish =
     let lock_key = Key.lease key in
     with_lease_fence t ~key (fun () ->
-      let* current = read_lease_record t lock_key in
-      let record = Option.bind current lock_info_of_json in
+      let* record = read_lease_record t lock_key in
       (Atomic.get after_lease_owner_read_hook) ~key;
       match record with
-      | Some info when String.equal info.owner owner ->
+      | Recorded info when String.equal info.owner owner ->
           let* () = renew_lease t ~lock_key info ~ttl_seconds in
           Ok (Ok (publish ()))
-      | Some info -> Ok (Error { holder = Some info.owner })
-      | None -> Ok (Error { holder = None }))
+      | Recorded info -> Ok (Error { holder = Some info.owner })
+      | Missing | Malformed -> Ok (Error { holder = None }))
 
   (* Never create or truncate the input to a transform. The sidecar
      serializes cooperating updates across processes. Publish only after

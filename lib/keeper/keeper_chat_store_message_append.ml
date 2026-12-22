@@ -444,11 +444,11 @@ let confirm_user_row ~base_dir ~keeper_name ~delivery_key ~expected_row_id =
       let index = empty_provenance_index () in
       let* () = add_scanned_provenances index rows.scanned in
       let* accepted = indexed_accepted_user_row index ~delivery_key in
-      match accepted, expected_row_id with
-      | Some (id, _), Some expected when not (String.equal id expected) ->
+      match accepted with
+      | Some (id, _) when not (String.equal id expected_row_id) ->
         Error "accepted connector row changed before confirmation"
-      | Some (id, _), (Some _ | None) -> Ok (Some id)
-      | None, (Some _ | None) -> Ok None
+      | Some (id, _) -> Ok (Some id)
+      | None -> Ok None
     in
     match result with
     | Ok (Some _) -> Fs_compat.Confirm_existing result
@@ -469,16 +469,12 @@ let confirm_user_row ~base_dir ~keeper_name ~delivery_key ~expected_row_id =
   | Unix.Unix_error (error, _, _) -> Error (Unix.error_message error)
 ;;
 
-let confirm_accepted_user_row ~base_dir ~keeper_name ~delivery_key =
-  confirm_user_row ~base_dir ~keeper_name ~delivery_key ~expected_row_id:None
-;;
-
 let confirm_user_append ~base_dir ~keeper_name ~delivery_key = function
   | Appended _ -> Ok ()
   | Already_present { row_id } ->
     let open Result.Syntax in
     let* observed =
-      confirm_user_row ~base_dir ~keeper_name ~delivery_key ~expected_row_id:(Some row_id)
+      confirm_user_row ~base_dir ~keeper_name ~delivery_key ~expected_row_id:row_id
     in
     (match observed with
      | Some _ -> Ok ()

@@ -565,10 +565,10 @@ let reconnecting_the_owner_leaves_old_invitations_closed () =
     let owner =
       get (Authz_slack_link.register_owner t.zone ~person:t.admin_user_id
         ~engine_name:(get (Authz_types.Engine_name.of_string operator_keeper))
-        ~installation_matches:(Fun.const true)
+        ~guard:(fun _ ~at_ms:_ -> Ok ())
         ~draw:(fun () -> "reconnected-owner") (proof "U0ADMIN1"))
     in
-    check bool "the same owner can reauthenticate" true (Option.is_some owner);
+    check bool "the same owner can reauthenticate" true (Result.is_ok owner);
     let zone =
       get (Authz_zone.open_at_start ~changes:None ~now_ms:t.now_ms
         ~log_path:t.log_path ~store_path:t.store_path)

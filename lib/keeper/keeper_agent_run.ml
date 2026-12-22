@@ -1278,7 +1278,7 @@ let run_turn
                answered_ask_inputs
            in
            Result.bind co_inputs (fun co_inputs ->
-             Keeper_approval_input_checkpoint.admit ~co_inputs
+             Keeper_approval_input_checkpoint.admit ~co_inputs ~keeper_name:meta.name
                ~session_dir:session.session_dir ~identity ~message checkpoint
              |> Result.map (fun checkpoint -> Some checkpoint)))
       | _ -> Ok None

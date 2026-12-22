@@ -878,8 +878,13 @@ val require_confirmed_installation : checkpoint_installation ->
     Observer, release-lock, and unwind failures after durable commit remain
     typed [auxiliary] facts beside the exact installed reference; they
     never become install failures or retry signals. An exception before commit
-    is re-raised with its original raw backtrace. *)
+    is re-raised with its original raw backtrace.
+
+    [keeper_name] names the Keeper whose turn goes on from [candidate]. The
+    turn then holds the installed head's messages, so their proof is kept for
+    its next save, as {!save_agent_core_for_keeper} keeps one. *)
 val save_agent_core_if_source :
+  ?keeper_name:string ->
   session_dir:string ->
   expected_source_ref:Keeper_checkpoint_ref.t ->
   boundary:Agent_core.Checkpoint_objects.boundary ->
@@ -891,6 +896,7 @@ val save_agent_core_if_source :
     [Source_changed]; corrupt/unreadable existing bytes are never overwritten.
     Installation and durability semantics match [save_agent_core_if_source]. *)
 val save_agent_core_if_absent :
+  ?keeper_name:string ->
   session_dir:string ->
   boundary:Agent_core.Checkpoint_objects.boundary ->
   Agent_core.Checkpoint.t ->

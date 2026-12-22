@@ -21,7 +21,7 @@ let python_text output =
   | Ok text -> text
   | Error _ -> Yojson.Safe.to_string output
 
-let answer worker name arguments =
+let answer ?id worker name arguments =
   let arguments = Option.value arguments ~default:`Null in
   let answered summary = function
     | Ok output -> text_result ~structured:output ~is_error:false (summary output)
@@ -31,17 +31,19 @@ let answer worker name arguments =
     answered (fun output -> Printf.sprintf "%d rows" (count "rows" output)) (State.observe worker arguments)
   | "lane_act" -> answered status (Ok (State.act worker arguments))
   | "lane_host_requests" ->
-    (match State.host_requests worker arguments with
+    (match State.host_requests ?id worker arguments with
      | Ok requests -> Reply.listing requests
      | Error refusal -> text_result ~is_error:true refusal)
   | "lane_host_result" -> answered python_text (State.host_result worker arguments)
   | _ -> text_result ~is_error:true "unknown tool"
 
 (* The last check of every reply, after the listing filter. *)
-let call worker name arguments =
-  let result = answer worker name arguments in
-  if Reply.bytes result <= State.max_reply_bytes worker then result
+let call_for ?id worker name arguments =
+  let result = answer ?id worker name arguments in
+  if Lane_worker_reply.bytes ?id result <= State.max_reply_bytes worker then result
   else text_result ~is_error:true "the reply exceeds the declared max_reply_bytes; nothing was sent"
+
+let call worker name arguments = call_for worker name arguments
 
 type options = { state_dir : string; manifest : Manifest.t }
 
@@ -55,12 +57,24 @@ let options_of_args = function
   | _ -> Error usage
 
 module Server (T : Mcp_protocol.Transport.S) = struct
-  module Generic = Mcp_protocol_eio.Generic_server.Make (T)
-
   let run worker (manifest : Manifest.t) ~transport =
+    (* Generic_server reads and dispatches one message at a time. The
+       tool context omits the JSON-RPC id. Keep it local to this server
+       invocation and replace it on every read, including notifications. *)
+    let request_id = ref None in
+    let module Framed = struct
+      include T
+      let read transport =
+        let message = T.read transport in
+        request_id := (match message with
+          | Some (Ok (Mcp_protocol.Jsonrpc.Request request)) -> Some request.id
+          | None | Some (Error _ | Ok (Notification _ | Response _ | Error _)) -> None);
+        message
+    end in
+    let module Generic = Mcp_protocol_eio.Generic_server.Make (Framed) in
     let server = List.fold_left (fun server (tool : S.tool) ->
         Generic.add_tool tool (fun _context name arguments ->
-          match call worker name arguments with
+          match call_for ?id:!request_id worker name arguments with
           | result -> Ok result
           | exception (Eio.Cancel.Cancelled _ as cancelled) -> raise cancelled
           | exception exn -> Ok (text_result ~is_error:true (name ^ " raised " ^ Printexc.to_string exn))) server)

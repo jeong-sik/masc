@@ -2,9 +2,9 @@ module S = Mcp_protocol.Mcp_types
 
 (* Generic_client issues integer ids. The sign makes min_int the widest.
    Stdio_transport writes compact JSON followed by a newline. *)
-let bytes result =
+let bytes ?(id = Mcp_protocol.Jsonrpc.Int min_int) result =
   let line = Mcp_protocol.Jsonrpc.make_response_json
-    ~id:(Mcp_protocol.Jsonrpc.Int min_int) ~result:(S.tool_result_to_yojson result) in
+    ~id ~result:(S.tool_result_to_yojson result) in
   String.length (Yojson.Safe.to_string line) + 1
 
 let structured_overhead =

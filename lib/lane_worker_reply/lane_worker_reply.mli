@@ -1,8 +1,9 @@
 (** MCP reply limits shared by the Lane host and stdio workers. *)
 
-val bytes : Mcp_protocol.Mcp_types.tool_result -> int
-(** Size of the SDK's JSON-RPC reply, including its newline, with the
-    widest integer id the host can send. *)
+val bytes : ?id:Mcp_protocol.Jsonrpc.id -> Mcp_protocol.Mcp_types.tool_result -> int
+(** Size of the SDK's JSON-RPC reply with this request id, including
+    its newline. Without [id], reserve the widest integer id the host
+    can send, for example before recording a request for a future call. *)
 
 val structured_payload_limit : max_reply_bytes:int -> int
 (** Space for the encoded structured content of a successful result with

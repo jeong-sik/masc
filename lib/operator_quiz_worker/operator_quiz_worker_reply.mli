@@ -10,7 +10,7 @@ val text_result :
 
 val listing : Yojson.Safe.t list -> Mcp_protocol.Mcp_types.tool_result
 (** The answer of [lane_host_requests] for these requests:
-    [{"requests": [...]}] with the text ["<n> host requests"]. *)
+    [{"requests": [...]}] with the text ["Pending (<n>)"]. *)
 
 val bytes : Mcp_protocol.Mcp_types.tool_result -> int
 (** The shared bound on a Lane worker's JSON-RPC reply line. *)
@@ -18,6 +18,9 @@ val bytes : Mcp_protocol.Mcp_types.tool_result -> int
 val listing_bytes : Yojson.Safe.t -> int
 (** Bytes needed to list this request on its own. *)
 
-val select : max_reply_bytes:int -> Yojson.Safe.t list -> Yojson.Safe.t list
+val select : ?id:Mcp_protocol.Jsonrpc.id -> max_reply_bytes:int -> Yojson.Safe.t list -> Yojson.Safe.t list
 (** Keep each request that fits alongside the preceding selections.
-    A skipped request does not prevent a smaller one from being listed. *)
+    Use the actual wire [id] when known, otherwise reserve the widest
+    integer id. Only include requests that are eligible on their own
+    under the same bound used by the log. A skipped request does not
+    block a smaller one. *)

@@ -177,10 +177,10 @@ let act worker args =
     Addon_records.Writes.observe ~fsync:worker.fsync (fun writes -> dispatch writes worker args) in
   Lane_action_wire.worker_answer transfer ~result ~output
 
-let host_requests worker args =
+let host_requests ?id worker args =
   let* _ = exact (as_loaded args) [] "lane_host_requests arguments" in
   let* listing = Result.map_error reason (Flow.listing worker.flow) in
-  let listed = Reply.select ~max_reply_bytes:worker.max_reply_bytes listing in
+  let listed = Reply.select ?id ~max_reply_bytes:worker.max_reply_bytes listing in
   match listing, listed with
   | _ :: _, [] -> Error "pending host requests cannot fit individually in max_reply_bytes"
   | [], _ | _ :: _, _ :: _ -> Ok listed

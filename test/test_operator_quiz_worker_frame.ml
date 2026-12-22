@@ -53,10 +53,12 @@ let a_request_that_does_not_fit_with_the_ones_before_is_skipped_not_a_stop state
     (List.map (fun ask -> str (get "prompt" (one "question" (items (get "questions" ask))))) listed);
   Alcotest.(check bool) "fits" true (Worker.Reply.bytes (Worker.Reply.listing listed) <= frame)
 
-let wire_bytes ?(id = 2) result =
-  let line = Mcp_protocol.Jsonrpc.make_response_json ~id:(Mcp_protocol.Jsonrpc.Int id)
+let response_bytes id result =
+  let line = Mcp_protocol.Jsonrpc.make_response_json ~id
     ~result:(S.tool_result_to_yojson result) in
   String.length (Yojson.Safe.to_string line ^ "\n")
+
+let wire_bytes ?(id = 2) result = response_bytes (Mcp_protocol.Jsonrpc.Int id) result
 
 let listing_size requests = wire_bytes ~id:min_int (Worker.Reply.listing requests)
 
@@ -157,6 +159,55 @@ let too_small_for_any_pending_request state =
   Alcotest.(check bool) "the exact frame still lists the read" true
     (Yojson.Safe.equal pending (one "pending after reopening" listed))
 
+let reopened_listing_uses_the_actual_id state =
+  let module Memory = Mcp_protocol_eio.Memory_transport in
+  let module J = Mcp_protocol.Jsonrpc in
+  let module Server = Worker.Server (Memory) in
+  let original = start state in
+  ignore (observe original);
+  ignore (compose original "pending");
+  let pending = one "stored request" (requests original) in
+  let listing = Worker.Reply.listing [pending] in
+  (* The former worker budgeted a 16-digit id. A pending request at that
+     boundary still fits a short host id after an upgrade. *)
+  let frame = former_listing_size [pending] in
+  Alcotest.(check bool) "admissible again without a wire id" true
+    (Worker.Reply.listing_bytes pending <= frame);
+  let count = frame - response_bytes (J.String "") listing in
+  let reopened = start ~max_reply_bytes:frame state in
+  let too_small = Worker.Reply.listing_bytes pending - 1 in
+  Alcotest.(check bool) "a short id cannot revive an inadmissible request" true
+    (Result.is_error (State.host_requests ~id:(J.Int 1)
+      (start ~max_reply_bytes:too_small state) (`Assoc [])));
+  let params = `Assoc ["name", `String "lane_host_requests"; "arguments", `Assoc []] in
+  Eio_main.run @@ fun _ ->
+  let client, server = Memory.create_pair () in
+  let check id fits =
+    (match Memory.write client (J.make_request ~id ~method_:"tools/call" ~params ()) with
+     | Ok () -> ()
+     | Error problem -> Alcotest.fail problem);
+    match Memory.read client with
+    | Some (Ok (J.Response response as message)) ->
+        Alcotest.(check bool) "reply to this request" true (response.id = id);
+        let bytes = String.length (Yojson.Safe.to_string (J.message_to_yojson message)) + 1 in
+        Alcotest.(check bool) "actual wire frame" true (bytes <= frame);
+        let result = match S.tool_result_of_yojson response.result with
+          | Ok result -> result
+          | Error problem -> Alcotest.fail problem in
+        Alcotest.(check (option bool)) "error flag" (Some (not fits)) result.is_error;
+        if fits then Alcotest.(check bool) "stored request survives" true
+          (Option.equal Yojson.Safe.equal listing.structured_content result.structured_content)
+    | Some (Ok _ | Error _) | None -> Alcotest.fail "missing listing response" in
+  Eio.Fiber.both
+    (fun () -> Server.run reopened (manifest ~max_reply_bytes:frame ()) ~transport:server)
+    (fun () -> Fun.protect ~finally:(fun () -> Memory.close client) (fun () ->
+       check (J.Int 1) true;
+       check (J.Int min_int) true;
+       check (J.String (String.make count 'a')) true;
+       check (J.String (String.make (count + 1) 'a')) false;
+       check (J.String (String.make count '\n')) false;
+       check (J.Int 2) true))
+
 let () =
   let case name test = Alcotest.test_case name `Quick (with_dir test) in
   Alcotest.run "operator_quiz_worker_frame" [
@@ -167,6 +218,7 @@ let () =
       case "a request that does not fit is skipped, not a stop"
         a_request_that_does_not_fit_with_the_ones_before_is_skipped_not_a_stop;
       case "DEL characters near the frame" del_characters_near_the_frame_are_listed_within_it_or_recorded_as_too_large;
+      case "a reopened listing uses each wire id" reopened_listing_uses_the_actual_id;
       case "no pending request fits" too_small_for_any_pending_request;
       case "a reply over the frame is an error" a_reply_over_the_frame_is_replaced_by_an_error_that_says_nothing_was_sent;
     ];

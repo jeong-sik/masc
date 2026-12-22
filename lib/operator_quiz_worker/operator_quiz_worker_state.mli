@@ -38,14 +38,12 @@ val act : t -> Yojson.Safe.t -> Yojson.Safe.t
     an export whose observation cannot be read is [failed_before_effect],
     as it was in the Python worker. *)
 
-val host_requests : t -> Yojson.Safe.t -> (Yojson.Safe.t list, string) result
-(** [lane_host_requests]: the requests to list, each one kept when the
-    reply line that lists it with those before it
-    ([Operator_quiz_worker_reply.bytes]) fits the frame. A request that
-    does not fit is left for a later listing, not a stop. The flow's own
-    frame check, which ends a request that cannot fit even alone, measures
-    the same line. A nonempty backlog in which no request fits alone
-    is reported as an error so it cannot pass for an empty listing. *)
+val host_requests :
+  ?id:Mcp_protocol.Jsonrpc.id -> t -> Yojson.Safe.t -> (Yojson.Safe.t list, string) result
+(** Keep the requests that fit with those already selected. Measure the
+    current reply with the actual [id] when available. A nonempty backlog
+    in which none fits is an error. Before storing a new request the
+    flow reserves space for any future integer id. *)
 
 val host_result : t -> Yojson.Safe.t -> (Yojson.Safe.t, string) result
 (** [lane_host_result]: [{"accepted": bool}]. A result this package cannot

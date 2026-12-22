@@ -201,6 +201,22 @@ let as_voice = "as_voice_message", `Bool true
 
 let error_text (_, json) = Yojson.Safe.Util.(json |> member "error" |> to_string)
 
+let file_receipts ~base_path =
+  let readers = Option.to_list (External_activity.keeper keeper) in
+  match External_activity.page ~base_path ~readers ~before:None with
+  | Error _ -> fail "operator reply activity is unavailable"
+  | Ok page ->
+    let open Yojson.Safe.Util in
+    page |> member "entries" |> to_list |> List.concat_map (fun row ->
+      row |> member "uploads" |> to_list |> List.map (fun group ->
+        let state = member "state" group |> to_string in
+        check bool "operator post and files share the same result" true
+          (member "state" row = `String state);
+        check bool "the whole single request is required" true (member "required" group = `Bool true);
+        state, member "count" group |> to_int,
+        (member "remote_ids" group |> function `Null -> [] | ids -> ids |> to_list |> List.map to_string)))
+;;
+
 let test_files_reply () =
   with_root (fun root ->
     let stored = store_png ~base_path:root () in
@@ -243,7 +259,21 @@ let test_files_reply () =
       check string "replayed without the file" "delivered"
         (submit_json ~sw ~root ~send body |> state 200));
     check (list (pair string (list string))) "one send, with the file"
-      [ "", [ "cat.png" ] ] !sent)
+      [ "", [ "cat.png" ] ] !sent;
+    check (list (triple string int (list string))) "one confirmation even after replay"
+      ["confirmed", 1, ["330"]] (file_receipts ~base_path:root));
+  List.iter (fun (failure, expected) ->
+    with_root (fun root ->
+      let send ~channel_id:_ ~message_id:_ ~content:_ ~attachments:_ = Error failure in
+      let first = store_png ~base_path:root () in
+      let second = store_png ~base_path:root ~bytes:(tiny_png ^ "another") () in
+      let body = reply_with [text_field "content" ""; attachment_ids [first.id; second.id]] in
+      Eio.Switch.run (fun sw -> check_status 202 (submit_json ~sw ~root ~send body));
+      check (list (triple string int (list string))) "no invented remote id"
+        [expected, 2, []] (file_receipts ~base_path:root)))
+    [Discord_rest_client.Delivery_withdrawn, "not_sent";
+     Discord_rest_client.Delivery_unverified, "not_sent";
+     Discord_rest_client.Network "lost response", "unconfirmed"]
 
 let test_operator_filename_redaction () =
   with_root (fun root ->

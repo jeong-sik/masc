@@ -758,11 +758,11 @@ let send_question ~authorize ?clock ~channel_id ?reply_to_message_id question =
     |> Result.map_error (fun error -> Rest_error error)
 ;;
 
-let send_document ~authorize ?clock document =
+let send_document ?on_file_post ~authorize ?clock document =
   match bot_token_opt () with
   | None -> Error Missing_token
   | Some token ->
-    Discord_rest_client.post_document ~authorize:(check_post token authorize) ?clock ~token document
+    Discord_rest_client.post_document ?on_post:on_file_post ~authorize:(check_post token authorize) ?clock ~token document
     |> Result.map_error (fun error -> Rest_error error)
 ;;
 
@@ -823,7 +823,7 @@ let preflight_files ~content ?reply_to_message_id ~mention_user_ids ~files () =
   |> Result.map snd
 ;;
 
-let send_files ~authorize ?clock ~channel_id ~content ?reply_to_message_id
+let send_files ?on_file_post ~authorize ?clock ~channel_id ~content ?reply_to_message_id
     ?(mention_user_ids = []) ?(on_posted = ignore) ~files () =
   let module R = Discord_rest_client in
   match bot_token_opt () with
@@ -838,7 +838,7 @@ let send_files ~authorize ?clock ~channel_id ~content ?reply_to_message_id
     | Ok (prior, request) ->
       let rec send posted = function
         | [] ->
-          R.post_document ~authorize:(check_post token authorize) ?clock ~token request
+          R.post_document ?on_post:on_file_post ~authorize:(check_post token authorize) ?clock ~token request
           |> Result.map_error (fun e -> after_posted posted (Rest_error e))
         | message :: rest ->
           (match rest_chunk ~authorize ?clock ~token ~channel_id
@@ -888,7 +888,7 @@ let post_text_then_voice ~on_posted ~send_text ~send_voice chunks =
      | Error error, Some text_message_id ->
        Error (Voice_failed_after_text { text_message_id; error }))
 
-let send_voice_message ~authorize ?clock ~channel_id ~content ?reply_to_message_id
+let send_voice_message ?on_file_post ~authorize ?clock ~channel_id ~content ?reply_to_message_id
     ?(mention_user_ids = []) ?(on_posted = ignore) ~clip () =
   match bot_token_opt () with
   | None -> Error (Send_failed Missing_token)
@@ -910,7 +910,7 @@ let send_voice_message ~authorize ?clock ~channel_id ~content ?reply_to_message_
           ?reply_to_message_id:(if first then reply_to_message_id else None) message
       in
       let send_voice () =
-        R.post_document ~authorize:(check_post token authorize) ?clock ~token request
+        R.post_document ?on_post:on_file_post ~authorize:(check_post token authorize) ?clock ~token request
         |> Result.map_error (fun e -> Rest_error e)
       in
       post_text_then_voice ~on_posted ~send_text ~send_voice chunks

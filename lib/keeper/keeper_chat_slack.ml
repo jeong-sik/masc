@@ -612,11 +612,11 @@ let send_message ~on_post ?authorize ?clock ?timeout_sec ?thread_ts ~token ~chan
     ~token ~channel ~content ~blocks:[] ()
   |> Result.map ignore
 
-let post_message_with_blocks_ts ?authorize ?wait ?clock
+let post_message_with_blocks_ts ?on_post ?authorize ?wait ?clock
     ?(timeout_sec = Masc_http_client.default_request_timeout_sec)
     ?thread_ts ~token ~channel ~content ~blocks () =
   let body_json = build_message_body ~channel ~content ~blocks ?thread_ts () in
-  match Slack_rest_client.post_message_body ?authorize ?wait ?clock ~timeout_sec ~token body_json with
+  match Slack_rest_client.post_message_body ?on_post ?authorize ?wait ?clock ~timeout_sec ~token body_json with
   | Ok (Some ts) -> Ok ts
   | Ok None ->
       Log.Keeper.warn "keeper_chat_slack: approval prompt ok=true missing ts";

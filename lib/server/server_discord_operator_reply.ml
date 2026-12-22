@@ -26,6 +26,7 @@ type sent = {
   operator : Authz_types.User_id.t option;
   content : string;
   blocks : Keeper_chat_blocks.chat_block list option;
+  uploads : string Connector_laws.upload_status -> Connector_upload.t list;
 }
 
 type refusal = Binding_changed | Discord_unconfigured | Local_request_refused | Discord_rejected
@@ -408,7 +409,11 @@ let dispatch ~sw ~root ~base_path ~path ~operation_id ~guild_id ~place ~sent adm
         | Refused _ -> None, Not_sent
         | Unknown -> None, Unconfirmed
       in
-      notify ?source (External_activity.Reply result);
+      let uploads = sent.uploads (match outcome with
+        | Delivered id -> Connector_laws.Shared id
+        | Refused _ -> Unshared
+        | Unknown -> Share_unknown) in
+      notify ?source ~uploads (External_activity.Reply result);
       match settle ~root ~path worker outcome with
       | Ok () -> ()
       | Error _ -> Log.Server.warn "Discord operator reply terminal receipt unavailable"
@@ -480,12 +485,14 @@ let send_response ~sw ~root ~base_path ~actor ~operator ~resolve_origin ~is_curr
            if String_util.utf8_length content > Discord_rest_client.message_content_limit
            then request.content, attachments else content, files
          in
+         let files = Option.fold ~none:[] ~some:sent_file_blocks wire_attachments in
          let sent =
            { operator; content = request.content
+           ; uploads = Connector_upload.discord_reports ~required:true ~files
            ; blocks =
                Keeper_chat_blocks.with_sent_files
                  ~attachment_ids:(Keeper_post_uploads.discord_ids request.files) request.content
-                 (Option.fold ~none:[] ~some:sent_file_blocks wire_attachments) }
+                 files }
          in
          let admission =
            { actor; keeper_name = request.keeper_name; chat_id = request.chat_id

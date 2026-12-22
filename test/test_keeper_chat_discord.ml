@@ -995,7 +995,7 @@ let test_failed_turn_accounts_for_held_posts () =
         ~send_message:(fun ~content:_ -> fail "no audio or second notice")
         ~send_embed:(fun ~reply_to_message_id:_ _ -> fail "no failed-attempt embeds")
         ([ reply_started; reply_text "draft " ] @ held_posts
-         @ [ Masc.Keeper_chat_events.Event_error { message = "private provider detail" } ])
+         @ [ Masc.Keeper_chat_events.event_error "private provider detail" ])
     in
     check (list string) "only the draft and public error edit"
       [ "draft "; "Keeper error: The Keeper turn failed." ] (List.rev !calls);

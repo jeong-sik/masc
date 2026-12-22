@@ -12,6 +12,7 @@ type pass = { target : int; remaining : int }
 val pass : t -> pass option
 
 val empty : t
+val equal : t -> t -> bool
 val is_empty : t -> bool
 val path : directory:string -> string
 val load : directory:string -> (t, string) result
@@ -34,11 +35,6 @@ val observe : sources:source list -> contract:string -> t -> observation
     it is always [Current {source_ids = []; text = ""}], where empty text means
     there is no workspace evidence to summarize, not a failed model response.
     The caller resolves the effective template and passes [contract ~template]. *)
-
-val needs_refresh : sources:source list -> contract:string -> t -> bool
-(** False for empty evidence or an identical published source/contract set.
-    The worker may skip provider admission entirely in that case, but must
-    still call [prepare] to persist any obsolete-pass cleanup. *)
 
 type batch
 val input : batch -> Yojson.Safe.t
@@ -86,11 +82,16 @@ val prepare
     Model input contains only [previous_summary] and selected [entries].
     Prepares all remaining entries without estimating provider capacity.
     Sources must have unique, nonblank ids and nonblank text. Call before
-    provider admission, even when [needs_refresh] is false. [Unchanged] needs
-    no write or model work. [Cleanup state] must be saved without model work:
-    it discards an obsolete pass while retaining the current publication, or
-    clears all state when all sources disappear. Only [Prepared batch] renders
-    model input and needs inference. *)
+    provider admission. [Unchanged] needs no write or model work.
+    [Cleanup state] must be saved without model work: it discards an obsolete
+    pass while retaining the current publication, or clears all state when all
+    sources disappear. Only [Prepared batch] renders model input and needs
+    inference.
+
+    Every entry is encoded and hashed, and a shared ledger holds thousands.
+    [prepare ~sources ~contract ~render] does that once, whatever state the
+    function it gives is applied to. Applying it compares the keys and renders
+    the request; for a pass under way it also hashes the entries left. *)
 
 val narrow
   : render:(Yojson.Safe.t -> (string, string) result)

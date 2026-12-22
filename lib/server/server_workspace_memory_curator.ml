@@ -13,7 +13,20 @@ module Outcome = Exact_lane_slot_outcome
 module Visit = Exact_lane_slot_visit
 open Result.Syntax
 
+(* Writes, short file calls, and the read of every Keeper's Memory files, which
+   is hundreds of them: from a pool worker each would be handed back to a
+   system thread. A system thread runs them to their end, also when the pass is
+   cancelled. *)
 let io work = Systhread_host.run ~label:"workspace-curator-io" work
+
+(* Work that parses the whole shared ledger, compares it or renders its
+   entries. The ledger holds thousands of them: on the caller's fiber this kept
+   the server's own domain from every request, for 3.6 s by the clock in one
+   pass (2026-12-22, load average about 700), and under {!io} it keeps the
+   domain that all other file calls share. A cancelled pass drops it, so it
+   must not write. *)
+let compute work =
+  Domain_pool_ref.submit_cpu_or_inline ~name:"workspace-curator-compute" work
 let raw_excerpt = Keeper_exact_flow_detail.raw_response_excerpt
 
 type no_callback_error = |
@@ -517,14 +530,13 @@ type briefing_end =
   | Briefing_failed of string  (* masc's own failure. The text is shown only. *)
 
 let run_reconciliation ~base_path =
-  let* context, initial_ledger =
-    io (fun () ->
-      let* context = Context.collect ~base_path in
-      let* ledger = Ledger.load ~base_path in
-      Ok (context, ledger))
-  in
+  let* context = io (fun () -> Context.collect ~base_path) in
   let keepers = Context.keepers context in
-  let initial_detailed = Ledger.reconcile_detailed initial_ledger keepers in
+  let* initial_detailed =
+    compute (fun () ->
+      let* ledger = Ledger.load ~base_path in
+      Ok (Ledger.reconcile_detailed ledger keepers))
+  in
   if initial_detailed.reconciliation.vanished = [] then
     Ok (context, initial_detailed.reconciliation)
   else
@@ -838,6 +850,7 @@ let brief ~base_path ~(owner : owner) ~epoch ~woken_by ~directory ~render
     (lane : resolved_lane_execution) prepared =
   let slots = Slots.of_resolved_lane lane.resolved in
   let ids = List.map Slots.id slots in
+  let keys = Briefing.selected_keys prepared in
   let generation, first =
     Stdlib.Mutex.protect owner.mutex (fun () ->
       let generation = { Narrowing.lane = lane.generation; requests = owner.requests } in
@@ -849,7 +862,7 @@ let brief ~base_path ~(owner : owner) ~epoch ~woken_by ~directory ~render
             ~generation
             ~slots:ids
             ~wake:woken_by
-            ~keys:(Briefing.selected_keys prepared)
+            ~keys
         in
         owner.briefing <- memory;
         generation, Some first))
@@ -908,7 +921,7 @@ let brief ~base_path ~(owner : owner) ~epoch ~woken_by ~directory ~render
          (match decide (Briefing.selected_keys batch) said with
           | Error err -> Briefing_failed (Briefing_narrowing.error_to_string err)
           | Ok Briefing_narrowing.Narrow ->
-            (match Briefing.narrow ~render batch with
+            (match compute (fun () -> Briefing.narrow ~render batch) with
              | Error detail -> Briefing_failed detail
              | Ok (Some half) -> ask half ids
              | Ok None -> Briefing_failed "the briefing narrowed a request of one entry")
@@ -926,7 +939,7 @@ let brief ~base_path ~(owner : owner) ~epoch ~woken_by ~directory ~render
   | Some Briefing_narrowing.Stand -> Briefing_stands
   | Some Briefing_narrowing.Wait -> Briefing_waits
   | Some (Briefing_narrowing.Ask { count; slots = asked }) ->
-    (match Briefing.select ~render prepared ~count with
+    (match compute (fun () -> Briefing.select ~render prepared ~count) with
      | Error detail -> Briefing_failed detail
      | Ok batch -> ask batch asked)
 ;;
@@ -934,71 +947,73 @@ let brief ~base_path ~(owner : owner) ~epoch ~woken_by ~directory ~render
 let run_briefing ~base_path ~(owner : owner) ~woken_by =
   let epoch = Stdlib.Mutex.protect owner.mutex (fun () -> owner.epoch) in
   let directory = Ledger.directory ~base_path in
+  let resolution = Prompt_registry.resolve_prompt Prompt_names.workspace_memory_briefing in
+  let contract = Briefing.contract ~template:resolution.effective in
+  let render input =
+    Prompt_registry.render_resolved_prompt_template
+      Prompt_names.workspace_memory_briefing
+      resolution
+      [ "workspace_memory_briefing", Yojson.Safe.to_string input ]
+  in
+  (* No pass is left to read, so no request waits: one that comes back in a
+     later pass is asked again. *)
+  let no_pass () =
+    Stdlib.Mutex.protect owner.mutex (fun () ->
+      if current_epoch owner epoch then owner.briefing <- Briefing_narrowing.forget owner.briefing)
+  in
   match
-    io (fun () ->
+    compute (fun () ->
       let* ledger = Ledger.load ~base_path in
-      let* state = Briefing.load ~directory in
-      Ok (ledger, state))
+      let* read = Briefing.load ~directory in
+      let prepare = Briefing.prepare ~sources:(Ledger.briefing_sources ledger) ~contract ~render in
+      let* preparation = prepare read in
+      Ok (read, preparation, prepare))
   with
   | Error detail -> Briefing_failed detail
-  | Ok (ledger, state) ->
-    let sources = Ledger.briefing_sources ledger in
-    let resolution = Prompt_registry.resolve_prompt Prompt_names.workspace_memory_briefing in
-    let contract = Briefing.contract ~template:resolution.effective in
-    let render input =
-      Prompt_registry.render_resolved_prompt_template
-        Prompt_names.workspace_memory_briefing
-        resolution
-        [ "workspace_memory_briefing", Yojson.Safe.to_string input ]
-    in
-    (* No pass is left to read, so no request waits: one that comes back in a
-       later pass is asked again. *)
-    let no_pass () =
-      Stdlib.Mutex.protect owner.mutex (fun () ->
-        if current_epoch owner epoch then owner.briefing <- Briefing_narrowing.forget owner.briefing)
-    in
-    (match Briefing.prepare ~sources ~contract ~render state with
-     | Error detail -> Briefing_failed detail
-     | Ok Briefing.Unchanged ->
-       no_pass ();
-       Briefing_idle
-     | Ok (Briefing.Cleanup _ | Briefing.Prepared _) ->
-       let step = ref None in
-       (match
-          publish_if_current owner ~epoch (fun () ->
-            io (fun () ->
-              Briefing.update ~directory (fun current ->
-                let* prep = Briefing.prepare ~sources ~contract ~render current in
-                step := Some prep;
-                match prep with
-                | Briefing.Unchanged -> Ok current
-                | Briefing.Cleanup cleaned -> Ok cleaned
-                | Briefing.Prepared batch -> Ok (Briefing.prepared_state batch))))
-        with
-        | None -> Briefing_idle
-        | Some (Error detail) -> Briefing_failed detail
-        | Some (Ok _) ->
-          (match !step with
-           | None | Some Briefing.Unchanged ->
-             no_pass ();
+  | Ok (_, Briefing.Unchanged, _) ->
+    no_pass ();
+    Briefing_idle
+  | Ok (read, ((Briefing.Cleanup _ | Briefing.Prepared _) as preparation), prepare) ->
+    let step = ref None in
+    (match
+       publish_if_current owner ~epoch (fun () ->
+         io (fun () ->
+           Briefing.update ~directory (fun current ->
+             (* This owner writes the state, so it is nearly always the one read
+                above, whose request is made. *)
+             let* prep =
+               if Briefing.equal current read then Ok preparation else prepare current
+             in
+             step := Some prep;
+             match prep with
+             | Briefing.Unchanged -> Ok current
+             | Briefing.Cleanup cleaned -> Ok cleaned
+             | Briefing.Prepared batch -> Ok (Briefing.prepared_state batch))))
+     with
+     | None -> Briefing_idle
+     | Some (Error detail) -> Briefing_failed detail
+     | Some (Ok _) ->
+       (match !step with
+        | None | Some Briefing.Unchanged ->
+          no_pass ();
+          Briefing_idle
+        | Some (Briefing.Cleanup _) ->
+          no_pass ();
+          Mcp_server_eio_resource.notify_world_memory_updated ();
+          Briefing_moved
+        | Some (Briefing.Prepared batch) ->
+          (match resolve_lane_execution () with
+           | Lane_unready (Replacement_in_progress as standing) ->
+             Log.Server.debug
+               "workspace curator briefing deferred: %s"
+               (lane_standing_to_string standing);
+             Briefing_waits
+           | Lane_unready ((Not_published _ | Not_resolved _) as standing) ->
+             Log.Server.debug
+               "workspace curator briefing lane unavailable: %s"
+               (lane_standing_to_string standing);
              Briefing_idle
-           | Some (Briefing.Cleanup _) ->
-             no_pass ();
-             Mcp_server_eio_resource.notify_world_memory_updated ();
-             Briefing_moved
-           | Some (Briefing.Prepared batch) ->
-             (match resolve_lane_execution () with
-              | Lane_unready (Replacement_in_progress as standing) ->
-                Log.Server.debug
-                  "workspace curator briefing deferred: %s"
-                  (lane_standing_to_string standing);
-                Briefing_waits
-              | Lane_unready ((Not_published _ | Not_resolved _) as standing) ->
-                Log.Server.debug
-                  "workspace curator briefing lane unavailable: %s"
-                  (lane_standing_to_string standing);
-                Briefing_idle
-              | Lane_ready lane -> brief ~base_path ~owner ~epoch ~woken_by ~directory ~render lane batch))))
+           | Lane_ready lane -> brief ~base_path ~owner ~epoch ~woken_by ~directory ~render lane batch)))
 ;;
 
 (* One pass: classification, then the briefing. Gives whether the briefing

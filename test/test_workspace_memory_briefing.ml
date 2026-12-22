@@ -39,8 +39,6 @@ let test_shared_summary_reuse () =
   (* Different Keepers get the same complete publication, in either source order. *)
   List.iter (fun sources ->
     expect_current sources state "Report complete; deployment date remains disputed.";
-    Alcotest.(check bool) "provider admission is unnecessary" false
-      (B.needs_refresh ~sources ~contract:fixture_contract state);
     let result = B.prepare ~sources ~contract:fixture_contract
       ~render:(fun _ -> Alcotest.fail "current briefing was rendered") state in
     match get result with B.Unchanged -> () | B.Cleanup _ | B.Prepared _ -> Alcotest.fail "current briefing performed work")
@@ -77,8 +75,6 @@ let test_changed_contract_is_stale_before_or_after_failed_refresh () =
   (* The new prompt is already effective, even if provider admission has not
      occurred and there is no building state or model result yet. *)
   expect_stale ~contract:revised_contract sources published "Previous briefing";
-  Alcotest.(check bool) "changed template requires refresh" true
-    (B.needs_refresh ~sources ~contract:revised_contract published);
   (match B.prepare ~sources ~contract:revised_contract
       ~render:(fun _ -> Error "template could not render") published with
    | Error _ -> () | Ok _ -> Alcotest.fail "failed rendering became a prepared refresh");
@@ -149,8 +145,7 @@ let test_no_refresh_discards_obsolete_pass () = with_directory (fun directory ->
   List.iter (fun state ->
     get (B.save ~directory state);
     let restored = get (B.load ~directory) in
-    Alcotest.(check bool) "A still has a complete publication" false
-      (B.needs_refresh ~sources:[a] ~contract:fixture_contract restored);
+    expect_current [a] restored "A";
     let cleaned = match get (B.prepare ~sources:[a] ~contract:fixture_contract
         ~render:(fun _ -> Alcotest.fail "cleanup rendered model input") restored) with
       | B.Cleanup state -> state

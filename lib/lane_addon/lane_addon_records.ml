@@ -304,8 +304,8 @@ let rec commit_records = function
 let commits_per_process = 100
 
 (* Each commit with its record, read [commits_per_process] at a time as the
-   page asks for them. Commits whose output is more than one capture keeps are
-   read again half as many at a time. *)
+   page asks for them. When their output is more than one capture keeps, they
+   are read again half as many at a time, and so are the commits after them. *)
 let commit_items ~cwd shas =
   let rec from ~count = function
     | [] -> Seq.empty
@@ -323,7 +323,7 @@ let commit_items ~cwd shas =
             | Ok records ->
               Seq.append
                 (Seq.map (fun (sha, json) -> sha, Ok (Some json)) (List.to_seq records))
-                (from ~count:commits_per_process (List.drop count shas))
+                (from ~count (List.drop count shas))
                 ()))
   in
   from ~count:commits_per_process shas

@@ -1664,6 +1664,31 @@ let test_a_repository_is_read_by_first_parent_commits () =
     let after = member "records" (result_of "g2" worker) |> Yojson.Safe.Util.to_list |> List.map (text "subject") in
     check (list string) "a cursor reads only later commits" [ "add code"; "add the second fragment" ] after)
 
+(* One git process answers many commits, so each shape of commit has to end
+   where the next one begins. *)
+let test_commits_of_every_shape_keep_their_fields () =
+  with_installation ~declaration:repository_granted (fun clock _config worker _ root ->
+    let _first, _second, third = repository root in
+    let dir = Filename.concat root "repos/masc" in
+    let odd = "\nodd name.md" in
+    ignore (git dir [ "commit"; "-q"; "--allow-empty"; "-m"; "change nothing" ]);
+    ignore (git dir [ "merge"; "-q"; "--no-ff"; "-m"; "merge side\n\nwith a body"; "side" ]);
+    write (Filename.concat dir odd) "odd\n";
+    write (Filename.concat dir "plain.md") "plain\n";
+    ignore (git dir [ "add"; "--"; odd; "plain.md" ]);
+    ignore (git dir [ "commit"; "-q"; "-m"; "add two files" ]);
+    worker.listing := [ read ~after:third "s1" "masc-repo" ];
+    publish_lane_change ();
+    await clock (fun () -> delivered "s1" worker);
+    let shape record =
+      ( text "subject" record, text "body" record
+      , member "paths" record |> Yojson.Safe.Util.to_list |> List.map Yojson.Safe.Util.to_string ) in
+    check (list (triple string string (list string))) "subject, body and first-parent paths"
+      [ "change nothing", "", []
+      ; "merge side", "with a body\n", [ "changelog.d/1.md" ]
+      ; "add two files", "", [ odd; "plain.md" ] ]
+      (member "records" (result_of "s1" worker) |> Yojson.Safe.Util.to_list |> List.map shape))
+
 let test_a_since_read_compares_commit_times () =
   with_installation ~declaration:repository_granted (fun clock _config worker _ root ->
     let first, _second, third = repository root in
@@ -2574,6 +2599,8 @@ let () =
     ; ( "repository reads"
       , [ test_case "a repository is read by first-parent commits" `Quick
             test_a_repository_is_read_by_first_parent_commits
+        ; test_case "commits of every shape keep their fields" `Quick
+            test_commits_of_every_shape_keep_their_fields
         ; test_case "a since read compares commit times" `Quick test_a_since_read_compares_commit_times
         ; test_case "a file under the grant is read at a commit" `Quick test_a_file_under_the_grant_is_read_at_a_commit
         ; test_case "an unregistered repository waits" `Quick test_an_unregistered_repository_waits

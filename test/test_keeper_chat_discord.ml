@@ -69,20 +69,21 @@ let trail_of name = Some ("```\n\xe2\x94\x94 " ^ name ^ "\n```")
 
 let test_final_split_preserves_overflow () =
   let input = String.concat "" (List.init 420 (fun _ -> "word ")) in
-  match D.final_messages ~text:input ~trail:None with
-  | [ head; overflow ] ->
+  match D.final_parts ~text:input ~trail:None with
+  | [ head; overflow ], None ->
       check int "head capped at Discord limit" 2000 (String.length head);
       check int "overflow preserves tail" (String.length input - 2000)
         (String.length overflow);
       check string "reconstructed final text" input (head ^ overflow)
-  | messages -> failf "expected two messages, got %d" (List.length messages)
+  | _ -> fail "expected two answer chunks without a supplementary message"
 
 let test_final_split_redacts_before_chunking () =
   let secret = "sk-proj-abcdefghijklmnopqrstuvwxyz" in
-  let full =
-    String.concat ""
-      (D.final_messages ~text:("prefix " ^ secret ^ " suffix") ~trail:None)
+  let chunks, activity =
+    D.final_parts ~text:("prefix " ^ secret ^ " suffix") ~trail:None
   in
+  check (option string) "no supplementary message" None activity;
+  let full = String.concat "" chunks in
   check bool "redaction marker present" true (contains full "[REDACTED]");
   check bool "raw secret removed" false (contains full secret)
 
@@ -101,7 +102,12 @@ let test_final_split_keeps_the_trail_whole () =
   List.iter
     (fun text_len ->
       let text = String.make text_len 'x' in
-      let messages = D.final_messages ~text ~trail in
+      let chunks, activity = D.final_parts ~text ~trail in
+      let last_length = 1 + ((text_len - 1) mod 2000) in
+      check (option string) "only overflowing activity is supplementary"
+        (if last_length + 1 + String_util.utf8_length block > 2000 then trail else None)
+        activity;
+      let messages = chunks @ Option.to_list activity in
       check bool (Printf.sprintf "%d: the trail block is whole" text_len) true
         (whole_trail_in messages);
       List.iter
@@ -1005,8 +1011,9 @@ let test_combined_figure_lengths () =
       ~available_bytes:(Attachment_store.max_video_bytes ()) source in
     check (list string) "uploaded in source order" expected
       (List.map Rest.upload_media_type projected.files);
-    check (list string) "no split within an aligned table" [ projected.content ]
-      (D.final_messages ~text:projected.content ~trail:None);
+    check (pair (list string) (option string)) "no split within an aligned table"
+      ([ projected.content ], None)
+      (D.final_parts ~text:projected.content ~trail:None);
     projected.content
   in
   let together = check_message (expanding_table ^ "\n\n" ^ expanding_table) [ "text/plain" ] in

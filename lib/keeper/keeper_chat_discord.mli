@@ -39,7 +39,7 @@ val adapter_loop :
   events:Keeper_chat_events.t ->
   ?base_url:string ->
   ?release_reply:(draft:string -> (unit, string) result) ->
-  ?on_visible_reply:(answer:Ids.Turn_ref.t option -> (unit, error) result -> unit) ->
+  ?on_visible_reply:(answer:Ids.Turn_ref.t option -> (unit, Connector_laws.failed_reply) result -> unit) ->
   ?on_send_result:((unit, error) result -> unit) ->
   unit ->
   unit
@@ -90,6 +90,9 @@ val adapter_loop :
     [reply_to_message_id] binds text, retries, overflow, rich blocks and
     error notices to the original message in the routed channel or thread.
 
+    A definite refusal of a draft POST stops further previews for the run.
+    A rate limit instead defers the request without spending its retry.
+    Settlement recovers only POSTs that could have reached the channel.
     The draft POST, its one retry, and the final POST that follows an
     unanswered one carry the reply's one {!Discord_rest_client.nonce} with
     [enforce_nonce]. Discord checks a nonce only "in the past few minutes"
@@ -101,9 +104,13 @@ val adapter_loop :
     draft POST failed without an id leaves a landed draft as it is: asking
     again past the window would create a message only to delete it.
 
-    [on_visible_reply] observes the transport result of an answer, status,
-    rich message or terminal error notice. Intermediate diagnostics, discarded
-    drafts and silent turns have no such result. [answer] is the turn whose
+    [on_visible_reply] records the visible result of an answer, status,
+    rich message or terminal error notice. [Nothing_visible] means every
+    required part was refused before it could be sent. An uncertain or partial
+    write yields [Possibly_visible], including a surviving preview of the
+    selected response after a refused final write. The trail and retired
+    responses supply no evidence of that answer. Intermediate diagnostics, discarded drafts
+    and silent turns have no such result. [answer] is the turn whose
     answer text the channel received in full
     ({!Keeper_chat_reply_draft.answer_turn}), including any table body
     moved to a file. An optional embed failure leaves that receipt intact.
@@ -129,10 +136,10 @@ module For_testing : sig
   (** Redacted draft body: the stable part of [preview] with the fenced
       [trail] under it, cut to Discord's limit by shortening the text only. *)
 
-  val final_messages : text:string -> trail:string option -> string list
-  (** Redacted final bodies in order. Only [text] is split at Discord's
-      limit; the fenced [trail] joins the last piece when it fits and is a
-      message of its own otherwise. *)
+  val final_parts : text:string -> trail:string option -> string list * string option
+  (** Redacted answer chunks and an optional supplementary message.
+      The fenced [trail] joins the last chunk when it fits and stays
+      separate otherwise. *)
 
   val rich_embeds_of_text : string -> Discord_rest_client.embed list
   (** Project text-derived server chat blocks into Discord embeds. Text,
@@ -162,7 +169,7 @@ module For_testing : sig
     ?now:(unit -> float) ->
     ?sleep:(float -> unit) ->
     ?fresh_nonce:(unit -> Discord_rest_client.nonce) ->
-    ?on_visible_reply:(answer:Ids.Turn_ref.t option -> (unit, error) result -> unit) ->
+    ?on_visible_reply:(answer:Ids.Turn_ref.t option -> (unit, Connector_laws.failed_reply) result -> unit) ->
     ?on_send_result:((unit, error) result -> unit) ->
     unit ->
     unit

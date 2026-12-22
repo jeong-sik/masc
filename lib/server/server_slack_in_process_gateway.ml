@@ -8,12 +8,10 @@
    receipt reaction; the durable queue consumer owns the Keeper turn and final
    reply.
 
-   Ambient parity with the Discord gateway: a human message that
-   fails the trigger policy is delivered on the record-only ambient lane —
-   persisted as external attention + one chat-store user line, committed as a
-   durable [Connector_attention] stimulus, and followed by a best-effort wake
-   hint. A person's reaction on a message the bot wrote is a turn; one on any
-   other message is only counted. *)
+   An admitted ambient message leaves an external attention item and one
+   transcript line. Only operator Keepers also receive a durable
+   [Connector_attention] stimulus and a best-effort wake hint. A person's
+   reaction on a message the bot wrote is a turn. Other reactions are counted. *)
 
 module State = Channel_gate_slack_state
 module Gw = Slack_gateway_state
@@ -528,14 +526,21 @@ let finish_ambient_original ~base_dir ~app ~keeper_name ~conversation ~team_id ~
   let* () = Keeper_chat_store.confirm_user_append
       ~base_dir ~keeper_name ~delivery_key appended
     |> Result.map_error (fun detail -> Gw.Retryable_refusal detail) in
-  (* An ambient stimulus cannot speak for the owner. Only the transcript
-     keeps the verified writer workspace, as on first delivery. *)
-  let* channel = slack_continuation ~app ~conversation ~team_id ~channel_id ~thread_ts ~user_id
-    ~sender_team_id:None
-    |> Result.map_error (fun detail -> Gw.Retryable_refusal detail) in
-  let* () = Server_connector_attention_delivery.deliver ~base_path:base_dir
-    ~keeper_name ~event_id:original.event_id ~channel
-    |> Result.map_error (fun detail -> Gw.Retryable_refusal detail) in
+  (* The owner's observation does not authorize a personal Keeper's
+     autonomous turn. Check again on replay before admitting any wake. *)
+  let* () =
+    match Runtime_account_access.engine_keeper_admission keeper_name with
+    | Registered_operator_keeper ->
+      (* Only the transcript speaks for the verified writer. *)
+      let* channel = slack_continuation ~app ~conversation ~team_id ~channel_id ~thread_ts ~user_id
+        ~sender_team_id:None
+        |> Result.map_error (fun detail -> Gw.Retryable_refusal detail) in
+      Server_connector_attention_delivery.deliver ~base_path:base_dir
+        ~keeper_name ~event_id:original.event_id ~channel
+        |> Result.map_error (fun detail -> Gw.Retryable_refusal detail)
+    | Active_person_keeper _ | Owner_disabled _ | Unregistered_keeper -> Ok ()
+    | Authz_uncertain -> ingress_refusal "cannot verify Slack ambient wake eligibility"
+  in
   Slack_observability.record_ambient Slack_observability.Ambient_recorded;
   Ok Gw.Durable_accepted
 
@@ -2266,14 +2271,9 @@ let submit_event ~(app : gateway_app) ?deliver ?team_id ?user_directory ?bot_use
     Ok (Gw.Intentionally_ignored Gw.Observational_event)
 ;;
 
-(* Ambient lane recording: a channel message that failed the trigger
-   policy is still conversation the keeper sits in. Persist durable attention
-   plus a single user line, commit the exact event as a durable
-   [Connector_attention] stimulus, then offer a best-effort wake hint — no
-   dispatch, no turn. The
-   writer passes the sender gate first, as on the turn path: a wake is a
-   turn later, so a writer turned away leaves no row, no stimulus, no name
-   and no wake, and is told nothing. *)
+(* The sender gate runs before recording an ambient observation.
+   A writer turned away leaves no row, stimulus, name or wake, and
+   receives no notice. [finish_ambient_original] decides wake eligibility. *)
 let handle_ambient ~(app : gateway_app) ~ingress ~dispatch_for_delivery ?user_directory ?bot_user_id ~clock
     ~base_dir ~team_id ~channel_id ~thread_ts ~user_id ~user_name ~text ~figures ~files ~ts
     ~mentions_bot ~conversation ~event_team_id
@@ -2352,7 +2352,7 @@ let submit_ambient_event ~app ?team_id ?user_directory ?bot_user_id ~context_cac
    (RFC a-keeper-has-its-own-slack-app §3.5). It is a turn when the
    app's Keeper has joined the thread (this app's bot opened it, or the
    Keeper received a turn in it) and the reply mentions no other app's bot.
-   Otherwise it is ambient, which still wakes the Keeper.
+   Otherwise it is ambient. Only an operator Keeper can wake on it.
 
    A reply in a thread the Keeper has not joined, and that mentions no
    other app's bot, goes to the guest inbox only when its writer is a guest

@@ -429,6 +429,13 @@ class RealExecutable(unittest.TestCase):
         signed_in_client(self.root / 'bin/claude', self.home)
         self.assertEqual(self.connect(''), [CLAUDE])
 
+    def test_an_account_somebody_kept_stays_after_it_signs_out(self):
+        for name in ('claude', 'codex'):
+            signed_in_client(self.root / 'bin' / name, self.home)
+        self.assertEqual(self.connect(''), [CLAUDE, CODEX])
+        (self.home / '.codex/auth.json').unlink()
+        self.assertEqual(self.connect(''), [CLAUDE, CODEX])
+
     def test_a_server_of_ones_own_answers_keepers(self):
         server = ModelServer()
         self.addCleanup(server.close)

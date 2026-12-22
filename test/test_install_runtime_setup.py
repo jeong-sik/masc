@@ -13,7 +13,6 @@ import subprocess
 import sys
 import tempfile
 import time
-import tomllib
 import unittest
 from unittest.mock import patch
 
@@ -32,7 +31,6 @@ MODULE.loader.exec_module(SETUP)
 from setup_cli_fixtures import (
     CLAUDE_CODE_WINDOW_FLOOR,
     PROBE_FALLBACK_WINDOW,
-    official_fixture_toml,
     probe_fixture_toml,
 )
 
@@ -47,10 +45,6 @@ class SetupFixtureWindowFloor(unittest.TestCase):
     def test_probe_fixture_codex_keeps_its_own_window(self):
         toml = probe_fixture_toml('codex-app-server', '/fixture/client', '/fixture/home')
         self.assertIn(f'max-context = {PROBE_FALLBACK_WINDOW}\n', toml)
-
-    def test_official_fixture_declares_the_window_floor(self):
-        toml = official_fixture_toml('/fixture/client', '/fixture/home')
-        self.assertIn(f'max-context = {CLAUDE_CODE_WINDOW_FLOOR}\n', toml)
 
 
 def presentation_readiness(base='/tmp/workspace', parser='started', renderer='missing') -> dict:
@@ -515,99 +509,6 @@ class WorkspaceFromCurrentDirectory(unittest.TestCase):
             setup = self.run_masc(home, elsewhere, 'setup', '--no-browser')
             self.assertNotEqual(setup.returncode, 0)
             self.assertIn('No MASC workspace was found', setup.stderr)
-
-
-@unittest.skipUnless(BINARY, 'actual binary is supplied by targeted CI')
-class InstalledModelCatalog(unittest.TestCase):
-    def test_acp_catalog_preserves_the_shipped_driver_bindings(self):
-        config = tomllib.loads((ROOT / 'config/runtime.toml').read_text())
-        for client, driver in [('antigravity', 'antigravity'), ('kimi-code', 'kimi_code'),
-                               ('mistral-vibe', 'mistral_vibe')]:
-            with self.subTest(client=client):
-                result = subprocess.run([BINARY, 'runtime-model-list', client],
-                                        check=True, capture_output=True, text=True)
-                receipt = json.loads(result.stdout)
-                self.assertIs(receipt['account_availability_verified'], False)
-                expected = {}
-                for owner, provider in config['providers'].items():
-                    if provider.get('driver') != driver or not provider.get('enabled', True):
-                        continue
-                    for key, binding in config[owner].items():
-                        if not binding.get('enabled', True):
-                            continue
-                        model = config['models'][key]
-                        context = binding.get('max-context', provider.get('max-context', model.get('max-context')))
-                        if context is not None:
-                            expected[owner + '.' + key] = (model['api-name'], context)
-                rows = receipt['models']
-                self.assertTrue(expected)
-                self.assertEqual(len(rows), len(expected))
-                self.assertEqual({row['id']: (row['api_name'], row['max_context']) for row in rows}, expected)
-
-    def test_astra_client_and_provider_contexts_resolve_their_own_exact_rows(self):
-        assert BINARY is not None
-        result=subprocess.run([BINARY,'runtime-model-list','codex'],check=True,capture_output=True,text=True)
-        models=json.loads(result.stdout)['models']
-        self.assertEqual(
-            [row['id'] for row in models],
-            ['gpt-6.2-sol', 'gpt-6.3-astra-low', 'gpt-6.3-astra-medium', 'gpt-6.3-astra-high'])
-        astra_high=next(row for row in models if row['id']=='gpt-6.3-astra-high')
-        self.assertEqual(astra_high['api_name'],'gpt-6.3-astra')
-        self.assertEqual(astra_high['reasoning_effort'],'high')
-        self.assertEqual(astra_high['max_context'],272000)
-        sol=next(row for row in models if row['id']=='gpt-6.2-sol')
-        self.assertEqual(sol['api_name'],'gpt-6.2-sol')
-        self.assertIsNone(sol['reasoning_effort'])
-        self.assertEqual(sol['max_context'],500000)
-        result=subprocess.run([BINARY,'runtime-model-info','gpt-6.3-astra','--client','codex'],check=True,capture_output=True,text=True)
-        self.assertEqual(json.loads(result.stdout)['max_context'],272000)
-        result=subprocess.run([BINARY,'runtime-model-info','gpt-6.3-astra','--provider','openai-responses'],
-                              check=True,capture_output=True,text=True)
-        self.assertEqual(json.loads(result.stdout)['max_context'],1050000)
-        result=subprocess.run([BINARY,'runtime-model-info','gpt-6.2-sol','--client','codex'],check=True,capture_output=True,text=True)
-        self.assertEqual(json.loads(result.stdout)['max_context'],500000)
-        result=subprocess.run([BINARY,'runtime-model-info','gpt-6.2-sol','--provider','openai-responses'],
-                              check=True,capture_output=True,text=True)
-        self.assertEqual(json.loads(result.stdout)['max_context'],1050000)
-        result=subprocess.run([BINARY,'runtime-model-list','--provider','openai-responses'],
-                              check=True,capture_output=True,text=True)
-        provider_models=json.loads(result.stdout)['models']
-        provider_astra=next(row for row in provider_models if row['id']=='gpt-6.3-astra')
-        self.assertEqual(provider_astra['max_context'],1050000)
-        provider_luna=next(row for row in provider_models if row['id']=='gpt-5.6-luna')
-        self.assertEqual(provider_luna['max_context'],1050000)
-        result=subprocess.run([BINARY,'runtime-model-info','gpt-5.6-luna','--provider','openai-responses'],
-                              check=True,capture_output=True,text=True)
-        self.assertEqual(json.loads(result.stdout)['max_context'],1050000)
-        removed=subprocess.run([BINARY,'runtime-model-info','gpt-5.6-luna','--client','codex'],
-                               capture_output=True,text=True)
-        self.assertNotEqual(removed.returncode,0)
-        self.assertEqual(removed.stdout,'')
-        unknown=subprocess.run([BINARY,'runtime-model-info','gpt-unknown-fixture','--client','codex'],capture_output=True,text=True)
-        self.assertNotEqual(unknown.returncode,0)
-        self.assertEqual(unknown.stdout,'')
-
-    def test_provider_mode_lists_curated_rows_for_a_named_catalog_provider(self):
-        assert BINARY is not None
-        result=subprocess.run([BINARY,'runtime-model-list','--provider','openrouter'],check=True,capture_output=True,text=True)
-        catalog=json.loads(result.stdout)
-        self.assertIs(catalog['account_availability_verified'],False)
-        flash=next(row for row in catalog['models'] if row['id']=='deepseek/deepseek-v4-flash')
-        self.assertEqual(flash['max_context'],1048576)
-        self.assertIn('none',flash['accepted_reasoning_efforts'])
-        self.assertEqual(flash['default_reasoning_effort'],'high')
-        self.assertIs(flash['supports_tools'],True)
-        self.assertIs(flash['supports_streaming'],True)
-
-    def test_provider_mode_rejects_unknown_ids_and_bare_invocations(self):
-        assert BINARY is not None
-        unknown=subprocess.run([BINARY,'runtime-model-list','--provider','not-a-provider'],capture_output=True,text=True)
-        self.assertNotEqual(unknown.returncode,0)
-        self.assertEqual(unknown.stdout,'')
-        self.assertIn('not-a-provider',unknown.stderr)
-        neither=subprocess.run([BINARY,'runtime-model-list'],capture_output=True,text=True)
-        self.assertNotEqual(neither.returncode,0)
-        self.assertEqual(neither.stdout,'')
 
 
 @unittest.skipUnless(BINARY, 'actual binary is supplied by targeted CI')

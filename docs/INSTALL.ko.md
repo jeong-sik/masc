@@ -242,12 +242,13 @@ bash /tmp/masc-install.sh --version "$TAG" \
 
 ### 모델 카탈로그
 
-모델 카탈로그는 바이너리에 들어 있습니다. `masc runtime-model-list --provider <id>` 와
-`masc runtime-model-info <model> --provider <id>` 로 공급자가 쓰는 모델과 컨텍스트를 확인할 수 있습니다.
-ACP의 모델 이름과 창 크기는 내장 `runtime.toml` 에 선언된 클라이언트 바인딩에서 읽습니다.
-모델 목록만으로 계정의 사용 가능 여부는 알 수 없습니다.
+모델 카탈로그는 바이너리에 들어 있습니다. 서비스마다 모델이 한 번에 받는 글의 양, 생각하는
+정도(effort), 값을 알려 줍니다. **Models** 화면에서 순서에 모델을 넣을 때 그 서비스의 모델이
+나옵니다. 목록에 있다고 그 계정으로 쓸 수 있다는 뜻은 아닙니다.
 
-카탈로그에 없는 모델은 `runtime.toml` 의 `[models.<id>]` 와 `[models.<id>.capabilities]` 에 적습니다.
+카탈로그에 없는 모델은 같은 화면에서 설명하거나, `runtime.toml`의
+[`[runtime.services.<서비스>.models."<모델>"]`](RUNTIME-TOML-REFERENCE.md#runtimeservicesservicemodelsmodel)에
+적습니다.
 
 **설치된 바이너리**는 내장 스킬(`browser-lanes` 포함)을 준비하고 Keeper는 만들지 않습니다.
 모델과 실행 환경을 준비한 뒤 패치베이에서 첫 Keeper를 만듭니다.
@@ -268,6 +269,10 @@ Apple Container, SSH 서버, 브라우저/확장, Slack/Discord 계정, 자동 �
 클라이언트는 없으면 설치하고 그 자리에서 로그인합니다. 키는 화면에 보이지 않게 입력하고,
 직접 띄운 서버는 주소를 적은 뒤 키가 필요하면 키를 입력합니다. **Later**를 고르면 설정이
 그대로 남습니다. 모델을 연결하기 전에는 Keeper가 시작하지 않습니다.
+
+새 작업 공간의 순서에는 Claude Code와 Codex가 처음부터 들어 있습니다. 둘 가운데 이
+컴퓨터에 설치하지 않았거나 로그인하지 않은 것, 표시를 지운 것은 순서에서 빠집니다. 무엇이
+빠지는지는 setup이 알려 줍니다.
 
 고른 것은 한 번에 저장됩니다. Keeper는 목록에 나온 순서대로 계정을 부르고, 답하지 않으면
 다음 계정을 부릅니다. Keeper가 이미 부르는 순서가 있으면 새 계정은 그 끝에 붙습니다.

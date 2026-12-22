@@ -184,6 +184,33 @@ let of_service config (row : Runtime_model_services.t) ~label entry =
   make ~id ~label ~entry ~stated row.account
 ;;
 
+let address_of_service (config : Schema.config) service =
+  let is_of_service account = Runtime_service.equal (Schema.service_of_provider account) service in
+  let* account =
+    match List.find_opt is_of_service config.providers with
+    | Some account -> Ok account
+    | None ->
+      let* row =
+        Runtime_model_services.find service
+        |> Option.to_result
+             ~none:
+               (Printf.sprintf
+                  "no account is connected to %S, and masc lists no such service"
+                  (Runtime_service.name service))
+      in
+      let entry =
+        match row.way with
+        | Key { variable; _ } -> Key_variable variable
+        | Login | Open -> Unstated
+      in
+      Result.map provider (of_service config row ~label:None entry)
+  in
+  match account.transport with
+  | Http address -> Ok address
+  | Cli command ->
+    Error (Printf.sprintf "account %S runs %s on this computer and has no address" account.id command)
+;;
+
 let own_server_name = "own-server"
 
 let of_address config ~address ~label entry =

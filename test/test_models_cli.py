@@ -203,6 +203,19 @@ class Commands(unittest.TestCase):
                 if path.is_file() and KEY in path.read_text(errors='replace')]
         self.assertEqual(kept, [])
 
+    def test_the_coding_eval_gets_an_order_for_each_model_it_measures(self):
+        inputs = Path(__file__).resolve().parents[1] / 'scripts/harness/lib/coding_eval_inputs.py'
+        asked = ['claude-code:claude-opus-5-6', 'glm-coding:nobody-describes-this']
+        result = subprocess.run(
+            [sys.executable, str(inputs), 'connect-models', '--binary', str(MASC),
+             '--base-path', str(self.base), '--models', ','.join(asked)],
+            env=self.env, capture_output=True, text=True, timeout=120)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        orders = dict(self.written()['runtime']['orders'])
+        self.assertEqual(orders.pop('main')['steps'], [OPUS])
+        self.assertCountEqual([order['steps'] for order in orders.values()], [
+            [dict(zip(('service', 'model'), name.split(':')))] for name in asked])
+
     def test_a_running_server_saves_and_asks(self):
         said = [{'step': 1, 'answered': False}, {'step': 0, 'answered': True}]
         sent, port = self.running_server(said)

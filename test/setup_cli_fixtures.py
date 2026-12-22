@@ -36,19 +36,6 @@ def probe_fixture_toml(protocol, command, account_home):
         '[probe_fixture.probe_fixture]\n')
 
 
-def official_fixture_toml(command, account_home):
-    return (
-        '[runtime]\ndefault = "official_fixture.official_fixture"\n'
-        '[providers.official_fixture]\n'
-        'display-name = "Official fixture"\n'
-        'protocol = "claude-code"\n'
-        f'command = {json.dumps(str(command))}\n'
-        f'account-home = {json.dumps(str(account_home))}\n'
-        '[models.official_fixture]\napi-name = "fixture-model"\n'
-        f'max-context = {CLAUDE_CODE_WINDOW_FLOOR}\ntools-support = true\nstreaming = true\n'
-        '[official_fixture.official_fixture]\n')
-
-
 def signed_in_client(program, home):
     """Puts a client named `program` that is signed in as me@example.com, and
     that finishes a check, on a computer whose home is `home`."""

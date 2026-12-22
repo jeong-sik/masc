@@ -11,44 +11,40 @@ as separate queues. A successful account probe is not durable queue progress.
 
 ## Configure an alternative
 
-`config/runtime.toml` ships the opt-in `reviewer-failover` lane. The candidates
-are Codex, Z.AI and Antigravity on three different providers. This does not
-supply credentials or guarantee provider availability, and it leaves the fleet
-default and all deployment-local Keeper assignments unchanged.
-
-For an existing workspace:
+An order with steps of several services gives a Keeper somewhere to go when one
+account is out. It does not supply credentials or guarantee provider
+availability, and making one changes neither the default order nor any Keeper's
+assignment.
 
 1. Read `/health?full=1` and confirm `paths.effective_base_path` and
    `paths.effective_masc_root`. Read the current runtime configuration through
    the runtime configuration surface. Preserve its revision and the old
    assignment for rollback.
-2. Inspect the target Keeper's resolved assignment and any lane of the same
-   name. A lane takes precedence over a runtime with that name. Check candidate
-   bindings, credentials, native-tool permissions and sandbox compatibility in
-   the actual workspace. Seed IDs can differ from install-wizard IDs; use the
-   existing live binding IDs instead of copying credentials or inventing IDs.
-3. Through the dashboard runtime configuration surface, create a named lane
-   containing available candidates on separate providers. The seed below is
-   an example, not a replacement for the live file:
+2. Inspect the target Keeper's resolved assignment and any order of the same
+   name. An order takes precedence over a runtime with that name. Check the
+   accounts, credentials, native-tool permissions and sandbox compatibility in
+   the actual workspace.
+3. Through the dashboard runtime configuration surface, create an order with
+   steps of services on separate providers that the workspace has an account of:
 
    ```toml
-   [runtime.lanes.reviewer-failover]
-   candidates = [
-     "codex_subscription.codex-gpt-6-3-astra-high",
-     "glm-coding.glm-5-4",
-     "antigravity_acp.acp-agy-gemini-3-8-flash-high",
+   [runtime.orders.review]
+   steps = [
+     { service = "codex", model = "gpt-6.3-astra", effort = "high" },
+     { service = "glm-coding", model = "glm-5.4" },
+     { service = "antigravity", model = "gemini-3.8-flash-high" },
    ]
    ```
 
-4. Assign the intended Keeper to that lane through the runtime configuration
-   surface. Keep unrelated assignments, exact-output lanes, provider homes and
-   bindings intact. Read back both the lane and the assignment after saving.
-   Do not overwrite the live TOML with the repository seed.
+4. Assign the intended Keeper to that order through the runtime configuration
+   surface. Keep unrelated assignments, internal jobs and accounts intact. Read
+   back both the order and the assignment after saving. Do not overwrite the live
+   TOML with the repository seed.
 
    ```toml
    [runtime.assignments]
    # Merge this entry into the existing assignment table; do not duplicate it.
-   reviewer = "reviewer-failover"
+   reviewer = "review"
    ```
 
 5. Before waiting for a scheduled turn, inspect the target Keeper's lifecycle
@@ -67,9 +63,9 @@ candidate may run. A timeout after turn dispatch with an unknown outward effect
 requires resolving the original attempt; another candidate is not permission to
 repeat it. Do not delete events, advance Librarian progress or mark Tasks Done
 to make an outage disappear. Rollback restores the saved assignment and removes
-the new lane only after confirming that `[runtime].default`, every Keeper
+the new order only after confirming that `[runtime].default`, every Keeper
 assignment and every Fusion seat no longer references it. If the default route
-was changed to this lane, restore its captured previous value before removal.
+was changed to this order, restore its captured previous value before removal.
 Read back the configuration after each rollback step; an in-use refusal is not
 a completed rollback.
 

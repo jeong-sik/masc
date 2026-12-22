@@ -167,30 +167,6 @@ let bound_directories ~base_path =
   let+ paths = Lane_addon_json.traverse binding_directory records in
   List.filter_map Fun.id paths
 
-(* A reference uses every directory on the way to its target. For example,
-   [link/../lane.toml] needs the link target even though its final parent
-   is elsewhere. Follow the filesystem's interpretation of each component.
-   A missing or unreadable target cannot authorize pruning. *)
-let referenced_directories ~manifests ~bindings =
-  let paths = Hashtbl.create 16 and protected = Hashtbl.create 16 in
-  let rec visit path =
-    if not (Hashtbl.mem paths path) then (
-      Hashtbl.add paths path ();
-      let stat = Unix.stat path in
-      if stat.st_kind = Unix.S_DIR then Hashtbl.replace protected (stat.st_dev,stat.st_ino) ();
-      let parent = Filename.dirname path in
-      if not (String.equal parent path) then visit parent;
-      if (Unix.lstat path).st_kind = Unix.S_LNK then (
-        let target = Unix.readlink path in
-        visit (if Filename.is_relative target then Filename.concat parent target else target)))
-  in
-  let add kind path =
-    if (Unix.stat path).st_kind <> kind then raise End_of_file;
-    visit path in
-  List.iter (add Unix.S_REG) manifests;
-  List.iter (add Unix.S_DIR) bindings;
-  fun (stat : Unix.stats) -> Hashtbl.mem protected (stat.st_dev,stat.st_ino)
-
 let rec validate_removable_subtree ~expected_uid path =
   match Unix.lstat path with
   | exception Unix.Unix_error _ -> false
@@ -266,15 +242,16 @@ let prune_superseded_carried_packages ~base_path ~packages
         match bound_directories ~base_path with
         | Error _ -> []
         | Ok bindings ->
-            let protected = referenced_directories ~manifests:references.manifests ~bindings in
+            let protected = Lane_addon_package_files.referenced_directories
+                ~manifests:references.manifests ~bindings in
             let expected_uid = Unix.geteuid () in
             List.filter (fun path ->
               let stat = Unix.lstat path in
               stat.st_kind = Unix.S_DIR && stat.st_uid = expected_uid
-              && not (protected stat)
               && validate_removable_subtree ~expected_uid path
               && references.current ()
               && bound_directories ~base_path = Ok bindings
+              && not (protected stat)
               && remove_validated_tree ~expected_uid path) candidates
             |> List.sort String.compare
   with Unix.Unix_error _ | Sys_error _ | End_of_file -> []

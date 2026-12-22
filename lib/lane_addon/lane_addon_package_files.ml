@@ -15,6 +15,7 @@ type t =
   | Resolution of string * string option
   | Absent of string
   | Listing of string * string option * string list
+  | Component of (string * parent)
 
 let resolve_target path =
   match Unix.realpath path with
@@ -231,6 +232,7 @@ let validate use files =
   let matches, agrees =
     parent_checks ~use ~stat:at ~resolves:(fun path target -> Option.exists (String.equal target) (resolve path)) in
   let check = function
+    | Component entry -> matches entry
     | Absent path -> Option.is_none (stat path)
     | Listing (path, suffix, entries) ->
         List.equal String.equal entries (select suffix (Lazy.force listings path))
@@ -249,6 +251,49 @@ let validate use files =
   with Unix.Unix_error _ | End_of_file -> false
 
 let current = validate Complete
+
+(* The final target alone can hide a directory required to reach it.
+   In [link/../lane.toml], removing the directory at [link] breaks the
+   reference even though the manifest sits outside that directory. *)
+let referenced_directories ~manifests ~bindings =
+  let paths = Hashtbl.create 16 and protected = Hashtbl.create 16 in
+  let inputs = ref [] in
+  let remember input = inputs := input :: !inputs in
+  let rec visit path =
+    (* A trailing separator dereferences the last link even for lstat.
+       Keep [..] intact until its preceding link has been followed. *)
+    let parent = Filename.dirname path in
+    let path =
+      if String.ends_with ~suffix:Filename.dir_sep path && not (String.equal parent path)
+      then Filename.concat parent (Filename.basename path) else path in
+    if not (Hashtbl.mem paths path) then (
+      Hashtbl.add paths path ();
+      let resolved = Unix.realpath path in
+      let leaf = Unix.lstat path in
+      if not (String.equal parent path) then visit parent;
+      if not (String.equal resolved path) then (
+        remember (Resolution (path, Some resolved));
+        visit resolved);
+      match leaf.st_kind with
+      | Unix.S_LNK ->
+          remember (non_regular path);
+          let target = Unix.readlink path in
+          visit (if Filename.is_relative target then Filename.concat parent target else target)
+      | Unix.S_DIR ->
+          let id = identity leaf in
+          Hashtbl.replace protected id ();
+          remember (Component (path, id))
+      | Unix.S_REG ->
+          remember (Observed {path; resolved = None; version = Version.version_of_stats leaf; parents = []})
+      | Unix.S_CHR | Unix.S_BLK | Unix.S_FIFO | Unix.S_SOCK -> raise End_of_file)
+  in
+  let add kind path =
+    if (Unix.stat path).st_kind <> kind then raise End_of_file;
+    visit path in
+  List.iter (add Unix.S_REG) manifests;
+  List.iter (add Unix.S_DIR) bindings;
+  let observed = !inputs in
+  fun stat -> Hashtbl.mem protected (identity stat) || not (current observed)
 
 module Cache = struct
   module Entries = Ephemeron.K1.Make (String)

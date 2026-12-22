@@ -16,6 +16,7 @@ from air_playback import _Booth, _safe_unlink
 from chapter_break import ChapterAd, ChapterSignal
 from inputs import NoAirtime, Refusal, SpeechUnavailable
 from models import (
+    PRIVATE_NOTE_MAX,
     AskState,
     ChannelConfig,
     ControlCommand,
@@ -437,7 +438,7 @@ class AirLiveActionsMixin:
                 **({"panel_report": report} if report else {}),
                 **({"allow_station_music": allow_station_music}
                    if track and not request_id and allow_station_music is not None else {}),
-                **({"break_note": plain(break_note, 600)} if break_note is not None else {}),
+                **({"break_note": plain(break_note, PRIVATE_NOTE_MAX)} if break_note is not None else {}),
                 **({"self_review": self_review} if self_review is not None else {}),
                 **({"excerpt_id": excerpt_id} if excerpt_id is not None else {}),
                 **({"previous_segment_id": previous_id} if previous_id is not None else {}),

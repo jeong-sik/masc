@@ -33,39 +33,10 @@ let live_comments_unlocked store pid =
     comment_keys
 ;;
 
-(* task-1758/#39356 scope extension: [Some cap] when the post holds [cap] live
-   comments or more. The comment write and every read of {!comment_intake}
-   decide through this one predicate. The count is the live per-post comment
-   list, so threads whose timed comments have aged out keep accepting new
-   ones. Runs under the store lock; does not mutate anything. *)
-let comment_cap_reached_unlocked store pid =
-  let cap = Limits.comment_count_cap in
-  if List.compare_length_with (live_comments_unlocked store pid) cap >= 0
-  then Some cap
-  else None
-;;
-
-(* The write boundary's refusal of a post at the cap, with the same "open a
-   successor post" guidance a closed thread gives. Runs under the store lock
-   (the staging/commit write boundary holds it); does not mutate anything. *)
-let comment_count_cap_error_unlocked store pid =
-  Option.map
-    (fun cap ->
-       Printf.sprintf
-         "Post %s has reached the comment cap of %d; open a successor post"
-         (Post_id.to_string pid) cap)
-    (comment_cap_reached_unlocked store pid)
-;;
-
-(* Closed comes before the cap, the order the comment write checks them in
-   ([Board_comment_admission.validate_parent], then the cap). *)
-let comment_intake store (post : post) : comment_intake =
+let comment_intake (post : post) : comment_intake =
   match post.closed with
   | Some closed -> Closed_to_comments closed
-  | None ->
-    (match with_lock store (fun () -> comment_cap_reached_unlocked store post.id) with
-     | Some cap -> Comment_cap_reached { cap }
-     | None -> Takes_comments)
+  | None -> Takes_comments
 ;;
 
 (* A live comment on the post from the same author, under the same parent,
@@ -102,7 +73,7 @@ let duplicate_comment_error_unlocked store pid ~author_id ~parent_cid ~content =
    wake for a reply looks its parent up in that same list, so a parent held by
    another post, or by none, leaves a reply neither of them can place.
 
-   Membership follows the thread read, not the comment cap: a timed comment
+   Membership follows the thread read, not the live comments: a timed comment
    stays a parent for as long as the listing shows it, which is until the
    sweeper removes its row.
 
@@ -185,9 +156,6 @@ let add_comment_with_audience
         | Some post ->
           let* () = Board_comment_admission.validate_parent ~reader ~post_id ~audience post in
           let* () = require_reply_parent_unlocked store pid parent_cid in
-          (match comment_count_cap_error_unlocked store pid with
-           | Some msg -> Error (Validation_error msg)
-           | None ->
           (match
              duplicate_comment_error_unlocked store pid ~author_id ~parent_cid ~content
            with
@@ -221,7 +189,7 @@ let add_comment_with_audience
                ; votes_up = 0
                ; votes_down = 0
                ; attachment_ids
-               }))))
+               })))
     in
     (match staged with
      | Error _ as e -> e
@@ -256,9 +224,6 @@ let add_comment_with_audience
                    checks around it. The sweep is not what this guards
                    against: the check before the append already covers it. *)
                 let* () = require_reply_parent_unlocked store pid parent_cid in
-                (match comment_count_cap_error_unlocked store pid with
-                 | Some msg -> Error (Validation_error msg)
-                 | None ->
                 (match
                    validate_sub_board_post_policy_unlocked
                      store
@@ -289,7 +254,7 @@ let add_comment_with_audience
                      };
                    invalidate_post_caches store;
                    invalidate_comment_caches store;
-                   Ok { comment; audience; unresolved }))) in
+                   Ok { comment; audience; unresolved })) in
           (* A normal typed rejection precedes every model mutation above, so
              our own appended row has to go. Mark it before acknowledging its
              known receipt. An exception leaves publication unfinished. *)

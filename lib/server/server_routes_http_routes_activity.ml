@@ -715,6 +715,7 @@ let board_context_comment_json (comment : Board.comment) =
 let board_context_inference_surface_context (post : Board.post) comments =
   let post_id = Board.Post_id.to_string post.id in
   let author = Board.Agent_id.to_string post.author in
+  let page = Board.Comment_page.newest comments in
   `Assoc
     [
       ("label", `String "Board post context inference");
@@ -732,8 +733,9 @@ let board_context_inference_surface_context (post : Board.post) comments =
             board_context_field "hearth" (board_context_string_option_json post.hearth);
             board_context_field "thread_id" (board_context_string_option_json post.thread_id);
             board_context_field "reply_count" (`Int post.reply_count);
-            board_context_field "comment_count" (`Int (List.length comments));
-            board_context_field "comments" (`List (List.map board_context_comment_json comments));
+            board_context_field "comment_count" (`Int page.total);
+            board_context_field "older_comments_left_out" (`Int page.offset);
+            board_context_field "comments" (`List (List.map board_context_comment_json page.items));
           ] );
     ]
 

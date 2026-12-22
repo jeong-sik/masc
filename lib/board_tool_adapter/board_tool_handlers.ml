@@ -173,7 +173,7 @@ let handle_search ~reader ~result_boundary ~tool_name ~start_time args : Tool_re
               "\n"
               (List.map
                  (fun post ->
-                    one_line ~intake:(Board_dispatch.comment_intake post) post)
+                    one_line ~intake:(Board.comment_intake post) post)
                  results)
         else
           Board_tool_format.join_search_hits
@@ -182,7 +182,7 @@ let handle_search ~reader ~result_boundary ~tool_name ~start_time args : Tool_re
             (List.map
                (fun (post : Board.post) ->
                  (* One read per hit, so its two shapes cannot disagree. *)
-                 let intake = Board_dispatch.comment_intake post in
+                 let intake = Board.comment_intake post in
                  { Board_tool_format.full =
                      Board_tool_format.format_post
                        ~replies:post.reply_count

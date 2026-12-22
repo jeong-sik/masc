@@ -7,7 +7,7 @@ from enum import StrEnum
 import json
 
 from inputs import Refusal, fields, require_bool, require_enum, require_int
-from models import plain, slug
+from models import PRIVATE_NOTE_MAX, plain, slug
 
 
 # Keeper schema validation and browser JSON both require exact wire integers.
@@ -38,7 +38,7 @@ class Review:
             fields(args, required)
         if require_int(args["proposal_id"], "proposal_id", minimum=1) != proposal_id:
             raise Refusal("studio_review_changed", "Read the current proposal before reviewing it")
-        feedback = plain(args["feedback"], 600)
+        feedback = plain(args["feedback"], PRIVATE_NOTE_MAX)
         target = slug(args["redirect_role"], "redirect_role") if verdict == Verdict.REDIRECT else None
         turn = None
         if "redirect_turn_id" in args:

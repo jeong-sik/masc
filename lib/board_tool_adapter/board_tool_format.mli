@@ -45,7 +45,7 @@ val parse_visibility_filter_arg :
 val comment_intake_marker : Board.comment_intake -> string
 (** The marker a post header carries for [intake]: empty for
     [Takes_comments]. A closed post names who closed it and the successor when
-    there is one; a post at the comment cap names the cap and is not closed. *)
+    there is one. *)
 
 val format_post
   :  ?viewer_vote:Board.vote_direction

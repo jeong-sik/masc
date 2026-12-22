@@ -76,8 +76,8 @@ let board_error_failure_class = function
   (* The id itself has the wrong shape (a typed id parser refused it), so
      the same call can never succeed; the message names the accepted shape. *)
   | Board.Invalid_id _
-  (* The store refused the request itself: empty content, a closed thread, a
-     thread at its comment cap, an unsupported broadcast selector. The same
+  (* The store refused the request itself: empty content, a closed thread, an
+     unsupported broadcast selector. The same
      call cannot succeed, and the message names the correction (other text, a
      successor post). Reporting it as a runtime failure told the model to
      report a fault instead of correcting the call. Server configuration
@@ -231,8 +231,6 @@ let comment_intake_marker : Board.comment_intake -> string = function
     Printf.sprintf " [🔒 closed by %s%s]"
       (Board.Agent_id.to_string c.closed_by)
       successor_str
-  | Board.Comment_cap_reached { cap } ->
-    Printf.sprintf " [🔒 takes no more comments: comment cap %d reached, not closed]" cap
 ;;
 
 let format_post ?viewer_vote ~replies ~intake (p : Board.post) =

@@ -2869,7 +2869,7 @@ let with_made_picture f =
 (* What one run does to a channel that could be shown all of it (a stream,
    approval buttons, files), with [release] to ask first: every call in order,
    how the run settles, and the blocks that were sent. *)
-let run_to_release ~base_path ~release events =
+let run_to_release ?base_url ?(review = ignore) ~base_path ~release events =
   let calls = ref [] and outcomes = ref [] and sent = ref [] in
   let note call = calls := call :: !calls in
   let noted call =
@@ -2882,7 +2882,7 @@ let run_to_release ~base_path ~release events =
        { run_id = "run-answer"; thread_id = "thread-answer" }
      :: events);
   Masc.Keeper_chat_events.close bus;
-  S.adapter_loop ~keeper_name:feedback_keeper ~events:bus ~base_path
+  S.adapter_loop ~keeper_name:feedback_keeper ~events:bus ~base_path ?base_url
     ~stream_transport:
       { S.start_stream =
           (fun ~chunks ->
@@ -2904,7 +2904,8 @@ let run_to_release ~base_path ~release events =
     ~send_blocks:(fun ~content ~blocks ->
       sent := blocks @ !sent;
       noted ("sent: " ^ content))
-    ~release_reply:(fun ({ text; blocks; files } : Masc.Keeper_chat_slack.outgoing_reply) ->
+    ~release_reply:(fun ({ text; blocks; files } as reply : Masc.Keeper_chat_slack.outgoing_reply) ->
+      review reply;
       note
         (Printf.sprintf "asked: %s + %d blocks + files [%s]" text (List.length blocks)
            (String.concat "; "
@@ -2956,6 +2957,47 @@ let test_a_reply_to_release_leaves_whole () =
   check (list string) "nothing of a reply that is not released" [ asked ] calls;
   check bool "the run settles with why" true
     (outcomes = [ Error (Masc.Keeper_chat_slack.Other "kept by the test") ])
+
+let test_review_keeps_the_words_and_slack_keeps_the_destinations () =
+  with_made_picture @@ fun ~base_path _ ->
+  let module E = Masc.Keeper_chat_events in
+  let token = "voice_private" in
+  let dir = Filename.concat (Common.masc_dir_from_base_path ~base_path) Voice_bridge_core.audio_dirname in
+  Fs_compat.mkdir_p dir;
+  let bytes = "ID3 audio" in
+  Fs_compat.save_file (Filename.concat dir (token ^ ".mp3")) bytes;
+  let link = "https://example.org/hidden?sig=private-link" in
+  let image = "https://example.org/private-image" in
+  let reviewed = ref false in
+  let review (reply : Masc.Keeper_chat_slack.outgoing_reply) =
+    check bool "one review" false !reviewed;
+    reviewed := true;
+    check bool "no playback token in text" false (contains reply.text token);
+    match reply.blocks, reply.files with
+    | [ Link { title; description }; Image { caption } ],
+      [ { filename; title = spoken; content_type; size_bytes; stand_in = Some (Audio { message_text }) } ] ->
+      check string "link title" "Report" title;
+      check (option string) "link description" (Some "Monthly totals") description;
+      check (option string) "image caption" (Some "Map") caption;
+      check (option string) "audio title" (Some "Narration") spoken;
+      check string "audio description" "Narration" message_text;
+      check string "audio format" "audio/mpeg" content_type;
+      check int "file size" (String.length bytes) size_bytes;
+      check bool "no playback token in file name" false (contains filename token)
+    | _ -> fail "expected two described blocks and an audio file with its fallback"
+  in
+  let calls, results, sent =
+    run_to_release ~base_path ~base_url:"https://example.org" ~release:(Ok ()) ~review
+      [ E.Link_block { url = link; title = "Report"; description = Some "Monthly totals"; image = None }
+      ; E.Image_block { url = image; caption = Some "Map" }
+      ; E.Audio_block { token; mime = "audio/mpeg"; message_text = "Narration"; duration_sec = None }
+      ; reply_details ("Read " ^ token)
+      ; run_finished ]
+  in
+  check bool "released" true (!reviewed && results = [ Ok () ]);
+  check bool "the original clip is sent" true (List.mem ("file: " ^ token ^ ".mp3") calls);
+  check bool "the original links are sent" true (contains sent link && contains sent image)
+;;
 
 (* A run that stopped to wait is over for this adapter, and another one sends
    the answer. *)
@@ -3212,6 +3254,8 @@ let () =
     ; ( "release"
       , [ test_case "a reply to release leaves whole" `Quick
             test_a_reply_to_release_leaves_whole
+        ; test_case "review sees typed descriptions while Slack retains the destinations" `Quick
+            test_review_keeps_the_words_and_slack_keeps_the_destinations
         ; test_case "a waiting turn shows no status" `Quick
             test_a_waiting_turn_shows_no_status_before_release
         ; test_case "a stopped turn ends the wait" `Quick

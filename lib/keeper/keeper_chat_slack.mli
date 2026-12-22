@@ -136,18 +136,17 @@ type outgoing_file =
   ; title : string option
   ; content_type : string
   ; size_bytes : int
-  ; stand_in : Yojson.Safe.t option
-      (** The block that goes out in its place when Slack does not take the
-          file. *)
+  ; stand_in : Keeper_chat_review.block option
+      (** The description of the fallback shown if the upload fails. *)
   }
 
 (** All a run leaves for the channel, before any of it is sent. *)
 type outgoing_reply =
   { text : string
-      (** The answer, redacted as it is sent. Empty for a run that ended
-          without one. *)
-  ; blocks : Yojson.Safe.t list
-      (** The links, images and audio the run showed, as Slack blocks. *)
+      (** The visible answer with private file references removed. Empty
+          for a run that ended without one. *)
+  ; blocks : Keeper_chat_review.block list
+      (** Descriptions of the links, images and audio without transport URLs. *)
   ; files : outgoing_file list
   }
 

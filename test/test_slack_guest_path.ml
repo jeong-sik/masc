@@ -586,11 +586,11 @@ let answer : Keeper_chat_slack.outgoing_reply =
 
 (* What the adapter is told of [reply], and what the guest is told meanwhile. *)
 let asked ?(ground = nobody_judges) ?(chat_writer = Slack_turn_admission_laws.Guest)
-    ?(reply = answer) keeper =
+    ?(message = "When do we meet?") ?(reply = answer) keeper =
   let told = ref [] in
   let release =
     Path.release_answer ~ground ~config:keeper.config ~keeper_name ~chat_writer
-      ~operation_id:"answer-1" ~message:"When do we meet?" ~route:(conversation ())
+      ~operation_id:"answer-1" ~message ~route:(conversation ())
       ~tell:(fun text -> told := text :: !told)
   in
   let decided =
@@ -782,7 +782,7 @@ let a_damaged_approval_queue_stops_reviewed_replies () =
 let the_reviewer_reads_all_the_guest_would_be_shown () =
   with_keeper (fun keeper ->
     save_patch keeper ~name:"guests" ~reviewed:true ();
-    let block text = `Assoc [ "type", `String "section"; "text", `String text ] in
+    let block title = Keeper_chat_review.Link { title; description = None } in
     let file : Keeper_chat_slack.outgoing_file =
       { filename = "plan.mp3"
       ; title = Some "the spoken plan"
@@ -811,6 +811,40 @@ let the_reviewer_reads_all_the_guest_would_be_shown () =
         ; "the files", alone, [ "plan.mp3"; "what the voice says" ]
         ]
     | [] | [ _ ] | _ :: _ :: _ :: _ -> fail "each answer is reviewed once")
+;;
+
+let the_reviewer_never_receives_channel_resources () =
+  with_keeper (fun keeper ->
+    save_patch keeper ~name:"channel" ~reviewed:true ();
+    let read = ref [] in
+    let ground = judged_by ~read keeper passes in
+    let message = "Read <https://example.org/input?sig=secret-input|the agenda>" in
+    let file : Keeper_chat_slack.outgoing_file =
+      { filename = "/internal-storage/" ^ String.make 64 'd' ^ ".mp3"
+      ; title = Some "Narration"
+      ; content_type = "audio/mpeg"
+      ; size_bytes = 182
+      ; stand_in = Some (Audio { message_text = "Summary /api/v1/voice/audio/private-audio" })
+      }
+    in
+    let reply : Keeper_chat_slack.outgoing_reply =
+      { text = "See <https://example.org/result?sig=secret-query|the result>"
+      ; blocks = [ Image { caption = Some "Coverage /api/v1/media/private-image" }
+                 ; Link { title = "Plan"; description = Some "Authorization: Bearer private-header" } ]
+      ; files = [ file ]
+      }
+    in
+    check outcome "released" ("goes", []) (asked ~ground ~message ~reply keeper);
+    match !read with
+    | [ (event, draft) ] ->
+      check bool "the request label remains" true (Astring.String.is_infix ~affix:"the agenda" event);
+      List.iter (fun affix -> check bool "visible detail" true (Astring.String.is_infix ~affix draft))
+        [ "the result"; "Coverage"; "Plan"; "Narration"; "audio/mpeg"; "182"; "Summary" ];
+      List.iter
+        (fun affix -> check bool "private resource" false (Astring.String.is_infix ~affix (event ^ draft)))
+        [ "secret-input"; "example.org"; "secret-query"; "private-audio"; "private-image"
+        ; "private-header"; "internal-storage"; String.make 64 'd' ]
+    | _ -> fail "one complete review was expected")
 ;;
 
 let a_guest_let_out_meanwhile_gets_nothing () =
@@ -1026,6 +1060,8 @@ let () =
             a_damaged_approval_queue_stops_reviewed_replies
         ; test_case "the reviewer reads all the guest would be shown" `Quick
             the_reviewer_reads_all_the_guest_would_be_shown
+        ; test_case "the review keeps link labels and omits channel resources" `Quick
+            the_reviewer_never_receives_channel_resources
         ; test_case "a guest let out meanwhile gets nothing" `Quick
             a_guest_let_out_meanwhile_gets_nothing
         ; test_case "an unreadable zone holds the answer and notice"

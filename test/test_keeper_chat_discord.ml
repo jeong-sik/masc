@@ -1491,7 +1491,11 @@ let test_review_masks_confidential_text () =
   let module E = Masc.Keeper_chat_events in
   let id = Attachment_store.id_prefix ^ String.make 64 'd' in
   let other = Attachment_store.id_prefix ^ String.make 64 'e' in
-  let msg = "Result " ^ id ^ " " ^ other ^ " https://example.org/a?signature=secret-query\nAuthorization: Bearer secret-header" in
+  let alias = String.make 64 'f' in
+  let msg =
+    "Result " ^ id ^ " " ^ other ^ " ![[media:" ^ alias ^ "|chart]] "
+    ^ "https://example.org/a?signature=secret-query\nAuthorization: Bearer secret-header"
+  in
   let _, reviews, sent, _ =
     run_reviewed (fun ~draft:_ -> Error "held")
       [reply_started; E.Attachment_emitted { attachment_id = id; role = Attachment_user
@@ -1501,8 +1505,9 @@ let test_review_masks_confidential_text () =
   match reviews with
   | [draft, []] ->
     check bool "review has the answer" true (contains draft "Result");
+    check bool "the media label remains" true (contains draft "chart");
     List.iter (fun secret -> check bool "no private values" false (contains draft secret))
-      [id; other; "secret-query"; "secret-header"]
+      [id; other; alias; "secret-query"; "secret-header"]
   | _ -> fail "expected the selected answer once"
 ;;
 

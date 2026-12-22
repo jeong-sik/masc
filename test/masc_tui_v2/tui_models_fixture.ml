@@ -286,9 +286,11 @@ let order ?context_limit ?answers_now ?resumes_at ?(fusion_seats = [])
     spare_unreached;
   }
 
+let main_steps = [ sol; opus; glm_54 ]
+
 let orders =
   [
-    order "main" [ sol; opus; glm_54 ] ~window:cap ~answers_now:(answered_by 1 opus);
+    order "main" main_steps ~window:cap ~answers_now:(answered_by 1 opus);
     order "reviewers" [ opus; astra; glm_54 ] ~window:272_000
       ~answers_now:(answered_by 0 opus)
       ~fusion_seats:[ "review.judge" ];
@@ -315,15 +317,16 @@ let job ?(required = false) ?(enabled = true) ?max_output_tokens ?answers_now ?r
 
 let jobs =
   [
-    job "librarian_exact" [ haiku; glm_53 ] ~required:true ~max_output_tokens:8_000
+    job "librarian_exact" (Own [ haiku; glm_53 ]) ~required:true ~max_output_tokens:8_000
       ~answers_now:(answered_by 0 haiku);
-    job "librarian_memory" [ glm_54; mini ] ~required:true
+    job "librarian_memory" (Own [ glm_54; mini ]) ~required:true ~max_output_tokens:16_000
       ~answers_now:(answered_by 0 glm_54);
-    job "workspace_memory_curator" [ glm_54 ] ~answers_now:(answered_by 0 glm_54);
-    job "verifier_exact" [ astra; opus ] ~required:true ~answers_now:(answered_by 1 opus);
-    job "hitl_auto_judge" [ opus; glm_54 ] ~answers_now:(answered_by 0 opus);
-    job "board_attention_exact" [ glm_53 ] ~answers_now:(answered_by 0 glm_53);
-    job "candle_appraiser" [ astra ] ~enabled:false;
+    job "workspace_memory_curator" (Followed main_steps) ~answers_now:(answered_by 1 opus);
+    job "verifier_exact" (Own [ astra; opus ]) ~required:true
+      ~answers_now:(answered_by 1 opus);
+    job "hitl_auto_judge" (Followed main_steps) ~answers_now:(answered_by 1 opus);
+    job "board_attention_exact" (Own [ glm_53 ]) ~answers_now:(answered_by 0 glm_53);
+    job "candle_appraiser" (Own [ astra ]) ~enabled:false;
   ]
 
 let skipped ~order step (s : step) : skip list =

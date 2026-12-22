@@ -62,6 +62,10 @@ type t =
   | Keep_aside of { service : string; account : string }
   | Put_in_order of { service : string; account : string }  (** Last. *)
   | Start_from of { service : string; start : service_start }
+  | Leave_default of string
+      (** The job gets steps of its own. They begin as those of the default
+          order, which it followed until now. *)
+  | Follow_default of string  (** The job gives its own steps up. *)
 
 type obstacle =
   | Order_missing of string
@@ -85,14 +89,18 @@ val changes : Wire_models.t -> t -> (change list, obstacle) result
     yet also gives the service the order its accounts are listed in, which the
     screen says before it saves. *)
 
+val own_steps : job -> step list
+(** Those of a job that follows the default order are the order's, not its
+    own. *)
+
 val steps : Wire_models.t -> owner -> (step list, obstacle) result
-(** An empty media seat has no step. *)
+(** An empty media seat has no step. Of a job it is {!own_steps}. *)
 
 val step_at : Wire_models.t -> owner -> int -> step option
 (** Counted from 0. *)
 
 val every_step : Wire_models.t -> (owner * int * step) list
-(** Each step there is, with its list and its place in it. *)
+(** Each step there is, once, with its list and its place in it. *)
 
 val steps_calling : Wire_models.t -> service:string -> model:string -> at list
 (** Every step that calls the model, whatever its effort and its accounts. *)

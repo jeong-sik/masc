@@ -55,9 +55,20 @@ let answer =
     "name": "writer", "order": null, "followsDefault": false, "next": null,
     "resumesAt": null, "skipped": [], "lastAnswered": null
   }],
-  "jobs": [{ "name": "verifier_exact", "required": true, "enabled": true,
-             "maxOutputTokens": null, "steps": [],
-             "answersNow": null, "resumesAt": null }],
+  "jobs": [{
+    "name": "verifier_exact", "required": true, "enabled": true,
+    "maxOutputTokens": null, "followsDefault": true,
+    "steps": [
+      { "service": "workshop", "model": "inkling-2-mini", "effort": null,
+        "thinking": null, "ownAccounts": null, "request": [], "window": 262144,
+        "calls": [], "refusal": null }
+    ],
+    "answersNow": null, "resumesAt": null
+  }, {
+    "name": "librarian_memory", "required": false, "enabled": true,
+    "maxOutputTokens": null, "followsDefault": false, "steps": [],
+    "answersNow": null, "resumesAt": null
+  }],
   "media": [{ "seat": "READS_IMAGES", "step": null }, { "seat": "MAKES_IMAGES", "step": null }]
 }}}|}
 
@@ -106,6 +117,11 @@ let test_a_replacement_says_what_it_takes_away () =
         "with":{"service":"claude-code","model":"claude-opus-5-6","effort":"high",
                 "thinking":null,"request":null}}]|}
 
+let test_a_job_gives_its_steps_up () =
+  is_sent "an empty list would be refused"
+    [ Set_job_steps { job = "verifier_exact"; steps = None } ]
+    {|[{"change":"set_job","job":"verifier_exact","steps":null}]|}
+
 let test_what_is_not_said_stays_unsaid () =
   let settings = settings () in
   let order = List.hd settings.orders in
@@ -128,6 +144,10 @@ let test_what_is_not_said_stays_unsaid () =
     ((List.hd settings.keepers).last_answered
      = Some
          { runtime_id = "gone.model-high"; model = None; effort = None; at = 1797912600.0 });
+  Alcotest.(check bool) "a job is told from the order whose steps it goes by" true
+    (match settings.jobs with
+     | [ { steps = Followed [ _ ]; _ }; { steps = No_steps; _ } ] -> true
+     | _ -> false);
   Alcotest.(check bool) "a service that names no efforts is not one without" true
     ((List.hd service.offers).efforts = None);
   Alcotest.(check bool) "a window of minutes keeps its length" true
@@ -231,6 +251,8 @@ let () =
         [
           Alcotest.test_case "a replacement" `Quick
             test_a_replacement_says_what_it_takes_away;
+          Alcotest.test_case "a job without its own steps" `Quick
+            test_a_job_gives_its_steps_up;
         ] );
       ( "the answer to a save",
         [

@@ -43,7 +43,7 @@ type change =
       accounts : string list;
       start : service_start;
     }
-  | Set_job_steps of { job : string; steps : spec list }
+  | Set_job_steps of { job : string; steps : spec list option }
   | Set_media of { seat : media_seat; step : spec option }
 
 type owner = In_order of string | In_job of string | In_seat of media_seat
@@ -176,7 +176,7 @@ let change_json = function
           always "start" (text (start_token start));
         ]
   | Set_job_steps { job; steps = specs } ->
-      named "set_job" [ always "job" (text job); always "steps" (steps specs) ]
+      named "set_job" [ always "job" (text job); always "steps" (or_null steps specs) ]
   | Set_media { seat; step } ->
       named "set_media"
         [

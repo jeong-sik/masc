@@ -126,12 +126,14 @@ type keeper = {
   last_answered : last_answer option;
 }
 
+type job_steps = Own of step list | Followed of step list | No_steps
+
 type job = {
   name : string;
   required : bool;
   enabled : bool;
   max_output_tokens : int option;
-  steps : step list;
+  steps : job_steps;
   answers_now : position option;
   resumes_at : float option;
 }

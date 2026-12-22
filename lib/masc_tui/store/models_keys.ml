@@ -12,7 +12,7 @@ let order_of (row : Models_rows.t option) =
       ( Without_order
       | Step { owner = In_job _ | In_seat _; _ }
       | Empty_seat _ | Unused_orders | Context_cap | Service _ | Account _ | Described _
-      | Off_services | Job _ )
+      | Off_services | Job _ | Follows_default _ )
   | None ->
       None
 

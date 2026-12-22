@@ -15,6 +15,7 @@ type t =
   | Described of { service : string; model : string }
   | Off_services
   | Job of string
+  | Follows_default of string
 
 let equal (a : t) (b : t) = a = b
 
@@ -25,7 +26,8 @@ let section = function
   | Step { owner = In_order _; _ } ->
       Orders
   | Service _ | Account _ | Described _ | Off_services -> Accounts
-  | Job _ | Step { owner = In_job _ | In_seat _; _ } | Empty_seat _ -> Jobs
+  | Job _ | Follows_default _ | Step { owner = In_job _ | In_seat _; _ } | Empty_seat _ ->
+      Jobs
 
 type folds = { unused : bool; off : bool }
 
@@ -40,6 +42,14 @@ let walkers (settings : Wire_models.t) name =
 
 let without_order (settings : Wire_models.t) =
   List.filter (fun (k : keeper) -> Option.is_none k.order) settings.keepers
+
+let follows_default (j : job) =
+  match j.steps with Followed _ -> true | Own _ | No_steps -> false
+
+let followers (settings : Wire_models.t) name =
+  if Option.equal String.equal settings.default_order (Some name) then
+    List.filter (fun (j : job) -> j.enabled && follows_default j) settings.jobs
+  else []
 
 let orders (settings : Wire_models.t) =
   let named which (o : order) = Option.equal String.equal which (Some o.name) in
@@ -82,7 +92,13 @@ let fold line ~is_open rows = function
 let every { unused; off } (settings : Wire_models.t) =
   let of_order (o : order) = Order o.name :: steps (In_order o.name) o.steps in
   let of_job (j : job) =
-    Job j.name :: (if j.enabled then steps (In_job j.name) j.steps else [])
+    let below =
+      match j with
+      | { enabled = false; _ } | { steps = No_steps; _ } -> []
+      | { steps = Own own; name; _ } -> steps (In_job name) own
+      | { steps = Followed _; name; _ } -> [ Follows_default name ]
+    in
+    Job j.name :: below
   in
   let of_seat ({ seat; step } : media) =
     match step with
@@ -143,6 +159,7 @@ let of_edit settings : Models_edit.t -> t option = function
         (Models_edit.place settings at)
   | New_order { name; _ } | Set (Rename_order { name; _ }) ->
       Some (Order name)
+  | Leave_default job -> Some (Step { owner = In_job job; step = 0 })
   | Set
       ( Set_default _ | Set_spare _ | Set_context_cap _ | Describe_model _
       | Forget_model _ | Enable_account _ | Label_account _ | Limit_account _
@@ -150,12 +167,13 @@ let of_edit settings : Models_edit.t -> t option = function
   | Change_step _ | Drop_values _ | Remove_step _ | Limit_order _ | Remove_order _
   | Put_keepers _
   | For_everybody _ | Replace_model _ | Move_account _ | Keep_aside _
-  | Put_in_order _ | Start_from _ ->
+  | Put_in_order _ | Start_from _ | Follow_default _ ->
       None
 
 let owner_of = function
   | Step { owner; _ } -> Some owner
   | Empty_seat seat -> Some (In_seat seat)
+  | Follows_default job -> Some (In_job job)
   | Without_order | Order _ | Unused_orders | Context_cap | Service _ | Account _
   | Described _ | Off_services | Job _ ->
       None
@@ -176,5 +194,5 @@ let step settings = function
         (fun (s : step) : Models_edit.at -> { owner; step; was = s.spec })
         (Models_edit.step_at settings owner step)
   | Without_order | Order _ | Empty_seat _ | Unused_orders | Context_cap | Service _
-  | Account _ | Described _ | Off_services | Job _ ->
+  | Account _ | Described _ | Off_services | Job _ | Follows_default _ ->
       None

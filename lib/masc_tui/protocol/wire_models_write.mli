@@ -57,7 +57,9 @@ type change =
       accounts : string list;
       start : service_start;
     }
-  | Set_job_steps of { job : string; steps : spec list }
+  | Set_job_steps of { job : string; steps : spec list option }
+      (** [None] gives its own steps up, and it follows the default order. An
+          empty list is refused. *)
   | Set_media of { seat : media_seat; step : spec option }
 
 type owner =

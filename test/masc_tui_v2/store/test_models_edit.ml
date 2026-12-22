@@ -298,7 +298,12 @@ let test_a_model_nobody_knows_is_described_with_the_step () =
 let test_a_job_asks_whether_the_model_takes_tools () =
   let settings = Fixture.settings in
   let name = "board_attention_exact" in
-  let job = List.find (fun (j : job) -> String.equal j.name name) settings.jobs in
+  let own =
+    List.map
+      (fun (s : step) -> s.spec)
+      (Models_edit.own_steps
+         (List.find (fun (j : job) -> String.equal j.name name) settings.jobs))
+  in
   let choice = unknown settings (Add (In_job name)) in
   Alcotest.(check bool) "nobody said it yet" true
     (Models_decision.decide settings choice = No_tools);
@@ -306,10 +311,26 @@ let test_a_job_asks_whether_the_model_takes_tools () =
   Alcotest.check changes "a job can do without them"
     [
       described ~tools:false;
-      Set_job_steps
-        { job = name; steps = List.map (fun (s : step) -> s.spec) job.steps @ [ glm_6 ] };
+      Set_job_steps { job = name; steps = Some (own @ [ glm_6 ]) };
     ]
     (sent_for settings without)
+
+let test_a_job_leaves_the_default_order_with_its_steps () =
+  let settings = Fixture.settings in
+  let follows = "workspace_memory_curator" and has_its_own = "board_attention_exact" in
+  Alcotest.check changes "the steps of the order become its own"
+    [ Set_job_steps { job = follows; steps = Some (specs settings "main") } ]
+    (made settings (Leave_default follows));
+  Alcotest.check changes "one with its own has nothing to leave" []
+    (made settings (Leave_default has_its_own));
+  Alcotest.check changes "without any it follows the order again"
+    [ Set_job_steps { job = has_its_own; steps = None } ]
+    (made settings (Follow_default has_its_own));
+  Alcotest.check changes "one that follows it has none to give up" []
+    (made settings (Follow_default follows));
+  Alcotest.(check bool) "and the steps it goes by are the order's alone" true
+    (Models_edit.steps_calling settings ~service:"codex" ~model:"gpt-6.2-sol"
+     = [ at settings "main" 0 ])
 
 let () =
   Alcotest.run "models edit"
@@ -347,5 +368,10 @@ let () =
             test_a_model_nobody_knows_is_described_with_the_step;
           Alcotest.test_case "the tools of one for a job" `Quick
             test_a_job_asks_whether_the_model_takes_tools;
+        ] );
+      ( "an internal job",
+        [
+          Alcotest.test_case "of its own and back" `Quick
+            test_a_job_leaves_the_default_order_with_its_steps;
         ] );
     ]

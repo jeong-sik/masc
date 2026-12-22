@@ -538,7 +538,12 @@ Six 1st-class sub-tabs (`[` / `]`, and Left Navigation Sidebar `b`):
    - **Accounts**: each service with its accounts in the order they are called,
      their 5-hour and weekly use, when a resting account returns, and how long
      ago an account that needs you refused.
-   - **Internal jobs**: the models for work that is not a Keeper's answer.
+   - **Internal jobs**: the models for work that is not a Keeper's answer. A job
+     without models of its own follows the default order. `Enter` on that line
+     copies the models of the order into the job, `+` gives it one model
+     instead, and the settings of the job make it follow the order again. A job
+     that needs an answer length before it can run says so, and `Enter` asks
+     for it.
 
    The last lines of the screen name the keys that work on the selected line:
 

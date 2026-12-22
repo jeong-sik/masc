@@ -113,8 +113,8 @@ let note settings = function
                ~en:"How many requests go out on it at once."))
   | Answer_of_job _ ->
       Some
-        (Say.make ~ko:"한 번 부를 때 받는 가장 긴 답입니다. 토큰으로 셉니다."
-           ~en:"The longest answer one call may give, in tokens.")
+        (Say.make ~ko:"한 번 부를 때 받는 가장 긴 답입니다. 토큰으로 세고, 보통 8k로 둡니다."
+           ~en:"The longest answer one call may give, in tokens. 8k is usual.")
 
 (* {1 Reading what was written} *)
 

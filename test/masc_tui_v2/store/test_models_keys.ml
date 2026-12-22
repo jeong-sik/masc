@@ -86,6 +86,19 @@ let test_one_model_after_another () =
   Alcotest.(check bool) "and the list is open for the next one" true
     (open_now store = Model (Models_choice.start settings (Add (In_order "main"))))
 
+let test_a_job_leaves_the_default_order () =
+  let settings = Fixture.settings and job = "workspace_memory_curator" in
+  let follows = on (Follows_default job) settings in
+  let _, requests = press [ enter ] follows in
+  Alcotest.check sent "with the models of the order"
+    (writes [ Set_job_steps { job; steps = Some (specs settings "main") } ])
+    requests;
+  let _, requests = press (letters "+grok-4.7" @ [ enter ]) follows in
+  Alcotest.check sent "or with one that somebody chose"
+    (writes
+       [ Set_job_steps { job; steps = Some [ plain_spec "openrouter" "x-ai/grok-4.7" ] } ])
+    requests
+
 let test_the_values_of_a_step_go_with_one_key () =
   let settings = Fixture.settings in
   let row = Models_rows.Step { owner = In_order "quick-answers"; step = 0 } in
@@ -242,6 +255,7 @@ let () =
         [
           case "a new order" test_a_new_order_takes_the_name_of_its_model;
           case "one model after another" test_one_model_after_another;
+          case "a job" test_a_job_leaves_the_default_order;
           case "the values of a step" test_the_values_of_a_step_go_with_one_key;
           case "a Keeper" test_a_keeper_goes_to_another_order;
           case "several Keepers" test_several_keepers_go_together;

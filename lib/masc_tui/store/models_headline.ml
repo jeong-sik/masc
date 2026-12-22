@@ -38,7 +38,9 @@ let everybody (settings : Wire_models.t) =
     List.concat
       [
         List.concat_map (fun (o : order) -> o.steps) (Models_rows.orders settings).used;
-        List.concat_map (fun (j : job) -> if j.enabled then j.steps else []) settings.jobs;
+        List.concat_map
+          (fun (j : job) -> if j.enabled then Models_edit.own_steps j else [])
+          settings.jobs;
         List.filter_map (fun (m : media) -> m.step) settings.media;
       ]
     |> List.filter (fun (s : step) -> Option.is_some s.refusal)
@@ -169,6 +171,34 @@ let stuck ~clock settings (order : order) =
                    (Say.make ~ko:"계정을 손봐야 다시 답합니다." ~en:"Its accounts need you first.")
       in
       Some (Say.concat ~sep:" " [ nobody; then_ ])
+
+let left_out ~clock (settings : Wire_models.t) (job : job) =
+  let is_default (o : order) =
+    Option.equal String.equal settings.default_order (Some o.name)
+  in
+  let answers (o : order) = Option.is_some o.answers_now in
+  match job.steps, job.answers_now with
+  | Followed _, None when List.exists (fun o -> is_default o && answers o) settings.orders ->
+      let nobody =
+        Say.make ~ko:"지금은 이 순서에 이 작업을 할 수 있는 계정이 없습니다."
+          ~en:"No account of that order can do this job right now."
+      in
+      let then_ =
+        match job.resumes_at with
+        | Some at -> Models_standing.back ~clock at
+        | None -> Say.make ~ko:"이 작업에 쓸 모델을 고르세요." ~en:"Choose a model for it."
+      in
+      Some (Say.concat ~sep:" " [ nobody; then_ ])
+  | (Followed _ | Own _ | No_steps), (None | Some _) -> None
+
+let not_running (settings : Wire_models.t) =
+  match settings.default_order with
+  | Some _ ->
+      Say.make ~ko:"답 길이를 정하지 않아 돌지 않습니다."
+        ~en:"It does not run until its answer length is set."
+  | None ->
+      Say.make ~ko:"부를 모델이 없어 돌지 않습니다."
+        ~en:"It does not run until it has a model."
 
 let cut_off (settings : Wire_models.t) =
   let is_left (o : order) =

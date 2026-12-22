@@ -12,6 +12,13 @@ let calls count = if count = 1 then "calls" else "call"
 
 let step (settings : Wire_models.t) owner step =
   match owner with
+  | In_job name
+    when List.exists
+           (fun (j : job) -> String.equal j.name name && Models_rows.follows_default j)
+           settings.jobs ->
+      Some
+        (Say.make ~ko:"이 작업은 이제 기본 순서 대신 이 모델만 부릅니다."
+           ~en:"This job will call only this model, not the default order.")
   | In_job _ ->
       Some
         (Say.make ~ko:"이 작업이 부르는 모델만 바뀝니다. Keeper의 답은 그대로입니다."
@@ -82,6 +89,23 @@ let settles (service : service) =
              service.label (String.concat ", " labels));
     ]
 
+(* The jobs that go by one of these because it is the default order. *)
+let followers settings owners =
+  let jobs = function
+    | In_order name -> Models_rows.followers settings name
+    | In_job _ | In_seat _ -> []
+  in
+  match List.length (List.concat_map jobs owners) with
+  | 0 -> []
+  | count ->
+      [
+        Say.make
+          ~ko:(Printf.sprintf "내부 작업 %d개도 함께 바뀝니다." count)
+          ~en:
+            (if count = 1 then "1 internal job changes with it."
+             else Printf.sprintf "%d internal jobs change with it." count);
+      ]
+
 let replaced settings ~service ~model line =
   let { steps; owners; walkers } = places settings ~service ~model in
   let names = Say.concat ~sep:", " (List.map Models_words.owner owners) in
@@ -124,7 +148,7 @@ let replaced settings ~service ~model line =
         ~ko:(line_service.label ^ " 계정 순서를 따릅니다.")
         ~en:(Printf.sprintf "The %s accounts answer in their order." line_service.label)
   in
-  (where :: reach) @ [ accounts ]
+  (where :: reach) @ followers settings owners @ [ accounts ]
 
 let left_behind settings choice line =
   match Models_choice.left_behind settings choice line with
@@ -146,14 +170,15 @@ let choice settings (choice : Models_choice.t) line =
   in
   let reaches =
     match choice.purpose with
-    | Change at -> Option.to_list (step settings at.owner at.step)
+    | Change at ->
+        Option.to_list (step settings at.owner at.step) @ followers settings [ at.owner ]
     | Add owner ->
         let count =
           match Models_edit.steps settings owner with
           | Ok steps -> List.length steps
           | Error _ -> 0
         in
-        Option.to_list (step settings owner count)
+        Option.to_list (step settings owner count) @ followers settings [ owner ]
     | First_of named -> (
         let name = Models_decision.new_name settings named line in
         match settings.orders with

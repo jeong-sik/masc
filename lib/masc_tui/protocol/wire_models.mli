@@ -180,12 +180,23 @@ type keeper = {
   last_answered : last_answer option;
 }
 
+type job_steps =
+  | Own of step list  (** What the settings say for the job. *)
+  | Followed of step list
+      (** The settings say nothing for it, so it follows the default order. These
+          are the steps of that order. An account among their calls that cannot do
+          the job is not called for it. *)
+  | No_steps
+      (** There is no model to call and the job does not run. While there is a
+          default order, the job waits only for the length of its answers to be
+          set, and follows that order from then on. *)
+
 type job = {
   name : string;
   required : bool;
   enabled : bool;
   max_output_tokens : int option;
-  steps : step list;
+  steps : job_steps;
   answers_now : position option;
   resumes_at : float option;
 }

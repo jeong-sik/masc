@@ -16,6 +16,20 @@ let named view ?row ?right ({ name; about } : Models_words.named) =
   in
   match row with None -> [ { row = None; text } ] | Some row -> selectable view row text
 
+(* Its steps are those of an order that is on the screen already. *)
+let follows view (job : job) =
+  let settings = view.settings in
+  let order =
+    match settings.default_order with
+    | None -> []
+    | Some order -> [ T.gap 2; T.text Faint order ]
+  in
+  let words = say view ~ko:"기본 순서를 따릅니다" ~en:"Follows the default order" in
+  selectable view (Follows_default job.name)
+    (T.line ([ T.gap indent; T.text Soft words ] @ order))
+  @ List.concat_map (note view)
+      (Option.to_list (Models_headline.left_out ~clock:view.clock settings job))
+
 let job view columns (job : job) =
   let right =
     if job.enabled then []
@@ -24,11 +38,9 @@ let job view columns (job : job) =
   let models =
     match job with
     | { enabled = false; _ } -> []
-    | { steps = []; _ } ->
-        note view
-          (Say.make ~ko:"아직 모델을 정하지 않아 돌지 않습니다."
-             ~en:"It does not run until it has a model.")
-    | { steps = _ :: _ as steps; answers_now; _ } ->
+    | { steps = No_steps; _ } -> note view (Models_headline.not_running view.settings)
+    | { steps = Followed _; _ } -> follows view job
+    | { steps = Own steps; answers_now; _ } ->
         Screen_models_steps.steps view columns (In_job job.name) ~answers_now ~is_awaited:false
           steps
   in

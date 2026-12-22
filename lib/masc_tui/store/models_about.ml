@@ -74,10 +74,29 @@ let narrowest (settings : Wire_models.t) (order : order) =
                (index + 1) model tokens);
       ]
 
+let followers settings name =
+  match List.length (Models_rows.followers settings name) with
+  | 0 -> []
+  | count ->
+      [
+        Say.make
+          ~ko:(Printf.sprintf "내부 작업 %d개가 이 순서를 따릅니다." count)
+          ~en:
+            (if count = 1 then "1 internal job follows it."
+             else Printf.sprintf "%d internal jobs follow it." count);
+      ]
+
 let order settings name =
   match List.find_opt (fun (o : order) -> String.equal o.name name) settings.orders with
   | None -> []
-  | Some order -> (users settings name :: narrowest settings order) @ fusion order
+  | Some order ->
+      List.concat
+        [
+          [ users settings name ];
+          narrowest settings order;
+          followers settings name;
+          fusion order;
+        ]
 
 (* {1 A step} *)
 
@@ -224,6 +243,21 @@ let job (settings : Wire_models.t) name =
       in
       about @ longest
 
+let follows_default (settings : Wire_models.t) =
+  match settings.default_order with
+  | None -> []
+  | Some order ->
+      [
+        Say.make
+          ~ko:
+            (Printf.sprintf
+               "모델을 따로 정하면 「%s」 순서의 모델을 그대로 가져옵니다. 그다음 여기서 바꾸세요."
+               order)
+          ~en:
+            (Printf.sprintf
+               "Its own models begin as a copy of “%s”. Change them here after that." order);
+      ]
+
 (* {1 The line} *)
 
 let not_set = Say.make ~ko:"정하지 않아 MASC가 고릅니다." ~en:"Not set, so MASC picks one."
@@ -269,3 +303,4 @@ let line ~clock (settings : Wire_models.t) (row : Models_rows.t) =
            (fun (s : service) -> if Models_rows.is_off s then Some s.label else None)
            settings.services)
   | Job name -> job settings name
+  | Follows_default _ -> follows_default settings

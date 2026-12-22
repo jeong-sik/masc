@@ -29,6 +29,8 @@ type t =
   | Keep_aside of { service : string; account : string }
   | Put_in_order of { service : string; account : string }
   | Start_from of { service : string; start : service_start }
+  | Leave_default of string
+  | Follow_default of string
 
 type obstacle =
   | Order_missing of string
@@ -63,16 +65,20 @@ let moved index by items =
 let order_named settings name =
   List.find_opt (fun (o : order) -> String.equal o.name name) settings.orders
 
+let job_named settings name =
+  some_or (Job_missing name)
+    (List.find_opt (fun (j : job) -> String.equal j.name name) settings.jobs)
+
+let own_steps (job : job) =
+  match job.steps with Own steps -> steps | Followed _ | No_steps -> []
+
 let steps settings = function
   | In_order name ->
       let* order = some_or (Order_missing name) (order_named settings name) in
       Ok order.steps
   | In_job name ->
-      let* job =
-        some_or (Job_missing name)
-          (List.find_opt (fun (j : job) -> String.equal j.name name) settings.jobs)
-      in
-      Ok job.steps
+      let* job = job_named settings name in
+      Ok (own_steps job)
   | In_seat seat ->
       Ok
         (List.concat_map
@@ -94,7 +100,7 @@ let every_step (settings : Wire_models.t) =
   List.concat
     [
       List.concat_map (fun (o : order) -> of_ (In_order o.name) o.steps) settings.orders;
-      List.concat_map (fun (j : job) -> of_ (In_job j.name) j.steps) settings.jobs;
+      List.concat_map (fun (j : job) -> of_ (In_job j.name) (own_steps j)) settings.jobs;
       List.concat_map
         (fun (m : media) -> of_ (In_seat m.seat) (Option.to_list m.step))
         settings.media;
@@ -127,7 +133,7 @@ let set settings owner specs =
             o.context_limit)
       in
       Set_order { order; steps = specs; max_context }
-  | In_job job -> Set_job_steps { job; steps = specs }
+  | In_job job -> Set_job_steps { job; steps = Some specs }
   | In_seat seat ->
       (* A seat holds one step, so the one just added takes it. *)
       Set_media
@@ -314,3 +320,15 @@ let changes settings = function
   | Start_from { service; start } ->
       let* s = some_or (Service_missing service) (service_named settings service) in
       Ok [ Set_service { service; accounts = account_order s; start } ]
+  | Leave_default name -> (
+      let* job = job_named settings name in
+      match job.steps with
+      | Own _ | No_steps -> Ok []
+      | Followed steps ->
+          let steps = Some (List.map (fun (s : step) -> s.spec) steps) in
+          Ok [ Set_job_steps { job = name; steps } ])
+  | Follow_default name -> (
+      let* job = job_named settings name in
+      match job.steps with
+      | Followed _ | No_steps -> Ok []
+      | Own _ -> Ok [ Set_job_steps { job = name; steps = None } ])

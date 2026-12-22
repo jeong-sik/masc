@@ -143,6 +143,7 @@ type job = {
   required : bool;
   enabled : bool;
   max_output_tokens <json name="maxOutputTokens"> : int nullable;
+  follows_default <json name="followsDefault"> : bool;
   steps : step list;
   answers_now <json name="answersNow"> : position nullable;
   resumes_at <json name="resumesAt"> : float nullable;

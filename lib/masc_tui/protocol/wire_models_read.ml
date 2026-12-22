@@ -243,7 +243,11 @@ let job path (j : G.job) : (job, string) result =
       required = j.required;
       enabled = j.enabled;
       max_output_tokens = j.max_output_tokens;
-      steps;
+      steps =
+        (match j.follows_default, steps with
+         | true, _ -> Followed steps
+         | false, [] -> No_steps
+         | false, _ :: _ -> Own steps);
       answers_now = Option.map position j.answers_now;
       resumes_at = j.resumes_at;
     }

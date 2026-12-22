@@ -25,21 +25,27 @@ let add settings = function
   | (In_order _ | In_job _) as owner ->
       [ on "+" ~ko:"모델 더하기" ~en:"Add a model" (open_model settings (Add owner)) ]
 
-let only_model = function
+let only_model (settings : Wire_models.t) = function
   | In_order _ ->
       Say.make
         ~ko:"하나뿐인 모델이라 뺄 수 없습니다. 순서를 지우려면 이름 줄에서 d를 누르세요."
         ~en:"This is the only model. To remove the order, press d on its name."
+  | In_job _ when Option.is_some settings.default_order ->
+      Say.make
+        ~ko:"하나뿐인 모델이라 뺄 수 없습니다. 기본 순서로 되돌리려면 이름 줄에서 Enter를 누르세요."
+        ~en:
+          "This is the only model. To follow the default order again, press Enter on the \
+           name of the job."
   | In_job _ | In_seat _ ->
       Say.make ~ko:"하나뿐인 모델이라 뺄 수 없습니다."
         ~en:"This is the only model, so it cannot be taken out."
 
-let take_out (at : Models_edit.at) ~count =
+let take_out settings (at : Models_edit.at) ~count =
   match at.owner with
   | In_seat _ -> on "d" ~ko:"비우기" ~en:"Clear" (save (Remove_step at))
   | (In_order _ | In_job _) as owner ->
       if count > 1 then on "d" ~ko:"빼기" ~en:"Take out" (save (Remove_step at))
-      else refuses "d" (only_model owner)
+      else refuses "d" (only_model settings owner)
 
 let step settings (at : Models_edit.at) =
   let count =
@@ -54,7 +60,7 @@ let step settings (at : Models_edit.at) =
       order_keys ~count (fun by -> Move_step { at; by });
       add settings at.owner;
       [
-        take_out at ~count;
+        take_out settings at ~count;
         on "m" ~ko:"모두 바꾸기" ~en:"Replace everywhere"
           (open_model settings (Everywhere { service; model }));
       ];
@@ -142,14 +148,26 @@ let menu settings row =
   | [] -> []
   | [ { does = Save edit; words; _ } ] ->
       [ on ~key:Enter "Enter" ~ko:words.ko ~en:words.en (save edit) ]
-  | [ { does = Write _ | Remove _; _ } ] | _ :: _ :: _ ->
+  | [ { does = Write value; words; _ } ] ->
+      [ on ~key:Enter "Enter" ~ko:words.ko ~en:words.en (write settings value) ]
+  | [ { does = Remove _; _ } ] | _ :: _ :: _ ->
       [
         on ~key:Enter "Enter" ~ko:"설정" ~en:"Settings"
           (show (Menu { row; cursor = 0 }));
       ]
 
-let job_is_on (settings : Wire_models.t) name =
-  List.exists (fun (j : job) -> String.equal j.name name && j.enabled) settings.jobs
+(* One that follows the default order leaves it before it takes a model more,
+   and one that waits for the length of its answers has that set first. *)
+let takes_models (settings : Wire_models.t) name =
+  let is_ready (j : job) =
+    match j.steps with
+    | Own _ -> true
+    | Followed _ -> false
+    | No_steps -> Option.is_none settings.default_order
+  in
+  List.exists
+    (fun (j : job) -> String.equal j.name name && j.enabled && is_ready j)
+    settings.jobs
 
 let bindings (store : Models_store.t) (settings : Wire_models.t) (row : Models_rows.t) =
   match row with
@@ -182,4 +200,11 @@ let bindings (store : Models_store.t) (settings : Wire_models.t) (row : Models_r
       [ folds store (fun f -> { f with off = not f.off }) ~is_open:store.folds.off ]
   | Job name ->
       menu settings row
-      @ if job_is_on settings name then add settings (In_job name) else []
+      @ if takes_models settings name then add settings (In_job name) else []
+  | Follows_default job ->
+      [
+        on ~key:Enter "Enter" ~ko:"모델 따로 정하기" ~en:"Give it its own models"
+          (save (Leave_default job));
+        on "+" ~ko:"모델 하나만 쓰기" ~en:"Use just one model"
+          (open_model settings (Add (In_job job)));
+      ]

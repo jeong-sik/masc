@@ -213,3 +213,13 @@ let saved settings : Models_edit.t -> Say.t = function
       Say.make
         ~ko:(service ^ " 계정을 Keeper마다 나눠서 씁니다.")
         ~en:(Printf.sprintf "Each Keeper now starts at its own %s account." service)
+  | Leave_default job ->
+      let job = owner (In_job job) in
+      Say.make
+        ~ko:(job.ko ^ "에 모델을 따로 정했습니다. 기본 순서의 모델을 그대로 가져왔습니다.")
+        ~en:(job.en ^ " now has models of its own, copied from the default order.")
+  | Follow_default job ->
+      let job = owner (In_job job) in
+      Say.make
+        ~ko:(job.ko ^ "은 이제 기본 순서를 따릅니다.")
+        ~en:(job.en ^ " now follows the default order.")

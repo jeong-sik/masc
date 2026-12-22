@@ -23,6 +23,8 @@ type t =
   | Off_services
       (** Folds and unfolds the services whose accounts are all off. *)
   | Job of string
+  | Follows_default of string
+      (** Under the name of a job, in place of steps of its own. *)
 
 val equal : t -> t -> bool
 
@@ -59,6 +61,12 @@ val orders : Wire_models.t -> orders
 
 val walkers : Wire_models.t -> string -> keeper list
 (** The Keepers that walk an order. *)
+
+val follows_default : job -> bool
+
+val followers : Wire_models.t -> string -> job list
+(** The jobs an order answers because it is the default: those that are on and
+    have no steps of their own. *)
 
 val without_order : Wire_models.t -> keeper list
 (** The Keepers that use something else than an order. *)

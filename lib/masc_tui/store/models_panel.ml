@@ -143,15 +143,29 @@ let order_menu (settings : Wire_models.t) order =
       ];
     ]
 
-let job_menu settings (job : job) =
+let job_menu (settings : Wire_models.t) (job : job) =
   let turn enabled = Save (Set (Enable_job { job = job.name; enabled })) in
-  if not job.enabled then [ item ~ko:"켜기" ~en:"Turn on" (turn true) ]
-  else
-    List.concat
-      [
-        [ value settings ~ko:"답 길이" ~en:"Answer length" (Answer_of_job job.name) ];
-        (if job.required then [] else [ item ~ko:"끄기" ~en:"Turn off" (turn false) ]);
-      ]
+  let length ~ko ~en = value settings ~ko ~en (Answer_of_job job.name) in
+  match job, settings.default_order with
+  | { enabled = false; _ }, _ -> [ item ~ko:"켜기" ~en:"Turn on" (turn true) ]
+  | { steps = No_steps; _ }, Some _ ->
+      [ length ~ko:"답 길이 정하기" ~en:"Set its answer length" ]
+  | { steps = (Own _ | Followed _ | No_steps) as steps; required; _ }, default ->
+      let follow =
+        match steps, default with
+        | Own _, Some _ ->
+            [
+              item ~ko:"기본 순서로 되돌리기" ~en:"Follow the default order"
+                (Save (Follow_default job.name));
+            ]
+        | (Own _ | Followed _ | No_steps), (Some _ | None) -> []
+      in
+      List.concat
+        [
+          [ length ~ko:"답 길이" ~en:"Answer length" ];
+          follow;
+          (if required then [] else [ item ~ko:"끄기" ~en:"Turn off" (turn false) ]);
+        ]
 
 let account_menu settings (service : service) (account : account) =
   let name = account.name in
@@ -198,13 +212,13 @@ let menu (settings : Wire_models.t) (row : Models_rows.t) =
           else [])
         settings.services
   | Without_order | Step _ | Empty_seat _ | Unused_orders | Context_cap | Service _
-  | Described _ | Off_services ->
+  | Described _ | Off_services | Follows_default _ ->
       []
 
 let menu_title settings (row : Models_rows.t) =
   match row with
   | Order name -> Models_words.owner (In_order name)
-  | Job name -> Models_words.owner (In_job name)
+  | Job name | Follows_default name -> Models_words.owner (In_job name)
   | Step { owner; _ } -> Models_words.owner owner
   | Empty_seat seat -> Models_words.owner (In_seat seat)
   | Account { service; account } ->

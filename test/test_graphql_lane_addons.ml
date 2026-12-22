@@ -266,7 +266,9 @@ let detached_binding =
   },
   "source_access": {
     "kind": "operator_configuration"
-  }
+  },
+  "execution_authority": null,
+  "resource": null
 }|}
 
 let test_include_retained_chooses_the_instances () =

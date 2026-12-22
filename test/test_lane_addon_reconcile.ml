@@ -1685,7 +1685,9 @@ let test_live_inspection_leaves_out_retained_instances () =
     let readable json =
       json
       |> replace_field "visibility" (`Assoc ["kind", `String "shared"])
-      |> replace_field "source_access" (`Assoc ["kind", `String "operator_configuration"]) in
+      |> replace_field "source_access" (`Assoc ["kind", `String "operator_configuration"])
+      |> replace_field "execution_authority" `Null
+      |> replace_field "resource" `Null in
     let retained = seed_records config (fixture_records ~transform:readable ()) in
     write (Filename.concat directory "observer.toml") (declaration ~id:"observer" ~manifest ());
     ignore (reconcile config directory);

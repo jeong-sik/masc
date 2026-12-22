@@ -89,7 +89,8 @@ let test_attachments_roundtrip () =
     { (item ()) with
       A.attachments =
         Some
-          [ A.attachment ~name:(Some "cat.png") ~media_type:(Some "image/png") ~bytes:(Some 68);
+          [ A.attachment ~name:(Some "cat.png") ~media_type:(Some "image/png") ~bytes:(Some 68)
+            |> A.with_file_id "123";
             A.attachment ~name:None ~media_type:None ~bytes:None ] }
   in
   Alcotest.(check (option int)) "a size below zero is unknown" None

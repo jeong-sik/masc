@@ -125,7 +125,6 @@ val append_user_message :
   base_dir:string ->
   keeper_name:string ->
   content:string ->
-  ?authored_content:string ->
   ?attachments:attachment list ->
   ?surface:Surface_ref.t ->
   ?conversation_id:string ->

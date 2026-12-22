@@ -31,20 +31,18 @@ let request router ~headers ~method_ ~path ~body =
 
 (* A workspace that declares Claude Code and no other client. *)
 let declared_toml = {|[runtime]
-default = "claude_code.claude-sonnet-5"
+default = "main"
 
 [providers.claude_code]
 display-name = "Claude Code"
 protocol = "claude-code"
 command = "claude"
 
-[models."claude-sonnet-5"]
-api-name = "claude-sonnet-5"
-max-context = 1000000
-tools-support = true
-streaming = true
+[runtime.orders.main]
+steps = [{ service = "claude-code", model = "claude-sonnet-5" }]
 
-[claude_code."claude-sonnet-5"]
+[runtime.services.claude-code.models.claude-sonnet-5]
+max-context = 1000000
 |}
 
 let boundaries () = Eio_main.run (fun env ->
@@ -141,7 +139,10 @@ command = "agy"
 [providers.art.credentials]
 type = "file"
 path = %S
-[art."claude-sonnet-5"]
+[runtime.orders.art]
+steps = [{ service = "antigravity", model = "claude-sonnet-5" }]
+[runtime.services.antigravity.models.claude-sonnet-5]
+max-context = 1000000
 |} declared_toml path) in
         let scope path = Runtime_quota_window.(scope_id (scope_of_key_file path)) in
         let start id expected_scope_id =
@@ -167,7 +168,7 @@ path = %S
 
 let acp_person_refusals () =
   let cfg_toml = {|[runtime]
-default = "vibe_acp.devstral-2"
+default = "main"
 
 [providers.vibe_acp]
 display-name = "Mistral Vibe"
@@ -187,13 +188,11 @@ protocol = "acp"
 driver = "antigravity"
 command = "agy"
 
-[models."devstral-2"]
-api-name = "devstral-2"
-max-context = 128000
-tools-support = true
-streaming = true
+[runtime.orders.main]
+steps = [{ service = "mistral_vibe", model = "devstral-2" }]
 
-[vibe_acp."devstral-2"]
+[runtime.services.mistral_vibe.models.devstral-2]
+max-context = 128000
 |} in
   let cfg = match Runtime_toml.parse_string cfg_toml with
     | Ok c -> c | Error _ -> fail "valid ACP config must parse" in
@@ -217,7 +216,7 @@ streaming = true
 
 let login_rows () =
   match Runtime_toml.parse_string {|[runtime]
-default = "claude_code_a.claude-sonnet-5"
+default = "main"
 
 [providers.claude_code_a]
 protocol = "claude-code"
@@ -238,13 +237,11 @@ protocol = "acp"
 driver = "mistral_vibe"
 command = "vibe-acp"
 
-[models."claude-sonnet-5"]
-api-name = "claude-sonnet-5"
-max-context = 1000000
-tools-support = true
-streaming = true
+[runtime.orders.main]
+steps = [{ service = "claude-code", model = "claude-sonnet-5", accounts = ["claude_code_a"] }]
 
-[claude_code_a."claude-sonnet-5"]
+[runtime.services.claude-code.models.claude-sonnet-5]
+max-context = 1000000
 |} with
   | Ok config -> config
   | Error _ -> fail "valid config must parse"

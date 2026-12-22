@@ -43,7 +43,7 @@ let keeper = "cycle-keeper"
 (* [provider.model] of the runtime table below. The provider is a row of the
    provider catalog, as in the other ask suites, and its endpoint is the
    loopback server. *)
-let slot = "openrouter.reader"
+let slot = "openrouter.z-ai-glm-5.3-flash"
 let credential_env = "OPENROUTER_API_KEY"
 let reserve = 1024
 let chat_text = "the owner says the garden gate opens at nine"
@@ -61,7 +61,7 @@ let poll_s = 0.001
 let runtime_toml ~endpoint =
   Printf.sprintf
     {|[runtime]
-default = "%s"
+default = "main"
 [runtime.exact_output_lanes.librarian_memory]
 slots = ["%s"]
 max_output_tokens = %d
@@ -77,13 +77,12 @@ exact-body-timeout-s = 60.0
 [providers.openrouter.credentials]
 type = "env"
 key = "%s"
-[models.reader]
-api-name = "z-ai/glm-5.3-flash"
+[runtime.orders.main]
+steps = [{ service = "openrouter", model = "z-ai/glm-5.3-flash" }]
+[runtime.services.openrouter.models."z-ai/glm-5.3-flash"]
 tools-support = true
 max-context = 128000
-[openrouter.reader]
 |}
-    slot
     slot
     reserve
     slot

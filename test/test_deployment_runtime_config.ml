@@ -179,6 +179,40 @@ let test_degraded_boot_refused exe () = with_workspace (fun root ->
   in
   reports output "Keeper affected assigned to fixture.missing")
 
+(* Boot keeps running a file with a step whose model neither the catalog nor
+   the file describes: a walk goes past that step to the next one. *)
+let passed_over_runtime_toml =
+  {|[runtime]
+default = "good"
+[runtime.assignments]
+affected = "missing_then_good"
+healthy = "good"
+[runtime.orders.good]
+steps = [{ service = "openai-responses", model = "gpt-5.6-luna" }]
+[runtime.orders.missing_then_good]
+steps = [
+  { service = "fixture", model = "missing" },
+  { service = "openai-responses", model = "gpt-5.6-luna" },
+]
+[providers.openai-responses]
+protocol = "openai-compatible-http"
+endpoint = "https://api.openai.com"
+[providers.openai-responses.credentials]
+type = "env"
+key = "OPENAI_API_KEY"
+[providers.fixture]
+protocol = "openai-compatible-http"
+endpoint = "http://127.0.0.1:9"
+|}
+
+let test_passed_over_step_refused exe () = with_workspace (fun root ->
+  write_runtime_config root passed_over_runtime_toml;
+  let output =
+    with_env [ "OPENAI_API_KEY", Some "synthetic-no-network" ] (fun () ->
+      refuses "a step boot goes past is refused" (run_helper exe root []))
+  in
+  reports output "runtime.orders.missing_then_good.steps.1.model")
+
 (* Boot writes this build's runtime.toml where it is missing unless seeding is
    off, so absence alone refuses nothing. *)
 let test_absent_is_seeded_by_boot exe () = with_workspace (fun root ->
@@ -393,6 +427,7 @@ let () =
       test_case "development Origins are checked before deployment" `Quick
         (test_dev_origin_settings exe);
       test_case "a degraded boot is refused" `Quick (test_degraded_boot_refused exe);
+      test_case "a step boot goes past is refused" `Quick (test_passed_over_step_refused exe);
       test_case "boot seeds a missing runtime.toml" `Quick
         (test_absent_is_seeded_by_boot exe);
       test_case "an unseeded absent runtime.toml needs an empty workspace" `Quick

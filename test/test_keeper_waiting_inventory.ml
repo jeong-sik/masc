@@ -1088,11 +1088,17 @@ let save_text path text =
 let quota_runtime_toml_with ~spare =
   {|
 [runtime]
-default = "primary.test_model"
+default = "main"
 |} ^ spare ^ {|
 
-[runtime.lanes.quota-lane]
-candidates = [ "primary.test_model", "fallback.test_model" ]
+[runtime.orders.main]
+steps = [{ service = "primary", model = "test_model" }]
+
+[runtime.orders.quota-lane]
+steps = [
+  { service = "primary", model = "test_model" },
+  { service = "fallback", model = "test_model" },
+]
 
 [runtime.assignments]
 "quota-keeper" = "quota-lane"
@@ -1101,24 +1107,21 @@ candidates = [ "primary.test_model", "fallback.test_model" ]
 display-name = "Primary Provider"
 protocol = "openai-compatible-http"
 endpoint = "http://127.0.0.1:1"
+max-concurrent = 1
 
 [providers.fallback]
 display-name = "Fallback Provider"
 protocol = "openai-compatible-http"
 endpoint = "http://127.0.0.1:2"
+max-concurrent = 1
 
-[models.test_model]
-api-name = "test-model"
+[runtime.services.primary.models.test_model]
 max-context = 200000
 tools-support = true
-streaming = true
 
-[primary.test_model]
-is-default = true
-max-concurrent = 1
-
-[fallback.test_model]
-max-concurrent = 1
+[runtime.services.fallback.models.test_model]
+max-context = 200000
+tools-support = true
 |}
 ;;
 
@@ -1129,16 +1132,18 @@ let quota_runtime_toml = quota_runtime_toml_with ~spare:""
 let quota_runtime_toml_with_spare =
   quota_runtime_toml_with ~spare:{|spare = "reserve"|}
   ^ {|
-[runtime.lanes.reserve]
-candidates = [ "reserve.test_model" ]
+[runtime.orders.reserve]
+steps = [{ service = "reserve", model = "test_model" }]
 
 [providers.reserve]
 display-name = "Reserve Provider"
 protocol = "openai-compatible-http"
 endpoint = "http://127.0.0.1:3"
-
-[reserve.test_model]
 max-concurrent = 1
+
+[runtime.services.reserve.models.test_model]
+max-context = 200000
+tools-support = true
 |}
 ;;
 

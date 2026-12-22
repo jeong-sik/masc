@@ -20,7 +20,7 @@ let exit_code = function Settled_result -> 86 | Returned_turn -> 87
 let keeper_name = "ingress-native-proof"
 let session_id = "ingress-native-session"
 let model_id = "ingress-native-model"
-let runtime_id = "fixture.native"
+let runtime_id = "fixture." ^ model_id
 let tool_name = "keeper_constitution_write"
 let target_id = "ingress-article-call"
 let goal = "Write the fixture norm into the constitution, then confirm it."
@@ -310,20 +310,19 @@ let run_phase ?(empty_terminal = false) ~child ~cut root =
           `OK, final_response))) in
   let runtime_path = Filename.concat root "runtime.toml" in
   write runtime_path (Printf.sprintf {|[runtime]
-default = "fixture.native"
+default = "main"
 [runtime.assignments]
-ingress-native-proof = "fixture.native"
+ingress-native-proof = "main"
 [providers.fixture]
 protocol = "openai-compatible-http"
 endpoint = %S
-[models.native]
-api-name = %S
+[runtime.orders.main]
+steps = [{ service = "fixture", model = %S }]
+[runtime.services.fixture.models.%S]
 max-context = 400000
 tools-support = true
 streaming = false
-[fixture.native]
-is-default = true
-|} server.base_url model_id);
+|} server.base_url model_id model_id);
   Runtime.init_default ~config_path:runtime_path |> require "runtime";
   let config = Workspace.default_config root in
   if fresh then (

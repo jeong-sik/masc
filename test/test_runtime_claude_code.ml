@@ -5604,28 +5604,26 @@ let test_declared_window_sets_autocompact_on_every_launch () =
    before any Keeper turn launches the client with it. The Claude Code
    runtime is the default because an official client needs no catalog row. *)
 let test_config_refuses_a_window_below_the_autocompact_floor () =
-  let config_text binding_window =
+  let config_text order_window =
     Printf.sprintf
       {|
 [runtime]
-default = "claude_code.claude-sonnet-5"
+default = "main"
 
 [providers.claude_code]
 protocol = "claude-code"
 command = "/usr/bin/true"
 
-[models."claude-sonnet-5"]
-api-name = "claude-sonnet-5"
-max-context = 1000000
-tools-support = true
-streaming = true
-
-[claude_code."claude-sonnet-5"]
+[runtime.orders.main]
+steps = [{ service = "claude-code", model = "claude-sonnet-5" }]
 max-context = %d
+
+[runtime.services.claude-code.models.claude-sonnet-5]
+max-context = 1000000
 |}
-      binding_window
+      order_window
   in
-  let validate binding_window =
+  let validate order_window =
     let path = Filename.temp_file "claude-autocompact-window" ".toml" in
     Fun.protect
       ~finally:(fun () -> try Sys.remove path with Sys_error _ -> ())
@@ -5633,7 +5631,7 @@ max-context = %d
          Out_channel.with_open_bin path (fun channel ->
            Out_channel.output_string channel (config_text 400_000));
          Runtime.validate_config_text ~runtime_config_path:path
-           (config_text binding_window))
+           (config_text order_window))
   in
   (match validate 400_000 with
    | Ok () -> ()
@@ -5648,7 +5646,7 @@ max-context = %d
       in
       at 0
     in
-    check bool "names the runtime" true (names "claude_code.claude-sonnet-5");
+    check bool "names the order" true (names "runtime.orders.main.");
     check bool "names the client floor" true
       (names (string_of_int Runtime_claude_code.autocompact_window_floor_tokens))
 ;;

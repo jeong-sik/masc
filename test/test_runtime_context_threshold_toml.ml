@@ -1,4 +1,4 @@
-(** Tests for the per-model context-growth thresholds (masc#54868).
+(** Tests for the context-growth thresholds of a step (masc#54868).
 
     Pinned invariants:
 
@@ -38,35 +38,54 @@ let parse_string_expect_error label s =
   | Error _ -> ()
 ;;
 
-let model_thresholds cfg id =
-  match List.find_opt (fun (m : Schema.model_spec) -> String.equal m.id id) cfg.Schema.models with
-  | Some m ->
-      ( m.Schema.context_rollover_threshold
-      , m.Schema.tail_window_messages
-      , m.Schema.compaction_keep_ratio )
-  | None -> failf "model %S absent from parsed config" id
+(* What the one step of [step_toml] asks of its model. *)
+let asked_of_the_model cfg =
+  match List.filter_map (fun (b : Schema.binding) -> b.spec) cfg.Schema.bindings with
+  | [ spec ] -> spec
+  | made -> failf "one step made %d runtimes" (List.length made)
 ;;
 
-let model_toml ~extra_lines =
-  Printf.sprintf "[models.m]\nmax-context = 200000\n%s" extra_lines
+let thresholds cfg =
+  let m = asked_of_the_model cfg in
+  ( m.Schema.context_rollover_threshold
+  , m.Schema.tail_window_messages
+  , m.Schema.compaction_keep_ratio )
+;;
+
+let step_toml values =
+  Printf.sprintf
+    {|[providers.p]
+protocol = "openai-compatible-http"
+endpoint = "http://127.0.0.1:1/v1"
+[runtime]
+default = "main"
+[runtime.orders.main]
+steps = [{ service = "p", model = "m"%s }]
+[runtime.services.p.models.m]
+max-context = 200000
+tools-support = true
+|}
+    (String.concat "" (List.map (fun value -> ", " ^ value) values))
 ;;
 
 let test_thresholds_parse () =
   let cfg =
     parse_string_or_fail
-      (model_toml
-         ~extra_lines:
-           "context-rollover-threshold = 0.75\ntail-window-messages = 90\ncompaction-keep-ratio = 0.5\n")
+      (step_toml
+         [ "context-rollover-threshold = 0.75"
+         ; "tail-window-messages = 90"
+         ; "compaction-keep-ratio = 0.5"
+         ])
   in
-  let rollover, atoms, keep = model_thresholds cfg "m" in
+  let rollover, atoms, keep = thresholds cfg in
   check (option (float 0.0001)) "rollover parses" (Some 0.75) rollover;
   check (option int) "tail atoms parse" (Some 90) atoms;
   check (option (float 0.0001)) "keep ratio parses" (Some 0.5) keep
 ;;
 
 let test_absent_thresholds_are_none () =
-  let cfg = parse_string_or_fail (model_toml ~extra_lines:"") in
-  let rollover, atoms, keep = model_thresholds cfg "m" in
+  let cfg = parse_string_or_fail (step_toml []) in
+  let rollover, atoms, keep = thresholds cfg in
   check (option (float 0.0001)) "absent rollover" None rollover;
   check (option int) "absent tail atoms" None atoms;
   check (option (float 0.0001)) "absent keep ratio" None keep
@@ -74,34 +93,29 @@ let test_absent_thresholds_are_none () =
 
 let test_ratio_out_of_range_fails_closed () =
   parse_string_expect_error "context-rollover-threshold = 0.0 (non-positive)"
-    (model_toml ~extra_lines:"context-rollover-threshold = 0.0\n");
+    (step_toml [ "context-rollover-threshold = 0.0" ]);
   parse_string_expect_error "context-rollover-threshold = 1.1 (above 1.0 ceiling)"
-    (model_toml ~extra_lines:"context-rollover-threshold = 1.1\n");
+    (step_toml [ "context-rollover-threshold = 1.1" ]);
   parse_string_expect_error "compaction-keep-ratio = -0.1 (below 0.0 floor)"
-    (model_toml ~extra_lines:"compaction-keep-ratio = -0.1\n");
+    (step_toml [ "compaction-keep-ratio = -0.1" ]);
   parse_string_expect_error "compaction-keep-ratio = 1.0 (keeps 100%, never shrinks)"
-    (model_toml ~extra_lines:"compaction-keep-ratio = 1.0\n")
+    (step_toml [ "compaction-keep-ratio = 1.0" ])
 ;;
 
 let test_non_number_fails_closed () =
   parse_string_expect_error "context-rollover-threshold = \"wide\" (not a number)"
-    (model_toml ~extra_lines:"context-rollover-threshold = \"wide\"\n");
+    (step_toml [ "context-rollover-threshold = \"wide\"" ]);
   parse_string_expect_error "compaction-keep-ratio = \"narrow\" (not a number)"
-    (model_toml ~extra_lines:"compaction-keep-ratio = \"narrow\"\n")
+    (step_toml [ "compaction-keep-ratio = \"narrow\"" ])
 ;;
 
-let agent_compaction_threshold cfg id =
-  match List.find_opt (fun (m : Schema.model_spec) -> String.equal m.id id) cfg.Schema.models with
-  | Some m -> m.Schema.agent_compaction_threshold
-  | None -> failf "model %S absent from parsed config" id
-;;
+let agent_compaction_threshold cfg = (asked_of_the_model cfg).Schema.agent_compaction_threshold
 
 let test_agent_compaction_threshold_parses () =
-  let cfg = parse_string_or_fail (model_toml ~extra_lines:"agent-compaction-threshold = 0.95
-") in
-  check (option (float 0.0001)) "inside (0, 1)" (Some 0.95) (agent_compaction_threshold cfg "m");
-  let cfg = parse_string_or_fail (model_toml ~extra_lines:"") in
-  check (option (float 0.0001)) "absent" None (agent_compaction_threshold cfg "m")
+  let cfg = parse_string_or_fail (step_toml [ "agent-compaction-threshold = 0.95" ]) in
+  check (option (float 0.0001)) "inside (0, 1)" (Some 0.95) (agent_compaction_threshold cfg);
+  let cfg = parse_string_or_fail (step_toml []) in
+  check (option (float 0.0001)) "absent" None (agent_compaction_threshold cfg)
 ;;
 
 let test_agent_compaction_threshold_ends_fail_closed () =
@@ -109,17 +123,17 @@ let test_agent_compaction_threshold_ends_fail_closed () =
     (fun value ->
        parse_string_expect_error
          ("agent-compaction-threshold = " ^ value)
-         (model_toml ~extra_lines:("agent-compaction-threshold = " ^ value ^ "\n")))
+         (step_toml [ "agent-compaction-threshold = " ^ value ]))
     [ "0"; "0.0"; "1"; "1.0"; "1.5"; "-0.2"; "\"high\"" ]
 ;;
 
 let test_tail_atoms_invalid_fails_closed () =
   parse_string_expect_error "tail-window-messages = 0 (not positive)"
-    (model_toml ~extra_lines:"tail-window-messages = 0\n");
+    (step_toml [ "tail-window-messages = 0" ]);
   parse_string_expect_error "tail-window-messages = 1.5 (not integer)"
-    (model_toml ~extra_lines:"tail-window-messages = 1.5\n");
+    (step_toml [ "tail-window-messages = 1.5" ]);
   parse_string_expect_error "tail-window-messages = -4 (negative)"
-    (model_toml ~extra_lines:"tail-window-messages = -4\n")
+    (step_toml [ "tail-window-messages = -4" ])
 ;;
 
 let () =

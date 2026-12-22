@@ -15,12 +15,12 @@ let with_workspace f =
   let toml = {|[providers.codex]
 protocol = "codex-app-server"
 command = "/bin/false"
-[models.codex]
-api-name = "gpt-fixture"
-max-context = 400000
-[codex.codex]
 [runtime]
-default = "codex.codex"
+default = "main"
+[runtime.orders.main]
+steps = [{ service = "codex", model = "gpt-fixture", accounts = ["codex"] }]
+[runtime.services.codex.models.gpt-fixture]
+max-context = 400000
 |} in
   Fun.protect
     ~finally:(fun () ->
@@ -362,9 +362,8 @@ let test_multiple_codex_candidates_remain_recoverable () =
     Fs_compat.save_file path (Fs_compat.load_file path ^ {|[providers.backup]
 protocol = "codex-app-server"
 command = "/bin/false"
-[backup.codex]
-[runtime.lanes.recovery]
-candidates = ["codex.codex", "backup.codex"]
+[runtime.orders.recovery]
+steps = [{ service = "codex", model = "gpt-fixture", accounts = ["codex", "backup"] }]
 [runtime.assignments]
 result-owner = "recovery"
 |});
@@ -400,11 +399,20 @@ args = ["acp"]
 [providers.antigravity.credentials]
 type = "file"
 path = %S
-[http.codex]
-[claude.codex]
-[antigravity.codex]
-[runtime.lanes.recovery]
-candidates = ["codex.codex", "http.codex", "claude.codex", "antigravity.codex"]
+[runtime.services.http.models.gpt-fixture]
+max-context = 400000
+tools-support = false
+[runtime.services.claude-code.models.gpt-fixture]
+max-context = 400000
+[runtime.services.antigravity.models.gpt-fixture]
+max-context = 400000
+[runtime.orders.recovery]
+steps = [
+  { service = "codex", model = "gpt-fixture", accounts = ["codex"] },
+  { service = "http", model = "gpt-fixture" },
+  { service = "claude-code", model = "gpt-fixture" },
+  { service = "antigravity", model = "gpt-fixture" },
+]
 [runtime.assignments]
 result-owner = "recovery"
 |} oauth_path in

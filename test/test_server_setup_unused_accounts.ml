@@ -19,12 +19,11 @@ protocol = "codex-app-server"
 command = "codex"
 account-home = "%s"
 
-[models."gpt-5.6"]
-api-name = "gpt-5.6"
-max-context = 272000
-tools-support = true
+[runtime.orders.main]
+steps = [{ service = "codex", model = "gpt-5.6", accounts = ["codex_acct1"] }]
 
-[codex_acct1."gpt-5.6"]
+[runtime.services.codex.models."gpt-5.6"]
+max-context = 272000
 |}
     declared
 
@@ -106,7 +105,8 @@ display-name = "Codex inherited"
 protocol = "codex-app-server"
 command = "codex"
 
-[codex_inherited."gpt-5.6"]
+[runtime.orders.inherited]
+steps = [{ service = "codex", model = "gpt-5.6", accounts = ["codex_inherited"] }]
 |});
   let previous = Sys.getenv_opt "CODEX_HOME" in
   Fun.protect ~finally:(fun () -> Unix.putenv "CODEX_HOME" (Option.value previous ~default:""))

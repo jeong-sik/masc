@@ -49,22 +49,20 @@ let read_file path =
 let runtime_toml =
   {|
 [runtime]
-default = "test_provider.test_model"
+default = "main"
 
 [providers.test_provider]
 display-name = "Test Provider"
 protocol = "openai-compatible-http"
 endpoint = "http://127.0.0.1:1"
+max-concurrent = 1
 
-[models.test_model]
-api-name = "test-model"
+[runtime.orders.main]
+steps = [{ service = "test_provider", model = "test-model" }]
+
+[runtime.services.test_provider.models.test-model]
 max-context = 8192
 tools-support = true
-streaming = true
-
-[test_provider.test_model]
-is-default = true
-max-concurrent = 1
 |}
 ;;
 
@@ -148,7 +146,8 @@ let test_shutdown_rejection_precedes_all_creation_writes () =
            ~base_path:config.base_path
            ~keeper_name
            ~operation_id
-          : Fence.rollback_result))
+          : Fence.rollback_result);
+      Masc.Keeper_keepalive.stop_keepalive keeper_name)
     (fun () ->
        let ctx : _ Profile.context =
          { config
@@ -168,7 +167,7 @@ let test_shutdown_rejection_precedes_all_creation_writes () =
              [ "name", `String keeper_name
              ; "instructions", `String "must not be persisted"
              ; "sandbox_profile", `String "docker" ; "sandbox_image", `String "base"
-             ; "runtime_id", `String "test_provider.test_model"
+             ; "runtime_id", `String "main"
              ; "activation_mode", `String "manual"
              ])
        in
@@ -180,18 +179,13 @@ let test_shutdown_rejection_precedes_all_creation_writes () =
        ignore runtime_assignment_before;
        ignore runtime_config_before;
        ignore runtime_path;
-       (* The reservation must not be what stops it. This fixture declares no
-          request-body ceiling, so creation still fails downstream on the
-          runtime assignment; what matters is that the failure names that and
-          not the shutdown slot. *)
        ignore toml_path;
        ignore (Store.read_meta config keeper_name);
        check bool
-         "a standing reservation is not what refuses the create"
-         false
-         (String_util.string_contains_substring
-            ~needle:"shutdown"
-            (Profile.tool_result_body result));
+         ("a standing reservation does not refuse the create: "
+          ^ Profile.tool_result_body result)
+         true
+         (Profile.tool_result_success result);
        match Fence.shutdown_operation_id ~base_path:config.base_path ~keeper_name with
        | Some actual ->
          check bool
@@ -239,7 +233,7 @@ let test_unreadable_constitution_refuses_create_before_any_write () =
         [ "name", `String keeper_name
         ; "instructions", `String "must not be persisted"
         ; "sandbox_profile", `String "docker" ; "sandbox_image", `String "base"
-        ; "runtime_id", `String "test_provider.test_model"
+        ; "runtime_id", `String "main"
         ; "activation_mode", `String "manual"
         ])
   in
@@ -506,24 +500,23 @@ activation_mode = "manual"
   let configured =
     runtime_toml ^ {|
 
-[models.other_model]
-api-name = "other-model"
+[runtime.orders.other]
+steps = [{ service = "test_provider", model = "other-model" }]
+
+[runtime.services.test_provider.models.other-model]
 max-context = 8192
 tools-support = true
-streaming = true
-
-[test_provider.other_model]
 
 [runtime.assignments]
-imp = "test_provider.test_model"
-other = "test_provider.test_model"
+imp = "main"
+other = "main"
 |}
   in
   write_file runtime_path configured;
   (match Runtime.init_default ~config_path:runtime_path with
    | Ok () -> () | Error detail -> fail detail);
   (match Runtime.set_runtime_default ~runtime_config_path:runtime_path
-     ~runtime_id:"test_provider.other_model" () with
+     ~runtime_id:"other" () with
    | Ok _ -> () | Error detail -> fail detail);
   let before = read_file runtime_path in
   let ctx : _ Profile.context =
@@ -542,7 +535,7 @@ other = "test_provider.test_model"
       check (option string) "first boot retains the selected assignment"
         (Some expected_runtime) (Runtime.runtime_id_for_keeper keeper_name);
       check (option string) "unrelated assignment remains"
-        (Some "test_provider.test_model") (Runtime.runtime_id_for_keeper "other");
+        (Some "main") (Runtime.runtime_id_for_keeper "other");
       (match requested_runtime with
        | None -> check string "omitted runtime does not rewrite runtime.toml" before (read_file runtime_path)
        | Some _ -> ());
@@ -611,7 +604,7 @@ activation_mode = "manual"
     ; "sandbox_image", `String "base"
     ; "network_mode", `String "inherit"
     ; "activation_mode", `String "manual"
-    ; "runtime_id", `String "test_provider.test_model"
+    ; "runtime_id", `String "main"
     ]
   in
   let expected_manifest = run ctx ~keeper_name ~toml_path ~declaration_before args in
@@ -704,10 +697,10 @@ let () =
             test_config_only_keeper_materializes_without_rewriting_manifest
         ; test_case "first boot preserves explicit imp runtime after default changes" `Quick
             (check_config_boot_runtime_assignment ~requested_runtime:None
-               ~expected_runtime:"test_provider.test_model")
+               ~expected_runtime:"main")
         ; test_case "explicit boot runtime replaces the previous assignment" `Quick
-            (check_config_boot_runtime_assignment ~requested_runtime:(Some "test_provider.other_model")
-               ~expected_runtime:"test_provider.other_model")
+            (check_config_boot_runtime_assignment ~requested_runtime:(Some "other")
+               ~expected_runtime:"other")
         ; test_case "a concurrent manifest change stops both creation and update" `Quick
             test_manifest_changed_during_preflight
         ; test_case "create-only refuses existing Keeper without metadata or config writes" `Quick

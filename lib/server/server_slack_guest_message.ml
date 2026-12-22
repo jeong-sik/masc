@@ -135,6 +135,15 @@ let withdrawn = function
   | Gateway.Reply_not_sent (Network _ | Http_status _ | Slack_api _ | Other _) -> false
 ;;
 
+(* Slack took nothing of the answer. The guest can hear that none comes. *)
+let never_posted = function
+  | Gateway.Reply_not_sent error ->
+    (match Slack_rest_client.send_effect error with
+     | Not_sent | Refused { code = _ } -> true
+     | Maybe_sent -> false)
+  | Gateway.Reply_too_long | Gateway.Reply_app_unreachable _ -> false
+;;
+
 (* Which row the message still needs when the runner leaves it. *)
 type exit_line =
   | Before_answering
@@ -296,14 +305,15 @@ let process deps ~base_path inbox ~engine_name ({ Inbox.claim; received } : Inbo
        | Error failure, Some (notice, detail) when withdrawn failure ->
          refused ~step:"delivery" ~notice ~detail
        | Error ((Gateway.Reply_app_unreachable _ | Reply_not_sent _) as failure), _ ->
-         (* It may still have arrived, so nothing more is sent. *)
          Log.Keeper.warn
            ~keeper_name:engine_name
            "slack guest answer not sent keeper=%s event=%s: %s"
            engine_name
            event
            (Gateway.reply_failure_to_string failure);
-         close Line.Executor_failure.Send_failed ~notice:None
+         (* Nothing follows an answer that may have arrived. *)
+         close Line.Executor_failure.Send_failed
+           ~notice:(if never_posted failure then Some Notice.Cannot_answer else None)
        | Ok posted_ts, _ ->
          let recorded =
            let* reply_ts = Line.Ts.of_string posted_ts in

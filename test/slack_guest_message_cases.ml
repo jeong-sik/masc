@@ -245,6 +245,25 @@ let test_oversized_answer_sends_only_the_notice () =
     check_no_exchange "no partial exchange" base_path key)
 ;;
 
+(* The zone could not judge the guest at the moment of the write, or Slack
+   refused it. No answer is in the conversation, and the guest hears so. *)
+let test_an_answer_that_never_left_is_told () =
+  List.iter (fun failure ->
+    with_base_path (fun env base_path ->
+      let key = thread_key (message_ts 1) in
+      receive base_path (message key 1);
+      let rig = rig () in
+      let send ~authorize:_ ~keeper_name:_ ~channel_id:_ ~thread_ts:_ ~text:_ =
+        Error (Server_slack_in_process_gateway.Reply_not_sent failure)
+      in
+      answer_all env base_path (deps ~send rig);
+      check_failed "closed" base_path 1 (Line.Executor Line.Executor_failure.Send_failed);
+      check_posted "only the notice" rig [ ephemeral Notice.Cannot_answer ];
+      check_no_exchange "no exchange" base_path key))
+    Slack_rest_client.
+      [ Delivery_withdrawn; refusal_of_code "restricted_action"; refusal_of_code "no_text" ]
+;;
+
 let test_a_failed_send_is_failed_and_not_kept () =
   with_base_path (fun env base_path ->
     let key = thread_key (message_ts 1) in
@@ -586,6 +605,7 @@ let one_message =
   ; test_case "an oversized guest answer does not enter history" `Quick
       test_oversized_answer_sends_only_the_notice
   ; test_case "a failed send is failed and not kept" `Quick test_a_failed_send_is_failed_and_not_kept
+  ; test_case "an answer that never left is told" `Quick test_an_answer_that_never_left_is_told
   ; test_case
       "an unreadable reply ts keeps no exchange"
       `Quick

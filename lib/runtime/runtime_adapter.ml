@@ -1283,21 +1283,21 @@ let provider_config_from_declared_provider ?person_account ?binding_max_context 
          effective_context_override ~provider_id:provider.id ~model_id:spec.id
            ~catalog_capabilities ~model_capabilities_override selected_context
        in
-       let* api_key, admission =
+       let api_key, admission =
          match person_account with
          | Some provider_account_id ->
-           Ok
-             ( Llm_provider.Secret.empty
-             , Runtime_credential_selection.person_key_admission
-                 ~provider_id:provider.id
-                 ~provider_account_id )
+           ( Llm_provider.Secret.empty
+           , Runtime_credential_selection.person_key_admission
+               ~provider_id:provider.id
+               ~provider_account_id )
          | None ->
-           materialize_credentials_from_declaration
-             ~provider_id:provider.id
-             ~declaration
-             ~credential:provider.credentials
-           |> Result.map (fun (credential : Runtime_credential_selection.materialized) ->
-                credential.api_key, credential.admission)
+           let (credential : Runtime_credential_selection.materialized) =
+             materialize_credentials_from_declaration
+               ~provider_id:provider.id
+               ~declaration
+               ~credential:provider.credentials
+           in
+           credential.api_key, credential.admission
        in
        let* generation_authority = match person_account, provider.shared_dispatch, provider.admission_account with
          | Some _, _, _ | None, None, _ -> Ok None
@@ -1520,16 +1520,43 @@ let official_cli_path client ~command =
   |> Result.map_error Runtime_official_cli_install.path_error_message
 ;;
 
+(* The account keeps its runtimes: the table names what they are of, and only
+   their own calls are refused. *)
+let seal_unread_account ~client ~key_file (provider : Runtime_schema.provider) why =
+  let declaration = provider.account_home in
+  Runtime_official_account.resolve_home ~client ~declaration
+  |> Result.map (fun home ->
+    Runtime_account_access.seal_unread
+      ~client
+      ~provider_id:provider.id
+      ~home
+      ~home_is_declared:(Option.is_some declaration)
+      ~key_file
+      why)
+;;
+
 let codex_app_server_execution (provider : Runtime_schema.provider)
     (spec : Runtime_schema.model_spec) : (Runtime_execution.t, string) result =
   let open Result.Syntax in
   let* command = validate_codex_provider provider in
   let* cli_path = official_cli_path Codex ~command in
-  let* captured = Runtime_official_account.capture ~client:Codex ~declaration:provider.account_home in
+  let* account_home =
+    match
+      Runtime_official_account.capture_home ~client:Codex ~declaration:provider.account_home
+    with
+    | Ok captured -> Ok (Runtime_account_access.seal captured)
+    | Error (Runtime_official_account.Home_not_read detail) ->
+      seal_unread_account
+        ~client:Codex
+        ~key_file:None
+        provider
+        (Runtime_account_fault.Home_config detail)
+    | Error (Runtime_official_account.Home_not_captured detail) -> Error detail
+  in
   Ok
     (Runtime_execution.Codex_app_server
        { cli_path
-       ; account_home = Runtime_account_access.seal captured
+       ; account_home
        ; model = Some spec.api_name
        ; timeout_s = Runtime_codex_app_server.default_admission_timeout_s
        })
@@ -1625,11 +1652,14 @@ let claude_code_execution (provider : Runtime_schema.provider)
      | Ok captured ->
        Ok (claude_code_execution_of ~cli_path ~account_home:(Runtime_account_access.seal captured) ~spec)
      | Error (Runtime_official_account.Key_not_read error) ->
-       Error
-         (Printf.sprintf
-            "provider %S uses claude-code on a file credential: %s"
-            provider.id
-            (Runtime_api_key_file.read_error_to_string error))
+       let+ account_home =
+         seal_unread_account
+           ~client:Claude_code
+           ~key_file:(Some path)
+           provider
+           (Runtime_account_fault.Key_file error)
+       in
+       claude_code_execution_of ~cli_path ~account_home ~spec
      | Error (Runtime_official_account.Key_not_captured detail) -> Error detail)
 ;;
 

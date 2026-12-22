@@ -32,6 +32,21 @@ val capture
     a projected context. Codex includes credential names declared in the selected
     home's root config.toml; MASC does not select a separate CLI profile. *)
 
+(** Why {!capture_home} captured no account. *)
+type home_capture_error =
+  | Home_not_read of string
+      (** The [config.toml] of the Codex home does not say which environment
+          variables the client takes its keys from. A fault of this home. *)
+  | Home_not_captured of string
+      (** The home or the environment of the process gave no account. *)
+
+(** {!capture}, with a home that could not be read told apart from a process
+    that has no account to give. *)
+val capture_home
+  :  client:'client client
+  -> declaration:string option
+  -> ('client t, home_capture_error) result
+
 (** Why {!capture_on_key} captured no account. *)
 type key_capture_error =
   | Key_not_read of Runtime_api_key_file.read_error

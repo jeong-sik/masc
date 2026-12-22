@@ -25,3 +25,8 @@ val best : t list -> t
 
 val key_missing : t -> bool
 (** No key, or no credential declared at all (RFC quotas D4, order 1). *)
+
+val for_standing : t -> Runtime_instance.t list -> Runtime_standing.declared_credential
+(** The state as the standing of the account of these runtimes takes it. An
+    account whose home cannot be used is [Client_managed] here and has
+    [No_login] there. *)

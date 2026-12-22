@@ -15,13 +15,12 @@ let keyless_catalog_provider = "ollama"
 let provider_with_no_catalog_row = "no-such-provider-in-the-catalog"
 
 let selected_requirement provider_id =
-  match Runtime_adapter.materialize_credentials ~provider_id ~credential:None with
-  | Error detail -> fail detail
-  | Ok selected -> Runtime_credential_selection.requirement selected.admission
+  let selected = Runtime_adapter.materialize_credentials ~provider_id ~credential:None in
+  Runtime_credential_selection.requirement selected.admission
 
 let discovery_key ~provider_id ~credential =
-  Result.bind (Runtime_adapter.materialize_credentials ~provider_id ~credential)
-    Runtime_credential_selection.require_key
+  Runtime_adapter.materialize_credentials ~provider_id ~credential
+  |> Runtime_credential_selection.require_key
 
 let test_the_two_absences_are_different_answers () =
   (match

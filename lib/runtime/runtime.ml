@@ -180,9 +180,9 @@ let same_exact_slot_body_deadline_gap
 ;;
 
 (* A lane left empty: it is on, declares slots, and every one of them is a
-   gap or names a binding the file turns off. One that lists steps no account
-   answers has no slot and is empty as well. A CLI slot is never a gap, so a
-   lane holding one that is on keeps it to walk. The registry would have
+   gap or is in [turned_off_ids]. One that lists steps no account answers has no
+   slot and is empty as well. A CLI slot is never a gap, so a lane holding one
+   that is not turned off keeps it to walk. The registry would have
    nothing to admit for the lane, so boot publishes without requiring it and
    the startup report names it, while every other lane keeps working.
    Turning a provider off must not stop the file from loading (RFC
@@ -362,11 +362,16 @@ type materialized_config =
   ; source_config : Runtime_schema.config
   ; turned_off_ids : string list
       (** The bindings the file declares and turns off ([enabled = false] on
-          the binding or its provider), and the ones of the steps this server
-          came up past. An exact-lane slot naming one is dropped, not refused
-          (RFC exact-lane-walks-one-slot-list §3.2 Q5). *)
+          the binding or its provider), the ones of the steps this server came
+          up past, and the ones of [account_faults]. An exact-lane slot naming
+          one is dropped, not refused (RFC exact-lane-walks-one-slot-list §3.2
+          Q5). *)
   ; order_refusals : order_refusal list
       (** What the file says of models that this server cannot do. *)
+  ; account_faults : (Runtime_schema.provider * Runtime_account_fault.t) list
+      (** The accounts something is wrong with. Their runtimes are in
+          [runtimes], so an order made of one of them alone still loads and
+          every screen says what is wrong with it; no job calls them. *)
   }
 
 let degrade_loaded_for_missing_catalog
@@ -494,7 +499,9 @@ let degrade_loaded_for_missing_catalog
    [Boot] leave a runtime's own declarations to [prepare_degraded_loaded], which
    first takes out what the catalog has no row for. A server that comes up goes
    past a step that cannot run and a job nobody answers. A save goes past the
-   ones the file on disk has already, and refuses the ones it adds. *)
+   ones the file on disk has already, and refuses the ones it adds. An account
+   nothing can call stays in the table for both, and [validate_account_change]
+   refuses the save that adds one. *)
 type purpose =
   | Strict
   | Save of { on_disk : unit -> Runtime_order_admission.judgement }
@@ -544,6 +551,38 @@ let runtimes_that_answer ~purpose cfg runtimes =
   Ok (still_called passed runtimes, passed)
 ;;
 
+let by_provider_id ((provider : Runtime_schema.provider), (fault : Runtime_account_fault.t)) =
+  provider.id, fault
+;;
+
+(* An address that only the jobs cannot be sent to stops no chat, so a strict
+   load says nothing of it. *)
+let refuse_unread_accounts account_faults =
+  match
+    List.filter
+      (fun (_, (fault : Runtime_account_fault.t)) ->
+         match fault with
+         | Unread _ -> true
+         | Address _ -> false)
+      account_faults
+  with
+  | [] -> Ok ()
+  | _ :: _ as unread -> Error (Accounts_unusable (List.map by_provider_id unread))
+;;
+
+let runtime_ids_of_accounts account_faults runtimes =
+  List.filter_map
+    (fun (rt : t) ->
+       if
+         List.exists
+           (fun ((provider : Runtime_schema.provider), _) ->
+              String.equal provider.id rt.provider.id)
+           account_faults
+       then Some rt.id
+       else None)
+    runtimes
+;;
+
 let materialize_config
     ~purpose
     (cfg : Runtime_schema.config)
@@ -556,6 +595,12 @@ let materialize_config
      binding makes a runtime the operator declared not exist, and the messages
      below can only describe an id something else referenced. *)
   let* () = validate_no_dangling_bindings ~dropped_bindings in
+  let account_faults = Runtime_account_admission.faults runtimes in
+  let* () =
+    match purpose with
+    | Strict -> refuse_unread_accounts account_faults
+    | Save _ | Boot -> Ok ()
+  in
   let* runtimes, { Runtime_order_admission.refusals = order_refusals; runtime_ids; jobs } =
     runtimes_that_answer ~purpose cfg runtimes
   in
@@ -692,7 +737,13 @@ let materialize_config
       (List.filter_map
          (fun (runtime : t) ->
             match runtime.execution with
-            | Runtime_execution.Agent_core sealed -> Some (runtime.id, sealed)
+            | Runtime_execution.Agent_core sealed ->
+              let without_its_key =
+                if Runtime_credential_state.(key_missing (of_runtime runtime))
+                then Some runtime.provider.id
+                else None
+              in
+              Some (runtime.id, sealed, without_its_key)
             | Runtime_execution.Codex_app_server _
             | Runtime_execution.Claude_code _
             | Runtime_execution.Acp _ -> None)
@@ -747,7 +798,9 @@ let materialize_config
           (fun (id, (_ : drop_reason)) ->
              if walked_past ~dropped_bindings id then Some id else None)
           dropped_bindings
+        @ runtime_ids_of_accounts account_faults runtimes
     ; order_refusals
+    ; account_faults
     }
   in
   Ok (loaded, jobs)
@@ -876,6 +929,9 @@ type loaded_state =
         (* [materialized_config.turned_off_ids] of the loaded text. *)
   ; order_refusals : order_refusal list
         (* [materialized_config.order_refusals] of the loaded text. *)
+  ; account_faults : (string * Runtime_account_fault.t) list
+        (* [materialized_config.account_faults] of the loaded text, by provider
+           id. *)
   ; jobs : Runtime_schema.exact_output_lane_decl list
   }
 
@@ -901,6 +957,7 @@ let empty_loaded_state : loaded_state =
   ; exact_slots = { gaps = []; emptied_lane_ids = [] }
   ; turned_off_ids = []
   ; order_refusals = []
+  ; account_faults = []
   ; jobs = []
   }
 
@@ -1142,6 +1199,24 @@ let is_registered_person_runtime (authz : Authz_state.t) (id : string) =
   | Ok rt_id -> Option.is_some (Authz_runtime_state.find authz.Authz_state.runtimes rt_id)
 ;;
 
+(* Said once, by the load that finds it: a save made after it does not say it
+   again. *)
+let warn_account_faults ~before account_faults =
+  List.iter
+    (fun ((_, (fault : Runtime_account_fault.t)) as found) ->
+       if not (List.mem found before)
+       then (
+         let { path; message } : Runtime_toml.parse_error = error_of_account_fault found in
+         Log.Server.warn
+           "%s: %s. %s"
+           path
+           message
+           (match fault with
+            | Unread _ -> "This server goes past the account"
+            | Address _ -> "They go past the account")))
+    account_faults
+;;
+
 let set_loaded
     ?startup_degradation
     ~(observation : config_observation)
@@ -1152,6 +1227,8 @@ let set_loaded
      credentials/catalog facts after a reload. Removed/rebound rows retain no
      global registry entry; in-flight snapshots alone keep their old cells. *)
   let previous = Atomic.get loaded_state_ref in
+  let account_faults = List.map by_provider_id loaded.account_faults in
+  warn_account_faults ~before:previous.account_faults account_faults;
   let preserve = preserve_indexed previous.runtimes in
   let runtimes = List.map preserve loaded.runtimes in
   let rt = preserve loaded.default_runtime in
@@ -1189,6 +1266,7 @@ let set_loaded
           exact_output_lane_decls
     ; turned_off_ids = loaded.turned_off_ids
     ; order_refusals = loaded.order_refusals
+    ; account_faults
     ; jobs = exact_output_lane_decls
     };
   Runtime_typesafeai_policy.publish loaded.typesafeai;
@@ -1293,8 +1371,20 @@ let exact_output_targets runtimes =
     (Ok [])
 ;;
 
+(* The configured runtimes an exact lane calls as CLI slots: the registry
+   admits these ids as written and every other id as a catalog target. *)
+let exact_output_cli_runtime_ids runtimes =
+  List.filter_map
+    (fun (runtime : t) ->
+       match exact_slot_kind_of_runtime runtime with
+       | Runtime_schema.Exact_cli -> Some runtime.id
+       | Runtime_schema.Exact_http -> None)
+    runtimes
+;;
+
 type exact_output_catalog =
   { catalog_input : Agent_core.Exact_output.resolver_catalog_input
+  ; catalog_cli_runtime_ids : string list
   ; catalog_description : string
   ; catalog_exact_slots : exact_slot_degradation
   ; catalog_turned_off_ids : string list
@@ -1306,11 +1396,15 @@ type exact_output_catalog =
    provider declares no [exact-body-timeout-s]) is not handed to the resolver,
    so the registry leaves it out and the lane keeps its other slots, CLI ones
    included; a lane left empty (every slot a gap or in [turned_off_ids]) is excused from the required lanes
-   ([catalog_exact_slots.emptied_lane_ids]), so it alone is unavailable. *)
+   ([catalog_exact_slots.emptied_lane_ids]), so it alone is unavailable. The
+   runtimes of an account at fault are in the table and in [turned_off_ids], and
+   the registry is given none of them: one address it refuses would cost it
+   every target. *)
 let exact_output_resolver_catalog ~turned_off_ids ~exact_output_lane_decls runtimes =
   let exact_slots =
     exact_slot_degradation_of ~turned_off_ids runtimes exact_output_lane_decls
   in
+  let on = List.filter (fun (rt : t) -> not (List.mem rt.id turned_off_ids)) runtimes in
   Result.map
     (fun targets ->
       let targets =
@@ -1324,6 +1418,7 @@ let exact_output_resolver_catalog ~turned_off_ids ~exact_output_lane_decls runti
           targets
       in
       { catalog_input = Agent_core.Exact_output.Embedded_with_targets targets
+      ; catalog_cli_runtime_ids = exact_output_cli_runtime_ids on
       ; catalog_description =
           Printf.sprintf
             " from AGENT_CORE embedded catalog with %d runtime binding(s) as targets"
@@ -1331,18 +1426,7 @@ let exact_output_resolver_catalog ~turned_off_ids ~exact_output_lane_decls runti
       ; catalog_exact_slots = exact_slots
       ; catalog_turned_off_ids = turned_off_ids
       })
-    (exact_output_targets runtimes)
-;;
-
-(* The configured runtimes an exact lane calls as CLI slots: the registry
-   admits these ids as written and every other id as a catalog target. *)
-let exact_output_cli_runtime_ids runtimes =
-  List.filter_map
-    (fun (runtime : t) ->
-       match exact_slot_kind_of_runtime runtime with
-       | Runtime_schema.Exact_cli -> Some runtime.id
-       | Runtime_schema.Exact_http -> None)
-    runtimes
+    (exact_output_targets on)
 ;;
 
 let load_exact_output_resolver_snapshot catalog =
@@ -1548,12 +1632,15 @@ let steps_passed_over () =
   gone_past ~jobs:state.jobs state.order_refusals
 ;;
 
+let accounts_passed_over () = (runtime_state ()).account_faults
+
 let startup_report_to_yojson () =
   let state = runtime_state () in
   startup_degradation_to_yojson
     ~exact_slots:state.exact_slots
     ~exact_registry_stale:(exact_output_registry_stale ())
     ~passed_over:(gone_past ~jobs:state.jobs state.order_refusals)
+    ~accounts:state.account_faults
     state.startup_degradation
 ;;
 
@@ -2768,6 +2855,28 @@ let validate_exact_slot_body_deadline_change ~config_path ~validated =
   | added -> Error (Exact_slot_body_deadlines_absent added)
 ;;
 
+(* An account whose key the file on disk names this way already, or whose
+   address it has already, is not this save's fault, and the server goes past it
+   before the save as after it. The file on disk is read only when an account is
+   at fault. One that cannot be read declares no account, so every fault counts
+   as added. *)
+let validate_account_change ~config_path ~validated:((loaded : materialized_config), _, _) =
+  match loaded.account_faults with
+  | [] -> Ok ()
+  | _ :: _ as faults ->
+    let on_disk =
+      match load_file_result config_path with
+      | Error _ -> []
+      | Ok text ->
+        (match Runtime_toml.parse_string text with
+         | Ok (previous : Runtime_schema.config) -> previous.providers
+         | Error _ -> [])
+    in
+    (match Runtime_account_admission.added ~on_disk faults with
+     | [] -> Ok ()
+     | _ :: _ as added -> Error (Accounts_unusable (List.map by_provider_id added)))
+;;
+
 (* A line editor opens a [\[table\]] header where it finds none. When the
    file writes that table, or one above it, as an inline table or by dotted
    keys, the header defines the table a second time: TOML 1.0 forbids it and
@@ -2817,7 +2926,8 @@ let validate_save_text ~config_path ?(called = config_path) ?order_names content
   let* validated = parse_and_validate_config_text ~config_path ~called ?order_names content in
   let* () = validate_table_redefinition_change ~config_path ~called content in
   let* () =
-    validate_exact_slot_body_deadline_change ~config_path ~validated
+    (let* () = validate_account_change ~config_path ~validated in
+     validate_exact_slot_body_deadline_change ~config_path ~validated)
     |> Result.map_error (to_diagnostic_text ~config_path:called)
   in
   let* () = validate_fusion_change ~config_path content in
@@ -2845,7 +2955,7 @@ let warn_exact_slot_degradation (degradation : exact_slot_degradation) =
   List.iter
     (fun lane_id ->
        Log.Server.warn
-         "exact_output: lane %S is unavailable, with nobody to call: the providers of its slots declare no %s, its bindings are turned off, its steps cannot run, or nobody of the default order it follows does this job"
+         "exact_output: lane %S is unavailable, with nobody to call: the providers of its slots declare no %s, its bindings are turned off, its steps cannot run, its accounts are at fault, or nobody of the default order it follows does this job"
          lane_id
          Runtime_schema.exact_body_timeout_s_key)
     degradation.emptied_lane_ids
@@ -2858,8 +2968,8 @@ type rejected_exact_slot_cause =
   | Turned_off
       (** The id is one of the [turned_off_ids] the caller judged with: a
           binding its text turns off (§3.2 Q5), the operator's own choice, or
-          one of a step this server came up past, which the load has named.
-          Named but not counted as config debt. *)
+          one of a step or an account this server came up past, which the load
+          has named. Named but not counted as config debt. *)
   | Left_out_for_deadline of exact_slot_body_deadline_gap
   | Model_reads_unstated of
       { runtime : t
@@ -2932,7 +3042,7 @@ let rejected_exact_slot_causes ~runtimes ~turned_off_ids ~gaps resolver_snapshot
 let rejected_exact_slot_text (slot : Runtime_exact_output_registry.rejected_slot) = function
   | Turned_off ->
     Printf.sprintf
-      "lane %S walks without slot %d (%S): its binding or provider says enabled = false, or its step cannot run"
+      "lane %S walks without slot %d (%S): its binding or provider says enabled = false, its step cannot run, or its account is at fault"
       slot.lane_id
       slot.position
       slot.slot_id
@@ -3173,7 +3283,7 @@ let prepare_exact_output_replacement ~runtimes ~turned_off_ids ~lanes =
   in
   Runtime_exact_output_registry.prepare_replacement
     ~runtime_observations:(exact_output_runtime_observations runtimes)
-    ~cli_runtime_ids:(exact_output_cli_runtime_ids runtimes)
+    ~cli_runtime_ids:catalog.catalog_cli_runtime_ids
     ~lanes
     ~excused_lane_ids:catalog.catalog_exact_slots.emptied_lane_ids
     ~load_resolver_snapshot:(fun () ->
@@ -4583,9 +4693,9 @@ type asked_step =
 
 type unasked_step =
   | Cannot_be_asked of Runtime_models_edit.refusal list
-  | Key_unreadable of
+  | Account_unread of
       { account : string
-      ; reason : string
+      ; why : Runtime_account_fault.unread
       }
 
 let runtimes_in_use (config : Runtime_schema.config) ~account step =
@@ -4596,26 +4706,17 @@ let runtimes_in_use (config : Runtime_schema.config) ~account step =
     if String.equal call.account account then get_runtime_by_id call.runtime_id else None)
 ;;
 
-let key_file_read (provider : Runtime_schema.provider) =
-  match provider.credentials with
-  | Some (File _ as credential) ->
-    Runtime_credential_selection.resolve_explicit credential |> Result.map ignore
-  | Some (Env _ | Inline _) | None -> Ok ()
-;;
-
 let runtime_of_step ~content config step =
   let refused refusals = Cannot_be_asked refusals in
   let* account, alone =
     Runtime_models_edit.trial ~content config step |> Result.map_error refused
   in
-  let* () =
-    Option.fold
-      (Runtime_schema.provider_of_id alone account)
-      ~none:(Ok ())
-      ~some:key_file_read
-    |> Result.map_error (fun reason -> Key_unreadable { account; reason })
-  in
   let runtimes, _ = partition_bindings alone alone.bindings in
+  let* () =
+    match List.find_map Runtime_instance.unread runtimes with
+    | None -> Ok ()
+    | Some why -> Error (Account_unread { account; why })
+  in
   let* () =
     Runtime_order_admission.check alone runtimes
     |> Result.map_error (fun refusals ->

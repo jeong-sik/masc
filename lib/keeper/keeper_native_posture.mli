@@ -66,8 +66,9 @@ val surface
     Reading a projection never emits or re-arms turn notifications. *)
 
 val can_try_another : Agent_core.Error.t -> bool
-(** Only an incompatible client's floor permits projection of an alternative.
-    An account refusal or explicit request for native access stops the search. *)
+(** Only an incompatible client's floor and an account the walk has nothing to
+    call with permit projection of an alternative. Any other account refusal,
+    or an explicit request for native access, stops the search. *)
 
 module For_testing : sig
   val admit_native_posture

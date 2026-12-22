@@ -163,6 +163,7 @@ let refusal_error (refusal : Runtime_account_access.refusal) =
   | Runtime_account_access.No_membership _
   | Runtime_account_access.Not_a_declared_home
   | Runtime_account_access.Account_unavailable _
+  | Runtime_account_access.Account_unread _
   | Runtime_account_access.Host_account _
   | Runtime_account_access.Runtime_lent
   | Runtime_account_access.Turn_refused Authz_keeper_turn.Not_bootstrapped ->
@@ -176,6 +177,8 @@ let refusal_error (refusal : Runtime_account_access.refusal) =
        - [Account_unavailable] answers a check of a person's own account. A
          turn on such an account is denied by its decision, and comes back
          as [Turn_refused (Denied _)];
+       - [Login.person_runtime] makes no runtime of an account that gave
+         nothing to start a client with, and says why itself;
        - the preview starts no host client;
        - its access is multi-account, and not a single user after Off;
        - the zone opened on a bootstrapped log. *)

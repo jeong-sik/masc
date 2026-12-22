@@ -71,6 +71,9 @@ type read_error =
           this. *)
   | Key_unreadable of unreadable
 
+(** Why a file that {!read_file} refuses gives no key. *)
+val read_error_of_file_error : file_error -> read_error
+
 (** The key in the file at [path], by {!read_file}. *)
 val read : string -> (key, read_error) result
 

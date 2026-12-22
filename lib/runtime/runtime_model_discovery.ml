@@ -188,8 +188,8 @@ let resolve_credential connection =
     | Anonymous_endpoint, None -> Ok (Llm_provider.Secret.of_string "")
     | Anonymous_endpoint, Some credential -> Runtime_credential_selection.resolve_explicit credential
     | Named_provider provider_id, credential ->
-      Result.bind (Runtime_adapter.materialize_credentials ~provider_id ~credential)
-        Runtime_credential_selection.require_key in
+      Runtime_adapter.materialize_credentials ~provider_id ~credential
+      |> Runtime_credential_selection.require_key in
   selected |> Result.map_error (fun _ -> Credential_unavailable)
 
 let connection_of_provider (provider : Runtime_schema.provider) =

@@ -219,6 +219,12 @@ val load_resolver_snapshot
     {!Catalog_collision}, {!Target_binding_missing}, and
     {!Target_endpoint_invalid} partition everything this can reject. *)
 
+val binding_address_error : Provider_config.t -> resolver_endpoint_error option
+(** What {!load_resolver_snapshot} refuses in the base URL and the request path
+    of a binding. One such target costs the caller the whole snapshot, so a
+    deployment asks this of a binding before it declares it. A model name that
+    makes no Gemini path is refused there too and not said here. *)
+
 val resolver_rejected_target_bindings
   :  resolver_snapshot
   -> rejected_target_binding list

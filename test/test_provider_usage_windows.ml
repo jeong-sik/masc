@@ -2911,7 +2911,7 @@ let test_pool_changes_the_selected_path () =
   check (list string) "declaration order returns at the boundary"
     [ selected.id; sibling.id; selected.id ] (order reset);
   let reading = Runtime_standing.reader ~now ~rest_sec in
-  let read candidate = reading ~key_missing:false ~scope candidate in
+  let read candidate = reading ~credential:Runtime_standing.Usable ~scope candidate in
   ignore (read sibling.candidate_backpressure);
   let cleared = antigravity_answer [ {|{"id":"3p-weekly","window":"weekly","remaining_fraction":1}|} ] in
   observe (now +. 1.) cleared;

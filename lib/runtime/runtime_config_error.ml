@@ -152,6 +152,7 @@ type load_failure =
   | Official_client_seats_disagree of Runtime_official_client_seats.disagreement list
   | Thinking_requests_inadmissible of thinking_request_refusal list
   | Exact_slot_body_deadlines_absent of exact_slot_body_deadline_gap list
+  | Accounts_unusable of (string * Runtime_account_fault.t) list
   | Exact_lane_cli_slot_seats_undeclared of exact_lane_cli_slot_seats_undeclared
 (* A dangling reference is an operator typo, and unlike every other drop reason
    it is not survivable by ignoring the binding: the runtime the operator
@@ -251,6 +252,28 @@ let error_of_absent_deadline (gap : exact_slot_body_deadline_gap) : Runtime_toml
         (Runtime_schema.exact_lane_table_name gap.owner)
         gap.slot_id
         Runtime_schema.exact_body_timeout_s_key
+  }
+;;
+
+let error_of_account_fault (provider_id, (fault : Runtime_account_fault.t))
+  : Runtime_toml.parse_error
+  =
+  let key =
+    match fault with
+    | Unread (Key_file _) -> "credentials"
+    | Unread (Home_config _) -> "account-home"
+    | Address
+        ( Malformed_base_url
+        | Base_url_userinfo_not_allowed
+        | Base_url_query_not_allowed
+        | Base_url_fragment_not_allowed ) -> "endpoint"
+    | Address
+        (Invalid_request_path | Unsupported_gemini_request_path | Invalid_gemini_model_path) ->
+      "request-path"
+  in
+  { path =
+      Runtime_toml_base.dotted [ Runtime_toml_namespace.(path Providers) provider_id; key ]
+  ; message = Runtime_account_fault.to_string fault
   }
 ;;
 
@@ -535,6 +558,11 @@ let to_diagnostic_text ~(config_path : string) : load_failure -> string = functi
       (gaps
        |> List.map (fun gap -> "  " ^ exact_slot_body_deadline_gap_to_string gap)
        |> String.concat "\n")
+  | Accounts_unusable faults ->
+    Printf.sprintf
+      "%s: an account cannot be used as it is written:\n%s"
+      config_path
+      (lines_of_errors (List.map error_of_account_fault faults))
   | Exact_lane_cli_slot_seats_undeclared undeclared ->
     let { Runtime_toml.path; message } = error_of_undeclared_seats undeclared in
     Printf.sprintf "%s: %s: %s" config_path path message
@@ -567,5 +595,6 @@ let to_operator_text ~(config_path : string) (failure : load_failure) : string =
   | Official_client_seats_disagree _
   | Thinking_requests_inadmissible _
   | Exact_slot_body_deadlines_absent _
+  | Accounts_unusable _
   | Exact_lane_cli_slot_seats_undeclared _ -> to_diagnostic_text ~config_path failure
 ;;

@@ -17,6 +17,7 @@ let contains haystack needle =
 let lane_id = "librarian_exact"
 let key_a = "MASC_TEST_CLAUDE_A_KEY"
 let key_b = "MASC_TEST_CLAUDE_B_KEY"
+let key_c = "MASC_TEST_CLAUDE_C_KEY"
 let haiku = "claude-haiku-5-5"
 let runtime_id ?(model = haiku) name = name ^ "." ^ model
 let slot_a = runtime_id "claude_a"
@@ -29,25 +30,29 @@ let step ?(model = haiku) ~service name =
   Printf.sprintf "{ service = %S, model = %S, accounts = [%S] }" service model name
 ;;
 
+let api = "https://api.anthropic.com"
+
 (* An account answers for the catalog row it speaks as, or for a service of its
-   own name. *)
-let account ?speaks_as ?(extra = "") name key =
+   own name. Its key is in the environment under [key], or in [key_file]. *)
+let account ?speaks_as ?(extra = "") ?(endpoint = api) ?key_file name key =
   { tables =
       Printf.sprintf {|[providers.%s]
 protocol = "messages-http"
-endpoint = "https://api.anthropic.com"
+endpoint = %S
 exact-body-timeout-s = 1200.0
 %s
 %s
 [providers.%s.credentials]
-type = "env"
-key = "%s"
+%s
 |}
         name
+        endpoint
         (Option.fold ~none:"" ~some:(Printf.sprintf "catalog-provider = %S") speaks_as)
         extra
         name
-        key
+        (match key_file with
+         | None -> Printf.sprintf "type = \"env\"\nkey = %S" key
+         | Some path -> Printf.sprintf "type = \"file\"\npath = %S" path)
   ; step = step ~service:(Option.value speaks_as ~default:name) name
   }
 ;;
@@ -222,6 +227,60 @@ let test_a_spent_account_leaves_the_other_open () =
     (Runtime_quota_window.is_exhausted ~scope:(scope slot_a) ~now);
   check bool "the other account of the same row does not" false
     (Runtime_quota_window.is_exhausted ~scope:(scope slot_b) ~now)
+;;
+
+(* A key file somebody moved, or an address an older build took, is no change of
+   the settings: the server that starts next finds it. The jobs and the chats go
+   on with the other accounts, and so does every save but the one that writes
+   the fault. *)
+let test_an_account_at_fault_costs_only_itself () =
+  with_fixture @@ fun ~path ->
+  Masc_test_deps.with_process_env key_c (Some "synthetic-no-network-c") @@ fun () ->
+  let slot_c = runtime_id "claude_c" in
+  let settings ?key_file ?endpoint () =
+    let seats count = Printf.sprintf "max-concurrent = %d" count in
+    runtime_toml
+      ~a:(account "claude_a" key_a ~speaks_as:"claude" ~extra:(seats 2) ?key_file)
+      ~b:(account "claude_b" key_b ~speaks_as:"claude" ~extra:(seats 3) ?key_file ?endpoint)
+      ~others:[ account "claude_c" key_c ~speaks_as:"claude" ]
+      ~lanes:[ lane_id, slots [ slot_a; slot_b; slot_c ] ]
+      ()
+  in
+  let save text = Runtime.validate_config_text ~runtime_config_path:path text in
+  List.iter
+    (fun (label, at_fault, slots, named) ->
+       Fs_compat.save_file path at_fault;
+       (match Runtime.init_default_degraded_report ~config_path:path with
+        | Ok (Runtime.Initialized | Initialized_degraded _) ->
+          Server_runtime_bootstrap.publish_exact_output_registry ()
+        | Error error ->
+          failf "%s kept the server down: %s" label (Runtime.strict_init_error_to_string error));
+       let registry = Registry.current () |> require_ok "published registry" in
+       check (list string) (label ^ ": the job calls the others") slots
+         (selected_slots registry lane_id);
+       check (list string) (label ^ ": the server says which account") named
+         (List.map
+            (fun fault -> (Runtime_config_error.error_of_account_fault fault).path)
+            (Runtime.accounts_passed_over ()));
+       (match save (at_fault ^ "\n[runtime.assignments]\nmoved = \"main\"\n") with
+        | Ok () -> ()
+        | Error detail -> failf "%s kept a Keeper where it was: %s" label detail);
+       Fs_compat.save_file path (settings ());
+       match save at_fault with
+       | Ok () -> failf "a save wrote %s" label
+       | Error detail ->
+         List.iter
+           (fun key -> check bool (label ^ ": the refusal names " ^ key) true (contains detail key))
+           named)
+    [ ( "two key files that are not there"
+      , settings ~key_file:(Filename.concat (Filename.dirname path) "no-such-key") ()
+      , [ slot_c ]
+      , [ "providers.claude_a.credentials"; "providers.claude_b.credentials" ] )
+    ; ( "an address with a query"
+      , settings ~endpoint:(api ^ "?region=x") ()
+      , [ slot_a; slot_c ]
+      , [ "providers.claude_b.endpoint" ] )
+    ]
 ;;
 
 let refused_binding ~path text =
@@ -522,6 +581,8 @@ let () =
             test_two_accounts_of_one_row_admit_apart
         ; test_case "a spent account leaves the other open" `Quick
             test_a_spent_account_leaves_the_other_open
+        ; test_case "an account at fault costs only itself" `Quick
+            test_an_account_at_fault_costs_only_itself
         ] )
     ; ( "install check"
       , [ test_case "refuses a slot boot drops" `Quick test_install_check_refuses_a_slot_boot_drops

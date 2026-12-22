@@ -10,17 +10,13 @@ type admission =
   { provider_id : string
   ; requirement : requirement
   ; quota_scope : Runtime_quota_window.scope
+  ; unread : Runtime_api_key_file.read_error option
   }
 
 type materialized =
   { api_key : Llm_provider.Secret.t
   ; admission : admission
   }
-
-type selected_reference =
-  | Selected_env of string
-  | Selected_inline
-  | Selected_file of string
 
 (* The one check of an API credential file, with the sentence of each
    refusal. *)
@@ -62,37 +58,36 @@ let current_quota_scope ~provider_id credential =
   in
   Runtime_quota_window.scope_of_credential ~provider_id reference
 
-let select_reference = function
-  | Runtime_schema.Env key ->
-    let env, value = select_env key in
-    Ok (value, Selected_env env)
-  | Runtime_schema.Inline value -> Ok (value, Selected_inline)
-  | Runtime_schema.File path -> Result.map (fun value -> value, Selected_file path) (read_file path)
-
 let materialize ~provider_id ~requires_api_key ~credential =
-  let complete api_key requirement reference =
-    {api_key=Llm_provider.Secret.of_string api_key;admission={provider_id;requirement;
+  let complete ?unread api_key requirement reference =
+    {api_key=Llm_provider.Secret.of_string api_key;admission={provider_id;requirement;unread;
       quota_scope=Runtime_quota_window.scope_of_credential ~provider_id reference}} in
   match credential with
   | None ->
     let requirement = match requires_api_key with
       | Some false -> Not_required | Some true -> Required_undeclared | None -> Unknown_provider in
-    Ok (complete "" requirement None)
-  | Some credential ->
-    Result.map (fun (value,reference) -> match reference with
-      | Selected_env env -> complete value (Required_env env) (Some (Runtime_schema.Env env))
-      | Selected_inline -> complete value Required_inline None
-      | Selected_file path -> complete value Required_file (Some (Runtime_schema.File path)))
-      (select_reference credential)
+    complete "" requirement None
+  | Some (Runtime_schema.Env key) ->
+    let env, value = select_env key in
+    complete value (Required_env env) (Some (Runtime_schema.Env env))
+  | Some (Runtime_schema.Inline value) -> complete value Required_inline None
+  | Some (Runtime_schema.File path as reference) ->
+    (match Runtime_api_key_file.read_file path with
+     | Ok value -> complete value Required_file (Some reference)
+     | Error error ->
+       complete ~unread:(Runtime_api_key_file.read_error_of_file_error error)
+         "" Required_file (Some reference))
 
 let provider_id admission = admission.provider_id
 let requirement admission = admission.requirement
 let quota_scope admission = admission.quota_scope
+let unread admission = admission.unread
 
 let person_key_admission ~provider_id ~provider_account_id =
   { provider_id
   ; requirement = Required_file
   ; quota_scope = Runtime_quota_window.scope_of_person_api_key provider_account_id
+  ; unread = None
   }
 ;;
 
@@ -109,8 +104,14 @@ let require_key materialized =
       "provider %S requires an API key and declares no credential: add [providers.%s.credentials] with the environment variable that holds it"
       provider_id provider_id)
   | Not_required -> Ok materialized.api_key
-  | Required_env _ | Required_inline | Required_file -> require_nonempty materialized.api_key
+  | Required_env _ | Required_inline | Required_file ->
+    (match materialized.admission.unread with
+     | Some error -> Error (Runtime_api_key_file.read_error_to_string error)
+     | None -> require_nonempty materialized.api_key)
 
 let resolve_explicit credential =
-  Result.bind (select_reference credential)
-    (fun (value,_) -> require_nonempty (Llm_provider.Secret.of_string value))
+  let value = match credential with
+    | Runtime_schema.Env key -> Ok (snd (select_env key))
+    | Runtime_schema.Inline value -> Ok value
+    | Runtime_schema.File path -> read_file path in
+  Result.bind value (fun value -> require_nonempty (Llm_provider.Secret.of_string value))

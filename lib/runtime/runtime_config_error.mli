@@ -162,6 +162,9 @@ type order_refusal =
 val error_of_order_refusal : order_refusal -> Runtime_toml.parse_error
 (** The refusal at the key to repair. *)
 
+val error_of_account_fault : string * Runtime_account_fault.t -> Runtime_toml.parse_error
+(** The fault of the account of that provider id, at the key to repair. *)
+
 type load_failure =
   | Toml_unparsable of Runtime_toml.parse_error list
   | Undeclared_bindings of (string * drop_reason) list
@@ -214,6 +217,11 @@ type load_failure =
           A gap the file already has does not refuse the save; a load keeps
           every gap as degraded state ({!exact_slot_degradation}) and the
           exact-output registry leaves those slots out. *)
+  | Accounts_unusable of (string * Runtime_account_fault.t) list
+      (** The accounts a save would add with a fault, or give one, by their
+          provider ids, and every account a strict load finds that nothing can
+          call. A server that comes up goes past them
+          ({!Runtime.accounts_passed_over}). *)
   | Exact_lane_cli_slot_seats_undeclared of exact_lane_cli_slot_seats_undeclared
       (** Why {!Runtime.load_list} refused a configuration. Closed, so a consumer
           decides per case instead of matching rendered text — the contract

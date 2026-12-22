@@ -151,6 +151,14 @@ let describe
   }
 ;;
 
+(* Over an API a level goes out only when someone said that the model takes it,
+   so a model nobody said it of has none to offer. A client judges for itself. *)
+let with_levels_sent (service : Runtime_service.t) offer =
+  match service with
+  | Http _ -> { offer with efforts = Some (Option.value offer.efforts ~default:[]) }
+  | Claude_code | Codex | Acp _ -> offer
+;;
+
 let of_service snapshot (service : Runtime_schema.service) =
   let listed =
     match service.name with
@@ -174,4 +182,5 @@ let of_service snapshot (service : Runtime_schema.service) =
          then None
          else Some (describe snapshot service None model))
       service.models
+  |> List.map (with_levels_sent service.name)
 ;;

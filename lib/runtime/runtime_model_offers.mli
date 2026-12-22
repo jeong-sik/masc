@@ -8,7 +8,8 @@ type t =
   { model : string
   ; window : int option  (** [None]: whoever picks it has to say. *)
   ; efforts : Llm_provider.Reasoning_effort.t list option
-    (** [Some []] takes no level. [None]: nobody says which it takes. *)
+    (** [Some []] takes no level. [None]: nobody says which it takes, and the
+        client is the one to refuse. Over an API it is never [None]. *)
   ; thinking_switch : bool  (** It turns on and off and has no levels. *)
   ; takes_tools : bool
   ; takes_images : bool option

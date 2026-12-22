@@ -623,7 +623,7 @@ let test_what_the_file_says_of_accounts_and_models () =
     json
     "a model only the file knows is offered as the file describes it"
     (parsed
-       {|[{"model":"big/model:1","window":524288,"efforts":null,"thinkingSwitch":false,"takesTools":true,"takesImages":null,"makesImages":null,"described":true}]|})
+       {|[{"model":"big/model:1","window":524288,"efforts":[],"thinkingSwitch":false,"takesTools":true,"takesImages":null,"makesImages":null,"described":true}]|})
     (member "offers" own_service);
   check
     (list bool)

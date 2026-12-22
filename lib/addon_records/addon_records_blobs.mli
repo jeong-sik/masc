@@ -17,9 +17,10 @@ val path : t -> string -> (string, [> Addon_records_errors.log_error ]) result
     lowercase hex is refused as ["'<digest>' is not a digest"]. *)
 
 val write : ?writes:Addon_records_writes.t -> t -> string -> Yojson.Safe.t -> (unit, [> error ]) result
-(** Keeps the body under the digest unless a file of that digest exists
-    already. A recovered entry must still sync before the log may refer
-    to it. A new body is written to [<digest>.tmp], synced, renamed into place,
+(** Keeps the body under the digest. Reuses an existing file only when
+    it decodes to the same canonical value. A different body is an error
+    and is left intact. A recovered entry must still sync before the log
+    may refer to it. A new body is written to [<digest>.tmp], synced, renamed into place,
     and the folder synced. A value the JSON writer refuses is a
     [`Log_error]. The digest is the caller's: it is not checked against
     the body. *)

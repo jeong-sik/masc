@@ -80,7 +80,8 @@ let check_grade store sessions (request : Event.Grade_requested.t) =
       else None) sessions in
   match waiting with
   | Some pending when String.equal pending.request_id request.request_id ->
-    let* body = Store.request_body store request.digest in
+    let* retained = Store.load_grade store request in
+    let* body = Store.verified_body retained in
     if Store.fits store body then Ok ()
     else Error (`Log_error (Printf.sprintf "grade %s does not fit and has no recorded failure" request.request_id))
   | None | Some _ -> Ok ()

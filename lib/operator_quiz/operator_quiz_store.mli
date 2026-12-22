@@ -40,17 +40,31 @@ val digest : Yojson.Safe.t -> (string, [> Addon_records.Errors.log_error ]) resu
 val keep_page : t -> Yojson.Safe.t -> (string, [> error ]) result
 (** Keeps a delivered read under [pages/] and names its digest. *)
 
-val load_request : t -> string -> (Addon_records.Blobs.encoded, [> error ]) result
-(** The retained request, prior to JSON decoding. *)
+type retained
 
-val request_body : t -> string -> (Yojson.Safe.t, [> error ]) result
-(** A kept request body by its digest. *)
+val load_grade : t -> Event.Grade_requested.t -> (retained, [> error ]) result
+(** Read the stored bytes and keep their expected identity from the log. *)
+
+val identity : retained -> string * string * string
+(** The recorded digest and request ID plus the fingerprint of the bytes
+    read. A grade measurement belongs to all three. *)
+
+val verified_body : retained -> (Yojson.Safe.t, [> error ]) result
+(** Decode and check the canonical body digest, request ID and output
+    against the event before dispatch, delivery or replay. *)
+
+val read_author : t -> Event.Exact_requested.t -> (Yojson.Safe.t, [> error ]) result
+(** A verified author request, under the same checks as a grade. *)
 
 val reads : t -> Session.t -> (Addon_records.Read.t list, [> error ]) result
 (** The session's reads, each with what the listing keeps of its result. *)
 
 val history : Session.t -> Session.t list -> (Operator_quiz_grading.item list, [> error ]) result
 (** The review items every other session posed. *)
+
+val next_read_id : Session.t -> string
+(** Identifies the next possible read even if a cursor page is unavailable.
+    Only [next_read] decides whether a read is still needed. *)
 
 val next_read : t -> Session.t -> Session.t list -> (Addon_records.Request.t option, [> error ]) result
 (** The session's next read, or [None] when everything is read. A grant's

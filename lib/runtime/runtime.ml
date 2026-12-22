@@ -551,6 +551,11 @@ let materialize_config
        Log.Server.info "runtime lane %S walks without %s: turned off in runtime.toml"
          lane_id (String.concat ", " turned_off))
     (turned_off_lane_candidates ~dropped_bindings cfg.lane_decls);
+  List.iter
+    (fun (step, service) ->
+       Log.Server.warn "%s is passed over: no account that is on answers for %S" step
+         (Runtime_service.name service))
+    (steps_nobody_answers cfg.orders);
   (* The default is two facts, not one. [default_route] is what the file says,
      and it is what a keeper with no assignment is routed by -- the same string
      an assignment holds, resolved the same way. [rt] is the runtime that route

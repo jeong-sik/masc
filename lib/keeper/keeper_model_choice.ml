@@ -42,16 +42,15 @@ let options ~name_of ~keeper_name lane =
 let stale = "Keeper model choices have changed. Request a new list."
 
 let prioritize ~name_of ~keeper_name choice lane =
-  let rec take before = function
-    | [] -> Error stale
-    | id :: rest when String.equal id choice.runtime ->
-      Ok (Runtime_lane.make ~id:choice.route (id :: List.rev_append before rest))
-    | id :: rest -> take (id :: before) rest
-  in
+  let chosen id = Option.equal String.equal (name_of id) (Some choice.model) in
   (* A later binding with the same public name was not an offered option.
      Rebuild the offered set even when a stored id still belongs to the lane. *)
   if List.mem choice (options ~name_of ~keeper_name lane)
-  then take [] (ordered ~keeper_name lane)
+  then (
+    (* The person chose a model, so every account that answers it comes before
+       another model does. *)
+    let first, rest = List.partition chosen (ordered ~keeper_name lane) in
+    Ok (Runtime_lane.make ~id:choice.route (first @ rest)))
   else Error stale
 ;;
 

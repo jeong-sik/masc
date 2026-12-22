@@ -940,6 +940,56 @@ let with_order_lanes lanes (orders : Runtime_schema.orders) =
   | errors -> Error errors
 ;;
 
+let provider_of_binding providers (binding : Runtime_schema.binding) =
+  List.find_opt
+    (fun (provider : Runtime_schema.provider) -> String.equal provider.id binding.provider_id)
+    providers
+;;
+
+(* The table of an account limits all of its runtimes, so a binding of that
+   account may repeat the number and not state another. A number only a binding
+   states holds for the runtimes that state it: on an HTTP account the steps of
+   an order would call past it. The seats of an official client are counted by
+   account, whichever of its tables states them. *)
+let account_limit_refusals providers ~made (declared : Runtime_schema.binding list) =
+  let called (provider : Runtime_schema.provider) =
+    List.exists
+      (fun (binding : Runtime_schema.binding) -> String.equal binding.provider_id provider.id)
+      made
+  in
+  let refusal (binding : Runtime_schema.binding) =
+    match binding.max_concurrent, provider_of_binding providers binding with
+    | None, _ | Some _, None -> []
+    | Some stated, Some provider ->
+      let key = Runtime_number_key.(name Max_concurrent) in
+      let account = Ns.(path Providers) provider.id in
+      let refuse reason =
+        error
+          (dotted [ provider.id; Option.value binding.table_key ~default:binding.model_id; key ])
+          reason
+      in
+      (match provider.max_concurrent, Runtime_schema.service_of_provider provider with
+       | Some limit, _ when Int.equal limit stated -> []
+       | Some limit, _ ->
+         refuse
+           (Printf.sprintf
+              "is %d, and [%s] limits the account to %d; keep the account's and remove this one"
+              stated
+              account
+              limit)
+       | None, Http _ when called provider ->
+         refuse
+           (Printf.sprintf
+              "limits this runtime only, and an order calls the account too; state %s = %d at [%s] \
+               instead"
+              key
+              stated
+              account)
+       | None, (Http _ | Claude_code | Codex | Acp _) -> [])
+  in
+  List.concat_map refusal declared
+;;
+
 let with_account_limit providers (binding : Runtime_schema.binding) =
   match binding.max_concurrent with
   | Some _ -> binding
@@ -947,10 +997,7 @@ let with_account_limit providers (binding : Runtime_schema.binding) =
     { binding with
       max_concurrent =
         Option.bind
-          (List.find_opt
-             (fun (provider : Runtime_schema.provider) ->
-                String.equal provider.id binding.provider_id)
-             providers)
+          (provider_of_binding providers binding)
           (fun (provider : Runtime_schema.provider) -> provider.max_concurrent)
     }
 ;;
@@ -1058,6 +1105,7 @@ let parse_table ~home (toml : Otoml.t) : (Runtime_schema.config, parse_error lis
     let ( let* ) = Result.bind in
     let* made = Runtime_toml_orders.expand ~providers ~declared_bindings:bindings toml in
     let* lane_decls = with_order_lanes lane_decls made.orders in
+    let* () = no_errors (account_limit_refusals providers ~made:made.bindings bindings) in
     let* bindings =
       bindings @ made.bindings
       |> List.map (with_account_limit providers)

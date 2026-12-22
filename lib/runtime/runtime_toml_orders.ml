@@ -10,6 +10,12 @@ let orders_key = "orders"
 let max_context_key = Number.(name Max_context)
 let orders_path = Ns.(path Runtime) orders_key
 
+let steps_key = "steps"
+let order_path id = dotted [ orders_path; Toml_line_editor.render_key id ]
+
+(* Steps are counted from 1, as the screen numbers them. *)
+let step_path ~order index = dotted [ order_path order; steps_key; Int.to_string (index + 1) ]
+
 let max_context_of ~path tbl =
   Runtime_toml_providers.positive_int_opt_field ~path ~key:max_context_key tbl
 ;;
@@ -173,8 +179,6 @@ let parse_step ~providers ~path value =
 
 (* --- Orders --- *)
 
-let steps_key = "steps"
-
 type stated_order =
   { id : string
   ; path : string
@@ -183,7 +187,7 @@ type stated_order =
   }
 
 let parse_order ~providers (id, value) =
-  let path = dotted [ orders_path; Toml_line_editor.render_key id ] in
+  let path = order_path id in
   let* () =
     if String.equal (String.trim id) "" then Error (error path "an order needs a name") else Ok ()
   in
@@ -195,13 +199,9 @@ let parse_order ~providers (id, value) =
   match steps with
   | None | Some [] -> Error (error steps_path "an order lists its steps, one at least")
   | Some (_ :: _ as steps) ->
-    (* Steps are counted from 1, as the screen numbers them. *)
     let* steps =
       partition_results
-        (List.mapi
-           (fun index step ->
-              parse_step ~providers ~path:(dotted [ steps_path; Int.to_string (index + 1) ]) step)
-           steps)
+        (List.mapi (fun index step -> parse_step ~providers ~path:(step_path ~order:id index) step) steps)
     in
     Ok { id; path; steps; max_context }
 ;;
@@ -245,6 +245,22 @@ let narrower left right =
   | (Some _ as window), None | None, window -> window
 ;;
 
+(* The service's table says whether the model can reason; a step cannot ask it
+   of one that does not. *)
+let reasoning_refusals ~path ~(facts : Schema.model_spec) (step : Schema.order_step) =
+  let refuse key =
+    error
+      (dotted [ path; key ])
+      (Printf.sprintf
+         "asks the model to reason, and %s says it does not"
+         (dotted [ Services.model_path step.service step.model; Services.thinking_support_key ]))
+  in
+  match facts.thinking_support, step.effort, step.thinking with
+  | Some false, Some (Minimal | Low | Medium | High | XHigh | Max | Ultra), _ -> refuse effort_key
+  | Some false, (Some None_ | None), Some true -> refuse thinking_key
+  | Some false, (Some None_ | None), (Some false | None) | (Some true | None), _, _ -> []
+;;
+
 let binding_of_account ~cap ~described ~model_id stated (provider : Schema.provider) =
   let { path; step; model_values; binding_values } = stated in
   (* An undescribed model is the catalog's to describe. An official client
@@ -260,11 +276,13 @@ let binding_of_account ~cap ~described ~model_id stated (provider : Schema.provi
   in
   let* () =
     no_errors
-      (Runtime_toml_models.sampling_capability_errors
-         ~path
-         ~capabilities:facts.capabilities
-         ~top_k:model_values.top_k
-         ~min_p:model_values.min_p
+      (reasoning_refusals ~path ~facts step
+       @ Runtime_toml_models.sampling_capability_errors
+           ~path
+           ~described_at:(Services.model_path step.service step.model)
+           ~capabilities:facts.capabilities
+           ~top_k:model_values.top_k
+           ~min_p:model_values.min_p
        @ Runtime_toml_bindings.ollama_only_refusals ~path provider binding_values)
   in
   let spec =
@@ -276,10 +294,7 @@ let binding_of_account ~cap ~described ~model_id stated (provider : Schema.provi
     ; streaming = facts.streaming
     ; capabilities = facts.capabilities
     ; max_context = facts.max_context
-    ; thinking_support =
-        (match step.thinking with
-         | Some _ as switch -> switch
-         | None -> facts.thinking_support)
+    ; thinking_support = (if Option.is_some switch then switch else facts.thinking_support)
       (* A step that says nothing about reasoning leaves it to the service,
          and says so: a wire that reasons on its own refuses silence. *)
     ; reasoning_uncontrolled = Option.is_none step.effort && Option.is_none step.thinking
@@ -292,7 +307,7 @@ let binding_of_account ~cap ~described ~model_id stated (provider : Schema.provi
     ; max_context = narrower cap (narrower provider.max_context facts.max_context)
     ; price_input = Option.bind described (fun model -> model.price_input)
     ; price_output = Option.bind described (fun model -> model.price_output)
-    ; effort = step.effort
+    ; effort
     ; spec = Some spec
     }
 ;;
@@ -323,15 +338,13 @@ let add_binding ~declared_ids ~path made (binding : Schema.binding) =
         (error path (Printf.sprintf "comes to runtime %S, which %s asks for with other values" id made_by)))
 ;;
 
-(* The accounts of a step, and where a walk enters them. *)
-let answering ~service { path; step; _ } =
-  match step.accounts, (service : Schema.service option) with
-  | Some accounts, _ -> Ok (accounts, Runtime_lane.Fixed)
-  | None, (None | Some { accounts = Nobody; _ }) -> Ok ([], Runtime_lane.Fixed)
-  | None, Some { accounts = Only account; start; _ } -> Ok ([ account ], start)
-  | None, Some { accounts = In_order accounts; start; _ } -> Ok (accounts, start)
-  | None, Some { name; accounts = Undecided several; _ } ->
-    let name = Runtime_service.name name in
+(* The accounts of a step, in the order they are called. *)
+let answering ~services { path; step; _ } =
+  match Schema.accounts_of_step ~services step with
+  | Nobody -> Ok []
+  | Only account -> Ok [ account ]
+  | In_order accounts -> Ok accounts
+  | Undecided several ->
     Error
       (error
          path
@@ -339,10 +352,17 @@ let answering ~service { path; step; _ } =
             "accounts %s all answer for %S; [%s] has to say which of them answer, in order: %s = \
              [...]"
             (String.concat ", " several)
-            name
-            (dotted
-               [ Ns.(path Runtime) Services.services_key; Toml_line_editor.render_key name ])
+            (Runtime_service.name step.service)
+            (Services.service_path step.service)
             Services.accounts_key))
+;;
+
+(* A step that names its accounts is called as it is written. The accounts of
+   a service are entered where the service says. *)
+let start_of (step : Schema.order_step) (service : Schema.service option) =
+  match step.accounts, service with
+  | None, Some service -> service.start
+  | Some _, (Some _ | None) | None, None -> Runtime_lane.Fixed
 ;;
 
 let expand_step ~providers ~services ~declared_ids ~window ~cap (made, walked) stated =
@@ -352,7 +372,7 @@ let expand_step ~providers ~services ~declared_ids ~window ~cap (made, walked) s
       (fun (service : Schema.service) -> Runtime_service.equal service.name step.service)
       services
   in
-  let* accounts, start = answering ~service stated in
+  let* accounts = answering ~services stated in
   let described =
     Option.bind service (fun (service : Schema.service) ->
       List.find_opt
@@ -386,7 +406,7 @@ let expand_step ~providers ~services ~declared_ids ~window ~cap (made, walked) s
   let walked =
     List.fold_left (fun walked (call : Schema.step_call) -> Names.add call.runtime_id walked) walked calls
   in
-  Ok ((made, walked), { Schema.step; start; calls })
+  Ok ((made, walked), { Schema.step; start = start_of step service; calls })
 ;;
 
 (* Each step in turn, with what the steps before it came to. *)

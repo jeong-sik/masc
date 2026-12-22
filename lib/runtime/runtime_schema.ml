@@ -754,6 +754,25 @@ let no_orders =
   { declared = []; services = []; context_cap = None }
 ;;
 
+let reasoning_of_step (step : order_step) =
+  match step.service, step.effort with
+  | Http _, Some None_ -> None, Some false
+  | Http _, (None | Some (Minimal | Low | Medium | High | XHigh | Max | Ultra))
+  | (Claude_code | Codex | Acp _), (None | Some _) -> step.effort, step.thinking
+;;
+
+(* A step that names its accounts is answered by those, and any other by the
+   accounts of its service. *)
+let accounts_of_step ~services (step : order_step) : service_accounts =
+  match step.accounts with
+  | Some accounts -> In_order accounts
+  | None ->
+    List.find_opt
+      (fun (service : service) -> Runtime_service.equal service.name step.service)
+      services
+    |> Option.fold ~none:Nobody ~some:(fun (service : service) -> service.accounts)
+;;
+
 (* An order walks as a lane does: one lane step for each of its steps. *)
 let lane_of_order (order : order) : lane_decl =
   { id = order.id

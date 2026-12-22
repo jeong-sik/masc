@@ -162,6 +162,26 @@ let turned_off_lane_candidates ~dropped_bindings (lane_decls : Runtime_schema.la
     lane_decls
 ;;
 
+(* A step nobody is there to answer: its service has no account that is on, or
+   no account has a service of that name. A walk goes past it. *)
+let steps_nobody_answers (orders : Runtime_schema.orders) =
+  let silent (step : Runtime_schema.order_step) =
+    match Runtime_schema.accounts_of_step ~services:orders.services step with
+    | Nobody | In_order [] -> true
+    | In_order (_ :: _) | Only _ | Undecided _ -> false
+  in
+  let of_order (order : Runtime_schema.order) =
+    List.mapi
+      (fun index ({ step; _ } : Runtime_schema.answered_step) ->
+         if silent step
+         then Some (Runtime_toml_orders.step_path ~order:order.id index, step.service)
+         else None)
+      order.steps
+    |> List.filter_map Fun.id
+  in
+  List.concat_map of_order orders.declared
+;;
+
 (* A lane is exactly the candidates it declares that run: a keeper reaches
    another runtime only when a lane names it, and never one the operator
    turned off. *)

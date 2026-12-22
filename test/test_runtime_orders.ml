@@ -37,18 +37,20 @@ let claude_account ?(extra = "") name =
     extra
 ;;
 
-let own_server =
-  {|
-[providers.own]
-display-name = "Own server"
-protocol = "openai-compatible-http"
-endpoint = "https://example.invalid/v1"
-
-[runtime.services.own.models."big/model:1"]
-max-context = 262144
-tools-support = true
-|}
+let own_account ?(extra = "") () =
+  Printf.sprintf
+    "[providers.own]\ndisplay-name = \"Own server\"\nprotocol = \"openai-compatible-http\"\n\
+     endpoint = \"https://example.invalid/v1\"\n%s\n"
+    extra
 ;;
+
+let own_model ?(extra = "") () =
+  Printf.sprintf
+    "[runtime.services.own.models.\"big/model:1\"]\nmax-context = 262144\ntools-support = true\n%s\n"
+    extra
+;;
+
+let own_server = own_account () ^ own_model ()
 
 let three_accounts =
   claude_account "first"
@@ -242,7 +244,15 @@ let test_a_walk_calls_a_runtime_once () =
     ; in_turn [ "first.claude-opus-5-6-high"; "third.claude-opus-5-6-high" ]
     ]
     (lane config "main");
-  check int "each runtime is made once" 3 (List.length config.bindings)
+  check int "each runtime is made once" 3 (List.length config.bindings);
+  let repeated =
+    loaded (three_accounts ^ used ^ order [ opus; opus ^ {|, accounts = ["second"]|} ])
+  in
+  check
+    (list string)
+    "a step whose accounts were all called above is not one nobody answers"
+    []
+    (List.map fst (Runtime_config_validation.steps_nobody_answers repeated.orders))
 ;;
 
 let test_a_step_waits_for_its_account () =
@@ -254,6 +264,13 @@ let test_a_step_waits_for_its_account () =
        List.map (fun (call : Runtime_schema.step_call) -> call.runtime_id) step.calls
      in
      check (list string) "the step keeps its place" [] (called waiting);
+     check
+       (list (pair string string))
+       "the load says which step is passed over"
+       [ "runtime.orders.main.steps.1", "codex" ]
+       (List.map
+          (fun (step, service) -> step, Runtime_service.name service)
+          (Runtime_config_validation.steps_nobody_answers config.orders));
      check (list string) "the next one answers" [ "own.big-model-1" ] (called answering)
    | _ -> fail "the order lost a step");
   refused_at
@@ -280,6 +297,76 @@ let test_a_step_says_how_the_model_reasons () =
   check bool "and is a word on reasoning" false (spec low).reasoning_uncontrolled;
   let off = binding config "own.big-model-1-thinking-false" in
   check (option bool) "the switch is off" (Some false) (spec off).thinking_support
+;;
+
+(* The table of a model says whether it can reason, and the step says whether
+   it does. *)
+let test_a_step_decides_whether_a_model_reasons () =
+  let told says = own_account () ^ own_model ~extra:("thinking-support = " ^ says ^ "\n") () in
+  let config =
+    loaded (told "true" ^ order [ own ^ {|, effort = "none"|}; own ^ {|, effort = "high"|} ])
+  in
+  let none = binding config "own.big-model-1-none" in
+  check (option bool) "no effort turns the reasoning off" (Some false) (spec none).thinking_support;
+  check
+    (option string)
+    "and is not sent as a level"
+    None
+    (Option.map Llm_provider.Reasoning_effort.to_string none.effort);
+  check
+    (option bool)
+    "an effort leaves it on"
+    (Some true)
+    (spec (binding config "own.big-model-1-high")).thinking_support;
+  let refuse label key step =
+    refused_at
+      label
+      ~path:("runtime.orders.main.steps.1." ^ key)
+      ~saying:{|runtime.services.own.models."big/model:1".thinking-support|}
+      (told "false" ^ order [ step ])
+  in
+  refuse "an effort of a model that does not reason" "effort" (own ^ {|, effort = "high"|});
+  refuse "its switch turned on" "thinking" (own ^ ", thinking = true")
+;;
+
+let test_an_account_has_one_limit () =
+  let table ?extra limit =
+    own_account ?extra ()
+    ^ own_model ()
+    ^ Printf.sprintf
+        "[models.small]\ntools-support = true\nmax-context = 8192\n\n[own.small]\nmax-concurrent = %d\n\n"
+        limit
+  in
+  check
+    (option int)
+    "a binding limits its own runtime"
+    (Some 1)
+    (binding (loaded (table 1)) "own.small").max_concurrent;
+  refused_at
+    "a limit the steps would call past"
+    ~path:"own.small.max-concurrent"
+    ~saying:"max-concurrent = 1 at [providers.own]"
+    (table 1 ^ order [ own ]);
+  refused_at
+    "a limit other than the account's"
+    ~path:"own.small.max-concurrent"
+    ~saying:"limits the account to 2"
+    (table ~extra:"max-concurrent = 2\n" 8);
+  let config = loaded (table ~extra:"max-concurrent = 1\n" 1 ^ order [ own ]) in
+  check
+    (option int)
+    "the steps stay within the account's"
+    (Some 1)
+    (binding config "own.big-model-1").max_concurrent;
+  let client =
+    claude_account "first"
+    ^ "[models.small]\ntools-support = true\nmax-context = 8192\n\n[first.small]\nmax-concurrent = 3\n\n"
+  in
+  check
+    int
+    "the seats of a client are counted by account"
+    2
+    (List.length (loaded (client ^ order [ opus ])).bindings)
 ;;
 
 let test_refusals_name_the_step () =
@@ -325,6 +412,11 @@ let test_refusals_name_the_step () =
     ~path:(at ".repeat-penalty")
     ~saying:"Ollama"
     (own ^ ", repeat-penalty = 1.1");
+  refuse
+    "a sampling value the model is not said to take"
+    ~path:(at ".top-k")
+    ~saying:{|runtime.services.own.models."big/model:1".capabilities.supports-top-k|}
+    (own ^ ", top-k = 40");
   refuse
     "two models that come to one runtime"
     ~path:(at "")
@@ -384,6 +476,9 @@ let () =
         ; test_case "a walk calls a runtime once" `Quick test_a_walk_calls_a_runtime_once
         ; test_case "a step waits for its account" `Quick test_a_step_waits_for_its_account
         ; test_case "a step says how the model reasons" `Quick test_a_step_says_how_the_model_reasons
+        ; test_case "a step decides whether a model reasons" `Quick
+            test_a_step_decides_whether_a_model_reasons
+        ; test_case "an account has one limit" `Quick test_an_account_has_one_limit
         ; test_case "refusals name the step" `Quick test_refusals_name_the_step
         ; test_case "a name means one thing" `Quick test_a_name_means_one_thing
         ; test_case "a client's name is the client's" `Quick test_a_client's_name_is_the_client's

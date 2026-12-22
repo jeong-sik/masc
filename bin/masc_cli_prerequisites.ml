@@ -38,11 +38,6 @@ let searxng_url ~base_path =
 (* [None] for a name no catalog has; [Error] when the dependency is known and
    what it needs from the workspace could not be read. *)
 let dependency ~base_path = function
-  | "codex" -> Some (Ok Prerequisites.Codex_cli)
-  | "claude-code" -> Some (Ok Prerequisites.Claude_cli)
-  | "antigravity" -> Some (Ok Prerequisites.Antigravity_cli)
-  | "mistral-vibe" | "vibe-acp" | "vibe" -> Some (Ok Prerequisites.Vibe_cli)
-  | "kimi-code" | "kimi_acp" | "kimi" -> Some (Ok Prerequisites.Kimi_cli)
   | "pdf-tools" -> Some (Ok Prerequisites.Pdf_tools)
   | "presentation-tools" ->
     Some (Ok (Prerequisites.Presentation_tools
@@ -52,7 +47,10 @@ let dependency ~base_path = function
   | "searxng" ->
     Some (Result.map (fun url -> Prerequisites.Searxng { config_dir = searxng_config_dir ~base_path (); url })
             (searxng_url ~base_path))
-  | name -> Option.map (fun backend -> Ok (Prerequisites.Sandbox backend)) (Sandbox.backend_of_id name)
+  | name ->
+    (match Masc_cli_client_path.client_of_name name with
+     | Some client -> Some (Ok (Prerequisites.Official_cli client))
+     | None -> Option.map (fun backend -> Ok (Prerequisites.Sandbox backend)) (Sandbox.backend_of_id name))
 
 (* Where a downloaded model lands. A cache directory rather than anywhere under
    masc: the file is whisper's, masc only names its path in the configuration,
@@ -86,8 +84,7 @@ let apple_builder host dependency =
     Prerequisites.Needs_default_kernel
   | ( Sandbox.Macos _ | Sandbox.Linux _ | Sandbox.Unsupported ),
     ( Prerequisites.Sandbox (Docker | Apple_container | Nerdctl_kata | Microsandbox | Remote_ssh)
-    | Prerequisites.Codex_cli | Prerequisites.Claude_cli | Prerequisites.Antigravity_cli
-    | Prerequisites.Vibe_cli | Prerequisites.Kimi_cli
+    | Prerequisites.Official_cli _
     | Prerequisites.Pdf_tools | Prerequisites.Presentation_tools _
     | Prerequisites.Whisper_cli
     | Prerequisites.Ego_browser | Prerequisites.Searxng _ )
@@ -139,7 +136,7 @@ let actions ~searxng_container host dependency =
   | Sandbox.Macos _, Prerequisites.Sandbox Docker ->
     Verified_docker_install :: Verified_docker_launch :: standard
   | (Sandbox.Macos _, Prerequisites.Sandbox (Sandbox.Nerdctl_kata | (Sandbox.Microsandbox | Sandbox.Remote_ssh)))
-  | (Sandbox.Macos _, (Prerequisites.Codex_cli | (Prerequisites.Claude_cli | (Prerequisites.Antigravity_cli | (Prerequisites.Vibe_cli | Prerequisites.Kimi_cli | (Prerequisites.Pdf_tools | (Prerequisites.Whisper_cli | Prerequisites.Presentation_tools _ | Prerequisites.Ego_browser)))))))
+  | (Sandbox.Macos _, (Prerequisites.Official_cli _ | Prerequisites.Pdf_tools | Prerequisites.Whisper_cli | Prerequisites.Presentation_tools _ | Prerequisites.Ego_browser))
   | ((Sandbox.Unsupported | Sandbox.Linux _), _)
   | (Sandbox.Macos _, Prerequisites.Searxng _)
   | (Macos _, Sandbox Apple_container) -> standard
@@ -238,8 +235,7 @@ let searxng_no_start ~container = function
      | None ->
        Some (Printf.sprintf "%s is %s. masc starts SearXNG only on an http address of this computer (127.0.0.0/8) that writes its port out and has no path."
                searxng_address_key url))
-  | Prerequisites.(Sandbox _ | Codex_cli | Claude_cli | Antigravity_cli | Vibe_cli | Kimi_cli
-                  | Pdf_tools | Presentation_tools _ | Whisper_cli | Ego_browser) -> None
+  | Prerequisites.(Sandbox _ | Official_cli _ | Pdf_tools | Presentation_tools _ | Whisper_cli | Ego_browser) -> None
 (* A container that was started and does not answer JSON at the workspace's
    address is not a prerequisite that is met: the receipt waits for it to
    listen there, and says which of Docker, the container and the endpoint is
@@ -281,8 +277,7 @@ let run ~base_path ~dependency:name ~action =
         Some check, check.container
       | Prerequisites.Searxng _, Some _ ->
         None, Masc.Searxng_runtime_dependency.container ()
-      | (Prerequisites.Sandbox _ | Prerequisites.Codex_cli
-        | Prerequisites.Claude_cli | Prerequisites.Antigravity_cli | Prerequisites.Vibe_cli | Prerequisites.Kimi_cli
+      | (Prerequisites.Sandbox _ | Prerequisites.Official_cli _
         | Prerequisites.Pdf_tools | Prerequisites.Presentation_tools _ | Prerequisites.Whisper_cli
         | Prerequisites.Ego_browser), _ -> None, Prerequisites.Searxng_absent in
     let actions = actions ~searxng_container host dependency in
@@ -302,7 +297,7 @@ let run ~base_path ~dependency:name ~action =
             | Some check -> check
             | None -> Masc.Searxng_runtime_dependency.observe ~url () in
           `Assoc (("dependency_readiness", Masc.Searxng_runtime_dependency.to_json check) :: fields)
-        | (Sandbox _ | Codex_cli | Claude_cli | Antigravity_cli | Vibe_cli | Kimi_cli | Whisper_cli), _ -> catalog
+        | (Sandbox _ | Official_cli _ | Whisper_cli), _ -> catalog
         | (Pdf_tools | Presentation_tools _ | Ego_browser | Searxng _), _ ->
           invalid_arg "prerequisite catalog encoder must return an object" in
       print_endline (Yojson.Safe.to_string catalog); 0
@@ -362,21 +357,13 @@ let run ~base_path ~dependency:name ~action =
            | Prerequisites.Searxng {url; _}, Prerequisites.Commands_completed_recheck_required ->
              searxng_receipt ~url receipt
            | (Prerequisites.Sandbox _, Prerequisites.Failed _)
-           | (Prerequisites.Codex_cli, Prerequisites.Failed _)
-           | (Prerequisites.Claude_cli, Prerequisites.Failed _)
-           | (Prerequisites.Antigravity_cli, Prerequisites.Failed _)
-           | (Prerequisites.Vibe_cli, Prerequisites.Failed _)
-           | (Prerequisites.Kimi_cli, Prerequisites.Failed _)
+           | (Prerequisites.Official_cli _, Prerequisites.Failed _)
            | (Prerequisites.Pdf_tools, Prerequisites.Failed _)
            | (Prerequisites.Whisper_cli, Prerequisites.Failed _)
            | (Prerequisites.Ego_browser, Prerequisites.Failed _)
            | (Prerequisites.Searxng _, Prerequisites.Failed _) -> receipt, 1
            | (Prerequisites.Sandbox _, (External_step_pending | Commands_completed_recheck_required))
-           | (Prerequisites.Codex_cli, (External_step_pending | Commands_completed_recheck_required))
-           | (Prerequisites.Claude_cli, (External_step_pending | Commands_completed_recheck_required))
-           | (Prerequisites.Antigravity_cli, (External_step_pending | Commands_completed_recheck_required))
-           | (Prerequisites.Vibe_cli, (External_step_pending | Commands_completed_recheck_required))
-           | (Prerequisites.Kimi_cli, (External_step_pending | Commands_completed_recheck_required))
+           | (Prerequisites.Official_cli _, (External_step_pending | Commands_completed_recheck_required))
            | (Prerequisites.Pdf_tools, External_step_pending)
            | (Prerequisites.Whisper_cli, (External_step_pending | Commands_completed_recheck_required))
            | (Prerequisites.Ego_browser, External_step_pending)

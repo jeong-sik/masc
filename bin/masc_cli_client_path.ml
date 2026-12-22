@@ -10,9 +10,13 @@ let client_name = function
   | Install.Grok_build -> "grok-build"
 ;;
 
-let client_arg =
-  let clients = Install.[ Claude; Codex; Antigravity; Mistral_vibe; Kimi_code; Muse_code; Grok_build ] in
-  Cmdliner.Arg.enum (List.map (fun client -> client_name client, client) clients)
+let clients =
+  Install.[ Claude; Codex; Antigravity; Mistral_vibe; Kimi_code; Muse_code; Grok_build ]
+  |> List.map (fun client -> client_name client, client)
+;;
+
+let client_of_name name = List.assoc_opt name clients
+let client_arg = Cmdliner.Arg.enum clients
 ;;
 
 let to_json ~client ~command ~path =

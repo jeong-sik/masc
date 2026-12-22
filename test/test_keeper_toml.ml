@@ -1878,9 +1878,9 @@ let test_projection_profile_snapshot_missing_name_is_not_found () =
      | Error live -> check bool "snapshot and live agree" true (error = live))
 
 (* A walk over the fleet loads each Keeper's settings on its own. The
-   directory is listed for the first of them, and again only when it has
-   changed or the listing lacks the name. *)
-let test_loading_each_declaration_lists_the_directory_once () =
+   directory is listed once for each file, and again only when that file has
+   changed. *)
+let test_a_declaration_lists_the_directory_once () =
   with_profile_base @@ fun ~base_path ~config_dir:_ ~keepers_dir ->
   let declare name =
     write_file (Filename.concat keepers_dir (name ^ ".toml"))
@@ -1901,15 +1901,15 @@ let test_loading_each_declaration_lists_the_directory_once () =
     | Ok (_ : KTP.keeper_declaration) -> ()
     | Error error -> failf "%s: %s" what (KTP.keeper_toml_load_error_to_string error)
   in
-  List.iter declare [ "first"; "second"; "third" ];
-  List.iter (loads "declared before the listing") [ "first"; "second"; "third"; "first" ];
-  check int "one listing for four loads" 1 !listings;
-  (* The file clock may not have moved since the listing. *)
-  declare "fourth";
-  loads "declared since the listing" "fourth";
+  List.iter declare [ "first"; "second" ];
+  List.iter (loads "a declared Keeper") [ "first"; "second" ];
+  check int "one listing for each file" 2 !listings;
+  (* The memory files beside the declarations come and go. *)
+  write_file (Filename.concat keepers_dir "first.memory-current.json") "{}";
+  List.iter (loads "loaded again") [ "first"; "second"; "first" ];
+  check int "no listing for files that stayed as they were" 2 !listings;
   Sys.rename (Filename.concat keepers_dir "second.toml")
     (Filename.concat keepers_dir "Second.toml");
-  Unix.utimes keepers_dir 1. 1.;
   match load "second" with
   | Error { kind = KTP.Declaration_not_found "second"; _ } -> ()
   | Error error -> fail (KTP.keeper_toml_load_error_to_string error)
@@ -2618,8 +2618,8 @@ let () =
         ] );
       ( "discovery",
         [
-          test_case "loading each declaration lists the directory once" `Quick
-            test_loading_each_declaration_lists_the_directory_once;
+          test_case "a declaration lists the directory once" `Quick
+            test_a_declaration_lists_the_directory_once;
           test_case "fleet projection shares captured declarations" `Quick test_projection_profile_snapshot_fleet_wiring;
           test_case "projection snapshot sees changes on next capture" `Quick test_projection_profile_snapshot_freshness;
           test_case "projection snapshot preserves profile errors" `Quick test_projection_profile_snapshot_error_parity;

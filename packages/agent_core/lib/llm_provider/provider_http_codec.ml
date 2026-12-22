@@ -246,7 +246,7 @@ module Cache_usage = struct
   (* A flat total is a snapshot. A single newer lifetime cannot replace it.
      Retain which bucket arrived since that snapshot until the other arrives,
      possibly on another frame. A new flat count starts a fresh comparison. *)
-  let merge_creation codec previous next =
+  let merge_creation codec previous next : int field * Types.cache_write_lifetime option =
     let creation = replace codec previous.creation next.creation in
     match creation, next.creation with
     | (Absent | Invalid), _ | Reported _, Reported _ -> creation, None

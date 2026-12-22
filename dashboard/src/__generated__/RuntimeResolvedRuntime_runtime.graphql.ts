@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<8dc7fe9b0c84b5c2b0376d73db7d5a27>>
+ * @generated SignedSource<<fc548e405be3cf463aa3980b93fde5ba>>
  * @lightSyntaxTransform
  */
 
@@ -18,6 +18,7 @@ export type RuntimeStandingState = "BLOCKED" | "BLOCKED_ACCOUNT" | "DEFERRED" | 
 export type RuntimeStandingUntilBy = "MASC" | "PROVIDER" | "%future added value";
 import { FragmentRefs } from "relay-runtime";
 export type RuntimeResolvedRuntime_runtime$data = {
+  readonly accountFactNotedAt: number | null | undefined;
   readonly admission: {
     readonly declaredMax: number | null | undefined;
     readonly enforcedForRuntime: boolean;
@@ -74,6 +75,6 @@ const node: ReaderInlineDataFragment = {
   "name": "RuntimeResolvedRuntime_runtime"
 };
 
-(node as any).hash = "7bda30e8bac5e21300497d19e817df64";
+(node as any).hash = "18e48148dd90bffa3164f64fa7925312";
 
 export default node;

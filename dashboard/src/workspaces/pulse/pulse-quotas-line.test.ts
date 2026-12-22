@@ -47,6 +47,7 @@ function account(id: string, runtimeIds: readonly string[], standing: RuntimeSta
     state: 'not_reported_since_start',
     windows: [],
     standing,
+    account_fact_noted_at: null,
   }
 }
 

@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<79e36e2f8c6921e6d7648d91281fa512>>
+ * @generated SignedSource<<25678ef2f5a0e7af21d14f0e937b63ed>>
  * @lightSyntaxTransform
  */
 
@@ -321,6 +321,13 @@ v7 = [
         "storageKey": null
       }
     ],
+    "storageKey": null
+  },
+  {
+    "alias": null,
+    "args": null,
+    "kind": "ScalarField",
+    "name": "accountFactNotedAt",
     "storageKey": null
   },
   {
@@ -710,12 +717,12 @@ return {
     ]
   },
   "params": {
-    "cacheID": "f79fd8b8a8d3a2bc3c5f22ea224be0e6",
+    "cacheID": "c7d8020c419515bdc0efa7492749e1b8",
     "id": null,
     "metadata": {},
     "name": "RuntimeResolvedQuery",
     "operationKind": "query",
-    "text": "query RuntimeResolvedQuery {\n  runtimeResolved {\n    generatedAt\n    configPath\n    defaultRoute\n    spareLane\n    defaultRuntime {\n      ...RuntimeResolvedRuntime_runtime\n    }\n    runtimes {\n      ...RuntimeResolvedRuntime_runtime\n    }\n    lanes {\n      laneId\n      declared\n      runtimeIds\n      order\n    }\n    exactLanes {\n      __typename\n      ... on RuntimeExactLanesRead {\n        lanes {\n          laneId\n          runtimeIds\n        }\n      }\n      ... on RuntimeExactLanesUnavailable {\n        reason\n      }\n    }\n    assignments {\n      keeper\n      assignmentSource\n      resolved {\n        __typename\n        ... on RuntimeAssignmentLane {\n          laneId\n        }\n        ... on RuntimeAssignmentMissing {\n          missing\n        }\n        ... on RuntimeAssignmentUnavailable {\n          runtimeId\n          message\n          providerId\n          providerLabel\n          modelId\n        }\n      }\n    }\n    media {\n      visionReader\n      imageGenerator\n    }\n  }\n}\n\nfragment RuntimeResolvedRuntime_runtime on RuntimeResolvedRuntime {\n  runtimeId\n  provider\n  providerId\n  model\n  modelTableId\n  exactSlotKind\n  effectiveMaxContext\n  maxContextSource\n  maxOutputTokens\n  isLocal\n  isDefault\n  credentialState\n  supportsImageInput\n  supportsImageOutput\n  lastAnsweredAt\n  quotaRest {\n    cause\n    resetStated\n    until\n  }\n  failedAttempt {\n    notedAt\n    failure\n    recordedBy\n  }\n  standing {\n    state\n    cause\n    until {\n      at\n      by\n    }\n  }\n  admission {\n    scope\n    declaredMax\n    enforcedForRuntime\n    slots {\n      maxSlots\n      active\n      available\n      queueLength\n    }\n  }\n}\n"
+    "text": "query RuntimeResolvedQuery {\n  runtimeResolved {\n    generatedAt\n    configPath\n    defaultRoute\n    spareLane\n    defaultRuntime {\n      ...RuntimeResolvedRuntime_runtime\n    }\n    runtimes {\n      ...RuntimeResolvedRuntime_runtime\n    }\n    lanes {\n      laneId\n      declared\n      runtimeIds\n      order\n    }\n    exactLanes {\n      __typename\n      ... on RuntimeExactLanesRead {\n        lanes {\n          laneId\n          runtimeIds\n        }\n      }\n      ... on RuntimeExactLanesUnavailable {\n        reason\n      }\n    }\n    assignments {\n      keeper\n      assignmentSource\n      resolved {\n        __typename\n        ... on RuntimeAssignmentLane {\n          laneId\n        }\n        ... on RuntimeAssignmentMissing {\n          missing\n        }\n        ... on RuntimeAssignmentUnavailable {\n          runtimeId\n          message\n          providerId\n          providerLabel\n          modelId\n        }\n      }\n    }\n    media {\n      visionReader\n      imageGenerator\n    }\n  }\n}\n\nfragment RuntimeResolvedRuntime_runtime on RuntimeResolvedRuntime {\n  runtimeId\n  provider\n  providerId\n  model\n  modelTableId\n  exactSlotKind\n  effectiveMaxContext\n  maxContextSource\n  maxOutputTokens\n  isLocal\n  isDefault\n  credentialState\n  supportsImageInput\n  supportsImageOutput\n  lastAnsweredAt\n  quotaRest {\n    cause\n    resetStated\n    until\n  }\n  failedAttempt {\n    notedAt\n    failure\n    recordedBy\n  }\n  standing {\n    state\n    cause\n    until {\n      at\n      by\n    }\n  }\n  accountFactNotedAt\n  admission {\n    scope\n    declaredMax\n    enforcedForRuntime\n    slots {\n      maxSlots\n      active\n      available\n      queueLength\n    }\n  }\n}\n"
   }
 };
 })();

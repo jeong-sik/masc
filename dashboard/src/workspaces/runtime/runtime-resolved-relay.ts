@@ -60,6 +60,7 @@ const runtimeResolvedRuntimeFragment = graphql`
         by
       }
     }
+    accountFactNotedAt
     admission {
       scope
       declaredMax
@@ -416,6 +417,10 @@ function mapRuntimeResolution(
     image_output: raw.supportsImageOutput,
     failed_attempt: mapFailedAttempt(raw.failedAttempt),
     standing: mapStanding(raw.standing),
+    account_fact_noted_at:
+      raw.accountFactNotedAt === null || raw.accountFactNotedAt === undefined
+        ? null
+        : requireFiniteNumber(raw.accountFactNotedAt, 'accountFactNotedAt'),
     exact_slot_kind: mapExactSlotKind(raw.exactSlotKind),
     last_success:
       raw.lastAnsweredAt === null || raw.lastAnsweredAt === undefined

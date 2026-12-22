@@ -3735,6 +3735,7 @@ let test_v25_data_pipeline_and_settings_2pane () =
       state;
       cost_state;
       standing;
+      account_fact_noted_at = None;
     }
   in
   let usage : Wire_runtime.provider_usage_windows =
@@ -17961,6 +17962,7 @@ let test_ux_batch4_knowledge_runtime_infra () =
         Wire_runtime.classify_account_cost_state
           Wire_runtime.Account_not_reported_since_start;
       standing = verified_standing;
+      account_fact_noted_at = None;
     }
   in
   let m_quotas =
@@ -29533,6 +29535,7 @@ let test_runtime_usability_partition_and_currency_summary () =
       state;
       cost_state = Wire_runtime.classify_account_cost_state state;
       standing;
+      account_fact_noted_at = None;
     }
   in
   let win ?(role = Wire_runtime.Role_gates_model_calls)
@@ -29909,6 +29912,7 @@ let test_antigravity_subscription_gates () =
               [ ("__typename", `String "RuntimeAccountUsageReported"); ("windows", `List windows) ] );
           ( "standing",
             `Assoc [ ("state", `String "VERIFIED"); ("cause", `Null); ("until", `Null) ] );
+          ("accountFactNotedAt", `Null);
         ]
     in
     let json =
@@ -29994,6 +29998,7 @@ let test_runtime_ids_separate_accounts_sharing_a_provider () =
       state = Wire_runtime.Account_not_reported_since_start;
       cost_state = Format_val.Unreported;
       standing;
+      account_fact_noted_at = None;
     }
   in
   let payment_refused =
@@ -30154,6 +30159,7 @@ let test_held_back_accounts_order () =
       state = Wire_runtime.Account_not_reported_since_start;
       cost_state = Format_val.Unreported;
       standing;
+      account_fact_noted_at = None;
     }
   in
   let rt =
@@ -30198,6 +30204,7 @@ let test_account_standing_wire () =
            ( "usage",
              `Assoc
                [ ("__typename", `String "RuntimeAccountUsageNotReported"); ("since", `Float 1795250000.0) ] );
+           ("accountFactNotedAt", `Null);
          ]
         @ fields)
     in

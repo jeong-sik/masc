@@ -254,6 +254,9 @@ type account_usage = {
   standing : Wire_runtime_standing.t option;
       (** [None] when no runtime uses the account: the server sends it no
           standing (D4). *)
+  account_fact_noted_at : float option;
+      (** When the account last said the cause that blocks it; [None] when
+          nothing it said does, and for a missing key. *)
 }
 
 type provider_usage_windows = { accounts : account_usage list }
@@ -712,6 +715,7 @@ let account_usage_of_accounts_graphql ?now_unix (a : Accounts_gql.account) :
     state;
     cost_state = classify_account_cost_state ?now_unix state;
     standing = Option.map standing_of_accounts_graphql a.standing;
+    account_fact_noted_at = a.account_fact_noted_at;
   }
 
 let decode_provider_usage_windows_impl ?now_unix json =

@@ -20,8 +20,9 @@ let int_opt_json = Json_util.int_opt_to_json
 
 (* What a projection is for. A read carries everything a person reads; the
    standing comparison that decides a broadcast leaves out what changes
-   without the standing changing: admission counters and the time of the
-   last answer (RFC quotas D4). *)
+   without the standing changing: admission counters, the time of the last
+   answer and the time the account last said what blocks it (RFC quotas
+   D4). *)
 type purpose =
   | Read
   | Standing_comparison
@@ -77,6 +78,7 @@ let runtime_resolution_json ~purpose (view : View.runtime) : Yojson.Safe.t =
     | Read ->
       [ ( "last_success"
         , Runtime_standing.answered_to_json view.last_answered )
+      ; "account_fact_noted_at", Json_util.float_opt_to_json view.account_fact_noted_at
       ]
     | Standing_comparison -> []
   in
@@ -138,8 +140,6 @@ let runtime_resolution_json ~purpose (view : View.runtime) : Yojson.Safe.t =
     ; ( "credential_state"
       , `String (Runtime_credential_state.to_wire view.credential_state) )
     ; "quota_rest", quota_rest
-    ; ( "credential_refused_at"
-      , match view.credential_refused_at with Some t -> `Float t | None -> `Null )
     ; "rate_limited", `Bool rate_limited
     ; ( "rate_limit_resets_at"
       , match rate_limit_resets_at with Some t -> `Float t | None -> `Null )
@@ -284,6 +284,7 @@ let account_json (account : Runtime_accounts_view.account) : Yojson.Safe.t =
       , match account.standing with
         | Some standing -> Runtime_standing.to_json standing
         | None -> `Null )
+    ; "account_fact_noted_at", Json_util.float_opt_to_json account.account_fact_noted_at
     ] @ report_fields)
 ;;
 

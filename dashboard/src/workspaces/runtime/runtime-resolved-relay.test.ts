@@ -44,6 +44,7 @@ function makeRelayRuntime(
       cause: 'RATE',
       until: { at: 1_700_003_600, by: 'PROVIDER' },
     },
+    accountFactNotedAt: 1_700_000_700,
     admission: {
       scope: 'ADMISSION_ACCOUNT',
       declaredMax: 4,
@@ -192,6 +193,7 @@ describe('runtime-resolved-relay', () => {
         until: 1_700_003_600,
         until_by: 'provider',
       },
+      account_fact_noted_at: 1_700_000_700,
       last_success: { started_at: null, at: 1_700_000_500 },
     })
 

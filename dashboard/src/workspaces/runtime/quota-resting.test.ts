@@ -5,7 +5,7 @@ import { standingOf, UNVERIFIED } from './runtime-standing.test-fixture'
 function runtime(id: string, provider: string, providerId: string, standing: RuntimeStanding): RuntimeResolution {
   return {
     id, provider, provider_id: providerId, model: 'm', model_table_id: 'm', effective_max_context: 1, max_context_source: 'capability',
-    max_output_tokens: null, is_local: false, is_default: false, quota_rest: null,
+    max_output_tokens: null, is_local: false, is_default: false, quota_rest: null, account_fact_noted_at: null,
     standing,
     last_success: null,
   }

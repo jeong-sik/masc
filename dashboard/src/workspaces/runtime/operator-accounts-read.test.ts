@@ -119,19 +119,21 @@ describe('operator-accounts-read (Query.runtimeAccounts via Relay)', () => {
           },
         ],
         standing: { state: 'deferred', cause: 'window', until: 1_700_003_600, until_by: 'provider' },
+        account_fact_noted_at: null,
       },
       {
         scope: 'account:2',
         scope_id: 'scope-openrouter',
         credential_source: { kind: 'env', name: 'OPENROUTER_API_KEY' },
         runtime_ids: ['openrouter.gpt'],
-        credential_state: 'missing',
+        credential_state: 'configured',
         providers: [{ id: 'openrouter', display_name: 'OpenRouter' }],
         state: 'reported_no_windows',
         observed_at: 1_700_000_500,
         source: 'openrouter.credits',
         windows: [],
-        standing: { state: 'blocked_account', cause: 'key_missing', until: null, until_by: null },
+        standing: { state: 'blocked_account', cause: 'payment', until: 1_700_001_400, until_by: 'masc' },
+        account_fact_noted_at: 1_700_000_500,
       },
       {
         scope: 'account:3',
@@ -143,6 +145,7 @@ describe('operator-accounts-read (Query.runtimeAccounts via Relay)', () => {
         state: 'not_reported_since_start',
         windows: [],
         standing: null,
+        account_fact_noted_at: null,
       },
     ]
 
@@ -216,6 +219,7 @@ describe('operator-accounts-read (Query.runtimeAccounts via Relay)', () => {
         providers: [],
         usage: { __typename: 'RuntimeAccountUsageNotReported', since: 1000 },
         standing: null,
+        accountFactNotedAt: null,
       },
     ])
     expect(badCred.ok).toBe(false)
@@ -245,6 +249,7 @@ describe('operator-accounts-read (Query.runtimeAccounts via Relay)', () => {
           ],
         },
         standing: null,
+        accountFactNotedAt: null,
       },
     ])
     expect(badGroup.ok).toBe(false)

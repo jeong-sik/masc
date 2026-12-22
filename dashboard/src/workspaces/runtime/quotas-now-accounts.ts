@@ -47,6 +47,7 @@ import {
   standingStateLabel,
 } from './standing-view'
 import type {
+  ProviderUsageScope,
   RuntimeResolution,
   RuntimeResolvedPayload,
   RuntimeStanding,
@@ -169,12 +170,17 @@ function heldRuntimesNote(runtimes: readonly RuntimeResolution[]): string | null
   return parts.length > 0 ? parts.join(' · ') : null
 }
 
-function accountLine(standing: RuntimeStanding | null, runtimes: readonly RuntimeResolution[], nowUnix: number): string {
+function accountLine(scope: ProviderUsageScope, runtimes: readonly RuntimeResolution[], nowUnix: number): string {
+  const { standing } = scope
   // An account no runtime uses has no standing: the server has nothing to judge.
   if (standing === null) return NO_RUNTIME_LABEL
   const detail = standingDetail(
     standing,
-    { lastSuccessAt: latestSuccessAt(runtimes), failedAt: latestFailureAt(runtimes) },
+    {
+      lastSuccessAt: latestSuccessAt(runtimes),
+      failedAt: latestFailureAt(standing.cause, runtimes),
+      accountFactAt: scope.account_fact_noted_at,
+    },
     nowUnix,
   )
   switch (standing.state) {
@@ -249,7 +255,7 @@ function matchesAccountQuery(
     item.scope.scope_id,
     item.primaryProviderId,
     item.displayName,
-    accountLine(item.scope.standing, item.scopeRuntimes, nowUnix),
+    accountLine(item.scope, item.scopeRuntimes, nowUnix),
     ...groupLabels,
   ]
   for (const rt of item.scopeRuntimes) {
@@ -316,7 +322,7 @@ function AccountRow(props: {
             data-tone=${standingTone(item.scope.standing)}
             data-testid="qo-now-account-standing"
           >
-            ${accountLine(item.scope.standing, runtimes, nowUnix)}
+            ${accountLine(item.scope, runtimes, nowUnix)}
           </span>
         </summary>
         ${runtimes.length > 0
@@ -346,7 +352,11 @@ function AccountRow(props: {
                         <span className="rt-status-label" data-tone=${standingTone(rt.standing)}>
                           ${standingSentence(
                             rt.standing,
-                            { lastSuccessAt: rt.last_success?.at ?? null, failedAt: rt.failed_attempt?.noted_at ?? null },
+                            {
+                              lastSuccessAt: rt.last_success?.at ?? null,
+                              failedAt: rt.failed_attempt?.noted_at ?? null,
+                              accountFactAt: rt.account_fact_noted_at,
+                            },
                             nowUnix,
                           )}
                         </span>

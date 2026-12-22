@@ -19,13 +19,13 @@ const NOW = 1_700_000_000
 const runtime = (id: string, provider: string, model: string): RuntimeResolution => ({
   id, provider, provider_id: id.split('.')[0] ?? id, model, model_table_id: model, effective_max_context: 200_000,
   max_context_source: 'capability', max_output_tokens: null, is_local: false, is_default: false,
-  quota_rest: null, standing: standingOf('verified'), last_success: null,
+  quota_rest: null, standing: standingOf('verified'), last_success: null, account_fact_noted_at: null,
 })
 const runtimes = [runtime('cc.opus', 'Claude Code', 'claude-opus-5-5'), runtime('zai.glm', 'Z.AI Coding', 'glm-5.3-flash')]
 const scope: ProviderUsageScope = {
   scope: 'account:cc', scope_id: 'cc', credential_source: { kind: 'env', name: 'CC_KEY' }, runtime_ids: ['cc.opus'],
   credential_state: 'configured', providers: [{ id: 'cc', display_name: 'Claude Code' }],
-  standing: standingOf('verified'), state: 'not_reported_since_start', windows: [],
+  standing: standingOf('verified'), account_fact_noted_at: null, state: 'not_reported_since_start', windows: [],
 }
 const enriched = enrichQuotaScopes({
   scopes: [scope], accountEmails: new Map(), runtimes, lanes: [], assignments: [], history: null, nowUnix: NOW,

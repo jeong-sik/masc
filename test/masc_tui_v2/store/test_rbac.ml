@@ -1077,6 +1077,7 @@ let operator_account ~scope_id ~runtime_ids : Wire_runtime.account_usage =
     state = Wire_runtime.Account_not_reported_since_start;
     cost_state = Format_val.Unreported;
     standing = Some { Wire_runtime_standing.state = Wire_runtime_standing.Verified; cause = None; until = None };
+    account_fact_noted_at = None;
   }
 
 let roster_keeper ~name ~runtime_id : Wire_fleet.keeper_summary =

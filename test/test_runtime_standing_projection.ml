@@ -166,14 +166,14 @@ let test_captured_view_is_stable_across_an_answer () =
     (original |> member "failed_attempt" |> member "recorded_by" |> to_string);
   check bool "answer came later" true (member "last_success" original = `Null);
   List.iter (fun row ->
-    check (float 0.) "scope refusal" 11. (member "credential_refused_at" row |> to_number);
+    check (float 0.) "scope refusal" 11. (member "account_fact_noted_at" row |> to_number);
     check string "quota" "payment_refused"
       (row |> member "quota_rest" |> member "cause" |> to_string))
     [ original; listed sibling_id ];
   let current = row ~now:13. () in
   check_standing "new read sees the answer" "verified" current;
   List.iter (fun field -> check bool field true (member field current = `Null))
-    [ "credential_refused_at"; "quota_rest"; "rate_limit_resets_at"; "failed_attempt" ];
+    [ "account_fact_noted_at"; "quota_rest"; "rate_limit_resets_at"; "failed_attempt" ];
   check bool "no remaining rate limit" false (member "rate_limited" current |> to_bool);
   let comparison = Json.standing ~now:13. ~config:(config ()) in
   List.iter (fun key -> check bool key false (List.mem_assoc key (to_assoc comparison)))
@@ -303,6 +303,34 @@ let test_an_undated_refusal_blocks_the_account () =
   Runtime_quota_window.note_succeeded_at ~scope ~answered_at:until;
   check_standing "after an answer" "unverified" (row ~now:until ())
 
+(* When an account last said what blocks it is evidence: a repeat moves what
+   a read shows and nothing a broadcast compares. *)
+let test_a_repeated_refusal_moves_only_its_date () =
+  with_runtime @@ fun _ scope ->
+  let now = Unix.gettimeofday () in
+  let shown () =
+    Yojson.Safe.Util.(row ~now:(now +. 3.) () |> member "account_fact_noted_at" |> to_number_option)
+  in
+  let compared () =
+    Server_dashboard_runtime_resolved_json.standing ~now:(now +. 3.) ~config:(config ())
+  in
+  let repeat label refuse =
+    refuse (now +. 1.);
+    let before = compared () in
+    refuse (now +. 2.);
+    check (option (float 0.)) (label ^ ": a read shows the later one") (Some (now +. 2.)) (shown ());
+    check bool (label ^ ": the comparison stands still") true
+      (Yojson.Safe.equal before (compared ()))
+  in
+  repeat "the smallest request" (fun at ->
+    Runtime_credential_refusal.note_refused ~scope ~at
+      Runtime_credential_refusal.Every_request_refused);
+  (* The read's rest outlasts both refusals, so the rest does not move either. *)
+  Runtime_quota_window.note_read_without_reset_at ~now ~scope;
+  repeat "a payment refusal while a spent read rests the account" (fun at ->
+    Runtime_quota_window.note_observed_exhausted_at ~now:at ~scope
+      ~source:Runtime_quota_window.Payment_refused)
+
 let test_a_dated_window_defers () =
   with_runtime @@ fun _ scope ->
   let now = Unix.gettimeofday () in
@@ -381,6 +409,8 @@ let () =
             test_a_wait_without_a_hint_defers_until_the_floor
         ; test_case "an undated refusal blocks the account" `Quick
             test_an_undated_refusal_blocks_the_account
+        ; test_case "a repeated refusal moves only its date" `Quick
+            test_a_repeated_refusal_moves_only_its_date
         ; test_case "a dated window defers" `Quick test_a_dated_window_defers
         ; test_case "a credential refusal blocks the account" `Quick
             test_a_credential_refusal_blocks_the_account

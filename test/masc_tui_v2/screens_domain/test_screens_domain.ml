@@ -753,6 +753,7 @@ let make_rich_model ~lang ~cols ~rows =
           ];
       cost_state = Format_val.Subscription_zero;
       standing = verified_standing;
+      account_fact_noted_at = None;
     }
   in
   let acct_sub_cooldown : Wire_runtime.account_usage =
@@ -778,6 +779,7 @@ let make_rich_model ~lang ~cols ~rows =
           ];
       cost_state = Format_val.Subscription_zero;
       standing = window_deferral ~until:(now_unix +. 1800.0);
+      account_fact_noted_at = None;
     }
   in
   let acct_api_openrouter : Wire_runtime.account_usage =
@@ -805,6 +807,7 @@ let make_rich_model ~lang ~cols ~rows =
           ];
       cost_state = Format_val.Amount 39.05;
       standing = verified_standing;
+      account_fact_noted_at = None;
     }
   in
   let acct_api_exhausted : Wire_runtime.account_usage =
@@ -832,6 +835,7 @@ let make_rich_model ~lang ~cols ~rows =
           ];
       cost_state = Format_val.Exhausted_zero;
       standing = payment_block;
+      account_fact_noted_at = None;
     }
   in
   let acct_unreported : Wire_runtime.account_usage =
@@ -845,6 +849,7 @@ let make_rich_model ~lang ~cols ~rows =
       state = Wire_runtime.Account_not_reported_since_start;
       cost_state = Format_val.Unreported;
       standing = None;
+      account_fact_noted_at = None;
     }
   in
   let velocity =

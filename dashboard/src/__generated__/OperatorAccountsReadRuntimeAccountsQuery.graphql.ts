@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<c59ce731b116f50294d7fcaa4cccb35c>>
+ * @generated SignedSource<<7bfc97cc9fa89ecb1b7d1c5c89b83202>>
  * @lightSyntaxTransform
  */
 
@@ -19,6 +19,7 @@ export type UsageWindowRole = "COUNTS_OTHER_USE" | "GATES_MODEL_CALLS" | "UNCLAS
 export type OperatorAccountsReadRuntimeAccountsQuery$variables = Record<PropertyKey, never>;
 export type OperatorAccountsReadRuntimeAccountsQuery$data = {
   readonly runtimeAccounts: ReadonlyArray<{
+    readonly accountFactNotedAt: number | null | undefined;
     readonly credentialSource: {
       readonly __typename: "RuntimeAccountCredentialEnv";
       readonly name: string;
@@ -593,6 +594,13 @@ v5 = [
           }
         ],
         "storageKey": null
+      },
+      {
+        "alias": null,
+        "args": null,
+        "kind": "ScalarField",
+        "name": "accountFactNotedAt",
+        "storageKey": null
       }
     ],
     "storageKey": null
@@ -616,16 +624,16 @@ return {
     "selections": (v5/*:: as any*/)
   },
   "params": {
-    "cacheID": "c5c702ee1fdfd8afe37b4ace2c49e772",
+    "cacheID": "2ae450c86dd56d175e1a5be07ed8b9f6",
     "id": null,
     "metadata": {},
     "name": "OperatorAccountsReadRuntimeAccountsQuery",
     "operationKind": "query",
-    "text": "query OperatorAccountsReadRuntimeAccountsQuery {\n  runtimeAccounts {\n    label\n    scopeId\n    credentialSource {\n      __typename\n      ... on RuntimeAccountCredentialEnv {\n        name\n      }\n      ... on RuntimeAccountCredentialFile {\n        path\n      }\n      ... on RuntimeAccountCredentialOfficialClientHome {\n        client\n        home\n      }\n      ... on RuntimeAccountCredentialProviderRow {\n        provider\n      }\n    }\n    runtimeIds\n    credentialState\n    providers {\n      providerId\n      displayName\n    }\n    usage {\n      __typename\n      ... on RuntimeAccountUsageNotReported {\n        since\n      }\n      ... on RuntimeAccountUsageReportedNoWindows {\n        source\n        observedAt\n      }\n      ... on RuntimeAccountUsageReported {\n        windows {\n          limitId\n          modelGroup {\n            index\n            count\n          }\n          window {\n            __typename\n            ... on UsageWindowKindNamed {\n              name\n            }\n            ... on UsageWindowKindMinutes {\n              minutes\n            }\n            ... on UsageWindowKindLabel {\n              label\n            }\n          }\n          utilization {\n            __typename\n            ... on UsageUtilizationFraction {\n              fraction\n            }\n            ... on UsageUtilizationPercent {\n              percent\n            }\n            ... on UsageUtilizationUsd {\n              used\n              limit\n            }\n            ... on UsageUtilizationCreditBalance {\n              currency\n              total\n              remaining\n            }\n            ... on UsageUtilizationCreditMark {\n              mark\n            }\n            ... on UsageUtilizationCreditOverage {\n              inUse\n            }\n          }\n          resetsAt\n          observedAt\n          source\n          role\n        }\n      }\n    }\n    standing {\n      state\n      cause\n      until {\n        at\n        by\n      }\n    }\n  }\n}\n"
+    "text": "query OperatorAccountsReadRuntimeAccountsQuery {\n  runtimeAccounts {\n    label\n    scopeId\n    credentialSource {\n      __typename\n      ... on RuntimeAccountCredentialEnv {\n        name\n      }\n      ... on RuntimeAccountCredentialFile {\n        path\n      }\n      ... on RuntimeAccountCredentialOfficialClientHome {\n        client\n        home\n      }\n      ... on RuntimeAccountCredentialProviderRow {\n        provider\n      }\n    }\n    runtimeIds\n    credentialState\n    providers {\n      providerId\n      displayName\n    }\n    usage {\n      __typename\n      ... on RuntimeAccountUsageNotReported {\n        since\n      }\n      ... on RuntimeAccountUsageReportedNoWindows {\n        source\n        observedAt\n      }\n      ... on RuntimeAccountUsageReported {\n        windows {\n          limitId\n          modelGroup {\n            index\n            count\n          }\n          window {\n            __typename\n            ... on UsageWindowKindNamed {\n              name\n            }\n            ... on UsageWindowKindMinutes {\n              minutes\n            }\n            ... on UsageWindowKindLabel {\n              label\n            }\n          }\n          utilization {\n            __typename\n            ... on UsageUtilizationFraction {\n              fraction\n            }\n            ... on UsageUtilizationPercent {\n              percent\n            }\n            ... on UsageUtilizationUsd {\n              used\n              limit\n            }\n            ... on UsageUtilizationCreditBalance {\n              currency\n              total\n              remaining\n            }\n            ... on UsageUtilizationCreditMark {\n              mark\n            }\n            ... on UsageUtilizationCreditOverage {\n              inUse\n            }\n          }\n          resetsAt\n          observedAt\n          source\n          role\n        }\n      }\n    }\n    standing {\n      state\n      cause\n      until {\n        at\n        by\n      }\n    }\n    accountFactNotedAt\n  }\n}\n"
   }
 };
 })();
 
-(node as any).hash = "bebf3a7953ce6c98022a73dd0cfe5cd8";
+(node as any).hash = "53af6bb28a90488872f038ae65669093";
 
 export default node;

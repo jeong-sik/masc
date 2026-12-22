@@ -36,6 +36,8 @@ type account =
   ; usage : Runtime_provider_usage_window.scope_state
   ; standing : Runtime_standing.standing option
         (** [None] when no runtime uses the account. *)
+  ; account_fact_noted_at : float option
+        (** {!Runtime_standing.account_fact_noted_at} of the same reading. *)
   }
 
 type t =

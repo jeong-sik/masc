@@ -197,7 +197,7 @@ let test_answer_settles_what_the_account_refused () =
     [ "an answer settles the earlier refusal", ignore, []
     ; ( "a refusal noted meanwhile stays"
       , (fun () -> refuse (ended +. 1.))
-      , [ Window.Refused Window.Provider_quota_refused ] )
+      , [ Window.Refused Window.Provider_quota_refused, ended +. 1. ] )
     ]
 ;;
 

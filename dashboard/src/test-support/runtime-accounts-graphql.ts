@@ -131,6 +131,7 @@ export function runtimeAccountsGqlBody(
                     ? { at: row.standing.until, by: row.standing.until_by.toUpperCase() }
                     : null,
               },
+        accountFactNotedAt: row.account_fact_noted_at,
       })),
     },
   }

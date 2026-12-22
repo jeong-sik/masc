@@ -16,6 +16,7 @@ const validRuntime = {
   is_local: false,
   is_default: true,
   quota_rest: null,
+  account_fact_noted_at: null,
   standing: { state: 'unverified', cause: null, until: null, until_by: null },
   last_success: null,
 } as const
@@ -214,7 +215,6 @@ describe('runtime-resolved schema', () => {
 
   it('keeps the liveness facts the server reports beside quota_rest', () => {
     const liveness = {
-      credential_refused_at: 1_794_400_000,
       rate_limited: true,
       rate_limit_resets_at: 1_794_500_060,
       failed_attempt: { noted_at: 1_794_499_000, failure: 'provider_timeout', recorded_by: 'leader' },
@@ -228,7 +228,6 @@ describe('runtime-resolved schema', () => {
     const runtime = parsed.runtimes[0]
     if (runtime === undefined) throw new Error('expected one runtime')
     expect('rate_limited' in runtime).toBe(false)
-    expect('credential_refused_at' in runtime).toBe(false)
     expect('failed_attempt' in runtime).toBe(false)
   })
 

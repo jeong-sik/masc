@@ -317,7 +317,7 @@ let rest ~scope ~now = project_live ~scope ~now (fun _ rest -> rest)
 
 type reading =
   { spent : spent option
-  ; unanswered : cause list
+  ; unanswered : (cause * float) list
   }
 
 let read ~scope ~now =
@@ -327,7 +327,7 @@ let read ~scope ~now =
       , List.filter_map (fun facts -> Unanswered.find_opt facts scope) unanswered ))
   in
   { spent = Option.map (project_window spent_of) entry
-  ; unanswered = List.map (fun (observed : observed) -> observed.cause) left
+  ; unanswered = List.map (fun (observed : observed) -> observed.cause, observed.noted_at) left
   }
 
 let standing_cause = function

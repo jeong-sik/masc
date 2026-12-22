@@ -34,7 +34,7 @@ type runtime =
   ; max_output_tokens : int option
   ; is_default : bool
   ; quota_rest : Runtime_quota_window.spent option
-  ; credential_refused_at : float option
+  ; account_fact_noted_at : float option
   ; rate_limit : Runtime_candidate_backpressure.rate_limit option
   ; failed_attempt : Runtime_candidate_backpressure.failed_attempt option
   }
@@ -137,7 +137,7 @@ let read_runtime ~target_source ~read_standing ~admission_of (rt : Runtime_insta
   ; max_output_tokens = Runtime_instance.max_output_tokens_of_runtime rt
   ; is_default = rt.binding.is_default
   ; quota_rest = evidence.quota_rest
-  ; credential_refused_at = evidence.credential_refused_at
+  ; account_fact_noted_at = evidence.account_fact_noted_at
   ; rate_limit = evidence.rate_limit
   ; failed_attempt = evidence.failed_attempt
   }

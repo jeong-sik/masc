@@ -171,7 +171,11 @@ export function openAccountDrawer(item: EnrichedQuotaScope, ctx: AccountDrawerCo
     ? null
     : standingSentence(
       scope.standing,
-      { lastSuccessAt: latestSuccessAt(scopeRuntimes), failedAt: latestFailureAt(scopeRuntimes) },
+      {
+        lastSuccessAt: latestSuccessAt(scopeRuntimes),
+        failedAt: latestFailureAt(scope.standing.cause, scopeRuntimes),
+        accountFactAt: scope.account_fact_noted_at,
+      },
       nowUnix,
     )
   const capabilities = scopeRuntimes.map(resolveRuntimeMediaCapabilities)
@@ -287,7 +291,11 @@ export function openAccountDrawer(item: EnrichedQuotaScope, ctx: AccountDrawerCo
                   : null
                 const rtStandingText = standingSentence(
                   rt.standing,
-                  { lastSuccessAt: rt.last_success?.at ?? null, failedAt: rt.failed_attempt?.noted_at ?? null },
+                  {
+                    lastSuccessAt: rt.last_success?.at ?? null,
+                    failedAt: rt.failed_attempt?.noted_at ?? null,
+                    accountFactAt: rt.account_fact_noted_at,
+                  },
                   nowUnix,
                 )
                 return html`

@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { html } from '../../lib/html'
 import { enrichQuotaScopes } from './quota-scope-view'
 import { openAccountDrawer } from './quotas-account-drawer'
+import { formatPastInstant } from './quotas-freshness'
 import { NowAccountStandings } from './quotas-now-accounts'
 import {
   contextWindowLabel,
@@ -45,6 +46,7 @@ function makeRuntime(overrides: Partial<RuntimeResolution> = {}): RuntimeResolut
     is_default: false,
     credential_state: 'configured',
     quota_rest: null,
+    account_fact_noted_at: null,
     standing: standingOf('verified'),
     last_success: { started_at: NOW - 120, at: NOW - 60 },
     ...overrides,
@@ -62,6 +64,7 @@ function makeScope(runtimeIds: readonly string[], overrides: Partial<ProviderUsa
     state: 'not_reported_since_start',
     windows: [],
     standing: standingOf('verified'),
+    account_fact_noted_at: null,
     ...overrides,
   }
 }
@@ -260,5 +263,54 @@ describe('runtime info clarity surfaces', () => {
     expect(view.getByText('Open Config Key')).not.toBeNull()
     expect(view.container.querySelectorAll('.rt-impact-group')).toHaveLength(3)
     expect(view.container.querySelector('.rt-impact-chips .kb-chip')?.textContent).toContain('alpha-keeper')
+  })
+
+  function drawerOf(account: Partial<ProviderUsageScope>, runtimes: readonly RuntimeResolution[]) {
+    const [enriched] = enrichQuotaScopes({
+      scopes: [makeScope(runtimes.map((rt) => rt.id), account)],
+      accountEmails: new Map(),
+      runtimes,
+      lanes: [],
+      assignments: [],
+      history: null,
+      nowUnix: NOW,
+    })
+    const onInspect = vi.fn<(next: WorkspaceInspectPayload) => void>()
+    openAccountDrawer(enriched!, {
+      nowUnix: NOW,
+      canManageProviders: true,
+      adminLocked: false,
+      credentialsHref: '/settings',
+      onInspect,
+      onNavigate: vi.fn(),
+    })
+    const view = render(onInspect.mock.calls[0]![0].render!())
+    return {
+      account: view.getByTestId('quota-detail-standing').textContent,
+      runtimes: view.getByTestId('quota-detail-runtimes').textContent,
+    }
+  }
+
+  it('says in the drawer when a refusing account and its runtime were last refused', () => {
+    const refusing = standingOf('blocked_account', 'payment')
+    const drawer = drawerOf(
+      { standing: refusing, account_fact_noted_at: NOW - 120 },
+      [makeRuntime({ standing: refusing, account_fact_noted_at: NOW - 720 })],
+    )
+    expect(drawer.account).toContain(`결제 · ${formatPastInstant(NOW - 120, NOW)}`)
+    expect(drawer.runtimes).toContain(`결제 · ${formatPastInstant(NOW - 720, NOW)}`)
+  })
+
+  it('dates in the drawer an account its runtimes block by the cause it names', () => {
+    const failed = (id: string, cause: 'connection' | 'provider', at: number) => makeRuntime({
+      id,
+      standing: standingOf('blocked', cause),
+      failed_attempt: { noted_at: at, failure: 'network_transient', recorded_by: 'driver' },
+    })
+    const drawer = drawerOf(
+      { standing: standingOf('blocked', 'connection') },
+      [failed('claude_sub.one', 'connection', NOW - 720), failed('claude_sub.two', 'provider', NOW - 120)],
+    )
+    expect(drawer.account).toContain(formatPastInstant(NOW - 720, NOW))
   })
 })

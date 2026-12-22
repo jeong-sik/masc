@@ -6722,6 +6722,7 @@ type RuntimeAccount {
   providers: [RuntimeAccountProvider!]!
   usage: RuntimeAccountUsage!
   standing: RuntimeStanding
+  accountFactNotedAt: Float
 }
 
 type RuntimeAccountCredentialEnv {
@@ -7168,6 +7169,7 @@ type RuntimeResolvedRuntime {
   supportsImageInput: Boolean!
   supportsImageOutput: Boolean!
   standing: RuntimeStanding!
+  accountFactNotedAt: Float
   admission: RuntimeAdmission
   effectiveMaxContext: Int!
   maxContextSource: String!

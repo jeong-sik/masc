@@ -147,7 +147,7 @@ const EMPTY_RESOLVED: RuntimeResolvedPayload = {
   assignments: [],
 }
 
-type AccountFields = 'scope_id' | 'credential_source' | 'standing'
+type AccountFields = 'scope_id' | 'credential_source' | 'standing' | 'account_fact_noted_at'
 type AccountRow = Omit<ProviderUsageScope, AccountFields | 'runtime_ids'>
   & Partial<Pick<ProviderUsageScope, AccountFields>>
   & { readonly runtime_ids: readonly [string, ...string[]] }
@@ -167,6 +167,7 @@ function accountsOf(rows: readonly AccountRow[]): RuntimeAccountsPayload {
         scope_id: `scope-${providerId}`,
         credential_source: { kind: 'provider_row', provider: providerId },
         standing: UNVERIFIED,
+        account_fact_noted_at: null,
         ...row,
       }
     }),
@@ -190,6 +191,7 @@ function resolvedFor(accounts: RuntimeAccountsPayload): RuntimeResolvedPayload {
       is_local: false,
       is_default: false,
       quota_rest: null,
+      account_fact_noted_at: null,
       standing: UNVERIFIED,
       last_success: null,
     }))),
@@ -721,6 +723,7 @@ describe('PulseWorkspace DOM Integration', () => {
               credential_state: 'configured',
               providers: [{ id: 'openrouter', display_name: 'OpenRouter' }],
               standing: UNVERIFIED,
+              account_fact_noted_at: null,
               state: 'reported',
               windows: [{
                 limit_id: null,
@@ -740,6 +743,7 @@ describe('PulseWorkspace DOM Integration', () => {
               credential_state: 'configured',
               providers: [{ id: 'openai', display_name: 'OpenAI' }],
               standing: UNVERIFIED,
+              account_fact_noted_at: null,
               state: 'not_reported_since_start',
               windows: [],
             },
@@ -751,6 +755,7 @@ describe('PulseWorkspace DOM Integration', () => {
               credential_state: 'missing',
               providers: [{ id: 'xai', display_name: 'xAI' }],
               standing: standingOf('blocked_account', 'key_missing'),
+              account_fact_noted_at: null,
               state: 'not_reported_since_start',
               windows: [],
             },

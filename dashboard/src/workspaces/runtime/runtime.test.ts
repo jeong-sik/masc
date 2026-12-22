@@ -233,7 +233,10 @@ function emptyRuntimeProbeGql(): Response {
   })
 }
 
-type AccountFields = Pick<ProviderUsageScope, 'scope_id' | 'credential_source' | 'credential_state' | 'standing'>
+type AccountFields = Pick<
+  ProviderUsageScope,
+  'scope_id' | 'credential_source' | 'credential_state' | 'standing' | 'account_fact_noted_at'
+>
 type AccountRow = Omit<ProviderUsageScope, keyof AccountFields | 'runtime_ids'>
   & Partial<AccountFields>
   & { readonly runtime_ids: readonly [string, ...string[]] }
@@ -250,6 +253,7 @@ function account(row: AccountRow): ProviderUsageScope {
     credential_source: { kind: 'provider_row', provider: providerId },
     credential_state: 'configured',
     standing: UNVERIFIED,
+    account_fact_noted_at: null,
     ...row,
   }
 }
@@ -268,6 +272,7 @@ function runtimeRow(id: string, providerId: string, overrides: Partial<RuntimeRe
     is_local: false,
     is_default: false,
     quota_rest: null,
+    account_fact_noted_at: null,
     standing: UNVERIFIED,
     last_success: null,
     ...overrides,
@@ -4685,19 +4690,19 @@ describe('workspaces/runtime', () => {
       {
         id: 'rt-refused', provider: 'openai', provider_id: 'openai', model: 'gpt-5', model_table_id: 'gpt-5',
         effective_max_context: 128_000, max_context_source: 'capability', max_output_tokens: null,
-        is_local: false, is_default: false, quota_rest: null, credential_refused_at: nowSec - 120,
+        is_local: false, is_default: false, quota_rest: null, account_fact_noted_at: nowSec - 120,
         standing: standingOf('blocked_account', 'credential'), last_success: null,
       },
       {
         id: 'rt-limited', provider: 'anthropic', provider_id: 'anthropic', model: 'claude-4', model_table_id: 'claude-4',
         effective_max_context: 200_000, max_context_source: 'capability', max_output_tokens: null,
-        is_local: false, is_default: false, quota_rest: null, rate_limited: true, rate_limit_resets_at: nowSec + 180,
+        is_local: false, is_default: false, quota_rest: null, rate_limited: true, rate_limit_resets_at: nowSec + 180, account_fact_noted_at: null,
         standing: standingOf('deferred', 'rate', nowSec + 180), last_success: null,
       },
       {
         id: 'rt-paused', provider: 'gemini', provider_id: 'gemini', model: 'gemini-2.5', model_table_id: 'gemini-2.5',
         effective_max_context: 200_000, max_context_source: 'capability', max_output_tokens: null,
-        is_local: false, is_default: false, quota_rest: { cause: 'provider_quota_refused', reset_stated: true, until: nowSec + 600 },
+        is_local: false, is_default: false, quota_rest: { cause: 'provider_quota_refused', reset_stated: true, until: nowSec + 600 }, account_fact_noted_at: null,
         standing: standingOf('deferred', 'window', nowSec + 600), last_success: null,
       },
     ]

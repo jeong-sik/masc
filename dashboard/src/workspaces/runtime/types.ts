@@ -147,6 +147,11 @@ export interface ProviderUsageScope {
   readonly windows: readonly ProviderUsageWindow[]
   /** Null for an account no runtime uses now. */
   readonly standing: RuntimeStanding | null
+  /** When the account last said what blocks it: a refused call, or a usage
+   *  read that found the window spent. Null when it said nothing that does,
+   *  and when a missing key is the cause. An account no runtime uses can
+   *  carry one without a standing. */
+  readonly account_fact_noted_at: number | null
 }
 
 export interface RuntimeQuotaRest {
@@ -213,11 +218,13 @@ export interface RuntimeResolution {
   readonly image_output?: boolean
   // Liveness facts the server keeps apart from quota_rest. Absent means the
   // payload did not say; it is not read as healthy.
-  readonly credential_refused_at?: number | null
   readonly rate_limited?: boolean
   readonly rate_limit_resets_at?: number | null
   readonly failed_attempt?: RuntimeFailedAttempt | null
   readonly standing: RuntimeStanding
+  /** When the account last said what blocks this runtime. Null when it said
+   *  nothing that does, and when this runtime's key is missing. */
+  readonly account_fact_noted_at: number | null
   readonly last_success: RuntimeLastSuccess | null
   /** Absent when the payload did not say; a lane then shows no kind for it. */
   readonly exact_slot_kind?: ExactSlotKind

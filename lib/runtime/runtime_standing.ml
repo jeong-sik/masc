@@ -7,44 +7,72 @@ module Window = Runtime_quota_window
 
 type standing = float L.standing
 
+(* When each fact about the account was last noted. A missing key is not
+   here: the configuration says it, and no call notes it. *)
+type noted =
+  { credential : float option
+  ; payment : float option
+  ; window : float option
+  ; every_request : float option
+  }
+
 type scope_reading =
   { usage : Runtime_provider_usage_window.scope_state
-  ; facts : L.account_facts
+  ; key_missing : bool
+  ; noted : noted
   ; rest : float L.scope_rest option
   ; quota_rest : Window.spent option
-  ; credential_refused_at : float option
   }
 
 open Runtime_standing_time
 
-let read_scope ~now ~key_missing ~scope =
-  let { Window.spent; unanswered } = Window.read ~scope ~now in
-  let rest = Option.map Window.standing_rest spent in
+let read_noted ~scope unanswered =
+  let nothing = { credential = None; payment = None; window = None; every_request = None } in
   (* A refusal without a reason says nothing about the account; the smallest
      request refused the same way does (RFC Q1). *)
-  let credential_refused_at, every_request_refused =
+  let refused =
     match Runtime_credential_refusal.refused ~scope with
-    | Some (Runtime_credential_refusal.Credential_rejected, at) -> Some at, false
-    | Some (Runtime_credential_refusal.Every_request_refused, (_ : float)) -> None, true
-    | Some (Runtime_credential_refusal.Refused_without_reason, (_ : float)) | None ->
-      None, false
+    | Some (Runtime_credential_refusal.Credential_rejected, at) ->
+      { nothing with credential = Some at }
+    | Some (Runtime_credential_refusal.Every_request_refused, at) ->
+      { nothing with every_request = Some at }
+    | Some (Runtime_credential_refusal.Refused_without_reason, (_ : float)) | None -> nothing
   in
-  let facts =
-    List.fold_left
-      (fun facts cause ->
-         match Window.standing_cause cause with
-         | L.Scope_payment -> { facts with L.af_payment_refused_undated = true }
-         | L.Scope_window -> { facts with L.af_quota_refused_undated = true })
-      { L.af_key_missing = key_missing
-      ; af_credential_refused = Option.is_some credential_refused_at
-      ; af_payment_refused_undated = false
-      ; af_quota_refused_undated = false
-      ; af_every_request_refused = every_request_refused
-      }
-      unanswered
-  in
-  let usage = Runtime_provider_usage_window.state ~scope in
-  { facts; rest; quota_rest = spent; credential_refused_at; usage }
+  let later held at = Some (Option.fold ~none:at ~some:(Float.max at) held) in
+  List.fold_left
+    (fun noted (cause, at) ->
+       match Window.standing_cause cause with
+       | L.Scope_payment -> { noted with payment = later noted.payment at }
+       | L.Scope_window -> { noted with window = later noted.window at })
+    refused unanswered
+
+let read_scope ~now ~key_missing ~scope =
+  let { Window.spent; unanswered } = Window.read ~scope ~now in
+  { usage = Runtime_provider_usage_window.state ~scope
+  ; key_missing
+  ; noted = read_noted ~scope unanswered
+  ; rest = Option.map Window.standing_rest spent
+  ; quota_rest = spent
+  }
+
+let facts { key_missing; noted; _ } =
+  { L.af_key_missing = key_missing
+  ; af_credential_refused = Option.is_some noted.credential
+  ; af_payment_refused_undated = Option.is_some noted.payment
+  ; af_quota_refused_undated = Option.is_some noted.window
+  ; af_every_request_refused = Option.is_some noted.every_request
+  }
+
+let account_fact_noted_at reading =
+  match L.account_cause (facts reading) with
+  | Some L.Cause_credential -> reading.noted.credential
+  | Some L.Cause_payment -> reading.noted.payment
+  | Some L.Cause_window -> reading.noted.window
+  | Some L.Cause_request -> reading.noted.every_request
+  (* No call notes a missing key, and the law names none of the other three
+     for an account. *)
+  | Some (L.Cause_key_missing | L.Cause_rate | L.Cause_provider | L.Cause_connection)
+  | None -> None
 
 let usage reading = reading.usage
 
@@ -56,10 +84,10 @@ let cell_of backpressure answered =
   in
   Runtime_candidate_backpressure_state.to_law_cell ?success backpressure
 
-let decide ~now ~rest_sec { facts; rest; usage; _ } candidate backpressure answered =
-  let reset = Runtime_acp_admission.reset_in ~now ~usage candidate in
-  let rest = L.ModelPool.project lt Display now rest reset in
-  L.runtime_standing lt (rate_rest_end ~rest_sec) now facts rest
+let decide ~now ~rest_sec reading candidate backpressure answered =
+  let reset = Runtime_acp_admission.reset_in ~now ~usage:reading.usage candidate in
+  let rest = L.ModelPool.project lt Display now reading.rest reset in
+  L.runtime_standing lt (rate_rest_end ~rest_sec) now (facts reading) rest
     (cell_of backpressure answered)
 
 let runtime ~now ~rest_sec scope candidate =
@@ -73,7 +101,7 @@ type runtime_reading =
   ; rate_limit : Backpressure.rate_limit option
   ; failed_attempt : Backpressure.failed_attempt option
   ; quota_rest : Window.spent option
-  ; credential_refused_at : float option
+  ; account_fact_noted_at : float option
   }
 
 let reader ~now ~rest_sec =
@@ -82,9 +110,7 @@ let reader ~now ~rest_sec =
   fun ~key_missing ~scope candidate ->
     let reading =
       match Scopes.find_opt scopes scope with
-      | Some reading when Bool.equal reading.facts.af_key_missing key_missing -> reading
-      | Some reading ->
-        { reading with facts = { reading.facts with af_key_missing = key_missing } }
+      | Some reading -> { reading with key_missing }
       | None ->
         let reading = read_scope ~now ~scope ~key_missing in
         Scopes.add scopes scope reading;
@@ -97,10 +123,11 @@ let reader ~now ~rest_sec =
     ; rate_limit = Backpressure.raw_rate observation
     ; failed_attempt = pressure.failed_attempt
     ; quota_rest = reading.quota_rest
-    ; credential_refused_at = reading.credential_refused_at
+    ; account_fact_noted_at = account_fact_noted_at reading
     }
 
-let account ~now { facts; rest; _ } standings = L.account_standing lt now facts rest standings
+let account ~now reading standings =
+  L.account_standing lt now (facts reading) reading.rest standings
 
 let next_change ~now ~rest_sec ~scope candidate =
   let rest = Window.standing_at ~scope ~now in

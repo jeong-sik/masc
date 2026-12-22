@@ -35,6 +35,7 @@ function runtime(id: string, extra: Partial<RuntimeResolution> = {}): RuntimeRes
     is_local: false,
     is_default: false,
     quota_rest: null,
+    account_fact_noted_at: null,
     standing: UNVERIFIED,
     last_success: null,
     ...extra,
@@ -63,6 +64,7 @@ function scope(id: string, extra: Partial<ProviderUsageScope> = {}): ProviderUsa
     credential_state: 'configured',
     providers: [{ id: `provider-${id}`, display_name: `Provider ${id}` }],
     standing: UNVERIFIED,
+    account_fact_noted_at: null,
     state: 'reported',
     windows: [],
     ...extra,
@@ -475,7 +477,7 @@ describe('provider pool grouping and human naming', () => {
         ],
       }),
     ]
-    const refusedRt = runtime('ref.one', { credential_refused_at: NOW - 60 })
+    const refusedRt = runtime('ref.one', { account_fact_noted_at: NOW - 60 })
     const view = buildProviderPoolView(enrich(scopes, { runtimes: [refusedRt] }), new Map(), NOW)
     const both = view.pools.find((p) => p.accounts[0]!.scopeId === 'both-spent')!
     const ref = view.pools.find((p) => p.accounts[0]!.scopeId === 'refused')!

@@ -146,7 +146,7 @@ describe('LanesTab routing target candidates', () => {
               standing: standingOf('verified'),
               capabilities: { supports_image_input: false, supports_image_output: false },
             },
-            { ...runtime('openai.gpt-4o', false), id: 'coding', credential_refused_at: 123, standing: standingOf('blocked_account', 'credential') },
+            { ...runtime('openai.gpt-4o', false), id: 'coding', account_fact_noted_at: 123, standing: standingOf('blocked_account', 'credential') },
             {
               ...runtime('openai.gpt-image', false),
               capabilities: { supports_image_input: false, supports_image_output: true },

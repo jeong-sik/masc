@@ -4,7 +4,6 @@ import { randomUUID } from 'node:crypto'
 import { createInterface } from 'node:readline'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { isDeepStrictEqual } from 'node:util'
 
 const [companion, root] = process.argv.slice(2)
 const load = module => import(pathToFileURL(join(companion, module)))
@@ -203,7 +202,8 @@ function rangeDraft(doc, { part_id: id, start_tick: start, end_tick: end, notes,
   // Notes that were not read, on another page of the range, are not given back.
   if (removed.length !== expected) {
     throw new Error(`remove_count is ${expected}, but ${removed.length} of the notes that start in the range are not given back at their tick and pitch. `
-      + `Give back the ones that stay, or set remove_count to ${removed.length} to take them away`)
+      + (removed.length > expected ? `Give back the ones that stay, or set remove_count to ${removed.length} to take them away`
+        : `Leave out the ones to take away, or set remove_count to ${removed.length}`))
   }
   return { save: notesIn(doc, id, { added, changed, removed }), changes: added.length + changed.size + removed.length > 0,
     receipt: { part_id: id, added: added.length, changed: changed.size, removed: removed.length } }
@@ -217,10 +217,14 @@ function trackDraft(doc, { part_id: id, name, program, level, pan }) {
       changes: Object.keys(given).some(field => given[field] !== present[field]), receipt: { part_id: id } }
   }
   if (name !== undefined) throw new Error('A track of the imported file keeps its name')
-  // A setting that is as the file says is none, and the file plays all it has.
-  const file = fileSound(track)
-  const own = Object.fromEntries(Object.entries({ ...track.sound, ...given }).filter(([field, value]) => value !== file[field]))
-  return { save: { sounds: { ...trackSounds(doc.tracks), [id]: own } }, changes: !isDeepStrictEqual(own, track.sound ?? {}), receipt: { part_id: id } }
+  const file = fileSound(track), present = { ...file, ...track.sound }, own = { ...track.sound }
+  const changed = Object.entries(given).filter(([field, value]) => value !== present[field])
+  // Set back to what the file says, a setting is gone, and the file plays all it has.
+  for (const [field, value] of changed) {
+    if (value === file[field]) delete own[field]
+    else own[field] = value
+  }
+  return { save: { sounds: { ...trackSounds(doc.tracks), [id]: own } }, changes: changed.length > 0, receipt: { part_id: id } }
 }
 function removalDraft(doc, { part_id: id }) {
   const part = trackOf(doc, id)

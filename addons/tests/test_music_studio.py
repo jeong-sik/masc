@@ -517,6 +517,10 @@ process.stdout.write(Buffer.from(exportMidiSource(song)).toString('base64'))
         opened = self.editor("open", id=song["id"])
         self.assertEqual([part["name"] for part in opened["parts"]], ["Bells"])
         self.assertEqual({t["name"]: t["sound"] for t in opened["tracks"] if "sound" in t}, {lead["name"]: {"pan": 90}})
+        # An instrument the musician chose for all of a track is not the file's own, also where they are the same.
+        chosen = self.editor("save", id=song["id"], revision=saved, sounds={bass["id"]: {"program": 33}})["revision"]
+        saved = track(chosen, bass["id"], program=33, level=70)
+        self.assertEqual(self.editor("open", id=song["id"])["tracks"][0]["sound"], {"program": 33, "level": 70})
 
         # Added drums play the kit of the file until they are given one.
         drums = music("music_add_phrase", saved, new_part={"name": "Fill", "percussion": True},
@@ -535,6 +539,12 @@ process.stdout.write(Buffer.from(exportMidiSource(song)).toString('base64'))
                               part_id=bass, start_tick=tick, end_tick=tick + 1, notes=[], remove_count=1)
             self.assertEqual(lost["structuredContent"]["status"], "outcome_unknown")
         self.assertEqual([note["tick"] for note in self.editor("open", id=song["id"])["tracks"][0]["notes"]], [960, 1440, 1920, 2880, 3840])
+        # A MIDI file that the TUI keeps has no place for a setting: that save was surely not made.
+        (self.root / "song.json").write_text(json.dumps(self.editor("open", id=song["id"])["midi"]))
+        native = next(p["id"] for p in self.editor("list")["projects"] if p["id"].startswith("native-"))
+        self.act("set_keeper_access", project_id=native, keeper="arranger", enabled=True)
+        refused = self.music("music_edit_track", project_id=native, revision=self.editor("open", id=native)["revision"], part_id=bass, level=80)
+        self.assertEqual(refused["structuredContent"]["status"], "failed_before_effect", refused)
 
     def arrangement(self):
         song = self.editor("new", title="Practice")

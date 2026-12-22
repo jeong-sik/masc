@@ -159,13 +159,15 @@ test('the sound set for a track is heard on that track alone, and stays with the
   const { run } = await setup(t)
   const end = { tick: 960, kind: 'meta', type: 0x2f, data: [] }
   // The first track plays nothing and sets the channels. Two tracks share channel 1, two the drums.
+  // The last has instruments of its own and no notes yet.
   const data = Buffer.from(exportMidiSource(midiSourceFromTracks([
     [on(0, 0xc0, 48), on(0, 0xb0, 7, 80), on(0, 0xb0, 10, 40), on(0, 0xc9, 8), on(480, 0xb0, 7, 120), end],
     [...note(0, 0, 60), ...note(480, 0, 62), end], [...note(0, 0, 72), end],
-    [...note(0, 9, 36), end], [...note(0, 9, 38), end], [...note(0, 3, 50), end],
+    [...note(0, 9, 36), end], [...note(0, 9, 38), end], [...note(0, 3, 50), end], [on(10, 0xc5, 27), on(480, 0xc5, 30), end],
   ], { ppq: 480 }))).toString('base64')
   const song = await run({ op: 'import', name: 'band.mid', data })
   assert.deepEqual(song.tracks.filter(track => track.notes.length).map(track => track.program), [48, 48, 8, 8, undefined])
+  assert.equal(song.tracks.at(-1).program, 27)
   const sounds = { 'track-1-0': { program: 33, level: 50, pan: 84 }, 'track-4-9': { level: 25 }, 'track-5-3': { pan: 0 } }
   const overlay = { id: 'clap', name: 'Clap', channel: 9, level: 30, notes: [{ tick: 0, duration: 240, pitch: 39, velocity: 90 }] }
   const expected = [[36, 'drums', 8, undefined, undefined], [38, 'drums', 8, 25, undefined], [39, 'drums', 8, 30, undefined],

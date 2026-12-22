@@ -114,13 +114,13 @@ export function describePerformance(doc, source, sounds = {}) {
     }
     if (event.kind === 'channel') {
       const [status, value, velocity] = event.bytes, type = status & 0xf0, track = addTrack(event.track, status & 15)
-      // Any track can set a channel's instrument.
+      // Any track can set a channel's instrument. A track without notes has the first of its own.
       if (type === 0xc0) {
         programs.set(routeOf(event), value)
-        if (event.tick === 0) track.program = value
+        if (event.tick === 0 || (!started.has(track) && track.program === undefined)) track.program = value
       } else if (type === 0x90 && velocity > 0 && !started.has(track)) {
         started.add(track)
-        if (programs.has(routeOf(event))) track.program = programs.get(routeOf(event))
+        track.program = programs.get(routeOf(event))
       }
     }
   }

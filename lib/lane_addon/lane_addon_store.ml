@@ -754,9 +754,8 @@ let issue_detail (error : Fs_compat.owned_regular_file_read_error) =
 let kept_bindings = 8192
 let read_binding_cache : Yojson.Safe.t File_version_cache.Strict.t =
   File_version_cache.Strict.create ~max_entries:kept_bindings ()
-(* The inventory refuses a file another user owns or can write, which
-   [read_binding_file] does not check, so neither takes the other's value.
-   Owner and permissions are part of the version. *)
+(* The inventory refuses a symbolic link, which [read_binding_file] follows,
+   so neither takes the other's value. *)
 let inventory_binding_cache : Yojson.Safe.t File_version_cache.Strict.t =
   File_version_cache.Strict.create ~max_entries:kept_bindings ()
 

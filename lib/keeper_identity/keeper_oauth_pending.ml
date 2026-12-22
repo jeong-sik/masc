@@ -185,6 +185,15 @@ let attachment_current_locked attachment =
 let attachment_current attachment =
   with_lock attachment.owner (fun () -> attachment_current_locked attachment)
 
+let renewed_since attachment =
+  with_lock attachment.owner (fun () ->
+    let key = scope_key attachment.scope in
+    match List.assoc_opt key attachment.owner.scopes with
+    | Some state when state.epoch == attachment.epoch
+        && state.credential_revision != attachment.credential_revision ->
+        Some (attachment_for attachment.owner key)
+    | Some _ | None -> None)
+
 let same_attachment left right =
   left.owner == right.owner
   && left.epoch == right.epoch

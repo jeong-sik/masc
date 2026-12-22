@@ -1891,8 +1891,14 @@ let with_session (type e) ~(errors : e session_errors) ~transports ~(config : Wo
                  ~discover:transports.discover ~base_path ~keeper_name ~provider
                  ~now:(Time_compat.now ()) ()
              with
-             | Error _ -> Error error
-             | Ok credential -> fst (once credential.attachment))
+             | Ok credential -> fst (once credential.attachment)
+             | Error _ ->
+               (* Calls to one service overlap. A sibling refused before this
+                  one may have finished the renewal already: its credential is
+                  the one to present, and this attachment cannot renew again. *)
+               (match Keeper_oauth_pending.renewed_since attachment with
+                | Some renewed -> fst (once renewed)
+                | None -> Error error))
 ;;
 
 (* A tool call's failures on the session path. [refused_credential] splits a

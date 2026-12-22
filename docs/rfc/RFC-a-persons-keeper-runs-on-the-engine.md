@@ -284,7 +284,7 @@ related: []
 정해진 것이다.
 
 - **hard cut 의 범위.** Keeper 기록의 형식이 바뀌면 옛 로그 전체가 재생되지 않는다. 사람, 초대, 구독 연결, PAT 를 다시 만든다. 계정의 홈(`.masc/accounts`)도 지운다. S2 의 빌드가 실패 줄을 하나라도 쓴 Keeper 는 옛 빌드에서 대화 기록에 더 쓰지 못한다. 운영자의 Keeper 도 같다(연구 기록 §18.2).
-- **저장소의 자리.** 엔진의 저장소는 `<base path>/.masc/keepers/<엔진 이름>/` 이다. 사람의 폴더 아래가 아니다. 다계정에서 그것을 내주는 경로는 없다(④).
+- **저장소의 자리.** 엔진의 저장소는 `<base path>/.masc/keepers/<엔진 이름>/` 이다. 사람의 폴더 아래가 아니다. 그것을 읽어 답하는 도구와 경로는 다계정에서도 열려 있고, 부른 쪽을 `Keeper_access` 가 판정한다. `masc_keeper_status` 는 그 Keeper 의 `Private_read` 가 없는 쪽에 지시문과 대화를 주지 않는다. 대기 목록과 일정 목록은 아직 사람의 Keeper 의 행을 거르지 않는다(RFC keeper-events-reach-their-readers 층 10).
 
 ## 5. 증명
 

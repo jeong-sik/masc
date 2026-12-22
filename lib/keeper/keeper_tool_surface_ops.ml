@@ -698,13 +698,14 @@ let keeper_up_body
   with_keeper_startup_gate (fun () -> execute_keeper_up ?judged_keeper keeper_ctx args)
 ;;
 (* ctx-free body for keeper_dispatch_ref path. *)
-let keeper_status_body ~(config : Workspace.config) ~(agent_name : string) args : tool_result =
+let keeper_status_body ?keeper_caller ~(config : Workspace.config) ~(agent_name : string) args : tool_result =
   match
     let* prepared_args =
       prepare_passive_keeper_identity_config ~config ~agent_name args
     in
     let result =
       Keeper_status_detail.handle_keeper_status_config
+        ?keeper_caller
         ~config
         ~agent_name
         prepared_args
@@ -720,8 +721,8 @@ let keeper_status_body ~(config : Workspace.config) ~(agent_name : string) args 
   | Ok result -> result
   | Error err -> tool_result_error ~class_:Tool_result.Runtime_failure err
 
-let handle_keeper_status ctx args : tool_result =
-  keeper_status_body ~config:ctx.config ~agent_name:ctx.agent_name args
+let handle_keeper_status ?keeper_caller ctx args : tool_result =
+  keeper_status_body ?keeper_caller ~config:ctx.config ~agent_name:ctx.agent_name args
 (* ctx-free body for keeper_dispatch_ref path. *)
 let keeper_name_lookup_candidates raw_name =
   let trimmed = String.trim raw_name in

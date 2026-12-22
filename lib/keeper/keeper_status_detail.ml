@@ -342,9 +342,83 @@ module For_testing = struct
   let next_request = next_request_projection
 end
 
+(* What every caller of the tool reads of any Keeper: whether it runs, when it
+   last did, and how it is set. The answer also carries instructions,
+   conversation and tool names, and new parts of it land beside them, so a
+   caller without [Private_read] is given these names and not the rest less a
+   list. *)
+let open_to_every_caller = function
+  | "name"
+  | "paused"
+  | "keepalive_running"
+  | "keeper_age_s"
+  | "last_turn_ago_s"
+  | "last_proactive_ago_s"
+  | "last_visible_proactive_ago_s"
+  | "disposition"
+  | "disposition_reason"
+  | "sandbox_profile"
+  | "network_mode"
+  | "lifecycle"
+  | "activation_mode"
+  | "proactive"
+  | "policy"
+  | "status_options" -> true
+  | _ -> false
+;;
+
+(* Where the Keeper runs on this host. *)
+let of_the_host = function
+  | "sandbox_live" | "execution_context" -> true
+  | _ -> false
+;;
+
+(* The part of a given object a caller may not read: the object without it, and
+   its names as the answer writes them. *)
+let without part names = function
+  | `Assoc fields ->
+    let left_out, given = List.partition (fun (name, _) -> List.mem name names) fields in
+    `Assoc given, List.map (fun (name, _) -> part ^ "." ^ name) left_out
+  | json -> json, []
+;;
+
+(* The Keeper stays in the answer, and [withheld] names what was left out of
+   it (RFC keeper-events-reach-their-readers D7). *)
+let for_caller ~caller ~keeper fields =
+  let may scope = Keeper_access.check_in_process ~caller ~scope ~keeper in
+  let reads = may Keeper_access_scope.Private_read in
+  let hosts = may Keeper_access_scope.Sandbox_or_stop in
+  let given, withheld =
+    List.partition
+      (fun (name, _) ->
+        if of_the_host name then hosts else reads || open_to_every_caller name)
+      fields
+  in
+  let given, inside =
+    List.map
+      (fun (name, json) ->
+        let json, left_out =
+          match name with
+          | "proactive" when not reads -> without name [ "last_reason"; "last_preview" ] json
+          | "execution_context" when not reads -> without name [ "keeper_last_error" ] json
+          | "storage_paths" when not hosts ->
+            without name [ "history_internal"; "evidence_dir" ] json
+          | _ -> json, []
+        in
+        (name, json), left_out)
+      given
+    |> List.split
+  in
+  `Assoc
+    (match List.map fst withheld @ List.concat inside with
+     | [] -> given
+     | _ :: _ as names ->
+       given @ [ "withheld", `List (List.map (fun name -> `String name) names) ])
+;;
+
 (* TEL-OK: status handler — telemetry surfaces through Otel_metric_store
    counters in the downstream runtime and bridge calls. *)
-let handle_keeper_status_config ~(config : Workspace.config) ~(agent_name : string) args : tool_result =
+let handle_keeper_status_config ?keeper_caller ~(config : Workspace.config) ~(agent_name : string) args : tool_result =
   match status_argument_fields args with
   | Error err -> tool_result_error ~class_:Tool_result.Policy_rejection err
   | Ok fields ->
@@ -704,7 +778,7 @@ let handle_keeper_status_config ~(config : Workspace.config) ~(agent_name : stri
                    ])
            | other -> other
          in
-         let json = `Assoc ([
+         let fields = [
            ("name", `String name);
            ("meta", Keeper_meta_json.meta_to_json m);
            ("instructions",
@@ -838,6 +912,10 @@ let handle_keeper_status_config ~(config : Workspace.config) ~(agent_name : stri
                  ~include_repository_checkouts
                  ~config:config ~meta:m);
            ]);
-         ]) in
-         tool_result_ok_data json))
+         ] in
+         tool_result_ok_data
+           (for_caller
+              ~caller:(Keeper_access.default_in_process_caller keeper_caller)
+              ~keeper:m.name
+              fields)))
 (* TEL-OK: 1-line delegate to ctx-free body. *)

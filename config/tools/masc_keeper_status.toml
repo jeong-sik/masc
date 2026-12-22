@@ -4,7 +4,8 @@ description = """
 Get keeper status (keepalive/live/reconcile state plus selected context and \
 monitoring sections). Use fast=true for a lightweight status read; request \
 include_repository_checkouts=true only when checkout identity or freshness \
-inspection is needed."""
+inspection is needed. The answer leaves out what you may not read of the \
+Keeper and names those parts in withheld."""
 defer_loading = true
 
 [[params]]

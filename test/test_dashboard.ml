@@ -88,6 +88,48 @@ let test_generate_lock_evidence () =
   Alcotest.(check bool) "only the current lease holds the key" true
     (contains full "Locks: 1 held / 1 expired / 1 malformed")
 
+let test_generate_task_states () =
+  with_workspace @@ fun config ->
+  let module W = Lib.Workspace in
+  let module D = Masc_domain in
+  let at = "2026-01-01T00:00:00Z" in
+  let add title = ignore (W.add_task config ~title ~priority:1 ~description:title) in
+  List.iter add [ "unclaimed"; "held"; "started"; "submitted" ];
+  let backlog = W.read_backlog config in
+  let tasks =
+    List.map (fun (task : D.task) ->
+      let assignee = "external-session" in
+      let task_status = match task.title with
+        | "held" -> D.Claimed { assignee; claimed_at = at }
+        | "started" -> D.InProgress { assignee; started_at = at }
+        | "submitted" -> D.AwaitingVerification
+            { assignee; started_at = at; submitted_at = at; verification_id = "v-test" }
+        | _ -> task.task_status
+      in
+      { task with task_status }) backlog.tasks
+  in
+  W.write_backlog config { backlog with tasks };
+  let compact = Dashboard.generate_compact config in
+  List.iter (fun state ->
+    Alcotest.(check bool) state true (contains compact ("1 " ^ state)))
+    [ "pending"; "claimed"; "in progress"; "awaiting verification" ];
+  Alcotest.(check bool) "claimed work does not prove a blockage" false (contains compact "blocked");
+  let full = Dashboard.generate config in
+  Alcotest.(check bool) "assignment phase retained" true
+    (contains full "held (@external-session, claimed)")
+
+let test_generate_roster_failure () =
+  with_workspace @@ fun config ->
+  let source = Workspace_hooks.runtime_agents_fn in
+  let previous = Atomic.exchange source (fun _ -> failwith "private fixture details") in
+  Fun.protect ~finally:(fun () -> Atomic.set source previous) @@ fun () ->
+  let compact = Dashboard.generate_compact config in
+  let full = Dashboard.generate config in
+  Alcotest.(check bool) "compact reports partial coverage" true (contains compact "AGENTS (partial)");
+  Alcotest.(check bool) "full roster failure reaches attention" true (contains full "Agent roster incomplete");
+  Alcotest.(check bool) "backend exception is kept out of the display" false
+    (contains full "private fixture details" || contains compact "private fixture details")
+
 let test_generate_full () =
   with_workspace @@ fun config ->
   let output = Dashboard.generate config in
@@ -322,6 +364,8 @@ let generate_tests = [
   "generate compact", `Quick, test_generate_compact;
   "generate full", `Quick, test_generate_full;
   "held, expired and malformed leases", `Quick, test_generate_lock_evidence;
+  "task status counts", `Quick, test_generate_task_states;
+  "incomplete runtime roster", `Quick, test_generate_roster_failure;
 ]
 
 let task_cap_tests = [

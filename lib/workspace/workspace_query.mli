@@ -68,6 +68,7 @@ val read_task_inspection_r :
     Retained deletion evidence is reported only after both stores have no
     observed Task. No fallback, repair or mutation. These are observations,
     not an atomic cross-store snapshot or completion verdict. *)
+
 type task_status_reading = {
   location : task_status_location;
   status : Masc_domain.task_status;
@@ -127,6 +128,11 @@ type agent_source =
   | Keeper_registry
       (** A Keeper of the live registry. Its [session_bound_at] and
           [last_seen] are the time of the read, not facts about the Keeper. *)
+
+val recorded_agent : Masc_domain.agent * agent_source -> Masc_domain.agent option
+(** Only an agent record supplies its own session and last-seen timestamps.
+    A row derived from membership or the runtime registry has a name, but
+    its synthetic times do not establish liveness. *)
 
 val get_active_agent_sources_observed :
   config -> (Masc_domain.agent * agent_source) list * string list

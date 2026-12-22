@@ -142,38 +142,49 @@ let agent_lines now (agents : Masc_domain.agent list) =
     Printf.sprintf "[%s] %s (%s)" status_str agent.name elapsed_str
   ) agents
 
-let split_tasks (tasks : Masc_domain.task list) =
-  let active =
-    List.filter (fun task ->
-      match task.Masc_domain.task_status with
-      | Masc_domain.InProgress _ | Masc_domain.Claimed _ | Masc_domain.AwaitingVerification _ -> true
-      | Masc_domain.Todo | Masc_domain.Done _ | Masc_domain.Cancelled _ -> false
-    ) tasks
-  in
-  let pending = List.filter (fun task -> (=) task.Masc_domain.task_status Masc_domain.Todo) tasks in
-  (active, pending)
+module Status = Masc_domain.Task_status_tag
+module Counts = Map.Make (struct
+  type t = Status.t
+  let compare = Stdlib.compare
+end)
 
-(* The rows of the Tasks section and how many pending tasks the pending cap
-   left out. *)
-let task_rows (tasks : Masc_domain.task list) =
-  let (active, pending) = split_tasks tasks in
-  let pending_limit = max_pending_tasks () in
-  let rows =
-    (List.map (fun (task : Masc_domain.task) ->
-      let assignee =
-        match task.task_status with
-        | Masc_domain.InProgress { assignee; _ } -> assignee
-        | Masc_domain.Claimed { assignee; _ } -> assignee
-        | Masc_domain.AwaitingVerification { assignee; _ } -> assignee
-        | Masc_domain.Todo | Masc_domain.Done _ | Masc_domain.Cancelled _ -> "?"
-      in
-      Printf.sprintf "[P%d] %s (@%s)" task.priority task.title assignee
-    ) active)
-    @ (List.filteri (fun idx _ -> idx < pending_limit) pending
-       |> List.map (fun (task : Masc_domain.task) ->
-              Printf.sprintf "[P%d] %s (pending)" task.priority task.title))
+let task_label tag =
+  if Status.equal tag Status.Todo then "pending"
+  else String.map (function '_' -> ' ' | c -> c) (Status.to_string tag)
+
+let task_counts tasks =
+  List.fold_left (fun counts (task : Masc_domain.task) ->
+    let tag = Masc_domain.task_status_tag task.task_status in
+    Counts.update tag (function None -> Some 1 | Some n -> Some (n + 1)) counts)
+    Counts.empty tasks
+
+let status_count counts tag = Option.value ~default:0 (Counts.find_opt tag counts)
+
+let compact_tasks counts =
+  List.map (fun tag -> Printf.sprintf "%d %s" (status_count counts tag) (task_label tag))
+    Status.all |> String.concat " / "
+
+(* The compact view never needs an assignment row, a title or a pending list. *)
+let task_rows tasks =
+  let limit = max 0 (max_pending_tasks ()) in
+  let add (active, pending, count as rows) (task : Masc_domain.task) =
+    match task.task_status with
+    | Masc_domain.Claimed { assignee; _ }
+    | Masc_domain.InProgress { assignee; _ }
+    | Masc_domain.AwaitingVerification { assignee; _ } ->
+        let label = task_label (Masc_domain.task_status_tag task.task_status) in
+        let row = Printf.sprintf "[P%d] %s (@%s, %s)" task.priority task.title assignee label in
+        row :: active, pending, count
+    | Masc_domain.Todo ->
+        let pending =
+          if count >= limit then pending
+          else Printf.sprintf "[P%d] %s (%s)" task.priority task.title (task_label Status.Todo) :: pending
+        in
+        active, pending, count + 1
+    | Masc_domain.Done _ | Masc_domain.Cancelled _ -> rows
   in
-  (rows, List.length pending - pending_limit)
+  let active, pending, count = List.fold_left add ([], [], 0) tasks in
+  List.rev_append active (List.rev pending), max 0 (count - limit)
 
 (* Rows past [max_rows] collapse into one line that counts them together with
    the pending tasks the pending cap already left out. *)
@@ -199,12 +210,6 @@ let message_lines (messages : Masc_domain.message list) =
     Printf.sprintf "%s: %s" message.from_agent (truncate_message message.content)
   ) messages
 
-let add_group label lines empty_msg =
-  if Stdlib.List.length lines = 0 then
-    [Printf.sprintf "%s: %s" label empty_msg]
-  else
-    (label ^ ":") :: List.map (fun line -> "  " ^ line) lines
-
 let locks_summary (config : Workspace_utils.config) ~now =
   match config.backend with
   | Workspace_utils.Memory _ -> "not tracked (in memory)"
@@ -217,12 +222,27 @@ let locks_summary (config : Workspace_utils.config) ~now =
 
 let active_workspace_id = "workspace"
 
+type work =
+  { roster : Dashboard_labels.roster
+  ; tasks : Masc_domain.task list
+  ; counts : int Counts.t
+  ; agent_count : int
+  ; incomplete_roster : bool
+  ; attention : Dashboard_attention.attention_item list
+  }
+
 let observe_work config ~now =
-  let agents = Workspace.get_active_agents config in
+  let rows, failures = Workspace.get_active_agent_sources_observed config in
+  let roster = Dashboard_labels.roster ~now rows in
   let tasks = Workspace.get_tasks_safe config in
+  let counts = task_counts tasks in
+  let incomplete_roster = failures <> [] in
   let operator_tasks = Operator_task_attention.project ~config tasks in
-  let attention = Dashboard_attention.collect_work ~now ~operator_tasks ~agents ~tasks in
-  agents, tasks, attention
+  let attention =
+    Dashboard_attention.collect_work ~roster ~incomplete_roster
+      ~pending_count:(status_count counts Status.Todo) ~operator_tasks
+  in
+  { roster; tasks; counts; agent_count = List.length rows; incomplete_roster; attention }
 
 let agents_section now (agents : Masc_domain.agent list) : section =
   let content = agent_lines now agents in
@@ -236,58 +256,22 @@ let messages_section (messages : Masc_domain.message list) : section =
   let content = message_lines messages in
   { title = "Recent Messages"; content; empty_msg = "(no messages)" }
 
-let agents_grouped_section now (agents : Masc_domain.agent list) : section =
-  let format_agent (agent : Masc_domain.agent) =
-    let status_label =
-      Dashboard_labels.translate_agent_status ~now agent.status agent.last_seen
-    in
-    let elapsed = format_elapsed now agent.last_seen "" in
-    let task_info =
-      match agent.current_task with
-      | Some t -> truncate_message t
-      | None -> "(unassigned)"
-    in
-    Printf.sprintf "%-20s %-10s %s" agent.name elapsed task_info
-    ^ (if String.length status_label > 0 then "" else "")
-    (* status is reflected in the group header *)
+let agents_grouped_section (roster : Dashboard_labels.roster) : section =
+  let row ({ agent; elapsed_s } : Dashboard_labels.observation) =
+    let elapsed = Dashboard_labels.elapsed_label ~fallback:"unknown" elapsed_s in
+    let task = Option.fold ~none:"(unassigned)" ~some:truncate_message agent.current_task in
+    Printf.sprintf "  %-20s %-10s %s" agent.name elapsed task
   in
-  let working =
-    List.filter
-      (fun a ->
-        (=) (Dashboard_labels.classify_agent ~now a) Dashboard_labels.Working)
-      agents
-  in
-  let stuck =
-    List.filter
-      (fun a ->
-        (=) (Dashboard_labels.classify_agent ~now a) Dashboard_labels.Stuck)
-      agents
-  in
-  let idle =
-    List.filter
-      (fun a ->
-        (=) (Dashboard_labels.classify_agent ~now a) Dashboard_labels.Idle)
-      agents
-  in
-  let offline =
-    List.filter
-      (fun a ->
-        (=) (Dashboard_labels.classify_agent ~now a) Dashboard_labels.Offline)
-      agents
+  let group label render = function
+    | [] -> []
+    | rows -> (label ^ ":") :: List.map render rows
   in
   let content =
-    (if Stdlib.List.length working > 0 then
-       add_group "Working" (List.map format_agent working) ""
-     else [])
-    @ (if Stdlib.List.length stuck > 0 then
-         add_group "Stuck" (List.map format_agent stuck) ""
-       else [])
-    @ (if Stdlib.List.length idle > 0 then
-         add_group "Idle" (List.map format_agent idle) ""
-       else [])
-    @ (if Stdlib.List.length offline > 0 then
-         add_group "Offline" (List.map format_agent offline) ""
-       else [])
+    group "Working" row roster.working
+    @ group "Stuck" row roster.stuck
+    @ group "Idle" row roster.idle
+    @ group "Offline" row roster.offline
+    @ group "Listed without a liveness record" (fun name -> "  " ^ name) roster.listed
   in
   { title = "Agents"; content; empty_msg = "(no agents)" }
 
@@ -438,22 +422,22 @@ let generate ?max_bytes (config : Workspace_utils.config) : string =
       (tm.Unix.tm_year + 1900) (tm.Unix.tm_mon + 1) tm.Unix.tm_mday
       tm.Unix.tm_hour tm.Unix.tm_min tm.Unix.tm_sec
   in
-  let all_agents, all_tasks, attention_items = observe_work config ~now in
+  let work = observe_work config ~now in
   let workspace_id = active_workspace_id in
   let header =
     Printf.sprintf
       "========================================\n   MASC Dashboard   %s\n   Workspace: %s | %d agents\n========================================"
       timestamp
       workspace_id
-      (List.length all_agents)
+      work.agent_count
   in
   (* Operator-first section order: attention, agents, keepers, tasks,
      messages. Tasks is built apart so that its rows can be cut to a size. *)
   let before_tasks =
     List.map format_section
       [
-        attention_section attention_items;
-        agents_grouped_section now all_agents;
+        attention_section work.attention;
+        agents_grouped_section work.roster;
         keepers_section_for ~base_path:config.base_path now;
       ]
   in
@@ -463,7 +447,7 @@ let generate ?max_bytes (config : Workspace_utils.config) : string =
     in
     [ format_section (messages_section messages) ]
   in
-  let (task_row_list, pending_more) = task_rows all_tasks in
+  let (task_row_list, pending_more) = task_rows work.tasks in
   let tasks_text max_rows =
     format_section
       { title = "Tasks";
@@ -485,39 +469,10 @@ let generate ?max_bytes (config : Workspace_utils.config) : string =
 
 let generate_compact (config : Workspace_utils.config) : string =
   let now = Time_compat.now () in
-  let all_agents, all_tasks, attention_items = observe_work config ~now in
+  let work = observe_work config ~now in
   let workspace_id = active_workspace_id in
-  let (active_tasks, pending_tasks) = split_tasks all_tasks in
-  let blocked_tasks =
-    List.filter (fun (t : Masc_domain.task) ->
-      match t.task_status with
-      | Masc_domain.Claimed _ -> true (* claimed but not in-progress = potentially blocked *)
-      | Masc_domain.Todo | Masc_domain.InProgress _ | Masc_domain.AwaitingVerification _
-      | Masc_domain.Done _ | Masc_domain.Cancelled _ -> false
-    ) all_tasks
-  in
-  (* Agent counts by group *)
-  let working_count =
-    List.length
-      (List.filter
-         (fun a -> (=) (Dashboard_labels.classify_agent ~now a) Dashboard_labels.Working)
-         all_agents)
-  in
-  let stuck_count =
-    List.length
-      (List.filter
-         (fun a -> (=) (Dashboard_labels.classify_agent ~now a) Dashboard_labels.Stuck)
-         all_agents)
-  in
-  let idle_count =
-    List.length
-      (List.filter
-         (fun a -> (=) (Dashboard_labels.classify_agent ~now a) Dashboard_labels.Idle)
-         all_agents)
-  in
-  let offline_count =
-    List.length all_agents - working_count - stuck_count - idle_count
-  in
+  let agents = work.roster in
+  let coverage = if work.incomplete_roster then " (partial)" else "" in
   (* Keeper phase summary *)
   let keeper_entries = Keeper_registry.all ~base_path:config.base_path () in
   let keeper_by_phase phase =
@@ -528,17 +483,15 @@ let generate_compact (config : Workspace_utils.config) : string =
   let k_running = keeper_by_phase Running in
   let k_other = List.length keeper_entries - k_running in
   (* Attention *)
-  let attention_line = Dashboard_attention.compact_summary attention_items in
+  let attention_line = Dashboard_attention.compact_summary work.attention in
   String.concat "\n"
     [
       Printf.sprintf "MASC [%s workspace] %d agents / %d tasks"
-        workspace_id (List.length all_agents)
-        (List.length all_tasks);
+        workspace_id work.agent_count (List.length work.tasks);
       Printf.sprintf "ATTENTION: %s" attention_line;
-      Printf.sprintf "AGENTS: %d working / %d idle / %d stuck / %d offline | TASKS: %d active / %d pending / %d blocked"
-        working_count idle_count stuck_count offline_count
-        (List.length active_tasks) (List.length pending_tasks)
-        (List.length blocked_tasks);
+      Printf.sprintf "AGENTS%s: %d working / %d idle / %d stuck / %d listed without liveness | TASKS: %s" coverage
+        (List.length agents.working) (List.length agents.idle) (List.length agents.stuck)
+        (List.length agents.listed) (compact_tasks work.counts);
       let guard_violations =
         Otel_metric_store.metric_total Otel_metric_store.metric_fsm_guard_violation |> int_of_float
       in

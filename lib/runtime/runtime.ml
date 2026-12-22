@@ -3718,7 +3718,7 @@ let set_api_concurrency_if_revision ?runtime_config_path ~runtime_id ~max_concur
     then Error (Config_source_conflict observation)
     else
       let* (loaded, _) =
-        materialize_runtime_config_text ~config_path:path ~called:path observation.source_text
+        materialize_runtime_config_text ~config_path:path observation.source_text
         |> as_edit_error
       in
       let capped_api (rt : t) =

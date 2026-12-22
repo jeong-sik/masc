@@ -2102,40 +2102,6 @@ let read_http_request flow =
   if content_length > 0 then ignore (Eio.Buf_read.take content_length reader : string)
 ;;
 
-let start_raw_sync_server ~sw ~net ~clock ~body_delay_sec response_body =
-  let port = fresh_port () in
-  let socket =
-    Eio.Net.listen
-      net
-      ~sw
-      ~backlog:8
-      ~reuse_addr:true
-      (`Tcp (Eio.Net.Ipaddr.V4.loopback, port))
-  in
-  Eio.Fiber.fork ~sw (fun () ->
-    Eio.Net.accept_fork
-      ~sw
-      socket
-      ~on_error:(fun _ -> ())
-      (fun flow _addr ->
-         try
-           read_http_request flow;
-           Eio.Flow.copy_string
-             (Printf.sprintf
-                "HTTP/1.1 200 OK\r\n\
-                 Content-Type: application/json\r\n\
-                 Content-Length: %d\r\n\
-                 Connection: close\r\n\
-                 \r\n"
-                (String.length response_body))
-             flow;
-           Eio.Time.sleep clock body_delay_sec;
-           Eio.Flow.copy_string response_body flow
-         with
-         | _ -> ()));
-  Printf.sprintf "http://127.0.0.1:%d" port
-;;
-
 let start_raw_sse_server ~sw ~net ~clock delayed_frames =
   let port = fresh_port () in
   let socket =
@@ -2176,7 +2142,7 @@ let start_raw_sse_server ~sw ~net ~clock delayed_frames =
    mock clock and releases the server body. *)
 let removed_provider_idle_defaults_upper_bound_s = 601.0
 
-let start_clock_jump_stream_server ~sw ~net ~release_body ~content_type body =
+let start_controlled_body_server ~sw ~net ?content_length ~content_type send =
   let socket =
     Eio.Net.listen
       net
@@ -2198,16 +2164,27 @@ let start_clock_jump_stream_server ~sw ~net ~release_body ~content_type body =
       (fun flow _addr ->
          try
            read_http_request flow;
+           let framing =
+             match content_length with
+             | None -> ""
+             | Some length -> Printf.sprintf "Content-Length: %d\r\n" length
+           in
            Eio.Flow.copy_string
              (Printf.sprintf
-                "HTTP/1.1 200 OK\r\nContent-Type: %s\r\nConnection: close\r\n\r\n"
-                content_type)
+                "HTTP/1.1 200 OK\r\nContent-Type: %s\r\n%sConnection: close\r\n\r\n"
+                content_type
+                framing)
              flow;
-           Eio.Promise.await release_body;
-           Eio.Flow.copy_string body flow
+           send flow
          with
          | _ -> ()));
   Printf.sprintf "http://127.0.0.1:%d" port
+;;
+
+let start_clock_jump_stream_server ~sw ~net ~release_body ~content_type body =
+  start_controlled_body_server ~sw ~net ~content_type (fun flow ->
+    Eio.Promise.await release_body;
+    Eio.Flow.copy_string body flow)
 ;;
 
 let start_sse_server
@@ -3396,30 +3373,45 @@ let test_complete_stream_active_chunks_can_exceed_idle_timeout_total () =
   Eio_main.run
   @@ fun env ->
   try
+    Eio.Time.with_timeout_exn env#clock 5.0
+    @@ fun () ->
     Eio.Switch.run
     @@ fun sw ->
+    let clock = Eio_mock.Clock.make () in
+    let received = Eio.Stream.create 1 in
+    let idle_s = 0.08 in
+    let send flow =
+      let write frame = Eio.Flow.copy_string frame flow in
+      write anthropic_sse_frame_message_start;
+      write anthropic_sse_frame_content_block_start;
+      List.iter
+        (fun text ->
+          write (anthropic_sse_frame_delta text);
+          (* The next frame cannot already be buffered as the clock advances. *)
+          Eio.Stream.take received;
+          Eio.Fiber.yield ();
+          Eio_mock.Clock.set_time clock (Eio.Time.now clock +. 0.03);
+          Eio.Fiber.yield ())
+        [ "active "; "long "; "stream" ];
+      write anthropic_sse_frame_stop
+    in
     let url =
-      start_raw_sse_server
-        ~sw
-        ~net:env#net
-        ~clock:env#clock
-        [ 0.0, anthropic_sse_frame_message_start
-        ; 0.03, anthropic_sse_frame_content_block_start
-        ; 0.03, anthropic_sse_frame_delta "active "
-        ; 0.03, anthropic_sse_frame_delta "long "
-        ; 0.03, anthropic_sse_frame_delta "stream"
-        ; 0.03, anthropic_sse_frame_stop
-        ]
+      start_controlled_body_server ~sw ~net:env#net ~content_type:"text/event-stream" send
     in
     let config = make_config url in
-    let events = ref [] in
-    let on_event evt = events := evt :: !events in
+    let deltas = ref [] in
+    let on_event = function
+      | Types.ContentBlockDelta { delta = Types.TextDelta text; _ } ->
+        deltas := text :: !deltas;
+        Eio.Stream.add received ()
+      | _ -> ()
+    in
     match
       (Complete.complete_stream
         ~sw
         ~net:env#net
-        ~clock:env#clock
-        ~stream_idle_timeout_s:0.08
+        ~clock
+        ~stream_idle_timeout_s:idle_s
         ~config
         ~messages
         ~on_event
@@ -3427,7 +3419,8 @@ let test_complete_stream_active_chunks_can_exceed_idle_timeout_total () =
     with
     | Ok resp ->
       check string "text" "active long stream" (text_of_response resp);
-      check bool "events received" true (List.length !events > 0);
+      check (list string) "delivered deltas" [ "active "; "long "; "stream" ] (List.rev !deltas);
+      check bool "total exceeds one idle interval" true (Eio.Time.now clock > idle_s);
       Eio.Switch.fail sw Exit
     | Error err ->
       fail
@@ -4382,35 +4375,58 @@ let test_complete_body_timeout_does_not_fire_on_fast_response () =
 let test_complete_sync_uses_only_outer_body_timeout () =
   Eio_main.run
   @@ fun env ->
-  try
-    Eio.Switch.run
-    @@ fun sw ->
-    let url =
-      start_raw_sync_server
-        ~sw
-        ~net:env#net
-        ~clock:env#clock
-        ~body_delay_sec:0.08
-        (anthropic_response "slow body")
-    in
-    let config = { (make_config url) with connect_timeout_s = Some 0.02 } in
-    (match
-       (Complete.complete
-         ~sw
-         ~net:env#net
-         ~clock:env#clock
-         ~config
-         ~messages
-         ~body_timeout_s:0.5
-         ()).Llm_provider.Completion_outcome.result
-     with
-     | Ok response -> check string "body" "slow body" (text_of_response response)
-     | Error (Http_client.TimeoutError { phase; message }) ->
-       failf "sync timeout during %s (%s)" (Http_client.timeout_phase_to_label phase) message
-     | Error error -> fail (Llm_provider.Error.to_string (Llm_provider.Error.of_http_error error)));
-    Eio.Switch.fail sw Exit
-  with
-  | Exit -> ()
+  let exercise ~delay_s ~expect_timeout =
+    try
+      Eio.Time.with_timeout_exn env#clock 5.0
+      @@ fun () ->
+      Eio.Switch.run
+      @@ fun sw ->
+      let clock = Eio_mock.Clock.make () in
+      let headers, record_headers = Eio.Promise.create () in
+      let release_body, send_body = Eio.Promise.create () in
+      let body = anthropic_response "slow body" in
+      let url =
+        start_controlled_body_server
+          ~sw
+          ~net:env#net
+          ~content_type:"application/json"
+          ~content_length:(String.length body)
+          (fun flow ->
+            Eio.Promise.await release_body;
+            Eio.Flow.copy_string body flow)
+      in
+      let config = { (make_config url) with connect_timeout_s = Some 0.02 } in
+      let observer =
+        Http_request_observer.create (fun { Http_request_observer.phase; _ } ->
+          (match phase with
+           | Response_headers_received { status } -> Eio.Promise.resolve record_headers status
+           | Client_entered _ | Dispatch_entered | Client_finished _ -> ());
+          Ok ())
+      in
+      Eio.Fiber.fork ~sw (fun () ->
+        check int "received headers before advancing time" 200 (Eio.Promise.await headers);
+        Eio.Fiber.yield ();
+        Eio_mock.Clock.set_time clock delay_s;
+        Eio.Fiber.yield ();
+        if not expect_timeout then Eio.Promise.resolve send_body ());
+      let outcome =
+        Http_request_observer.with_observer observer (fun () ->
+          Complete.complete ~sw ~net:env#net ~clock ~config ~messages ~body_timeout_s:0.5 ())
+      in
+      (match outcome.Llm_provider.Completion_outcome.result with
+       | Ok response when not expect_timeout ->
+         check string "body" "slow body" (text_of_response response)
+       | Ok _ -> fail "received a body past its deadline"
+       | Error (Http_client.TimeoutError { phase = Http_client.Non_streaming_body; _ })
+         when expect_timeout -> ()
+       | Error error ->
+         fail (Llm_provider.Error.to_string (Llm_provider.Error.of_http_error error)));
+      Eio.Switch.fail sw Exit
+    with
+    | Exit -> ()
+  in
+  exercise ~delay_s:0.08 ~expect_timeout:false;
+  exercise ~delay_s:0.51 ~expect_timeout:true
 ;;
 
 let test_complete_body_timeout_without_clock_rejected_before_request () =

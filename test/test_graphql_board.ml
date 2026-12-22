@@ -462,6 +462,32 @@ let test_post_node_is_the_listed_post () =
               id
            |> member "post")))
     rows;
+  let lock_waits ~limit fields =
+    let module Hooks = Masc_board_handlers.Board_metrics_hooks in
+    let quiet : Hooks.observer =
+      { observe_persist_lock_acquire_sec = ignore
+      ; observe_persist_lock_held_sec = ignore
+      ; inc_dispatch_flusher_start_outcome = (fun () -> ())
+      }
+    in
+    let taken = ref 0 in
+    Hooks.set_observer { quiet with observe_persist_lock_held_sec = (fun _ -> incr taken) };
+    Fun.protect ~finally:(fun () -> Hooks.set_observer quiet) (fun () ->
+      let response =
+        exec_ok ~config ~caller:worker ~board_reader:(member_reader "bob")
+          (Printf.sprintf "{ boardPosts(sortBy: RECENT, limit: %d) { posts { %s } } }"
+             limit fields)
+      in
+      Alcotest.(check (list string)) "no error" [] (error_messages response));
+    !taken
+  in
+  let listed = lock_waits ~limit:3 "postId title body author replyCount" in
+  Alcotest.(check int) "votes take the write lock once for the page" (listed + 1)
+    (lock_waits ~limit:3 "currentVote");
+  Alcotest.(check int) "and once for a page of one post" (listed + 1)
+    (lock_waits ~limit:1 "currentVote");
+  Alcotest.(check int) "reactions take it once for the page" (listed + 1)
+    (lock_waits ~limit:3 "reactions { emoji }");
   let node = node_of (read (member_reader "bob") post_id) in
   Alcotest.(check string) "the caller's vote" "UP"
     (node |> member "currentVote" |> to_string);

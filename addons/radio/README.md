@@ -3069,8 +3069,12 @@ authorize a review. No editor name or group membership belongs in station data.
    A bulletin ahead of the host draft keeps its place. A request for changes
    returns the turn to the writer. A failed send releases host calls even
    if transport is still retrying the same event.
-   After Patchbay retains the request, a gap or station fill can call the
-   host for coverage while the assigned editor still has the original draft.
+   What was on air when the author submitted the draft, or when the editor
+   asked for a rewrite, covers the wait without another microphone call.
+   After Patchbay retains the request, a gap or a later station fill can call
+   the host for coverage while the assigned editor still has the original
+   draft. While the author rewrites, any later song or gap can. Withdrawing
+   the draft releases the call at once.
    The clock records automatic music and notices at playout. On upgrade,
    an older song without that record keeps playing as a programmed choice.
    A channel stop cancels outstanding copy. Old-show decisions cannot air
